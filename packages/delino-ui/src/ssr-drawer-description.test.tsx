@@ -8,7 +8,14 @@ import {
   rs,
   test,
 } from "@rstest/core";
-import { act, cleanup } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import type * as React from "react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -17,6 +24,7 @@ import {
   DrawerContent,
   DrawerDescription,
   DrawerTitle,
+  DrawerTrigger,
 } from "./drawer.tsx";
 
 // happy-dom lacks the popover API. Stubbing it lets the UI SDK render the
@@ -135,6 +143,58 @@ describe("Drawer description in server markup", () => {
       </Drawer>,
     );
     expect(dialogOf(container).getAttribute("aria-describedby")).toBe("note");
+  });
+
+  test("keeps a caller aria-describedby after the description binds", async () => {
+    const content = (
+      <DrawerContent aria-describedby="note">
+        <DrawerTitle>Filters</DrawerTitle>
+        <DrawerDescription>Narrow the list.</DrawerDescription>
+        <p id="note">Note</p>
+      </DrawerContent>
+    );
+    // The reference of the caller comes first, then the description that the
+    // UI SDK names after it binds.
+    const expectBoth = async () => {
+      const dialog = await screen.findByRole("dialog");
+      await waitFor(() => {
+        const tokens = (dialog.getAttribute("aria-describedby") ?? "")
+          .split(/\s+/)
+          .filter(Boolean);
+        expect(tokens).toHaveLength(2);
+        expect(tokens[0]).toBe("note");
+        expect(document.getElementById(tokens[1])?.localName).toBe("p");
+        expect(document.getElementById(tokens[1])?.textContent).toBe(
+          "Narrow the list.",
+        );
+      });
+    };
+
+    const open = render(<Drawer defaultOpen>{content}</Drawer>);
+    await expectBoth();
+    open.unmount();
+
+    render(
+      <Drawer>
+        <DrawerTrigger>Open</DrawerTrigger>
+        {content}
+      </Drawer>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    await expectBoth();
+  });
+
+  test("keeps a caller aria-describedby when no description is rendered", async () => {
+    render(
+      <Drawer defaultOpen>
+        <DrawerContent aria-describedby="note">
+          <DrawerTitle>Filters</DrawerTitle>
+          <p id="note">Note</p>
+        </DrawerContent>
+      </Drawer>,
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.getAttribute("aria-describedby")).toBe("note");
   });
 
   test("keeps a caller render element on the sheet", () => {
