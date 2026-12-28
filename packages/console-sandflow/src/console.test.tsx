@@ -266,6 +266,139 @@ test.each([
   },
 );
 
+test.each([
+  ["한", 66, true],
+  ["한", 67, false],
+  ["a", 200, true],
+  ["a", 201, false],
+])(
+  "limits an event name of %j repeated %i times by UTF-8 bytes",
+  async (character, count, fits) => {
+    const events: string[] = [];
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      saveWorkflow: ({ workflow }) => {
+        events.push(workflow?.eventName ?? "");
+        throw new ConnectError("not saved", Code.Unavailable);
+      },
+    });
+    await screen.findByText("Linux dev");
+    const eventName = character.repeat(count);
+    enter(messages.name, "Release check");
+    enter(messages.goal, "Check the branch");
+    enter(messages.profile, "linux");
+    enter(messages.eventName, eventName);
+    const input = screen.getByLabelText(messages.eventName) as HTMLInputElement;
+    // The field keeps what the owner typed instead of truncating it.
+    expect(input.value).toBe(eventName);
+    fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    if (fits) {
+      await screen.findByText(/not saved/);
+      expect(events).toEqual([eventName]);
+      expect(screen.queryByText(messages.eventNameTooLong)).toBeNull();
+      expect(input.getAttribute("aria-invalid")).toBeNull();
+    } else {
+      const error = screen.getByText(messages.eventNameTooLong);
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      expect(input.getAttribute("aria-describedby")).toBe(error.id);
+      expect(document.activeElement).toBe(input);
+      // The workflow name is valid, so only this field reports a problem.
+      expect(screen.queryByText(messages.nameTooLong)).toBeNull();
+      await act(async () => {});
+      expect(events).toEqual([]);
+    }
+  },
+);
+
+test("requires a listed profile when the saved profile is no longer available", async () => {
+  const saved: string[] = [];
+  const workflow = create(WorkflowSchema, {
+    ...savedWorkflow("one", "Check"),
+    runnerProfileId: "removed",
+  });
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [workflow] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow: next }) => {
+      saved.push(next?.runnerProfileId ?? "");
+      return {
+        workflow: create(WorkflowSchema, {
+          ...workflow,
+          runnerProfileId: next?.runnerProfileId ?? "",
+          revision: 2,
+        }),
+      };
+    },
+  });
+  await screen.findByRole("heading", { name: "Check" });
+  fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+  const select = (await screen.findByLabelText(
+    messages.profile,
+  )) as HTMLSelectElement;
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  const message = await screen.findByText(messages.profileUnavailable);
+  // The removed ID is not offered as a valid selection.
+  expect(select.value).toBe("");
+  expect(
+    Array.from(select.options).some((option) => option.value === "removed"),
+  ).toBe(false);
+  expect(select.getAttribute("aria-invalid")).toBe("true");
+  expect(select.getAttribute("aria-describedby")).toBe(message.id);
+  expect(save.disabled).toBe(true);
+  expect(save.getAttribute("aria-describedby")).toBe(message.id);
+  fireEvent.submit(save.closest("form") as HTMLFormElement);
+  await act(async () => {});
+  expect(saved).toEqual([]);
+
+  enter(messages.profile, "linux");
+  expect(screen.queryByText(messages.profileUnavailable)).toBeNull();
+  expect(save.disabled).toBe(false);
+  fireEvent.click(save);
+  await waitFor(() => expect(saved).toEqual(["linux"]));
+});
+
+test.each(["more pages", "failed read"])(
+  "keeps the saved profile ID while its absence is unproven (%s)",
+  async (reason) => {
+    const workflow = create(WorkflowSchema, {
+      ...savedWorkflow("one", "Check"),
+      runnerProfileId: "later-page",
+    });
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [workflow] }),
+      listRunnerProfiles: () => {
+        if (reason === "failed read")
+          throw new ConnectError("profiles offline", Code.Unavailable);
+        return {
+          profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+          nextPageToken: "next",
+        };
+      },
+      listRuns: () => ({ runs: [] }),
+    });
+    await screen.findByRole("heading", { name: "Check" });
+    fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+    await screen.findByText(
+      reason === "failed read" ? /profiles offline/ : "Linux dev",
+    );
+    const select = screen.getByLabelText(messages.profile) as HTMLSelectElement;
+    expect(select.value).toBe("later-page");
+    expect(screen.queryByText(messages.profileUnavailable)).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+  },
+);
+
 test("brings a blank name or a failed save into view", async () => {
   const revealed: Element[] = [];
   const original = Element.prototype.scrollIntoView;
@@ -374,6 +507,70 @@ test("reopens the editor on the current revision after a save conflict", async (
   tab(messages.save);
   await waitFor(() => expect(revisions).toEqual([1, 2]));
   await waitFor(() => expect(head.source).toBe("Fresh change"));
+});
+
+test("flags a draft that a newer revision made stale before another save", async () => {
+  let head = create(WorkflowSchema, {
+    workflowId: "one",
+    revision: 1,
+    name: "Check",
+    source: "Check the branch",
+    mode: Mode.GOAL,
+    runnerProfileId: "linux",
+  });
+  let saves = 0;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: () => {
+      saves += 1;
+      throw new ConnectError("workflow changed", Code.Aborted);
+    },
+  });
+  const tab = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+  await screen.findByRole("heading", { name: "Check" });
+  tab(messages.edit);
+  enter(messages.goal, "Unsaved change");
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  expect(save.disabled).toBe(false);
+  expect(screen.queryByText(messages.saveConflict)).toBeNull();
+
+  // Another session stores revision 2 while the draft is unsaved.
+  head = create(WorkflowSchema, { ...head, revision: 2, name: "Renamed" });
+  const [client] = clients;
+  await act(async () => {
+    await client.invalidateQueries();
+  });
+  await screen.findByRole("heading", { name: "Renamed" });
+  expect(screen.getByText(messages.saveConflict)).toBeTruthy();
+  expect(save.disabled).toBe(true);
+  fireEvent.submit(save.closest("form") as HTMLFormElement);
+  await act(async () => {});
+  expect(saves).toBe(0);
+  // The draft stays for copying until the owner leaves Edit.
+  expect(
+    (screen.getByLabelText(messages.goal) as HTMLTextAreaElement).value,
+  ).toBe("Unsaved change");
+
+  tab(messages.runs);
+  tab(messages.edit);
+  expect(screen.queryByText(messages.saveConflict)).toBeNull();
+  expect((screen.getByLabelText(messages.name) as HTMLInputElement).value).toBe(
+    "Renamed",
+  );
+  expect(
+    (screen.getByLabelText(messages.goal) as HTMLTextAreaElement).value,
+  ).toBe("Check the branch");
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(false);
 });
 
 test.each([Code.Unknown, Code.Unavailable, Code.Internal])(
@@ -1182,6 +1379,78 @@ test("uses AppSidebar and replaces the run sidebar with a Run selector on compac
   await screen.findByText("result of run-older-1234");
 });
 
+test("keeps a draft typed into the empty library when a refresh finds a workflow", async () => {
+  let stored: Workflow[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: stored }),
+    listRunnerProfiles: () => ({ profiles: [] }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByRole("heading", { name: messages.newWorkflow });
+  enter(messages.name, "Typed draft");
+  enter(messages.goal, "Check the branch");
+  // Another tab creates the first workflow while this draft is unsaved.
+  stored = [savedWorkflow("other", "Workflow 1")];
+  const [client] = clients;
+  await act(async () => {
+    await client.invalidateQueries();
+  });
+  await screen.findByRole("button", { name: /Workflow 1/ });
+  expect(
+    screen.getByRole("heading", { name: messages.newWorkflow }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Workflow 1" })).toBeNull();
+  expect((screen.getByLabelText(messages.name) as HTMLInputElement).value).toBe(
+    "Typed draft",
+  );
+  expect(
+    (screen.getByLabelText(messages.goal) as HTMLTextAreaElement).value,
+  ).toBe("Check the branch");
+});
+
+test("shows the first workflow after a refresh when the empty library has no draft", async () => {
+  let stored: Workflow[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: stored }),
+    listRunnerProfiles: () => ({ profiles: [] }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByRole("heading", { name: messages.newWorkflow });
+  stored = [savedWorkflow("other", "Workflow 1")];
+  const [client] = clients;
+  await act(async () => {
+    await client.invalidateQueries();
+  });
+  await screen.findByRole("heading", { name: "Workflow 1" });
+});
+
+test("disables New while the editor of a new workflow is showing", async () => {
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("old", "Old check")] }),
+    listRunnerProfiles: () => ({ profiles: [] }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByRole("heading", { name: "Old check" });
+  const newButtons = () =>
+    screen.getAllByRole("button", {
+      name: `+ ${messages.new}`,
+    }) as HTMLButtonElement[];
+  expect(newButtons().every((button) => !button.disabled)).toBe(true);
+  fireEvent.click(newButtons()[0]);
+  await screen.findByRole("heading", { name: messages.newWorkflow });
+  enter(messages.name, "Release check");
+  enter(messages.goal, "Check the branch");
+  expect(newButtons().every((button) => button.disabled)).toBe(true);
+  fireEvent.click(newButtons()[0]);
+  expect((screen.getByLabelText(messages.name) as HTMLInputElement).value).toBe(
+    "Release check",
+  );
+  // Opening a workflow ends the draft and enables New again.
+  fireEvent.click(screen.getByRole("button", { name: /Old check/ }));
+  await screen.findByRole("heading", { name: "Old check" });
+  expect(newButtons().every((button) => !button.disabled)).toBe(true);
+});
+
 test("closes the compact navigation drawer for New and for a workflow", async () => {
   stubMatchMedia((query) => query === "(max-width: 900px)");
   mount(
@@ -1228,6 +1497,81 @@ test("closes the compact navigation drawer for New and for a workflow", async ()
   );
   await closed();
   expect(screen.getByRole("heading", { name: "Old check" })).toBeTruthy();
+});
+
+test.each([true, false])(
+  "shows a failed first workflow list read with a retry action in the content area (compact: %s)",
+  async (compact) => {
+    if (compact) stubMatchMedia((query) => query === "(max-width: 900px)");
+    let offline = true;
+    mount(
+      // The closed drawer hides the sidebar on a compact viewport.
+      <AppShellNavProvider>
+        <AppTopBar />
+        <Workflows organizationId="studio" />
+      </AppShellNavProvider>,
+      {
+        listWorkflows: () => {
+          if (offline) throw new ConnectError("list offline", Code.Unavailable);
+          return { workflows: [savedWorkflow("one", "Check")] };
+        },
+        listRunnerProfiles: () => ({ profiles: [] }),
+        listRuns: () => ({ runs: [] }),
+      },
+    );
+    const main = () => document.querySelector("section.main") as HTMLElement;
+    await waitFor(() =>
+      expect(within(main()).getByRole("alert").textContent).toContain(
+        "list offline",
+      ),
+    );
+    // One copy of the error and of the action, wherever the sidebar shows.
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(
+      screen.getAllByRole("button", { name: messages.retry }),
+    ).toHaveLength(1);
+    expect(screen.queryByRole("status")).toBeNull();
+
+    offline = false;
+    fireEvent.click(
+      within(main()).getByRole("button", { name: messages.retry }),
+    );
+    await screen.findByRole("heading", { name: "Check" });
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
+test("keeps the retry action of a failed workflow list read while a new workflow is drafted", async () => {
+  let offline = true;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => {
+      if (offline) throw new ConnectError("list offline", Code.Unavailable);
+      return { workflows: [savedWorkflow("one", "Check")] };
+    },
+    listRunnerProfiles: () => ({ profiles: [] }),
+    listRuns: () => ({ runs: [] }),
+  });
+  const main = () => document.querySelector("section.main") as HTMLElement;
+  await waitFor(() =>
+    expect(within(main()).getByRole("alert").textContent).toContain(
+      "list offline",
+    ),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: `+ ${messages.new}` }));
+  await screen.findByRole("heading", { name: messages.newWorkflow });
+  // The editor replaced the error in the content area, so the sidebar must
+  // carry the error and the only retry action.
+  expect(within(main()).queryByRole("alert")).toBeNull();
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: messages.retry })).toHaveLength(
+    1,
+  );
+
+  offline = false;
+  fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+  await screen.findByRole("button", { name: /Check/ });
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("confirms run cancellation with AlertDialog instead of window.confirm", async () => {

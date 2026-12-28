@@ -34,7 +34,8 @@ import {
 } from "./ui.tsx";
 
 const methods = WorkflowService.method;
-// SaveWorkflow limits a name to 200 UTF-8 bytes, not characters.
+// SaveWorkflow limits a name and an event name to 200 UTF-8 bytes, not
+// characters.
 const nameByteLimit = 200;
 // SaveWorkflow stores nothing when it fails with one of these codes. Any other
 // failure, such as a lost response, can follow a stored workflow.
@@ -100,6 +101,10 @@ export function Workflows({
   useEffect(() => {
     if (!selected && !creating && first) select(first);
   }, [selected, creating, first]);
+  // A failed first read leaves nothing to show. The main content then carries
+  // the error and the retry action, because a compact viewport hides the
+  // sidebar behind a drawer.
+  const readFailed = list.isError && !list.data;
   const active = creating
     ? undefined
     : selected
@@ -109,6 +114,14 @@ export function Workflows({
             item.revision >= selected.revision,
         ) ?? selected)
       : items[0];
+  // The editor of a new workflow is showing. Another New would keep its draft
+  // without a sign, so the button stays disabled until the owner opens a
+  // workflow or saves the draft.
+  const newWorkflowShown = !active && (creating || Boolean(list.data));
+  // The content area carries the read failure only when nothing else replaces
+  // it. While the editor of a new workflow or a workflow is showing, the
+  // sidebar keeps the error and its retry action.
+  const failureInContent = readFailed && !active && !newWorkflowShown;
   return (
     <div className="sandflow-root">
       <AppShell
@@ -124,6 +137,7 @@ export function Workflows({
                   <h2>{t("workflows")}</h2>
                   <Button
                     variant={ButtonVariant.Secondary}
+                    disabled={newWorkflowShown}
                     onClick={() => {
                       // The compact drawer closes itself only for choices in
                       // its list, not for actions in its header.
@@ -139,11 +153,15 @@ export function Workflows({
           >
             <div className="sandflow-root">
               <div className="stack">
-                <Problem error={list.error} />
-                {list.error && (
-                  <button type="button" onClick={() => void list.refetch()}>
-                    {t("retry")}
-                  </button>
+                {!failureInContent && (
+                  <>
+                    <Problem error={list.error} />
+                    {list.error && (
+                      <button type="button" onClick={() => void list.refetch()}>
+                        {t("retry")}
+                      </button>
+                    )}
+                  </>
                 )}
                 <div className="choices">
                   {items.map((w) => {
@@ -228,17 +246,25 @@ export function Workflows({
                 }
               </Views>
             </>
-          ) : creating || list.isSuccess ? (
+          ) : newWorkflowShown ? (
             <>
               <h1>{t("newWorkflow")}</h1>
               <Editor
                 saved={created}
-                // Keep this editor and its messages if a later read finds the
-                // workflow that it sent.
-                sending={() => setCreating(true)}
+                // Keep this editor, its draft and its messages if a later read
+                // finds a workflow. The first edit and a send both start a draft
+                // that only the owner may replace.
+                drafting={() => setCreating(true)}
                 organizationId={organizationId}
               />
             </>
+          ) : failureInContent ? (
+            <div className="stack">
+              <Problem error={list.error} />
+              <button type="button" onClick={() => void list.refetch()}>
+                {t("retry")}
+              </button>
+            </div>
           ) : list.isPending ? (
             <p role="status">{t("loading")}</p>
           ) : null}
@@ -277,7 +303,7 @@ const sample = `export default async function workflow(input: unknown) {
 function Editor({
   initial,
   saved,
-  sending,
+  drafting,
   organizationId,
   visible = true,
 }: {
@@ -285,7 +311,7 @@ function Editor({
   organizationId?: string;
   visible?: boolean;
   saved(workflow: Workflow): void;
-  sending?(): void;
+  drafting?(): void;
 }) {
   const { t } = useI18n();
   const refresh = useRefresh();
@@ -303,7 +329,10 @@ function Editor({
   const draft = edits ?? initial ?? blank;
   // The source of the other authoring mode, after the owner switched modes.
   const [alternative, setAlternative] = useState<string>();
-  const update = (change: Partial<Workflow>) => edit({ ...draft, ...change });
+  const update = (change: Partial<Workflow>) => {
+    drafting?.();
+    edit({ ...draft, ...change });
+  };
   function revert() {
     edit(undefined);
     setAlternative(undefined);
@@ -321,9 +350,29 @@ function Editor({
       ? t("nameRequired")
       : undefined;
   const nameErrorId = useId();
+  const eventNameTooLong =
+    new TextEncoder().encode(draft.eventName).length > nameByteLimit;
+  // Counts the submissions that the event name stopped.
+  const [eventNameRejections, rejectEventName] = useState(0);
+  const eventNameErrorId = useId();
+  const eventNameField = useRef<HTMLDivElement>(null);
+  const eventNameInput = useRef<HTMLInputElement>(null);
   const profileRequiredId = useId();
+  // The server checks only the syntax of a profile ID, so a removed profile
+  // would save. When every page of the list has loaded and the draft's profile
+  // is absent, the profile is gone. Until then, and after a failed read, the
+  // absence is unproven and the ID stays selectable.
+  const profiles = useContextOptions(draft.organizationId);
+  const profileUnavailable = Boolean(
+    draft.organizationId &&
+    draft.runnerProfileId &&
+    profiles.list.isSuccess &&
+    !profiles.list.hasNextPage &&
+    !profiles.options.some(([id]) => id === draft.runnerProfileId),
+  );
+  const profileUnavailableId = useId();
   // Save stays disabled without a profile, so the form says why.
-  const profileMissing = !draft.runnerProfileId;
+  const profileMissing = !draft.runnerProfileId || profileUnavailable;
   const nameField = useRef<HTMLDivElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const saveError = useRef<HTMLDivElement>(null);
@@ -344,7 +393,7 @@ function Editor({
     },
   });
   function send() {
-    sending?.();
+    drafting?.();
     save.mutate(
       {
         workflow: {
@@ -362,7 +411,12 @@ function Editor({
       },
     );
   }
-  const conflicted = save.error?.code === Code.Aborted;
+  // The draft keeps the revision that it started from. A newer stored revision
+  // makes a save fail, so the editor reports the conflict before any save.
+  const stale = Boolean(
+    edits && initial && edits.revision !== initial.revision,
+  );
+  const conflicted = stale || save.error?.code === Code.Aborted;
   // The conflict message names this loss. Leaving a conflicted editor drops its
   // draft, so that the next visit starts from the stored workflow.
   useEffect(() => {
@@ -375,6 +429,10 @@ function Editor({
   useEffect(() => {
     if (nameRejections) reveal(nameInput.current, nameField.current);
   }, [nameRejections]);
+  useEffect(() => {
+    if (eventNameRejections)
+      reveal(eventNameInput.current, eventNameField.current);
+  }, [eventNameRejections]);
   // A hidden editor cannot show its message. A save error that arrives there
   // comes into view when the owner returns, and each error does so once.
   const revealedError = useRef<Error>(null);
@@ -388,11 +446,16 @@ function Editor({
       className="stack"
       onSubmit={(event) => {
         event.preventDefault();
-        if (save.isPending) return;
+        if (save.isPending || conflicted || profileMissing) return;
         if (nameTooLong || nameBlank) {
           // An error from an earlier attempt does not describe this draft.
           save.reset();
           rejectName((count) => count + 1);
+          return;
+        }
+        if (eventNameTooLong) {
+          save.reset();
+          rejectEventName((count) => count + 1);
           return;
         }
         if (uncertain) setConfirmCopy(true);
@@ -494,6 +557,8 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
           <ContextPicker
             organizationId={draft.organizationId}
             value={draft.runnerProfileId}
+            unavailable={profileUnavailable}
+            unavailableId={profileUnavailableId}
             onChange={(runnerProfileId) => update({ runnerProfileId })}
           />
           <label>
@@ -533,19 +598,35 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
               }
             />
           </label>
-          <label>
-            {t("eventName")}
-            <input
-              value={draft.eventName}
-              maxLength={200}
-              placeholder={t("off")}
-              onChange={(e) => update({ eventName: e.target.value })}
-            />
-          </label>
+          <div ref={eventNameField} className="stack compact">
+            <label>
+              {t("eventName")}
+              {/* No maxLength: it counts UTF-16 units and truncates silently. */}
+              <input
+                ref={eventNameInput}
+                value={draft.eventName}
+                placeholder={t("off")}
+                aria-invalid={eventNameTooLong ? true : undefined}
+                aria-describedby={
+                  eventNameTooLong ? eventNameErrorId : undefined
+                }
+                onChange={(e) => update({ eventName: e.target.value })}
+              />
+            </label>
+            {eventNameTooLong && (
+              <small
+                id={eventNameErrorId}
+                className="field-error"
+                role="status"
+              >
+                {t("eventNameTooLong")}
+              </small>
+            )}
+          </div>
         </div>
         <small>{t("triggerHint")}</small>
       </fieldset>
-      {(save.error || uncertain) && (
+      {(save.error || uncertain || conflicted) && (
         <div ref={saveError} className="stack compact" tabIndex={-1}>
           <Problem error={save.error} />
           {conflicted && <p role="alert">{t("saveConflict")}</p>}
@@ -553,14 +634,20 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
         </div>
       )}
       <div className="stack compact">
-        {profileMissing && (
+        {!draft.runnerProfileId && (
           <small id={profileRequiredId}>{t("profileRequired")}</small>
         )}
         <div>
           <Button
             type="submit"
-            disabled={save.isPending || profileMissing}
-            aria-describedby={profileMissing ? profileRequiredId : undefined}
+            disabled={save.isPending || profileMissing || conflicted}
+            aria-describedby={
+              profileUnavailable
+                ? profileUnavailableId
+                : profileMissing
+                  ? profileRequiredId
+                  : undefined
+            }
           >
             {t("save")}
           </Button>
@@ -604,16 +691,8 @@ function reveal(target: HTMLElement | null, content: HTMLElement | null) {
   content?.scrollIntoView({ block: "nearest" });
 }
 
-function ContextPicker({
-  organizationId,
-  value,
-  onChange,
-}: {
-  organizationId?: string;
-  value: string;
-  onChange(id: string): void;
-}) {
-  const { t } = useI18n();
+// Lists the organizations, or the runner profiles of one organization.
+function useContextOptions(organizationId?: string) {
   const disabled = organizationId === "";
   const list = useInfiniteQuery(
     methods.listRunnerProfiles,
@@ -630,20 +709,41 @@ function ContextPicker({
           ? page.profiles.map((p) => [p.runnerProfileId, p.name])
           : page.organizations.map((o) => [o.organizationId, o.name]),
       ) ?? []);
+  return { disabled, list, options };
+}
+
+function ContextPicker({
+  organizationId,
+  value,
+  unavailable = false,
+  unavailableId,
+  onChange,
+}: {
+  organizationId?: string;
+  value: string;
+  // The value names a profile that the loaded list no longer has.
+  unavailable?: boolean;
+  unavailableId?: string;
+  onChange(id: string): void;
+}) {
+  const { t } = useI18n();
+  const { disabled, list, options } = useContextOptions(organizationId);
   return (
     <div className="stack compact">
       <label>
         {t(organizationId === undefined ? "organization" : "profile")}
         <select
           disabled={disabled}
-          value={value}
+          value={unavailable ? "" : value}
           required
+          aria-invalid={unavailable ? true : undefined}
+          aria-describedby={unavailable ? unavailableId : undefined}
           onChange={(e) => onChange(e.target.value)}
         >
           <option value="">
             {t(!disabled && list.isLoading ? "loading" : "select")}
           </option>
-          {value && !options.some(([id]) => id === value) && (
+          {value && !unavailable && !options.some(([id]) => id === value) && (
             <option value={value}>{value}</option>
           )}
           {options.map(([id, name]) => (
@@ -653,6 +753,11 @@ function ContextPicker({
           ))}
         </select>
       </label>
+      {unavailable && (
+        <small id={unavailableId} className="field-error" role="status">
+          {t("profileUnavailable")}
+        </small>
+      )}
       {!disabled && (
         <>
           <Problem error={list.error} />
