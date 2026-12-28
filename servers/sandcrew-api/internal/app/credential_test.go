@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,11 +15,18 @@ import (
 	"connectrpc.com/connect"
 
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun/sandrunfake"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/secrets"
 )
 
 const authFile = ".sandcrew/codex-home/auth.json"
+
+const (
+	organizationScope = pb.CredentialScope_CREDENTIAL_SCOPE_ORGANIZATION
+	userScope         = pb.CredentialScope_CREDENTIAL_SCOPE_USER
+	codexAuthJSON     = pb.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON
+)
 
 type stored struct {
 	value, updater     string
@@ -26,17 +34,17 @@ type stored struct {
 	set                time.Time
 }
 
-// credential reads and decrypts the only Codex credential.
-func (e *env) credential() stored {
+// credential reads and decrypts the Codex credential of an owner (empty for the organization).
+func (e *env) credential(user string) stored {
 	e.t.Helper()
 	var v stored
-	var id, owner string
+	var id string
 	var sealed secrets.Sealed
-	if err := e.db.Pool.QueryRow(e.t.Context(), `SELECT vendor_credential_id::text,coalesce(owner_user_id,''),ciphertext,key_id,user_generation,update_source,value_set_at,updated_by_user_id
- FROM vendor_credentials WHERE vendor=2`).Scan(&id, &owner, &sealed.Ciphertext, &sealed.KeyID, &v.generation, &v.source, &v.set, &v.updater); err != nil {
+	if err := e.db.Pool.QueryRow(e.t.Context(), `SELECT vendor_credential_id::text,ciphertext,key_id,user_generation,update_source,value_set_at,updated_by_user_id
+ FROM vendor_credentials WHERE vendor=$1 AND coalesce(owner_user_id,'')=$2`, codex, user).Scan(&id, &sealed.Ciphertext, &sealed.KeyID, &v.generation, &v.source, &v.set, &v.updater); err != nil {
 		e.t.Fatal(err)
 	}
-	raw, err := e.config.Keys.Open(sealed, secrets.Binding{OrganizationID: e.org, OwnerUserID: owner, Kind: secrets.VendorCredential, EntityID: id})
+	raw, err := e.config.Keys.Open(sealed, secrets.Binding{OrganizationID: e.org, OwnerUserID: user, Kind: secrets.VendorCredential, EntityID: id})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -44,9 +52,24 @@ func (e *env) credential() stored {
 	return v
 }
 
-func (e *env) setCodex(user string, scope pb.CredentialScope, value string) {
+func (e *env) setCodex(user, value string) {
 	e.t.Helper()
-	call(e.t, e.as(user).creds.SetVendorCredential, &pb.SetVendorCredentialRequest{OrganizationId: e.org, Scope: scope, Vendor: codex, Kind: 3, Value: []byte(value)})
+	call(e.t, e.as(user).creds.SetVendorCredential, &pb.SetVendorCredentialRequest{OrganizationId: e.org, Scope: userScope, Vendor: codex, Kind: codexAuthJSON, Value: []byte(value)})
+}
+
+// seedLegacyCodex represents a row saved before Codex sign-in became user-only.
+func (e *env) seedLegacyCodex() string {
+	e.t.Helper()
+	id := dbtest.ID(e.t)
+	sealed := e.config.Keys.Seal([]byte(token("legacy")), secrets.Binding{OrganizationID: e.org, Kind: secrets.VendorCredential, EntityID: id})
+	e.exec(`INSERT INTO vendor_credentials (vendor_credential_id,organization_id,scope,vendor,kind,ciphertext,key_id,updated_by_user_id)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, id, e.org, organizationScope, codex, codexAuthJSON, sealed.Ciphertext, sealed.KeyID, bob)
+	return id
+}
+
+func (e *env) ciphertext(id string) string {
+	e.t.Helper()
+	return scalar[string](e, "SELECT encode(ciphertext,'hex') FROM vendor_credentials WHERE vendor_credential_id=$1", id)
 }
 
 func codexSession(r *pb.CreateSessionRequest) { r.Vendor = codex }
@@ -56,13 +79,124 @@ func token(name string) string { return fmt.Sprintf(`{"tokens":"canary-token-%s"
 // refresh changes the file in the guest and reports it, like Codex does.
 func (m manual) refresh(value string) {
 	m.g.SetFile(authFile, []byte(value))
-	m.g.EmitStdoutOnly(m.x, &pb.BridgeEvent{Event: &pb.BridgeEvent_CredentialUpdate{CredentialUpdate: &pb.CredentialUpdate{Kind: 3, Revision: 1}}})
+	m.reportRefresh()
+}
+
+func (m manual) reportRefresh() {
+	m.g.EmitStdoutOnly(m.x, &pb.BridgeEvent{Event: &pb.BridgeEvent_CredentialUpdate{CredentialUpdate: &pb.CredentialUpdate{Kind: codexAuthJSON, Revision: 1}}})
+}
+
+func TestLegacyOrganizationCredential(t *testing.T) {
+	e := newEnv(t).setup()
+	set := func(kind pb.VendorCredentialKind, value string) *pb.SetVendorCredentialRequest {
+		return &pb.SetVendorCredentialRequest{OrganizationId: e.org, Scope: organizationScope, Vendor: codex, Kind: kind, Value: []byte(value)}
+	}
+	const apiKeyKind = pb.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_API_KEY
+	fails(t, connect.CodeInvalidArgument, e.as(bob).creds.SetVendorCredential, set(codexAuthJSON, token("rejected")))
+	fails(t, connect.CodePermissionDenied, e.as(carol).creds.SetVendorCredential, set(codexAuthJSON, token("rejected")))
+	if scalar[int](e, "SELECT count(*) FROM vendor_credentials WHERE vendor=$1", codex) != 0 {
+		t.Fatal("a rejected write created a Codex credential")
+	}
+
+	legacy := e.seedLegacyCodex()
+	// Guidance also applies when the obsolete value is no longer decryptable.
+	e.exec("UPDATE vendor_credentials SET key_id='unavailable' WHERE vendor_credential_id=$1", legacy)
+	e.restart()
+	req := e.creation("hi", codexSession)
+	before := len(e.fake.Calls())
+	msg := fails(t, connect.CodeFailedPrecondition, e.as(carol).CreateSession, req)
+	if !strings.Contains(msg, "organization Codex auth.json credential is no longer used") || !strings.Contains(msg, "Add your own Codex credential") {
+		t.Fatal(msg)
+	}
+	calls := e.fake.Calls()[before:]
+	if len(calls) != 1 || calls[0].RPC != "GetOrganization" || calls[0].User != carol || e.count("session_creation_intents") != 0 || e.count("sessions") != 0 {
+		t.Fatal("a rejected session went beyond the membership check", calls)
+	}
+
+	list := call(t, e.as(bob).creds.ListVendorCredentials, &pb.ListVendorCredentialsRequest{OrganizationId: e.org}).Credentials
+	if !slices.ContainsFunc(list, func(c *pb.VendorCredential) bool {
+		return c.VendorCredentialId == legacy && c.Kind == codexAuthJSON
+	}) {
+		t.Fatal("legacy credential missing from the list", list)
+	}
+	replaced := call(t, e.as(bob).creds.SetVendorCredential, set(apiKeyKind, apiKey)).Credential
+	if replaced.VendorCredentialId != legacy || replaced.Kind != apiKeyKind {
+		t.Fatal("API key did not replace the legacy row", replaced)
+	}
+	c := e.manual()
+	call(t, e.as(carol).CreateSession, req)
+	if m := e.next(c); m.x.Env["SANDCREW_VENDOR_CREDENTIAL"] != apiKey || m.g.File(authFile) != nil {
+		t.Fatal("organization API key was not used")
+	}
+	remove := &pb.DeleteVendorCredentialRequest{OrganizationId: e.org, VendorCredentialId: legacy}
+	call(t, e.as(bob).creds.DeleteVendorCredential, remove)
+	remove.VendorCredentialId = e.seedLegacyCodex()
+	fails(t, connect.CodePermissionDenied, e.as(carol).creds.DeleteVendorCredential, remove)
+	call(t, e.as(bob).creds.DeleteVendorCredential, remove)
+	if scalar[int](e, "SELECT count(*) FROM vendor_credentials WHERE vendor=$1", codex) != 0 {
+		t.Fatal("the legacy credential was not deleted")
+	}
+}
+
+func TestLegacyOrganizationCredentialBridge(t *testing.T) {
+	e := newEnv(t).setup()
+	c := e.manual()
+	legacy := e.seedLegacyCodex()
+	ciphertext := e.ciphertext(legacy)
+	e.setCodex(carol, token("personal"))
+	active := e.create(carol, "hi", codexSession)
+	m := e.next(c)
+	boot(m.g, m.x)
+	m.emit(accepted(m.g.TakeInput(t.Context()).InputId), activity(working), turnEnded(), activity(idle))
+	e.reach(active.SessionId, waiting)
+	e.fake.Auto(false, true, true)
+	pending := e.create(carol, "hi", codexSession)
+	g := e.guest(pending.SessionId)
+
+	// Restore the bindings that these two sessions would have had before the policy change.
+	e.stop()
+	e.exec("UPDATE sessions SET vendor_credential_id=$1 WHERE session_id IN ($2,$3)", legacy, active.SessionId, pending.SessionId)
+	e.start()
+	g.SetState(devRunning)
+	if reason := e.reason(pending.SessionId); reason != pb.SessionEndReason_SESSION_END_REASON_START_FAILED {
+		t.Fatal(reason)
+	}
+	for _, call := range e.fake.Calls("WriteDevSessionFile", "ExecDevSession") {
+		if call.Dev == g.ID() {
+			t.Fatal("the queued legacy session provisioned the guest", call.RPC)
+		}
+	}
+	// Confirm the restarted collector is attached and past any recovery reads.
+	last := m.emit(says("collector attached"))
+	e.eventually("legacy session event", func() bool { return e.sequence(active.SessionId) == int(last.Sequence) })
+	reads := len(e.fake.Calls("ReadDevSessionFile"))
+	m.reportRefresh()
+	e.eventually("the skipped legacy refresh", func() bool { return len(e.logs.records("credential_update_skipped")) == 1 })
+	if r := e.logs.records("credential_update_skipped")[0]; r["reason"] != "ORGANIZATION_CREDENTIAL" || r["session_id"] != active.SessionId {
+		t.Fatal(r)
+	}
+	if len(e.fake.Calls("ReadDevSessionFile")) != reads || e.ciphertext(legacy) != ciphertext || e.metric("credential_update_failures") != 0 {
+		t.Fatal("the skipped refresh touched the file or row, or counted a failure")
+	}
+	e.pause(active.SessionId)
+	m.g.Forget(m.x)
+	call(t, e.as(carol).SendMessage, e.message(active, "continue"))
+	next := e.next(c)
+	if next.g != m.g || next.x.ID == m.x.ID || string(next.g.File(authFile)) != token("personal") {
+		t.Fatal("resume did not keep the existing guest credential")
+	}
+	boot(next.g, next.x)
+	if in := next.g.TakeInput(t.Context()); in.GetPrompt().GetText() != "continue" {
+		t.Fatal("the resumed bridge did not receive the message")
+	}
 }
 
 func TestCredentialRefresh(t *testing.T) {
 	e := newEnv(t).setup()
 	c := e.manual()
-	e.setCodex(bob, 1, token("user-1"))
+	legacy := e.seedLegacyCodex()
+	ciphertext := e.ciphertext(legacy)
+	e.setCodex(alice, token("user-1"))
 	old := e.create(alice, "hi", codexSession)
 	a := e.next(c)
 	if string(a.g.File(authFile)) != token("user-1") || a.x.Env["SANDCREW_VENDOR_CREDENTIAL"] != "" {
@@ -71,18 +205,21 @@ func TestCredentialRefresh(t *testing.T) {
 	boot(a.g, a.x)
 	e.eventually("the start", func() bool { return e.sequence(old.SessionId) == 6 })
 	position := e.position(old.SessionId)
-	last := e.credential()
+	last := e.credential(alice)
 	for i := range 2 {
 		want := token(fmt.Sprint("refresh-", i))
 		a.refresh(want)
-		e.eventually("the refresh", func() bool { return e.credential().value == want })
-		v := e.credential()
-		if v.generation != 1 || v.source != 2 || v.updater != bob || !v.set.After(last.set) {
+		e.eventually("the refresh", func() bool { return e.credential(alice).value == want })
+		v := e.credential(alice)
+		if v.generation != 1 || v.source != 2 || v.updater != alice || !v.set.After(last.set) {
 			t.Fatal(v)
 		}
 		last = v
 	}
-	if got := call(t, e.as(alice).creds.ListVendorCredentials, &pb.ListVendorCredentialsRequest{OrganizationId: e.org}).Credentials; got[1].UpdatedBy != pb.CredentialUpdateSource_CREDENTIAL_UPDATE_SOURCE_AGENT_REFRESH {
+	got := call(t, e.as(alice).creds.ListVendorCredentials, &pb.ListVendorCredentialsRequest{OrganizationId: e.org}).Credentials
+	if !slices.ContainsFunc(got, func(c *pb.VendorCredential) bool {
+		return c.Kind == codexAuthJSON && c.OwnerUserId == alice && c.UpdatedBy == pb.CredentialUpdateSource_CREDENTIAL_UPDATE_SOURCE_AGENT_REFRESH
+	}) {
 		t.Fatal(got)
 	}
 	// Invalid files change nothing.
@@ -90,31 +227,34 @@ func TestCredentialRefresh(t *testing.T) {
 		a.refresh(bad)
 		e.eventually("the failure", func() bool { return e.metric("credential_update_failures") == int64(i+1) })
 	}
-	if e.credential() != last {
+	if e.credential(alice) != last {
 		t.Fatal("an invalid file changed the credential")
 	}
 	// A user replaces the value, and a newer session refreshes it.
-	e.setCodex(bob, 1, token("user-2"))
+	e.setCodex(alice, token("user-2"))
 	e.create(alice, "hi", codexSession)
 	b := e.next(c)
 	boot(b.g, b.x)
 	b.refresh(token("newer"))
-	e.eventually("the refresh of the newer session", func() bool { return e.credential().value == token("newer") })
+	e.eventually("the refresh of the newer session", func() bool { return e.credential(alice).value == token("newer") })
 	a.refresh(token("stale"))
 	e.eventually("the skipped refresh", func() bool { return len(e.logs.records("credential_update_skipped")) == 1 })
-	if v := e.credential(); v.value != token("newer") || v.generation != 2 {
+	if v := e.credential(alice); v.value != token("newer") || v.generation != 2 {
 		t.Fatal(v)
 	}
 	if r := e.logs.records("credential_update_skipped")[0]; r["reason"] != "USER_REPLACED" || r["session_id"] != old.SessionId {
 		t.Fatal(r)
 	}
 	// A deleted credential does not come back.
-	id := scalar[string](e, "SELECT vendor_credential_id::text FROM vendor_credentials WHERE vendor=2")
-	call(t, e.as(bob).creds.DeleteVendorCredential, &pb.DeleteVendorCredentialRequest{OrganizationId: e.org, VendorCredentialId: id})
+	id := scalar[string](e, "SELECT vendor_credential_id::text FROM vendor_credentials WHERE vendor=$1 AND owner_user_id=$2", codex, alice)
+	call(t, e.as(alice).creds.DeleteVendorCredential, &pb.DeleteVendorCredentialRequest{OrganizationId: e.org, VendorCredentialId: id})
 	b.refresh(token("deleted"))
 	e.eventually("the skipped refresh", func() bool { return len(e.logs.records("credential_update_skipped")) == 2 })
-	if e.logs.records("credential_update_skipped")[1]["reason"] != "DELETED" || scalar[int](e, "SELECT count(*) FROM vendor_credentials WHERE vendor=2") != 0 {
+	if e.logs.records("credential_update_skipped")[1]["reason"] != "DELETED" || scalar[int](e, "SELECT count(*) FROM vendor_credentials WHERE vendor=$1 AND owner_user_id=$2", codex, alice) != 0 {
 		t.Fatal("deleted")
+	}
+	if e.ciphertext(legacy) != ciphertext {
+		t.Fatal("a personal refresh changed the legacy organization credential")
 	}
 	if e.metric("credential_update_failures") != 4 || e.position(old.SessionId) != position {
 		t.Fatal("a refresh changed the transcript or counted a skip")
@@ -129,7 +269,7 @@ func TestCredentialRefresh(t *testing.T) {
 func TestRefreshBeforeExit(t *testing.T) {
 	e := newEnv(t).setup()
 	c := e.manual()
-	e.setCodex(alice, 2, token("user"))
+	e.setCodex(alice, token("user"))
 	s := e.create(alice, "hi", codexSession)
 	m := e.next(c)
 	boot(m.g, m.x)
@@ -137,7 +277,7 @@ func TestRefreshBeforeExit(t *testing.T) {
 	m.emit(&pb.BridgeEvent{Event: &pb.BridgeEvent_AgentExited{AgentExited: &pb.AgentExited{}}})
 	m.g.Exit(m.x, 0)
 	e.reach(s.SessionId, ended)
-	if v := e.credential(); v.value != token("last") {
+	if v := e.credential(alice); v.value != token("last") {
 		t.Fatal(v)
 	}
 }
@@ -146,7 +286,7 @@ func TestRefreshBeforeExit(t *testing.T) {
 func TestConcurrentReplacement(t *testing.T) {
 	e := newEnv(t).setup()
 	c := e.manual()
-	e.setCodex(alice, 2, token("user"))
+	e.setCodex(alice, token("user"))
 	e.create(alice, "hi", codexSession)
 	m := e.next(c)
 	boot(m.g, m.x)
@@ -154,16 +294,16 @@ func TestConcurrentReplacement(t *testing.T) {
 		var group sync.WaitGroup
 		group.Go(func() { m.refresh(token(fmt.Sprint("agent-", i))) })
 		want := token(fmt.Sprint("replacement-", i))
-		e.setCodex(alice, 2, want)
+		e.setCodex(alice, want)
 		group.Wait()
-		if v := e.credential(); v.value != want {
+		if v := e.credential(alice); v.value != want {
 			t.Fatal(v.value)
 		}
 	}
 	e.eventually("every refresh", func() bool {
 		return len(e.logs.records("credential_update_skipped"))+len(e.logs.records("credential_updated")) == 20
 	})
-	if v := e.credential(); v.value != token("replacement-19") || v.source != 1 {
+	if v := e.credential(alice); v.value != token("replacement-19") || v.source != 1 {
 		t.Fatal(v)
 	}
 }
@@ -256,21 +396,11 @@ func TestReconcileEndedSession(t *testing.T) {
 	}
 }
 
-// The human who set an organization credential stays its subject after an
-// agent refreshed it and the session is gone.
+// The human who set a legacy organization credential stays its reconciliation subject.
 func TestReconcileUpdater(t *testing.T) {
 	e := newEnv(t)
-	e.settings(&pb.OrganizationSettings{AllowedRunnerProfileIds: []string{e.profile}}, "allowed_runner_profile_ids")
-	c := e.manual()
-	e.setCodex(bob, 1, token("user"))
-	s := e.create(alice, "hi", codexSession)
-	m := e.next(c)
-	boot(m.g, m.x)
-	m.refresh(token("agent"))
-	e.eventually("the refresh", func() bool { return e.credential().source == 2 })
-	call(t, e.as(alice).DeleteSession, &pb.DeleteSessionRequest{OrganizationId: e.org, SessionId: s.SessionId})
+	e.seedLegacyCodex()
 	e.stop()
-	e.exec("DELETE FROM organization_settings")
 	reconciling(e)
 	before := len(e.fake.Calls("GetOrganization"))
 	e.start()
@@ -280,7 +410,7 @@ func TestReconcileUpdater(t *testing.T) {
 			t.Fatal(c)
 		}
 	}
-	if e.credential().value != token("agent") {
+	if v := e.credential(""); v.value != token("legacy") || v.updater != bob {
 		t.Fatal("credential")
 	}
 	e.fake.SetMember(e.org, bob, 0)

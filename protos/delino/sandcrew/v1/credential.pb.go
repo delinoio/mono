@@ -249,7 +249,7 @@ type SetVendorCredentialRequest struct {
 	Scope          CredentialScope        `protobuf:"varint,2,opt,name=scope,proto3,enum=delino.sandcrew.v1.CredentialScope" json:"scope,omitempty"`
 	Vendor         AgentVendor            `protobuf:"varint,3,opt,name=vendor,proto3,enum=delino.sandcrew.v1.AgentVendor" json:"vendor,omitempty"`
 	Kind           VendorCredentialKind   `protobuf:"varint,4,opt,name=kind,proto3,enum=delino.sandcrew.v1.VendorCredentialKind" json:"kind,omitempty"`
-	// For CODEX_AUTH_JSON, the complete file content.
+	// For CODEX_AUTH_JSON, the complete file content. This kind requires USER scope.
 	Value         []byte `protobuf:"bytes,5,opt,name=value,proto3" json:"value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
