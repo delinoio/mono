@@ -10852,6 +10852,56 @@ describe("failed query refreshes", () => {
       ]);
     });
 
+    test("follows another administrator's change while the picker is untouched", async () => {
+      const mock = createMockTransport();
+      const fixture = runnerGroupFixture(mock);
+      const { client, dialog, save, findGroup } = await openGroupDialog(
+        fixture.transport,
+      );
+      const group = await findGroup();
+      expect(group.textContent).toBe(defaultGroup);
+
+      await createClient(GitHubService, mock).updateGitHubInstallation({
+        organizationId: MOCK_IDS.acme,
+        installationId: MOCK_IDS.installation,
+        githubRunnerGroupId: 7n,
+      });
+      await refetch(client);
+
+      await waitFor(() => expect(group.textContent).toBe(selectedGroup));
+      expect((save as HTMLButtonElement).disabled).toBe(false);
+      await click(save);
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+      expect(fixture.updates).toEqual([
+        expect.objectContaining({ githubRunnerGroupId: 7n }),
+      ]);
+    });
+
+    test("keeps an explicit choice when another administrator changes the group", async () => {
+      const mock = createMockTransport();
+      const fixture = runnerGroupFixture(mock);
+      const { client, dialog, save, findGroup } = await openGroupDialog(
+        fixture.transport,
+      );
+      const group = await findGroup();
+      await choose(group, selectedGroup);
+      await choose(group, defaultGroup);
+
+      await createClient(GitHubService, mock).updateGitHubInstallation({
+        organizationId: MOCK_IDS.acme,
+        installationId: MOCK_IDS.installation,
+        githubRunnerGroupId: 7n,
+      });
+      await refetch(client);
+
+      expect(group.textContent).toBe(defaultGroup);
+      await click(save);
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+      expect(fixture.updates).toEqual([
+        expect.objectContaining({ githubRunnerGroupId: 1n }),
+      ]);
+    });
+
     test("rejects a submit that races a cached list without the selected group", async () => {
       const fixture = runnerGroupFixture(createMockTransport());
       const { client, save, form, findGroup } = await openGroupDialog(

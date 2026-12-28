@@ -119,13 +119,18 @@ export function GitHubSection({
       ? undefined
       : findInstallation(availableInstallations, unlinking.installationId);
   const canUnlink = admin && currentUnlinking !== undefined;
+  // The runner group dialog receives the installation as the latest loaded
+  // list shows it, not the row snapshot taken at click time, so a group that
+  // another administrator set stays visible to an untouched picker.
+  const currentGrouping =
+    grouping === undefined
+      ? undefined
+      : findInstallation(
+          availableInstallations,
+          grouping.installation.installationId,
+        );
   const canChangeGroup =
-    admin &&
-    grouping !== undefined &&
-    findInstallation(
-      availableInstallations,
-      grouping.installation.installationId,
-    )?.state === GitHubInstallationState.ACTIVE;
+    admin && currentGrouping?.state === GitHubInstallationState.ACTIVE;
   if (unlinking !== undefined && !canUnlink) {
     setUnlinking(undefined);
   }
@@ -246,9 +251,11 @@ export function GitHubSection({
         }}
       </QueryBoundary>
       <ListPagination query={list} />
-      {canChangeGroup && grouping !== undefined ? (
+      {canChangeGroup &&
+      grouping !== undefined &&
+      currentGrouping !== undefined ? (
         <RunnerGroupDialog
-          installation={grouping.installation}
+          installation={currentGrouping}
           canSubmit={() =>
             admin &&
             currentInstallation(grouping.installation.installationId)?.state ===
@@ -325,9 +332,13 @@ function RunnerGroupDialog({
   const update = useMutation(GitHubService.method.updateGitHubInstallation, {
     onSuccess: () => invalidateServices(queryClient, GitHubService),
   });
-  const [groupId, setGroupId] = useState<string | null>(
-    String(installation.githubRunnerGroupId),
-  );
+  // `undefined` means the user has not touched the picker: it then follows the
+  // installation's current group, so a refresh that reveals another
+  // administrator's change is shown instead of being overwritten by Save. An
+  // explicit choice, or `null` after the chosen group left the list, is kept.
+  const [picked, setPicked] = useState<string | null>();
+  const groupId =
+    picked === undefined ? String(installation.githubRunnerGroupId) : picked;
   const hasFocusedPicker = useRef(false);
   const focusPicker = useCallback((field: HTMLDivElement | null) => {
     if (field === null || hasFocusedPicker.current) return;
@@ -348,7 +359,7 @@ function RunnerGroupDialog({
     groups.data !== undefined &&
     selectedGroup === undefined
   ) {
-    setGroupId(null);
+    setPicked(null);
   }
 
   return (
@@ -402,7 +413,7 @@ function RunnerGroupDialog({
               label={t("integrations.github.groupDialog.label")}
               placeholder={t("integrations.github.groupDialog.placeholder")}
               value={selectedGroup === undefined ? null : groupId}
-              onValueChange={setGroupId}
+              onValueChange={setPicked}
             >
               {data.runnerGroups.map((g) => (
                 <SelectOption
