@@ -430,6 +430,7 @@
   "profiles.form.maxQueueWaitRequired": "Insira um tempo máximo de espera na fila maior que zero.",
   "profiles.form.maxQueueWaitTooLong": "O tempo máximo de espera na fila não pode exceder 24 horas (1.440 minutos).",
   "profiles.form.warmCountRange": "Insira uma quantidade de executores pré-aquecidos entre 0 e {max}.",
+  "profiles.form.warmCountWholeNumber": "Insira um número inteiro para a quantidade de executores pré-aquecidos.",
   "common.saveChanges": "Salvar alterações",
   "profiles.title": "Perfis de executor",
   "profiles.description": "Um perfil de executor descreve um tipo de executor. Os jobs do GitHub selecionam um perfil pelo rótulo {label}; as sessões de desenvolvimento indicam o perfil pelo nome.",

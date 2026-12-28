@@ -430,6 +430,7 @@
   "profiles.form.maxQueueWaitRequired": "Geben Sie für die maximale Wartezeit in der Warteschlange einen Wert größer als null ein.",
   "profiles.form.maxQueueWaitTooLong": "Die maximale Wartezeit in der Warteschlange darf 24 Stunden (1440 Minuten) nicht überschreiten.",
   "profiles.form.warmCountRange": "Geben Sie für die Anzahl vorgehaltener Runner einen Wert von 0 bis {max} ein.",
+  "profiles.form.warmCountWholeNumber": "Geben Sie für die Anzahl vorgehaltener Runner eine ganze Zahl ein.",
   "common.saveChanges": "Änderungen speichern",
   "profiles.title": "Runner-Profile",
   "profiles.description": "Ein Runner-Profil beschreibt einen Runner-Typ. GitHub-Jobs wählen ein Profil über dessen Label {label} aus. Entwicklungssitzungen geben ein Profil namentlich an.",
