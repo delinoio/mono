@@ -83,7 +83,7 @@ func TestReplaceRetriesWhileReaderHoldsFile(t *testing.T) {
 	}
 }
 
-// A reader that never closes makes Replace fail after the budget, with a
+// A reader that never closes makes ReplaceContext fail after the budget, with a
 // transient error, and keeps the old content.
 func TestReplaceGivesUpOnStuckReader(t *testing.T) {
 	src, dst := writeFixture(t, t.TempDir())
@@ -91,7 +91,7 @@ func TestReplaceGivesUpOnStuckReader(t *testing.T) {
 	defer windows.CloseHandle(h)
 	const budget = 300 * time.Millisecond
 	start := time.Now()
-	err := Replace(src, dst, budget)
+	err := ReplaceContext(t.Context(), src, dst, budget)
 	elapsed := time.Since(start)
 	if err == nil {
 		t.Fatal("replace succeeded while a handle was open")
@@ -113,7 +113,7 @@ func TestReplaceZeroBudgetFailsAtOnce(t *testing.T) {
 	h := openHeld(t, dst)
 	defer windows.CloseHandle(h)
 	start := time.Now()
-	err := Replace(src, dst, 0)
+	err := ReplaceContext(t.Context(), src, dst, 0)
 	if err == nil || !IsTransientReplaceError(err) {
 		t.Fatalf("replace error = %v, want a transient error", err)
 	}

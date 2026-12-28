@@ -8,7 +8,7 @@
 // WriteFile sets the mode of the temporary file explicitly, before it holds
 // any data, so a process umask cannot change the result. It can sync the file
 // before the rename and remove the temporary file on every failure. On
-// Windows, Replace retries a rename that fails with access denied or a sharing
+// Windows, ReplaceContext retries a rename that fails with access denied or a sharing
 // violation for a caller-chosen time, because another program (for example an
 // antivirus scanner) can hold the destination open for a short time; Linux and
 // macOS rename once. The package does not sync the directory: a caller that
@@ -205,8 +205,8 @@ type Options struct {
 	TempPath string
 
 	// ReplaceRetryTimeout bounds the retries of the final rename on Windows
-	// (see Replace). Zero means one attempt. Replace ignores it when Replace
-	// is set.
+	// (see ReplaceContext). Zero means one attempt. WriteFile ignores it when
+	// Replace is set.
 	ReplaceRetryTimeout time.Duration
 
 	// ObserveReplace, when set, is called synchronously after every rename
@@ -218,7 +218,7 @@ type Options struct {
 	ObserveReplace func(attempt int, err error)
 
 	// Replace, when set, moves the finished temporary file src over dst
-	// instead of Replace. A caller that needs a different publication step,
+	// instead of ReplaceContext. A caller that needs a different publication step,
 	// for example one under a cross-process lock, sets it. The temporary file
 	// is removed if Replace returns an error.
 	Replace func(src, dst string) error
@@ -456,18 +456,13 @@ func tempAliasesDestination(path, tempPath string) (bool, error) {
 	return targetErr == nil && pathErr == nil && absTarget == absPath, nil
 }
 
-// Replace renames src over dst. On Linux and macOS it renames once. On
+// ReplaceContext renames src over dst. On Linux and macOS it renames once. On
 // Windows it retries a rename that fails with access denied or a sharing
 // violation every 10 milliseconds until retryTimeout has passed, then returns
 // the last error; zero means one attempt, and any other error returns at once.
-func Replace(src, dst string, retryTimeout time.Duration) error {
-	return ReplaceContext(context.Background(), src, dst, retryTimeout)
-}
-
-// ReplaceContext is Replace for a caller with a context. It checks ctx before
-// every attempt and ends the wait between attempts when ctx ends, so a rename
-// that has not happened yet never happens after the cancellation. It then
-// returns the context error.
+// It checks ctx before every attempt and ends the wait between attempts when
+// ctx ends, so a rename that has not happened yet never happens after the
+// cancellation. It then returns the context error.
 func ReplaceContext(ctx context.Context, src, dst string, retryTimeout time.Duration) error {
 	return ReplaceObserved(ctx, src, dst, retryTimeout, nil)
 }
