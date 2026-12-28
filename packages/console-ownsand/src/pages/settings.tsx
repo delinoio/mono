@@ -315,6 +315,12 @@ function useAgentPolicyForm() {
   // until the submitted draft is cleared. The ref guards a second submission
   // in the same tick, before React disables the button.
   const saving = useRef(false);
+  // A save with a blank pinned version asks the form to focus its invalid
+  // field. The ref makes the request one-shot, so a form that mounts later
+  // (a switch back to this section) does not take the focus. The counter
+  // renders the form again when a repeated attempt leaves the state as it is.
+  const focusInvalidField = useRef(false);
+  const [focusRequest, setFocusRequest] = useState(0);
   // A form that became read-only (the role lost the permission) shows the
   // saved policy, never an unsaved edit. Discard the edit, so regaining edit
   // access starts from the saved policy. A save in flight settles its own
@@ -336,6 +342,8 @@ function useAgentPolicyForm() {
     const isPin = mode === AgentVersionPolicyMode.PIN;
     if (isPin && pinnedVersion === "") {
       setMissingVersion(true);
+      focusInvalidField.current = true;
+      setFocusRequest((request) => request + 1);
       return;
     }
     saving.current = true;
@@ -361,6 +369,8 @@ function useAgentPolicyForm() {
   return {
     draft,
     editable,
+    focusInvalidField,
+    focusRequest,
     editDraft(change: PolicyDraft) {
       setDraft((draft) => ({ ...draft, ...change }));
       if (change.version !== undefined) setMissingVersion(false);
@@ -383,7 +393,15 @@ function AgentPolicy({
   const policy = useQuery(DeviceService.method.getAgentVersionPolicy, {
     organizationId,
   });
-  const { editable, editDraft, missingVersion, pending, signInError } = form;
+  const {
+    editable,
+    editDraft,
+    focusInvalidField,
+    focusRequest,
+    missingVersion,
+    pending,
+    signInError,
+  } = form;
   const current = policy.data?.policy;
   // A read-only form has no edit to show, also in the render that precedes
   // the discard in `useAgentPolicyForm`.
@@ -394,6 +412,18 @@ function AgentPolicy({
   const pinnedVersion = version.trim();
   const isPin = mode === AgentVersionPolicyMode.PIN;
   const narrowModes = useMediaQuery(NARROW_MODES_QUERY);
+
+  // A save with a blank pinned version moves the focus to the invalid field,
+  // so the message is announced with it. Only that save moves the focus, not
+  // a later render.
+  const formElement = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (!focusInvalidField.current) return;
+    focusInvalidField.current = false;
+    formElement.current
+      ?.querySelector<HTMLElement>('[aria-invalid="true"]')
+      ?.focus();
+  }, [focusInvalidField, focusRequest]);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -407,7 +437,7 @@ function AgentPolicy({
       {signInError ? <ErrorNotice error={signInError} /> : null}
       <QueryBoundary query={policy} loading={t("agentPolicy.loading")}>
         {() => (
-          <form className="form" onSubmit={submit}>
+          <form className="form" onSubmit={submit} ref={formElement}>
             <SegmentedControl
               className="mode-control"
               orientation={narrowModes ? "vertical" : "horizontal"}
