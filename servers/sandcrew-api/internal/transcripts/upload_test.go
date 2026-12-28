@@ -10,12 +10,68 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/db"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db/dbtest"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+type tailQueryKey struct{}
+
+type tailQueryRows []int64
+
+func (*tailQueryRows) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(q.SQL, "transcript_tail") {
+		return context.WithValue(ctx, tailQueryKey{}, true)
+	}
+	return ctx
+}
+
+func (r *tailQueryRows) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryEndData) {
+	if ctx.Value(tailQueryKey{}) == true && q.CommandTag.Select() {
+		*r = append(*r, q.CommandTag.RowsAffected())
+	}
+}
+
+func TestFlushReadsOneChunk(t *testing.T) {
+	ctx := t.Context()
+	d := dbtest.New(t)
+	_, id := dbtest.Session(t, d)
+	for i, size := range []int{FlushBytes/2 - 1, FlushBytes/2 - 1, 64} {
+		prefix := fmt.Sprintf(`{"sequence":"%d","inputAccepted":{"inputId":"`, i+1)
+		const suffix = `"}}`
+		line := prefix + strings.Repeat("x", size-len(prefix)-len(suffix)) + suffix
+		_, err := d.Pool.Exec(ctx, "INSERT INTO transcript_tail VALUES ($1,$2,$3,$4)", id, i+1, []byte(line), len(line))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var rows tailQueryRows
+	config := d.Pool.Config()
+	config.ConnConfig.Tracer = &rows
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	u := ChunkUploader{DB: &db.DB{Pool: pool}, Store: &memoryStore{objects: map[string][]byte{}}}
+
+	if more, err := u.Flush(ctx, id); err != nil || !more {
+		t.Fatalf("first flush got more=%t, err=%v", more, err)
+	}
+	if more, err := u.Flush(ctx, id); err != nil || more {
+		t.Fatalf("second flush got more=%t, err=%v", more, err)
+	}
+	// Each of the first two events contributes one newline to the byte cap.
+	if want := []int64{2, 1}; !slices.Equal(rows, want) {
+		t.Fatalf("tail rows sent by Postgres per flush = %v, want %v", rows, want)
+	}
+}
 
 type memoryStore struct {
 	objects    map[string][]byte
