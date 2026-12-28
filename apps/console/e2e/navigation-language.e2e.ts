@@ -68,9 +68,11 @@ describe("Compact Console navigation language", () => {
         const drawer = screen.getByRole("dialog");
         const close = drawer.getByRole("button", labels.close, { exact: true });
         if (name === "sandflow") {
-          // SandFlow puts its New button before the drawer close control.
-          await expect(drawer.getByRole("button", /^\+/)).toBeFocused();
-          await browser.keyboard.press("Tab");
+          // SandFlow puts its New button before the drawer close control. The
+          // mock library is empty, so the editor of a new workflow is already
+          // showing and New is disabled. A disabled button takes no focus, so
+          // the drawer focuses the close control directly.
+          await expect(drawer.getByRole("button", /^\+/)).toBeDisabled();
         }
         await expect(close).toBeFocused();
         // Focus can enter the drawer before it slides into the viewport.
