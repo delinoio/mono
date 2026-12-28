@@ -261,9 +261,8 @@ func TestLeaseRunDrainTimeoutDoesNotWaitForBlockedLog(t *testing.T) {
 			// The components never report that they stopped.
 			never := make(chan struct{})
 			a := &Lease{DB: database, InstanceID: "a", Logger: slog.New(slog.NewJSONHandler(w, nil)),
-				OnDrain: func() <-chan struct{} { return never },
-				// Long enough for the delete to complete in the release reserve.
-				componentDrainTimeout: 2 * time.Second, renewEvery: 20 * time.Millisecond, poll: 5 * time.Millisecond}
+				OnDrain:               func() <-chan struct{} { return never },
+				componentDrainTimeout: drainTestTimeout, releaseReserve: drainTestReserve, renewEvery: 20 * time.Millisecond, poll: 5 * time.Millisecond}
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan struct{})
 			go func() { defer close(done); a.Run(ctx) }()
@@ -271,7 +270,7 @@ func TestLeaseRunDrainTimeoutDoesNotWaitForBlockedLog(t *testing.T) {
 			waitForHeld(t, ctx, a, done)
 
 			cancel()
-			awaitLeaseEvent(t, done, "Run to return after the component drain deadline")
+			awaitDrainedShutdown(t, done, "Run to return after the component drain deadline")
 			select {
 			case <-w.reached:
 			case <-time.After(5 * time.Second):
@@ -340,9 +339,8 @@ func TestLeaseRunDrainRenewalDoesNotWaitForBlockedLog(t *testing.T) {
 				never := make(chan struct{})
 				a := &Lease{DB: database, InstanceID: "a", Logger: slog.New(slog.NewJSONHandler(io.MultiWriter(&logs, w), nil)),
 					OnDrain: func() <-chan struct{} { exec(tc.sql); return never },
-					// Long enough for the delete to complete in the release
-					// reserve. The long interval leaves the drain one renewal.
-					componentDrainTimeout: 2 * time.Second, renewEvery: time.Hour, poll: 5 * time.Millisecond}
+					// The long interval leaves the drain one renewal.
+					componentDrainTimeout: drainTestTimeout, releaseReserve: drainTestReserve, renewEvery: time.Hour, poll: 5 * time.Millisecond}
 				ctx, cancel := context.WithCancel(t.Context())
 				done := make(chan struct{})
 				go func() { defer close(done); a.Run(ctx) }()
@@ -350,7 +348,7 @@ func TestLeaseRunDrainRenewalDoesNotWaitForBlockedLog(t *testing.T) {
 				waitForHeld(t, ctx, a, done)
 
 				cancel()
-				awaitLeaseEvent(t, done, "Run to return at the shutdown deadline")
+				awaitDrainedShutdown(t, done, "Run to return at the shutdown deadline")
 				select {
 				case <-w.reached:
 				case <-time.After(5 * time.Second):
