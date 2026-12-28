@@ -13,7 +13,8 @@ const nodeSource =
   header +
   'import { readFileSync } from "node:fs";\nexport { readFileSync };\n';
 const success = { status: 0, stdout: "sandrun-sdk: lint passed\n", stderr: "" };
-const nodeDiagnostic = "runtime sources must not import node: modules";
+const nodeDiagnostic =
+  "runtime sources must not import Node.js built-in modules";
 const serverDiagnostic = "the SDK must not import from servers/";
 const testSuffixDiagnostic =
   "Rstest does not run this test suffix; rename the file to use the .test.ts suffix";
@@ -42,6 +43,7 @@ describe("sandrun-sdk lint module specifiers", () => {
   test.each([
     'import fs from "node:fs";',
     'import "node:fs";',
+    'import "node:unknown";',
     'export { readFile } from "node:fs";',
     'type Stats = import("node:fs").Stats;',
     'import fs = require("node:fs");',
@@ -62,6 +64,20 @@ describe("sandrun-sdk lint module specifiers", () => {
       stderr: `imports.ts: ${nodeDiagnostic}\n`,
     });
   });
+
+  test.each(["fs", "fs/promises", "child_process"])(
+    "rejects bare Node.js built-in %s only in runtime sources",
+    (specifier) => {
+      const source = header + `import ${JSON.stringify(specifier)};`;
+      expect(lint(source)).toEqual({
+        status: 1,
+        stdout: "",
+        stderr: `imports.ts: ${nodeDiagnostic}\n`,
+      });
+      expect(lint(source, "imports.test.ts")).toEqual(success);
+      expect(lint(source, join("testing", "helper.ts"))).toEqual(success);
+    },
+  );
 
   test.each([
     "adapter.ts",
@@ -136,17 +152,31 @@ describe("sandrun-sdk lint module specifiers", () => {
     });
   });
 
+  test.each(["..\\..\\..\\servers\\fake", "../..\\../servers\\fake"])(
+    "rejects a relative server path with backslashes in %s",
+    (specifier) => {
+      const source = header + `import ${JSON.stringify(specifier)};`;
+      expect(lint(source)).toEqual({
+        status: 1,
+        stdout: "",
+        stderr: `imports.ts: ${serverDiagnostic}\n`,
+      });
+    },
+  );
+
   test.each([
     ["imports.ts", "./observers/queue.ts"],
+    ["imports.ts", ".\\local"],
     ["imports.ts", "./servers/local"],
     ["imports.ts", "../../../servers/../packages/sandrun-sdk/src/local"],
     ["imports.ts", "../../../servers-other/local"],
     ["imports.ts", "servers/local"],
+    ["imports.ts", "@connectrpc/connect"],
     [join("nested", "imports.ts"), "../../../servers/fake"],
   ])("allows %s to import %s outside repository servers", (name, specifier) => {
-    expect(lint(header + `export { fake } from "${specifier}";`, name)).toEqual(
-      success,
-    );
+    const source =
+      header + `export { fake } from ${JSON.stringify(specifier)};`;
+    expect(lint(source, name)).toEqual(success);
   });
 
   test("allows local imports, import-like text and computed specifiers", () => {
