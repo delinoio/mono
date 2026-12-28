@@ -1481,8 +1481,6 @@ test("task single workspace packages declare tasks and select workspace checks",
     "protos/delino/gateway/v1/hybrid_pb.ts",
     "internal/atomicfile/atomicfile.go",
     "internal/logto/logto.go",
-    "apps/gateway/src/main.tsx",
-    "apps/gateway/rsbuild.config.ts",
     "protos/delino/gateway/v1/management.proto",
     "cmds/sandcrew-bridge/main.go",
     "cmds/sandcrew-bridge/internal/pins/pins.json",
@@ -1498,6 +1496,49 @@ test("task single workspace packages declare tasks and select workspace checks",
       assert.equal(result.go, true);
     });
   }
+});
+
+test("Gateway console files select the Go checks only when a Go job reads them", async (t) => {
+  for (const [path, go] of [
+    ["apps/gateway/console.go", true],
+    ["apps/gateway/package.json", true],
+    ["apps/gateway/src/main.tsx", false],
+    ["apps/gateway/rsbuild.config.ts", false],
+    ["apps/gateway/public/icon.svg", false],
+  ]) {
+    await t.test(path, (t) => {
+      const f = fixture(t);
+      f.write(path);
+      const base = f.commit();
+      f.write(path, "changed\n");
+      const result = plan(f.cwd, base, f.commit());
+      assert.equal(result.go, go);
+      assert.equal(result.workspace, true);
+      assert.equal(result.e2e, true);
+    });
+  }
+  const tracked = (...patterns) =>
+    execFileSync("git", ["ls-files", "-z", "--", ...patterns], {
+      cwd: root,
+      encoding: "utf8",
+    })
+      .split("\0")
+      .filter(Boolean)
+      .map((file) => [file, readFileSync(join(root, file), "utf8")]);
+  // A Go job that reads a console file must select it, and an untagged
+  // `go:embed` would make every Go job read one.
+  await t.test("files that Go tests name", () => {
+    for (const [, source] of tracked("*_test.go"))
+      for (const [, path] of source.matchAll(
+        /"(?:\.\.\/)+(apps\/gateway\/[^"]+)"/g,
+      ))
+        assert.ok(isGoInput(path), path);
+  });
+  await t.test("embedded files need the gateway_console tag", () => {
+    for (const [file, source] of tracked("apps/gateway/*.go"))
+      if (/^\/\/go:embed /m.test(source))
+        assert.match(source, /^\/\/go:build gateway_console$/m, file);
+  });
 });
 
 test("workspace glob parser rejects an empty packages block", () => {

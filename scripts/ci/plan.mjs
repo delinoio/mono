@@ -606,6 +606,23 @@ const goNativeInputs = new Set([
   "cmds/ownsand-agent/internal/imagebuild/macos_install.h",
 ]);
 
+// The Gateway console directory holds one small Go package beside its
+// TypeScript sources. The Go jobs read its `.go` files, which the suffix
+// selects, and its manifest, which a release test of the Gateway packager
+// reads. They build without the `gateway_console` tag, so they embed no
+// console file; the `workspace` jobs build the console and test the tagged
+// package. Every path of the other Gateway source directories selects the Go
+// checks.
+const gatewayConsoleDir = "apps/gateway/";
+const gatewayConsoleManifest = "apps/gateway/package.json";
+
+function isGatewayGoInput(path) {
+  return (
+    isGatewaySource(path) &&
+    (!path.startsWith(gatewayConsoleDir) || path === gatewayConsoleManifest)
+  );
+}
+
 // Go sources, module files, protobuf schema inputs and the inputs of the
 // OwnSand end-to-end suite select the repository Go checks.
 export function isGoInput(path) {
@@ -618,7 +635,7 @@ export function isGoInput(path) {
     goWorkspaceInputs.has(path) ||
     path.startsWith(ownsandSdkPackage) ||
     goMigrations.test(path) ||
-    isGatewaySource(path) ||
+    isGatewayGoInput(path) ||
     path === relayDigestVectors ||
     path === ownsandApiLauncher ||
     path.startsWith(devLauncherModules) ||
