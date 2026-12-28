@@ -78,6 +78,7 @@ function useIsCompactViewport(): boolean {
 export interface AppShellNavContextValue {
   hasSidebar: boolean;
   open: boolean;
+  sidebarCloseLabel?: string;
   setOpen: (open: boolean) => void;
   toggle: () => void;
   registerSidebar: () => () => void;
@@ -96,7 +97,14 @@ export function useAppShellNav(): AppShellNavContextValue | null {
  * custom events). Mount directly around a shared top bar and embedded product,
  * or pass `mobileNavDrawer` to `AppShell` when a top bar is present.
  */
-export function AppShellNavProvider({ children }: { children: ReactNode }) {
+export function AppShellNavProvider({
+  children,
+  sidebarCloseLabel,
+}: {
+  children: ReactNode;
+  /** Default accessible label for the close button in nested sidebar drawers. */
+  sidebarCloseLabel?: string;
+}) {
   const [sidebarCount, setSidebarCount] = useState(0);
   const [externalCount, setExternalCount] = useState(0);
   const [open, setOpen] = useState(false);
@@ -162,11 +170,12 @@ export function AppShellNavProvider({ children }: { children: ReactNode }) {
     () => ({
       hasSidebar,
       open: effectiveOpen,
+      sidebarCloseLabel,
       setOpen,
       toggle,
       registerSidebar,
     }),
-    [hasSidebar, effectiveOpen, toggle, registerSidebar],
+    [hasSidebar, effectiveOpen, sidebarCloseLabel, toggle, registerSidebar],
   );
 
   return (
@@ -456,7 +465,7 @@ export function AppSidebar({
   "aria-label": ariaLabel,
   header,
   footer,
-  closeLabel = "Close navigation menu",
+  closeLabel,
   children,
   className,
 }: AppSidebarProps) {
@@ -480,7 +489,9 @@ export function AppSidebar({
               variant={ButtonVariant.Secondary}
               size={ButtonSize.Small}
               className="dui-sidebar-drawer-close"
-              aria-label={closeLabel}
+              aria-label={
+                closeLabel ?? nav.sidebarCloseLabel ?? "Close navigation menu"
+              }
             >
               <svg
                 viewBox="0 0 16 16"

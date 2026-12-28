@@ -346,7 +346,7 @@ export function Directory({
         </AppShell>
       );
     return (
-      <AppShellNavProvider>
+      <AppShellNavProvider sidebarCloseLabel={t("closeMenu")}>
         <div className="console-product-shell">
           <ConsoleTopBar
             organizations={directory.data}
@@ -376,7 +376,7 @@ export function Directory({
     renderProduct
   ) {
     return (
-      <AppShellNavProvider>
+      <AppShellNavProvider sidebarCloseLabel={t("closeMenu")}>
         <div className="console-product-shell">
           <ConsoleTopBar
             organizations={directory.data}
