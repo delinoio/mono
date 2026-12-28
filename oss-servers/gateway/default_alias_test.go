@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -26,9 +27,10 @@ func TestDefaultAliasForModellessCalls(t *testing.T) {
 		raw, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		bodies = append(bodies, string(raw))
+		requestNumber := len(bodies)
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"id":"resp_upstream","object":"response","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2,"input_tokens":3,"output_tokens":2}}`)
+		fmt.Fprintf(w, `{"id":"resp_upstream_%d","object":"response","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2,"input_tokens":3,"output_tokens":2}}`, requestNumber)
 	}))
 	defer up.Close()
 	upstream := func() []string {
