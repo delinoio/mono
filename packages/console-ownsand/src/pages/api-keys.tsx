@@ -107,6 +107,12 @@ export function ApiKeysPage() {
     : admin
       ? selection
       : KeyScope.Personal;
+  // A scope change retires the create dialog of the previous scope. Without
+  // this reset, returning to the old scope would make `creatingScope === scope`
+  // true again and reopen the dialog without a new request.
+  if (creatingScope !== null && creatingScope !== scope) {
+    setCreatingScope(null);
+  }
   const creating = creatingScope === scope;
   const onCreatingChange = (open: boolean) =>
     setCreatingScope(open ? scope : null);
