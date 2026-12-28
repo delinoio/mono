@@ -121,7 +121,7 @@
   "inbox.intro": "入力が必要なエージェントセッションを確認できます。",
   "inbox.empty": "入力が必要なセッションはありません。",
   "console.open": "{product} をブラウザーで開く",
-  "auth.verify": "ブラウザーでこのコードを確認してください。",
+  "auth.continueInBrowser": "ブラウザーでログインを完了してください。",
   "nav.group.workspace": "ワークスペース",
   "nav.group.preferences": "環境設定",
   "shell.organization": "組織",

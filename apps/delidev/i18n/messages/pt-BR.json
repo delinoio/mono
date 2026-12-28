@@ -121,7 +121,7 @@
   "inbox.intro": "Veja as sessões de agentes que precisam da sua resposta.",
   "inbox.empty": "Nenhuma sessão precisa da sua resposta.",
   "console.open": "Abrir {product} no navegador",
-  "auth.verify": "Confirme este código no navegador.",
+  "auth.continueInBrowser": "Conclua o login no seu navegador.",
   "nav.group.workspace": "Espaço de trabalho",
   "nav.group.preferences": "Preferências",
   "shell.organization": "Organização",

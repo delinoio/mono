@@ -3054,10 +3054,16 @@ name = "native-session"
 version = "0.1.0"
 dependencies = [
  "android-native-keyring-store",
+ "base64 0.22.1",
+ "getrandom 0.4.4",
+ "httparse",
  "keyring-core",
  "security-framework",
  "security-framework-sys",
+ "sha2 0.10.9",
+ "tokio",
  "tracing",
+ "url",
  "uuid",
  "zeroize",
 ]

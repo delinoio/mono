@@ -122,6 +122,29 @@ test.each(["ios", "android", "linux"])(
   },
 );
 
+test("mobile sign-in returns from the browser without a verification code", async () => {
+  const pending = Promise.withResolvers<string>();
+  mockIPC(
+    (name, args) => {
+      if (name === "lino_status")
+        return { configured: true, sessionId: null, platform: "android" };
+      if (name === "lino_sign_in") return pending.promise;
+      if (name === "lino_rpc" && (args as Call).sessionId === "returned")
+        return home;
+    },
+    { shouldMockEvents: true },
+  );
+  render(
+    <I18nProvider initial={{ lang: "en", messages: source }}>
+      <App />
+    </I18nProvider>,
+  );
+  fireEvent.click(await screen.findByText(source["auth.signIn"]));
+  await screen.findByText(source["auth.continueInBrowser"]);
+  pending.resolve("returned");
+  await screen.findByRole("button", { name: source["nav.settings"] });
+});
+
 test("failed mobile sign-out offers a storage retry before another sign-in", async () => {
   mount(
     () => home,

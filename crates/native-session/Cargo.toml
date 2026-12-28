@@ -7,9 +7,18 @@ publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+base64 = "0.22"
+getrandom = "0.4"
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "sync", "time"] }
+url = "2"
 tracing = "0.1"
 uuid = { version = "1", features = ["v7"] }
 zeroize = "1"
+
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+httparse = "1"
+tokio = { version = "1", features = ["io-util", "net", "rt"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 security-framework = "3.7"

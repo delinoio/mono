@@ -23,7 +23,7 @@
   "auth.welcome": "Conozca a Lino",
   "auth.intro": "Guarde algo para más tarde, encuéntrelo a partir de una pista o pídale a Lino que esté pendiente de ello.",
   "auth.signIn": "Iniciar sesión con Delino",
-  "auth.code": "Compruebe este código en su navegador para completar el inicio de sesión.",
+  "auth.continueInBrowser": "Complete el inicio de sesión en su navegador.",
   "auth.signOut": "Cerrar sesión",
   "auth.disabled": "El inicio de sesión no está disponible en esta versión. Instale una versión configurada de Lino.",
   "auth.failed": "No se pudo iniciar sesión. Inténtelo de nuevo.",

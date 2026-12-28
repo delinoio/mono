@@ -48,7 +48,7 @@ permissions:
   contents: read
 env:
   DELIDEV_LOGTO_ENDPOINT: ${{ vars.LOGTO_ENDPOINT }}
-  DELIDEV_LOGTO_APP_ID: ${{ vars.DELIDEV_LOGTO_APP_ID }}
+  DELIDEV_LOGTO_APP_ID: ${{ vars.DELIDEV_LOGTO_PKCE_APP_ID || 'lz70ix7gkmhcao6q238de' }}
 jobs:
   delidev-macos:
     name: DeliDev for macOS

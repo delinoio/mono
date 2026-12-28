@@ -23,7 +23,7 @@
   "auth.welcome": "Découvrez Lino",
   "auth.intro": "Enregistrez quelque chose pour plus tard, retrouvez-le à partir d’un indice ou demandez à Lino de garder un œil dessus.",
   "auth.signIn": "Se connecter avec Delino",
-  "auth.code": "Vérifiez ce code dans votre navigateur pour finaliser la connexion.",
+  "auth.continueInBrowser": "Terminez la connexion dans votre navigateur.",
   "auth.signOut": "Se déconnecter",
   "auth.disabled": "La connexion est indisponible dans cette version. Installez une version configurée de Lino.",
   "auth.failed": "La connexion a échoué. Veuillez réessayer.",

@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract defines user authentication and identity for every project and domain in the repository. Only the [self-hosted Gateway](project-delino-gateway.md) manages installation identities locally and accepts operator-configured OIDC. Its credentials grant no access to Delino accounts or hosted services. [DeliDev](apps-delidev-foundation.md#sign-in) uses Logto device authorization for the three Sand APIs. All other project and domain contracts may add authorization rules, but they must not introduce a separate identity system. The credentials listed under [Documented exceptions](#documented-exceptions) are not an identity system for people.
+This contract defines user authentication and identity for every project and domain in the repository. Only the [self-hosted Gateway](project-delino-gateway.md) manages installation identities locally and accepts operator-configured OIDC. Its credentials grant no access to Delino accounts or hosted services. [DeliDev](apps-delidev-foundation.md#sign-in) and [Lino](apps-lino-desktop.md) use Logto authorization code with PKCE for native sign-in. All other project and domain contracts may add authorization rules, but they must not introduce a separate identity system. The credentials listed under [Documented exceptions](#documented-exceptions) are not an identity system for people.
 
 ## Identity provider
 
@@ -24,6 +24,14 @@ Every service uses [Delino Accounts](project-accounts.md) for account management
 - User-facing profile and account settings live in the Delino Accounts web app at `https://accounts.delino.io`. Other services link to it. They must not build their own account management pages.
 - Services read shared account data from the Delino Accounts API at `https://accounts.api.delino.io`. Record each consuming service in the [API server contract](servers-accounts-api-foundation.md) before it calls the API.
 - Sign-in, sign-up and sign-in method management stay in Logto, according to the identity provider rules above.
+
+## Native sign-in
+
+DeliDev and Lino use the [native app authorization code flow](https://www.rfc-editor.org/rfc/rfc8252) in the system browser. Register the exact desktop and mobile redirect URIs in each native Logto application. Logto fixes the grant type at registration. Keep the separate device-flow clients for older releases. Mobile refresh tokens are scoped to the client ID, so users sign in once after the upgrade.
+
+The Rust host generates a new random state and PKCE verifier for each attempt. It sends the S256 challenge, scopes and API resources to `/oidc/auth`. On desktop, bind to an available IPv4 loopback port only during sign-in. Logto allows a different port on the registered native loopback URI. Use the chosen port for both authorization and exchange. On mobile, the OS delivers the app-specific link to the running host. Accept one response at the registered URI with the matching state. Exchange the code at `/oidc/token` with the original redirect URI and verifier. Never pass the code, verifier or tokens to the webview.
+
+Cancel, denial, a new attempt or a ten-minute callback timeout ends the wait. Discard late responses, including an exchange that completes after sign-out. If the app exits, start a new sign-in.
 
 ## Native mobile sessions
 

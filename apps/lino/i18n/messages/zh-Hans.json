@@ -23,7 +23,7 @@
   "auth.welcome": "认识 Lino",
   "auth.intro": "保存内容以备日后查看，凭线索找回内容，或让 Lino 帮您持续关注。",
   "auth.signIn": "使用 Delino 登录",
-  "auth.code": "请在浏览器中核对此代码以完成登录。",
+  "auth.continueInBrowser": "请在浏览器中完成登录。",
   "auth.signOut": "退出登录",
   "auth.disabled": "此版本不支持登录。请安装已配置的 Lino 版本。",
   "auth.failed": "登录失败。请重试。",

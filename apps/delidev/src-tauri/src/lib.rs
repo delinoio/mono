@@ -85,6 +85,13 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building the delidev app");
     app.run(|_app, _event| {
+        #[cfg(mobile)]
+        if let tauri::RunEvent::Opened { urls, .. } = _event {
+            let auth = _app.state::<sand::Sand>();
+            for url in urls {
+                auth.login.opened(url);
+            }
+        }
         #[cfg(desktop)]
         if matches!(_event, tauri::RunEvent::Exit) {
             updater::install_on_exit(_app);

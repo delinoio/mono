@@ -115,6 +115,20 @@ test("starts at Sessions with no browser console links when sign-in is unavailab
   expect(backend.argsOf("sand_rpc")).toEqual([]);
 });
 
+test("cancel ignores a late browser sign-in", async () => {
+  const pending = Promise.withResolvers<string>();
+  const backend = new FakeBackend().on("sand_sign_in", () => pending.promise);
+  renderApp(backend);
+  fireEvent.click(await screen.findByText(source["auth.signIn"]));
+  await screen.findByText(source["auth.continueInBrowser"]);
+  expect(backend.argsOf("sand_sign_in")).toEqual([{}]);
+  fireEvent.click(screen.getByText(source["common.cancel"]));
+  await screen.findByText(source["auth.signIn"]);
+  await act(async () => pending.resolve("late"));
+  expect(screen.getByText(source["auth.signIn"])).toBeTruthy();
+  expect(backend.argsOf("sand_rpc")).toEqual([]);
+});
+
 test("pages through the caller's sessions and clears the workspace on sign-out", async () => {
   const backend = signedIn({
     ListSessions: (body) =>

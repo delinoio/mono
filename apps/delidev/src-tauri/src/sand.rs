@@ -2,12 +2,9 @@
 //! The native transport owns the Logto credentials. The bundled UI
 //! supplies a Connect procedure and its JSON message, never an API origin.
 
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use std::collections::HashMap;
 
-use native_session::{Sessions, TokenLifetime};
+use native_session::{Sessions, TokenLifetime, login};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -25,8 +22,8 @@ use crate::{
 
 type Result<T> = std::result::Result<T, CommandError>;
 
-const DEVICE_SCOPES: &str = "openid offline_access accounts:organizations accounts:billing \
-                             sandcrew:use sandrun:use ownsand:use sandflow:use";
+const SCOPES: &str = "openid offline_access accounts:organizations accounts:billing sandcrew:use \
+                      sandrun:use ownsand:use sandflow:use";
 
 /// Hosts allowed for external system-browser handoffs (checkout, invoices,
 /// GitHub App installation, and Account Center fallback).
@@ -52,7 +49,7 @@ pub enum Product {
 }
 
 impl Product {
-    fn api(self) -> &'static str {
+    const fn api(self) -> &'static str {
         match self {
             Self::Accounts => "https://accounts.api.delino.io",
             Self::SandCrew => "https://sandcrew.api.delino.io",
@@ -312,21 +309,33 @@ impl Config {
         })
     }
 
-    fn verify(&self, url: &Url) -> bool {
-        url.origin() == self.tenant.origin()
-            && url.username().is_empty()
-            && url.password().is_none()
+    fn client(&self) -> login::Client<'_> {
+        login::Client {
+            tenant: &self.tenant,
+            client_id: &self.app_id,
+            mobile_redirect: "io.delino.delidev://login/callback",
+            scope: SCOPES,
+            resources: const {
+                &[
+                    Product::Accounts.api(),
+                    Product::SandCrew.api(),
+                    Product::SandRun.api(),
+                    Product::OwnSand.api(),
+                    Product::SandFlow.api(),
+                ]
+            },
+        }
     }
 }
 
-#[derive(Deserialize)]
-struct Device {
-    device_code: Secret,
-    user_code: String,
-    verification_uri: Url,
-    verification_uri_complete: Option<Url>,
-    expires_in: u64,
-    interval: Option<u64>,
+fn login_error(error: login::Error) -> ErrorCode {
+    match error {
+        login::Error::Canceled => ErrorCode::SignInCanceled,
+        login::Error::Denied => ErrorCode::SignInDenied,
+        login::Error::Expired => ErrorCode::SignInExpired,
+        login::Error::Browser => ErrorCode::BrowserUnavailable,
+        login::Error::Failed => ErrorCode::SignInFailed,
+    }
 }
 
 #[derive(Deserialize)]
@@ -350,7 +359,7 @@ pub struct Sand {
     config: Option<Config>,
     http: Result<HttpClient>,
     session: Mutex<Sessions<AccessTokens>>,
-    attempt: Mutex<Option<Uuid>>,
+    pub(crate) login: login::Login,
 }
 
 impl Sand {
@@ -366,7 +375,7 @@ impl Sand {
             config,
             http,
             session: Mutex::new(session),
-            attempt: Mutex::default(),
+            login: login::Login::default(),
         }
     }
 
@@ -389,104 +398,33 @@ impl Sand {
         self.http()?.post_form(url, cfg!(test), fields).await
     }
 
-    async fn device(&self) -> Result<Device> {
-        let config = self.config()?;
+    async fn authorize(
+        &self,
+        open: impl FnOnce(Url) -> std::result::Result<(), login::Error>,
+    ) -> Result<Uuid> {
+        let client = self.config()?.client();
+        let authorization = self
+            .login
+            .authorize(&client, open)
+            .await
+            .map_err(login_error)?;
         let response = self
-            .form(
-                "oidc/device/auth",
-                &[
-                    ("client_id", &config.app_id),
-                    ("scope", DEVICE_SCOPES),
-                    ("resource", Product::Accounts.api()),
-                    ("resource", Product::SandCrew.api()),
-                    ("resource", Product::SandRun.api()),
-                    ("resource", Product::OwnSand.api()),
-                    ("resource", Product::SandFlow.api()),
-                ],
-            )
+            .form("oidc/token", &authorization.fields(&client))
             .await?;
         if !response.success {
             return Err(ErrorCode::SignInFailed.into());
         }
-        let device: Device = response.json()?;
-        if device.device_code.expose().is_empty()
-            || device.user_code.is_empty()
-            || !config.verify(&device.verification_uri)
-            || device
-                .verification_uri_complete
-                .as_ref()
-                .is_some_and(|url| !config.verify(url))
-            || device.expires_in == 0
-        {
+        let grant: Grant = response.json()?;
+        if grant.refresh_token.expose().is_empty() {
             return Err(ErrorCode::SignInFailed.into());
         }
-        Ok(device)
-    }
-
-    async fn poll(&self, id: Uuid, device: Device) -> Result<Uuid> {
-        let mut interval = device.interval.filter(|i| *i > 0).unwrap_or(5);
-        let deadline = Instant::now() + Duration::from_secs(device.expires_in.min(3600));
-        loop {
-            let delay = Duration::from_secs(interval);
-            if delay >= deadline.saturating_duration_since(Instant::now()) {
-                return Err(ErrorCode::SignInExpired.into());
-            }
-            tokio::time::sleep(delay).await;
-            if *self.attempt.lock().await != Some(id) {
-                return Err(ErrorCode::SignInCanceled.into());
-            }
-            if Instant::now() >= deadline {
-                return Err(ErrorCode::SignInExpired.into());
-            }
-            let response = self
-                .form(
-                    "oidc/token",
-                    &[
-                        ("client_id", &self.config()?.app_id),
-                        ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-                        ("device_code", device.device_code.expose()),
-                    ],
-                )
-                .await;
-            let response = match response {
-                // The OS can close the app's connections while the user signs
-                // in through the browser. Keep the same grant and poll
-                // interval.
-                Err(e) if e.code == ErrorCode::Unreachable => {
-                    tracing::warn!(?e.code, "retrying interrupted device authorization poll");
-                    continue;
-                }
-                Err(e) if e.code == ErrorCode::TimedOut => {
-                    interval = interval.saturating_mul(2);
-                    continue;
-                }
-                other => other?,
-            };
-            if response.success {
-                let grant: Grant = response.json()?;
-                if grant.refresh_token.expose().is_empty() {
-                    return Err(ErrorCode::SignInFailed.into());
-                }
-                let mut current = self.attempt.lock().await;
-                if *current != Some(id) {
-                    return Err(ErrorCode::SignInCanceled.into());
-                }
-                *current = None;
-                self.session
-                    .lock()
-                    .await
-                    .start(id, grant.refresh_token.into_inner())
-                    .map_err(|_| ErrorCode::StorageFailed)?;
-                return Ok(id);
-            }
-            match response.json::<Rejection>()?.error.as_str() {
-                "authorization_pending" => {}
-                "slow_down" => interval = interval.saturating_add(5),
-                "expired_token" => return Err(ErrorCode::SignInExpired.into()),
-                "access_denied" => return Err(ErrorCode::SignInDenied.into()),
-                _ => return Err(ErrorCode::SignInFailed.into()),
-            }
-        }
+        let refresh = grant.refresh_token.into_inner();
+        let mut session = self.session.lock().await;
+        let id = self.login.finish(authorization).map_err(login_error)?;
+        session
+            .start(id, refresh)
+            .map_err(|_| ErrorCode::StorageFailed)?;
+        Ok(id)
     }
 
     async fn access(&self, id: Uuid, product: Product) -> Result<Secret> {
@@ -563,36 +501,32 @@ pub async fn sand_status(sand: State<'_, Sand>) -> Result<Status> {
 }
 
 #[tauri::command]
-pub async fn sand_sign_in(
-    app: AppHandle,
-    sand: State<'_, Sand>,
-    code: tauri::ipc::Channel<String>,
-) -> Result<Uuid> {
-    let id = Uuid::now_v7();
-    *sand.attempt.lock().await = Some(id);
-    let device = sand.device().await?;
-    {
-        let current = sand.attempt.lock().await;
-        if *current != Some(id) {
-            return Err(ErrorCode::SignInCanceled.into());
-        }
-        code.send(device.user_code.clone())
-            .map_err(|_| ErrorCode::SignInCanceled)?;
-        let page = device
-            .verification_uri_complete
-            .as_ref()
-            .unwrap_or(&device.verification_uri);
-        app.opener()
-            .open_url(page.clone(), None::<&str>)
-            .map_err(|_| ErrorCode::BrowserUnavailable)?;
+pub async fn sand_sign_in(app: AppHandle, sand: State<'_, Sand>) -> Result<Uuid> {
+    let result = sand
+        .authorize(|url| {
+            app.opener()
+                .open_url(url, None::<&str>)
+                .map_err(|_| login::Error::Browser)
+        })
+        .await;
+    if let Err(error) = result {
+        tracing::warn!(reason = ?error.code, "login_failed");
     }
-    sand.poll(id, device).await
+    #[cfg(desktop)]
+    if result.is_ok() {
+        use tauri::Manager;
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }
+    result
 }
 
 #[tauri::command]
 pub async fn sand_sign_out(sand: State<'_, Sand>) -> Result<()> {
-    let mut attempt = sand.attempt.lock().await;
-    *attempt = None;
+    sand.login.cancel();
     sand.session
         .lock()
         .await
@@ -747,15 +681,8 @@ mod tests {
         );
         assert!(Config::new("http://tenant.test", "native").is_none());
         assert!(Config::new("https://tenant.test", "").is_none());
-        let config = Config::new("https://tenant.test", "native").unwrap();
-        assert!(config.verify(&Url::parse("https://tenant.test/activate").unwrap()));
-        for url in [
-            "https://tenant.test.example",
-            "https://login@tenant.test/",
-            "https://tenant.test:3000/",
-        ] {
-            assert!(!config.verify(&Url::parse(url).unwrap()));
-        }
+        assert!(Config::new("https://login@tenant.test/", "native").is_none());
+        assert!(Config::new("https://tenant.test/path", "native").is_none());
     }
 
     #[test]
@@ -785,42 +712,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn resumes_device_authorization_after_a_dropped_connection() {
-        let fixture = Fixture::with_url(|url| {
-            vec![
-                ok(
-                    json!({"verification_uri":url,"user_code":"ABCD","device_code":"device","expires_in":60,"interval":1}),
-                ),
-                // Close the first poll's connection without a response.
-                String::new(),
-                respond(400, &[], r#"{"error":"authorization_pending"}"#),
-                ok(json!({"refresh_token":"granted"})),
-            ]
-        });
-        let sand = sand(&fixture);
-        tauri::async_runtime::block_on(async {
-            let id = Uuid::now_v7();
-            *sand.attempt.lock().await = Some(id);
-            let device = sand.device().await.unwrap();
-            assert_eq!(sand.poll(id, device).await.unwrap(), id);
-            assert_eq!(sand.session.lock().await.status().unwrap(), Some(id));
-        });
-        let requests = fixture.received();
-        assert_eq!(requests.len(), 4);
-        for poll in &requests[1..] {
-            assert_eq!(poll.line, "POST /oidc/token");
-            assert!(poll.body.contains("device_code=device"));
-        }
-    }
-
+    #[cfg(desktop)]
     #[test]
     fn rotates_refresh_tokens_and_keeps_audiences_separate() {
-        let fixture = Fixture::with_url(|url| {
+        let fixture = Fixture::with_url(|_| {
             vec![
-                ok(
-                    json!({"verification_uri":url,"user_code":"ABCD","device_code":"device","expires_in":60,"interval":1}),
-                ),
                 ok(json!({"refresh_token":"first"})),
                 ok(json!({"access_token":"crew","refresh_token":"second","expires_in":300})),
                 ok(json!({"access_token":"run","expires_in":300})),
@@ -830,10 +726,53 @@ mod tests {
         });
         let sand = sand(&fixture);
         tauri::async_runtime::block_on(async {
-            let id = Uuid::now_v7();
-            *sand.attempt.lock().await = Some(id);
-            let device = sand.device().await.unwrap();
-            sand.poll(id, device).await.unwrap();
+            let sign_in = sand.authorize(|url| {
+                let state = url
+                    .query_pairs()
+                    .find(|(key, _)| key == "state")
+                    .unwrap()
+                    .1
+                    .into_owned();
+                let redirect = url
+                    .query_pairs()
+                    .find(|(key, _)| key == "redirect_uri")
+                    .unwrap()
+                    .1
+                    .into_owned();
+                assert_eq!(url.path(), "/oidc/auth");
+                assert_eq!(
+                    url.query_pairs()
+                        .filter(|(key, _)| key == "resource")
+                        .map(|(_, value)| value)
+                        .collect::<Vec<_>>(),
+                    [
+                        "https://accounts.api.delino.io",
+                        "https://sandcrew.api.delino.io",
+                        "https://sandrun.api.delino.io",
+                        "https://ownsand.api.delino.io",
+                        "https://sandflow.api.delino.io"
+                    ]
+                );
+                assert!(
+                    url.query_pairs()
+                        .any(|(key, value)| key == "scope" && value == SCOPES)
+                );
+                tauri::async_runtime::spawn(async move {
+                    reqwest::Client::builder()
+                        .no_proxy()
+                        .build()
+                        .unwrap()
+                        .get(format!("{redirect}?code=example&state={state}"))
+                        .send()
+                        .await
+                        .unwrap();
+                });
+                Ok(())
+            });
+            let id = tokio::time::timeout(std::time::Duration::from_secs(10), sign_in)
+                .await
+                .unwrap()
+                .unwrap();
             assert_eq!(
                 sand.access(Uuid::nil(), Product::SandCrew)
                     .await
@@ -862,33 +801,14 @@ mod tests {
             assert!(sand.session.lock().await.status().unwrap().is_none());
         });
         let requests = fixture.received();
-        assert_eq!(requests.len(), 6);
-        let form = url::form_urlencoded::parse(requests[0].body.as_bytes());
-        let values = |field: &str| {
-            form.filter_map(|(key, value)| (key == field).then_some(value))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            values("resource"),
-            [
-                "https://accounts.api.delino.io",
-                "https://sandcrew.api.delino.io",
-                "https://sandrun.api.delino.io",
-                "https://ownsand.api.delino.io",
-                "https://sandflow.api.delino.io",
-            ]
-        );
-        assert_eq!(
-            values("scope"),
-            [
-                "openid offline_access accounts:organizations accounts:billing sandcrew:use \
-                 sandrun:use ownsand:use sandflow:use"
-            ]
-        );
-        assert!(requests[1].body.contains("device_code=device"));
-        assert!(requests[2].body.contains("refresh_token=first"));
-        assert!(requests[3].body.contains("refresh_token=second"));
-        assert!(requests[3].body.contains("sandrun.api.delino.io"));
-        assert!(requests[4].body.contains("sandflow.api.delino.io"));
+        assert_eq!(requests.len(), 5);
+        assert_eq!(requests[0].line, "POST /oidc/token");
+        assert!(requests[0].body.contains("grant_type=authorization_code"));
+        assert!(requests[0].body.contains("code=example"));
+        assert!(requests[0].body.contains("code_verifier="));
+        assert!(requests[1].body.contains("refresh_token=first"));
+        assert!(requests[2].body.contains("refresh_token=second"));
+        assert!(requests[2].body.contains("sandrun.api.delino.io"));
+        assert!(requests[3].body.contains("sandflow.api.delino.io"));
     }
 }

@@ -121,7 +121,7 @@
   "inbox.intro": "Hier finden Sie die Agentensitzungen, die Ihre Eingabe erfordern.",
   "inbox.empty": "Keine Sitzung erfordert Ihre Eingabe.",
   "console.open": "{product} im Browser öffnen",
-  "auth.verify": "Bestätigen Sie diesen Code im Browser.",
+  "auth.continueInBrowser": "Schließen Sie die Anmeldung in Ihrem Browser ab.",
   "nav.group.workspace": "Arbeitsbereich",
   "nav.group.preferences": "Einstellungen",
   "shell.organization": "Organisation",

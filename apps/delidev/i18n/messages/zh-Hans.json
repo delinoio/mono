@@ -121,7 +121,7 @@
   "inbox.intro": "查看需要您回复的智能体会话。",
   "inbox.empty": "没有需要您回复的会话。",
   "console.open": "在浏览器中打开 {product}",
-  "auth.verify": "请在浏览器中确认此代码。",
+  "auth.continueInBrowser": "请在浏览器中完成登录。",
   "nav.group.workspace": "工作区",
   "nav.group.preferences": "偏好设置",
   "shell.organization": "组织",

@@ -121,7 +121,7 @@
   "inbox.intro": "Consultez les sessions d’agents qui nécessitent votre intervention.",
   "inbox.empty": "Aucune session ne nécessite votre intervention.",
   "console.open": "Ouvrir {product} dans le navigateur",
-  "auth.verify": "Confirmez ce code dans votre navigateur.",
+  "auth.continueInBrowser": "Terminez la connexion dans votre navigateur.",
   "nav.group.workspace": "Espace de travail",
   "nav.group.preferences": "Préférences",
   "shell.organization": "Organisation",
