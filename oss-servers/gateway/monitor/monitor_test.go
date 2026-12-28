@@ -337,6 +337,109 @@ func TestWindowLatchRetention(t *testing.T) {
 	}
 }
 
+func TestConfigurePreservesUnchangedAlertLatches(t *testing.T) {
+	t.Setenv("WEBHOOKS", fmt.Sprintf(`[{"Workspace":"tenant","Name":"ops","URL":"https://hooks.example.test","Secret":%q}]`, secret))
+	for _, mode := range []string{"record only", "webhook"} {
+		t.Run(mode, func(t *testing.T) {
+			var s State
+			rules := []Rule{
+				{Name: "annual", Kind: Budget, Threshold: 80},
+				{Name: "annual retirement", Kind: Retirement, Threshold: 7},
+				{Name: "renewal", Kind: Renewal, Threshold: 3},
+			}
+			if mode == "webhook" {
+				for i := range rules {
+					rules[i].Destination = "ops"
+					rules[i].MaxAttempts = 2
+				}
+			}
+			at := now
+			configure := func(cfg Config) {
+				t.Helper()
+				raw, err := json.Marshal(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.Execute("tenant", "monitor.configure", raw, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			configure(Config{Rules: rules})
+			w := s.Workspaces["tenant"]
+			scope := "workspace/daily/2026-12-19T00:00:00Z"
+			budgetKey := "annual:" + scope
+			end := now.Add(8 * time.Hour)
+			due := now.Add(24 * time.Hour)
+			evaluate := func() {
+				at = at.Add(time.Minute)
+				s.NotifyUntil("tenant", Budget, scope, 90, end, at)
+				s.Notify("tenant", Retirement, "fixture/model", 2, at)
+				s.NotifyDays("tenant", Renewal, "plan", due, at)
+			}
+			alerts := func() []Event {
+				t.Helper()
+				if mode == "webhook" {
+					if len(w.Alerts) != 0 {
+						t.Fatal("webhook rule also recorded an alert")
+					}
+					return deliverAll(&s, at)
+				}
+				if len(w.Deliveries) != 0 {
+					t.Fatal("record-only rule queued a delivery")
+				}
+				var events []Event
+				for _, a := range w.Alerts {
+					if a.Recorded.Equal(at) {
+						events = append(events, a.Event)
+					}
+				}
+				return events
+			}
+			expect := func(want ...Kind) {
+				t.Helper()
+				var got []Kind
+				for _, e := range alerts() {
+					got = append(got, e.Rule.Kind)
+				}
+				if !slices.Equal(got, want) {
+					t.Fatalf("events at %v = %v, want %v", at, got, want)
+				}
+			}
+			evaluate()
+			expect(Budget, Retirement, Renewal)
+
+			reordered := []Rule{rules[2], rules[0], rules[1], {Name: "outage", Kind: Incident, Threshold: 2}}
+			published := []Publication{{Provider: "fixture", Model: "model", Label: "Fixture", Fields: []PublicField{"health"}}}
+			for _, cfg := range []Config{{Rules: rules}, {Rules: reordered}, {Rules: reordered, Publish: published}} {
+				configure(cfg)
+				if len(w.Active) != 3 || len(w.Ends) != 2 || !w.Ends[budgetKey].Equal(end) ||
+					!w.Ends["renewal:plan/"+due.Format(time.DateOnly)].Equal(due) {
+					t.Fatalf("lost alert state after reconfiguration: %v, %v", w.Active, w.Ends)
+				}
+				evaluate()
+				expect()
+			}
+
+			changed := slices.Clone(rules)
+			changed[0].Threshold = 85
+			configure(Config{Rules: changed[:2]})
+			if len(w.Active) != 1 || len(w.Ends) != 0 {
+				t.Fatalf("kept state for a changed or removed rule: %v, %v", w.Active, w.Ends)
+			}
+			evaluate()
+			expect(Budget)
+
+			configure(Config{Rules: changed})
+			evaluate()
+			expect(Renewal)
+
+			s.Notify("tenant", Retirement, "fixture/model", 9, at)
+			evaluate()
+			expect(Retirement)
+		})
+	}
+}
+
 // incidentIDs returns the event IDs of the incident deliveries for a scope.
 func incidentIDs(s *State, scope string) []string {
 	var ids []string

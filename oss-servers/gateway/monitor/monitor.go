@@ -13,6 +13,7 @@ import (
 	"math"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/delinoio/mono/oss-servers/gateway/schema"
@@ -258,10 +259,7 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		if err := s.checkLabels(workspace, cfg.Publish); err != nil {
 			return nil, err
 		}
-		w := s.workspace(workspace)
-		w.Config = cfg
-		w.Active = make(map[string]bool)
-		w.Ends = nil
+		s.workspace(workspace).configure(cfg)
 		return cfg, nil
 	case "monitor.replay":
 		var req ReplayInput
@@ -281,6 +279,33 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		return nil, schema.New(errConfig, "/ID", "No held delivery of this workspace has this event ID.", "Call monitor.get and use the Event.ID of a delivery with Held set to true.")
 	}
 	return nil, errors.New("unknown action or unavailable delivery")
+}
+
+func (w *Workspace) configure(cfg Config) {
+	previous := make(map[string]Rule, len(w.Config.Rules))
+	for _, rule := range w.Config.Rules {
+		previous[rule.Name] = rule
+	}
+	unchanged := make(map[string]bool, len(cfg.Rules))
+	for _, rule := range cfg.Rules {
+		unchanged[rule.Name] = previous[rule.Name] == rule
+	}
+	keep := func(key string) bool {
+		// Rule names cannot contain colons, but scopes can.
+		name, _, ok := strings.Cut(key, ":")
+		return ok && unchanged[name]
+	}
+	for key := range w.Active {
+		if !keep(key) {
+			delete(w.Active, key)
+		}
+	}
+	for key := range w.Ends {
+		if !keep(key) {
+			delete(w.Ends, key)
+		}
+	}
+	w.Config = cfg
 }
 
 type Stats struct {

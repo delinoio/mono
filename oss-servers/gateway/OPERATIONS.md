@@ -600,6 +600,8 @@ An `incident` rule with a `Destination` raises one webhook event for each open i
 
 `monitor.configure` replaces the complete configuration. Read it first with `monitor.get`, and include the existing `Rules` and `Publish` entries that you want to keep. The examples below contain only the new rules.
 
+The gateway remembers budget, retirement, pool, credential and renewal conditions that already raised alerts when all fields of their rules stay the same, even if you reorder the rules or change other rules or publications. Changing or removing a rule clears its active alert conditions. A changed or re-added rule can raise a new alert when the condition is next evaluated. An unchanged rule can alert again after the condition clears and recurs.
+
 To record alerts without a webhook, omit `Destination` and `MaxAttempts`. The gateway makes no outbound call for such a rule. Read its alerts with `monitor.get` in `Alerts`, each with the `Event` and the `Recorded` time. The gateway keeps an alert for 30 days and at most the 1,000 newest alerts per workspace.
 
 ```sh
