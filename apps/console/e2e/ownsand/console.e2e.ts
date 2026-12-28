@@ -1369,6 +1369,23 @@ describe("agent version policy", () => {
   });
 });
 
+describe("agent version policy validation", () => {
+  test("moves the focus to the pinned version after a save without one", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/acme/ownsand/settings");
+
+    await screen.getByRole("radio", "Pin a version").tap();
+    const version = screen.getByRole("textbox", "Pinned version");
+    await expect(version).not.toBeFocused();
+    await screen.getByRole("button", "Save policy").tap();
+    await expect(version).toHaveAttribute("aria-invalid", "true");
+    await expect(version).toBeFocused();
+    await app.screenshot("agent-policy-version-required-focused");
+  });
+});
+
 const heldInvitation = test.extend<{ holdInvitation(): Promise<void> }>({
   holdInvitation: async ({ app, browser, screen }, use) => {
     await use(async () => {

@@ -143,6 +143,35 @@ describe("device removal after an organization role refresh", () => {
   );
 
   deviceTest(
+    "shows the saved agent policy when demotion makes the policy form read-only",
+    async ({ app, screen, removal }) => {
+      await removal.openDetail();
+      await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+      const pin = screen.getByRole("radio", "Pin a version");
+      const follow = screen.getByRole("radio", "Follow the default version");
+      await expect(follow).toHaveAttribute("aria-checked", "true");
+      await pin.tap();
+      const version = screen.getByLabel("Pinned version");
+      await version.fill("9.9.9");
+      await expect(version).toHaveValue("9.9.9");
+
+      await removal.refreshRole(Role.MEMBER);
+      await expect(screen.getByText("· Member")).toBeVisible();
+      await expect(follow).toHaveAttribute("aria-checked", "true");
+      await expect(follow).toBeDisabled();
+      await expect(version).toHaveCount(0);
+      await app.screenshot("agent-policy-read-only-after-demotion");
+
+      await removal.refreshRole(Role.ADMIN);
+      await expect(screen.getByRole("button", "Save policy")).toBeVisible();
+      await expect(follow).toHaveAttribute("aria-checked", "true");
+      await expect(follow).toBeEnabled();
+      await expect(version).toHaveCount(0);
+      await app.screenshot("agent-policy-editable-after-promotion");
+    },
+  );
+
+  deviceTest(
     "keeps the confirmation open when the refreshed role can remove devices",
     async ({ browser, screen, removal }) => {
       await removal.open();
