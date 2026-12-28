@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, rs, test } from "@rstest/core";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { lazy, Suspense } from "react";
 import messages from "../i18n/messages/en.json";
 import { I18nProvider } from "./i18n.ts";
@@ -22,20 +28,24 @@ test("keeps the navigation and offers a retry when a product download fails", as
     return Promise.reject(error);
   });
 
-  render(
-    <I18nProvider initial={{ lang: "en", messages }}>
-      <nav aria-label="Console">navigation</nav>
-      <ProductBoundary product="sandflow">
-        <Suspense fallback={null}>
-          <Product />
-        </Suspense>
-      </ProductBoundary>
-    </I18nProvider>,
-  );
+  // An async act returns after React handled the rejected import, so no query
+  // has a time limit. In development React builds the component stack of the
+  // error, and the first stack reads the source map of the test bundle. On a
+  // busy runner that takes longer than the 1 s limit of `findByRole`.
+  await act(async () => {
+    render(
+      <I18nProvider initial={{ lang: "en", messages }}>
+        <nav aria-label="Console">navigation</nav>
+        <ProductBoundary product="sandflow">
+          <Suspense fallback={null}>
+            <Product />
+          </Suspense>
+        </ProductBoundary>
+      </I18nProvider>,
+    );
+  });
 
-  expect((await screen.findByRole("alert")).textContent).toContain(
-    messages.failed,
-  );
+  expect(screen.getByRole("alert").textContent).toContain(messages.failed);
   expect(screen.getByRole("navigation", { name: "Console" })).toBeTruthy();
   expect(log).toHaveBeenCalledWith("product_view_failed", {
     product: "sandflow",
