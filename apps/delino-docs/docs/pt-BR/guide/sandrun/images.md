@@ -89,7 +89,7 @@ Para manter dois executores do macOS em funcionamento ao mesmo tempo, use a imag
 
 ## Atualizar uma imagem
 
-1. Crie um sandbox a partir do modelo atual com `delino ownsand sandbox create --template <template-id>`.
+1. Crie um sandbox a partir do modelo atual com `delino ownsand sandbox create --template <template-id> --idle-ttl 2h --vcpu 2 --memory 4096 --disk 20`. `--memory` é em MiB e `--disk` é em GiB.
 2. Atualize as ferramentas, salve um novo snapshot e crie um novo modelo.
 3. Altere o **ID do modelo** no perfil de executor.
 

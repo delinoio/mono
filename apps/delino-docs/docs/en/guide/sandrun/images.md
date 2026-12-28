@@ -89,7 +89,7 @@ To run two macOS runners at the same time, use the base image as the source, or 
 
 ## Update an image
 
-1. Create a sandbox from the current template with `delino ownsand sandbox create --template <template-id>`.
+1. Create a sandbox from the current template with `delino ownsand sandbox create --template <template-id> --idle-ttl 2h --vcpu 2 --memory 4096 --disk 20`. The flag `--memory` is in MiB and `--disk` is in GiB.
 2. Update the tools, save a new snapshot and create a new template.
 3. Change the **Template ID** in the runner profile.
 
