@@ -162,6 +162,95 @@ test("changes of further rates are visible", async () => {
   expect(screen.queryByText(/Cache write/)).toBeNull();
 });
 
+test.each([
+  ["0.00000000004", "0", "Cached: $0.00004", "Cached: $0.00"],
+  ["0.000000000005", "4e-11", "Cached: $0.000005", "Cached: $0.00004"],
+  [undefined, "0e-99", "Cached: —", "Cached: $0.00"],
+  [
+    "0.000000400000000000000001",
+    "0.000000400000000000000002",
+    "Cached: $0.400000000000000001",
+    "Cached: $0.400000000000000002",
+  ],
+])(
+  "compares cache rates %s and %s exactly",
+  async (before, after, oldText, newText) => {
+    openModels({
+      "model.review": [
+        {
+          ...review,
+          Current: { ...review.Current, CachedUSD: before },
+          Proposed: { ...review.Current, CachedUSD: after },
+        },
+      ],
+    });
+    const table = await screen.findByRole("region", {
+      name: "Price changes table",
+    });
+    const [, current, proposed] = within(table).getAllByRole("cell");
+    expect(current.textContent).toBe(`$1.00 / $2.70${oldText}`);
+    expect(proposed.textContent).toBe(`$1.00 / $2.70${newText}`);
+  },
+);
+
+test("equivalent decimal rates do not appear as changes", async () => {
+  openModels({
+    "model.review": [
+      {
+        ...review,
+        Current: {
+          ...review.Current,
+          CachedUSD: "0.0000000000400",
+          CacheWriteUSD: "0",
+          Tiers: [
+            { ...review.Current, AboveInput: 200000, CachedUSD: "5e-12" },
+          ],
+        },
+        Proposed: {
+          ...review.Current,
+          CachedUSD: "004.00e-11",
+          CacheWriteUSD: "0.000",
+          Tiers: [
+            {
+              ...review.Current,
+              AboveInput: 200000,
+              CachedUSD: "0.0000000000050",
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const table = await screen.findByRole("region", {
+    name: "Price changes table",
+  });
+  expect(within(table).queryByText(/^Cached|^Cache write|^Above/)).toBeNull();
+});
+
+test("a changed tier cache-write rate retains its precision", async () => {
+  const tier = { ...review.Current, AboveInput: 200000 };
+  openModels({
+    "model.review": [
+      {
+        ...review,
+        Current: {
+          ...review.Current,
+          Tiers: [{ ...tier, CacheWriteUSD: "4e-11" }],
+        },
+        Proposed: {
+          ...review.Current,
+          Tiers: [{ ...tier, CacheWriteUSD: "5e-12" }],
+        },
+      },
+    ],
+  });
+  const table = await screen.findByRole("region", {
+    name: "Price changes table",
+  });
+  within(table).getByText("Above 200,000 tokens · Cache write: $0.00004");
+  within(table).getByText("Above 200,000 tokens · Cache write: $0.000005");
+});
+
 test("a viewer sees the change without the decision", async () => {
   openModels({ "model.review": [review] }, ["view"]);
   await screen.findByText("Price changes to review");
