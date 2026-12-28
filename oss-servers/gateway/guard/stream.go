@@ -124,7 +124,7 @@ func (g *inspector) stream(raw []byte) ([]byte, error) {
 		}
 		frames = append(frames, f)
 		if obj, ok := f.data.(map[string]any); ok {
-			if err = parts.add(obj, g.inspectTools); err != nil {
+			if err = parts.add(obj, g.inspectTools, len(g.rules) > 0); err != nil {
 				return nil, err
 			}
 		} else if f.data != nil {
@@ -206,7 +206,7 @@ func index(obj map[string]any, key string, fallback int) (string, error) {
 	return strconv.Itoa(int(n)), nil
 }
 
-func (p fragments) add(obj map[string]any, inspectTools bool) error {
+func (p fragments) add(obj map[string]any, inspectTools, inspectContent bool) error {
 	// Separate parallel choices, tool calls and output items.
 	choices, _ := obj["choices"].([]any)
 	for i, v := range choices {
@@ -219,6 +219,11 @@ func (p fragments) add(obj map[string]any, inspectTools bool) error {
 		group := "chat/" + n
 		for _, key := range []string{"content", "reasoning", "reasoning_content", "refusal"} {
 			p.collect(group+"/"+key, delta, key)
+		}
+		if chunks, ok := delta["content"].([]any); ok && inspectContent {
+			if err := p.collectChatChunks(group, chunks); err != nil {
+				return err
+			}
 		}
 		audio, _ := delta["audio"].(map[string]any)
 		p.collect(group+"/audio/transcript", audio, "transcript")
@@ -280,6 +285,59 @@ func (p fragments) add(obj map[string]any, inspectTools bool) error {
 		}
 	}
 	return nil
+}
+
+func (p fragments) collectChatChunks(group string, chunks []any) error {
+	for _, chunk := range chunks {
+		obj, _ := chunk.(map[string]any)
+		thinking, _ := obj["thinking"].([]any)
+		if text(obj, "type") == "thinking" && thinking != nil {
+			for _, part := range thinking {
+				if err := p.collectChatText(group+"/reasoning_content", part); err != nil {
+					return err
+				}
+			}
+		} else if err := p.collectChatText(group+"/content", chunk); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p fragments) collectChatText(group string, chunk any) error {
+	obj, _ := chunk.(map[string]any)
+	if _, ok := obj["text"].(string); ok && text(obj, "type") == "text" {
+		p.collect(group, obj, "text")
+		return nil
+	}
+	if hasChunkText(chunk) {
+		return ErrPayload
+	}
+	return nil
+}
+
+// Unknown chunk types can carry text below another object or list.
+func hasChunkText(v any) bool {
+	switch obj := v.(type) {
+	case map[string]any:
+		for key, child := range obj {
+			if _, ok := child.(string); ok && key != "text" && key != "thinking" {
+				continue
+			}
+			if hasChunkText(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range obj {
+			if hasChunkText(child) {
+				return true
+			}
+		}
+	case string:
+		return true
+	}
+	return false
 }
 
 func (p fragments) addChatCalls(choice string, calls []any, inspectTools bool) error {
@@ -364,8 +422,8 @@ func (p fragments) call(group string, fn map[string]any) {
 // inspect every field with fully assembled tool names. Restore each native
 // name delta before encoding. Move masked text to the first fragment so that
 // downstream concatenation yields the filtered string without splitting UTF-8.
-// Tool argument and audio transcript fragments are checked only in assembled
-// form.
+// Tool arguments, audio transcripts and chat answer and reasoning content are
+// checked only in assembled form.
 func (p fragments) check(g *inspector) (func(), error) {
 	var undo []func()
 	for group, fields := range p.fields {
@@ -429,12 +487,12 @@ func (p fragments) check(g *inspector) (func(), error) {
 			}
 			fields[0].obj[fields[0].key] = value
 		}
-		if isArguments(fields[0]) || isTranscript(fields[0]) {
-			// The assembled value is already filtered as one document. A single
-			// fragment can parse as JSON or match a rule, or a text mask can
-			// split a JSON token, only because of provider chunk boundaries. Hide
-			// the fragments from the object walker and put them back before
-			// encoding.
+		chatContent := strings.HasPrefix(group, "chat/") &&
+			(strings.HasSuffix(group, "/content") || strings.HasSuffix(group, "/reasoning_content"))
+		if isArguments(fields[0]) || isTranscript(fields[0]) || chatContent {
+			// A single fragment can parse as JSON or match a rule because of
+			// provider chunk boundaries. Hide fields that have already been
+			// filtered in assembled form and put them back before encoding.
 			for _, f := range fields {
 				filtered := f.obj[f.key]
 				delete(f.obj, f.key)
