@@ -18,6 +18,7 @@ import { Button, ButtonVariant } from "delino-ui/button";
 import { RadioGroup, RadioGroupItem } from "delino-ui/radio-group";
 import { toast } from "delino-ui/toast";
 import {
+  BillingAccountRole,
   BillingMeter,
   type BillingMeterUsage,
   BillingPhase,
@@ -53,7 +54,7 @@ import {
   labels,
 } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
-import { repeatedLabels } from "../revocation.ts";
+import { distinctLabels } from "../revocation.ts";
 import { can, Permission } from "../roles.ts";
 import { enumText, type Text } from "../text.ts";
 import { useUtcMonthRollover } from "../usage-rollover.ts";
@@ -577,14 +578,26 @@ function LinkBillingDialog({
       </p>
     );
   } else {
-    const options = list.map(({ billingAccountId, name, role }) => ({
-      billingAccountId,
-      label: t("billing.linkDialog.accountOption", {
+    // Compare the text that the browser shows: it collapses runs of ASCII
+    // whitespace, so names such as "Build Corp" and "Build  Corp" look the
+    // same. Accounts accepts both names.
+    const shownLabel = (name: string, role: BillingAccountRole) =>
+      t("billing.linkDialog.accountOption", {
         name,
         role: enumText(i18n, labels.billingAccountRole, role),
-      }),
+      })
+        .replace(/[ \t\n\r\f]+/g, " ")
+        .trim();
+    const accountLabels = distinctLabels(
+      list.map(({ billingAccountId, name, role }) => ({
+        id: billingAccountId,
+        label: shownLabel(name, role),
+      })),
+    );
+    const options = list.map(({ billingAccountId }) => ({
+      billingAccountId,
+      label: accountLabels.get(billingAccountId)!,
     }));
-    const collisions = repeatedLabels(options.map(({ label }) => label));
     content = (
       <div
         ref={listRef}
@@ -630,7 +643,7 @@ function LinkBillingDialog({
               value={billingAccountId}
               data-autofocus={index === 0 ? "" : undefined}
             >
-              {collisions.has(label) ? `${label} (${billingAccountId})` : label}
+              {label}
             </RadioGroupItem>
           ))}
         </RadioGroup>
