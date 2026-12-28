@@ -36,6 +36,8 @@ import {
 const methods = WorkflowService.method;
 // ListMemory limits a query to 512 UTF-8 bytes, not characters.
 const queryByteLimit = 512;
+// SaveMemory rejects a document of more than 64 KiB of UTF-8.
+const documentByteLimit = 64 * 1024;
 
 // Adds a revision that the server confirmed to the cached history.
 function withRevision(
@@ -107,6 +109,7 @@ export function MemoryPanel({
     setConfirmDelete(false);
   const text = draft?.markdown ?? latest?.markdown ?? "";
   const revision = draft?.revision ?? latest?.revision ?? 0;
+  const tooLarge = new TextEncoder().encode(text).length > documentByteLimit;
   const refresh = useRefresh();
   const client = useQueryClient();
   const transport = useTransport();
@@ -178,6 +181,7 @@ export function MemoryPanel({
             <textarea
               autoFocus={autoFocus}
               rows={9}
+              aria-invalid={tooLarge}
               value={text}
               disabled={save.isPending}
               onChange={(e) => edit({ revision, markdown: e.target.value })}
@@ -186,9 +190,10 @@ export function MemoryPanel({
           {draft && revision !== (latest?.revision ?? 0) && (
             <p role="alert">{t("changed")}</p>
           )}
+          {tooLarge && <p role="alert">{t("memoryTooLarge")}</p>}
           <div className="row">
             <Button
-              disabled={!draft || save.isPending || !text.trim()}
+              disabled={!draft || save.isPending || !text.trim() || tooLarge}
               onClick={() => submit(text)}
             >
               {t("save")}

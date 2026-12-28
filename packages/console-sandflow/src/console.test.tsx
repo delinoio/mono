@@ -1750,6 +1750,43 @@ test("keeps the memory deletion prompt closed after its document disappears and 
   expect(screen.queryByRole("alertdialog")).toBeNull();
 });
 
+test("does not save a memory document over 64 KiB of UTF-8", async () => {
+  const saved: SaveMemoryRequest[] = [];
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: () => ({ memories: [{ revision: 1, markdown: "Notes" }] }),
+    saveMemory: (request) => {
+      saved.push(request);
+      return {};
+    },
+  });
+  await screen.findByDisplayValue("Notes");
+  const editor = screen.getByLabelText("Markdown");
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  for (const value of ["a".repeat(65536), "é".repeat(32768)]) {
+    enter("Markdown", value);
+    expect(editor.getAttribute("aria-invalid")).toBe("false");
+    expect(save.disabled).toBe(false);
+    expect(screen.queryByText(messages.memoryTooLarge)).toBeNull();
+  }
+  // The server counts bytes, so 32,769 two-byte characters are too long.
+  for (const value of ["a".repeat(65537), "é".repeat(32769)]) {
+    enter("Markdown", value);
+    expect(editor.getAttribute("aria-invalid")).toBe("true");
+    expect(save.disabled).toBe(true);
+    screen.getByText(messages.memoryTooLarge);
+    fireEvent.click(save);
+    fireEvent.submit(save.form ?? editor);
+  }
+  expect(saved).toHaveLength(0);
+  enter("Markdown", "Shorter");
+  expect(save.disabled).toBe(false);
+  expect(screen.queryByText(messages.memoryTooLarge)).toBeNull();
+  fireEvent.click(save);
+  await waitFor(() => expect(saved).toHaveLength(1));
+});
+
 test("suppresses autoFocus on compact or coarse-pointer viewports in Editor and MemoryPanel", async () => {
   stubMatchMedia((query) => query.includes("pointer: coarse"));
   mount(<Workflows />, {

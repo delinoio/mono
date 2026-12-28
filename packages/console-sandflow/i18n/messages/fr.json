@@ -39,6 +39,7 @@
   "edit": "Modifier",
   "memory": "Mémoire",
   "memoryHint": "Le gestionnaire lit ce document au début de chaque exécution. N’y incluez aucun secret.",
+  "memoryTooLarge": "Le document dépasse 65 536 octets en UTF-8. Raccourcissez-le pour l’enregistrer.",
   "history": "Historique des versions",
   "search": "Rechercher des versions",
   "searchTooLong": "La recherche dépasse 512 octets. Raccourcissez-la et relancez la recherche.",

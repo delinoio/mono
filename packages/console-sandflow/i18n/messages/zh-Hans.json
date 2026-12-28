@@ -39,6 +39,7 @@
   "edit": "编辑",
   "memory": "记忆",
   "memoryHint": "管理器在每次运行开始时会读取此文档。请勿写入机密信息。",
+  "memoryTooLarge": "文档超过 65,536 个 UTF-8 字节。请缩短后再保存。",
   "history": "修订历史",
   "search": "搜索修订记录",
   "searchTooLong": "搜索内容超过 512 字节。请缩短后重新搜索。",

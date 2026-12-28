@@ -39,6 +39,7 @@
   "edit": "Edit",
   "memory": "Memory",
   "memoryHint": "The manager reads this document at the start of each run. Keep secrets out of it.",
+  "memoryTooLarge": "The document is longer than 65,536 UTF-8 bytes. Shorten it to save it.",
   "history": "Revision history",
   "search": "Search revisions",
   "searchTooLong": "The search is longer than 512 bytes. Shorten it and search again.",

@@ -39,6 +39,7 @@
   "edit": "Editar",
   "memory": "Memoria",
   "memoryHint": "El gestor lee este documento al inicio de cada ejecución. No incluya secretos.",
+  "memoryTooLarge": "El documento supera los 65.536 bytes en UTF-8. Acórtelo para guardarlo.",
   "history": "Historial de cambios",
   "search": "Buscar revisiones",
   "searchTooLong": "La búsqueda supera los 512 bytes. Acórtela y vuelva a buscar.",
