@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
+import { X509Certificate } from "node:crypto";
 import {
   mkdirSync,
   mkdtempDisposableSync,
@@ -13,7 +14,7 @@ import { setImmediate } from "node:timers/promises";
 import { createReport, summarize } from "./qa/report.mjs";
 import { parseBashArgs, planScenarios, runScenarios } from "./qa/run.mjs";
 
-import { usageServiceClients } from "./qa/stack.mjs";
+import { configure, usageServiceClients } from "./qa/stack.mjs";
 
 test("QA grants reporting only to the clients that own each meter", () => {
   const roles = ["ownsand", "sandrun", "sandflow", "gateway"];
@@ -31,6 +32,22 @@ test("QA grants reporting only to the clients that own each meter", () => {
   assert.deepEqual(
     Array.from(seed.matchAll(/\('([a-z]+)','usage'\)/g), (match) => match[1]),
     roles,
+  );
+});
+
+test("The QA certificate names its curve so that Caddy can load it", () => {
+  using dir = mkdtempDisposableSync(resolve(tmpdir(), "qa-certificate-"));
+  configure(dir.path, 1);
+  const cert = new X509Certificate(
+    readFileSync(resolve(dir.path, "tls/cert.pem")),
+  );
+  // Caddy rejects explicit curve parameters, which the macOS system OpenSSL
+  // writes by default. Node reports the curve name for both encodings, so
+  // look for the P-256 object identifier in the encoded public key.
+  assert.ok(
+    cert.publicKey
+      .export({ type: "spki", format: "der" })
+      .includes(Buffer.from("06082a8648ce3d030107", "hex")),
   );
 });
 
