@@ -235,6 +235,27 @@ test("a submission needs the confirmation", async () => {
   expect(form.sent).toEqual([]);
 });
 
+test("a different target needs a new confirmation", async () => {
+  const stored = record({ Key: "key-a" });
+  const form = await openForm({
+    workspace: record(),
+    keys: { "key-a": stored },
+  });
+  fireEvent.click(form.field("Replace the selected policy"));
+  expect(form.field("Replace the selected policy").checked).toBe(true);
+  await form.enterKey("key-a");
+  await waitFor(() =>
+    expect(form.field("Replace the selected policy").checked).toBe(false),
+  );
+  await waitFor(() => expect(form.field("Budget (micro-USD)")).toBeTruthy());
+
+  fireEvent.submit(screen.getByRole("dialog").querySelector("form")!);
+  expect(
+    await form.dialog.findByText("Check “Replace the selected policy”."),
+  ).toBeTruthy();
+  expect(form.sent).toEqual([]);
+});
+
 test("a policy that cannot be read cannot be replaced", async () => {
   const form = await openForm({ workspace: record(), keys: {} });
   await form.enterKey("unknown");
