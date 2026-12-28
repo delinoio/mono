@@ -930,7 +930,10 @@ describe("devices", () => {
 
     await app.open(`/acme/ownsand/devices/${BUILD_BOX}`);
     await screen.getByRole("button", "Remove device").tap();
-    const dialog = screen.getByRole("alertdialog", "Remove build-box-1?");
+    const dialog = screen.getByRole(
+      "alertdialog",
+      `Remove build-box-1 (${BUILD_BOX})?`,
+    );
     await expect(dialog).toBeVisible();
     const entries = await browser.evaluate(() => {
       sessionStorage.setItem("ownsand-e2e-device-readback", "hold");
@@ -2604,12 +2607,24 @@ describe("long names", () => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await browser.setViewport({ width: 390, height: 800 });
-    // The snapshot dialog title now carries the snapshot short ID and wraps at
-    // this width, so the device dialog stands for a short title.
-    await app.open(`/orgs/${ACME}/devices/${BUILD_BOX}`);
-    await screen.getByRole("button", "Remove device").tap();
+    // The snapshot and device dialog titles carry an ID and wrap at this
+    // width, so the token dialog stands for a short title.
+    await app.open(`/orgs/${ACME}/enrollment-tokens`);
+    await screen.getByRole("button", "Create token").tap();
+    await screen.getByRole("dialog").getByRole("button", "Create token").tap();
+    const result = screen.getByRole("dialog", "Your new enrollment token");
+    await expect(result).toBeVisible();
+    const prefix = await browser.evaluate(() =>
+      document.querySelector(".secret-value")!.textContent!.slice(0, 8),
+    );
+    await result.getByRole("button", "Done").tap();
+    await expect(result).toBeHidden();
+    await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
+    await screen
+      .getByRole("button", `Revoke enrollment token ${prefix}`, { exact: true })
+      .tap();
     await expect(
-      screen.getByRole("alertdialog", "Remove build-box-1?"),
+      screen.getByRole("alertdialog", `Revoke token ${prefix}…?`),
     ).toBeVisible();
     const m = await measureDialog(browser);
     expect(m.titleHeight).toBeLessThanOrEqual(m.titleLineHeight * 1.5);
