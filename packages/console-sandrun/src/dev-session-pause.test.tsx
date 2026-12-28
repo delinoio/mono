@@ -222,6 +222,51 @@ describe("dev session pause and resume", () => {
     ]);
   });
 
+  test("keeps the pending guard after leaving and returning to the route", async () => {
+    const mock = pauseMock(RequestState.RUNNING);
+    let calls = 0;
+    let releasePause!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releasePause = resolve;
+    });
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (method.name !== "PauseDevSession") {
+          return mock.unary(method, ...args);
+        }
+        calls++;
+        await gate;
+        return mock.unary(method, ...args);
+      },
+    };
+    await renderSessions(transport);
+    const pauseButton = () =>
+      row(/own session/).getByRole("button", {
+        name: "Pause",
+      }) as HTMLButtonElement;
+    await click(pauseButton());
+    expect(calls).toBe(1);
+    expect(pauseButton().disabled).toBe(true);
+
+    // Leaving the route unmounts the page while the request is still pending.
+    await click(screen.getByRole("link", { name: "Requests" }));
+    await screen.findByRole("table", { name: "Requests" });
+    await click(screen.getByRole("link", { name: "Dev sessions" }));
+    await screen.findByRole("row", { name: /own session/ });
+    expect(pauseButton().disabled).toBe(true);
+    await click(pauseButton());
+    expect(calls).toBe(1);
+
+    await act(async () => {
+      releasePause();
+    });
+    await waitFor(() =>
+      expect(row(/own session/).getByText("Pausing")).toBeTruthy(),
+    );
+    expect(calls).toBe(1);
+  });
+
   test("shows the state after a pause on a Requests read that started earlier", async () => {
     const mock = pauseMock(RequestState.RUNNING);
     let releasePause!: () => void;
