@@ -220,7 +220,7 @@
   "invitations.dialog.roleViewer": "Visualizador: consulta saldo, uso e configurações",
   "invitations.dialog.roleAdmin": "Administrador: gerencia pagamentos e membros",
   "invitations.sent": "Convite enviado para {email}.",
-  "invitations.unconfirmed": "Não foi possível confirmar que o convite foi enviado. Se o endereço estiver na lista de convites pendentes, revogue o convite antes de convidar esse endereço novamente.",
+  "invitations.unconfirmed": "Não foi possível confirmar o envio do convite para {email}. Se o endereço estiver na lista de convites pendentes, revogue esse convite antes de convidar esse endereço novamente.",
   "organizations.title": "Organizações vinculadas",
   "organizations.description": "Esta conta de faturamento paga pelas organizações abaixo.",
   "organizations.loading": "Carregando organizações vinculadas",
