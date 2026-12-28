@@ -128,6 +128,9 @@ func (s *Server) begin(form connect.Page, service connect.Service, options conne
 		defer page.Close()
 		entry, err := page.Wait(ctx)
 		if err != nil {
+			// Close before the state changes, so that a caller that sees the end
+			// of the session also finds the page closed.
+			page.Close()
 			s.update(c, func(c *connection) {
 				c.URL, c.Instructions = "", "The gateway saved nothing. Call the first tool again to open a new page."
 				switch {

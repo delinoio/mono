@@ -740,6 +740,28 @@ func TestCancelAfterSubmission(t *testing.T) {
 	}
 }
 
+// A caller that sees the end of a session must find its page closed.
+func TestPageClosesBeforeCancelledState(t *testing.T) {
+	f := start(t, Manage, nil, "", nil)
+	var c connection
+	f.decode("connect_account", object{"service": "svc", "name": "new", "pool": "plans"}, &c)
+
+	f.server.mu.Lock() // Hold the change of the state.
+	defer f.server.mu.Unlock()
+	f.server.sessions[c.Session].cancel()
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		res, err := client.Get(c.URL)
+		if err != nil {
+			break
+		}
+		res.Body.Close()
+		if time.Now().After(end) {
+			t.Fatal("the page stays open until the state changes")
+		}
+	}
+}
+
 // A cancellation can end the context of the session after the page accepted the
 // submission and before the state changes, for example during the exchange of an
 // OpenRouter code.
