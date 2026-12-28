@@ -47,7 +47,7 @@ func (r *Runtime) PauseToMemoryState(ctx context.Context, m vmruntime.VM, stateD
 	}
 	// Like a create, the pause owns the VM until it returns: Close and Delete
 	// wait for it.
-	ctx, release, err := r.admitCreate(ctx, m.SandboxID())
+	ctx, release, err := r.creates.Admit(ctx, m.SandboxID(), errRuntimeClosed)
 	if err != nil {
 		return vmruntime.SavedStateInfo{}, err
 	}
@@ -192,7 +192,7 @@ func (r *Runtime) HasCompleteSavedState(stateDir string) (int64, bool) {
 // state directory only unlinks the file, so its disk space returns when the
 // microVM ends.
 func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spec, stateDir string) (vmruntime.VM, error) {
-	ctx, release, err := r.admitCreate(ctx, spec.SandboxID)
+	ctx, release, err := r.creates.Admit(ctx, spec.SandboxID, errRuntimeClosed)
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +406,7 @@ func (r *Runtime) stoppedSavedState(spec vmruntime.Spec, stateDir string) (int64
 // sandbox, the memory state. The pause flushed the guest, and no process writes
 // to the files.
 func (r *Runtime) SnapshotFromSavedState(ctx context.Context, spec vmruntime.Spec, stateDir, dstDir string) (vmruntime.SnapshotInfo, error) {
-	ctx, release, err := r.admitCreate(ctx, spec.SandboxID)
+	ctx, release, err := r.creates.Admit(ctx, spec.SandboxID, errRuntimeClosed)
 	if err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}

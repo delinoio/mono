@@ -63,11 +63,8 @@ type Runtime struct {
 	done   chan struct{}
 	mu     sync.Mutex
 	vms    map[string]*vm
-	// closed is set by Close, after which no create is admitted. creates
-	// holds the admitted creates that have not returned. Both are guarded by
-	// mu.
-	closed  bool
-	creates map[*inflightCreate]struct{}
+	// creates holds the admitted creates that have not returned.
+	creates vmruntime.Creates
 	// dialConsole replaces the dial of the COM1 pipe in tests, so they need no
 	// Hyper-V VM. It is nil in production, which dials the named pipe.
 	dialConsole consoleDialer
@@ -93,57 +90,6 @@ var _ vmruntime.Runtime = (*Runtime)(nil)
 
 // errRuntimeClosed is returned by a create after Close.
 var errRuntimeClosed = errors.New("hcsrt: the runtime is closed")
-
-// inflightCreate is an admitted create that has not returned.
-type inflightCreate struct {
-	sandboxID string
-	cancel    context.CancelFunc
-	// done is closed when createVM returned, after its cleanup.
-	done chan struct{}
-}
-
-// admitCreate registers a create of sandboxID. It returns errRuntimeClosed
-// after Close started. The returned context ends when the create is canceled
-// by Close or Delete, and release must run when the create returned.
-func (r *Runtime) admitCreate(ctx context.Context, sandboxID string) (context.Context, func(), error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.closed {
-		return nil, nil, errRuntimeClosed
-	}
-	cctx, cancel := context.WithCancel(ctx)
-	c := &inflightCreate{sandboxID: sandboxID, cancel: cancel, done: make(chan struct{})}
-	if r.creates == nil {
-		r.creates = map[*inflightCreate]struct{}{}
-	}
-	r.creates[c] = struct{}{}
-	return cctx, func() {
-		cancel()
-		r.mu.Lock()
-		delete(r.creates, c)
-		r.mu.Unlock()
-		close(c.done)
-	}, nil
-}
-
-// joinCreates cancels the in-flight creates of sandboxID (every create when
-// all is true) and waits until they returned through their cleanup. It does
-// not hold r.mu while it waits, because a create takes r.mu to publish and to
-// clean up.
-func (r *Runtime) joinCreates(sandboxID string, all bool) {
-	r.mu.Lock()
-	var waiting []*inflightCreate
-	for c := range r.creates {
-		if all || c.sandboxID == sandboxID {
-			c.cancel()
-			waiting = append(waiting, c)
-		}
-	}
-	r.mu.Unlock()
-	for _, c := range waiting {
-		<-c.done
-	}
-}
 
 // New returns the runtime and starts the network policy filter refresh.
 func New(opts Options) (vmruntime.Runtime, error) {
@@ -566,7 +512,7 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 	// Close and Delete cancel ctx and wait for this create to return, so the
 	// native handle and the registration of an admitted create never outlive
 	// the sweep of Close.
-	ctx, release, err := r.admitCreate(ctx, spec.SandboxID)
+	ctx, release, err := r.creates.Admit(ctx, spec.SandboxID, errRuntimeClosed)
 	if err != nil {
 		return nil, err
 	}
@@ -1469,7 +1415,7 @@ func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
 	// An admitted create of the sandbox may still hold or attach a native
 	// handle. Cancel it and wait for its cleanup first, so that this delete
 	// stops what the create owns instead of racing it.
-	r.joinCreates(sandboxID, false)
+	r.creates.Cancel(sandboxID)
 	r.mu.Lock()
 	v, ok := r.vms[sandboxID]
 	r.mu.Unlock()
@@ -1554,10 +1500,7 @@ func (r *Runtime) Running(context.Context) ([]string, error) {
 func (r *Runtime) Close() error {
 	r.stop()
 	<-r.done
-	r.mu.Lock()
-	r.closed = true
-	r.mu.Unlock()
-	r.joinCreates("", true)
+	r.creates.Close()
 	r.mu.Lock()
 	ids := make([]string, 0, len(r.vms))
 	for id := range r.vms {

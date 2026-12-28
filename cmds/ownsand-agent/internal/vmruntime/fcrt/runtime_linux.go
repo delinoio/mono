@@ -67,11 +67,8 @@ type Runtime struct {
 	logger     *slog.Logger
 	mu         sync.Mutex
 	vms        map[string]*vm
-	// closed is set by Close, after which no create is admitted. creates
-	// holds the admitted creates that have not returned. Both are guarded by
-	// mu.
-	closed  bool
-	creates map[*inflightCreate]struct{}
+	// creates holds the admitted creates that have not returned.
+	creates vmruntime.Creates
 	// host reads the process table; signalGroup kills the process group of
 	// a tracked child; stopTimeout bounds the wait for a killed process to
 	// end. Tests replace them with fixtures.
@@ -112,62 +109,6 @@ var _ vmruntime.Runtime = (*Runtime)(nil)
 
 // errRuntimeClosed is returned by a create after Close.
 var errRuntimeClosed = errors.New("fcrt: the runtime is closed")
-
-// inflightCreate is an admitted create that has not returned.
-type inflightCreate struct {
-	sandboxID string
-	cancel    context.CancelFunc
-	// done is closed when Create returned, after its cleanup.
-	done chan struct{}
-}
-
-// admitCreate registers a create of sandboxID. It returns errRuntimeClosed
-// after Close started. The returned context ends when the create is canceled
-// by Close or Delete, and release must run when the create returned.
-//
-// A create publishes its firecracker child only after the launcher returned,
-// so until the create returned, a teardown that looks at the registered VMs
-// can miss a child that is about to go live. Delete and Close therefore
-// cancel and join the admitted creates before they stop and confirm anything.
-func (r *Runtime) admitCreate(ctx context.Context, sandboxID string) (context.Context, func(), error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.closed {
-		return nil, nil, errRuntimeClosed
-	}
-	cctx, cancel := context.WithCancel(ctx)
-	c := &inflightCreate{sandboxID: sandboxID, cancel: cancel, done: make(chan struct{})}
-	if r.creates == nil {
-		r.creates = map[*inflightCreate]struct{}{}
-	}
-	r.creates[c] = struct{}{}
-	return cctx, func() {
-		cancel()
-		r.mu.Lock()
-		delete(r.creates, c)
-		r.mu.Unlock()
-		close(c.done)
-	}, nil
-}
-
-// joinCreates cancels the in-flight creates of sandboxID (every create when
-// all is true) and waits until they returned through their cleanup. It does
-// not hold r.mu while it waits, because a create takes r.mu to publish and to
-// clean up.
-func (r *Runtime) joinCreates(sandboxID string, all bool) {
-	r.mu.Lock()
-	var waiting []*inflightCreate
-	for c := range r.creates {
-		if all || c.sandboxID == sandboxID {
-			c.cancel()
-			waiting = append(waiting, c)
-		}
-	}
-	r.mu.Unlock()
-	for _, c := range waiting {
-		<-c.done
-	}
-}
 
 // New returns the runtime. It removes the tap devices and the nftables
 // table of an earlier agent process, whose VMs ended with it, and runs the
@@ -542,7 +483,7 @@ func (r *Runtime) vmDir(id string) string { return filepath.Join(r.opts.VMsDir, 
 // wait for the create to return, so the child of an admitted create never
 // outlives the teardown that removes the VM directory.
 func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM, error) {
-	ctx, release, err := r.admitCreate(ctx, spec.SandboxID)
+	ctx, release, err := r.creates.Admit(ctx, spec.SandboxID, errRuntimeClosed)
 	if err != nil {
 		return nil, err
 	}
@@ -1169,7 +1110,7 @@ func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
 	// An admitted create of the sandbox may still publish a live child. Cancel
 	// it and wait for its cleanup first, so that this delete stops and
 	// confirms what the create started instead of racing it.
-	r.joinCreates(sandboxID, false)
+	r.creates.Cancel(sandboxID)
 	r.mu.Lock()
 	v, tracked := r.vms[sandboxID]
 	r.mu.Unlock()
@@ -1389,10 +1330,7 @@ func (r *Runtime) Close() error {
 	// Admit no further create, then cancel and join the admitted ones: a
 	// create that registers its VM or publishes a child after the sweep
 	// below would outlive Close.
-	r.mu.Lock()
-	r.closed = true
-	r.mu.Unlock()
-	r.joinCreates("", true)
+	r.creates.Close()
 	r.mu.Lock()
 	ids := make([]string, 0, len(r.vms))
 	for id := range r.vms {

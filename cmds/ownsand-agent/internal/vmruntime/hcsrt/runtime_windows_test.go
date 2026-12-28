@@ -817,7 +817,7 @@ func TestDiskPreparationCancellation(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			// createVM derives its own context from ctx (admitCreate), so the
+			// createVM derives its own context from ctx (Creates.Admit), so the
 			// copy hooks cannot compare identity. They check the marker value
 			// instead, which only a context derived from this test's create
 			// context carries; cancel() of ctx still ends the derived context.

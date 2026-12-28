@@ -68,7 +68,7 @@ func (r *Runtime) pauseToMemoryState(ctx context.Context, m vmruntime.VM, stateD
 	// Like a create, the pause owns the VM until it returns: Close and Delete
 	// wait for it. Otherwise the sweep of Close could remove the disk of a VM
 	// whose state is being saved.
-	ctx, release, err := r.admitCreate(ctx, m.SandboxID())
+	ctx, release, err := r.creates.Admit(ctx, m.SandboxID(), errRuntimeClosed)
 	if err != nil {
 		return vmruntime.SavedStateInfo{}, err
 	}
@@ -245,7 +245,7 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 }
 
 func (r *Runtime) restoreFromMemoryState(ctx context.Context, spec vmruntime.Spec, stateDir string, ops vmCreateOps) (vmruntime.VM, error) {
-	ctx, release, err := r.admitCreate(ctx, spec.SandboxID)
+	ctx, release, err := r.creates.Admit(ctx, spec.SandboxID, errRuntimeClosed)
 	if err != nil {
 		return nil, err
 	}
@@ -344,7 +344,7 @@ func (r *Runtime) stoppedSavedState(spec vmruntime.Spec, stateDir string) (saved
 // Hyper-V snapshot it holds the disk only. The pause flushed the guest before
 // it saved the state, and no VM runs, so the disk is copied as it is.
 func (r *Runtime) SnapshotFromSavedState(ctx context.Context, spec vmruntime.Spec, stateDir, dstDir string) (vmruntime.SnapshotInfo, error) {
-	ctx, release, err := r.admitCreate(ctx, spec.SandboxID)
+	ctx, release, err := r.creates.Admit(ctx, spec.SandboxID, errRuntimeClosed)
 	if err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}

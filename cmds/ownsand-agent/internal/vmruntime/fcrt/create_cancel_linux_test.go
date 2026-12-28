@@ -961,10 +961,7 @@ func TestCloseWaitsForCreateHoldingUnpublishedChild(t *testing.T) {
 	// Close admits no further create once it started to tear down.
 	deadline := time.Now().Add(createResultDeadline)
 	for {
-		f.r.mu.Lock()
-		started := f.r.closed
-		f.r.mu.Unlock()
-		if started {
+		if f.r.creates.Closed() {
 			break
 		}
 		if time.Now().After(deadline) {

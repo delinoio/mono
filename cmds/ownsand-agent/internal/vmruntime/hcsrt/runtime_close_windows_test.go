@@ -200,10 +200,7 @@ func (f *closeFixture) waitClosing() {
 	f.t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		f.r.mu.Lock()
-		closed := f.r.closed
-		f.r.mu.Unlock()
-		if closed {
+		if f.r.creates.Closed() {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -336,10 +333,7 @@ func TestDeleteWaitsForCreateHeldAtCreateSystem(t *testing.T) {
 	}
 	f.requireNoVM()
 	// Delete does not fence the runtime: the next create is admitted.
-	f.r.mu.Lock()
-	closed := f.r.closed
-	f.r.mu.Unlock()
-	if closed {
+	if f.r.creates.Closed() {
 		t.Fatal("Delete fenced new creates")
 	}
 }
