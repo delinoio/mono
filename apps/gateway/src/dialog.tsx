@@ -810,22 +810,39 @@ const objectOf = (field: GuidedField): PolicyObject =>
   isList(field) ? "Access" : "Limits";
 const prettyJson = (value: unknown) => JSON.stringify(value, null, 2);
 
+/** Checks numeric limits, including amounts inside budget windows. */
+function hasUnsafeLimit(value: unknown): boolean {
+  if (typeof value === "number") return !Number.isSafeInteger(value);
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    Object.values(value).some(hasUnsafeLimit)
+  );
+}
+
 function parsePolicyObject(
   field: keyof typeof policyObjectLabels,
   json: string,
 ): Values {
+  let value: unknown;
   try {
-    const value: unknown = JSON.parse(json || "{}");
-    const record = asRecord(value);
-    if (record === value) return record;
+    value = JSON.parse(json || "{}");
   } catch {
     // Use the same localized guidance for syntax and shape errors.
   }
-  throw Error(
-    t("policyForm.enterAJsonObjectFor", {
-      label: t(policyObjectLabels[field]),
-    }),
-  );
+  const record = asRecord(value);
+  const label = t(policyObjectLabels[field]);
+  if (record !== value)
+    throw Error(t("policyForm.enterAJsonObjectFor", { label }));
+  if (field === "Limits" && hasUnsafeLimit(record)) {
+    throw Error(
+      t("policyForm.enterSafeIntegersIn", {
+        label,
+        max: String(Number.MAX_SAFE_INTEGER),
+      }),
+    );
+  }
+  return record;
 }
 
 /** The text of a guided input for a value of its policy object. */

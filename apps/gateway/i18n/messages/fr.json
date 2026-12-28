@@ -621,6 +621,7 @@
   "policyForm.checkReplaceTheSelectedPolicy": "Cochez « Remplacer la politique sélectionnée ».",
   "policyForm.enterAWholeNumberFor": "Saisissez un nombre entier pour « {field} ».",
   "policyForm.enterAJsonObjectFor": "Saisissez un objet JSON valide dans « {label} ».",
+  "policyForm.enterSafeIntegersIn": "Saisissez des nombres entiers ne dépassant pas {max} dans « {label} ».",
   "policyForm.virtualKeyIdOptionalBlank": "ID de clé virtuelle (facultatif — vide pour la politique de l’espace de travail)",
   "policyForm.leaveBlankForWorkspaceDefault": "Laissez vide pour la valeur par défaut de l’espace de travail",
   "policyForm.policyEditorMode": "Mode de l’éditeur de politique",
