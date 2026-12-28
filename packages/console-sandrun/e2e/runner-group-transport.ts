@@ -20,7 +20,18 @@ export function runnerGroupFixture(base: Transport) {
     ...base,
     async unary(method, ...args) {
       if (method.name === "UpdateGitHubInstallation") {
-        updates.push(args[3] as UpdateGitHubInstallationRequest);
+        const update = args[3] as UpdateGitHubInstallationRequest;
+        updates.push(update);
+        // Like the server, reject a group that the organization no longer has.
+        if (
+          groupIds !== undefined &&
+          !groupIds.includes(update.githubRunnerGroupId)
+        ) {
+          throw new ConnectError(
+            "invalid github_runner_group_id: the GitHub organization has no such runner group",
+            Code.InvalidArgument,
+          );
+        }
       }
       if (method.name !== "ListGitHubRunnerGroups") {
         return base.unary(method, ...args);

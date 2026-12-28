@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   createInfiniteQueryOptions,
   createQueryOptions,
@@ -331,6 +332,17 @@ function RunnerGroupDialog({
   );
   const update = useMutation(GitHubService.method.updateGitHubInstallation, {
     onSuccess: () => invalidateServices(queryClient, GitHubService),
+    onError: (error) => {
+      // The server rejects a group that no longer exists in the GitHub
+      // organization as invalid_argument. The cached group list is then stale
+      // for up to its stale time and still offers the dead group, so Save
+      // would send it again. Refresh it without waiting: the render-time
+      // check below clears the selection when the new list omits the group,
+      // and the form dialog shows the rejection meanwhile.
+      if (ConnectError.from(error).code === Code.InvalidArgument) {
+        void invalidateServices(queryClient, GitHubService);
+      }
+    },
   });
   // `undefined` means the user has not touched the picker: it then follows the
   // installation's current group, so a refresh that reveals another

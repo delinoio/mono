@@ -10902,6 +10902,49 @@ describe("failed query refreshes", () => {
       ]);
     });
 
+    test("refreshes the list and clears a group that the server rejects as missing", async () => {
+      const fixture = runnerGroupFixture(createMockTransport());
+      const { dialog, save, findGroup } = await openGroupDialog(
+        fixture.transport,
+      );
+      const group = await findGroup();
+      await choose(group, selectedGroup);
+
+      // The group vanished in GitHub, but the cached list still offers it.
+      fixture.setGroups([1n]);
+      await click(save);
+
+      expect(
+        await within(dialog).findByText(/has no such runner group/),
+      ).toBeTruthy();
+      await waitFor(() => expect(group.textContent).toBe(prompt));
+      expect((save as HTMLButtonElement).disabled).toBe(true);
+      await click(group);
+      expect(screen.queryByRole("option", { name: selectedGroup })).toBeNull();
+      await click(screen.getByRole("option", { name: defaultGroup }));
+      expect(fixture.updates).toEqual([
+        expect.objectContaining({ githubRunnerGroupId: 7n }),
+      ]);
+      await click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+
+      // Reopening inside the stale time reads the list again.
+      const reopened = within(
+        (
+          await screen.findByRole("list", { name: "GitHub installations" })
+        ).querySelector("li")!,
+      );
+      await click(
+        reopened.getByRole("button", { name: "Change runner group" }),
+      );
+      const next = await screen.findByRole("combobox", {
+        name: "Runner group",
+      });
+      await click(next);
+      expect(screen.queryByRole("option", { name: selectedGroup })).toBeNull();
+      expect(screen.getByRole("option", { name: defaultGroup })).toBeTruthy();
+    });
+
     test("rejects a submit that races a cached list without the selected group", async () => {
       const fixture = runnerGroupFixture(createMockTransport());
       const { client, save, form, findGroup } = await openGroupDialog(
