@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import {
+  createConnectQueryKey,
   useInfiniteQuery,
   useMutation,
   useQuery,
+  useTransport,
 } from "@connectrpc/connect-query";
 import {
   Action,
@@ -11,6 +13,7 @@ import {
   Status,
   WorkflowService,
   type Attempt,
+  type GetRunResponse,
   type Step,
   type Workflow,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
@@ -23,6 +26,7 @@ import {
   AlertDialogTitle,
 } from "delino-ui/alert-dialog";
 import { Button, ButtonVariant } from "delino-ui/button";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import {
@@ -292,7 +296,6 @@ export function Timeline({
   visible?: boolean;
 }) {
   const { t } = useI18n();
-  const refresh = useRefresh();
   const [confirmCancel, setConfirmCancel] = useState(false);
   const query = useQuery(
     methods.getRun,
@@ -303,7 +306,26 @@ export function Timeline({
     },
   );
   useResume(visible, query.refetch);
-  const action = useMutation(methods.intervene, { onSuccess: refresh });
+  const client = useQueryClient();
+  const transport = useTransport();
+  const action = useMutation(methods.intervene, {
+    onSuccess: async ({ run }) => {
+      // Show the run that the server acknowledged even if the following read
+      // fails, so a cancelled run does not keep its actions.
+      await client.cancelQueries();
+      if (run)
+        client.setQueryData<GetRunResponse>(
+          createConnectQueryKey({
+            schema: methods.getRun,
+            input: { runId },
+            cardinality: "finite",
+            transport,
+          }),
+          (data) => data && { ...data, run },
+        );
+      await client.invalidateQueries();
+    },
+  });
   const run = query.data?.run;
   if (!run)
     return query.isPending ? (

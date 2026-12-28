@@ -2058,3 +2058,61 @@ test("shows an integer above 2^53 in a run result exactly as stored", async () =
     "18446744073709551615",
   );
 });
+
+test("keeps an acknowledged cancellation visible when the following read fails", async () => {
+  let acknowledged = false;
+  const actions: InterveneRequest[] = [];
+  mount(<Timeline runId="run" organizationId="org" />, {
+    getRun: () => {
+      if (acknowledged) throw new ConnectError("offline", Code.Unavailable);
+      return {
+        run: {
+          runId: "run",
+          status: Status.WAITING,
+          steps: [
+            {
+              stepId: "gate",
+              kind: Kind.APPROVAL,
+              name: "Gate",
+              status: Status.WAITING,
+            },
+          ],
+        },
+      };
+    },
+    intervene: (request) => {
+      actions.push(request);
+      acknowledged = true;
+      return {
+        run: {
+          runId: "run",
+          status: Status.CANCELLED,
+          steps: [
+            {
+              stepId: "gate",
+              kind: Kind.APPROVAL,
+              name: "Gate",
+              status: Status.CANCELLED,
+            },
+          ],
+        },
+      };
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: messages.cancel }));
+  const dialog = await screen.findByRole("alertdialog");
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.cancel }),
+    );
+  });
+  await waitFor(() => expect(actions).toHaveLength(1));
+  // The read after the action failed, and its error is visible.
+  await screen.findByText(/offline/);
+  const buttons = screen.queryAllByRole("button").map((b) => b.textContent);
+  expect(buttons).not.toContain(messages.cancel);
+  expect(buttons).not.toContain(messages.approve);
+  expect(buttons).not.toContain(messages.reject);
+  expect(screen.getAllByText(messages.cancelled).length).toBeGreaterThan(0);
+  expect(screen.queryByText(messages.waiting)).toBeNull();
+});
