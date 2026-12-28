@@ -4637,6 +4637,48 @@ describe("chat view", () => {
     expect(sent[2]!.clientMessageId).not.toBe(sent[0]!.clientMessageId);
   });
 
+  test("reuses the ID of an earlier failed send after another send fails", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const sent: { clientMessageId: string; text: string }[] = [];
+    // The first two sends reach the server, but their responses are lost.
+    let lost = 2;
+    const transport: Transport = {
+      ...base,
+      async unary(method, signal, timeout, header, input, contextValues) {
+        const response = await base.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+        if (method.name === "SendMessage") {
+          sent.push(input as { clientMessageId: string; text: string });
+          if (lost > 0) {
+            lost -= 1;
+            throw new ConnectError("connection reset", Code.Unavailable);
+          }
+        }
+        return response;
+      },
+    };
+    renderConsole(chatPath, { transport });
+    const message = await screen.findByRole("textbox", { name: "Message" });
+    await type(message, "Prompt A");
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await type(message, "Prompt B");
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]!.clientMessageId).not.toBe(sent[0]!.clientMessageId);
+    await type(message, "Prompt A");
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]!.text).toBe("Prompt A");
+    expect(sent[2]!.clientMessageId).toBe(sent[0]!.clientMessageId);
+  });
+
   test("keeps a draft typed while a message is sending", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     let release: () => void = () => {};

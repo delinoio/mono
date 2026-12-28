@@ -675,11 +675,13 @@ function Composer({
   const { t } = useI18n();
   const [text, setText] = useState("");
   const [error, setError] = useState<MessageKey>();
-  // The ID of the last send that did not succeed. A retry of the same text
-  // reuses it, so the API deduplicates a message whose response was lost.
-  const unconfirmed = useRef<{ text: string; clientMessageId: string }>(
-    undefined,
-  );
+  // The IDs of the sends that did not succeed, keyed by message text. The API
+  // stores a message before the resume that can fail, so a message stays
+  // pending after its send fails, even when another message is sent next. A
+  // retry of the same text reuses its ID, so the API deduplicates a message
+  // whose response was lost; an interleaved send of another text must not
+  // make this retry start a duplicate.
+  const unconfirmed = useRef(new Map<string, string>());
   // Counts the user's edits of the field. A send that succeeds compares it to
   // the count at submission, because a new draft can repeat the sent text.
   const draftRevision = useRef(0);
@@ -701,11 +703,8 @@ function Composer({
       setError("chat.composer.error");
       return;
     }
-    const clientMessageId =
-      unconfirmed.current?.text === message
-        ? unconfirmed.current.clientMessageId
-        : uuidV7();
-    unconfirmed.current = { text: message, clientMessageId };
+    const clientMessageId = unconfirmed.current.get(message) ?? uuidV7();
+    unconfirmed.current.set(message, clientMessageId);
     const submittedRevision = draftRevision.current;
     try {
       await runSessionAction(() =>
@@ -716,7 +715,7 @@ function Composer({
           text: message,
         }),
       );
-      unconfirmed.current = undefined;
+      unconfirmed.current.delete(message);
       // The textarea stays editable while the message sends; clear only the
       // submitted draft, and keep one the user entered after submitting it.
       if (draftRevision.current === submittedRevision) setText("");
