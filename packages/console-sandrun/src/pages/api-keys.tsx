@@ -56,7 +56,13 @@ export const EXPIRY_DAYS = [30, 90, 365, 0] as const;
 const DAY_MS = 24 * 3600 * 1000;
 
 function keyNameAndPrefix(key: ApiKey) {
-  return JSON.stringify([key.name, key.displayPrefix]);
+  // Compare the name as the user sees it: the row text and the accessible
+  // names collapse runs of whitespace, so names that differ only in interior
+  // spacing look identical and need the key ID to tell them apart.
+  return JSON.stringify([
+    key.name.replace(/\s+/g, " ").trim(),
+    key.displayPrefix,
+  ]);
 }
 
 function apiKeyListOptions(
