@@ -98,10 +98,10 @@ func TestExportImportRoundTrip(t *testing.T) {
 		removeTestTree(t, restored)
 		removeTestTree(t, direct)
 	})
-	if err := fsutil.CopyTree(filepath.Join(dst, "disk"), restored); err != nil {
+	if err := fsutil.CopyTreeContext(context.Background(), filepath.Join(dst, "disk"), restored); err != nil {
 		t.Fatal(err)
 	}
-	if err := fsutil.CopyTree(filepath.Join(src, "disk"), direct); err != nil {
+	if err := fsutil.CopyTreeContext(context.Background(), filepath.Join(src, "disk"), direct); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(filepath.Join(restored, "read-only", "data")); err != nil || string(got) != data {
