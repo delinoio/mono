@@ -664,7 +664,7 @@ func (s *Service) applyExportVerification(ctx context.Context, period *lease.Per
 			if _, err := tx.Exec(ctx, "DELETE FROM snapshot_parts WHERE snapshot_id = $1", job.snapshotID); err != nil {
 				return err
 			}
-			if err := s.startCleanupJobTx(ctx, tx, job.orgID, job.partsPrefix()); err != nil {
+			if err := s.startCleanupJobTx(ctx, tx, job.orgID, job.partsPrefix(), job.snapshotID); err != nil {
 				return err
 			}
 			// A snapshot with a device keeps its original copy there.
