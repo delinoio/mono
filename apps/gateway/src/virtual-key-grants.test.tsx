@@ -14,7 +14,7 @@ function grantCells(keys: Values[]) {
       session={{ ID: "local" }}
       directory={{} as never}
       permissions={["view"]}
-      data={keys}
+      data={keys.map((key) => ({ Versions: [{ ID: "v1" }], ...key }))}
       setTab={() => {}}
       navigate={() => {}}
       open={() => {}}

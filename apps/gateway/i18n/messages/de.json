@@ -560,6 +560,7 @@
   "keys.run": "Lauf: {runID}",
   "keys.owner": "Inhaber: {owner}",
   "keys.expired": "Abgelaufen",
+  "keys.parentUnavailable": "Übergeordneter Schlüssel nicht verfügbar",
   "keys.grantsNothing": "Gibt nichts frei",
   "keys.allAliases": "Alle Aliasse",
   "keys.workspaceDefaults": "Arbeitsbereichsstandards",

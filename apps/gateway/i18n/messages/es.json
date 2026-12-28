@@ -560,6 +560,7 @@
   "keys.run": "ejecución: {runID}",
   "keys.owner": "propietario: {owner}",
   "keys.expired": "Caducada",
+  "keys.parentUnavailable": "Clave principal no disponible",
   "keys.grantsNothing": "No concede nada",
   "keys.allAliases": "Todos los alias",
   "keys.workspaceDefaults": "Valores predeterminados del espacio de trabajo",

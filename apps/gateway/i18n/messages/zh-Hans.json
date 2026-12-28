@@ -560,6 +560,7 @@
   "keys.run": "运行：{runID}",
   "keys.owner": "所有者：{owner}",
   "keys.expired": "已过期",
+  "keys.parentUnavailable": "父密钥不可用",
   "keys.grantsNothing": "未授予任何权限",
   "keys.allAliases": "所有别名",
   "keys.workspaceDefaults": "工作区默认值",
