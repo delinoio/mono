@@ -135,11 +135,23 @@ type Bridge struct {
 	modeConfigSequence acp.Sequence
 	modeConfigOptionID string
 	modeConfigValueID  string
+	modeConfigPending  int
+	modeObservations   []modeObservation
 	modeFromConfig     bool
 	configOptions      []normalize.ConfigOption
 	configSequence     acp.Sequence
 	configReady        bool
 	readOnlyReady      bool
+}
+
+// modeObservation retains MODE evidence while a set_config_option reply is
+// waiting to be projected. The reply may be applied after later ACP messages.
+type modeObservation struct {
+	sequence  acp.Sequence
+	modeID    string
+	optionID  string
+	hasOption bool
+	dedicated bool
 }
 
 // Run runs the bridge until the agent ends, the start fails or the event

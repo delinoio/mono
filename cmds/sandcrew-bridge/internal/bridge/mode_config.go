@@ -217,6 +217,24 @@ func configValue(option normalize.ConfigOption, valueID string) any {
 }
 
 func (b *Bridge) setConfigOption(ctx context.Context, configID string, value any, emitMode bool) error {
+	b.mu.Lock()
+	modeOption, hasModeOption := modeConfigOption(b.configOptions)
+	tracksMode := hasModeOption && modeOption.Option.GetConfigOptionId() == configID
+	if tracksMode {
+		b.modeConfigPending++
+	}
+	b.mu.Unlock()
+	if tracksMode {
+		defer func() {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			b.modeConfigPending--
+			if b.modeConfigPending == 0 {
+				b.modeObservations = nil
+			}
+		}()
+	}
+
 	raws, sequence, err := b.currentAgent().SetConfigOption(ctx, configID, value)
 	if err != nil {
 		return err
@@ -236,21 +254,31 @@ func (b *Bridge) setConfigOption(ctx context.Context, configID string, value any
 // changedOptionID is the option named in the request, or empty for a snapshot
 // from a notification or session/new.
 func (b *Bridge) replaceConfigOptionsLocked(options []normalize.ConfigOption, sequence acp.Sequence, changedOptionID string, emitMode bool) {
+	if b.modeConfigPending > 0 {
+		option, ok := modeConfigOption(options)
+		optionID := ""
+		modeID := ""
+		if ok {
+			optionID = option.Option.GetConfigOptionId()
+			modeID = option.Option.GetCurrentValueId()
+		}
+		// Keep snapshots and dedicated updates in arrival order until the
+		// pending MODE reply can replay them from its own config baseline.
+		if sequence > b.configSequence && changedOptionID != optionID {
+			b.modeObservations = append(b.modeObservations, modeObservation{
+				sequence: sequence, modeID: modeID, optionID: optionID, hasOption: ok,
+			})
+		}
+	}
 	if sequence <= b.configSequence {
-		// Config snapshots can arrive after an explicit MODE reply but before
-		// its caller reacquires the lock. Preserve the later MODE value when
-		// it reverses the reply, including a value that was unchanged from the
-		// previous option snapshot but differs from the effective dedicated mode.
-		if b.configReady && len(b.availableModes) > 0 && changedOptionID != "" && sequence > b.modeUpdateSequence {
+		// The explicit MODE reply can be applied after later ACP updates.
+		// Replay only effective changes after the reply; repeated snapshots
+		// retain the preceding MODE value and cannot outrank a dedicated update.
+		if b.configReady && len(b.availableModes) > 0 && changedOptionID != "" {
 			if option, ok := modeConfigOption(options); ok && option.Option.GetConfigOptionId() == changedOptionID {
-				modeID := option.Option.GetCurrentValueId()
-				if b.modeConfigSequence > sequence && b.modeConfigOptionID == changedOptionID && b.modeConfigValueID != modeID {
-					modeID = b.modeConfigValueID
-					sequence = b.modeConfigSequence
-				}
+				modeID := b.replayModeObservationsLocked(sequence, changedOptionID, option.Option.GetCurrentValueId())
 				previousModeID := b.currentModeID
 				b.currentModeID = modeID
-				b.modeUpdateSequence = sequence
 				if b.currentModeID != previousModeID && emitMode {
 					b.emitModeChangedLocked()
 				}
@@ -292,6 +320,33 @@ func (b *Bridge) replaceConfigOptionsLocked(options []normalize.ConfigOption, se
 	if b.currentModeID != previousModeID && emitMode {
 		b.emitModeChangedLocked()
 	}
+}
+
+func (b *Bridge) replayModeObservationsLocked(replySequence acp.Sequence, optionID, replyModeID string) string {
+	modeID := replyModeID
+	previousConfigModeID := replyModeID
+	hadConfigMode := true
+	for _, observation := range b.modeObservations {
+		if observation.sequence <= replySequence {
+			continue
+		}
+		if observation.dedicated {
+			modeID = observation.modeID
+			b.modeUpdateSequence = observation.sequence
+			continue
+		}
+		if observation.hasOption && observation.optionID == optionID {
+			if !hadConfigMode || observation.modeID != previousConfigModeID {
+				modeID = observation.modeID
+				b.modeUpdateSequence = observation.sequence
+			}
+			previousConfigModeID = observation.modeID
+			hadConfigMode = true
+		} else {
+			hadConfigMode = false
+		}
+	}
+	return modeID
 }
 
 // projectConfigOnlyModeLocked uses the MODE option for an agent without

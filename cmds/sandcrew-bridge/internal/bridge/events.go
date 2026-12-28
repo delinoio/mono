@@ -179,6 +179,9 @@ func (b *Bridge) SessionUpdate(raw json.RawMessage, sequence acp.Sequence) {
 	case update.Event != nil:
 		b.emit(update.Event)
 	case update.CurrentModeID != nil:
+		if b.modeConfigPending > 0 {
+			b.modeObservations = append(b.modeObservations, modeObservation{sequence: sequence, modeID: *update.CurrentModeID, dedicated: true})
+		}
 		b.currentModeID = *update.CurrentModeID
 		b.modeUpdateSequence = sequence
 		b.modeFromConfig = false
