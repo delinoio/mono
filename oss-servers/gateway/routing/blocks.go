@@ -48,6 +48,9 @@ type block struct {
 	// that the vendor's usage report set the block.
 	Guessed  bool `json:",omitempty"`
 	Reported bool `json:",omitempty"`
+	// Trial means that the report's refusal ended and only the window of one
+	// trial remains.
+	Trial bool `json:",omitempty"`
 	// Held is a refusal beneath a longer block that a usage report can end. No
 	// report ends the refusal, so it applies again after such a report.
 	Held *held `json:",omitempty"`
@@ -92,6 +95,10 @@ func (s *State) BeginTrial(c Candidate, now time.Time) {
 	until, found := s.KeyBlockedUntil[key]
 	if found && s.KeyBlocks[key].Reason == BlockExhausted && !now.Before(until) {
 		s.KeyBlockedUntil[key] = now.Add(trialWindow)
+		if b := s.KeyBlocks[key]; b.Reported {
+			b.Trial = true
+			s.KeyBlocks[key] = b
+		}
 	}
 }
 
@@ -135,21 +142,35 @@ func (s *State) refuse(c Candidate, reason BlockReason, header http.Header, star
 		}
 	}
 	until := now.Add(cooldown(reason, next.Strikes, header, now, cfg))
-	if !fresh {
-		if !until.After(s.KeyBlockedUntil[key]) {
-			if b.replaceable() && !next.replaceable() {
+	end := s.KeyBlockedUntil[key]
+	// A usage report refuses every request until its reset, so a refusal of a
+	// later attempt cannot end that block earlier either.
+	underReport := b.Reported && !b.Trial && now.Before(end)
+	if !fresh || underReport {
+		if !until.After(end) {
+			switch {
+			case b.replaceable() && !next.replaceable():
 				b.hold(next, until)
-				s.KeyBlocks[key] = b
+			case fresh:
+				// A report requested before this refusal says nothing about it.
+				b.At = now
+			default:
+				return
 			}
+			s.KeyBlocks[key] = b
 			return
 		}
 		if next.replaceable() {
 			next.Held = b.Held
+			// A longer guess still covers the report's refusal.
+			next.Reported = underReport
 			if !b.replaceable() {
-				next.hold(b, s.KeyBlockedUntil[key])
+				next.hold(b, end)
 			}
 		}
-		next.At = b.At
+		if !fresh {
+			next.At = b.At
+		}
 	}
 	if s.KeyBlockedUntil == nil {
 		s.KeyBlockedUntil = map[string]time.Time{}

@@ -101,6 +101,16 @@ func (p *profileService) CreateRunnerProfile(_ context.Context, req *connect.Req
 		return nil, err
 	}
 	in := req.Msg.GetProfile()
+	// Workaround: sandrun-api cannot start Windows runners, so it rejects a
+	// WINDOWS profile before it checks any other profile field. This repeats
+	// that rule and its text (profile.Rules.CheckGuestOS) because this
+	// Apache-2.0 package cannot import the FSL-1.1-ALv2 server package.
+	// AllowWindowsGuests affects only CreateDevSession. Remove the check when
+	// sandrun-api accepts WINDOWS runner profiles.
+	if in.GetGuestOs() == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid guest_os: WINDOWS runner profiles are not supported yet: "+
+			"OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND. Select LINUX or MACOS and a matching source."))
+	}
 	if in.GetName() == "" || in.GetWorkloadKind() == sandrunv1.WorkloadKind_WORKLOAD_KIND_UNSPECIFIED || in.GetGuestOs() == sandrunv1.GuestOs_GUEST_OS_UNSPECIFIED {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name, workload_kind and guest_os are required"))
 	}

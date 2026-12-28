@@ -59,7 +59,7 @@ None.
 
 ## Logging
 
-The crate uses `tracing`: `byoa_command_not_found`, `byoa_start_failed`, `byoa_started`, `byoa_ended` (with the reason and the exit code) and `byoa_killed`. It forwards each log line of `byoa` at the level `info`. It never logs a protocol message. The package logs `byoa_message_invalid` with the length of the line.
+The crate uses `tracing`: `byoa_command_not_found`, `byoa_start_failed`, `byoa_started`, `byoa_ended` (with the reason and the exit code) and `byoa_killed`. It forwards each log line of `byoa` at the level `info`. A line that is not valid UTF-8 does not end this: the plugin replaces the invalid bytes with U+FFFD. It never logs a protocol message. The package logs `byoa_message_invalid` with the length of the line.
 
 ## Build and Test
 
