@@ -29,41 +29,65 @@ export function appearanceFromValue(value: string): AccountAppearance {
   }
 }
 
-/** Applies the chosen appearance to the document root and local storage. */
-export function applyAppearance(appearance: AccountAppearance): void {
+/**
+ * The last saved appearance of this page load. It replaces the stored value when
+ * the browser blocks reads, or when the last write failed, so that discarding a
+ * preview still restores the saved value.
+ */
+let lastSavedAppearance = AccountAppearance.SYSTEM;
+
+/** True while storage can hold an older value than `lastSavedAppearance`. */
+let storageIsStale = false;
+
+/** Shows an appearance on the document root without saving it. */
+export function previewAppearance(appearance: AccountAppearance): void {
+  if (typeof document === "undefined") return;
   const mode = appearanceToValue(appearance);
-  if (typeof document !== "undefined") {
-    if (mode === "system") {
-      delete document.documentElement.dataset.theme;
-    } else {
-      document.documentElement.dataset.theme = mode;
-    }
+  if (mode === "system") {
+    delete document.documentElement.dataset.theme;
+  } else {
+    document.documentElement.dataset.theme = mode;
   }
+}
+
+/** Stores a saved appearance for the next load without showing it. */
+export function storeSavedAppearance(appearance: AccountAppearance): void {
+  lastSavedAppearance = appearance;
+  const mode = appearanceToValue(appearance);
   try {
     if (mode === "system") {
       window.localStorage.removeItem(APPEARANCE_STORAGE_KEY);
     } else {
       window.localStorage.setItem(APPEARANCE_STORAGE_KEY, mode);
     }
+    storageIsStale = false;
   } catch {
-    // Storage access can be blocked in restricted browser contexts.
+    // Storage can be blocked in restricted browser contexts, or be full while
+    // reads still work.
+    storageIsStale = true;
   }
 }
 
-/** Restores any saved appearance preference before render. */
+/** Applies a saved appearance to the document root and local storage. */
+export function applyAppearance(appearance: AccountAppearance): void {
+  previewAppearance(appearance);
+  storeSavedAppearance(appearance);
+}
+
+/**
+ * Shows the saved appearance again: before the first render, and when an
+ * unsaved preview is discarded.
+ */
 export function restoreSavedAppearance(): AccountAppearance {
-  try {
-    const raw = window.localStorage.getItem(APPEARANCE_STORAGE_KEY);
-    if (raw === "light") {
-      applyAppearance(AccountAppearance.LIGHT);
-      return AccountAppearance.LIGHT;
+  let saved = lastSavedAppearance;
+  if (!storageIsStale) {
+    try {
+      const raw = window.localStorage.getItem(APPEARANCE_STORAGE_KEY);
+      saved = appearanceFromValue(raw ?? "system");
+    } catch {
+      // Ignore blocked storage.
     }
-    if (raw === "dark") {
-      applyAppearance(AccountAppearance.DARK);
-      return AccountAppearance.DARK;
-    }
-  } catch {
-    // Ignore blocked storage.
   }
-  return AccountAppearance.SYSTEM;
+  previewAppearance(saved);
+  return saved;
 }
