@@ -1622,6 +1622,7 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
 for (const path of [
   "servers/ownsand-api/scripts/dev.mjs",
   // The launchers import them.
+  "servers/internal/devlauncher/coordinator.mjs",
   "servers/internal/devlauncher/env.mjs",
   "servers/internal/devlauncher/group.mjs",
   "servers/internal/devlauncher/launcher.mjs",

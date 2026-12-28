@@ -102,7 +102,9 @@ Current packages:
 
 `servers/internal/devlauncher/launcher.mjs` holds the process lifecycle that the launchers of `accounts-api` and `ownsand-api` share: the skip without a database, signal forwarding, the POSIX supervisor, the build and server phases and the removal of the build output. Each of the two launchers keeps its environment defaults and passes its script path, package directory, service name and event prefix. The launcher tests of the two packages cover it.
 
-`servers/internal/devlauncher/phase-supervisor.mjs` holds what the launchers of `sandcrew-api` and `sandrun-api` share: the POSIX supervisor of each build and server phase with its private channel messages, and the `ps` inspection of a process group. Each of the two launchers keeps its coordinator, its wait for the end of a process group and its environment defaults, and passes its package directory and event prefix to the supervisor. The supervisor and those waits use the stop grace period of `group.mjs`. The launcher tests of the two packages cover it.
+`servers/internal/devlauncher/phase-supervisor.mjs` holds what the launchers of `sandcrew-api` and `sandrun-api` share: the POSIX supervisor of each build and server phase with its private channel messages, and the `ps` inspection of a process group. Each of the two launchers keeps its build and server phases, its wait for the end of a process group and its environment defaults, and passes its package directory and event prefix to the supervisor. The supervisor and those waits use the stop grace period of `group.mjs`. The launcher tests of the two packages cover it.
+
+`servers/internal/devlauncher/coordinator.mjs` holds the POSIX coordinator of the `sandcrew-api` and `sandrun-api` launchers: the start of the detached coordinator process, the forwarding of signals to it and the reply that it needs from the launcher before each phase. The launcher tests of the two packages cover it.
 
 Current `servers/internal/` packages:
 

@@ -36,13 +36,17 @@
 // Child processes use explicit argument arrays and `shell: false` according
 // to the repository environment contract.
 import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { isWorkspaceCli } from "../../../scripts/ci/workspace-node.mjs";
+import {
+  CoordinateFlag,
+  coordinate,
+  runCoordinator,
+} from "../../internal/devlauncher/coordinator.mjs";
 import {
   applyAbsoluteTemporaryDirs,
   applyEnvDefault,
@@ -62,13 +66,11 @@ import {
 } from "../../internal/devlauncher/phase-supervisor.mjs";
 
 const useSupervisor = process.platform !== "win32";
-const CoordinateFlag = "--coordinate";
 const SuperviseFlag = "--supervise";
 // Bound for the wait until a phase's process group has no live member after
 // the group was ended with SIGKILL. A member that SIGKILL cannot end promptly
 // (for example one in uninterruptible sleep) must not keep the launcher open.
 const GroupExitTimeoutMs = StopGraceMs;
-const StartPhase = "start-phase";
 const DevelopmentConsoleOrigins = Object.freeze([
   "http://127.0.0.1:14100",
   "https://console.delino.localhost",
@@ -322,64 +324,6 @@ function run(phase, command, args, env, launcherLifetime) {
 
 const stoppedStatus = () => signalExitCode(received);
 
-async function coordinate() {
-  const lifetime = new AbortController();
-  let confirmPhase;
-  const onLauncherGone = () => {
-    lifetime.abort();
-    confirmPhase?.(false);
-  };
-  process.once("disconnect", onLauncherGone);
-  process.on("message", (message) => {
-    if (message === StartPhase) confirmPhase?.(true);
-    else requestStop(message);
-  });
-
-  // Require a fresh reply before each phase. The disconnect event may still
-  // be pending when the previous phase closes.
-  const launcherAllowsPhase = async () => {
-    if (!process.connected) return false;
-    const { promise, resolve } = Promise.withResolvers();
-    confirmPhase = resolve;
-    process.send(StartPhase, (error) => {
-      if (error) onLauncherGone();
-    });
-    try {
-      return await promise;
-    } finally {
-      confirmPhase = undefined;
-    }
-  };
-
-  try {
-    return await runPhases(process.env, launcherAllowsPhase, lifetime.signal);
-  } finally {
-    if (process.connected) process.disconnect();
-  }
-}
-
-async function runCoordinator(env) {
-  const child = spawn(process.execPath, [launcherPath, CoordinateFlag], {
-    cwd: packageDir,
-    stdio: ["inherit", "inherit", "inherit", "ipc"],
-    shell: false,
-    detached: true,
-    env,
-  });
-  const send = (message) => child.send(message, () => {});
-  // Signal requests and phase replies share one ordered channel.
-  forwardSignal = send;
-  child.on("message", (message) => {
-    if (message === StartPhase) send(StartPhase);
-  });
-  try {
-    const [code, signal] = await once(child, "close");
-    return code ?? (signal ? signalExitCode(signal) : 1);
-  } finally {
-    forwardSignal = null;
-  }
-}
-
 async function main() {
   if (isUnset(process.env.DATABASE_URL)) {
     console.error(
@@ -407,7 +351,16 @@ async function main() {
     }
   }
   const env = resolveChildEnv(process.env);
-  return useSupervisor ? runCoordinator(env) : runPhases(env);
+  return useSupervisor
+    ? runCoordinator({
+        scriptPath: launcherPath,
+        packageDir,
+        env,
+        setForwardSignal: (send) => {
+          forwardSignal = send;
+        },
+      })
+    : runPhases(env);
 }
 
 async function runPhases(env, launcherAllowsPhase, launcherLifetime) {
@@ -470,7 +423,7 @@ if (isMain && process.argv[2] === SuperviseFlag) {
   const handlers = installSignalHandlers();
   try {
     process.exitCode = await (process.argv[2] === CoordinateFlag
-      ? coordinate()
+      ? coordinate({ requestStop, runPhases })
       : main());
   } catch (error) {
     logFailure(error);

@@ -2,8 +2,8 @@
 
 // The phase supervisor and the process group inspection of the development
 // launchers of sandcrew-api and sandrun-api (`servers/<name>/scripts/dev.mjs`).
-// Each launcher keeps its coordinator, its wait for the end of a process group
-// and its environment defaults, and starts its own script with `--supervise`
+// Each launcher keeps its phases, its wait for the end of a process group and
+// its environment defaults, and starts its own script with `--supervise`
 // to call `supervise`. The launcher tests of the two packages cover this
 // module. The launchers of accounts-api and ownsand-api have a different
 // supervisor in launcher.mjs.
