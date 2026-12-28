@@ -287,9 +287,12 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
     };
   }, []);
 
+  // A directory refresh should not refocus the Installations title.
   // A Usage reply can arrive while the operator is editing the next filter.
   const focusOnLoad =
-    page === "Usage" ? Boolean(snapshot?.updated) : snapshot?.updated;
+    page === "Usage" || page === "Installations"
+      ? Boolean(snapshot?.updated)
+      : snapshot?.updated;
   useEffect(() => {
     document.getElementById("title")?.focus();
   }, [page, focusOnLoad]);
@@ -546,14 +549,17 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
     </div>
   );
 
-  const activityPill = activity ? (
-    <div id="activity" className={statusTone} role="status">
-      <span className="status-dot" aria-hidden="true" />
-      <span>{activity}</span>
-    </div>
-  ) : null;
+  const installationsOwnRefresh =
+    page === "Installations" && Boolean(snapshot?.updated);
+  const activityPill =
+    !installationsOwnRefresh && activity ? (
+      <div id="activity" className={statusTone} role="status">
+        <span className="status-dot" aria-hidden="true" />
+        <span>{activity}</span>
+      </div>
+    ) : null;
 
-  const refreshButton = (
+  const refreshButton = !installationsOwnRefresh && (
     <button
       id="refresh"
       type="button"

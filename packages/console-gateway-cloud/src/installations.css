@@ -1,5 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
+.installation-refresh-status {
+  justify-self: start;
+}
+
 /* Keep a name readable when the table scrolls on a narrow screen. */
 .installation-name {
   min-width: 8rem;

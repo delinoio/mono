@@ -18,8 +18,8 @@ export interface Host {
   actions: ReadonlySet<string>;
   /** Settings of the signed-in account. */
   accountUrl: string;
-  /** The Installations page. The value changes on each refresh. */
-  installations: (refreshed: unknown) => ReactNode;
+  /** The Installations page, with a callback to refresh the directory. */
+  installations: (refreshDirectory: () => void) => ReactNode;
 }
 
 // One document shows one console, so the host never changes after startup.
