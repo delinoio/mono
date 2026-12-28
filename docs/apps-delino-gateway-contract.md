@@ -42,7 +42,7 @@ Keep Access available without a workspace. Use the signed-in account and current
 
 On Policies, the **Effective limits** card shows the token cap and the request cap separately, in both the workspace and the virtual key scope. Each cap shows the smallest positive value of the returned `Limits` layers with its unit, or `Unlimited`. The **Budget** tile shows the smallest positive lifetime `Budget` and, for each calendar period, the smallest `block` window `Amount` of the layers with its period, such as `$2.00 Daily`. A `warn` window blocks nothing and does not count. The tile shows `Unlimited` only when neither a lifetime budget nor a blocking window applies.
 
-On Policies, the virtual key scope shows only the reply for the selected key. A new selection removes the policy of the previous key, and a late reply or error for an earlier selection changes nothing.
+On Policies, the virtual key scope shows only the reply for the selected key. A new selection removes the policy of the previous key, and a late reply or error for an earlier selection changes nothing. When the page data refreshes, the console reads the policy of the selected key again and keeps the shown policy until the reply arrives. A failed read removes it and shows only the error.
 
 On Policies, a failed virtual key list load shows the error and offers a retry for the list. After a failed refresh, the chooser keeps the previous choices from the same workspace and identifies them as potentially stale. The displayed policy and **Look up by ID** remain available.
 
