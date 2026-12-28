@@ -336,7 +336,7 @@ function TaskDetail({
         </details>
       )}
 
-      {action.isError && <Failure />}
+      {action.isError && <Failure error={action.error} />}
 
       {stopping && (
         <Confirm
@@ -369,7 +369,7 @@ export function Briefing({
           description={t("brief.empty")}
         />
       )}
-      {action.isError && <Failure />}
+      {action.isError && <Failure error={action.error} />}
       {items
         .toReversed()
         .sort((a, b) => score(b) - score(a))
@@ -608,7 +608,7 @@ export function Settings({
             </div>
           </Card>
         </fieldset>
-        {action.isError && <Failure />}
+        {action.isError && <Failure error={action.error} />}
       </form>
 
       <Card className="lino-section-card">

@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "@rstest/core";
 import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
-import { LinoService, Vendor } from "@delino/lino-protos/v1/lino_pb";
+import {
+  LinoService,
+  RateLimitDetailSchema,
+  Vendor,
+} from "@delino/lino-protos/v1/lino_pb";
 import {
   BillingService,
   BillingPhase,
@@ -59,6 +64,10 @@ function fixture(
     noAccess?: boolean;
     expired?: boolean;
     subject?: string;
+    failLinoCall?: {
+      method: "GetHome" | "ConfigureExecution";
+      error: ConnectError;
+    };
   } = {},
 ) {
   const organizationId = "designated";
@@ -147,6 +156,13 @@ function fixture(
     state: options.sandboxFailed ? SandboxState.FAILED : SandboxState.RUNNING,
   };
   let createRequest: CreateSandboxRequest | undefined;
+  let failLinoCall = options.failLinoCall;
+  function failOnce(method: "GetHome" | "ConfigureExecution") {
+    if (failLinoCall?.method !== method) return;
+    const { error } = failLinoCall;
+    failLinoCall = undefined;
+    throw error;
+  }
   const transport = createRouterTransport((router) => {
     router.service(OrganizationService, {
       listOrganizations: ({ pageToken }) => {
@@ -268,6 +284,7 @@ function fixture(
     });
     router.service(LinoService, {
       getHome: () => {
+        failOnce("GetHome");
         if (options.expired)
           throw new ConnectError("secret", Code.Unauthenticated);
         if (options.configured)
@@ -281,6 +298,7 @@ function fixture(
         return {};
       },
       configureExecution: ({ organizationId, runnerProfileId, vendor }) => {
+        failOnce("ConfigureExecution");
         events.push(
           organizationId + "-" + runnerProfileId + "-" + Vendor[vendor],
         );
@@ -303,6 +321,37 @@ function fixture(
 }
 
 describe("Lino computer setup", () => {
+  it.each(["GetHome", "ConfigureExecution"] as const)(
+    "%s classifies a rate limit only when it has the typed detail",
+    async (method) => {
+      for (const typed of [true, false]) {
+        const error = new ConnectError("quota", Code.ResourceExhausted);
+        if (typed)
+          error.details.push({
+            desc: RateLimitDetailSchema,
+            value: create(RateLimitDetailSchema),
+          });
+        const f = fixture({
+          registered: "designated",
+          failLinoCall: { method, error },
+        });
+        await f.actions.start("both");
+        if (method === "ConfigureExecution")
+          await f.actions.chooseOrganization("designated");
+        expect(f.snapshot()).toMatchObject({
+          step: "error",
+          error: typed ? "rate_limited" : "unavailable",
+        });
+        await f.actions.retry();
+        if (method === "GetHome") {
+          expect(f.snapshot().step).toBe("organization");
+          await f.actions.chooseOrganization("designated");
+        }
+        expect(f.snapshot().step).toBe("ready");
+      }
+    },
+  );
+
   it("does not inspect, install or enroll in chat mode", async () => {
     const f = fixture();
     await f.actions.start("chat");

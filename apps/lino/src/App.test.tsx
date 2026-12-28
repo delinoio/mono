@@ -4,6 +4,7 @@ import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import {
   GetHomeResponseSchema,
   LinoService,
+  RateLimitDetailSchema,
 } from "@delino/lino-protos/v1/lino_pb";
 import { afterEach, beforeEach, expect, test } from "@rstest/core";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
@@ -59,6 +60,16 @@ const home = {
   },
   execution: { organizationId: "workspace" },
 };
+
+const resourceExhausted = { code: "resource_exhausted" };
+const rateLimited = {
+  ...resourceExhausted,
+  details: [{ type: RateLimitDetailSchema.typeName, value: "" }],
+};
+const limitCases = [
+  { error: rateLimited, message: source["common.rateLimited"] },
+  { error: resourceExhausted, message: source["common.failed"] },
+];
 
 function mount(
   rpc: (name: string, message: Call["message"]) => unknown,
@@ -166,50 +177,141 @@ test("failed mobile sign-out offers a storage retry before another sign-in", asy
   ).toBeNull();
 });
 
-test("iOS reviews the account and shared originals before saving and retries the same draft", async () => {
-  let pending = true;
-  const actions: unknown[] = [];
-  mount(
-    (name) => {
-      expect(name).toBe("GetHome");
+test.each(limitCases)(
+  "iOS share reviews the draft and retries after $message",
+  async ({ error, message }) => {
+    let pending = true;
+    const actions: unknown[] = [];
+    mount(
+      (name) => {
+        expect(name).toBe("GetHome");
+        return home;
+      },
+      (name, args) => {
+        if (name === "lino_share")
+          return pending
+            ? {
+                id: "draft",
+                items: ["note", "https://example.org/", "photo.png"],
+              }
+            : null;
+        actions.push(args);
+        if (actions.length === 1) throw error;
+        pending = false;
+      },
+      "ios",
+    );
+    await screen.findByText("Save shared items to owner?");
+    expect(screen.getByText("photo.png")).toBeTruthy();
+    expect(
+      screen.queryByRole("link", { name: "https://example.org/" }),
+    ).toBeNull();
+    expect(actions).toEqual([]);
+    const save = within(screen.getByText("note").closest("section")!).getByText(
+      source["chat.save"],
+    );
+    fireEvent.click(save);
+    await screen.findByText(message);
+    expect(screen.getByText("photo.png")).toBeTruthy();
+    expect(actions).toHaveLength(1);
+    fireEvent.click(save);
+    await screen.findByText(source["chat.saved"]);
+    expect(actions).toEqual(
+      Array(2).fill({
+        sessionId: "session",
+        account: "owner",
+        id: "draft",
+        save: true,
+      }),
+    );
+  },
+);
+
+test.each(limitCases)(
+  "sending a message preserves the draft and request ID after $message",
+  async ({ error, message }) => {
+    const sent: Call["message"][] = [];
+    mount((method, request) => {
+      if (method === "GetHome") return home;
+      expect(method).toBe("SendMessage");
+      sent.push(request);
+      if (sent.length === 1) throw error;
+      return {};
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: source["nav.chat"] }),
+    );
+    const input = await screen.findByLabelText(source["chat.prompt"]);
+    fireEvent.input(input, { target: { value: "Find a route" } });
+    const send = screen.getByRole("button", { name: source["chat.send"] });
+    fireEvent.click(send);
+    await screen.findByText(message);
+    expect(screen.getByDisplayValue("Find a route")).toBeTruthy();
+    expect(sent).toHaveLength(1);
+    fireEvent.click(send);
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[0].requestId).toBeTruthy();
+    expect(sent[1]).toEqual(sent[0]);
+  },
+);
+
+test.each(limitCases)(
+  "opening an original offers a manual retry after $message",
+  async ({ error, message }) => {
+    let reads = 0;
+    const memory = {
+      memoryId: "one",
+      title: "Test original",
+      original: "Receipt",
+    };
+    mount((method) => {
+      if (method === "GetHome") return home;
+      if (method === "ListMemories") return { memories: [memory] };
+      expect(method).toBe("GetMemory");
+      if (++reads === 1) throw error;
+      return { memory };
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: source["nav.memory"] }),
+    );
+    fireEvent.click(await screen.findByText(memory.title));
+    await screen.findByText(message);
+    expect(reads).toBe(1);
+    fireEvent.click(
+      screen.getByRole("button", { name: source["common.retry"] }),
+    );
+    await screen.findByText(memory.original);
+    expect(reads).toBe(2);
+  },
+);
+
+test.each(limitCases)(
+  "refresh preserves stale results after $message",
+  async ({ error }) => {
+    let reads = 0;
+    mount((method) => {
+      expect(method).toBe("GetHome");
+      if (++reads === 2) throw error;
       return home;
-    },
-    (name, args) => {
-      if (name === "lino_share")
-        return pending
-          ? {
-              id: "draft",
-              items: ["note", "https://example.org/", "photo.png"],
-            }
-          : null;
-      actions.push(args);
-      if (actions.length === 1) throw { code: "unavailable" };
-      pending = false;
-    },
-    "ios",
-  );
-  await screen.findByText("Save shared items to owner?");
-  expect(screen.getByText("photo.png")).toBeTruthy();
-  expect(
-    screen.queryByRole("link", { name: "https://example.org/" }),
-  ).toBeNull();
-  expect(actions).toEqual([]);
-  const save = within(screen.getByText("note").closest("section")!).getByText(
-    source["chat.save"],
-  );
-  fireEvent.click(save);
-  await screen.findByText(source["common.failed"]);
-  fireEvent.click(save);
-  await screen.findByText(source["chat.saved"]);
-  expect(actions).toEqual(
-    Array(2).fill({
-      sessionId: "session",
-      account: "owner",
-      id: "draft",
-      save: true,
-    }),
-  );
-});
+    });
+    const refresh = await screen.findByRole("button", {
+      name: source["common.refresh"],
+    });
+    const input = screen.getByLabelText(source["chat.prompt"]);
+    fireEvent.input(input, { target: { value: "My draft" } });
+    fireEvent.click(refresh);
+    await screen.findByText(
+      error === rateLimited
+        ? source["common.rateLimited"]
+        : source["common.stale"],
+    );
+    expect(screen.getByDisplayValue("My draft")).toBeTruthy();
+    expect(reads).toBe(2);
+    fireEvent.click(refresh);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(reads).toBe(3);
+  },
+);
 
 test("iOS checks for new shares on return and confirms discard", async () => {
   let pending = false;

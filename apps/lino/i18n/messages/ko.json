@@ -8,6 +8,7 @@
   "common.refresh": "새로 고침",
   "common.retry": "다시 시도",
   "common.failed": "작업에 실패했습니다. 연결 상태를 확인하고 다시 시도해 주세요.",
+  "common.rateLimited": "요청이 너무 많습니다. 잠시 기다렸다가 다시 시도하세요.",
   "common.stale": "새로 고침에 실패했습니다. 마지막으로 불러온 결과를 표시합니다.",
   "common.save": "저장",
   "common.saved": "저장됨",

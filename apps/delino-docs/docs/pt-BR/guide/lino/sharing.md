@@ -13,4 +13,6 @@ Confira a conta e os itens. Confirme apenas se ambos estiverem corretos. Caso co
 
 Se não for possível salvar alguns itens, tente novamente com a mesma conta. Descartar um rascunho não desfaz os salvamentos concluídos. Se a aba tiver sido fechada ou o rascunho tiver expirado, verifique primeiro as **Memórias** e compartilhe novamente apenas os itens que faltam.
 
+Se o Lino informar que há muitas solicitações, aguarde um momento antes de tentar novamente. Na página de compartilhamento, entre novamente e tente salvar o mesmo rascunho. Os itens já salvos não serão duplicados.
+
 Se o Lino não aparecer como destino de compartilhamento, verifique se o navegador permite compartilhar com aplicativos web instalados. Você também pode colar o link ou adicionar o arquivo no [Chat](/pt-BR/guide/lino/memories). O app para celular permite gerenciar tarefas e resumos, mas só os aplicativos para macOS e Windows configuram um computador.

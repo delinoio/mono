@@ -21,6 +21,7 @@ A signed-in user chooses chat, execution, or both. An OwnSand owner or administr
 - Wait for the device to report the Linux image. Create a short-lived test sandbox with a UUID v7 idempotency key and placement restricted to this device. Confirm that it reaches `RUNNING` and delete it. A lost create response uses the matching request lookup. A maximum lifetime bounds any remaining test sandbox.
 - For new execution settings, use the selected organization ID for OwnSand, SandRun and SandCrew. Before linking billing or installing the service, require an active SandRun link to that same OwnSand organization. Allow a retry when the connection becomes available. Team members need access to all three products. Never create an organization, issue an API key or set an OwnSand link during setup. Provision the Linux `lino-assistant` dev session profile with outbound networking and no maximum lifetime. Preserve unrelated profiles and settings. Check that SandCrew allows the profile. Open `https://console.delino.io/orgs/{id}/sandcrew/settings` if there is no user vendor credential. Send only the organization ID, profile ID and vendor to `ConfigureExecution`.
 - Show removal impact before passing the service's confirmation value to uninstall. Cancel leaves the service in place. Pausing changes admission of new work only.
+- When Lino rejects `GetHome` or `ConfigureExecution` with `RateLimitDetail`, tell the user to wait a moment before using the existing setup retry.
 
 ## Storage
 

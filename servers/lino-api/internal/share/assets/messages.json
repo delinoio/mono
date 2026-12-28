@@ -51,6 +51,7 @@
       "failed": "Could not sign in. Please try again.",
       "different": "This draft belongs to another account. Sign in with the original account or discard it.",
       "retry": "Not all items could be saved. Sign in and try again. Saved items will not be duplicated.",
+      "rateLimited": "Too many requests. Wait a moment, then sign in and try again. Saved items will not be duplicated.",
       "busy": "Please wait…"
     },
     "ko": {
@@ -70,6 +71,7 @@
       "failed": "로그인할 수 없습니다. 다시 시도하세요.",
       "different": "이 초안은 다른 계정의 것입니다. 원래 계정으로 로그인하거나 초안을 삭제하세요.",
       "retry": "일부 항목을 저장하지 못했습니다. 로그인한 후 다시 시도하세요. 이미 저장된 항목은 중복 저장되지 않습니다.",
+      "rateLimited": "요청이 너무 많습니다. 잠시 기다린 후 로그인하여 다시 시도하세요. 이미 저장된 항목은 중복 저장되지 않습니다.",
       "busy": "잠시 기다려 주세요…"
     },
     "ja": {
@@ -89,6 +91,7 @@
       "failed": "ログインできませんでした。もう一度お試しください。",
       "different": "この下書きは別のアカウントのものです。元のアカウントでログインするか、下書きを破棄してください。",
       "retry": "一部の項目を保存できませんでした。ログインして、もう一度お試しください。保存済みの項目が重複して保存されることはありません。",
+      "rateLimited": "リクエストが多すぎます。少し待ってからログインし、もう一度お試しください。保存済みの項目が重複して保存されることはありません。",
       "busy": "お待ちください…"
     },
     "zh-Hans": {
@@ -108,6 +111,7 @@
       "failed": "无法登录。请重试。",
       "different": "此草稿属于另一个账号。请使用原账号登录或丢弃草稿。",
       "retry": "部分项目未能保存。请登录后重试。已保存的项目不会重复保存。",
+      "rateLimited": "请求过多。请稍等片刻，然后登录并重试。已保存的项目不会重复保存。",
       "busy": "请稍候…"
     },
     "es": {
@@ -127,6 +131,7 @@
       "failed": "No se pudo iniciar sesión. Inténtelo de nuevo.",
       "different": "Este borrador pertenece a otra cuenta. Inicie sesión con la cuenta original o descarte el borrador.",
       "retry": "No se pudieron guardar todos los elementos. Inicie sesión e inténtelo de nuevo. Los elementos ya guardados no se duplicarán.",
+      "rateLimited": "Demasiadas solicitudes. Espere un momento, inicie sesión e inténtelo de nuevo. Los elementos ya guardados no se duplicarán.",
       "busy": "Espere, por favor…"
     },
     "fr": {
@@ -146,6 +151,7 @@
       "failed": "Connexion impossible. Veuillez réessayer.",
       "different": "Ce brouillon appartient à un autre compte. Connectez-vous avec le compte d’origine ou supprimez le brouillon.",
       "retry": "Certains éléments n’ont pas pu être enregistrés. Connectez-vous et réessayez. Les éléments déjà enregistrés ne seront pas dupliqués.",
+      "rateLimited": "Trop de requêtes. Patientez un instant, puis connectez-vous et réessayez. Les éléments déjà enregistrés ne seront pas dupliqués.",
       "busy": "Veuillez patienter…"
     },
     "de": {
@@ -165,6 +171,7 @@
       "failed": "Anmeldung fehlgeschlagen. Bitte versuchen Sie es erneut.",
       "different": "Dieser Entwurf gehört zu einem anderen Konto. Melden Sie sich mit dem ursprünglichen Konto an oder verwerfen Sie den Entwurf.",
       "retry": "Nicht alle Elemente konnten gespeichert werden. Melden Sie sich an und versuchen Sie es erneut. Bereits gespeicherte Elemente werden nicht doppelt gespeichert.",
+      "rateLimited": "Zu viele Anfragen. Warten Sie einen Moment, melden Sie sich dann an und versuchen Sie es erneut. Bereits gespeicherte Elemente werden nicht doppelt gespeichert.",
       "busy": "Bitte warten…"
     },
     "pt-BR": {
@@ -184,6 +191,7 @@
       "failed": "Não foi possível entrar. Tente novamente.",
       "different": "Este rascunho pertence a outra conta. Entre com a conta original ou descarte o rascunho.",
       "retry": "Não foi possível salvar todos os itens. Entre e tente novamente. Os itens já salvos não serão duplicados.",
+      "rateLimited": "Muitas solicitações. Aguarde um momento, entre e tente novamente. Os itens já salvos não serão duplicados.",
       "busy": "Aguarde…"
     }
   }

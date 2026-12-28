@@ -12,6 +12,8 @@ Você precisa ter acesso a uma versão do Lino para seguir estas etapas. Para sa
 
 ## Próximos passos
 
+Se o Lino informar que há muitas solicitações, aguarde um momento antes de tentar novamente.
+
 - [Encontre e edite memórias](/pt-BR/guide/lino/memories) e diferencie suas notas da interpretação de um assistente.
 - [Compartilhe a partir de um celular](/pt-BR/guide/lino/sharing) e recupere um rascunho salvo parcialmente.
 - [Configure um computador](/pt-BR/guide/lino/computer) para executar turnos do modelo. O modo Apenas conversar não oferece capacidade de execução.

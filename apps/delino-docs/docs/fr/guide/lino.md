@@ -12,6 +12,8 @@ Vous devez avoir accès à une version de Lino pour suivre ces étapes. Pour enr
 
 ## Que faire ensuite ?
 
+Si Lino signale un trop grand nombre de requêtes, patientez un instant avant de réessayer.
+
 - [Retrouvez et modifiez vos souvenirs](/fr/guide/lino/memories) et distinguez vos notes de l’interprétation qu’en fait un assistant.
 - [Partagez du contenu depuis un téléphone](/fr/guide/lino/sharing) et récupérez un brouillon partiellement enregistré.
 - [Configurez un ordinateur](/fr/guide/lino/computer) pour les appels au modèle. Le mode Discuter uniquement ne fournit aucune capacité d’exécution.

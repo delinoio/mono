@@ -8,6 +8,7 @@
   "common.refresh": "Refresh",
   "common.retry": "Try again",
   "common.failed": "This action failed. Check your connection and try again.",
+  "common.rateLimited": "Too many requests. Wait a moment and try again.",
   "common.stale": "Could not refresh. Showing the last available results.",
   "common.save": "Save",
   "common.saved": "Saved",
