@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { CopyState, useCopyState } from "../clipboard";
 import {
   asArray,
@@ -16,6 +16,7 @@ import {
   getHost,
   pageDefinition,
   pageLabel,
+  type Directory,
   type Page,
   type Values,
 } from "../operations";
@@ -45,9 +46,10 @@ enum ReadOutcome {
 
 interface Readiness {
   workspace?: string;
+  directory?: Directory;
   // The last successful result of each check in this workspace.
   summary: ReadinessSummary;
-  // A check without an entry has no settled request yet.
+  // A check without an entry has no settled request in this refresh.
   outcomes: Partial<Record<keyof ReadinessSummary, ReadOutcome>>;
 }
 
@@ -88,18 +90,22 @@ const setupSteps: {
 
 export function OverviewPage({
   session,
+  directory,
   permissions,
   data,
   navigate,
 }: PageContext) {
   const { state: copyState, copy } = useCopyState();
   const [readiness, setReadiness] = useState(noReadiness);
-  // Never show the results of one workspace in another one.
-  const { summary, outcomes } =
-    readiness.workspace === session.Workspace ? readiness : noReadiness;
+  const workspace = session.Workspace;
+  const readable = Boolean(workspace) && permissions.includes("view");
+  // Keep results only within the workspace and use them only after a failure
+  // or a successful reply in the current refresh.
+  const current = readiness.workspace === workspace ? readiness : noReadiness;
+  const { summary } = current;
   const keyTime = useVirtualKeyClock(summary.keys);
-  const readable = Boolean(session.Workspace) && permissions.includes("view");
-  // Until the first request of a check settles, it has no result to show.
+  const outcomes =
+    current.directory === directory ? current.outcomes : noReadiness.outcomes;
   const isPending = (check: keyof ReadinessSummary) =>
     readable && !outcomes[check];
   const isFailed = (check: keyof ReadinessSummary) =>
@@ -107,9 +113,14 @@ export function OverviewPage({
   const usage = asRecord(data);
   const endpoint = (getHost()?.origin ?? location.origin) + "/v1";
   const showHealth = pageDefinition("Health") !== undefined;
+  const read = useEffectEvent((action: string, signal: AbortSignal) =>
+    execute(session, action, {}, signal),
+  );
 
+  // Workspace loads the directory once per refresh and reuses that same
+  // directory when it publishes the usage totals.
   useEffect(() => {
-    if (!session.Workspace || !permissions.includes("view")) return;
+    if (!readable) return;
     const controller = new AbortController();
     const { signal } = controller;
     function settle(
@@ -120,16 +131,20 @@ export function OverviewPage({
       if (signal.aborted) return;
       setReadiness((previous) => {
         const current =
-          previous.workspace === session.Workspace ? previous : noReadiness;
+          previous.workspace === workspace ? previous : noReadiness;
         return {
-          workspace: session.Workspace,
+          workspace,
+          directory,
           // A failed request says nothing about the setup, so it keeps the
           // earlier result of the same workspace.
           summary:
             outcome === ReadOutcome.Failed
               ? current.summary
               : { ...current.summary, [check]: rows },
-          outcomes: { ...current.outcomes, [check]: outcome },
+          outcomes: {
+            ...(current.directory === directory && current.outcomes),
+            [check]: outcome,
+          },
         };
       });
     }
@@ -144,7 +159,7 @@ export function OverviewPage({
     ).filter(([, , page]) => pageDefinition(page));
     // Each request settles on its own, so a slow one hides no other result.
     for (const [check, action] of queries) {
-      void execute(session, action, {}, signal).then(
+      void read(action, signal).then(
         ({ data }) =>
           settle(
             check,
@@ -155,7 +170,7 @@ export function OverviewPage({
       );
     }
     return () => controller.abort();
-  }, [session, permissions]);
+  }, [directory, readable, workspace]);
 
   function stepStatus(step: (typeof setupSteps)[number]): {
     done: boolean;
