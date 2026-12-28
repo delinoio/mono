@@ -9,8 +9,8 @@ SandFlow führt eine Abfolge von Befehlen, Gesprächen mit Agenten und Entscheid
 3. Lassen Sie die unbeaufsichtigte Delegierung deaktiviert und beide Auslöser leer. Wählen Sie **Speichern**. Geben Sie `{}` als JSON-Eingabe ein und wählen Sie **Ausführung starten**.
 4. Öffnen Sie die Ausführung, prüfen Sie die vorgeschlagenen Aktionen und genehmigen Sie nur den erwarteten Befehl. Prüfen Sie die Ausgabe in der Zeitleiste. Wenn Sie einen Vorschlag ablehnen, wird die zugehörige Gruppe von Aktionen übersprungen und die Entscheidung an den Manager zurückgemeldet.
 
-In der ausgewählten Organisation haben nur Sie Zugriff auf den Workflow, den Speicher und den Verlauf. Auch Produktadministratoren haben keinen Zugriff darauf. Für die Ausführung werden Ihre Berechtigungen und die Geräte der Organisation verwendet. Das Schließen des Tabs beendet die Ausführung nicht.
+In der ausgewählten Organisation haben nur Sie Zugriff auf den Workflow, das Gedächtnis und den Verlauf. Auch Produktadministratoren haben keinen Zugriff darauf. Für die Ausführung werden Ihre Berechtigungen und die Geräte der Organisation verwendet. Das Schließen des Tabs beendet die Ausführung nicht.
 
 - [Schreiben Sie einen TypeScript-Workflow](/de/guide/sandflow/typescript) mit expliziten Entscheidungen und parallelen Schritten.
-- [Konfigurieren Sie Auslöser und Speicher](/de/guide/sandflow/triggers) für wiederkehrende Aufgaben.
+- [Konfigurieren Sie Auslöser und Gedächtnis](/de/guide/sandflow/triggers) für wiederkehrende Aufgaben.
 - [Prüfen Sie Ausführungen und stellen Sie sie wieder her](/de/guide/sandflow/runs), ohne eine bereits abgeschlossene Aktion zu wiederholen.

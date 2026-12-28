@@ -4,9 +4,9 @@
 
 ## Einen Durchgang überwachen
 
-Ändern Sie in den Chatoptionen unter **Berechtigungen** die Einstellung von **Automatisch genehmigen** zu **Vor der Ausführung von Tools nachfragen**, um nachfolgende Anfragen zu prüfen. Prüfen Sie die vorgeschlagene Aktion und wählen Sie eine der vom Agenten angebotenen Antworten aus. Im Transkript werden auch automatische Genehmigungen erfasst. Eine Rückfrage ist keine Sicherheitsbarriere: Die Sandbox beschränkt, worauf der Code zugreifen kann.
+Ändern Sie in den Chatoptionen unter **Berechtigungen** die Einstellung von **Automatisch genehmigen** zu **Vor der Tool-Ausführung nachfragen**, um nachfolgende Anfragen zu prüfen. Prüfen Sie die vorgeschlagene Aktion und wählen Sie eine der vom Agenten angebotenen Antworten aus. Im Transkript werden auch automatische Genehmigungen erfasst. Eine Rückfrage ist keine Sicherheitsbarriere: Die Sandbox beschränkt, worauf der Code zugreifen kann.
 
-Verwenden Sie die Steuerelemente des Agenten für Modell und Modus, sofern verfügbar. Für eine schreibgeschützte Sitzung gilt eine feste Richtlinie. Berechtigungen und Modus lassen sich nicht auswählen. **Stopp** unterbricht den Durchgang, nicht die Sitzung. Bereits vorgenommene Änderungen werden dadurch nicht rückgängig gemacht.
+Verwenden Sie die Steuerelemente des Agenten für Modell und Modus, sofern verfügbar. Für eine schreibgeschützte Sitzung gilt eine feste Richtlinie. Berechtigungen und Modus lassen sich nicht auswählen. **Stoppen** unterbricht den Durchgang, nicht die Sitzung. Bereits vorgenommene Änderungen werden dadurch nicht rückgängig gemacht.
 
 Um Browserbenachrichtigungen zu erhalten, aktivieren Sie diese unter **Einstellungen** und erteilen Sie dem Browser die entsprechende Berechtigung. Diese Einstellung gilt in diesem Browser für Ihr Konto organisationsübergreifend. Wiederholen Sie den Vorgang in jedem Browser, den Sie verwenden.
 
@@ -20,6 +20,6 @@ Senden Sie eine Nachricht oder beantworten Sie die ausstehende Anfrage. Wird die
 
 Für Sitzungen gibt es keine feste Höchstdauer, aber pausierte Sitzungen können ablaufen. Speichern Sie Ihre Dateien vor dem Löschzeitpunkt außerhalb der Sandbox. Nach Ablauf der Aufbewahrungsfrist entfernt SandCrew die Sandbox und beendet die Sitzung.
 
-Das Transkript einer beendeten Sitzung bleibt erhalten. Wählen Sie **Neue Sitzung aus Transkript starten** und beschreiben Sie, was als Nächstes zu tun ist. Der neue Arbeitsbereich enthält die Datei `.sandcrew/previous-session.md` mit Nachrichten, Plänen, Tool-Titeln, Änderungen und Berechtigungsprotokollen, nicht jedoch die ursprünglichen Dateien oder die Rohausgaben der Tools. Checken Sie Ihre gesicherte Arbeit erneut aus.
+Das Transkript einer beendeten Sitzung bleibt erhalten. Wählen Sie **Neue Sitzung aus dem Chatverlauf starten** und beschreiben Sie, was als Nächstes zu tun ist. Der neue Arbeitsbereich enthält die Datei `.sandcrew/previous-session.md` mit Nachrichten, Plänen, Tool-Titeln, Änderungen und Berechtigungsprotokollen, nicht jedoch die ursprünglichen Dateien oder die Rohausgaben der Tools. Checken Sie Ihre gesicherte Arbeit erneut aus.
 
 **Löschen** entfernt die Sitzung und ihr Transkript dauerhaft. Verwenden Sie diese Funktion nicht, um Ihre Arbeit zu unterbrechen.
