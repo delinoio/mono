@@ -2,18 +2,22 @@
 import { afterEach, expect, rs, test } from "@rstest/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Console } from "./console";
+import { source } from "./i18n";
+import { LanguageProvider } from "./language";
 import { rememberSession, type Values } from "./operations";
 
 afterEach(() => {
   cleanup();
   window.history.replaceState(null, "", window.location.href.split("#")[0]);
   window.sessionStorage.clear();
+  window.localStorage.clear();
   rs.restoreAllMocks();
 });
 
 /**
- * Signs in as an owner on `route`. An `Error` reply fails the request. Each
- * entry of `later` answers one later request, and the last reply repeats.
+ * Signs in as an owner on `route` and returns the requests for `action`.
+ * An `Error` reply fails the request, and a `Response` is returned directly.
+ * Each entry of `later` answers one later request, and the last reply repeats.
  */
 function openConsole(
   route: string,
@@ -22,6 +26,7 @@ function openConsole(
   ...later: unknown[]
 ) {
   const replies = [reply, ...later];
+  const requests: Values[] = [];
   const results: Values = {
     "identity.list": {
       Actor: "owner",
@@ -38,12 +43,14 @@ function openConsole(
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const request = JSON.parse(String(options?.body));
-    const result =
-      request.action !== action
-        ? results[request.action]
-        : replies.length > 1
-          ? replies.shift()
-          : replies[0];
+    if (request.action !== action) {
+      return Response.json({
+        resultJson: JSON.stringify(results[request.action] ?? null),
+      });
+    }
+    requests.push(JSON.parse(request.inputJson));
+    const result = replies.length > 1 ? replies.shift() : replies[0];
+    if (result instanceof Response) return result.clone();
     if (result instanceof Error) {
       return Response.json({ code: "internal" }, { status: 500 });
     }
@@ -51,7 +58,12 @@ function openConsole(
   });
   rememberSession(window, { ID: "local" });
   window.history.replaceState(null, "", "#!/" + route);
-  render(<Console />);
+  render(
+    <LanguageProvider initial={{ lang: "en", messages: source }}>
+      <Console />
+    </LanguageProvider>,
+  );
+  return requests;
 }
 
 const lists = [
@@ -160,4 +172,62 @@ test("a failed preset search hides the earlier empty statement", async () => {
   searchPresets();
   expect(await screen.findByText(noPresets)).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a visible preset search error follows the selected language without a new request", async () => {
+  const requests = openConsole(
+    "providers/presets",
+    "catalog.search",
+    Response.json(
+      { code: "internal", message: "Private server message" },
+      { status: 500, headers: { "X-Request-ID": "preset-request-id" } },
+    ),
+  );
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Request failed. Check its status before retrying. Request ID preset-request-id",
+  );
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
+    target: { value: "ko" },
+  });
+  await screen.findByRole("heading", { name: "제공업체" });
+
+  expect(screen.getByRole("alert").textContent).toBe(
+    "요청에 실패했습니다. 다시 시도하기 전에 요청 상태를 확인해 주세요. 요청 ID preset-request-id",
+  );
+  expect(requests).toEqual([{}]);
+});
+
+test("a failed preset search clears previous matches and allows a retry", async () => {
+  const preset = {
+    BaseURL: "https://example.org/v1",
+    RequiresKey: true,
+    Operations: ["/chat/completions"],
+  };
+  const requests = openConsole(
+    "providers/presets",
+    "catalog.search",
+    [{ ...preset, ID: "first", Name: "First" }],
+    new Error("failed"),
+    [{ ...preset, ID: "second", Name: "Second" }],
+  );
+  expect(await screen.findByText("First")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Use preset" })).toBeTruthy();
+
+  const input = screen.getByRole("searchbox", {
+    name: "Search provider presets",
+  }) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "second" } });
+  searchPresets();
+  await screen.findByRole("alert");
+  expect(screen.queryByText("First")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Use preset" })).toBeNull();
+  expect(screen.queryByText(noPresets)).toBeNull();
+  expect(input.value).toBe("second");
+
+  searchPresets();
+  expect(await screen.findByText("Second")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Use preset" })).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(requests).toEqual([{}, { Query: "second" }, { Query: "second" }]);
 });
