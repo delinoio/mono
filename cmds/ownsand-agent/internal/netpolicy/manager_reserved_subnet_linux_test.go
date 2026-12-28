@@ -14,7 +14,7 @@ func TestAttachRejectsHostAddressInReservedSubnet(t *testing.T) {
 	t.Parallel()
 	m, h := newFakeManager(t)
 	forwarding := false
-	m.setForwarding = func() error { forwarding = true; return nil }
+	m.forwarding.readSysctl = func(string) (int, error) { forwarding = true; return 1, nil }
 	m.hostInterfaces = func() ([]interfacePrefix, error) {
 		return []interfacePrefix{
 			{Name: "eth0", Prefix: netip.MustParsePrefix("192.0.2.10/24")},

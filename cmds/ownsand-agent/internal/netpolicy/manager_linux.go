@@ -67,6 +67,7 @@ type Manager struct {
 	// refresh in flight checks before it applies.
 	refreshGate chan struct{}
 	attached    map[string]*attachment
+	attaching   int
 	used        map[int]bool
 	// held maps a paused sandbox without a VM to its link index. The saved
 	// guest memory holds the addresses of that link, so no other sandbox may
@@ -82,6 +83,9 @@ type Manager struct {
 	// clean-up ran meanwhile, so that a refresh in flight cannot apply the
 	// table again after the device removal deleted it.
 	cleanups uint64
+	// An interrupted host clean-up retries table deletion after restoring
+	// the sysctls, while a normal last detach keeps the table without a guard.
+	cleanupPending bool
 	// interval and refresh are RefreshInterval and refreshPolicy; tests replace
 	// them.
 	interval time.Duration
@@ -92,12 +96,12 @@ type Manager struct {
 	beforeRefreshLock func()
 	// Tests replace these host operations so that the manager runs without
 	// root.
-	run           func(ctx context.Context, name string, args ...string) error
-	listTaps      func() ([]string, error)
-	startDNS      func(listen netip.AddrPort, upstream string, logger *slog.Logger) (dnsForwarder, error)
-	setForwarding func() error
-	tapExists     func(tap string) bool
-	hostRoutes    func(context.Context) ([]Route, []netip.Prefix, error)
+	run        func(ctx context.Context, name string, args ...string) error
+	listTaps   func() ([]string, error)
+	startDNS   func(listen netip.AddrPort, upstream string, logger *slog.Logger) (dnsForwarder, error)
+	forwarding forwardingOps
+	tapExists  func(tap string) bool
+	hostRoutes func(context.Context) ([]Route, []netip.Prefix, error)
 	// hostInterfaces lists the interface addresses of the host without the
 	// agent's own tap devices; Attach checks them against GuestSubnet.
 	hostInterfaces func() ([]interfacePrefix, error)
@@ -119,7 +123,7 @@ func NewManager(logger *slog.Logger) *Manager {
 		run:            run,
 		listTaps:       listTapDevices,
 		startDNS:       startDNSForwarder,
-		setForwarding:  enableIPv4Forwarding,
+		forwarding:     hostForwardingOps(),
 		tapExists:      tapDeviceExists,
 		hostRoutes:     hostRoutes,
 		hostInterfaces: hostInterfacePrefixes,
@@ -189,10 +193,6 @@ func checkReservedSubnet(ifaces []interfacePrefix) error {
 		}
 	}
 	return nil
-}
-
-func enableIPv4Forwarding() error {
-	return os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1\n"), 0o644)
 }
 
 // errNoSuchInterface is the text of the error that net.InterfaceByName
@@ -403,18 +403,25 @@ func (m *Manager) refreshPolicy(ctx context.Context, mode refreshMode) error {
 	// waited for another refresh may enter after device removal cleaned up.
 	if mode == refreshPeriodic {
 		if len(m.attached) == 0 {
-			m.mu.Unlock()
-			return nil
+			if m.attaching > 0 {
+				m.mu.Unlock()
+				return nil
+			}
+			if m.cleanupPending {
+				defer m.mu.Unlock()
+				return m.cleanupHostLocked()
+			}
+			snapshot, err := m.forwarding.load()
+			if snapshot == nil || err != nil {
+				m.mu.Unlock()
+				return err
+			}
 		}
 		m.refreshDNSLocked()
 	}
 	cleanups := m.cleanups
 	m.mu.Unlock()
-	routes, onLink, err := m.hostRoutes(ctx)
-	if err != nil {
-		return err
-	}
-	v4, v6 := Blocked(routes, onLink)
+	routes, onLink, routeErr := m.hostRoutes(ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.cleanups != cleanups {
@@ -424,12 +431,51 @@ func (m *Manager) refreshPolicy(ctx context.Context, mode refreshMode) error {
 		m.logger.Debug("network policy refresh skipped after host clean-up")
 		return nil
 	}
+	snapshot, err := m.forwarding.load()
+	if err != nil {
+		return errors.Join(routeErr, err)
+	}
+	release := snapshot != nil && m.idleLocked()
+	if release {
+		// Turn forwarding off even if the route read failed. Keep the
+		// guard and snapshot until the policy can be replaced.
+		if err := m.forwarding.restore(m.logger, snapshot); err != nil {
+			return errors.Join(routeErr, err)
+		}
+	}
+	if routeErr != nil {
+		return routeErr
+	}
+	var guard string
+	if snapshot != nil && !release {
+		guard, err = m.forwarding.guard(snapshot)
+		if err != nil {
+			return err
+		}
+	}
+	v4, v6 := Blocked(routes, onLink)
 	assignments := make([]TapGateway, 0, len(m.gateways))
 	for _, g := range m.gateways {
 		assignments = append(assignments, g)
 	}
-	rules := Ruleset(v4, v6, assignments)
-	if rules == m.rules {
+	// Every owned attach applies the guard before writing ip_forward,
+	// even when another refresh has applied the staged assignment.
+	if err := m.applyPolicyLocked(ctx, v4, v6, assignments, guard, snapshot != nil && m.attaching > 0); err != nil {
+		return err
+	}
+	if release {
+		return m.forwarding.clear()
+	}
+	return nil
+}
+
+func (m *Manager) idleLocked() bool {
+	return len(m.attached) == 0 && m.attaching == 0
+}
+
+func (m *Manager) applyPolicyLocked(ctx context.Context, v4, v6 []netip.Prefix, assignments []TapGateway, guard string, force bool) error {
+	rules := ruleset(v4, v6, assignments, guard)
+	if rules == m.rules && !force {
 		if m.rules == "" {
 			return nil
 		}
@@ -459,7 +505,7 @@ func (m *Manager) refreshPolicy(ctx context.Context, mode refreshMode) error {
 		return err
 	}
 	m.rules = rules
-	m.logger.Info("network policy applied", "blocked_ipv4_prefixes", len(v4), "blocked_ipv6_prefixes", len(v6), "dns_assignments", len(assignments))
+	m.logger.Info("network policy applied", "blocked_ipv4_prefixes", len(v4), "blocked_ipv6_prefixes", len(v6), "dns_assignments", len(assignments), "ipv4_forwarding_guard", guard != "")
 	return nil
 }
 
@@ -555,7 +601,11 @@ func (m *Manager) AttachForUser(ctx context.Context, sandboxID string, uid int) 
 		m.mu.Unlock()
 		return Link{}, "", errNoLinks
 	}
-	m.used[idx] = true
+	m.attaching++
+	owned, acquireErr := m.forwarding.acquire()
+	if acquireErr == nil {
+		m.used[idx] = true
+	}
 	m.mu.Unlock()
 	link, _ := LinkFor(idx)
 	tap := TapName(idx)
@@ -572,20 +622,28 @@ func (m *Manager) AttachForUser(ctx context.Context, sandboxID string, uid int) 
 		// A failed attach leaves no DNS exception: unstage the assignment
 		// and, when it was staged, apply the ruleset without it. The refresh
 		// does nothing when the ruleset never held the exception.
+		m.mu.Lock()
+		m.attaching--
 		if staged {
-			m.unstage(tap)
+			delete(m.gateways, tap)
+		}
+		m.mu.Unlock()
+		if staged || owned {
 			if rerr := m.refreshAfterRemoval(); rerr != nil {
 				m.logger.Error("network policy refresh after failed setup failed", "sandbox_id", sandboxID, "tap", tap, "error", rerr)
+				err = errors.Join(err, rerr)
 			}
 		}
 		// The link stays reserved while a tap device with the link address
 		// may still exist.
-		m.removeTap(sandboxID, tap, idx)
+		if acquireErr == nil {
+			m.removeTap(sandboxID, tap, idx)
+		}
 		m.logger.Error("network setup failed", "sandbox_id", sandboxID, "error", err)
 		return Link{}, "", err
 	}
-	if err := m.setForwarding(); err != nil {
-		return fail(fmt.Errorf("netpolicy: enable IPv4 forwarding: %w", err))
+	if acquireErr != nil {
+		return fail(acquireErr)
 	}
 	_ = m.run(ctx, "ip", "link", "del", tap)
 	createTap := []string{"tuntap", "add", "dev", tap, "mode", "tap"}
@@ -617,6 +675,12 @@ func (m *Manager) AttachForUser(ctx context.Context, sandboxID string, uid int) 
 		m.mu.Unlock()
 		return fail(err)
 	}
+	if owned {
+		if err := m.forwarding.writeSysctl(ipv4Forwarding, 1); err != nil {
+			m.mu.Unlock()
+			return fail(fmt.Errorf("netpolicy: enable owned IPv4 forwarding: %w", err))
+		}
+	}
 	dns, err := m.startDNS(netip.AddrPortFrom(link.Gateway, 53), HostResolver(m.resolvConf), m.logger)
 	if err != nil {
 		m.mu.Unlock()
@@ -628,6 +692,7 @@ func (m *Manager) AttachForUser(ctx context.Context, sandboxID string, uid int) 
 		return fail(err)
 	}
 	m.attached[sandboxID] = &attachment{link: link, tap: tap, dns: dns}
+	m.attaching--
 	m.mu.Unlock()
 	m.logger.Info("network setup finished", "sandbox_id", sandboxID, "tap", tap)
 	return link, tap, nil
@@ -664,13 +729,6 @@ func (m *Manager) refreshAfterRemoval() error {
 	ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
 	defer cancel()
 	return m.refresh(ctx, refreshDirect)
-}
-
-// unstage removes the DNS assignment of a tap from the next ruleset.
-func (m *Manager) unstage(tap string) {
-	m.mu.Lock()
-	delete(m.gateways, tap)
-	m.mu.Unlock()
 }
 
 // removeTap deletes a tap device and releases its link index, unless the
@@ -712,9 +770,9 @@ func (m *Manager) poll(ctx context.Context) {
 	}
 }
 
-// Run refreshes DNS and the policy every RefreshInterval while sandboxes are
-// attached, until ctx ends. The runtime that owns the manager runs it for
-// its lifetime.
+// Run refreshes DNS and the policy and retries pending forwarding restoration
+// every RefreshInterval until ctx ends. The runtime that owns the manager runs
+// it for its lifetime.
 func (m *Manager) Run(ctx context.Context) {
 	t := time.NewTicker(m.interval)
 	defer t.Stop()
@@ -739,7 +797,8 @@ type hostCleanupOps struct {
 	tapExists func(tap string) bool
 	// timeout bounds each command of the clean-up; zero means
 	// tapDeleteTimeout. Tests shorten it.
-	timeout time.Duration
+	timeout    time.Duration
+	forwarding forwardingOps
 }
 
 // commandTimeout is the deadline of one clean-up command.
@@ -797,8 +856,8 @@ func isNftTableAbsent(err error) bool {
 	return strings.Contains(msg, "no such file or directory") || strings.Contains(msg, "does not exist")
 }
 
-// CleanupHost deletes every sandbox tap device and the agent's nftables
-// table, for an agent start (the VMs ended with the previous process), for
+// CleanupHost restores owned IPv4 forwarding and deletes sandbox tap devices
+// and the agent's nftables table for an agent start (the VMs ended with the previous process), for
 // the device removal (see Manager.CleanupHost) and for `ownsand-agent
 // reset`. It attempts every resource even when an earlier
 // one fails, logs each failure with its operation and resource, and returns
@@ -809,11 +868,13 @@ func isNftTableAbsent(err error) bool {
 // (tapDeleteTimeout), so a hung `ip` or `nft` fails that resource and the
 // clean-up goes on with the next one.
 func CleanupHost(logger *slog.Logger) error {
-	return cleanupHost(logger, hostCleanupOps{listTaps: listTapDevices, run: run, tapExists: tapDeviceExists})
+	return cleanupHost(logger, hostCleanupOps{
+		listTaps: listTapDevices, run: run, tapExists: tapDeviceExists, forwarding: hostForwardingOps(),
+	})
 }
 
-// errAttached reports a host clean-up while sandboxes are attached.
-var errAttached = errors.New("netpolicy: sandboxes are still attached")
+// errAttached reports a host clean-up while sandboxes are attached or attaching.
+var errAttached = errors.New("netpolicy: sandboxes are attached or attaching")
 
 // CleanupHost is the package CleanupHost through the host operations of the
 // manager, for a manager without attached sandboxes: the agent start and the
@@ -821,18 +882,28 @@ var errAttached = errors.New("netpolicy: sandboxes are still attached")
 // good, so the clean-up of the next agent start would never run. It also
 // forgets the applied ruleset, so that a later Attach applies the table
 // again, and makes a refresh that is in flight apply nothing (see
-// Manager.cleanups). With attached sandboxes it changes nothing and returns
-// an error.
+// Manager.cleanups). With attached or attaching sandboxes it returns an error.
 func (m *Manager) CleanupHost() error {
 	m.mu.Lock()
-	if len(m.attached) > 0 {
-		m.mu.Unlock()
+	defer m.mu.Unlock()
+	if !m.idleLocked() {
 		return errAttached
 	}
+	return m.cleanupHostLocked()
+}
+
+func (m *Manager) cleanupHostLocked() error {
 	m.rules = ""
 	m.cleanups++
-	m.mu.Unlock()
-	return cleanupHost(m.logger, hostCleanupOps{listTaps: m.listTaps, run: m.run, tapExists: m.tapExists})
+	err := cleanupHost(m.logger, hostCleanupOps{
+		listTaps: m.listTaps, run: m.run, tapExists: m.tapExists, forwarding: m.forwarding,
+	})
+	m.cleanupPending = false
+	if err != nil {
+		snapshot, markerErr := m.forwarding.load()
+		m.cleanupPending = snapshot != nil || markerErr != nil
+	}
+	return err
 }
 
 func cleanupHost(logger *slog.Logger, ops hostCleanupOps) error {
@@ -853,12 +924,27 @@ func cleanupHost(logger *slog.Logger, ops hostCleanupOps) error {
 			errs = append(errs, fmt.Errorf("delete tap device %s: %w", tap, err))
 		}
 	}
+	snapshot, restoreErr := ops.forwarding.load()
+	if restoreErr == nil && snapshot != nil {
+		restoreErr = ops.forwarding.restore(logger, snapshot)
+	}
+	if restoreErr != nil {
+		logger.Error("restore IPv4 forwarding failed", "operation", "restore_forwarding", "error", restoreErr)
+		return errors.Join(append(errs, restoreErr)...)
+	}
 	if timedOut, err := ops.runBounded("nft", "delete", "table", "inet", TableName); err != nil {
 		if !timedOut && isNftTableAbsent(err) {
 			logger.Debug("nftables table already absent", "operation", "delete_nft_table", "table", TableName, "error", err)
 		} else {
 			logger.Warn("delete nftables table failed", "operation", "delete_nft_table", "table", TableName, "error", err)
 			errs = append(errs, fmt.Errorf("delete nftables table inet %s: %w", TableName, err))
+			return errors.Join(errs...)
+		}
+	}
+	if snapshot != nil {
+		if err := ops.forwarding.clear(); err != nil {
+			logger.Error("remove IPv4 forwarding marker failed", "operation", "clear_forwarding_marker", "error", err)
+			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
