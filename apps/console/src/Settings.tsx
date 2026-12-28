@@ -31,7 +31,7 @@ import { Select, SelectOption } from "delino-ui/select";
 import { Skeleton } from "delino-ui/skeleton";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { access, products } from "./catalog.ts";
 import { useChange } from "./changes.ts";
 import { useI18n } from "./i18n.ts";
@@ -109,8 +109,16 @@ export function Settings({
     null,
   );
   const [invitation, setInvitation] = useState<ActiveInvitation | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [copyFailed, setCopyFailed] = useState(false);
+  // The invitation whose link was copied, or whose copy failed. A copy that
+  // finishes after another invitation replaced its own must not mark the new
+  // one, so each outcome names its invitation.
+  const [copiedInvitationId, setCopiedInvitationId] = useState<string | null>(
+    null,
+  );
+  const [copyFailedInvitationId, setCopyFailedInvitationId] = useState<
+    string | null
+  >(null);
+  const currentInvitationId = useRef<string | null>(null);
   // Null until the owner edits the field, so that it follows a rename made
   // elsewhere and Save cannot revert that rename.
   const [orgNameDraft, setOrgNameDraft] = useState<string | null>(null);
@@ -224,24 +232,36 @@ export function Settings({
   const isAdmin = membership.role === OrganizationRole.ADMIN;
   const isPermissions = page === "permissions";
 
+  currentInvitationId.current = invitation?.id ?? null;
+  const copied = copiedInvitationId === invitation?.id;
+  const copyFailed = copyFailedInvitationId === invitation?.id;
   const invitationUrl = invitation
     ? `${window.location.origin}/invite/${invitation.id}`
     : "";
   const invitationExpiry = formatTimestamp(invitation?.expireTime, lang);
 
   async function copyInvitationLink() {
-    if (!invitationUrl) return;
+    if (!invitation || !invitationUrl) return;
+    const id = invitation.id;
     try {
       await navigator.clipboard.writeText(invitationUrl);
-      setCopyFailed(false);
-      setCopied(true);
+      // The copy can finish after another invitation replaced this one. The
+      // new invitation was not copied, so it shows and announces nothing.
+      if (currentInvitationId.current !== id) return;
+      setCopyFailedInvitationId(null);
+      setCopiedInvitationId(id);
       toast({ title: t("inviteLinkCopied") });
-      window.setTimeout(() => setCopied(false), 2000);
+      window.setTimeout(
+        () =>
+          setCopiedInvitationId((current) => (current === id ? null : current)),
+        2000,
+      );
     } catch {
       // The browser denied the write or has no Clipboard API. The person can
       // still copy the link from its field.
-      setCopied(false);
-      setCopyFailed(true);
+      if (currentInvitationId.current !== id) return;
+      setCopiedInvitationId(null);
+      setCopyFailedInvitationId(id);
     }
   }
 
@@ -697,8 +717,8 @@ export function Settings({
                   id: res.invitationId,
                   expireTime: res.expireTime,
                 });
-                setCopied(false);
-                setCopyFailed(false);
+                setCopiedInvitationId(null);
+                setCopyFailedInvitationId(null);
                 setInviteEmail("");
                 setInviteFieldKey((key) => key + 1);
               });

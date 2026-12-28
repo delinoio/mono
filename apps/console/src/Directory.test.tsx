@@ -1209,6 +1209,55 @@ test("says how to copy the invitation link when the clipboard refuses", async ()
   );
 });
 
+test("confirms a slow copy only for the invitation that was copied", async () => {
+  let finishCopy = () => {};
+  using write = rs.spyOn(navigator.clipboard, "writeText").mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        finishCopy = resolve;
+      }),
+  );
+  let issued = 0;
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    inviteOrganizationMember: () => ({
+      invitationId: ["first-invitation", "second-invitation"][issued++],
+    }),
+  });
+  const invite = async (address: string) => {
+    fireEvent.change(await screen.findByLabelText(messages.email), {
+      target: { value: address },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: messages.inviteMember }),
+    );
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+  };
+  const link = () =>
+    screen.getByRole("textbox", {
+      name: messages.inviteLink,
+    }) as HTMLInputElement;
+
+  await invite("first@example.test");
+  await waitFor(() => expect(link().value).toContain("first-invitation"));
+  fireEvent.click(screen.getByRole("button", { name: messages.copyLink }));
+  expect(write).toHaveBeenCalledTimes(1);
+
+  await invite("second@example.test");
+  await waitFor(() => expect(link().value).toContain("second-invitation"));
+
+  // The toast store outlives a test, so count the toasts of earlier tests.
+  const earlierToasts = screen.queryAllByText(messages.inviteLinkCopied).length;
+  await act(async () => {
+    finishCopy();
+  });
+  expect(screen.getByRole("button", { name: messages.copyLink })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: messages.copied })).toBeNull();
+  expect(screen.queryAllByText(messages.inviteLinkCopied)).toHaveLength(
+    earlierToasts,
+  );
+});
+
 test("explains at the email field that the inviter is already a member", async () => {
   mount("/studio/settings/members", {
     listOrganizationMembers: () => ({ members: [owner] }),
