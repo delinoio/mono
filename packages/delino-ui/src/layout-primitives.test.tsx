@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -393,56 +394,88 @@ describe("AppShell and suite primitives", () => {
     expect(screen.getByRole("link", { name: "Sandboxes" })).toBeDefined();
   });
 
-  test("connects embedded AppShell with topBar={null} to an enclosing AppShellNavProvider", async () => {
-    using _matchMedia = rs
-      .spyOn(window, "matchMedia")
-      .mockImplementation((query: string) => ({
-        matches: query === "(max-width: 900px)",
-        media: query,
-        onchange: null,
-        addListener: () => {},
-        removeListener: () => {},
-        addEventListener: () => {},
-        removeEventListener: () => {},
-        dispatchEvent: () => false,
-      }));
+  test.each([
+    {
+      hostLabel: undefined,
+      sidebarLabel: undefined,
+      expectedLabel: "Close navigation menu",
+    },
+    {
+      hostLabel: "Navigationsmenü schließen",
+      sidebarLabel: undefined,
+      expectedLabel: "Navigationsmenü schließen",
+    },
+    {
+      hostLabel: "Navigationsmenü schließen",
+      sidebarLabel: "Close product menu",
+      expectedLabel: "Close product menu",
+    },
+  ])(
+    "connects an embedded AppShell to its host and names the close button $expectedLabel",
+    async ({ hostLabel, sidebarLabel, expectedLabel }) => {
+      using _matchMedia = rs
+        .spyOn(window, "matchMedia")
+        .mockImplementation((query: string) => ({
+          matches: query === "(max-width: 900px)",
+          media: query,
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: () => false,
+        }));
 
-    const { container } = render(
-      <AppShellNavProvider>
-        <AppTopBar
-          menuLabel="Open product menu"
-          left={<DelinoBrand product="Console" />}
-        />
-        <AppShell
-          topBar={null}
-          sidebar={
-            <AppSidebar aria-label="Embedded product navigation">
-              <AppSidebarGroup label="Compute">
-                <li>
-                  <a href="/sandboxes" onClick={(e) => e.preventDefault()}>
-                    Sandboxes
-                  </a>
-                </li>
-              </AppSidebarGroup>
-            </AppSidebar>
-          }
-        >
-          <p>Product body</p>
-        </AppShell>
-      </AppShellNavProvider>,
-    );
+      const { container } = render(
+        <AppShellNavProvider sidebarCloseLabel={hostLabel}>
+          <AppTopBar
+            menuLabel="Open product menu"
+            left={<DelinoBrand product="Console" />}
+          />
+          <AppShell
+            topBar={null}
+            sidebar={
+              <AppSidebar
+                aria-label="Embedded product navigation"
+                closeLabel={sidebarLabel}
+              >
+                <AppSidebarGroup label="Compute">
+                  <li>
+                    <a href="/sandboxes" onClick={(e) => e.preventDefault()}>
+                      Sandboxes
+                    </a>
+                  </li>
+                </AppSidebarGroup>
+              </AppSidebar>
+            }
+          >
+            <p>Product body</p>
+          </AppShell>
+        </AppShellNavProvider>,
+      );
 
-    expect(
-      container
-        .querySelector(".dui-app-shell")
-        ?.getAttribute("data-mobile-nav"),
-    ).toBe("drawer");
-    expect(screen.queryByRole("link", { name: "Sandboxes" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open product menu" }));
-    expect(
-      await screen.findByRole("link", { name: "Sandboxes" }),
-    ).toBeDefined();
-  });
+      expect(
+        container
+          .querySelector(".dui-app-shell")
+          ?.getAttribute("data-mobile-nav"),
+      ).toBe("drawer");
+      expect(screen.queryByRole("link", { name: "Sandboxes" })).toBeNull();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open product menu" }),
+      );
+      expect(
+        await screen.findByRole("link", { name: "Sandboxes" }),
+      ).toBeDefined();
+      const drawer = screen.getByRole("dialog", {
+        name: "Embedded product navigation",
+      });
+      expect(
+        within(drawer).getByRole("button", {
+          name: expectedLabel,
+        }),
+      ).toBeDefined();
+    },
+  );
 
   test("bridges external mobile navigation registration and toggle events", () => {
     using _matchMedia = rs
