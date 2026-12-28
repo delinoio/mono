@@ -229,3 +229,7 @@ Update this contract and affected consumers when interfaces, persistence or perm
 ## References
 
 [Project](project-delino-gateway.md) · [Defaults](repository-defaults.md) · [Workflow](repository-workflow-contract.md)
+
+## Hosted settlement hook
+
+Only a managed installation can register hosted inference callbacks before serving traffic. Use the same key checks for Playground and native requests. Check billing only for new model work outside the state transaction and revalidate admission before dispatch. The recorder runs once in the final settlement transaction with the verified key owner's directory organization captured at admission. Revoking or expiring a service after dispatch does not change the attribution of a request already in flight. It must use the supplied transaction without external calls. The standalone command has no callback and no Delino charges.

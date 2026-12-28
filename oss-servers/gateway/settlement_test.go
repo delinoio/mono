@@ -276,7 +276,7 @@ func TestSettlementPostgres(t *testing.T) {
 	errs := make(chan error, 2)
 	for range 2 {
 		wg.Go(func() {
-			_, err := f.g.settle(cancelled, "request", f.a, f.req, f.c, f.p, f.quote, native.Result{Status: 200}, f.retention, resources.Request{}, nil, f.now)
+			_, err := f.g.settle(cancelled, &call{id: "request", retention: f.retention}, f.a, f.req, f.c, f.p, f.quote, native.Result{Status: 200}, resources.Request{}, f.now)
 			errs <- err
 		})
 	}

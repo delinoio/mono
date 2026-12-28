@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/delinoio/mono/oss-servers/gateway/hybrid"
 	"github.com/delinoio/mono/oss-servers/gateway/keys"
 	"github.com/delinoio/mono/oss-servers/gateway/ledger"
@@ -26,16 +28,21 @@ import (
 // A disconnected client cannot cancel the accounting transaction. The original
 // durable reservation remains in force if the database fails during settlement.
 // It returns the soonest time at which a tried route ends its provider limit.
-func (g *gateway) settle(ctx context.Context, id string, a keys.Access, req routing.Request, c routing.Candidate, price metering.Price, quote metering.Quote, result native.Result, retention privacy.Request, resource resources.Request, tags map[string]string, now time.Time, tried ...routing.Candidate) (time.Time, error) {
+func (g *gateway) settle(ctx context.Context, op *call, a keys.Access, req routing.Request, c routing.Candidate, price metering.Price, quote metering.Quote, result native.Result, resource resources.Request, now time.Time) (time.Time, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	var recovery time.Time
-	err := g.db.Update(ctx, func(s *state) error {
-		if err := g.finishAttempt(s, id, a, req, c, price, quote, result, retention, resource, tags, now); err != nil {
+	err := g.db.UpdateTx(ctx, func(tx pgx.Tx, s *state) error {
+		if err := g.finishAttempt(s, op.id, a, req, c, price, quote, result, op.retention, resource, op.tags, now); err != nil {
 			return err
 		}
+		if g.recordInference != nil && chargeInference(s.Requests[op.id], op.retention) {
+			if err := g.recordInference(ctx, tx, op.organization); err != nil {
+				return err
+			}
+		}
 		recovery = time.Time{}
-		for _, prior := range append(slices.Clone(tried), c) {
+		for _, prior := range append(slices.Clone(op.tried), c) {
 			// A marker for a refused credential names no route.
 			if prior.Model != "" {
 				recovery = routing.Sooner(recovery, s.Routing.RecoveryFor(req, prior, 0, now))
@@ -364,4 +371,8 @@ func (g *gateway) reconcile(s *state, ws string, raw json.RawMessage, now time.T
 		t.Status = "reconciled"
 	}
 	return t, nil
+}
+
+func chargeInference(request *trace, original privacy.Request) bool {
+	return request.Status == "completed" && !request.Mock && !request.Shadow && native.StartsInference(original.Method, original.Path)
 }
