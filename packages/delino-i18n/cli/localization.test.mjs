@@ -4623,12 +4623,18 @@ const timedScan = `
 import { readFileSync } from "node:fs";
 const { localizeLinks, validateTranslation } = await import(process.argv[1]);
 const text = readFileSync(0, "utf8");
-let started = performance.now();
+// Count the CPU time of this thread, not elapsed time: on a busy machine the
+// scan waits for a processor, and that wait says nothing about its cost.
+const cpuMs = (since) => {
+  const { user, system } = process.threadCpuUsage(since);
+  return (user + system) / 1000;
+};
+let started = process.threadCpuUsage();
 const localized = localizeLinks(text, "ko", "en");
-const localizeMs = performance.now() - started;
-started = performance.now();
+const localizeMs = cpuMs(started);
+started = process.threadCpuUsage();
 validateTranslation(text, text, true);
-const validateMs = performance.now() - started;
+const validateMs = cpuMs(started);
 process.stdout.write(JSON.stringify({ localized, localizeMs, validateMs }));
 `;
 
@@ -4672,8 +4678,14 @@ for (const [name, source, expected = source] of [
     assert.equal(child.status, 0, child.stderr);
     const { localized, localizeMs, validateMs } = JSON.parse(child.stdout);
     assert.equal(localized, expected);
-    assert.ok(localizeMs < 1_000, `localizeLinks took ${localizeMs} ms`);
-    assert.ok(validateMs < 1_000, `validateTranslation took ${validateMs} ms`);
+    assert.ok(
+      localizeMs < 1_000,
+      `localizeLinks took ${localizeMs} ms of CPU time`,
+    );
+    assert.ok(
+      validateMs < 1_000,
+      `validateTranslation took ${validateMs} ms of CPU time`,
+    );
   });
 
 test("a reference-like line with trailing prose is prose, not a definition", () => {
