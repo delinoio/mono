@@ -247,7 +247,8 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		}
 	}()
 	var resp *http.Response
-	var sent atomic.Bool
+	var trace connectionTrace
+	var client *http.Client
 	if t.Mock != nil {
 		resp, err = t.Mock.response(ctx, q)
 	} else {
@@ -255,10 +256,8 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		if e != nil {
 			return failure(400, "invalid_target", false)
 		}
-		// If the server may have accepted the request, a transport failure
-		// does not establish that replay is safe.
-		trace := &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }}
-		resp, err = t.client().Do(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
+		client = t.client()
+		resp, err = client.Do(req.WithContext(trace.withContext(req.Context())))
 	}
 	var res Result
 	interrupted := func() Result {
@@ -270,7 +269,7 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 			res.Status, res.Code = 504, "timeout"
 			// A first-output deadline may fail over only before commitment. Once
 			// provider data has arrived the outcome cannot be safely replayed.
-			if !res.Committed && res.First == 0 && !sent.Load() {
+			if !res.Committed && res.First == 0 && !trace.wroteHeaders.Load() {
 				res.Retryable = true
 				res.Uncertain = false
 			}
@@ -278,7 +277,7 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		return res
 	}
 	if err != nil {
-		if ctx.Err() == nil && !sent.Load() && neverConnected(err) {
+		if ctx.Err() == nil && client != nil && trace.neverConnected(client, err) {
 			return failure(http.StatusBadGateway, "upstream_failure", true)
 		}
 		return interrupted()
@@ -405,9 +404,33 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 	return res
 }
 
-// A dial or DNS error establishes that no connection was made. Other transport
-// failures can follow a partial write even without a trace.
-func neverConnected(err error) bool {
+type connectionTrace struct {
+	gotConn      atomic.Bool
+	wroteHeaders atomic.Bool
+}
+
+func (t *connectionTrace) withContext(ctx context.Context) context.Context {
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn:      func(httptrace.GotConnInfo) { t.gotConn.Store(true) },
+		WroteHeaders: func() { t.wroteHeaders.Store(true) },
+	})
+}
+
+func (t *connectionTrace) neverConnected(client *http.Client, err error) bool {
+	// Keep evidence from every connection attempt. A reused connection may
+	// fail mid-write before a retry encounters a dial error.
+	if t.gotConn.Load() || t.wroteHeaders.Load() {
+		return false
+	}
+	transport := client.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	// The standard transport reports GotConn after dialing, proxy setup and
+	// TLS verification. A custom RoundTripper may omit trace events.
+	if _, ok := transport.(*http.Transport); ok {
+		return true
+	}
 	var op *net.OpError
 	var dns *net.DNSError
 	return errors.As(err, &op) && op.Op == "dial" || errors.As(err, &dns)

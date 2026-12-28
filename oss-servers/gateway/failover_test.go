@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/ledger"
+	"github.com/delinoio/mono/oss-servers/gateway/metering"
 	"github.com/delinoio/mono/oss-servers/gateway/native"
 	"github.com/delinoio/mono/oss-servers/gateway/resources"
 	"github.com/delinoio/mono/oss-servers/gateway/routing"
@@ -430,16 +431,57 @@ func TestMockFailover(t *testing.T) {
 	}
 }
 
+func TestHTTPFailoverAfterFailedTLS(t *testing.T) {
+	t.Parallel()
+	p := newAccountPool(t, "up")
+	down := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("the server received a request with an untrusted certificate")
+	}))
+	defer down.Close()
+	p.configure(t, "provider.set", map[string]any{"Name": "down", "RequiresKey": true, "BaseURL": down.URL, "Operations": []string{"/v1/chat/completions"}})
+	p.configure(t, "credential.set", map[string]any{"Name": "down", "Provider": "down", "Secret": "secret-down"})
+	price := metering.Price{InputUSD: "0.000001", OutputUSD: "0.000001"}
+	p.configure(t, "alias.set", alias{Name: "coding", Routes: []route{
+		{Provider: "down", Key: "down", Model: "m", Context: 2048, Price: price},
+		{Provider: "pool", Key: "up", Model: "m", Context: 2048, Priority: 1, Price: price},
+	}})
+	w, attempts := p.chat(t)
+	if w.Code != http.StatusOK || w.Body.String() != okBody || !slices.Equal(attempts, []string{"up"}) {
+		t.Fatal(w.Code, w.Body, attempts)
+	}
+	if err := p.g.db.View(t.Context(), func(s *state) error {
+		row := s.Requests[w.Header().Get("X-Request-ID")]
+		if row.Status != "completed" || row.Unsettled || len(s.Ledger.Active) != 0 ||
+			len(row.Attempts) != 2 || row.Attempts[0].Provider != "down" || row.Attempts[0].Status != 502 ||
+			row.Attempts[0].Code != "upstream_failure" || row.Attempts[1].Status != http.StatusOK {
+			t.Fatalf("settlement %+v, holds %+v", row, s.Ledger.Active)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A Realtime upstream that was never reached leaves a certain outcome. The
 // session can use another route, and the attempt leaves no hold.
 func TestRealtimeFailoverAfterFailedConnection(t *testing.T) {
 	t.Parallel()
-	for _, down := range []string{"http://127.0.0.1:1", "https://realtime.invalid"} {
+	for _, tls := range []bool{false, true} {
 		for _, fallback := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s fallback=%t", down, fallback), func(t *testing.T) {
+			t.Run(fmt.Sprintf("TLS=%t fallback=%t", tls, fallback), func(t *testing.T) {
 				t.Parallel()
 				g, person, token := operationTestDB(t)
 				g.idempotencyTTL = time.Hour
+				var down *httptest.Server
+				if tls {
+					down = httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+						t.Error("the server received a handshake with an untrusted certificate")
+					}))
+					defer down.Close()
+				} else {
+					down = httptest.NewServer(http.NotFoundHandler())
+					down.Close()
+				}
 				up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					conn, err := websocket.Accept(w, r, nil)
 					if err != nil {
@@ -455,7 +497,7 @@ func TestRealtimeFailoverAfterFailedConnection(t *testing.T) {
 				}
 				if err := g.db.Update(t.Context(), func(s *state) error {
 					for _, in := range []struct{ action, raw string }{
-						{"provider.set", `{"Name":"down","RequiresKey":true,"Operations":["/v1/realtime"],"BaseURL":"` + down + `"}`},
+						{"provider.set", `{"Name":"down","RequiresKey":true,"Operations":["/v1/realtime"],"BaseURL":"` + down.URL + `"}`},
 						{"provider.set", `{"Name":"up","RequiresKey":true,"Operations":["/v1/realtime"],"BaseURL":"` + up.URL + `"}`},
 						{"credential.set", `{"Name":"down","Provider":"down","Secret":"secret-down"}`},
 						{"credential.set", `{"Name":"up","Provider":"up","Secret":"secret-up"}`},
