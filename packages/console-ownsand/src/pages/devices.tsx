@@ -758,7 +758,8 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
         </Detail>
         {/* A name is not unique, so the ID tells apart devices that share it. */}
         <Detail term={t("device.details.id")}>
-          <code className="id">{d.deviceId}</code>
+          {/* Not the nowrap `id` class: the full ID must wrap inside the cell at 320 px. */}
+          <code>{d.deviceId}</code>
         </Detail>
       </dl>
       <section className="section" aria-labelledby="limits-title">
