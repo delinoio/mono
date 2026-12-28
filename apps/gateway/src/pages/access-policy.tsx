@@ -549,13 +549,14 @@ export function PoliciesPage({
   // Only the latest selection may set the panel, the error and the busy state.
   const policyRequest = useRef<AbortController | null>(null);
 
-  async function inspectKeyPolicy(keyId: string) {
+  async function inspectKeyPolicy(keyId: string, reload = false) {
     policyRequest.current?.abort();
     const controller = new AbortController();
     policyRequest.current = controller;
     setSelectedKey(keyId);
-    // Never show the policy of one key under another one.
-    setKeyPolicy(null);
+    // Never show the policy of one key under another one. A reload of the same
+    // key keeps its last policy until the new reply replaces it.
+    if (!reload) setKeyPolicy(null);
     setError("");
     setBusy(Boolean(keyId));
     if (!keyId) return;
@@ -568,11 +569,26 @@ export function PoliciesPage({
       );
       if (!controller.signal.aborted) setKeyPolicy(asRecord(res.data));
     } catch (err) {
-      if (!controller.signal.aborted) setError(friendly(err));
+      if (!controller.signal.aborted) {
+        // After a failed reload, the last policy is no longer known to be
+        // current, so show only the error.
+        setKeyPolicy(null);
+        setError(friendly(err));
+      }
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
   }
+
+  // Refresh loads the workspace policy again, which delivers new `data`. The
+  // policy of a selected key comes from its own request, so read it again as
+  // well. Otherwise the key keeps showing limits that changed meanwhile.
+  const shownData = useRef(data);
+  useEffect(() => {
+    if (shownData.current === data) return;
+    shownData.current = data;
+    if (selectedKey) void inspectKeyPolicy(selectedKey, true);
+  }, [data]);
 
   // A selected key has no policy to show until its own reply arrives, and
   // after a failure. The workspace policy must not stand in for it.
