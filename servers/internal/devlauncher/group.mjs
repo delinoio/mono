@@ -2,7 +2,7 @@
 
 // The wait for the end of a build process group that the development launchers
 // of accounts-api and ownsand-api share. The dev-group-wait.test.mjs of
-// ownsand-api covers it.
+// ownsand-api covers it. phase-supervisor.mjs uses only StopGraceMs.
 
 import { spawnSync } from "node:child_process";
 
