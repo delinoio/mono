@@ -46,7 +46,7 @@
   "nav.privacy": "Confidentialité",
   "nav.about": "À propos",
   "home.lino.badge": "Assistant personnel",
-  "home.lino.summary": "Lino mémorise vos notes, vos liens et vos fichiers, surveille les changements et présente les preuves de chacun de ses constats. Delino conserve ce que vous enregistrez, et les tâches d’IA s’exécutent dans un bac à sable en lecture seule sur votre ordinateur.",
+  "home.lino.summary": "Lino mémorise vos notes, vos liens et vos fichiers, surveille les changements et présente les preuves de chacun de ses constats. Delino conserve ce que vous enregistrez, et les tâches d’IA s’exécutent dans un bac à sable en lecture seule sur l’un des appareils de votre organisation.",
   "home.lino.point1": "Enregistrer sans lancer de tâche",
   "home.lino.point2": "Retrouver à partir d’un indice",
   "home.lino.point3": "Synthèses étayées par des preuves",

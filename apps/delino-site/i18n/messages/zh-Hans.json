@@ -46,7 +46,7 @@
   "nav.privacy": "隐私",
   "nav.about": "关于",
   "home.lino.badge": "个人助理",
-  "home.lino.summary": "Lino 会记住您的笔记、链接和文件，持续关注变化，并为每项发现列出证据。您保存的内容由 Delino 存储，AI 任务则在您计算机上的只读沙箱中运行。",
+  "home.lino.summary": "Lino 会记住您的笔记、链接和文件，持续关注变化，并为每项发现列出证据。您保存的内容由 Delino 存储，AI 任务则在您组织某台设备上的只读沙箱中运行。",
   "home.lino.point1": "只保存，不启动任务",
   "home.lino.point2": "凭线索即可找到",
   "home.lino.point3": "有据可查的简报",
