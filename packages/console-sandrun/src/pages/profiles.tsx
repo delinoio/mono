@@ -449,10 +449,17 @@ function ProfileDialog({
       transport,
       // Keep the issuing transport so a late response invalidates its own cache.
       onMutate: () => transport,
-      onSuccess: async (_, { organizationId }, issuingTransport) => {
+      onSuccess: async ({ profile }, { organizationId }, issuingTransport) => {
         if (organizationId === undefined) return;
         await Promise.all([
-          refreshRunnerProfiles(queryClient, issuingTransport, organizationId),
+          // The cached list takes the returned profile first, so a failed
+          // refetch does not reopen the edit dialog with the old values.
+          refreshRunnerProfiles(
+            queryClient,
+            issuingTransport,
+            organizationId,
+            profile,
+          ),
           // A rename changes the profile name that Dev Sessions rows show.
           invalidateOrganizationDevSessions(
             queryClient,
