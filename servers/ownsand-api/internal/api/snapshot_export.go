@@ -16,6 +16,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 )
@@ -81,7 +82,9 @@ func (s *Service) applyExportResult(ctx context.Context, info commandInfo, comma
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		var export int16
 		var owner string
-		err := tx.QueryRow(ctx, "SELECT export_state, COALESCE(export_command_id::text, '') FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", info.snapshotID).Scan(&export, &owner)
+		var partSizeLimit int64
+		err := tx.QueryRow(ctx, `SELECT export_state, COALESCE(export_command_id::text, ''), export_part_size_bytes
+			FROM snapshots WHERE snapshot_id = $1 FOR UPDATE`, info.snapshotID).Scan(&export, &owner, &partSizeLimit)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // deleted meanwhile; its clean-up job removes the parts
 		}
@@ -105,6 +108,11 @@ func (s *Service) applyExportResult(ctx context.Context, info commandInfo, comma
 		// The row is still EXPORTING for this attempt, so an earlier commit of
 		// it with an unknown outcome was rolled back.
 		pending.outcome = nil
+		if partSizeLimit == 0 {
+			// Legacy attempts that did not record a part size can use the
+			// full R2 single-upload limit.
+			partSizeLimit = config.MaxSnapshotPartSizeBytes
+		}
 		result := res.GetExportSnapshot()
 		reason := ""
 		switch {
@@ -118,7 +126,7 @@ func (s *Service) applyExportResult(ctx context.Context, info commandInfo, comma
 			seen := make(map[int32]struct{}, len(result.GetParts()))
 			var highest int32
 			for _, part := range result.GetParts() {
-				if part.GetPartNumber() < 1 || part.GetPartNumber() > maxSnapshotParts || len(part.GetSha256()) != 32 || part.GetSizeBytes() < 0 {
+				if part.GetPartNumber() < 1 || part.GetPartNumber() > maxSnapshotParts || len(part.GetSha256()) != 32 || part.GetSizeBytes() < 0 || part.GetSizeBytes() > partSizeLimit {
 					reason = "invalid_part"
 					break
 				}

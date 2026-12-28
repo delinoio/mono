@@ -90,8 +90,8 @@ const (
 	// DefaultSnapshotPartSizeBytes is the snapshot export part size (64 MiB).
 	DefaultSnapshotPartSizeBytes = 64 << 20
 	minSnapshotPartSizeBytes     = 5 << 20
-	// Each export part uses one PUT. R2 limits a single upload to 5 GiB minus 5 MiB.
-	maxSnapshotPartSizeBytes int64 = 5<<30 - 5<<20
+	// MaxSnapshotPartSizeBytes is the R2 limit for one PUT, 5 GiB minus 5 MiB.
+	MaxSnapshotPartSizeBytes int64 = 5<<30 - 5<<20
 	// minNonceKeySize is the smallest accepted nonce key.
 	minNonceKeySize = 32
 )
@@ -357,8 +357,8 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		// parts, so the largest snapshot is the part size times 10,000: about
 		// 48.8 GiB at 5 MiB and 625 GiB at the 64 MiB default. The agent
 		// rejects a larger snapshot before it uploads any part.
-		if err != nil || n < minSnapshotPartSizeBytes || n > maxSnapshotPartSizeBytes {
-			return Config{}, fmt.Errorf("%s must be %d to %d bytes", EnvSnapshotPartSizeBytes, minSnapshotPartSizeBytes, maxSnapshotPartSizeBytes)
+		if err != nil || n < minSnapshotPartSizeBytes || n > MaxSnapshotPartSizeBytes {
+			return Config{}, fmt.Errorf("%s must be %d to %d bytes", EnvSnapshotPartSizeBytes, minSnapshotPartSizeBytes, MaxSnapshotPartSizeBytes)
 		}
 		cfg.SnapshotPartSizeBytes = n
 	}
