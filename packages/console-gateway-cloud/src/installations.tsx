@@ -619,13 +619,18 @@ function PublishPolicy({
   onPublish: (configuration: string, version: bigint) => Promise<void>;
 }) {
   const { t } = useI18n();
-  // Edit the version that this request returns, not the older list row. The
-  // API rejects the publication if another one happens in the meantime.
-  const { data, error } = useQuery(
+  // Read on every opening, then keep that revision as the base of this draft.
+  const { data, error, fetchStatus, isFetchedAfterMount } = useQuery(
     CloudService.method.getInstallation,
     { installationId: installation.installationId },
-    { staleTime: Infinity },
+    { staleTime: Infinity, refetchOnMount: "always" },
   );
+  if (fetchStatus !== "idle" || !isFetchedAfterMount)
+    return (
+      <p className="caption" role="status">
+        {t("cloud.loadingPolicy")}
+      </p>
+    );
   if (error)
     return (
       <p className="notice" role="alert">
