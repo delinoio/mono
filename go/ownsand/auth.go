@@ -268,6 +268,13 @@ func connectHoldsSecret(ce *connect.Error, secret string) bool {
 	return false
 }
 
+// redactedEOF keeps the end-of-stream classification without retaining the
+// original error text or exposing an unsanitized cause.
+type redactedEOF string
+
+func (e redactedEOF) Error() string        { return string(e) }
+func (e redactedEOF) Is(target error) bool { return target == io.EOF }
+
 // redact removes the credential from an error while keeping the rest of a
 // Connect error: its code, wire flag, and the metadata and details that do not
 // contain the credential. It redacts the raw credential and its
@@ -283,21 +290,36 @@ func (c *Client) redact(err error, secret string) error {
 	}
 	var ce *connect.Error
 	isConnect := errors.As(err, &ce)
+	if isConnect {
+		// Connect v1.21.1 shares the error for a clean stream end. Meta lazily
+		// initializes a field, so inspect a copy until Connect makes that
+		// access concurrency-safe. Only read the metadata map and details.
+		copyForInspection := *ce
+		ce = &copyForInspection
+	}
 	if !holdsSecret(err.Error(), secret) && (!isConnect || !connectHoldsSecret(ce, secret)) {
 		return err
 	}
-	if !isConnect {
-		return errors.New(scrubSecret(err.Error(), secret))
+	msg := err.Error()
+	if isConnect {
+		msg = ce.Message()
 	}
-	msg := scrubSecret(ce.Message(), secret)
+	msg = scrubSecret(msg, secret)
+	var cause error = errors.New(msg)
+	if errors.Is(err, io.EOF) {
+		cause = redactedEOF(msg)
+	}
+	if !isConnect {
+		return cause
+	}
 	// connect.NewError drops the wire flag, and classify treats a wire
 	// error as an explicit server status, so rebuild a wire error as a
 	// wire error and a local error as a local error.
 	var out *connect.Error
 	if connect.IsWireError(ce) {
-		out = connect.NewWireError(ce.Code(), errors.New(msg))
+		out = connect.NewWireError(ce.Code(), cause)
 	} else {
-		out = connect.NewError(ce.Code(), errors.New(msg))
+		out = connect.NewError(ce.Code(), cause)
 	}
 	for k, vs := range ce.Meta() {
 		if holdsSecret(k, secret) {
