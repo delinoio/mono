@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/internal/atomicfile"
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
 
@@ -15,11 +16,30 @@ import (
 // no regular file, so a check reports a read failure.
 func replaceWithDirectory(t *testing.T, authFile string) {
 	t.Helper()
-	if err := os.Remove(authFile); err != nil {
-		t.Error(err)
-	}
+	removeCredential(t, authFile)
 	if err := os.Mkdir(authFile, 0o700); err != nil {
 		t.Error(err)
+	}
+}
+
+// removeCredential removes the credential file. A running watcher can have the
+// file open for a check, and Windows then fails the removal with a sharing
+// violation, because os.Open does not share the delete access. The check reads
+// a small file, so the helper waits until that handle is closed. On Linux and
+// macOS a removal of an open file succeeds at once.
+func removeCredential(t *testing.T, authFile string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := os.Remove(authFile)
+		if err == nil {
+			return
+		}
+		if !atomicfile.IsTransientReplaceError(err) || time.Now().After(deadline) {
+			t.Error(err)
+			return
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

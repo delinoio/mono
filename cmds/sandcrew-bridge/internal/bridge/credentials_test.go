@@ -217,9 +217,7 @@ func TestCodexAuthJSONExitFlushesTheLastCredentialChange(t *testing.T) {
 		{
 			name: "deleted file",
 			before: func(t *testing.T, _ *harness, authFile string) {
-				if err := os.Remove(authFile); err != nil {
-					t.Error(err)
-				}
+				removeCredential(t, authFile)
 			},
 			want: nil,
 		},
