@@ -37,6 +37,11 @@ import { StateBadge } from "./ui.tsx";
 export interface PermissionActions {
   /** Answers a pending request; unset when the user cannot answer. */
   answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
+  /**
+   * The option whose answer the API accepted for a request that still waits
+   * for the agent to continue. The request then offers no further choice.
+   */
+  acceptedOption?: (permissionRequestId: string) => string | undefined;
 }
 
 /** Raw agent JSON, shown as supplied to preserve numeric tokens. */
@@ -284,7 +289,8 @@ function PermissionView({
   actions: PermissionActions;
 }) {
   const { t } = useI18n();
-  const { answer } = actions;
+  const { answer, acceptedOption } = actions;
+  const accepted = acceptedOption?.(item.permissionRequestId);
   const subject = item.toolTitle || t("chat.permission.aToolCall");
   const response = item.response;
   // Only a selection is an answer. A response with an unspecified or unknown
@@ -338,6 +344,14 @@ function PermissionView({
       {response === undefined ? (
         answer === undefined ? (
           <p className="muted">{t("chat.permission.waiting")}</p>
+        ) : accepted !== undefined ? (
+          <p>
+            {t("chat.permission.answer", {
+              option:
+                item.options.find((o) => o.optionId === accepted)?.name ??
+                accepted,
+            })}
+          </p>
         ) : (
           <Run.PermissionOptions
             className="chat-permission-options"

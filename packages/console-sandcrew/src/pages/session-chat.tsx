@@ -41,6 +41,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { useAnswerRetryStore } from "../answer-retry.tsx";
 import { invalidateServices, uuidV7 } from "../api.ts";
@@ -233,6 +234,10 @@ function OwnerChat({ session }: { session: Session }) {
   // server returns the first result; another choice starts a new answer. The
   // store outlives this page, so leaving and re-entering the chat keeps it.
   const answerRetry = useAnswerRetryStore();
+  // A reply that accepted an answer ends the choice for its request, although
+  // the request stays pending until the agent continues: a second answer would
+  // fail at the API. The version makes this render read the store again.
+  useSyncExternalStore(answerRetry.subscribe, answerRetry.getVersion);
   const { loaded: historyLoaded } = transcriptState;
   const { pendingPermissionIds } = transcript;
   useEffect(() => {
@@ -371,6 +376,13 @@ function OwnerChat({ session }: { session: Session }) {
           </>
         }
         composerRef={ended ? endedPanelRef : composerRef}
+        acceptedOption={(permissionRequestId) =>
+          answerRetry.acceptedOption(
+            organizationId,
+            sessionId,
+            permissionRequestId,
+          )
+        }
         answer={
           !canConfigure
             ? undefined
@@ -566,6 +578,7 @@ export function TranscriptView({
   onRetry,
   composerRef,
   answer,
+  acceptedOption,
   notice,
 }: {
   transcript: Transcript;
@@ -580,6 +593,7 @@ export function TranscriptView({
   notice?: ReactNode;
   composerRef?: RefObject<HTMLElement | null>;
   answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
+  acceptedOption?: (permissionRequestId: string) => string | undefined;
 }) {
   const { t } = useI18n();
   const end = useRef<HTMLDivElement>(null);
@@ -668,7 +682,11 @@ export function TranscriptView({
         <p className="muted">{t("chat.transcript.empty")}</p>
       ) : (
         transcript.items.map((item) => (
-          <ChatItemView key={item.key} item={item} actions={{ answer }} />
+          <ChatItemView
+            key={item.key}
+            item={item}
+            actions={{ answer, acceptedOption }}
+          />
         ))
       )}
       {notice}

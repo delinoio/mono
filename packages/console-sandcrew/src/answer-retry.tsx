@@ -18,6 +18,53 @@ import { useAuth } from "./auth.tsx";
  */
 export class AnswerRetryStore {
   private readonly ids = new Map<string, string>();
+  /**
+   * The option of each request whose answer a reply confirmed, while the
+   * transcript still shows the request as pending. The API accepts one answer
+   * per request, so the console offers no further choice for these requests.
+   */
+  private readonly accepted = new Map<string, string>();
+  private readonly listeners = new Set<() => void>();
+  private version = 0;
+
+  /** Subscribes to changes of the accepted answers, for `useSyncExternalStore`. */
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /** Changes whenever the accepted answers change. */
+  readonly getVersion = (): number => this.version;
+
+  private notify(): void {
+    this.version += 1;
+    for (const listener of [...this.listeners]) listener();
+  }
+
+  private static requestKey(
+    organizationId: string,
+    sessionId: string,
+    permissionRequestId: string,
+  ): string {
+    return JSON.stringify([organizationId, sessionId, permissionRequestId]);
+  }
+
+  /** The option whose answer the API accepted for this request, if any. */
+  acceptedOption(
+    organizationId: string,
+    sessionId: string,
+    permissionRequestId: string,
+  ): string | undefined {
+    return this.accepted.get(
+      AnswerRetryStore.requestKey(
+        organizationId,
+        sessionId,
+        permissionRequestId,
+      ),
+    );
+  }
 
   private static key(
     organizationId: string,
@@ -51,7 +98,10 @@ export class AnswerRetryStore {
     return id;
   }
 
-  /** Forgets the ID of a choice that a reply confirmed. */
+  /**
+   * Forgets the ID of a choice that a reply confirmed, and records that the
+   * request holds an accepted answer.
+   */
   confirm(
     organizationId: string,
     sessionId: string,
@@ -66,6 +116,15 @@ export class AnswerRetryStore {
         optionId,
       ),
     );
+    this.accepted.set(
+      AnswerRetryStore.requestKey(
+        organizationId,
+        sessionId,
+        permissionRequestId,
+      ),
+      optionId,
+    );
+    this.notify();
   }
 
   /**
@@ -84,11 +143,26 @@ export class AnswerRetryStore {
         if (!pending.has(requestId)) this.ids.delete(key);
       }
     }
+    let changed = false;
+    for (const key of [...this.accepted.keys()]) {
+      const [org, session, requestId] = JSON.parse(key) as string[];
+      if (org === organizationId && session === sessionId) {
+        if (!pending.has(requestId)) {
+          this.accepted.delete(key);
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.notify();
   }
 
   /** Forgets every ID, for example when the user signs out. */
   clear(): void {
     this.ids.clear();
+    if (this.accepted.size > 0) {
+      this.accepted.clear();
+      this.notify();
+    }
   }
 }
 
