@@ -559,6 +559,13 @@ export function RequestsPage() {
         title={t("requests.cancelDialog.title")}
         description={t("requests.cancelDialog.description")}
         confirmLabel={t("requests.cancelDialog.confirm")}
+        // The start-attempt count is part of the identity: a requeued request
+        // is a new queue entry that can be canceled while the old call runs.
+        pendingKey={
+          canceling === undefined
+            ? undefined
+            : `${canceling.requestId}:${canceling.startAttempts}`
+        }
         onConfirm={async (opening) => {
           if (
             canceling === undefined ||

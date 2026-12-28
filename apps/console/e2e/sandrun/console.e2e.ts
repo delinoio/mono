@@ -4294,6 +4294,49 @@ describe("request cancellation", () => {
     await app.screenshot("request-cancellation-refreshed-to-running");
   });
 
+  test("keeps a reopened confirmation disabled while the first cancellation is in flight", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const { job, cancel, dialog, confirm, cancellations } = await openRequests({
+      app,
+      browser,
+      screen,
+    });
+    await expect(confirm).toBeDisabled();
+
+    await dialog.getByRole("button", "Cancel", { exact: true }).tap();
+    await expect(dialog).toHaveCount(0);
+    await waitForDialogExit(browser);
+    await cancel.tap();
+    await expect(dialog).toBeVisible();
+    await expect(confirm).toBeDisabled();
+    // Wait for the entrance transition before the visual record.
+    await expect
+      .poll(() =>
+        browser.evaluate(
+          () =>
+            document
+              .querySelector('[role="alertdialog"]')!
+              .getAnimations({ subtree: true }).length,
+        ),
+      )
+      .toBe(0);
+    await app.screenshot("request-cancellation-reopened-confirmation-disabled");
+    expect(await cancellations()).toEqual([MOCK_IDS.queuedJob]);
+
+    await browser.evaluate(() => {
+      window.sandrunRequestCancellationFixture!.completeCancellation(
+        "unavailable",
+      );
+      return null;
+    });
+    await expect(confirm).toBeEnabled();
+    expect(await cancellations()).toEqual([MOCK_IDS.queuedJob]);
+    await expect(job).toBeVisible();
+  });
+
   test("keeps a stale cancellation hidden and allows a failed list refresh to be retried", async ({
     app,
     browser,

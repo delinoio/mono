@@ -8339,6 +8339,77 @@ describe("work", () => {
     expect(calls).toHaveLength(1);
   });
 
+  test("a reopened cancellation confirmation waits for the request in flight", async () => {
+    const { transport, calls } = gatedTransport("CancelRequest");
+    renderConsole(`/orgs/${MOCK_IDS.acme}/requests`, { transport });
+    const table = within(
+      await screen.findByRole("table", { name: "Requests" }),
+    );
+    const jobName = /acme-robotics\/firmware · test \(ubuntu\)/;
+    const cancelJob = () =>
+      within(table.getByRole("row", { name: jobName })).getByRole("button", {
+        name: "Cancel",
+      });
+    const dialogName = "Cancel this request?";
+    const openDialog = async () =>
+      within(await screen.findByRole("alertdialog", { name: dialogName }));
+
+    await click(cancelJob());
+    const first = await openDialog();
+    await click(first.getByRole("button", { name: "Cancel request" }));
+    expect(calls).toHaveLength(1);
+
+    // Dismiss the dialog while the first request is still in flight.
+    await click(first.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog", { name: dialogName })).toBeNull();
+
+    // The row stays queued, so the same confirmation opens again.
+    await click(cancelJob());
+    const reopened = await openDialog();
+    const confirm = reopened.getByRole("button", { name: "Cancel request" });
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+    await click(confirm);
+    expect(calls).toHaveLength(1);
+
+    await act(async () => calls[0].settle());
+    await waitFor(() =>
+      expect(table.queryByRole("row", { name: jobName })).toBeNull(),
+    );
+    expect(calls).toHaveLength(1);
+  });
+
+  test("a failed cancellation releases a closed confirmation for another try", async () => {
+    const { transport, calls } = gatedTransport("CancelRequest");
+    renderConsole(`/orgs/${MOCK_IDS.acme}/requests`, { transport });
+    const table = within(
+      await screen.findByRole("table", { name: "Requests" }),
+    );
+    const jobName = /acme-robotics\/firmware · test \(ubuntu\)/;
+    const cancelJob = () =>
+      within(table.getByRole("row", { name: jobName })).getByRole("button", {
+        name: "Cancel",
+      });
+    const dialogName = "Cancel this request?";
+    const openDialog = async () =>
+      within(await screen.findByRole("alertdialog", { name: dialogName }));
+
+    await click(cancelJob());
+    const first = await openDialog();
+    await click(first.getByRole("button", { name: "Cancel request" }));
+    await click(first.getByRole("button", { name: "Cancel" }));
+
+    await act(async () =>
+      calls[0].settle(new ConnectError("Unavailable", Code.Unavailable)),
+    );
+    await click(cancelJob());
+    const reopened = await openDialog();
+    const confirm = reopened.getByRole("button", { name: "Cancel request" });
+    expect((confirm as HTMLButtonElement).disabled).toBe(false);
+    await click(confirm);
+    expect(calls).toHaveLength(2);
+    await act(async () => calls[1].settle());
+  });
+
   describe("stale request cancellation", () => {
     const requestPage = `/orgs/${MOCK_IDS.acme}/requests`;
     const queuedJob = /acme-robotics\/firmware · test \(ubuntu\)/;
