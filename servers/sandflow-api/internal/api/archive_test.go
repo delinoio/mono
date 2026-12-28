@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -70,6 +71,17 @@ func TestRunArchive(t *testing.T) {
 	if err != nil || before.Msg.Run.Status != v1.Status_STATUS_SUCCEEDED || archive.reads != 0 {
 		t.Fatalf("lost inline history: %v", err)
 	}
+	checkRunIDCase := func(storage string) {
+		t.Helper()
+		id := get.RunId
+		for _, variant := range []string{strings.ToUpper(id), strings.ToUpper(id[:18]) + id[18:]} {
+			got, err := c.GetRun(ctx, request(&v1.GetRunRequest{RunId: variant}))
+			if err != nil || !proto.Equal(before.Msg.Run, got.Msg.Run) {
+				t.Errorf("%s history for %q: %v", storage, variant, err)
+			}
+		}
+	}
+	checkRunIDCase("inline")
 	if err := s.archiveNext(ctx); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("ignored retry time: %v", err)
 	}
@@ -89,6 +101,7 @@ func TestRunArchive(t *testing.T) {
 	if err != nil || !proto.Equal(before.Msg.Run, after.Msg.Run) {
 		t.Fatalf("changed history: %v", err)
 	}
+	checkRunIDCase("archived")
 	repeated, err := c.StartRun(ctx, request(delivery))
 	if err != nil || !proto.Equal(before.Msg.Run, repeated.Msg.Run) {
 		t.Fatalf("changed redelivery: %v", err)

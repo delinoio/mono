@@ -189,10 +189,11 @@ func (s *Service) StartRun(ctx context.Context, r *connect.Request[v1.StartRunRe
 }
 
 func (s *Service) GetRun(ctx context.Context, r *connect.Request[v1.GetRunRequest]) (*connect.Response[v1.GetRunResponse], error) {
-	if !validID(r.Msg.RunId) {
+	id, err := uuidv7.Parse(r.Msg.RunId)
+	if err != nil {
 		return nil, invalid("invalid run ID")
 	}
-	run, err := s.getRun(ctx, r.Msg.RunId)
+	run, err := s.getRun(ctx, id.String())
 	if err != nil {
 		return nil, err
 	}
