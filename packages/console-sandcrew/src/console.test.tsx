@@ -4563,6 +4563,58 @@ describe("chat view", () => {
     expect(sent[2]!.clientMessageId).not.toBe(sent[0]!.clientMessageId);
   });
 
+  test("reuses the ID of an earlier message after another failed send", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const sent: { clientMessageId: string; text: string }[] = [];
+    // The server accepts every message, but the responses to the first two
+    // sends are lost.
+    let lost = 2;
+    const transport: Transport = {
+      ...base,
+      async unary(method, signal, timeout, header, input, contextValues) {
+        const response = await base.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+        if (method.name === "SendMessage") {
+          sent.push(input as { clientMessageId: string; text: string });
+          if (lost > 0) {
+            lost--;
+            throw new ConnectError("connection reset", Code.Unavailable);
+          }
+        }
+        return response;
+      },
+    };
+    renderConsole(chatPath, { transport });
+    const message = await screen.findByRole("textbox", { name: "Message" });
+    const send = async (text: string, count: number) => {
+      await type(message, text);
+      await click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(sent).toHaveLength(count));
+    };
+    await send("First prompt", 1);
+    await send("Second prompt", 2);
+    await send("First prompt", 3);
+    expect(sent.map((request) => request.text)).toEqual([
+      "First prompt",
+      "Second prompt",
+      "First prompt",
+    ]);
+    expect(sent[2]!.clientMessageId).toBe(sent[0]!.clientMessageId);
+    expect(sent[1]!.clientMessageId).not.toBe(sent[0]!.clientMessageId);
+    await waitFor(() =>
+      expect((message as HTMLTextAreaElement).value).toBe(""),
+    );
+    // The success cleared only the ID of the first prompt.
+    await send("Second prompt", 4);
+    expect(sent[3]!.clientMessageId).toBe(sent[1]!.clientMessageId);
+  });
+
   test("keeps a draft typed while a message is sending", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     let release: () => void = () => {};

@@ -701,11 +701,10 @@ function Composer({
   const { t } = useI18n();
   const [text, setText] = useState("");
   const [error, setError] = useState<MessageKey>();
-  // The ID of the last send that did not succeed. A retry of the same text
-  // reuses it, so the API deduplicates a message whose response was lost.
-  const unconfirmed = useRef<{ text: string; clientMessageId: string }>(
-    undefined,
-  );
+  // The ID of every send that did not succeed, by message text. A retry of the
+  // same text reuses its ID, so the API deduplicates a message whose response
+  // was lost, even when the user sent other messages in between.
+  const unconfirmed = useRef(new Map<string, string>());
   // Counts the user's edits of the field. A send that succeeds compares it to
   // the count at submission, because a new draft can repeat the sent text.
   const draftRevision = useRef(0);
@@ -727,11 +726,8 @@ function Composer({
       setError("chat.composer.error");
       return;
     }
-    const clientMessageId =
-      unconfirmed.current?.text === message
-        ? unconfirmed.current.clientMessageId
-        : uuidV7();
-    unconfirmed.current = { text: message, clientMessageId };
+    const clientMessageId = unconfirmed.current.get(message) ?? uuidV7();
+    unconfirmed.current.set(message, clientMessageId);
     const submittedRevision = draftRevision.current;
     try {
       await runSessionAction(() =>
@@ -742,7 +738,7 @@ function Composer({
           text: message,
         }),
       );
-      unconfirmed.current = undefined;
+      unconfirmed.current.delete(message);
       // The textarea stays editable while the message sends; clear only the
       // submitted draft, and keep one the user entered after submitting it.
       if (draftRevision.current === submittedRevision) setText("");
