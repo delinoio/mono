@@ -764,6 +764,15 @@ type GuidedField = (typeof guidedLimits)[number] | GuidedList;
 /** The objects of a policy that the advanced mode shows as JSON. */
 const policyObjects = ["Limits", "Access"] as const;
 type PolicyObject = (typeof policyObjects)[number];
+const policyObjectLabels = {
+  Limits: "policyForm.limitsJson",
+  Access: "policyForm.accessRulesJson",
+  Guard: "policyForm.contentAndToolRulesJson",
+} as const;
+const policyListLabels = {
+  Models: "policies.allowedModels",
+  Providers: "policies.allowedProviders",
+} as const;
 
 /** The edits of one object of the policy, which both editor modes show. */
 interface ObjectEdit {
@@ -793,7 +802,24 @@ const isList = (field: GuidedField): field is GuidedList =>
 const objectOf = (field: GuidedField): PolicyObject =>
   isList(field) ? "Access" : "Limits";
 const prettyJson = (value: unknown) => JSON.stringify(value, null, 2);
-const parseObject = (json: string): unknown => JSON.parse(json || "{}");
+
+function parsePolicyObject(
+  field: keyof typeof policyObjectLabels,
+  json: string,
+): Values {
+  try {
+    const value: unknown = JSON.parse(json || "{}");
+    const record = asRecord(value);
+    if (record === value) return record;
+  } catch {
+    // Use the same localized guidance for syntax and shape errors.
+  }
+  throw Error(
+    t("policyForm.enterAJsonObjectFor", {
+      label: t(policyObjectLabels[field]),
+    }),
+  );
+}
 
 /** The text of a guided input for a value of its policy object. */
 function inputText(object: Values, field: GuidedField): string {
@@ -807,10 +833,12 @@ function inputValue(field: GuidedField, text: string) {
   const raw = text.trim();
   if (raw === "") return undefined;
   if (isList(field)) {
-    return raw
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const parts = raw.split(",").map((part) => part.trim());
+    if (parts.includes(""))
+      throw Error(
+        t("form.removeEmptyEntriesIn", { label: t(policyListLabels[field]) }),
+      );
+    return parts;
   }
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value < 0)
@@ -819,8 +847,13 @@ function inputValue(field: GuidedField, text: string) {
 }
 
 /** Applies the edits of one object to its stored value. */
-function editedObject(stored: unknown, edit: ObjectEdit): unknown {
-  const base = edit.json === undefined ? stored : parseObject(edit.json);
+function editedObject(
+  field: PolicyObject,
+  stored: unknown,
+  edit: ObjectEdit,
+): unknown {
+  const base =
+    edit.json === undefined ? stored : parsePolicyObject(field, edit.json);
   const inputs = Object.entries(edit.inputs) as [GuidedField, string][];
   if (!inputs.length) return base;
   // JSON omits an undefined value, which removes the limit or restriction.
@@ -833,10 +866,14 @@ function editedObject(stored: unknown, edit: ObjectEdit): unknown {
 }
 
 /** The advanced mode text of an object, without what is being typed. */
-function jsonText(stored: unknown, edit: ObjectEdit): string {
+function jsonText(
+  field: PolicyObject,
+  stored: unknown,
+  edit: ObjectEdit,
+): string {
   if (edit.json !== undefined && !Object.keys(edit.inputs).length)
     return edit.json;
-  return prettyJson(editedObject(asRecord(stored), edit));
+  return prettyJson(editedObject(field, asRecord(stored), edit));
 }
 
 /** Makes typed JSON the edit of its object, in place of the earlier edits. */
@@ -849,10 +886,7 @@ function commitTyped(stored: unknown, edit: ObjectEdit): ObjectEdit {
 
 /** The message for an input that cannot be applied. */
 function inputError(error: unknown): string {
-  // `JSON.parse` throws the English text of the engine.
-  return error instanceof Error && !(error instanceof SyntaxError)
-    ? error.message
-    : t("policyForm.checkTheJsonValues");
+  return error instanceof Error ? error.message : friendly(error);
 }
 
 /** Reads the stored record that `policy.set` replaces. */
@@ -888,7 +922,7 @@ function policyChange(
   shown: Values,
 ): (stored: Values) => Values {
   const Guard = draft.Guard.trim()
-    ? (JSON.parse(draft.Guard) as Values)
+    ? parsePolicyObject("Guard", draft.Guard)
     : undefined;
   const edits = policyObjects
     .map(
@@ -899,13 +933,13 @@ function policyChange(
         edit.json !== undefined || Object.keys(edit.inputs).length > 0,
     );
   // Reject a bad input before the stored record is read again.
-  for (const [object, edit] of edits) editedObject(shown[object], edit);
+  for (const [object, edit] of edits) editedObject(object, shown[object], edit);
   return (stored) => ({
     ...stored,
     ...Object.fromEntries(
       edits.map(([object, edit]) => [
         object,
-        editedObject(stored[object], edit),
+        editedObject(object, stored[object], edit),
       ]),
     ),
     ...(Guard && { Guard }),
@@ -974,9 +1008,9 @@ function PolicyForm({
     if (!ready) return {};
     // The guided mode opens only while this JSON can be read.
     const { json } = ready.draft[object];
-    return asRecord(
-      json === undefined ? ready.stored[object] : parseObject(json),
-    );
+    return json === undefined
+      ? asRecord(ready.stored[object])
+      : parsePolicyObject(object, json);
   }
 
   // An empty list denies everything, which an empty input cannot show.
@@ -1015,7 +1049,7 @@ function PolicyForm({
 
   function jsonInput(object: PolicyObject) {
     const text = ready
-      ? jsonText(ready.stored[object], ready.draft[object])
+      ? jsonText(object, ready.stored[object], ready.draft[object])
       : "";
     return {
       value: ready?.draft[object].typed ?? text,
@@ -1052,11 +1086,7 @@ function PolicyForm({
         for (const object of policyObjects) {
           const stored = ready.stored[object];
           if (!next) draft[object] = commitTyped(stored, draft[object]);
-          const value = editedObject(stored, draft[object]);
-          const { json } = draft[object];
-          // The guided inputs can show only a JSON object.
-          if (!next && json !== undefined && value !== asRecord(value))
-            throw SyntaxError();
+          editedObject(object, stored, draft[object]);
         }
       } catch (error) {
         setModeError(inputError(error));
@@ -1235,7 +1265,7 @@ function PolicyForm({
             </label>
           </div>
           <label>
-            <span>{t("policyForm.contentAndToolRulesJson")}</span>
+            <span>{t(policyObjectLabels.Guard)}</span>
             <textarea
               className="code-input"
               spellCheck={false}
@@ -1247,7 +1277,7 @@ function PolicyForm({
       ) : (
         <>
           <label>
-            <span>{t("policyForm.limitsJson")}</span>
+            <span>{t(policyObjectLabels.Limits)}</span>
             <textarea
               className="code-input"
               spellCheck={false}
@@ -1255,7 +1285,7 @@ function PolicyForm({
             />
           </label>
           <label>
-            <span>{t("policyForm.accessRulesJson")}</span>
+            <span>{t(policyObjectLabels.Access)}</span>
             <textarea
               className="code-input"
               spellCheck={false}
@@ -1263,7 +1293,7 @@ function PolicyForm({
             />
           </label>
           <label>
-            <span>{t("policyForm.contentAndToolRulesJson")}</span>
+            <span>{t(policyObjectLabels.Guard)}</span>
             <textarea
               className="code-input"
               spellCheck={false}

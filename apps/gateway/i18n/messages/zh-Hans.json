@@ -615,7 +615,7 @@
   "policies.s": "{maxWaitSeconds} 秒",
   "policyForm.checkReplaceTheSelectedPolicy": "请勾选“替换所选策略”。",
   "policyForm.enterAWholeNumberFor": "请为“{field}”输入整数。",
-  "policyForm.checkTheJsonValues": "请检查 JSON 值。",
+  "policyForm.enterAJsonObjectFor": "请在“{label}”中输入有效的 JSON 对象。",
   "policyForm.virtualKeyIdOptionalBlank": "虚拟密钥 ID（可选，留空表示工作区策略）",
   "policyForm.leaveBlankForWorkspaceDefault": "留空表示工作区默认",
   "policyForm.policyEditorMode": "策略编辑模式",

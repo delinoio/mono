@@ -603,7 +603,7 @@
   "messages/policies.s": "f8647fffcce1c4c9282e742434d2d1e98ad5ea75a7c83eb11e8c1df1d1eb6e40",
   "messages/policyForm.checkReplaceTheSelectedPolicy": "9870bc8726cea2ecb12b95ab05806c5e247b84426e60e11fb6fc19c7482a558f",
   "messages/policyForm.enterAWholeNumberFor": "70eafd780be1346bc60efb3866e340a063cd88bb821e37eef8759558d62c85d5",
-  "messages/policyForm.checkTheJsonValues": "ab76654d978aaf7b77570bcb937af0cb9e5bc0ceb69e91b0a76e1cab1ee030e2",
+  "messages/policyForm.enterAJsonObjectFor": "5dd61c7147de134deddb264dccd882e623eb066388085b9db7674bc9903b5ff8",
   "messages/policyForm.virtualKeyIdOptionalBlank": "01d107515de8b85f766260ae0cfefae971895c293a848fb24067a2f6965ddd8e",
   "messages/policyForm.leaveBlankForWorkspaceDefault": "e3f0803d940e075b40ff8259fc974a2217ce763a338efc0f2ba4ae687a24a5f7",
   "messages/policyForm.policyEditorMode": "5ff0ec1d93ec7e93cc1bc625bb2b30d84bcf470637f4c691b54cbaae41f098f5",

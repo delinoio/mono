@@ -615,7 +615,7 @@
   "policies.s": "{maxWaitSeconds} s",
   "policyForm.checkReplaceTheSelectedPolicy": "Check “Replace the selected policy”.",
   "policyForm.enterAWholeNumberFor": "Enter a whole number for {field}.",
-  "policyForm.checkTheJsonValues": "Check the JSON values.",
+  "policyForm.enterAJsonObjectFor": "Enter a valid JSON object in {label}.",
   "policyForm.virtualKeyIdOptionalBlank": "Virtual key ID (optional — blank for workspace policy)",
   "policyForm.leaveBlankForWorkspaceDefault": "Leave blank for workspace default",
   "policyForm.policyEditorMode": "Policy editor mode",

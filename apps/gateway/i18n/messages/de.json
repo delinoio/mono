@@ -615,7 +615,7 @@
   "policies.s": "{maxWaitSeconds} s",
   "policyForm.checkReplaceTheSelectedPolicy": "Aktivieren Sie „Ausgewählte Richtlinie ersetzen“.",
   "policyForm.enterAWholeNumberFor": "Geben Sie eine ganze Zahl für {field} ein.",
-  "policyForm.checkTheJsonValues": "Prüfen Sie die JSON-Werte.",
+  "policyForm.enterAJsonObjectFor": "Geben Sie unter „{label}“ ein gültiges JSON-Objekt ein.",
   "policyForm.virtualKeyIdOptionalBlank": "ID des virtuellen Schlüssels (optional — leer für die Arbeitsbereichsrichtlinie)",
   "policyForm.leaveBlankForWorkspaceDefault": "Für Arbeitsbereichsstandard leer lassen",
   "policyForm.policyEditorMode": "Modus des Richtlinieneditors",

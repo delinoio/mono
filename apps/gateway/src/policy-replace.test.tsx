@@ -181,7 +181,7 @@ test("an empty stored list stays empty and a cleared input removes a restriction
     form.field("Allowed models, comma-separated (optional)").placeholder,
   ).toBe("Grants nothing");
 
-  form.type("Allowed providers, comma-separated (optional)", "");
+  form.type("Allowed providers, comma-separated (optional)", "  ");
   form.type("Budget (micro-USD)", "");
   const params = await form.submit();
   // An omitted field adds no restriction, and an empty list denies all.
@@ -342,13 +342,13 @@ test("an edit that the other mode cannot show keeps the mode open", async () => 
   for (const json of ['{"RPM": 5,}', "[1]", "null"]) {
     form.type("Limits (JSON)", json);
     form.mode("Guided");
-    expect(form.alert()).toBe("Check the JSON values.");
+    expect(form.alert()).toBe("Enter a valid JSON object in Limits (JSON).");
     expect(form.field("Limits (JSON)").value).toBe(json);
   }
   expect(form.sent).toEqual([]);
 });
 
-test("invalid JSON shows the catalog text of the selected language", async () => {
+test("invalid JSON names its field in the selected language", async () => {
   const form = await openForm({ workspace: record() });
   const confirm = () => {
     fireEvent.submit(screen.getByRole("dialog").querySelector("form")!);
@@ -357,15 +357,17 @@ test("invalid JSON shows the catalog text of the selected language", async () =>
   const reads = form.reads.length;
   form.type("Content and tool rules (JSON)", "{bad");
   confirm();
-  expect(form.alert()).toBe("Check the JSON values.");
+  expect(form.alert()).toBe(
+    "Enter a valid JSON object in Content and tool rules (JSON).",
+  );
 
   form.type("Content and tool rules (JSON)", "");
   form.mode("Advanced JSON");
   for (const label of ["Limits (JSON)", "Access rules (JSON)"]) {
     const shown = form.field(label).value;
-    form.type(label, '{"RPM": 5,}');
+    form.type(label, '{"RPM": +5}');
     confirm();
-    expect(form.alert()).toBe("Check the JSON values.");
+    expect(form.alert()).toBe(`Enter a valid JSON object in ${label}.`);
     form.type(label, shown);
   }
 
@@ -375,10 +377,61 @@ test("invalid JSON shows the catalog text of the selected language", async () =>
   });
   await screen.findByLabelText(korean["policyForm.limitsJson"]!);
   confirm();
-  expect(form.alert()).toBe(korean["policyForm.checkTheJsonValues"]);
+  expect(form.alert()).toBe(
+    korean["policyForm.enterAJsonObjectFor"]!.replace(
+      "{label}",
+      korean["policyForm.limitsJson"]!,
+    ),
+  );
   expect(form.reads.length).toBe(reads);
   expect(form.sent).toEqual([]);
 });
+
+test.each([
+  { mode: "Guided" as const, label: "Content and tool rules (JSON)" },
+  { mode: "Advanced JSON" as const, label: "Limits (JSON)" },
+  { mode: "Advanced JSON" as const, label: "Access rules (JSON)" },
+])(
+  "$label requires a JSON object before requesting a replacement",
+  async ({ mode, label }) => {
+    const form = await openForm({ workspace: record() });
+    form.mode(mode);
+    const reads = form.reads.length;
+    fireEvent.click(form.field("Replace the selected policy"));
+    for (const value of ["false", "null", "[]", '"text"', "1"]) {
+      form.type(label, value);
+      fireEvent.click(
+        form.dialog.getByRole("button", { name: "Replace policy" }),
+      );
+      expect(form.alert()).toBe(`Enter a valid JSON object in ${label}.`);
+      expect(form.field(label).value).toBe(value);
+      expect(form.reads.length).toBe(reads);
+      expect(form.sent).toEqual([]);
+    }
+  },
+);
+
+test.each(["Allowed models", "Allowed providers"])(
+  "%s rejects empty comma-separated entries before requesting a replacement",
+  async (name) => {
+    const form = await openForm({ workspace: record() });
+    const label = `${name}, comma-separated (optional)`;
+    const reads = form.reads.length;
+    fireEvent.click(form.field("Replace the selected policy"));
+    for (const value of [",,", ", first", "first,", "first, , second"]) {
+      form.type(label, value);
+      form.mode("Advanced JSON");
+      expect(form.alert()).toBe(`Remove empty entries in ${name}.`);
+      expect(form.field(label).value).toBe(value);
+      fireEvent.click(
+        form.dialog.getByRole("button", { name: "Replace policy" }),
+      );
+      expect(form.alert()).toBe(`Remove empty entries in ${name}.`);
+      expect(form.reads.length).toBe(reads);
+      expect(form.sent).toEqual([]);
+    }
+  },
+);
 
 test("a guided value that is not a whole number is named", async () => {
   const form = await openForm({ workspace: record() });
