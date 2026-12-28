@@ -26,9 +26,11 @@ const (
 	// These limits keep a permission request with a tool call of
 	// maximumToolCall below the line limit, also when JSON escapes each byte.
 	maximumReason  = 64 << 10
-	maximumLabel   = 1 << 10
 	maximumOptions = 32
 )
+
+// MaximumPermissionOptionLabel is the byte limit of a permission option label.
+const MaximumPermissionOptionLabel = 1 << 10
 
 // Execution is one run. It numbers the events, answers or forwards the
 // permission requests and keeps the size limits of the protocol.
@@ -230,7 +232,7 @@ func fitPermission(request *byoav1.PermissionRequest) bool {
 		if len(option.GetOptionId()) > maximumID {
 			return false
 		}
-		option.Label = cut(option.GetLabel(), maximumLabel)
+		option.Label = cut(option.GetLabel(), MaximumPermissionOptionLabel)
 	}
 	request.Reason = cut(request.GetReason(), maximumReason)
 	request.ToolCall = fitToolCall(request.GetToolCall())
