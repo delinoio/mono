@@ -51,9 +51,11 @@ const directory = {
   },
 };
 
-function mockGateway(responses: Values = {}) {
+type MockResponse = unknown;
+
+function mockGateway(responses: Record<string, MockResponse> = {}) {
   const calls: { action: string; workspace: string; input: Values }[] = [];
-  const results: Values = {
+  const results: Record<string, MockResponse> = {
     login: { ID: "local" },
     "identity.list": directory,
     "usage.get": { Requests: 3, Tokens: 12, MicroUSD: 812500 },
@@ -1093,10 +1095,14 @@ const storedAlias = {
   })),
 };
 
-async function openAliasDialog(action: string, stored: Values = storedAlias) {
+async function openAliasDialog(
+  action: string,
+  stored: Values = storedAlias,
+  save: MockResponse = {},
+) {
   const calls = mockGateway({
     "alias.list": [stored],
-    "alias.set": {},
+    "alias.set": save,
   });
   rememberSession(window, { ID: "local" });
   render(<Console />);
@@ -1265,6 +1271,166 @@ test("a pool route needs the name of a pool", async () => {
     "Route 1 requires both Pool and Upstream model.",
   );
   expect(calls.some((call) => call.action === "alias.set")).toBe(false);
+});
+
+test.each([
+  {
+    field: "Provider",
+    message: "This provider does not exist in the workspace.",
+    survivesRetarget: false,
+  },
+  {
+    field: "Model",
+    message: "This model is unavailable.",
+    survivesRetarget: true,
+  },
+])(
+  "alias validation for $field after switching to an account pool",
+  async ({ field, message, survivesRetarget }) => {
+    const { dialog, calls } = await openAliasDialog(
+      "Bind alias",
+      storedAlias,
+      Response.json(
+        {
+          code: "invalid_argument",
+          requestId: "req-invalid-alias",
+          details: [{ debug: { field: `/Routes/0/${field}`, message } }],
+        },
+        { status: 400 },
+      ),
+    );
+    enter("Alias name", "fresh");
+    enter("Provider name", "local");
+    enter("Upstream model", "small");
+    const bind = dialog.getByRole("button", { name: "Bind alias" });
+    fireEvent.click(bind);
+    const serverError = `${message} (/Routes/0/${field}) Request ID req-invalid-alias`;
+    expect((await dialog.findByRole("alert")).textContent).toBe(serverError);
+
+    enter("Route to", "Pool");
+    expect(dialog.queryByLabelText("Provider name")).toBeNull();
+    expect(dialog.queryByText(serverError) !== null).toBe(survivesRetarget);
+    enter("Pool name", "plans");
+    enter("Features, comma-separated (optional)", "a,,b");
+    fireEvent.click(bind);
+
+    expect(
+      dialog.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toEqual([
+      "Remove empty entries from Features in route 1.",
+      ...(survivesRetarget ? [serverError] : []),
+    ]);
+    expect(calls.filter((call) => call.action === "alias.set")).toHaveLength(1);
+  },
+);
+
+test("alias provider feedback follows its submitted route after reordering", async () => {
+  let resolveSave!: (response: Response) => void;
+  const delayedSave = new Promise<Response>((resolve) => {
+    resolveSave = resolve;
+  });
+  const stored = {
+    ...storedAlias,
+    Rules: [],
+    Routes: [
+      storedAlias.Routes[0],
+      { Pool: "plans", Model: "fallback", Context: 0 },
+    ],
+  };
+  const { dialog, calls } = await openAliasDialog("Edit", stored, delayedSave);
+
+  fireEvent.click(dialog.getByRole("button", { name: "Bind alias" }));
+  await waitFor(() =>
+    expect(calls.some((call) => call.action === "alias.set")).toBe(true),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Move down" }));
+  resolveSave(
+    Response.json(
+      {
+        code: "invalid_argument",
+        requestId: "req-moved-provider",
+        details: [
+          {
+            debug: {
+              field: "/Routes/0/Provider",
+              message: "This provider does not exist in the workspace.",
+            },
+          },
+        ],
+      },
+      { status: 400 },
+    ),
+  );
+
+  expect((await dialog.findByRole("alert")).textContent).toBe(
+    "This provider does not exist in the workspace. (/Routes/0/Provider) Request ID req-moved-provider",
+  );
+  const submittedRoutes = calls.find((call) => call.action === "alias.set")
+    ?.input.Routes as Values[];
+  expect(submittedRoutes).toEqual([
+    expect.objectContaining({ Provider: "local", Model: "large" }),
+    expect.objectContaining({ Pool: "plans", Model: "fallback" }),
+  ]);
+  expect(submittedRoutes.every((route) => !("id" in route))).toBe(true);
+});
+
+test("alias provider feedback stays hidden after its route is retargeted and moved", async () => {
+  const { dialog } = await openAliasDialog(
+    "Edit",
+    storedAlias,
+    Response.json(
+      {
+        code: "invalid_argument",
+        requestId: "req-retargeted-provider",
+        details: [
+          {
+            debug: {
+              field: "/Routes/0/Provider",
+              message: "This provider does not exist in the workspace.",
+            },
+          },
+        ],
+      },
+      { status: 400 },
+    ),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Bind alias" }));
+  const error = await dialog.findByRole("alert");
+  expect(error.textContent).toContain("req-retargeted-provider");
+
+  fireEvent.change(dialog.getAllByLabelText("Route to")[0], {
+    target: { value: "Pool" },
+  });
+  expect(dialog.queryByText(/req-retargeted-provider/)).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: "Move down" }));
+  expect(dialog.queryByText(/req-retargeted-provider/)).toBeNull();
+});
+
+test("removing an alias route hides its validation feedback", async () => {
+  const { dialog } = await openAliasDialog(
+    "Edit",
+    storedAlias,
+    Response.json(
+      {
+        code: "invalid_argument",
+        requestId: "req-removed-provider",
+        details: [
+          {
+            debug: {
+              field: "/Routes/0/Provider",
+              message: "This provider does not exist in the workspace.",
+            },
+          },
+        ],
+      },
+      { status: 400 },
+    ),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Bind alias" }));
+  await dialog.findByRole("alert");
+
+  fireEvent.click(dialog.getAllByRole("button", { name: "Remove" })[0]);
+  expect(dialog.queryByText(/req-removed-provider/)).toBeNull();
 });
 
 test("a new alias stores only the entered fields", async () => {

@@ -946,6 +946,7 @@ export class ManagementError extends Error {
     readonly code: string,
     private readonly reason: ManagementErrorReason,
     private readonly requestId?: string,
+    readonly field?: string,
   ) {
     super(formatManagementError(reason, requestId));
   }
@@ -1049,7 +1050,12 @@ export async function execute<T = unknown>(
             : body.code === "invalid_argument"
               ? located || "form.checkYourInputAndTry"
               : (body.code === "already_exists" && located) || fallback;
-    const error = new ManagementError(body.code || "failed", reason, id);
+    const error = new ManagementError(
+      body.code || "failed",
+      reason,
+      id,
+      body.code === "invalid_argument" && located ? problem?.field : undefined,
+    );
     if (expired && (host || session.ID || session.Token)) {
       for (const listener of expiryListeners) listener(session, error.message);
     }
