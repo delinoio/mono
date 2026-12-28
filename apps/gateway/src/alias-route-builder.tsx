@@ -332,7 +332,12 @@ export function AliasRouteBuilder({
           spellCheck={false}
           placeholder="coding-primary"
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => {
+            setName(e.target.value);
+            // A name change withdraws the warning, also when the name returns
+            // to the warned one later.
+            setWarnedName("");
+          }}
         />
       </label>
       <div className="route-builder-list">

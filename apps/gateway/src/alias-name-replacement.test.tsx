@@ -89,6 +89,21 @@ test("changing the name again withdraws the warning", async () => {
   expect(saved[0].Name).toBe("gamma");
 });
 
+test("returning to the warned name after another name asks again", async () => {
+  const { dialog, saved } = await openForm(editFirst);
+  rename(dialog, "beta");
+  fireEvent.click(dialog.getByRole("button", { name: "Bind alias" }));
+  expect(dialog.getByRole("button", { name: "Replace alias" })).toBeTruthy();
+
+  rename(dialog, "gamma");
+  rename(dialog, "beta");
+  fireEvent.click(dialog.getByRole("button", { name: "Bind alias" }));
+  expect(saved).toHaveLength(0);
+  expect(dialog.getByRole("alert").textContent).toContain(
+    "An alias named beta already exists.",
+  );
+});
+
 test("editing an alias under its own name needs no confirmation", async () => {
   const { dialog, saved } = await openForm(editFirst);
   fireEvent.click(dialog.getByRole("button", { name: "Bind alias" }));
