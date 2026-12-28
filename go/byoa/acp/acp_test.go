@@ -435,6 +435,53 @@ func TestOpenCodeWithUnknownRulesDoesNotRun(t *testing.T) {
 	}
 }
 
+func TestOpenCodeRefreshesVersionBeforeAsking(t *testing.T) {
+	const (
+		inheritedPermission = `{"bash":"deny"}`
+		inheritedConfig     = `{"model":"a/b"}`
+	)
+	t.Setenv("OPENCODE_PERMISSION", inheritedPermission)
+	t.Setenv("OPENCODE_CONFIG_CONTENT", inheritedConfig)
+	t.Setenv("BYOA_FAKE_VERSION", "1.19.0")
+	d := use(t, "user", NewOpenCode)
+	if got := settingsOf(t, d, agent.RunRequest{}); !strings.Contains(got, `"bash":"deny","*":"ask"`) {
+		t.Errorf("OpenCode 1 settings = %s", got)
+	}
+
+	// Change the selected version while keeping the executable file the same.
+	t.Setenv("BYOA_FAKE_VERSION", "2.0.0")
+	if got := d.Status(t.Context()).Version; got != "1.19.0" {
+		t.Fatalf("cached version = %q, want 1.19.0", got)
+	}
+	if got := settingsOf(t, d, agent.RunRequest{}); !strings.Contains(got, `"bash":"deny","*":"ask"`) {
+		t.Errorf("existing OpenCode 1 settings = %s", got)
+	}
+	d.ask.Retire()
+	want := inheritedPermission + `{"model":"a/b","permissions":` + openCodeRules + "}"
+	if got := settingsOf(t, d, agent.RunRequest{}); !strings.HasSuffix(got, want) {
+		t.Errorf("OpenCode 2 settings = %s", got)
+	}
+	if got := d.Status(t.Context()).Version; got != "2.0.0" {
+		t.Errorf("refreshed version = %q, want 2.0.0", got)
+	}
+	if got := settingsOf(t, d, agent.RunRequest{AutoApprove: true}); !strings.HasSuffix(got, inheritedPermission+inheritedConfig) {
+		t.Errorf("automatic settings = %s", got)
+	}
+	d.ask.Retire()
+
+	for _, version := range []string{"3.0.0", "development build", "1.18.0"} {
+		t.Setenv("BYOA_FAKE_VERSION", version)
+		result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "work"}, nil)
+		if result.Code() != byoav1.ErrorCode_ERROR_CODE_AGENT_INCOMPATIBLE || len(result.Events) != 0 {
+			t.Errorf("%s: events = %q, error = %v", version, result.Events, result.Err)
+		}
+	}
+	t.Setenv("BYOA_FAKE_VERSION", "2.0.0")
+	if got := settingsOf(t, d, agent.RunRequest{}); !strings.HasSuffix(got, want) {
+		t.Errorf("recovered OpenCode 2 settings = %s", got)
+	}
+}
+
 func TestRunPermission(t *testing.T) {
 	request := `permission t EXECUTE PENDING "rm a" [ok:ALLOW_ONCE:Yes] [stop:REJECT_ONCE:No]`
 	for option, outcome := range map[string]byoav1.RunOutcome{

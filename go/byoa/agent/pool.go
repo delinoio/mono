@@ -23,7 +23,7 @@ type Pooled interface {
 // Pool shares one agent process between all requests. It replaces only a
 // process that nobody uses.
 type Pool[C Pooled] struct {
-	program *Program
+	require func(context.Context) (Executable, error)
 	start   func(ctx context.Context, executable Executable) (C, error)
 	idle    time.Duration
 
@@ -44,7 +44,16 @@ type pooled[C Pooled] struct {
 
 // NewPool returns a pool that starts its process on the first use.
 func NewPool[C Pooled](program *Program, start func(ctx context.Context, executable Executable) (C, error)) *Pool[C] {
-	return &Pool[C]{program: program, start: start, idle: IdleTimeout, turn: make(chan struct{}, 1)}
+	return &Pool[C]{require: program.Require, start: start, idle: IdleTimeout, turn: make(chan struct{}, 1)}
+}
+
+// NewPoolWithStartValidation lets start check the live version of a new
+// process. A cached old version cannot block starting a newer one from the
+// same launcher.
+func NewPoolWithStartValidation[C Pooled](program *Program, start func(ctx context.Context, executable Executable) (C, error)) *Pool[C] {
+	pool := NewPool(program, start)
+	pool.require = func(context.Context) (Executable, error) { return program.requireExecutable() }
+	return pool
 }
 
 // Acquire returns the shared connection. With fresh, an idle process is
@@ -52,7 +61,7 @@ func NewPool[C Pooled](program *Program, start func(ctx context.Context, executa
 // release once.
 func (p *Pool[C]) Acquire(ctx context.Context, fresh bool) (connection C, release func(), err error) {
 	var none C
-	executable, err := p.program.Require(ctx)
+	executable, err := p.require(ctx)
 	if err != nil {
 		return none, nil, err
 	}
