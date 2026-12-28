@@ -353,7 +353,10 @@ export function BillingSection() {
     );
   }
 
-  const billingPhase = status.data?.billing?.phase;
+  // After a terminal status error, React Query keeps the earlier response in
+  // `status.data`. The body already treats it as unusable, so the badge must not
+  // keep asserting the health of an account that the console can no longer read.
+  const billingPhase = statusUsable ? status.data?.billing?.phase : undefined;
   return (
     <section className="section" aria-labelledby={BILLING_SECTION_TITLE_ID}>
       <div className="section-header">
