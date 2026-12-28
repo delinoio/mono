@@ -408,9 +408,11 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
         if (!isRegistered(registry, lang))
           throw new Error(`Unregistered language: ${lang}`);
         const request = ++latest.current;
-        // The explicit selection that this call saw when the user chose. A
-        // load can outlast another tab's newer selection.
-        const observed = readStoredSelection(storageKey);
+        // The generation orders this explicit selection by the time that the
+        // user chose, not by the time that its catalog finishes loading. Two
+        // tabs with overlapping loads then keep the later choice, whichever
+        // load finishes first.
+        const generation = nextGeneration(storageKey);
         setPendingLanguage(lang);
         try {
           let messages: Messages;
@@ -429,13 +431,13 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
           // checked first, because the wait for a detached provider can end in
           // its removal, which invalidates the request.
           if (!(await isLive()) || request !== latest.current) return;
-          const generation = nextGeneration(storageKey);
-          // Another tab or provider stored a newer explicit selection while
-          // this catalog loaded. The later choice stays the stored one, so a
-          // late load does not overwrite it. This page still shows `lang`,
-          // and the persistence callback below receives the stored selection.
+          // Another tab or provider stored an explicit selection that the
+          // user chose after this one while the catalog loaded. The later
+          // choice stays the stored one, so a late load does not overwrite
+          // it. This page still shows `lang`, and the persistence callback
+          // below receives the stored selection.
           const supersededByStored =
-            readStoredSelection(storageKey).generation > observed.generation;
+            readStoredSelection(storageKey).generation > generation;
           const kept =
             supersededByStored || storeSelection(storageKey, lang, generation);
           applyDocumentLanguage(lang);

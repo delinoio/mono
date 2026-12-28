@@ -1390,6 +1390,113 @@ describe("createI18n", () => {
     await act(async () => root.unmount());
   });
 
+  it("keeps the later choice of two tabs when the earlier choice finishes loading first", async () => {
+    // Tab A chooses Korean, then tab B chooses French before Korean
+    // finishes. The generation follows the time of the choice, not the time
+    // that the load finishes, so French stays the last explicit choice.
+    const persisted: Array<[string, string, number]> = [];
+    const releases: Record<string, () => void> = {};
+    const makeTab = (tab: string) =>
+      createI18n({
+        registry,
+        source,
+        storageKey: "test.language",
+        load: async (lang) => {
+          await new Promise<void>((resolve) => {
+            releases[`${tab}:${lang}`] = resolve;
+          });
+          return lang === "ko" ? korean : { greeting: "Bonjour {name}" };
+        },
+        persistEffectiveLanguage: async (lang, generation) => {
+          persisted.push([tab, lang, generation]);
+        },
+      });
+    const tabs = [makeTab("a"), makeTab("b")];
+    const apis: Array<ReturnType<(typeof tabs)[0]["useI18n"]> | undefined> = [];
+    const roots: Array<ReturnType<typeof createRoot>> = [];
+    const containers: HTMLElement[] = [];
+    for (const [index, i18n] of tabs.entries()) {
+      function Probe() {
+        apis[index] = i18n.useI18n();
+        return null;
+      }
+      const tabContainer = document.createElement("div");
+      document.body.append(tabContainer);
+      containers.push(tabContainer);
+      const root = createRoot(tabContainer);
+      roots.push(root);
+      await act(async () => {
+        root.render(
+          <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+            <Probe />
+          </i18n.I18nProvider>,
+        );
+      });
+    }
+
+    using now = rs.spyOn(Date, "now").mockReturnValue(1000);
+    let korean$: Promise<void> | undefined;
+    let french$: Promise<void> | undefined;
+    await act(async () => {
+      korean$ = apis[0]!.setLanguage("ko");
+      await Promise.resolve();
+    });
+    now.mockReturnValue(2000);
+    await act(async () => {
+      french$ = apis[1]!.setLanguage("fr");
+      await Promise.resolve();
+    });
+    // The earlier choice finishes first, then the later one.
+    await act(async () => {
+      releases["a:ko"]!();
+      await korean$;
+    });
+    await act(async () => {
+      releases["b:fr"]!();
+      await french$;
+    });
+
+    expect(
+      JSON.parse(localStorage.getItem("test.language.selection")!),
+    ).toEqual({ lang: "fr", generation: 2000 });
+    expect(localStorage.getItem("test.language")).toBe("fr");
+    expect(persisted).toEqual([
+      ["a", "ko", 1000],
+      ["b", "fr", 2000],
+    ]);
+
+    // The reverse finishing order keeps French as well.
+    persisted.length = 0;
+    localStorage.clear();
+    now.mockReturnValue(3000);
+    await act(async () => {
+      korean$ = apis[0]!.setLanguage("ko");
+      await Promise.resolve();
+    });
+    now.mockReturnValue(4000);
+    await act(async () => {
+      french$ = apis[1]!.setLanguage("fr");
+      await Promise.resolve();
+    });
+    await act(async () => {
+      releases["b:fr"]!();
+      await french$;
+    });
+    await act(async () => {
+      releases["a:ko"]!();
+      await korean$;
+    });
+    expect(
+      JSON.parse(localStorage.getItem("test.language.selection")!),
+    ).toEqual({ lang: "fr", generation: 4000 });
+    expect(persisted).toEqual([
+      ["b", "fr", 4000],
+      ["a", "fr", 4000],
+    ]);
+    for (const root of roots) await act(async () => root.unmount());
+    for (const c of containers) c.remove();
+  });
+
   it("keeps the latest selection when two tabs write the worker in reverse order", async () => {
     // The worker preference applies a write only when its generation is not
     // older than the stored one, like the IndexedDB preference of an app.
