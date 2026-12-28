@@ -97,11 +97,12 @@ export function UsagePage({
   const [provider, setProvider] = useState("");
   const [groupBy, setGroupBy] = useState<UsageDimension>("model");
   const report = usage?.report;
+  const appliedQuery = report?.query;
   const records = report?.records ?? asArray<Values>(data);
   const unapplied =
-    from !== (report?.query.from ?? "") ||
-    to !== (report?.query.to ?? "") ||
-    provider.trim() !== (report?.query.provider ?? "");
+    from !== (appliedQuery?.from ?? "") ||
+    to !== (appliedQuery?.to ?? "") ||
+    provider.trim() !== (appliedQuery?.provider ?? "");
 
   // Billing reconciliation state
   const [stmtAccount, setStmtAccount] = useState("");
@@ -304,7 +305,16 @@ export function UsagePage({
               <button
                 type="button"
                 className="ghost small"
-                onClick={() => open({ action: "usage.get" })}
+                onClick={() =>
+                  open({
+                    action: "usage.get",
+                    initial: {
+                      "From?": appliedQuery?.from ?? "",
+                      "To?": appliedQuery?.to ?? "",
+                      "Provider?": appliedQuery?.provider ?? "",
+                    },
+                  })
+                }
               >
                 {t("usage.advanced")}
               </button>
