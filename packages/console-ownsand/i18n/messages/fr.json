@@ -263,6 +263,8 @@
   "sandboxes.createDialog.loadingSources": "Chargement des sources",
   "sandboxes.createDialog.source": "Source",
   "sandboxes.createDialog.chooseSource": "Choisir une source",
+  "sandboxes.createDialog.memoryRestoreRequires": "Cet instantané contient un état de mémoire. Un bac à sable ne le restaure que sur l’appareil qui a pris l’instantané, avec ces réglages : {vcpus} vCPU, {memory} Mio de mémoire, {disk} Gio de disque, réseau : {network}.",
+  "sandboxes.createDialog.memoryRestoreMismatch": "Les réglages ou l’appareil actuels ne correspondent pas : le bac à sable démarre à froid depuis le disque de l’instantané et ne restaure pas l’état de mémoire.",
   "sandboxes.createDialog.vcpus": "vCPU",
   "sandboxes.createDialog.memory": "Mémoire (Mio)",
   "sandboxes.createDialog.disk": "Disque (Gio)",

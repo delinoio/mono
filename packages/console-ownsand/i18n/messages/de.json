@@ -263,6 +263,8 @@
   "sandboxes.createDialog.loadingSources": "Quellen werden geladen",
   "sandboxes.createDialog.source": "Quelle",
   "sandboxes.createDialog.chooseSource": "Quelle auswählen",
+  "sandboxes.createDialog.memoryRestoreRequires": "Dieser Snapshot enthält einen Speicherzustand. Eine Sandbox stellt ihn nur auf dem Gerät wieder her, das den Snapshot erstellt hat, und nur mit diesen Einstellungen: {vcpus} vCPUs, {memory} MiB Arbeitsspeicher, {disk} GiB Speicherplatz, Netzwerk: {network}.",
+  "sandboxes.createDialog.memoryRestoreMismatch": "Die aktuellen Einstellungen oder das Gerät stimmen nicht überein, daher startet die Sandbox kalt vom Datenträger des Snapshots und stellt den Speicherzustand nicht wieder her.",
   "sandboxes.createDialog.vcpus": "vCPUs",
   "sandboxes.createDialog.memory": "Arbeitsspeicher (MiB)",
   "sandboxes.createDialog.disk": "Speicherplatz (GiB)",
