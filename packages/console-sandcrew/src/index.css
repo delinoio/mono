@@ -50,6 +50,16 @@ a:where(:not(.dui-button)) {
   text-decoration: none;
 }
 
+/* A link inside running text differs from the text around it by a color
+   contrast below 3:1, so color alone cannot identify it (WCAG 1.4.1). Such
+   links keep an underline at rest. Navigation links (brand, top bar, side
+   navigation, list rows, buttons) are not inside these containers and stay
+   plain. */
+:where(p, .empty, .notice) a:where(:not(.dui-button)) {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 a:where(:not(.dui-button)):hover {
   text-decoration: underline;
 }
