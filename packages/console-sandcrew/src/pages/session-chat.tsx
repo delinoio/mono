@@ -188,8 +188,14 @@ function OwnerChat({ session }: { session: Session }) {
   );
   const compact = useMediaQuery(COMPACT_VIEWPORT_QUERY);
   const ended = session.state === SessionState.ENDED;
+  // The live stream reported that the session is gone, while the session
+  // metadata, which a lookup refreshes, can still show it. No operation on it
+  // can succeed, so the chat offers none until the stream connects again.
+  const { sessionGone } = transcriptState;
   const canConfigure =
-    !ended && session.permissionMode !== PermissionMode.READ_ONLY;
+    !ended &&
+    !sessionGone &&
+    session.permissionMode !== PermissionMode.READ_ONLY;
   const composerRef = useRef<HTMLFormElement>(null);
   // The ended panel replaces the composer below the transcript. Like the
   // composer, it hides the end of the transcript unless the transcript keeps
@@ -352,14 +358,16 @@ function OwnerChat({ session }: { session: Session }) {
           }
         />
       )}
-      <StateBanner
-        session={session}
-        onResume={() =>
-          runDirectAction(() =>
-            resume.mutateAsync({ organizationId, sessionId }),
-          )
-        }
-      />
+      {sessionGone ? null : (
+        <StateBanner
+          session={session}
+          onResume={() =>
+            runDirectAction(() =>
+              resume.mutateAsync({ organizationId, sessionId }),
+            )
+          }
+        />
+      )}
       {signInError ? <ErrorNotice error={signInError} /> : null}
       <TranscriptView
         transcript={transcript}
@@ -416,7 +424,7 @@ function OwnerChat({ session }: { session: Session }) {
               }
         }
       />
-      {ended ? (
+      {sessionGone ? null : ended ? (
         <EndedPanel
           ref={endedRef}
           session={session}

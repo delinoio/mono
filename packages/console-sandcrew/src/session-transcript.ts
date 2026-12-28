@@ -16,7 +16,7 @@ import { create } from "@bufbuild/protobuf";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { mergeEvents } from "./transcript.ts";
-import { usePageVisible, useStream } from "./streams.ts";
+import { StreamStatus, usePageVisible, useStream } from "./streams.ts";
 
 /** The page size of ListSessionEvents. */
 export const EVENT_PAGE_SIZE = 500;
@@ -40,7 +40,8 @@ export type SessionActionOptions = {
  * it ends and stays open only while the page is visible, so the server can
  * suppress notifications for a session that the owner is looking at.
  * WatchSession replays transcript events but not session changes, so each
- * reopened stream reloads the session once it caught up.
+ * reopened stream reloads the session once it caught up. A stream that fails
+ * with not_found reports `sessionGone` and reloads the session once.
  */
 export function useSessionTranscript(
   organizationId: string,
@@ -216,12 +217,27 @@ export function useSessionTranscript(
     },
   );
 
+  // A terminal not_found from WatchSession means the session is gone, but
+  // nothing else tells the cached session metadata. Look it up again: a
+  // deleted session then fails GetSession with not_found too, and the chat
+  // page shows the not-found notice instead of the stale session.
+  const sessionGone =
+    stream.status === StreamStatus.Failed &&
+    stream.error instanceof ConnectError &&
+    stream.error.code === Code.NotFound;
+  useEffect(() => {
+    if (sessionGone) {
+      void queryClient.invalidateQueries({ queryKey: sessionKey, exact: true });
+    }
+  }, [sessionGone, queryClient, sessionKey]);
+
   return {
     events,
     loaded,
     loadError,
     retryLoad: () => setLoadGeneration((g) => g + 1),
     stream,
+    sessionGone,
     updateSession,
     runSessionAction,
   };

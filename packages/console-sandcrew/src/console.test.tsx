@@ -3959,6 +3959,80 @@ describe("chat view", () => {
     expect(await screen.findByText("The command finished.")).toBeTruthy();
   });
 
+  describe("a session that disappears during the watch", () => {
+    /** WatchSession fails with not_found; GetSession fails too once gone. */
+    function vanishing() {
+      const base = createMockTransport({ agentStepMs: 5 });
+      // `lookupGone` makes GetSession fail once the stream reported not_found.
+      const state = {
+        watchGone: true,
+        lookupGone: false,
+        lookups: 0,
+        gone: false,
+      };
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name === "GetSession") {
+            state.lookups++;
+            if (state.lookupGone && state.gone) {
+              throw new ConnectError("session not found", Code.NotFound);
+            }
+          }
+          return base.unary(method, ...rest);
+        },
+        async stream(method, ...rest) {
+          if (method.name === "WatchSession" && state.watchGone) {
+            state.gone = true;
+            throw new ConnectError("session not found", Code.NotFound);
+          }
+          return base.stream(method, ...rest);
+        },
+      };
+      return { transport, state };
+    }
+
+    test("shows the not-found notice when the session lookup agrees", async () => {
+      const { transport, state } = vanishing();
+      state.lookupGone = true;
+      renderConsole(chatPath, { transport });
+      expect(
+        await screen.findByText(/not found, or you no longer have access/),
+      ).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+      expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    });
+
+    test("hides the operations while the lookup still succeeds, and restores them on retry", async () => {
+      const { transport, state } = vanishing();
+      renderConsole(chatPath, { transport });
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      expect(screen.getByText(/Live updates stopped\./)).toBeTruthy();
+      // The failed stream makes the console read the session again.
+      await waitFor(() => expect(state.lookups).toBeGreaterThan(1));
+      const request = await screen.findByRole("article", {
+        name: "Permission request for go test ./...",
+      });
+      expect(
+        within(request).queryByRole("button", { name: "Allow once" }),
+      ).toBeNull();
+      expect(within(request).getByText("Waiting for an answer.")).toBeTruthy();
+      expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Options" })).toBeNull();
+
+      state.watchGone = false;
+      await click(retry);
+      expect(
+        await within(
+          await screen.findByRole("article", {
+            name: "Permission request for go test ./...",
+          }),
+        ).findByRole("button", { name: "Allow once" }),
+      ).toBeTruthy();
+      expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
+    });
+  });
+
   test("retries a permission answer under the same client message ID", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     let dropReply = true;
@@ -6417,6 +6491,30 @@ describe("chat view", () => {
           removed();
           await held;
           return response;
+        },
+        async stream(method, signal, ...rest) {
+          const response = await base.stream(method, signal, ...rest);
+          if (method.name !== "WatchSession") return response;
+          // Deleting the session ends its watch with not_found, which makes
+          // the chat read the session again. This fixture fails that read at
+          // a chosen time instead, so the watch parks until it is cancelled.
+          return {
+            ...response,
+            message: (async function* () {
+              try {
+                yield* response.message;
+              } catch (error) {
+                if (!(error instanceof ConnectError)) throw error;
+                if (error.code !== Code.NotFound) throw error;
+              }
+              if (signal === undefined || signal.aborted) return;
+              await new Promise<void>((resolve) =>
+                signal.addEventListener("abort", () => resolve(), {
+                  once: true,
+                }),
+              );
+            })(),
+          };
         },
       });
       const queryClient = testQueryClient();
