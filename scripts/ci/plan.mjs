@@ -562,8 +562,12 @@ const devLauncherModules = "servers/internal/devlauncher/";
 // the Go checks. The license of any other command stays unselected.
 // `TestClassifyPublishedTable` in `servers/ownsand-api/internal/billing` reads
 // the RPC table of the OwnSand protos contract, so a change to that document
-// alone must select the Go checks. Every other document under `docs/` stays
-// unselected. `dockerfile_test.go` in `servers/ownsand-api/internal/config`
+// alone must select the Go checks. The same applies to the `delino` command:
+// `TestExecUnconfirmedDiagnosticMatchesContract` in
+// `cmds/delino/internal/ownsandcmd` reads a diagnostic that the OwnSand CLI
+// contract quotes. Every other document under `docs/` stays unselected, and
+// plan.test.mjs fails when a Go test names a document that does not select the
+// Go checks. `dockerfile_test.go` in `servers/ownsand-api/internal/config`
 // reads the Dockerfile of the service. `install_darwin_test.go` in
 // `cmds/ownsand-agent/packaging` runs the macOS `postinstall` script.
 const goTestInputs = new Set([
@@ -580,6 +584,7 @@ const goTestInputs = new Set([
   "cmds/ownsand-agent/images/linux/release-upload.sh",
   "cmds/ownsand-agent/package.json",
   "cmds/ownsand-agent/packaging/macos/postinstall",
+  "docs/cmds-ownsand-cli-foundation.md",
   "docs/protos-ownsand-api-contract.md",
   "servers/ownsand-api/Dockerfile",
 ]);
