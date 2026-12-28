@@ -612,6 +612,14 @@ function AttemptRow({
   );
 }
 
+function hasOnlyKeys<K extends string>(
+  value: object,
+  keys: readonly K[],
+): value is Record<K, unknown> {
+  const own = Object.keys(value);
+  return own.length === keys.length && keys.every((key) => key in value);
+}
+
 function Output({ json }: { json: string }) {
   let value: unknown;
   try {
@@ -619,12 +627,13 @@ function Output({ json }: { json: string }) {
   } catch {
     return <pre>{json}</pre>;
   }
+  // The compact views show only the fields of their shape. Any other key
+  // would be hidden from the owner, so such a value falls through to the
+  // full JSON view.
   if (
     typeof value === "object" &&
     value !== null &&
-    "stdout" in value &&
-    "stderr" in value &&
-    "exitCode" in value &&
+    hasOnlyKeys(value, ["stdout", "stderr", "exitCode"]) &&
     typeof value.stdout === "string" &&
     typeof value.stderr === "string" &&
     typeof value.exitCode === "number"
@@ -642,8 +651,7 @@ function Output({ json }: { json: string }) {
   if (
     typeof value === "object" &&
     value !== null &&
-    "sessionId" in value &&
-    "text" in value &&
+    hasOnlyKeys(value, ["sessionId", "text"]) &&
     typeof value.text === "string"
   ) {
     return <pre>{value.text}</pre>;

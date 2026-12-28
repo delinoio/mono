@@ -1952,3 +1952,51 @@ test.each([
     Element.prototype.scrollIntoView = original;
   }
 });
+
+test("shows every field of a step result instead of only its compact shape", async () => {
+  mount(<Timeline runId="run" organizationId="org" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.SUCCEEDED,
+        steps: [
+          {
+            stepId: "exact-command",
+            kind: Kind.COMMAND,
+            status: Status.SUCCEEDED,
+            resultJson: '{"exitCode":0,"stdout":"built","stderr":""}',
+          },
+          {
+            stepId: "extra-command",
+            kind: Kind.COMMAND,
+            status: Status.SUCCEEDED,
+            resultJson:
+              '{"exitCode":0,"stdout":"built","stderr":"","artifact":"dist.tgz"}',
+          },
+          {
+            stepId: "exact-agent",
+            kind: Kind.AGENT,
+            status: Status.SUCCEEDED,
+            resultJson: '{"sessionId":"s1","text":"all good"}',
+          },
+          {
+            stepId: "extra-agent",
+            kind: Kind.AGENT,
+            status: Status.SUCCEEDED,
+            resultJson: '{"sessionId":"s2","text":"reviewed","score":"A+"}',
+          },
+        ],
+      },
+    }),
+  });
+  // An exact shape keeps its compact view.
+  const exactCommand = (await screen.findByText(/exitCode 0/)).closest("pre");
+  expect(exactCommand?.textContent).toContain("built");
+  expect(screen.getByText("all good").tagName).toBe("PRE");
+  // Any other key switches to the complete JSON, so no field is hidden.
+  const extraCommand = screen.getByText(/dist\.tgz/);
+  expect(extraCommand.textContent).toContain('"stdout": "built"');
+  const extraAgent = screen.getByText(/"score": "A\+"/);
+  expect(extraAgent.textContent).toContain('"sessionId": "s2"');
+  expect(extraAgent.textContent).toContain('"text": "reviewed"');
+});
