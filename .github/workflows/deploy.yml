@@ -244,7 +244,20 @@ jobs:
           # come from repository variables, not secrets: they end up in the
           # public bundle. Each site gets only the variables that its
           # `deploy.buildEnv` maps.
-          BUILD_VARIABLES: ${{ toJSON(vars) }}
+          #
+          # Workaround: the object holds only the mapped variables, not
+          # `toJSON(vars)`. The whole repository variable context can exceed
+          # the Linux limit of 128 KiB for one environment string, and the step
+          # then fails to start for variables that no site reads. An unset
+          # variable becomes an empty string, which the build rejects as blank
+          # like an unset one. Remove this when the mapped names are available
+          # to the workflow without a hand-kept list. A test checks that the
+          # list matches every `deploy.buildEnv` value.
+          BUILD_VARIABLES: >-
+            ${{ format('{{"CONSOLE_LOGTO_APP_ID":{0},"DELINO_ACCOUNTS_LOGTO_APP_ID":{1},"LOGTO_ENDPOINT":{2}}}',
+            toJSON(vars.CONSOLE_LOGTO_APP_ID || ''),
+            toJSON(vars.DELINO_ACCOUNTS_LOGTO_APP_ID || ''),
+            toJSON(vars.LOGTO_ENDPOINT || '')) }}
         run: scripts/ci/deploy-targets.sh build-static-sites
       - name: Pack the build output
         env:
