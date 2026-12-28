@@ -48,6 +48,7 @@ import {
 import { Directory } from "./Directory.tsx";
 import { useI18n } from "./i18n.ts";
 import type { Installation } from "./installation.ts";
+import { ProductBoundary } from "./ProductBoundary.tsx";
 import { ACCOUNTS_ORIGIN, ConsoleTopBar, ExternalArrowIcon } from "./Shell.tsx";
 
 const OwnSand = lazy(() => import("@console/ownsand/embed"));
@@ -556,25 +557,27 @@ function ProductPage({
     }
   }
   return (
-    <Suspense
-      fallback={
-        <div
-          className="console-product-loading"
-          role="status"
-          aria-busy="true"
-          aria-label={t("loading")}
-        >
-          <Skeleton height="28px" width="220px" />
-          <div className="console-skeleton-grid">
-            <Skeleton height="104px" />
-            <Skeleton height="104px" />
-            <Skeleton height="104px" />
+    <ProductBoundary product={product}>
+      <Suspense
+        fallback={
+          <div
+            className="console-product-loading"
+            role="status"
+            aria-busy="true"
+            aria-label={t("loading")}
+          >
+            <Skeleton height="28px" width="220px" />
+            <div className="console-skeleton-grid">
+              <Skeleton height="104px" />
+              <Skeleton height="104px" />
+              <Skeleton height="104px" />
+            </div>
+            <Skeleton height="180px" />
           </div>
-          <Skeleton height="180px" />
-        </div>
-      }
-    >
-      {page()}
-    </Suspense>
+        }
+      >
+        {page()}
+      </Suspense>
+    </ProductBoundary>
   );
 }
