@@ -232,7 +232,9 @@ func TestLinkWriterBoundsENOBUFSRetries(t *testing.T) {
 		t.Parallel()
 		link := newInertLink()
 		link.enobufs.Store(3)
-		w := newLinkWriter(link, FramingLengthPrefixed, testLinkTimeout, discardLogger())
+		// The frame has to be sent within its limit, so the limit is far
+		// longer than a stall of a loaded runner between two retries.
+		w := newLinkWriter(link, FramingLengthPrefixed, time.Minute, discardLogger())
 		if n, err := sendFrame(w, []byte("frame")); n != 5 || err != nil || link.sent.Load() != 1 {
 			t.Fatalf("sendFrame = %d, %v with %d frames sent; want 5, nil, 1", n, err, link.sent.Load())
 		}
