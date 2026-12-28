@@ -192,7 +192,7 @@ func (a *app) billingNotes(w io.Writer, org string, billing *ownsandv1.Organizat
 	case ownsandv1.BillingPhase_BILLING_PHASE_BLOCKED:
 		fmt.Fprintf(w, "The organization is blocked: OwnSand rejects new sandboxes, resumes, snapshots, templates and device enrollment. It is suspended at the suspension time unless the billing problem is resolved. Manage billing at %s\n", BillingURL)
 	case ownsandv1.BillingPhase_BILLING_PHASE_SUSPENDED:
-		fmt.Fprintf(w, "The organization is suspended: OwnSand rejects exec and file operations and pauses its running sandboxes automatically. A pause can still be pending, for example on an offline device. Manage billing at %s\n", BillingURL)
+		fmt.Fprintf(w, "The organization is suspended: OwnSand rejects creating or resuming a sandbox, creating or exporting a snapshot, creating a template, creating an enrollment token, enrolling a device, running or attaching to a command, reading or writing a file, opening a session and authorizing a relay. OwnSand also pauses its running sandboxes automatically. A pause can still be pending, for example on an offline device. Manage billing at %s\n", BillingURL)
 	}
 	if billing.GetLinked() && usageDenied {
 		fmt.Fprintln(w, "Only an organization owner or admin signed in as a user can see the balance and the usage.")
