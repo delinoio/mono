@@ -33,6 +33,8 @@ const (
 	testVersion = "24.24.0"
 	adapterName = "@agentclientprotocol/claude-agent-acp"
 	agentName   = "@anthropic-ai/claude-agent-sdk"
+	// testAgentVersion is the agent version of the Claude Code lockfile.
+	testAgentVersion = "0.3.331"
 )
 
 var claude = sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE
@@ -186,6 +188,22 @@ type fakeRunner struct {
 	skipEntry bool
 	// requireFile, when set, must exist as a file before an npm run starts.
 	requireFile string
+	// target selects the native agent package that a successful npm run
+	// installs. A zero value installs none.
+	target pins.Target
+	// omitNativeRuns makes the first runs exit 0 without the native package,
+	// like npm does when it cannot install an optional dependency.
+	omitNativeRuns int
+}
+
+// allRuns makes fakeRunner.omitNativeRuns apply to every npm run.
+const allRuns = 1 << 30
+
+// nativePackages names the native agent package of the Claude Code lockfile
+// for each target of the test pins.
+var nativePackages = map[pins.Target]string{
+	pins.TargetLinuxAMD64:   "@anthropic-ai/claude-agent-sdk-linux-x64",
+	pins.TargetWindowsAMD64: "@anthropic-ai/claude-agent-sdk-win32-x64",
 }
 
 func (r *fakeRunner) Run(_ context.Context, dir string, env []string, name string, args ...string) ([]byte, error) {
@@ -220,10 +238,20 @@ func (r *fakeRunner) Run(_ context.Context, dir string, env []string, name strin
 	if err := os.MkdirAll(filepath.Dir(entry), 0o700); err != nil {
 		return nil, err
 	}
-	return nil, os.WriteFile(entry, []byte("// adapter\n"), 0o600)
+	if err := os.WriteFile(entry, []byte("// adapter\n"), 0o600); err != nil {
+		return nil, err
+	}
+	// Like npm, omit the optional native package when the environment omits
+	// optional dependencies and the command does not include them again.
+	omitted := slices.Contains(env, "npm_config_omit=optional") && !slices.Contains(args, "--include=optional")
+	if native := nativePackages[r.target]; native != "" && !omitted && len(r.npmRuns) > r.omitNativeRuns {
+		return nil, writePackageFile(filepath.Join(dir, "node_modules", filepath.FromSlash(native)), testAgentVersion)
+	}
+	return nil, nil
 }
 
 func newInstaller(t *testing.T, p *pins.Pins, target pins.Target, runner *fakeRunner) *Installer {
+	runner.target = target
 	return &Installer{
 		AgentsDir:  filepath.Join(t.TempDir(), "agents"),
 		Target:     target,
@@ -393,6 +421,143 @@ func TestRepairsAdapterCacheWhenEntryIsInvalid(t *testing.T) {
 			}
 			if srv.requests.Load() != 1 {
 				t.Fatalf("runtime downloads %d, want 1", srv.requests.Load())
+			}
+		})
+	}
+}
+
+// nativeDir returns the directory of the native agent package of target in
+// the adapter installation of the Claude Code test vendor.
+func nativeDir(installer *Installer) string {
+	return filepath.Join(installer.AgentsDir, "claude-code", "0.113.0", "node_modules", filepath.FromSlash(nativePackages[installer.Target]))
+}
+
+func TestAdapterInstallKeepsOptionalDependenciesDespiteAnOmitPreference(t *testing.T) {
+	t.Parallel()
+
+	for _, target := range []pins.Target{pins.TargetLinuxAMD64, pins.TargetWindowsAMD64} {
+		t.Run(string(target), func(t *testing.T) {
+			t.Parallel()
+
+			archive := nodeTarGz(t, "node-linux")
+			if target == pins.TargetWindowsAMD64 {
+				archive = nodeZip(t, "node-win")
+			}
+			srv := newServer(t, archive, 0)
+			runner := &fakeRunner{}
+			installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), target, runner)
+			installer.Environ = func() []string { return []string{"PATH=/usr/bin", "npm_config_omit=optional"} }
+
+			result, err := installer.Install(context.Background(), claude)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(runner.npmRuns) != 1 || !slices.Contains(runner.npmRuns[0], "--include=optional") {
+				t.Fatalf("npm runs %v, want one with --include=optional", runner.npmRuns)
+			}
+			if got := packageVersion(nativeDir(installer)); got != testAgentVersion {
+				t.Fatalf("native package version %q, want %s", got, testAgentVersion)
+			}
+
+			// A later start reuses the complete cache without npm.
+			again, err := installer.Install(context.Background(), claude)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if again != result || len(runner.npmRuns) != 1 {
+				t.Fatalf("second install %+v, %d npm runs", again, len(runner.npmRuns))
+			}
+		})
+	}
+}
+
+func TestAdapterInstallWithoutTheNativePackageIsNotComplete(t *testing.T) {
+	t.Parallel()
+
+	archive := nodeTarGz(t, "node-linux")
+	srv := newServer(t, archive, 0)
+	runner := &fakeRunner{omitNativeRuns: allRuns}
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, runner)
+
+	_, err := installer.Install(context.Background(), claude)
+	if kind := installKind(t, err); kind != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED {
+		t.Fatalf("install error kind = %s, want AGENT_INSTALL_FAILED (%v)", kind, err)
+	}
+	if len(runner.npmRuns) != Attempts || !strings.Contains(err.Error(), nativePackages[pins.TargetLinuxAMD64]) {
+		t.Fatalf("npm runs %d, error %v", len(runner.npmRuns), err)
+	}
+	if got := marker(filepath.Join(installer.AgentsDir, "claude-code", "0.113.0")); got != "" {
+		t.Fatalf("marker %q after an installation without the native package", got)
+	}
+
+	// The next start installs again instead of reusing the incomplete cache.
+	runner.omitNativeRuns = 0
+	runner.npmRuns = nil
+	if _, err := installer.Install(context.Background(), claude); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.npmRuns) != 1 || packageVersion(nativeDir(installer)) != testAgentVersion {
+		t.Fatalf("npm runs %d after the failure", len(runner.npmRuns))
+	}
+}
+
+func TestAdapterInstallRetriesWhenTheNativePackageIsMissing(t *testing.T) {
+	t.Parallel()
+
+	archive := nodeTarGz(t, "node-linux")
+	srv := newServer(t, archive, 0)
+	runner := &fakeRunner{omitNativeRuns: 1}
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, runner)
+	if _, err := installer.Install(context.Background(), claude); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.npmRuns) != 2 || packageVersion(nativeDir(installer)) != testAgentVersion {
+		t.Fatalf("npm runs %d, want the second attempt to install the native package", len(runner.npmRuns))
+	}
+}
+
+func TestAdapterCacheWithoutTheNativePackageIsReinstalled(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		damage func(t *testing.T, dir string)
+	}{
+		{name: "missing", damage: func(t *testing.T, dir string) {
+			if err := os.RemoveAll(dir); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "another version", damage: func(t *testing.T, dir string) { writePackage(t, dir, "0.3.330") }},
+		{name: "no manifest", damage: func(t *testing.T, dir string) {
+			if err := os.Remove(filepath.Join(dir, "package.json")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			archive := nodeTarGz(t, "node-linux")
+			srv := newServer(t, archive, 0)
+			runner := &fakeRunner{}
+			installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, runner)
+			if _, err := installer.Install(context.Background(), claude); err != nil {
+				t.Fatal(err)
+			}
+			// A cache that an omit-optional installation made has its marker
+			// and its entry script but no native package.
+			tc.damage(t, nativeDir(installer))
+			runner.npmRuns = nil
+
+			if _, err := installer.Install(context.Background(), claude); err != nil {
+				t.Fatal(err)
+			}
+			if len(runner.npmRuns) != 1 || packageVersion(nativeDir(installer)) != testAgentVersion {
+				t.Fatalf("npm runs %d, want one repair that restores the native package", len(runner.npmRuns))
+			}
+			if _, err := installer.Install(context.Background(), claude); err != nil || len(runner.npmRuns) != 1 {
+				t.Fatalf("repaired cache: %d npm runs, error %v", len(runner.npmRuns), err)
 			}
 		})
 	}
@@ -1110,12 +1275,16 @@ func preinstalledNode(t *testing.T, installer *Installer, adapterVersion, agentV
 
 func writePackage(t *testing.T, dir, version string) {
 	t.Helper()
+	if err := writePackageFile(dir, version); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writePackageFile(dir, version string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
+		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"version":"`+version+`"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	return os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"version":"`+version+`"}`), 0o600)
 }
 
 func TestPreinstalledComponentsWithThePinnedVersion(t *testing.T) {
@@ -1257,6 +1426,105 @@ func TestPreinstalledAdapterWithAnotherAgentVersion(t *testing.T) {
 				t.Fatalf("result %+v, %d npm runs; want the locked adapter installation", result, len(runner.npmRuns))
 			}
 		})
+	}
+}
+
+// TestPreinstalledLinkedAdapterResolvesTheAgentFromItsRealPath covers a global
+// adapter that is a link to a workspace package. Node.js runs the entry by its
+// real path, so it loads the agent from the workspace, not from the global
+// prefix that the link sits in.
+func TestPreinstalledLinkedAdapterResolvesTheAgentFromItsRealPath(t *testing.T) {
+	if !symlinksSupported(t) {
+		t.Skip("symbolic links are not available")
+	}
+	for _, tc := range []struct {
+		name string
+		// workspaceAgent is the agent version hoisted in the workspace above
+		// the adapter, nestedAgent the version nested in the adapter package.
+		// An empty version leaves the package out.
+		workspaceAgent, nestedAgent string
+		// globalAgent is the version in the global node_modules.
+		globalAgent string
+		wantReuse   bool
+	}{
+		{name: "linked mismatch", workspaceAgent: "0.3.332", globalAgent: "0.3.331"},
+		{name: "linked match", workspaceAgent: "0.3.331", globalAgent: "0.3.332", wantReuse: true},
+		{name: "linked match without a global agent", workspaceAgent: "0.3.331", wantReuse: true},
+		{name: "linked workspace without the agent", globalAgent: "0.3.331"},
+		{name: "linked nested match wins over a hoisted mismatch", workspaceAgent: "0.3.332", nestedAgent: "0.3.331", globalAgent: "0.3.332", wantReuse: true},
+		{name: "linked nested mismatch wins over a hoisted match", workspaceAgent: "0.3.331", nestedAgent: "0.3.330", globalAgent: "0.3.331"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newServer(t, nil, 100)
+			runner := &fakeRunner{version: "v" + testVersion}
+			installer := newInstaller(t, testPins(t, srv.URL+"/node", strings.Repeat("0", 64)), pins.TargetLinuxAMD64, runner)
+			prefix := preinstalledNode(t, installer, "0.113.0", "")
+			globalModules := filepath.Join(prefix, "lib", "node_modules")
+			if tc.globalAgent != "" {
+				writePackage(t, filepath.Join(globalModules, filepath.FromSlash(agentName)), tc.globalAgent)
+			}
+
+			// Replace the global adapter with a link to a workspace package.
+			workspace, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			linked := filepath.Join(globalModules, filepath.FromSlash(adapterName))
+			adapterDir := filepath.Join(workspace, "packages", "adapter")
+			if err := os.MkdirAll(filepath.Dir(adapterDir), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(linked, adapterDir); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(adapterDir, linked); err != nil {
+				t.Fatal(err)
+			}
+			if tc.workspaceAgent != "" {
+				writePackage(t, filepath.Join(workspace, "node_modules", filepath.FromSlash(agentName)), tc.workspaceAgent)
+			}
+			if tc.nestedAgent != "" {
+				writePackage(t, filepath.Join(adapterDir, "node_modules", filepath.FromSlash(agentName)), tc.nestedAgent)
+			}
+			installer.LookPath = func(string) (string, error) { return filepath.Join(prefix, "bin", "node"), nil }
+
+			result, err := installer.Install(context.Background(), claude)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantRuns := 1
+			if tc.wantReuse {
+				wantRuns = 0
+			}
+			if !result.RuntimePreinstalled || result.AdapterPreinstalled != tc.wantReuse || len(runner.npmRuns) != wantRuns {
+				t.Fatalf("result %+v, %d npm runs; want reuse %v and %d npm runs", result, len(runner.npmRuns), tc.wantReuse, wantRuns)
+			}
+		})
+	}
+}
+
+func TestResolvedVersionSkipsNodeModulesDirectoriesLikeNode(t *testing.T) {
+	t.Parallel()
+
+	// Node.js never appends node_modules to a directory that is already named
+	// node_modules, so a package directly inside it is a sibling, not a match.
+	root := t.TempDir()
+	entry := filepath.Join(root, "node_modules", "adapter", "dist", "index.js")
+	if err := os.MkdirAll(filepath.Dir(entry), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entry, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolvedVersion(entry, agentName); got != "" {
+		t.Fatalf("resolved %q without an agent package", got)
+	}
+	writePackage(t, filepath.Join(root, "node_modules", filepath.FromSlash(agentName)), "1.2.3")
+	if got := resolvedVersion(entry, agentName); got != "1.2.3" {
+		t.Fatalf("resolved %q, want the hoisted copy 1.2.3", got)
+	}
+	if got := resolvedVersion(filepath.Join(root, "missing.js"), agentName); got != "" {
+		t.Fatalf("resolved %q for a missing entry", got)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -371,5 +372,77 @@ func TestTargetFor(t *testing.T) {
 	}
 	if _, ok := TargetFor("darwin", "amd64"); ok {
 		t.Fatal("darwin-amd64 is not a release target")
+	}
+}
+
+// Every release target that a vendor supports has a native agent package in
+// the lockfile, because the installer verifies it before it reuses a cache.
+func TestNativePackagesCoverEverySupportedTarget(t *testing.T) {
+	p, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, vendor := range p.Vendors {
+		_, packageLock, err := NpmFiles(vendor.PackageDir)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		agent := vendor.Agent
+		for _, target := range vendor.Targets {
+			natives, err := NativePackages(packageLock, target)
+			if err != nil {
+				t.Fatalf("%s %s: %v", name, target, err)
+			}
+			if len(natives) == 0 {
+				t.Errorf("%s %s: the lockfile has no optional native package", name, target)
+			}
+			for _, native := range natives {
+				if !strings.HasPrefix(native.Name, agent.Name+"-") {
+					t.Errorf("%s %s: native package %s is not a platform package of %s", name, target, native.Name, agent.Name)
+				}
+				if native.Version == "" {
+					t.Errorf("%s %s: native package %s has no version", name, target, native.Name)
+				}
+			}
+		}
+	}
+}
+
+func TestNativePackagesSelectByPlatformAndCPU(t *testing.T) {
+	lock := []byte(`{"packages": {
+  "": {"version": "1.0.0"},
+  "node_modules/adapter": {"version": "1.0.0"},
+  "node_modules/agent-linux-x64": {"version": "2.0.0", "optional": true, "os": ["linux"], "cpu": ["x64"], "libc": ["glibc"]},
+  "node_modules/agent-linux-x64-musl": {"version": "2.0.0", "optional": true, "os": ["linux"], "cpu": ["x64"], "libc": ["musl"]},
+  "node_modules/agent-linux-arm64": {"version": "2.0.0", "optional": true, "os": ["linux"], "cpu": ["arm64"]},
+  "node_modules/agent-darwin-arm64": {"version": "2.0.1", "optional": true, "os": ["darwin"], "cpu": ["arm64"]},
+  "node_modules/agent-win32-x64": {"version": "2.0.2", "optional": true, "os": ["win32"], "cpu": ["x64"]},
+  "node_modules/agent-win32-arm64": {"version": "2.0.3", "optional": true, "os": ["win32"], "cpu": ["arm64"]},
+  "node_modules/other/node_modules/nested-linux-x64": {"version": "3.0.0", "optional": true, "os": ["linux"], "cpu": ["x64"]},
+  "node_modules/required-linux-x64": {"version": "4.0.0", "os": ["linux"], "cpu": ["x64"]}
+}}`)
+	for _, tc := range []struct {
+		target Target
+		want   []NativePackage
+	}{
+		{TargetLinuxAMD64, []NativePackage{{"agent-linux-x64", "2.0.0"}, {"agent-linux-x64-musl", "2.0.0"}}},
+		{TargetLinuxARM64, []NativePackage{{"agent-linux-arm64", "2.0.0"}}},
+		{TargetDarwinARM64, []NativePackage{{"agent-darwin-arm64", "2.0.1"}}},
+		{TargetWindowsAMD64, []NativePackage{{"agent-win32-x64", "2.0.2"}}},
+		{TargetWindowsARM64, []NativePackage{{"agent-win32-arm64", "2.0.3"}}},
+	} {
+		got, err := NativePackages(lock, tc.target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.target, got, tc.want)
+		}
+	}
+	if _, err := NativePackages([]byte("{"), TargetLinuxAMD64); err == nil {
+		t.Error("an invalid lockfile has no error")
+	}
+	if _, err := NativePackages(lock, Target("linux")); err == nil {
+		t.Error("an invalid target has no error")
 	}
 }

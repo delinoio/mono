@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
+	"strings"
 
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
@@ -188,4 +190,63 @@ func NpmFiles(packageDir string) (packageJSON, packageLock []byte, err error) {
 		return nil, nil, err
 	}
 	return packageJSON, packageLock, nil
+}
+
+// NativePackage is a per-platform optional package of a lockfile, for example
+// the executable of the agent for one operating system and CPU.
+type NativePackage struct {
+	// Name is the package name, for example "@openai/codex-linux-x64".
+	Name string
+	// Version is the exact version that the lockfile pins.
+	Version string
+}
+
+// NativePackages returns the optional packages of packageLock that npm selects
+// for target, sorted by name. npm selects a package by its os and cpu fields
+// and, on Linux, by its libc field. The result keeps both the glibc and the
+// musl variant, because a musl guest uses a preinstalled Node.js and npm
+// selects the variant by the libc of the host that installs. A caller that
+// needs the native executable then accepts any returned package. The result
+// is empty when the lockfile has no optional package for target.
+func NativePackages(packageLock []byte, target Target) ([]NativePackage, error) {
+	var lock struct {
+		Packages map[string]struct {
+			Version  string   `json:"version"`
+			Optional bool     `json:"optional"`
+			OS       []string `json:"os"`
+			CPU      []string `json:"cpu"`
+		} `json:"packages"`
+	}
+	if err := json.Unmarshal(packageLock, &lock); err != nil {
+		return nil, fmt.Errorf("parse the package lock: %w", err)
+	}
+	goos, goarch, ok := strings.Cut(string(target), "-")
+	if !ok {
+		return nil, fmt.Errorf("invalid target %q", target)
+	}
+	// npm names the platform and the CPU like Node.js process.platform and
+	// process.arch.
+	nodeOS := map[string]string{"windows": "win32"}[goos]
+	if nodeOS == "" {
+		nodeOS = goos
+	}
+	nodeCPU := map[string]string{"amd64": "x64"}[goarch]
+	if nodeCPU == "" {
+		nodeCPU = goarch
+	}
+	const prefix = "node_modules/"
+	var natives []NativePackage
+	for key, pkg := range lock.Packages {
+		name, found := strings.CutPrefix(key, prefix)
+		// A nested path has a second node_modules segment: it is a
+		// dependency of another package, not a package of the project root.
+		if !found || strings.Contains(name, prefix) || !pkg.Optional {
+			continue
+		}
+		if slices.Contains(pkg.OS, nodeOS) && slices.Contains(pkg.CPU, nodeCPU) {
+			natives = append(natives, NativePackage{Name: name, Version: pkg.Version})
+		}
+	}
+	slices.SortFunc(natives, func(a, b NativePackage) int { return strings.Compare(a.Name, b.Name) })
+	return natives, nil
 }

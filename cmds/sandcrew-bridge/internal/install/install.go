@@ -181,17 +181,19 @@ func (i *Installer) Install(ctx context.Context, vendor sandcrewv1.AgentVendor) 
 		// The adapter depends on the agent through a version range, so a
 		// global installation can resolve another agent version than the
 		// embedded lockfile. Both must match the pins; hello reports them.
+		// Node.js resolves the agent from the real path of the entry script,
+		// which is not the global prefix when the adapter is a link.
+		entry := filepath.Join(pkgDir, filepath.FromSlash(spec.Adapter.Entry))
 		adapterVersion := packageVersion(pkgDir)
-		agentVersion := resolvedVersion(pkgDir, globalModules, spec.Agent.Name)
-		if adapterVersion == spec.Adapter.Version && agentVersion == spec.Agent.Version {
-			entry := filepath.Join(pkgDir, filepath.FromSlash(spec.Adapter.Entry))
-			if info, err := os.Stat(entry); err == nil && info.Mode().IsRegular() {
-				result.AdapterPreinstalled = true
-				result.AdapterEntry = entry
-				i.Logger.Info("using preinstalled adapter", "adapter", spec.Adapter.Name, "version", spec.Adapter.Version, "agent", spec.Agent.Name, "agent_version", agentVersion)
-				return result, nil
+		if !isRegularFile(entry) {
+			if adapterVersion == spec.Adapter.Version {
+				i.Logger.Info("preinstalled adapter has no regular entry file", "adapter", spec.Adapter.Name, "entry", spec.Adapter.Entry)
 			}
-			i.Logger.Info("preinstalled adapter has no regular entry file", "adapter", spec.Adapter.Name, "entry", spec.Adapter.Entry)
+		} else if agentVersion := resolvedVersion(entry, spec.Agent.Name); adapterVersion == spec.Adapter.Version && agentVersion == spec.Agent.Version {
+			result.AdapterPreinstalled = true
+			result.AdapterEntry = entry
+			i.Logger.Info("using preinstalled adapter", "adapter", spec.Adapter.Name, "version", spec.Adapter.Version, "agent", spec.Agent.Name, "agent_version", agentVersion)
+			return result, nil
 		} else if adapterVersion != "" {
 			i.Logger.Info("preinstalled adapter does not match the pins", "adapter_version", adapterVersion, "agent_version", agentVersion,
 				"pinned_adapter_version", spec.Adapter.Version, "pinned_agent_version", spec.Agent.Version)
@@ -218,19 +220,30 @@ func isRegularFile(path string) bool {
 }
 
 // resolvedVersion returns the version of the package name that Node.js
-// resolves from the package in pkgDir inside the global node_modules
-// directory globalModules: a copy nested in pkgDir/node_modules first, then
-// the hoisted copy in globalModules. It returns "" when neither exists.
-func resolvedVersion(pkgDir, globalModules, name string) string {
-	for _, dir := range []string{
-		filepath.Join(pkgDir, "node_modules", filepath.FromSlash(name)),
-		filepath.Join(globalModules, filepath.FromSlash(name)),
-	} {
-		if _, err := os.Stat(filepath.Join(dir, "package.json")); err == nil {
-			return packageVersion(dir)
+// resolves for the adapter entry script at entry. Node.js runs a main script
+// by its real path and looks for each package in the node_modules directory of
+// every ancestor of that real directory, nearest first, so a linked adapter
+// (for example a workspace package that the global node_modules links to)
+// resolves the agent from the linked location, not from the global prefix.
+// The walk follows the same rule, including that a directory that is itself
+// named node_modules gets no nested node_modules directory. It returns "" when
+// the entry cannot be resolved or no ancestor has the package.
+func resolvedVersion(entry, name string) string {
+	realEntry, err := filepath.EvalSymlinks(entry)
+	if err != nil {
+		return ""
+	}
+	for dir := filepath.Dir(realEntry); ; dir = filepath.Dir(dir) {
+		if filepath.Base(dir) != "node_modules" {
+			pkg := filepath.Join(dir, "node_modules", filepath.FromSlash(name))
+			if _, err := os.Stat(filepath.Join(pkg, "package.json")); err == nil {
+				return packageVersion(pkg)
+			}
+		}
+		if parent := filepath.Dir(dir); parent == dir {
+			return ""
 		}
 	}
-	return ""
 }
 
 // findRuntime returns the root of a preinstalled runtime whose reported
@@ -439,19 +452,28 @@ func (i *Installer) installAdapter(ctx context.Context, spec pins.Vendor, nodePa
 	if err != nil {
 		return "", installFailed("read the embedded lockfile: %w", err)
 	}
+	natives, err := pins.NativePackages(packageLock, i.Target)
+	if err != nil {
+		return "", installFailed("read the embedded lockfile: %w", err)
+	}
 	lockSum := sha256.Sum256(packageLock)
 	lockDigest := hex.EncodeToString(lockSum[:])
 	final := filepath.Join(i.AgentsDir, spec.PackageDir, spec.Adapter.Version)
 	entry := adapterEntryPath(final, spec)
 	if marker(final) == lockDigest {
 		// The marker alone does not prove that the installation is intact:
-		// the entry script can be deleted or replaced after npm ci. Reuse the
-		// cache only when the entry is still a regular file, so node never
-		// starts on a missing script.
-		if isRegularFile(entry) {
+		// the entry script can be deleted or replaced after npm ci, and a
+		// cache made with an omit-optional preference lacks the native
+		// package of the agent. Reuse the cache only when the entry is still a
+		// regular file and the native package is present at its locked
+		// version, so node never starts on a missing script or agent.
+		if !isRegularFile(entry) {
+			i.Logger.Info("cached adapter entry missing or invalid", "adapter", spec.Adapter.Name, "version", spec.Adapter.Version, "path", entry)
+		} else if missing := missingNativePackage(final, natives); missing != "" {
+			i.Logger.Info("cached adapter has no native agent package", "adapter", spec.Adapter.Name, "version", spec.Adapter.Version, "target", i.Target, "candidates", missing)
+		} else {
 			return final, nil
 		}
-		i.Logger.Info("cached adapter entry missing or invalid", "adapter", spec.Adapter.Name, "version", spec.Adapter.Version, "path", entry)
 	}
 	if err := fsutil.RemoveAll(final); err != nil {
 		return "", installFailed("remove stale %s: %w", final, err)
@@ -480,12 +502,25 @@ func (i *Installer) installAdapter(ctx context.Context, spec pins.Vendor, nodePa
 				break
 			}
 		}
-		out, err := i.Runner.Run(ctx, final, env, nodePath, npmCli, "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error")
+		// --include=optional keeps an inherited omit=optional preference of
+		// npm from dropping the native agent package, which the lockfile marks
+		// optional.
+		out, err := i.Runner.Run(ctx, final, env, nodePath, npmCli, "ci", "--ignore-scripts", "--include=optional", "--no-audit", "--no-fund", "--loglevel=error")
 		if err == nil {
 			// A successful npm ci that leaves no entry script is a broken
 			// installation; do not mark it complete.
 			if !isRegularFile(entry) {
 				return "", installFailed("npm ci of %s %s left no regular adapter entry at %s", spec.Adapter.Name, spec.Adapter.Version, entry)
+			}
+			// npm also exits 0 when it cannot install an optional package, so
+			// the missing native package counts as a failed attempt.
+			if missing := missingNativePackage(final, natives); missing != "" {
+				lastErr = fmt.Errorf("npm ci succeeded but installed none of the native packages for %s: %s", i.Target, missing)
+				i.Logger.Warn("npm ci left no native agent package", "adapter", spec.Adapter.Name, "attempt", attempt, "target", i.Target, "candidates", missing)
+				if ctx.Err() != nil {
+					break
+				}
+				continue
 			}
 			if err := writeMarker(final, lockDigest); err != nil {
 				return "", installFailed("mark %s: %w", final, err)
@@ -507,6 +542,25 @@ func (i *Installer) installAdapter(ctx context.Context, spec pins.Vendor, nodePa
 		lastErr = ctx.Err()
 	}
 	return "", installFailed("npm ci of %s %s: %w", spec.Adapter.Name, spec.Adapter.Version, lastErr)
+}
+
+// missingNativePackage checks the native packages that the lockfile pins for
+// the target of the installation in dir. It returns "" when dir holds at least
+// one of them at its locked version, or when natives is empty because the
+// lockfile has no optional package for the target. Otherwise it returns the
+// candidate names, joined by a comma.
+func missingNativePackage(dir string, natives []pins.NativePackage) string {
+	if len(natives) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(natives))
+	for _, native := range natives {
+		if packageVersion(filepath.Join(dir, "node_modules", filepath.FromSlash(native.Name))) == native.Version {
+			return ""
+		}
+		names = append(names, native.Name+"@"+native.Version)
+	}
+	return strings.Join(names, ",")
 }
 
 func extract(ctx context.Context, format pins.ArchiveFormat, archivePath, dir string) error {
