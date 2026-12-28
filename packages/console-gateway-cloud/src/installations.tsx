@@ -129,6 +129,17 @@ export function InstallationsPage({
   }
 
   const installations = data?.installations ?? [];
+  const openDialog =
+    dialog?.kind === DialogKind.Details
+      ? {
+          ...dialog,
+          installation:
+            installations.find(
+              ({ installationId }) =>
+                installationId === dialog.installation.installationId,
+            ) ?? dialog.installation,
+        }
+      : dialog;
   useLeaseExpiry(installations);
   const refreshing = fetchStatus !== "idle";
   const stale = Boolean(error && data);
@@ -233,11 +244,11 @@ export function InstallationsPage({
           </article>
         )
       )}
-      {dialog && (
+      {openDialog && (
         <InstallationDialog
           // Remount for each step so that no input or secret carries over.
-          key={dialog.kind}
-          state={dialog}
+          key={openDialog.kind}
+          state={openDialog}
           apiOrigin={apiOrigin}
           onOpen={setDialog}
           onClose={() => setDialog(undefined)}
@@ -695,43 +706,61 @@ function formatPolicy(json: string): string {
 
 function Details({ installation }: { installation: Installation }) {
   const { t } = useI18n();
-  const { data, error, hasNextPage, isFetchingNextPage, fetchNextPage } =
-    useInfiniteQuery(
-      CloudService.method.getInstallation,
-      { installationId: installation.installationId, beforeUnix: 0n },
-      {
-        pageParamKey: "beforeUnix",
-        getNextPageParam: ({ usage }) =>
-          usage.length === USAGE_PAGE ? usage.at(-1)!.hourUnix : undefined,
-      },
-    );
+  const {
+    data,
+    error,
+    hasNextPage,
+    isPending,
+    isRefetching,
+    isFetchingNextPage,
+    fetchNextPage,
+  } = useInfiniteQuery(
+    CloudService.method.getInstallation,
+    { installationId: installation.installationId, beforeUnix: 0n },
+    {
+      pageParamKey: "beforeUnix",
+      getNextPageParam: ({ usage }) =>
+        usage.length === USAGE_PAGE ? usage.at(-1)!.hourUnix : undefined,
+    },
+  );
+  const [known, setKnown] = useState({
+    report: installation,
+    revoked: installation.revoked,
+  });
+  let report = installation;
+  let revoked = known.revoked || installation.revoked;
+  // Every response includes the installation as of the read, even when the
+  // requested usage hours are old. Revocation is independent of report time.
+  for (const page of data?.pages ?? []) {
+    const detail = page.installation;
+    if (!detail) continue;
+    if (detail.reportedUnix >= report.reportedUnix) report = detail;
+    revoked ||= detail.revoked;
+  }
+  // A refresh can replace a page that held a newer report.
+  if (known.report.reportedUnix > report.reportedUnix) report = known.report;
+  if (report !== known.report || revoked !== known.revoked)
+    setKnown({ report, revoked });
+
   const latest = data?.pages[0];
-  useLeaseExpiry(latest?.installation ? [latest.installation] : []);
-  const status = latest?.installation?.status;
+  useLeaseExpiry([report]);
+  const { status, reportedUnix } = report;
   const usage = data?.pages.flatMap((page) => page.usage) ?? [];
-  const facts: [string, string][] = latest?.installation
-    ? [
-        [t("cloud.installationId"), installation.installationId],
-        [t("common.status"), installationState(latest.installation, t).label],
-        [
-          t("cloud.lastReport"),
-          formatDateTime(fromUnix(latest.installation.reportedUnix)),
-        ],
-        [
-          t("cloud.activePolicy"),
-          status?.version ? `v${status.version}` : t("cloud.noneReported"),
-        ],
-        [
-          t("cloud.leaseExpires"),
-          formatDateTime(fromUnix(status?.expiresUnix ?? 0n)),
-        ],
-        [
-          t("cloud.lastSync"),
-          formatDateTime(fromUnix(status?.lastSyncUnix ?? 0n)),
-        ],
-        [t("cloud.heldEvents"), formatNumber(Number(status?.held ?? 0n))],
-      ]
-    : [];
+  const facts: [string, string][] = [
+    [t("cloud.installationId"), installation.installationId],
+    [t("common.status"), installationState({ ...report, revoked }, t).label],
+    [t("cloud.lastReport"), formatDateTime(fromUnix(reportedUnix))],
+    [
+      t("cloud.activePolicy"),
+      status?.version ? `v${status.version}` : t("cloud.noneReported"),
+    ],
+    [
+      t("cloud.leaseExpires"),
+      formatDateTime(fromUnix(status?.expiresUnix ?? 0n)),
+    ],
+    [t("cloud.lastSync"), formatDateTime(fromUnix(status?.lastSyncUnix ?? 0n))],
+    [t("cloud.heldEvents"), formatNumber(Number(status?.held ?? 0n))],
+  ];
   return (
     <div className="section-stack">
       {error && (
@@ -739,21 +768,21 @@ function Details({ installation }: { installation: Installation }) {
           {errorMessage(error, t)}
         </p>
       )}
-      {!latest && !error && (
+      {(isPending || isRefetching) && (
         <p className="caption" role="status">
           {t("cloud.loadingDetails")}
         </p>
       )}
+      <dl className="kv-grid">
+        {facts.map(([label, value]) => (
+          <div className="kv-item" key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
       {latest && (
         <>
-          <dl className="kv-grid">
-            {facts.map(([label, value]) => (
-              <div className="kv-item" key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
           <h3>{t("cloud.hourlyUsage")}</h3>
           {usage.length === 0 ? (
             <p className="caption">{t("cloud.noUsage")}</p>

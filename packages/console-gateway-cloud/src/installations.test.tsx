@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from "node:fs";
-import { source as consoleSource } from "@apps/gateway/embed";
+import { formatDateTime, source as consoleSource } from "@apps/gateway/embed";
 import { create } from "@bufbuild/protobuf";
 import {
   Code,
@@ -75,6 +75,7 @@ function open(service: Partial<ServiceImpl<typeof CloudService>>) {
       </QueryClientProvider>
     </TransportProvider>,
   );
+  return { queryClient };
 }
 
 function click(name: string) {
@@ -448,6 +449,124 @@ test("details load older usage from the oldest returned hour", async () => {
   expect(screen.queryByRole("button", { name: "Load older usage" })).toBeNull();
 });
 
+test("details use the newer list report during a delayed, failed, or older detail refresh", async () => {
+  const minute = now - (now % 60n);
+  const initial = installation({ reportedUnix: minute - 5n });
+  const newer = installation({
+    reportedUnix: minute,
+    version: 8n,
+    status: {
+      ...serving,
+      serving: false,
+      version: 7n,
+      lastSyncUnix: minute - 90n,
+      expiresUnix: now + 250n,
+      held: 11n,
+    },
+  });
+  const initialDetail = {
+    installation: initial,
+    configurationJson: '{"initial":{}}',
+    usage: [{ hourUnix: 3600n, requests: 23n }],
+  };
+  let failRead!: (error: ConnectError) => void;
+  const blocked = new Promise<typeof initialDetail>((_, reject) => {
+    failRead = reject;
+  });
+  let listed = initial;
+  let detailReads = 0;
+  const { queryClient } = open({
+    listInstallations: () => ({ installations: [listed] }),
+    getInstallation: () => {
+      detailReads += 1;
+      if (detailReads === 1) return initialDetail;
+      if (detailReads === 2) return blocked;
+      return {
+        ...initialDetail,
+        installation: installation({ reportedUnix: minute - 5n, version: 5n }),
+        configurationJson: '{"updated":{}}',
+      };
+    },
+  });
+  // The embedded Console keeps cached details available when a dialog reopens.
+  queryClient.setDefaultOptions({
+    queries: { ...queryClient.getDefaultOptions().queries, gcTime: Infinity },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Details edge-seoul" }),
+  );
+  let details = within(screen.getByRole("dialog"));
+  await details.findByText("Published policy (v4)");
+  expect(details.getByText("Serving")).toBeTruthy();
+  click("Close");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  listed = newer;
+  click("Refresh");
+  await screen.findByText("Not serving");
+  click("Details edge-seoul");
+  details = within(screen.getByRole("dialog"));
+  const fact = (label: string) => details.getByText(label).nextElementSibling;
+  const time = (seconds: bigint) =>
+    formatDateTime(new Date(Number(seconds) * 1000).toISOString());
+  const expectNewerReport = () => {
+    expect(fact("Status")?.textContent).toBe("Not serving");
+    expect(fact("Last report")?.textContent).toBe(time(minute));
+    expect(fact("Active policy")?.textContent).toBe("v7");
+    expect(fact("Lease expires")?.textContent).toBe(time(now + 250n));
+    expect(fact("Last sync")?.textContent).toBe(time(minute - 90n));
+    expect(fact("Held events")?.textContent).toBe("11");
+  };
+  expect((await details.findByRole("status")).textContent).toBe(
+    "Loading details…",
+  );
+  expectNewerReport();
+  expect(details.getByText("Published policy (v4)")).toBeTruthy();
+  expect(details.getByText("23")).toBeTruthy();
+
+  failRead(new ConnectError("fixture", Code.Internal));
+  expect((await details.findByRole("alert")).textContent).toContain(
+    "Could not verify",
+  );
+  expect(details.queryByRole("status")).toBeNull();
+  expectNewerReport();
+
+  click("Close");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  click("Details edge-seoul");
+  details = within(screen.getByRole("dialog"));
+  await details.findByText("Published policy (v5)");
+  expect(details.queryByRole("alert")).toBeNull();
+  expectNewerReport();
+});
+
+test("details retain a newer report across stale reads and honor revocation from the list", async () => {
+  const current = installation({
+    reportedUnix: now + 5n,
+    status: { ...serving, serving: false },
+  });
+  let listed = installation();
+  let detail = current;
+  const { queryClient } = open({
+    listInstallations: () => ({ installations: [listed] }),
+    getInstallation: () => ({ installation: detail }),
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Details edge-seoul" }),
+  );
+  const details = within(screen.getByRole("dialog"));
+  await details.findByText("Not serving");
+
+  detail = installation();
+  await queryClient.refetchQueries({ type: "active" });
+  await waitFor(() => expect(details.queryByRole("status")).toBeNull());
+  expect(details.getByText("Not serving")).toBeTruthy();
+
+  listed = installation({ revoked: true });
+  click("Refresh");
+  await details.findByText("Revoked");
+});
+
 test("a failed refresh keeps a previously empty list and marks it stale", async () => {
   let calls = 0;
   open({
@@ -465,6 +584,29 @@ test("a failed refresh keeps a previously empty list and marks it stale", async 
   expect(calls).toBe(2);
   expect(screen.getByText("No installations yet")).toBeTruthy();
   expect(screen.getByRole("status").textContent).toContain("Stale");
+});
+
+test("a refresh reloads the list and a failure keeps the known rows", async () => {
+  let listed = installation();
+  let calls = 0;
+  open({
+    listInstallations: () => {
+      calls += 1;
+      if (calls > 2) throw new ConnectError("fixture", Code.Internal);
+      return { installations: [listed] };
+    },
+  });
+  await screen.findByText("edge-seoul");
+  listed = installation({ status: { ...serving, serving: false } });
+  click("Refresh");
+  await screen.findByText("Not serving");
+  click("Refresh");
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Could not verify",
+  );
+  expect(calls).toBe(3);
+  expect(screen.getByText("edge-seoul")).toBeTruthy();
+  expect(screen.getByText("Not serving")).toBeTruthy();
 });
 
 test("a policy must be one JSON object within the size limit", () => {
