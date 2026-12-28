@@ -109,14 +109,20 @@ func parse(l line) *parsed {
 	if decoder.Unmarshal(bytes.TrimSuffix(l.data, []byte{'\n'}), p.event) != nil ||
 		p.event.Sequence > math.MaxInt64 || p.event.LogEndOffset > math.MaxInt64 {
 		p.bad, p.reason = true, metrics.Unparsable
+		p.event = nil
 		return p
 	}
 	if p.stdoutOnly() {
+		// The diagnostic uses only the kind and envelope positions.
+		if bridgeErr := p.event.GetBridgeError(); bridgeErr != nil {
+			bridgeErr.Message = ""
+		}
 		return p
 	}
 	var err error
 	if p.encoded, err = encode(p.event); err != nil {
 		p.bad, p.reason = true, metrics.Unparsable
+		p.event = nil
 		if errors.Is(err, errLong) {
 			p.reason = metrics.LineTooLong
 		}

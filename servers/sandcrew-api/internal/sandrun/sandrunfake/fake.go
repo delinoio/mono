@@ -55,6 +55,7 @@ type Fake struct {
 	maxPage                        int
 	rotation                       int
 	slow                           bool
+	stdoutChunkSize, fileChunkSize int
 }
 
 // New starts a fake server for one test. Dev sessions start, pause and resume
@@ -68,7 +69,7 @@ func New(t testing.TB) *Fake {
 func Start() (*Fake, func()) {
 	f := &Fake{changed: make(chan struct{}), members: map[string]map[string]v1.Role{}, profiles: map[string][]*v1.DevSessionProfile{},
 		devs: map[string]*Guest{}, hooks: map[string]func(context.Context, Call) error{}, after: map[string]func(Call) error{},
-		autoRun: true, autoPause: true, autoResume: true, maxPage: 2}
+		autoRun: true, autoPause: true, autoResume: true, maxPage: 2, stdoutChunkSize: 64 << 10, fileChunkSize: 1 << 20}
 	mux := http.NewServeMux()
 	mux.Handle(rpc.NewOrganizationServiceHandler(f))
 	mux.Handle(rpc.NewDevSessionServiceHandler(f))
@@ -104,6 +105,11 @@ func (f *Fake) SetMember(org, user string, role v1.Role) {
 // SetProfiles replaces the DEV_SESSION runner profiles of the organization.
 func (f *Fake) SetProfiles(org string, profiles ...*v1.DevSessionProfile) {
 	f.locked(func() { f.profiles[org] = profiles })
+}
+
+// SetOutputChunkSize sets the byte limit for stdout and file response chunks.
+func (f *Fake) SetOutputChunkSize(size int) {
+	f.locked(func() { f.stdoutChunkSize, f.fileChunkSize = size, size })
 }
 
 // Profile returns an unlimited Linux profile.
