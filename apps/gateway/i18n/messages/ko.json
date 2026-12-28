@@ -560,6 +560,7 @@
   "keys.run": "실행: {runID}",
   "keys.owner": "소유자: {owner}",
   "keys.expired": "만료됨",
+  "keys.parentUnavailable": "상위 키를 사용할 수 없음",
   "keys.grantsNothing": "부여된 권한 없음",
   "keys.allAliases": "모든 별칭",
   "keys.workspaceDefaults": "워크스페이스 기본값",

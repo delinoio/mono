@@ -560,6 +560,7 @@
   "keys.run": "実行: {runID}",
   "keys.owner": "オーナー: {owner}",
   "keys.expired": "期限切れ",
+  "keys.parentUnavailable": "親キーを利用できません",
   "keys.grantsNothing": "何も付与されていません",
   "keys.allAliases": "すべてのエイリアス",
   "keys.workspaceDefaults": "ワークスペースのデフォルト",

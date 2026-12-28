@@ -38,6 +38,10 @@ import {
 import { t } from "./i18n";
 import { ResultContent } from "./result";
 import { Badge, RawJsonDetails } from "./ui";
+import {
+  isKeyVersionActive,
+  useVirtualKeyClock,
+} from "./virtual-key-lifecycle";
 
 type Method = Action | "config.apply";
 interface Confirmation {
@@ -1323,6 +1327,7 @@ function RowInspector({
   );
   const versions =
     page === "Virtual keys" ? asArray<Values>(safe.Versions) : [];
+  const keyTime = useVirtualKeyClock(page === "Virtual keys" ? [row] : []);
   const isChildKey = Boolean(safe.ParentID);
 
   return (
@@ -1385,19 +1390,15 @@ function RowInspector({
           <div className="version-list">
             {versions.map((ver, idx) => {
               const verId = String(ver.ID ?? idx);
-              const revoked = Boolean(
-                ver.RevokedAt && !String(ver.RevokedAt).startsWith("0001-"),
-              );
+              const active = isKeyVersionActive(ver, keyTime);
               return (
                 <div className="version-row" key={verId}>
                   <span className="cell-mono">{verId}</span>
                   <div className="row">
-                    <Badge
-                      tone={revoked ? BadgeTone.Danger : BadgeTone.Success}
-                    >
-                      {revoked ? t("common.revoked") : t("common.active")}
+                    <Badge tone={active ? BadgeTone.Success : BadgeTone.Danger}>
+                      {active ? t("common.active") : t("common.revoked")}
                     </Badge>
-                    {!revoked && canOperate("key.revoke", permissions) && (
+                    {active && canOperate("key.revoke", permissions) && (
                       <button
                         type="button"
                         className="danger-subtle small"

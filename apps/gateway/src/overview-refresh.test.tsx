@@ -142,7 +142,7 @@ test("a failed check never shows the result of another workspace", async () => {
 const configured: Values = {
   "credential.list": [{ ID: "c" }],
   "alias.list": [{ Name: "m" }],
-  "key.list": [{ ID: "k" }],
+  "key.list": [{ ID: "k", Versions: [{ ID: "v1" }] }],
 };
 
 test("a pending check is not shown as incomplete or empty", async () => {
@@ -197,4 +197,20 @@ test("a confirmed empty provider list asks to register one", async () => {
   openOverview(new Set(), { ...configured, "provider.list": [] });
   expect(await screen.findByText("Register model endpoints")).toBeTruthy();
   expect(await screen.findByText("3 / 6 ready")).toBeTruthy();
+});
+
+test("a workspace whose only virtual key has expired is not ready for inference", async () => {
+  openOverview(new Set(), {
+    ...configured,
+    "key.list": [
+      {
+        ID: "expired",
+        ExpiresAt: "2026-01-06T00:00:00Z",
+        Versions: [{ ID: "v1" }],
+      },
+    ],
+  });
+  expect(await screen.findByText("Issue client tokens")).toBeTruthy();
+  expect(screen.queryByText("1 active key")).toBeNull();
+  expect(screen.getByText("3 / 6 ready")).toBeTruthy();
 });

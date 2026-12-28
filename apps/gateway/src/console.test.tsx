@@ -985,7 +985,7 @@ test("unified suite shell renders top bar brand, actor chip, sign-in highlights,
     "provider.list": [{ Name: "openai", BaseURL: "https://api.openai.com/v1" }],
     "credential.list": [{ ID: "cred-1", Provider: "openai" }],
     "alias.list": [{ Name: "coding-primary" }],
-    "key.list": [{ ID: "key-1", Name: "prod" }],
+    "key.list": [{ ID: "key-1", Name: "prod", Versions: [{ ID: "v1" }] }],
   });
 
   // Sign-in view shows minimal top bar with Delino / Gateway lockup and local highlights

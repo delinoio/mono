@@ -21,6 +21,12 @@ import {
 } from "../operations";
 import { type MessageKey, plural, t } from "../i18n";
 import { Badge, KpiCard } from "../ui";
+import {
+  useVirtualKeyClock,
+  virtualKeysById,
+  virtualKeyStatus,
+  VirtualKeyStatus,
+} from "../virtual-key-lifecycle";
 import type { PageContext } from "./types";
 
 interface ReadinessSummary {
@@ -91,6 +97,7 @@ export function OverviewPage({
   // Never show the results of one workspace in another one.
   const { summary, outcomes } =
     readiness.workspace === session.Workspace ? readiness : noReadiness;
+  const keyTime = useVirtualKeyClock(summary.keys);
   const readable = Boolean(session.Workspace) && permissions.includes("view");
   // Until the first request of a check settles, it has no result to show.
   const isPending = (check: keyof ReadinessSummary) =>
@@ -206,8 +213,10 @@ export function OverviewPage({
         };
     }
     if (page === "Virtual keys" && summary.keys) {
+      const byId = virtualKeysById(summary.keys);
       const active = summary.keys.filter(
-        (k) => !k.RevokedAt || String(k.RevokedAt).startsWith("0001-"),
+        (key) =>
+          virtualKeyStatus(key, byId, keyTime) === VirtualKeyStatus.Active,
       ).length;
       if (active > 0)
         return {

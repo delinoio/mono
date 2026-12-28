@@ -560,6 +560,7 @@
   "keys.run": "run: {runID}",
   "keys.owner": "owner: {owner}",
   "keys.expired": "Expired",
+  "keys.parentUnavailable": "Parent unavailable",
   "keys.grantsNothing": "Grants nothing",
   "keys.allAliases": "All aliases",
   "keys.workspaceDefaults": "Workspace defaults",
