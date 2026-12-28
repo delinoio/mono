@@ -23,6 +23,7 @@ import { Select, SelectOption } from "delino-ui/select";
 import { Textarea } from "delino-ui/textarea";
 import {
   BaseImage,
+  GuestOs,
   NetworkMode,
   SnapshotState,
 } from "@delino/ownsand-protos/v1/common_pb";
@@ -225,6 +226,18 @@ export function CreateSandboxDialog({
           : t("sandboxes.source.snapshot", { id, time }),
     }));
   }, [snapshots.rows, i18n.lang, t]);
+  // The snapshot sources that boot a Windows guest. A template records no
+  // guest OS, so a Windows template is not detected here and the control plane
+  // still rejects its Outbound request.
+  const windowsSnapshotSources = useMemo(
+    () =>
+      new Set(
+        snapshots.rows
+          .filter((snapshot) => snapshot.guestOs === GuestOs.WINDOWS)
+          .map((snapshot) => `snapshot:${snapshot.snapshotId}`),
+      ),
+    [snapshots.rows],
+  );
   // A replay carries its deadline so that the transport can refuse to send
   // it when preparing the request (for example refreshing the access token)
   // outlasts the idempotency reservation. Initial requests carry none.
@@ -349,6 +362,13 @@ export function CreateSandboxDialog({
     onKeyUp: recheckDrafts,
     onClick: recheckDrafts,
   };
+  // The scheduler permanently rejects a Windows guest with outbound access, so
+  // the dialog sends No network for a Windows source. The stored choice stays
+  // as it is, so a switch back to another source restores it.
+  const windowsSource = (value: string) =>
+    value === `base:${BaseImage.WINDOWS}` || windowsSnapshotSources.has(value);
+  const networkFor = (value: string) =>
+    windowsSource(value) ? String(NetworkMode.NONE) : network;
   // A locked view shows the values of its request and leaves the draft as is.
   const shown = attempt?.form ?? {
     source,
@@ -358,7 +378,7 @@ export function CreateSandboxDialog({
     idleMinutes,
     maxHours,
     noMaxTtl,
-    network,
+    network: networkFor(source),
     device,
     labelText,
   };
@@ -546,7 +566,7 @@ export function CreateSandboxDialog({
             idleMinutes: idleMinutes!,
             maxHours,
             noMaxTtl,
-            network,
+            network: networkFor(source),
             device: selectedDevice ? selectedDevice.deviceId : ALL,
             labelText,
           };
@@ -578,7 +598,7 @@ export function CreateSandboxDialog({
               placement: selectedDevice
                 ? { deviceId: selectedDevice.deviceId }
                 : undefined,
-              network: { mode: Number(network) as NetworkMode },
+              network: { mode: Number(networkFor(source)) as NetworkMode },
               labels: parsed.labels,
             },
           };
@@ -852,10 +872,18 @@ export function CreateSandboxDialog({
         <Select
           label={t("sandboxes.createDialog.network")}
           value={shown.network}
+          description={
+            windowsSource(shown.source)
+              ? t("sandboxes.createDialog.networkWindows")
+              : undefined
+          }
           disabled={fieldsLocked}
           onValueChange={(v) => v && setNetwork(v)}
         >
-          <SelectOption value={String(NetworkMode.OUTBOUND)}>
+          <SelectOption
+            value={String(NetworkMode.OUTBOUND)}
+            disabled={windowsSource(shown.source)}
+          >
             {t("sandboxes.createDialog.networkOutbound")}
           </SelectOption>
           <SelectOption value={String(NetworkMode.NONE)}>

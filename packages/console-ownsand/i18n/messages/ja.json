@@ -275,6 +275,7 @@
   "sandboxes.createDialog.network": "ネットワーク",
   "sandboxes.createDialog.networkOutbound": "アウトバウンド通信を許可",
   "sandboxes.createDialog.networkNone": "ネットワークなし",
+  "sandboxes.createDialog.networkWindows": "Windows サンドボックスはネットワークを使用できないため、「ネットワークなし」が選択されます。",
   "sandboxes.createDialog.device": "デバイス",
   "sandboxes.createDialog.chooseDevice": "デバイスを選択",
   "sandboxes.createDialog.deviceUnavailable": "選択したデバイスは利用できません。別のデバイスを選ぶか、「{anyDevice}」を選択してください。",

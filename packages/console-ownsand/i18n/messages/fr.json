@@ -275,6 +275,7 @@
   "sandboxes.createDialog.network": "Réseau",
   "sandboxes.createDialog.networkOutbound": "Accès sortant",
   "sandboxes.createDialog.networkNone": "Aucun accès réseau",
+  "sandboxes.createDialog.networkWindows": "Les bacs à sable Windows ne peuvent pas utiliser le réseau, donc « Aucun accès réseau » est sélectionné.",
   "sandboxes.createDialog.device": "Appareil",
   "sandboxes.createDialog.chooseDevice": "Choisir un appareil",
   "sandboxes.createDialog.deviceUnavailable": "L’appareil sélectionné est indisponible. Choisissez un autre appareil ou sélectionnez « {anyDevice} ».",
