@@ -1395,12 +1395,47 @@ func TestLeaseRunDrainDoesNotReacquireAfterLoss(t *testing.T) {
 	}
 }
 
+// The shutdown window of the tests whose components never stop before the
+// deadline and that then need the delete of the row to complete. Production
+// keeps ReleaseReserve for the delete, which one commit on a loaded test
+// database can exceed: a forced checkpoint of a parallel DROP DATABASE took
+// seconds in CI. So these tests give the delete the whole releaseTimeout.
+const (
+	drainTestWindow  = time.Second
+	drainTestReserve = releaseTimeout
+	drainTestTimeout = drainTestWindow + drainTestReserve
+)
+
+// awaitDrainedShutdown waits for a shutdown with the drain test window.
+func awaitDrainedShutdown(t *testing.T, done <-chan struct{}, description string) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(drainTestTimeout + 5*time.Second):
+		t.Fatalf("timed out waiting for %s", description)
+	}
+}
+
+// TestLeaseReleaseShare checks the split of the shutdown window that the
+// drain tests replace.
+func TestLeaseReleaseShare(t *testing.T) {
+	t.Parallel()
+	for timeout, want := range map[time.Duration]time.Duration{
+		0:                      ReleaseReserve,
+		2 * time.Second:        ReleaseReserve,
+		400 * time.Millisecond: 100 * time.Millisecond,
+	} {
+		if got := (&Lease{componentDrainTimeout: timeout}).releaseShare(); got != want {
+			t.Errorf("release share of a %v window = %v, want %v", timeout, got, want)
+		}
+	}
+}
+
 func TestLeaseRunBoundsComponentDrain(t *testing.T) {
 	t.Parallel()
 	a, _ := newTestLease()
 	a.DB = dbtest.New(t)
-	// Long enough for the delete to complete in the release reserve.
-	a.componentDrainTimeout = 2 * time.Second
+	a.componentDrainTimeout, a.releaseReserve = drainTestTimeout, drainTestReserve
 	// The gate stays open for the assertions: only the drain deadline may end
 	// Run. Cleanup closes it so a Run that waits only for OnDrain still stops,
 	// and then joins the goroutine with a bound instead of blocking until the
@@ -1423,9 +1458,9 @@ func TestLeaseRunBoundsComponentDrain(t *testing.T) {
 	eventually(t, "initial acquisition", a.Held)
 	start := time.Now()
 	cancel()
-	awaitLeaseEvent(t, done, "lease release at the component drain deadline")
+	awaitDrainedShutdown(t, done, "lease release at the component drain deadline")
 	// The components get the window without the release reserve.
-	if time.Since(start) < a.componentDrainTimeout*3/4 {
+	if time.Since(start) < drainTestWindow*3/4 {
 		t.Fatal("the holder released the lease before the drain deadline")
 	}
 	b := &Lease{DB: a.DB, InstanceID: "successor", Logger: a.Logger}
@@ -1790,8 +1825,6 @@ func (c *lossCleanup) onLose() {
 // closed until the assertions end.
 func TestLeaseShutdownBoundedDuringLossCleanup(t *testing.T) {
 	t.Parallel()
-	// Long enough for the delete to complete in the release reserve.
-	const drainTimeout = 2 * time.Second
 	cases := []struct {
 		name  string
 		setup func(l *Lease, clock *testClock, refuse *atomic.Bool) (trigger func())
@@ -1821,7 +1854,7 @@ func TestLeaseShutdownBoundedDuringLossCleanup(t *testing.T) {
 			l := &Lease{
 				DB: database, InstanceID: "a", Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 				DeadlineNow: clock.Now, OnLose: cleanup.onLose,
-				componentDrainTimeout: drainTimeout,
+				componentDrainTimeout: drainTestTimeout, releaseReserve: drainTestReserve,
 			}
 			var acquired, refuse atomic.Bool
 			l.renew = func(ctx context.Context) (bool, error) {
@@ -1846,7 +1879,7 @@ func TestLeaseShutdownBoundedDuringLossCleanup(t *testing.T) {
 				cancel()
 				select {
 				case <-done:
-				case <-time.After(5 * time.Second):
+				case <-time.After(drainTestTimeout + 5*time.Second):
 					t.Error("timed out joining the Run goroutine after opening the cleanup gate")
 				}
 			})
@@ -1856,9 +1889,9 @@ func TestLeaseShutdownBoundedDuringLossCleanup(t *testing.T) {
 
 			start := time.Now()
 			cancel()
-			awaitLeaseEvent(t, done, "shutdown while the loss cleanup is blocked")
-			if elapsed := time.Since(start); elapsed < drainTimeout/2 {
-				t.Fatalf("Run returned after %v, before the drain deadline %v could apply", elapsed, drainTimeout)
+			awaitDrainedShutdown(t, done, "shutdown while the loss cleanup is blocked")
+			if elapsed := time.Since(start); elapsed < drainTestWindow/2 {
+				t.Fatalf("Run returned after %v, before the drain deadline %v could apply", elapsed, drainTestWindow)
 			}
 			// The deadline ended the shutdown with the cleanup still running, and
 			// the release removed the row, so the successor takes over at once.

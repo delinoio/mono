@@ -90,6 +90,7 @@ type Lease struct {
 	poll                  time.Duration
 	drainGrace            time.Duration
 	componentDrainTimeout time.Duration
+	releaseReserve        time.Duration
 
 	// transitionMu serializes the state changes of ownership transitions
 	// together with OnAcquire. It is taken before mu and never while holding
@@ -631,8 +632,7 @@ func (l *Lease) RunAfterStartup(startup, ctx context.Context) {
 	shutdown, cancelShutdown := context.WithTimeout(context.WithoutCancel(ctx), l.drainTimeout())
 	defer cancelShutdown()
 	end, _ := shutdown.Deadline()
-	// A short test window keeps at least three quarters for the components.
-	components, cancelComponents := context.WithDeadline(shutdown, end.Add(-min(ReleaseReserve, l.drainTimeout()/4)))
+	components, cancelComponents := context.WithDeadline(shutdown, end.Add(-l.releaseShare()))
 	defer cancelComponents()
 	if !l.awaitUntil(loopDone, components) {
 		l.warnDetached("lease_renewal_loop_abandoned", slog.Duration("timeout", l.drainTimeout()))
@@ -643,6 +643,16 @@ func (l *Lease) RunAfterStartup(startup, ctx context.Context) {
 	if !l.awaitUntil(watcherDone, shutdown) {
 		l.warnDetached("lease_expiry_watcher_abandoned", slog.Duration("timeout", l.drainTimeout()))
 	}
+}
+
+// releaseShare is the end of the shutdown window that the waits for the
+// components leave to the delete of the row. A short test window keeps at
+// least three quarters for the components.
+func (l *Lease) releaseShare() time.Duration {
+	if l.releaseReserve > 0 {
+		return l.releaseReserve
+	}
+	return min(ReleaseReserve, l.drainTimeout()/4)
 }
 
 // warnDetached writes a warning of the shutdown path without waiting for the
