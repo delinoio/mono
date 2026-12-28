@@ -206,10 +206,15 @@ func (c credential) readings(now time.Time) []plans.Reading {
 }
 
 // nextReset returns the soonest reset of a window that has allowance. spent
-// reports a window without any. An estimate can be wrong, so both facts only
-// order the accounts.
+// reports a window without any left. A window without a known allowance has no
+// percentage, so its reset says nothing about when the account recovers and
+// never takes part. An estimate can be wrong, so these facts only order the
+// accounts.
 func (c credential) nextReset(now time.Time) (at time.Time, spent bool) {
 	for _, r := range c.readings(now) {
+		if r.PercentUsed == nil {
+			continue
+		}
 		if r.Spent() {
 			spent = true
 			continue
