@@ -73,6 +73,9 @@ type Result struct {
 	Status                          int
 	Code                            string
 	Retryable, Committed, Uncertain bool
+	// ClientRejected means the client upgrade failed before any frames
+	// were relayed. Committed still indicates that a response was written.
+	ClientRejected bool
 	// OtherCredential permits a fallback, but never to the credential of this
 	// attempt. The provider refused the credential or its access.
 	OtherCredential bool

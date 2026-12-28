@@ -502,12 +502,13 @@ func TestRealtimeFailoverAfterFailedConnection(t *testing.T) {
 						t.Fatal("expected one request", len(s.Requests))
 					}
 					for _, row := range s.Requests {
-						want := 1
+						wantAttempts, wantHolds := 1, 0
 						if fallback {
-							want = 2
+							wantAttempts, wantHolds = 2, 1
 						}
-						if len(row.Attempts) != want || row.Attempts[0].Status != 502 || row.Attempts[0].Code != "upstream_failure" || row.Unsettled || len(s.Ledger.Active) != 0 {
-							t.Fatalf("settlement %+v", row)
+						hold := s.Ledger.Active[row.ID]
+						if len(row.Attempts) != wantAttempts || row.Attempts[0].Status != 502 || row.Attempts[0].Code != "upstream_failure" || row.Unsettled != fallback || hold.Uncertain != fallback || len(s.Ledger.Active) != wantHolds {
+							t.Fatalf("settlement %+v, hold %+v", row, hold)
 						}
 						if fallback && (row.Attempts[1].Provider != "up" || row.Attempts[1].Status != http.StatusSwitchingProtocols || row.Status != "completed") || !fallback && row.Status != "failed" {
 							t.Fatalf("settlement %+v", row)
