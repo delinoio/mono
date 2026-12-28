@@ -30,10 +30,14 @@ export function appearanceFromValue(value: string): AccountAppearance {
 }
 
 /**
- * The last saved appearance of this page load. It is read only when the browser
- * blocks storage, so that discarding a preview still restores the saved value.
+ * The last saved appearance of this page load. It replaces the stored value when
+ * the browser blocks reads, or when the last write failed, so that discarding a
+ * preview still restores the saved value.
  */
 let lastSavedAppearance = AccountAppearance.SYSTEM;
+
+/** True while storage can hold an older value than `lastSavedAppearance`. */
+let storageIsStale = false;
 
 /** Shows an appearance on the document root without saving it. */
 export function previewAppearance(appearance: AccountAppearance): void {
@@ -56,8 +60,11 @@ export function storeSavedAppearance(appearance: AccountAppearance): void {
     } else {
       window.localStorage.setItem(APPEARANCE_STORAGE_KEY, mode);
     }
+    storageIsStale = false;
   } catch {
-    // Storage access can be blocked in restricted browser contexts.
+    // Storage can be blocked in restricted browser contexts, or be full while
+    // reads still work.
+    storageIsStale = true;
   }
 }
 
@@ -73,11 +80,13 @@ export function applyAppearance(appearance: AccountAppearance): void {
  */
 export function restoreSavedAppearance(): AccountAppearance {
   let saved = lastSavedAppearance;
-  try {
-    const raw = window.localStorage.getItem(APPEARANCE_STORAGE_KEY);
-    saved = appearanceFromValue(raw ?? "system");
-  } catch {
-    // Ignore blocked storage.
+  if (!storageIsStale) {
+    try {
+      const raw = window.localStorage.getItem(APPEARANCE_STORAGE_KEY);
+      saved = appearanceFromValue(raw ?? "system");
+    } catch {
+      // Ignore blocked storage.
+    }
   }
   previewAppearance(saved);
   return saved;

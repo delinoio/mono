@@ -514,6 +514,34 @@ describe("account management pages", () => {
     }
   });
 
+  test("Preferences: keeps a saved appearance after leaving the page when storage writes fail", async () => {
+    // A full quota rejects writes while reads still return the older value.
+    window.localStorage.setItem("delino.appearance", "light");
+    const setItem = rs
+      .spyOn(window.localStorage, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("full", "QuotaExceededError");
+      });
+    try {
+      const api = createFakeApi();
+      api.accountPreferences = {
+        ...api.accountPreferences,
+        appearance: AccountAppearance.DARK,
+      };
+      renderApp("/account/preferences", { api });
+      await waitFor(() => {
+        expect(document.documentElement.dataset.theme).toBe("dark");
+      });
+
+      await leavePreferences();
+
+      expect(window.localStorage.getItem("delino.appearance")).toBe("light");
+      expect(document.documentElement.dataset.theme).toBe("dark");
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
   test("Preferences: keeps an explicitly saved appearance after leaving the page", async () => {
     const api = createFakeApi();
     renderApp("/account/preferences", { api });
