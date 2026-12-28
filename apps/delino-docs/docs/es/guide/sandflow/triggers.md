@@ -13,6 +13,6 @@ Una programación no concede permiso para ejecutar comandos. El gestor de solo l
 
 Abra **Memoria** y guarde una nota en Markdown, por ejemplo, con la fecha del último informe. No incluya secretos. Cada ejecución comienza con una copia de la definición y de la memoria. Los cambios que haga en ellas se aplicarán a las ejecuciones futuras. El gestor del objetivo lee la nota y puede reemplazarla al finalizar la ejecución si la revisión no ha cambiado.
 
-Busque en el **Historial de revisiones** para encontrar un valor anterior. Si alguien cambió la revisión en otra pestaña, copie sus cambios locales antes de descartar el borrador y vuelva a aplicarlos al texto nuevo. Al seleccionar **Eliminar memoria** o guardar un documento vacío, se eliminan todas las revisiones. Las ejecuciones existentes conservan sus registros.
+Busque en el **Historial de revisiones** para encontrar un valor anterior. Si alguien cambió la revisión en otra pestaña, copie sus cambios locales antes de descartar el borrador y vuelva a aplicarlos al texto nuevo. Al seleccionar **Borrar memoria**, se eliminan todas las revisiones. No se puede guardar un documento vacío. Las ejecuciones existentes conservan sus registros.
 
 Los nombres de los flujos de trabajo y de los desencadenadores admiten hasta 200 bytes en UTF-8 cada uno, el código fuente hasta 128 KiB y las restricciones hasta 16 KiB. Cada entrada JSON y cada documento de memoria admiten hasta 64 KiB. Las búsquedas de revisiones admiten hasta 512 bytes.

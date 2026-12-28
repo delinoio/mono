@@ -13,6 +13,6 @@ Um agendamento não concede permissão para executar comandos. O gerenciador de 
 
 Abra **Memória** e salve uma nota em Markdown, por exemplo, com a data do último relatório. Não inclua segredos. Cada execução começa com uma cópia da definição e da memória. As alterações feitas nelas afetam as execuções futuras. O gerenciador do objetivo lê a nota e pode substituí-la ao concluir a execução, desde que a revisão não tenha mudado.
 
-Pesquise no **Histórico de revisões** para encontrar um valor anterior. Se alguém tiver alterado a revisão em outra aba, copie suas alterações locais antes de descartar o rascunho e reaplique-as ao novo texto. Selecionar **Excluir memória** ou salvar um documento vazio remove todas as revisões. As execuções existentes mantêm seus registros.
+Pesquise no **Histórico de revisões** para encontrar um valor anterior. Se alguém tiver alterado a revisão em outra aba, copie suas alterações locais antes de descartar o rascunho e reaplique-as ao novo texto. Selecionar **Excluir memória** remove todas as revisões. Não é possível salvar um documento vazio. As execuções existentes mantêm seus registros.
 
 Os nomes dos fluxos de trabalho e dos gatilhos podem ter até 200 bytes em UTF-8 cada. O limite para o código-fonte é de 128 KiB e para as restrições, de 16 KiB. Cada entrada JSON e cada documento de memória podem ter até 64 KiB. O limite para pesquisas de revisões é de 512 bytes.

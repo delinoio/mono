@@ -13,6 +13,6 @@ A schedule does not grant permission to run commands. A goal's read-only manager
 
 Open **Memory** and save a Markdown note, for example the date of the last report. Keep secrets out. Each run starts with a copy of the definition and memory. Editing them affects future runs. The goal manager reads the note and can replace it on completion if the revision has not changed.
 
-Search **Revision history** to find an earlier value. If someone changed the revision in another tab, copy your local edits before discarding the draft, then reapply them to the new text. **Delete memory** or saving an empty document removes all revisions. Existing runs keep their records.
+Search **Revision history** to find an earlier value. If someone changed the revision in another tab, copy your local edits before discarding the draft, then reapply them to the new text. **Delete memory** removes all revisions. You cannot save an empty document. Existing runs keep their records.
 
 Workflow and trigger names allow 200 UTF-8 bytes each, source 128 KiB and constraints 16 KiB. Each JSON input and memory document allows 64 KiB. Revision searches allow 512 bytes.
