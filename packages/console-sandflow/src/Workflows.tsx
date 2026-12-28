@@ -118,6 +118,10 @@ export function Workflows({
   // without a sign, so the button stays disabled until the owner opens a
   // workflow or saves the draft.
   const newWorkflowShown = !active && (creating || Boolean(list.data));
+  // The content area carries the read failure only when nothing else replaces
+  // it. While the editor of a new workflow or a workflow is showing, the
+  // sidebar keeps the error and its retry action.
+  const failureInContent = readFailed && !active && !newWorkflowShown;
   return (
     <div className="sandflow-root">
       <AppShell
@@ -149,7 +153,7 @@ export function Workflows({
           >
             <div className="sandflow-root">
               <div className="stack">
-                {!readFailed && (
+                {!failureInContent && (
                   <>
                     <Problem error={list.error} />
                     {list.error && (
@@ -254,7 +258,7 @@ export function Workflows({
                 organizationId={organizationId}
               />
             </>
-          ) : readFailed ? (
+          ) : failureInContent ? (
             <div className="stack">
               <Problem error={list.error} />
               <button type="button" onClick={() => void list.refetch()}>

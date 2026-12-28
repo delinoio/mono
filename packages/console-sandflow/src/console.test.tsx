@@ -1541,6 +1541,39 @@ test.each([true, false])(
   },
 );
 
+test("keeps the retry action of a failed workflow list read while a new workflow is drafted", async () => {
+  let offline = true;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => {
+      if (offline) throw new ConnectError("list offline", Code.Unavailable);
+      return { workflows: [savedWorkflow("one", "Check")] };
+    },
+    listRunnerProfiles: () => ({ profiles: [] }),
+    listRuns: () => ({ runs: [] }),
+  });
+  const main = () => document.querySelector("section.main") as HTMLElement;
+  await waitFor(() =>
+    expect(within(main()).getByRole("alert").textContent).toContain(
+      "list offline",
+    ),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: `+ ${messages.new}` }));
+  await screen.findByRole("heading", { name: messages.newWorkflow });
+  // The editor replaced the error in the content area, so the sidebar must
+  // carry the error and the only retry action.
+  expect(within(main()).queryByRole("alert")).toBeNull();
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: messages.retry })).toHaveLength(
+    1,
+  );
+
+  offline = false;
+  fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+  await screen.findByRole("button", { name: /Check/ });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("confirms run cancellation with AlertDialog instead of window.confirm", async () => {
   let confirmCalled = false;
   window.confirm = () => {
