@@ -797,4 +797,15 @@ describe("account management pages", () => {
     ).toBeTruthy();
     expect(window.location.pathname).toBe("/account/danger");
   });
+
+  test("Sidebar navigation names the personal account sections without billing wording", async () => {
+    renderApp("/account");
+    await screen.findByRole("heading", { name: "Profile", level: 1 });
+
+    const nav = screen.getByRole("navigation", { name: "Account sections" });
+    expect(within(nav).getByRole("link", { name: "Profile" })).toBeTruthy();
+    expect(
+      screen.queryByRole("navigation", { name: "Billing account sections" }),
+    ).toBeNull();
+  });
 });
