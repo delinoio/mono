@@ -5,7 +5,7 @@ Gateway Cloud es una versión preliminar alojada de Delino Gateway. Tiene dos mo
 - **Inferencia alojada:** Delino ejecuta la puerta de enlace. Sus aplicaciones envían solicitudes a `https://gateway.api.delino.io` y usted proporciona sus propias claves de proveedor.
 - **Hybrid:** Su propia instalación procesa las solicitudes. Usted publica la política de la instalación en Gateway Cloud, que recibe el estado y el uso total de esta.
 
-Usted paga directamente a los proveedores de modelos. Gateway Cloud no cobra tarifas adicionales durante la fase preliminar ni requiere una cuenta de facturación.
+Usted paga directamente a los proveedores de modelos. Gateway Cloud cobra 0,1 créditos por cada solicitud a un modelo que se procese correctamente. [Vincule una cuenta de facturación](/es/guide/accounts-billing#set-up-billing) antes de enviar solicitudes.
 
 Necesita una [cuenta de Delino](/es/guide/accounts-billing/account).
 

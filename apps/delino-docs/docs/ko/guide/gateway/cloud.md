@@ -5,7 +5,7 @@ Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 �
 - **호스팅 추론:** Delino가 게이트웨이를 운영합니다. 애플리케이션은 `https://gateway.api.delino.io`로 요청을 보내며, 제공업체 키는 직접 등록합니다.
 - **Hybrid:** 자체 설치 환경이 요청을 처리합니다. Gateway Cloud에 정책을 게시하면 Gateway Cloud가 상태와 총사용량을 받습니다.
 
-모델 제공업체 요금은 직접 지불합니다. 프리뷰 기간에는 Gateway Cloud가 추가 요금을 부과하지 않으며 결제 계정도 필요하지 않습니다.
+모델 제공업체에 요금을 직접 지불합니다. Gateway Cloud는 성공한 모델 요청당 0.1크레딧을 부과합니다. 요청을 보내기 전에 [결제 계정을 연결하세요](/ko/guide/accounts-billing#set-up-billing).
 
 [Delino 계정](/ko/guide/accounts-billing/account)이 필요합니다.
 

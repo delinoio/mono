@@ -5,7 +5,7 @@ Gateway Cloud is a hosted preview of Delino Gateway. It has two modes:
 - **Hosted inference:** Delino runs the gateway. Your applications send requests to `https://gateway.api.delino.io`, and you supply your own provider keys.
 - **Hybrid:** Your own installation handles the requests. You publish its policy in Gateway Cloud, which receives its status and total usage.
 
-You pay the model providers directly. Gateway Cloud adds no fees during the preview and does not require a billing account.
+You pay the model providers directly. Gateway Cloud charges 0.1 credit per successful model request. [Link a billing account](/guide/accounts-billing#set-up-billing) before you send requests.
 
 You need a [Delino account](/guide/accounts-billing/account).
 

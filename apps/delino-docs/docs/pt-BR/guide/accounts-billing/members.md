@@ -79,7 +79,7 @@ A pessoa se torna a proprietária imediatamente, e você passa a ser administrad
 Somente o proprietário pode excluir uma conta de faturamento. Todas as condições a seguir devem ser atendidas:
 
 - A dívida da conta é inferior a US$ 0,01 (10 créditos).
-- Nenhuma organização está vinculada. Desvincule cada organização no console do OwnSand: abra **Configurações**, depois **Faturamento e uso** e selecione **Desvincular conta de faturamento**. O OwnSand bloqueia organizações que não têm uma conta de faturamento.
+- Nenhuma organização está vinculada. Em **Organizações**, insira o slug de cada organização e selecione **Desvincular serviços**. Desvincule o OwnSand separadamente no console do OwnSand: abra **Configurações**, depois **Faturamento e uso** e selecione **Desvincular conta de faturamento**. O OwnSand bloqueia organizações que não têm uma conta de faturamento.
 - Nenhuma recarga está aguardando a confirmação do pagamento.
 
 Para excluir a conta de faturamento, abra **Configurações**, selecione **Excluir conta de faturamento** e confirme. Todos os membros perdem o acesso, e os convites pendentes deixam de funcionar. Baixe as faturas de que precisa antes de excluir a conta de faturamento, pois as páginas da conta não estarão mais disponíveis após a exclusão.

@@ -5,7 +5,7 @@ Gateway Cloud は、Delino Gateway のホスト型プレビューです。2 つ�
 - **ホスト型推論:** Delino がゲートウェイを運用します。アプリケーションは `https://gateway.api.delino.io` にリクエストを送信し、プロバイダーキーは自分で用意します。
 - **Hybrid:** 自分のインストール環境がリクエストを処理します。そのポリシーを Gateway Cloud で公開すると、Gateway Cloud がステータスと合計使用量を受け取ります。
 
-料金はモデルプロバイダーに直接お支払いください。プレビュー期間中は Gateway Cloud の追加料金はかからず、請求先アカウントも必要ありません。
+モデルの利用料金はプロバイダーに直接お支払いください。Gateway Cloud の料金は、成功したモデルリクエスト 1 件につき 0.1 クレジットです。リクエストを送信する前に、[請求先アカウントをリンクしてください](/ja/guide/accounts-billing#set-up-billing)。
 
 [Delino アカウント](/ja/guide/accounts-billing/account)が必要です。
 

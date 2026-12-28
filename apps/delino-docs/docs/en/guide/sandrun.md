@@ -45,7 +45,7 @@ All work follows the same path:
 
 ## Costs
 
-SandRun itself is free of charge in this version. OwnSand charges its usual [usage prices](/guide/accounts-billing/prices) for the sandboxes that SandRun creates. SandRun reaches the sandboxes through the Delino relay, so command output and file transfers of dev sessions count as relay data.
+SandRun charges 5 credits per CI job that starts on a SandRun runner. [Link a billing account](/guide/accounts-billing#set-up-billing) before you run jobs. OwnSand charges its usual [usage prices](/guide/accounts-billing/prices) for the sandboxes that SandRun creates. SandRun reaches the sandboxes through the Delino relay, so command output and file transfers of dev sessions count as relay data.
 
 ## Find a page
 

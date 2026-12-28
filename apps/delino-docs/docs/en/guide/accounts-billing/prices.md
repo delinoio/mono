@@ -22,7 +22,14 @@ These items are free of charge:
 - Sandbox disks, and snapshots that stay on a device
 - The connection between a device agent and OwnSand
 
-There is no free tier or trial. SandRun does not charge you in this version, but its OwnSand API calls count as usage of the linked OwnSand organization. Delino does not charge for a Delino Gateway that you host.
+### Shared organization services
+
+- SandRun charges 5 credits when a CI job starts on a SandRun runner, even if the job fails. Queued jobs and idle runners cost no job credits. OwnSand usage still counts separately.
+- SandFlow charges 1 credit for each successful command or agent step. Waiting, approvals, failed attempts and replay are free.
+- Gateway Cloud charges 0.1 credit per successful model request, or 1,000 credits for 10,000 requests. A fallback counts only once. Mock requests and batch status checks are free. You pay model providers separately. Delino does not charge for a gateway you host.
+- SandFlow charges 30 credits per GiB per 730 hours for run histories stored in R2. Storage counts every 5 minutes after SandFlow verifies the archive of a successful or cancelled run. Histories still in the database and SandCrew chat transcripts have no storage charge.
+
+There is no free tier or trial.
 
 The billing account also needs the [subscription](/guide/accounts-billing/credit), which costs $10 per month and adds up to 10,000 credits with each payment.
 
