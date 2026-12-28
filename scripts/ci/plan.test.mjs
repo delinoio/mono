@@ -34,6 +34,7 @@ import {
 import {
   isDelidevBuildInput,
   isLinoBuildInput,
+  isRustInput,
   MAIN_PUSH_EVENT,
   MAIN_REF,
   OutputReason,
@@ -1798,6 +1799,26 @@ test("Rust sources, Cargo files, toolchain files and Tauri crates select Rust ch
   f.write("docs/Cargo.toml.example");
   f.write("crates/rust-toolchain.md");
   assert.equal(plan(f.cwd, f.base, f.commit()).rust, false);
+});
+
+test("the schemas that the SandFlow worker compiles select Rust checks", () => {
+  const build = readFileSync(
+    join(root, "servers/sandflow-api/worker/build.rs"),
+    "utf8",
+  );
+  const schemas = new Set(
+    [...build.matchAll(/"(delino\/[^"]+\.proto)"/g)].map((match) => match[1]),
+  );
+  assert.notEqual(schemas.size, 0);
+  // A Set iterator also visits the imports that the loop adds.
+  for (const schema of schemas) {
+    const path = `protos/${schema}`;
+    assert.equal(isRustInput(path), true, path);
+    for (const match of readFileSync(join(root, path), "utf8").matchAll(
+      /^import "(delino\/[^"]+\.proto)";/gm,
+    ))
+      schemas.add(match[1]);
+  }
 });
 
 test("deleted Rust files still select Rust checks", (t) => {
