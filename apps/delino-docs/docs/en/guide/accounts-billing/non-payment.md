@@ -36,7 +36,7 @@ SandRun cannot start runners in these phases. New requests stay in the queue and
 - **OwnSand console:** All members see a banner with the reason and the suspension time.
 - **Delino Accounts:** **Organizations** shows **Active**, **Blocked** or **Suspended** for each organization, with the reason **No active subscription** or **No credit left**.
 - **Email:** The owner and the admins of the billing account get an email when an organization is blocked and when it is suspended. No email is sent for an organization without a billing account. Owners and admins who turned off [billing notices](/guide/accounts-billing/credit#emails) do not get these emails.
-- **Command line:** Run `delino ownsand billing status`. It needs `OWNSAND_API_KEY` and the organization ID in `OWNSAND_ORG` or `--org`.
+- **Command line:** Run `delino ownsand billing status`. Specify the organization ID in `OWNSAND_ORG` or `--org`. The command uses the API key in `OWNSAND_API_KEY` when you set it. Otherwise, it uses the sign-in of `delino login`.
 
 For a blocked organization, the command prints output like this:
 
