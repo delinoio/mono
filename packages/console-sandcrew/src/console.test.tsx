@@ -76,7 +76,7 @@ import {
   within,
 } from "@testing-library/react";
 import { allPagesKey, invalidateServices, uuidV7 } from "./api.ts";
-import { Console } from "./App.tsx";
+import { Console, OrgPage } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { MAX_AUTH_JSON_BYTES } from "./components/credentials.tsx";
 import { OrgContextProvider } from "./components/shell.tsx";
@@ -90,7 +90,12 @@ import {
 } from "./mock/mock-api.ts";
 import { TranscriptView } from "./pages/session-chat.tsx";
 import { UserSettingsPage } from "./pages/settings-user.tsx";
-import { RouterProvider, sessionPath, useRouter } from "./router.tsx";
+import {
+  type Mount,
+  RouterProvider,
+  sessionPath,
+  useRouter,
+} from "./router.tsx";
 import {
   readSelectedOrganization,
   writeSelectedOrganization,
@@ -228,6 +233,44 @@ function renderConsole(
     </AuthContextProvider>,
   );
   return transport;
+}
+
+/**
+ * Renders the organization pages under a Console mount, as the embed does,
+ * without the shell.
+ */
+function renderMountedPages(path: string, mount: Mount, transport: Transport) {
+  window.history.replaceState(null, "", path);
+  const organization = create(OrganizationSchema, {
+    organizationId: mount.organizationId,
+    name: "Acme Robotics",
+    callerRole: Role.OWNER,
+  });
+  function Page() {
+    const { route } = useRouter();
+    return "organizationId" in route ? <OrgPage route={route} /> : null;
+  }
+  render(
+    <AuthContextProvider value={auth()}>
+      <TransportProvider transport={transport}>
+        <QueryClientProvider client={testQueryClient()}>
+          <RouterProvider mount={mount}>
+            <OrgContextProvider
+              value={{
+                organizationId: mount.organizationId,
+                organization,
+                role: Role.OWNER,
+                userId: MOCK_USER,
+                leaveOnNotFound: () => false,
+              }}
+            >
+              <Page />
+            </OrgContextProvider>
+          </RouterProvider>
+        </QueryClientProvider>
+      </TransportProvider>
+    </AuthContextProvider>,
+  );
 }
 
 async function settle(ms = 40) {
@@ -2765,6 +2808,60 @@ describe("new-session form", () => {
       expect.objectContaining({ sessionSecretIds: [kept!.sessionSecretId] }),
     );
   });
+
+  test.each([
+    {
+      name: "standalone",
+      mount: undefined,
+      prefix: `/orgs/${ACME}`,
+    },
+    {
+      name: "mounted",
+      mount: { slug: "acme", organizationId: ACME },
+      prefix: "/acme/sandcrew",
+    },
+  ])(
+    "opens the session secrets settings from the $name form without secrets",
+    async ({ mount, prefix }) => {
+      const transport = createMockTransport({ agentStepMs: 5 });
+      const credentials = createClient(CredentialService, transport);
+      const { secrets } = await credentials.listSessionSecrets({
+        organizationId: ACME,
+      });
+      for (const { sessionSecretId } of secrets) {
+        await credentials.deleteSessionSecret({
+          organizationId: ACME,
+          sessionSecretId,
+        });
+      }
+      if (mount === undefined) {
+        renderConsole(`${prefix}/sessions/new`, { transport });
+      } else {
+        renderMountedPages(`${prefix}/sessions/new`, mount, transport);
+      }
+
+      const link = await screen.findByRole("link", {
+        name: "Add one in your settings",
+      });
+      expect(link.getAttribute("href")).toBe(`${prefix}/settings?tab=secrets`);
+      await click(link);
+
+      expect(window.location.pathname + window.location.search).toBe(
+        `${prefix}/settings?tab=secrets`,
+      );
+      expect(
+        screen
+          .getByRole("radio", { name: "Session secrets" })
+          .getAttribute("aria-checked"),
+      ).toBe("true");
+      expect(
+        screen.getByRole("heading", { name: "Session secrets" }),
+      ).toBeTruthy();
+      expect(
+        screen.queryByRole("heading", { name: "Your vendor credentials" }),
+      ).toBeNull();
+    },
+  );
 
   test("explains a missing vendor credential", async () => {
     renderConsole(`/orgs/${ACME}/sessions/new`);
