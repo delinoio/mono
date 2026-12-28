@@ -110,7 +110,7 @@ Owners and admins get these emails. They are in English.
 | `A linked organization was blocked for non-payment`         | An organization is blocked. The email gives the suspension time.            |
 | `A linked organization was suspended for non-payment`       | An organization was blocked for 3 days.                                     |
 
-To change the amount of the low-balance alert, open **Settings** and enter **Alert threshold (credits)**. Enter a multiple of 10 credits. The default is 10,000 credits, and the minimum is 0 credits. You get one email each time the balance falls below the threshold.
+To change the amount of the low-balance alert, open **Settings** and enter **Alert threshold (credits)**. Enter a multiple of 10 credits. The default is 10,000 credits, and the minimum is 0 credits. While automatic top-up is off, you get one email each time the balance falls below the threshold.
 
 Each owner and admin can stop these emails for their own account: turn off **Billing and account notices** on the **Preferences** page of Delino Accounts. Invitation emails are always sent.
 
