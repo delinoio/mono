@@ -4,13 +4,23 @@ package metering
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
 func TestAudioEstimate(t *testing.T) {
 	// Mono 8-bit PCM at 8 kHz with eight sample frames.
-	data := []byte("RIFF\x2c\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x40\x1f\x00\x00\x01\x00\x08\x00data\x08\x00\x00\x00abcdefgh")
+	const format = "WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x40\x1f\x00\x00\x01\x00\x08\x00"
+	const samples = "data\x08\x00\x00\x00abcdefgh"
+	const empty = "data\x00\x00\x00\x00"
+	wav := func(chunks string) []byte {
+		raw := []byte("RIFF\x00\x00\x00\x00" + format + chunks)
+		binary.LittleEndian.PutUint32(raw[4:8], uint32(len(raw)-8))
+		return raw
+	}
+	data := wav(samples)
 	p := Price{AudioSecondUSD: "0.0015", InputUSD: "0.001"}
 	quote := func(raw []byte) Quote {
 		encoded := base64.StdEncoding.EncodeToString(raw)
@@ -19,6 +29,24 @@ func TestAudioEstimate(t *testing.T) {
 	}
 	if got := quote(data); !got.Known || got.Expected != 2 || got.AudioMS != 1 {
 		t.Fatal(got)
+	}
+	if got := quote(wav(samples + samples)); !got.Known || got.Incomplete || got.AudioMS != 2 {
+		t.Fatal(got)
+	}
+	for _, test := range []struct{ name, chunks string }{
+		{"only empty data", empty},
+		{"leading empty data", empty + samples},
+		{"trailing empty data", samples + empty},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := quote(wav(test.chunks))
+			attachment := slices.ContainsFunc(got.Components, func(c Component) bool {
+				return c.Name == "attachment" && c.Accuracy == Unavailable
+			})
+			if got.Known || !got.Incomplete || got.AudioMS != 0 || !attachment {
+				t.Fatalf("want an unavailable attachment with no measured duration, got %+v", got)
+			}
+		})
 	}
 	for _, raw := range [][]byte{data[:30], data[:len(data)-1], append(data, 0), []byte("unknown")} {
 		got := quote(raw)

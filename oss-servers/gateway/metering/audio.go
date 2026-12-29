@@ -54,7 +54,7 @@ func wavDuration(part map[string]any) (int64, bool) {
 			}
 			padded -= 16
 		case "data":
-			if frameBytes == 0 || n%frameBytes != 0 {
+			if n == 0 || frameBytes == 0 || n%frameBytes != 0 {
 				return 0, false
 			}
 			samples += n / frameBytes

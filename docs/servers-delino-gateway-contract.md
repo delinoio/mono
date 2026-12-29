@@ -88,6 +88,8 @@ Price a request at one set of token rates. Select the highest price tier whose t
 
 Measure an inference request body once per plan, and apply each candidate route's token width, output estimate and rates to those quantities. For an embedding batch, use the largest item at that route's token width to check its context, and the whole batch to check its token quota. An embedding batch is a Gemini `requests` array, or a top-level `input` array of strings or of token ID arrays. A flat token ID array or an `input` array of objects is one sequence. A fallback or queue replan makes a fresh plan.
 
+Treat inline PCM WAV audio with any zero-length `data` chunk as unmeasurable. Admission to a priced route requires the workspace to allow unknown prices for a request whose audio duration is unmeasurable.
+
 Resolve each catalog field by source in the order `manual`, `provider`, `models.dev`. A manual value wins until `model.set` clears it, and a sync never replaces it. Retain the replaced provider values so that a cleared field returns to them at once. Record the source and refresh time of each field.
 
 Map a provider to models.dev only by the `ModelsDevID` of the preset that owns its base URL, never by its name. models.dev does not add a model to a provider that has its own successful index. Do not let a models.dev price of zero set `Free`. Treat it as a known rate of zero for a `subscription` preset. Leave a first price of zero unknown for a `metered` preset.
