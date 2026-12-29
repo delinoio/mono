@@ -332,14 +332,31 @@ func windowsLinkList(links []localFile) []byte {
 	return b.Bytes()
 }
 
+// syncPathKey applies the guest's comparison rules consistently during
+// selection, planning and recovery. A skipped path from Git can contain
+// invalid UTF-8. Preserve those components so they cannot alias valid names
+// that contain U+FFFD.
 func syncPathKey(osys sandrunv1.GuestOs) func(string) string {
+	var fold func(string) string
 	switch osys {
 	case sandrunv1.GuestOs_GUEST_OS_MACOS:
-		return foldNormalizedCase
+		fold = foldNormalizedCase
 	case sandrunv1.GuestOs_GUEST_OS_WINDOWS:
-		return foldCase
+		fold = foldCase
 	default:
 		return func(p string) string { return p }
+	}
+	return func(p string) string {
+		if utf8.ValidString(p) {
+			return fold(p)
+		}
+		parts := strings.Split(p, "/")
+		for i, part := range parts {
+			if utf8.ValidString(part) {
+				parts[i] = fold(part)
+			}
+		}
+		return strings.Join(parts, "/")
 	}
 }
 

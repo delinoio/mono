@@ -267,7 +267,7 @@ func selectLocalFiles(ctx context.Context, root *os.Root, dir *os.File, osys san
 
 	// Git can list a file before the skipped root that aliases its parent.
 	// Collect all the roots before opening any selected file.
-	isSkipped := skippedMatcher(out.skipped, localSkippedPathKey(osys))
+	isSkipped := skippedMatcher(out.skipped, syncPathKey(osys))
 	for _, p := range candidates {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -747,24 +747,6 @@ func invalidWindowsPath(p string) bool {
 // folds the simple Unicode case pairs that those file systems treat as
 // equal.
 func foldCase(p string) string { return strings.ToLower(strings.ToUpper(p)) }
-
-// localSkippedPathKey preserves invalid UTF-8 components from the Git index.
-// Unicode folding can otherwise confuse an invalid byte with a valid U+FFFD.
-func localSkippedPathKey(osys sandrunv1.GuestOs) func(string) string {
-	key := syncPathKey(osys)
-	return func(p string) string {
-		if utf8.ValidString(p) {
-			return key(p)
-		}
-		parts := strings.Split(p, "/")
-		for i, part := range parts {
-			if utf8.ValidString(part) {
-				parts[i] = key(part)
-			}
-		}
-		return strings.Join(parts, "/")
-	}
-}
 
 // foldNormalizedCase makes canonically equivalent paths equal before applying
 // the case mapping. Decompose again to compare the results of the case mapping.

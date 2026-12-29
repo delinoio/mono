@@ -57,6 +57,11 @@ func TestSplitAbandonedReplacements(t *testing.T) {
 			skipped: []string{"PARENT/Sub"}, pending: map[string]struct{}{"Parent": {}, "parent/sub/a.txt": {}, "parent/stale/a.txt": {}},
 			wantReplaced: []string{"Parent", "parent/stale/a.txt"}, wantDirs: []string{"parent/stale"},
 		},
+		{
+			name: "invalid UTF-8 skipped ancestor is distinct", osys: sandrunv1.GuestOs_GUEST_OS_MACOS,
+			strict: []string{"parent-\uFFFD"}, skipped: []string{"parent-\xff/nested"}, pending: map[string]struct{}{"parent-\uFFFD": {}},
+			wantKept: []string{"parent-\uFFFD"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			kept, replaced, dirs := splitAbandonedReplacements(tc.strict, tc.stale, tc.skipped, tc.pending, tc.osys)
