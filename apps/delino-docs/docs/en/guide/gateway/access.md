@@ -12,13 +12,15 @@ A workspace has no roles of its own. To separate access, use a different team.
 
 ## Roles {#roles}
 
-| Permission     | `viewer` | `member` | `admin` | `owner` | Allows                                                                                                                |
-| -------------- | -------- | -------- | ------- | ------- | --------------------------------------------------------------------------------------------------------------------- |
-| `view`         | Yes      | Yes      | Yes     | Yes     | View the configuration, requests, usage and health.                                                                   |
-| `use`          | No       | Yes      | Yes     | Yes     | Own a working virtual key, run simulations, use the Playground and start runs.                                        |
-| `manage`       | No       | No       | Yes     | Yes     | Change aliases, policies, virtual keys, models and alerts. Read the audit log.                                        |
-| `manage_keys`  | No       | No       | Yes     | Yes     | Change providers and provider keys, connect your own accounts, change your own pools, and create and restore backups. |
-| `manage_roles` | No       | No       | Yes     | Yes     | Invite people and assign roles.                                                                                       |
+| Permission     | `viewer` | `member` | `admin` | `owner` | Allows                                                                                    |
+| -------------- | -------- | -------- | ------- | ------- | ----------------------------------------------------------------------------------------- |
+| `view`         | Yes      | Yes      | Yes     | Yes     | View the configuration, requests, usage and health.                                       |
+| `use`          | No       | Yes      | Yes     | Yes     | Own a working virtual key, run simulations, use the Playground and start runs.            |
+| `manage`       | No       | No       | Yes     | Yes     | Change aliases, policies, virtual keys, models and alerts. Read the audit log.            |
+| `manage_keys`  | No       | No       | Yes     | Yes     | Change providers and provider keys, connect your own accounts, and change your own pools. |
+| `manage_roles` | No       | No       | Yes     | Yes     | Invite people and assign roles.                                                           |
+
+`backup.create` requires `view` and `manage_keys`. `backup.restore` requires `manage` and `manage_keys`.
 
 An admin can assign only the roles `viewer` and `member`. An owner can assign all roles. You cannot change your own role, and an organization must keep at least one owner.
 

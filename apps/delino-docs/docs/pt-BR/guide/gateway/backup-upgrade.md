@@ -29,6 +29,8 @@ Um backup do banco de dados reflete o estado em um momento do passado. Ele não 
 
 Você precisa das permissões `view` e `manage_keys`. A senha deve ter de 12 a 1024 bytes. Não é possível abrir o arquivo sem ela.
 
+Se um trabalho de backup usar uma conta de serviço sem a permissão `view`, use `service.create` para criar uma conta de substituição com `view` e `manage_keys`. Atualize `DELINO_GATEWAY_TOKEN` no trabalho e verifique se ele consegue criar um arquivo. Antes de revogar a conta antiga, migre os outros programas que usam o token dela e substitua as chaves virtuais que pertencem a ela.
+
 No console, abra **Configuração**, selecione **Criar backup** e insira uma senha. Copie o valor de `Archive`.
 
 Com a CLI:

@@ -29,6 +29,8 @@ Una copia de seguridad de la base de datos refleja el estado en un momento del p
 
 Necesita los permisos `view` y `manage_keys`. La contraseña debe tener entre 12 y 1024 bytes. Sin ella, no se puede abrir el archivo.
 
+Si una tarea de copia de seguridad usa una cuenta de servicio sin el permiso `view`, use `service.create` para crear una cuenta de reemplazo con `view` y `manage_keys`. Actualice `DELINO_GATEWAY_TOKEN` en la tarea y compruebe que puede crear un archivo. Antes de revocar la cuenta anterior, migre los demás programas que usen su token y sustituya las claves virtuales que le pertenezcan.
+
 En la consola, abra **Configuración**, seleccione **Crear copia de seguridad** e introduzca una contraseña. Copie el valor de `Archive`.
 
 Con la CLI:

@@ -12,31 +12,76 @@ function permissionNames(text) {
   return Array.from(text.matchAll(/`([^`]+)`/gu), ([, name]) => name).sort();
 }
 
+function cliPermissions(markdown, action) {
+  const row = markdown
+    .split("\n")
+    .find((line) => line.startsWith(`| \`${action}\``));
+  return permissionNames(row?.split("|")[2] ?? "");
+}
+
+function sectionIntroduction(markdown, anchor) {
+  return (
+    markdown
+      .split(`{#${anchor}}`)[1]
+      ?.trimStart()
+      .split(/\r?\n\r?\n/u)[0] ?? ""
+  );
+}
+
 for (const { lang } of locales) {
-  test(`workspace backup guides list both permissions in ${lang}`, async () => {
+  test(`workspace backup guides distinguish creation and restore permissions in ${lang}`, async () => {
     const root = new URL(`./docs/${lang}/guide/gateway/`, import.meta.url);
-    const [cli, backup] = await Promise.all([
+    const [cli, backup, access] = await Promise.all([
       readFile(new URL("cli.md", root), "utf8"),
       readFile(new URL("backup-upgrade.md", root), "utf8"),
+      readFile(new URL("access.md", root), "utf8"),
     ]);
-    const cliPermissions = cli.match(
-      /^\| `backup\.create`\s*\|([^|]*)\|/mu,
-    )?.[1];
-    const archiveIntro = backup.match(
-      /^## [^\r\n]+ \{#archive\}\r?\n\r?\n([^\r\n]+)/mu,
-    )?.[1];
+    const accessPermissions = access.match(
+      /^[^\r\n]*`backup\.create`[^\r\n]*/mu,
+    )?.[0];
     assert.ok(
-      cliPermissions,
-      "Missing backup.create permissions in the CLI table",
+      accessPermissions,
+      "Missing the access guide's backup permission note",
     );
-    assert.ok(archiveIntro, "Missing the workspace archive introduction");
-    const expected = ["manage_keys", "view"];
+    const [, accessCreate, accessRestore] = accessPermissions.split(
+      /`backup\.(?:create|restore)`/u,
+    );
+    const create = ["manage_keys", "view"];
+    const restore = ["manage", "manage_keys"];
+
     assert.deepEqual(
       {
-        cli: permissionNames(cliPermissions),
-        backup: permissionNames(archiveIntro),
+        cli: cliPermissions(cli, "backup.create"),
+        backup: permissionNames(sectionIntroduction(backup, "archive")),
+        access: permissionNames(accessCreate ?? ""),
       },
-      { cli: expected, backup: expected },
+      { cli: create, backup: create, access: create },
+    );
+    assert.deepEqual(
+      {
+        cli: cliPermissions(cli, "backup.restore"),
+        backup: permissionNames(sectionIntroduction(backup, "restore")),
+        access: permissionNames(accessRestore ?? ""),
+      },
+      { cli: restore, backup: restore, access: restore },
+    );
+  });
+
+  test(`workspace backup guide describes token migration in ${lang}`, async () => {
+    const backup = await readFile(
+      new URL(
+        `./docs/${lang}/guide/gateway/backup-upgrade.md`,
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const migration = backup
+      .split(/\r?\n\r?\n/u)
+      .find((paragraph) => paragraph.includes("`DELINO_GATEWAY_TOKEN`"));
+    assert.ok(migration, "Missing the backup token migration instructions");
+    assert.deepEqual(
+      [...new Set(permissionNames(migration))],
+      ["DELINO_GATEWAY_TOKEN", "manage_keys", "service.create", "view"],
     );
   });
 }

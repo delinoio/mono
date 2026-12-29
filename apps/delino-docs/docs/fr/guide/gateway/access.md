@@ -12,13 +12,15 @@ Un espace de travail n’a pas de rôles propres. Pour séparer les accès, util
 
 ## Rôles {#roles}
 
-| Autorisation   | `viewer` | `member` | `admin` | `owner` | Permet de                                                                                                                                 |
-| -------------- | -------- | -------- | ------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `view`         | Oui      | Oui      | Oui     | Oui     | Consulter la configuration, les requêtes, l’utilisation et l’état de santé.                                                               |
-| `use`          | Non      | Oui      | Oui     | Oui     | Détenir une clé virtuelle qui fonctionne, effectuer des simulations, utiliser le Playground et lancer des exécutions.                     |
-| `manage`       | Non      | Non      | Oui     | Oui     | Modifier les alias, les politiques, les clés virtuelles, les modèles et les alertes. Consulter le journal d’audit.                        |
-| `manage_keys`  | Non      | Non      | Oui     | Oui     | Modifier les fournisseurs et leurs clés, connecter ses propres comptes et modifier ses propres pools, créer et restaurer des sauvegardes. |
-| `manage_roles` | Non      | Non      | Oui     | Oui     | Inviter des utilisateurs et attribuer des rôles.                                                                                          |
+| Autorisation   | `viewer` | `member` | `admin` | `owner` | Permet de                                                                                                             |
+| -------------- | -------- | -------- | ------- | ------- | --------------------------------------------------------------------------------------------------------------------- |
+| `view`         | Oui      | Oui      | Oui     | Oui     | Consulter la configuration, les requêtes, l’utilisation et l’état de santé.                                           |
+| `use`          | Non      | Oui      | Oui     | Oui     | Détenir une clé virtuelle qui fonctionne, effectuer des simulations, utiliser le Playground et lancer des exécutions. |
+| `manage`       | Non      | Non      | Oui     | Oui     | Modifier les alias, les politiques, les clés virtuelles, les modèles et les alertes. Consulter le journal d’audit.    |
+| `manage_keys`  | Non      | Non      | Oui     | Oui     | Modifier les fournisseurs et leurs clés, connecter ses propres comptes et modifier ses propres pools.                 |
+| `manage_roles` | Non      | Non      | Oui     | Oui     | Inviter des utilisateurs et attribuer des rôles.                                                                      |
+
+`backup.create` exige `view` et `manage_keys`. `backup.restore` exige `manage` et `manage_keys`.
 
 Un administrateur peut uniquement attribuer les rôles `viewer` et `member`. Un propriétaire peut attribuer tous les rôles. Vous ne pouvez pas modifier votre propre rôle, et une organisation doit conserver au moins un propriétaire.
 
