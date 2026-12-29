@@ -14,9 +14,104 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 
+	"github.com/delinoio/mono/internal/backoff"
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/metrics"
 )
+
+func TestLogBehindStartsFreshBackoffAfterSequenceGap(t *testing.T) {
+	const minBackoff = 100 * time.Millisecond
+	delay := backoff.Backoff{Min: minBackoff, Max: 800 * time.Millisecond}
+	c := &Collector{streamGapThrottle: newRecoveryThrottle(delay), logBehindThrottle: newRecoveryThrottle(delay)}
+	c.stored.Store(10)
+	ctx := t.Context()
+
+	if again, _, err := c.after(ctx, streamGap); err != nil || !again {
+		t.Fatalf("first sequence-gap recovery got (%t, %v)", again, err)
+	}
+	start := time.Now()
+	if again, _, err := c.after(ctx, streamGap); err != nil || !again {
+		t.Fatalf("repeated sequence-gap recovery got (%t, %v)", again, err)
+	}
+	if elapsed := time.Since(start); elapsed < minBackoff*4/5 {
+		t.Fatalf("sequence-gap retry did not establish backoff: %s", elapsed)
+	}
+
+	start = time.Now()
+	if again, cause, err := c.after(ctx, logBehind); err != nil || !again || cause != metrics.ExecEnded {
+		t.Fatalf("first log-behind recovery got (%t, %v, %v)", again, cause, err)
+	}
+	if elapsed := time.Since(start); elapsed >= minBackoff/2 {
+		t.Fatalf("first log-behind recovery inherited sequence-gap backoff: %s", elapsed)
+	}
+}
+
+func TestRecoveryThrottleCapsAndResetsWithVirtualSleep(t *testing.T) {
+	const minBackoff, maxBackoff = 10 * time.Millisecond, 40 * time.Millisecond
+	throttle := newRecoveryThrottle(backoff.Backoff{Min: minBackoff, Max: maxBackoff})
+	var waits []time.Duration
+	sleep := func(_ context.Context, d time.Duration) error {
+		waits = append(waits, d)
+		return nil
+	}
+	ctx := t.Context()
+	if err := throttle.wait(ctx, 7, sleep); err != nil || len(waits) != 0 {
+		t.Fatalf("first recovery waited: waits=%v err=%v", waits, err)
+	}
+	for range 4 {
+		if err := throttle.wait(ctx, 7, sleep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(waits) != 4 || waits[0] < minBackoff*4/5 || waits[0] > minBackoff || waits[1] < minBackoff*8/5 || waits[1] > minBackoff*2 || waits[2] < maxBackoff*4/5 || waits[2] > maxBackoff || waits[3] > maxBackoff {
+		t.Fatalf("backoff did not grow and cap: %v", waits)
+	}
+	if err := throttle.wait(ctx, 8, sleep); err != nil || len(waits) != 4 {
+		t.Fatalf("new progress did not reset without waiting: waits=%v err=%v", waits, err)
+	}
+	if err := throttle.wait(ctx, 8, sleep); err != nil || len(waits) != 5 || waits[4] < minBackoff*4/5 || waits[4] > minBackoff {
+		t.Fatalf("new failure did not restart at the minimum: waits=%v err=%v", waits, err)
+	}
+}
+
+func TestRecoveryThrottleKeepsCauseHistorySeparate(t *testing.T) {
+	const minBackoff, maxBackoff = 10 * time.Millisecond, 40 * time.Millisecond
+	delay := backoff.Backoff{Min: minBackoff, Max: maxBackoff}
+	gap, logBehind := newRecoveryThrottle(delay), newRecoveryThrottle(delay)
+	var waits []time.Duration
+	sleep := func(_ context.Context, d time.Duration) error {
+		waits = append(waits, d)
+		return nil
+	}
+	ctx := t.Context()
+	if err := gap.wait(ctx, 11, sleep); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		if err := gap.wait(ctx, 11, sleep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := len(waits)
+	if err := logBehind.wait(ctx, 11, sleep); err != nil || len(waits) != count {
+		t.Fatalf("first log-behind recovery inherited sequence-gap history: waits=%v err=%v", waits, err)
+	}
+	if err := logBehind.wait(ctx, 11, sleep); err != nil || len(waits) != count+1 || waits[count] < minBackoff*4/5 || waits[count] > minBackoff {
+		t.Fatalf("repeated log-behind recovery did not start at the minimum: waits=%v err=%v", waits, err)
+	}
+}
+
+func TestRecoveryThrottlePropagatesCancellation(t *testing.T) {
+	throttle := newRecoveryThrottle(backoff.Backoff{Min: time.Second, Max: 4 * time.Second})
+	ctx, cancel := context.WithCancel(t.Context())
+	if err := throttle.wait(ctx, 2, backoff.Sleep); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := throttle.wait(ctx, 2, backoff.Sleep); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+}
 
 func TestLargeLineWaitCancellation(t *testing.T) {
 	largeLinePermit <- struct{}{}

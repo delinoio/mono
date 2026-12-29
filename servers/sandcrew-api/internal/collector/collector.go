@@ -32,11 +32,10 @@ type Collector struct {
 	// LagInterval is the sampling interval of the lag metric.
 	LagInterval time.Duration
 
-	starter sessions.Starter
-	delay   backoff.Backoff
-	// recoveryAt is the stored sequence at the last stalled recovery.
-	recoveryAt          uint64
-	recoveryDelay       backoff.Backoff
+	starter             sessions.Starter
+	delay               backoff.Backoff
+	streamGapThrottle   recoveryThrottle
+	logBehindThrottle   recoveryThrottle
 	credentialRefreshAt time.Time
 	credentialRefreshed bool
 	split               splitter
@@ -64,6 +63,26 @@ const (
 	logBehind
 )
 
+// recoveryThrottle backs off retries of one recovery cause when the replay
+// does not advance the stored sequence.
+type recoveryThrottle struct {
+	at    uint64
+	delay backoff.Backoff
+}
+
+func newRecoveryThrottle(delay backoff.Backoff) recoveryThrottle {
+	return recoveryThrottle{at: ^uint64(0), delay: delay}
+}
+
+func (r *recoveryThrottle) wait(ctx context.Context, stored uint64, sleep func(context.Context, time.Duration) error) error {
+	if stored != r.at {
+		r.at = stored
+		r.delay.Reset()
+		return nil
+	}
+	return sleep(ctx, r.delay.Next())
+}
+
 // errStop ends the collector, because the session ended or was deleted.
 var errStop = errors.New("the session ended")
 
@@ -74,8 +93,8 @@ var errAttachWrite = errors.New("the attach state was not stored")
 func (c *Collector) Run(ctx context.Context) {
 	c.starter.Svc = c.Svc
 	c.delay = backoff.Backoff{Min: c.Svc.Timing.BackoffMin, Max: c.Svc.Timing.BackoffMax}
-	c.recoveryDelay = c.delay
-	c.recoveryAt = ^uint64(0)
+	c.streamGapThrottle = newRecoveryThrottle(c.delay)
+	c.logBehindThrottle = newRecoveryThrottle(c.delay)
 	stop := make(chan struct{})
 	defer close(stop)
 	go c.sampleLag(ctx, stop)
@@ -238,7 +257,11 @@ func (c *Collector) after(ctx context.Context, why outcome) (recovery bool, caus
 		// A replay that found nothing new cannot fill the gap. The log of a
 		// compatible bridge always can, so wait longer each time. A repeated
 		// stdout-only event-log failure diagnostic can request the same replay.
-		if err := c.waitForRecoveryProgress(ctx); err != nil {
+		throttle := &c.streamGapThrottle
+		if why == logBehind {
+			throttle = &c.logBehindThrottle
+		}
+		if err := throttle.wait(ctx, c.stored.Load(), backoff.Sleep); err != nil {
 			return false, 0, err
 		}
 		if why == logBehind {
@@ -251,17 +274,6 @@ func (c *Collector) after(ctx context.Context, why outcome) (recovery bool, caus
 		return false, 0, c.wait(ctx)
 	}
 	return false, 0, nil
-}
-
-// waitForRecoveryProgress backs off when another recovery did not store an
-// event. New progress resets the delay so the next independent gap is prompt.
-func (c *Collector) waitForRecoveryProgress(ctx context.Context) error {
-	if stored := c.stored.Load(); stored != c.recoveryAt {
-		c.recoveryAt = stored
-		c.recoveryDelay.Reset()
-		return nil
-	}
-	return backoff.Sleep(ctx, c.recoveryDelay.Next())
 }
 
 // finish reads the events that the ended bridge logged but did not write to
