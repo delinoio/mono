@@ -7,6 +7,7 @@ import {
 } from "@ui-sdk/react/tabs";
 import * as React from "react";
 import { mergeClassName } from "./class-name.ts";
+import { iterableChildren } from "./iterable-children.ts";
 
 /**
  * Props of `Tabs`. The type parameters are the UI SDK ones: `Value` is the tab
@@ -89,12 +90,9 @@ function scanChildren(
         ? node
         : React.cloneElement(node, { children: next });
     }
-    if (
-      typeof node === "object" &&
-      node !== null &&
-      typeof (node as Iterable<React.ReactNode>)[Symbol.iterator] === "function"
-    ) {
-      return scan(Array.from(node as Iterable<React.ReactNode>));
+    const iterable = iterableChildren(node);
+    if (iterable) {
+      return scan(iterable);
     }
     return node;
   };

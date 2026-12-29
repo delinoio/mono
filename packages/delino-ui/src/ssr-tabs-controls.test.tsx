@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
-import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
-import type * as React from "react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
+import * as React from "react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "./tabs.tsx";
@@ -260,6 +266,82 @@ describe("Tabs references after hydration", () => {
     } finally {
       await hydrated.unmount();
     }
+  });
+});
+
+describe("Tabs with one-shot iterable children", () => {
+  test("keeps panels and tab references through StrictMode and rerenders", () => {
+    function* panels() {
+      yield (
+        <TabsPanel key="a" value="a">
+          A details
+        </TabsPanel>
+      );
+      yield (
+        <div key="b-host">
+          <TabsPanel value="b" keepMounted>
+            B details
+          </TabsPanel>
+        </div>
+      );
+    }
+
+    const children = panels();
+    const tree = () => (
+      <React.StrictMode>
+        <Tabs defaultValue="a">
+          <TabsList aria-label="Iterable fixture">
+            <TabsTab value="a">A</TabsTab>
+            <TabsTab value="b">B</TabsTab>
+          </TabsList>
+          {children}
+        </Tabs>
+      </React.StrictMode>
+    );
+    const { container, rerender } = render(tree());
+    const assertPanels = () => {
+      const links = readLinks(container);
+      expect(container.querySelectorAll('[role="tabpanel"]')).toHaveLength(2);
+      expect(container.textContent).toContain("A details");
+      expect(container.textContent).toContain("B details");
+      expect(links.A?.controls).toBe(links.A?.panelId);
+      expect(links.B?.controls).toBe(links.B?.panelId);
+    };
+
+    assertPanels();
+    rerender(tree());
+    assertPanels();
+  });
+
+  test("reads reusable iterables again on a later render", () => {
+    const panels = new Set<React.ReactNode>([
+      <TabsPanel key="a" value="a">
+        A details
+      </TabsPanel>,
+    ]);
+    const tree = () => (
+      <Tabs defaultValue="a">
+        <TabsList aria-label="Reusable iterable fixture">
+          <TabsTab value="a">A</TabsTab>
+          <TabsTab value="b">B</TabsTab>
+        </TabsList>
+        {panels}
+      </Tabs>
+    );
+    const { container, rerender } = render(tree());
+    expect(container.textContent).toContain("A details");
+
+    panels.add(
+      <TabsPanel key="b" value="b" keepMounted>
+        B details
+      </TabsPanel>,
+    );
+    rerender(tree());
+
+    expect(container.textContent).toContain("B details");
+    expect(readLinks(container).B?.controls).toBe(
+      readLinks(container).B?.panelId,
+    );
   });
 });
 
