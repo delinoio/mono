@@ -4,6 +4,7 @@ package monitor
 
 import (
 	"maps"
+	"math/bits"
 	"slices"
 	"strconv"
 	"strings"
@@ -101,23 +102,42 @@ func (s *Service) purge(cutoff time.Time) {
 	s.Incidents = slices.DeleteFunc(s.Incidents, func(v Outage) bool { return v.Recovered != nil && v.Recovered.Before(cutoff) })
 }
 
-func (v Service) status(now time.Time) Status {
-	h := "healthy"
+func (v Service) health(now time.Time) string {
 	switch {
 	case v.Updated.IsZero():
-		h = "unknown"
+		return "unknown"
 	case now.Sub(v.Updated) > time.Hour:
-		h = "stale"
+		return "stale"
 	case v.Failures > 0:
-		h = "degraded"
+		return "degraded"
+	default:
+		return "healthy"
 	}
-	row := Status{Service: v, Health: h, Availability: map[string]float64{}}
+}
+
+func (v Service) status(now time.Time) Status {
+	row := Status{Service: v, Health: v.health(now), Availability: map[string]float64{}}
 	for d, b := range v.Days {
 		if b.Count > 0 {
 			row.Availability[d] = 100 * (1 - b.value(ErrorRate))
 		}
 	}
 	return row
+}
+
+func (v Service) publicAvailability() map[string]float64 {
+	availability := make(map[string]float64)
+	for day, stats := range v.Days {
+		if stats == nil || stats.Count <= 0 || stats.Errors < 0 || stats.Errors > stats.Count {
+			continue
+		}
+		// Divide the scaled success count before converting to float. The wide
+		// product keeps the calculation exact even for large request counts.
+		high, low := bits.Mul64(uint64(stats.Count-stats.Errors), 10_000)
+		hundredths, _ := bits.Div64(high, low, uint64(stats.Count))
+		availability[day] = float64(hundredths) / 100
+	}
+	return availability
 }
 
 func (w *Workspace) status(now time.Time) []Status {
@@ -187,18 +207,18 @@ func (s *State) Public(now time.Time) []PublicStatus {
 			if v == nil {
 				v = &Service{}
 			}
-			status := v.status(now)
 			for _, field := range p.Fields {
 				switch field {
 				case PublicHealth:
-					row.Health = status.Health
+					row.Health = v.health(now)
 				case PublicAvailability:
-					row.Availability = status.Availability
+					row.Availability = v.publicAvailability()
 				case PublicIncidents:
-					row.Incidents = status.Incidents
+					row.Incidents = v.Incidents
 				case PublicUpdated:
-					if !status.Updated.IsZero() {
-						row.Updated = &status.Updated
+					if !v.Updated.IsZero() {
+						updated := v.Updated
+						row.Updated = &updated
 					}
 				}
 			}

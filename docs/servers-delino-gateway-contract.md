@@ -278,6 +278,8 @@ Run `pnpm build`, `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspac
 
 Project credential quota, cooldown and block reason from the routing state under the same workspace, provider, account and quota group as dispatch. Show provider and model observations separately from key failures. Keep these diagnostics on authenticated management calls. Public status uses only the configured publication fields.
 
+When a service publishes `availability`, `GET /status` rounds each UTC day's percentage down to two decimal places. A day with requests and no errors shows 100%. A day without requests has no percentage. The private `status.get` action returns availability at full precision.
+
 Public status labels are unique in the installation. Reject a new label that another workspace publishes, without naming that workspace. Keep a shared label that an earlier version saved, and add a number to each later row in the order of the workspace IDs, such as `Assistant (2)`. Never publish a workspace ID.
 
 An `incident` rule with a `Destination` raises one webhook event, with one event ID, for each open incident of a provider and model. Keep this fact apart from the delivery record until the incident recovers, so that delivery retention cannot announce an open incident again.
