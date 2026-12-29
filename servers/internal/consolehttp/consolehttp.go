@@ -37,8 +37,13 @@ func NewHandler(origins []string, rpc http.Handler) http.Handler {
 // Run binds both listeners before accepting traffic. Metrics never share
 // the public mux. An unexpected listener failure shuts down both servers.
 func Run(ctx context.Context, addr, metricsAddr string, handler, metrics http.Handler) error {
+	return RunWithPublicNetwork(ctx, "tcp", addr, metricsAddr, handler, metrics)
+}
+
+// RunWithPublicNetwork selects the network of the public listener.
+func RunWithPublicNetwork(ctx context.Context, publicNetwork, addr, metricsAddr string, handler, metrics http.Handler) error {
 	var lc net.ListenConfig
-	public, err := lc.Listen(ctx, "tcp", addr)
+	public, err := lc.Listen(ctx, publicNetwork, addr)
 	if err != nil {
 		return err
 	}

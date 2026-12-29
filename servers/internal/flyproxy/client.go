@@ -11,6 +11,15 @@ import (
 	"strconv"
 )
 
+// PublicNetwork keeps Fly's public listener off the private IPv6 network.
+// Elsewhere it uses Go's default TCP address family selection.
+func PublicNetwork() string {
+	if os.Getenv("FLY_APP_NAME") != "" {
+		return "tcp4"
+	}
+	return "tcp"
+}
+
 // Wrap preserves local and VPS behavior. On Fly, the public listener binds
 // only IPv4 so other Machines cannot reach it through the private IPv6 network.
 // Fly's X-Forwarded-For can end in a proxy address. Never forward that chain.

@@ -75,13 +75,17 @@ func run(ctx context.Context) error {
 	context.AfterFunc(ctx, control.Drain)
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); control.Run(background) }()
-	err = consolehttp.Run(ctx, c.Addr, c.MetricsAddr, flyproxy.Wrap(control.Handler()), newMetricsHandler(tel))
+	err = serveHTTP(ctx, c, control.Handler(), newMetricsHandler(tel))
 	stop()
 	<-stopped
 	if err != nil {
 		return errors.New("HTTP listener failed")
 	}
 	return nil
+}
+
+func serveHTTP(ctx context.Context, c config.Config, handler, metrics http.Handler) error {
+	return consolehttp.RunWithPublicNetwork(ctx, flyproxy.PublicNetwork(), c.Addr, c.MetricsAddr, flyproxy.Wrap(handler), metrics)
 }
 
 func newMetricsHandler(tel *telemetry.Telemetry) http.Handler {

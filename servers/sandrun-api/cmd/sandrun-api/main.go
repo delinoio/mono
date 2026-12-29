@@ -249,7 +249,7 @@ func startAndServe(ctx context.Context, stop func(), cfg config.Config, tel *tel
 		stop()
 		return nil
 	}
-	listener, err := listen(ctx, "tcp", cfg.Addr)
+	listener, err := listen(ctx, flyproxy.PublicNetwork(), cfg.Addr)
 	if err != nil {
 		if listenCanceled(ctx, err) {
 			stop()
