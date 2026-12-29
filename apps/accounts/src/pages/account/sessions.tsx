@@ -12,6 +12,7 @@ import {
   PageHeader,
   RefetchNotice,
 } from "../../components/ui.tsx";
+import { formatIsoDate } from "../../format.ts";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import {
   AccountCenterPath,
@@ -24,17 +25,6 @@ import {
 import { AccountSection, RouteId, routePath } from "../../router.tsx";
 
 const SESSIONS_QUERY_KEY = ["logto-account", "sessions"] as const;
-
-function formatIsoDate(value: string | undefined, lang: string): string {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(lang, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(date);
-}
 
 function DeviceIcon({
   kind,
