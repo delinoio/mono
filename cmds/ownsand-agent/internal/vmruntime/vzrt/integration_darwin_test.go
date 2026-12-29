@@ -431,14 +431,21 @@ func TestVirtualizationIntegration(t *testing.T) {
 	if strings.Contains(out, "eth0") {
 		t.Fatalf("NONE sandbox has a network device: %q", out)
 	}
-	if _, err := m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: sb.GetSandboxId()}); err != nil {
+	if err := checkPauseResumeLifecycle(
+		func() (*ownsandv1.SandboxStateEntry, error) {
+			return m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: sb.GetSandboxId()})
+		},
+		func() (*ownsandv1.SandboxStateEntry, error) {
+			return m.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: sb.GetSandboxId()})
+		},
+		func() error {
+			if out, ex := e.exec(sb.GetSandboxId(), "/bin/cat", "/root/marker"); out != "state\n" || !execSucceeded(ex) {
+				return fmt.Errorf("after resume marker output %q, exit %v", out, ex)
+			}
+			return nil
+		},
+	); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := m.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: sb.GetSandboxId()}); err != nil {
-		t.Fatal(err)
-	}
-	if out, _ := e.exec(sb.GetSandboxId(), "/bin/cat", "/root/marker"); out != "state\n" {
-		t.Fatalf("after resume %q", out)
 	}
 
 	// The guest console log is capped at 1 MiB per sandbox. A console that
@@ -555,7 +562,8 @@ func TestVirtualizationIntegration(t *testing.T) {
 	}
 
 	// Delete a paused guest as well as the guests that are still running.
-	if _, err := m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: sb.GetSandboxId()}); err != nil {
+	entry, err := m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: sb.GetSandboxId()})
+	if err := checkSandboxState("pause before delete", entry, err, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range ids {

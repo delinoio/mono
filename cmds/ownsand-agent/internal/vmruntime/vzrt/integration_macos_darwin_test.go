@@ -241,14 +241,18 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 	if err := checkMacOSNoneInterfaces(out, ex, vzrt.MacOSGuestMAC.String()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: sb.GetSandboxId()}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: sb.GetSandboxId()}); err != nil {
-		t.Fatal(err)
-	}
-	out, ex = e.exec(sb.GetSandboxId(), "/bin/cat", "/var/root/marker")
-	if err := checkMacOSMarker("after resume", out, ex); err != nil {
+	if err := checkPauseResumeLifecycle(
+		func() (*ownsandv1.SandboxStateEntry, error) {
+			return m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: sb.GetSandboxId()})
+		},
+		func() (*ownsandv1.SandboxStateEntry, error) {
+			return m.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: sb.GetSandboxId()})
+		},
+		func() error {
+			out, ex = e.exec(sb.GetSandboxId(), "/bin/cat", "/var/root/marker")
+			return checkMacOSMarker("after resume", out, ex)
+		},
+	); err != nil {
 		t.Fatal(err)
 	}
 	snapID, _ := uuidv7.NewString()
