@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -94,6 +95,8 @@ func failureCode(err error) (code connect.Code, name string, retry bool) {
 		code, name = connect.CodePermissionDenied, "permission_denied"
 	case errors.Is(err, errProviderExists), errors.Is(err, identity.ErrConflict), errors.Is(err, keys.ErrConflict), errors.Is(err, metering.ErrConflict), errors.Is(err, catalog.ErrReviewChanged):
 		code, name = connect.CodeAlreadyExists, "conflict"
+	case errors.Is(err, errPasswordRateLimited):
+		code, name, retry = connect.CodeResourceExhausted, "rate_limited", true
 	case errors.Is(err, errRequestTooLarge):
 		code, name = connect.CodeResourceExhausted, "request_too_large"
 	case errors.Is(err, errArchiveTooLarge):
@@ -132,7 +135,10 @@ func managementError(id string, err error) *connect.Error {
 	return rpc
 }
 
-var errManagementStore = errors.New("management state unavailable")
+var (
+	errManagementStore     = errors.New("management state unavailable")
+	errPasswordRateLimited = errors.New("too many password attempts")
+)
 
 // Never copy untrusted action names, arbitrary identifiers, email addresses
 // or credential material into the audit trail.
@@ -270,7 +276,8 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 		return nil, managementError(entry.ID, caller.denial(action, ws, raw))
 	}
 	var prepared preparation
-	var verifyErr error
+	var verifyErr, derivationErr error
+	failedPasswordAttempt := true
 	switch action {
 	case "oidc.login", "oidc.link":
 		var input tokenInput
@@ -278,21 +285,35 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 			prepared.verified, verifyErr = g.oidc.Verify(ctx, input.Token)
 		}
 		verifyErr = explain(action, raw, verifyErr)
-	case "login", "accept", "reset", "backup.create", "backup.restore":
-		var err error
-		if action == "backup.create" || action == "backup.restore" {
-			prepared.archive, err = g.prepareArchive(ctx, caller, req.Header(), ws, action, raw)
-		} else {
-			prepared.password, err = g.preparePassword(ctx, action, raw)
+	case "login", "accept", "reset":
+		ip := passwordClientAddress(req.Peer().Addr, req.Header(), g.trustedProxy)
+		keys := g.passwordAttempts.keys(action, raw, ip)
+		finish, retry, report := g.passwordAttempts.reserve(keys)
+		if finish == nil {
+			rpc := managementError(entry.ID, errPasswordRateLimited)
+			seconds := (retry + time.Second - 1) / time.Second
+			rpc.Meta().Set("Retry-After", strconv.FormatInt(int64(seconds), 10))
+			if report {
+				slog.WarnContext(ctx, "password attempts rate limited", "request_id", entry.ID, "action", action, "retry_after_seconds", int64(seconds))
+			}
+			return nil, rpc
 		}
-		if err != nil {
-			slog.WarnContext(ctx, "management key derivation did not run", "request_id", entry.ID, "action", entry.Action, "outcome", managementError(entry.ID, err).Message())
-			return nil, managementError(entry.ID, err)
-		}
+		defer func() { finish(failedPasswordAttempt) }()
+		prepared.password, derivationErr = g.preparePassword(ctx, action, raw)
+	case "backup.create", "backup.restore":
+		prepared.archive, derivationErr = g.prepareArchive(ctx, caller, req.Header(), ws, action, raw)
+	}
+	if derivationErr != nil {
+		// Preparation failed before running a derivation.
+		failedPasswordAttempt = false
+		rpc := managementError(entry.ID, derivationErr)
+		slog.WarnContext(ctx, "management key derivation did not run", "request_id", entry.ID, "action", entry.Action, "outcome", rpc.Message())
+		return nil, rpc
 	}
 	var cookie *http.Cookie
 	var result []byte
 	var rejected error
+	createdSession := false
 	// recorded marks a refusal whose audit entry the action transaction stores.
 	recorded := false
 	external := action == "playground" || action == "model.sync"
@@ -356,6 +377,7 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 				s.PendingActivations[caller.member.Membership] = caller.member.Organization
 			}
 			if session, ok := value.(identity.Session); ok {
+				createdSession = true
 				entry.Actor = session.Actor
 				entry.Target = session.ID
 				if action == "login" && req.Header().Get(consoleHeader) == "login" && consoleRequest(req.Header()) {
@@ -376,7 +398,11 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 		return nil
 	})
 	if err != nil && rejected == nil {
+		failedPasswordAttempt = prepared.password != nil && ctx.Err() != nil
 		return nil, managementError(entry.ID, errManagementStore)
+	}
+	if err == nil && createdSession {
+		failedPasswordAttempt = false
 	}
 	if err == nil && external {
 		value, e := g.operation(withOperationPeer(ctx, req.Peer().Addr), entry.Actor, ws, action, raw)
@@ -409,6 +435,7 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 			s.recordAudit(entry, g.auditBound())
 			return nil
 		}); err != nil {
+			failedPasswordAttempt = ctx.Err() != nil
 			return nil, managementError(entry.ID, errManagementStore)
 		}
 	}

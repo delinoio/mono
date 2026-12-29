@@ -22,10 +22,9 @@ type preparation struct {
 	archive  *archiveKey
 }
 
-// keyDerivation bounds the password key derivations of one process. Sign-in,
-// tickets and archives each need one, and it costs a CPU for a long time. Half
-// of the CPUs remain free for inference and other management calls. The zero
-// value is ready.
+// keyDerivation bounds one class of key derivations. Password actions and
+// authorized archives use separate pools so they cannot consume each other's
+// slots. Each pool leaves CPU time for inference and other management calls.
 type keyDerivation struct {
 	once  sync.Once
 	slots chan struct{}
@@ -36,13 +35,16 @@ type keyDerivation struct {
 // do waits for a free slot and runs work in it. It returns the error of ctx
 // without a call of work when ctx ends first.
 func (k *keyDerivation) do(ctx context.Context, work func()) error {
-	k.once.Do(func() { k.slots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2)) })
+	k.once.Do(func() { k.slots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/4)) })
 	select {
 	case k.slots <- struct{}{}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 	defer func() { <-k.slots }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if k.run != nil {
 		k.run(work)
 	} else {
@@ -54,6 +56,9 @@ func (k *keyDerivation) do(ctx context.Context, work func()) error {
 // preparePassword derives the password of login, accept or reset from a
 // snapshot of the state. It returns nil when there is nothing to derive.
 func (g *gateway) preparePassword(ctx context.Context, action string, raw json.RawMessage) (*identity.PasswordWork, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var work *identity.PasswordWork
 	if err := g.db.View(ctx, func(s *state) error {
 		work = s.Identity.PreparePassword(action, raw, time.Now().UTC())
@@ -64,7 +69,7 @@ func (g *gateway) preparePassword(ctx context.Context, action string, raw json.R
 	if work == nil {
 		return nil, nil
 	}
-	return work, g.kdf.do(ctx, work.Derive)
+	return work, g.passwordKDF.do(ctx, work.Derive)
 }
 
 // prepareArchive derives the archive key of backup.create or backup.restore. It
@@ -90,5 +95,5 @@ func (g *gateway) prepareArchive(ctx context.Context, caller *externalCaller, h 
 	if derived == nil {
 		return nil, nil
 	}
-	return derived, g.kdf.do(ctx, derived.derive)
+	return derived, g.archiveKDF.do(ctx, derived.derive)
 }

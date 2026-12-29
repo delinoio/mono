@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/oss-servers/gateway/catalog"
 	"github.com/delinoio/mono/oss-servers/gateway/config"
@@ -31,19 +32,31 @@ import (
 	"github.com/delinoio/mono/oss-servers/gateway/store"
 )
 
+type installationStore interface {
+	Close()
+	Ping(context.Context) error
+	View(context.Context, func(*state) error) error
+	Update(context.Context, func(*state) error) error
+	UpdateTx(context.Context, func(pgx.Tx, *state) error) error
+	LoadDocument(context.Context, string, string) (store.Document, bool, error)
+	SaveDocument(context.Context, string, store.Document) error
+}
+
 type gateway struct {
 	playgroundInfer http.HandlerFunc
 	allowInference  func(context.Context, string) (bool, error)
 	recordInference InferenceRecorder
 	// drain ends when the server starts to shut down. It is nil outside serve.
-	drain        context.Context
-	billing      []billingSource
-	db           *store.DB[state]
-	key          []byte
-	oidc         *identity.Verifier
-	kdf          keyDerivation
-	cloud        *hybrid.Client
-	stopAttempts int
+	drain                   context.Context
+	billing                 []billingSource
+	db                      installationStore
+	key                     []byte
+	oidc                    *identity.Verifier
+	passwordKDF, archiveKDF keyDerivation
+	passwordAttempts        passwordAttempts
+	trustedProxy            bool
+	cloud                   *hybrid.Client
+	stopAttempts            int
 	// auditLimit replaces maxUnboundedAudit in tests.
 	auditLimit int
 	reference  referenceData

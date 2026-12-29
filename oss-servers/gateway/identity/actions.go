@@ -115,7 +115,7 @@ func (s *State) invite(actor string, in input, now time.Time) (Ticket, error) {
 	if s.Accounts[in.Scope].ID != "" || !s.canGrant(actor, in.Scope, in.Role) {
 		return Ticket{}, ErrDenied
 	}
-	email := normalize(in.Email)
+	email := NormalizeEmail(in.Email)
 	if email == "" {
 		return Ticket{}, schema.New(ErrInvalid, "/Email", "This value must be one plain email address.", "Use a value such as person@example.org.")
 	}

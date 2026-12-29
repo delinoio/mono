@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"runtime"
 	"testing"
 	"time"
 
@@ -75,9 +76,9 @@ func executeAction(ctx context.Context, g *gateway, token, ws, action string, in
 
 // pauseDerivation holds the next key derivation of g until the returned
 // function is called. It must be set before any call that derives.
-func pauseDerivation(g *gateway) (entered <-chan struct{}, release func()) {
+func pauseDerivation(k *keyDerivation) (entered <-chan struct{}, release func()) {
 	in, out := make(chan struct{}, 1), make(chan struct{})
-	g.kdf.run = func(work func()) {
+	k.run = func(work func()) {
 		in <- struct{}{}
 		<-out
 		work()
@@ -87,9 +88,9 @@ func pauseDerivation(g *gateway) (entered <-chan struct{}, release func()) {
 
 // duringDerivation starts call, waits until it derives a key, runs change while
 // the derivation is paused and returns the error of call.
-func duringDerivation(t *testing.T, g *gateway, call func() error, change func()) error {
+func duringDerivation(t *testing.T, k *keyDerivation, call func() error, change func()) error {
 	t.Helper()
-	entered, release := pauseDerivation(g)
+	entered, release := pauseDerivation(k)
 	done := make(chan error, 1)
 	go func() { done <- call() }()
 	select {
@@ -113,7 +114,7 @@ func duringDerivation(t *testing.T, g *gateway, call func() error, change func()
 	}
 	release()
 	err := <-done
-	g.kdf.run = nil
+	k.run = nil
 	return err
 }
 
@@ -153,7 +154,7 @@ func TestPasswordChecksRunOutsideTheStateLock(t *testing.T) {
 				return n
 			}
 			var after int
-			err := duringDerivation(t, g, func() error {
+			err := duringDerivation(t, &g.passwordKDF, func() error {
 				_, err := executeAction(t.Context(), g, "", "", "login", map[string]string{"Email": "owner@example.test", "Password": fixturePassword})
 				return err
 			}, func() {
@@ -203,7 +204,7 @@ func TestTicketsAreCheckedAfterTheDerivation(t *testing.T) {
 			if err != nil || json.Unmarshal([]byte(out), &ticket) != nil {
 				t.Fatal("no ticket", err)
 			}
-			err = duringDerivation(t, g, func() error {
+			err = duringDerivation(t, &g.passwordKDF, func() error {
 				_, err := executeAction(t.Context(), g, "", "", action, map[string]string{"Token": ticket.Token, "Password": "another test password"})
 				return err
 			}, func() {
@@ -226,6 +227,9 @@ func TestKeyDerivationIsBounded(t *testing.T) {
 	var k keyDerivation
 	if err := k.do(t.Context(), func() {}); err != nil {
 		t.Fatal(err)
+	}
+	if got, want := cap(k.slots), max(1, runtime.GOMAXPROCS(0)/4); got != want {
+		t.Fatalf("derivation capacity %d, want %d", got, want)
 	}
 	for range cap(k.slots) {
 		k.slots <- struct{}{}
@@ -283,7 +287,7 @@ func TestArchiveKeysAreDerivedOutsideTheStateLock(t *testing.T) {
 		must(owner.Token, "", "organization.create", map[string]string{"Name": "Unrelated"}, nil)
 	}
 	// A caller who cannot run the action does not reach the derivation.
-	g.kdf.run = func(func()) { t.Error("derived for a refused caller") }
+	g.archiveKDF.run = func(func()) { t.Error("derived for a refused caller") }
 	for token, want := range map[string]connect.Code{"": connect.CodeUnauthenticated, viewer.Token: connect.CodePermissionDenied} {
 		for _, action := range []string{"backup.create", "backup.restore"} {
 			if err := call(token, action)(); connect.CodeOf(err) != want {
@@ -291,10 +295,10 @@ func TestArchiveKeysAreDerivedOutsideTheStateLock(t *testing.T) {
 			}
 		}
 	}
-	g.kdf.run = nil
+	g.archiveKDF.run = nil
 
 	var archive struct{ Archive []byte }
-	if err := duringDerivation(t, g, func() error {
+	if err := duringDerivation(t, &g.archiveKDF, func() error {
 		out, err := executeAction(t.Context(), g, admin.Token, ws, "backup.create", input)
 		if err == nil {
 			err = json.Unmarshal([]byte(out), &archive)
@@ -315,20 +319,20 @@ func TestArchiveKeysAreDerivedOutsideTheStateLock(t *testing.T) {
 	// The transaction checks the confirmation and the grant of the state after
 	// the derivation, not of the state before it.
 	preview()
-	if err := duringDerivation(t, g, call(admin.Token, "backup.restore"), func() {
+	if err := duringDerivation(t, &g.archiveKDF, call(admin.Token, "backup.restore"), func() {
 		must(owner.Token, ws, "policy.set", map[string]any{"Customer": "changed"}, nil)
 	}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatal("restored over a change that the preview did not show", err)
 	}
 	preview()
-	if err := duringDerivation(t, g, call(admin.Token, "backup.restore"), func() {
+	if err := duringDerivation(t, &g.archiveKDF, call(admin.Token, "backup.restore"), func() {
 		must(owner.Token, ws, "role.remove", map[string]string{"User": admin.Actor, "Scope": team}, nil)
 	}); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatal("restored for a caller without a grant", err)
 	}
 	must(owner.Token, ws, "role.bind", map[string]string{"User": admin.Actor, "Scope": team, "Role": "admin"}, nil)
 	preview()
-	if err := duringDerivation(t, g, call(admin.Token, "backup.restore"), unrelated); err != nil {
+	if err := duringDerivation(t, &g.archiveKDF, call(admin.Token, "backup.restore"), unrelated); err != nil {
 		t.Fatal("restore failed", err)
 	}
 }
