@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -71,13 +72,11 @@ func checkActionInput(action string, raw json.RawMessage, cause error) error {
 	if err != nil {
 		return located
 	}
-	var input struct {
-		Rules []struct{ Kind monitor.Kind }
-	}
-	if json.Unmarshal(raw, &input) != nil || index >= len(input.Rules) {
+	kind, ok := monitorRuleKind(raw, index)
+	if !ok {
 		return schema.New(cause, problem.Field, "This metric is not valid for this rule kind.", "")
 	}
-	switch kind := input.Rules[index].Kind; kind {
+	switch kind {
 	case monitor.Anomaly:
 		return schema.New(cause, problem.Field, "The metric of an anomaly rule must be requests, tokens, cost or error_rate.", "")
 	case monitor.PoolCapacity:
@@ -88,6 +87,70 @@ func checkActionInput(action string, raw json.RawMessage, cause error) error {
 		}
 		return located
 	}
+}
+
+func monitorRuleKind(raw json.RawMessage, index int) (monitor.Kind, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return "", false
+	}
+	var rulesRaw json.RawMessage
+	foundRules := false
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return "", false
+		}
+		name, ok := token.(string)
+		if !ok {
+			return "", false
+		}
+		var value json.RawMessage
+		if decoder.Decode(&value) != nil {
+			return "", false
+		}
+		if strings.EqualFold(name, "Rules") {
+			if foundRules {
+				return "", false
+			}
+			foundRules = true
+			rulesRaw = value
+		}
+	}
+	if !foundRules {
+		return "", false
+	}
+	var rules []json.RawMessage
+	if json.Unmarshal(rulesRaw, &rules) != nil || index < 0 || index >= len(rules) {
+		return "", false
+	}
+	ruleDecoder := json.NewDecoder(bytes.NewReader(rules[index]))
+	if token, err := ruleDecoder.Token(); err != nil || token != json.Delim('{') {
+		return "", false
+	}
+	var kind monitor.Kind
+	foundKind := false
+	for ruleDecoder.More() {
+		token, err := ruleDecoder.Token()
+		if err != nil {
+			return "", false
+		}
+		name, ok := token.(string)
+		if !ok {
+			return "", false
+		}
+		var value json.RawMessage
+		if ruleDecoder.Decode(&value) != nil {
+			return "", false
+		}
+		if strings.EqualFold(name, "Kind") {
+			if foundKind || json.Unmarshal(value, &kind) != nil {
+				return "", false
+			}
+			foundKind = true
+		}
+	}
+	return kind, foundKind
 }
 
 func (g *gateway) describe(raw json.RawMessage) (any, error) {

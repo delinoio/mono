@@ -615,4 +615,31 @@ func TestHostedMonitorFallbackMetricHintsMatchRuleKind(t *testing.T) {
 			t.Fatalf("metric hint guesses values without a rule kind: %s", inputErr.Message)
 		}
 	})
+	t.Run("case-equivalent rule keys", func(t *testing.T) {
+		raw := json.RawMessage(`{"Rules":[{"Name":"r","Kind":"anomaly","Metric":"historical","Threshold":"50"}],"rules":[{"Name":"r","Kind":"pool","Metric":"historical","Threshold":"50"}]}`)
+		for _, fallback := range []struct {
+			name string
+			call func() error
+		}{
+			{name: "denial", call: func() error {
+				return (externalCaller{subject: "subject"}).denial("monitor.configure", "w", raw)
+			}},
+			{name: "explain", call: func() error {
+				return explain("monitor.configure", raw, errDenied)
+			}},
+		} {
+			t.Run(fallback.name, func(t *testing.T) {
+				err := fallback.call()
+				var inputErr *schema.Error
+				if !errors.As(err, &inputErr) || inputErr.Field != "/Rules/0/Metric" {
+					t.Fatalf("unexpected metric fallback: %v", err)
+				}
+				for _, value := range []string{"requests", "depletion", "unavailable"} {
+					if strings.Contains(inputErr.Message, value) {
+						t.Errorf("ambiguous metric hint includes %q: %s", value, inputErr.Message)
+					}
+				}
+			})
+		}
+	})
 }
