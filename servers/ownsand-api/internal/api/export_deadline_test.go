@@ -3,9 +3,11 @@
 package api_test
 
 import (
-	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"connectrpc.com/connect"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
@@ -20,6 +22,9 @@ func TestExportAttemptDeadlineOnLiveChannel(t *testing.T) {
 	snapshotID, agent := exportingSnapshot(t, env, org)
 	first, channel := exportColumns(t, env, snapshotID)
 	prefix := attemptPrefixOf(org.ID, snapshotID, first)
+	if got := env.App.Service.PendingCommands(); got != 1 {
+		t.Fatalf("pending commands before expiry = %d, want the export command", got)
+	}
 
 	env.Clock.Advance(7*24*time.Hour - time.Second)
 	env.App.Control.RunExportVerifyOnce(t.Context())
@@ -53,6 +58,9 @@ func TestExportAttemptDeadlineOnLiveChannel(t *testing.T) {
 		t.Fatalf("export state after deadline = %s, want EXPORT_FAILED", got)
 	}
 	waitExportFailureLog(t, env, snapshotID, first, "attempt_deadline_exceeded")
+	if got := env.App.Service.PendingCommands(); got != 0 {
+		t.Errorf("pending commands after committed expiry = %d, want 0", got)
+	}
 	jobs := cleanupJobs(t, env)
 	if expiry, _ := gate.latestExpiry(); len(jobs) != 1 || jobs[prefix].Before(expiry) {
 		t.Fatalf("cleanup jobs = %v, want one job for %s with final sweep at or after %s", jobs, prefix, expiry)
@@ -63,17 +71,21 @@ func TestExportAttemptDeadlineOnLiveChannel(t *testing.T) {
 	if denied.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION || len(denied.GetPartUrls()) != 0 {
 		t.Fatalf("grant after expiry = %v, want FAILED_PRECONDITION without URLs", denied)
 	}
-	sendExportResult(agent, first, partsFor(grant))
-	testenv.Eventually(t, "stale export result logged", func() bool {
-		return slices.ContainsFunc(snapshotExportLogs(env, snapshotID, "export_result_stale"), func(record exportLog) bool {
-			return record.CommandID == first
-		})
-	})
-	if got := len(manifestHashes(t, env, snapshotID)); got != 0 {
-		t.Fatalf("late result stored %d parts", got)
+	_, err := org.OwnerClient.Snapshot.ExportSnapshot(t.Context(), connect.NewRequest(&ownsandv1.ExportSnapshotRequest{
+		OrganizationId: org.ID, SnapshotId: snapshotID,
+	}))
+	if connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("retry on the expired attempt's live channel = %v, want unavailable", err)
 	}
-
-	answerExports(agent)
+	if got := exportCommandIDs(agent); len(got) != 1 {
+		t.Fatalf("the expired channel received a retry command: %v", got)
+	}
+	select {
+	case <-agent.Closed():
+	case <-time.After(channelPollTimeout):
+		t.Fatal("retry did not close the expired attempt's channel")
+	}
+	reconnect(agent)
 	if got := exportSnapshotRPC(t, org.OwnerClient, org.ID, snapshotID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
 		t.Fatalf("retry state = %s, want EXPORTING", got)
 	}
@@ -81,9 +93,39 @@ func TestExportAttemptDeadlineOnLiveChannel(t *testing.T) {
 	if second == first {
 		t.Fatal("retry reused the expired command ID")
 	}
+	requestUploadURLs(agent, snapshotID, "retry-attempt")
+	retryGrant := waitGrant(agent, "retry-attempt")
+	if retryGrant.GetError() != nil || len(retryGrant.GetPartUrls()) != 2 {
+		t.Fatalf("grant on the replacement channel = %v", retryGrant)
+	}
+	retryPrefix := attemptPrefixOf(org.ID, snapshotID, second)
+	for _, part := range retryGrant.GetPartUrls() {
+		if !strings.Contains(part.GetUrl(), retryPrefix) {
+			t.Fatalf("retry grant does not address its attempt prefix: %v", part)
+		}
+	}
+
+	sendExportResult(agent, first, partsFor(grant))
+	agent.Heartbeat(100)
+	agent.WaitFor("heartbeat after the late result", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetHeartbeatAck().GetSequence() == 100
+	})
+	if !strings.Contains(env.Logs.String(), `"msg":"agent_command_result_unknown"`) {
+		t.Errorf("late export result did not encounter a released command record")
+	}
+	if got := len(manifestHashes(t, env, snapshotID)); got != 0 {
+		t.Fatalf("late result stored %d parts", got)
+	}
+	if got := env.App.Service.PendingCommands(); got != 1 {
+		t.Fatalf("pending commands after the late result = %d, want the retry command", got)
+	}
+	retryParts := partsFor(retryGrant)
+	gate.PutSized(retryPrefix+"1", retryParts[0].GetSizeBytes())
+	gate.PutSized(retryPrefix+"2", retryParts[1].GetSizeBytes())
+	sendExportResult(agent, second, retryParts)
 	waitExportState(t, org.OwnerClient, org.ID, snapshotID, ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED)
-	if command, retryChannel := exportColumns(t, env, snapshotID); command != second || retryChannel != channel || channel == "" {
-		t.Fatalf("completed retry has command %q and channel %q, want %q and %q", command, retryChannel, second, channel)
+	if command, retryChannel := exportColumns(t, env, snapshotID); command != second || retryChannel == channel || retryChannel == "" {
+		t.Fatalf("completed retry has command %q and channel %q, want %q on a replacement for %q", command, retryChannel, second, channel)
 	}
 	assertCleanupKeepsJobUntil(t, env, gate, prefix)
 	env.App.Control.RunExportVerifyOnce(t.Context())
@@ -168,5 +210,8 @@ func TestExportAttemptDeadlineRollsBackAfterDatabaseLeaseExpiry(t *testing.T) {
 	}
 	if logs := snapshotExportLogs(env, snapshotID, "export_failed"); len(logs) != 0 {
 		t.Fatalf("the rolled-back expiry logged a terminal outcome: %v", logs)
+	}
+	if got := env.App.Service.PendingCommands(); got != 1 {
+		t.Fatalf("pending commands after rolled-back expiry = %d, want the original command", got)
 	}
 }

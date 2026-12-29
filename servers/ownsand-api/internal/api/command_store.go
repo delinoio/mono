@@ -78,6 +78,17 @@ func (c *commandStore) remove(id string) {
 	c.mu.Unlock()
 }
 
+// removeExpiredExport forgets the export whose deadline failure committed.
+// A missing record may already have been consumed by the result handler.
+func (c *commandStore) removeExpiredExport(id, orgID, snapshotID, channelID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, ok := c.m[id]
+	if ok && p.info.kind == cmdExportSnapshot && p.info.orgID == orgID && p.info.snapshotID == snapshotID && p.info.channelID == channelID {
+		delete(c.m, id)
+	}
+}
+
 // releaseDelete frees only the active delete that belongs to id.
 // The caller holds c.mu.
 func (c *commandStore) releaseDelete(id string, info commandInfo) {

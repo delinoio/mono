@@ -558,6 +558,9 @@ const noAssignedImportReason = "no import of the snapshot is assigned to this ch
 
 func validID(id string) bool { return validateID("id", id) == nil }
 
+var errExpiredExportChannel = errors.New("the agent channel still owns a timed-out snapshot export")
+var errExportClaimEnded = errors.New("the export claim ended before dispatch")
+
 func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Request[ownsandv1.ExportSnapshotRequest]) (*connect.Response[ownsandv1.ExportSnapshotResponse], error) {
 	orgID, err := normalizeID("organization_id", req.Msg.GetOrganizationId())
 	if err != nil {
@@ -578,6 +581,7 @@ func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Reques
 	}
 	var sn *snapshotRow
 	var conn *hub.Conn
+	var expiredChannel *hub.Conn
 	var abandoned *snapshotExportOutcome
 	claimed := false
 	// Every attempt has its own command ID, which the row stores with the
@@ -614,6 +618,15 @@ func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Reques
 		if sn.pb.GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
 			return errPrecondition("only a ready snapshot can be exported")
 		}
+		if sn.exportTimedOut {
+			// Keep the expired attempt's channel fenced until it closes.
+			// An upload request on that channel may still be from the old
+			// command and carries only the snapshot ID.
+			if owner := h.Hub.Get(sn.exportOwnerDevice()); owner != nil && owner.ID == sn.exportChannelID {
+				expiredChannel = owner
+				return nil
+			}
+		}
 		conn, err = h.pickExportOwner(ctx, tx, sn)
 		if err != nil {
 			return err
@@ -644,12 +657,13 @@ func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Reques
 	if abandoned != nil {
 		abandoned.log(ctx, h.Logger)
 	}
+	if expiredChannel != nil {
+		h.Hub.CloseIfCurrent(expiredChannel, errExpiredExportChannel)
+		return nil, errUnavailable("the snapshot export channel must reconnect after the attempt timed out")
+	}
 	if claimed {
 		h.Logger.InfoContext(ctx, "export_started", slog.String("snapshot_id", sn.pb.GetSnapshotId()), slog.String("command_id", commandID), slog.String("channel_id", conn.ID))
-		if _, err := h.sendCommand(ctx, conn, commandInfo{kind: cmdExportSnapshot, orgID: orgID, snapshotID: sn.pb.GetSnapshotId()},
-			&ownsandv1.AgentCommand{CommandId: commandID, Command: &ownsandv1.AgentCommand_ExportSnapshot{ExportSnapshot: &ownsandv1.ExportSnapshotCommand{
-				SnapshotId: sn.pb.GetSnapshotId(), PartSizeBytes: h.SnapshotPartSizeBytes,
-			}}}); err != nil {
+		if err := h.sendClaimedExport(ctx, conn, orgID, snapshotID, commandID); err != nil {
 			// The send failed before the command was queued, often because
 			// the request context ended; the helper ends the attempt on a
 			// context that does not depend on it.
@@ -658,6 +672,30 @@ func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Reques
 		}
 	}
 	return connect.NewResponse(&ownsandv1.ExportSnapshotResponse{Snapshot: sn.pb}), nil
+}
+
+// sendClaimedExport checks the claim after registering its command. A deadline
+// can commit before registration, in which case a refused send drops the record.
+// If expiry commits after the check, the worker can find the registered command.
+func (s *Service) sendClaimedExport(ctx context.Context, conn *hub.Conn, orgID, snapshotID, commandID string) error {
+	info := commandInfo{kind: cmdExportSnapshot, orgID: orgID, snapshotID: snapshotID}
+	cmd := &ownsandv1.AgentCommand{CommandId: commandID, Command: &ownsandv1.AgentCommand_ExportSnapshot{ExportSnapshot: &ownsandv1.ExportSnapshotCommand{
+		SnapshotId: snapshotID, PartSizeBytes: s.SnapshotPartSizeBytes,
+	}}}
+	_, err := s.sendAgentCommand(ctx, conn, info, cmd, func(ctx context.Context, env *ownsandv1.AgentEnvelope) error {
+		var active bool
+		err := s.DB.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM snapshots WHERE snapshot_id = $1 AND organization_id = $2
+			AND export_command_id = $3 AND export_channel_id = $4 AND export_state = $5)`, snapshotID, orgID, commandID,
+			conn.ID, int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING)).Scan(&active)
+		if err != nil {
+			return err
+		}
+		if !active {
+			return errExportClaimEnded
+		}
+		return conn.Send(ctx, env)
+	})
+	return err
 }
 
 // pickExportOwner returns the live agent channel that runs a new export
