@@ -30,6 +30,7 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/version"
 	"github.com/delinoio/mono/go/ownsand"
 	"github.com/delinoio/mono/go/uuidv7"
+	"github.com/delinoio/mono/internal/backoff"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -177,15 +178,33 @@ func (s *Service) Identity(ctx context.Context) (*store.Identity, error) {
 
 func (s *Service) serve(ctx context.Context) {
 	slots := make(chan struct{}, 8)
+	retry := backoff.Backoff{Min: 5 * time.Millisecond, Max: time.Second}
+	var lastRetryLog time.Time
 	for {
 		c, err := s.listener.Accept()
 		if err != nil {
-			if ctx.Err() == nil {
-				s.logger.Error("desktop_listener_stopped", "error", err)
-				s.failed <- err
+			if ctx.Err() != nil {
+				return
 			}
-			return
+			if errors.Is(err, net.ErrClosed) {
+				s.logger.Error("desktop_listener_stopped", "error", err)
+				select {
+				case s.failed <- err:
+				default:
+				}
+				return
+			}
+			delay := retry.Next()
+			if !retry.AtMax() || time.Since(lastRetryLog) >= time.Second {
+				s.logger.Warn("desktop_listener_accept_retry", "error", err, "retry_after", delay)
+				lastRetryLog = time.Now()
+			}
+			if backoff.Sleep(ctx, delay) != nil {
+				return
+			}
+			continue
 		}
+		retry.Reset()
 		if !authorized(c, s.owner) {
 			c.Close()
 			continue
