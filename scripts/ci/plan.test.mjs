@@ -314,7 +314,7 @@ test("every shared fixture input selects tests", async (t) => {
 test("skill and rule changes select only their tooling tests", (t) => {
   const f = fixture(t);
   for (const path of [
-    ".agents/skills/batch-mode/SKILL.md",
+    ".agents/skills/example/SKILL.md",
     "AGENTS.md",
     "docs/repository-issue-tracker-contract.md",
     "scripts/ci/repository-rules.mjs",
