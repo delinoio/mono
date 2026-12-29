@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -95,6 +97,24 @@ func (c *Client) Disconnect() {
 	c.transport.CloseIdleConnections()
 }
 
+const maxResponseBytes = datapath.MaxFrameSize + (64 << 10)
+
+// IsResponseTooLarge reports whether Connect rejected a response at the
+// client's receive limit.
+func IsResponseTooLarge(err error) bool {
+	var rpcErr *connect.Error
+	if !errors.As(err, &rpcErr) || rpcErr.Code() != connect.CodeResourceExhausted || connect.IsWireError(rpcErr) {
+		return false
+	}
+	// Connect v1.21.1 uses the same code for other errors, including HTTP/2
+	// bandwidth limits. Match its receive and decompression limit messages
+	// until Connect exposes a distinct size-limit error.
+	limit := strconv.Itoa(maxResponseBytes)
+	message := rpcErr.Message()
+	return (strings.HasPrefix(message, "message size ") && strings.HasSuffix(message, " is larger than configured max "+limit)) ||
+		strings.HasPrefix(message, "message is larger than configured max "+limit+" - unable to determine message size:")
+}
+
 // New returns a client that dials with dial. A failure of dial reaches the
 // caller of a call as a *DialError, reachable with errors.As.
 func New(dial Dialer) *Client {
@@ -118,7 +138,7 @@ func New(dial Dialer) *Client {
 	hc := &http.Client{Transport: transport}
 	c.transport = transport
 	c.svc = ownsandv1connect.NewGuestServiceClient(hc, "http://ownsand-guest",
-		connect.WithReadMaxBytes(datapath.MaxFrameSize+(64<<10)),
+		connect.WithReadMaxBytes(maxResponseBytes),
 		connect.WithAcceptCompression("gzip", nil, nil),
 	)
 	return c
