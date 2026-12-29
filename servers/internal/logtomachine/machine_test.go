@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -110,6 +111,31 @@ func TestTokenFailureLogs(t *testing.T) {
 				t.Fatalf("expected sanitized failure, got token %q and error %v", token, err)
 			}
 			assertTokenFailureLog(t, logs, tc.kind, tc.status, srv.URL)
+		})
+	}
+}
+
+func TestShortTokenResponseBody(t *testing.T) {
+	for _, tc := range []struct {
+		kind          string
+		missingLength int
+	}{
+		{kind: "decode"},
+		{kind: "transport", missingLength: 20},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			logs := captureTokenLogs(t)
+			const partialJSON = `{"access_token":"fixture-access-token"`
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", strconv.Itoa(len(partialJSON)+tc.missingLength))
+				_, _ = io.WriteString(w, partialJSON)
+			}))
+			t.Cleanup(srv.Close)
+			m := New(srv.URL, fixtureID, fixtureSecret, fixtureResource, fixtureScope)
+			if _, err := m.Token(t.Context()); err == nil || err.Error() != "Logto client credentials grant failed" {
+				t.Fatalf("expected sanitized failure, got %v", err)
+			}
+			assertTokenFailureLog(t, logs, tc.kind, 0, srv.URL)
 		})
 	}
 }

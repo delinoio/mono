@@ -39,15 +39,19 @@ func tokenIOFailure(err error) tokenFailureKind {
 	return failureTransport
 }
 
-func tokenDecodeFailure(err error) tokenFailureKind {
-	switch err.(type) {
-	case *json.SyntaxError, *json.UnmarshalTypeError:
-		return failureDecode
+// grantBody records read errors separately from errors made by the decoder.
+// Both a truncated HTTP transfer and incomplete JSON can report UnexpectedEOF.
+type grantBody struct {
+	io.Reader
+	err error
+}
+
+func (b *grantBody) Read(p []byte) (int, error) {
+	n, err := b.Reader.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		b.err = err
 	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return failureDecode
-	}
-	return tokenIOFailure(err)
+	return n, err
 }
 
 // Client is safe for concurrent use. Construct it with New.
@@ -138,8 +142,12 @@ func (m *Client) fetch(ctx context.Context) (string, error) {
 		ExpiresIn   int64  `json:"expires_in"`
 		TokenType   string `json:"token_type"`
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&grant); err != nil {
-		return fail(tokenDecodeFailure(err), 0)
+	body := grantBody{Reader: io.LimitReader(res.Body, 1<<20)}
+	if err := json.NewDecoder(&body).Decode(&grant); err != nil {
+		if body.err != nil {
+			return fail(tokenIOFailure(body.err), 0)
+		}
+		return fail(failureDecode, 0)
 	}
 	if grant.AccessToken == "" || !strings.EqualFold(grant.TokenType, "Bearer") || grant.ExpiresIn <= 0 || grant.ExpiresIn > int64((1<<63-1)/time.Second) {
 		return fail(failureInvalidGrant, 0)
