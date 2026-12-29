@@ -61,11 +61,8 @@ func TestBackgroundResponseUsageAliases(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			body := []byte(`{"usage":{` + tc.fields + `}}`)
 			usage, ok := ParseResponseReport(body)
-			if !ok {
-				t.Fatal("usage parser rejected the fixture")
-			}
-			if got := CoversResponseUsage(body, usage, Usage{}, price); got != tc.covered {
-				t.Errorf("coverage = %t, want %t", got, tc.covered)
+			if got := ok && CoversResponseUsage(body, usage, Usage{}, price); got != tc.covered {
+				t.Errorf("coverage = %t, want %t (parsed=%t)", got, tc.covered, ok)
 			}
 		})
 	}
@@ -81,5 +78,41 @@ func TestBackgroundResponseChargeWithIncompleteCounts(t *testing.T) {
 		if ok != test.ok || ok && (u.ChargeUSD == "" || !u.Incomplete) {
 			t.Errorf("cost %s: usage=%+v, parsed=%t", test.cost, u, ok)
 		}
+	}
+}
+
+func TestBackgroundResponseCacheNormalization(t *testing.T) {
+	const split = `"input_tokens":1,"output_tokens":11,"cache_creation_input_tokens":6`
+	const included = `"input_tokens":7,"prompt_tokens":7,"output_tokens":11,"cache_creation_input_tokens":6,"input_tokens_details":{"cache_write_tokens":6}`
+	for _, tc := range []struct {
+		name, fields    string
+		writes, five, h int64
+		ok              bool
+	}{
+		{"absent lifetimes keep the default", split, 6, 6, 0, true},
+		{"explicit zero long leaves short remainder", split + `,"cache_creation":{"ephemeral_1h_input_tokens":0}`, 6, 6, 0, true},
+		{"explicit zero short leaves long remainder", split + `,"cache_creation":{"ephemeral_5m_input_tokens":0}`, 6, 0, 6, true},
+		{"complete split", split + `,"cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":4}`, 6, 2, 4, true},
+		{"two explicit zeroes disagree with aggregate", split + `,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}`, 0, 0, 0, false},
+		{"one lifetime exceeds aggregate", split + `,"cache_creation":{"ephemeral_1h_input_tokens":7}`, 0, 0, 0, false},
+		{"sum exceeds aggregate", split + `,"cache_creation":{"ephemeral_5m_input_tokens":3,"ephemeral_1h_input_tokens":4}`, 0, 0, 0, false},
+		{"malformed lifetime breakdown", split + `,"cache_creation":[]`, 0, 0, 0, false},
+		{"zero aggregate is distinct from absence", `"input_tokens":7,"output_tokens":11,"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}`, 0, 0, 0, true},
+		{"cache lifetime counts without aggregate", `"input_tokens":7,"output_tokens":11,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}`, 0, 0, 0, false},
+		{"equivalent inclusive aliases", included, 6, 0, 0, true},
+		{"equivalent inclusive aliases with a lifetime", included + `,"cache_creation":{"ephemeral_1h_input_tokens":6}`, 6, 0, 6, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			usage, ok := ParseResponseReport([]byte(`{"usage":{` + tc.fields + `}}`))
+			if ok != tc.ok || ok && (usage.Input != 7 || usage.CacheWrite != tc.writes || usage.CacheWrite5m != tc.five || usage.CacheWrite1h != tc.h) {
+				t.Errorf("usage=%+v, parsed=%t", usage, ok)
+			}
+		})
+	}
+
+	const charged = split + `,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0},"cost":"0.000035"`
+	usage, ok := ParseResponseReport([]byte(`{"usage":{` + charged + `}}`))
+	if !ok || !usage.Incomplete || usage.ChargeUSD != "0.000035" {
+		t.Errorf("authoritative usage=%+v, parsed=%t", usage, ok)
 	}
 }

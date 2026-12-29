@@ -54,6 +54,10 @@ func usageFields(root object) object {
 // Parse reads a native usage summary, including the final summary in a
 // Responses stream. It deliberately never infers usage from response text.
 func Parse(body []byte) (Usage, bool) {
+	return parseUsage(body, false)
+}
+
+func parseUsage(body []byte, backgroundResponse bool) (Usage, bool) {
 	root := usageObject(body)
 	// Anthropic starts with provisional counts. Only a merged summary
 	// can account for subsequent cumulative output deltas.
@@ -129,7 +133,11 @@ func Parse(body []byte) (Usage, bool) {
 		}
 		u.Output += u.Reasoning
 	}
-	if data["cache_read_input_tokens"] != nil || data["cache_creation_input_tokens"] != nil {
+	if backgroundResponse {
+		if !normalizeResponseCache(data, &u) {
+			return Usage{}, false
+		}
+	} else if data["cache_read_input_tokens"] != nil || data["cache_creation_input_tokens"] != nil {
 		u.Cached = count(data, "cache_read_input_tokens")
 		created := count(data, "cache_creation_input_tokens")
 		if math.MaxInt64-u.Cached-u.Input < created {

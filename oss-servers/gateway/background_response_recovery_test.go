@@ -24,6 +24,7 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 		"interim create report", "interim retrieval report", "interim cancellation report", "ambiguous retrieval report",
 		"terminal omits output", "terminal omits input", "terminal total differs", "terminal explicit zero", "terminal reported charge",
 		"overlapping incomplete report", "terminal omits reasoning", "conflicting cache writes", "conflicting cache writes with charge",
+		"conflicting cache lifetimes", "equivalent included cache writes",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
@@ -107,10 +108,21 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 						case "conflicting cache writes with charge":
 							io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"output_tokens":11,"input_tokens_details":{"cache_write_tokens":0,"cache_creation_input_tokens":6},"total_tokens":18,"cost":"0.000047"}}`)
 							return
+						case "conflicting cache lifetimes":
+							io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":1,"output_tokens":11,"cache_creation_input_tokens":6,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0},"total_tokens":18}}`)
+							return
 						}
 					}
 					if scenario == "conflicting cache writes" || scenario == "conflicting cache writes with charge" {
 						io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"output_tokens":11,"input_tokens_details":{"cache_write_tokens":6,"cache_creation_input_tokens":6},"total_tokens":18}}`)
+						return
+					}
+					if scenario == "conflicting cache lifetimes" {
+						io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":1,"output_tokens":11,"cache_creation_input_tokens":6,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":6},"total_tokens":18}}`)
+						return
+					}
+					if scenario == "equivalent included cache writes" {
+						io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"prompt_tokens":7,"output_tokens":11,"cache_creation_input_tokens":6,"input_tokens_details":{"cache_write_tokens":6}}}`)
 						return
 					}
 					if scenario == "terminal omits reasoning" && finalReport.Load() {
@@ -150,8 +162,10 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 				switch scenario {
 				case "terminal omits reasoning":
 					detail = `,"ReasoningUSD":"0.000003"`
-				case "conflicting cache writes", "conflicting cache writes with charge":
+				case "conflicting cache writes", "conflicting cache writes with charge", "equivalent included cache writes":
 					detail = `,"CacheWriteUSD":"0.000004"`
+				case "conflicting cache lifetimes":
+					detail = `,"CacheWriteUSD":"0.000001"`
 				}
 				_, err := g.configure(s, owner.Actor, owner.Workspace, "alias.set", []byte(fmt.Sprintf(`{"Name":"default","Routes":[{"Provider":"loop","Model":"fixture","Context":100000,"Features":["streaming","images"],"InputUSD":%q,"OutputUSD":"0.000002","ImageUSD":"0.000100"%s}]}`, price, detail)), time.Now())
 				return err
@@ -349,7 +363,7 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 				if read.Code != http.StatusOK {
 					t.Fatalf("report status %d: %s", read.Code, read.Body)
 				}
-			case "terminal omits output", "terminal omits input", "terminal total differs", "terminal omits reasoning", "conflicting cache writes":
+			case "terminal omits output", "terminal omits input", "terminal total differs", "terminal omits reasoning", "conflicting cache writes", "conflicting cache lifetimes":
 				if scenario != "terminal omits output" {
 					call(http.MethodGet, path, "", "", http.StatusOK)
 				}
@@ -364,14 +378,16 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 					want = 31
 				case "conflicting cache writes":
 					want = 47
+				case "conflicting cache lifetimes":
+					want = 35
 				}
 				finalReport.Store(true)
 				call(http.MethodGet, path, "", "", http.StatusOK)
-			case "terminal explicit zero", "terminal reported charge", "conflicting cache writes with charge":
+			case "terminal explicit zero", "terminal reported charge", "conflicting cache writes with charge", "equivalent included cache writes":
 				switch scenario {
 				case "terminal explicit zero":
 					want = 7
-				case "conflicting cache writes with charge":
+				case "conflicting cache writes with charge", "equivalent included cache writes":
 					want = 47
 				}
 				call(http.MethodGet, path, "", "", http.StatusOK)
