@@ -370,7 +370,6 @@ deploy_static_sites() {
       echo "::error::$output of $name was not built; run build-static-sites first."
       exit 1
     fi
-    check_plan
     if [[ "$project" == "console" ]]; then
       if ! health_status="$(curl \
         --fail --silent --show-error \
@@ -383,6 +382,7 @@ deploy_static_sites() {
       fi
     fi
     result="$RUNNER_TEMP/wrangler-$project.ndjson"
+    check_plan
     WRANGLER_OUTPUT_FILE_PATH="$result" pnpm exec wrangler pages deploy "$output" \
       --project-name "$project" --branch main --commit-hash "$SHA" \
       --commit-message "$name@$version" < /dev/null

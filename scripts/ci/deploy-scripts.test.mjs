@@ -4432,8 +4432,8 @@ test(
     });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.deepEqual(result.calls, [
-      "guard ",
       "curl --fail --silent --show-error --connect-timeout 5 --max-time 10 --write-out %{http_code} --output /dev/null https://sandcrew.api.delino.io/healthz",
+      "guard ",
       "pnpm exec wrangler pages deploy ./apps/console/dist --project-name console --branch main --commit-hash aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --commit-message @apps/console@0.1.8",
       `provider pages-id ${join(result.dir, "wrangler-console.ndjson")}`,
       "provider wait-pages console pages-console",
@@ -4461,9 +4461,35 @@ test(
     assert.equal(result.status, 1);
     assert.match(result.stdout, /SandCrew control plane health check failed/);
     assert.deepEqual(result.calls, [
-      "guard ",
       "curl --fail --silent --show-error --connect-timeout 5 --max-time 10 --write-out %{http_code} --output /dev/null https://sandcrew.api.delino.io/healthz",
     ]);
+    assert.equal(result.summary, "## Static sites\n");
+  },
+);
+
+test(
+  "targets block a Console upload when the plan becomes stale during the SandCrew health check",
+  { skip },
+  (t) => {
+    const result = runTargets(t, "static-sites", {
+      curlBody: 'touch "$STUB_DIR/withdrawn"\nprintf 200',
+      env: {
+        SITES: JSON.stringify([
+          {
+            name: "@apps/console",
+            version: "0.1.8",
+            project: "console",
+            output: "apps/console/dist",
+          },
+        ]),
+      },
+    });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /The plan is stale/);
+    assert.deepEqual(
+      result.calls.map((call) => call.split(" ")[0]),
+      ["curl", "guard"],
+    );
     assert.equal(result.summary, "## Static sites\n");
   },
 );
