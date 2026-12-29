@@ -3,11 +3,13 @@
 package login
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -320,11 +323,12 @@ func TestRemove(t *testing.T) {
 // issuer rotates refresh tokens as Logto does. A spent token ends the grant.
 type issuer struct {
 	*httptest.Server
-	mu        sync.Mutex
-	current   int
-	refreshes int
-	revoked   bool
-	delay     time.Duration
+	mu          sync.Mutex
+	current     int
+	refreshes   int
+	revoked     bool
+	delay       time.Duration
+	beforeReply func()
 }
 
 func newIssuer(t *testing.T) *issuer {
@@ -345,6 +349,9 @@ func newIssuer(t *testing.T) *issuer {
 		}
 		f.current++
 		f.refreshes++
+		if f.beforeReply != nil {
+			f.beforeReply()
+		}
 		fmt.Fprintf(w, `{"access_token":"access-%d","refresh_token":"refresh-%d","expires_in":3600}`, f.current, f.current)
 	}))
 	t.Cleanup(f.Close)
@@ -478,6 +485,120 @@ func TestCanceledCallerKeepsRotatedToken(t *testing.T) {
 	_, _ = Resolve(ctx, Request{Kind: Cloud})
 	if c := resolve(t, Request{Kind: Cloud}); c.Token != "access-1" || f.refreshes != 1 {
 		t.Fatalf("rotation lost: %+v after %d refreshes", c, f.refreshes)
+	}
+}
+
+func TestInterruptedRefreshPersistsRotation(t *testing.T) {
+	const childSignal = "DELINO_GATEWAY_LOGIN_TEST_SIGNAL"
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		if os.Getenv(childSignal) == sig.String() {
+			if c, err := Resolve(t.Context(), Request{Kind: Cloud}); !errors.Is(err, context.Canceled) || c.Token != "" {
+				t.Fatalf("Resolve should return cancellation without a connection: %v", err)
+			}
+			fmt.Println("refresh canceled")
+			// Once Resolve returns, the default signal action should apply again.
+			process, err := os.FindProcess(os.Getpid())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := process.Signal(sig); err != nil {
+				t.Fatal(err)
+			}
+			<-t.Context().Done()
+			return
+		}
+		if runtime.GOOS == "windows" {
+			t.Skip("subprocess signal delivery requires Unix")
+		}
+		t.Run(sig.String(), func(t *testing.T) {
+			s := setup(t, File)
+			f := newIssuer(t)
+			started, reply := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(reply) })
+			defer release()
+			f.mu.Lock()
+			f.beforeReply = func() {
+				close(started)
+				<-reply
+			}
+			f.mu.Unlock()
+			l, secret := f.login()
+			save(t, s, l, secret)
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, executable, "-test.run=^TestInterruptedRefreshPersistsRotation$")
+			cmd.Env = append(os.Environ(), childSignal+"="+sig.String(), "GOCOVERDIR="+os.TempDir())
+			var output bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &output, &output
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait() }()
+			select {
+			case <-started:
+			case err := <-done:
+				t.Fatalf("child exited before refreshing: %v\n%s", err, &output)
+			case <-ctx.Done():
+				t.Fatal("child did not start the refresh")
+			}
+			if err := cmd.Process.Signal(sig); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("child exited while the refresh was in progress: %v\n%s", err, &output)
+			case <-time.After(100 * time.Millisecond):
+				release()
+			}
+			err = <-done
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != sig || !strings.Contains(output.String(), "refresh canceled\n") {
+				t.Fatalf("child did not cancel Resolve and restore signal handling: %v\n%s", err, &output)
+			}
+			x, err := s.read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r := x.Logins[l.key()]; r.Secret == nil || r.Secret.RefreshToken != "refresh-1" {
+				t.Fatal("rotated refresh token was not saved")
+			}
+		})
+	}
+}
+
+func TestRefreshWriteFailureReturnsAccessToken(t *testing.T) {
+	s := setup(t, File)
+	f := newIssuer(t)
+	l, secret := f.login()
+	save(t, s, l, secret)
+	f.mu.Lock()
+	f.beforeReply = func() {
+		// Block the replacement after the refresh reads the index under lock.
+		if err := os.Rename(s.Path(), s.Path()+".old"); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := os.Mkdir(s.Path(), 0o700); err != nil {
+			t.Error(err)
+		}
+	}
+	f.mu.Unlock()
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	c, err := Resolve(t.Context(), Request{Kind: Cloud})
+	if err != nil || c.Token != "access-1" || c.Renews {
+		t.Fatalf("Resolve should return an access token usable for this command: %v", err)
+	}
+	if warning := logs.String(); !strings.Contains(warning, "level=WARN") || !strings.Contains(warning, "cloud login --save") ||
+		strings.Contains(warning, "access-") || strings.Contains(warning, "refresh-") {
+		t.Fatal("expected a sign-in warning without credentials")
 	}
 }
 

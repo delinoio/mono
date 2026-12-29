@@ -9,7 +9,9 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/delinoio/mono/internal/logto"
@@ -199,7 +201,7 @@ func (l Login) logto() logto.Config {
 // revoke the whole grant when a spent one returns. The lock therefore covers
 // the reload, the exchange and the write, so exactly one process spends each
 // refresh token and all others adopt its result.
-func (s *Store) refresh(ctx context.Context, l Login) (record, savedSecret, error) {
+func (s *Store) refresh(ctx context.Context, l Login) (updated record, resolved savedSecret, refreshErr error) {
 	unlock, err := s.lock(ctx)
 	if err != nil {
 		return record{}, savedSecret{}, err
@@ -217,7 +219,20 @@ func (s *Store) refresh(ctx context.Context, l Login) (record, savedSecret, erro
 	if err != nil || secret.refreshBlocked || !secret.refreshDue(time.Now()) {
 		return r, secret, err
 	}
-	// A canceled caller must not lose the only copy of the rotated token.
+	// Finish saving any rotation even for commands that normally exit on a
+	// signal. Stop listening before checking for an interrupt so no later
+	// signal can enter this channel after the check.
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM)
+	defer func() {
+		signal.Stop(interrupt)
+		select {
+		case <-interrupt:
+			updated, resolved, refreshErr = record{}, savedSecret{}, context.Canceled
+		default:
+		}
+	}()
+	// The request also outlives cancellation of the caller's context.
 	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTimeout)
 	defer cancel()
 	token, err := r.logto().Refresh(call, secret.RefreshToken)
@@ -232,9 +247,9 @@ func (s *Store) refresh(ctx context.Context, l Login) (record, savedSecret, erro
 	previousStorage := r.secretStorage()
 	storage, err := s.put(x, r.Login, secret.Secret, previousStorage)
 	if err != nil {
-		return record{}, savedSecret{}, err
-	}
-	if storage != previousStorage {
+		slog.Warn("could not save the refreshed Cloud login. Run delino-gateway cloud login --save to renew it", "path", s.Path())
+		secret.RefreshToken = ""
+	} else if storage != previousStorage {
 		slog.Warn("the OS keychain refused the refreshed login. It is now in a file that only your user can read", "path", s.Path())
 	}
 	return r, secret, nil
