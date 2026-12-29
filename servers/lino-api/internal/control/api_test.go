@@ -239,6 +239,91 @@ func TestLeaseRecoveryAndConcurrentEdits(t *testing.T) {
 	}
 }
 
+func TestSendMessageFullQueue(t *testing.T) {
+	s := store{database(t)}
+	c := client(t, s.pool)
+	ctx := t.Context()
+	const owner = "alice"
+	firstRequest := &v1.SendMessageRequest{RequestId: id(t), Text: "first message"}
+	first, err := c.SendMessage(ctx, auth(owner, firstRequest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.update(ctx, owner, func(state *assistant.State) error {
+		for range 63 {
+			if _, err := state.SendMessage(id(t), "waiting message", nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := c.GetHome(ctx, auth(owner, &v1.GetHomeRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Msg.PendingCount != 64 || len(before.Msg.Messages) != 64 {
+		t.Fatalf("expected 64 waiting messages, got %d turns and %d messages", before.Msg.PendingCount, len(before.Msg.Messages))
+	}
+
+	overflow := &v1.SendMessageRequest{RequestId: id(t), Text: "overflow message"}
+	_, err = c.SendMessage(ctx, auth(owner, overflow))
+	var rpcErr *connect.Error
+	if !errors.As(err, &rpcErr) || rpcErr.Code() != connect.CodeResourceExhausted || len(rpcErr.Details()) != 0 {
+		t.Errorf("expected resource_exhausted without rate-limit details, got %v", err)
+	}
+	again, err := c.SendMessage(ctx, auth(owner, firstRequest))
+	if err != nil || !proto.Equal(first.Msg, again.Msg) {
+		t.Errorf("replay changed receipt: %v %v %v", first, again, err)
+	}
+	conflict := &v1.SendMessageRequest{RequestId: firstRequest.RequestId, Text: "different message"}
+	if _, err = c.SendMessage(ctx, auth(owner, conflict)); connect.CodeOf(err) != connect.CodeAlreadyExists {
+		t.Errorf("expected already_exists for different content, got %v", err)
+	}
+	after, err := c.GetHome(ctx, auth(owner, &v1.GetHomeRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !proto.Equal(before.Msg, after.Msg) {
+		t.Error("send attempts changed the full queue or its messages")
+	}
+	var received bool
+	err = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM message_receipts WHERE owner_id=$1 AND request_id=$2)`,
+		owner, overflow.RequestId).Scan(&received)
+	if err != nil || received {
+		t.Errorf("overflow request receipt exists: %t, query error: %v", received, err)
+	}
+}
+
+func TestUpdateTaskDisallowedAction(t *testing.T) {
+	s := store{database(t)}
+	c := client(t, s.pool)
+	ctx := t.Context()
+	activeID, completedID := id(t), id(t)
+	if err := s.update(ctx, "alice", func(state *assistant.State) error {
+		state.Tasks = []assistant.Task{{ID: activeID, Status: "active"}, {ID: completedID, Status: "completed"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name   string
+		taskID string
+		action v1.TaskAction
+	}{
+		{"resume active task", activeID, v1.TaskAction_TASK_ACTION_RESUME},
+		{"pause completed task", completedID, v1.TaskAction_TASK_ACTION_PAUSE},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := &v1.UpdateTaskRequest{TaskId: tt.taskID, Action: tt.action}
+			if _, err := c.UpdateTask(t.Context(), auth("alice", req)); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+				t.Fatalf("expected failed_precondition, got %v", err)
+			}
+		})
+	}
+}
+
 func TestTaskAndBriefing(t *testing.T) {
 	s := store{database(t)}
 	c := client(t, s.pool)
