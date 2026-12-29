@@ -46,14 +46,17 @@ npm install @delino/byoa-tauri @delino/byoa-react
 
 `tauri_plugin_byoa::init` recebe uma função que retorna uma `Policy`. O plugin chama essa função a cada nova conexão, para que ela possa usar o estado atual do seu aplicativo.
 
-| Método                    | Efeito                                                                                                                                                        | Sem ele                                                                           |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `allow_directory(path)`   | Permite execuções nesse diretório e em seus subdiretórios. O caminho deve ser absoluto e o diretório deve existir. Você pode chamar esse método várias vezes. | Nenhuma execução pode ser iniciada. O usuário ainda pode ver os agentes e entrar. |
-| `allow_auto_approve()`    | Permite execuções em que o agente age sem pedir confirmação.                                                                                                  | Uma execução desse tipo falha com `AUTO_APPROVE_NOT_ALLOWED`.                     |
-| `command_path(path)`      | Usa este executável do `byoa`. O caminho deve ser absoluto. Nenhuma outra busca é feita.                                                                      | O plugin [procura o `byoa`](#search).                                             |
-| `agent_path(agent, path)` | Usa este executável para um agente específico. `agent` pode ser `Agent::Codex`, `ClaudeCode`, `Grok`, `Antigravity` ou `OpenCode`.                            | O `byoa` [procura o agente](/pt-BR/guide/byoa/agents#search).                     |
+| Método                           | Efeito                                                                                                                                                            | Sem ele                                                                           |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `allow_directory(path)`          | Permite execuções nesse diretório e em seus subdiretórios. O caminho deve ser absoluto e o diretório deve existir. Você pode chamar esse método várias vezes.     | Nenhuma execução pode ser iniciada. O usuário ainda pode ver os agentes e entrar. |
+| `allow_auto_approve()`           | Permite execuções em que o agente age sem pedir confirmação.                                                                                                      | Uma execução desse tipo falha com `AUTO_APPROVE_NOT_ALLOWED`.                     |
+| `allow_codex_persistent_rules()` | Permite que os usuários aprovem prefixos de comandos de forma permanente para todas as sessões e projetos do Codex, inclusive comandos com argumentos adicionais. | Somente aprovações temporárias do Codex são oferecidas.                           |
+| `command_path(path)`             | Usa este executável do `byoa`. O caminho deve ser absoluto. Nenhuma outra busca é feita.                                                                          | O plugin [procura o `byoa`](#search).                                             |
+| `agent_path(agent, path)`        | Usa este executável para um agente específico. `agent` pode ser `Agent::Codex`, `ClaudeCode`, `Grok`, `Antigravity` ou `OpenCode`.                                | O `byoa` [procura o agente](/pt-BR/guide/byoa/agents#search).                     |
 
 **Aviso:** Um diretório permitido não é um sandbox. Ele limita apenas onde uma execução pode começar. O agente pode acessar todos os arquivos aos quais o usuário tem acesso.
+
+Para usar `allow_codex_persistent_rules()`, distribua uma versão do `byoa` compatível com `--allow-codex-persistent-rules`.
 
 ### Deixe o usuário selecionar o diretório
 

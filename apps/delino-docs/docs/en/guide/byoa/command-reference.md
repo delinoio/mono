@@ -1,6 +1,6 @@
 # Command reference
 
-This page lists the commands, flags, exit codes and environment variables of `byoa` 0.2.6. For the usual tasks, see [Command line](/guide/byoa/command-line).
+This page lists the commands, flags, exit codes and environment variables of `byoa`. For the usual tasks, see [Command line](/guide/byoa/command-line).
 
 `byoa <command> --help` prints the flags of a command. Flags can be before or after the arguments. `--flag value` and `--flag=value` mean the same. After `--`, everything is an argument.
 
@@ -59,16 +59,19 @@ byoa run [flags] <prompt>
 
 Runs one turn. The answer goes to stdout, and everything else goes to stderr. Several arguments become one prompt, with spaces between them. With `-` as the prompt, the command reads stdin to its end.
 
-| Flag             | Default               | Purpose                                          |
-| ---------------- | --------------------- | ------------------------------------------------ |
-| `--agent`        | `codex`               | The agent.                                       |
-| `--dir`          | The current directory | The working directory. The path can be relative. |
-| `--model`        | The agent's default   | The agent's name for the model.                  |
-| `--session`      | A new session         | Continues the session with this ID.              |
-| `--auto-approve` | Off                   | Lets the agent act without asking.               |
-| `--no-color`     | Off                   | Prints no colors.                                |
+| Flag                             | Default               | Purpose                                          |
+| -------------------------------- | --------------------- | ------------------------------------------------ |
+| `--agent`                        | `codex`               | The agent.                                       |
+| `--dir`                          | The current directory | The working directory. The path can be relative. |
+| `--model`                        | The agent's default   | The agent's name for the model.                  |
+| `--session`                      | A new session         | Continues the session with this ID.              |
+| `--auto-approve`                 | Off                   | Lets the agent act without asking.               |
+| `--allow-codex-persistent-rules` | Off                   | Offers persistent Codex command approvals.       |
+| `--no-color`                     | Off                   | Prints no colors.                                |
 
 `byoa` asks for permission only when stdin and stderr are terminals and stdin does not hold the prompt. Otherwise, it rejects the request. If the agent offers no option to reject it, `byoa` stops the run with an error.
+
+With `--allow-codex-persistent-rules`, you can approve the full command prefix shown in the option. Codex saves the approval permanently for all its sessions and projects, including matching commands with extra arguments.
 
 `byoa` removes control characters from an agent's text before printing it. When a description has several lines, each line after the first starts with `|`.
 
@@ -80,11 +83,12 @@ byoa serve --stdio [flags]
 
 Serves the [protocol](/guide/byoa/protocol) to an application on stdin and stdout, until stdin closes.
 
-| Flag                      | Default                 | Purpose                                                                                                                |
-| ------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `--stdio`                 | Required                | Uses stdin and stdout.                                                                                                 |
-| `--allow-dir <directory>` | None. No run can start. | Allows runs in this directory and its subdirectories. The path must be absolute. Repeat the flag for more directories. |
-| `--allow-auto-approve`    | Off                     | Allows runs that act without asking.                                                                                   |
+| Flag                             | Default                 | Purpose                                                                                                                |
+| -------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `--stdio`                        | Required                | Uses stdin and stdout.                                                                                                 |
+| `--allow-dir <directory>`        | None. No run can start. | Allows runs in this directory and its subdirectories. The path must be absolute. Repeat the flag for more directories. |
+| `--allow-auto-approve`           | Off                     | Allows runs that act without asking.                                                                                   |
+| `--allow-codex-persistent-rules` | Off                     | Lets users approve Codex command prefixes permanently.                                                                 |
 
 ## byoa version
 

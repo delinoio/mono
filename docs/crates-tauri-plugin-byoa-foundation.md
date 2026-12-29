@@ -31,7 +31,8 @@ tauri::Builder::default().plugin(tauri_plugin_byoa::init(|app| {
 ```
 
 - `init` gets a function that returns the `Policy` of a new connection. The function runs for each connection, so the application can return the directory that the user opened last. A changed policy does not affect an open connection. The application closes the connection and connects again.
-- `Policy::new()` permits no run. `allow_directory`, `allow_auto_approve`, `command_path` and `agent_path` extend it. They become the [arguments of `byoa serve`](cmds-byoa-foundation.md#commands).
+- `Policy::new()` permits no run. `allow_directory`, `allow_auto_approve`, `allow_codex_persistent_rules`, `command_path` and `agent_path` extend it. They become the [arguments of `byoa serve`](cmds-byoa-foundation.md#commands).
+- `allow_codex_persistent_rules()` lets users approve Codex command prefixes permanently across all Codex sessions and projects, including commands with extra arguments. The application must use a `byoa` release that supports the flag before enabling this method.
 - The [application developer installs `byoa` and the agents](project-byoa.md#installation). `command_path` selects the installed `byoa`, and `agent_path` selects the executable of an agent.
 - The search for `byoa` has this order: `command_path`, `PATH`, and the known installation directories. A selected path has no fallback. A relative `PATH` entry is ignored.
 - Each connection has its own `byoa` process and belongs to the webview that opened it. Another webview cannot use it.

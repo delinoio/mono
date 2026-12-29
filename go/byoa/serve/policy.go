@@ -15,8 +15,9 @@ import (
 // Policy is what the host application permits. No protocol message can change
 // it.
 type Policy struct {
-	directories []permittedDirectory
-	autoApprove bool
+	directories               []permittedDirectory
+	autoApprove               bool
+	allowCodexPersistentRules bool
 }
 
 type permittedDirectory struct {
@@ -36,6 +37,13 @@ func NewPolicy(directories []string, autoApprove bool) (Policy, error) {
 		policy.directories = append(policy.directories, permittedDirectory{configured: directory, resolved: resolved})
 	}
 	return policy, nil
+}
+
+// AllowCodexPersistentRules permits interactive Codex approvals to save
+// command prefixes in the user's rules.
+func (p Policy) AllowCodexPersistentRules() Policy {
+	p.allowCodexPersistentRules = true
+	return p
 }
 
 func resolveDirectory(path string) (string, error) {
@@ -61,6 +69,7 @@ func (p Policy) request(message *byoav1.StartRunRequest) (agent.RunRequest, erro
 	}
 	request := agent.RunRequest{
 		Prompt: message.GetPrompt(), SessionID: message.GetSessionId(), Model: message.GetModel(),
+		AllowCodexPersistentRules: p.allowCodexPersistentRules,
 	}
 	if strings.TrimSpace(request.Prompt) == "" {
 		return invalid("the prompt is empty")

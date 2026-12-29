@@ -94,7 +94,8 @@ All components use Apache-2.0.
 
 - The Tauri application starts `byoa serve --stdio` as a child process. BYOA opens no network port.
 - The web content of the application is less trusted than its Rust code. The web content cannot select the executable, its arguments or its environment.
-- The Rust code sets the policy of the process with command arguments: `--allow-dir <path>` for each permitted directory tree and `--allow-auto-approve`. `byoa` enforces this policy for every run. No protocol message can change it.
+- The Rust code sets the policy of the process with command arguments: `--allow-dir <path>` for each permitted directory tree, `--allow-auto-approve` to permit automatic approval, and `--allow-codex-persistent-rules` to let users approve persistent Codex rules. `byoa` enforces this policy for every run. No protocol message can change it.
+- Persistent Codex rules are off by default. When the host opts in and the user selects a rule, Codex saves the approved command prefix in its user rules, where it can apply across sessions and projects. BYOA leaves previously saved rules in place.
 - With no permitted directory, `byoa` rejects the working directory of a run without accessing the filesystem. On Windows, `byoa` also skips filesystem access for a requested UNC or device path on a volume absent from the policy. See the [directory checks](protos-byoa-contract.md#runs).
 - `--allow-dir` limits where a run can start. It is not a sandbox: the agent can access what the permissions of the user and the agent allow.
 - When stdin closes, `byoa` cancels its runs and logins, stops the agent processes that it started and exits. This also covers a crash of the application.

@@ -186,6 +186,7 @@ func (a *app) serve(ctx context.Context, arguments []string) error {
 	var allowed directories
 	set.Var(&allowed, "allow-dir", "permit runs in this `directory` and its subdirectories; can be repeated")
 	autoApprove := set.Bool("allow-auto-approve", false, "permit runs that act without asking")
+	persistentRules := set.Bool("allow-codex-persistent-rules", false, "offer approvals that save rules for all Codex sessions and projects")
 	a.logLevel = slog.LevelInfo
 	// The help shows the default of this command, not the one of the others.
 	set.Lookup("log-level").DefValue = a.logLevel.String()
@@ -199,6 +200,9 @@ func (a *app) serve(ctx context.Context, arguments []string) error {
 	policy, err := serve.NewPolicy(allowed, *autoApprove)
 	if err != nil {
 		return err
+	}
+	if *persistentRules {
+		policy = policy.AllowCodexPersistentRules()
 	}
 	// By default, a write to a closed stdout ends a Go program at once. After a
 	// crash of the application, byoa must first stop its agents. Notify makes
@@ -233,6 +237,7 @@ func (a *app) runTurn(ctx context.Context, arguments []string) error {
 	model := set.String("model", "", "the `model` to use (default: the agent's default)")
 	sessionID := set.String("session", "", "continue the session with this `ID`")
 	autoApprove := set.Bool("auto-approve", false, "let the agent act without asking")
+	persistentRules := set.Bool("allow-codex-persistent-rules", false, "offer approvals that save rules for all Codex sessions and projects")
 	set.BoolVar(&a.noColor, "no-color", os.Getenv("NO_COLOR") != "", "disable color (also: NO_COLOR)")
 	positional, err := a.parse(set, arguments)
 	if err != nil {
@@ -276,6 +281,7 @@ func (a *app) runTurn(ctx context.Context, arguments []string) error {
 	}
 	return a.execute(ctx, driver, agent.RunRequest{
 		Prompt: prompt, Directory: path, AutoApprove: *autoApprove, SessionID: *sessionID, Model: *model,
+		AllowCodexPersistentRules: *persistentRules,
 	}, input)
 }
 

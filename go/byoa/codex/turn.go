@@ -17,9 +17,10 @@ import (
 // turn converts the messages of one active turn. The read loop calls it, so
 // its fields need no lock, except withdraw.
 type turn struct {
-	client    *client
-	sink      agent.Sink
-	completed chan turnResult
+	client               *client
+	sink                 agent.Sink
+	completed            chan turnResult
+	allowPersistentRules bool
 
 	// streamed has the text IDs that arrived in parts.
 	streamed map[string]struct{}
@@ -58,10 +59,13 @@ func (r turnResult) code() string {
 	return ""
 }
 
-func newTurn(c *client, sink agent.Sink) *turn {
+func newTurn(c *client, sink agent.Sink, request agent.RunRequest) *turn {
 	return &turn{
 		client: c, sink: sink, completed: make(chan turnResult, 16),
 		streamed: map[string]struct{}{}, calls: map[string]*byoav1.ToolCall{}, withdraw: map[string]func(){},
+		// If Codex asks during an automatic run, Execution can select an
+		// allow-always option without a user answering the request.
+		allowPersistentRules: request.AllowCodexPersistentRules && !request.AutoApprove,
 	}
 }
 
@@ -315,7 +319,7 @@ func (t *turn) request(message agent.Incoming) {
 			fillCommand(call, params.Command, params.CommandActions)
 			call.Kind = byoav1.ToolKind_TOOL_KIND_EXECUTE
 		}
-		t.ask(message.ID, call, params.Reason, commandChoices(params.AvailableDecisions), func(decision any) any {
+		t.ask(message.ID, call, params.Reason, commandChoices(params.AvailableDecisions, t.allowPersistentRules), func(decision any) any {
 			return map[string]any{"decision": decision}
 		})
 	case "item/fileChange/requestApproval":
@@ -411,7 +415,7 @@ func describePermissions(raw json.RawMessage) string {
 
 // commandChoices returns the options for a command. Codex names the decisions
 // that it accepts. An older version does not, and accepts the standard ones.
-func commandChoices(available []json.RawMessage) []choice {
+func commandChoices(available []json.RawMessage, allowPersistentRules bool) []choice {
 	standard := []choice{
 		newChoice("accept", "Allow once", allowOnce, "accept"),
 		newChoice("acceptForSession", "Always allow in this session", allowAlways, "acceptForSession"),
@@ -433,13 +437,20 @@ func commandChoices(available []json.RawMessage) []choice {
 			}
 			continue
 		}
+		if !allowPersistentRules {
+			continue
+		}
 		var amendment struct {
 			Rule *struct {
 				Prefix []string `json:"execpolicy_amendment"`
 			} `json:"acceptWithExecpolicyAmendment"`
 		}
-		if json.Unmarshal(raw, &amendment) == nil && amendment.Rule != nil && len(amendment.Rule.Prefix) > 0 {
-			result = append(result, newChoice("rule-"+strconv.Itoa(i), ruleLabel(amendment.Rule.Prefix), allowAlways, raw))
+		if json.Unmarshal(raw, &amendment) != nil || amendment.Rule == nil || len(amendment.Rule.Prefix) == 0 {
+			continue
+		}
+		label := ruleLabel(amendment.Rule.Prefix)
+		if len(label) <= agent.MaximumPermissionOptionLabel {
+			result = append(result, newChoice("rule-"+strconv.Itoa(i), label, allowAlways, raw))
 		}
 	}
 	if !canReject {
@@ -451,12 +462,18 @@ func commandChoices(available []json.RawMessage) []choice {
 
 // ruleLabel describes a rule that permits all commands with a prefix.
 func ruleLabel(prefix []string) string {
-	if len(prefix) == 3 && (prefix[1] == "-c" || prefix[1] == "-lc") {
-		// The prefix has the shell and the complete command, so it matches no
-		// other command.
-		return "Always allow this command"
+	arguments := make([]string, len(prefix))
+	for i, arg := range prefix {
+		quoted := strconv.Quote(arg)
+		if arg == "" || strings.ContainsRune(arg, ' ') || quoted[1:len(quoted)-1] != arg {
+			// Show argument boundaries and escape characters that could
+			// otherwise change how the permission label is displayed.
+			arg = quoted
+		}
+		arguments[i] = arg
 	}
-	return "Always allow commands that start with \"" + strings.Join(prefix, " ") + "\""
+	return "Allow permanently for all Codex sessions and projects, also with extra arguments: commands that start with \"" +
+		strings.Join(arguments, " ") + "\""
 }
 
 func (t *turn) ask(id json.RawMessage, call *byoav1.ToolCall, reason string, choices []choice, response func(any) any) {

@@ -592,6 +592,30 @@ func TestRunAnswerAndSessions(t *testing.T) {
 	}
 }
 
+func TestRunGetsPersistentCodexRulesFromTheHostPolicy(t *testing.T) {
+	directory := t.TempDir()
+	policy, err := NewPolicy([]string{directory}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("default", func(t *testing.T) {
+		c := connect(t, policy).hello()
+		c.send(startRun("run", directory, "ASK", "x", ""))
+		c.receive()
+		if reply := c.receive(); reply.GetRun() == nil || c.driver.request.AllowCodexPersistentRules {
+			t.Fatalf("run = %v, persistent rules = %v", reply, c.driver.request.AllowCodexPersistentRules)
+		}
+	})
+	t.Run("opt in", func(t *testing.T) {
+		c := connect(t, policy.AllowCodexPersistentRules()).hello()
+		c.send(startRun("run", directory, "ASK", "x", ""))
+		c.receive()
+		if reply := c.receive(); reply.GetRun() == nil || !c.driver.request.AllowCodexPersistentRules {
+			t.Fatalf("run = %v, persistent rules = %v", reply, c.driver.request.AllowCodexPersistentRules)
+		}
+	})
+}
+
 func TestEndOfInputStopsEverything(t *testing.T) {
 	directory := t.TempDir()
 	policy, err := NewPolicy([]string{directory}, false)

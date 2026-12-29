@@ -28,6 +28,8 @@ byoa run --agent claude-code "Explain this repository"
 
 `byoa run` asks before any action that needs permission. Without a terminal, it rejects the action. `--auto-approve` lets the agent act without asking.
 
+`byoa run` and `byoa serve` hide persistent Codex approval options by default. `--allow-codex-persistent-rules` lets a user select an option that permanently approves a command prefix across Codex sessions and projects, including commands with extra arguments.
+
 `byoa run` prints the session ID. Continue the conversation with `--session <ID>` in the same directory.
 
 ## Use it in an application

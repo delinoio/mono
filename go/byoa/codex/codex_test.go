@@ -146,17 +146,25 @@ func appServer(arguments []string) {
 					"threadId": "thread", "itemId": "c", "command": command, "commandActions": actions,
 					"availableDecisions": []any{"accept", "decline"},
 				}})
-			case "approve", "subagent", "known subagent":
+			case "approve", "approve for session", "persistent only", "subagent", "known subagent":
 				thread := "thread"
-				if prompt != "approve" {
+				if prompt == "subagent" || prompt == "known subagent" {
 					thread = "child"
 				}
 				if prompt == "subagent" {
 					notify("thread/started", message{"thread": message{"id": "child", "parentThreadId": "thread"}})
 				}
+				amendment := message{"acceptWithExecpolicyAmendment": message{"execpolicy_amendment": []string{"rm"}}}
+				decisions := []any{"accept", amendment, "cancel"}
+				switch prompt {
+				case "approve for session":
+					decisions[0] = "acceptForSession"
+				case "persistent only":
+					decisions = []any{amendment, "cancel"}
+				}
 				stream.Write(message{"id": 90, "method": "item/commandExecution/requestApproval", "params": message{
 					"threadId": thread, "itemId": "c", "command": "rm a", "reason": "why",
-					"availableDecisions": []any{"accept", message{"acceptWithExecpolicyAmendment": message{"execpolicy_amendment": []string{"rm"}}}, "cancel"},
+					"availableDecisions": decisions,
 				}})
 			case "orphan":
 				// The subagent stays alive after the run ends.
@@ -313,13 +321,13 @@ func TestRunEndsSubscription(t *testing.T) {
 
 func TestRunPermission(t *testing.T) {
 	request := `permission c EXECUTE UNSPECIFIED "rm a" reason=why [accept:ALLOW_ONCE:Allow once] ` +
-		`[rule-1:ALLOW_ALWAYS:Always allow commands that start with "rm"] [cancel:REJECT_ONCE:Reject and stop]`
+		`[cancel:REJECT_ONCE:Reject and stop]`
 	for _, test := range []struct {
 		prompt, option, answer string
 		outcome                byoav1.RunOutcome
 	}{
 		{"approve", "accept", `{"decision":"accept"}`, byoav1.RunOutcome_RUN_OUTCOME_COMPLETED},
-		{"subagent", "rule-1", `{"decision":{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["rm"]}}}`, byoav1.RunOutcome_RUN_OUTCOME_COMPLETED},
+		{"subagent", "accept", `{"decision":"accept"}`, byoav1.RunOutcome_RUN_OUTCOME_COMPLETED},
 		{"approve", "cancel", `{"decision":"cancel"}`, byoav1.RunOutcome_RUN_OUTCOME_REJECTED},
 	} {
 		t.Run(test.prompt+" "+test.option, func(t *testing.T) {
@@ -359,9 +367,65 @@ func TestRunCommandApprovalShowsRequestedCommand(t *testing.T) {
 	}
 }
 
-func TestRuleLabel(t *testing.T) {
-	if got := ruleLabel([]string{"/bin/zsh", "-lc", "echo hi"}); got != "Always allow this command" {
+func TestRunPersistentRulesFollowTheCurrentRunPolicy(t *testing.T) {
+	d := newDriver(t)
+	const permission = `permission c EXECUTE UNSPECIFIED "rm a" reason=why [accept:ALLOW_ONCE:Allow once] ` +
+		`[rule-1:ALLOW_ALWAYS:Allow permanently for all Codex sessions and projects, also with extra arguments: commands that start with "rm"] ` +
+		`[cancel:REJECT_ONCE:Reject and stop]`
+	approved := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "subagent", AllowCodexPersistentRules: true}, func(string) string { return "rule-1" })
+	if approved.Err != nil || approved.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+		t.Fatal(approved.Outcome, approved.Err)
+	}
+	approved.Expect(t, "started thread new-model", permission, "resolved rule-1",
+		fmt.Sprintf("message answer %q", `{"decision":{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["rm"]}}}`))
+
+	resumed := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "approve for session", SessionID: "thread"}, func(string) string { return "acceptForSession" })
+	if resumed.Err != nil || resumed.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+		t.Fatal(resumed.Outcome, resumed.Err)
+	}
+	resumed.Expect(t, "started thread default-model",
+		`permission c EXECUTE UNSPECIFIED "rm a" reason=why [acceptForSession:ALLOW_ALWAYS:Always allow in this session] [cancel:REJECT_ONCE:Reject and stop]`,
+		"resolved acceptForSession", fmt.Sprintf("message answer %q", `{"decision":"acceptForSession"}`))
+}
+
+func TestAutomaticRunDoesNotSavePersistentRules(t *testing.T) {
+	request := agent.RunRequest{Prompt: "persistent only", AutoApprove: true, AllowCodexPersistentRules: true}
+	result := byoatest.Execute(t.Context(), newDriver(t), request, func(string) string { return "cancel" })
+	if result.Err != nil || result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_REJECTED {
+		t.Fatal(result.Outcome, result.Err)
+	}
+	result.Expect(t, "started thread new-model", `permission c EXECUTE UNSPECIFIED "rm a" reason=why [cancel:REJECT_ONCE:Reject and stop]`,
+		"resolved cancel", fmt.Sprintf("message answer %q", `{"decision":"cancel"}`))
+}
+
+func TestPersistentRuleLabelsShowTheFullPrefixWithinTheByteLimit(t *testing.T) {
+	const label = `Allow permanently for all Codex sessions and projects, also with extra arguments: commands that start with `
+	if got := ruleLabel([]string{"/bin/zsh", "-lc", "echo hi"}); got != label+`"/bin/zsh -lc "echo hi""` {
 		t.Error(got)
+	}
+	if got := ruleLabel([]string{"echo", "one\ntwo", "", "\"three\""}); got != label+`"echo "one\ntwo" "" "\"three\"""` {
+		t.Error(got)
+	}
+	maximum := agent.MaximumPermissionOptionLabel - len(label) - len(`""`)
+	boundary := strings.Repeat("x", maximum-len("é")) + "é"
+	for _, test := range []struct {
+		name   string
+		prefix string
+		count  int
+	}{
+		{"fits exactly", boundary, 3},
+		{"too long", boundary + "x", 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			amendment := json.RawMessage(fmt.Sprintf(`{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":[%q]}}`, test.prefix))
+			got := commandChoices([]json.RawMessage{json.RawMessage(`"accept"`), amendment}, true)
+			if len(got) != test.count {
+				t.Fatalf("got %d choices, want %d", len(got), test.count)
+			}
+			if test.count == 3 && len(got[1].option.GetLabel()) != agent.MaximumPermissionOptionLabel {
+				t.Fatal("the rule label does not fill the byte limit")
+			}
+		})
 	}
 }
 

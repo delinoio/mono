@@ -46,14 +46,17 @@ npm install @delino/byoa-tauri @delino/byoa-react
 
 `tauri_plugin_byoa::init` recibe una función que devuelve una `Policy`. El plugin llama a esta función en cada conexión nueva, por lo que puede usar el estado actual de su aplicación.
 
-| Método                    | Efecto                                                                                                                                                          | Si se omite                                                                                         |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `allow_directory(path)`   | Permite ejecuciones en este directorio y sus subdirectorios. La ruta debe ser absoluta y el directorio debe existir. Usted puede llamar al método varias veces. | No se puede iniciar ninguna ejecución. El usuario puede seguir viendo los agentes e iniciar sesión. |
-| `allow_auto_approve()`    | Permite ejecuciones en las que el agente actúa sin hacer preguntas.                                                                                             | Las ejecuciones de este tipo fallan con `AUTO_APPROVE_NOT_ALLOWED`.                                 |
-| `command_path(path)`      | Usa este ejecutable de `byoa`. La ruta debe ser absoluta. No se realiza ninguna otra búsqueda.                                                                  | El plugin [busca `byoa`](#search).                                                                  |
-| `agent_path(agent, path)` | Usa este ejecutable para un agente concreto. `agent` puede ser `Agent::Codex`, `ClaudeCode`, `Grok`, `Antigravity` u `OpenCode`.                                | `byoa` [busca el agente](/es/guide/byoa/agents#search).                                             |
+| Método                           | Efecto                                                                                                                                                                     | Si se omite                                                                                         |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `allow_directory(path)`          | Permite ejecuciones en este directorio y sus subdirectorios. La ruta debe ser absoluta y el directorio debe existir. Usted puede llamar al método varias veces.            | No se puede iniciar ninguna ejecución. El usuario puede seguir viendo los agentes e iniciar sesión. |
+| `allow_auto_approve()`           | Permite ejecuciones en las que el agente actúa sin hacer preguntas.                                                                                                        | Las ejecuciones de este tipo fallan con `AUTO_APPROVE_NOT_ALLOWED`.                                 |
+| `allow_codex_persistent_rules()` | Permite a los usuarios autorizar prefijos de comandos de forma permanente para todas las sesiones y proyectos de Codex, incluidos los comandos con argumentos adicionales. | Solo se ofrecen autorizaciones temporales de Codex.                                                 |
+| `command_path(path)`             | Usa este ejecutable de `byoa`. La ruta debe ser absoluta. No se realiza ninguna otra búsqueda.                                                                             | El plugin [busca `byoa`](#search).                                                                  |
+| `agent_path(agent, path)`        | Usa este ejecutable para un agente concreto. `agent` puede ser `Agent::Codex`, `ClaudeCode`, `Grok`, `Antigravity` u `OpenCode`.                                           | `byoa` [busca el agente](/es/guide/byoa/agents#search).                                             |
 
 **Advertencia:** Un directorio permitido no es un sandbox. Solo limita dónde puede iniciarse una ejecución. El agente puede acceder a todos los archivos a los que tenga acceso el usuario.
+
+Para usar `allow_codex_persistent_rules()`, distribuya una versión de `byoa` compatible con `--allow-codex-persistent-rules`.
 
 ### Permitir que el usuario seleccione el directorio
 

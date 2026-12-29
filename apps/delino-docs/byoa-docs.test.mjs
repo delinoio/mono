@@ -23,3 +23,31 @@ test("BYOA docs show the current protocol version and execute directory warning"
   assert.match(runs, /outside the run directory/u);
   assert.match(runs, /direction-changing characters/u);
 });
+
+test("BYOA docs show how to opt in to persistent Codex rules on the host", async () => {
+  const flag = "`--allow-codex-persistent-rules`";
+  for (const language of languages) {
+    const guide = new URL(`./docs/${language}/guide/byoa/`, import.meta.url);
+    const commands = await readFile(
+      new URL("command-reference.md", guide),
+      "utf8",
+    );
+    for (const command of ["run", "serve"]) {
+      const section = commands
+        .split(`## byoa ${command}\n`)[1]
+        ?.split("\n## ")[0];
+      const flagRow = section
+        ?.split("\n")
+        .find((line) => line.startsWith(`| ${flag}`));
+      assert.ok(flagRow, `${language} byoa ${command} flag`);
+    }
+    const protocol = await readFile(new URL("protocol.md", guide), "utf8");
+    assert.ok(protocol.includes(flag), `${language} protocol host policy`);
+    const tauri = await readFile(new URL("tauri.md", guide), "utf8");
+    assert.ok(
+      tauri.includes("`allow_codex_persistent_rules()`") &&
+        tauri.includes(flag),
+      `${language} Tauri policy and command flag`,
+    );
+  }
+});

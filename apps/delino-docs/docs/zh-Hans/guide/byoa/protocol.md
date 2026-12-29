@@ -12,6 +12,7 @@ byoa serve --stdio --allow-dir /home/user/project
 
 - `--allow-dir` 允许在指定目录及其子目录中启动运行。路径必须是绝对路径，且目录必须存在。可重复使用此选项来指定更多目录。如果不指定此选项，则无法启动任何运行。
 - `--allow-auto-approve` 允许使用自动批准的运行。
+- 启用 `--allow-codex-persistent-rules` 后，允许用户永久批准命令前缀，适用于所有 Codex 会话和项目，包括带有额外参数的命令。 此标志默认关闭。
 - `--agent-path <agent>=<path>` 指定智能体的可执行文件。
 
 这些参数决定了策略。任何消息都无法更改它们。切勿让不受信任的代码指定这些参数。
