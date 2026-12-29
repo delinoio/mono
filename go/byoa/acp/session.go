@@ -4,7 +4,11 @@ package acp
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/delinoio/mono/go/byoa/acp/wire"
 	"github.com/delinoio/mono/go/byoa/agent"
@@ -15,17 +19,18 @@ import (
 // session converts the messages of one active run. Only the read loop uses
 // its fields.
 type session struct {
-	client *client
-	sink   agent.Sink
-	calls  map[string]*byoav1.ToolCall
+	client    *client
+	sink      agent.Sink
+	directory string
+	calls     map[string]*byoav1.ToolCall
 	// textKind and textNumber give an ID to the chunks of an agent that sends
 	// no message ID. Another kind of update starts a new text.
 	textKind   string
 	textNumber int
 }
 
-func newSession(c *client, sink agent.Sink) *session {
-	return &session{client: c, sink: sink, calls: map[string]*byoav1.ToolCall{}}
+func newSession(c *client, sink agent.Sink, directory string) *session {
+	return &session{client: c, sink: sink, directory: directory, calls: map[string]*byoav1.ToolCall{}}
 }
 
 type toolUpdate struct {
@@ -119,6 +124,12 @@ func (s *session) merge(update toolUpdate) *byoav1.ToolCall {
 		call.Status = byoav1.ToolCallStatus_TOOL_CALL_STATUS_FAILED
 	}
 	if call.GetKind() == byoav1.ToolKind_TOOL_KIND_EXECUTE {
+		if directory, ok := executeDirectory(update.RawInput); ok {
+			path, outside := resolveToolDirectory(s.directory, directory)
+			setWorkingDirectory(call, path, outside)
+		} else if path, outside, ok := chooseDirectory(s.directory, update.Locations); ok {
+			setWorkingDirectory(call, path, outside)
+		}
 		if command := commandOf(update.RawInput); command != "" {
 			call.Command, call.Title = command, command
 		} else if call.GetCommand() != "" {
@@ -164,6 +175,179 @@ func (s *session) merge(update toolUpdate) *byoav1.ToolCall {
 	}
 	s.calls[update.ID] = call
 	return call
+}
+
+func executeDirectory(raw json.RawMessage) (string, bool) {
+	var fields map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
+		return "", false
+	}
+	for _, key := range []string{"cwd", "workdir", "Cwd"} {
+		if value, ok := fields[key]; ok {
+			var directory string
+			if json.Unmarshal(value, &directory) == nil && directory != "" {
+				return directory, true
+			}
+		}
+	}
+	return "", false
+}
+
+func chooseDirectory(runDirectory string, locations []struct {
+	Path string `json:"path"`
+}) (string, bool, bool) {
+	var first string
+	found := false
+	for _, location := range locations {
+		if location.Path == "" {
+			continue
+		}
+		path, outside := resolveToolDirectory(runDirectory, location.Path)
+		if !found {
+			first = path
+			found = true
+		}
+		if outside {
+			return path, true, true
+		}
+	}
+	return first, false, found
+}
+
+func resolveToolDirectory(runDirectory, value string) (string, bool) {
+	if isUNCPath(runDirectory) {
+		path := value
+		if !filepath.IsAbs(path) {
+			path = strings.TrimRight(runDirectory, string(filepath.Separator)) + string(filepath.Separator) + path
+		}
+		return path, true
+	}
+	if isUNCPath(value) {
+		return value, true
+	}
+	if isWindowsCurrentDriveRootedPath(value) {
+		return filepath.Clean(value), true
+	}
+	path := value
+	if !filepath.IsAbs(path) {
+		path = strings.TrimRight(runDirectory, string(filepath.Separator)) + string(filepath.Separator) + path
+	}
+	if isUNCPath(path) {
+		return path, true
+	}
+	resolved, err := resolveSymlinksBeforeDotDot(path)
+	if err != nil {
+		if resolved != "" {
+			return resolved, true
+		}
+		return filepath.Clean(path), true
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.IsDir() {
+		return resolved, true
+	}
+	base, baseErr := resolveSymlinksBeforeDotDot(runDirectory)
+	if baseErr != nil {
+		return resolved, true
+	}
+	baseInfo, err := os.Stat(base)
+	if err != nil || !baseInfo.IsDir() {
+		return resolved, true
+	}
+	rel, err := filepath.Rel(base, resolved)
+	return resolved, err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func isUNCPath(path string) bool {
+	if filepath.Separator != '\\' {
+		return false
+	}
+	return len(path) >= 2 && isWindowsSeparator(path[0]) && isWindowsSeparator(path[1])
+}
+
+func isWindowsSeparator(char byte) bool {
+	return char == '\\' || char == '/'
+}
+
+func isWindowsCurrentDriveRootedPath(path string) bool {
+	return filepath.Separator == '\\' && filepath.VolumeName(path) == "" &&
+		len(path) > 0 && isWindowsSeparator(path[0])
+}
+
+func setWorkingDirectory(call *byoav1.ToolCall, path string, outside bool) {
+	call.WorkingDirectoryOutsideRun = outside
+	if len(path) <= 4096 && utf8.ValidString(path) {
+		call.WorkingDirectory = path
+		return
+	}
+	call.WorkingDirectory = ""
+	call.Truncated = true
+}
+
+// resolveSymlinksBeforeDotDot walks path components in order so a symlink is
+// followed before a later `..` component is applied, matching filesystem path
+// traversal rather than filepath.Clean's lexical simplification.
+func resolveSymlinksBeforeDotDot(path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		return "", os.ErrInvalid
+	}
+	root := filepath.VolumeName(path) + string(filepath.Separator)
+	remainder := strings.TrimPrefix(path, filepath.VolumeName(path))
+	parts := pathComponents(remainder)
+	current := root
+	links := 0
+	for index := 0; index < len(parts); index++ {
+		part := parts[index]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			current = filepath.Dir(current)
+		default:
+			candidate := filepath.Join(current, part)
+			info, err := os.Lstat(candidate)
+			if err != nil {
+				return filepath.Clean(filepath.Join(current, filepath.Join(parts[index:]...))), err
+			}
+			if isWindowsReparsePoint(info) {
+				return filepath.Clean(filepath.Join(current, filepath.Join(parts[index:]...))), os.ErrInvalid
+			}
+			if info.Mode()&os.ModeSymlink == 0 {
+				if index+1 < len(parts) && !info.IsDir() {
+					return filepath.Clean(filepath.Join(current, filepath.Join(parts[index:]...))), os.ErrInvalid
+				}
+				current = candidate
+				continue
+			}
+			links++
+			if links > 40 {
+				return filepath.Clean(filepath.Join(current, filepath.Join(parts[index:]...))), os.ErrInvalid
+			}
+			target, err := os.Readlink(candidate)
+			if err != nil {
+				return "", err
+			}
+			if filepath.IsAbs(target) {
+				if isUNCPath(target) {
+					return target, os.ErrInvalid
+				}
+				root = filepath.VolumeName(target) + string(filepath.Separator)
+				current = root
+			} else {
+				current = filepath.Dir(candidate)
+			}
+			parts = append(pathComponents(strings.TrimPrefix(target, filepath.VolumeName(target))), parts[index+1:]...)
+			index = -1
+		}
+	}
+	return current, nil
+}
+
+func pathComponents(path string) []string {
+	if filepath.Separator == '\\' {
+		return strings.FieldsFunc(path, func(char rune) bool { return char == '/' || char == '\\' })
+	}
+	return strings.Split(path, string(filepath.Separator))
 }
 
 func toolKind(kind string) byoav1.ToolKind {

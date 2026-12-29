@@ -310,7 +310,7 @@ func (d *Driver) Run(ctx context.Context, request agent.RunRequest, sink agent.S
 	}
 	sink.Started(sessionID, model)
 
-	s := newSession(c, sink)
+	s := newSession(c, sink, request.Directory)
 	c.mu.Lock()
 	c.sessions[sessionID] = s
 	c.mu.Unlock()

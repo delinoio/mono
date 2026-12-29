@@ -157,7 +157,7 @@ func (c *client) expectError(id string, code byoav1.ErrorCode) {
 func (c *client) hello() *client {
 	c.t.Helper()
 	c.send(`{"id":"h","hello":{"protocolVersion":{"major":1,"minor":9}}}`)
-	if got := c.receive().GetHello(); got.GetProtocolVersion().GetMajor() != 1 || got.GetByoaVersion() == "" {
+	if got := c.receive().GetHello(); got.GetProtocolVersion().GetMajor() != 1 || got.GetProtocolVersion().GetMinor() != 1 || got.GetByoaVersion() == "" {
 		c.t.Fatalf("hello = %v", got)
 	}
 	return c

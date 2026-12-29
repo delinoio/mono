@@ -685,10 +685,14 @@ type ToolCall struct {
 	Diffs []*FileDiff `protobuf:"bytes,7,rep,name=diffs,proto3" json:"diffs,omitempty"`
 	// The text output of the tool.
 	Output string `protobuf:"bytes,8,opt,name=output,proto3" json:"output,omitempty"`
-	// True when byoa shortened output or diffs to fit the message size limit.
-	Truncated     bool `protobuf:"varint,9,opt,name=truncated,proto3" json:"truncated,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// True when byoa omitted or shortened data, including an overlong or invalid working directory.
+	Truncated bool `protobuf:"varint,9,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	// The resolved working directory of a TOOL_KIND_EXECUTE call, when known.
+	WorkingDirectory string `protobuf:"bytes,10,opt,name=working_directory,json=workingDirectory,proto3" json:"working_directory,omitempty"`
+	// True when the working directory is outside the run directory.
+	WorkingDirectoryOutsideRun bool `protobuf:"varint,11,opt,name=working_directory_outside_run,json=workingDirectoryOutsideRun,proto3" json:"working_directory_outside_run,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *ToolCall) Reset() {
@@ -780,6 +784,20 @@ func (x *ToolCall) GetOutput() string {
 func (x *ToolCall) GetTruncated() bool {
 	if x != nil {
 		return x.Truncated
+	}
+	return false
+}
+
+func (x *ToolCall) GetWorkingDirectory() string {
+	if x != nil {
+		return x.WorkingDirectory
+	}
+	return ""
+}
+
+func (x *ToolCall) GetWorkingDirectoryOutsideRun() bool {
+	if x != nil {
+		return x.WorkingDirectoryOutsideRun
 	}
 	return false
 }
@@ -1193,7 +1211,7 @@ const file_delino_byoa_v1_run_proto_rawDesc = "" +
 	"\x05model\x18\x02 \x01(\tR\x05model\"8\n" +
 	"\tTextChunk\x12\x17\n" +
 	"\atext_id\x18\x01 \x01(\tR\x06textId\x12\x12\n" +
-	"\x04text\x18\x02 \x01(\tR\x04text\"\xbe\x02\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"\xae\x03\n" +
 	"\bToolCall\x12 \n" +
 	"\ftool_call_id\x18\x01 \x01(\tR\n" +
 	"toolCallId\x12\x14\n" +
@@ -1204,7 +1222,10 @@ const file_delino_byoa_v1_run_proto_rawDesc = "" +
 	"\x05paths\x18\x06 \x03(\tR\x05paths\x12.\n" +
 	"\x05diffs\x18\a \x03(\v2\x18.delino.byoa.v1.FileDiffR\x05diffs\x12\x16\n" +
 	"\x06output\x18\b \x01(\tR\x06output\x12\x1c\n" +
-	"\ttruncated\x18\t \x01(\bR\ttruncated\"A\n" +
+	"\ttruncated\x18\t \x01(\bR\ttruncated\x12+\n" +
+	"\x11working_directory\x18\n" +
+	" \x01(\tR\x10workingDirectory\x12A\n" +
+	"\x1dworking_directory_outside_run\x18\v \x01(\bR\x1aworkingDirectoryOutsideRun\"A\n" +
 	"\bFileDiff\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12!\n" +
 	"\funified_diff\x18\x02 \x01(\tR\vunifiedDiff\"\xd2\x01\n" +

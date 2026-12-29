@@ -262,6 +262,9 @@ test("passes localized BYOA messages derived from the selected language catalog"
   expect(messages.logOutHint("Codex")).toBe(
     "여기에서 로그아웃하면 터미널과 다른 앱에서도 Codex 계정이 함께 로그아웃됩니다.",
   );
+  expect(messages.workingDirectoryOutsideRun).toBe(
+    koMessages["byoa.msg.workingDirectoryOutsideRun"],
+  );
   expect(
     messages.runStatus(RunStatus.WaitingForPermission, "Codex", undefined),
   ).toBe(koMessages["byoa.msg.runStatus.waitingForPermission"]);

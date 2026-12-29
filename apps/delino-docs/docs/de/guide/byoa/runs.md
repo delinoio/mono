@@ -40,6 +40,7 @@ Der Agent entscheidet, welche Optionen eine Anfrage bietet. Es gibt folgende Art
 Wenn Sie eine eigene Benutzeroberfläche erstellen:
 
 - Zeigen Sie den Befehl oder den Titel, alle Pfade, die Änderungen und den Grund an. Auf Grundlage dieser Informationen trifft der Benutzer seine Entscheidung.
+- Zeigen Sie bei Ausführungsaufrufen das gemeldete Arbeitsverzeichnis an und warnen Sie, wenn es außerhalb des Ausführungsverzeichnisses liegt. Entfernen Sie Steuerzeichen und Zeichen zur Änderung der Textrichtung, bevor Sie den Pfad anzeigen.
 - Wenn `truncated` den Wert true hat, weisen Sie den Benutzer darauf hin, dass die Aktion umfangreicher ist als der angezeigte Ausschnitt.
 - Zeigen Sie Text als Text und niemals als HTML an.
 - Wählen Sie keine Option für den Benutzer aus und setzen Sie den Fokus nicht auf **Erlauben**, wenn eine Anfrage erscheint.

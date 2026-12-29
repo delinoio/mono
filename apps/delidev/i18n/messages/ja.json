@@ -267,6 +267,7 @@
   "byoa.msg.reasoning": "推論",
   "byoa.msg.output": "出力",
   "byoa.msg.truncated": "長すぎるため一部のみ表示しています。",
+  "byoa.msg.workingDirectoryOutsideRun": "このツールは実行ディレクトリの外で作業しています。",
   "byoa.msg.toolAction.read": "読み取り",
   "byoa.msg.toolAction.edit": "編集",
   "byoa.msg.toolAction.search": "検索",

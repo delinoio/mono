@@ -392,6 +392,12 @@ func (p *printer) permission(request *byoav1.PermissionRequest) {
 	if command := call.GetCommand(); command != "" && command != call.GetTitle() {
 		fmt.Fprintln(p.app.stderr, "Command: "+printableBlock(command))
 	}
+	if call.GetWorkingDirectory() != "" {
+		fmt.Fprintln(p.app.stderr, "Working directory: "+printableLine(call.GetWorkingDirectory()))
+	}
+	if call.GetWorkingDirectoryOutsideRun() {
+		fmt.Fprintln(p.app.stderr, "This tool is working outside the run directory.")
+	}
 	for _, path := range otherPaths(call) {
 		fmt.Fprintln(p.app.stderr, "Path: "+printableLine(path))
 	}
@@ -434,13 +440,19 @@ func (p *printer) toolCall(call *byoav1.ToolCall) {
 	switch call.GetStatus() {
 	case byoav1.ToolCallStatus_TOOL_CALL_STATUS_IN_PROGRESS:
 		state = "started"
+	case byoav1.ToolCallStatus_TOOL_CALL_STATUS_COMPLETED:
+		if call.GetWorkingDirectory() == "" && !call.GetWorkingDirectoryOutsideRun() {
+			return
+		}
+		state = "completed"
 	case byoav1.ToolCallStatus_TOOL_CALL_STATUS_FAILED:
 		state = "failed"
 	default:
 		return
 	}
 	// An agent can report the same state several times.
-	key := call.GetToolCallId() + state
+	key := fmt.Sprintf("%s\x00%s\x00%s\x00%t\x00%t", call.GetToolCallId(), state,
+		call.GetWorkingDirectory(), call.GetWorkingDirectoryOutsideRun(), call.GetTruncated())
 	if _, shown := p.shown[key]; shown {
 		return
 	}
@@ -462,8 +474,16 @@ func (p *printer) toolCall(call *byoav1.ToolCall) {
 		title = strings.Join(call.GetPaths(), ", ")
 	}
 	text := verb + ": " + printableLine(title)
+	if call.GetWorkingDirectory() != "" {
+		text += " (" + printableLine(call.GetWorkingDirectory()) + ")"
+	}
+	if call.GetWorkingDirectoryOutsideRun() {
+		text += " (outside run directory)"
+	}
 	if state == "failed" {
 		text += " (failed)"
+	} else if state == "completed" {
+		text += " (completed)"
 	}
 	p.note(text)
 }

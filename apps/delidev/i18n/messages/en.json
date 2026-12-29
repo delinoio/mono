@@ -267,6 +267,7 @@
   "byoa.msg.reasoning": "Reasoning",
   "byoa.msg.output": "Output",
   "byoa.msg.truncated": "This was too long, so only part of it is shown.",
+  "byoa.msg.workingDirectoryOutsideRun": "This tool is working outside the run directory.",
   "byoa.msg.toolAction.read": "Read",
   "byoa.msg.toolAction.edit": "Edit",
   "byoa.msg.toolAction.search": "Search",
