@@ -195,14 +195,26 @@ func TestRunPrintsAnswerAndRejectsWithoutTerminal(t *testing.T) {
 }
 
 func TestIsTerminalRejectsRedirectedNullDevice(t *testing.T) {
+	const child = "BYOA_TEST_REDIRECTED_NULL_DEVICE"
+	if os.Getenv(child) == "1" {
+		if isTerminal(os.Stdin) || isTerminal(os.Stderr) {
+			t.Fatal("redirected null device was reported as a terminal")
+		}
+		return
+	}
+
 	device, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer device.Close()
-	redirected := os.NewFile(device.Fd(), "/dev/stdin")
-	if isTerminal(redirected) {
-		t.Fatal("redirected null device was reported as a terminal")
+
+	command := exec.Command(os.Args[0], "-test.run=^TestIsTerminalRejectsRedirectedNullDevice$")
+	command.Env = append(os.Environ(), child+"=1")
+	command.Stdin = device
+	command.Stderr = device
+	if err := command.Run(); err != nil {
+		t.Fatalf("redirected null device child: %v", err)
 	}
 
 	regularFile, err := os.CreateTemp(t.TempDir(), "not-terminal")
