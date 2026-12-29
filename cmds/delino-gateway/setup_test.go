@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -263,6 +264,39 @@ func TestSetupMergesAndRestores(t *testing.T) {
 				t.Error("repeated undo succeeded")
 			}
 		})
+	}
+}
+
+func TestSetupUndoPreservesTOMLNaN(t *testing.T) {
+	home := setupHome(t)
+	path := filepath.Join(home, ".codex/config.toml")
+	before := "model = \"gpt\"\nx = nan\n"
+	setupWrite(t, path, before)
+
+	setupRun(t, setupTestKey, "codex", "--model", "coding")
+	if got := setupRead(t, path); !strings.Contains(got, "x = nan\n") {
+		t.Fatalf("setup changed unrelated NaN setting:\n%s", got)
+	}
+
+	setupRun(t, "", "codex", "--undo")
+	if got := setupRead(t, path); got != before {
+		t.Fatalf("undo changed original TOML text:\n%s", got)
+	}
+}
+
+func TestEqualConfigValuesTreatsOnlyMatchingTOMLNaNsAsEqual(t *testing.T) {
+	format := tomlConfig{}
+	left := map[string]any{"x": math.NaN(), "nested": []any{int64(1)}}
+	right := map[string]any{"x": math.NaN(), "nested": []any{int64(1)}}
+	if !equalConfigValues(format, left, right) {
+		t.Fatal("matching NaN values were treated as different")
+	}
+	right["nested"] = []any{int64(2)}
+	if equalConfigValues(format, left, right) {
+		t.Fatal("a different non-NaN value was treated as equal")
+	}
+	if equalConfigValues(format, map[string]any{"x": []any(nil)}, map[string]any{"x": []any{}}) {
+		t.Fatal("nil and empty slices were treated as equal")
 	}
 }
 
