@@ -8,6 +8,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
 	"github.com/delinoio/mono/go/ownsand/datapath"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -44,12 +45,27 @@ func (d *Dispatcher) checkGuestFrame(ctx context.Context, operationID string, fr
 		message = "guest helper response exceeds the frame size limit"
 	case len(frame.GetFileReadEvent().GetChunk().GetData()) > datapath.MaxFileChunkSize:
 		message = "guest helper file chunk exceeds the size limit"
+	case frame.GetFileReadEvent().GetAccepted() != nil:
+		message = "guest helper returned a relay-only acceptance event"
 	default:
 		return nil
 	}
 	d.logger.WarnContext(ctx, message, "sandbox_id", frame.GetSandboxId(),
 		"operation_id", operationID, "frame_kind", frame.GetKind())
 	return fail(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "%s", message)
+}
+
+func (d *Dispatcher) rejectGuestReceiveLimit(ctx context.Context, sandboxID, operationID string) *opErr {
+	const message = "guest helper response exceeds the receive size limit"
+	d.logger.WarnContext(ctx, message, "sandbox_id", sandboxID, "operation_id", operationID)
+	return fail(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, message)
+}
+
+func (h *handler) guestFileReceiveError(ctx context.Context, operationID string, err error) error {
+	if guestclient.IsResponseTooLarge(err) {
+		return h.d.rejectGuestReceiveLimit(ctx, h.req.SandboxID, operationID)
+	}
+	return guestError(err)
 }
 
 func (h *handler) guestFrame(ctx context.Context, operationID string, payload proto.Message) (*ownsandv1.DataFrame, error) {

@@ -15,6 +15,7 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
 	"github.com/delinoio/mono/cmds/ownsand-guest/execlog"
 	"github.com/delinoio/mono/go/ownsand/datapath"
 	"github.com/delinoio/mono/go/ownsand/relaybinding"
@@ -509,6 +510,11 @@ func (d *Dispatcher) runGuestExec(ctx context.Context, open func(context.Context
 	for {
 		resp, err := s.Receive()
 		if err != nil {
+			if guestclient.IsResponseTooLarge(err) {
+				rejection := d.rejectGuestReceiveLimit(ctx, op.sandboxID, op.log.ExecID())
+				d.finishGuestExec(op, guestExecFailed(rejection.Error()))
+				return true, nil
+			}
 			return false, err
 		}
 		f := resp.GetFrame()
@@ -542,12 +548,16 @@ func (d *Dispatcher) runGuestExec(ctx context.Context, open func(context.Context
 			}
 			continue
 		}
-		// Tick uses the exec log to decide whether idle expiry can proceed.
-		// Renew the deadline before making the final event visible.
-		d.sb.Touch(op.sandboxID)
-		op.log.Finish(event, d.now())
+		d.finishGuestExec(op, event)
 		return true, nil
 	}
+}
+
+func (d *Dispatcher) finishGuestExec(op *execOp, event *ownsandv1.ExecEvent) {
+	// Tick uses the exec log to decide whether idle expiry can proceed.
+	// Renew the deadline before making the final event visible.
+	d.sb.Touch(op.sandboxID)
+	op.log.Finish(event, d.now())
 }
 
 // fileOpFor returns the record of a read or write and registers a new one
@@ -679,7 +689,7 @@ func (h *handler) read(ctx context.Context, req *ownsandv1.ReadFileRequest) (Out
 	for {
 		resp, err := s.Receive()
 		if err != nil {
-			return Outcome{}, guestError(err)
+			return Outcome{}, h.guestFileReceiveError(ctx, req.GetReadId(), err)
 		}
 		switch p := resp.GetFrame().GetPayload().(type) {
 		case *ownsandv1.DataFrame_FileReadEvent:
@@ -745,7 +755,7 @@ func (h *handler) write(ctx context.Context, req *ownsandv1.WriteFileRequest) (O
 	for {
 		resp, err := s.Receive()
 		if err != nil {
-			return Outcome{}, guestError(err)
+			return Outcome{}, h.guestFileReceiveError(ctx, req.GetWriteId(), err)
 		}
 		switch p := resp.GetFrame().GetPayload().(type) {
 		case *ownsandv1.DataFrame_FileWriteResult:
