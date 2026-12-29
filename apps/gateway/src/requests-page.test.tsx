@@ -154,6 +154,11 @@ function tabStops() {
 test("arrow, Home and End keys move focus between tabs without selecting", async () => {
   openRequests("#!/requests");
   await screen.findByRole("tab", { name: "Request log", selected: true });
+  // The console focuses the title in an effect of the render that shows the
+  // tabs, and that effect can still be pending here. React queued it with
+  // setImmediate, so it runs before this immediate and cannot take the focus
+  // back from the tabs.
+  await new Promise((resolve) => setImmediate(resolve));
   expect(tabStops()).toEqual(["Request log"]);
 
   act(() => tab("Request log").focus());
