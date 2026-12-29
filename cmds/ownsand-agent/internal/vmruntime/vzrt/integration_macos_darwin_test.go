@@ -5,13 +5,16 @@
 package vzrt_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime/pprof"
 	"strconv"
 	"strings"
 	"testing"
@@ -36,6 +39,58 @@ import (
 // integration test. Sign the test binary as for TestVirtualizationIntegration.
 // OWNSAND_VZ_TEST_OUTBOUND=1 also runs the OUTBOUND checks.
 const envMacOSImage = "OWNSAND_VZ_TEST_MACOS_IMAGE"
+const envMacOSFixtureCloseObserver = "OWNSAND_VZ_TEST_FIXTURE_CLOSE_OBSERVER"
+
+type closeObservedRuntime struct {
+	vmruntime.Runtime
+	path  string
+	count int
+}
+
+func (r *closeObservedRuntime) Close() error {
+	r.count++
+	err := r.Runtime.Close()
+	var goroutines bytes.Buffer
+	if profileErr := pprof.Lookup("goroutine").WriteTo(&goroutines, 2); profileErr != nil {
+		err = errors.Join(err, profileErr)
+	}
+	refreshStopped := !strings.Contains(goroutines.String(), "internal/netpolicy.(*Filter).Run")
+	result := strconv.Itoa(r.count) + ":" + strconv.FormatBool(refreshStopped)
+	if writeErr := os.WriteFile(r.path, []byte(result), 0o600); writeErr != nil {
+		return errors.Join(err, writeErr)
+	}
+	return err
+}
+
+// TestMacOSEnvCapabilityFailureCleanup runs the failure path in a helper
+// process because testing.T.Fatal ends the fixture's setup goroutine.
+func TestMacOSEnvCapabilityFailureCleanup(t *testing.T) {
+	if observer := os.Getenv(envMacOSFixtureCloseObserver); observer != "" {
+		newMacOSEnvWithRuntime(t, filepath.Join(t.TempDir(), "missing-image"), func(opts vzrt.Options) (vmruntime.Runtime, error) {
+			r, err := vzrt.New(opts)
+			if err != nil {
+				return nil, err
+			}
+			return &closeObservedRuntime{Runtime: r, path: observer}, nil
+		})
+		t.Fatal("newMacOSEnv unexpectedly passed capability validation")
+	}
+
+	observer := filepath.Join(t.TempDir(), "runtime-close-count")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestMacOSEnvCapabilityFailureCleanup$")
+	cmd.Env = append(os.Environ(), envMacOSFixtureCloseObserver+"="+observer)
+	output, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "capabilities") {
+		t.Fatalf("helper process error = %v, output = %q; want capability validation failure", err, output)
+	}
+	count, err := os.ReadFile(observer)
+	if err != nil {
+		t.Fatalf("read runtime close observer: %v (helper output: %q)", err, output)
+	}
+	if string(count) != "1:true" {
+		t.Fatalf("runtime close observer = %q, want one close and a stopped refresh loop", count)
+	}
+}
 
 // macOS guest resources of the test: the restore image minimum is 2 vCPUs
 // and 4 GiB; the disk is larger than the 64 GiB image to cover the growth.
@@ -89,6 +144,10 @@ func (e *env) waitOutput(sandboxID, want string, timeout time.Duration, cmd ...s
 // newMacOSEnv starts a runtime, a sandbox manager and an operation
 // dispatcher on the macOS image directory.
 func newMacOSEnv(t *testing.T, image string) (*env, vmruntime.Runtime) {
+	return newMacOSEnvWithRuntime(t, image, vzrt.New)
+}
+
+func newMacOSEnvWithRuntime(t *testing.T, image string, newRuntime func(vzrt.Options) (vmruntime.Runtime, error)) (*env, vmruntime.Runtime) {
 	t.Helper()
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	if os.Getenv("OWNSAND_TEST_VERBOSE") != "" {
@@ -98,10 +157,15 @@ func newMacOSEnv(t *testing.T, image string) (*env, vmruntime.Runtime) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := vzrt.New(vzrt.Options{MacOSImage: image, VMsDir: st.Path(store.VMsDir), Logger: logger})
+	r, err := newRuntime(vzrt.Options{MacOSImage: image, VMsDir: st.Path(store.VMsDir), Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := r.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	caps := r.Capabilities(context.Background())
 	hasImage := false
 	for _, b := range caps.BaseImages {
@@ -114,16 +178,15 @@ func newMacOSEnv(t *testing.T, image string) (*env, vmruntime.Runtime) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(m.Close)
 	d, err := ops.New(m, st, ops.Options{Logger: logger})
+	if d != nil {
+		t.Cleanup(d.Close)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	m.SetExecTracker(d)
-	t.Cleanup(func() {
-		d.Close()
-		m.Close()
-		r.Close()
-	})
 	e := &env{t: t, m: m, d: d, st: st}
 	return e, r
 }
