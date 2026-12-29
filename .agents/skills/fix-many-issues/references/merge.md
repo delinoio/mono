@@ -14,7 +14,9 @@ Run [merge-plan.mjs](../scripts/merge-plan.mjs) once per standalone PR or stack.
 node .agents/skills/fix-many-issues/scripts/merge-plan.mjs < "$input"
 ```
 
-Supply `{stack, layers}`. Set `stack` to true for a verified GitHub stack, even with one remaining layer. List the active layers bottom to top. For a standalone PR use false and one layer. Include each PR's canonical `url`, `head` (full `headSha`), `headBranch`, `baseBranch`, `state` (open, merged or closed), `isDraft`, `autoMergeEnabled` and the repository's `autoMergeAllowed`. Set `mergePending` to true for a queued, asynchronous or unconfirmed merge request until reconciled, and false otherwise. An enabled auto-merge alone does not set this flag. Use these fields for each open PR.
+Supply `{stack, layers, authorizedBase}`. Use the destination branch from the assignment for `authorizedBase`. It defaults to `main`. Never infer it from the live PR. The standalone PR or lowest open layer must target that branch. Each upper layer must target the head branch of the layer directly below it.
+
+Set `stack` to true for a verified GitHub stack, even with one remaining layer. List the active layers bottom to top. For a standalone PR use false and one layer. Include each PR's canonical `url`, `head` (full `headSha`), `headBranch`, `baseBranch`, `state` (open, merged or closed), `isDraft`, `autoMergeEnabled` and the repository's `autoMergeAllowed`. Set `mergePending` to true for a queued, asynchronous or unconfirmed merge request until reconciled, and false otherwise. An enabled auto-merge alone does not set this flag. Use these fields for each open PR.
 
 | Field | Evidence on this head |
 | --- | --- |

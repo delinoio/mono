@@ -4,7 +4,7 @@ import { isWorkspaceCli } from "../../../../scripts/ci/workspace-node.mjs";
 
 // One live snapshot per standalone PR or verified stack, in base-to-tip order.
 // The caller owns target selection, live reads and all writes.
-function assess(pr, stack) {
+function assess(pr, allowAutoMerge) {
   if (["closed", "merged"].includes(pr.state)) return ["skip", pr.state];
   if (pr.state !== "open") return ["error", "state"];
   if (pr.isDraft === true) return ["hold", "draft"];
@@ -43,7 +43,7 @@ function assess(pr, stack) {
       : ["review_codspeed", "codspeed"];
   if (!pending.length) return ["merge"];
   if (
-    !stack &&
+    allowAutoMerge &&
     !pr.autoMergeEnabled &&
     pr.autoMergeAllowed === true &&
     pending.every((key) => key === "ci" || key === "mergeability")
@@ -52,7 +52,7 @@ function assess(pr, stack) {
   return ["wait", ...pending];
 }
 
-export function planMerge({ stack, layers }) {
+export function planMerge({ stack, layers, authorizedBase = "main" }) {
   if (
     typeof stack !== "boolean" ||
     !Array.isArray(layers) ||
@@ -63,7 +63,8 @@ export function planMerge({ stack, layers }) {
   const pendingMerge = layers.some((pr) => pr.mergePending === true);
   const urls = new Set();
   let repository;
-  let base = "main";
+  const allowAutoMerge = !stack && authorizedBase === "main";
+  let base = authorizedBase;
   let blocked = false;
   let repairing = false;
   const plan = layers.map((pr) => {
@@ -76,7 +77,7 @@ export function planMerge({ stack, layers }) {
     repository = repo;
     if (urls.has(url.toLowerCase())) throw new Error("Duplicate PR URL");
     urls.add(url.toLowerCase());
-    let [verdict, ...reasons] = assess(pr, stack);
+    let [verdict, ...reasons] = assess(pr, allowAutoMerge);
     if (verdict !== "skip") {
       if (blocked || (pr.baseBranch && pr.baseBranch !== base)) {
         verdict = "hold";
@@ -90,7 +91,7 @@ export function planMerge({ stack, layers }) {
       base = pr.headBranch;
     }
     const safeToKeep =
-      !stack &&
+      allowAutoMerge &&
       (verdict === "merge" ||
         (verdict === "wait" &&
           pr.codspeed === "passed" &&

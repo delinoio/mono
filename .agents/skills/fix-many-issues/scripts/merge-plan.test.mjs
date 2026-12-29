@@ -36,6 +36,41 @@ function stack(...changes) {
   });
 }
 
+test("check the authorized destination and each immediate stack parent", () => {
+  const bottom = layer(1, { baseBranch: "release" });
+  const verdicts = (...layers) =>
+    planMerge({
+      authorizedBase: "release",
+      stack: layers.length > 1,
+      layers,
+    }).map((p) => p.verdict);
+
+  assert.deepEqual(verdicts(bottom), ["merge"]);
+  assert.deepEqual(verdicts(bottom, layer(2)), ["merge", "merge"]);
+  assert.deepEqual(verdicts(bottom, layer(2, { baseBranch: "release" })), [
+    "merge",
+    "hold",
+  ]);
+  assert.deepEqual(verdicts(layer(1)), ["hold"]);
+  assert.equal(single({ baseBranch: "release" }).verdict, "hold");
+});
+
+test("an authorized non-main base never allows auto-merge", () => {
+  const plan = (changes) =>
+    planMerge({
+      authorizedBase: "release",
+      stack: false,
+      layers: [layer(1, { baseBranch: "release", ...changes })],
+    })[0];
+  assert.equal(plan({ ci: "pending" }).verdict, "wait");
+  assert.equal(plan({ mergeability: "pending" }).verdict, "wait");
+  assert.equal(plan({ autoMergeEnabled: true }).disableAutoMerge, true);
+  assert.equal(
+    plan({ ci: "pending", autoMergeEnabled: true }).disableAutoMerge,
+    true,
+  );
+});
+
 test("only pending host checks allow auto-merge on a standalone PR", () => {
   assert.equal(single().verdict, "merge");
   for (const changes of [{ ci: "pending" }, { mergeability: "pending" }])
