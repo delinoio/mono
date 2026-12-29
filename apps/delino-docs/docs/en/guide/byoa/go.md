@@ -13,10 +13,10 @@ A Go program can run the agents directly, without the `byoa` command. The packag
 
 ## Install
 
-The module has no version tag that Go can use. Use the commit of a release instead. This is the commit of `byoa@0.2.5`:
+The module has no version tag that Go can use. Use the commit of a release instead. This is the commit of `byoa@0.2.6`:
 
 ```sh
-go get github.com/delinoio/mono/go/byoa/claude@d0e27b22ae1bf41aaf4fff47a8b324acea88f1df
+go get github.com/delinoio/mono/go/byoa/claude@768da4eb3ddd978bdd4bb7fbdc9cc5e330fa6ddd
 ```
 
 You need Go 1.26.1 or later. The packages can change without notice in a later commit, so read the changes before you update.
