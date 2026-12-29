@@ -390,7 +390,7 @@ func (c *Control) handle(ctx context.Context, e events.Event, channels channelGe
 			}
 			// The channel reads the latest state and retries on heartbeat.
 			// Signaling lets the cursor advance while evaluation is busy.
-			conn.SignalUpdateEvaluation()
+			conn.RequestUpdateEvaluation(hub.UpdateEvaluationRequired)
 		}
 	case events.KindSandboxDeleteRequested, events.KindSnapshotDeleted:
 		conn := s.Hub.Get(e.DeviceID)

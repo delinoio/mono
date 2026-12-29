@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
@@ -23,20 +24,25 @@ import (
 )
 
 type agentPolicyLookupFault struct {
-	deviceID string
-	attempts atomic.Int32
-	entered  chan struct{}
-	resume   <-chan struct{}
+	deviceID   string
+	attempts   atomic.Int32
+	entered    chan struct{}
+	resume     <-chan struct{}
+	lookupDone <-chan struct{}
 }
 
 type agentPolicyLookupTracer struct {
-	fault atomic.Pointer[agentPolicyLookupFault]
+	fault   atomic.Pointer[agentPolicyLookupFault]
+	lookups atomic.Int32
 }
 
 func (tr *agentPolicyLookupTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, query pgx.TraceQueryStartData) context.Context {
+	if !strings.HasPrefix(query.SQL, "SELECT organization_id::text, agent_version, host_os, arch, update_state,") {
+		return ctx
+	}
+	tr.lookups.Add(1)
 	fault := tr.fault.Load()
-	if fault == nil || !strings.HasPrefix(query.SQL, "SELECT organization_id::text, agent_version, host_os, arch, update_state,") ||
-		query.Args[0] != fault.deviceID {
+	if fault == nil || query.Args[0] != fault.deviceID {
 		return ctx
 	}
 	attempt := fault.attempts.Add(1)
@@ -47,6 +53,7 @@ func (tr *agentPolicyLookupTracer) TraceQueryStart(ctx context.Context, _ *pgx.C
 		return queryCtx
 	}
 	if attempt == 1 {
+		fault.lookupDone = ctx.Done()
 		close(fault.entered)
 		select {
 		case <-fault.resume:
@@ -68,6 +75,72 @@ func withAgentPolicyLookupTracer(t *testing.T, tracer *agentPolicyLookupTracer) 
 		}
 		t.Cleanup(pool.Close)
 		o.DB = &db.DB{Pool: pool}
+	}
+}
+
+func TestAgentChannelReceivesDuringUpdateEvaluation(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"heartbeats", "relay grant acknowledgement"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			tracer := &agentPolicyLookupTracer{}
+			env := testenv.New(t, withAgentPolicyLookupTracer(t, tracer), func(o *app.Options) {
+				o.Timing.HeartbeatTimeout = 3 * time.Second
+				o.RelayTiming.GrantAck = 2 * time.Second
+			})
+			org, agent, sandboxID := runningSandbox(t, env)
+			conn := env.App.Service.Hub.Live(agent.Device.ID)
+			agent.Heartbeat(1)
+			waitHeartbeatAck(agent, 1)
+
+			resume := make(chan struct{})
+			defer close(resume)
+			fault := &agentPolicyLookupFault{deviceID: agent.Device.ID, entered: make(chan struct{}), resume: resume}
+			tracer.fault.Store(fault)
+			if _, err := org.OwnerClient.Device.UpdateAgentVersionPolicy(ctx, connect.NewRequest(&ownsandv1.UpdateAgentVersionPolicyRequest{
+				OrganizationId: org.ID, Mode: ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_HOLD,
+			})); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-fault.entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the policy lookup did not start")
+			}
+
+			switch name {
+			case "heartbeats":
+				// The server sends the ack before storing the heartbeat.
+				// Check a second ack to catch a handler that waits for the
+				// update lock after it sends the first ack.
+				for _, seq := range []uint64{2, 3} {
+					agent.Heartbeat(seq)
+					waitHeartbeatAck(agent, seq)
+				}
+			case "relay grant acknowledgement":
+				if _, err := authorizeExec(t, env.Clients(org.APIKey), newExec(org.ID, sandboxID)); err != nil {
+					t.Fatalf("relay authorization during the policy lookup: %v", err)
+				}
+			}
+			if env.App.Service.Hub.Live(agent.Device.ID) != conn {
+				t.Fatal("the original channel closed during the policy lookup")
+			}
+			if name == "heartbeats" {
+				agent.Close()
+			} else {
+				replacement := env.NewFakeAgentT(t, agent.Device)
+				replacement.Connect()
+				replacement.WaitFor("withdrawal on the replacement channel", func(e *ownsandv1.AgentEnvelope) bool {
+					return e.GetCommand().GetWithdrawAgentUpdate() != nil
+				})
+			}
+			select {
+			case <-fault.lookupDone:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the closed or replaced channel did not cancel the policy lookup")
+			}
+		})
 	}
 }
 

@@ -917,10 +917,12 @@ func TestAgentRetriesInitialUpdatePolicyOnHeartbeat(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	policyReadFailures := func(envelope string) int {
+	policyReadFailures := func(heartbeat bool) int {
 		count := 0
 		for line := range strings.SplitSeq(env.Logs.String(), "\n") {
-			if strings.Contains(line, "agent_envelope_failed") && strings.Contains(line, envelope) && strings.Contains(line, "SQLSTATE 42703") {
+			if strings.Contains(line, "agent_update_evaluation_failed") &&
+				strings.Contains(line, fmt.Sprintf(`"heartbeat_requested":%t`, heartbeat)) &&
+				strings.Contains(line, "SQLSTATE 42703") {
 				count++
 			}
 		}
@@ -929,10 +931,9 @@ func TestAgentRetriesInitialUpdatePolicyOnHeartbeat(t *testing.T) {
 	renamePolicyColumn("updated_by_id", "unavailable_updated_by_id")
 	dev, agent := setupAgent(t, env, org, nil)
 	channel := env.App.Service.Hub.Live(dev.ID)
-	testenv.Eventually(t, "both startup policy reads failed", func() bool {
-		return policyReadFailures("_CapabilityReport") == 1 && policyReadFailures("_StateReport") == 1
+	testenv.Eventually(t, "the startup policy evaluation failed", func() bool {
+		return policyReadFailures(false) >= 1
 	})
-	t.Log("capability and initial state report policy reads failed after HOLD committed")
 
 	heartbeat := func(seq uint64) {
 		t.Helper()
@@ -947,7 +948,7 @@ func TestAgentRetriesInitialUpdatePolicyOnHeartbeat(t *testing.T) {
 	}
 	heartbeat(1)
 	testenv.Eventually(t, "retry also failed while the column was unavailable", func() bool {
-		return policyReadFailures("_Heartbeat") == 1
+		return policyReadFailures(true) == 1
 	})
 	renamePolicyColumn("unavailable_updated_by_id", "updated_by_id")
 	heartbeat(2)
@@ -957,9 +958,8 @@ func TestAgentRetriesInitialUpdatePolicyOnHeartbeat(t *testing.T) {
 
 	renamePolicyColumn("updated_by_id", "unavailable_updated_by_id")
 	heartbeat(3)
-	// The next acknowledgement follows all work for heartbeat 3.
 	heartbeat(4)
-	if failures := policyReadFailures("_Heartbeat"); failures != 1 {
+	if failures := policyReadFailures(true); failures != 1 {
 		t.Fatalf("failed heartbeat policy reads = %d, want 1 before recovery", failures)
 	}
 	withdrawals := 0
@@ -1217,10 +1217,9 @@ func TestHoldWithdrawsQueuedAgentUpdate(t *testing.T) { //nolint:paralleltest //
 		}
 	})
 
-	// The channel handler and the control event processor both evaluate the
-	// update of one channel. While another decision for the channel runs, a
-	// policy change must wait: a decision that read an older policy could
-	// otherwise queue its command after the command of a newer decision.
+	// The channel's worker waits for the update lock before it reads a new
+	// policy. This keeps a decision based on an older policy from queueing
+	// its command after a newer decision.
 	t.Run("an update decision waits for the decision that runs on the channel", func(t *testing.T) {
 		env := testenv.New(t)
 		ctx := context.Background()
@@ -1246,8 +1245,8 @@ func TestHoldWithdrawsQueuedAgentUpdate(t *testing.T) { //nolint:paralleltest //
 			}
 		}()
 		setPolicy(t, org, hold)
-		// The policy change reaches the control event processor, which
-		// evaluates the update of the channel and blocks on the update lock.
+		// The policy event wakes the evaluation worker, which waits for the
+		// channel's update lock.
 		// Wait until a goroutine is parked there before the lock is released;
 		// a fixed sleep cannot tell a blocked processor from a slow one.
 		awaitUpdateLockWait(t)
@@ -1684,7 +1683,8 @@ func TestRevokedPinRecoversToRunningDefault(t *testing.T) {
 		{name: "replaces an ordinary command for the same target", initialPin: "1.0.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env := testenv.New(t)
+			tracer := &agentPolicyLookupTracer{}
+			env := testenv.New(t, withAgentPolicyLookupTracer(t, tracer))
 			ctx := context.Background()
 			org := env.NewOrg("alice")
 			if _, err := env.DB.Pool.Exec(ctx, "INSERT INTO agent_releases (version, host_os, arch, is_default, revoked) VALUES ('1.0.0', 1, 1, true, false), ('1.1.0', 1, 1, false, false)"); err != nil {
@@ -1706,25 +1706,39 @@ func TestRevokedPinRecoversToRunningDefault(t *testing.T) {
 				recovery bool
 			}
 			recovery := update{target: "1.0.0", recovery: true}
-			var sequence uint64
 			checkUpdates := func(agent *testenv.FakeAgent, want ...update) {
 				t.Helper()
-				// A heartbeat acknowledgment follows the update evaluations
-				// from earlier capability and state reports on this channel.
-				sequence++
-				agent.Heartbeat(sequence)
-				agent.WaitFor("heartbeat ack", func(e *ownsandv1.AgentEnvelope) bool {
-					return e.GetHeartbeatAck().GetSequence() == sequence
-				})
 				var got []update
-				for _, cmd := range agent.Commands() {
-					if u := cmd.GetUpdateAgent(); u != nil {
-						got = append(got, update{target: u.GetTargetVersion(), recovery: u.GetRevocationRecovery()})
+				testenv.Eventually(t, "all expected update commands arrived", func() bool {
+					got = got[:0]
+					for _, cmd := range agent.Commands() {
+						if u := cmd.GetUpdateAgent(); u != nil {
+							got = append(got, update{target: u.GetTargetVersion(), recovery: u.GetRevocationRecovery()})
+						}
 					}
-				}
+					return len(got) >= len(want)
+				})
 				if !slices.Equal(got, want) {
 					t.Fatalf("update commands = %v, want %v", got, want)
 				}
+			}
+			repeatReport := func(agent *testenv.FakeAgent) {
+				t.Helper()
+				lookups := tracer.lookups.Load()
+				agent.SendStateReport()
+				testenv.Eventually(t, "another update evaluation after the report", func() bool {
+					return tracer.lookups.Load() > lookups
+				})
+				conn := env.App.Service.Hub.Live(dev.ID)
+				unlock, err := conn.LockUpdates(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				unlock()
+				// The writer sends any update from that evaluation before
+				// this heartbeat acknowledgement.
+				agent.Heartbeat(1)
+				waitHeartbeatAck(agent, 1)
 			}
 			ordinary := update{target: tc.initialPin}
 			checkUpdates(agent, ordinary)
@@ -1748,14 +1762,14 @@ func TestRevokedPinRecoversToRunningDefault(t *testing.T) {
 
 			agent.SendStateReport()
 			checkUpdates(agent, ordinary, recovery)
-			agent.SendStateReport()
+			repeatReport(agent)
 			checkUpdates(agent, ordinary, recovery)
 
 			agent.Close()
 			again := env.NewFakeAgent(dev)
 			again.Connect()
 			checkUpdates(again, recovery)
-			again.SendStateReport()
+			repeatReport(again)
 			checkUpdates(again, recovery)
 		})
 	}
