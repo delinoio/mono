@@ -388,6 +388,7 @@ const workspaceTaskInputs = new Set([
 const workspaceExternalInputs = new Set([
   // The Gateway test runs `oss-servers/gateway/packaging/dependencies.test.mjs`, which
   // imports the repository rules and their modules.
+  "scripts/ci/git-paths.mjs",
   "scripts/ci/native-version.mjs",
   "scripts/ci/repository-rules.mjs",
   "scripts/ci/source-comments.mjs",
@@ -786,6 +787,7 @@ const licenseInputs = new Set([
   "scripts/ci/empty-comparison.mjs",
   "scripts/ci/flaky-test.mjs",
   "scripts/ci/format-changed.mjs",
+  "scripts/ci/git-paths.mjs",
   "scripts/ci/plan.mjs",
   "scripts/ci/workspace-node.mjs",
   "scripts/ci/workspace-packages.mjs",

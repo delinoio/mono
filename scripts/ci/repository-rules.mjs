@@ -10,9 +10,10 @@
 // instruction files. A rule that a program cannot decide stays in `AGENTS.md`.
 //
 // The check reads only tracked files (`git ls-files`), so untracked build
-// output and local configuration do not change the result. A file that was
-// deleted from the working tree counts as removed, and a symbolic link with a
-// missing target is checked by its path only. `--untracked`
+// output and local configuration do not change the result. A listed name that
+// is not valid UTF-8 is reported before checking the working tree. A file with
+// a valid name that was deleted from the working tree counts as removed, and a
+// symbolic link with a missing target is checked by its path only. `--untracked`
 // also reads new files that .gitignore does not exclude; `pnpm check:changed`
 // uses it so that files an agent has not committed yet are checked too. It prints one
 // `repository_rules_problem rule=<kind> path=<path> <message>` line for each
@@ -21,6 +22,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join, normalize, posix, resolve, sep } from "node:path";
 import * as nodeUtil from "node:util";
+import { decodeGitPaths, displayPath, hasInvalidBytes } from "./git-paths.mjs";
 import {
   check as checkNativeVersionFiles,
   NativeVersionError,
@@ -30,6 +32,7 @@ import { isWorkspaceCli } from "./workspace-node.mjs";
 
 // Stable identifiers of the rules. A problem names its rule with one of them.
 export const RuleKind = Object.freeze({
+  NonUtf8Path: "non-utf8-path",
   ClaudeInstructionFile: "claude-instruction-file",
   ClaudeSkillsLink: "claude-skills-link",
   TrackedDist: "tracked-dist",
@@ -203,24 +206,30 @@ function hasEntry(path) {
 // repository with `loadRepository`.
 // With `untracked`, files that Git does not track yet but does not ignore
 // count as repository files too, so a check before a commit sees new files.
-// Tracked files that were deleted from the working tree are left out in both
-// modes. `entries` holds every other listed path, for rules that read no
-// content. `files` and `tracked` hold only the entries that have content, so
-// they leave out symbolic links with a missing target.
+// `nonUtf8Paths` holds names that cannot be passed to the string-based rules.
+// For valid names, `entries` holds listed paths still in the working tree.
+// `files` and `tracked` leave out symbolic links with a missing target.
 export function loadRepository(root, { untracked = false } = {}) {
-  const run = (args, input) =>
+  const run = (args, input, encoding = "utf8") =>
     execFileSync("git", args, {
       cwd: root,
-      encoding: "utf8",
+      encoding,
       input,
       maxBuffer: 256 * 1024 * 1024,
     });
-  const listed = untracked
-    ? run(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
-    : run(["ls-files", "-z"]);
-  const entries = [...new Set(listed.split("\0").filter(Boolean))].filter(
-    (path) => hasEntry(join(root, path)),
-  );
+  const listArgs = untracked
+    ? ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+    : ["ls-files", "-z"];
+  const listed = new Set(decodeGitPaths(run(listArgs, undefined, "buffer")));
+  const nonUtf8Paths = [];
+  const entries = [];
+  for (const path of listed) {
+    if (hasInvalidBytes(path)) {
+      nonUtf8Paths.push(path);
+    } else if (hasEntry(join(root, path))) {
+      entries.push(path);
+    }
+  }
   const files = entries.filter((path) => existsSync(join(root, path)));
   const tracked = new Set(files);
   const cache = new Map();
@@ -250,11 +259,37 @@ export function loadRepository(root, { untracked = false } = {}) {
       .find((line) => line.endsWith(`\t${path}`));
     return entry ? entry.slice(0, entry.indexOf(" ")) : null;
   };
-  return { root, entries, files, tracked, read, lfsFiles, indexMode };
+  return {
+    root,
+    nonUtf8Paths,
+    entries,
+    files,
+    tracked,
+    read,
+    lfsFiles,
+    indexMode,
+  };
 }
 
 function problem(rule, path, message) {
   return { rule, path, message };
+}
+
+function checkNonUtf8Paths(repo) {
+  return repo.nonUtf8Paths.map((path) =>
+    problem(
+      RuleKind.NonUtf8Path,
+      // Keep each diagnostic on one line and distinguish literal backslashes.
+      displayPath(
+        path.replace(
+          /[\x00-\x1f\x7f-\x9f\\]/gu,
+          (character) =>
+            `\\x${character.charCodeAt(0).toString(16).padStart(2, "0")}`,
+        ),
+      ),
+      "path is not valid UTF-8; rename it to a valid UTF-8 name",
+    ),
+  );
 }
 
 // Directory names of imported skills, from the root `skills-lock.json`.
@@ -1607,6 +1642,7 @@ export function checkGooseDownSections(repo) {
 }
 
 export const Rules = Object.freeze([
+  checkNonUtf8Paths,
   checkClaudeInstructionFiles,
   checkClaudeSkillsLink,
   checkTrackedDist,

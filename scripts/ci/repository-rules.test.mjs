@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { writeNamedEntry } from "./fixture-named-entry.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import {
   cargoWorkspaceMembers,
@@ -1402,6 +1403,82 @@ test("untracked files are checked only with --untracked", (t) => {
     ),
     [`${RuleKind.SpdxHeader} apps/demo/new.ts`],
   );
+});
+
+test("tracked non-UTF-8 paths are reported in both modes", (t) => {
+  const root = fixture(t, { "apps/demo/�λ.txt": "valid name\n" });
+  const oid = execFileSync("git", ["hash-object", "go.mod"], {
+    cwd: root,
+    env: gitEnv,
+    encoding: "utf8",
+  }).trim();
+  const raw = Buffer.concat([
+    Buffer.from("apps/demo/"),
+    Buffer.from([0xff]),
+    Buffer.from("λ.txt"),
+  ]);
+  // Git's index preserves the raw name even on file systems that reject it.
+  execFileSync("git", ["update-index", "-z", "--index-info"], {
+    cwd: root,
+    env: gitEnv,
+    input: Buffer.concat([
+      Buffer.from(`100644 ${oid}\t`),
+      raw,
+      Buffer.from([0]),
+    ]),
+  });
+
+  for (const args of [[], ["--untracked"]]) {
+    const result = spawnSync(
+      process.execPath,
+      [join(repositoryRoot, "scripts/ci/repository-rules.mjs"), ...args],
+      { cwd: root, env: gitEnv, encoding: "utf8" },
+    );
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(result.stderr.trimEnd().split("\n"), [
+      "repository_rules_problem rule=non-utf8-path path=apps/demo/\\xffλ.txt " +
+        "path is not valid UTF-8; rename it to a valid UTF-8 name",
+      "repository_rules_failed problems=1",
+    ]);
+  }
+});
+
+test("untracked non-UTF-8 paths respect --untracked and Git exclusions", (t) => {
+  const root = fixture(t, {
+    ".gitignore": "ignored-*\n",
+    "λ.txt": "valid name\n",
+  });
+  const listed = Buffer.from("\xff\xe9.txt", "latin1");
+  if (!writeNamedEntry(root, listed, "untracked\n")) {
+    return t.skip("file system rejects non-UTF-8 paths");
+  }
+  const gitListing = execFileSync("git", ["ls-files", "-z", "--others"], {
+    cwd: root,
+    env: gitEnv,
+  });
+  if (
+    !gitListing
+      .toString("latin1")
+      .split("\0")
+      .includes(listed.toString("latin1"))
+  ) {
+    return t.skip("file system does not preserve non-UTF-8 paths");
+  }
+  assert.ok(
+    writeNamedEntry(
+      root,
+      Buffer.from("ignored-\xff\xe9.txt", "latin1"),
+      "ignored\n",
+    ),
+  );
+  assert.deepEqual(rulesOf(root), []);
+  assert.deepEqual(verifyRepositoryRules(root, { untracked: true }), [
+    {
+      rule: "non-utf8-path",
+      path: "\\xff\\xe9.txt",
+      message: "path is not valid UTF-8; rename it to a valid UTF-8 name",
+    },
+  ]);
 });
 
 test("a file deleted from the working tree counts as removed", (t) => {

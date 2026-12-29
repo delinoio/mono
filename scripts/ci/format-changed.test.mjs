@@ -54,6 +54,7 @@ function writeFormatterScripts(write) {
   for (const name of [
     "empty-comparison.mjs",
     "format-changed.mjs",
+    "git-paths.mjs",
     "workspace-node.mjs",
   ]) {
     const path = `scripts/ci/${name}`;
