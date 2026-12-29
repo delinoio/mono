@@ -23,6 +23,13 @@ const (
 	answerWindow = time.Second
 )
 
+type requestDrainKey struct{}
+
+type requestDrain struct {
+	requests context.Context
+	active   sync.WaitGroup
+}
+
 // serve handles requests on listener until ctx ends, then drains them. It
 // returns nil when every request finishes within window. Otherwise it cancels
 // the remaining requests, which keep their holds as uncertain, and returns the
@@ -33,19 +40,20 @@ func (g *gateway) serve(ctx context.Context, listener net.Listener, handler http
 	requests, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	g.drain = ctx
-	// http.Server.Shutdown does not wait for hijacked (Realtime) connections,
-	// so count the handlers as well.
-	var active sync.WaitGroup
+	// http.Server.Shutdown does not wait for hijacked (Realtime) connections
+	// or shadow mirrors, so track them alongside the handlers.
+	drain := &requestDrain{requests: requests}
+	base := context.WithValue(requests, requestDrainKey{}, drain)
 	srv := http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			active.Add(1)
-			defer active.Done()
+			drain.active.Add(1)
+			defer drain.active.Done()
 			handler.ServeHTTP(w, r)
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       90 * time.Second,
 		ReadTimeout:       2 * time.Minute,
-		BaseContext:       func(net.Listener) context.Context { return requests },
+		BaseContext:       func(net.Listener) context.Context { return base },
 	}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(listener) }()
@@ -60,7 +68,7 @@ func (g *gateway) serve(ctx context.Context, listener net.Listener, handler http
 	err := srv.Shutdown(deadline)
 	<-done
 	idle := make(chan struct{})
-	go func() { active.Wait(); close(idle) }()
+	go func() { drain.active.Wait(); close(idle) }()
 	if err == nil {
 		select {
 		case <-idle:
