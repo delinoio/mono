@@ -176,18 +176,18 @@ func TestRuleDimensionAndMetricMustBeDeclared(t *testing.T) {
 	}
 	for _, test := range kinds {
 		t.Run(string(test.kind), func(t *testing.T) {
-			t.Setenv("WEBHOOKS", "[]")
-			var s State
 			valid := Config{Rules: []Rule{{Name: "rule", Kind: test.kind, Dimension: test.dimension, Metric: test.metric, Threshold: test.threshold}}}
-			raw, err := json.Marshal(valid)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.Execute("tenant", "monitor.configure", raw, now); err != nil {
-				t.Fatalf("configure valid rule: %v", err)
-			}
 			for _, field := range []string{"Dimension", "Metric"} {
 				t.Run(field, func(t *testing.T) {
+					t.Setenv("WEBHOOKS", "[]")
+					var s State
+					raw, err := json.Marshal(valid)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := s.Execute("tenant", "monitor.configure", raw, now); err != nil {
+						t.Fatalf("configure valid rule: %v", err)
+					}
 					invalid := valid
 					invalid.Rules = append([]Rule(nil), valid.Rules...)
 					if field == "Dimension" {
@@ -195,7 +195,7 @@ func TestRuleDimensionAndMetricMustBeDeclared(t *testing.T) {
 					} else {
 						invalid.Rules[0].Metric = "x"
 					}
-					raw, err := json.Marshal(invalid)
+					raw, err = json.Marshal(invalid)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -218,6 +218,33 @@ func TestRuleDimensionAndMetricMustBeDeclared(t *testing.T) {
 						t.Fatalf("invalid config changed stored rules: %#v", result)
 					}
 				})
+			}
+		})
+	}
+}
+
+func TestInvalidMetricErrorListsOnlyRuleKindValues(t *testing.T) {
+	for _, test := range []struct {
+		kind    Kind
+		allowed []string
+		forbid  string
+	}{
+		{kind: Anomaly, allowed: []string{"requests", "tokens", "cost", "error_rate"}, forbid: "depletion"},
+		{kind: PoolCapacity, allowed: []string{"unavailable", "depletion"}, forbid: "requests"},
+	} {
+		t.Run(string(test.kind), func(t *testing.T) {
+			err := (Config{Rules: []Rule{{Name: "rule", Kind: test.kind, Dimension: ByWorkspace, Metric: "x", Threshold: 2}}}).Validate("tenant")
+			var inputErr *schema.Error
+			if !errors.As(err, &inputErr) || inputErr.Field != "/Rules/0/Metric" {
+				t.Fatalf("unexpected metric validation error: %v", err)
+			}
+			for _, value := range test.allowed {
+				if !strings.Contains(inputErr.Message, value) {
+					t.Errorf("metric error omits allowed value %q: %s", value, inputErr.Message)
+				}
+			}
+			if strings.Contains(inputErr.Message, test.forbid) {
+				t.Errorf("metric error lists disallowed value %q: %s", test.forbid, inputErr.Message)
 			}
 		})
 	}
