@@ -129,6 +129,7 @@ func (m *Manager) endLocked(ctx context.Context, sb *sandbox, state ownsandv1.Sa
 			m.logger.Error("runtime delete failed", "sandbox_id", sb.rec.SandboxID, "error", err)
 			return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "sandbox VM could not be stopped")
 		}
+		sb.releaseRestoreDiskReservation()
 		if execs != nil {
 			execs.SandboxEnded(sb.rec.SandboxID, reason)
 		}
@@ -322,6 +323,9 @@ func (m *Manager) RemoveAll(ctx context.Context) error {
 		if err := m.deleteVM(ctx, id, target.cleanupTracked); err != nil {
 			errs = append(errs, fmt.Errorf("remove sandbox %s: %w", id, err))
 		} else {
+			if sb != nil {
+				sb.releaseRestoreDiskReservation()
+			}
 			deleted = append(deleted, id)
 			// Drop the completed sandbox durably now. If a later sandbox
 			// fails, a restart then no longer finds this record and does not

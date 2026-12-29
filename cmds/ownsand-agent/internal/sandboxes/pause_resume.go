@@ -75,9 +75,9 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 			return nil, err
 		}
 	}
-	if sb.saveUnfinished && sb.vm != nil && sb.rec.SavedPause() {
-		// The undo of a failed resume left its state on disk. Neither command can
-		// use the VM any more, so finish the state first.
+	if sb.restoreDiskRelease != nil && sb.vm != nil && sb.rec.SavedPause() && m.canPublishPauseResumeLocked(sb, m.now()) {
+		// The undo of a failed resume could not save the state completely.
+		// Finish the save before applying either command to the VM.
 		vm := sb.vm
 		m.mu.Unlock()
 		m.finishSave(ctx, sb, vm, true)

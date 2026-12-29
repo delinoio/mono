@@ -116,6 +116,10 @@ type sandbox struct {
 	// restoring is true while a resume restores the saved memory state, so the
 	// sandbox counts its vCPUs and memory again.
 	restoring bool
+	// restoreDiskRelease owns the disk reservation after a failed undo of a
+	// restore. The reservation stays held until the save or teardown succeeds.
+	// Only callers holding cmdMu access it.
+	restoreDiskRelease func()
 	// restoreFailed is set when the saved memory state could not be restored.
 	// Tick retries the end of the sandbox until its terminal record is saved.
 	restoreFailed bool

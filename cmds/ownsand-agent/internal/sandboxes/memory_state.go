@@ -250,6 +250,7 @@ func (m *Manager) noteSaveError(sb *sandbox, vm vmruntime.VM, err error) {
 
 // dropVM forgets the VM that a memory-state pause stopped and ends the calls to
 // its guest helper. The exec bookkeeping attaches again after the restore.
+// The caller holds sb.cmdMu.
 func (m *Manager) dropVM(sb *sandbox) {
 	m.mu.Lock()
 	guest := sb.guest
@@ -257,8 +258,18 @@ func (m *Manager) dropVM(sb *sandbox) {
 	sb.runtimeStateUncertain, sb.savePending = false, false
 	sb.saveUnfinished, sb.exitWatchDeferred = false, false
 	m.mu.Unlock()
+	sb.releaseRestoreDiskReservation()
 	if guest != nil {
 		guest.Disconnect()
+	}
+}
+
+// releaseRestoreDiskReservation clears the reservation of a completed undo or
+// a sandbox whose files were deleted. The caller holds sb.cmdMu.
+func (sb *sandbox) releaseRestoreDiskReservation() {
+	if release := sb.restoreDiskRelease; release != nil {
+		sb.restoreDiskRelease = nil
+		release()
 	}
 }
 
@@ -346,8 +357,12 @@ func (m *Manager) restoreMemoryState(ctx context.Context, sb *sandbox) (*ownsand
 	defer done()
 	// The restore can remove the saved files before the revision is durable.
 	// Hold space from before that removal through any save that undoes the restore.
-	release := m.reserveMemoryStateDisk(m.memoryBytes(rec.MemoryMiB))
-	defer release()
+	releaseDisk := m.reserveMemoryStateDisk(m.memoryBytes(rec.MemoryMiB))
+	defer func() {
+		if releaseDisk != nil {
+			releaseDisk()
+		}
+	}()
 	vm, err := m.pauser.RestoreFromMemoryState(ctx, m.runtimeSpec(&rec), dir)
 	if err != nil {
 		return m.failRestore(ctx, sb, dir, err)
@@ -365,7 +380,14 @@ func (m *Manager) restoreMemoryState(ctx context.Context, sb *sandbox) (*ownsand
 	case errors.Is(err, errSandboxGone):
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox is ending or no longer live")
 	case err != nil:
-		return nil, m.undoRestore(sb, vm, dir, err)
+		if saveErr := m.undoRestore(sb, vm, dir, err); saveErr != nil {
+			// A failed save can leave no files on disk. Keep its space reserved
+			// while the sandbox waits for recovery, then reuse it for each retry.
+			sb.restoreDiskRelease = releaseDisk
+			releaseDisk = nil
+			return nil, errors.Join(err, saveErr)
+		}
+		return nil, err
 	}
 	m.logger.Info("sandbox restored from its memory state", "sandbox_id", id)
 	return updated, nil
@@ -408,24 +430,25 @@ func (m *Manager) endAfterFailedRestore(sb *sandbox) (*ownsandv1.SandboxStateEnt
 // undoRestore runs after a restore whose record update failed. When the record
 // still says PAUSED, the VM is saved again, so that the record is right. An undo
 // that fails leaves the state uncertain, and Tick repeats it. The caller still
-// holds the disk reservation it took before the restore.
+// holds the disk reservation it took before the restore. This returns only the
+// error of the save that undoes the restore, if one was attempted.
 func (m *Manager) undoRestore(sb *sandbox, vm vmruntime.VM, dir string, updateErr error) error {
 	m.mu.Lock()
 	if !sb.rec.SavedPause() {
 		// Only the record write failed. Tick retries it.
 		m.mu.Unlock()
-		return updateErr
+		return nil
 	}
 	sb.runtimeStateUncertain = true
 	m.mu.Unlock()
 	if _, err := m.pauser.PauseToMemoryState(context.Background(), vm, dir); err != nil {
 		m.noteSaveError(sb, vm, err)
 		m.logger.Error("undo of a restore after a failed record update failed; the VM state is unknown", "sandbox_id", sb.rec.SandboxID, "error", err)
-		return errors.Join(updateErr, err)
+		return err
 	}
 	m.dropVM(sb)
 	m.logger.Warn("undid the restore after a failed record update", "sandbox_id", sb.rec.SandboxID, "error", updateErr)
-	return updateErr
+	return nil
 }
 
 // finishSave repeats a pause to disk without a definite result. recorded is true
@@ -441,8 +464,7 @@ func (m *Manager) finishSave(ctx context.Context, sb *sandbox, vm vmruntime.VM, 
 	id := sb.rec.SandboxID
 	dir, err := m.st.MemoryStateDir(id)
 	if err == nil {
-		release := m.reserveMemoryStateDisk(m.memoryBytes(sb.rec.MemoryMiB))
-		defer release()
+		// Reuse the reservation retained by the failed undo of the restore.
 		_, err = m.pauser.PauseToMemoryState(ctx, vm, dir)
 	}
 	if err != nil {

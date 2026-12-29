@@ -425,9 +425,10 @@ func TestMemoryStateRestoreRecoveryReservesDisk(t *testing.T) {
 			e.freeDisk = &atomic.Int64{}
 			e.freeDisk.Store(need - 1)
 			if retry {
-				rt.onSave = func(context.Context) error { return vmruntime.ErrSaveUnfinished }
-				if _, err := e.resumeCmd(first); !errors.Is(err, vmruntime.ErrSaveUnfinished) {
-					t.Fatalf("resume error = %v, want an unfinished save", err)
+				saveErr := errors.New("save failed before staging")
+				rt.onSave = func(context.Context) error { return saveErr }
+				if _, err := e.resumeCmd(first); !errors.Is(err, saveErr) {
+					t.Fatalf("resume error = %v, want the save failure", err)
 				}
 				repair()
 			}
@@ -479,6 +480,132 @@ func TestMemoryStateRestoreRecoveryReservesDisk(t *testing.T) {
 			}
 			e.mustPause(second)
 		})
+	}
+}
+
+func TestRestoreRecoveryKeepsDiskBetweenRetries(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	first := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	second := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	third := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	leaveRestoreUndoPending(t, e, rt, first)
+	sb := e.m.sandboxes[first]
+	need := e.m.memoryBytes(sb.rec.MemoryMiB)
+	e.freeDisk = &atomic.Int64{}
+	e.freeDisk.Store(need)
+
+	assertDiskHeld := func() {
+		t.Helper()
+		failSave := rt.onSave
+		rt.onSave = nil
+		defer func() { rt.onSave = failSave }()
+		before := rt.saves.Load()
+		entry, err := e.pauseCmd(second)
+		requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED)
+		if entry.GetState() != stateRunning || rt.saves.Load() != before {
+			t.Fatalf("second pause reached the runtime or changed state: %v", entry)
+		}
+	}
+	waitForRecovery := func() {
+		t.Helper()
+		waitFor(t, func() bool {
+			e.m.mu.Lock()
+			defer e.m.mu.Unlock()
+			return !sb.stateRecoveryInFlight
+		})
+	}
+	assertDiskHeld()
+	e.m.Tick(t.Context(), false)
+	waitForRecovery()
+	if rt.saves.Load() != 3 {
+		t.Fatalf("saves = %d, want the failed undo and its first retry", rt.saves.Load())
+	}
+	assertDiskHeld()
+
+	// The next retry needs the same reservation. Space for one more save
+	// is enough for the second sandbox to pause while the retry is running.
+	entered, release := make(chan struct{}), make(chan struct{})
+	var retryStarted atomic.Bool
+	rt.onSave = func(context.Context) error {
+		if retryStarted.Swap(true) {
+			return nil
+		}
+		close(entered)
+		select {
+		case <-release:
+			return nil
+		case <-t.Context().Done():
+			return t.Context().Err()
+		}
+	}
+	e.freeDisk.Store(2 * need)
+	e.m.Tick(t.Context(), false)
+	waitMemoryPause(t, entered)
+	e.mustPause(second)
+	close(release)
+	waitForRecovery()
+	if _, complete := rt.HasCompleteSavedState(e.memoryStateDir(first)); !complete {
+		t.Fatal("the retry did not restore the saved memory state")
+	}
+	e.freeDisk.Store(need)
+	e.mustPause(third)
+}
+
+func TestRestoreRecoveryDiskReleasedByCleanup(t *testing.T) {
+	for _, removeAll := range []bool{false, true} {
+		name := "delete"
+		if removeAll {
+			name = "remove device"
+		}
+		t.Run(name, func(t *testing.T) {
+			e, rt := newSavingEnv(t)
+			id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+			leaveRestoreUndoPending(t, e, rt, id)
+			need := e.m.memoryBytes(e.m.sandboxes[id].rec.MemoryMiB) >> 20
+			reservedMiB := func() int64 {
+				e.m.memoryStateDiskMu.Lock()
+				defer e.m.memoryStateDiskMu.Unlock()
+				return e.m.memoryStateReservedMiB
+			}
+			cleanup := func() error {
+				_, err := e.m.Delete(t.Context(), &ownsandv1.DeleteSandboxCommand{SandboxId: id})
+				return err
+			}
+			if removeAll {
+				cleanup = func() error { return e.m.RemoveAll(t.Context()) }
+			}
+			rt.mu.Lock()
+			rt.deleteFails = 1
+			rt.mu.Unlock()
+			if err := cleanup(); err == nil {
+				t.Fatal("cleanup succeeded despite a VM deletion failure")
+			}
+			if got := reservedMiB(); got != need {
+				t.Fatalf("reserved MiB after failed cleanup = %d, want %d", got, need)
+			}
+			if err := cleanup(); err != nil {
+				t.Fatal(err)
+			}
+			if got := reservedMiB(); got != 0 {
+				t.Fatalf("reserved MiB after successful cleanup = %d, want 0", got)
+			}
+		})
+	}
+}
+
+func leaveRestoreUndoPending(t *testing.T, e *env, rt *savingRuntime, id string) {
+	t.Helper()
+	e.mustPause(id)
+	dir := e.memoryStateDir(id)
+	repair := failRevisions(t, e.st)
+	saveErr := errors.New("save failed before staging")
+	rt.onSave = func(context.Context) error { return saveErr }
+	if _, err := e.resumeCmd(id); !errors.Is(err, saveErr) {
+		t.Fatalf("resume error = %v, want the undo save failure", err)
+	}
+	repair()
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("saved state awaiting recovery = %v, want it removed by the restore", err)
 	}
 }
 
