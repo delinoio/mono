@@ -12,13 +12,15 @@ Ein Arbeitsbereich hat keine eigenen Rollen. Um den Zugriff zu trennen, verwende
 
 ## Rollen {#roles}
 
-| Berechtigung   | `viewer` | `member` | `admin` | `owner` | Erlaubte Aktionen                                                                                                                   |
-| -------------- | -------- | -------- | ------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `view`         | Ja       | Ja       | Ja      | Ja      | Konfiguration, Anfragen, Nutzung und Systemzustand einsehen.                                                                        |
-| `use`          | Nein     | Ja       | Ja      | Ja      | Einen funktionierenden virtuellen Schlüssel besitzen, Simulationen durchführen, den Playground nutzen und Läufe starten.            |
-| `manage`       | Nein     | Nein     | Ja      | Ja      | Aliasse, Richtlinien, virtuelle Schlüssel, Modelle und Warnmeldungen ändern. Das Audit-Protokoll einsehen.                          |
-| `manage_keys`  | Nein     | Nein     | Ja      | Ja      | Anbieter und Anbieterschlüssel ändern, eigene Konten verbinden und eigene Pools ändern, Sicherungen erstellen und wiederherstellen. |
-| `manage_roles` | Nein     | Nein     | Ja      | Ja      | Personen einladen und Rollen zuweisen.                                                                                              |
+| Berechtigung   | `viewer` | `member` | `admin` | `owner` | Erlaubte Aktionen                                                                                                        |
+| -------------- | -------- | -------- | ------- | ------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `view`         | Ja       | Ja       | Ja      | Ja      | Konfiguration, Anfragen, Nutzung und Systemzustand einsehen.                                                             |
+| `use`          | Nein     | Ja       | Ja      | Ja      | Einen funktionierenden virtuellen Schlüssel besitzen, Simulationen durchführen, den Playground nutzen und Läufe starten. |
+| `manage`       | Nein     | Nein     | Ja      | Ja      | Aliasse, Richtlinien, virtuelle Schlüssel, Modelle und Warnmeldungen ändern. Das Audit-Protokoll einsehen.               |
+| `manage_keys`  | Nein     | Nein     | Ja      | Ja      | Anbieter und Anbieterschlüssel ändern, eigene Konten verbinden und eigene Pools ändern.                                  |
+| `manage_roles` | Nein     | Nein     | Ja      | Ja      | Personen einladen und Rollen zuweisen.                                                                                   |
+
+Für `backup.create` benötigen Sie `view` und `manage_keys`. Für `backup.restore` benötigen Sie `manage` und `manage_keys`.
 
 Ein Administrator kann nur die Rollen `viewer` und `member` zuweisen. Ein Inhaber kann alle Rollen zuweisen. Sie können Ihre eigene Rolle nicht ändern. Eine Organisation muss immer mindestens einen Inhaber haben.
 

@@ -27,7 +27,9 @@ Eine Datenbanksicherung bildet einen früheren Zustand ab. Sie weiß nicht, welc
 
 ## Arbeitsbereich archivieren {#archive}
 
-Sie benötigen die Berechtigung `manage_keys`. Das Passwort muss 12 bis 1024 Byte lang sein. Ohne das Passwort lässt sich das Archiv nicht öffnen.
+Sie benötigen beide Berechtigungen `view` und `manage_keys`. Das Passwort muss 12 bis 1024 Byte lang sein. Ohne das Passwort lässt sich das Archiv nicht öffnen.
+
+Wenn ein Sicherungsjob ein Dienstkonto ohne die Berechtigung `view` verwendet, erstellen Sie mit `service.create` ein Ersatzkonto mit `view` und `manage_keys`. Aktualisieren Sie `DELINO_GATEWAY_TOKEN` im Job und prüfen Sie, ob er ein Archiv erstellen kann. Stellen Sie vor dem Widerruf des alten Kontos alle anderen Programme um, die dessen Token verwenden, und ersetzen Sie die virtuellen Schlüssel des alten Kontos.
 
 Öffnen Sie in der Konsole **Konfiguration**, wählen Sie **Backup erstellen** und geben Sie ein Passwort ein. Kopieren Sie den Wert von `Archive`.
 

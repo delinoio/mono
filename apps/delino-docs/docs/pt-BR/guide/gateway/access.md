@@ -12,13 +12,15 @@ Um espaço de trabalho não tem funções próprias. Para separar os acessos, us
 
 ## Funções {#roles}
 
-| Permissão      | `viewer` | `member` | `admin` | `owner` | Permite                                                                                                                  |
-| -------------- | -------- | -------- | ------- | ------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `view`         | Sim      | Sim      | Sim     | Sim     | Consultar a configuração, as solicitações, o uso e a integridade.                                                        |
-| `use`          | Não      | Sim      | Sim     | Sim     | Ter uma chave virtual que funcione, fazer simulações, usar o Playground e iniciar execuções.                             |
-| `manage`       | Não      | Não      | Sim     | Sim     | Alterar aliases, políticas, chaves virtuais, modelos e alertas. Consultar o log de auditoria.                            |
-| `manage_keys`  | Não      | Não      | Sim     | Sim     | Alterar provedores e chaves de provedores, conectar contas próprias e alterar pools próprios, criar e restaurar backups. |
-| `manage_roles` | Não      | Não      | Sim     | Sim     | Convidar pessoas e atribuir funções.                                                                                     |
+| Permissão      | `viewer` | `member` | `admin` | `owner` | Permite                                                                                       |
+| -------------- | -------- | -------- | ------- | ------- | --------------------------------------------------------------------------------------------- |
+| `view`         | Sim      | Sim      | Sim     | Sim     | Consultar a configuração, as solicitações, o uso e a integridade.                             |
+| `use`          | Não      | Sim      | Sim     | Sim     | Ter uma chave virtual que funcione, fazer simulações, usar o Playground e iniciar execuções.  |
+| `manage`       | Não      | Não      | Sim     | Sim     | Alterar aliases, políticas, chaves virtuais, modelos e alertas. Consultar o log de auditoria. |
+| `manage_keys`  | Não      | Não      | Sim     | Sim     | Alterar provedores e chaves de provedores, conectar contas próprias e alterar pools próprios. |
+| `manage_roles` | Não      | Não      | Sim     | Sim     | Convidar pessoas e atribuir funções.                                                          |
+
+`backup.create` exige `view` e `manage_keys`. `backup.restore` exige `manage` e `manage_keys`.
 
 Um administrador só pode atribuir as funções `viewer` e `member`. Um proprietário pode atribuir todas as funções. Você não pode alterar sua própria função, e uma organização deve manter pelo menos um proprietário.
 

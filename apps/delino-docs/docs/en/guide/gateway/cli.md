@@ -183,7 +183,7 @@ With `--json`, the description also shows which fields carry a secret and whethe
 | `config.rollback`      | `manage` and `manage_keys` | `Version`, `Confirmation`                                                                                         |
 | `config.import`        | `manage`                   | `YAML`                                                                                                            |
 | `cache.invalidate`     | `manage`                   | None                                                                                                              |
-| `backup.create`        | `manage_keys`              | `Password`                                                                                                        |
+| `backup.create`        | `view` and `manage_keys`   | `Password`                                                                                                        |
 | `backup.restore`       | `manage` and `manage_keys` | `Password`, `Archive`, `Confirmation`, `SourceWorkspace`, `GrantMappings`                                         |
 
 ### Virtual keys and runs

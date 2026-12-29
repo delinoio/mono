@@ -9,11 +9,90 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/delinoio/mono/oss-servers/gateway/config"
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/ledger"
 	"github.com/delinoio/mono/oss-servers/gateway/metering"
+	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 )
+
+func TestBackupCreateRequiresViewAndManageKeys(t *testing.T) {
+	t.Parallel()
+	g, owner := newInstallation(t)
+	ws := owner.Workspace
+	ctx := t.Context()
+	if _, err := executeAction(ctx, g, owner.Token, ws, "provider.set", provider{
+		Name: "fixture", BaseURL: "https://fixture.example.test", Operations: []string{chatOp},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.db.Update(ctx, func(s *state) error {
+		id := newID()
+		s.Usage.Records = map[string]map[string]metering.Record{
+			ws: {id: {ID: id, Workspace: ws, Provider: "fixture", At: time.Now().UTC()}},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name        string
+		permissions []identity.Permission
+		allowed     bool
+	}{
+		{"manage keys only", []identity.Permission{identity.ManageKeys}, false},
+		{"view only", []identity.Permission{identity.View}, false},
+		{"both permissions", []identity.Permission{identity.View, identity.ManageKeys}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := executeAction(t.Context(), g, owner.Token, ws, "service.create", identity.Input{
+				Name: tc.name, Scope: ws, Role: identity.Admin, Permissions: tc.permissions,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var service identity.IssuedService
+			if err := json.Unmarshal([]byte(out), &service); err != nil {
+				t.Fatal(err)
+			}
+			req := connect.NewRequest(&v1.ExecuteRequest{
+				Action: "backup.create", Workspace: ws, InputJson: `{"Password":"an archive password"}`,
+			})
+			req.Header().Set("Authorization", "Bearer "+service.Token)
+			derived := false
+			g.archiveKDF.run = func(work func()) {
+				derived = true
+				work()
+			}
+			res, err := g.Execute(t.Context(), req)
+			if tc.allowed {
+				if err != nil {
+					t.Fatal(err)
+				}
+				var result struct{ Archive []byte }
+				if err := json.Unmarshal([]byte(res.Msg.ResultJson), &result); err != nil || len(result.Archive) == 0 {
+					t.Fatal("backup returned no archive", err)
+				}
+				return
+			}
+			if connect.CodeOf(err) != connect.CodePermissionDenied || res != nil || derived {
+				t.Fatalf("backup refusal: code=%v response=%t derived=%t", connect.CodeOf(err), res != nil, derived)
+			}
+			if err := g.db.View(t.Context(), func(s *state) error {
+				entry := s.Audit[len(s.Audit)-1]
+				if entry.Actor != service.ID || entry.Action != "backup.create" || entry.Target != ws ||
+					!entry.Rejected || entry.Outcome != "permission_denied" {
+					t.Error("missing audit entry for rejected backup:", entry)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestPortableBalances(t *testing.T) {
 	t.Parallel()

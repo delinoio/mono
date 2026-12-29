@@ -336,3 +336,44 @@ func TestArchiveKeysAreDerivedOutsideTheStateLock(t *testing.T) {
 		t.Fatal("restore failed", err)
 	}
 }
+
+func TestBackupCreateRechecksViewAfterKeyDerivation(t *testing.T) {
+	t.Parallel()
+	g, owner := newInstallation(t)
+	ctx, ws := t.Context(), owner.Workspace
+	out, err := executeAction(ctx, g, owner.Token, ws, "service.create", identity.Input{
+		Name: "backup", Scope: ws, Role: identity.Admin,
+		Permissions: []identity.Permission{identity.View, identity.ManageKeys},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var service identity.IssuedService
+	if err := json.Unmarshal([]byte(out), &service); err != nil {
+		t.Fatal(err)
+	}
+	err = duringDerivation(t, &g.archiveKDF, func() error {
+		req := connect.NewRequest(&v1.ExecuteRequest{
+			Action: "backup.create", Workspace: ws, InputJson: `{"Password":"an archive password"}`,
+		})
+		req.Header().Set("Authorization", "Bearer "+service.Token)
+		res, err := g.Execute(ctx, req)
+		if res != nil {
+			t.Error("backup returned a response after view was removed")
+		}
+		return err
+	}, func() {
+		// The management API cannot edit individual service account permissions.
+		if err := g.db.Update(ctx, func(s *state) error {
+			current := s.Identity.Services[service.ID]
+			current.Permissions = []identity.Permission{identity.ManageKeys}
+			s.Identity.Services[service.ID] = current
+			return nil
+		}); err != nil {
+			t.Error(err)
+		}
+	})
+	if connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatal("backup after view was removed:", err)
+	}
+}

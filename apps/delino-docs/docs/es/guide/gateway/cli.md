@@ -183,7 +183,7 @@ Con `--json`, la descripción también indica qué campos contienen un secreto y
 | `config.rollback`      | `manage` y `manage_keys` | `Version`, `Confirmation`                                                                                      |
 | `config.import`        | `manage`                 | `YAML`                                                                                                         |
 | `cache.invalidate`     | `manage`                 | Ninguna                                                                                                        |
-| `backup.create`        | `manage_keys`            | `Password`                                                                                                     |
+| `backup.create`        | `view` y `manage_keys`   | `Password`                                                                                                     |
 | `backup.restore`       | `manage` y `manage_keys` | `Password`, `Archive`, `Confirmation`, `SourceWorkspace`, `GrantMappings`                                      |
 
 ### Claves virtuales y ejecuciones
