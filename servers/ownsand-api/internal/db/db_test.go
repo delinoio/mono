@@ -404,7 +404,53 @@ var scrubbed = inventory{idleNull: true, capsNull: true, seenNull: true, overcom
 // identity and expiry columns.
 func TestScrubRemovedDeviceTrigger(t *testing.T) {
 	d := dbtest.New(t)
-	ctx := context.Background()
+	ctx := t.Context()
+	retained := []string{"device_id", "organization_id", "public_key", "state", "create_time", "remove_time", "tombstone_expire_time"}
+	scrubbedValues := map[string]string{
+		"name":                    `""`,
+		"host_os":                 "0",
+		"arch":                    "0",
+		"agent_version":           `""`,
+		"update_state":            "0",
+		"update_target_version":   `""`,
+		"update_offer_id":         "null",
+		"pending_idle_since":      "null",
+		"capabilities":            "null",
+		"limit_vcpu_count":        "0",
+		"limit_memory_mib":        "0",
+		"limit_disk_gib":          "0",
+		"vcpu_overcommit_percent": "100",
+		"limits_revision":         "0",
+		"state_epoch":             `""`,
+		"last_seen_time":          "null",
+	}
+	rows, err := d.Pool.Query(ctx, `SELECT column_name FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'devices'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, column := range columns {
+		_, isScrubbed := scrubbedValues[column]
+		if slices.Contains(retained, column) == isScrubbed {
+			t.Errorf("devices.%s must be classified as either retained or scrubbed", column)
+		}
+	}
+	checkScrubbed := func(write, id string) {
+		t.Helper()
+		var row map[string]json.RawMessage
+		if err := d.Pool.QueryRow(ctx, "SELECT to_jsonb(d) FROM devices d WHERE device_id = $1", id).Scan(&row); err != nil {
+			t.Fatal(err)
+		}
+		for column, want := range scrubbedValues {
+			if got := string(row[column]); got != want {
+				t.Errorf("%s: devices.%s = %s, want %s", write, column, got, want)
+			}
+		}
+	}
 	org := "018f0000-0000-7000-8000-000000000001"
 	active, removed := "018f0000-0000-7000-8000-0000000000a1", "018f0000-0000-7000-8000-0000000000a2"
 	if _, err := d.Pool.Exec(ctx, insertInventoryDevice, active, org, int16(1)); err != nil {
@@ -414,38 +460,104 @@ func TestScrubRemovedDeviceTrigger(t *testing.T) {
 	if _, err := d.Pool.Exec(ctx, insertInventoryDevice, removed, org, int16(3)); err != nil {
 		t.Fatal(err)
 	}
-	if got := readInventory(t, ctx, d.Pool, removed); got != scrubbed {
-		t.Fatalf("inserted tombstone inventory = %+v", got)
-	}
+	checkScrubbed("inserted tombstone", removed)
 	if got := readInventory(t, ctx, d.Pool, active); got.name != "build-box" || got.vcpu != 8 || got.overcommit != 150 || got.capsNull || got.epoch != "epoch-1" {
 		t.Fatalf("active device inventory = %+v", got)
+	}
+	var revision int64
+	if err := d.Pool.QueryRow(ctx, "UPDATE devices SET limits_revision = 7 WHERE device_id = $1 RETURNING limits_revision", active).Scan(&revision); err != nil || revision != 7 {
+		t.Fatalf("active device revision = %d, %v, want 7", revision, err)
 	}
 	// Late writers: a capability report, built images merge, heartbeat
 	// update fields and a last-seen update on the tombstone.
 	for _, stmt := range []string{
 		"UPDATE devices SET capabilities = '\\x0a00' WHERE device_id = $1",
-		"UPDATE devices SET name = 'late', agent_version = '9', limit_vcpu_count = 4, vcpu_overcommit_percent = 200 WHERE device_id = $1",
-		"UPDATE devices SET update_state = 3, update_target_version = '2.0.0', pending_idle_since = now(), last_seen_time = now(), state_epoch = 'late' WHERE device_id = $1",
+		"UPDATE devices SET name = 'late', agent_version = '9', limit_vcpu_count = 4, vcpu_overcommit_percent = 200, limits_revision = 9 WHERE device_id = $1",
+		"UPDATE devices SET update_state = 3, update_target_version = '2.0.0', update_offer_id = device_id, pending_idle_since = now(), last_seen_time = now(), state_epoch = 'late' WHERE device_id = $1",
 	} {
 		if _, err := d.Pool.Exec(ctx, stmt, removed); err != nil {
 			t.Fatal(err)
 		}
-		if got := readInventory(t, ctx, d.Pool, removed); got != scrubbed {
-			t.Fatalf("after %q inventory = %+v", stmt, got)
-		}
+		checkScrubbed(stmt, removed)
 	}
 	// Removing an active device scrubs it and keeps identity and expiry.
 	if _, err := d.Pool.Exec(ctx, "UPDATE devices SET state = 3, remove_time = now(), tombstone_expire_time = now() + interval '1 year' WHERE device_id = $1", active); err != nil {
 		t.Fatal(err)
 	}
-	if got := readInventory(t, ctx, d.Pool, active); got != scrubbed {
-		t.Fatalf("removed device inventory = %+v", got)
-	}
+	checkScrubbed("removed device", active)
 	var kept int
 	if err := d.Pool.QueryRow(ctx, `SELECT count(*) FROM devices WHERE state = 3 AND organization_id = $1 AND public_key = '\x0102'
 		AND create_time IS NOT NULL AND remove_time IS NOT NULL AND tombstone_expire_time IS NOT NULL`, org).Scan(&kept); err != nil || kept != 2 {
 		t.Fatalf("tombstones with identity columns = %d, %v", kept, err)
 	}
+}
+
+func TestScrubRemovedDeviceLimitsRevisionMigration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 38))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	const org = "018f0000-0000-7000-8000-000000000001"
+	const active = "018f0000-0000-7000-8000-0000000000a1"
+	const removed = "018f0000-0000-7000-8000-0000000000a2"
+	const removing = "018f0000-0000-7000-8000-0000000000a3"
+	for id, state := range map[string]int16{active: 1, removed: 3, removing: 1} {
+		if _, err := d.Pool.Exec(ctx, insertInventoryDevice, id, org, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := d.Pool.Exec(ctx, "UPDATE devices SET limits_revision = 7 WHERE organization_id = $1", org); err != nil {
+		t.Fatal(err)
+	}
+	checkRevision := func(id string, want int64) {
+		t.Helper()
+		var got int64
+		if err := d.Pool.QueryRow(ctx, "SELECT limits_revision FROM devices WHERE device_id = $1", id).Scan(&got); err != nil || got != want {
+			t.Errorf("device %s revision = %d, %v, want %d", id, got, err, want)
+		}
+	}
+	checkRevision(removed, 7)
+
+	// The old trigger runs in this transaction before the migration starts.
+	// The backfill must wait for this removal to commit before reading devices.
+	tx, err := d.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := tx.Exec(ctx, "UPDATE devices SET state = 3 WHERE device_id = $1", removing); err != nil {
+		t.Fatal(err)
+	}
+	blockerPID := int32(tx.Conn().PgConn().PID())
+	migrated := make(chan error, 1)
+	go func() { migrated <- d.Migrate(ctx, testenv.Discard()) }()
+	testenv.Eventually(t, "migration to wait for the device removal", func() bool {
+		select {
+		case err := <-migrated:
+			t.Fatalf("migration finished before the removal committed: %v", err)
+		default:
+		}
+		var blocked bool
+		if err := d.Pool.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_locks WHERE NOT granted AND locktype = 'relation'
+				AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+				AND relation = 'devices'::regclass AND $1 = ANY(pg_blocking_pids(pid))
+		)`, blockerPID).Scan(&blocked); err != nil {
+			t.Fatalf("observe the migration waiting for devices: %v", err)
+		}
+		return blocked
+	})
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitForMigrationTestWorker(t, ctx, migrated, "migration")
+	checkRevision(removed, 0)
+	checkRevision(removing, 0)
+	checkRevision(active, 7)
 }
 
 // TestScrubRemovedDevicesMigration applies migrations 1 to 4, stores a
