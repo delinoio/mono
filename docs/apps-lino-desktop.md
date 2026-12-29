@@ -61,7 +61,7 @@ Run `cargo test --locked -p lino` and `cargo clippy --locked -p lino --all-targe
 
 ### Mobile builds
 
-Use the tracked hosts under `gen/apple` and `gen/android`. With Xcode and the `aarch64-apple-ios` Rust target, run `pnpm --filter @apps/lino tauri ios build --ci --archive-only --no-sign`. With JDK 21, Android SDK Platform 37 (`platforms;android-37.0`), the NDK and the four Android Rust targets, run `pnpm --filter @apps/lino tauri android build --ci --aab`. Neither command publishes an app. Check sign-in and return from the system browser, attachment selection, navigation, refresh and sign-out on a phone. Check that a user without a computer gets Chat without an installation prompt.
+Use the tracked hosts under `gen/apple` and `gen/android`. With Xcode and the `aarch64-apple-ios` Rust target, run `pnpm --filter @apps/lino tauri ios build --ci --archive-only --no-sign`. With JDK 21, Android SDK Platform 37 (`platforms;android-37.0`), the NDK and the four Android Rust targets, run `pnpm --filter @apps/lino tauri android build --ci --aab`. On Windows, the Gradle build tries Windows executable names only when a candidate cannot start; a Tauri CLI non-zero exit fails immediately with its original diagnostic. Neither command publishes an app. Check sign-in and return from the system browser, attachment selection, navigation, refresh and sign-out on a phone. Check that a user without a computer gets Chat without an installation prompt.
 
 ### iOS encryption
 
