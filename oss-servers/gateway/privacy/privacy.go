@@ -41,6 +41,7 @@ var (
 type Request struct {
 	Workspace, Key, ID                     string
 	Idempotency, Query, Variant, Partition string `json:"-"`
+	WorkspaceEpoch                         uint64 `json:"-"`
 	Method, Path, Provider, Model, Version string
 	Body, Secret                           []byte `json:"-"`
 	AllowStore                             bool

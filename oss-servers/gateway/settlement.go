@@ -279,9 +279,11 @@ func finishRetention(s *state, t *trace, r privacy.Request, result native.Result
 				}
 			}
 		default:
-			cfg := s.space(t.Workspace).Config
+			sp := s.space(t.Workspace)
+			cfg := sp.Config
+			// A later workspace epoch has already invalidated this cache partition.
 			// Managed results need fresh ownership and expiry checks on each read.
-			if cfg.StoreResults && cfg.CacheSeconds > 0 && !resource.Managed {
+			if sp.Epoch == r.WorkspaceEpoch && cfg.StoreResults && cfg.CacheSeconds > 0 && !resource.Managed {
 				body = result.Body
 				r.CacheTTL = min(r.CacheTTL, time.Duration(cfg.CacheSeconds)*time.Second)
 			}

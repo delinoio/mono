@@ -170,7 +170,12 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 		partition, _ := json.Marshal([]any{a, sp.Epoch, r.Header.Get("X-Delino-Gateway-Customer"), t.Shadow})
 		if first {
 			variant, _ := json.Marshal([]string{q.ContentType, r.Header.Get("Anthropic-Version"), r.Header.Get("Anthropic-Beta"), r.Header.Get("OpenAI-Beta"), r.Header.Get("X-Delino-Gateway-Run"), r.Header.Get("X-Delino-Gateway-Customer"), r.Header.Get("X-Delino-Gateway-Tags")})
-			op.retention = privacy.Request{Workspace: a.Workspace, Key: a.KeyID, ID: op.id, Secret: g.key, Method: q.Method, Path: q.Path, Query: q.Query, Body: op.original.Body, Variant: string(variant), Partition: string(partition), Idempotency: r.Header.Get("Idempotency-Key"), Retention: g.idempotencyTTL}
+			op.retention = privacy.Request{
+				Workspace: a.Workspace, Key: a.KeyID, ID: op.id, Secret: g.key,
+				Method: q.Method, Path: q.Path, Query: q.Query, Body: op.original.Body,
+				Variant: string(variant), Partition: string(partition), WorkspaceEpoch: sp.Epoch,
+				Idempotency: r.Header.Get("Idempotency-Key"), Retention: g.idempotencyTTL,
+			}
 		} else if op.retention.Partition != string(partition) {
 			return errDenied
 		}
