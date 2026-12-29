@@ -57,6 +57,7 @@ import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
 import { useMemo, useState } from "react";
 import { formatTimestamp, openExternalUrl, pages } from "../api.ts";
+import { auditActionMessageKey } from "../audit-action.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { Failure } from "../ui/failure.tsx";
 import { LoadingList, SectionCard } from "../ui/screen.tsx";
@@ -980,7 +981,7 @@ export function ComputeWorkspace({
                   <li key={ev.auditEventId} className="list-row">
                     <div className="list-main">
                       <span className="list-title mono">
-                        {String(ev.action)}
+                        {t(auditActionMessageKey(ev.action))}
                       </span>
                       <span className="list-sub">
                         {ev.actorUserId || "system"} · {ev.targetId}
