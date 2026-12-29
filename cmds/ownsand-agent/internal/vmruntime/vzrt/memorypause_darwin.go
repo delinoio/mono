@@ -288,13 +288,14 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 	loadErr := ops.load(v, spec, machineID, filepath.Join(stateDir, snapState))
 	err = loadErr
 	var loadAccessErr error
+	var loadCheckErr error
 	if loadErr != nil {
 		// Virtualization.framework can report the same code for an access
 		// error and corrupt state. Check access before stopping the VM, since
 		// stopping it can resolve an access error.
-		_, checkErr := r.CheckSavedState(stateDir)
-		if errors.Is(checkErr, vmruntime.ErrUnreadableSavedState) {
-			loadAccessErr = checkErr
+		_, loadCheckErr = r.CheckSavedState(stateDir)
+		if errors.Is(loadCheckErr, vmruntime.ErrUnreadableSavedState) {
+			loadAccessErr = loadCheckErr
 		} else if isSavedMemoryReadError(loadErr) {
 			loadAccessErr = vmruntime.ErrUnreadableSavedState
 		}
@@ -308,13 +309,14 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 			return nil, errors.Join(err, fmt.Errorf("%w: %w", ErrVMMayRun, serr))
 		}
 		r.release(v)
-		if loadErr != nil {
+		if loadErr != nil && !errors.Is(loadCheckErr, vmruntime.ErrIncompleteSavedState) {
 			state, _, checkErr := vmruntime.ReadSavedState(stateDir)
-			// A retry needs a valid completion record after the confirmed stop,
-			// even if the permission error seen during load has gone away.
-			if len(state.Files) != 0 && state.CheckSpec(spec) == nil &&
-				(checkErr == nil || errors.Is(checkErr, vmruntime.ErrUnreadableSavedState)) &&
-				(loadAccessErr != nil || checkErr != nil) {
+			if len(state.Files) != 0 && state.CheckSpec(spec) != nil {
+				return nil, err
+			}
+			// If the completion record itself is unreadable after the stop,
+			// preserve the files. The next restore must pass preflight again.
+			if errors.Is(checkErr, vmruntime.ErrUnreadableSavedState) || (checkErr == nil && loadAccessErr != nil) {
 				return nil, errors.Join(err, loadAccessErr, checkErr)
 			}
 		}

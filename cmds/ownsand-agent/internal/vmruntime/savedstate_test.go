@@ -127,6 +127,9 @@ func TestSavedStateRejectsDamage(t *testing.T) {
 		"file outside the directory": func(dir string) error {
 			return os.WriteFile(filepath.Join(dir, savedStateRecordFile), []byte(`{"version":1,"files":[{"name":"../memory","size_bytes":12}]}`), 0o600)
 		},
+		"file name contains NUL": func(dir string) error {
+			return os.WriteFile(filepath.Join(dir, savedStateRecordFile), []byte(`{"version":1,"files":[{"name":"mem\u0000ory","size_bytes":12}]}`), 0o600)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := stagedState(t)
@@ -168,6 +171,38 @@ func TestSavedStateReadPermission(t *testing.T) {
 			}
 			if _, err := FinishSavedState(dir); !errors.Is(err, ErrSaveUnfinished) || !errors.Is(err, fs.ErrPermission) {
 				t.Fatalf("finish = %v, want an unfinished save wrapping the permission error", err)
+			}
+		})
+	}
+}
+
+func TestSavedStateDamageTakesPrecedenceOverUnreadableFile(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		damage func(string) error
+	}{
+		{name: "missing", damage: os.Remove},
+		{name: "resized", damage: func(path string) error { return os.Truncate(path, 1) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := stagedState(t)
+			if err := CompleteSavedState(dir); err != nil {
+				t.Fatal(err)
+			}
+			memory := filepath.Join(dir, "memory")
+			if err := os.Chmod(memory, 0); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.ReadFile(memory); err == nil {
+				t.Skip("the test process can read a mode 0000 file")
+			} else if !errors.Is(err, fs.ErrPermission) {
+				t.Fatal(err)
+			}
+			if err := tc.damage(filepath.Join(dir, "vm.state")); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := ReadSavedState(dir); !errors.Is(err, ErrIncompleteSavedState) || errors.Is(err, ErrUnreadableSavedState) {
+				t.Fatalf("read = %v, want an incomplete state", err)
 			}
 		})
 	}

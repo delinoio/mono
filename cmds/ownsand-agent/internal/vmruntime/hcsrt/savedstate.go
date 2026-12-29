@@ -69,8 +69,7 @@ func readSavedState(dir string) (savedState, int64, error) {
 	if s.Version != savedStateVersion {
 		return incomplete(fmt.Errorf("format version %d is not supported", s.Version))
 	}
-	// The record names a file of its own directory only.
-	if s.StateFile != filepath.Base(s.StateFile) || filepath.Ext(s.StateFile) != savedStateFileExt || s.SizeBytes <= 0 {
+	if !vmruntime.ValidSavedStateFileName(s.StateFile) || filepath.Ext(s.StateFile) != savedStateFileExt || s.SizeBytes <= 0 {
 		return incomplete(errors.New("the record is damaged"))
 	}
 	path := filepath.Join(dir, s.StateFile)

@@ -72,6 +72,7 @@ func TestReadSavedStateAcceptsOnlyACompleteState(t *testing.T) {
 		{"truncated state file", record(func(s *savedState) { s.SizeBytes = 7 }), false},
 		{"missing state file", record(func(s *savedState) { s.StateFile = "other.vmrs" }), false},
 		{"state file outside the directory", record(func(s *savedState) { s.StateFile = "../memory-1.vmrs" }), false},
+		{"state file name contains NUL", record(func(s *savedState) { s.StateFile = "memory-\x001.vmrs" }), false},
 		{"invalidated", func(t *testing.T, dir string) {
 			record(func(*savedState) {})(t, dir)
 			if err := invalidateSavedState(dir); err != nil {

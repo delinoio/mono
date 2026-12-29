@@ -401,6 +401,48 @@ func TestMemoryStateRestoreAccessRecoversDuringStop(t *testing.T) {
 	}
 }
 
+func TestMemoryStateRestoreKeepsUnreadableCompletionRecord(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the test needs file permissions to restrict the runtime")
+	}
+	r, v, spec, dir, calls := newStateTestRuntime(t, ownsandv1.GuestOs_GUEST_OS_MACOS, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
+	if _, err := r.PauseToMemoryState(t.Context(), v, dir); err != nil {
+		t.Fatal(err)
+	}
+	load := r.stateOps.load
+	marker := filepath.Join(dir, "state.json")
+	denied := &vz.NSError{Domain: "VZErrorDomain", Code: 12, LocalizedDescription: "cannot be opened"}
+	r.stateOps.load = func(_ *vm, _ vmruntime.Spec, _ []byte, path string) error {
+		for _, file := range []string{path, marker} {
+			if err := os.Chmod(file, 0); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.ReadFile(file); !errors.Is(err, fs.ErrPermission) {
+				t.Fatalf("read %s during load = %v, want permission denied", filepath.Base(file), err)
+			}
+		}
+		return denied
+	}
+	if _, err := r.RestoreFromMemoryState(t.Context(), spec, dir); !errors.Is(err, denied) || !errors.Is(err, fs.ErrPermission) || !errors.Is(err, vmruntime.ErrUnreadableSavedState) {
+		t.Fatalf("restore with unreadable marker = %v, want a retryable restore error", err)
+	}
+	if calls.starts != 0 || calls.stops != 2 || len(r.vms) != 0 {
+		t.Fatalf("failed load started %d guests, calls to stop including pause = %d, tracked VMs = %d", calls.starts, calls.stops, len(r.vms))
+	}
+	if _, err := r.RestoreFromMemoryState(t.Context(), spec, dir); !errors.Is(err, vmruntime.ErrUnreadableSavedState) || errors.Is(err, denied) {
+		t.Fatalf("retry with unreadable marker = %v, want preflight to reject it", err)
+	}
+	for _, file := range []string{filepath.Join(dir, snapState), marker} {
+		if err := os.Chmod(file, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.stateOps.load = load
+	if _, err := r.RestoreFromMemoryState(t.Context(), spec, dir); err != nil {
+		t.Fatalf("retry after restoring access = %v", err)
+	}
+}
+
 func TestMemoryStatePauseIsOptional(t *testing.T) {
 	r, v, _, dir, calls := newStateTestRuntime(t, ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	r.opts.MemoryStatePause = false

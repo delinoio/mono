@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
@@ -171,27 +172,44 @@ func ReadSavedState(dir string) (SavedState, int64, error) {
 		return incomplete(errors.New("the record names no file"))
 	}
 	for _, f := range s.Files {
-		// The record names files of its own directory only.
-		if f.Name != filepath.Base(f.Name) || f.Name == "." || f.Name == ".." {
+		if !ValidSavedStateFileName(f.Name) {
 			return incomplete(errors.New("the record is damaged"))
 		}
 	}
 	var total int64
+	var unreadable error
 	for _, f := range s.Files {
 		path := filepath.Join(dir, f.Name)
 		st, err := StatSavedStateFile(path)
+		if err == nil {
+			if st.Size() != f.SizeBytes {
+				return s, 0, fmt.Errorf("%w: the state file %s has %d of %d bytes", ErrIncompleteSavedState, f.Name, st.Size(), f.SizeBytes)
+			}
+			err = CheckSavedStateFileReadable(path)
+		}
+		if errors.Is(err, ErrUnreadableSavedState) {
+			// A later file may prove the state is incomplete despite this
+			// access error.
+			if unreadable == nil {
+				unreadable = err
+			}
+			continue
+		}
 		if err != nil {
-			return s, 0, err
-		}
-		if st.Size() != f.SizeBytes {
-			return s, 0, fmt.Errorf("%w: the state file %s has %d of %d bytes", ErrIncompleteSavedState, f.Name, st.Size(), f.SizeBytes)
-		}
-		if err := CheckSavedStateFileReadable(path); err != nil {
 			return s, 0, err
 		}
 		total += f.SizeBytes
 	}
+	if unreadable != nil {
+		return s, 0, unreadable
+	}
 	return s, total, nil
+}
+
+// ValidSavedStateFileName reports whether name is a file name in the saved
+// state directory. Saved state records cannot name a path in another directory.
+func ValidSavedStateFileName(name string) bool {
+	return name != "." && filepath.IsLocal(name) && filepath.Base(name) == name && !strings.ContainsRune(name, 0)
 }
 
 // CheckSavedStateFileReadable checks that a regular saved state file can be
