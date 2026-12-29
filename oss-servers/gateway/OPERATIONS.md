@@ -352,6 +352,12 @@ The matrix lists recognized paths. Use only verified upstream combinations. Deli
 
 Files and video bytes stay with the provider. Keep the authorized workspace, key and upstream account available for later access. Expiry or deletion ends access. The gateway cannot restore originals. Listings filter one provider page at a time.
 
+### Background responses
+
+When a priced background `POST /v1/responses` returns a JSON response without usage, the gateway releases the concurrency slot and retains the reservation on the create request. This applies to `background: true` and creates that return `queued` or `in_progress`. The create shows `Unsettled` in `request.get`.
+
+Retrieve or cancel the response through the gateway using its proxy ID. The first usable usage report settles the create at its original rates. The retrieval or cancellation has no charge. If the response ends without usable usage or you lose access, [reconcile the create request](#incident-response). A later read then has no charge. The gateway does not poll on its own.
+
 ### Batches
 
 The provider runs the model that each line of a batch input file names, so the gateway checks that file:

@@ -45,7 +45,15 @@ type stateRewriter struct {
 	indexed   bool
 	scans     int
 	createdID string
+	deferred  bool
 }
+
+type responseStatus string
+
+const (
+	responseQueued     responseStatus = "queued"
+	responseInProgress responseStatus = "in_progress"
+)
 
 func (s *stateRewriter) remember(of identity, id string) {
 	if s.handles == nil {
@@ -236,6 +244,10 @@ func (s *stateRewriter) item(g Grant, q Request, account string, data map[string
 	if create && (q.kind == Response || q.kind == Video) {
 		s.createdID = id
 	}
+	if create && q.kind == Response {
+		status, _ := data["status"].(string)
+		s.deferred = responseStatus(status) == responseQueued || responseStatus(status) == responseInProgress || q.background
+	}
 	return s.references(g, q, account, data, now)
 }
 
@@ -366,6 +378,9 @@ func (s *State) Response(g Grant, q *Request, account string, body []byte, now t
 	var err error
 	if q.kind != Response || bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
 		rewritten, err = rewriter.rewrite(g, *q, account, body, now)
+		if err == nil {
+			q.deferred = rewriter.deferred
+		}
 	} else {
 		rewritten, err = rewriter.rewriteStream(g, *q, account, body, now)
 	}

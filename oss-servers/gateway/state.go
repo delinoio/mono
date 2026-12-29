@@ -91,6 +91,8 @@ type state struct {
 	Audit              []audit
 	// Batches attributes the usage that a running batch will report.
 	Batches map[string]metering.Record `json:",omitempty"`
+	// Responses holds deferred usage by proxy response ID until settlement.
+	Responses map[string]metering.Record `json:",omitempty"`
 	// Attribution keeps, for each dispatched request that has not settled, the
 	// facts that usage.reconcile needs to rebuild its usage record after a
 	// crash. It is not part of the trace, which management replies return.
