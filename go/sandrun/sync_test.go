@@ -880,7 +880,7 @@ func TestSyncSkipsStaleSymlinkDescendants(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			local, err := listLocalFiles(ctx, openTestSyncRoot(t, dir))
+			local, err := listLocalFiles(ctx, openTestSyncRoot(t, dir), sandrunv1.GuestOs_GUEST_OS_LINUX)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1005,7 +1005,7 @@ func setGitRepositorySelectors(t *testing.T, other string) {
 
 func localFilePaths(t *testing.T, dir string) []string {
 	t.Helper()
-	local, err := listLocalFiles(t.Context(), openTestSyncRoot(t, dir))
+	local, err := listLocalFiles(t.Context(), openTestSyncRoot(t, dir), sandrunv1.GuestOs_GUEST_OS_LINUX)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1061,7 +1061,7 @@ func TestListLocalFilesInheritedRepositorySelectorsInvalidRoot(t *testing.T) { /
 	plain := t.TempDir()
 	stopGitDiscoveryAbove(t, plain)
 	setGitRepositorySelectors(t, other)
-	_, err := listLocalFiles(t.Context(), openTestSyncRoot(t, plain))
+	_, err := listLocalFiles(t.Context(), openTestSyncRoot(t, plain), sandrunv1.GuestOs_GUEST_OS_LINUX)
 	if !errors.Is(err, ErrNotGitWorkTree) || connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("not a work tree with selectors = %v", err)
 	}
@@ -4883,7 +4883,7 @@ func TestSyncArchiveRejectsChangedFiles(t *testing.T) {
 	for name, content := range map[string]string{"same size": "bbbb", "grown": "aaaaa", "shrunk": "aaa"} {
 		dir := newRepo(t, map[string]string{"f.txt": "aaaa"}, nil, "")
 		root := openTestSyncRoot(t, dir)
-		local, err := listLocalFiles(t.Context(), root)
+		local, err := listLocalFiles(t.Context(), root, sandrunv1.GuestOs_GUEST_OS_LINUX)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -4897,7 +4897,7 @@ func TestSyncArchiveRejectsChangedFiles(t *testing.T) {
 	}
 	dir := newRepo(t, map[string]string{"f.txt": "aaaa"}, nil, "")
 	root := openTestSyncRoot(t, dir)
-	local, err := listLocalFiles(t.Context(), root)
+	local, err := listLocalFiles(t.Context(), root, sandrunv1.GuestOs_GUEST_OS_LINUX)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4915,7 +4915,7 @@ func TestSyncArchiveRejectsLinkedPaths(t *testing.T) {
 		t.Run(replaced, func(t *testing.T) {
 			dir := newRepo(t, map[string]string{rel: "sample"}, nil, "")
 			root := openTestSyncRoot(t, dir)
-			local, err := listLocalFiles(t.Context(), root)
+			local, err := listLocalFiles(t.Context(), root, sandrunv1.GuestOs_GUEST_OS_LINUX)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -5632,6 +5632,92 @@ func TestSyncDeletesTrackedPathsBelowSymlinkToNestedWorktree(t *testing.T) {
 	}
 }
 
+func TestSyncOmitsLocalFilesBelowCaseAliasedSkippedRoot(t *testing.T) { //nolint:paralleltest // Not parallel: configures a fake PowerShell command on POSIX.
+	for _, tc := range []struct {
+		name       string
+		osys       sandrunv1.GuestOs
+		brokenLink bool
+		wantFile   bool
+	}{
+		{name: "Linux", osys: sandrunv1.GuestOs_GUEST_OS_LINUX, wantFile: true},
+		{name: "macOS", osys: sandrunv1.GuestOs_GUEST_OS_MACOS},
+		{name: "Windows", osys: sandrunv1.GuestOs_GUEST_OS_WINDOWS},
+		{name: "macOS skips empty link placeholder", osys: sandrunv1.GuestOs_GUEST_OS_MACOS, brokenLink: true},
+		{name: "Windows skips empty link placeholder", osys: sandrunv1.GuestOs_GUEST_OS_WINDOWS, brokenLink: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.osys != sandrunv1.GuestOs_GUEST_OS_WINDOWS {
+				needPOSIX(t)
+			} else if runtime.GOOS != "windows" {
+				// The fake guest starts local processes. On POSIX, stand in
+				// for the Windows commands on an empty workspace.
+				bin := t.TempDir()
+				script := `#!/bin/sh
+set -eu
+if [ -n "${SANDRUN_SYNC_FORCE-}" ]; then
+    mkdir "$SANDRUN_SYNC_LOCK"
+elif [ -n "${SANDRUN_SYNC_INSPECT_LIST-}" ] && [ -n "${SANDRUN_SYNC_INSPECT_WORKSPACE-}" ]; then
+    awk '{print "absent"}' "$SANDRUN_SYNC_INSPECT_LIST" > "$SANDRUN_SYNC_INSPECT_RESULT"
+elif [ -n "${SANDRUN_SYNC_WORKSPACE-}" ]; then
+    tar -xf "$SANDRUN_SYNC_ARCHIVE" -C "$SANDRUN_SYNC_WORKSPACE"
+else
+    rm -f "$SANDRUN_SYNC_ARCHIVE" "$SANDRUN_SYNC_CREATED_RECORD" "$SANDRUN_SYNC_INSPECT_LIST" "$SANDRUN_SYNC_INSPECT_RESULT"
+    rmdir "$SANDRUN_SYNC_LOCK"
+fi
+`
+				if err := os.WriteFile(filepath.Join(bin, "powershell.exe"), []byte(script), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			}
+
+			const sibling = "sub-other/b.txt"
+			aliased := "sub/a.txt"
+			if tc.brokenLink {
+				// Git lists this spelling before the skipped gitlink.
+				aliased = "SUB/a.txt"
+			}
+			dir := newRepo(t, map[string]string{aliased: "local", sibling: "sibling"}, nil, "")
+			git(t, dir, "update-index", "--add", "--cacheinfo", "160000,0123456789012345678901234567890123456789,Sub")
+			if tc.brokenLink {
+				oid := strings.TrimSpace(git(t, dir, "rev-parse", ":"+aliased))
+				git(t, dir, "update-index", "--cacheinfo", "120000,"+oid+","+aliased)
+				git(t, dir, "config", "core.symlinks", "false")
+				if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(aliased)), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c, srv, org := newTestClient(t, "")
+			ds := newSession(t, c, srv, org, tc.osys)
+
+			res, err := c.Sync(t.Context(), SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantPaths := []string{sibling}
+			if tc.wantFile {
+				wantPaths = append(wantPaths, aliased)
+			}
+			if res.Uploaded != len(wantPaths) || res.Deleted != 0 || res.Skipped != 1 || len(res.Warnings) != 0 || !slices.Equal(res.Submodules, []string{"Sub"}) {
+				t.Errorf("sync = %+v, want %d uploads and skipped Sub", res, len(wantPaths))
+			}
+			if got := slices.Sorted(maps.Keys(guestManifest(t, ds).Files)); !slices.Equal(got, wantPaths) {
+				t.Errorf("manifest paths = %q, want %q", got, wantPaths)
+			}
+			if got := readGuest(t, ds, sibling); got != "sibling" {
+				t.Errorf("%s = %q, want sibling", sibling, got)
+			}
+			if tc.wantFile {
+				if got := readGuest(t, ds, aliased); got != "local" {
+					t.Errorf("%s = %q, want local", aliased, got)
+				}
+			} else if _, err := os.Lstat(filepath.Join(ds.GetWorkspacePath(), filepath.FromSlash(aliased))); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("guest lookup of %s = %v, want absent", aliased, err)
+			}
+		})
+	}
+}
+
 func TestPlanSyncBoundaryOfSkippedDirectory(t *testing.T) {
 	t.Parallel()
 	entry := manifestEntry{Mode: modeFile, Size: 1}
@@ -5902,13 +5988,13 @@ func TestListLocalFilesCallerContextWinsOverFileError(t *testing.T) {
 		t.Fatal(err)
 	}
 	counting := &errCountingContext{Context: t.Context(), liveCalls: 1 << 30}
-	if list, err := listLocalFiles(counting, openTestSyncRoot(t, dir)); err != nil || len(list.files) != 0 {
+	if list, err := listLocalFiles(counting, openTestSyncRoot(t, dir), sandrunv1.GuestOs_GUEST_OS_LINUX); err != nil || len(list.files) != 0 {
 		t.Fatalf("scan with a missing file = (%+v, %v), want no files", list, err)
 	}
 	liveCalls := counting.calls
 
 	t.Run("live context keeps the file error", func(t *testing.T) {
-		_, err := listLocalFiles(t.Context(), closedRoot(t))
+		_, err := listLocalFiles(t.Context(), closedRoot(t), sandrunv1.GuestOs_GUEST_OS_LINUX)
 		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("listLocalFiles error = %v, want the filesystem error", err)
 		}
@@ -5917,7 +6003,7 @@ func TestListLocalFilesCallerContextWinsOverFileError(t *testing.T) {
 	for _, want := range []error{context.Canceled, context.DeadlineExceeded} {
 		t.Run(want.Error(), func(t *testing.T) {
 			ctx := &errCountingContext{Context: t.Context(), liveCalls: liveCalls, err: want}
-			list, err := listLocalFiles(ctx, closedRoot(t))
+			list, err := listLocalFiles(ctx, closedRoot(t), sandrunv1.GuestOs_GUEST_OS_LINUX)
 			if list != nil || err != want {
 				t.Fatalf("listLocalFiles = (%+v, %v), want (nil, %v)", list, err, want)
 			}

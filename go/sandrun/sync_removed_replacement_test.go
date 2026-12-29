@@ -24,6 +24,8 @@ func TestSplitAbandonedReplacements(t *testing.T) {
 		osys         sandrunv1.GuestOs
 		strict       []string
 		stale        []string
+		skipped      []string
+		pending      map[string]struct{}
 		wantKept     []string
 		wantReplaced []string
 		wantDirs     []string
@@ -49,12 +51,74 @@ func TestSplitAbandonedReplacements(t *testing.T) {
 			strict: []string{"Foo/x", "foo"}, stale: []string{"Foo/x"},
 			wantReplaced: []string{"foo", "Foo/x"}, wantDirs: []string{"Foo"},
 		},
+		{
+			name: "windows skipped and stale descendants", osys: sandrunv1.GuestOs_GUEST_OS_WINDOWS,
+			strict: []string{"Parent", "parent/stale/a.txt"}, stale: []string{"parent/stale/a.txt"},
+			skipped: []string{"PARENT/Sub"}, pending: map[string]struct{}{"Parent": {}, "parent/sub/a.txt": {}, "parent/stale/a.txt": {}},
+			wantReplaced: []string{"Parent", "parent/stale/a.txt"}, wantDirs: []string{"parent/stale"},
+		},
+		{
+			name: "invalid UTF-8 skipped ancestor is distinct", osys: sandrunv1.GuestOs_GUEST_OS_MACOS,
+			strict: []string{"parent-\uFFFD"}, skipped: []string{"parent-\xff/nested"}, pending: map[string]struct{}{"parent-\uFFFD": {}},
+			wantKept: []string{"parent-\uFFFD"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			kept, replaced, dirs := splitAbandonedReplacements(tc.strict, tc.stale, tc.osys)
+			kept, replaced, dirs := splitAbandonedReplacements(tc.strict, tc.stale, tc.skipped, tc.pending, tc.osys)
 			if !slices.Equal(kept, tc.wantKept) || !slices.Equal(replaced, tc.wantReplaced) || !slices.Equal(deepestFirst(dirs), tc.wantDirs) {
 				t.Fatalf("splitAbandonedReplacements = %q, %q, %q; want %q, %q, %q", kept, replaced, dirs, tc.wantKept, tc.wantReplaced, tc.wantDirs)
 			}
+		})
+	}
+}
+
+func TestSyncRetriesDirectoryReplacementAboveSkippedRoot(t *testing.T) {
+	t.Parallel()
+	const child = createdTracked + "/sub/a.txt"
+	const skipped = createdTracked + "/Sub"
+	for _, tc := range []struct {
+		name    string
+		applied bool
+	}{
+		{name: "manifest write failed", applied: true},
+		{name: "apply did not run"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCreatedFixtureFor(t, sandrunv1.GuestOs_GUEST_OS_MACOS)
+			f.removeLocal(t, createdTracked)
+			if err := os.MkdirAll(filepath.Join(f.dir, createdTracked, "sub"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			f.setLocal(t, child, "child from failed sync")
+			if tc.applied {
+				f.failManifestWrite()
+				f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+				f.requireGuestFile(t, child, "child from failed sync")
+			} else if err := os.WriteFile(f.ws+pendingUpdatesSuffix, pathList([]string{createdTracked, child}, false), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			checkPendingUpdates(t, f.ws, createdTracked, child)
+
+			git(t, f.dir, "rm", "--cached", "--", createdTracked)
+			git(t, f.dir, "add", "--", child)
+			git(t, f.dir, "update-index", "--add", "--cacheinfo", "160000,0123456789012345678901234567890123456789,"+skipped)
+			f.setLocal(t, child, "excluded local edit")
+			f.setLocal(t, createdNew, "unrelated update")
+
+			res, err := f.freshClient(t).Sync(t.Context(), f.params)
+			if err != nil || res.Uploaded != 1 || res.Deleted != 1 || len(res.Warnings) != 0 || !slices.Equal(res.Submodules, []string{skipped}) {
+				t.Fatalf("retry = %+v, %v", res, err)
+			}
+			f.requireGuestFile(t, createdNew, "unrelated update")
+			if tc.applied {
+				f.requireGuestFile(t, child, "child from failed sync")
+			} else {
+				f.requireGuestAbsent(t, createdTracked)
+			}
+			if got := slices.Sorted(maps.Keys(guestManifest(t, f.ds).Files)); !slices.Equal(got, []string{createdNew}) {
+				t.Fatalf("manifest paths = %q, want %q", got, []string{createdNew})
+			}
+			f.requireNoRecoveryData(t)
 		})
 	}
 }

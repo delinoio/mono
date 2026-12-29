@@ -98,7 +98,7 @@ func TestListLocalFilesKeepsGitInOpenedDirectory(t *testing.T) { //nolint:parall
 		dir, replacement := newSwapRepos(t)
 		root := openTestSyncRoot(t, dir)
 		installSwapShim(t, dir, replacement, swapAroundGit)
-		list, err := listLocalFiles(t.Context(), root)
+		list, err := listLocalFiles(t.Context(), root, sandrunv1.GuestOs_GUEST_OS_LINUX)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -119,7 +119,7 @@ func TestListLocalFilesRejectsReplacedDirectory(t *testing.T) { //nolint:paralle
 		if err := os.Rename(replacement, dir); err != nil {
 			t.Fatal(err)
 		}
-		list, err := listLocalFiles(t.Context(), root)
+		list, err := listLocalFiles(t.Context(), root, sandrunv1.GuestOs_GUEST_OS_LINUX)
 		var changed *syncFileChangedError
 		if list != nil || !errors.As(err, &changed) || changed.reason != syncRootChanged {
 			t.Fatalf("listLocalFiles = (%+v, %v), want the changed directory error", list, err)
@@ -153,7 +153,7 @@ func TestListLocalFilesAcceptsIndirectDirectoryPath(t *testing.T) { //nolint:par
 		if err := os.Symlink(dir, "-"); err != nil {
 			t.Fatal(err)
 		}
-		list, err := listLocalFiles(t.Context(), openTestSyncRoot(t, "-"))
+		list, err := listLocalFiles(t.Context(), openTestSyncRoot(t, "-"), sandrunv1.GuestOs_GUEST_OS_LINUX)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -199,8 +199,11 @@ func stalePending(local *localList, old manifest, pending map[string]struct{}, o
 	}
 	skipped := make([]string, 0, len(local.skipped))
 	for _, d := range local.skipped {
-		occupied[key(d)] = true
 		skipped = append(skipped, key(d))
+		// A skipped root can be the only local entry below its parents.
+		for dir := d; dir != "."; dir = path.Dir(dir) {
+			occupied[key(dir)] = true
+		}
 	}
 	var stale []string
 	for rel := range pending {
@@ -221,13 +224,24 @@ func stalePending(local *localList, old manifest, pending map[string]struct{}, o
 // Windows) resolves a differently spelled path into the same skipped tree. The
 // comparison checks the path boundary: "sub-other" is not at or below "sub".
 func skippedMatcher(skipped []string, key func(string) string) func(rel string) bool {
-	roots := make([]string, len(skipped))
-	for i, d := range skipped {
-		roots[i] = key(d)
+	if len(skipped) == 0 {
+		return func(string) bool { return false }
+	}
+	roots := make(map[string]struct{}, len(skipped))
+	for _, d := range skipped {
+		roots[key(d)] = struct{}{}
 	}
 	return func(rel string) bool {
-		k := key(rel)
-		return slices.Contains(roots, k) || underSkipped(roots, k)
+		for p := key(rel); ; {
+			if _, ok := roots[p]; ok {
+				return true
+			}
+			i := strings.LastIndexByte(p, '/')
+			if i < 0 {
+				return false
+			}
+			p = p[:i]
+		}
 	}
 }
 
@@ -318,14 +332,31 @@ func windowsLinkList(links []localFile) []byte {
 	return b.Bytes()
 }
 
+// syncPathKey applies the guest's comparison rules consistently during
+// selection, planning and recovery. A skipped path from Git can contain
+// invalid UTF-8. Preserve those components so they cannot alias valid names
+// that contain U+FFFD.
 func syncPathKey(osys sandrunv1.GuestOs) func(string) string {
+	var fold func(string) string
 	switch osys {
 	case sandrunv1.GuestOs_GUEST_OS_MACOS:
-		return foldNormalizedCase
+		fold = foldNormalizedCase
 	case sandrunv1.GuestOs_GUEST_OS_WINDOWS:
-		return foldCase
+		fold = foldCase
 	default:
 		return func(p string) string { return p }
+	}
+	return func(p string) string {
+		if utf8.ValidString(p) {
+			return fold(p)
+		}
+		parts := strings.Split(p, "/")
+		for i, part := range parts {
+			if utf8.ValidString(part) {
+				parts[i] = fold(part)
+			}
+		}
+		return strings.Join(parts, "/")
 	}
 }
 
@@ -407,25 +438,32 @@ func pruneDirs(deleted []string, changed []localFile, osys sandrunv1.GuestOs) (e
 }
 
 // splitAbandonedReplacements separates the strict removals at which an earlier
-// failed sync may have left a directory that no incoming file needs: paths with
-// stale pending paths below them, for example a manifest file that became a
-// directory and was then removed locally. rm -f cannot remove a directory, so
-// replaced holds these paths, which the guest removes only when they are not
-// directories. replaced also holds the removals below them, each after its
-// parent: when the failed sync stopped before apply, the parent is still a
-// file, and rm -f of a path below a file fails on macOS. dirs holds the
-// directories to prune after the removals. They use the spelling of the stale
-// paths, which resolves in the guest that created them.
-func splitAbandonedReplacements(strict, stale []string, osys sandrunv1.GuestOs) (kept, replaced, dirs []string) {
-	if len(strict) == 0 || len(stale) == 0 {
+// failed sync may have left a directory that no incoming file needs. These
+// include paths with stale pending descendants and pending ancestors of
+// skipped roots. The guest removes these paths only when they are not
+// directories. Removals below them run after their parent, which may still
+// be a file if apply did not run. Prune candidates use the stale path's
+// spelling and exclude directories that lead to skipped roots.
+func splitAbandonedReplacements(strict, stale, skipped []string, pending map[string]struct{}, osys sandrunv1.GuestOs) (kept, replaced, dirs []string) {
+	if len(strict) == 0 || (len(stale) == 0 && (len(skipped) == 0 || len(pending) == 0)) {
 		return strict, nil, nil
 	}
 	key := syncPathKey(osys)
-	removed := make(map[string]bool, len(strict))
-	for _, rel := range strict {
-		removed[key(rel)] = true
+	skippedParents := map[string]bool{}
+	for _, root := range skipped {
+		for dir := path.Dir(root); dir != "."; dir = path.Dir(dir) {
+			skippedParents[key(dir)] = true
+		}
 	}
+	removed := make(map[string]bool, len(strict))
 	abandoned := map[string]bool{}
+	for _, rel := range strict {
+		k := key(rel)
+		removed[k] = true
+		if _, journaled := pending[rel]; journaled && skippedParents[k] {
+			abandoned[k] = true
+		}
+	}
 	for _, rel := range stale {
 		var chain []string
 		for dir := path.Dir(rel); dir != "."; dir = path.Dir(dir) {
@@ -450,6 +488,7 @@ func splitAbandonedReplacements(strict, stale []string, osys sandrunv1.GuestOs) 
 	slices.SortStableFunc(replaced, func(a, b string) int {
 		return cmp.Compare(strings.Count(a, "/"), strings.Count(b, "/"))
 	})
+	dirs = slices.DeleteFunc(dirs, func(dir string) bool { return skippedParents[key(dir)] })
 	return kept, replaced, dirs
 }
 

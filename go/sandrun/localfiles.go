@@ -121,18 +121,18 @@ func openSyncRoot(dir string) (*os.Root, error) {
 	return root, nil
 }
 
-// listLocalFiles selects tracked and unignored files with Git, skips submodules
-// and hashes the selected files under root. Git and the file reads use the
-// directory that root holds open, and the list is an error when the path of
-// root names another directory afterwards.
-func listLocalFiles(ctx context.Context, root *os.Root) (*localList, error) {
+// listLocalFiles selects tracked and unignored files with Git and excludes
+// skipped trees using the guest path comparison before hashing. Git and the
+// file reads use the directory that root holds open. The scan returns an error
+// when the path of root names another directory afterwards.
+func listLocalFiles(ctx context.Context, root *os.Root, osys sandrunv1.GuestOs) (*localList, error) {
 	// A root that cannot open its directory gets no Git binding. The scan still
 	// runs to report the file or caller error, and it cannot succeed.
 	dir, openErr := root.Open(".")
 	if openErr == nil {
 		defer dir.Close()
 	}
-	list, err := selectLocalFiles(ctx, root, dir)
+	list, err := selectLocalFiles(ctx, root, dir, osys)
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return nil, err
 	}
@@ -173,7 +173,7 @@ func checkSyncRoot(root *os.Root) error {
 
 // selectLocalFiles is listLocalFiles without the check of the root path. dir is
 // the open directory of root, or nil when it could not be opened.
-func selectLocalFiles(ctx context.Context, root *os.Root, dir *os.File) (*localList, error) {
+func selectLocalFiles(ctx context.Context, root *os.Root, dir *os.File, osys sandrunv1.GuestOs) (*localList, error) {
 	git := func(args ...string) ([]byte, error) {
 		return runGit(ctx, dir, root.Name(), args...)
 	}
@@ -228,7 +228,9 @@ func selectLocalFiles(ctx context.Context, root *os.Root, dir *os.File) (*localL
 	out := &localList{}
 	seen := map[string]bool{}
 	nested := newNestedWorktrees(root)
-	for _, p := range splitNUL(listed) {
+	paths := splitNUL(listed)
+	candidates := paths[:0]
+	for _, p := range paths {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -260,6 +262,20 @@ func selectLocalFiles(ctx context.Context, root *os.Root, dir *os.File) (*localL
 			}
 			continue
 		}
+		candidates = append(candidates, p)
+	}
+
+	// Git can list a file before the skipped root that aliases its parent.
+	// Collect all the roots before opening any selected file.
+	isSkipped := skippedMatcher(out.skipped, syncPathKey(osys))
+	for _, p := range candidates {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if isSkipped(p) {
+			continue
+		}
+		entry := index[p]
 		f, ok, err := readLocalFile(ctx, root, p, entry.mode, symlinkPlaceholders && entry.isSymlink())
 		if err != nil {
 			// A caller cancellation or deadline that ended before the lookup,

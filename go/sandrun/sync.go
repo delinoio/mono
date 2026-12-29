@@ -162,12 +162,12 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		return nil, err
 	}
 	defer root.Close()
-	local, err := listLocalFiles(ctx, root)
+	local, err := listLocalFiles(ctx, root, osys)
 	if err != nil {
 		return nil, err
 	}
 
-	// Check UTF-8 before comparing names or reading the guest manifest.
+	// Check UTF-8 before collision checks or reading the guest manifest.
 	paths := make([]string, 0, len(local.files))
 	var invalidUTF8 [][]string
 	for _, f := range local.files {
@@ -386,7 +386,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	strictDeletes, replacedFiles, aliasReplacements := splitSyncDeletions(removals, changed, osys)
 	prunes, aliasPrunes := pruneDirs(removals, changed, osys)
-	strictDeletes, abandoned, abandonedDirs := splitAbandonedReplacements(strictDeletes, plan.stale, osys)
+	strictDeletes, abandoned, abandonedDirs := splitAbandonedReplacements(strictDeletes, plan.stale, local.skipped, pending, osys)
 	replacedFiles = append(replacedFiles, abandoned...)
 	prunes = deepestFirst(append(prunes, abandonedDirs...))
 	for _, list := range []struct {
