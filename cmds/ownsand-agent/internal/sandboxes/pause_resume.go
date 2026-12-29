@@ -75,20 +75,29 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 			return nil, err
 		}
 	}
-	if sb.restoreDiskRelease != nil && sb.vm != nil && sb.rec.SavedPause() && m.canPublishPauseResumeLocked(sb, m.now()) {
-		// The undo of a failed resume could not save the state completely.
-		// Finish the save before applying either command to the VM.
-		vm := sb.vm
-		m.mu.Unlock()
-		m.finishSave(ctx, sb, vm, true)
-		m.mu.Lock()
-		if err := m.pauseResumeAdmissionLocked(ctx, sb); err != nil {
+	if sb.restoreDiskRelease != nil && m.canPublishPauseResumeLocked(sb, m.now()) {
+		switch {
+		case sb.pauseResumeSavePending && !sb.rec.SavedPause():
+			// A previous command moved the VM in memory. Make its record
+			// durable before another transition can try to reserve disk again.
+			if err := m.saveCurrentRecordLocked(sb); err != nil {
+				m.mu.Unlock()
+				return nil, err
+			}
+		case sb.vm != nil && sb.rec.SavedPause() && (sb.saveUnfinished || vmExited(sb.vm)):
+			// Only a live VM without a staged save can be moved in memory.
+			vm := sb.vm
 			m.mu.Unlock()
-			return nil, err
-		}
-		if sb.vm != nil {
-			m.mu.Unlock()
-			return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "sandbox VM state could not be confirmed")
+			m.finishSave(ctx, sb, vm, true)
+			m.mu.Lock()
+			if err := m.pauseResumeAdmissionLocked(ctx, sb); err != nil {
+				m.mu.Unlock()
+				return nil, err
+			}
+			if sb.vm != nil {
+				m.mu.Unlock()
+				return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "sandbox VM state could not be confirmed")
+			}
 		}
 	}
 	from, to := ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
@@ -98,6 +107,7 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 	state, vm, guest, entry := sb.rec.State, sb.vm, sb.guest, sb.reportedRecordLocked().Entry(m.epoch)
 	uncertain := sb.runtimeStateUncertain
 	savedPause := vm == nil && sb.rec.SavedPause() && !sb.restoreFailed
+	recoveringLiveRestore := sb.restoreDiskRelease != nil && sb.rec.SavedPause()
 	toDisk := pause && state == from && m.pauser != nil && (m.memoryPauseOffered || sb.savePending)
 	switch {
 	case state != from && state != to:
@@ -184,6 +194,10 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 	switch {
 	case errors.Is(err, errSandboxGone):
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox is ending or no longer live")
+	case recoveringLiveRestore:
+		// A revision failure leaves the original disk record and its pending
+		// recovery intact. A record write failure leaves the live move pending.
+		return updated, err
 	case err != nil && state == from:
 		err = m.undoRuntimeMove(sb, id, from, err)
 	case err != nil:
@@ -243,8 +257,17 @@ func (m *Manager) saveCurrentRecordLocked(sb *sandbox) error {
 	if err := m.saveRecordLocked(&sb.rec); err != nil {
 		return err
 	}
-	sb.pauseResumeSavePending = false
+	sb.completePauseResumeSaveLocked()
 	return nil
+}
+
+// completePauseResumeSaveLocked clears the pending write. A durable live state
+// no longer needs a rewrite of the previous saved state. The caller holds m.mu.
+func (sb *sandbox) completePauseResumeSaveLocked() {
+	if sb.pauseResumeSavePending && !sb.rec.SavedPause() {
+		sb.releaseRestoreDiskReservationLocked()
+	}
+	sb.pauseResumeSavePending = false
 }
 
 // undoRuntimeMove runs after a pause or resume that the runtime accepted but

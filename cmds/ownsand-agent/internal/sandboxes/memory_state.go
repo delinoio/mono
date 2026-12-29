@@ -257,16 +257,16 @@ func (m *Manager) dropVM(sb *sandbox) {
 	sb.vm, sb.guest = nil, nil
 	sb.runtimeStateUncertain, sb.savePending = false, false
 	sb.saveUnfinished, sb.exitWatchDeferred = false, false
+	sb.releaseRestoreDiskReservationLocked()
 	m.mu.Unlock()
-	sb.releaseRestoreDiskReservation()
 	if guest != nil {
 		guest.Disconnect()
 	}
 }
 
-// releaseRestoreDiskReservation clears the reservation of a completed undo or
-// a sandbox whose files were deleted. The caller holds sb.cmdMu.
-func (sb *sandbox) releaseRestoreDiskReservation() {
+// releaseRestoreDiskReservationLocked clears a reservation that recovery no
+// longer needs. The caller holds Manager.mu.
+func (sb *sandbox) releaseRestoreDiskReservationLocked() {
 	if release := sb.restoreDiskRelease; release != nil {
 		sb.restoreDiskRelease = nil
 		release()
@@ -383,7 +383,9 @@ func (m *Manager) restoreMemoryState(ctx context.Context, sb *sandbox) (*ownsand
 		if saveErr := m.undoRestore(sb, vm, dir, err); saveErr != nil {
 			// A failed save can leave no files on disk. Keep its space reserved
 			// while the sandbox waits for recovery, then reuse it for each retry.
+			m.mu.Lock()
 			sb.restoreDiskRelease = releaseDisk
+			m.mu.Unlock()
 			releaseDisk = nil
 			return nil, errors.Join(err, saveErr)
 		}

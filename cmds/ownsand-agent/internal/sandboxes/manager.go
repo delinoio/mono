@@ -117,8 +117,8 @@ type sandbox struct {
 	// sandbox counts its vCPUs and memory again.
 	restoring bool
 	// restoreDiskRelease owns the disk reservation after a failed undo of a
-	// restore. The reservation stays held until the save or teardown succeeds.
-	// Only callers holding cmdMu access it.
+	// restore. It stays held until the save, a live state record write, or
+	// teardown succeeds. Manager.mu protects it.
 	restoreDiskRelease func()
 	// restoreFailed is set when the saved memory state could not be restored.
 	// Tick retries the end of the sandbox until its terminal record is saved.
@@ -262,6 +262,7 @@ type Manager struct {
 	freeDisk func() (int64, error)
 
 	// memoryStateDiskMu serializes pause admission with reservation release.
+	// Its holders do not acquire mu, so record commits can release under mu.
 	// Memory estimates are whole MiB, so the sum need not fit in an int64 byte count.
 	memoryStateDiskMu      sync.Mutex
 	memoryStateReservedMiB int64

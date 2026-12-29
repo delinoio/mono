@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -425,10 +426,9 @@ func TestMemoryStateRestoreRecoveryReservesDisk(t *testing.T) {
 			e.freeDisk = &atomic.Int64{}
 			e.freeDisk.Store(need - 1)
 			if retry {
-				saveErr := errors.New("save failed before staging")
-				rt.onSave = func(context.Context) error { return saveErr }
-				if _, err := e.resumeCmd(first); !errors.Is(err, saveErr) {
-					t.Fatalf("resume error = %v, want the save failure", err)
+				rt.onSave = func(context.Context) error { return vmruntime.ErrSaveUnfinished }
+				if _, err := e.resumeCmd(first); !errors.Is(err, vmruntime.ErrSaveUnfinished) {
+					t.Fatalf("resume error = %v, want an unfinished save", err)
 				}
 				repair()
 			}
@@ -591,6 +591,83 @@ func TestRestoreRecoveryDiskReleasedByCleanup(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLiveRestoreRecoveryAllowsPauseAndResumeWhenDiskFull(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		move func(*env, string) (*ownsandv1.SandboxStateEntry, error)
+		want ownsandv1.SandboxState
+	}{
+		{name: "pause", move: (*env).pauseCmd, want: statePaused},
+		{name: "resume", move: (*env).resumeCmd, want: stateRunning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, rt := newSavingEnv(t)
+			id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+			e.mustPause(id)
+			repair := failRevisions(t, e.st)
+			rt.onSave = func(context.Context) error { return syscall.ENOSPC }
+			if _, err := e.resumeCmd(id); !errors.Is(err, syscall.ENOSPC) {
+				t.Fatalf("initial resume error = %v, want the undo save failure", err)
+			}
+			repair()
+			entry, err := tc.move(e, id)
+			if err != nil || entry.GetState() != tc.want || entry.GetMemoryStateSaved() {
+				t.Fatalf("live %s = %v, %v, want %v without saved memory", tc.name, entry, err, tc.want)
+			}
+			if record := persistedRecord(t, e.st, id); record.State != tc.want || record.MemoryStateSaved {
+				t.Fatalf("saved record = %v, want %v without saved memory", record, tc.want)
+			}
+			if saves, restores := rt.saves.Load(), rt.restores.Load(); saves != 2 || restores != 1 {
+				t.Fatalf("saves = %d, restores = %d, want 2 saves and 1 restore", saves, restores)
+			}
+			e.m.memoryStateDiskMu.Lock()
+			reserved := e.m.memoryStateReservedMiB
+			e.m.memoryStateDiskMu.Unlock()
+			if reserved != 0 {
+				t.Fatalf("reserved MiB after live %s = %d, want 0", tc.name, reserved)
+			}
+		})
+	}
+}
+
+func TestLiveRestoreRecoveryKeepsDiskUntilRecordSaved(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	first := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	second := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	leaveRestoreUndoPending(t, e, rt, first)
+	need := e.m.memoryBytes(e.m.sandboxes[first].rec.MemoryMiB)
+	e.freeDisk = &atomic.Int64{}
+	e.freeDisk.Store(need)
+
+	repairRevision := failRevisions(t, e.st)
+	if _, err := e.pauseCmd(first); err == nil {
+		t.Fatal("the live pause succeeded without a revision")
+	}
+	if rt.pauseCalls != 1 {
+		t.Fatalf("in-memory pauses = %d, want 1", rt.pauseCalls)
+	}
+	_, err := e.pauseCmd(second)
+	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED)
+	repairRevision()
+
+	repairRecord := breakFile(t, e.st.Path(store.SandboxesDir, first+".json"))
+	if _, err := e.resumeCmd(first); err == nil {
+		t.Fatal("the live resume succeeded without saving the record")
+	}
+	if state, _ := e.m.State(first); state != stateRunning {
+		t.Fatalf("live state = %v, want RUNNING while the record save is pending", state)
+	}
+	_, err = e.pauseCmd(second)
+	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED)
+	repairRecord()
+	e.m.Tick(t.Context(), false)
+	if record := persistedRecord(t, e.st, first); record.State != stateRunning || record.MemoryStateSaved {
+		t.Fatalf("saved record = %v, want RUNNING without saved memory", record)
+	}
+	rt.onSave = nil
+	e.mustPause(second)
 }
 
 func leaveRestoreUndoPending(t *testing.T, e *env, rt *savingRuntime, id string) {

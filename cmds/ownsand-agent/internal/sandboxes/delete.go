@@ -129,7 +129,6 @@ func (m *Manager) endLocked(ctx context.Context, sb *sandbox, state ownsandv1.Sa
 			m.logger.Error("runtime delete failed", "sandbox_id", sb.rec.SandboxID, "error", err)
 			return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "sandbox VM could not be stopped")
 		}
-		sb.releaseRestoreDiskReservation()
 		if execs != nil {
 			execs.SandboxEnded(sb.rec.SandboxID, reason)
 		}
@@ -139,6 +138,7 @@ func (m *Manager) endLocked(ctx context.Context, sb *sandbox, state ownsandv1.Sa
 		m.mu.Lock()
 		sb.vm, sb.guest, sb.stopped = nil, nil, true
 		sb.endState = state
+		sb.releaseRestoreDiskReservationLocked()
 		m.mu.Unlock()
 	}
 	// stopped still holds the value from before this attempt, so it is true
@@ -323,9 +323,6 @@ func (m *Manager) RemoveAll(ctx context.Context) error {
 		if err := m.deleteVM(ctx, id, target.cleanupTracked); err != nil {
 			errs = append(errs, fmt.Errorf("remove sandbox %s: %w", id, err))
 		} else {
-			if sb != nil {
-				sb.releaseRestoreDiskReservation()
-			}
 			deleted = append(deleted, id)
 			// Drop the completed sandbox durably now. If a later sandbox
 			// fails, a restart then no longer finds this record and does not
@@ -333,6 +330,9 @@ func (m *Manager) RemoveAll(ctx context.Context) error {
 			// file that cannot be removed stays in recordRemovals, which
 			// Tick retries.
 			m.mu.Lock()
+			if sb != nil {
+				sb.releaseRestoreDiskReservationLocked()
+			}
 			delete(m.sandboxes, id)
 			m.removeRecordLocked(id)
 			m.mu.Unlock()
