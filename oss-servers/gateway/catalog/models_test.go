@@ -161,6 +161,29 @@ func TestFetch(t *testing.T) {
 	}
 }
 
+func TestParseModelsPartialImageFeatures(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		row     string
+		want    []string
+		partial bool
+	}{
+		{"image without parameters", `{"id":"m","architecture":{"input_modalities":["text","image"]}}`, []string{"images"}, true},
+		{"no image or parameters", `{"id":"m","architecture":{"input_modalities":["text"]}}`, nil, false},
+		{"parameters and image", `{"id":"m","supported_parameters":[],"architecture":{"input_modalities":["text","image"]}}`, []string{"streaming", "images"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page, err := parseModels([]byte(`{"data":[` + tc.row + `]}`))
+			if err != nil || len(page) != 1 || !slices.Equal(page[0].Features, tc.want) || page[0].FeaturesPartial != tc.partial {
+				t.Fatalf("page=%+v err=%v", page, err)
+			}
+		})
+	}
+	if _, err := parseModels([]byte(`{"data":[{"id":"m","supported_parameters":"tools","architecture":{"input_modalities":["image"]}}]}`)); err != ErrUnavailable {
+		t.Fatalf("malformed parameter list error = %v", err)
+	}
+}
+
 func TestFetchHosts(t *testing.T) {
 	var requests atomic.Int64
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

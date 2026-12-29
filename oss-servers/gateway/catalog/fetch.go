@@ -159,6 +159,9 @@ func parseModels(raw []byte) ([]Update, error) {
 		}
 		if slices.Contains(row.Architecture.Inputs, "image") {
 			u.Features = append(u.Features, "images")
+			if row.Parameters == nil {
+				u.FeaturesPartial = true
+			}
 		}
 		if row.Expires != "" {
 			expiry, err := time.Parse(time.DateOnly, row.Expires)
