@@ -43,6 +43,12 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
+// harnessGuard ends a harness wait that blocks. It does not check how fast the
+// bridge is, so it is far longer than a stall of a loaded runner: a Windows run
+// needed more than the earlier guards of 5 and 10 seconds in several tests at
+// the same time. A test that checks a time bound measures it itself.
+const harnessGuard = 30 * time.Second
+
 type harness struct {
 	t        *testing.T
 	stateDir string
@@ -119,7 +125,7 @@ func (h *harness) run() {
 		cancel()
 		select {
 		case <-h.done:
-		case <-time.After(10 * time.Second):
+		case <-time.After(harnessGuard):
 			h.t.Error("the bridge did not stop")
 		}
 	})
@@ -131,7 +137,7 @@ func (h *harness) wait() ExitCode {
 	case code := <-h.done:
 		h.done <- code
 		return code
-	case <-time.After(10 * time.Second):
+	case <-time.After(harnessGuard):
 		h.t.Fatal("the bridge did not exit")
 		return 0
 	}
@@ -173,7 +179,7 @@ func kinds(events []*sandcrewv1.BridgeEvent) []string {
 // its index.
 func (h *harness) waitFor(from int, what string, match func(*sandcrewv1.BridgeEvent) bool) int {
 	h.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(harnessGuard)
 	for time.Now().Before(deadline) {
 		events := h.events()
 		for i := from; i < len(events); i++ {
