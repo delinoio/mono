@@ -413,12 +413,14 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 			if denial == nil && (!refused(reasons[0]) || refused(reasons[1])) {
 				// A rule and a session can name the model as the pool does.
 				prior.Requested = cmp.Or(prior.Requested, c.Requested)
+				prior.IncludePoolMemberships(c)
 				continue
 			}
 			if denial != nil {
 				denied = append(denied, *denial)
 			}
 			c.Requested = cmp.Or(c.Requested, prior.Requested)
+			c.IncludePoolMemberships(*prior)
 			alias.Candidates = slices.Delete(alias.Candidates, same, same+1)
 		}
 		prices[indexOfRoute(c)] = price

@@ -54,6 +54,8 @@ type Candidate struct {
 	// when the credential has one provider.
 	Binding string `json:"-"`
 	Pooled
+	// Merged memberships apply only to tier availability in this plan.
+	mergedPoolMemberships []poolMembership
 }
 
 type Alias struct {
