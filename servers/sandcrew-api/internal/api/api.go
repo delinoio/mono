@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -95,9 +96,56 @@ func (s *Service) Handler() http.Handler {
 			_ = control.SetWriteDeadline(time.Now().Add(s.Watch.Rotation + 15*time.Second))
 			// HTTP/1.1 would keep the deadline for the next request.
 			defer func() { _ = control.SetWriteDeadline(time.Time{}) }()
+			if r.URL.Path == rpc.SessionServiceWatchSessionProcedure {
+				r = r.WithContext(context.WithValue(r.Context(), watchResponseKey{}, &watchResponse{control: control}))
+			}
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+type watchResponseKey struct{}
+
+// watchResponse interrupts an in-flight send on stream cancellation. A
+// Connect send uses the HTTP writer, which does not see the watch context.
+type watchResponse struct {
+	control *http.ResponseController
+	writing atomic.Bool
+}
+
+func (r *watchResponse) interruptOnCancel(ctx context.Context) func() {
+	if r == nil {
+		return func() {}
+	}
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(done)
+		if r.writing.Load() {
+			_ = r.control.SetWriteDeadline(time.Now())
+		}
+	})
+	return func() {
+		// The controller belongs to this handler. Join the callback before
+		// the server can finish the response and reuse the writer.
+		if !stop() {
+			<-done
+		}
+	}
+}
+
+func (r *watchResponse) send(ctx context.Context, send func() error) error {
+	if r != nil {
+		r.writing.Store(true)
+		defer r.writing.Store(false)
+	}
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	err := send()
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	return err
 }
 
 func invalidf(format string, args ...any) error {

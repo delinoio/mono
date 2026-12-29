@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"sync"
 	"testing"
@@ -150,46 +151,52 @@ type stalledWatchWriter struct {
 	http.ResponseWriter
 	ctx     context.Context
 	stalled chan struct{}
+	aborted chan struct{}
 	flushed bool
 }
 
-func (w *stalledWatchWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w *stalledWatchWriter) SetWriteDeadline(deadline time.Time) error {
+	if !deadline.IsZero() && !deadline.After(time.Now()) {
+		close(w.aborted)
+	}
+	return http.NewResponseController(w.ResponseWriter).SetWriteDeadline(deadline)
+}
 
 func (w *stalledWatchWriter) Flush() {
 	_ = http.NewResponseController(w.ResponseWriter).Flush()
 	if !w.flushed {
 		w.flushed = true
 		close(w.stalled)
-		<-w.ctx.Done()
+		select {
+		case <-w.ctx.Done():
+		case <-w.aborted:
+		}
 	}
 }
 
-func TestWatchSessionHeartbeatDuringCatchUp(t *testing.T) {
+func stallWatchSession(t *testing.T) (*env, string, <-chan struct{}, context.CancelFunc) {
+	t.Helper()
 	stalled := make(chan struct{})
+	ended := make(chan struct{})
 	e := newEnv(t, func(e *env) {
 		e.wrapHandler = func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == rpc.SessionServiceWatchSessionProcedure {
-					w = &stalledWatchWriter{ResponseWriter: w, ctx: r.Context(), stalled: stalled}
+					defer close(ended)
+					w = &stalledWatchWriter{ResponseWriter: w, ctx: r.Context(), stalled: stalled, aborted: make(chan struct{})}
 				}
 				next.ServeHTTP(w, r)
 			})
 		}
 	}).setup()
-	s, _ := e.idleSession(e.manual())
-	// Leave several pages behind the first response.
-	last := e.sequence(s.SessionId)
-	e.exec(`INSERT INTO transcript_tail(session_id,sequence,event,size)
-SELECT $1,n,event,octet_length(event) FROM generate_series($2::bigint+1,$2+3000) AS n
-CROSS JOIN LATERAL (SELECT convert_to(json_build_object('sequence',n,'agentMessageChunk',json_build_object('content',json_build_object('text','catch-up')))::text,'UTF8') AS event) AS msg`, s.SessionId, last)
-	e.exec("UPDATE sessions SET last_sequence=$2 WHERE session_id=$1", s.SessionId, last+3000)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	stream, err := e.as(alice).WatchSession(ctx, connect.NewRequest(&pb.WatchSessionRequest{OrganizationId: e.org, SessionId: s.SessionId}))
+	id := e.sessionWithCatchUp()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+	stream, err := e.as(alice).WatchSession(ctx, connect.NewRequest(&pb.WatchSessionRequest{OrganizationId: e.org, SessionId: id}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stream.Close()
+	t.Cleanup(func() { _ = stream.Close() })
 	if !stream.Receive() || stream.Msg().GetTranscriptEvent() == nil {
 		t.Fatalf("expected first transcript event: %v", stream.Err())
 	}
@@ -198,8 +205,25 @@ CROSS JOIN LATERAL (SELECT convert_to(json_build_object('sequence',n,'agentMessa
 	case <-ctx.Done():
 		t.Fatal("response write did not stall")
 	}
+	return e, id, ended, cancel
+}
+
+func (e *env) sessionWithCatchUp() string {
+	e.t.Helper()
+	s, _ := e.idleSession(e.manual())
+	// Leave several pages behind the first response.
+	last := e.sequence(s.SessionId)
+	e.exec(`INSERT INTO transcript_tail(session_id,sequence,event,size)
+SELECT $1,n,event,octet_length(event) FROM generate_series($2::bigint+1,$2+3000) AS n
+CROSS JOIN LATERAL (SELECT convert_to(json_build_object('sequence',n,'agentMessageChunk',json_build_object('content',json_build_object('text','catch-up')))::text,'UTF8') AS event) AS msg`, s.SessionId, last)
+	e.exec("UPDATE sessions SET last_sequence=$2 WHERE session_id=$1", s.SessionId, last+3000)
+	return s.SessionId
+}
+
+func TestWatchSessionHeartbeatDuringCatchUp(t *testing.T) {
+	e, id, _, cancel := stallWatchSession(t)
 	heartbeat := func() time.Time {
-		return scalar[time.Time](e, "SELECT heartbeat_at FROM session_viewers WHERE session_id=$1", s.SessionId)
+		return scalar[time.Time](e, "SELECT heartbeat_at FROM session_viewers WHERE session_id=$1", id)
 	}
 	for range 2 {
 		previous := heartbeat()
@@ -216,7 +240,7 @@ CROSS JOIN LATERAL (SELECT convert_to(json_build_object('sequence',n,'agentMessa
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if _, err := tx.Exec(t.Context(), "SELECT 1 FROM session_viewers WHERE session_id=$1 FOR UPDATE", s.SessionId); err != nil {
+	if _, err := tx.Exec(t.Context(), "SELECT 1 FROM session_viewers WHERE session_id=$1 FOR UPDATE", id); err != nil {
 		t.Fatal(err)
 	}
 	e.eventually("the blocked heartbeat", func() bool {
@@ -231,6 +255,92 @@ CROSS JOIN LATERAL (SELECT convert_to(json_build_object('sequence',n,'agentMessa
 	}
 	e.eventually("the removed viewer", func() bool { return e.count("session_viewers") == 0 })
 	e.quiet("the viewer returned", func() bool { return e.count("session_viewers") != 0 })
+}
+
+func TestWatchSessionEndsWhileWriteIsBlocked(t *testing.T) {
+	for _, tc := range []struct {
+		name, code string
+		end        func(*env, string)
+	}{
+		{"pruned viewer", "unavailable", func(e *env, id string) {
+			e.exec("DELETE FROM session_viewers WHERE session_id=$1", id)
+		}},
+		{"revoked membership", "not_found", func(e *env, _ string) {
+			e.fake.SetMember(e.org, alice, 0)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, id, ended, _ := stallWatchSession(t)
+			tc.end(e, id)
+			select {
+			case <-ended:
+			case <-time.After(2 * time.Second):
+				t.Fatal("the watch handler did not end while its write was blocked")
+			}
+			if got := e.count("session_viewers"); got != 0 {
+				t.Fatalf("got %d viewers after the watch ended, want 0", got)
+			}
+			for _, record := range e.logs.records("rpc") {
+				if record["procedure"] == rpc.SessionServiceWatchSessionProcedure {
+					if record["code"] != tc.code {
+						t.Fatalf("got watch status %v, want %s", record["code"], tc.code)
+					}
+					return
+				}
+			}
+			t.Fatal("missing watch status")
+		})
+	}
+}
+
+func TestWatchSessionInterruptsHTTP2FlowControl(t *testing.T) {
+	var handler http.Handler
+	e := newEnv(t, func(e *env) {
+		e.wrapHandler = func(next http.Handler) http.Handler {
+			handler = next
+			return next
+		}
+	}).setup()
+	id := e.sessionWithCatchUp()
+	ended := make(chan struct{})
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(ended)
+		handler.ServeHTTP(w, r)
+	}))
+	var protocols http.Protocols
+	protocols.SetUnencryptedHTTP2(true)
+	srv.Config.Protocols = &protocols
+	srv.Start()
+	t.Cleanup(srv.Close)
+	transport := &http.Transport{Protocols: &protocols, HTTP2: &http.HTTP2Config{MaxReceiveBufferPerStream: 128}}
+	t.Cleanup(transport.CloseIdleConnections)
+	client := rpc.NewSessionServiceClient(&http.Client{Transport: transport}, srv.URL)
+	req := connect.NewRequest(&pb.WatchSessionRequest{OrganizationId: e.org, SessionId: id})
+	req.Header().Set("Authorization", "Bearer "+e.token(alice))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stream, err := client.WatchSession(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stream.Receive() || stream.Msg().GetTranscriptEvent() == nil {
+		t.Fatalf("expected first transcript event: %v", stream.Err())
+	}
+	// The transcript exceeds the client window. Leave it unread while a
+	// heartbeat completes, then prune the viewer without resuming reads.
+	initial := scalar[time.Time](e, "SELECT heartbeat_at FROM session_viewers WHERE session_id=$1", id)
+	e.eventually("a heartbeat during HTTP/2 flow control", func() bool {
+		return scalar[time.Time](e, "SELECT heartbeat_at FROM session_viewers WHERE session_id=$1", id).After(initial)
+	})
+	e.exec("DELETE FROM session_viewers WHERE session_id=$1", id)
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("HTTP/2 flow control kept the handler blocked")
+	}
+	if got := e.count("session_viewers"); got != 0 {
+		t.Fatalf("got %d viewers after the watch ended, want 0", got)
+	}
 }
 
 func TestWatchSessionHeartbeatAndRemovalFailure(t *testing.T) {

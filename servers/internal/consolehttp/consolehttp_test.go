@@ -31,7 +31,7 @@ func TestListeners(t *testing.T) {
 	done := make(chan error, 1)
 	metrics := http.NewServeMux()
 	metrics.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "metric") })
-	go func() { done <- serve(ctx, pub, priv, NewHandler(nil, nil), metrics) }()
+	go func() { done <- serve(ctx, pub, priv, NewHandler(nil, nil), metrics, nil) }()
 	for _, h2 := range []bool{false, true} {
 		var p http.Protocols
 		p.SetHTTP1(!h2)

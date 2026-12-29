@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -24,7 +25,10 @@ type watch struct {
 	ctx       context.Context
 	user, org string
 	keepalive func() error
+	response  *watchResponse
+	stop      context.CancelCauseFunc
 
+	checkMu      sync.Mutex
 	recheck      *time.Timer
 	idle         *time.Timer
 	rotation     *time.Timer
@@ -37,17 +41,30 @@ func (s *Service) newWatch(ctx context.Context, user, org string, keepalive func
 }
 func (w *watch) close() { w.recheck.Stop(); w.idle.Stop(); w.rotation.Stop() }
 
-// check confirms the membership. It reads SandRun again once the last answer
-// expired, so nothing is sent on an older one.
 func (w *watch) check() error {
+	w.checkMu.Lock()
+	defer w.checkMu.Unlock()
+	if err := context.Cause(w.ctx); err != nil {
+		return err
+	}
+	err := w.checkMembership()
+	if err != nil && w.stop != nil {
+		w.stop(err)
+	}
+	return err
+}
+
+// checkMembership confirms the membership once the last answer expires.
+func (w *watch) checkMembership() error {
 	if w.s.Directory != nil {
 		if time.Now().Before(w.checkedUntil) {
 			return nil
 		}
-		w.checkedUntil = time.Now().Add(membership.TTL)
+		until := time.Now().Add(membership.TTL)
 		if err := w.s.require(w.ctx, membership.Member); err != nil {
 			return err
 		}
+		w.checkedUntil = until
 		w.recheck.Reset(time.Until(w.checkedUntil))
 		return nil
 	}
@@ -59,22 +76,33 @@ func (w *watch) check() error {
 	return nil
 }
 
+// monitorMembership checks even when the stream handler is writing a response.
+func (w *watch) monitorMembership() {
+	for {
+		select {
+		case <-w.ctx.Done():
+			return
+		case <-w.recheck.C:
+			if w.check() != nil {
+				return
+			}
+		}
+	}
+}
+
 // send checks the membership and then sends one message.
 func (w *watch) send(fn func() error) error {
 	if err := w.check(); err != nil {
 		return err
 	}
-	if err := w.ctx.Err(); err != nil {
-		return err
-	}
 	w.idle.Reset(w.s.Watch.Keepalive)
-	return fn()
+	return w.response.send(w.ctx, fn)
 }
 
 var errRotated = errors.New("stream rotation")
 
 // wait returns when a change is ready. It keeps the stream alive meanwhile.
-func (w *watch) wait(changed <-chan struct{}) error {
+func (w *watch) wait(changed <-chan struct{}, recheck <-chan time.Time) error {
 	for {
 		select {
 		case <-w.ctx.Done():
@@ -83,7 +111,7 @@ func (w *watch) wait(changed <-chan struct{}) error {
 			return errRotated
 		case <-w.s.Draining:
 			return errRotated
-		case <-w.recheck.C:
+		case <-recheck:
 			if err := w.check(); err != nil {
 				return err
 			}
@@ -173,29 +201,40 @@ func (s sessionAPI) WatchSession(ctx context.Context, r *connect.Request[pb.Watc
 	if tag.RowsAffected() == 0 {
 		return sessions.ErrGone
 	}
-	ctx, stopHeartbeat := context.WithCancelCause(ctx)
+	ctx, stop := context.WithCancelCause(ctx)
+	w := s.newWatch(ctx, user, cur.OrganizationID, func() error {
+		return out.Send(&pb.WatchSessionResponse{Event: &pb.WatchSessionResponse_Keepalive{Keepalive: &pb.Keepalive{}}})
+	})
+	defer w.close()
+	w.stop = stop
+	w.response, _ = ctx.Value(watchResponseKey{}).(*watchResponse)
+	joinInterrupt := w.response.interruptOnCancel(ctx)
+	membershipDone := make(chan struct{})
+	go func() {
+		defer close(membershipDone)
+		w.monitorMembership()
+	}()
 	heartbeatDone := make(chan struct{})
 	go func() {
 		defer close(heartbeatDone)
-		stopHeartbeat(s.refreshViewer(ctx, id, stream))
-	}()
-	defer func() {
-		if result != nil && errors.Is(result, ctx.Err()) {
-			result = context.Cause(ctx)
-		}
-		stopHeartbeat(nil)
-		<-heartbeatDone
+		stop(s.refreshViewer(ctx, id, stream))
+		// Stop counting the viewer even if the transport has not yet
+		// returned from a blocked write.
 		end, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if _, err := s.DB.Pool.Exec(end, "DELETE FROM session_viewers WHERE instance_id=$1 AND stream_id=$2", s.InstanceID, stream); err != nil {
 			s.Log.WarnContext(end, "session_viewer_remove_failed", "session_id", id, "stream_id", stream)
 		}
 	}()
-	w := s.newWatch(ctx, user, cur.OrganizationID, func() error {
-		return out.Send(&pb.WatchSessionResponse{Event: &pb.WatchSessionResponse_Keepalive{Keepalive: &pb.Keepalive{}}})
-	})
-	defer w.close()
-
+	defer func() {
+		if result != nil && errors.Is(result, ctx.Err()) {
+			result = context.Cause(ctx)
+		}
+		stop(nil)
+		<-membershipDone
+		<-heartbeatDone
+		joinInterrupt()
+	}()
 	after, caughtUp := r.Msg.AfterSequence, false
 	for {
 		for more := true; more; {
@@ -243,7 +282,7 @@ func (s sessionAPI) WatchSession(ctx context.Context, r *connect.Request[pb.Watc
 			// An event was stored after the page and before the session.
 			continue
 		}
-		if err := w.wait(sub.C()); err != nil {
+		if err := w.wait(sub.C(), nil); err != nil {
 			return rotated(err)
 		}
 		// The next reads start at the cursor of this stream, so they see every
@@ -291,7 +330,7 @@ func (s sessionAPI) WatchSessions(ctx context.Context, r *connect.Request[pb.Wat
 		return err
 	}
 	for {
-		if err := w.wait(sub.C()); err != nil {
+		if err := w.wait(sub.C(), w.recheck.C); err != nil {
 			return rotated(err)
 		}
 		changes, lost := sub.Take()

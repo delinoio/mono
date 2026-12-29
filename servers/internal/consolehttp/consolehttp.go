@@ -37,6 +37,11 @@ func NewHandler(origins []string, rpc http.Handler) http.Handler {
 // Run binds both listeners before accepting traffic. Metrics never share
 // the public mux. An unexpected listener failure shuts down both servers.
 func Run(ctx context.Context, addr, metricsAddr string, handler, metrics http.Handler) error {
+	return RunWithHTTP2(ctx, addr, metricsAddr, handler, metrics, nil)
+}
+
+// RunWithHTTP2 sets the HTTP/2 configuration on the public listener.
+func RunWithHTTP2(ctx context.Context, addr, metricsAddr string, handler, metrics http.Handler, http2 *http.HTTP2Config) error {
 	var lc net.ListenConfig
 	public, err := lc.Listen(ctx, "tcp", addr)
 	if err != nil {
@@ -51,23 +56,23 @@ func Run(ctx context.Context, addr, metricsAddr string, handler, metrics http.Ha
 		}
 		defer private.Close()
 	}
-	return serve(ctx, public, private, handler, metrics)
+	return serve(ctx, public, private, handler, metrics, http2)
 }
 
-func serve(ctx context.Context, public, private net.Listener, handler, metrics http.Handler) error {
+func serve(ctx context.Context, public, private net.Listener, handler, metrics http.Handler, http2 *http.HTTP2Config) error {
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
 	stopped := make(chan error, 2)
 	var servers []*http.Server
-	start := func(l net.Listener, h http.Handler) {
-		srv := &http.Server{Handler: h, Protocols: &protocols, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+	start := func(l net.Listener, h http.Handler, h2 *http.HTTP2Config) {
+		srv := &http.Server{Handler: h, Protocols: &protocols, HTTP2: h2, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 		servers = append(servers, srv)
 		go func() { stopped <- srv.Serve(l) }()
 	}
-	start(public, handler)
+	start(public, handler, http2)
 	if private != nil {
-		start(private, metrics)
+		start(private, metrics, nil)
 	}
 	slog.Info("server_started", "addr", public.Addr().String(), "metrics_enabled", private != nil)
 	var err error

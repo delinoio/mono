@@ -75,7 +75,10 @@ func run(ctx context.Context) error {
 	context.AfterFunc(ctx, control.Drain)
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); control.Run(background) }()
-	err = consolehttp.Run(ctx, c.Addr, c.MetricsAddr, flyproxy.Wrap(control.Handler()), newMetricsHandler(tel))
+	// An HTTP/2 stream reset can wait behind a write on a stalled connection.
+	// Bound time without write progress so canceled watches can exit.
+	http2 := &http.HTTP2Config{WriteByteTimeout: 10 * time.Second}
+	err = consolehttp.RunWithHTTP2(ctx, c.Addr, c.MetricsAddr, flyproxy.Wrap(control.Handler()), newMetricsHandler(tel), http2)
 	stop()
 	<-stopped
 	if err != nil {
