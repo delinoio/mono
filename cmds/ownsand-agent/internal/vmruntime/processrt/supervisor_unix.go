@@ -94,11 +94,22 @@ func verifyHelperExit(ctx context.Context, id identifiedProcess, check helperExi
 	return confirmHelperExit(ctx, id, check)
 }
 
-// defaultHelperExitCheck verifies through the process table and kills through
-// the helper's session, the same cleanup the supervisor runs.
-func defaultHelperExitCheck() helperExitCheck {
-	cleanup := guestCleanup{budget: supervisorCleanupBudget, list: listProcesses}
-	return helperExitCheck{probe: probeProcess, kill: cleanup.killSession, poll: stopPoll}
+// defaultHelperExitCheck verifies through the process table and cleans up
+// the helper's session after an abnormal supervisor exit.
+func defaultHelperExitCheck(id identifiedProcess, logger *slog.Logger) helperExitCheck {
+	cleanup := guestCleanup{list: listProcesses}
+	return helperExitCheck{
+		probe: probeProcess,
+		kill: func(ctx context.Context, _ int) error {
+			err := cleanup.recoverSession(ctx, id)
+			if err != nil {
+				logger.Warn("guest session cleanup after supervisor exit failed", "helper_pid", id.pid, "error", err)
+			}
+			return err
+		},
+		cleanExitedSession: supervisorDeathKillsHelper,
+		poll:               stopPoll,
+	}
 }
 
 // processStart returns the start time that identifies the process pid.
@@ -189,9 +200,9 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), supervisorCleanupBudget)
 		defer cancel()
-		result := verifyHelperExit(ctx, id, defaultHelperExitCheck())
+		result := verifyHelperExit(ctx, id, defaultHelperExitCheck(id, logger))
 		if result == helperExitUnconfirmed {
-			logger.Error("guest supervisor ended without proof that the guest helper exited", "supervisor_status", supervisor.ProcessState.String(), "helper_pid", id.pid, "helper_identity_known", id.known())
+			logger.Error("guest supervisor ended without confirmed cleanup", "supervisor_status", supervisor.ProcessState.String(), "helper_pid", id.pid, "helper_identity_known", id.known())
 		}
 		return result
 	}

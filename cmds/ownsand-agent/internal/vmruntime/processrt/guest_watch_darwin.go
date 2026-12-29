@@ -3,6 +3,7 @@
 package processrt
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -14,6 +15,10 @@ import (
 // configureGuestHelper adjusts the helper command in the supervisor. macOS has
 // no parent-death signal, so there is nothing to add.
 func configureGuestHelper(*exec.Cmd) {}
+
+func (c guestCleanup) recoverSession(ctx context.Context, id identifiedProcess) error {
+	return c.killSession(ctx, id.pid)
+}
 
 type kqueueWatch struct {
 	queue   int

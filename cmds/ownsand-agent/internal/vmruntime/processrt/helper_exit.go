@@ -19,8 +19,8 @@ const (
 	// that the original helper exited. It is the zero value, so a missing
 	// verdict never authorizes cleanup.
 	helperExitUnconfirmed helperExit = iota
-	// helperExitVerified means that the original helper exited, and that the
-	// supervisor or a check of the helper's process identity proved it.
+	// helperExitVerified means that the supervisor confirmed cleanup or the
+	// runtime verified the helper exit and any required session cleanup.
 	helperExitVerified
 	// helperNeverStarted means that the startup proves that no helper started.
 	helperNeverStarted
@@ -74,21 +74,21 @@ type processProbe struct {
 type helperExitCheck struct {
 	// probe observes the process table for pid.
 	probe func(ctx context.Context, pid int) (processProbe, error)
-	// kill ends the helper's process group and its session. confirmHelperExit
-	// calls it at most once, right after a probe that showed the original
-	// helper.
+	// kill ends the helper's session. confirmHelperExit calls it at most once.
 	kill func(ctx context.Context, pid int) error
+	// cleanExitedSession requires session cleanup even when the helper has
+	// already died. On Linux the parent-death signal kills only the helper.
+	cleanExitedSession bool
 	// poll is the interval between probes.
 	poll time.Duration
 }
 
 // confirmHelperExit decides whether the original helper identified by id
 // exited, within the deadline of ctx. A PID that the process table does not
-// list, a zombie, and a PID that a process with another start time holds
-// prove the exit. A process that still matches id is the original helper: it
-// is killed once, because the identity was verified just before, and the check
-// goes on until the exit shows or ctx ends. Without a known identity, nothing
-// can be verified and nothing is killed.
+// list, a zombie, and a changed start time prove the helper exited. A changed
+// start time also proves that no cleanup of the old session is needed. For
+// Linux the original session is cleaned up once even if the helper has already
+// exited. Without a known identity, nothing can be verified or killed here.
 func confirmHelperExit(ctx context.Context, id identifiedProcess, check helperExitCheck) helperExit {
 	if !id.known() {
 		return helperExitUnconfirmed
@@ -103,13 +103,30 @@ func confirmHelperExit(ctx context.Context, id identifiedProcess, check helperEx
 	for {
 		probe, err := check.probe(ctx, id.pid)
 		if err == nil {
-			if !probe.exists || probe.dead || probe.start != id.start {
+			if probe.exists && probe.start != id.start {
 				return helperExitVerified
 			}
-			if !killed {
+			exited := !probe.exists || probe.dead
+			if !killed && (!exited || check.cleanExitedSession) {
+				if exited {
+					// Recheck just before cleanup in case the dead or absent
+					// helper's PID has already been reused.
+					fresh, err := check.probe(ctx, id.pid)
+					if err != nil {
+						return helperExitUnconfirmed
+					}
+					if fresh.exists && fresh.start != id.start {
+						return helperExitVerified
+					}
+					exited = !fresh.exists || fresh.dead
+				}
 				killed = true
-				// An error is not evidence: the next probe decides.
-				_ = check.kill(ctx, id.pid)
+				if err := check.kill(ctx, id.pid); err != nil && check.cleanExitedSession {
+					return helperExitUnconfirmed
+				}
+			}
+			if exited {
+				return helperExitVerified
 			}
 		}
 		select {
