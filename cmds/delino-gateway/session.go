@@ -236,7 +236,7 @@ func (o options) logout(ctx context.Context, out, notice io.Writer) error {
 		return err
 	}
 	if removed.KeychainCleanupFailed {
-		if _, err := fmt.Fprintln(notice, "Logout could not delete a previous write from the OS keychain."); err != nil {
+		if _, err := fmt.Fprintln(notice, "Logout could not confirm that every previous write was deleted from the OS keychain."); err != nil {
 			return err
 		}
 	}

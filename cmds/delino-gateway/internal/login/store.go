@@ -437,7 +437,7 @@ type Removal struct {
 	Revoked bool
 	// RefreshBlocked means the saved refresh token's destination could not be verified.
 	RefreshBlocked bool
-	// KeychainCleanupFailed means an abandoned write could not be deleted.
+	// KeychainCleanupFailed means deletion of an abandoned write was unconfirmed.
 	KeychainCleanupFailed bool
 }
 
@@ -472,8 +472,8 @@ func (s *Store) Remove(ctx context.Context, kind Kind, url string, revoke func(c
 	if r.secretStorage() == Keychain && deleteKeychain(r.account()) != nil {
 		return removed, errors.New("cannot delete the login from the OS keychain. Unlock it and try again")
 	}
-	_, cleanupErr := r.cleanupAbandonedKeychain()
-	removed.KeychainCleanupFailed = cleanupErr != nil
+	remaining, _ := r.cleanupAbandonedKeychain()
+	removed.KeychainCleanupFailed = len(remaining) != 0
 	delete(x.Logins, r.key())
 	if x.Default == r.URL && kind == Installation {
 		x.Default = ""

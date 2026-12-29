@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -229,19 +230,35 @@ func TestSavedServiceToken(t *testing.T) {
 }
 
 func TestLogoutWarnsWhenAbandonedKeychainCleanupFails(t *testing.T) {
-	s := newSavedServer(t)
-	s.tokens["dgsa_private-fixture"] = "service"
-	keyring.MockInitWithError(errors.New("private-keychain-error"))
-	out, notice, err := invoke(t, "dgsa_private-fixture\n", "login", "--token", "--save", "--url", s.URL, "--json")
-	if err != nil || decodeAccount(t, out).Storage != login.File || !strings.Contains(notice, "Saved the login without encryption") {
-		t.Fatalf("file fallback gave %s %s %v", out, notice, err)
+	const child = "DELINO_GATEWAY_LOGOUT_CLEANUP_TEST_CHILD"
+	if os.Getenv(child) != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLogoutWarnsWhenAbandonedKeychainCleanupFails$")
+		cmd.Env = append(os.Environ(), child+"=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("logout subprocess: %v\n%s", err, out)
+		}
+		return
 	}
-	out, notice, err = invoke(t, "", "logout", "--json")
-	if err != nil || !strings.Contains(out, `"Revoked":false`) || !strings.Contains(notice, "could not delete a previous write from the OS keychain") {
-		t.Fatalf("logout gave %s %s %v", out, notice, err)
-	}
-	if _, _, err := invoke(t, "", "logout"); err == nil {
-		t.Fatal("the saved login survived logout")
+	for _, state := range []string{"unavailable", "entry not found"} {
+		t.Run(state, func(t *testing.T) {
+			s := newSavedServer(t)
+			s.tokens["dgsa_private-fixture"] = "service"
+			keyring.MockInitWithError(errors.New("private-keychain-error"))
+			out, notice, err := invoke(t, "dgsa_private-fixture\n", "login", "--token", "--save", "--url", s.URL, "--json")
+			if err != nil || decodeAccount(t, out).Storage != login.File || !strings.Contains(notice, "Saved the login without encryption") {
+				t.Fatalf("file fallback gave %s %s %v", out, notice, err)
+			}
+			if state == "entry not found" {
+				keyring.MockInit()
+			}
+			out, notice, err = invoke(t, "", "logout", "--json")
+			if err != nil || !strings.Contains(out, `"Revoked":false`) || !strings.Contains(notice, "could not confirm that every previous write was deleted from the OS keychain") {
+				t.Fatalf("logout gave %s %s %v", out, notice, err)
+			}
+			if _, _, err := invoke(t, "", "logout"); err == nil {
+				t.Fatal("the saved login survived logout")
+			}
+		})
 	}
 }
 
