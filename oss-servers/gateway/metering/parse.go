@@ -64,41 +64,56 @@ func Parse(body []byte) (Usage, bool) {
 	return parseUsage(data)
 }
 
-// ParseGeminiUsage reads the usageMetadata object of a Gemini response.
-func ParseGeminiUsage(metadata []byte) (Usage, bool) {
+// GeminiUsageEvidence tracks the highest reported cumulative counts in a
+// Gemini JSON stream. A later summary must account for all observed usage.
+type GeminiUsageEvidence struct {
+	prompt, tool, candidates, thoughts, cached, total int64
+}
+
+// Observe reads one usageMetadata object and returns usage only when it can
+// account for the observed stream. Earlier reports are lower bounds, never
+// substitutes for counts missing from the final report.
+func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usage {
 	var data object
 	if json.Unmarshal(metadata, &data) != nil {
-		return Usage{}, false
+		return nil
 	}
-	var found, invalid bool
-	count := func(name string) int64 {
-		raw, ok := data[name]
-		if !ok {
+	consistent := true
+	count := func(name string, lowerBound *int64) int64 {
+		var n int64
+		if raw := data[name]; raw != nil && (bytes.Equal(raw, []byte("null")) || json.Unmarshal(raw, &n) != nil || n < 0) {
+			consistent = false
 			return 0
 		}
-		found = true
-		var n int64
-		if bytes.Equal(raw, []byte("null")) || json.Unmarshal(raw, &n) != nil || n < 0 {
-			invalid = true
+		if lowerBound != nil {
+			consistent = consistent && n >= *lowerBound
+			*lowerBound = max(*lowerBound, n)
 		}
 		return n
 	}
-	prompt, tool := count("promptTokenCount"), count("toolUsePromptTokenCount")
-	candidates, thoughts := count("candidatesTokenCount"), count("thoughtsTokenCount")
-	if !found {
-		return Usage{}, false
+	prompt := count("promptTokenCount", &e.prompt)
+	tool := count("toolUsePromptTokenCount", &e.tool)
+	candidates := count("candidatesTokenCount", &e.candidates)
+	thoughts := count("thoughtsTokenCount", &e.thoughts)
+	cached := count("cachedContentTokenCount", &e.cached)
+	total := count("totalTokenCount", nil)
+	previousTotal := e.total
+	e.total = max(e.total, total)
+
+	// Require the prompt count and, when there are candidates, either their
+	// count or a total that can corroborate an omitted zero candidate count.
+	if !consistent || data["promptTokenCount"] == nil ||
+		hasCandidates && data["candidatesTokenCount"] == nil && data["totalTokenCount"] == nil ||
+		cached > prompt || tool > math.MaxInt64-prompt || thoughts > math.MaxInt64-candidates {
+		return nil
 	}
-	cached, total := count("cachedContentTokenCount"), count("totalTokenCount")
-	if invalid || cached > prompt || tool > math.MaxInt64-prompt || thoughts > math.MaxInt64-candidates {
-		return Usage{}, false
-	}
-	// Tool-use prompts are additional input, and thoughts are additional
-	// output. Cached tokens are already included in the prompt count.
 	u := Usage{Input: prompt + tool, Output: candidates + thoughts, Cached: cached, Reasoning: thoughts}
-	if !u.valid() || data["totalTokenCount"] != nil && total != u.Tokens() {
-		return Usage{}, false
+	// Tool-use prompts add to input and thoughts add to output. Cached
+	// tokens are already included in the prompt count.
+	if !u.valid() || u.Tokens() < previousTotal || data["totalTokenCount"] != nil && total != u.Tokens() {
+		return nil
 	}
-	return u, true
+	return &u
 }
 
 func parseUsage(data object) (Usage, bool) {

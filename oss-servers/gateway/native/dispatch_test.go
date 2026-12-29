@@ -568,6 +568,49 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
 
+type cancelOnReadEnd struct {
+	io.Reader
+	cancel context.CancelFunc
+}
+
+func (r cancelOnReadEnd) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err == io.EOF {
+		r.cancel()
+	}
+	return n, err
+}
+
+func TestGeminiUsageWhenClientCancelsAtUpstreamEOF(t *testing.T) {
+	r, q := parsed(t, "/v1beta/models/code:streamGenerateContent", `{"contents":[]}`)
+	const body = `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`
+	for _, tc := range []struct {
+		name, body string
+		complete   bool
+	}{
+		{"complete array", body, true},
+		{"truncated array", strings.TrimSuffix(body, "]"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(cancelOnReadEnd{strings.NewReader(tc.body), cancel}),
+				}, nil
+			})}
+			res := Dispatch(ctx, httptest.NewRecorder(), r, q, Target{BaseURL: "https://provider.invalid", Client: client})
+			if res.Committed || res.Code != "cancelled" || res.Retryable || (res.GeminiJSONUsage != nil) != tc.complete {
+				t.Fatalf("result = %+v, want cancelled delivery and complete usage %v", res, tc.complete)
+			}
+			if tc.complete && (res.GeminiJSONUsage.Input != 3 || res.GeminiJSONUsage.Output != 8) {
+				t.Fatalf("usage = %+v, want 3 input and 8 output tokens", res.GeminiJSONUsage)
+			}
+		})
+	}
+}
+
 func TestConnectionFailureBeforeDispatch(t *testing.T) {
 	r, q := parsed(t, "/v1/chat/completions", `{"model":"code"}`)
 	live := httptest.NewRequest("GET", "/v1/realtime?model=code", nil)

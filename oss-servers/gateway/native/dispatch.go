@@ -293,6 +293,7 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		return refuse(resp)
 	}
 	res.Header = relayedHeaders(resp.Header)
+	controller := http.NewResponseController(w)
 	send := func(data []byte) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -307,9 +308,12 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 			w.WriteHeader(res.Status)
 			res.Committed = true
 		}
-		_, err := w.Write(data)
-		if f, ok := w.(http.Flusher); ok {
-			f.Flush()
+		if _, err := w.Write(data); err != nil {
+			return err
+		}
+		err := controller.Flush()
+		if errors.Is(err, http.ErrNotSupported) {
+			return nil
 		}
 		return err
 	}
@@ -324,15 +328,20 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 	if framing == FramingBody {
 		const maxResponse = 64 << 20
 		body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
-		if err != nil || len(body) > maxResponse || ctx.Err() != nil {
+		if err != nil || len(body) > maxResponse {
 			return interrupted()
 		}
 		reset(0)
-		res.First = elapsed()
 		var geminiUsage *metering.Usage
 		if t.Mock == nil && strings.HasSuffix(q.Operation, ":streamGenerateContent") {
-			geminiUsage = geminiJSONStreamUsage(body)
+			geminiUsage = geminiJSONStreamUsage(body, q.geminiCandidates)
 		}
+		// A clean upstream EOF can race downstream cancellation. Verified
+		// Gemini usage can still settle after the response passes policy checks.
+		if ctx.Err() != nil && geminiUsage == nil {
+			return interrupted()
+		}
+		res.First = elapsed()
 		if t.Filter != nil {
 			body, err = t.Filter(body)
 			if err != nil {

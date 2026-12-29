@@ -31,6 +31,9 @@ type Request struct {
 	AudioOutput bool
 	// session is the conversation that the body names. Read it with Session.
 	session string
+	// geminiCandidates is the requested stream candidate count. Zero uses
+	// the provider default and -1 means the requested count is ambiguous.
+	geminiCandidates int32
 	// BatchInput is the work that an uploaded batch input file asks the
 	// provider to run. Parse sets it for an upload with the batch purpose.
 	BatchInput *metering.Batch
@@ -460,6 +463,15 @@ func (q *Request) inspect() error {
 					if cap, ok := conf[capName]; ok {
 						if q.MaxTokens != 0 || json.Unmarshal(cap, &q.MaxTokens) != nil || q.MaxTokens <= 0 {
 							return ErrInvalid
+						}
+					}
+				}
+				if strings.HasSuffix(q.Operation, ":streamGenerateContent") {
+					for _, name := range []string{"candidateCount", "candidate_count"} {
+						if raw := conf[name]; raw != nil {
+							if q.geminiCandidates != 0 || json.Unmarshal(raw, &q.geminiCandidates) != nil || q.geminiCandidates <= 0 {
+								q.geminiCandidates = -1
+							}
 						}
 					}
 				}
