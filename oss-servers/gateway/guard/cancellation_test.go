@@ -5,10 +5,26 @@ package guard
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
+
+func TestToolPolicySearchChecksCancellation(t *testing.T) {
+	t.Parallel()
+	list := slices.Repeat([]string{"web_search_preview_2025_01_01"}, 65536)
+	for _, policy := range []Policy{{DenyNames: list}, {AllowTypes: list}} {
+		ctx, cancel := context.WithCancel(t.Context())
+		stop := &cancelAfterChecks{Context: ctx, cancel: cancel, remaining: 16}
+		g := inspector{ctx: stop, policies: []Policy{policy}}
+		err := g.builtinTool("computer", "computer_use", openAIToolIdentity)
+		cancel()
+		if !errors.Is(err, context.Canceled) || len(g.events) != 0 {
+			t.Errorf("cancelled tool search returned events %v, error %v", g.events, err)
+		}
+	}
+}
 
 func TestRequestContextRejectsCancellation(t *testing.T) {
 	t.Parallel()

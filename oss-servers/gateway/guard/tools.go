@@ -33,29 +33,48 @@ func (g *inspector) checkTool(names, kinds, contentNames []string, canonical fun
 			return err
 		}
 	}
-	listed := func(list, spellings []string) bool {
-		return slices.ContainsFunc(list, func(v string) bool {
-			return slices.Contains(spellings, v) || canonical != nil && canonical(v) == spellings[0]
-		})
-	}
 	for _, p := range g.policies {
-		var rule string
-		switch {
-		case listed(p.DenyNames, names):
-			rule = "tool.deny_name"
-		case listed(p.DenyTypes, kinds):
-			rule = "tool.deny_type"
-		case p.AllowNames != nil && !listed(p.AllowNames, names):
-			rule = "tool.allow_name"
-		case p.AllowTypes != nil && !listed(p.AllowTypes, kinds):
-			rule = "tool.allow_type"
-		default:
-			continue
+		for _, check := range [...]struct {
+			list, spellings []string
+			rule            string
+			allow           bool
+		}{
+			{p.DenyNames, names, "tool.deny_name", false},
+			{p.DenyTypes, kinds, "tool.deny_type", false},
+			{p.AllowNames, names, "tool.allow_name", true},
+			{p.AllowTypes, kinds, "tool.allow_type", true},
+		} {
+			if err := g.ctx.Err(); err != nil {
+				return err
+			}
+			if check.list == nil {
+				continue
+			}
+			listed, err := g.toolListed(check.list, check.spellings, canonical)
+			if err != nil {
+				return err
+			}
+			if listed != check.allow {
+				g.record(Event{Rule: check.rule, Tool: names[0], Outcome: "blocked"})
+				return ErrBlocked
+			}
 		}
-		g.record(Event{Rule: rule, Tool: names[0], Outcome: "blocked"})
-		return ErrBlocked
 	}
-	return nil
+	return g.ctx.Err()
+}
+
+func (g *inspector) toolListed(list, spellings []string, canonical func(string) string) (bool, error) {
+	for i, value := range list {
+		if i%256 == 0 {
+			if err := g.ctx.Err(); err != nil {
+				return false, err
+			}
+		}
+		if slices.Contains(spellings, value) || canonical != nil && canonical(value) == spellings[0] {
+			return true, g.ctx.Err()
+		}
+	}
+	return false, g.ctx.Err()
 }
 
 // geminiTool checks a built-in tool that Gemini names by a field. Gemini reads
@@ -64,7 +83,14 @@ func (g *inspector) checkTool(names, kinds, contentNames []string, canonical fun
 func (g *inspector) geminiTool(field string) error {
 	var camel, snake strings.Builder
 	upper := false
-	for _, r := range field {
+	nextCheck := 0
+	for i, r := range field {
+		if i >= nextCheck {
+			if err := g.ctx.Err(); err != nil {
+				return err
+			}
+			nextCheck = i + 256
+		}
 		if r == '_' {
 			upper = true
 			continue
@@ -74,6 +100,9 @@ func (g *inspector) geminiTool(field string) error {
 			upper = false
 		}
 		camel.WriteRune(r)
+		if camel.Len() > 128 {
+			return ErrPayload
+		}
 		if unicode.IsUpper(r) {
 			snake.WriteByte('_')
 		}
@@ -205,6 +234,9 @@ func (g *inspector) checkTools(obj map[string]any) error {
 		}
 	}
 	for key, value := range obj {
+		if err := g.ctx.Err(); err != nil {
+			return err
+		}
 		if value == nil {
 			continue
 		}

@@ -53,11 +53,8 @@ type requestInspection struct {
 	err    error
 }
 
-func (op *call) guardKey(policies []guard.Policy) requestGuardKey {
-	// The policy contains only strings and slices. JSON preserves the order
-	// and distinguishes an omitted allowlist from an explicitly empty one.
-	encoded, _ := json.Marshal(policies)
-	return requestGuardKey{body: op.guardBodyDigest, policies: sha256.Sum256(encoded), audioOutput: op.original.AudioOutput}
+func (op *call) guardKey(policies [sha256.Size]byte) requestGuardKey {
+	return requestGuardKey{body: op.guardBodyDigest, policies: policies, audioOutput: op.original.AudioOutput}
 }
 
 type dispatch struct {
@@ -125,7 +122,13 @@ func (g *gateway) inspectAdmission(ctx context.Context, op *call, policies []gua
 	defer cancel()
 	var prepared *guard.PreparedRequest
 	var prepareErr error
+	var fingerprint [sha256.Size]byte
 	return g.guardWork.run(ctx, func() error {
+		var err error
+		fingerprint, err = guard.PolicyFingerprint(ctx, policies)
+		if err != nil {
+			return err
+		}
 		prepared, prepareErr = guard.PrepareRequest(ctx, policies...)
 		return ctx.Err()
 	}, func() {
@@ -141,6 +144,9 @@ func (g *gateway) inspectAdmission(ctx context.Context, op *call, policies []gua
 			}
 			copy(op.guardBodyDigest[:], digest.Sum(nil))
 		}
+		if ctx.Err() != nil {
+			return
+		}
 		var body []byte
 		var events []guard.Event
 		err := prepareErr
@@ -149,7 +155,9 @@ func (g *gateway) inspectAdmission(ctx context.Context, op *call, policies []gua
 		} else if err == nil {
 			body, events, err = prepared.Inspect(ctx, op.original.Body, op.original.AudioOutput)
 		}
-		op.inspection = &requestInspection{key: op.guardKey(policies), body: body, events: events, err: err}
+		if ctx.Err() == nil {
+			op.inspection = &requestInspection{key: op.guardKey(fingerprint), body: body, events: events, err: err}
+		}
 	})
 }
 
@@ -215,7 +223,16 @@ func (g *gateway) admitOnce(ctx context.Context, r *http.Request, op *call) (dis
 			}
 			if len(q.Body) > 0 {
 				inspected := op.inspection
-				if inspected == nil || inspected.key != op.guardKey(dec.Guards) {
+				if inspected == nil {
+					return errInspectRequest
+				}
+				check, cancel := context.WithDeadline(ctx, op.deadline)
+				fingerprint, err := guard.PolicyFingerprint(check, dec.Guards)
+				cancel()
+				if err != nil {
+					return err
+				}
+				if inspected.key != op.guardKey(fingerprint) {
 					return errInspectRequest
 				}
 				q.Body, d.events = inspected.body, inspected.events

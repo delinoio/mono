@@ -91,6 +91,24 @@ func TestAdmissionGuardStopsAtDeadline(t *testing.T) {
 	})
 }
 
+func TestAdmissionGuardDiscardsCancelledInspection(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	g := gateway{inspectRequest: func(context.Context, native.Request, *guard.PreparedRequest) ([]byte, []guard.Event, error) {
+		cancel()
+		return nil, nil, context.Canceled
+	}}
+	op := call{original: native.Request{Body: []byte(guardedChat)}, deadline: time.Now().Add(time.Minute)}
+	policies := []guard.Policy{{DenyNames: []string{"fixture"}}}
+	if err := g.inspectAdmission(ctx, &op, policies); !errors.Is(err, context.Canceled) {
+		t.Fatalf("inspection returned %v, want cancellation", err)
+	}
+	if op.inspection != nil || len(g.guardWork.running) != 0 || len(g.guardWork.admitted) != 0 {
+		t.Fatal("cancelled inspection kept a result or slot")
+	}
+}
+
 func TestAdmissionGuardPreparationDoesNotHoldInspectionSlot(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
