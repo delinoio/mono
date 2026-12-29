@@ -425,6 +425,12 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 				return streamReadLimitError(context.Cause(conn.Context()))
 			}
 			h.handleEnvelope(conn.Context(), conn, env)
+		case <-conn.UpdateEvaluationRequests():
+			channelCtx := conn.Context()
+			conn.SetValue(initialUpdateEvaluatedKey{}, nil)
+			if err := h.evaluateUpdate(channelCtx, conn, updateEvaluationRequired); err != nil && channelCtx.Err() == nil {
+				log.WarnContext(channelCtx, "agent_update_evaluation_failed", slog.Any("error", err))
+			}
 		case <-conn.Done():
 			return streamReadLimitError(context.Cause(conn.Context()))
 		}

@@ -24,8 +24,9 @@ import (
 
 type agentPolicyLookupFault struct {
 	deviceID string
-	failed   atomic.Bool
-	resume   chan struct{}
+	attempts atomic.Int32
+	entered  chan struct{}
+	resume   <-chan struct{}
 }
 
 type agentPolicyLookupTracer struct {
@@ -38,22 +39,116 @@ func (tr *agentPolicyLookupTracer) TraceQueryStart(ctx context.Context, _ *pgx.C
 		query.Args[0] != fault.deviceID {
 		return ctx
 	}
-	if !fault.failed.Swap(true) {
-		// Fail only the query context. The event worker stays running.
+	attempt := fault.attempts.Add(1)
+	if fault.entered == nil {
+		// Fail only the query context. The channel stays open.
 		queryCtx, cancel := context.WithCancel(ctx)
 		cancel()
 		return queryCtx
 	}
-	// Pause the retry until the test has observed the failed delivery and
-	// made any intervening changes to the channel or policy.
-	select {
-	case <-fault.resume:
-	case <-ctx.Done():
+	if attempt == 1 {
+		close(fault.entered)
+		select {
+		case <-fault.resume:
+		case <-ctx.Done():
+		}
 	}
 	return ctx
 }
 
 func (*agentPolicyLookupTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func withAgentPolicyLookupTracer(t *testing.T, tracer *agentPolicyLookupTracer) testenv.Option {
+	return func(o *app.Options) {
+		cfg := o.DB.Pool.Config()
+		cfg.ConnConfig.Tracer = tracer
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	}
+}
+
+func TestControlRevokesGrantDuringAgentUpdateEvaluation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	tracer := &agentPolicyLookupTracer{}
+	env := testenv.NewWithoutPeriodicRevocationSweep(t, withAgentPolicyLookupTracer(t, tracer))
+	org, agent, sandboxID := runningSandbox(t, env)
+	conn := env.App.Service.Hub.Live(agent.Device.ID)
+	agent.Heartbeat(1)
+	waitHeartbeatAck(agent, 1)
+	grant, err := authorizeExec(t, env.Clients(org.APIKey), newExec(org.ID, sandboxID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resume := make(chan struct{})
+	releaseLookup := sync.OnceFunc(func() { close(resume) })
+	defer releaseLookup()
+	fault := &agentPolicyLookupFault{deviceID: agent.Device.ID, entered: make(chan struct{}), resume: resume}
+	tracer.fault.Store(fault)
+	if err := env.DB.InTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "INSERT INTO agent_releases (version, host_os, arch, is_default) VALUES ('1.1.0', 1, 1, true)"); err != nil {
+			return err
+		}
+		return events.Write(ctx, tx, events.Event{Kind: events.KindAgentReleasesChanged})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	testenv.Eventually(t, "release evaluation blocked in lookup", func() bool {
+		select {
+		case <-fault.entered:
+			return true
+		default:
+			return false
+		}
+	})
+
+	// A second release event and a policy event arrive while the channel is
+	// busy. Both request evaluation of the latest committed state.
+	if err := env.DB.InTx(ctx, func(tx pgx.Tx) error {
+		return events.Write(ctx, tx, events.Event{Kind: events.KindAgentReleasesChanged})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := org.OwnerClient.Device.UpdateAgentVersionPolicy(ctx, connect.NewRequest(&ownsandv1.UpdateAgentVersionPolicyRequest{
+		OrganizationId: org.ID, Mode: ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_PIN, PinnedVersion: "1.2.0",
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := org.OwnerClient.APIKey.RevokeApiKey(ctx, connect.NewRequest(&ownsandv1.RevokeApiKeyRequest{
+		OrganizationId: org.ID, ApiKeyId: org.APIKeyID,
+	})); err != nil {
+		t.Fatal(err)
+	}
+	agent.WaitFor("grant revocation while release evaluation is blocked", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetSessionRevocation().GetRelayGrantId() == grant.GetGrantId()
+	})
+	last, err := events.LatestID(ctx, env.DB.Pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testenv.Eventually(t, "cursor reached the revocation while release evaluation is blocked", func() bool {
+		cursor, ok := env.App.Control.ProcessedCursor()
+		return ok && cursor == last
+	})
+	if got := fault.attempts.Load(); got != 1 {
+		t.Fatalf("update lookups while the first evaluation is blocked = %d, want 1", got)
+	}
+	if got := len(conn.UpdateEvaluationRequests()); got != 1 {
+		t.Fatalf("pending requests after the release and policy events = %d, want 1", got)
+	}
+	releaseLookup()
+	agent.WaitFor("latest policy target", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetCommand().GetUpdateAgent().GetTargetVersion() == "1.2.0"
+	})
+	testenv.Eventually(t, "pending evaluation ran after the first lookup resumed", func() bool {
+		return fault.attempts.Load() == 2
+	})
+}
 
 func TestControlRetryAgentUpdatePolicy(t *testing.T) {
 	t.Parallel()
@@ -100,16 +195,7 @@ func TestControlRetryAgentUpdatePolicy(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			ctx := context.Background()
 			tracer := &agentPolicyLookupTracer{}
-			env := testenv.New(t, func(o *app.Options) {
-				cfg := o.DB.Pool.Config()
-				cfg.ConnConfig.Tracer = tracer
-				pool, err := pgxpool.NewWithConfig(ctx, cfg)
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(pool.Close)
-				o.DB = &db.DB{Pool: pool}
-			})
+			env := testenv.New(t, withAgentPolicyLookupTracer(t, tracer))
 			org := env.NewOrg("alice")
 			exec := func(sql string, args ...any) {
 				t.Helper()
@@ -155,41 +241,36 @@ func TestControlRetryAgentUpdatePolicy(t *testing.T) {
 			}
 			before := latestID()
 			waitForCursor(before)
-			fault := &agentPolicyLookupFault{deviceID: device.ID, resume: make(chan struct{})}
-			var resumeOnce sync.Once
-			resume := func() { resumeOnce.Do(func() { close(fault.resume) }) }
-			defer resume()
+			fault := &agentPolicyLookupFault{deviceID: device.ID}
 			tracer.fault.Store(fault)
 			setPolicy(hold, "")
 			holdID := latestID()
 			healthy.WaitFor("withdrawal on the healthy channel", isWithdrawal)
-			testenv.Eventually(t, "retry for the HOLD control event", func() bool {
+			testenv.Eventually(t, "failed HOLD evaluation on the affected channel", func() bool {
 				logs := env.Logs.String()
-				return strings.Contains(logs, fmt.Sprintf(`"msg":"control_event_retry","event_id":%d,`, holdID)) &&
+				return strings.Contains(logs, `"msg":"agent_update_evaluation_failed"`) &&
 					strings.Contains(logs, "context canceled")
 			})
-			if got, ok := control.ProcessedCursor(); !ok || got != before {
-				t.Fatalf("cursor after lookup failure = %d (set %t), want %d before HOLD event %d", got, ok, before, holdID)
-			}
-			heartbeat(agent, 2)
+			waitForCursor(holdID)
 			if got := decisions(agent); !slices.Equal(got, []string{"1.1.0"}) {
 				t.Fatalf("affected channel during lookup failure = %v, want only the initial target", got)
 			}
-			t.Logf("HOLD event %d pending at cursor %d after one withdrawal on the healthy channel", holdID, before)
 
 			var replacement *testenv.FakeAgent
+			wantFailures := int32(1)
 			switch scenario.name {
 			case "latest policy":
+				wantFailures++
 				setPolicy(pin, "1.2.0")
 			case "revoked version":
+				wantFailures++
 				exec("UPDATE agent_releases SET revoked = true WHERE version = '1.0.0'")
-				// The healthy channel may have evaluated the retry before
-				// the revocation. A fresh event makes it read the new state.
 				setPolicy(hold, "")
 			case "closed channel":
 				agent.Close()
 				testenv.Eventually(t, "closed channel", func() bool { return hub.Get(device.ID) == nil })
 			case "replaced channel":
+				tracer.fault.Store(nil)
 				replacement = env.NewFakeAgent(device)
 				replacement.OpenChannel()
 				testenv.Eventually(t, "replacement channel registered", func() bool {
@@ -202,8 +283,8 @@ func TestControlRetryAgentUpdatePolicy(t *testing.T) {
 				exec("UPDATE devices SET state = $2 WHERE device_id = $1", device.ID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED))
 			}
 
-			// Write a following event while the retry is still blocked.
-			// Its delivery proves that replay did not hold back other events.
+			// The cursor and healthy channel keep processing later events
+			// while the affected channel's policy lookups still fail.
 			_, err := org.OwnerClient.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
 				OrganizationId: org.ID, DeviceId: healthyDevice.ID,
 				Limits: &ownsandv1.DeviceLimits{VcpuCount: 6, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 100},
@@ -212,24 +293,34 @@ func TestControlRetryAgentUpdatePolicy(t *testing.T) {
 				t.Fatal(err)
 			}
 			last := latestID()
-			resume()
 			waitForCursor(last)
 			healthy.WaitFor("configuration from the later event", func(e *ownsandv1.AgentEnvelope) bool {
 				return e.GetConfiguration().GetLimits().GetVcpuCount() == 6
 			})
+			testenv.Eventually(t, "healthy channel received all update decisions", func() bool {
+				return len(decisions(healthy)) >= len(scenario.healthy)
+			})
+			heartbeat(healthy, 2)
 			if got := decisions(healthy); !slices.Equal(got, scenario.healthy) {
 				t.Fatalf("healthy channel decisions = %v, want %v", got, scenario.healthy)
 			}
 			switch scenario.name {
 			case "same channel", "latest policy", "revoked version":
+				testenv.Eventually(t, "affected channel failed all event evaluations", func() bool {
+					return fault.attempts.Load() >= wantFailures
+				})
+				tracer.fault.Store(nil)
 				heartbeat(agent, 3)
+				testenv.Eventually(t, "heartbeat retried the failed evaluation", func() bool {
+					return len(decisions(agent)) >= len(scenario.affected)
+				})
+				heartbeat(agent, 4)
 				if hub.Live(device.ID) != original {
-					t.Fatal("the affected channel changed during replay")
+					t.Fatal("the affected channel changed during the heartbeat retry")
 				}
 			case "missing device", "removed device":
-				// The policy evaluation sees a live channel with obsolete
-				// inventory. A heartbeat then closes it through the usual
-				// path, so the collected decisions cover the entire stream.
+				// The next heartbeat closes the channel with obsolete
+				// inventory through the usual removal path.
 				agent.Heartbeat(3)
 			}
 			if scenario.name == "replaced channel" || scenario.name == "removed device" || scenario.name == "missing device" {

@@ -15,7 +15,8 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 )
 
-// initialUpdateEvaluatedKey records a completed evaluation after reconciliation.
+// initialUpdateEvaluatedKey records a completed evaluation after reconciliation
+// or after the channel handler takes a policy or release refresh request.
 type initialUpdateEvaluatedKey struct{}
 
 type updateEvaluationTrigger uint8
@@ -143,11 +144,9 @@ func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDeci
 // with UNIMPLEMENTED. The server only logs that result (agent_command_result)
 // and does not retry or negotiate; such an agent keeps its queued update.
 //
-// The channel handler (reports and startup retries) and the control event
-// processor (policy changes) both call it for the same channel, so the whole
-// decision, from reading the policy to queueing the command, runs under the
-// per-channel update lock. A decision that read an older policy then cannot
-// send its command after the command of a newer decision.
+// The channel handler runs evaluations for reports, heartbeat retries and
+// policy or release refresh requests. The whole decision, from reading the
+// policy to queueing the command, runs under the per-channel update lock.
 func (s *Service) evaluateUpdate(ctx context.Context, conn *hub.Conn, trigger updateEvaluationTrigger) error {
 	unlock, err := conn.LockUpdates(ctx)
 	if err != nil {
@@ -158,8 +157,6 @@ func (s *Service) evaluateUpdate(ctx context.Context, conn *hub.Conn, trigger up
 		return nil
 	}
 	reconciled := conn.Reconciled()
-	// A policy event may have completed the evaluation while the heartbeat
-	// handler was waiting for the lock.
 	if conn.Value(initialUpdateEvaluatedKey{}) != nil {
 		if trigger == updateEvaluationHeartbeat ||
 			(trigger == updateEvaluationPendingHeartbeat && conn.Value(releaseKey{}) != nil) {

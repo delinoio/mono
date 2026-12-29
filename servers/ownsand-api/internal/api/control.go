@@ -381,7 +381,6 @@ func (c *Control) handle(ctx context.Context, e events.Event, channels channelGe
 			_ = s.sendConfiguration(ctx, conn)
 		}
 	case events.KindAgentPolicyChanged, events.KindAgentReleasesChanged:
-		var retryErr error
 		for _, conn := range s.Hub.All() {
 			if e.Kind == events.KindAgentPolicyChanged && conn.OrganizationID != e.OrganizationID {
 				continue
@@ -389,15 +388,10 @@ func (c *Control) handle(ctx context.Context, e events.Event, channels channelGe
 			if !channels.includes(conn) || s.Hub.Live(conn.DeviceID) != conn {
 				continue
 			}
-			// Keep delivering to healthy channels. If a send closes the
-			// channel or a replacement has taken over, reconciliation on
-			// the next channel handles the policy.
-			if err := s.evaluateUpdate(ctx, conn, updateEvaluationRequired); err != nil && s.Hub.Live(conn.DeviceID) == conn {
-				s.Logger.WarnContext(ctx, "agent_update_evaluation_failed", slog.String("device_id", conn.DeviceID), slog.Any("error", err))
-				retryErr = err
-			}
+			// The channel reads the latest state and retries on heartbeat.
+			// Signaling lets the cursor advance while evaluation is busy.
+			conn.SignalUpdateEvaluation()
 		}
-		return retryErr
 	case events.KindSandboxDeleteRequested, events.KindSnapshotDeleted:
 		conn := s.Hub.Get(e.DeviceID)
 		if channels.includes(conn) && c.readyForDelete(conn, e) {
