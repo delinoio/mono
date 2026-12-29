@@ -29,6 +29,7 @@ import {
   addMonths,
   formatCount,
   formatDate,
+  formatIsoDate,
   formatMonth,
   formatQuantity,
   meterLabel,
@@ -178,6 +179,16 @@ describe("routes", () => {
     ] as const) {
       expect(parseRoute(routePath(route))).toEqual(route);
     }
+  });
+});
+
+describe("account API dates", () => {
+  test("formats a date string and keeps a value that is not a date", () => {
+    expect(formatIsoDate("2026-03-05T12:00:00Z", "en")).toBe("Mar 5, 2026");
+    expect(formatIsoDate("2026-03-05T12:00:00Z", "ko")).toBe("2026년 3월 5일");
+    expect(formatIsoDate(undefined, "en")).toBe("");
+    expect(formatIsoDate("", "en")).toBe("");
+    expect(formatIsoDate("not a date", "en")).toBe("not a date");
   });
 });
 
