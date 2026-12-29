@@ -76,6 +76,24 @@ func UnmarshalObject(raw []byte, fields map[string]any) error {
 	return nil
 }
 
+// Messages decodes a repeated message field. A null field is unset, but a null
+// element inside the array is invalid ProtoJSON.
+type Messages[T any] []*T
+
+func (m *Messages[T]) UnmarshalJSON(raw []byte) error {
+	var messages []*T
+	if err := json.Unmarshal(raw, &messages); err != nil {
+		return err
+	}
+	for index, message := range messages {
+		if message == nil {
+			return fmt.Errorf("null Gemini message at index %d", index)
+		}
+	}
+	*m = messages
+	return nil
+}
+
 func protoFieldName(name string) string {
 	if !strings.ContainsAny(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
 		return name

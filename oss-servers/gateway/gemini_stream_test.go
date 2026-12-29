@@ -60,7 +60,7 @@ func TestGeminiStreamMetering(t *testing.T) {
 		candidates                     int
 		candidateCountJSON             string
 		requestSettingsJSON            string
-		reportedCharge                 int64
+		reportedCharge                 *int64
 		deliveryFailure                string
 		deliveredPrefix                string
 		idempotencyKey                 string
@@ -98,7 +98,8 @@ func TestGeminiStreamMetering(t *testing.T) {
 		{name: "decimal unspecified enum", body: `[{"candidates":[{"finishReason":0.0}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, output: -1},
 		{name: "usage after block", body: `[{"promptFeedback":{"blockReason":"SAFETY"}},{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":0}}]`, output: 0},
 		{name: "SSE", query: "?alt=sse", contentType: "text/event-stream", body: "data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":5}}\n\n", output: 5},
-		{name: "ordinary SSE reported cost", query: "?alt=sse", contentType: "text/event-stream", body: "data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":5,\"cost\":0.000017}}\n\n", output: 5, reportedCharge: 17},
+		{name: "ordinary SSE reported cost", query: "?alt=sse", contentType: "text/event-stream", body: "data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":5,\"cost\":0.000017}}\n\n", input: 3, output: 5, reportedCharge: new(int64(17))},
+		{name: "ordinary SSE explicit zero without counts", query: "?alt=sse", contentType: "text/event-stream", body: "data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"cost\":\"0\"}}\n\n", reportedCharge: new(int64(0))},
 		{name: "no usage", body: `[{"candidates":[{"finishReason":"STOP"}]}]`, output: -1},
 		{name: "usage before final output", body: `[{"candidates":[{"content":{"parts":[{"text":"part"}]}}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2}},{"candidates":[{"content":{"parts":[{"text":"more"}]},"finishReason":"STOP"}]}]`, output: -1},
 		{name: "usage after final output", body: `[{"candidates":[{"finishReason":"STOP"}]},{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, output: 8},
@@ -138,6 +139,7 @@ func TestGeminiStreamMetering(t *testing.T) {
 		name, first, last string
 		requestSettings   string
 		input, output     int64
+		reportedCharge    *int64
 	}{
 		{
 			name:   "equivalent ProtoJSON counts",
@@ -412,6 +414,161 @@ func TestGeminiStreamMetering(t *testing.T) {
 			input:  10,
 			output: 8,
 		},
+		{
+			name:   "accounting two tool candidates need two output tokens",
+			first:  `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"lookup","args":{"items":[null]}}}]}},{"index":1,"content":{"parts":[{"tool_call":{"tool_type":"URL_CONTEXT","args":{}}}]}}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":1}}`,
+			output: -1,
+		},
+		{
+			name:   "accounting tool evidence adds to another candidate's count",
+			first:  `{"candidates":[{"tokenCount":4},{"index":1,"content":{"parts":[{"function_call":{"name":"lookup"}}]}}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4}}`,
+			output: -1,
+		},
+		{
+			name:   "accounting text and repeated calls overlap for one candidate",
+			first:  `{"candidates":[{"content":{"parts":[{"text":"answer"},{"functionCall":{"name":"lookup"}},{"functionCall":{"name":"lookup","args":{"value":null}}}]}},{"index":1,"content":{"parts":[{"toolCall":{"toolType":"URL_CONTEXT"}}]}}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2}}`,
+			output: 2,
+		},
+		{
+			name:   "accounting thought call and empty call add no candidate minimum",
+			first:  `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"lookup"},"thought":true},{"function_call":{}}]}},{"index":1,"content":{"parts":[{"text":"answer"}]}}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":1,"thoughtsTokenCount":1}}`,
+			output: 2,
+		},
+		{
+			name:   "accounting null candidate entry cannot be completed later",
+			first:  `{"candidates":[null,{"index":1,"content":{"parts":[{"text":"answer"}]}}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			output: -1,
+		},
+		{
+			name:   "accounting null content part leaves usage unknown",
+			first:  `{"candidates":[{"content":{"parts":[null,{"text":"answer"}]}}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			output: -1,
+		},
+		{
+			name:   "accounting null prompt modality entry leaves usage unknown",
+			first:  `{"usage_metadata":{"prompt_tokens_details":[null,{"modality":"TEXT","token_count":3}]}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			output: -1,
+		},
+		{
+			name:   "accounting null cache modality entry leaves usage unknown",
+			first:  `{"usageMetadata":{"cacheTokensDetails":[null]}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			output: -1,
+		},
+		{
+			name:   "accounting null tool modality entry leaves usage unknown",
+			first:  `{"usageMetadata":{"toolUsePromptTokensDetails":[null]}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			output: -1,
+		},
+		{
+			name:   "accounting null candidate modality entry leaves usage unknown",
+			first:  `{"usageMetadata":{"candidatesTokensDetails":[null]}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			output: -1,
+		},
+		{
+			name:   "accounting optional repeated fields can be null",
+			first:  `{"candidates":null,"usage_metadata":{"prompt_tokens_details":null,"cache_tokens_details":null,"tool_use_prompt_tokens_details":null,"candidates_tokens_details":null}}`,
+			last:   `{"candidates":[{"finishReason":"STOP","content":{"parts":null}},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			output: 8,
+		},
+		{
+			name:           "accounting final numeric cost overrides rates",
+			first:          `{"candidates":[{"content":{"parts":[{"text":"answer"}]}}]}`,
+			last:           `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8,"cost":0.000029}}`,
+			input:          3,
+			output:         8,
+			reportedCharge: new(int64(29)),
+		},
+		{
+			name:           "accounting final quoted cost alone establishes spend",
+			first:          `{"candidates":[{"content":{"parts":[{"text":"answer"}]}}]}`,
+			last:           `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usage_metadata":{"cost":"1.7e-5"}}`,
+			reportedCharge: new(int64(17)),
+		},
+		{
+			name:           "accounting final cost preserves supplied partial quantities",
+			first:          `{"candidates":[{"content":{"parts":[{"text":"answer"}]}}]}`,
+			last:           `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usage_metadata":{"cost":0.000017,"candidates_token_count":8}}`,
+			output:         8,
+			reportedCharge: new(int64(17)),
+		},
+		{
+			name:           "accounting explicit zero cost overrides rates",
+			first:          `{"candidates":[{"content":{"parts":[{"text":"answer"}]}}]}`,
+			last:           `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8,"cost":"0"}}`,
+			input:          3,
+			output:         8,
+			reportedCharge: new(int64(0)),
+		},
+		{
+			name:   "accounting malformed cost cannot fall back to rates",
+			first:  `{"candidates":[{"content":{"parts":[{"text":"answer"}]}}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8,"cost":false}}`,
+			output: -1,
+		},
+		{
+			name:   "accounting negative cost cannot fall back to rates",
+			first:  `{"candidates":[{"content":{"parts":[{"text":"answer"}]}}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8,"cost":-0.1}}`,
+			output: -1,
+		},
+		{
+			name:   "accounting overflowing cost cannot fall back to rates",
+			first:  `{"candidates":[{"content":{"parts":[{"text":"answer"}]}}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8,"cost":"1e30"}}`,
+			output: -1,
+		},
+		{
+			name:   "accounting null cost cannot establish zero spend",
+			first:  `{"candidates":[{"content":{"parts":[{"text":"answer"}]}}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"cost":null}}`,
+			output: -1,
+		},
+		{
+			name:   "accounting early cost cannot settle later output",
+			first:  `{"candidates":[{"content":{"parts":[{"text":"answer"}]}}],"usageMetadata":{"cost":0.000017}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}]}`,
+			output: -1,
+		},
+		{
+			name:   "accounting final cost cannot prove candidate completion",
+			first:  `{"candidates":[{"content":{"parts":[{"text":"answer"}]}},{"index":1,"content":{"parts":[{"text":"unfinished"}]}}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"cost":0.000017}}`,
+			output: -1,
+		},
+		{
+			name:   "accounting final cost cannot override contradictory counts",
+			first:  `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"lookup"}}]}},{"index":1,"content":{"parts":[{"toolCall":{"toolType":"URL_CONTEXT"}}]}}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":1,"cost":0.000017}}`,
+			output: -1,
+		},
+		{
+			name:   "accounting final cost cannot override earlier malformed quantities",
+			first:  `{"usageMetadata":{"candidatesTokenCount":-1}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"cost":0.000017}}`,
+			output: -1,
+		},
+		{
+			name:           "accounting prompt block can settle a final explicit charge",
+			first:          `{"prompt_feedback":{"block_reason":"SAFETY"}}`,
+			last:           `{"usage_metadata":{"cost":"0.000017"}}`,
+			reportedCharge: new(int64(17)),
+		},
+		{
+			name:   "accounting block and cost cannot erase prior candidate usage",
+			first:  `{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2}}`,
+			last:   `{"promptFeedback":{"blockReason":"SAFETY"},"usageMetadata":{"cost":0.000017}}`,
+			output: -1,
+		},
 	} {
 		firstEvent := "data: " + tc.first + "\n\n"
 		lastEvent := "data: " + tc.last + "\n\n"
@@ -421,12 +578,13 @@ func TestGeminiStreamMetering(t *testing.T) {
 		}
 		tests = append(tests, fixture{
 			name: "strict usage JSON " + tc.name, body: "[" + tc.first + "," + tc.last + "]",
-			candidateCountJSON: candidateCount, requestSettingsJSON: tc.requestSettings, input: tc.input, output: tc.output,
+			candidateCountJSON: candidateCount, requestSettingsJSON: tc.requestSettings,
+			input: tc.input, output: tc.output, reportedCharge: tc.reportedCharge,
 		}, fixture{
 			name: "strict usage SSE " + tc.name, query: "?alt=sse", contentType: "text/event-stream",
 			body: firstEvent + lastEvent, deliveredPrefix: firstEvent, deliveryFailure: "uncertain",
 			candidateCountJSON: candidateCount, requestSettingsJSON: tc.requestSettings,
-			input: tc.input, output: tc.output, idempotencyKey: "strict-usage-" + tc.name,
+			input: tc.input, output: tc.output, reportedCharge: tc.reportedCharge, idempotencyKey: "strict-usage-" + tc.name,
 		})
 	}
 	var upstreamCalls atomic.Int64
@@ -567,12 +725,12 @@ func TestGeminiStreamMetering(t *testing.T) {
 					pendingTokens += hold.Candidate.Tokens
 				} else {
 					input := tc.input
-					if input == 0 {
+					if input == 0 && tc.reportedCharge == nil {
 						input = 3
 					}
 					basis, charge := metering.RateCard, input+2*tc.output
-					if tc.reportedCharge != 0 {
-						basis, charge = metering.Reported, tc.reportedCharge
+					if tc.reportedCharge != nil {
+						basis, charge = metering.Reported, *tc.reportedCharge
 					}
 					if usage.Basis != basis || usage.Usage.Input != input || usage.Usage.Output != tc.output || usage.MicroUSD != charge {
 						t.Fatalf("usage = %+v, want %d input and %d output tokens, basis %q and charge %d", usage, input, tc.output, basis, charge)

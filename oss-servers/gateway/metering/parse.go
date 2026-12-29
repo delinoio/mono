@@ -71,8 +71,17 @@ func Parse(body []byte) (Usage, bool) {
 // Gemini JSON stream. A later summary must account for all observed usage.
 type GeminiUsageEvidence struct {
 	prompt, tool, candidates, thoughts, cached, total int64
-	invalidCounts                                     bool
+	invalidEvidence                                   bool
 	modalities                                        map[string]map[string]int64
+}
+
+// GeminiUsageSummary distinguishes omitted token quantities from zero when a
+// final provider charge can establish spend without a full token breakdown.
+type GeminiUsageSummary struct {
+	Usage
+	CandidateTokensKnown    bool
+	ThoughtTokensKnown      bool
+	CandidateTokensObserved bool
 }
 
 const (
@@ -84,10 +93,10 @@ const (
 // Observe reads one usageMetadata object and returns usage only when it can
 // account for the observed stream. Earlier reports are lower bounds, never
 // substitutes for counts missing from the final report.
-func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usage {
+func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *GeminiUsageSummary {
 	var data geminijson.Object
 	if json.Unmarshal(metadata, &data) != nil {
-		e.invalidCounts = true
+		e.invalidEvidence = true
 		return nil
 	}
 	if data.Normalize(
@@ -96,15 +105,29 @@ func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usag
 		"candidatesTokenCount", geminiCandidateTokenDetails,
 		"thoughtsTokenCount", "cachedContentTokenCount", geminiCacheTokenDetails, "totalTokenCount",
 	) != nil {
-		e.invalidCounts = true
+		e.invalidEvidence = true
 		return nil
 	}
+	charge, valid := parseReportedCharge(data["cost"])
+	if valid && charge != "" {
+		_, valid = Cost(Usage{ChargeUSD: charge}, Price{})
+	}
+	if !valid {
+		e.invalidEvidence = true
+		return nil
+	}
+	// Rate card settlement needs a prompt count and either a candidate count
+	// or a total that corroborates an omitted zero candidate count.
+	countsComplete := data["promptTokenCount"] != nil &&
+		(!hasCandidates || data["candidatesTokenCount"] != nil || data["totalTokenCount"] != nil)
+	partial := charge != "" && !countsComplete && data["totalTokenCount"] == nil
+	known := func(name string) bool { return !partial || data[name] != nil }
 	consistent := true
 	count := func(name, details string, lowerBound *int64) int64 {
 		var decoded geminijson.Int32
 		if raw := data[name]; raw != nil && (json.Unmarshal(raw, &decoded) != nil || decoded < 0) {
 			// A later summary cannot establish a bound for a malformed count.
-			e.invalidCounts = true
+			e.invalidEvidence = true
 			decoded = 0
 		}
 		n := int64(decoded)
@@ -114,7 +137,7 @@ func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usag
 				consistent = consistent && compatible
 				*lowerBound = max(*lowerBound, reported)
 			}
-			consistent = consistent && n >= *lowerBound
+			consistent = consistent && (!known(name) || n >= *lowerBound)
 			*lowerBound = max(*lowerBound, n)
 		}
 		return n
@@ -129,21 +152,22 @@ func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usag
 	previousTotal := e.total
 	e.total = max(e.total, total)
 
-	// Require the prompt count and, when there are candidates, either their
-	// count or a total that can corroborate an omitted zero candidate count.
-	if !consistent || e.invalidCounts || data["promptTokenCount"] == nil ||
-		hasCandidates && data["candidatesTokenCount"] == nil && data["totalTokenCount"] == nil ||
-		cached > prompt || !geminiModalitiesFit(prompt, e.modalities[geminiPromptTokenDetails], e.modalities[geminiCacheTokenDetails]) ||
+	if !consistent || e.invalidEvidence || charge == "" && !countsComplete || cached > prompt ||
+		known("promptTokenCount") && (prompt < e.cached ||
+			!geminiModalitiesFit(prompt, e.modalities[geminiPromptTokenDetails], e.modalities[geminiCacheTokenDetails])) ||
 		tool > math.MaxInt64-prompt || thoughts > math.MaxInt64-candidates {
 		return nil
 	}
-	u := Usage{Input: prompt + tool, Output: candidates + thoughts, Cached: cached, Reasoning: thoughts}
+	u := Usage{Input: prompt + tool, Output: candidates + thoughts, Cached: cached, Reasoning: thoughts, ChargeUSD: charge}
 	// Tool-use prompts add to input and thoughts add to output. Cached
 	// tokens are already included in the prompt count.
-	if !u.valid() || u.Tokens() < previousTotal || data["totalTokenCount"] != nil && total != u.Tokens() {
+	if !u.valid() || !partial && u.Tokens() < previousTotal || data["totalTokenCount"] != nil && total != u.Tokens() {
 		return nil
 	}
-	return &u
+	return &GeminiUsageSummary{
+		Usage: u, CandidateTokensKnown: known("candidatesTokenCount"),
+		ThoughtTokensKnown: known("thoughtsTokenCount"), CandidateTokensObserved: e.candidates > 0,
+	}
 }
 
 // CoversCandidateModalities checks the combined lower bound for distinct
@@ -182,9 +206,9 @@ func (detail *geminiModalityCount) UnmarshalJSON(raw []byte) error {
 }
 
 func (e *GeminiUsageEvidence) observeModalities(field string, raw json.RawMessage) (int64, bool) {
-	var details []geminiModalityCount
+	var details geminijson.Messages[geminiModalityCount]
 	if json.Unmarshal(raw, &details) != nil {
-		e.invalidCounts = true
+		e.invalidEvidence = true
 		return 0, false
 	}
 	current := make(map[string]int64)
@@ -193,7 +217,7 @@ func (e *GeminiUsageEvidence) observeModalities(field string, raw json.RawMessag
 		modality, ok := geminiModality(detail.Modality)
 		tokens := int64(detail.TokenCount)
 		if !ok || tokens < 0 || tokens > math.MaxInt64-total {
-			e.invalidCounts = true
+			e.invalidEvidence = true
 			return 0, false
 		}
 		total += tokens
@@ -224,7 +248,7 @@ func (e *GeminiUsageEvidence) observeModalities(field string, raw json.RawMessag
 	var identified int64
 	for _, tokens := range floor {
 		if tokens > math.MaxInt64-identified {
-			e.invalidCounts = true
+			e.invalidEvidence = true
 			return 0, false
 		}
 		identified += tokens
@@ -253,6 +277,19 @@ func geminiModality(raw json.RawMessage) (string, bool) {
 	return "#" + strconv.FormatInt(int64(code), 10), true
 }
 
+// parseReportedCharge reads the decimal formats supported by native usage
+// streams. An omitted or null charge does not establish a reported amount.
+func parseReportedCharge(raw json.RawMessage) (string, bool) {
+	if raw == nil || bytes.Equal(raw, []byte("null")) {
+		return "", true
+	}
+	var n json.Number
+	if json.Unmarshal(raw, &n) != nil || n == "" {
+		return "", false
+	}
+	return n.String(), true
+}
+
 func parseUsage(data object) (Usage, bool) {
 	var invalid, found bool
 	count := func(obj object, names ...string) int64 {
@@ -275,17 +312,11 @@ func parseUsage(data object) (Usage, bool) {
 		AudioMS: count(data, "audio_ms"),
 		VideoMS: count(data, "video_ms"),
 	}
-	if raw := data["cost"]; raw != nil && !bytes.Equal(raw, []byte("null")) {
-		var n json.Number
-		if json.Unmarshal(raw, &n) != nil || n == "" {
-			return Usage{}, false
-		}
-		u.ChargeUSD = n.String()
-		found = true
-	}
-	if !found {
+	charge, valid := parseReportedCharge(data["cost"])
+	if !valid || !found && charge == "" {
 		return Usage{}, false
 	}
+	u.ChargeUSD = charge
 	inputDetails := data.nested("input_tokens_details")
 	if inputDetails == nil {
 		inputDetails = data.nested("prompt_tokens_details")

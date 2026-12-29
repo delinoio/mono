@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -15,7 +16,7 @@ import (
 
 type geminiStreamFrame struct {
 	streamError
-	Candidates  []geminiStreamCandidate
+	Candidates  geminijson.Messages[geminiStreamCandidate]
 	BlockReason json.RawMessage
 	Usage       json.RawMessage
 }
@@ -39,7 +40,7 @@ type geminiStreamCandidate struct {
 	FinishReason json.RawMessage
 	TokenCount   geminijson.Int32
 	Content      struct {
-		Parts []geminiStreamPart `json:"parts"`
+		Parts geminijson.Messages[geminiStreamPart] `json:"parts"`
 	}
 }
 
@@ -55,11 +56,11 @@ type geminiStreamPart struct {
 	Thought             bool
 	InlineData          *geminiStreamMedia
 	FileData            *geminiStreamMedia
-	FunctionCall        *struct{}
+	FunctionCall        *geminiStreamFunctionCall
 	FunctionResponse    *struct{}
 	ExecutableCode      *struct{}
 	CodeExecutionResult *struct{}
-	ToolCall            *struct{}
+	ToolCall            *geminiStreamToolCall
 	ToolResponse        *struct{}
 }
 
@@ -70,6 +71,49 @@ func (part *geminiStreamPart) UnmarshalJSON(raw []byte) error {
 		"executableCode": &part.ExecutableCode, "codeExecutionResult": &part.CodeExecutionResult,
 		"toolCall": &part.ToolCall, "toolResponse": &part.ToolResponse,
 	})
+}
+
+type geminiStreamFunctionCall struct {
+	ID   string
+	Name string
+	Args geminijson.Object
+}
+
+func (call *geminiStreamFunctionCall) UnmarshalJSON(raw []byte) error {
+	return geminijson.UnmarshalObject(raw, map[string]any{"id": &call.ID, "name": &call.Name, "args": &call.Args})
+}
+
+var geminiFunctionName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+func (call *geminiStreamFunctionCall) valid() bool {
+	return call != nil && geminiFunctionName.MatchString(call.Name)
+}
+
+type geminiStreamToolCall struct {
+	ID   string
+	Name string
+	Type json.RawMessage
+	Args geminijson.Object
+}
+
+func (call *geminiStreamToolCall) UnmarshalJSON(raw []byte) error {
+	return geminijson.UnmarshalObject(raw, map[string]any{
+		"id": &call.ID, "toolName": &call.Name, "toolType": &call.Type, "args": &call.Args,
+	})
+}
+
+var geminiToolTypeName = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
+func (call *geminiStreamToolCall) valid() bool {
+	if call == nil || !present(call.Type) {
+		return false
+	}
+	var label string
+	if json.Unmarshal(call.Type, &label) == nil {
+		return label != "TOOL_TYPE_UNSPECIFIED" && geminiToolTypeName.MatchString(label)
+	}
+	var code geminijson.Int32
+	return json.Unmarshal(call.Type, &code) == nil && code > 0
 }
 
 type geminiStreamMedia struct {
@@ -98,13 +142,14 @@ type geminiCandidateProgress struct {
 	finished bool
 	hasText  bool
 	hasImage bool
+	hasCall  bool
 }
 
 type geminiStreamEvidence struct {
 	frameNumber int
 	progress    map[int32]geminiCandidateProgress
 	counts      metering.GeminiUsageEvidence
-	summary     *metering.Usage
+	summary     *metering.GeminiUsageSummary
 	blocked     bool
 	hasOutput   bool
 	hasThoughts bool
@@ -208,6 +253,7 @@ func (e *geminiStreamEvidence) observe(frame *geminiStreamFrame) bool {
 		for _, part := range candidate.Content.Parts {
 			prior.hasText = prior.hasText || !part.Thought && part.Text != ""
 			prior.hasImage = prior.hasImage || !part.Thought && (part.InlineData.isImage() || part.FileData.isImage())
+			prior.hasCall = prior.hasCall || !part.Thought && (part.FunctionCall.valid() || part.ToolCall.valid())
 			e.hasOutput = e.hasOutput || !part.Thought && part.hasContent()
 			e.hasThoughts = e.hasThoughts || part.Thought
 		}
@@ -226,18 +272,19 @@ func (e *geminiStreamEvidence) finalUsage(requestedCandidates int32) *metering.U
 	if e.blocked {
 		// A prompt block can account for prompt and thought tokens, but
 		// candidate output contradicts completion without candidates.
-		if len(e.progress) == 0 && e.summary.Output == e.summary.Reasoning {
-			return e.summary
+		if len(e.progress) == 0 && !e.summary.CandidateTokensObserved {
+			return &e.summary.Usage
 		}
 		return nil
 	}
+	output := e.summary.Output - e.summary.Reasoning
 	if len(e.progress) < max(1, int(requestedCandidates)) ||
-		e.hasOutput && e.summary.Output == e.summary.Reasoning || e.hasThoughts && e.summary.Reasoning == 0 {
+		e.hasOutput && e.summary.CandidateTokensKnown && output == 0 ||
+		e.hasThoughts && e.summary.ThoughtTokensKnown && e.summary.Reasoning == 0 {
 		return nil
 	}
 	// Answer text and typed images establish independent lower bounds for a
-	// candidate. Thoughts use their own count.
-	output := e.summary.Output - e.summary.Reasoning
+	// candidate. A call proves output as well and can overlap those bounds.
 	remaining := output
 	var textCandidates, imageCandidates int64
 	for index, candidate := range e.progress {
@@ -250,14 +297,22 @@ func (e *geminiStreamEvidence) finalUsage(requestedCandidates int32) *metering.U
 			imageCandidates++
 			observed++
 		}
+		if candidate.hasCall {
+			observed = max(observed, 1)
+		}
 		minimum := max(candidate.tokens, observed)
-		if !candidate.finished || int(index) >= len(e.progress) || minimum > remaining {
+		if !candidate.finished || int(index) >= len(e.progress) {
 			return nil
 		}
-		remaining -= minimum
+		if e.summary.CandidateTokensKnown {
+			if minimum > remaining {
+				return nil
+			}
+			remaining -= minimum
+		}
 	}
-	if !e.counts.CoversCandidateModalities(output, textCandidates, imageCandidates) {
+	if e.summary.CandidateTokensKnown && !e.counts.CoversCandidateModalities(output, textCandidates, imageCandidates) {
 		return nil
 	}
-	return e.summary
+	return &e.summary.Usage
 }
