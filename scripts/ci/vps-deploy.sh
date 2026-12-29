@@ -412,6 +412,12 @@ main() {
     ownsand_unlink_preflight "$state" "$image" "${running[@]}"
   elif [[ "$service" == sandflow-api ]]; then
     sandflow_schedule_preflight "$image" "${running[@]}"
+    if (( ${#running[@]} == 0 )); then
+      previous_serving="no previous managed SandFlow container is running; deploy a compatible SandFlow image to bring the API online"
+    else
+      # A retained, running container may differ from Caddy's upstream.
+      previous_serving="verify that the existing SandFlow route points to a healthy container"
+    fi
   fi
   # The replacement takes no `--network-alias "$service"`. The running
   # container keeps that alias (and the route still names it), and Docker DNS

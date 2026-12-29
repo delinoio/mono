@@ -59,12 +59,12 @@ const isProxyLoad = (call) => call.startsWith("docker exec -i ");
 // started with `docker run ... --name <replacement>`, and that none of them
 // mentions a predecessor. Options such as `--time 60` or `--force` may precede
 // the container name, so the check looks at every argument, not the prefix.
-function assertOnlyReplacementCleanup(calls, predecessors) {
+function assertOnlyReplacementCleanup(calls, predecessors, service = "api") {
   const label = calls.join("\n");
   const runs = calls.filter((call) => call.startsWith("docker run "));
   assert.equal(runs.length, 1, label);
-  const replacement = runs[0].match(/--name (api-\S+)/)?.[1];
-  assert.ok(replacement, label);
+  const replacement = runs[0].match(/--name (\S+)/)?.[1];
+  assert.ok(replacement?.startsWith(`${service}-`), label);
   const removals = calls.filter((call) =>
     /^docker (stop|rm|kill)\b/.test(call),
   );
@@ -76,7 +76,9 @@ function assertOnlyReplacementCleanup(calls, predecessors) {
     }
     assert.ok(words.includes(replacement), `${call}\n${label}`);
     assert.ok(
-      words.every((word) => word === replacement || !word.startsWith("api-")),
+      words.every(
+        (word) => word === replacement || !word.startsWith(`${service}-`),
+      ),
       `${call}\n${label}`,
     );
   }
@@ -1794,6 +1796,102 @@ test(
         }
       });
     }
+  },
+);
+
+test(
+  "SandFlow leaves the stopped predecessor in place when the first protected deployment fails",
+  { skip: skipVps },
+  async (t) => {
+    const route =
+      "api.example.com {\n  reverse_proxy sandflow-api-old:8080\n}\n";
+    const failures = [
+      ["launch", { STUB_RUN_EXIT: "1" }, /did not start/],
+      [
+        "readiness",
+        { STUB_HEALTHY: "0", VPS_HEALTH_TIMEOUT: "1" },
+        /did not pass the health check/,
+      ],
+      ["route switch", { STUB_RELOAD: "1" }, /was not switched/],
+    ];
+    for (const [name, failure, diagnostic] of failures) {
+      await t.test(name, (t) => {
+        const result = runVps(
+          t,
+          ["sandflow-api", vpsImage, "8080", "api.example.com", "h2c", "none"],
+          {
+            old: ["old1"],
+            route,
+            state: `${olderImage}\n`,
+            previous: `${oldestImage}\n`,
+            env: {
+              STUB_RUNNING_IDS: " ",
+              STUB_UNLABELLED_IMAGES: olderImage.split("@")[1],
+              ...failure,
+            },
+          },
+        );
+        assert.equal(result.status, 1, result.stdout + result.stderr);
+        assert.match(result.stderr, diagnostic);
+        assert.match(
+          result.stderr,
+          /no previous managed SandFlow container is running/,
+        );
+        assert.match(
+          result.stderr,
+          /deploy a compatible SandFlow image to bring the API online/,
+        );
+        assert.doesNotMatch(result.stderr, /keeps serving/);
+        assertOnlyReplacementCleanup(result.calls, ["old1"], "sandflow-api");
+        assert.ok(!result.calls.includes("docker start old1"));
+        assert.equal(result.read("caddy/sites/sandflow-api.caddy"), route);
+        assert.equal(
+          result.read("state/sandflow-api.current"),
+          `${olderImage}\n`,
+        );
+        assert.equal(
+          result.read("state/sandflow-api.previous"),
+          `${oldestImage}\n`,
+        );
+      });
+    }
+  },
+);
+
+test(
+  "SandFlow asks operators to verify the route when another predecessor is running",
+  { skip: skipVps },
+  (t) => {
+    const route =
+      "api.example.com {\n  reverse_proxy sandflow-api-old:8080\n}\n";
+    const result = runVps(
+      t,
+      ["sandflow-api", vpsImage, "8080", "api.example.com", "h2c", "none"],
+      {
+        old: ["old1", "compatible"],
+        route,
+        state: `${olderImage}\n`,
+        env: {
+          STUB_RUNNING_IDS: "compatible",
+          STUB_UNLABELLED_IMAGES: olderImage.split("@")[1],
+          STUB_OLD_IMAGES: `compatible=${vpsImage}`,
+          STUB_RUN_EXIT: "1",
+        },
+      },
+    );
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(
+      result.stderr,
+      /verify that the existing SandFlow route points to a healthy container/,
+    );
+    assert.doesNotMatch(result.stderr, /keeps serving/);
+    assertOnlyReplacementCleanup(
+      result.calls,
+      ["old1", "compatible"],
+      "sandflow-api",
+    );
+    assert.equal(result.read("caddy/sites/sandflow-api.caddy"), route);
+    assert.equal(result.read("state/sandflow-api.current"), `${olderImage}\n`);
   },
 );
 

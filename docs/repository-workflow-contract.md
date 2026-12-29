@@ -648,7 +648,7 @@ If the database already has migration `0012`, recover from a legacy image in a m
 
 The bundled SandFlow container starts its scheduler before the HTTP readiness check and route switch. The VPS deployer checks the target image and the image IDs of all running managed SandFlow containers under the service lock before starting a replacement. Each image must have the label `io.delino.sandflow.schedule-overlap=skip-unfinished-v1`. A missing label or failed inspection blocks both deployment and rollback to an unverified target.
 
-Follow the [SandFlow rollout procedure](servers-sandflow-api-foundation.md#schedule-overlap-rollout) to stop legacy schedulers before the first deployment. The deployer cannot see workers started separately. A stopped legacy container can remain as the previous route's target until the switch succeeds. If the replacement fails before the route switches, the deployer leaves the legacy container stopped. Recover by deploying a compatible image. The retained previous digest is ineligible for bundled rollback if it lacks the label.
+Use the [SandFlow rollout procedure](servers-sandflow-api-foundation.md#schedule-overlap-rollout) to choose how to retire legacy schedulers before the first deployment. The deployer cannot see workers started separately. A stopped legacy container can remain as the previous route's target until the switch succeeds. If the replacement fails before the route switches, the deployer leaves the legacy container stopped. When the deployer finds no running managed predecessor, it reports that a compatible image is needed to bring the API online. A retained previous digest without the capability label is ineligible for bundled rollback.
 
 ## Assets and licensing
 
