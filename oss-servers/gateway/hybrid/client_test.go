@@ -118,6 +118,8 @@ type peer struct {
 	sent                 []string
 	charges              int64
 	webhook              int
+	cloudNow             time.Time
+	statusReports        int
 	offline, loseReceipt bool
 }
 
@@ -156,10 +158,14 @@ func (p *peer) Deliver(_ context.Context, r *connect.Request[v1.HybridEvent]) (*
 	p.verify(b, r.Header().Get(signatureHeader))
 	id := event.EventId
 	if u := event.GetUsage(); u != nil {
+		p.sent = append(p.sent, id)
+		// Cloud accepts only usage from an hour that has ended on its clock.
+		if !p.cloudNow.IsZero() && u.HourUnix >= p.cloudNow.UTC().Truncate(time.Hour).Unix() {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("usage hour is still open"))
+		}
 		if u.HourUnix != epoch.Add(-time.Hour).Unix() || u.Requests != 2 || u.MicroUsd != 50 || u.InputTokens != 3 || u.OutputTokens != 4 || len(u.ProtoReflect().GetUnknown()) != 0 {
 			p.t.Error("unexpected usage")
 		}
-		p.sent = append(p.sent, id)
 		if old, ok := p.seen[id]; ok {
 			if !bytes.Equal(old, b) {
 				p.t.Error("payload changed on retry")
@@ -173,6 +179,8 @@ func (p *peer) Deliver(_ context.Context, r *connect.Request[v1.HybridEvent]) (*
 		}
 	} else if event.GetStatus() == nil || len(event.GetStatus().ProtoReflect().GetUnknown()) != 0 {
 		p.t.Error("expected status")
+	} else {
+		p.statusReports++
 	}
 	return connect.NewResponse(&v1.HybridReceipt{InstallationId: "customer", EventId: id}), nil
 }
@@ -260,6 +268,58 @@ func TestExpiryAndRecovery(t *testing.T) {
 	}
 }
 
+func TestFlushWaitsToSealUsageHour(t *testing.T) {
+	for _, skew := range []time.Duration{30 * time.Second, 5*time.Minute - time.Second} {
+		t.Run(skew.String(), func(t *testing.T) {
+			var now time.Time
+			c, p := fixture(t, &now)
+			var s State
+			for _, u := range []Usage{{Input: 1, Output: 4, MicroUSD: 30}, {Input: 2, MicroUSD: 20}} {
+				if err := s.Record(epoch.Add(-time.Minute), u); err != nil {
+					t.Fatal(err)
+				}
+			}
+			update := func(fn func(*State) error) error { return fn(&s) }
+			flushAt := func(offset time.Duration, wantUsage, wantStatus int) {
+				t.Helper()
+				now = epoch.Add(offset)
+				p.mu.Lock()
+				p.cloudNow = now.Add(-skew)
+				p.mu.Unlock()
+				if err := c.Flush(t.Context(), update); err != nil {
+					t.Fatalf("flush at %v: %v", offset, err)
+				}
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				if len(p.sent) != wantUsage || p.statusReports != wantStatus || p.webhook != wantStatus {
+					t.Fatalf("flush at %v sent %d usage events, %d Cloud status reports and %d webhook status reports, want %d, %d and %d", offset, len(p.sent), p.statusReports, p.webhook, wantUsage, wantStatus, wantStatus)
+				}
+				if len(s.Outbox) != 0 {
+					t.Fatalf("flush at %v left %d outbox entries", offset, len(s.Outbox))
+				}
+			}
+			flushAt(0, 0, 1)
+			if err := s.Record(epoch.Add(30*time.Second), Usage{MicroUSD: 7}); err != nil {
+				t.Fatal(err)
+			}
+			flushAt(59*time.Second, 0, 1)
+			for minute := 1; minute < 5; minute++ {
+				flushAt(time.Duration(minute)*time.Minute, 0, minute+1)
+			}
+			flushAt(5*time.Minute-time.Second, 0, 5)
+			previousHour := epoch.Add(-time.Hour).Unix()
+			if got := s.Windows[previousHour]; got != (Totals{Requests: 2, Input: 3, Output: 4, MicroUSD: 50}) {
+				t.Fatalf("previous hour before the margin: %+v", got)
+			}
+			flushAt(5*time.Minute, 1, 6)
+			flushAt(5*time.Minute+time.Second, 1, 6)
+			if got := s.Windows[epoch.Unix()]; len(s.Windows) != 1 || got != (Totals{Requests: 1, MicroUSD: 7}) {
+				t.Fatalf("remaining usage windows: %+v", s.Windows)
+			}
+		})
+	}
+}
+
 func TestRestartBackoffAndReplay(t *testing.T) {
 	now := epoch
 	c, p := fixture(t, &now)
@@ -273,6 +333,7 @@ func TestRestartBackoffAndReplay(t *testing.T) {
 	if err := s.Record(now, Usage{MicroUSD: 7}); err != nil {
 		t.Fatal(err)
 	}
+	now = now.Add(5 * time.Minute)
 	// Each transaction sees an independent copy as it would on another replica.
 	update := func(fn func(*State) error) error {
 		data, err := json.Marshal(s)
@@ -331,7 +392,7 @@ func TestLeaseAndOverflow(t *testing.T) {
 	if s.Record(epoch, Usage{Input: -1}) != ErrUsage || s.Record(epoch, Usage{MicroUSD: math.MaxInt64}) != nil || s.Record(epoch, Usage{MicroUSD: 1}) != ErrUsage {
 		t.Fatal("invalid usage")
 	}
-	now := epoch.Add(time.Hour)
+	now := epoch.Add(time.Hour + 5*time.Minute)
 	s.LastReport = now
 	s.seal(now, false)
 	first, ok := s.claim(now, 2)

@@ -657,6 +657,8 @@ Register providers locally before enabling Hybrid. Set `HYBRID` to a JSON object
 
 The installation initiates outbound Connect calls. Status includes version, last sync, expiry, serving state, sync failure and held count. Usage includes UTC hour, request count, input and output tokens and micro-USD across the installation. Delivery includes installation and event IDs. Mock traffic is excluded from billing. Keep inference, credentials and tool data local.
 
+The installation waits at least five minutes after each UTC hour ends on its clock before sending that hour's usage. This gives Cloud time to close the same hour when its clock is behind. Status reports keep their one-minute schedule.
+
 If sync fails, changes may be delayed until connectivity returns. The last valid policy permits calls only within its validity window. Expiry blocks new requests. The installation owner can check `hybrid.status`, restore connectivity and verify the active version before resuming. Investigate held items before `hybrid.replay` with the original `ID`. The receiver must deduplicate acknowledged events.
 
 Cloud stores a limited number of event IDs for each installation. At that capacity it rejects new events with `resource_exhausted`, and the installation holds them after `MaxAttempts`. Policy renewals continue. A held status report also stops newer reports to the same destination. After the Cloud operator raises the capacity, replay each held ID that `hybrid.status` names.
