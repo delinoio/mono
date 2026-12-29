@@ -23,6 +23,18 @@ import (
 
 type store struct{ pool *pgxpool.Pool }
 
+type stateDecodeError struct{ error }
+
+func (e stateDecodeError) Unwrap() error { return e.error }
+
+func decodeState(payload []byte) (assistant.State, error) {
+	var state assistant.State
+	if err := json.Unmarshal(payload, &state); err != nil {
+		return state, stateDecodeError{err}
+	}
+	return state, nil
+}
+
 func (s store) read(ctx context.Context, owner string) (assistant.State, error) {
 	var payload []byte
 	err := s.pool.QueryRow(ctx, "SELECT state FROM assistants WHERE owner_id=$1", owner).Scan(&payload)
@@ -32,9 +44,7 @@ func (s store) read(ctx context.Context, owner string) (assistant.State, error) 
 	if err != nil {
 		return assistant.State{}, err
 	}
-	var state assistant.State
-	err = json.Unmarshal(payload, &state)
-	return state, err
+	return decodeState(payload)
 }
 
 func (s store) update(ctx context.Context, owner string, fn func(*assistant.State) error) error {
@@ -62,8 +72,8 @@ func (s store) change(ctx context.Context, owner string, fn func(pgx.Tx, *assist
 		if err != nil {
 			return err
 		}
-		var state assistant.State
-		if err = json.Unmarshal(payload, &state); err != nil {
+		state, err := decodeState(payload)
+		if err != nil {
 			return err
 		}
 		if err = fn(tx, &state); err != nil {
