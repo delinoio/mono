@@ -1,17 +1,8 @@
 # Worker procedure
 
-Work only on the assigned issue or [main CI repair](main-ci.md). Keep implementation, validation, PR changes, repairs and final verification on the assigned environment. Only the coordinator can [transfer a stopped assignment](dispatch.md#transfer-a-stopped-assignment). A replacement verifies the supplied checkpoint and resumes the existing claim and branch. Do not dispatch additional issues. Confirm repository identity, platform, tools, authorized bot access and the required checks before claiming work. Report missing access without switching accounts.
+Work only on the assigned issue or [main CI repair](main-ci.md). Keep implementation, validation, PR changes, repairs and final verification on the assigned environment. Only the coordinator can [transfer a stopped assignment](dispatch.md#transfer-a-stopped-assignment). A replacement verifies the supplied checkpoint and resumes the existing claim and branch. Do not dispatch additional issues. Confirm repository identity, platform, tools, repository access and the required checks before claiming work. Report missing access to the coordinator.
 
 [Reassess the assigned model](models.md#reassess-after-discovery) after reading the evidence, before claiming an issue or editing for a main CI repair. Report newly discovered risks and concrete blockers to the coordinator. Keep retry counts separate from the risk assessment.
-
-## Verify the publishing account
-
-When the human has authorized bot mode, apply these checks in each worker thread, including retries, transfers and continuations. Use the coordinator's expected bot login and repository. Never derive the expected identity from a PR.
-
-1. First run `gh-bot-auth activate --repo OWNER/REPO` in the worker. Require `active: true`. Run `node .agents/skills/fix-many-issues/scripts/verify-bot.mjs OWNER/REPO BOT_LOGIN` before claiming work and again immediately before each publication. Quote the full login including `[bot]`. The helper checks thread activation, both shims, installation and effective identity. If unavailable on an older checkout, perform the equivalent checks with `gh-bot-auth status --json` and `gh-bot-auth whoami`.
-2. Use the authorized bot's `git` and `gh` shims from PATH for writes, including through publication helpers. Verify bot commit authors and committers before pushing. Do not use tools that write as the human or override credentials. A read-only reviewer never publishes.
-3. Immediately link each created or adopted PR in T3. Read its live metadata with `pull_request_read`. Run the same verifier with two additional arguments `PR_URL HEAD_SHA` using the intended URL and pushed commit. Supply the read result's JSON fields `repository`, `url`, `headSha` and `author` on stdin. If the helper is unavailable, check those fields directly. Report the verified login, URL and head. Repeat for each stack layer and before continuing work on an existing PR.
-4. On failure or uncertain identity, stop writes and merge actions for the affected work and report the exact failed check and PR to the coordinator. Preserve the PR and evidence. Never silently switch accounts, close a PR or create a replacement. Resume only after authorized reconciliation.
 
 ## Claim a Linear issue
 
@@ -32,9 +23,9 @@ For no-code outcomes, reuse matching evidence comments and confirm the final sta
 
 ## Deliver and follow up
 
-Follow the [repository instructions](../../../../AGENTS.md). Track [disposable build outputs](#clean-up-build-outputs) as you create them. Reproduce the gap, implement a focused fix, run targeted regression checks and `pnpm check:changed`, and commit coherent units. Include validation evidence and the appropriate `Closes <identifier>` or `Refs <identifier>` lines under the [issue tracker contract](../../../../docs/repository-issue-tracker-contract.md). Immediately link every PR in T3.
+Follow the [repository instructions](../../../../AGENTS.md). Track [disposable build outputs](#clean-up-build-outputs) as you create them. Reproduce the gap, implement a focused fix, run targeted regression checks and `pnpm check:changed`, and commit coherent units. Include validation evidence and the appropriate `Closes <identifier>` or `Refs <identifier>` lines under the [issue tracker contract](../../../../docs/repository-issue-tracker-contract.md). Immediately link every created or adopted PR in T3. Use `pull_request_read` to verify the repository, URL and pushed head for each PR, including every stack layer. Repeat before continuing work. On a mismatch, stop writes and merges for that PR and report the discrepancy to the coordinator.
 
-Investigate failures, feedback and conflicts on the current head. Report suspected inherited failures to the coordinator with reproduction evidence. Keep unrelated main repairs out of the issue PR. Revalidate after changes, push and resolve addressed threads. Classify risk on every head and follow [independent review](#independent-review) before merging or enabling auto-merge. The configured bot needs no separate human approval. Respect all required checks and merge conditions on the exact head.
+Investigate failures, feedback and conflicts on the current head. Report suspected inherited failures to the coordinator with reproduction evidence. Keep unrelated main repairs out of the issue PR. Revalidate after changes, push and resolve addressed threads. Classify risk on every head and follow [independent review](#independent-review) before merging or enabling auto-merge. Bot-authored PRs require no separate human review. Respect all required checks and merge conditions on the exact head.
 
 When external checks or review are pending, return the PR URLs, heads and pending conditions to the coordinator. On wake re-read the PRs before acting. Confirm the merged revisions and full resolution on the default branch before verifying Linear reached `Done` or completing that transition if still ours. A queued, partially merged or closed-unmerged PR does not establish completion.
 

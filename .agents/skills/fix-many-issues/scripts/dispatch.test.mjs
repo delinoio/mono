@@ -1115,7 +1115,7 @@ test("review reservations, resource ceilings and idle reasons cover all eligible
   const machines = [
     host,
     machine("b", 2, { samples: [sample(1)] }),
-    machine("c", 2, { idleReason: "Missing bot" }),
+    machine("c", 2, { idleReason: "Missing toolchain" }),
     machine("d", 3, {
       samples: [sample(999000), sample(999500, { diskGiB: 1 })],
     }),
@@ -1129,7 +1129,7 @@ test("review reservations, resource ceilings and idle reasons cover all eligible
   assert.equal(before[0].reviews, 1);
   assert.equal(before[0].available.cpu, 2);
   assert.equal(before[1].idleReason, "stale probe");
-  assert.equal(before[2].idleReason, "Missing bot");
+  assert.equal(before[2].idleReason, "Missing toolchain");
   const { launch, idle } = await send("next", snapshot);
   assert.deepEqual(
     launch.map((job) => job.owner),
