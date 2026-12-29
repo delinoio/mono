@@ -48,17 +48,34 @@ func lookupTCPOwner(client, server netip.AddrPort) (uint32, bool) {
 	if !clientIP.IsValid() || !serverIP.IsValid() || clientIP.Is4() != serverIP.Is4() {
 		return 0, false
 	}
-	path := "/proc/net/tcp"
-	if serverIP.Is6() {
-		path = "/proc/net/tcp6"
+	if clientIP.Is4() {
+		if uid, found := readTCPOwner(
+			"/proc/net/tcp",
+			procTCPEndpoint(clientIP, client.Port()),
+			procTCPEndpoint(serverIP, server.Port()),
+		); found {
+			return uid, true
+		}
+		// An IPv6 client socket can connect to our IPv4 listener. Linux lists
+		// that client in tcp6 with both endpoints encoded as mapped addresses.
+		clientIP = netip.AddrFrom16(clientIP.As16())
+		serverIP = netip.AddrFrom16(serverIP.As16())
 	}
+	return readTCPOwner(
+		"/proc/net/tcp6",
+		procTCPEndpoint(clientIP, client.Port()),
+		procTCPEndpoint(serverIP, server.Port()),
+	)
+}
+
+func readTCPOwner(path, client, server string) (uint32, bool) {
 	table, err := os.Open(path)
 	if err != nil {
 		return 0, false
 	}
 	defer table.Close()
 	// The client-side row lists the request peer as local and our listener as remote.
-	return scanTCPOwner(table, procTCPEndpoint(clientIP, client.Port()), procTCPEndpoint(serverIP, server.Port()))
+	return scanTCPOwner(table, client, server)
 }
 
 func procTCPEndpoint(ip netip.Addr, port uint16) string {
