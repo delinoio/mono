@@ -7,6 +7,8 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -283,13 +285,80 @@ func TestRestartAfterAStalledPromptWrite(t *testing.T) {
 				h2.waitInboxFile(queued, false)
 			}
 			accepted := h2.waitAccepted(restarted, h2.write(prompt("after restart")))
-			h2.waitKind(accepted+1, "turn_ended")
+			started := h2.waitFor(accepted, "after restart prompt", func(e *sandcrewv1.BridgeEvent) bool {
+				return e.GetUserMessageChunk().GetContent().GetText() == "after restart"
+			})
+			h2.waitKind(started+1, "turn_ended")
 			if got := h2.agent.promptOrderSnapshot(); !slices.Equal(got, tt.want) {
 				t.Fatalf("agent prompts = %v, want %v", got, tt.want)
 			}
 			if n := countAccepted(h2.events(), active); n != 0 {
 				t.Fatalf("the restarted bridge wrote %d input_accepted events for the active prompt", n)
 			}
+		})
+	}
+}
+
+func TestCancelWithAnUnavailablePromptLedger(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name          string
+		failAtStartup bool
+	}{
+		{name: "append failure"},
+		{name: "unreadable at startup", failAtStartup: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			stdin, _ := useStalledPrompt(h, 30*time.Millisecond)
+			path := filepath.Join(h.stateDir, ConsumedFileName)
+			blockLedger := func() {
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.failAtStartup {
+				blockLedger()
+			}
+			h.run()
+			idle := h.waitIdle()
+			if !tt.failAtStartup {
+				blockLedger()
+			}
+
+			active := h.write(prompt("stalled"))
+			waitEntered(t, stdin)
+			queued := h.write(prompt("queued"))
+			h.waitAccepted(idle, queued)
+			cancel := h.write(cancelTurnInput())
+			index := h.waitFor(idle, "disposition of cancel_turn "+cancel, func(e *sandcrewv1.BridgeEvent) bool {
+				return e.GetInputAccepted().GetInputId() == cancel || e.GetInputRejected().GetInputId() == cancel
+			})
+			event := h.events()[index]
+			if rejected := event.GetInputRejected(); rejected == nil || rejected.GetReason() != sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_UNSPECIFIED {
+				t.Fatalf("cancel_turn disposition with an unavailable ledger = %v, want rejection", event)
+			}
+			h.waitInboxFile(cancel, false)
+
+			h.agent.exit(9, "")
+			if code := h.wait(); code != ExitAgentExited {
+				t.Fatalf("exit code %d, want %d", code, ExitAgentExited)
+			}
+			h.waitInboxFile(active, true)
+			h.waitInboxFile(queued, true)
+			h.checkLog()
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+
+			// The cancellation was rejected. Recovery can deliver both prompts
+			// when the storage is available again.
+			h2 := h.restart()
+			h2.run()
+			h2.waitReceived("received stalled", "received queued")
+			h2.waitInboxFile(active, false)
+			h2.waitInboxFile(queued, false)
 		})
 	}
 }

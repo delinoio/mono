@@ -189,19 +189,19 @@ func (l *promptLedger) ApplyDrops(accepted func(cancelID string) bool) {
 	l.drops = nil
 }
 
-// RecordDrop records, before the cancel_turn of cancelID is accepted, the
-// active prompt and any queued prompts, in one synced append.
-func (l *promptLedger) RecordDrop(cancelID string, ids []string) {
+// RecordDrop reports whether it stored the prompts of cancelID in one synced
+// append. The bridge can accept the cancel only after this succeeds.
+func (l *promptLedger) RecordDrop(cancelID string, ids []string) bool {
 	if len(ids) == 0 {
-		return
+		return true
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.unreadable {
-		return
+		return false
 	}
 	line := dropKeyword + " " + cancelID + " " + strings.Join(ids, " ") + " " + dropEnd
-	l.appendAndLogLocked(line, "cancel_id", cancelID)
+	return l.appendAndLogLocked(line, "cancel_id", cancelID)
 }
 
 // Consume records that the prompt of id needs no delivery and releases it.
@@ -219,15 +219,16 @@ func (l *promptLedger) Consume(id string) {
 	l.appendAndLogLocked(id, "input_id", id)
 }
 
-func (l *promptLedger) appendAndLogLocked(line, key, value string) {
+func (l *promptLedger) appendAndLogLocked(line, key, value string) bool {
 	if err := l.appendLocked(line); err != nil {
 		if !l.writeFailed {
 			l.logger.Error("prompt ledger append failed", key, value, "error", err)
 		}
 		l.writeFailed = true
-		return
+		return false
 	}
 	l.writeFailed = false
+	return true
 }
 
 // appendLocked appends one line and syncs it. After a failure it closes the

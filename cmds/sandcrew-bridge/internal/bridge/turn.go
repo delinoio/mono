@@ -94,7 +94,11 @@ func (b *Bridge) cancelTurn(id string) {
 	for _, prompt := range b.queue {
 		droppedIDs = append(droppedIDs, prompt.id)
 	}
-	b.prompts.RecordDrop(id, droppedIDs)
+	if !b.prompts.RecordDrop(id, droppedIDs) {
+		b.mu.Unlock()
+		b.reject(id, sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_UNSPECIFIED)
+		return
+	}
 	if !b.accept(id) {
 		b.mu.Unlock()
 		return
