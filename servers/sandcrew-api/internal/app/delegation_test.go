@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -268,6 +269,33 @@ func TestReconcileDelegatedCancellations(t *testing.T) {
 	}
 	if e.count("sessions") != 0 || len(e.fake.Calls("CreateDevSession")) != 0 {
 		t.Fatal("late create started work")
+	}
+}
+
+func TestReconcileKeepsDelegatedCancellationAfterMembershipReturns(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	lino := e.delegate("lino", auth.ReadOnlyScope)
+	del := &pb.DeleteSessionRequest{OrganizationId: e.org, ClientRequestId: dbtest.ID(t)}
+	if _, err := lino.DeleteSession(ctx, actingFor(carol, del)); err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(ctx, e.config, e.db, e.options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var checked atomic.Bool
+	e.fake.Before("GetOrganization", func(_ context.Context, c sandrunfake.Call) error {
+		if c.Org == e.org && c.User == carol && !checked.Swap(true) {
+			return connect.NewError(connect.CodeNotFound, errors.New("membership ended"))
+		}
+		return nil
+	})
+	if err := a.runner.Reconciler.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.count("delegated_cancellations"); !checked.Load() || got != 1 {
+		t.Fatalf("cancellations after membership returned = %d, want 1", got)
 	}
 }
 

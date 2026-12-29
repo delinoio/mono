@@ -44,6 +44,12 @@ const pairs = `SELECT organization_id,owner_user_id AS user_id FROM sessions
 
 type pair struct{ Org, User string }
 
+// LockCancellationPair serializes SandRun cancellation records with membership cleanup.
+func LockCancellationPair(ctx context.Context, tx pgx.Tx, org, user string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text, 2))`, org, user)
+	return err
+}
+
 // Run checks every pair once. A pair that SandRun does not answer keeps its
 // data until the next run.
 func (r *Reconciler) Run(ctx context.Context) error {
@@ -108,11 +114,12 @@ func (r *Reconciler) check(ctx context.Context, p pair) bool {
 	if err == nil || sandrun.Code(err) != connect.CodeNotFound {
 		return false
 	}
-	if err := r.deleteUser(ctx, p); err != nil {
+	deleted, err := r.deleteUser(ctx, p)
+	if err != nil {
 		r.Log.WarnContext(ctx, "membership_reconcile_failed", "organization_id", p.Org, "user_id", p.User)
 		return false
 	}
-	return true
+	return deleted
 }
 
 func (r *Reconciler) reconcileDirectory(ctx context.Context, subject pair) (bool, error) {
@@ -128,7 +135,7 @@ func (r *Reconciler) reconcileDirectory(ctx context.Context, subject pair) (bool
 		if _, err := r.DB.Pool.Exec(ctx, `UPDATE directory_members SET retiring=true WHERE membership_id=$1`, bound); err != nil {
 			return false, err
 		}
-		if err := r.deleteUser(ctx, subject); err != nil {
+		if _, err := r.deleteUser(ctx, subject); err != nil {
 			return false, err
 		}
 		if _, err := r.DB.Pool.Exec(ctx, `DELETE FROM directory_members WHERE membership_id=$1 AND NOT EXISTS(SELECT 1 FROM sessions WHERE organization_id=$2 AND owner_user_id=$3)`, bound, subject.Org, subject.User); err != nil {
@@ -138,13 +145,23 @@ func (r *Reconciler) reconcileDirectory(ctx context.Context, subject pair) (bool
 	return current.OrganizationDeleted, nil
 }
 
-func (r *Reconciler) deleteUser(ctx context.Context, p pair) error {
+func (r *Reconciler) deleteUser(ctx context.Context, p pair) (bool, error) {
 	sessions, err := r.Sessions.DeleteAll(ctx, p.Org, p.User)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var intents, cancellations, credentials, secrets int64
+	deleted := false
 	err = r.DB.InTx(ctx, func(tx pgx.Tx) error {
+		if r.Directory == nil {
+			if err := LockCancellationPair(ctx, tx, p.Org, p.User); err != nil {
+				return err
+			}
+			// Membership may have returned while this run waited for cleanup or a write.
+			if err := CheckCurrentSandRun(ctx, r.API, p.User, p.Org); err != ErrNotMember {
+				return err
+			}
+		}
 		// An ended membership does not show that SandRun deleted the dev session
 		// of an attempted creation whose reply was lost. Retire the intents so no
 		// call or recovery can adopt them, and drop the first message. The first
@@ -171,17 +188,18 @@ func (r *Reconciler) deleteUser(ctx context.Context, p pair) error {
 			}
 			*count = tag.RowsAffected()
 		}
+		deleted = true
 		return nil
 	})
-	if err != nil {
-		return err
+	if err != nil || !deleted {
+		return false, err
 	}
 	if int64(sessions)+intents+cancellations+credentials+secrets > 0 {
 		r.Log.InfoContext(ctx, "membership_reconciled", "organization_id", p.Org, "user_id", p.User,
 			"sessions", sessions, "creation_intents", intents, "delegated_cancellations", cancellations,
 			"vendor_credentials", credentials, "session_secrets", secrets)
 	}
-	return nil
+	return true, nil
 }
 
 // deleteOrganization deletes the data that belongs to the organization when

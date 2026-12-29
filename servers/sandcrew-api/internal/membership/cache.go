@@ -103,17 +103,11 @@ func (c *Cache) fetch(ctx context.Context, k key) (entry, error) {
 		defer cancel()
 		// The answer is as old as the start of the read.
 		start := c.now()
-		org, err := c.api.GetOrganization(read, k.user, k.org)
-		e := entry{expires: start.Add(c.ttl)}
-		switch {
-		case err == nil:
-			// The role numbers of both schemas are equal copies.
-			if e.role = pb.Role(org.GetCallerRole()); e.role < pb.Role_ROLE_OWNER || e.role > pb.Role_ROLE_MEMBER {
-				return entry{}, ErrUnavailable
-			}
-		case sandrun.Code(err) != connect.CodeNotFound:
-			return entry{}, ErrUnavailable
+		role, err := readSandRunRole(read, c.api, k.user, k.org)
+		if err != nil && err != ErrNotMember {
+			return entry{}, err
 		}
+		e := entry{role: role, expires: start.Add(c.ttl)}
 		c.put(k, e)
 		return e, nil
 	})
@@ -126,6 +120,27 @@ func (c *Cache) fetch(ctx context.Context, k key) (entry, error) {
 		}
 		return r.Val.(entry), nil
 	}
+}
+
+// CheckCurrentSandRun reads membership without the cache or its in-flight reads.
+func CheckCurrentSandRun(ctx context.Context, api sandrun.API, user, org string) error {
+	read, cancel := context.WithTimeout(ctx, lookupDeadline)
+	defer cancel()
+	_, err := readSandRunRole(read, api, user, org)
+	return err
+}
+
+func readSandRunRole(ctx context.Context, api sandrun.API, user, org string) (pb.Role, error) {
+	membership, err := api.GetOrganization(ctx, user, org)
+	if sandrun.Code(err) == connect.CodeNotFound {
+		return 0, ErrNotMember
+	}
+	// The role numbers of both schemas are equal copies.
+	role := pb.Role(membership.GetCallerRole())
+	if err != nil || role < pb.Role_ROLE_OWNER || role > pb.Role_ROLE_MEMBER {
+		return 0, ErrUnavailable
+	}
+	return role, nil
 }
 
 func (c *Cache) put(k key, e entry) {

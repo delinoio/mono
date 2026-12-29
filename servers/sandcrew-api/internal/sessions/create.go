@@ -632,6 +632,14 @@ func (s *Service) CancelCreation(ctx context.Context, org, user, client, request
 		if err := lockCreation(ctx, tx, requestID); err != nil {
 			return err
 		}
+		if member == "" {
+			if err := membership.LockCancellationPair(ctx, tx, org, user); err != nil {
+				return err
+			}
+			if err := membership.CheckCurrentSandRun(ctx, s.SandRun, user, org); err != nil {
+				return err
+			}
+		}
 		_, err := tx.Exec(ctx, `INSERT INTO delegated_cancellations
  (organization_id,owner_user_id,delegate_client_id,client_request_id) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
 			org, user, client, requestID)
