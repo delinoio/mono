@@ -58,16 +58,28 @@ func isUpdateCommand(cmd *ownsandv1.AgentCommand) bool {
 	return false
 }
 
-// updateCommandError maps admission refusals and interrupted update commands
-// to their protocol error codes.
+// updateCommandError preserves the codes and fixed messages of known update
+// errors. Other errors go through the generic command error fallback.
 func updateCommandError(err error) error {
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, update.ErrInstalling), errors.Is(err, update.ErrRunningRevoked), errors.Is(err, update.ErrRemoving):
-		return &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, Message: err.Error()}
-	case errors.Is(err, update.ErrSuperseded), errors.Is(err, update.ErrRemovalAborted):
-		return &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_ABORTED, Message: err.Error()}
+	for _, known := range []struct {
+		cause error
+		code  ownsandv1.ErrorCode
+	}{
+		{update.ErrInstalling, ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION},
+		{update.ErrRunningRevoked, ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION},
+		{update.ErrRemoving, ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION},
+		{update.ErrSuperseded, ownsandv1.ErrorCode_ERROR_CODE_ABORTED},
+		{update.ErrRemovalAborted, ownsandv1.ErrorCode_ERROR_CODE_ABORTED},
+		{update.ErrRevoked, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL},
+		{update.ErrHashMismatch, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL},
+		{update.ErrBadSignature, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL},
+		{update.ErrManifestNoSequence, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL},
+		{update.ErrManifestRollback, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL},
+		{update.ErrNoArtifact, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL},
+	} {
+		if errors.Is(err, known.cause) {
+			return &sandboxes.CommandError{Code: known.code, Message: known.cause.Error()}
+		}
 	}
 	return err
 }
@@ -77,7 +89,7 @@ func errorDetail(err error) *ownsandv1.ErrorDetail {
 	if errors.As(err, &ce) {
 		return ce.Detail()
 	}
-	return &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, Message: err.Error()}
+	return &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, Message: "agent command failed"}
 }
 
 // handleCommand runs one command and sends its result on the channel that is
@@ -201,17 +213,20 @@ func (a *Agent) handleReceivedCommand(chanCtx, agentCtx context.Context, cmd *ow
 		return
 	case *ownsandv1.AgentCommand_UpdateAgent:
 		err = a.updater.HandleOrdered(chanCtx, c.UpdateAgent, order)
-		err = updateCommandError(err)
 	case *ownsandv1.AgentCommand_WithdrawAgentUpdate:
-		err = updateCommandError(a.updater.WithdrawOrdered(order))
+		err = a.updater.WithdrawOrdered(order)
 	case *ownsandv1.AgentCommand_DeleteSnapshot:
 		err = receipt.snapshotDelete()
 	default:
 		err = &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_UNIMPLEMENTED, Message: "unknown command"}
 	}
 	if err != nil {
-		res.Error = errorDetail(err)
-		logger.Warn("command failed", "code", res.Error.GetCode().String(), "error", res.Error.GetMessage())
+		resultErr := err
+		if isUpdateCommand(cmd) {
+			resultErr = updateCommandError(err)
+		}
+		res.Error = errorDetail(resultErr)
+		logger.Warn("command failed", "code", res.Error.GetCode().String(), "error", err)
 	} else {
 		logger.Info("command succeeded")
 	}

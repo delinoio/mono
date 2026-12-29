@@ -14,11 +14,14 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
@@ -418,6 +421,50 @@ func (e downloadStatusError) Error() string {
 	return fmt.Sprintf("update: download returned HTTP %d", e)
 }
 
+// downloadError retains the original error for cancellation and retry checks.
+// Its text uses only safe details because HTTP errors can embed credentials
+// from the request URL or from a redirect, including in nested error text.
+type downloadError struct {
+	message string
+	cause   error
+}
+
+func (e *downloadError) Error() string { return e.message }
+func (e *downloadError) Unwrap() error { return e.cause }
+
+func safeDownloadError(err error, operation string) error {
+	message := operation
+	var urlErr *url.Error
+	var dnsErr *net.DNSError
+	var socketErr syscall.Errno
+	var networkErr net.Error
+	switch {
+	case errors.Is(err, context.Canceled):
+		message += ": " + context.Canceled.Error()
+	case errors.As(err, &dnsErr):
+		message += ": DNS lookup failed"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &networkErr) && networkErr.Timeout():
+		message += ": timed out"
+	case errors.As(err, &socketErr):
+		message += ": " + socketErr.Error()
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		message += ": " + io.ErrUnexpectedEOF.Error()
+	case errors.Is(err, io.EOF):
+		message += ": " + io.EOF.Error()
+	case errors.As(err, &urlErr):
+		// net/http flattens the malformed Location and its parse error
+		// into text. Keep only the fixed diagnosis until it has a type.
+		if strings.HasPrefix(urlErr.Err.Error(), "failed to parse Location header ") {
+			message = "invalid download redirect location"
+		} else {
+			message = fmt.Sprintf("%s (%T)", operation, urlErr.Err)
+		}
+	default:
+		message = fmt.Sprintf("%s (%T)", operation, err)
+	}
+	return &downloadError{message: message, cause: err}
+}
+
 // fetch downloads url within timeout. The deadline derives from ctx, so
 // cancelling ctx still interrupts the request at once. A deadline error is a
 // net.Error with Timeout() true (the HTTP client wraps it in *url.Error), which
@@ -427,11 +474,11 @@ func (u *Updater) fetch(ctx context.Context, url string, limit int64, timeout ti
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, &downloadError{message: "invalid download URL", cause: err}
 	}
 	resp, err := u.opts.HTTP.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, safeDownloadError(err, "download request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -439,7 +486,7 @@ func (u *Updater) fetch(ctx context.Context, url string, limit int64, timeout ti
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, err
+		return nil, safeDownloadError(err, "download response read failed")
 	}
 	if int64(len(data)) > limit {
 		return nil, errors.New("update: download is larger than its limit")
