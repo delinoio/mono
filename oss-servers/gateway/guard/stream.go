@@ -466,6 +466,9 @@ func (p fragments) check(g *inspector) (func(), error) {
 				return nil, ErrPayload
 			}
 			if g.inspectTools {
+				if err := g.checkChatNameFragments(fields); err != nil {
+					return nil, err
+				}
 				if err := g.tool(value, "function"); err != nil {
 					return nil, err
 				}
@@ -512,6 +515,23 @@ func (p fragments) check(g *inspector) (func(), error) {
 	}, nil
 }
 
+// A chat client can keep one name delta as the call name. Check each distinct
+// non-empty delta before replacing it with the assembled name.
+func (g *inspector) checkChatNameFragments(fields []field) error {
+	seen := make(map[string]struct{})
+	for _, f := range fields {
+		name := text(f.obj, f.key)
+		if _, checked := seen[name]; name == "" || checked {
+			continue
+		}
+		seen[name] = struct{}{}
+		if err := g.checkChatNameDenial(name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Some clients concatenate names without indexes. Apply name denials to that
 // spelling too, until those clients group calls by identity. Allow lists apply
 // only to the actual names checked above.
@@ -525,12 +545,18 @@ func (p fragments) checkMergedChatNames(g *inspector) error {
 			first := p.fields[group+"/name"][0]
 			merged.WriteString(text(first.obj, first.key))
 		}
-		name := merged.String()
-		for _, policy := range g.policies {
-			if slices.Contains(policy.DenyNames, name) {
-				g.record(Event{Rule: "tool.deny_name", Tool: name, Outcome: "blocked"})
-				return ErrBlocked
-			}
+		if err := g.checkChatNameDenial(merged.String()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (g *inspector) checkChatNameDenial(name string) error {
+	for _, policy := range g.policies {
+		if slices.Contains(policy.DenyNames, name) {
+			g.record(Event{Rule: "tool.deny_name", Tool: name, Outcome: "blocked"})
+			return ErrBlocked
 		}
 	}
 	return nil
