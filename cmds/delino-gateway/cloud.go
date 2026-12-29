@@ -30,8 +30,8 @@ func cloudConfig() logto.Config {
 }
 
 func cloudLogin(ctx context.Context, prompt io.Writer, cfg logto.Config, interval time.Duration) (login.Secret, error) {
-	if _, err := endpoint(cfg.Endpoint); err != nil || cfg.Validate() != nil {
-		return login.Secret{}, errors.New("set DELINO_GATEWAY_LOGTO_ENDPOINT and DELINO_GATEWAY_LOGTO_APP_ID")
+	if err := login.ValidateCloudLogto(cfg); err != nil {
+		return login.Secret{}, err
 	}
 	auth, err := cfg.StartDeviceAuthorization(ctx)
 	if err != nil {

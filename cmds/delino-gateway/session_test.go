@@ -271,10 +271,11 @@ func TestEnvironmentWinsOverSavedLogin(t *testing.T) {
 func TestSavedCloudLogin(t *testing.T) {
 	s := newSavedServer(t)
 	s.tokens["access-1"], s.tokens["access-2"] = "user", "user"
-	var refreshes, revocations atomic.Int32
+	var authorizations, refreshes, revocations atomic.Int32
 	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/oidc/device/auth":
+			authorizations.Add(1)
 			io.WriteString(w, `{"device_code":"private-device","user_code":"ABCD","verification_uri":"https://example.test/device","expires_in":30}`)
 		case r.URL.Path == "/oidc/token/revocation":
 			if r.FormValue("token") != "private-refresh-2" {
@@ -293,10 +294,14 @@ func TestSavedCloudLogin(t *testing.T) {
 		}
 	}))
 	defer issuer.Close()
-	t.Setenv("DELINO_GATEWAY_LOGTO_ENDPOINT", issuer.URL)
 	t.Setenv("DELINO_GATEWAY_LOGTO_APP_ID", "native")
 	cloudPollInterval = time.Millisecond
 	t.Cleanup(func() { cloudPollInterval = 0 })
+	t.Setenv("DELINO_GATEWAY_LOGTO_ENDPOINT", strings.Replace(issuer.URL, "127.0.0.1", "localhost", 1))
+	if _, _, err := invoke(t, "", "cloud", "login", "--save", "--url", s.URL); err == nil || !strings.Contains(err.Error(), "loopback IP address") || authorizations.Load() != 0 {
+		t.Fatalf("login should reject the Logto endpoint before starting authorization: %v", err)
+	}
+	t.Setenv("DELINO_GATEWAY_LOGTO_ENDPOINT", issuer.URL)
 	out, notice, err := invoke(t, "", "cloud", "login", "--save", "--url", s.URL, "--json")
 	if a := decodeAccount(t, out); err != nil || a.Workspace != "ws-1" || !a.Renews || !strings.Contains(notice, "ABCD") || strings.Contains(out+notice, "access-1") {
 		t.Fatalf("login gave %s %s %v", out, notice, err)

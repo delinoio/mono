@@ -27,6 +27,8 @@ const (
 	refreshMargin  = time.Minute
 )
 
+var errCloudSignIn = errors.New("the saved Cloud login cannot be renewed. Run delino-gateway cloud login --save")
+
 // Source tells where the token of a connection comes from.
 type Source string
 
@@ -131,25 +133,48 @@ func (c *Connection) load(ctx context.Context, kind Kind) error {
 	}
 	// This read holds no lock. Another process can replace the keychain entry
 	// between the index and the secret, so look again under the lock.
-	if err != nil || secret.RefreshToken != "" && !secret.fresh(time.Now()) {
+	if err != nil || secret.refreshDue(time.Now()) {
 		if r, secret, err = s.refresh(ctx, r.Login); err != nil {
 			return err
 		}
 	}
-	if !secret.ExpiresAt.IsZero() && !time.Now().Before(secret.ExpiresAt) {
-		return errors.New("the saved login expired. Sign in again with --save")
+	if !time.Now().Before(secret.ExpiresAt) {
+		if secret.refreshBlocked {
+			return errCloudSignIn
+		}
+		if !secret.ExpiresAt.IsZero() {
+			return errors.New("the saved login expired. Sign in again with --save")
+		}
 	}
 	c.URL, c.Token, c.Source = r.URL, secret.Token, Saved
 	c.Account, c.AccountID = r.Account, r.AccountID
-	c.ExpiresAt, c.Renews = secret.ExpiresAt, secret.RefreshToken != ""
+	c.ExpiresAt, c.Renews = secret.ExpiresAt, secret.RefreshToken != "" && !secret.refreshBlocked
 	if c.Workspace == "" {
 		c.Workspace = r.Workspace
 	}
 	return nil
 }
 
-// fresh reports whether a renewable token is good for another command.
-func (s Secret) fresh(now time.Time) bool { return now.Before(s.ExpiresAt.Add(-refreshMargin)) }
+// refreshDue reports when to re-read the login under the refresh lock. For a
+// blocked refresh, the access token stays usable until its actual expiry.
+func (s savedSecret) refreshDue(now time.Time) bool {
+	if s.refreshBlocked {
+		return !now.Before(s.ExpiresAt)
+	}
+	return s.RefreshToken != "" && !now.Before(s.ExpiresAt.Add(-refreshMargin))
+}
+
+// ValidateCloudLogto checks that the Logto tenant and application are set and
+// that the endpoint can receive Gateway Cloud credentials.
+func ValidateCloudLogto(cfg logto.Config) error {
+	if cfg.Validate() != nil {
+		return errors.New("set a valid DELINO_GATEWAY_LOGTO_ENDPOINT and DELINO_GATEWAY_LOGTO_APP_ID")
+	}
+	if _, err := BaseURL(cfg.Endpoint); err != nil {
+		return errors.New("set DELINO_GATEWAY_LOGTO_ENDPOINT to HTTPS or local HTTP with a loopback IP address, without credentials, query or fragment")
+	}
+	return nil
+}
 
 func (l Login) logto() logto.Config {
 	return logto.Config{Endpoint: l.LogtoEndpoint, AppID: l.LogtoAppID, Resource: l.Resource}
@@ -159,22 +184,22 @@ func (l Login) logto() logto.Config {
 // revoke the whole grant when a spent one returns. The lock therefore covers
 // the reload, the exchange and the write, so exactly one process spends each
 // refresh token and all others adopt its result.
-func (s *Store) refresh(ctx context.Context, l Login) (record, Secret, error) {
+func (s *Store) refresh(ctx context.Context, l Login) (record, savedSecret, error) {
 	unlock, err := s.lock(ctx)
 	if err != nil {
-		return record{}, Secret{}, err
+		return record{}, savedSecret{}, err
 	}
 	defer unlock()
 	x, err := s.read()
 	if err != nil {
-		return record{}, Secret{}, err
+		return record{}, savedSecret{}, err
 	}
 	r, err := x.find(l.Kind, l.URL)
 	if err != nil {
-		return record{}, Secret{}, errors.New("the saved login was removed. Sign in again with --save")
+		return record{}, savedSecret{}, errors.New("the saved login was removed. Sign in again with --save")
 	}
 	secret, err := r.secret()
-	if err != nil || secret.RefreshToken == "" || secret.fresh(time.Now()) {
+	if err != nil || secret.refreshBlocked || !secret.refreshDue(time.Now()) {
 		return r, secret, err
 	}
 	// A canceled caller must not lose the only copy of the rotated token.
@@ -184,16 +209,17 @@ func (s *Store) refresh(ctx context.Context, l Login) (record, Secret, error) {
 	if err != nil {
 		var rejected *logto.Error
 		if errors.As(err, &rejected) && (rejected.Code() == logto.InvalidGrant || rejected.Status == 400 || rejected.Status == 401) {
-			return record{}, Secret{}, errors.New("the saved Cloud login is no longer valid. Run delino-gateway cloud login --save")
+			return record{}, savedSecret{}, errors.New("the saved Cloud login is no longer valid. Run delino-gateway cloud login --save")
 		}
-		return record{}, Secret{}, errors.New("cannot refresh the saved Cloud login. Check the connection to the sign-in service and try again")
+		return record{}, savedSecret{}, errors.New("cannot refresh the saved Cloud login. Check the connection to the sign-in service and try again")
 	}
-	secret = CloudSecret(token, secret.RefreshToken)
-	storage, err := s.put(x, r.Login, secret, r.Storage)
+	secret.Secret = CloudSecret(token, secret.RefreshToken)
+	previousStorage := r.secretStorage()
+	storage, err := s.put(x, r.Login, secret.Secret, previousStorage)
 	if err != nil {
-		return record{}, Secret{}, err
+		return record{}, savedSecret{}, err
 	}
-	if storage != r.Storage {
+	if storage != previousStorage {
 		slog.Warn("the OS keychain refused the refreshed login. It is now in a file that only your user can read", "path", s.Path())
 	}
 	return r, secret, nil
@@ -214,5 +240,9 @@ func RevokeCloud(ctx context.Context, l Login, secret Secret) error {
 	if secret.RefreshToken == "" {
 		return errors.New("this login has no refresh token")
 	}
-	return l.logto().Revoke(ctx, secret.RefreshToken)
+	cfg := l.logto()
+	if err := ValidateCloudLogto(cfg); err != nil {
+		return err
+	}
+	return cfg.Revoke(ctx, secret.RefreshToken)
 }
