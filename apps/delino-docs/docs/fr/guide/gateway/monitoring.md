@@ -107,8 +107,8 @@ La passerelle envoie une requête HTTPS `POST` avec un corps au format JSON :
 }
 ```
 
-- `X-Delino-Gateway-Signature` contient `sha256=` suivi du HMAC-SHA256 du corps brut, calculé avec le secret du webhook et exprimé en hexadécimal. Vérifiez cette valeur avant d’utiliser le corps de la requête.
-- `X-Delino-Gateway-Event-ID` a la même valeur que `ID`. La passerelle peut envoyer un événement plusieurs fois. Ignorez donc tout ID que vous avez déjà traité.
+- `X-Delino-Gateway-Signature` contient `sha256=` suivi du HMAC-SHA256 du corps brut, calculé avec le secret du webhook et exprimé en hexadécimal. Vérifiez cette signature sur le corps brut avant de l’analyser ou de l’utiliser.
+- Après vérification de la signature, dédupliquez les livraisons à l’aide du champ `ID` du corps signé. L’en-tête `X-Delino-Gateway-Event-ID` transmet la même valeur pour le routage et les journaux, mais la signature ne couvre pas cet en-tête. Ne l’utilisez pas comme clé de déduplication.
 - Répondez avec un code d’état compris entre 200 et 299 dans un délai de 10 secondes. Les redirections ne sont pas suivies.
 
 En cas d’échec de la livraison, la passerelle réessaie au bout de 1 seconde, puis de 2, puis de 4, et ainsi de suite. Une fois le nombre de tentatives défini par `MaxAttempts` atteint, elle met l’événement en attente. Pour le renvoyer avec le même ID, ouvrez **Règles d’alerte et Webhooks** dans **Santé** et sélectionnez **Réessayer par ID d’événement**, ou utilisez `monitor.replay` avec l’`ID`.

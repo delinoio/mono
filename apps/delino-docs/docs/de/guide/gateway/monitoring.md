@@ -107,8 +107,8 @@ Das Gateway sendet eine HTTPS-`POST`-Anfrage mit einem JSON-Body:
 }
 ```
 
-- `X-Delino-Gateway-Signature` besteht aus `sha256=` und dem hexadezimalen HMAC-SHA256 des unveränderten Bodys, berechnet mit dem Secret des Webhooks. Prüfen Sie die Signatur, bevor Sie den Body verwenden.
-- `X-Delino-Gateway-Event-ID` entspricht `ID`. Das Gateway kann ein Ereignis mehrmals senden. Ignorieren Sie daher IDs, die Sie bereits verarbeitet haben.
+- `X-Delino-Gateway-Signature` besteht aus `sha256=` und dem hexadezimalen HMAC-SHA256 des unveränderten Bodys, berechnet mit dem Secret des Webhooks. Prüfen Sie diese Signatur anhand des unveränderten Bodys, bevor Sie ihn parsen oder verwenden.
+- Deduplizieren Sie Zustellungen nach erfolgreicher Signaturprüfung anhand des Felds `ID` im signierten Body. Der Header `X-Delino-Gateway-Event-ID` enthält für Routing und Protokolle denselben Wert, ist aber nicht von der Signatur abgedeckt. Verwenden Sie diesen Header nicht als Deduplizierungsschlüssel.
 - Antworten Sie innerhalb von 10 Sekunden mit einem Statuscode von 200 bis 299. Das Gateway folgt keinen Weiterleitungen.
 
 Wenn eine Zustellung fehlschlägt, versucht es das Gateway nach 1 Sekunde erneut, dann nach 2 Sekunden, dann nach 4 Sekunden und so weiter. Nach `MaxAttempts` Versuchen hält es das Ereignis zurück. Um es mit derselben ID erneut zu senden, öffnen Sie unter **Zustand** den Bereich **Alarmregeln & Webhooks** und wählen Sie **Per Ereignis-ID wiederholen** oder verwenden Sie `monitor.replay` mit der `ID`.

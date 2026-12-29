@@ -107,8 +107,8 @@ The gateway sends an HTTPS `POST` request with a JSON body:
 }
 ```
 
-- `X-Delino-Gateway-Signature` is `sha256=` and the hexadecimal HMAC-SHA256 of the raw body, computed with the webhook's secret. Verify it before you use the body.
-- `X-Delino-Gateway-Event-ID` is the same as `ID`. The gateway can send an event more than once, so ignore an ID that you already processed.
+- `X-Delino-Gateway-Signature` is `sha256=` and the hexadecimal HMAC-SHA256 of the raw body, computed with the webhook's secret. Verify it against the raw body before parsing or using the body.
+- After the signature verifies, deduplicate deliveries by the `ID` field in the signed body. `X-Delino-Gateway-Event-ID` carries the same value for routing and logs, but the signature does not cover this header. Do not use the header as the deduplication key.
 - Answer with a status from 200 to 299 within 10 seconds. Redirects are not followed.
 
 If a delivery fails, the gateway retries after 1 second, then 2 seconds, then 4 seconds, and so on. After `MaxAttempts`, it holds the event. To send it again with the same ID, open **Alert rules & Webhooks** in **Health** and select **Retry by event ID**, or use `monitor.replay` with the `ID`.
