@@ -961,7 +961,10 @@ function throughput(jobs) {
 function currentWaits(job) {
   if (!["waiting", "blocked", "parked"].includes(job.state)) return [];
   const reasons = new Set();
-  for (const pr of activePrs(job) ?? []) {
+  const open = activePrs(job)?.filter(
+    (pr) => !["closed", "merged"].includes(pr.signals?.state),
+  );
+  for (const pr of open ?? []) {
     if (pr.signals?.codex === "quota") reasons.add("reviewQuota");
     if (pr.signals?.ci === "pending" || pr.signals?.codspeed === "pending")
       reasons.add("ci");
@@ -974,7 +977,7 @@ function currentWaits(job) {
   const reason = job.timeline?.at(-1)?.bottleneck;
   // A newer observation can supersede the reason recorded on entry to waiting.
   if (reason === "ci" || reason === "review") {
-    const known = activePrs(job)?.every(({ signals }) =>
+    const known = open?.every(({ signals }) =>
       reason === "ci"
         ? signals?.ci && signals.ci !== "unknown"
         : [signals?.codex, signals?.independent].every(
@@ -1064,6 +1067,7 @@ function progress(jobs, snapshot, run, limits) {
   const key = JSON.stringify({
     ...summary,
     intake: budget(jobs, limits).reasons,
+    usage: limits.usage,
     machines: machines.map(({ load, ...activity }) => activity),
   });
   const file = join(run, "last-progress.json");

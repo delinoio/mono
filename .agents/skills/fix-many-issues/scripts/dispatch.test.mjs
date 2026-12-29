@@ -1550,6 +1550,8 @@ test("quota blocks a repair and identifies the wait and idle cause", async (t) =
     /quota/,
   );
   assert.equal((await main(["dashboard", dir])).waits.reviewQuota, 1);
+  await send("observe", { key, version, ...prs[0], state: "closed" });
+  assert.equal((await main(["dashboard", dir])).waits.reviewQuota, undefined);
   await send("limits", { reviewQuota: true });
   assert.equal(
     (await plan([machine("a", 2)], [issue("B")])).idle[0].reason,
@@ -1672,4 +1674,22 @@ test("a transferred repair is sent and counted on its destination", async (t) =>
     result: { taskId: "dest", childThreadId: "dest" },
   });
   assert.equal((await main(["pr", dir, "pr"])).repairRounds, 1);
+});
+
+test("publish new cost evidence once even when the queue has not moved", async (t) => {
+  const { send } = await setup(t);
+  const snapshot = { machines: [machine("a", 1)] };
+  await send("report", snapshot);
+  const usage = {
+    input: 1000,
+    output: 50,
+    cached: 900,
+    partial: false,
+    usd: 0.12,
+  };
+  await send("limits", { usage });
+  const report = await send("report", snapshot);
+  assert.deepEqual(report.budget.usage, usage);
+  await send("limits", { usage });
+  assert.deepEqual(await send("report", snapshot), { changed: false });
 });
