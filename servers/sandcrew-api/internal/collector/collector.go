@@ -34,11 +34,13 @@ type Collector struct {
 
 	starter sessions.Starter
 	delay   backoff.Backoff
-	// gapAt is the stored sequence at the last skipped sequence.
-	gapAt    uint64
-	gapDelay backoff.Backoff
-	split    splitter
-	stderr   int64
+	// recoveryAt is the stored sequence at the last stalled recovery.
+	recoveryAt          uint64
+	recoveryDelay       backoff.Backoff
+	credentialRefreshAt time.Time
+	credentialRefreshed bool
+	split               splitter
+	stderr              int64
 	// The tail since the last flush request.
 	tailBytes, tailEvents int64
 	seen, stored          atomic.Uint64
@@ -72,8 +74,8 @@ var errAttachWrite = errors.New("the attach state was not stored")
 func (c *Collector) Run(ctx context.Context) {
 	c.starter.Svc = c.Svc
 	c.delay = backoff.Backoff{Min: c.Svc.Timing.BackoffMin, Max: c.Svc.Timing.BackoffMax}
-	c.gapDelay = c.delay
-	c.gapAt = ^uint64(0)
+	c.recoveryDelay = c.delay
+	c.recoveryAt = ^uint64(0)
 	stop := make(chan struct{})
 	defer close(stop)
 	go c.sampleLag(ctx, stop)
@@ -232,24 +234,34 @@ func (c *Collector) after(ctx context.Context, why outcome) (recovery bool, caus
 	switch why {
 	case streamTruncated:
 		return true, metrics.Truncated, nil
-	case streamGap:
+	case streamGap, logBehind:
 		// A replay that found nothing new cannot fill the gap. The log of a
-		// compatible bridge always can, so wait longer each time.
-		if stored := c.stored.Load(); stored != c.gapAt {
-			c.gapAt = stored
-			c.gapDelay.Reset()
-		} else if err := backoff.Sleep(ctx, c.gapDelay.Next()); err != nil {
+		// compatible bridge always can, so wait longer each time. A repeated
+		// stdout-only event-log failure diagnostic can request the same replay.
+		if err := c.waitForRecoveryProgress(ctx); err != nil {
 			return false, 0, err
 		}
+		if why == logBehind {
+			return true, metrics.ExecEnded, nil
+		}
 		return true, metrics.SequenceGap, nil
-	case logBehind:
-		return true, metrics.ExecEnded, nil
 	case execEnded:
 		return false, 0, c.finish(ctx)
 	case streamBroken:
 		return false, 0, c.wait(ctx)
 	}
 	return false, 0, nil
+}
+
+// waitForRecoveryProgress backs off when another recovery did not store an
+// event. New progress resets the delay so the next independent gap is prompt.
+func (c *Collector) waitForRecoveryProgress(ctx context.Context) error {
+	if stored := c.stored.Load(); stored != c.recoveryAt {
+		c.recoveryAt = stored
+		c.recoveryDelay.Reset()
+		return nil
+	}
+	return backoff.Sleep(ctx, c.recoveryDelay.Next())
 }
 
 // finish reads the events that the ended bridge logged but did not write to
@@ -660,7 +672,16 @@ func (c *Collector) diagnostic(ctx context.Context, p *parsed) (behind bool, err
 		// Read the file before the next line, because an exit that follows ends
 		// the session and its sandbox.
 		if p.event.GetCredentialUpdate().Kind == pb.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON {
+			if c.credentialRefreshed {
+				if wait := c.Svc.Timing.BackoffMin - time.Since(c.credentialRefreshAt); wait > 0 {
+					if err := backoff.Sleep(ctx, wait); err != nil {
+						return false, err
+					}
+				}
+			}
 			c.Svc.RefreshCredential(ctx, cur)
+			c.credentialRefreshAt = time.Now()
+			c.credentialRefreshed = true
 			if ctx.Err() != nil {
 				return false, ctx.Err()
 			}
