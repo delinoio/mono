@@ -80,6 +80,9 @@
 # the script restores the route file, removes the replacement and restarts
 # the containers it stopped for UDP. An unresolved switch retains the
 # installed route and backup and exits without publishing state or cleanup.
+# A write to closed SSH output raises `SIGPIPE`. The script redirects both
+# output streams to /dev/null and uses the same recovery as for `SIGHUP`.
+# During outgoing cleanup it finishes the cleanup before returning 141.
 #
 # Every deployment reads a fresh identifier under the service lock, before it
 # runs any `docker` command: a UUID that the kernel generates for each read
@@ -432,6 +435,7 @@ main() {
   trap 'interrupted TERM "$new" "$replacement_stop_timeout" "${stopped[@]}"' TERM
   trap 'interrupted INT "$new" "$replacement_stop_timeout" "${stopped[@]}"' INT
   trap 'interrupted HUP "$new" "$replacement_stop_timeout" "${stopped[@]}"' HUP
+  trap 'silence_output; interrupted PIPE "$new" "$replacement_stop_timeout" "${stopped[@]}"' PIPE
   if (( ${#publish[@]} == 0 )); then
     if (( ${#sandrun_probes[@]} > 0 )); then
       # The target lacks a capability that retained database state may need.
@@ -583,6 +587,7 @@ main() {
       trap 'pending_signal=TERM' TERM
       trap 'pending_signal=INT' INT
       trap 'pending_signal=HUP' HUP
+      trap 'silence_output; pending_signal=PIPE' PIPE
       route_result=0
       # From the first possible route write, retain the fence unless Caddy's
       # result proves that the replacement did not take over.
@@ -616,12 +621,14 @@ main() {
   record_state "$state" "$image" "$env_ref" "$live_deployment" || fail "the route of $service now serves $image, but the state files $state.current and $state.previous were not updated."
   prune_env_snapshots "$snapshots" "$state"
   trap - TERM INT HUP
+  local output_closed=""
+  trap 'silence_output; output_closed=yes' PIPE
   if [[ -n "$pending_signal" ]]; then
     local previous_status="any running previous containers keep running"
     if (( ${#publish[@]} > 0 )); then
       previous_status="the previous containers stay stopped"
     fi
-    echo "::error::received SIG$pending_signal during the route switch or image-state publication. The route of $service serves $new, $previous_status, and cleanup was skipped. Deploy the same image again to finish the cleanup." >&2
+    echo "::error::received SIG$pending_signal during the route switch or image-state publication. The route of $service serves $new, $previous_status, and cleanup was skipped. Deploy the same image again to finish the cleanup." >&2 || true
     exit $((128 + $(signal_number "$pending_signal")))
   fi
 
@@ -638,18 +645,18 @@ main() {
     # was created from (a digest reference for every deployment of this
     # script). A failed read only skips the image cleanup of this container.
     if ! old_image="$(docker inspect --format '{{.Config.Image}}' "$id")"; then
-      echo "Could not read the image of the previous container $id; its image stays." >&2
+      echo "Could not read the image of the previous container $id; its image stays." >&2 || true
       old_image=""
     fi
-    echo "Stop the previous container $id"
+    echo "Stop the previous container $id" || true
     if ! docker stop --time "$stop_timeout" "$id" > /dev/null; then
-      echo "::error::docker stop failed for the previous container $id." >&2
+      echo "::error::docker stop failed for the previous container $id." >&2 || true
       failed+=("docker stop $id")
       if [[ -n "$old_image" ]]; then in_use[$old_image]=1; fi
       continue
     fi
     if ! docker rm "$id" > /dev/null; then
-      echo "::error::docker rm failed for the previous container $id." >&2
+      echo "::error::docker rm failed for the previous container $id." >&2 || true
       failed+=("docker rm $id")
       if [[ -n "$old_image" ]]; then in_use[$old_image]=1; fi
       continue
@@ -670,9 +677,9 @@ main() {
     if [[ "$old_image" == "$image" || -n "${in_use[$old_image]:-}" ]]; then
       continue
     fi
-    echo "Remove the previous image $old_image"
+    echo "Remove the previous image $old_image" || true
     if ! docker image rm "$old_image" > /dev/null; then
-      echo "docker image rm failed for the previous image $old_image; it stays on the VPS." >&2
+      echo "docker image rm failed for the previous image $old_image; it stays on the VPS." >&2 || true
     fi
   done
   # Removes images that no container uses any more and that are dangling. A
@@ -686,11 +693,14 @@ main() {
       fail "SandRun switched to $image, but could not reopen OwnSand teardown admission. Deploy the same image again."
     fi
   fi
-  echo "$service runs $image behind $origins"
+  echo "$service runs $image behind $origins" || true
+  if [[ -n "$output_closed" ]]; then
+    exit $((128 + $(signal_number PIPE)))
+  fi
 }
 
 fail() {
-  echo "::error::$1" >&2
+  echo "::error::$1" >&2 || true
   exit 1
 }
 
@@ -1021,8 +1031,16 @@ signal_number() {
   case "$1" in
     HUP) echo 1 ;;
     INT) echo 2 ;;
+    PIPE) echo 13 ;;
     *) echo 15 ;;
   esac
+}
+
+# Subsequent recovery commands must be able to write even when SSH is gone.
+# The failed log write still returns nonzero after this trap, so logs during
+# recovery, state publication and outgoing cleanup cannot control errexit.
+silence_output() {
+  exec > /dev/null 2>&1
 }
 
 # Handles signals before the route switch. The arguments are the signal name,
@@ -1037,15 +1055,16 @@ interrupted() {
   local name="$1" replacement="$2" stop_timeout="$3"
   shift 3
   trap '' TERM INT HUP
+  trap silence_output PIPE
   if [[ -n "$proxy_lock_fd" ]]; then exec {proxy_lock_fd}>&-; fi
-  echo "::error::received SIG$name before the route of the service switched; cleaning up the replacement $replacement." >&2
+  echo "::error::received SIG$name before the route of the service switched; cleaning up the replacement $replacement." >&2 || true
   discard_replacement "$replacement" "$stop_timeout"
   local -a failed_restarts=()
   restart_previous failed_restarts "$@" || true
   local incomplete
   incomplete="$(udp_incomplete_detail "${failed_restarts[@]}")"
   if [[ -n "$incomplete" ]]; then
-    echo "::error::UDP recovery incomplete. $incomplete" >&2
+    echo "::error::UDP recovery incomplete. $incomplete" >&2 || true
   fi
   exit $((128 + $(signal_number "$name")))
 }
@@ -1096,7 +1115,7 @@ record_state() {
   printf '%s\n' "$deployed" > "$state.current.new" || return 1
   mv -fT -- "$state.current.new" "$state.current" || return 1
   rm -f -- "$transition" ||
-    echo "Could not remove $transition; the next deployment replaces it." >&2
+    echo "Could not remove $transition; the next deployment replaces it." >&2 || true
 }
 
 # Stores the env snapshot `<dir>/<hex>.env` of a deployment and checks it, or
@@ -1186,7 +1205,7 @@ prune_env_snapshots() {
   for file in "$state.current" "$state.previous"; do
     if [[ -e "$file" ]]; then
       if ! { mapfile -t lines < "$file"; } 2> /dev/null; then
-        echo "Could not read $file; the env snapshots of $dir stay." >&2
+        echo "Could not read $file; the env snapshots of $dir stay." >&2 || true
         return 0
       fi
       for name in "${lines[@]}"; do
@@ -1200,7 +1219,7 @@ prune_env_snapshots() {
     [[ -e "$file" ]] || continue
     name="${file##*/}"
     if [[ -z "${keep[$name]:-}" ]]; then
-      rm -f -- "$file" || echo "Could not remove the unused env snapshot $file." >&2
+      rm -f -- "$file" || echo "Could not remove the unused env snapshot $file." >&2 || true
     fi
   done
 }
@@ -1225,7 +1244,7 @@ upstream_alias() {
 # this function after a negated command and inherit its nonzero status.
 discard_replacement() {
   local replacement="$1" stop_timeout="$2"
-  echo "Last log lines of $replacement:"
+  echo "Last log lines of $replacement:" || true
   docker logs --tail 200 "$replacement" 2>&1 || true
   if [[ -z "$stop_timeout" ]]; then
     docker rm --force "$replacement" > /dev/null || true
@@ -1234,11 +1253,11 @@ discard_replacement() {
   # Accounts and SandRun can start background workers before they serve
   # traffic. If graceful stop fails, leave the container for cleanup.
   if ! docker stop --time "$stop_timeout" "$replacement" > /dev/null; then
-    echo "::error::docker stop failed for the replacement $replacement; it was not removed." >&2
+    echo "::error::docker stop failed for the replacement $replacement; it was not removed." >&2 || true
     return 0
   fi
   if ! docker rm "$replacement" > /dev/null; then
-    echo "::error::docker rm failed for the replacement $replacement." >&2
+    echo "::error::docker rm failed for the replacement $replacement." >&2 || true
   fi
 }
 
@@ -1785,7 +1804,7 @@ write_route() {
     rm -f -- "$pending" ${backup:+"$backup"}
     return 1
   fi
-  local candidate http_status active snapshot etag outgoing_dial etag_pattern='^"/config/ [0-9a-f]+"$'
+  local candidate response http_status="" active snapshot etag outgoing_dial etag_pattern='^"/config/ [0-9a-f]+"$'
   # Adapt while the proxy lock is held and pass the resulting JSON by value.
   # A delayed Docker exec must not read a later deployment's route files.
   if ! candidate="$(timeout --signal=KILL 25s docker exec "$proxy" caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile)"; then
@@ -1804,11 +1823,17 @@ write_route() {
     etag="${snapshot##*$'\n'}"
     # Each successful switch uses a unique alias, which changes the tag and
     # prevents a delayed load from bringing back a removed upstream.
-    http_status="$(proxy_admin "$proxy" yes --header "If-Match: $etag" \
+    # Capture the body and status together. Docker can lose the HTTP status
+    # if it tries to forward the body to SSH's closed stderr first.
+    if response="$(proxy_admin "$proxy" yes --header "If-Match: $etag" \
       --header 'Content-Type: application/json' \
       --header 'Caddy-Config-Source-File: /etc/caddy/Caddyfile' \
       --header 'Caddy-Config-Source-Adapter: caddyfile' \
-      --data-binary @- --output /dev/stderr --write-out '%{http_code}' <<< "$candidate")" || http_status=""
+      --data-binary @- --write-out '\n%{http_code}' <<< "$candidate")" &&
+      [[ "$response" == *$'\n'* ]]; then
+      http_status="${response##*$'\n'}"
+      printf '%s' "${response%$'\n'*}" >&2 || true
+    fi
     case "$http_status" in
       200)
         echo "Reloaded the reverse proxy with the route $origins -> $upstream:$port"

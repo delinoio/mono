@@ -490,12 +490,21 @@ case "$1" in
     read -r checksum _ < <(cksum < "$active")
     etag="$(printf '"/config/ %s"' "$checksum")"
     if [[ "$2" == -i ]]; then
+      writeout='%{http_code}'
+      if [[ "$*" == *'--write-out '* ]]; then writeout="\${@: -2:1}"; fi
+      reply() { printf '%b' "\${writeout//'%{http_code}'/$1}"; }
       if [[ "$*" != *"If-Match: $etag"* ]]; then
-        echo -n 412
+        reply 412
         exit 0
       fi
       case "\${STUB_RELOAD:-0}" in
-        1) echo -n 500 ;;
+        1)
+          if [[ "$*" == *'--output /dev/stderr'* ]]; then
+            printf '%s' "\${STUB_RELOAD_BODY:-}" >&2 || exit 1
+          else
+            printf '%s' "\${STUB_RELOAD_BODY:-}"
+          fi
+          reply 500 ;;
         lost|lost-applied)
           cat > "$STUB_DIR/pending-caddy.json"
           printf '%s' "$etag" > "$STUB_DIR/pending-caddy.tag"
@@ -503,7 +512,7 @@ case "$1" in
             cp "$STUB_DIR/pending-caddy.json" "$active"
           fi
           exit 1 ;;
-        *) cat > "$active"; echo -n 200 ;;
+        *) cat > "$active"; reply 200 ;;
       esac
     elif [[ "$3" == caddy && "$4" == adapt ]]; then
       [[ "\${STUB_CADDY_ADAPT_FAIL:-0}" == 0 ]] || exit 1
@@ -2563,12 +2572,14 @@ test(
     const run = startVps(t, setup, udpArgs, {
       STUB_BLOCK_ON: "exec -i *",
       STUB_RELOAD: "1",
+      STUB_RELOAD_BODY: "Caddy rejected the configuration\n",
     });
     await waitFor(() => setup.calls().some(isProxyLoad), "the proxy reload");
     assert.equal(await run.child.kill("SIGTERM"), true);
     writeFileSync(join(setup.dir, "release-docker"), "");
     const result = await run.done;
     assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /^Caddy rejected the configuration$/m);
     assert.match(result.stderr, /previous containers were started again/);
     assert.equal(setup.calls().at(-1), "docker start old1");
     assert.equal(setup.read("caddy/sites/api.caddy"), route);
@@ -2720,6 +2731,146 @@ test(
 
 const olderImage = `ghcr.io/delinoio/mono/api@sha256:${"0".repeat(64)}`;
 const oldestImage = `ghcr.io/delinoio/mono/api@sha256:${"1".repeat(64)}`;
+
+test(
+  "vps deploy recovers when SSH closes its output",
+  { skip: skipVps },
+  async (t) => {
+    const route = "# old route\n";
+    for (const {
+      phase,
+      args = udpArgs,
+      block,
+      waitForCall,
+      rejected = false,
+      switched = false,
+      cleanup = false,
+    } of [
+      {
+        phase: "UDP stop",
+        block: "stop --time * old1",
+        waitForCall: (call) => /^docker stop .* old1$/.test(call),
+      },
+      {
+        phase: "HTTP health check",
+        args: httpArgs,
+        waitForCall: (call) => call.startsWith("curl "),
+      },
+      {
+        phase: "accepted route switch",
+        block: "exec -i *",
+        waitForCall: isProxyLoad,
+        switched: true,
+      },
+      {
+        phase: "rejected route switch",
+        block: "exec -i *",
+        waitForCall: isProxyLoad,
+        rejected: true,
+      },
+      {
+        phase: "outgoing cleanup",
+        block: "rm old1",
+        waitForCall: (call) => call === "docker rm old1",
+        switched: true,
+        cleanup: true,
+      },
+    ]) {
+      await t.test(phase, async (t) => {
+        const setup = setupVps(t, args, {
+          old: cleanup ? ["old1", "old2"] : ["old1"],
+          route,
+          state: `${olderImage}\n`,
+          previous: `${oldestImage}\n`,
+          stubs: block ? {} : { curl: blockingCurl },
+        });
+        const disconnect = join(setup.dir, "disconnect");
+        const release = join(setup.dir, block ? "release-docker" : "release");
+        // Use OS pipes so Bash gets SIGPIPE from a write, as it does over
+        // SSH. Close both readers before unblocking the in-flight command.
+        const run = spawnProcessGroup(
+          t,
+          "python3",
+          [
+            "-c",
+            `import pathlib, subprocess, sys, time
+disconnect, release, *args = sys.argv[1:]
+with subprocess.Popen(["bash", "-s", "--", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as deploy:
+    while deploy.poll() is None and not pathlib.Path(disconnect).exists():
+        time.sleep(0.01)
+    deploy.stdout.close()
+    deploy.stderr.close()
+    pathlib.Path(release).touch()
+    status = deploy.wait()
+if status < 0:
+    print(f"Deploy shell terminated by signal {-status}", file=sys.stderr)
+    sys.exit(125)
+sys.exit(status)`,
+            disconnect,
+            release,
+            ...args,
+          ],
+          {
+            env: setup.spawnEnv({
+              STUB_BLOCK_ON: block ?? "",
+              STUB_BLOCK: block ? "" : "1",
+              STUB_RELOAD: rejected ? "1" : "0",
+              STUB_RELOAD_BODY: rejected
+                ? "Caddy rejected the configuration\n"
+                : "",
+              VPS_HEALTH_TIMEOUT: "10",
+            }),
+          },
+        );
+        run.child.stdin.end(readFileSync(vpsDeploy, "utf8"));
+        await waitFor(() => setup.calls().some(waitForCall), phase);
+        writeFileSync(disconnect, "");
+        const result = await run.done;
+        const calls = setup.calls();
+        const label = calls.join("\n");
+        const replacement = calls
+          .find((call) => /^docker (run|create) /.test(call))
+          .match(/--name (\S+)/)[1];
+        assert.equal(
+          calls.includes(`docker rm --force ${replacement}`),
+          !switched,
+          label,
+        );
+        assert.equal(
+          calls.includes("docker start old1"),
+          args === udpArgs && !switched,
+          label,
+        );
+        assert.equal(calls.some(isProxyLoad), switched || rejected, label);
+        assert.equal(calls.includes("docker rm old2"), cleanup, label);
+        assert.equal(
+          calls.includes("docker image prune --force"),
+          cleanup,
+          label,
+        );
+        if (switched) {
+          const alias = `api-${vpsDeploymentUuid.replaceAll("-", "")}`;
+          assert.ok(
+            setup
+              .read("caddy/sites/api.caddy")
+              .includes(`reverse_proxy ${alias}:8080`),
+          );
+        } else {
+          assert.equal(setup.read("caddy/sites/api.caddy"), route);
+        }
+        assert.equal(
+          setup.read("state/api.current"),
+          `${switched ? vpsImage : olderImage}\n`,
+        );
+        assert.equal(
+          setup.read("state/api.previous"),
+          `${switched ? olderImage : oldestImage}\n`,
+        );
+        assert.equal(result.status, rejected ? 1 : 141, result.stderr);
+      });
+    }
+  },
+);
 
 test(
   "vps deploy records the image and fails when the cleanup of an old container fails",
