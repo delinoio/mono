@@ -194,6 +194,37 @@ func TestRunPrintsAnswerAndRejectsWithoutTerminal(t *testing.T) {
 	}
 }
 
+func TestIsTerminalRejectsRedirectedNullDevice(t *testing.T) {
+	device, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Close()
+	redirected := os.NewFile(device.Fd(), "/dev/stdin")
+	if isTerminal(redirected) {
+		t.Fatal("redirected null device was reported as a terminal")
+	}
+
+	regularFile, err := os.CreateTemp(t.TempDir(), "not-terminal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer regularFile.Close()
+	if isTerminal(regularFile) {
+		t.Fatal("regular file was reported as a terminal")
+	}
+
+	pipe, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipe.Close()
+	defer writer.Close()
+	if isTerminal(pipe) {
+		t.Fatal("pipe was reported as a terminal")
+	}
+}
+
 func TestServeEndsNormallyWhenNobodyReadsStdout(t *testing.T) {
 	command := exec.Command(byoatest.Use(t, "byoa"), "serve", "--stdio")
 	stdin, err := command.StdinPipe()

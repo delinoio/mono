@@ -21,6 +21,7 @@ import (
 	"github.com/delinoio/mono/go/byoa/agent"
 	"github.com/delinoio/mono/go/byoa/serve"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
+	"golang.org/x/term"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -340,8 +341,7 @@ func readAll(ctx context.Context, input io.Reader) (string, error) {
 }
 
 func isTerminal(file *os.File) bool {
-	info, err := file.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0 && file.Name() != os.DevNull
+	return term.IsTerminal(int(file.Fd()))
 }
 
 func rejection(request *byoav1.PermissionRequest) string {
