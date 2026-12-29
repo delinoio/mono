@@ -313,6 +313,7 @@ Postgres tables (UUID v7 primary keys unless stated):
 
 - Structured `log/slog` records with `organization_id`, `user_id`, `session_id`, `dev_session_id`, the bridge `exec_id`, `bridge_version`, `bridge_protocol_version`, `vendor`, `agent_version`, the event kind and sequence numbers.
 - Log every session state change after its transaction commits with the previous and new state and the end reason, every SandRun call result with the RPC and the Connect code, every collector recovery with the offsets, every flush with the sequence range and size, and every reconciliation deletion with counts.
+- A lost Postgres event listener records its stage (`CONNECT`, `LISTEN`, `WAIT` or `PING`), `error_type` and the SQLSTATE when Postgres provides one. It never logs the error text. An invalid listener payload records its byte length only, then the listener continues processing notifications. A normal shutdown records no listener failure.
 - Never log tokens, credentials, secrets, `auth.json`, prompts, agent messages, thoughts, tool input or output, diffs, file contents or Web Push keys.
 
 ### Metrics and alerts

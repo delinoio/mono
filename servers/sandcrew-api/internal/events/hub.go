@@ -7,11 +7,14 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/delinoio/mono/internal/backoff"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db"
@@ -28,6 +31,29 @@ type Change struct {
 	// Metadata is true when the session itself changed, not only its transcript.
 	Metadata bool `json:"m,omitempty"`
 	Deleted  bool `json:"d,omitempty"`
+}
+
+type listenerStage string
+
+const (
+	listenerConnect listenerStage = "CONNECT"
+	listenerListen  listenerStage = "LISTEN"
+	listenerWait    listenerStage = "WAIT"
+	listenerPing    listenerStage = "PING"
+)
+
+type listenerFailure struct {
+	stage listenerStage
+	err   error
+}
+
+func (f listenerFailure) attrs() []any {
+	attrs := []any{"stage", f.stage, "error_type", fmt.Sprintf("%T", f.err)}
+	var pg *pgconn.PgError
+	if errors.As(f.err, &pg) {
+		attrs = append(attrs, "sqlstate", pg.Code)
+	}
+	return attrs
 }
 
 // Send queues a change that Postgres delivers when the transaction commits.
@@ -149,22 +175,22 @@ func (h *Hub) Ready(ctx context.Context) error {
 func (h *Hub) Run(ctx context.Context) {
 	delay := backoff.Backoff{Min: 100 * time.Millisecond, Max: 5 * time.Second}
 	for ctx.Err() == nil {
-		h.listen(ctx, delay.Reset)
+		failure := h.listen(ctx, delay.Reset)
 		h.setConnected(false)
 		if ctx.Err() != nil {
 			return
 		}
-		h.log.WarnContext(ctx, "event_listener_lost")
+		h.log.WarnContext(ctx, "event_listener_lost", failure.attrs()...)
 		h.broadcast(Change{}, true)
 		_ = backoff.Sleep(ctx, delay.Next())
 	}
 }
-func (h *Hub) listen(ctx context.Context, connected func()) {
+func (h *Hub) listen(ctx context.Context, connected func()) listenerFailure {
 	attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	conn, err := pgx.ConnectConfig(attempt, h.db.Pool.Config().ConnConfig)
 	if err != nil {
-		return
+		return listenerFailure{stage: listenerConnect, err: err}
 	}
 	defer func() {
 		end, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
@@ -172,7 +198,7 @@ func (h *Hub) listen(ctx context.Context, connected func()) {
 		_ = conn.Close(end)
 	}()
 	if _, err := conn.Exec(attempt, "LISTEN "+Channel); err != nil {
-		return
+		return listenerFailure{stage: listenerListen, err: err}
 	}
 	connected()
 	h.log.InfoContext(ctx, "event_listener_listening")
@@ -191,19 +217,21 @@ func (h *Hub) listen(ctx context.Context, connected func()) {
 		stop()
 		if err != nil {
 			if !idle || conn.IsClosed() {
-				return
+				return listenerFailure{stage: listenerWait, err: err}
 			}
 			probe, stop := context.WithTimeout(ctx, 10*time.Second)
 			err := conn.Ping(probe)
 			stop()
 			if err != nil {
-				return
+				return listenerFailure{stage: listenerPing, err: err}
 			}
 			continue
 		}
 		var c Change
-		if json.Unmarshal([]byte(n.Payload), &c) == nil {
-			h.broadcast(c, false)
+		if err := json.Unmarshal([]byte(n.Payload), &c); err != nil {
+			h.log.WarnContext(ctx, "event_listener_payload_invalid", "payload_bytes", len(n.Payload))
+			continue
 		}
+		h.broadcast(c, false)
 	}
 }
