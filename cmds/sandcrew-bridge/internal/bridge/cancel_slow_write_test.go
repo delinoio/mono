@@ -7,6 +7,8 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -227,36 +229,138 @@ func TestCancelAfterTheWriteFinishedInTime(t *testing.T) {
 	h.checkLog()
 }
 
-// TestCancelWithAStalledPromptWriteAndAClosedTransport closes the transport
-// while the write is stalled and the cancel waits behind it. The documented
-// transport failure applies: the bridge ends with the agent, writes no
-// cancel, and starts no queued prompt.
-func TestCancelWithAStalledPromptWriteAndAClosedTransport(t *testing.T) {
+// TestRestartAfterAStalledPromptWrite closes the transport before the prompt
+// can reach the adapter. Only a prompt without an accepted cancel can run in
+// the next bridge process.
+func TestRestartAfterAStalledPromptWrite(t *testing.T) {
 	t.Parallel()
 
-	h := newHarness(t)
-	stdin, logs := useStalledPrompt(h, 30*time.Millisecond)
-	h.run()
-	idle := h.waitIdle()
+	for _, tt := range []struct {
+		name   string
+		cancel bool
+		queue  bool
+		want   []string
+	}{
+		{name: "uncanceled", want: []string{"received stalled", "received after restart"}},
+		{name: "canceled", cancel: true, want: []string{"received after restart"}},
+		{name: "canceled with queued prompt", cancel: true, queue: true, want: []string{"received after restart"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			stdin, logs := useStalledPrompt(h, 30*time.Millisecond)
+			h.run()
+			idle := h.waitIdle()
 
-	h.write(prompt("block"))
-	working := h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
-	waitEntered(t, stdin)
-	h.waitAccepted(working, h.write(prompt("dropped")))
-	h.waitAccepted(working, h.write(cancelTurnInput()))
-	waitForLog(t, logs, "session/cancel follows the prompt")
+			active := h.write(prompt("stalled"))
+			working := h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+			waitEntered(t, stdin)
+			var queued string
+			if tt.queue {
+				queued = h.write(prompt("dropped"))
+				h.waitAccepted(working, queued)
+			}
+			if tt.cancel {
+				h.waitAccepted(working, h.write(cancelTurnInput()))
+				waitForLog(t, logs, "session/cancel follows the prompt")
+			}
 
-	// The adapter ends and its transport closes, which fails the held write.
-	h.agent.exit(9, "")
-	if code := h.wait(); code != ExitAgentExited {
-		t.Fatalf("exit code %d, want %d", code, ExitAgentExited)
+			h.agent.exit(9, "")
+			if code := h.wait(); code != ExitAgentExited {
+				t.Fatalf("exit code %d, want %d", code, ExitAgentExited)
+			}
+			methods, _, _, _, _ := h.agent.snapshot()
+			if slices.Contains(methods, "session/cancel") || slices.Contains(methods, "session/prompt") {
+				t.Fatalf("agent methods %v after the transport closed", methods)
+			}
+			h.waitInboxFile(active, true)
+			h.checkLog()
+
+			h2 := h.restart()
+			h2.run()
+			restarted := h2.waitIdle()
+			// A later prompt confirms that the restarted bridge scanned the
+			// inbox and is still accepting work.
+			h2.waitInboxFile(active, false)
+			if tt.queue {
+				h2.waitInboxFile(queued, false)
+			}
+			accepted := h2.waitAccepted(restarted, h2.write(prompt("after restart")))
+			started := h2.waitFor(accepted, "after restart prompt", func(e *sandcrewv1.BridgeEvent) bool {
+				return e.GetUserMessageChunk().GetContent().GetText() == "after restart"
+			})
+			h2.waitKind(started+1, "turn_ended")
+			if got := h2.agent.promptOrderSnapshot(); !slices.Equal(got, tt.want) {
+				t.Fatalf("agent prompts = %v, want %v", got, tt.want)
+			}
+			if n := countAccepted(h2.events(), active); n != 0 {
+				t.Fatalf("the restarted bridge wrote %d input_accepted events for the active prompt", n)
+			}
+		})
 	}
-	methods, _, _, _, _ := h.agent.snapshot()
-	if slices.Contains(methods, "session/cancel") || slices.Contains(methods, "session/prompt") {
-		t.Fatalf("agent methods %v after the transport closed", methods)
+}
+
+func TestCancelWithAnUnavailablePromptLedger(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name          string
+		failAtStartup bool
+	}{
+		{name: "append failure"},
+		{name: "unreadable at startup", failAtStartup: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			stdin, _ := useStalledPrompt(h, 30*time.Millisecond)
+			path := filepath.Join(h.stateDir, ConsumedFileName)
+			blockLedger := func() {
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.failAtStartup {
+				blockLedger()
+			}
+			h.run()
+			idle := h.waitIdle()
+			if !tt.failAtStartup {
+				blockLedger()
+			}
+
+			active := h.write(prompt("stalled"))
+			waitEntered(t, stdin)
+			queued := h.write(prompt("queued"))
+			h.waitAccepted(idle, queued)
+			cancel := h.write(cancelTurnInput())
+			index := h.waitFor(idle, "disposition of cancel_turn "+cancel, func(e *sandcrewv1.BridgeEvent) bool {
+				return e.GetInputAccepted().GetInputId() == cancel || e.GetInputRejected().GetInputId() == cancel
+			})
+			event := h.events()[index]
+			if rejected := event.GetInputRejected(); rejected == nil || rejected.GetReason() != sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_UNSPECIFIED {
+				t.Fatalf("cancel_turn disposition with an unavailable ledger = %v, want rejection", event)
+			}
+			h.waitInboxFile(cancel, false)
+
+			h.agent.exit(9, "")
+			if code := h.wait(); code != ExitAgentExited {
+				t.Fatalf("exit code %d, want %d", code, ExitAgentExited)
+			}
+			h.waitInboxFile(active, true)
+			h.waitInboxFile(queued, true)
+			h.checkLog()
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+
+			// The cancellation was rejected. Recovery can deliver both prompts
+			// when the storage is available again.
+			h2 := h.restart()
+			h2.run()
+			h2.waitReceived("received stalled", "received queued")
+			h2.waitInboxFile(active, false)
+			h2.waitInboxFile(queued, false)
+		})
 	}
-	requireNoDroppedPrompt(t, h)
-	h.checkLog()
 }
 
 func requireNoDroppedPrompt(t *testing.T, h *harness) {

@@ -43,7 +43,7 @@ const (
 	ExitUsage ExitCode = 1
 	// ExitStartFailed: the start failed before the first IDLE.
 	ExitStartFailed ExitCode = 2
-	// ExitEventLogFailed: the event log could not be appended.
+	// ExitEventLogFailed: the event log could not be appended or synced as required.
 	ExitEventLogFailed ExitCode = 3
 )
 
@@ -108,9 +108,10 @@ type Bridge struct {
 	failOnce sync.Once
 	inputMu  sync.Mutex // orders input acceptance and protocol errors
 
-	mu         sync.Mutex
-	activity   sandcrewv1.AgentActivity
-	turnActive bool
+	mu             sync.Mutex
+	activity       sandcrewv1.AgentActivity
+	turnActive     bool
+	activePromptID string
 	// turnSeq numbers the turns. It is the value of the active turn while
 	// turnActive is true and stays at the last turn after it ended.
 	turnSeq uint64
@@ -194,11 +195,12 @@ func (b *Bridge) run(ctx context.Context) ExitCode {
 	b.ctx, b.cancel = ctx, cancel
 
 	log, err := eventlog.Open(filepath.Join(b.cfg.StateDir, EventsFileName), eventlog.Options{
-		Stdout:   b.cfg.Stdout,
-		Context:  ctx,
-		Logger:   b.logger,
-		Now:      b.cfg.Now,
-		OpenFile: b.cfg.OpenEventLog,
+		Stdout:     b.cfg.Stdout,
+		Context:    ctx,
+		Logger:     b.logger,
+		Now:        b.cfg.Now,
+		OpenFile:   b.cfg.OpenEventLog,
+		SyncParent: b.cfg.syncLogParent,
 	})
 	if err != nil {
 		b.logger.Error("event log open failed", "error", err)
@@ -207,6 +209,9 @@ func (b *Bridge) run(ctx context.Context) ExitCode {
 	b.log = log
 	defer log.Close()
 	b.prompts = openPromptLedger(filepath.Join(b.cfg.StateDir, ConsumedFileName), b.logger)
+	if b.cfg.syncLogParent != nil {
+		b.prompts.syncParent = b.cfg.syncLogParent
+	}
 	b.prompts.ApplyDrops(log.HasAcceptedInput)
 	defer b.prompts.Close()
 	go log.RunSyncer(ctx)

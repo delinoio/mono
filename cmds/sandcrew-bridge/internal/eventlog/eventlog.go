@@ -25,8 +25,8 @@ import (
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
 
-// ErrWriteFailed is returned after an append failed and its retries
-// failed. The log accepts no further events.
+// ErrWriteFailed is returned when an append fails after retries or its
+// required sync fails. The log accepts no further events.
 var ErrWriteFailed = errors.New("eventlog: event log write failed")
 
 // ErrEncode is returned when an event cannot be encoded, for example because
@@ -100,6 +100,9 @@ type Options struct {
 	// OpenFile opens the log for appending. Defaults to os.OpenFile with
 	// O_APPEND.
 	OpenFile func(path string) (File, error)
+	// SyncParent syncs the directory containing the log file at path.
+	// Defaults to SyncParentDirectory. Tests can record or fail this sync.
+	SyncParent func(path string) error
 	// RetryDelay is the delay between append retries. Defaults to 100ms.
 	RetryDelay time.Duration
 }
@@ -136,10 +139,11 @@ type stdoutLine struct {
 //     stdout lines keep the order of the log and a line reaches stdout after
 //     it reached the log file.
 //   - mu guards the file, the sequence, the offset and the state flags. Append
-//     holds it for the log write only. Sync and Close take mu alone, so the
+//     releases it before stdout. Sync and Close take mu alone, so the
 //     periodic sync is never held by a stdout reader.
 type Log struct {
 	opts Options
+	path string
 
 	outMu sync.Mutex
 	// stdoutAbandoned is guarded by outMu.
@@ -152,10 +156,13 @@ type Log struct {
 	inputs   map[string]struct{}
 	accepted map[string]struct{}
 	dirty    bool
-	failed   bool
-	sealed   bool // local to this bridge process
-	closed   bool // the file is closed
-	closeErr error
+	// parentSynced tracks the directory entry across file syncs. An
+	// existing pathname could have survived an earlier failed parent sync.
+	parentSynced bool
+	failed       bool
+	sealed       bool // local to this bridge process
+	closed       bool // the file is closed
+	closeErr     error
 
 	// stdoutLines hands lines to the goroutine that writes stdout, so a write
 	// that never returns can be abandoned at shutdown. At most one line is in
@@ -190,10 +197,13 @@ func Open(path string, opts Options) (*Log, error) {
 			return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		}
 	}
+	if opts.SyncParent == nil {
+		opts.SyncParent = SyncParentDirectory
+	}
 	if opts.RetryDelay == 0 {
 		opts.RetryDelay = 100 * time.Millisecond
 	}
-	l := &Log{opts: opts, inputs: make(map[string]struct{}), accepted: make(map[string]struct{})}
+	l := &Log{opts: opts, path: path, inputs: make(map[string]struct{}), accepted: make(map[string]struct{})}
 	terminated, err := l.recover(path)
 	if err != nil {
 		return nil, err
@@ -310,9 +320,20 @@ func (l *Log) LastSequence() uint64 {
 // durable sequence and writes nothing.
 // After agent_exited or Close, Append discards later events.
 func (l *Log) Append(event *sandcrewv1.BridgeEvent) error {
+	return l.append(event, false)
+}
+
+// AppendSynced works like Append and syncs the log, including its directory
+// entry on the first sync, before writing event to stdout. A failed sync
+// reports EVENT_LOG_WRITE_FAILED in place of event and returns ErrWriteFailed.
+func (l *Log) AppendSynced(event *sandcrewv1.BridgeEvent) error {
+	return l.append(event, true)
+}
+
+func (l *Log) append(event *sandcrewv1.BridgeEvent, syncBeforeStdout bool) error {
 	l.outMu.Lock()
 	defer l.outMu.Unlock()
-	out, err := l.appendToFile(event)
+	out, err := l.appendToFile(event, syncBeforeStdout)
 	// The stdout write runs without mu, so a stdout reader that does not read
 	// cannot hold Sync or Close. A failure diagnostic is in out, too.
 	l.writeStdout(out)
@@ -321,7 +342,7 @@ func (l *Log) Append(event *sandcrewv1.BridgeEvent) error {
 
 // appendToFile writes event to the log file. It returns the line for stdout
 // (the event line, or the failure diagnostic) and the error of Append.
-func (l *Log) appendToFile(event *sandcrewv1.BridgeEvent) (stdoutLine, error) {
+func (l *Log) appendToFile(event *sandcrewv1.BridgeEvent, syncBeforeStdout bool) (stdoutLine, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.sealed {
@@ -356,21 +377,32 @@ func (l *Log) appendToFile(event *sandcrewv1.BridgeEvent) (stdoutLine, error) {
 		return stdoutLine{}, &LineTooLongError{Bytes: len(line)}
 	}
 	if err := l.writeWithRetries(line); err != nil {
-		l.failed = true
 		l.opts.Logger.Error("event log write failed", "sequence", event.Sequence, "error", err)
-		return stdoutLine{data: l.failureEvent(), wait: stdoutWaitBounded, logEndOffset: l.offset}, ErrWriteFailed
+		return l.failAppend()
+	}
+	l.dirty = true
+	if syncBeforeStdout {
+		if err := l.syncLocked(); err != nil {
+			return l.failAppend()
+		}
 	}
 	l.sequence = event.Sequence
 	l.offset = event.LogEndOffset
-	l.dirty = true
 	l.rememberInput(event)
 	switch event.GetEvent().(type) {
 	case *sandcrewv1.BridgeEvent_AgentExited:
 		l.sealed = true
 	case *sandcrewv1.BridgeEvent_TurnEnded:
-		l.syncLocked()
+		_ = l.syncLocked()
 	}
 	return stdoutLine{data: line, logEndOffset: l.offset}, nil
+}
+
+// failAppend stops appends and reports the previous log position on stdout.
+// The caller holds mu.
+func (l *Log) failAppend() (stdoutLine, error) {
+	l.failed = true
+	return stdoutLine{data: l.failureEvent(), wait: stdoutWaitBounded, logEndOffset: l.offset}, ErrWriteFailed
 }
 
 // WriteStdoutOnly writes event to stdout only, with the sequence and the
@@ -415,7 +447,7 @@ func (l *Log) prepareStdoutOnly(event *sandcrewv1.BridgeEvent) (stdoutLine, erro
 func (l *Log) Sync() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.syncLocked()
+	_ = l.syncLocked()
 }
 
 // RunSyncer syncs the log every SyncInterval until ctx ends.
@@ -442,7 +474,7 @@ func (l *Log) Close() error {
 	if l.closed {
 		return l.closeErr
 	}
-	l.syncLocked()
+	_ = l.syncLocked()
 	l.closed = true
 	close(l.stdoutQuit)
 	l.closeErr = l.file.Close()
@@ -453,15 +485,23 @@ func (l *Log) Close() error {
 // failed append: failed only stops new appends, and the earlier lines still
 // need a best-effort flush. The caller holds mu, so every byte that the sync
 // marks clean was written before it, and a closed file is never touched.
-func (l *Log) syncLocked() {
+func (l *Log) syncLocked() error {
 	if l.closed || !l.dirty {
-		return
+		return nil
 	}
 	if err := l.file.Sync(); err != nil {
 		l.opts.Logger.Warn("event log sync failed", "error", err)
-		return
+		return err
+	}
+	if !l.parentSynced {
+		if err := l.opts.SyncParent(l.path); err != nil {
+			l.opts.Logger.Warn("event log parent directory sync failed", "error", err)
+			return err
+		}
+		l.parentSynced = true
 	}
 	l.dirty = false
+	return nil
 }
 
 func (l *Log) writeWithRetries(line []byte) error {

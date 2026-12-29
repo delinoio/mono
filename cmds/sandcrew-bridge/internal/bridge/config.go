@@ -100,6 +100,8 @@ type Config struct {
 	// OpenEventLog opens the event log file for appending. Defaults to the
 	// eventlog default (tests inject failures).
 	OpenEventLog func(path string) (eventlog.File, error)
+	// syncLogParent lets tests track or fail the sync of a log file's parent.
+	syncLogParent func(path string) error
 }
 
 func (c *Config) defaults() error {

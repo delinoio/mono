@@ -5,12 +5,14 @@ package bridge
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"strings"
 	"sync"
 
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/eventlog"
 	"github.com/delinoio/mono/go/uuidv7"
 )
 
@@ -22,7 +24,7 @@ import (
 // effect. The inbox file of a prompt therefore stays until the prompt is
 // consumed, and the ledger holds the IDs of the consumed prompts. A prompt is
 // consumed when its session/prompt was written to the agent, or when
-// cancel_turn dropped it from the queue. The file of an accepted prompt that
+// an accepted cancel_turn covers it. The file of an accepted prompt that
 // is not consumed is delivered again by the next bridge process, without a
 // second input_accepted.
 //
@@ -31,17 +33,18 @@ import (
 //
 //   - a canonical input ID: the prompt of that ID is consumed;
 //   - "drop <cancel ID> <input ID>... end": the cancel_turn of the cancel ID
-//     drops the queued prompts that follow. The bridge writes it before the
-//     input_accepted of the cancel, so a crash between the acceptance and the
-//     consumption of every dropped prompt cannot bring a dropped prompt back.
+//     covers the active and queued prompts whose IDs follow. The bridge
+//     writes it before the input_accepted of the cancel, so a crash after the
+//     acceptance cannot cause recovery to deliver any of those prompts.
 //     The record counts only when the event log holds the acceptance of the
 //     cancel (see ApplyDrops).
 //
 // Any other line, for example the partial last line of a crash, is ignored.
 // The "end" token makes a record without its full ID list count for nothing.
 type promptLedger struct {
-	logger *slog.Logger
-	path   string
+	logger     *slog.Logger
+	path       string
+	syncParent func(path string) error
 
 	mu       sync.Mutex
 	consumed map[string]struct{}
@@ -95,10 +98,11 @@ const (
 
 func openPromptLedger(path string, logger *slog.Logger) *promptLedger {
 	l := &promptLedger{
-		logger:   logger,
-		path:     path,
-		consumed: make(map[string]struct{}),
-		inflight: make(map[string]struct{}),
+		logger:     logger,
+		path:       path,
+		syncParent: eventlog.SyncParentDirectory,
+		consumed:   make(map[string]struct{}),
+		inflight:   make(map[string]struct{}),
 	}
 	f, err := os.Open(path)
 	switch {
@@ -189,19 +193,19 @@ func (l *promptLedger) ApplyDrops(accepted func(cancelID string) bool) {
 	l.drops = nil
 }
 
-// RecordDrop records, before the cancel_turn of cancelID is accepted, the
-// queued prompts that it drops, in one synced append.
-func (l *promptLedger) RecordDrop(cancelID string, ids []string) {
+// RecordDrop reports whether it stored the prompts of cancelID in one synced
+// append. The bridge can accept the cancel only after this succeeds.
+func (l *promptLedger) RecordDrop(cancelID string, ids []string) bool {
 	if len(ids) == 0 {
-		return
+		return true
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.unreadable {
-		return
+		return false
 	}
 	line := dropKeyword + " " + cancelID + " " + strings.Join(ids, " ") + " " + dropEnd
-	l.appendAndLogLocked(line, "cancel_id", cancelID)
+	return l.appendAndLogLocked(line, "cancel_id", cancelID)
 }
 
 // Consume records that the prompt of id needs no delivery and releases it.
@@ -219,15 +223,16 @@ func (l *promptLedger) Consume(id string) {
 	l.appendAndLogLocked(id, "input_id", id)
 }
 
-func (l *promptLedger) appendAndLogLocked(line, key, value string) {
+func (l *promptLedger) appendAndLogLocked(line, key, value string) bool {
 	if err := l.appendLocked(line); err != nil {
 		if !l.writeFailed {
 			l.logger.Error("prompt ledger append failed", key, value, "error", err)
 		}
 		l.writeFailed = true
-		return
+		return false
 	}
 	l.writeFailed = false
+	return true
 }
 
 // appendLocked appends one line and syncs it. After a failure it closes the
@@ -241,7 +246,8 @@ func (l *promptLedger) appendLocked(line string) (err error) {
 			l.file = nil
 		}
 	}()
-	if l.file == nil {
+	opening := l.file == nil
+	if opening {
 		f, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
 			return err
@@ -260,7 +266,17 @@ func (l *promptLedger) appendLocked(line string) (err error) {
 	if _, err := l.file.WriteString(line + "\n"); err != nil {
 		return err
 	}
-	return l.file.Sync()
+	if err := l.file.Sync(); err != nil {
+		return err
+	}
+	if opening {
+		// An existing pathname is insufficient after a failed sync.
+		// Sync it on the first append after each open.
+		if err := l.syncParent(l.path); err != nil {
+			return fmt.Errorf("sync prompt ledger parent directory: %w", err)
+		}
+	}
+	return nil
 }
 
 func readLastByte(path string, size int64) (byte, error) {
