@@ -45,6 +45,8 @@ func TestGeminiStreamMetering(t *testing.T) {
 	t.Parallel()
 	g, owner, token := operationTestDB(t)
 	const path = "/v1beta/models/code:streamGenerateContent"
+	const firstEvent = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"part\"}]}}]}\n\n"
+	const finalEvent = "data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":8}}\n\n"
 	const cumulative = `[
   {"candidates":[{"content":{"parts":[{"text":"part"}]}}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2}},
   {"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":50000}}
@@ -54,6 +56,7 @@ func TestGeminiStreamMetering(t *testing.T) {
 		input, output                  int64
 		candidates                     int
 		deliveryFailure                string
+		deliveredPrefix                string
 		unary                          bool
 		flushAt                        int
 	}
@@ -63,7 +66,8 @@ func TestGeminiStreamMetering(t *testing.T) {
 		{name: "downstream disconnect", body: cumulative, output: 50000, deliveryFailure: "cancelled"},
 		{name: "downstream flush error", body: cumulative, output: 50000, deliveryFailure: "uncertain"},
 		{name: "unary final flush error", unary: true, body: `{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`, output: 8, deliveryFailure: "uncertain"},
-		{name: "SSE final flush error", query: "?alt=sse", contentType: "text/event-stream", body: "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"part\"}]}}]}\n\ndata: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":8}}\n\n", output: 8, deliveryFailure: "uncertain", flushAt: 2},
+		{name: "SSE final flush error", query: "?alt=sse", contentType: "text/event-stream", body: firstEvent + finalEvent, output: 8, deliveryFailure: "uncertain", flushAt: 2},
+		{name: "SSE first flush error", query: "?alt=sse", contentType: "text/event-stream", body: firstEvent + finalEvent, deliveredPrefix: firstEvent, output: 8, deliveryFailure: "uncertain"},
 		{name: "numeric enum", query: "?$alt=json%3Benum-encoding%3Dint", body: `[{"candidates":[{"finishReason":1}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, output: 8},
 		{name: "usage after block", body: `[{"promptFeedback":{"blockReason":"SAFETY"}},{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":0}}]`, output: 0},
 		{name: "SSE", query: "?alt=sse", contentType: "text/event-stream", body: "data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":5}}\n\n", output: 5},
@@ -81,6 +85,12 @@ func TestGeminiStreamMetering(t *testing.T) {
 		{name: "consistent candidate tokens and modality breakdown", body: `[{"candidates":[{"index":0,"tokenCount":3,"finishReason":"STOP"}]},{"candidates":[{"index":1,"tokenCount":3,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":6,"candidatesTokensDetails":[{"modality":"TEXT","tokenCount":4},{"modality":"IMAGE","tokenCount":2}],"totalTokenCount":9}}]`, candidates: 2, output: 6},
 		{name: "tool modality details without scalar", body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":5,"toolUsePromptTokensDetails":[{"modality":"TEXT","tokenCount":1000}]}}]`, output: -1},
 		{name: "earlier prompt details exceed final count", body: `[{"usageMetadata":{"promptTokensDetails":[{"modality":"TEXT","tokenCount":2},{"modality":"IMAGE","tokenCount":2}]}},{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":5}}]`, output: -1},
+		{name: "final modality replaces earlier evidence", body: `[{"usageMetadata":{"candidatesTokensDetails":[{"modality":"TEXT","tokenCount":4}]}},{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4,"candidatesTokensDetails":[{"modality":"IMAGE","tokenCount":4}],"totalTokenCount":7}}]`, output: -1},
+		{name: "final modality count decreases", body: `[{"usageMetadata":{"candidatesTokensDetails":[{"modality":"TEXT","tokenCount":4}]}},{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8,"candidatesTokensDetails":[{"modality":"TEXT","tokenCount":2},{"modality":"IMAGE","tokenCount":4}],"totalTokenCount":11}}]`, output: -1},
+		{name: "final aggregate covers omitted details", body: `[{"usageMetadata":{"candidatesTokensDetails":[{"modality":"TEXT","tokenCount":4}]}},{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4,"totalTokenCount":7}}]`, output: 4},
+		{name: "final aggregate covers both modalities", body: `[{"usageMetadata":{"candidatesTokensDetails":[{"modality":"TEXT","tokenCount":4}]}},{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8,"candidatesTokensDetails":[{"modality":"IMAGE","tokenCount":4}],"totalTokenCount":11}}]`, output: 8},
+		{name: "named and numeric modalities agree", body: `[{"usageMetadata":{"candidatesTokensDetails":[{"modality":"TEXT","tokenCount":4}]}},{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4,"candidatesTokensDetails":[{"modality":1,"tokenCount":4}],"totalTokenCount":7}}]`, output: 4},
+		{name: "default modality becomes explicit", body: `[{"usageMetadata":{"candidatesTokensDetails":[{"tokenCount":4}]}},{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4,"candidatesTokensDetails":[{"modality":"TEXT","tokenCount":4}],"totalTokenCount":7}}]`, output: 4},
 		{name: "thought signature without answer text", body: `[{"candidates":[{"content":{"parts":[{"text":"","thoughtSignature":"dGhvdWdodA=="}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"thoughtsTokenCount":10,"totalTokenCount":13}}]`, output: 10},
 		{name: "answer and thought signature", body: `[{"candidates":[{"content":{"parts":[{"text":"answer","thoughtSignature":"dGhvdWdodA=="}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":5,"thoughtsTokenCount":10,"totalTokenCount":18}}]`, output: 15},
 		{name: "tool usage", body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"toolUsePromptTokenCount":1000,"candidatesTokenCount":5,"totalTokenCount":1008}}]`, input: 1003, output: 5},
@@ -166,6 +176,9 @@ func TestGeminiStreamMetering(t *testing.T) {
 			}
 			w := send(target+tc.query, tc)
 			wantBody := tc.body
+			if tc.deliveredPrefix != "" {
+				wantBody = tc.deliveredPrefix
+			}
 			if tc.deliveryFailure == "cancelled" {
 				wantBody = ""
 			}

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
+	"strconv"
 )
 
 type object map[string]json.RawMessage
@@ -69,6 +70,7 @@ func Parse(body []byte) (Usage, bool) {
 type GeminiUsageEvidence struct {
 	prompt, tool, candidates, thoughts, cached, total int64
 	invalidDetails                                    bool
+	modalities                                        map[string]map[string]int64
 }
 
 // Observe reads one usageMetadata object and returns usage only when it can
@@ -88,8 +90,8 @@ func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usag
 		}
 		if lowerBound != nil {
 			if raw := data[details]; details != "" && raw != nil {
-				reported, ok := geminiModalityTokens(raw)
-				e.invalidDetails = e.invalidDetails || !ok
+				reported, compatible := e.observeModalities(details, raw)
+				consistent = consistent && compatible
 				*lowerBound = max(*lowerBound, reported)
 			}
 			consistent = consistent && n >= *lowerBound
@@ -122,21 +124,74 @@ func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usag
 	return &u
 }
 
-func geminiModalityTokens(raw json.RawMessage) (int64, bool) {
+func (e *GeminiUsageEvidence) observeModalities(field string, raw json.RawMessage) (int64, bool) {
 	var details []struct {
-		TokenCount int64 `json:"tokenCount"`
+		Modality   json.RawMessage `json:"modality"`
+		TokenCount int64           `json:"tokenCount"`
 	}
 	if json.Unmarshal(raw, &details) != nil {
+		e.invalidDetails = true
 		return 0, false
 	}
+	current := make(map[string]int64)
 	var total int64
 	for _, detail := range details {
-		if detail.TokenCount < 0 || detail.TokenCount > math.MaxInt64-total {
+		modality, ok := geminiModality(detail.Modality)
+		if !ok || detail.TokenCount < 0 || detail.TokenCount > math.MaxInt64-total {
+			e.invalidDetails = true
 			return 0, false
 		}
 		total += detail.TokenCount
+		if modality != "" {
+			current[modality] += detail.TokenCount
+		}
 	}
-	return total, true
+
+	// A breakdown can omit modalities. Its scalar must still cover prior
+	// evidence for omitted modalities as well as newly reported ones.
+	floor := e.modalities[field]
+	if floor == nil && len(current) > 0 {
+		if e.modalities == nil {
+			e.modalities = make(map[string]map[string]int64)
+		}
+		floor = make(map[string]int64)
+		e.modalities[field] = floor
+	}
+	compatible := true
+	for modality, tokens := range current {
+		compatible = compatible && tokens >= floor[modality]
+		floor[modality] = max(tokens, floor[modality])
+	}
+	var identified int64
+	for _, tokens := range floor {
+		if tokens > math.MaxInt64-identified {
+			e.invalidDetails = true
+			return 0, false
+		}
+		identified += tokens
+	}
+	return max(total, identified), compatible
+}
+
+func geminiModality(raw json.RawMessage) (string, bool) {
+	var name string
+	if len(raw) == 0 || json.Unmarshal(raw, &name) == nil {
+		if name == "MODALITY_UNSPECIFIED" {
+			name = ""
+		}
+		return name, true
+	}
+	var code int32
+	if json.Unmarshal(raw, &code) != nil || code < 0 {
+		return "", false
+	}
+	// Google REST can encode the same enum by name or by number. The
+	// unspecified value supplies an aggregate bound only.
+	names := [...]string{"", "TEXT", "IMAGE", "VIDEO", "AUDIO", "DOCUMENT"}
+	if int(code) < len(names) {
+		return names[code], true
+	}
+	return "#" + strconv.FormatInt(int64(code), 10), true
 }
 
 func parseUsage(data object) (Usage, bool) {

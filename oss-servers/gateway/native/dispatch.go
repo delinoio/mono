@@ -422,14 +422,9 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 				if !written {
 					return interrupted()
 				}
-				if !complete {
-					if _, reported := metering.Parse(res.Body); !reported {
-						return interrupted()
-					}
-				}
-				// Usage can arrive just before the terminal event.
-				// Stop writing, but require completion and clean EOF
-				// before settling a response whose flush failed.
+				// Final usage may arrive after delivery fails. Stop
+				// writing and continue reading under the existing
+				// context until completion and clean upstream EOF.
 				flushFailed = true
 			}
 		}
