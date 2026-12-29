@@ -678,7 +678,7 @@ func TestAPIKeyOrganizationIDCase(t *testing.T) {
 	}
 }
 
-func TestChallengeRateLimitSharesBucketAcrossCase(t *testing.T) {
+func TestAgentAuthenticationFailureLimitSharesBucketAcrossCase(t *testing.T) {
 	t.Parallel()
 	limits := api.Limits{
 		PerDevice: ratelimit.New(0.001, 2, nil),
@@ -687,26 +687,25 @@ func TestChallengeRateLimitSharesBucketAcrossCase(t *testing.T) {
 	}
 	env := testenv.New(t, func(o *app.Options) { o.Limits = &limits })
 	ctx := context.Background()
-	var id string
-	for {
-		id, _ = uuidv7.NewString()
-		if strings.ToUpper(id) != id {
-			break
-		}
-	}
+	const id = "01900000-0000-7000-8000-000000000abc"
+	epoch, _ := uuidv7.NewString()
 	agent := env.Clients("").Agent
-	call := func(d string) error {
-		_, err := agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: d}))
+	challenge, err := agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: id}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(d string, nonce []byte) error {
+		_, err := agent.Authenticate(ctx, connect.NewRequest(&ownsandv1.AuthenticateRequest{DeviceId: d, Nonce: nonce, StateEpoch: epoch}))
 		return err
 	}
-	if err := call(id); err != nil {
-		t.Fatal(err)
+	if err := call(id, nil); testenv.Code(err) != connect.CodeUnauthenticated {
+		t.Fatalf("invalid nonce: %v", err)
 	}
-	if err := call(strings.ToUpper(id)); err != nil {
-		t.Fatal(err)
+	if err := call(strings.ToUpper(id), challenge.Msg.GetNonce()); testenv.Code(err) != connect.CodeNotFound {
+		t.Fatalf("unknown device: %v", err)
 	}
-	if err := call(id); testenv.Code(err) != connect.CodeResourceExhausted {
-		t.Fatalf("third spelling-mixed challenge: %v", err)
+	if err := call(id, nil); rateLimitRetry(t, err) <= 0 {
+		t.Fatalf("third spelling-mixed failure: %v", err)
 	}
 }
 
@@ -1445,22 +1444,104 @@ func TestAuditAndLogRedaction(t *testing.T) {
 
 func TestChallengeRateLimit(t *testing.T) {
 	t.Parallel()
-	limits := api.Limits{
-		PerDevice: ratelimit.New(0.001, 2, nil),
-		PerPrefix: ratelimit.New(1000, 1000, nil),
-		PerClient: ratelimit.New(1000, 1000, nil),
-	}
-	env := testenv.New(t, func(o *app.Options) { o.Limits = &limits })
+	env := testenv.New(t, clientBucketLimits)
 	ctx := context.Background()
 	id, _ := uuidv7.NewString()
-	agent := env.Clients("").Agent
+	agent := fromAddress(env, "", "192.0.2.1").Agent
 	for i := 0; i < 2; i++ {
 		if _, err := agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: id})); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: id})); testenv.Code(err) != connect.CodeResourceExhausted {
+	other, _ := uuidv7.NewString()
+	if _, err := agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: other})); rateLimitRetry(t, err) <= 0 {
 		t.Fatalf("third challenge: %v", err)
+	}
+	if _, err := agent.Authenticate(ctx, connect.NewRequest(&ownsandv1.AuthenticateRequest{DeviceId: id})); rateLimitRetry(t, err) <= 0 {
+		t.Fatalf("authenticate on exhausted client bucket: %v", err)
+	}
+	if _, err := agent.ConfirmRemoval(ctx, connect.NewRequest(&ownsandv1.ConfirmRemovalRequest{DeviceId: id})); rateLimitRetry(t, err) <= 0 {
+		t.Fatalf("confirm removal on exhausted client bucket: %v", err)
+	}
+}
+
+func TestSignedDeviceRPCsAfterFailureLimit(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t, func(o *app.Options) {
+		o.Limits = &api.Limits{
+			PerDevice: ratelimit.New(0.001, 3, o.Now),
+			PerPrefix: ratelimit.New(1000, 1000, o.Now),
+			PerClient: ratelimit.New(1000, 1000, o.Now),
+		}
+	})
+	ctx := t.Context()
+	org := env.NewOrg("alice")
+	agent := env.Clients("").Agent
+	for _, purpose := range []string{auth.PurposeAuthenticate, auth.PurposeConfirmRemoval} {
+		t.Run(purpose, func(t *testing.T) {
+			dev := env.EnrollDeviceT(t, org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
+			if purpose == auth.PurposeConfirmRemoval {
+				if _, err := org.OwnerClient.Device.RemoveDevice(ctx, connect.NewRequest(&ownsandv1.RemoveDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			challenge := func() []byte {
+				t.Helper()
+				resp, err := agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: dev.ID}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return resp.Msg.GetNonce()
+			}
+			call := func(ctx context.Context, nonce, signature []byte) error {
+				if purpose == auth.PurposeConfirmRemoval {
+					_, err := agent.ConfirmRemoval(ctx, connect.NewRequest(&ownsandv1.ConfirmRemovalRequest{DeviceId: dev.ID, Nonce: nonce, Signature: signature}))
+					return err
+				}
+				resp, err := agent.Authenticate(ctx, connect.NewRequest(&ownsandv1.AuthenticateRequest{DeviceId: dev.ID, Nonce: nonce, Signature: signature, StateEpoch: dev.Epoch}))
+				if err == nil && resp.Msg.GetSession().GetDeviceSessionCredential() == "" {
+					return errors.New("authentication returned no session credential")
+				}
+				return err
+			}
+			nonce := challenge()
+			badSignature := dev.Sign(purpose, nonce)
+			badSignature[0] ^= 1
+			t.Run("invalid signatures do not wait for a row lock", func(t *testing.T) {
+				tx, err := env.DB.Pool.Begin(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tx.Rollback(context.Background())
+				if _, err := tx.Exec(ctx, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", dev.ID); err != nil {
+					t.Fatal(err)
+				}
+				lockCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				if err := call(lockCtx, nonce, badSignature); testenv.Code(err) != connect.CodeUnauthenticated {
+					t.Fatalf("invalid signature while the device row is locked: %v", err)
+				}
+			})
+			for i := 1; i < 10; i++ {
+				err := call(ctx, nonce, badSignature)
+				if i < 3 && testenv.Code(err) != connect.CodeUnauthenticated {
+					t.Fatalf("invalid signature %d: %v", i+1, err)
+				}
+				if i >= 3 && rateLimitRetry(t, err) <= 0 {
+					t.Fatalf("invalid signature %d: want a retry delay, got %v", i+1, err)
+				}
+			}
+			nonce = challenge()
+			if err := call(ctx, nonce, dev.Sign(purpose, nonce)); err != nil {
+				t.Fatalf("valid signature with an exhausted failure bucket: %v", err)
+			}
+			if purpose == auth.PurposeConfirmRemoval {
+				var exists bool
+				if err := env.DB.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM devices WHERE device_id = $1)", dev.ID).Scan(&exists); err != nil || exists {
+					t.Fatalf("tombstone remains: %t, lookup error: %v", exists, err)
+				}
+			}
+		})
 	}
 }
 
@@ -1623,15 +1704,19 @@ func TestClientRateLimitUnresolvedAddressAndOtherLimits(t *testing.T) {
 			t.Fatalf("request %d without address: %v", i, err)
 		}
 	}
-	// The per-device limit (burst 3) rejects the fourth challenge for one
+	// The per-device limit (burst 3) rejects the fourth invalid nonce for one
 	// device although each client address (burst 2) still has tokens left.
 	same, _ := uuidv7.NewString()
+	fail := func(addr string) error {
+		_, err := fromAddress(env, "", addr).Agent.ConfirmRemoval(ctx, connect.NewRequest(&ownsandv1.ConfirmRemovalRequest{DeviceId: same}))
+		return err
+	}
 	for i := 0; i < 3; i++ {
-		if err := challenge(fromAddress(env, "", fmt.Sprintf("192.0.2.%d", i+1)), same); err != nil {
+		if err := fail(fmt.Sprintf("192.0.2.%d", i+1)); testenv.Code(err) != connect.CodeUnauthenticated {
 			t.Fatalf("device call %d: %v", i, err)
 		}
 	}
-	if rateLimitRetry(t, challenge(fromAddress(env, "", "192.0.2.4"), same)) <= 0 {
+	if rateLimitRetry(t, fail("192.0.2.4")) <= 0 {
 		t.Fatal("the per-device limit does not reject the fourth call of one device")
 	}
 }
@@ -1705,21 +1790,17 @@ func TestClientAddressModes(t *testing.T) {
 	}
 }
 
-// TestChallengeLimitWithoutClientAddress checks that the per-device budget
-// still applies when requests have no client address.
+// TestChallengeLimitWithoutClientAddress checks that a challenge takes no
+// per-device token and succeeds when no client address is available.
 func TestChallengeLimitWithoutClientAddress(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t, addressBurstLimits(clientaddr.ModeNone))
 	ctx := context.Background()
 	id, _ := uuidv7.NewString()
 	agent := env.Clients("").Agent
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 3; i++ {
 		if _, err := agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: id})); err != nil {
 			t.Fatalf("challenge %d: %v", i, err)
 		}
-	}
-	_, err := agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: id}))
-	if rateLimitRetry(t, err) <= 0 {
-		t.Fatalf("third challenge: want resource_exhausted with a retry delay, got %v", err)
 	}
 }

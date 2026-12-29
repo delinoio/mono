@@ -35,14 +35,10 @@ const maxDeviceNameLength = 253
 // bucket per operation.
 func agentLimiterKey(op, deviceID string) string { return op + ":" + deviceID }
 
-// limitAgentRPC applies the per-device (or per-prefix) and per-client
-// limits of the unauthenticated device RPCs. The per-client key is the bare
-// client address, so these RPCs, AcceptInvitation and failed API key
+// limitAgentClient uses the bare client address as the key, so the
+// unauthenticated device RPCs, AcceptInvitation and failed API key
 // validations share one bucket per address.
-func (s *Service) limitAgentRPC(ctx context.Context, key string) error {
-	if ok, retry := s.Limits.PerDevice.Allow(key, 1); !ok {
-		return errRateLimited(retry)
-	}
+func (s *Service) limitAgentClient(ctx context.Context) error {
 	if addr := clientAddr(ctx); addr != "" {
 		if ok, retry := s.Limits.PerClient.Allow(addr, 1); !ok {
 			return errRateLimited(retry)
@@ -58,7 +54,10 @@ func errEnrollmentInvalid() error { return errUnauthenticated("invalid enrollmen
 func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1.EnrollRequest]) (*connect.Response[ownsandv1.EnrollResponse], error) {
 	m := req.Msg
 	token := m.GetEnrollmentToken()
-	if err := h.limitAgentRPC(ctx, "enroll:"+auth.DisplayPrefix(token)); err != nil {
+	if ok, retry := h.Limits.PerDevice.Allow("enroll:"+auth.DisplayPrefix(token), 1); !ok {
+		return nil, errRateLimited(retry)
+	}
+	if err := h.limitAgentClient(ctx); err != nil {
 		return nil, err
 	}
 	if len(m.GetPublicKey()) != ed25519.PublicKeySize {
@@ -269,7 +268,7 @@ func (h AgentHandler) CreateChallenge(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, err
 	}
-	if err := h.limitAgentRPC(ctx, agentLimiterKey("challenge", deviceID)); err != nil {
+	if err := h.limitAgentClient(ctx); err != nil {
 		return nil, err
 	}
 	nonce, expiry, err := h.Nonces.Issue(deviceID)
@@ -286,6 +285,44 @@ type deviceAuthRecord struct {
 	publicKey []byte
 	state     ownsandv1.DeviceState
 	removed   *time.Time
+}
+
+// precheckSignedNonce verifies the device proof before the request can lock a
+// device row. Only failed proofs spend the per-device budget. Successful
+// proofs still go through verifySignedNonce in the transaction.
+func (s *Service) precheckSignedNonce(ctx context.Context, deviceID string, nonce, signature []byte, purpose, failureKey string) error {
+	if _, err := s.Nonces.Check(deviceID, nonce); err != nil {
+		return s.limitAgentAuthFailure(failureKey, errUnauthenticated("invalid or expired nonce"))
+	}
+	var publicKey []byte
+	var tombstoneExpiry *time.Time
+	err := s.DB.Pool.QueryRow(ctx, `SELECT public_key, tombstone_expire_time FROM devices WHERE device_id = $1`, deviceID).
+		Scan(&publicKey, &tombstoneExpiry)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && tombstoneExpiry != nil && !s.now().Before(*tombstoneExpiry)) {
+		return s.limitAgentAuthFailure(failureKey, errNotFound("device"))
+	}
+	if err != nil {
+		return err
+	}
+	if !auth.VerifyDeviceSignature(publicKey, purpose, nonce, signature) {
+		return s.limitAgentAuthFailure(failureKey, errUnauthenticated("invalid signature"))
+	}
+	return nil
+}
+
+func (s *Service) limitAgentAuthFailure(key string, err error) error {
+	if ok, retry := s.Limits.PerDevice.Allow(key, 1); !ok {
+		return errRateLimited(retry)
+	}
+	return err
+}
+
+func (s *Service) agentAuthError(ctx context.Context, event, op, deviceID string, err error) error {
+	// The per-RPC log already records rate-limit rejections.
+	if connect.CodeOf(err) != connect.CodeResourceExhausted {
+		s.Logger.InfoContext(ctx, event, slog.String("device_id", deviceID), slog.String("result", connectcode.Name(err)))
+	}
+	return s.internal(ctx, op, err)
 }
 
 // verifySignedNonce checks the nonce and the signature of a device RPC and
@@ -339,11 +376,14 @@ func (h AgentHandler) Authenticate(ctx context.Context, req *connect.Request[own
 	if err != nil {
 		return nil, err
 	}
-	if err := h.limitAgentRPC(ctx, agentLimiterKey("authenticate", deviceID)); err != nil {
+	if err := h.limitAgentClient(ctx); err != nil {
 		return nil, err
 	}
 	if !uuidv7.Valid(m.GetStateEpoch()) {
 		return nil, errInvalidf("invalid state_epoch: must be a canonical UUID v7")
+	}
+	if err := h.precheckSignedNonce(ctx, deviceID, m.GetNonce(), m.GetSignature(), auth.PurposeAuthenticate, agentLimiterKey("authenticate", deviceID)); err != nil {
+		return nil, h.agentAuthError(ctx, "agent_authenticate", "authenticate", deviceID, err)
 	}
 	var resp *ownsandv1.AuthenticateResponse
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -379,8 +419,7 @@ func (h AgentHandler) Authenticate(ctx context.Context, req *connect.Request[own
 		return nil
 	})
 	if err != nil {
-		h.Logger.InfoContext(ctx, "agent_authenticate", slog.String("device_id", deviceID), slog.String("result", connectcode.Name(err)))
-		return nil, h.internal(ctx, "authenticate", err)
+		return nil, h.agentAuthError(ctx, "agent_authenticate", "authenticate", deviceID, err)
 	}
 	result := "session"
 	if resp.GetRemovalNotice() != nil {
@@ -397,8 +436,11 @@ func (h AgentHandler) ConfirmRemoval(ctx context.Context, req *connect.Request[o
 	if err != nil {
 		return nil, err
 	}
-	if err := h.limitAgentRPC(ctx, agentLimiterKey("confirm-removal", deviceID)); err != nil {
+	if err := h.limitAgentClient(ctx); err != nil {
 		return nil, err
+	}
+	if err := h.precheckSignedNonce(ctx, deviceID, m.GetNonce(), m.GetSignature(), auth.PurposeConfirmRemoval, agentLimiterKey("confirm-removal", deviceID)); err != nil {
+		return nil, h.agentAuthError(ctx, "agent_confirm_removal", "confirm removal", deviceID, err)
 	}
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		rec, err := h.verifySignedNonce(ctx, tx, deviceID, m.GetNonce(), m.GetSignature(), auth.PurposeConfirmRemoval)
@@ -415,8 +457,7 @@ func (h AgentHandler) ConfirmRemoval(ctx context.Context, req *connect.Request[o
 		return err
 	})
 	if err != nil {
-		h.Logger.InfoContext(ctx, "agent_confirm_removal", slog.String("device_id", deviceID), slog.String("result", connectcode.Name(err)))
-		return nil, h.internal(ctx, "confirm removal", err)
+		return nil, h.agentAuthError(ctx, "agent_confirm_removal", "confirm removal", deviceID, err)
 	}
 	h.Logger.InfoContext(ctx, "agent_confirm_removal", slog.String("device_id", deviceID), slog.String("result", "ok"))
 	return connect.NewResponse(&ownsandv1.ConfirmRemovalResponse{}), nil
