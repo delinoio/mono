@@ -14,6 +14,8 @@ import (
 	"github.com/delinoio/mono/internal/procgroup"
 )
 
+func (v *vm) excludeSupervisorProcess() {}
+
 func startHelper(_ context.Context, cmd *exec.Cmd, _ *slog.Logger) (helperProcess, helperEnd, error) {
 	procgroup.Set(cmd)
 	if err := launcher.Start(cmd); err != nil {

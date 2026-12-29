@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sync"
 	"syscall"
 	"time"
@@ -61,6 +62,11 @@ type supervisorReply struct {
 	// Start is the start time of the helper that the process table reports
 	// (see identifiedProcess), or "" when the supervisor could not read it.
 	Start string
+	// KeeperPID is the Linux session member that reserves the session ID.
+	KeeperPID int
+	// keeperProcess is filled from the local descriptor channel after
+	// decoding the startup reply.
+	keeperProcess *os.File
 }
 
 // awaitSupervisorReply waits for the first supervisor reply. It returns when

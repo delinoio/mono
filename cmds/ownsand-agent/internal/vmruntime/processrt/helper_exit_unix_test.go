@@ -430,7 +430,7 @@ func TestStartHelperVerifiesHelperExitAfterSupervisorKill(t *testing.T) {
 	// writer would make it copy the output through pipes that the surviving
 	// helper holds open on macOS, so the reap would depend on WaitDelay.
 	cmd.Stdout, cmd.Stderr = devNull(t), devNull(t)
-	helper, end, err := startHelper(context.Background(), cmd, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	helper, end, err := startHelper(context.Background(), cmd, slog.New(slog.NewTextHandler(t.Output(), nil)))
 	if err != nil {
 		t.Fatalf("startHelper: %v", err)
 	}

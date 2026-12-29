@@ -239,6 +239,9 @@ type helperProcess struct {
 	// when the supervisor could not read it.
 	identity identifiedProcess
 	signal   func(syscall.Signal) error
+	// excludeProcess identifies the Linux session keeper, which reserves the
+	// session identity until lifecycle cleanup completes.
+	excludeProcess func(process) bool
 	// signalLeader signals only the helper process and not its group. It is
 	// nil where a group-wide stop cannot block the helper; see signalHelper.
 	signalLeader func(syscall.Signal) error
@@ -623,6 +626,7 @@ func (r *Runtime) startSandbox(ctx context.Context, v *vm) error {
 		)
 	}
 	v.helper = helper
+	v.excludeSupervisorProcess()
 	r.mu.Lock()
 	r.vms[v.id] = v
 	r.mu.Unlock()

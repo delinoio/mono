@@ -16,8 +16,22 @@ import (
 // no parent-death signal, so there is nothing to add.
 func configureGuestHelper(*exec.Cmd) {}
 
-func (c guestCleanup) recoverSession(ctx context.Context, id identifiedProcess) error {
+func (c guestCleanup) recoverSession(ctx context.Context, id identifiedProcess, _ *os.File, _ int) error {
 	return c.killSession(ctx, id.pid)
+}
+
+func newSessionReservation() (*os.File, *os.File, error) { return nil, nil, nil }
+
+func inheritedSessionReservation() (*os.File, *os.File) { return nil, nil }
+
+func checkSessionReservation(*os.File) error { return errors.ErrUnsupported }
+
+func checkReservationEndpoint(*os.File) error { return errors.ErrUnsupported }
+
+func receiveSessionKeeper(*os.File) (*os.File, error) { return nil, errors.ErrUnsupported }
+
+func launchGuestWithReservation(cmd *exec.Cmd, _ *os.File) (int, error) {
+	return 0, cmd.Start()
 }
 
 type kqueueWatch struct {

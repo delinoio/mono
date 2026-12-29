@@ -3,11 +3,73 @@
 package processrt
 
 import (
+	"context"
+	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
+
+func TestRecoverSessionRejectsUnprovenSessionWithReapedLeader(t *testing.T) {
+	t.Parallel()
+	leader := exec.Command("sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $!")
+	leader.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	output, err := leader.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(output)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.PidfdOpen(pid, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0)
+		_ = unix.Close(fd)
+	})
+	sid := leader.ProcessState.Pid()
+	if got, err := unix.Getsid(pid); got != sid || err != nil {
+		t.Fatalf("fixture session = %d, %v; want %d", got, err, sid)
+	}
+	cleanup := guestCleanup{}
+	if err := cleanup.recoverSession(t.Context(), identifiedProcess{pid: sid, start: "earlier"}, nil, 0); !errors.Is(err, errSessionReservationLost) {
+		t.Errorf("cleanup returned %v for an unproven session", err)
+	}
+	waitState(t, "unrelated session member", pid, "S", "R")
+}
+
+func TestRecoverSessionRepeatsListingAfterFork(t *testing.T) {
+	t.Parallel()
+	secondScan := errors.New("second scan")
+	calls := 0
+	list := func(context.Context) ([]int, error) {
+		calls++
+		if calls == 2 {
+			return nil, secondScan
+		}
+		return []int{4242}, nil
+	}
+	var starts uint64
+	err := scanGuestSession(t.Context(), list, func() (uint64, error) {
+		starts++
+		return starts, nil
+	}, func() error { return nil }, func(int) (bool, error) {
+		// The only listed member exited before it could be inspected.
+		return false, nil
+	})
+	if !errors.Is(err, secondScan) {
+		t.Fatalf("cleanup returned %v after %d scans; want the follow-up scan", err, calls)
+	}
+}
 
 func TestKillSessionMemberIgnoresReusedLeaderPID(t *testing.T) {
 	t.Parallel()
@@ -21,14 +83,15 @@ func TestKillSessionMemberIgnoresReusedLeaderPID(t *testing.T) {
 		_ = bystander.Wait()
 	})
 	pid := bystander.Process.Pid
-	pending, err := killSessionMember(t.Context(), identifiedProcess{pid: pid, start: "earlier"}, pid)
-	if err != nil || pending {
-		t.Fatalf("cleanup of reused session ID %d = %v, %v; want no signal", pid, pending, err)
+	pending, err := killSessionMember(pid, pid, func() error { return errSessionReservationLost })
+	if !errors.Is(err, errSessionReservationLost) || pending {
+		t.Fatalf("cleanup of reused session ID %d = %v, %v; want an unconfirmed result and no signal", pid, pending, err)
 	}
 }
 
 func TestDeleteKillsExecWorkersAfterSupervisorKill(t *testing.T) {
 	rt := newRuntime(t)
+	rt.logger = slog.New(slog.NewTextHandler(t.Output(), nil))
 	v := createSandbox(t, rt).(*vm)
 	shell, sleeper := startWorker(t, v)
 	for _, pid := range []int{shell, sleeper} {
@@ -45,15 +108,20 @@ func TestDeleteKillsExecWorkersAfterSupervisorKill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var supervisorPID int
+	var supervisorPID, keeperPID int
 	for _, p := range procs {
 		if p.pid == v.helper.pid {
 			supervisorPID = p.ppid
-			break
+		}
+		if v.helper.excludeProcess(p) {
+			keeperPID = p.pid
 		}
 	}
 	if supervisorPID <= 1 || supervisorPID == os.Getpid() {
 		t.Fatalf("could not identify the supervisor of helper %d: parent PID %d", v.helper.pid, supervisorPID)
+	}
+	if keeperPID <= 1 {
+		t.Fatal("guest session keeper was not identified")
 	}
 	if err := syscall.Kill(supervisorPID, syscall.SIGKILL); err != nil {
 		t.Fatalf("kill supervisor: %v", err)
@@ -68,7 +136,7 @@ func TestDeleteKillsExecWorkersAfterSupervisorKill(t *testing.T) {
 		t.Fatalf("Delete: %v", err)
 	}
 	mustNotExist(t, v.dir)
-	for _, pid := range []int{shell, sleeper} {
-		waitState(t, "worker after Delete", pid, "")
+	for _, pid := range []int{shell, sleeper, keeperPID} {
+		waitState(t, "guest session member after Delete", pid, "")
 	}
 }
