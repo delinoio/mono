@@ -36,12 +36,14 @@ fn main() {
     reports_an_unexpected_exit();
     drains_output_without_delivering_it_after_close(&log);
     close_waits_for_line_delivery();
+    another_connection_delivers_and_closes_while_a_callback_waits();
     can_close_from_a_line_callback();
+    callbacks_can_close_each_others_connections();
     separates_owners();
     does_not_start_for_an_ended_webview();
     reports_a_missing_command();
     forwards_the_log_past_invalid_utf8(&log);
-    println!("test result: ok. 9 passed");
+    println!("test result: ok. 11 passed");
 }
 
 fn fake_byoa(arguments: &[String]) -> ! {
@@ -196,16 +198,24 @@ fn close_waits_for_line_delivery() {
             let (starting, started) = mpsc::channel();
             let (finished, done) = mpsc::channel();
             let closing = &connections;
-            scope.spawn(move || {
-                starting.send(()).unwrap();
-                close(closing, id);
-                finished.send(()).unwrap();
-            });
-            started.recv_timeout(Duration::from_secs(5)).unwrap();
+            for _ in 0..2 {
+                let starting = starting.clone();
+                let finished = finished.clone();
+                scope.spawn(move || {
+                    starting.send(()).unwrap();
+                    close(closing, id);
+                    finished.send(()).unwrap();
+                });
+            }
+            for _ in 0..2 {
+                started.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
             let outcome = done.recv_timeout(Duration::from_millis(100));
             release.send(()).unwrap();
             assert_eq!(outcome, Err(mpsc::RecvTimeoutError::Timeout));
-            done.recv_timeout(Duration::from_secs(5)).unwrap();
+            for _ in 0..2 {
+                done.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
         });
         assert_eq!(next(&events), line("pause delivery"));
         assert_eq!(next(&events), closed(CloseReason::Closed));
@@ -230,6 +240,90 @@ fn can_close_from_a_line_callback() {
         .unwrap();
     assert_eq!(next(&events), line("close from callback"));
     assert_eq!(next(&events), closed(CloseReason::Closed));
+}
+
+fn another_connection_delivers_and_closes_while_a_callback_waits() {
+    let connections = Connections::default();
+    let (sender, paused_events) = mpsc::channel();
+    let (entered, ready) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let paused = connections
+        .connect(owner("paused"), policy, move |event| {
+            if event == line("pause delivery") {
+                entered.send(()).unwrap();
+                resume.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            let _ = sender.send(event);
+        })
+        .unwrap();
+    assert_eq!(next(&paused_events), line("serve --stdio"));
+    let (other, other_events) = connect(&connections, "other");
+    connections
+        .send("paused", paused, "pause delivery".into())
+        .unwrap();
+    ready.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    connections
+        .send("other", other, "still open".into())
+        .unwrap();
+    assert_eq!(
+        other_events.recv_timeout(Duration::from_secs(5)).unwrap(),
+        line("still open")
+    );
+    let closing = connections.clone();
+    let (closed_other, done) = mpsc::channel();
+    let closer = thread::spawn(move || {
+        closing.close("other", other);
+        let _ = closed_other.send(());
+    });
+    done.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(next(&other_events), closed(CloseReason::Closed));
+    closer.join().unwrap();
+
+    release.send(()).unwrap();
+    assert_eq!(next(&paused_events), line("pause delivery"));
+    connections.close("paused", paused);
+    assert_eq!(next(&paused_events), closed(CloseReason::Closed));
+}
+
+fn callbacks_can_close_each_others_connections() {
+    let connections = Connections::default();
+    let (entered, ready) = mpsc::channel();
+    let callbacks = [("first", "second"), ("second", "first")].map(|(me, other)| {
+        let closing = connections.clone();
+        let entered = entered.clone();
+        let (sender, events) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        let id = connections
+            .connect(owner(me), policy, move |event| {
+                if event == line("close other") {
+                    entered.send(()).unwrap();
+                    resume.recv_timeout(Duration::from_secs(5)).unwrap();
+                    closing.close_webview(other);
+                }
+                let _ = sender.send(event);
+            })
+            .unwrap();
+        assert_eq!(next(&events), line("serve --stdio"));
+        (me, id, release, events)
+    });
+
+    for (me, id, _, _) in &callbacks {
+        connections.send(me, *id, "close other".into()).unwrap();
+    }
+    for _ in &callbacks {
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+    for (_, _, release, _) in &callbacks {
+        release.send(()).unwrap();
+    }
+    for (_, _, _, events) in callbacks {
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(5)).unwrap(),
+            line("close other")
+        );
+        assert_eq!(next(&events), closed(CloseReason::Closed));
+    }
 }
 
 fn separates_owners() {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::{
+    cell::Cell,
     collections::HashMap,
     io::{BufRead, BufReader, Write},
     path::Path,
@@ -14,7 +15,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use parking_lot::ReentrantMutex;
 use serde::{Deserialize, Serialize};
 
 use crate::{Policy, find};
@@ -61,9 +61,6 @@ pub struct Connections(Arc<State>);
 struct State {
     next: AtomicU32,
     open: Mutex<HashMap<u32, Connection>>,
-    // A callback can close any connection, including its own. Use one reentrant
-    // lock so callbacks can close connections without a lock-order cycle.
-    delivery: ReentrantMutex<()>,
 }
 
 /// The webview that opened a connection. No other webview can use it.
@@ -77,14 +74,16 @@ pub struct Owner {
 
 struct Connection {
     owner: Owner,
-    lines: mpsc::Sender<String>,
-    closing: Arc<AtomicBool>,
+    lines: Option<mpsc::Sender<String>>,
+    delivery: Arc<Delivery>,
 }
 
 impl Connection {
-    fn begin_close(&self) {
-        // Mark the connection before removing it and dropping the stdin sender.
-        self.closing.store(true, Ordering::Release);
+    fn begin_close(&mut self) -> Arc<Delivery> {
+        self.delivery.closing.store(true, Ordering::Release);
+        // Dropping the writer's last sender lets it close stdin.
+        self.lines = None;
+        Arc::clone(&self.delivery)
     }
 }
 
@@ -95,35 +94,56 @@ impl State {
     }
 }
 
-#[derive(Clone)]
+thread_local! {
+    static IN_EVENT_CALLBACK: Cell<bool> = const { Cell::new(false) };
+}
+
+fn call_event_callback(event: Event, emit: impl FnOnce(Event)) {
+    struct RestoreCallbackState(bool);
+
+    impl Drop for RestoreCallbackState {
+        fn drop(&mut self) {
+            IN_EVENT_CALLBACK.set(self.0);
+        }
+    }
+
+    let _restore = RestoreCallbackState(IN_EVENT_CALLBACK.replace(true));
+    emit(event);
+}
+
+#[derive(Default)]
 pub(crate) struct Delivery {
-    state: Arc<State>,
-    closing: Arc<AtomicBool>,
+    line: Mutex<()>,
+    closing: AtomicBool,
 }
 
 impl Delivery {
+    fn lock_line(&self) -> MutexGuard<'_, ()> {
+        self.line.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn emit(&self, event: Event, emit: impl FnOnce(Event)) {
         if matches!(event, Event::Closed { .. }) {
-            emit(event);
+            call_event_callback(event, emit);
             return;
         }
-        let _delivery = self.state.delivery.lock();
+        let _line = self.lock_line();
         if !self.closing.load(Ordering::Acquire) {
-            emit(event);
+            call_event_callback(event, emit);
         }
     }
 
     pub(crate) fn dispatch(
-        &self,
+        self: &Arc<Self>,
         event: Event,
         schedule: impl FnOnce(Box<dyn FnOnce() + Send>),
         emit: impl FnOnce(Event) + Send + 'static,
     ) {
         if matches!(event, Event::Closed { .. }) {
-            schedule(Box::new(move || emit(event)));
+            schedule(Box::new(move || call_event_callback(event, emit)));
             return;
         }
-        let delivery = self.clone();
+        let delivery = Arc::clone(self);
         let (finished, receipt) = mpsc::channel();
         schedule(Box::new(move || {
             delivery.emit(event, emit);
@@ -131,15 +151,28 @@ impl Delivery {
         }));
         // Keep at most one line pending. Closing releases the supervisor to
         // drain stdout even if the event loop no longer runs the queued task.
-        while !self.closing.load(Ordering::Acquire)
-            && receipt.recv_timeout(POLL_INTERVAL) == Err(mpsc::RecvTimeoutError::Timeout)
-        {}
+        while !self.closing.load(Ordering::Acquire) {
+            if receipt.recv_timeout(POLL_INTERVAL) != Err(mpsc::RecvTimeoutError::Timeout) {
+                break;
+            }
+        }
+    }
+}
+
+fn wait_for_line_callbacks(deliveries: impl IntoIterator<Item = Arc<Delivery>>) {
+    // Callbacks may close their own or another connection. Leave completion to
+    // the supervisor so two callbacks that close each other can both return.
+    if !IN_EVENT_CALLBACK.get() {
+        for delivery in deliveries {
+            drop(delivery.lock_line());
+        }
     }
 }
 
 impl Connections {
     /// Starts `byoa` for a webview. `emit` gets the events in their order.
-    /// A line callback can close connections synchronously on its own thread.
+    /// A callback can request closure from its own thread. Those close calls
+    /// return without waiting for in-flight line callbacks.
     ///
     /// The connection belongs to the webview from the start of this call, also
     /// while `policy` runs. When the webview ends in this time, the call
@@ -159,18 +192,18 @@ impl Connections {
         &self,
         owner: Owner,
         policy: impl FnOnce() -> Policy,
-        emit: impl Fn(&Delivery, Event) + Send + 'static,
+        emit: impl Fn(&Arc<Delivery>, Event) + Send + 'static,
     ) -> Result<u32, CloseReason> {
         let (lines, receiver) = mpsc::channel();
-        let closing = Arc::new(AtomicBool::new(false));
+        let delivery = Arc::new(Delivery::default());
         let id = self.0.next.fetch_add(1, Ordering::Relaxed);
         let connection = Connection {
             owner,
-            lines,
-            closing: Arc::clone(&closing),
+            lines: Some(lines),
+            delivery: Arc::clone(&delivery),
         };
         self.0.open().insert(id, connection);
-        let mut child = start(&policy(), &closing).inspect_err(|_| {
+        let mut child = start(&policy(), &delivery.closing).inspect_err(|_| {
             self.0.open().remove(&id);
         })?;
         let (Some(stdin), Some(stdout), Some(stderr)) =
@@ -189,17 +222,26 @@ impl Connections {
         });
         let (output, received) = mpsc::channel();
         thread::spawn(move || read_lines(BufReader::new(stdout), &output));
-        let delivery = Delivery {
-            state: Arc::clone(&self.0),
-            closing,
-        };
+        let state = Arc::clone(&self.0);
         thread::spawn(move || {
             // Pass the lines here, so that the last event follows all of them.
             let pass = |line| emit(&delivery, Event::Line { line });
-            // Without the connection, stdin closes.
-            let disconnect = || drop(delivery.state.open().remove(&id));
+            let disconnect = || {
+                let mut open = state.open();
+                if !delivery.closing.load(Ordering::Acquire) {
+                    // Stdout ended unexpectedly. Drop stdin and keep the exit
+                    // reason even if a close command arrives while we reap.
+                    open.remove(&id);
+                }
+            };
             let code = supervise(&mut child, &delivery.closing, &received, pass, &disconnect);
-            disconnect();
+            // A dispatched line can still be in flight while the supervisor
+            // drains. Keep the entry until it finishes so repeated closes can
+            // wait for the same callback.
+            {
+                let _line = delivery.lock_line();
+                state.open().remove(&id);
+            }
             let reason = if delivery.closing.load(Ordering::Acquire) {
                 CloseReason::Closed
             } else {
@@ -218,25 +260,24 @@ impl Connections {
             return Err(NotConnected);
         }
         let open = self.0.open();
-        let connection = open
+        let lines = open
             .get(&id)
             .filter(|connection| connection.owner.webview == webview)
+            .and_then(|connection| connection.lines.as_ref())
             .ok_or(NotConnected)?;
-        connection.lines.send(line).map_err(|_| NotConnected)
+        lines.send(line).map_err(|_| NotConnected)
     }
 
     /// Stops forwarding output and closes stdin. `byoa` then stops its runs
     /// and exits, and the `Closed` event follows.
     pub fn close(&self, webview: &str, id: u32) {
-        let _delivery = self.0.delivery.lock();
-        let mut open = self.0.open();
-        if let Some(connection) = open
-            .get(&id)
+        let delivery = self
+            .0
+            .open()
+            .get_mut(&id)
             .filter(|connection| connection.owner.webview == webview)
-        {
-            connection.begin_close();
-            open.remove(&id);
-        }
+            .map(Connection::begin_close);
+        wait_for_line_callbacks(delivery);
     }
 
     /// Closes the connections of a webview that loads another page.
@@ -256,14 +297,14 @@ impl Connections {
     }
 
     fn close_where(&self, matches: impl Fn(&Connection) -> bool) {
-        let _delivery = self.0.delivery.lock();
-        self.0.open().retain(|_, connection| {
-            if matches(connection) {
-                connection.begin_close();
-                return false;
-            }
-            true
-        });
+        let deliveries: Vec<_> = self
+            .0
+            .open()
+            .values_mut()
+            .filter(|connection| matches(connection))
+            .map(Connection::begin_close)
+            .collect();
+        wait_for_line_callbacks(deliveries);
     }
 }
 
@@ -399,26 +440,43 @@ fn supervise(
 mod tests {
     use super::*;
 
-    #[test]
-    fn close_discards_a_line_waiting_for_the_dispatcher() {
-        let connections = Connections::default();
-        let closing = Arc::new(AtomicBool::new(false));
+    fn register_delivery(connections: &Connections, id: u32, webview: &str) -> Arc<Delivery> {
+        let delivery = Arc::new(Delivery::default());
         let (lines, _) = mpsc::channel();
         connections.0.open().insert(
-            0,
+            id,
             Connection {
                 owner: Owner {
-                    webview: "main".into(),
+                    webview: webview.into(),
                     window: "window".into(),
                 },
-                lines,
-                closing: Arc::clone(&closing),
+                lines: Some(lines),
+                delivery: Arc::clone(&delivery),
             },
         );
-        let delivery = Delivery {
-            state: Arc::clone(&connections.0),
-            closing,
-        };
+        delivery
+    }
+
+    #[test]
+    fn closes_a_queued_delivery_while_another_connection_is_in_its_callback() {
+        let connections = Connections::default();
+        let paused = register_delivery(&connections, 0, "paused");
+        let delivery = register_delivery(&connections, 1, "queued");
+        let (entered, ready) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        let callback = thread::spawn(move || {
+            paused.emit(
+                Event::Line {
+                    line: "pause".into(),
+                },
+                |_| {
+                    entered.send(()).unwrap();
+                    resume.recv_timeout(Duration::from_secs(10)).unwrap();
+                },
+            );
+        });
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+
         let (queued, tasks) = mpsc::channel();
         let (sent, events) = mpsc::channel();
         let closed = Event::Closed {
@@ -442,13 +500,22 @@ mod tests {
         });
 
         let line = tasks.recv_timeout(Duration::from_secs(5)).unwrap();
-        connections.close("main", 0);
-        // The supervisor can move on while the dispatcher still holds the line.
+        let (finished, done) = mpsc::channel();
+        let closer = thread::spawn(move || {
+            connections.close("queued", 1);
+            let _ = finished.send(());
+        });
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        // The supervisor can move on while the dispatcher still holds the line
+        // and the other callback is still in flight.
         let terminal = tasks.recv_timeout(Duration::from_secs(5)).unwrap();
         line();
         terminal();
         worker.join().unwrap();
         assert_eq!(events.into_iter().collect::<Vec<_>>(), [closed]);
+        closer.join().unwrap();
+        release.send(()).unwrap();
+        callback.join().unwrap();
     }
 
     #[test]

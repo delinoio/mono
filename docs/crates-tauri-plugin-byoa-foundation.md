@@ -41,6 +41,7 @@ tauri::Builder::default().plugin(tauri_plugin_byoa::init(|app| {
 - The plugin has the commands `connect`, `send` and `close`. The permission set `byoa:default` permits them.
 - While a connection is open, the plugin forwards output lines unchanged and in order. If `byoa` exits unexpectedly, the plugin forwards the remaining output lines it reads before reporting `UnexpectedExit` in the final `Closed` event.
 - The `close` command and the handlers for page load, window destruction and application exit serialize closing with line delivery. An output line that is still waiting to be sent when the connection closes is discarded. The plugin continues to drain process output during shutdown and sends a final `Closed` event with the reason `Closed`.
+- Rust `Connections` delivers callbacks independently for each connection. Close calls wait for any in-flight line callback on the connections they close. A close call made from an event callback requests closure and returns immediately. The final `Closed` event follows any line callback that was already in flight on that connection.
 - The plugin rejects a line sent through `send` if it contains a line feed or a carriage return, because it would become two messages.
 
 ### TypeScript
@@ -74,7 +75,7 @@ The crate uses `tracing`: `byoa_command_not_found`, `byoa_start_failed`, `byoa_s
 
 ## Dependencies and Integrations
 
-- `tauri` and `tauri-plugin` 3 alpha, `parking_lot`, `serde` and `tracing`.
+- `tauri` and `tauri-plugin` 3 alpha, `serde` and `tracing`.
 - `@delino/byoa-protocol`, `@bufbuild/protobuf` and `@tauri-apps/api`.
 - The [`byoa` command](cmds-byoa-foundation.md).
 

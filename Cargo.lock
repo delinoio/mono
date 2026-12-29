@@ -5287,7 +5287,6 @@ dependencies = [
 name = "tauri-plugin-byoa"
 version = "0.0.0"
 dependencies = [
- "parking_lot",
  "serde",
  "tauri",
  "tauri-plugin",
