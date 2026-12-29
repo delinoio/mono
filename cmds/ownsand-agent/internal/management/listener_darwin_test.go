@@ -84,6 +84,13 @@ func (l *scriptedListener) Accept() (net.Conn, error) {
 	return l.Listener.Accept()
 }
 
+func (l *scriptedListener) Close() error {
+	if l.Listener != nil {
+		return l.Listener.Close()
+	}
+	return nil
+}
+
 func TestServeRetriesTemporaryAcceptError(t *testing.T) {
 	dir, err := os.MkdirTemp("", "ipc-")
 	if err != nil {
@@ -149,25 +156,28 @@ func TestServeStopsOnClosedListener(t *testing.T) {
 	}
 }
 
-func TestServeCancellationStopsAcceptRetry(t *testing.T) {
-	listener := &scriptedListener{accepts: make(chan struct{}, 1)}
+func TestServiceCloseStopsMaximumAcceptRetryPromptly(t *testing.T) {
+	listener := &scriptedListener{accepts: make(chan struct{}, 16)}
 	s := &Service{logger: slog.New(slog.NewTextHandler(io.Discard, nil)), listener: listener, failed: make(chan error, 1)}
 	ctx, cancel := context.WithCancel(t.Context())
+	s.cancel = cancel
+	s.workers.Go(func() { s.serve(ctx) })
+	for range 9 {
+		select {
+		case <-listener.accepts:
+		case <-time.After(5 * time.Second):
+			t.Fatal("serve did not reach the maximum accept retry delay")
+		}
+	}
 	done := make(chan struct{})
 	go func() {
-		s.serve(ctx)
+		s.Close()
 		close(done)
 	}()
 	select {
-	case <-listener.accepts:
-	case <-time.After(time.Second):
-		t.Fatal("serve did not attempt Accept")
-	}
-	cancel()
-	select {
 	case <-done:
 	case <-time.After(250 * time.Millisecond):
-		t.Fatal("serve did not stop promptly after cancellation")
+		t.Fatal("Service.Close did not stop the maximum accept retry promptly")
 	}
 }
 
