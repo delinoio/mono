@@ -518,7 +518,12 @@ func TestRunPolicyReturnsSameErrorForPathsOutsidePolicy(t *testing.T) {
 }
 
 func TestRunPolicyAcceptsSymlinkAlias(t *testing.T) {
-	permitted := t.TempDir()
+	// A temporary directory can have a symlinked ancestor. Use the resolved
+	// target to test the path stored in the policy alongside the configured link.
+	permitted, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	root := t.TempDir()
 	configured := filepath.Join(root, "configured")
 	alias := filepath.Join(root, "alias")
@@ -532,10 +537,12 @@ func TestRunPolicyAcceptsSymlinkAlias(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := connect(t, policy).hello()
-	for _, path := range []string{permitted, configured} {
-		c.send(startRun("r", filepath.Join(path, "missing"), "ASK", "x", ""))
-		c.expectError("r", invalidRequest)
+	for id, path := range map[string]string{"resolved": permitted, "configured": configured} {
+		c.send(startRun(id, filepath.Join(path, "missing"), "ASK", "x", ""))
+		c.expectError(id, invalidRequest)
 	}
+	c.send(startRun("outside-alias", filepath.Join(alias, "missing"), "ASK", "x", ""))
+	c.expectError("outside-alias", byoav1.ErrorCode_ERROR_CODE_DIRECTORY_NOT_ALLOWED)
 	c.send(startRun("r", alias, "ASK", "x", ""))
 	if got := c.receive().GetRunEvent(); got.GetStarted() == nil {
 		t.Fatalf("event = %v, want run start", got)
