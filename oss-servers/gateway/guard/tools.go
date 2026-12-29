@@ -3,6 +3,7 @@
 package guard
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -16,18 +17,24 @@ func text(obj map[string]any, field string) string {
 // tool checks one tool against every policy. Aliases are further spellings of
 // the same name and type, so that a policy entry in any spelling applies.
 func (g *inspector) tool(name, kind string, aliases ...string) error {
-	if !identifier.MatchString(name) || !identifier.MatchString(kind) {
+	return g.checkTool(append([]string{name}, aliases...), append([]string{kind}, aliases...), nil)
+}
+
+// checkTool takes the canonical name and type first. A provider can also
+// normalize policy entries that differ from the spellings in the payload.
+func (g *inspector) checkTool(names, kinds []string, canonical func(string) string) error {
+	if !identifier.MatchString(names[0]) || !identifier.MatchString(kinds[0]) {
 		return ErrPayload
 	}
-	names := append([]string{name}, aliases...)
-	kinds := append([]string{kind}, aliases...)
 	for _, spelling := range names {
 		if _, err := g.filter(spelling, true); err != nil {
 			return err
 		}
 	}
 	listed := func(list, spellings []string) bool {
-		return slices.ContainsFunc(spellings, func(v string) bool { return slices.Contains(list, v) })
+		return slices.ContainsFunc(list, func(v string) bool {
+			return slices.Contains(spellings, v) || canonical != nil && canonical(v) == spellings[0]
+		})
 	}
 	for _, p := range g.policies {
 		var rule string
@@ -43,7 +50,7 @@ func (g *inspector) tool(name, kind string, aliases ...string) error {
 		default:
 			continue
 		}
-		g.record(Event{Rule: rule, Tool: name, Outcome: "blocked"})
+		g.record(Event{Rule: rule, Tool: names[0], Outcome: "blocked"})
 		return ErrBlocked
 	}
 	return nil
@@ -74,6 +81,31 @@ func (g *inspector) geminiTool(field string) error {
 	return g.tool(name, name, snake.String())
 }
 
+var anthropicToolVersion = regexp.MustCompile(`^(web_search|web_fetch|code_execution|tool_search_tool_regex|tool_search_tool_bm25)_[0-9]{8}$`)
+
+func anthropicToolIdentity(spelling string) string {
+	switch spelling {
+	case "bash_code_execution", "text_editor_code_execution":
+		return "code_execution"
+	}
+	if match := anthropicToolVersion.FindStringSubmatch(spelling); match != nil {
+		return match[1]
+	}
+	return spelling
+}
+
+func (g *inspector) anthropicTool(identity, name string) error {
+	if name != "" && name != identity {
+		if !identifier.MatchString(name) {
+			return ErrPayload
+		}
+		if _, err := g.filter(name, true); err != nil {
+			return err
+		}
+	}
+	return g.checkTool([]string{identity}, []string{identity}, anthropicToolIdentity)
+}
+
 func (g *inspector) definition(obj map[string]any) error {
 	kind, name := text(obj, "type"), text(obj, "name")
 	if fn, ok := obj["function"].(map[string]any); ok {
@@ -101,6 +133,12 @@ func (g *inspector) definition(obj map[string]any) error {
 		}
 		return nil
 	}
+	if match := anthropicToolVersion.FindStringSubmatch(kind); match != nil {
+		return g.anthropicTool(match[1], name)
+	}
+	if kind == "tool_search_tool_regex" || kind == "tool_search_tool_bm25" {
+		return g.anthropicTool(kind, name)
+	}
 	if name == "" && kind != "function" && kind != "custom" {
 		name = kind
 	}
@@ -110,8 +148,13 @@ func (g *inspector) definition(obj map[string]any) error {
 func (g *inspector) checkTools(obj map[string]any) error {
 	kind := text(obj, "type")
 	switch kind {
-	case "function_call", "tool_use", "server_tool_use":
+	case "function_call", "tool_use":
 		if err := g.tool(text(obj, "name"), "function"); err != nil {
+			return err
+		}
+	case "server_tool_use":
+		name := text(obj, "name")
+		if err := g.anthropicTool(anthropicToolIdentity(name), name); err != nil {
 			return err
 		}
 	case "custom_tool_call":
