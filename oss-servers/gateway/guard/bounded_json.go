@@ -3,7 +3,6 @@
 package guard
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"strconv"
@@ -13,19 +12,40 @@ import (
 
 const jsonReadSize = 4096
 
+type jsonInput interface{ string | []byte }
+
 // boundedJSON decodes request payloads in bounded pieces. A Decoder can check
 // cancellation between reads, but it normalizes an entire string token after
 // reading it. This cursor bounds both the scan and the normalization, and
 // delegates escape decoding to encoding/json on each complete string piece.
 // Use Decoder directly once it can cancel during token normalization.
-type boundedJSON struct {
-	ctx  context.Context
-	body []byte
-	pos  int
+type boundedJSON[B jsonInput] struct {
+	ctx        context.Context
+	body       B
+	pos        int
+	syntaxOnly bool
 }
 
-func decodeBoundedJSON(ctx context.Context, body []byte) (any, error) {
-	d := boundedJSON{ctx: ctx, body: body}
+func decodeBoundedJSON[B jsonInput](ctx context.Context, body B) (any, error) {
+	d := boundedJSON[B]{ctx: ctx, body: body}
+	return d.root()
+}
+
+// validJSONContext validates argument syntax without decoding the document.
+// Match json.Valid here, including its treatment of duplicate keys and depth.
+func validJSONContext(ctx context.Context, text string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if ctx.Done() == nil || len(text) <= jsonReadSize {
+		return json.Valid([]byte(text)), ctx.Err()
+	}
+	d := boundedJSON[string]{ctx: ctx, body: text, syntaxOnly: true}
+	_, err := d.root()
+	return err == nil, ctx.Err()
+}
+
+func (d *boundedJSON[B]) root() (any, error) {
 	value, err := d.value(0)
 	if err != nil {
 		return nil, err
@@ -33,20 +53,20 @@ func decodeBoundedJSON(ctx context.Context, body []byte) (any, error) {
 	if err := d.space(); err != nil {
 		return nil, err
 	}
-	if d.pos != len(body) {
+	if d.pos != len(d.body) {
 		return nil, ErrPayload
 	}
 	return value, nil
 }
 
-func (d *boundedJSON) peek() byte {
+func (d *boundedJSON[B]) peek() byte {
 	if d.pos == len(d.body) {
 		return 0
 	}
 	return d.body[d.pos]
 }
 
-func (d *boundedJSON) take(b byte) bool {
+func (d *boundedJSON[B]) take(b byte) bool {
 	if d.peek() != b {
 		return false
 	}
@@ -54,7 +74,7 @@ func (d *boundedJSON) take(b byte) bool {
 	return true
 }
 
-func (d *boundedJSON) space() error {
+func (d *boundedJSON[B]) space() error {
 	for {
 		if err := d.ctx.Err(); err != nil {
 			return err
@@ -74,14 +94,18 @@ func (d *boundedJSON) space() error {
 	}
 }
 
-func (d *boundedJSON) value(depth int) (any, error) {
+func (d *boundedJSON[B]) value(depth int) (any, error) {
 	if err := d.space(); err != nil {
 		return nil, err
 	}
-	if depth > 128 {
+	if !d.syntaxOnly && depth > 128 {
 		return nil, ErrPayload
 	}
-	switch d.peek() {
+	next := d.peek()
+	if d.syntaxOnly && depth >= 10000 && (next == '{' || next == '[') {
+		return nil, ErrPayload
+	}
+	switch next {
 	case '{':
 		return d.object(depth)
 	case '[':
@@ -99,17 +123,20 @@ func (d *boundedJSON) value(depth int) (any, error) {
 	}
 }
 
-func (d *boundedJSON) literal(word string, value any) (any, error) {
-	if !bytes.HasPrefix(d.body[d.pos:], []byte(word)) {
+func (d *boundedJSON[B]) literal(word string, value any) (any, error) {
+	if len(d.body)-d.pos < len(word) || string(d.body[d.pos:d.pos+len(word)]) != word {
 		return nil, ErrPayload
 	}
 	d.pos += len(word)
 	return value, nil
 }
 
-func (d *boundedJSON) object(depth int) (map[string]any, error) {
+func (d *boundedJSON[B]) object(depth int) (map[string]any, error) {
 	d.pos++
-	obj := make(map[string]any)
+	var obj map[string]any
+	if !d.syntaxOnly {
+		obj = make(map[string]any)
+	}
 	if err := d.space(); err != nil {
 		return nil, err
 	}
@@ -137,7 +164,9 @@ func (d *boundedJSON) object(depth int) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		obj[key] = value
+		if !d.syntaxOnly {
+			obj[key] = value
+		}
 		more, err := d.more('}')
 		if err != nil || !more {
 			return obj, err
@@ -145,9 +174,12 @@ func (d *boundedJSON) object(depth int) (map[string]any, error) {
 	}
 }
 
-func (d *boundedJSON) array(depth int) ([]any, error) {
+func (d *boundedJSON[B]) array(depth int) ([]any, error) {
 	d.pos++
-	items := make([]any, 0)
+	var items []any
+	if !d.syntaxOnly {
+		items = []any{}
+	}
 	if err := d.space(); err != nil {
 		return nil, err
 	}
@@ -159,7 +191,9 @@ func (d *boundedJSON) array(depth int) ([]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, value)
+		if !d.syntaxOnly {
+			items = append(items, value)
+		}
 		more, err := d.more(']')
 		if err != nil || !more {
 			return items, err
@@ -168,7 +202,7 @@ func (d *boundedJSON) array(depth int) ([]any, error) {
 }
 
 // more consumes the closing delimiter or the separator before the next item.
-func (d *boundedJSON) more(end byte) (bool, error) {
+func (d *boundedJSON[B]) more(end byte) (bool, error) {
 	if err := d.space(); err != nil {
 		return false, err
 	}
@@ -181,7 +215,7 @@ func (d *boundedJSON) more(end byte) (bool, error) {
 	return true, d.space()
 }
 
-func (d *boundedJSON) number() (json.Number, error) {
+func (d *boundedJSON[B]) number() (json.Number, error) {
 	start := d.pos
 	d.take('-')
 	if !d.take('0') {
@@ -202,6 +236,9 @@ func (d *boundedJSON) number() (json.Number, error) {
 			return "", err
 		}
 	}
+	if d.syntaxOnly {
+		return "", nil
+	}
 	raw := d.body[start:d.pos]
 	if len(raw) <= jsonReadSize {
 		return json.Number(raw), nil
@@ -212,12 +249,12 @@ func (d *boundedJSON) number() (json.Number, error) {
 		if err := d.ctx.Err(); err != nil {
 			return "", err
 		}
-		value.Write(raw[offset:min(len(raw), offset+jsonReadSize)])
+		value.WriteString(string(raw[offset:min(len(raw), offset+jsonReadSize)]))
 	}
 	return json.Number(value.String()), d.ctx.Err()
 }
 
-func (d *boundedJSON) digits() error {
+func (d *boundedJSON[B]) digits() error {
 	start := d.pos
 	for c := d.peek(); c >= '0' && c <= '9'; c = d.peek() {
 		if d.pos%jsonReadSize == 0 {
@@ -238,7 +275,7 @@ type jsonStringPart struct {
 	escaped bool
 }
 
-func (d *boundedJSON) quoted() (string, error) {
+func (d *boundedJSON[B]) quoted() (string, error) {
 	d.pos++
 	start := d.pos
 	var parts []jsonStringPart
@@ -246,13 +283,16 @@ func (d *boundedJSON) quoted() (string, error) {
 		if err := d.ctx.Err(); err != nil {
 			return "", err
 		}
-		n, escaped, err := scanJSONStringPart(d.body[d.pos:])
+		n, escaped, err := scanJSONStringPart(d.body[d.pos:], !d.syntaxOnly)
 		if err != nil {
 			return "", err
 		}
 		d.pos += n
 		end := d.pos
 		if d.take('"') {
+			if d.syntaxOnly {
+				return "", nil
+			}
 			if len(parts) == 0 {
 				return decodeJSONStringPart(d.body[start:end], escaped)
 			}
@@ -262,7 +302,9 @@ func (d *boundedJSON) quoted() (string, error) {
 		if end == len(d.body) {
 			return "", ErrPayload
 		}
-		parts = append(parts, jsonStringPart{end, escaped})
+		if !d.syntaxOnly {
+			parts = append(parts, jsonStringPart{end, escaped})
+		}
 	}
 
 	// Reserve the raw length once so writing pieces never copies previous
@@ -281,7 +323,7 @@ func (d *boundedJSON) quoted() (string, error) {
 			}
 			value.WriteString(decoded)
 		} else {
-			value.Write(raw)
+			value.WriteString(string(raw))
 		}
 		start = part.end
 	}
@@ -290,7 +332,7 @@ func (d *boundedJSON) quoted() (string, error) {
 
 // scanJSONStringPart stops at a closing quote or a piece boundary. It keeps
 // UTF-8 runes, escapes and surrogate pairs within a piece.
-func scanJSONStringPart(body []byte) (int, bool, error) {
+func scanJSONStringPart[B jsonInput](body B, validateUTF8 bool) (int, bool, error) {
 	limit := min(jsonReadSize, len(body))
 	escaped := false
 	pos := 0
@@ -310,8 +352,8 @@ func scanJSONStringPart(body []byte) (int, bool, error) {
 		case b < utf8.RuneSelf:
 			pos++
 		default:
-			r, n := utf8.DecodeRune(body[pos:])
-			if r == utf8.RuneError && n == 1 {
+			r, n := utf8.DecodeRuneInString(string(body[pos:min(len(body), pos+utf8.UTFMax)]))
+			if validateUTF8 && r == utf8.RuneError && n == 1 {
 				return 0, false, ErrPayload
 			}
 			pos += n
@@ -320,20 +362,27 @@ func scanJSONStringPart(body []byte) (int, bool, error) {
 	return pos, escaped, nil
 }
 
-func jsonEscapeWidth(raw []byte, remaining int) int {
+func jsonEscapeWidth[B jsonInput](raw B, remaining int) int {
 	if len(raw) < 2 {
 		return 0
 	}
-	if raw[1] != 'u' {
+	switch raw[1] {
+	case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
 		return 2
+	case 'u':
+	default:
+		return 0
 	}
 	if len(raw) < 6 {
 		return 0
 	}
-	if remaining <= 6 && len(raw) >= 12 && raw[6] == '\\' && raw[7] == 'u' {
-		high, hiErr := strconv.ParseUint(string(raw[2:6]), 16, 16)
+	high, err := strconv.ParseUint(string(raw[2:6]), 16, 16)
+	if err != nil {
+		return 0
+	}
+	if remaining <= 6 && high >= 0xd800 && high <= 0xdbff && len(raw) >= 12 && raw[6] == '\\' && raw[7] == 'u' {
 		low, loErr := strconv.ParseUint(string(raw[8:12]), 16, 16)
-		if hiErr == nil && loErr == nil && high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff {
+		if loErr == nil && low >= 0xdc00 && low <= 0xdfff {
 			return 12
 		}
 	}
@@ -342,13 +391,13 @@ func jsonEscapeWidth(raw []byte, remaining int) int {
 
 // Use the standard library to validate escapes and replace unpaired
 // surrogates in one small piece. The scanner handles raw UTF-8 and controls.
-func decodeJSONStringPart(body []byte, escaped bool) (string, error) {
+func decodeJSONStringPart[B jsonInput](body B, escaped bool) (string, error) {
 	if !escaped {
 		return string(body), nil
 	}
 	quoted := make([]byte, 0, len(body)+2)
 	quoted = append(quoted, '"')
-	quoted = append(quoted, body...)
+	quoted = append(quoted, []byte(body)...)
 	quoted = append(quoted, '"')
 	var value string
 	if err := json.Unmarshal(quoted, &value); err != nil {

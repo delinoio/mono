@@ -3,6 +3,7 @@
 package guard
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -47,6 +48,36 @@ func argumentForms(t *testing.T, arguments string) map[string]string {
 		"anthropic stream": `data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t","name":"send","input":{}}}` + "\n\n" + stream(func(s string) any {
 			return map[string]any{"type": "content_block_delta", "index": 1, "delta": map[string]any{"type": "input_json_delta", "partial_json": s}}
 		}),
+	}
+}
+
+func TestRequestContextPreservesNestedToolArgumentViews(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	large := strings.Repeat("a", jsonReadSize+5)
+	arguments := ` { "long" : "` + large + `\u000anested-secret", "id" : 123456 } `
+	rules := Policy{Rules: []Rule{{ID: "secret", Pattern: `nested-secret`, Action: Mask}}}
+	for form, payload := range argumentForms(t, arguments) {
+		if form != "chat history" && form != "anthropic history" && form != "gemini snake case" {
+			continue
+		}
+		want, events, err := Request([]byte(payload), rules)
+		if err != nil || !slices.Equal(events, []Event{{Rule: "secret", Outcome: "masked"}}) {
+			t.Fatalf("%s: standard inspection events %v, error %v", form, events, err)
+		}
+		got, gotEvents, err := RequestContext(ctx, []byte(payload), rules)
+		if err != nil || !slices.Equal(gotEvents, events) || !slices.Equal(got, want) {
+			t.Errorf("%s: cancellable inspection returned %d bytes, want %d, events %v, error %v", form, len(got), len(want), gotEvents, err)
+		}
+	}
+	quoted, err := json.Marshal(arguments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compact := Policy{Rules: []Rule{{ID: "compact", Pattern: `"id":123456`, Action: Block}}}
+	if out, events, err := RequestContext(ctx, []byte(`{"arguments":`+string(quoted)+`}`), compact); !errors.Is(err, ErrBlocked) || out != nil || len(events) != 1 {
+		t.Errorf("compact view returned %d bytes, events %v, error %v", len(out), events, err)
 	}
 }
 

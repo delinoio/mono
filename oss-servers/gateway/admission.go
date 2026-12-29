@@ -125,7 +125,16 @@ func (g *gateway) inspectAdmission(ctx context.Context, op *call, policies []gua
 	defer cancel()
 	return g.guardWork.run(ctx, func() {
 		if op.inspection == nil {
-			op.guardBodyDigest = sha256.Sum256(op.original.Body)
+			digest := sha256.New()
+			body := op.original.Body
+			const chunk = 64 << 10
+			for start := 0; start < len(body); start += chunk {
+				if ctx.Err() != nil {
+					return
+				}
+				digest.Write(body[start:min(len(body), start+chunk)])
+			}
+			copy(op.guardBodyDigest[:], digest.Sum(nil))
 		}
 		inspect := g.inspectRequest
 		if inspect == nil {

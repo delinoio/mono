@@ -135,7 +135,9 @@ func (g *inspector) record(event Event) {
 }
 
 func (g *inspector) filter(text string, protected bool) (string, error) {
-	out, masked, err := g.redact(text, protected, slices.Values([]view{{text: text}}))
+	out, masked, err := g.redact(text, protected, func(yield func(view, error) bool) {
+		yield(view{text: text}, nil)
+	})
 	if err != nil {
 		return "", err
 	}
@@ -149,7 +151,7 @@ func (g *inspector) filter(text string, protected bool) (string, error) {
 // with the matches of the mask rules hidden, and the IDs of those rules. A
 // block rule, or any rule over protected text, denies release and records that
 // event.
-func (g *inspector) redact(release string, protected bool, views iter.Seq[view]) (string, []string, error) {
+func (g *inspector) redact(release string, protected bool, views iter.Seq2[view, error]) (string, []string, error) {
 	// Check all blocking rules on the original so an earlier mask cannot hide
 	// content that a more restrictive policy would have denied. Compute the
 	// union of redactions on the original too. A partial redaction must never
@@ -158,7 +160,10 @@ func (g *inspector) redact(release string, protected bool, views iter.Seq[view])
 	blocker, tooDense := len(g.rules), false
 	matched := make([]bool, len(g.rules))
 	var hide []bool
-	for v := range views {
+	for v, err := range views {
+		if err != nil {
+			return "", nil, err
+		}
 		for i := range g.rules {
 			rule := &g.rules[i]
 			if err := g.ctx.Err(); err != nil {
@@ -228,6 +233,25 @@ func (g *inspector) redact(release string, protected bool, views iter.Seq[view])
 		}
 	}
 	var out strings.Builder
+	if g.ctx.Done() != nil {
+		// Reserve the masked length so the checked writes do not copy earlier
+		// output while growing the buffer.
+		size := len(release)
+		for pos, hidden := range hide {
+			if pos%jsonReadSize == 0 {
+				if err := g.ctx.Err(); err != nil {
+					return "", nil, err
+				}
+			}
+			if hidden {
+				size--
+				if pos == 0 || !hide[pos-1] {
+					size += len("[REDACTED]")
+				}
+			}
+		}
+		out.Grow(size)
+	}
 	for pos, hidden := range hide {
 		if pos%4096 == 0 {
 			if err := g.ctx.Err(); err != nil {
@@ -253,17 +277,32 @@ func (g *inspector) redact(release string, protected bool, views iter.Seq[view])
 // for example one with duplicate keys, so block every mask over such a
 // document. Text that is not a JSON document keeps plain text masking.
 func (g *inspector) filterJSON(text string) (string, error) {
-	if !json.Valid([]byte(text)) {
+	valid, err := validJSONContext(g.ctx, text)
+	if err != nil {
+		return "", err
+	}
+	if !valid {
 		return g.filter(text, false)
 	}
-	literal := literalJSON(text)
-	value, masked, err := g.redact(literal, false, documentViews(literal))
+	literal, err := literalJSON(g.ctx, text)
+	if err != nil {
+		return "", err
+	}
+	value, masked, err := g.redact(literal, false, documentViews(g.ctx, literal))
 	if err != nil {
 		return "", err
 	}
 	outcome := "masked"
-	if value != literal {
-		if _, err := decodeContext(g.ctx, []byte(value)); err != nil {
+	changed := false
+	if len(masked) > 0 {
+		order, err := compareJSONText(g.ctx, value, literal)
+		if err != nil {
+			return "", err
+		}
+		changed = order != 0
+	}
+	if changed {
+		if _, err := decodeJSONText(g.ctx, value); err != nil {
 			if err := g.ctx.Err(); err != nil {
 				return "", err
 			}
@@ -276,7 +315,7 @@ func (g *inspector) filterJSON(text string) (string, error) {
 	switch {
 	case outcome == "blocked":
 		return "", ErrBlocked
-	case value == literal:
+	case !changed:
 		return text, nil
 	}
 	return value, nil
@@ -286,19 +325,31 @@ func (g *inspector) filterJSON(text string) (string, error) {
 // JSON permits it. Quotes, backslashes and control characters keep their short
 // escapes and unpaired surrogates keep their \u escapes, so the document
 // decodes to the same value.
-func literalJSON(text string) string {
-	if !strings.Contains(text, `\u`) && !strings.Contains(text, `\/`) {
-		return text
-	}
+func literalJSON(ctx context.Context, text string) (string, error) {
 	var out strings.Builder
-	out.Grow(len(text))
+	start := 0
 	// A valid document has a backslash only at the start of a complete escape
 	// inside a string.
 	for i := 0; i < len(text); {
-		if text[i] != '\\' {
-			out.WriteByte(text[i])
-			i++
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		end := min(len(text), i+jsonReadSize)
+		offset := strings.IndexByte(text[i:end], '\\')
+		if offset < 0 {
+			i = end
 			continue
+		}
+		i += offset
+		if text[i+1] != '/' && text[i+1] != 'u' {
+			i += 2
+			continue
+		}
+		if out.Cap() == 0 {
+			out.Grow(len(text))
+		}
+		if err := writeJSONText(ctx, &out, text[start:i]); err != nil {
+			return "", err
 		}
 		switch text[i+1] {
 		case '/':
@@ -333,12 +384,26 @@ func literalJSON(text string) string {
 				out.WriteRune(r)
 			}
 			i += size
-		default:
-			out.WriteString(text[i : i+2])
-			i += 2
 		}
+		start = i
 	}
-	return out.String()
+	if start == 0 {
+		return text, ctx.Err()
+	}
+	if err := writeJSONText(ctx, &out, text[start:]); err != nil {
+		return "", err
+	}
+	return out.String(), ctx.Err()
+}
+
+func writeJSONText(ctx context.Context, out *strings.Builder, text string) error {
+	for i := 0; i < len(text); i += jsonReadSize {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		out.WriteString(text[i:min(len(text), i+jsonReadSize)])
+	}
+	return nil
 }
 
 // escapedRune reads the \uXXXX escape at the start of a valid JSON string part.
@@ -407,7 +472,15 @@ func payload(ctx context.Context, body []byte, kind payloadKind, policies []Poli
 		return nil, g.events, err
 	}
 	if len(g.events) > 0 {
-		body, err = json.Marshal(obj)
+		if ctx.Done() != nil && len(body) > jsonReadSize {
+			output, encodeErr := encodeJSONContext(ctx, obj, true)
+			if encodeErr != nil {
+				return nil, nil, encodeErr
+			}
+			body, err = output.bytes()
+		} else {
+			body, err = json.Marshal(obj)
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
@@ -443,6 +516,13 @@ func ResponseInputItems(body []byte, policies ...Policy) ([]byte, []Event, error
 // value of a duplicate field must not observe an unchecked tool or text.
 func decode(body []byte) (any, error) {
 	return decodeContext(context.Background(), body)
+}
+
+func decodeJSONText(ctx context.Context, text string) (any, error) {
+	if ctx.Done() != nil && len(text) > jsonReadSize {
+		return decodeBoundedJSON(ctx, text)
+	}
+	return decodeContext(ctx, []byte(text))
 }
 
 func decodeContext(ctx context.Context, body []byte) (any, error) {

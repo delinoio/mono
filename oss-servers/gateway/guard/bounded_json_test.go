@@ -4,6 +4,7 @@ package guard
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -34,6 +35,26 @@ func TestBoundedJSONMatchesGuardDecoder(t *testing.T) {
 		got, err := decodeBoundedJSON(ctx, []byte(input))
 		if !errors.Is(err, wantErr) || !reflect.DeepEqual(got, want) {
 			t.Errorf("case %d (%d bytes): bounded value %T, error %v, standard value %T, error %v", i, len(input), got, err, want, wantErr)
+		}
+	}
+}
+
+func TestNestedJSONValidationMatchesStandardLibrary(t *testing.T) {
+	t.Parallel()
+	padding := strings.Repeat(" ", jsonReadSize)
+	cases := []string{
+		`{"a":1,"a":2}`, `{"a":"\uD800\uDD00"}`, "[\"\xff\"]", `[-1e+5,false,null]`,
+		`{"a":"\u+001"}`, `{"a":1,}`, `01`, `-4E-`, `[]false`, `"\'"`,
+		strings.Repeat("[", 10000) + "null" + strings.Repeat("]", 10000),
+		strings.Repeat("[", 10001) + strings.Repeat("]", 10001),
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	for i, text := range cases {
+		text = padding + text
+		valid, err := validJSONContext(ctx, text)
+		if err != nil || valid != json.Valid([]byte(text)) {
+			t.Errorf("case %d: syntax validity %t, error %v", i, valid, err)
 		}
 	}
 }

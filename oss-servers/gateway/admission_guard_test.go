@@ -91,6 +91,47 @@ func TestAdmissionGuardStopsAtDeadline(t *testing.T) {
 	})
 }
 
+type cancelDuringInspection struct {
+	context.Context
+	cancel    context.CancelFunc
+	remaining int
+}
+
+func (ctx *cancelDuringInspection) Err() error {
+	ctx.remaining--
+	if ctx.remaining == 0 {
+		ctx.cancel()
+	}
+	return ctx.Context.Err()
+}
+
+func TestAdmissionGuardReleasesSlotAfterNestedJSONCancellation(t *testing.T) {
+	t.Parallel()
+	arguments := ` { "message" : "` + strings.Repeat("a", 128<<10) + `\u0062" } `
+	body, err := json.Marshal(map[string]string{"arguments": arguments})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	g := gateway{inspectRequest: func(ctx context.Context, q native.Request, policies []guard.Policy) ([]byte, []guard.Event, error) {
+		return guardRequest(&cancelDuringInspection{Context: ctx, cancel: cancel, remaining: 100}, q, policies)
+	}}
+	policies := []guard.Policy{{Rules: []guard.Rule{{ID: "block", Pattern: `^private$`, Action: guard.Block}}}}
+	op := call{original: native.Request{Body: body}, deadline: time.Now().Add(time.Minute)}
+	if err := g.inspectAdmission(ctx, &op, policies); !errors.Is(err, context.Canceled) {
+		t.Fatalf("nested inspection returned %v, want cancellation", err)
+	}
+	if len(g.guardWork.running) != 0 || len(g.guardWork.admitted) != 0 {
+		t.Fatal("nested inspection kept its slot after cancellation")
+	}
+	g.inspectRequest = nil
+	next := call{original: native.Request{Body: []byte(guardedChat)}, deadline: time.Now().Add(time.Minute)}
+	if err := g.inspectAdmission(t.Context(), &next, policies); err != nil || next.inspection == nil || next.inspection.err != nil {
+		t.Fatalf("next inspection could not use the released slot: %v", err)
+	}
+}
+
 func TestAdmissionGuardRechecksPolicyOutsideWriteLock(t *testing.T) {
 	t.Parallel()
 	p := newAccountPool(t, "first")

@@ -29,10 +29,10 @@ func TestRedactStopsMatchingOnCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.ctx = ctx
-	views := func(yield func(view) bool) {
-		if yield(view{text: "public"}) {
+	views := func(yield func(view, error) bool) {
+		if yield(view{text: "public"}, nil) {
 			cancel()
-			yield(view{text: "private"})
+			yield(view{text: "private"}, nil)
 		}
 	}
 	if _, _, err := g.redact("public", false, views); !errors.Is(err, context.Canceled) || len(g.events) != 0 {
@@ -95,8 +95,60 @@ func TestDecodeCancelsWhileUnquotingLargeJSONString(t *testing.T) {
 	// There are five scanned pieces. Cancel while normalizing the second.
 	stop := &cancelAfterChecks{Context: ctx, cancel: cancel, remaining: 7}
 	body := []byte(`"` + strings.Repeat(`\n`, 2*jsonReadSize+1) + `"`)
-	d := boundedJSON{ctx: stop, body: body}
+	d := boundedJSON[[]byte]{ctx: stop, body: body}
 	if value, err := d.quoted(); !errors.Is(err, context.Canceled) || value != "" {
 		t.Errorf("cancelled unquoting returned %d bytes, error %v", len(value), err)
+	}
+}
+
+func TestNestedJSONInspectionChecksCancellation(t *testing.T) {
+	t.Parallel()
+	text := `{"message": "` + strings.Repeat(`text\/`, 32<<10) + `"}`
+	for _, form := range []string{"encoded", "object"} {
+		t.Run(form, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			g := inspector{ctx: &cancelAfterChecks{Context: ctx, cancel: cancel, remaining: 16}}
+			var err error
+			if form == "encoded" {
+				_, err = g.filterJSON(text)
+			} else {
+				_, err = g.filterArguments(map[string]any{"message": text})
+			}
+			if !errors.Is(err, context.Canceled) || len(g.events) != 0 {
+				t.Errorf("cancelled nested inspection returned events %v, error %v", g.events, err)
+			}
+		})
+	}
+}
+
+func TestDocumentViewsStopAfterFirstViewCancellation(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	doc := ` { "message" : "` + strings.Repeat(`text\n`, 32<<10) + `" } `
+	views := 0
+	for value, err := range documentViews(ctx, doc) {
+		if errors.Is(err, context.Canceled) && views == 1 {
+			return
+		}
+		if err != nil || views != 0 || value.text != doc {
+			t.Fatalf("unexpected view %d with %d bytes, error %v", views, len(value.text), err)
+		}
+		views++
+		cancel()
+	}
+	t.Fatal("document views did not report cancellation")
+}
+
+func TestNestedJSONNormalizationChecksCancellation(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stop := &cancelAfterChecks{Context: ctx, cancel: cancel, remaining: 16}
+	doc := `{"message":"` + strings.Repeat("a", 64<<10) + `\u0062"}`
+	if value, err := literalJSON(stop, doc); !errors.Is(err, context.Canceled) || value != "" {
+		t.Errorf("cancelled normalization returned %d bytes, error %v", len(value), err)
 	}
 }

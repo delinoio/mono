@@ -4,10 +4,10 @@ package guard
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"iter"
 	"strings"
-	"unicode/utf8"
 )
 
 // view is a text that the rules match. A match is redacted in the released
@@ -17,16 +17,36 @@ type view struct {
 	// offset is the position of text in the released text when at is nil.
 	offset int
 	// at gives the released range of each byte of a text with another spelling.
-	at []span
+	at spanTable
 }
 
 type span struct{ start, end int32 }
+
+// Keep position maps in pages so a large argument never allocates its entire
+// map between cancellation checks.
+type spanTable [][]span
+
+func (table *spanTable) add(from, to int) {
+	last := len(*table) - 1
+	if last < 0 {
+		*table = append(*table, make([]span, 0, 8))
+		last = 0
+	} else if len((*table)[last]) == jsonReadSize {
+		*table = append(*table, make([]span, 0, jsonReadSize))
+		last++
+	}
+	(*table)[last] = append((*table)[last], span{int32(from), int32(to)})
+}
+
+func (table spanTable) get(index int) span {
+	return table[index/jsonReadSize][index%jsonReadSize]
+}
 
 func (v view) cover(from, to int) (int, int) {
 	if v.at == nil {
 		return v.offset + from, v.offset + to
 	}
-	return int(v.at[from].start), int(v.at[to-1].end)
+	return int(v.at.get(from).start), int(v.at.get(to - 1).end)
 }
 
 // documentViews yields the texts that the rules match in a valid JSON document:
@@ -34,77 +54,139 @@ func (v view) cover(from, to int) (int, int) {
 // and other literal in it. A string is matched with its characters unescaped. A
 // decision about one key or value therefore does not depend on the text around
 // it, and a pattern that spans several of them still applies.
-func documentViews(doc string) iter.Seq[view] {
-	return func(yield func(view) bool) {
-		if !yield(view{text: doc}) {
+func documentViews(ctx context.Context, doc string) iter.Seq2[view, error] {
+	return func(yield func(view, error) bool) {
+		if !yield(view{text: doc}, nil) {
 			return
 		}
-		var compact bytes.Buffer
-		spaced := json.Compact(&compact, []byte(doc)) == nil && compact.Len() < len(doc)
-		var at []span
-		if spaced {
-			at = make([]span, 0, compact.Len())
-			compact.Reset()
-		}
-		keep := func(from, to int) {
-			if !spaced {
-				return
-			}
-			compact.WriteString(doc[from:to])
-			for i := from; i < to; i++ {
-				at = append(at, span{int32(i), int32(i + 1)})
-			}
-		}
-		for i := 0; i < len(doc); {
-			switch doc[i] {
-			case ' ', '\t', '\r', '\n':
-				i++
+		compactLen := 0
+		done, err := scanDocument(ctx, doc, func(from, to int, escaped bool) bool {
+			compactLen += to - from
+			switch doc[from] {
 			case '{', '}', '[', ']', ':', ',':
-				keep(i, i+1)
-				i++
+				return true
 			case '"':
-				end := i + 1
-				for doc[end] != '"' {
-					if doc[end] == '\\' {
-						end++
-					}
-					end++
-				}
-				if !yield(stringView(doc, i+1, end)) {
-					return
-				}
-				keep(i, end+1)
-				i = end + 1
+				v, err := stringView(ctx, doc, from+1, to-1, escaped)
+				return yield(v, err) && err == nil
 			default:
-				end := i + 1
-				for end < len(doc) && !strings.ContainsRune(" \t\r\n{}[]:,", rune(doc[end])) {
-					end++
-				}
-				if !yield(view{text: doc[i:end], offset: i}) {
-					return
-				}
-				keep(i, end)
-				i = end
+				return yield(view{text: doc[from:to], offset: from}, nil)
 			}
+		})
+		if err != nil {
+			yield(view{}, err)
+			return
 		}
-		if spaced {
-			yield(view{text: compact.String(), at: at})
+		if !done || compactLen == len(doc) {
+			return
 		}
+		if err := ctx.Err(); err != nil {
+			yield(view{}, err)
+			return
+		}
+		var compact strings.Builder
+		compact.Grow(compactLen)
+		var at spanTable
+		var copyErr error
+		_, err = scanDocument(ctx, doc, func(from, to int, _ bool) bool {
+			for start := from; start < to; start += jsonReadSize {
+				if copyErr = ctx.Err(); copyErr != nil {
+					return false
+				}
+				end := min(to, start+jsonReadSize)
+				compact.WriteString(doc[start:end])
+				for i := start; i < end; i++ {
+					at.add(i, i+1)
+				}
+			}
+			return true
+		})
+		if err == nil {
+			err = copyErr
+		}
+		if err != nil {
+			yield(view{}, err)
+			return
+		}
+		yield(view{text: compact.String(), at: at}, nil)
 	}
 }
 
-// stringView is the value of the JSON string part doc[start:end].
-func stringView(doc string, start, end int) view {
-	raw := doc[start:end]
-	if !strings.Contains(raw, `\`) {
-		return view{text: raw, offset: start}
+// scanDocument visits the non-space tokens of a validated JSON document in
+// source order. A false result from visit ends the scan.
+func scanDocument(ctx context.Context, doc string, visit func(from, to int, escaped bool) bool) (bool, error) {
+	nextCheck := 0
+	for i := 0; i < len(doc); {
+		if i >= nextCheck {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			nextCheck = i + jsonReadSize
+		}
+		start := i
+		c := doc[i]
+		i++
+		escaped := false
+		switch c {
+		case ' ', '\t', '\r', '\n':
+			continue
+		case '{', '}', '[', ']', ':', ',':
+		case '"':
+			for i < len(doc) && doc[i] != '"' {
+				if err := ctx.Err(); err != nil {
+					return false, err
+				}
+				n, partEscaped, err := scanJSONStringPart(doc[i:], false)
+				if err != nil {
+					return false, err
+				}
+				i += n
+				escaped = escaped || partEscaped
+			}
+			if i == len(doc) {
+				return false, ErrPayload
+			}
+			i++
+		default:
+			for i < len(doc) && strings.IndexByte(" \t\r\n{}[]:,", doc[i]) < 0 {
+				if i >= nextCheck {
+					if err := ctx.Err(); err != nil {
+						return false, err
+					}
+					nextCheck = i + jsonReadSize
+				}
+				i++
+			}
+		}
+		if !visit(start, i, escaped) {
+			return false, nil
+		}
 	}
-	value := make([]byte, 0, len(raw))
-	at := make([]span, 0, len(raw))
+	return true, ctx.Err()
+}
+
+// stringView is the value of the JSON string part doc[start:end].
+func stringView(ctx context.Context, doc string, start, end int, escaped bool) (view, error) {
+	raw := doc[start:end]
+	if err := ctx.Err(); err != nil {
+		return view{}, err
+	}
+	if !escaped {
+		return view{text: raw, offset: start}, nil
+	}
+	var value strings.Builder
+	value.Grow(len(raw))
+	var at spanTable
+	nextCheck := start
 	for i := start; i < end; {
+		if i >= nextCheck {
+			if err := ctx.Err(); err != nil {
+				return view{}, err
+			}
+			nextCheck = i + jsonReadSize
+		}
 		if doc[i] != '\\' {
-			value = append(value, doc[i])
-			at = append(at, span{int32(i), int32(i + 1)})
+			value.WriteByte(doc[i])
+			at.add(i, i+1)
 			i++
 			continue
 		}
@@ -125,14 +207,13 @@ func stringView(doc string, start, end int) view {
 			// remains is unpaired and reads as the replacement character.
 			r, size = escapedRune(doc[i:]), 6
 		}
-		before := len(value)
-		value = utf8.AppendRune(value, r)
-		for range len(value) - before {
-			at = append(at, span{int32(i), int32(i + size)})
+		n, _ := value.WriteRune(r)
+		for range n {
+			at.add(i, i+size)
 		}
 		i += size
 	}
-	return view{text: string(value), at: at}
+	return view{text: value.String(), at: at}, ctx.Err()
 }
 
 // holdsArguments reports whether the value of the field key of obj is the
@@ -159,20 +240,38 @@ func holdsArguments(envelope string, obj map[string]any, key string) bool {
 // value instead of an encoded document. It inspects them as the compact
 // document, so that both forms get the same decision.
 func (g *inspector) filterArguments(value any) (any, error) {
-	var encoded bytes.Buffer
-	encoder := json.NewEncoder(&encoded)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return nil, ErrPayload
+	doc, err := g.argumentText(value)
+	if err != nil {
+		return nil, err
 	}
-	doc := strings.TrimSuffix(encoded.String(), "\n")
 	filtered, err := g.filterJSON(doc)
 	if err != nil {
 		return nil, err
 	}
+	order, err := compareJSONText(g.ctx, filtered, doc)
+	if err != nil {
+		return nil, err
+	}
 	// An unchanged value keeps the object of the payload.
-	if filtered == doc {
+	if order == 0 {
 		return value, nil
 	}
-	return decodeContext(g.ctx, []byte(filtered))
+	return decodeJSONText(g.ctx, filtered)
+}
+
+func (g *inspector) argumentText(value any) (string, error) {
+	if g.ctx.Done() != nil {
+		output, err := encodeJSONContext(g.ctx, value, false)
+		if err != nil {
+			return "", err
+		}
+		return output.text()
+	}
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return "", ErrPayload
+	}
+	return strings.TrimSuffix(encoded.String(), "\n"), nil
 }
