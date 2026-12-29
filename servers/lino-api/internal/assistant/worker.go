@@ -27,6 +27,23 @@ type Worker struct {
 	Now        func() time.Time
 }
 
+type turnFailure struct {
+	id    string
+	cause error
+}
+
+func (e *turnFailure) Error() string { return e.cause.Error() }
+
+func (e *turnFailure) Unwrap() error { return e.cause }
+
+// FailedTurnID returns the turn associated with a failed tick transition.
+func FailedTurnID(err error) string {
+	if failure, ok := errors.AsType[*turnFailure](err); ok {
+		return failure.id
+	}
+	return ""
+}
+
 func (w *Worker) now() time.Time {
 	if w.Now != nil {
 		return w.Now().UTC()
@@ -69,7 +86,7 @@ func (w *Worker) Tick(ctx context.Context, owner string) error {
 			for _, v := range ready {
 				if current := s.find(v.ID); current != nil {
 					if err := s.blocked(now, current, "Model access is temporarily unavailable.", now.Add(retryInterval)); err != nil {
-						return err
+						return &turnFailure{id: v.ID, cause: err}
 					}
 				}
 			}
@@ -86,7 +103,7 @@ func (w *Worker) Tick(ctx context.Context, owner string) error {
 	for _, v := range ready {
 		group.Go(func() {
 			if err := w.advance(ctx, c, v); err != nil {
-				failures <- err
+				failures <- &turnFailure{id: v.ID, cause: err}
 			}
 		})
 	}
@@ -108,6 +125,9 @@ func (w *Worker) Tick(ctx context.Context, owner string) error {
 				}
 				return nil
 			}); updateErr != nil {
+				if item.RequestID != "" {
+					updateErr = &turnFailure{id: item.RequestID, cause: updateErr}
+				}
 				failures <- updateErr
 			}
 		})

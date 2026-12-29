@@ -64,6 +64,8 @@ Each authentication rejection records `auth_rejected` with the RPC procedure, AP
 
 Internal RPC failures and RPC deadlines record `lino_rpc_failed` with the procedure and one of `database`, `deadline`, `state_decode` or `other`. Invalid input and client cancellation return their Connect errors without this event. The `database` class includes failures reading a PostgreSQL connection. A PostgreSQL failure can also include its SQLSTATE code. Clients receive the existing Connect error codes and messages.
 
+The background worker records `stage` as `claim`, `tick` or `release`, with an `error_class` of `database`, `connect`, `deadline`, `canceled`, `state_decode` or `other`. It includes a valid PostgreSQL `sqlstate` or a `connect_code` when available. Tick and release failure records include the lease ID. A failed turn transition includes its turn ID when known.
+
 ## Build and Test
 
 Run `scripts/protos.sh check`, `go test ./servers/lino-api/...` and `pnpm --filter @servers/lino-api build`. Set `LINO_TEST_DATABASE_URL` to an isolated Postgres administrator URL for database tests. Run locally with `pnpm --filter @servers/lino-api dev`. The launcher skips startup without a database. The development listener defaults to `127.0.0.1:18900`. Only development permits loopback HTTP for Logto and SandCrew. Deployment builds a static Linux executable and includes its license notices in the container. The production listener defaults to `:8080`, with HTTP/1.1 and h2c. The native desktop supplies the token directly, so the service needs no browser CORS grant.
