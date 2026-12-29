@@ -96,11 +96,28 @@ func anthropicToolIdentity(spelling string) string {
 	return spelling
 }
 
-func (g *inspector) anthropicTool(identity, name string) error {
+var openAIWebSearchVersion = regexp.MustCompile(`^web_search(_preview)?_[0-9]{4}_[0-9]{2}_[0-9]{2}$`)
+
+// openAIToolIdentity returns the call identity for supported OpenAI built-in
+// tool types and selectors. An empty result leaves other types alone.
+func openAIToolIdentity(spelling string) string {
+	switch spelling {
+	case "web_search", "web_search_preview":
+		return "web_search"
+	case "computer", "computer_use", "computer_use_preview":
+		return "computer"
+	}
+	if openAIWebSearchVersion.MatchString(spelling) {
+		return "web_search"
+	}
+	return ""
+}
+
+func (g *inspector) builtinTool(identity, name string, canonical func(string) string) error {
 	if !identifier.MatchString(name) {
 		return ErrPayload
 	}
-	return g.checkTool([]string{identity}, []string{identity}, []string{name}, anthropicToolIdentity)
+	return g.checkTool([]string{identity}, []string{identity}, []string{name}, canonical)
 }
 
 func (g *inspector) definition(obj map[string]any) error {
@@ -134,10 +151,13 @@ func (g *inspector) definition(obj map[string]any) error {
 		name = kind
 	}
 	if match := anthropicToolVersion.FindStringSubmatch(kind); match != nil {
-		return g.anthropicTool(match[1], name)
+		return g.builtinTool(match[1], name, anthropicToolIdentity)
 	}
 	if kind == "tool_search_tool_regex" || kind == "tool_search_tool_bm25" {
-		return g.anthropicTool(kind, name)
+		return g.builtinTool(kind, name, anthropicToolIdentity)
+	}
+	if identity := openAIToolIdentity(kind); identity != "" {
+		return g.builtinTool(identity, name, openAIToolIdentity)
 	}
 	return g.tool(name, kind)
 }
@@ -151,7 +171,7 @@ func (g *inspector) checkTools(obj map[string]any) error {
 		}
 	case "server_tool_use":
 		name := text(obj, "name")
-		if err := g.anthropicTool(anthropicToolIdentity(name), name); err != nil {
+		if err := g.builtinTool(anthropicToolIdentity(name), name, anthropicToolIdentity); err != nil {
 			return err
 		}
 	case "custom_tool_call":
@@ -175,7 +195,11 @@ func (g *inspector) checkTools(obj map[string]any) error {
 			if name == "" {
 				name = typ
 			}
-			if err := g.tool(name, typ); err != nil {
+			if identity := openAIToolIdentity(typ); identity != "" {
+				if err := g.builtinTool(identity, name, openAIToolIdentity); err != nil {
+					return err
+				}
+			} else if err := g.tool(name, typ); err != nil {
 				return err
 			}
 		}
@@ -211,6 +235,18 @@ func (g *inspector) checkTools(obj map[string]any) error {
 				switch text(tool, "type") {
 				case "auto", "any", "none":
 					continue
+				case "allowed_tools":
+					// Responses carries the list directly. Chat Completions
+					// nests it under allowed_tools. The envelope walk checks
+					// the entries in both shapes.
+					choice := tool
+					if nested, ok := tool["allowed_tools"].(map[string]any); ok {
+						choice = nested
+					}
+					if _, ok := choice["tools"].([]any); !ok {
+						return ErrPayload
+					}
+					continue
 				case "tool":
 					if err := g.tool(text(tool, "name"), "function"); err != nil {
 						return err
@@ -229,7 +265,7 @@ func (g *inspector) checkTools(obj map[string]any) error {
 			// Chat Completions enables the web search of the provider with this
 			// option instead of a tool list entry, even when it is empty. It
 			// has the same identity as the web_search built-in tool.
-			if err := g.tool("web_search", "web_search"); err != nil {
+			if err := g.builtinTool("web_search", "web_search", openAIToolIdentity); err != nil {
 				return err
 			}
 		}

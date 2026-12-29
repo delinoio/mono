@@ -21,6 +21,7 @@ import (
 	"github.com/delinoio/mono/oss-servers/gateway/ledger"
 	"github.com/delinoio/mono/oss-servers/gateway/metering"
 	"github.com/delinoio/mono/oss-servers/gateway/native"
+	"github.com/delinoio/mono/oss-servers/gateway/plans"
 	"github.com/delinoio/mono/oss-servers/gateway/routing"
 	"github.com/delinoio/mono/oss-servers/gateway/schema"
 )
@@ -1218,6 +1219,78 @@ func TestSimulateExplainsThePool(t *testing.T) {
 	raw, _ := json.Marshal(run(his.KeyID))
 	if strings.Contains(string(raw), `"a"`) || !strings.Contains(string(raw), reasonPoolOwner) {
 		t.Fatal("the simulation disclosed the accounts of another person", string(raw))
+	}
+}
+
+func TestRoutePreviewHidesAnotherPersonsPlanWindows(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	for _, name := range []string{"spent", "unknown", "available"} {
+		p.account(p.alice, name)
+	}
+	p.must(p.alice, "pool.set", pool{Name: "mine", Members: members("spent", "unknown", "available")})
+	p.alias(route{Pool: "mine", Model: "m"})
+	key := p.issue(p.alice, "")
+	service := p.must(p.alice, "service.create", map[string]any{
+		"Name": "agent", "Scope": p.ws, "Role": "admin", "Permissions": []string{"use"},
+	}).(identity.IssuedService).ID
+	reset := p.now.Add(time.Hour)
+	p.edit("available", func(c *credential) {
+		c.Usage.Reports = []plans.Reading{reading(plans.FiveHour, 25, reset, p.now)}
+	})
+	p.edit("spent", func(c *credential) {
+		used := reading(plans.FiveHour, 100, reset, p.now)
+		used.Source = plans.Estimated
+		c.Usage.Estimates = []plans.Reading{used}
+	})
+	wantOrder := []string{"available", "unknown", "spent"}
+	input := map[string]string{"Key": key.KeyID, "Model": "coding", "Text": "hi"}
+	for _, action := range []string{"simulate", "estimate"} {
+		for _, tc := range []struct {
+			name, actor string
+			owner       bool
+		}{
+			{"administrator", p.bob, false},
+			{"member", p.carol, false},
+			{"owner", p.alice, true},
+			{"owner's service", service, true},
+		} {
+			out := p.must(tc.actor, action, input).(routePreview)
+			if out.Selected != 0 || len(out.Routes) != len(wantOrder) || len(out.Choices) != 1 {
+				t.Fatalf("%s as %s: unexpected plan: %+v", action, tc.name, out)
+			}
+			c := out.Choices[0]
+			if c.Pool != "mine" || c.Strategy != resetSoonest || len(c.Accounts) != len(wantOrder) {
+				t.Fatalf("%s as %s: unexpected choices: %+v", action, tc.name, c)
+			}
+			for i, key := range wantOrder {
+				if c.Accounts[i].Key != key || out.Routes[i].Key != key {
+					t.Fatalf("%s as %s: unexpected account order: %+v", action, tc.name, out)
+				}
+			}
+			available, unknown, spent := c.Accounts[0], c.Accounts[1], c.Accounts[2]
+			if unknown.Reason != chosenRecent {
+				t.Fatalf("%s as %s: missing non-window reason: %+v", action, tc.name, unknown)
+			}
+			if tc.owner {
+				if available.ResetsAt == nil || !available.ResetsAt.Equal(reset) || available.Reason != chosenReset ||
+					!spent.Spent || spent.Reason != chosenSpent {
+					t.Fatalf("%s as %s: missing window details: %+v", action, tc.name, c)
+				}
+				continue
+			}
+			for _, account := range []accountChoice{available, spent} {
+				raw, err := json.Marshal(account)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, field := range []string{`"ResetsAt"`, `"Spent"`, `"Reason"`} {
+					if strings.Contains(string(raw), field) {
+						t.Errorf("%s as %s: response exposes %s: %s", action, tc.name, field, raw)
+					}
+				}
+			}
+		}
 	}
 }
 

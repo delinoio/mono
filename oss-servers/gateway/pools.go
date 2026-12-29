@@ -299,6 +299,7 @@ type choice struct {
 	Pool, Model string
 	Strategy    poolStrategy
 	Accounts    []accountChoice
+	owner       string
 }
 
 type choiceReason string
@@ -313,8 +314,8 @@ const (
 type accountChoice struct {
 	Key, Provider, Model string
 	Tier                 int
-	Reason               choiceReason
-	LastUsed             time.Time `json:",omitzero"`
+	Reason               choiceReason `json:",omitempty"`
+	LastUsed             time.Time    `json:",omitzero"`
 	// ResetsAt is the soonest reset of a window with allowance.
 	ResetsAt *time.Time `json:",omitempty"`
 	Spent    bool       `json:",omitempty"`
@@ -391,7 +392,7 @@ func (s *state) planPool(ws string, sp *space, r route, access keys.Access, op s
 		}
 		usable = append(usable, endpoints[m.Key][0])
 	}
-	explained := choice{Pool: p.Name, Model: r.Model, Strategy: cmp.Or(p.Strategy, resetSoonest)}
+	explained := choice{Pool: p.Name, Model: r.Model, Strategy: cmp.Or(p.Strategy, resetSoonest), owner: p.Owner}
 	explained.Accounts = s.arrange(sp, explained.Strategy, usable, now)
 	var out []planned
 	for _, a := range explained.Accounts {

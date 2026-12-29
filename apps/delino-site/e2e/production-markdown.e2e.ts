@@ -542,6 +542,33 @@ async function checkHomeOutline(outDir: string) {
 }
 
 async function checkLogos(outDir: string) {
+  const headers = await readFile(join(outDir, "_headers"), "utf8");
+  assert.match(headers, /^\/logo\.png\n\s+Content-Type: image\/png$/m);
+  assert.match(headers, /^\/favicon\.ico\n\s+Content-Type: image\/x-icon$/m);
+  const sourceLogo = await readFile(
+    join(appDirectory, "../../assets/delino-logo-96.png"),
+  );
+  assert.deepEqual(
+    await readFile(join(outDir, "logo.png")),
+    sourceLogo,
+    "logo.png",
+  );
+  const favicon = await readFile(join(outDir, "favicon.ico"));
+  assert.equal(favicon.readUInt16LE(0), 0, "favicon.ico reserved header");
+  assert.equal(favicon.readUInt16LE(2), 1, "favicon.ico image type");
+  assert.equal(favicon.readUInt16LE(4), 1, "favicon.ico image count");
+  assert.equal(favicon.readUInt8(6), 96, "favicon.ico width");
+  assert.equal(favicon.readUInt8(7), 96, "favicon.ico height");
+  assert.equal(favicon.readUInt16LE(10), 1, "favicon.ico color planes");
+  assert.equal(favicon.readUInt16LE(12), 32, "favicon.ico color depth");
+  assert.equal(
+    favicon.readUInt32LE(14),
+    sourceLogo.length,
+    "favicon.ico image size",
+  );
+  assert.equal(favicon.readUInt32LE(18), 22, "favicon.ico image offset");
+  assert.deepEqual(favicon.subarray(22), sourceLogo, "favicon.ico PNG image");
+
   for (const name of ["delino-logo-96.png", "delino-logo.png"]) {
     assert.deepEqual(
       await readFile(join(outDir, name)),

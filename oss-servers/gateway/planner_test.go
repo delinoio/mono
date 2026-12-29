@@ -198,7 +198,7 @@ func TestSimulationNeverDispatches(t *testing.T) {
 	g := gateway{}
 	in, _ := json.Marshal(map[string]any{"Key": key.(keys.Issued).KeyID, "Model": "coding", "Text": "private content", "MaxTokens": 20})
 	before, _ := json.Marshal(s)
-	out, err := g.simulate(s, ws, "estimate", in, now)
+	out, err := g.simulate(s, session.Actor, ws, "estimate", in, now)
 	if err != nil || out.(routePreview).Selected != 0 {
 		t.Fatal(out, err)
 	}
@@ -208,12 +208,12 @@ func TestSimulationNeverDispatches(t *testing.T) {
 		t.Fatal("mutated state or returned content")
 	}
 	s.Spaces[ws].Config.Policy.Limits.Budget = 1
-	out, err = g.simulate(s, ws, "simulate", in, now)
+	out, err = g.simulate(s, session.Actor, ws, "simulate", in, now)
 	if err != nil || out.(routePreview).Denial != ledger.ErrBudget.Error() {
 		t.Fatal(out, err)
 	}
 	s.Spaces[ws].Config.Policy.Guard.Rules = []guard.Rule{{ID: "deny", Pattern: "private", Action: guard.Block}}
-	out, err = g.simulate(s, ws, "simulate", in, now)
+	out, err = g.simulate(s, session.Actor, ws, "simulate", in, now)
 	if err != nil || out.(routePreview).Denial != "guard_denied" {
 		t.Fatal(out, err)
 	}
@@ -222,11 +222,11 @@ func TestSimulationNeverDispatches(t *testing.T) {
 	s.Spaces[ws].Config.Policy.Limits.Budget = 0
 	s.Spaces[ws].Config.AllowUnknownPrice = true
 	audio, _ := json.Marshal(map[string]any{"Key": key.(keys.Issued).KeyID, "Model": "coding", "Body": map[string]any{"model": "coding", "modalities": []string{"text", "audio"}, "messages": []map[string]string{{"role": "user", "content": "hello"}}}})
-	out, err = g.simulate(s, ws, "simulate", audio, now)
+	out, err = g.simulate(s, session.Actor, ws, "simulate", audio, now)
 	if err != nil || out.(routePreview).Denial != "guard_denied" {
 		t.Fatal(out, err)
 	}
-	if _, err := g.simulate(s, "w", "estimate", in, now); !errors.Is(err, errDenied) {
+	if _, err := g.simulate(s, session.Actor, "w", "estimate", in, now); !errors.Is(err, errDenied) {
 		t.Fatal("cross workspace", err)
 	}
 }
