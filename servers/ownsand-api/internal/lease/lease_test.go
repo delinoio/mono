@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/url"
 	"runtime"
 	"slices"
 	"strings"
@@ -1061,6 +1062,27 @@ func TestTakeoverUsesDatabaseTime(t *testing.T) {
 	}
 }
 
+func testLeaseSessionIsolation(t *testing.T, test func(*testing.T, *db.DB)) {
+	t.Helper()
+	for _, isolation := range []pgx.TxIsoLevel{pgx.ReadCommitted, pgx.RepeatableRead} {
+		t.Run(string(isolation), func(t *testing.T) {
+			database, err := db.Open(t.Context(), dbtest.NewURL(t)+"&default_transaction_isolation="+url.PathEscape(string(isolation)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(database.Close)
+			var actual string
+			if err := database.Pool.QueryRow(t.Context(), "SHOW default_transaction_isolation").Scan(&actual); err != nil {
+				t.Fatal(err)
+			}
+			if actual != string(isolation) {
+				t.Fatalf("session isolation = %q, want %q", actual, isolation)
+			}
+			test(t, database)
+		})
+	}
+}
+
 // TestTakeoverAfterExpiryDuringLockWait checks that the takeover decision and
 // the written expire_time are measured after the acquisition holds the
 // advisory lock. The contender starts its transaction while the incumbent is
@@ -1069,7 +1091,10 @@ func TestTakeoverUsesDatabaseTime(t *testing.T) {
 // expire_time must be the TTL after the statement, which is after the old
 // expiry, not the TTL after the start of the transaction.
 func TestTakeoverAfterExpiryDuringLockWait(t *testing.T) {
-	database := dbtest.New(t)
+	testLeaseSessionIsolation(t, testTakeoverAfterExpiryDuringLockWait)
+}
+
+func testTakeoverAfterExpiryDuringLockWait(t *testing.T, database *db.DB) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := context.Background()
 	incumbent := &Lease{DB: database, InstanceID: "incumbent", Logger: logger}
@@ -1077,13 +1102,6 @@ func TestTakeoverAfterExpiryDuringLockWait(t *testing.T) {
 	if held, err := incumbent.TryAcquire(ctx); err != nil || !held {
 		t.Fatalf("the incumbent could not acquire: %v %v", held, err)
 	}
-	// The incumbent is valid when the contender begins its transaction.
-	setRowExpiry(t, database, time.Second)
-	var oldExpiry time.Time
-	if err := database.Pool.QueryRow(ctx, "SELECT expire_time FROM instance_leases WHERE lease_name = $1", Name).Scan(&oldExpiry); err != nil {
-		t.Fatal(err)
-	}
-
 	// The blocker holds the ordering lock, as an acquisition or a release in
 	// flight does.
 	tx, err := database.Pool.Begin(ctx)
@@ -1113,22 +1131,15 @@ func TestTakeoverAfterExpiryDuringLockWait(t *testing.T) {
 	}()
 	// The contender is queued behind the lock with its transaction already
 	// started.
-	waitForReleaseLockWait(ctx, t, tx, done)
+	waitForLeaseLockWait(ctx, t, tx, done)
 
-	// Wait, in database time, until the incumbent has expired during the wait.
-	deadline := time.Now().Add(leaseLockWaitObservation)
-	for {
-		var expired bool
-		if err := tx.QueryRow(ctx, "SELECT clock_timestamp() > expire_time FROM instance_leases WHERE lease_name = $1", Name).Scan(&expired); err != nil {
-			t.Fatal(err)
-		}
-		if expired {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the incumbent did not expire in database time")
-		}
-		time.Sleep(10 * time.Millisecond)
+	// Expire the incumbent in the blocking transaction after the contender
+	// starts waiting. The contender must see the version committed as the lock
+	// is released. The earlier version still has a valid lease.
+	var oldExpiry time.Time
+	if err := tx.QueryRow(ctx, `UPDATE instance_leases SET expire_time = clock_timestamp()
+		WHERE lease_name = $1 RETURNING expire_time`, Name).Scan(&oldExpiry); err != nil {
+		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
@@ -1260,21 +1271,20 @@ func TestLeaseReleaseAfterUncertainAcquisition(t *testing.T) {
 	}
 }
 
-// leaseLockWaitObservation bounds how long TestLeaseReleaseWaitsForInFlightAcquisition
-// polls for the release to queue behind the held advisory lock. It stays
-// below releaseTimeout so that a release that gave up cannot pass for one
-// that is still waiting.
+// leaseLockWaitObservation bounds the wait for a lease operation to queue
+// behind the held advisory lock. It stays below releaseTimeout so the test
+// can observe a waiting release before it times out.
 const leaseLockWaitObservation = 3 * time.Second
 
-// waitForReleaseLockWait polls from inside the holding transaction until a
+// waitForLeaseLockWait polls from inside the holding transaction until a
 // backend waits for the advisory lock that the transaction holds: an
 // advisory lock in pg_locks that is not granted, on the same lock key as the
 // granted advisory lock of the holder, whose blocking backends include the
 // holder. pg_locks and pg_blocking_pids read the live lock table, so the
 // holding transaction sees a waiter that starts after it. The wait ends the
-// test when released closes first (the release did not wait for the lock) or
+// test when done closes first (the operation did not wait for the lock) or
 // when the observation deadline passes.
-func waitForReleaseLockWait(ctx context.Context, t *testing.T, tx pgx.Tx, released <-chan struct{}) {
+func waitForLeaseLockWait(ctx context.Context, t *testing.T, tx pgx.Tx, done <-chan struct{}) {
 	t.Helper()
 	var holderPID int32
 	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&holderPID); err != nil {
@@ -1302,10 +1312,10 @@ func waitForReleaseLockWait(ctx context.Context, t *testing.T, tx pgx.Tx, releas
 			return
 		}
 		select {
-		case <-released:
-			t.Fatal("the release finished before the in-flight acquisition settled")
+		case <-done:
+			t.Fatal("the lease operation finished while the advisory lock was held")
 		case <-deadline.C:
-			t.Fatalf("the release did not wait for the advisory lock of the in-flight acquisition within %v", leaseLockWaitObservation)
+			t.Fatalf("the lease operation did not queue for the advisory lock within %v", leaseLockWaitObservation)
 		case <-ticker.C:
 		}
 	}
@@ -1316,7 +1326,10 @@ func waitForReleaseLockWait(ctx context.Context, t *testing.T, tx pgx.Tx, releas
 // ambiguous result, the transaction is uncommitted) waits for it and deletes
 // the row it commits, so the replacement does not wait for the TTL.
 func TestLeaseReleaseWaitsForInFlightAcquisition(t *testing.T) {
-	database := dbtest.New(t)
+	testLeaseSessionIsolation(t, testLeaseReleaseWaitsForInFlightAcquisition)
+}
+
+func testLeaseReleaseWaitsForInFlightAcquisition(t *testing.T, database *db.DB) {
 	clock := newTestClock()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	a := &Lease{DB: database, InstanceID: "a", DeadlineNow: clock.Now, Logger: logger}
@@ -1349,7 +1362,7 @@ func TestLeaseReleaseWaitsForInFlightAcquisition(t *testing.T) {
 	// advisory lock of the acquisition. A fixed sleep could not tell a
 	// release that waits from one that has not started yet, and a release
 	// that ignored the lock would still delete the row after the commit.
-	waitForReleaseLockWait(ctx, t, tx, released)
+	waitForLeaseLockWait(ctx, t, tx, released)
 
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
