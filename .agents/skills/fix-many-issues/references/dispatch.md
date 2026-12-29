@@ -20,7 +20,14 @@ Save the printed path in the invoking thread. On resume restore `helper` and `ru
 
 Run `node .agents/skills/fix-many-issues/scripts/dispatch.mjs probe` in each environment. A probe returns only capacity and capabilities. The CPU idle fraction is a short sample and can be null. Free memory excludes potentially reclaimable memory. Cross-check with native pressure, sustained load, swap and worker reports before sizing builds.
 
-Give each machine a total budget for this run after allowing for other workloads. The planner subtracts this run's existing assignments. When updating budgets from free resources, add back resources already charged to this run to avoid counting them twice. Allow for retained worktrees after completion. After [cleanup](worker.md#clean-up-build-outputs), re-probe free disk before increasing the budget. For external merges or unavailable workers, record deferred cleanup and continue accounting for retained outputs. Increase concurrency when headroom persists. Stagger competing builds or simulator sessions under pressure while overlapping lighter work. Preserve the original machine for follow-ups unless a [verified transfer](#transfer-a-stopped-assignment) is necessary.
+Give each machine a total budget for this run after allowing for other workloads. The planner subtracts this run's existing assignments. When updating budgets from free resources, add back resources already charged to this run to avoid counting them twice. Allow for retained worktrees after completion. After [cleanup](worker.md#clean-up-build-outputs), re-probe free disk before increasing the budget. For external merges or unavailable workers, record deferred cleanup and continue accounting for retained outputs. Preserve the original machine for follow-ups unless a [verified transfer](#transfer-a-stopped-assignment) is necessary.
+
+## Refill capacity
+
+- When a worker publishes and waits, a task ends, or a machine or provider becomes available, recalculate capacity in the same round. Refill each eligible machine from the ready work and the bounded shortlist while those assignments fit.
+- Treat the initial slot counts as estimates. Recheck machine load on refill opportunities and when workers report pressure. When successive observations under active work show enough headroom for the next compatible assignment, raise that machine's slot or resource budget and replan. Use the expected peak build or test cost, other workloads and active reviewer reservations when sizing the increase. If pressure rises, reduce new starts or stagger heavy builds and simulator sessions while overlapping lighter work.
+- Track implementation, review and native validation eligibility separately. If a machine lacks an implementation prerequisite such as authorized PR write access, route compatible independent review or native validation to it when the exact revision and required access are available. Count that work against the machine budget.
+- Keep actionable PR work and confirmed main repairs ahead of new issues. Respect platform requirements, provider limits, overlapping work and CI or review congestion. If slots remain unused, record what limits the next placement and reassess when that condition changes.
 
 ## Bounded discovery
 
@@ -101,9 +108,17 @@ Record `transfer` with the compatible destination environment ID in `destination
 
 Dispatch the replacement in a fresh isolated worktree with the new version, handoff, original claim and existing PRs. The replacement verifies the checkpoint and current remote head before continuing on the existing branch. Never reclaim the issue, duplicate a PR or wake the retired worker. Revalidate on the destination. If the destination fails before launch, cancel the transfer by returning to `parked`.
 
+## Progress updates
+
+Report after a material change in parallelism, throughput or blockers, and when the user asks. Combine related changes into one update. Use the existing wake and dispatch cycle for these updates.
+
+- Summarize verified merges, merges per wall-clock hour from [run statistics](#run-statistics), and the main sources of delay. Distinguish implementation work from PRs waiting on CI or review.
+- For each machine under consideration, report active implementation and review or validation counts and the additional work that can fit under the current budgets. Use the ledger for implementation counts and the recorded review and validation tasks for the other counts. Explain why a machine with available resources has no compatible work, including access, tooling, provider, CI or review limits when they apply.
+- Include the latest available CPU utilization, available memory, free disk and resource pressure for each machine. Give the sample time or age and units. Mark unavailable or stale measurements and distinguish a point-in-time sample from sustained pressure.
+
 ## Run statistics
 
-Run `node "$helper" stats "$run"` on handoff and completion. The coordinator records launch profiles, timestamps and machine IDs with accepted transitions in the private ledger. No extra worker polling is needed.
+Run `node "$helper" stats "$run"` for progress updates, on handoff and at completion. The coordinator records launch profiles, timestamps and machine IDs with accepted transitions in the private ledger. No extra worker polling is needed.
 
 - Set `bottleneck` on entry to a delay when known. Use `ci`, `review`, `permissions`, `offline`, `worker`, `cpu`, `memory`, `disk`, `capacity` or `other`. Otherwise wait durations use the state name. Include observed resource constraints in the worker report. Durations measure time in the tagged state.
 - Record `retries` as the nonnegative count of additional failed-work attempts since the last report, including retried checks. The planner already counts a new launch from `retry` or `transfer`. Exclude those launches and routine PR wakes from worker counts.
