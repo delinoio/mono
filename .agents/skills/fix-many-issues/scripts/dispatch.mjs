@@ -309,7 +309,6 @@ function budget(jobs, limits) {
     maxActiveIssues,
     maxUsd,
     usage,
-    reviewQuota = false,
     stopped = false,
   } = limits;
   const parked = { count: 0, diskGiB: 0 };
@@ -332,7 +331,6 @@ function budget(jobs, limits) {
   ).length;
   const reasons = [];
   if (stopped) reasons.push("stopped");
-  if (reviewQuota) reasons.push("reviewQuota");
   if (maxActiveIssues != null && activeIssues >= maxActiveIssues)
     reasons.push("maxActiveIssues");
   if (maxUsd != null) {
@@ -411,8 +409,7 @@ function issueIntake(
   for (const job of Object.values(jobs)) {
     if (job.state !== "waiting" || !activePrs(job)?.length) continue;
     const waits = currentWaits(job);
-    if (waits.has("ci") || waits.has("review") || waits.has("reviewQuota"))
-      backlog++;
+    if (waits.has("ci") || waits.has("review")) backlog++;
   }
   const pressure = Math.max(0, backlog - slots);
   const newIssues = current.reasons.length
@@ -693,10 +690,7 @@ function prepareRepairs(job, event) {
     );
     for (const url of urls) {
       const pr = activePrs(job)?.find((p) => p.url === url);
-      check(
-        pr?.signals?.state === "open" && pr.signals.codex !== "quota",
-        "Expected an open repair target without quota failure",
-      );
+      check(pr?.signals?.state === "open", "Expected an open repair target");
       const prior = job.repairs?.[url] ?? 0;
       check(prior < 10, "Repair limit reached");
       check(
@@ -1017,7 +1011,6 @@ function currentWaits(job) {
     (pr) => !["closed", "merged"].includes(pr.signals?.state),
   );
   for (const pr of open ?? []) {
-    if (pr.signals?.codex === "quota") reasons.add("reviewQuota");
     if (pr.signals?.ci === "pending" || pr.signals?.codspeed === "pending")
       reasons.add("ci");
     if (

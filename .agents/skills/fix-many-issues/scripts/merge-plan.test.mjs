@@ -180,29 +180,44 @@ test("plan a single contiguous merge and defer repairs above the first failure",
   );
 });
 
-test("review quota cannot authorize a repair or keep auto-merge enabled", () => {
-  const result = single({
+test("review quota does not block merges, auto-merge or repairs", () => {
+  assert.equal(single({ codex: "quota" }).verdict, "merge");
+  const autoMerge = single({
+    codex: "quota",
+    ci: "pending",
+    autoMergeAllowed: true,
+  });
+  assert.equal(autoMerge.verdict, "auto_merge");
+  assert.equal(autoMerge.disableAutoMerge, false);
+  const keepAuto = single({
+    codex: "quota",
+    ci: "pending",
+    autoMergeEnabled: true,
+  });
+  assert.equal(keepAuto.verdict, "wait");
+  assert.equal(keepAuto.disableAutoMerge, false);
+  const repair = single({
     codex: "quota",
     autoMergeEnabled: true,
     ci: "failed",
   });
-  assert.equal(result.verdict, "wait");
-  assert.deepEqual(result.reasons, ["quota"]);
-  assert.equal(result.disableAutoMerge, true);
+  assert.equal(repair.verdict, "repair");
+  assert.deepEqual(repair.reasons, ["ci"]);
+  assert.equal(repair.disableAutoMerge, true);
   assert.equal(single({ codex: "failed" }).verdict, "repair");
 });
 
-test("quota waits survive partial checks and defer dependent repairs", () => {
-  for (const ci of ["failed", "passed"]) {
-    const [lower, upper] = stack(
-      { codex: "quota", ci, codspeed: "unknown", autoMergeEnabled: true },
-      { independent: "failed" },
-    );
-    assert.equal(lower.verdict, "wait");
-    assert.deepEqual(lower.reasons, ["quota", "codspeed"]);
-    assert.equal(lower.disableAutoMerge, true);
-    assert.equal(upper.verdict, "repair_deferred");
-  }
+test("review quota still enforces other checks, stacks and validation", () => {
+  const [lower, upper] = stack(
+    { codex: "quota", ci: "passed" },
+    { independent: "failed" },
+  );
+  assert.equal(lower.verdict, "stack_wait");
+  assert.equal(upper.verdict, "repair");
+  assert.equal(
+    single({ codex: "quota", codspeed: "unknown" }).verdict,
+    "error",
+  );
   assert.equal(single({ codex: "quota", head: "bad" }).verdict, "error");
   assert.equal(single({ codex: "quota", baseBranch: "other" }).verdict, "hold");
 });

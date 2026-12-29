@@ -1466,9 +1466,9 @@ test("intake limits persist across refills and never count cached input twice", 
   await send("limits", { usage: { ...usage, partial: false }, maxUsd: 150 });
   assert.equal((await send("next", snapshot)).launch.length, 0);
   await send("limits", { maxUsd: 300, reviewQuota: true });
-  assert.equal((await send("next", snapshot)).launch.length, 0);
-  await send("limits", { reviewQuota: false });
   assert.equal((await send("next", snapshot)).launch.length, 1);
+  await send("limits", { reviewQuota: false });
+  assert.equal((await send("next", snapshot)).launch.length, 0);
   await assert.rejects(
     send("limits", { usage: { ...usage, cached: usage.input + 1 } }),
   );
@@ -1593,7 +1593,7 @@ test("only acknowledged repairs consume each independent PR's allowance", async 
   assert.equal(await rounds("pr2"), 10);
 });
 
-test("quota blocks a repair and identifies the wait and idle cause", async (t) => {
+test("quota exhaustion does not block repairs, waits or new intake", async (t) => {
   const { send, record, plan, dir } = await setup(t);
   const [first] = (await plan([machine("a", 1)], [issue("A")])).launch;
   const running = await record(first, "running", {
@@ -1609,17 +1609,20 @@ test("quota blocks a repair and identifies the wait and idle cause", async (t) =
     state: "open",
     codex: "quota",
   });
-  await assert.rejects(
-    send("wake", { key, version, prs, repairUrls: ["pr"], note: "retry" }),
-    /quota/,
-  );
-  assert.equal((await main(["dashboard", dir])).waits.reviewQuota, 1);
-  await send("observe", { key, version, ...prs[0], state: "closed" });
   assert.equal((await main(["dashboard", dir])).waits.reviewQuota, undefined);
+  const ready = await send("wake", {
+    key,
+    version,
+    prs,
+    repairUrls: ["pr"],
+    note: "fix ci despite codex quota",
+  });
+  assert.equal(ready.state, "ready");
   await send("limits", { reviewQuota: true });
-  assert.equal(
-    (await plan([machine("a", 2)], [issue("B")])).idle[0].reason,
-    "reviewQuota",
+  const planned = await plan([machine("a", 2)], [issue("B")]);
+  assert.deepEqual(
+    planned.launch.map((job) => job.key),
+    [first.key, "issue:B"],
   );
 });
 
