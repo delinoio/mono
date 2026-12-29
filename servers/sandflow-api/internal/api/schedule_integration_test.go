@@ -84,6 +84,7 @@ func TestWorkerSkipsUnfinishedSchedules(t *testing.T) {
 				}
 				cancelRun(manual)
 				cancelRun(event)
+				execSQL("UPDATE runs SET finished_at=NULL WHERE run_id=$1", manual)
 				wantRuns += 2
 			}
 			forceDue := func() {
@@ -120,8 +121,8 @@ func TestWorkerSkipsUnfinishedSchedules(t *testing.T) {
 					var skips uint64
 					var runs int
 					err := d.Pool.QueryRow(poll, `SELECT next_trigger>now(),
- COALESCE(next_trigger=last_skipped_at+interval '1 minute',false), skipped_count,
- (SELECT count(*) FROM runs WHERE workflow_id=$1) FROM workflows WHERE workflow_id=$1`, w.WorkflowId).
+ COALESCE(next_trigger=last_skipped_at+make_interval(secs => $2),false), skipped_count,
+ (SELECT count(*) FROM runs WHERE workflow_id=$1) FROM workflows WHERE workflow_id=$1`, w.WorkflowId, w.IntervalSeconds).
 						Scan(&advanced, &sameInterval, &skips, &runs)
 					if err != nil {
 						t.Fatal(err)
@@ -149,6 +150,9 @@ func TestWorkerSkipsUnfinishedSchedules(t *testing.T) {
 				t.Fatalf("skip fields missing: count = %d, time = %v", listed.SkippedCount, listed.LastSkippedAt)
 			}
 			w.SkippedCount, w.LastSkippedAt = 99, timestamppb.New(time.Unix(123, 0))
+			if status == engine.StatusWaiting {
+				w.IntervalSeconds = 365 * 24 * 3600
+			}
 			saved, err := c.SaveWorkflow(ctx, request(&v1.SaveWorkflowRequest{Workflow: w}))
 			if err != nil || saved.Msg.Workflow.SkippedCount != 1 || !proto.Equal(saved.Msg.Workflow.LastSkippedAt, listed.LastSkippedAt) {
 				t.Fatalf("save did not return stored skip fields: %v", err)
@@ -161,19 +165,13 @@ func TestWorkerSkipsUnfinishedSchedules(t *testing.T) {
 				t.Fatalf("stored definition contains skip fields: %v", err)
 			}
 			cancelRun(runID)
-			wantSkips := uint64(1)
 			if status == engine.StatusWaiting {
-				// Simulate the state left by a cancellation from an older API.
+				// An old API can cancel immediately before the annual timer
+				// fires, before the periodic reconciliation sees the summary.
 				execSQL("UPDATE runs SET finished_at=NULL WHERE run_id=$1", runID)
-				forceDue()
-				wantSkips++
-				checkTimer(wantSkips, wantRuns, true)
-				if err := d.ReconcileFinishedRuns(ctx); err != nil {
-					t.Fatal(err)
-				}
 			}
 			forceDue()
-			checkTimer(wantSkips, wantRuns+1, false)
+			checkTimer(1, wantRuns+1, false)
 		})
 	}
 }

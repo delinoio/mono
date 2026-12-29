@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 use chrono::{Duration, Utc};
+use futures_util::TryStreamExt;
 use prost::Message;
 use sandflow_worker::{Definition, Execution, Mode, Run, Status, Time};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -47,6 +48,29 @@ async fn memory(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<(i64, St
     .unwrap_or_default())
 }
 
+async fn has_unfinished(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<bool> {
+    // Older API replicas can finish a run before reconciliation sets its
+    // finish time. Read the summary in the same snapshot that checks for
+    // unfinished runs so an already-finished run cannot consume an interval.
+    let mut rows = sqlx::query_scalar::<_, Vec<u8>>(
+        "SELECT summary FROM runs WHERE workflow_id=$1 AND finished_at IS NULL",
+    )
+    .bind(id)
+    .fetch(&mut **tx);
+    while let Some(raw) = rows.try_next().await? {
+        let finished = flow::Run::decode(raw.as_slice()).is_ok_and(|run| {
+            matches!(
+                run.status(),
+                flow::Status::Succeeded | flow::Status::Cancelled
+            )
+        });
+        if !finished {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub async fn trigger(pool: &PgPool, clients: &rpc::Clients) -> Result<bool> {
     type Timer = (Uuid, Vec<u8>, Time, String, Option<Uuid>);
     let row: Option<Timer> = sqlx::query_as(
@@ -87,13 +111,7 @@ pub async fn trigger(pool: &PgPool, clients: &rpc::Clients) -> Result<bool> {
     .await?;
     let Some(now) = now else { return Ok(false) };
     let next = (w.interval_seconds > 0).then(|| now + Duration::seconds(w.interval_seconds.into()));
-    let unfinished: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM runs WHERE workflow_id=$1 AND finished_at IS NULL)",
-    )
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if unfinished {
+    if has_unfinished(&mut tx, id).await? {
         sqlx::query(
             "UPDATE workflows SET next_trigger=$2,last_skipped_at=$3,skipped_count=skipped_count+1
              WHERE workflow_id=$1",
