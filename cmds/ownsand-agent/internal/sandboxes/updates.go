@@ -148,7 +148,7 @@ func (m *Manager) updateIfRecheck(sb *sandbox, guard func() bool, recheck bool, 
 		sb.withheld = &withheldRecord{revision: previous.Revision, published: saved, cause: withholdFailedIdleSave}
 	}
 	if err == nil {
-		sb.pauseResumeSavePending = false
+		sb.completePauseResumeSaveLocked()
 	}
 	entry := sb.rec.Entry(m.epoch)
 	outbox := m.outbox

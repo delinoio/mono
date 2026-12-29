@@ -596,7 +596,7 @@ func (m *Manager) reconcileSnapshotPauseLocked(sb *sandbox) (*ownsandv1.SandboxS
 	}
 	sb.rec.State, sb.rec.Revision, sb.rec.Acked = rec.State, rec.Revision, rec.Acked
 	sb.snapshotPausedVM = nil
-	sb.pauseResumeSavePending = false
+	sb.completePauseResumeSaveLocked()
 	sb.idleDirty = false
 	return sb.rec.Entry(m.epoch), nil
 }

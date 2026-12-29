@@ -138,6 +138,7 @@ func (m *Manager) endLocked(ctx context.Context, sb *sandbox, state ownsandv1.Sa
 		m.mu.Lock()
 		sb.vm, sb.guest, sb.stopped = nil, nil, true
 		sb.endState = state
+		sb.releaseRestoreDiskReservationLocked()
 		m.mu.Unlock()
 	}
 	// stopped still holds the value from before this attempt, so it is true
@@ -162,6 +163,8 @@ func (m *Manager) commitEndStart(sb *sandbox, reason ownsandv1.SandboxEndReason)
 	before := sb.rec.State
 	sb.rec.State, sb.rec.EndReason, sb.rec.PausedAtEnd = rec.State, rec.EndReason, rec.PausedAtEnd
 	sb.rec.Revision, sb.rec.Acked = rec.Revision, rec.Acked
+	// DELETING supersedes the pending write. Runtime cleanup owns the disk
+	// reservation until the sandbox files are gone.
 	sb.pauseResumeSavePending = false
 	sb.withheld = nil
 	sb.snapshotPausedVM = nil
@@ -329,6 +332,9 @@ func (m *Manager) RemoveAll(ctx context.Context) error {
 			// file that cannot be removed stays in recordRemovals, which
 			// Tick retries.
 			m.mu.Lock()
+			if sb != nil {
+				sb.releaseRestoreDiskReservationLocked()
+			}
 			delete(m.sandboxes, id)
 			m.removeRecordLocked(id)
 			m.mu.Unlock()

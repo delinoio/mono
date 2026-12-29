@@ -116,6 +116,10 @@ type sandbox struct {
 	// restoring is true while a resume restores the saved memory state, so the
 	// sandbox counts its vCPUs and memory again.
 	restoring bool
+	// restoreDiskRelease owns the disk reservation after a failed undo of a
+	// restore. It stays held until the save, a live state record write, or
+	// teardown succeeds. Manager.mu protects it.
+	restoreDiskRelease func()
 	// restoreFailed is set when the saved memory state could not be restored.
 	// Tick retries the end of the sandbox until its terminal record is saved.
 	restoreFailed bool
@@ -256,6 +260,12 @@ type Manager struct {
 	logger   *slog.Logger
 	now      func() time.Time
 	freeDisk func() (int64, error)
+
+	// memoryStateDiskMu serializes pause admission with reservation release.
+	// Its holders do not acquire mu, so record commits can release under mu.
+	// Memory estimates are whole MiB, so the sum need not fit in an int64 byte count.
+	memoryStateDiskMu      sync.Mutex
+	memoryStateReservedMiB int64
 
 	mu sync.Mutex
 	// memoryPauseOffered is the last result of the memory-state-pause check of
