@@ -768,8 +768,13 @@
   }
 
   .dui-tabs-panel {
+    display: block;
     padding-top: 16px;
     color: var(--dui-color-text);
+  }
+
+  .dui-tabs-panel[hidden=""] {
+    display: none;
   }
 
   .dui-tabs-panel:focus-visible {
@@ -823,6 +828,18 @@
   .dui-tabs-panel[hidden="until-found"] {
     flex: none;
     padding: 0;
+  }
+
+  @supports (content-visibility: hidden) {
+    .dui-tabs-panel[hidden="until-found"] {
+      display: block;
+    }
+  }
+
+  @supports not (content-visibility: hidden) {
+    .dui-tabs-panel[hidden="until-found"] {
+      display: none;
+    }
   }
 
   /* Even at zero size, a flex item adds the parent's gap. Take the box out of

@@ -159,10 +159,19 @@ export function TabsTab({ className, ...props }: TabsTabProps) {
 export type TabsPanelProps = React.ComponentProps<typeof TabsPanelPart>;
 
 /** The content shown while the tab with the same `value` is selected. */
-export function TabsPanel({ className, ...props }: TabsPanelProps) {
+export function TabsPanel({ className, render, ...props }: TabsPanelProps) {
   return (
     <TabsPanelPart
       className={mergeClassName("dui-tabs-panel", className)}
+      // React serializes `hidden` as a boolean on built-in elements and drops
+      // its `until-found` value. Scope this custom host to TabsPanel so SSR
+      // preserves findability and hydration/client selection keep one element.
+      // Remove it when React preserves string-valued `hidden` on a div in SSR.
+      render={
+        render ??
+        ((elementProps) =>
+          React.createElement("delino-ui-tabs-panel", elementProps))
+      }
       {...props}
     />
   );

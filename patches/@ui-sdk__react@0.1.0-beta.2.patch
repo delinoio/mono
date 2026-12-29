@@ -198,3 +198,25 @@ index 5a67a7c3ff8b2a309bfd60d4ea5da4801d5acf29..b0459d6def9e86b8b1788d9df4f44c55
    };
    const handle = useHandle(popover);
    const partProps = {
+diff --git a/dist/use-primitive.js b/dist/use-primitive.js
+index 1afceeb41143c418944d63d11986d6754b39a33d..f2855fe4e545ca024912e93352dd3c2b4b1ecdf1 100644
+--- a/dist/use-primitive.js
++++ b/dist/use-primitive.js
+@@ -38,6 +38,8 @@ var propNames = {
+     "tabIndex readOnly inputMode enterKeyHint autoComplete autoCapitalize autoCorrect spellCheck contentEditable maxLength minLength"
+   )
+ };
++// Preserve only `hidden="until-found"` for custom hosts such as Delino Tabs
++// panels; keep ordinary hidden values boolean for every other UI SDK part.
+ var booleans = /* @__PURE__ */ new Set([
+   "hidden",
+   "disabled",
+@@ -92,7 +94,7 @@ function toReactProps(attrs2) {
+     if (value === void 0) {
+       continue;
+     }
+-    props[propNames[name] ?? name] = booleans.has(name) ? true : name === "style" ? styleObject(value) : value;
++    props[propNames[name] ?? name] = booleans.has(name) && !(name === "hidden" && value === "until-found") ? true : name === "style" ? styleObject(value) : value;
+   }
+   return props;
+ }
