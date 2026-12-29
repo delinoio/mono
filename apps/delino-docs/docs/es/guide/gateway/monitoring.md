@@ -107,8 +107,8 @@ La puerta de enlace envía una solicitud HTTPS `POST` con un cuerpo en formato J
 }
 ```
 
-- `X-Delino-Gateway-Signature` contiene `sha256=` seguido del HMAC-SHA256 en hexadecimal del cuerpo sin procesar, calculado con el secreto del webhook. Verifíquelo antes de usar el cuerpo.
-- `X-Delino-Gateway-Event-ID` tiene el mismo valor que `ID`. La puerta de enlace puede enviar un evento más de una vez, así que ignore los ID que ya haya procesado.
+- `X-Delino-Gateway-Signature` contiene `sha256=` seguido del HMAC-SHA256 en hexadecimal del cuerpo sin procesar, calculado con el secreto del webhook. Verifique esta firma sobre el cuerpo sin procesar antes de analizarlo o usarlo.
+- Después de verificar la firma, deduplique las entregas por el campo `ID` del cuerpo firmado. El encabezado `X-Delino-Gateway-Event-ID` lleva el mismo valor para el enrutamiento y los registros, pero la firma no cubre este encabezado. No lo use como clave de deduplicación.
 - Responda con un código de estado entre 200 y 299 en un plazo de 10 segundos. No se siguen las redirecciones.
 
 Si una entrega falla, la puerta de enlace vuelve a intentarlo al cabo de 1 segundo, luego de 2, después de 4, y así sucesivamente. Tras agotar `MaxAttempts`, retiene el evento. Para volver a enviarlo con el mismo ID, abra **Reglas de alerta y webhooks** en **Estado** y seleccione **Reintentar por ID de evento**, o use `monitor.replay` con el `ID`.

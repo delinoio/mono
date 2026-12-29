@@ -272,6 +272,8 @@ Public status labels are unique in the installation. Reject a new label that ano
 
 An `incident` rule with a `Destination` raises one webhook event, with one event ID, for each open incident of a provider and model. Keep this fact apart from the delivery record until the incident recovers, so that delivery retention cannot announce an open incident again.
 
+Sign each webhook's raw JSON body with HMAC-SHA256 using the destination secret. The body `ID` is covered by the signature and is the receiver's deduplication key. The `X-Delino-Gateway-Event-ID` header carries the same value for routing and logs, but it is not covered by the signature.
+
 Keep a held webhook delivery for 30 days from the hold and allow its replay during that time. Then discard it, count it in `Discarded` of `monitor.get` and log the count. A replay ends the hold. Retention never discards an unacknowledged delivery that is not held.
 
 The rule kinds `pool`, `credential` and `renewal` watch owned accounts and pools, with and without a `Destination`. A renewal and an expiry alert once for each date.
