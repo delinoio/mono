@@ -1,5 +1,12 @@
 # @delino/ownsand-protos
 
+## 0.4.3
+
+### Patch Changes
+
+- ac26e4d: When no device can run a new sandbox now, `CreateSandbox` marks its `unavailable` error with the placement failure reason `NO_DEVICE_AVAILABLE`, so a caller can tell that the request created no sandbox. The code, the message and the retry behavior do not change.
+- 921956e: OwnSand suspends an organization immediately when it removes another billing link less than 30 days after the last removal. The first unlink still gives a paying organization 72 hours to link a paying account, and an ownership transfer follows the same rule.
+
 ## 0.4.2
 
 ### Patch Changes

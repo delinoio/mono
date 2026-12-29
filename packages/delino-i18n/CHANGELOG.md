@@ -1,5 +1,13 @@
 # delino-i18n
 
+## 0.1.8
+
+### Patch Changes
+
+- e01e178: Keep the Console session and the open workspace when the translation of OwnSand, SandRun, SandCrew or Gateway Cloud fails to load. The product keeps its current language and shows a message with a retry action.
+- f61d39e: Keep the language that you chose last. A product translation that finishes loading late no longer overwrites a newer language choice that you made in another tab.
+- 4d1c0fb: Keep a code span inside a frontmatter `link` value when `delino-i18n` localizes and route-checks the value. Before, the value was written with NUL bytes, checked as a different route or not checked.
+
 ## 0.1.7
 
 ### Patch Changes

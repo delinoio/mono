@@ -1,5 +1,11 @@
 # @delino/sandcrew-protos
 
+## 0.0.5
+
+### Patch Changes
+
+- 4e149ff: Restrict Codex sign-in files to personal credentials. Legacy organization sign-in files stay visible and can be deleted or replaced by an organization manager.
+
 ## 0.0.4
 
 ### Patch Changes

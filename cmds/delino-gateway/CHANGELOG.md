@@ -1,5 +1,115 @@
 # delino-gateway
 
+## 0.7.4
+
+### Patch Changes
+
+- 14275c7: Apply content rules to assembled answer and reasoning text in chat streams with list-form deltas, including streams that switch to plain text deltas.
+- d50ae7b: Back off queued inference admission checks to reduce shared database writes while capacity is full.
+- 529985b: Check each input of an embeddings `input` array against the route's context window instead of the total token count, so a batch of individually valid inputs is no longer refused with `context_limit`. The whole batch is still billed and counted against the token quota.
+- 2e0f144: A refused `delino-gateway account` command now names the field that the gateway refused next to the error code, in text and JSON diagnostics and in the text result of a failed account.
+- 5573da7: Close the account connection page before the MCP server reports the session as cancelled or expired.
+- 914a6a2: Refuse a person's own account ID as the scope of a new service account, so `service.create` no longer stores a service that reaches no workspace.
+- 21a6118: `delino-gateway setup` and `delino-gateway mcp install` can now replace an existing setting object in a JSON or JSONC file that keeps other settings on the same line, such as a one-line file. Before, the command failed and changed nothing.
+- efa19bd: `skill install` now keeps its previous record when it cannot write the skill file. A later `--undo` or installation no longer says that somebody changed the file.
+
+  Overlapping `skill install` commands now run one at a time, so that a failed command cannot restore an old record over a successful installation.
+
+- 4b6257d: The TOML editor of `setup` now reads a whole table when the last line of a multi-line string in it starts with `#`. Before, it treated that line as a comment and cut the table short.
+- 3d62ac9: `diagnose_gateway` now reports exceeded budgets as problems and groups requests dispatched without a known price or verification into separate informational counts. Threshold findings still report the usage percentage.
+- 22f92ba: The text output of `delino-gateway` now shows each control or format character in a next step, in an `Error:` line and in an `mcp install` preview as a `\u` escape sequence. Before, it removed control characters, so a printed command could name a different model, and it printed format characters such as a right-to-left override as they are.
+- 20b3dd8: Count the content and title of a single Gemini `embedContent` request in its input estimate, so that admission and settlement no longer treat it as free.
+- 9c520aa: `delino-gateway account status NAME --test` now reports `usage_report` in `CheckedBy` when the usage report rejects the account and no test request is sent. Before, it reported `none`.
+- 9387c00: Prefill the Advanced Usage query with the displayed report's date range and provider so operators can refine its filters.
+- fd50dda: Label the routes of the Gateway alias form in the order the gateway tries them, and show the Priority and Key priority settings that decide that order, so that Edit no longer marks a different route as primary than the route chain does.
+- 49d605f: When a Gateway alias route switches to an account pool, hide validation messages for its provider-only fields so the form can report the current issue with the route.
+- 713b7f2: Check streamed chat tool calls independently when providers omit call indexes. Reject conflicting call IDs on the same index when a tool policy is active.
+- 08f490e: Ask for confirmation in the Gateway alias form before binding an alias under the name of another existing alias, because that replaces the other alias.
+- 301420b: Reword the Korean placeholder for the workspace default policy, the Korean queue time limit label and the Korean Gateway description in Delino Console, and capitalize the French team count in the Gateway console.
+- f2da867: State and check the length of a new password as 12 to 1024 bytes in the console's invitation and password recovery forms, so that they accept every password that the Gateway accepts.
+- a502e64: Keep the provider and upstream model ID read-only when you edit a catalog model, and say that the form changes that model. Before, a changed ID added a second model without the context length that the form showed.
+- 7867c74: Show the saved retirement date when you edit a model, so that you can review or clear it.
+- 335da64: Offer request-specific settlement in Requests and Usage only when the gateway can reconcile the request.
+- 3f7cee3: Fall back to another route when a Realtime upstream refuses the connection or does not resolve, and record the attempt as failed instead of uncertain.
+- b6207c2: Fall back after upstream TLS handshake or proxy connection failures detected before an HTTP request or Realtime handshake obtains a connection.
+- 2ac49fc: Reject case-equivalent YAML mapping keys during configuration preview and apply and recognize Unicode case variants of credential field names. Preserve accepted key spellings and existing revision rollback behavior.
+- 91f519c: Apply content rules to object keys and non-string literals in metadata, schemas, and Gemini function results. Block and record matches that cannot be safely masked.
+- aea1965: Refresh opened Budget alerts and Audit log tabs when Gateway Health data refreshes. Keep the current rows and the audit filter while loading, and show failures on the affected tab.
+- ab4da7f: Cancel a pending model comparison in the Gateway console when the operator leaves Models, so that its result no longer opens over another page.
+- b89ff73: Update model sync status as each provider responds, and distinguish lookup errors, failed syncs, and providers that have never synced.
+- 57e34ea: Charge 0.1 credit per successful hosted inference request in a shared organization. Keep provider costs separate.
+- c937aea: Show when Gateway Cloud is refreshing the installation list. Keep the last successful update time until the list arrives, and mark retained results stale when the refresh fails.
+- 20af836: Keep a managed resource accessible when its provider returns 404 or 410 for a subresource.
+- 3fa2dcb: Keep the block from a vendor usage report until its reset when a later request or health probe is refused. Before, a short refusal could replace the block and Delino Gateway used the exhausted account again.
+- 1737f70: Keep a stored alias route feature that contains a comma when an edit leaves the Features field untouched, instead of splitting it into two features.
+- d8b8ca5: Reconfiguring monitoring keeps the alert state of unchanged rules. Reordering rules or editing other rules or status publications no longer generates duplicate recorded alerts or webhook events.
+- e98ad1a: Keep the selected workspace when a Gateway page reloads, and ask for a selection instead of switching workspaces when the selected one is no longer available.
+- b7d2a99: Restore large workspace archives. `backup.restore` now accepts a request of up to 64 MiB, `backup.create` refuses an archive that a restore cannot accept, and size refusals name the limit.
+- 122f2e7: Keep Delino Gateway and any open form visible during a temporary management failure. Show the request ID and ask the user to check the current state before retrying.
+- 0e0ce20: Name the provider in the accessible names of the comparison checkbox, Edit and Inspect controls of each model on Models, so that the same model ID on two providers can be told apart.
+- 0df4b6f: Remove a selected model from the Models comparison when a catalog refresh no longer lists it, so the comparison does not fail on a model that no longer exists.
+- 229d3e6: State the 512 limit of setting names and model IDs in bytes in the rejection messages, which is the unit that the Gateway checks and the guide documents.
+- 82f4439: Count only the usable provider keys in the Overview setup checklist, so a key whose last verification failed no longer completes the Provider keys step.
+- f7bd1f5: Show a loading state on Overview while a setup or health request is pending, instead of reporting incomplete setup or no probe data.
+- 2b8f26d: Count configured workspace policies toward Gateway Overview setup readiness.
+- 347a575: Run each Gateway Overview setup check once per refresh and show loading until its latest result arrives.
+- 019a110: Keep the known setup status on Overview when a request fails, and show that the status was not refreshed or is unknown instead of reporting incomplete setup.
+- 7867c74: Leave past retirement dates out of the upcoming retirements count, warning and list on Models.
+- 6995b93: Clear the charge authorization in the Gateway Playground when the operator changes the model aliases, so that each new set of calls needs its own consent.
+- 694cf16: Keep the edits of the guided and advanced JSON policy editors when you switch modes, and apply both in Replace policy.
+- d1ca707: Show field-specific guidance for invalid policy JSON and reject empty entries in comma-separated model and provider lists before saving.
+- 694cf16: Show the text of the selected language for invalid JSON in Replace policy, not the English message of the browser.
+- e5db1ce: Show virtual key list failures on Policies, mark retained choices as potentially stale, and let users retry the list while keeping the policy visible.
+- 21c7c3f: Clear the "Replace the selected policy" confirmation of the Gateway policy form when the target key changes, so that a different policy needs its own confirmation.
+- a0a3543: Keep guard rule patterns out of the result dialogs of Look up by ID and Replace policy.
+- ab4456a: Reject unsafe numbers in Advanced JSON policy limits, including budget windows, before saving.
+- be9a91b: Clear earlier preset matches and their setup buttons after a failed search. Update the visible search error when the console language changes, keeping the original request ID without repeating the search.
+- 0e0ce20: Limit Models and Provider keys to a provider that is named `all` when the provider filter selects it, instead of showing every provider.
+- 17124ba: Keep the provider reservation for a normally closed Realtime session on a priced route until its charge is reconciled. Release the reservation when the client WebSocket upgrade is rejected before any frames are relayed.
+- 2202aa8: A usage record that `usage.reconcile` rebuilds after a crash now keeps the customer, tags and route price of the request, so customer and tag usage queries include it and a free route still requires a charge of 0. Requests that an earlier version dispatched stay without these facts.
+- a411031: Leave `--own-account` out of suggested reconnect commands and explain when to add it after reviewing the provider's policy.
+- 7867c74: Reload the open Upcoming retirements list when Models refreshes.
+- f777c73: Read the policy of the selected virtual key again when Policies refreshes, so that the effective policy shows its current limits.
+- c085109: Refuse to start with a `HYBRID_SIGNING_KEY` that is not valid base64 instead of signing with its truncated prefix.
+- 25b9cd0: Return a Responses API result that names the container which the provider created, such as a `code_interpreter_call` item or a `container_file_citation` annotation, instead of declining it as `resource_unavailable`.
+- 3f7cee3: Report a streamed response retrieval that ends without a terminal event as uncertain instead of successful.
+- 3de8a85: Keep the request trace and its actions in sync with the filtered request log, and offer to reset filters when no requests match.
+- d59f073: Keep a request that you select in the Requests log while the list is still settling.
+- 881232a: Reset the Models filter to All providers when the selected provider leaves the catalog, and refresh Upcoming retirements without the removed provider filter.
+- fcad646: Show the end time of each session on the My sessions tab of the Access page.
+- a00a9ce: Clear Gateway shadow comparison results when the date range changes, including results from comparisons that finish after an edit.
+- 019a110: Show the token cap and the request cap separately, with their units, in the effective limits on Policies.
+- 75eb004: Show a blocking daily, weekly or monthly budget in the Budget tile of the Effective limits on Policies, instead of reporting an unlimited budget while a calendar cap applies.
+- 12d16f2: Show exact cache and tier price changes in Models reviews, including small rates that previously looked unchanged after rounding.
+- b148f9e: Remove the earlier routing decision from the Gateway simulator when its key, alias or input changes, or when a new submission is rejected, so that it never appears beside inputs it does not belong to.
+- e98ad1a: Show one navigation button for Gateway in the Console on compact screens, so that Escape returns focus to it.
+- b824595: Hide the earlier shadow comparison when a new comparison fails, for example after an invalid date range.
+- bdbf546: Record provider-reported usage for a stored response or video job once, including when it first appears on a later read. File reads and video downloads no longer contribute usage or spend.
+- b824595: Move between page tabs with the arrow, Home and End keys, and leave the tab list with the Tab key.
+- 8483053: Keep the From and Until date fields on Usage apart on a desktop viewport, so that each date picker stays clickable.
+- b79918a: Validate incomplete or reversed Gateway Usage dates before loading the report. Apply corrected filters with Enter and clear either time bound by emptying its field.
+- 7d3fc61: Label missing Gateway Usage breakdown values before and after applying filters, and keep their totals separate from recorded values such as a customer named `unknown`.
+- 5b0b9c5: Keep Gateway Usage totals and records in sync when refreshing a filtered report. Mark unapplied filter edits and retry the submitted query on refresh after a failure.
+- e98ad1a: Name the team of each workspace in the workspace picker when names repeat, and in the Workspaces list on Access.
+- 9aae210: A `cancel_account_connection` call of the MCP server now has no effect from the moment the person submits the page. Before, a cancel while the key was saved ended the status check, so the account could be reported as `unverified` with a retry step. The session now reports `checking` during the save.
+- bbc3f25: Keep batches readable after their provider processing deadline so that a later status or list read can settle reported usage, including usage from expired batches. Configured resource access limits and file expiry still apply.
+- 5b25099: Keep the loading state of Budget alerts and Audit log until their own load settles.
+- 0fe1b95: Keep the Gateway operation dialog open while a change is pending so users can see the outcome and copy one-time tokens.
+- 5b25099: Keep the applied usage filter on the Records tab after a page refresh.
+- eaaa354: Measure the body once when planning an inference request across multiple routes. Apply each route's own token estimation settings and rates to the measured input.
+- b16b012: Order `reset_soonest` pool accounts only by the reset of a window with a known allowance.
+- 4785480: Refuse a batch input line whose body spells a field that the gateway reads in another letter case, such as `Messages` or `MAX_TOKENS`, so that the batch reservation does not miss its input or output limit.
+- 4178e34: `delino-gateway account connect --batch` now refuses a line that has a stray `}` or `]` after its JSON object. Before, it saved the account and ignored the rest of the line.
+- e30357a: `delino-gateway account connect` and `account reconnect` now refuse `--key-limit` and `--key-expiration` when the key does not come from the OpenRouter sign-in. Before, the command saved the account and ignored these options. If the automatic choice selects another way, add `--oauth` for `openrouter`, or remove the options.
+- 16db5d8: An interrupted `delino-gateway account connect --batch` now lists every account. Each account that the command did not send to the gateway is `failed` with the error code `not_attempted`, and the command exits with status 1. Before, those accounts had no entry, and the command could exit with status 0.
+- 38ebbf8: Reserve the cache writes of a batch input line at the rate of the lifetime that the line asks for, so that the hold of a batch with 1-hour or 5-minute writes is not below the estimates of its lines. A file that was uploaded earlier reserves its input as 1-hour writes.
+- e18df4c: Reset synchronized model facts and sync status when a provider is removed or changes its base URL. Retain manually entered model values and discard in-flight sync results from the previous configuration.
+- cfbef85: Sandbox standalone Gateway API responses when they open in a browser. The embedded console keeps its existing policy, and API response bodies, media types and authentication stay the same.
+- 5b25099: Show failed Budget alerts, Audit log and Provider presets loads as errors, not as empty results.
+- d78dff4: Skip extra settlement writes when a finished batch reports too little information to settle.
+- e8a98d8: Show ephemeral key issuance, limit changes and rotation actions in the virtual key inspector only while the selected key is an active primary key.
+- 60639a7: Keep Virtual keys and Overview in sync with key expiry, revoked versions and unavailable parent keys. Keep previous versions active and revocable during their rotation grace period.
+
 ## 0.7.3
 
 ### Patch Changes

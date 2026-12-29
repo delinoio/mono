@@ -1,5 +1,24 @@
 # @servers/ownsand-api
 
+## 0.6.7
+
+### Patch Changes
+
+- 3cc7ccf: In shared mode, end open relay calls of a revoked grant at once with `unavailable` and reason `REVOKED`, instead of leaving them open or ending them late with another status.
+- ac26e4d: When no device can run a new sandbox now, `CreateSandbox` marks its `unavailable` error with the placement failure reason `NO_DEVICE_AVAILABLE`, so a caller can tell that the request created no sandbox. The code, the message and the retry behavior do not change.
+- f403c4a: Reject snapshot export parts larger than the size set for the attempt before
+  writing the manifest or charging for storage.
+- 8f2243a: Keep every device within 256 revocable relay grants when an agent accepts a
+  replacement grant without naming the grant that it replaces.
+- b03751b: Keep the final R2 clean-up sweep behind the latest issued upload URL expiry, also when the clock that records the clean-up job is earlier than the clock that signed the URLs.
+- 683ac1b: Charge the first 24 hours of snapshot storage when an export completes, including exports deleted between storage samples.
+- 921956e: OwnSand suspends an organization immediately when it removes another billing link less than 30 days after the last removal. The first unlink still gives a paying organization 72 hours to link a paying account, and an ownership transfer follows the same rule.
+- 7a8f5ee: Report a canceled or expired SandRun request as `canceled` or `deadline_exceeded` when it ends during a signing key lookup, not as an invalid service credential.
+- 7a8f5ee: Report a refused Accounts service check of a SandRun request as `unavailable` instead of an organization that does not exist.
+- a1e08a3: Accept a signaling answer that spells the session ID in uppercase hex. Before, `OpenSession` failed with `unavailable` after the signaling deadline and the server revoked the session.
+- 4557307: Export one OpenTelemetry server span for each HTTP request over OTLP/HTTP when
+  `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set.
+
 ## 0.6.6
 
 ### Patch Changes

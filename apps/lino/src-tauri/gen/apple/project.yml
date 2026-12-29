@@ -61,8 +61,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.1.10
-        CFBundleVersion: "0.1.10"
+        CFBundleShortVersionString: 0.1.11
+        CFBundleVersion: "0.1.11"
     entitlements:
       path: lino_iOS/lino_iOS.entitlements
       properties:

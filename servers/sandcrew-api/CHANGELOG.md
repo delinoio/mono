@@ -1,5 +1,36 @@
 # @servers/sandcrew-api
 
+## 0.1.7
+
+### Patch Changes
+
+- d99c25b: Read only one transcript chunk from PostgreSQL per flush attempt so large backlogs transfer fewer bytes while the session is locked.
+- ff5f9ea: Limit concurrent push deliveries per owner and combine repeated notifications for the same session and reason.
+- 6a5899b: Reconcile hybrid MODE replies with later ACP updates in wire order.
+- c4a2b2f: Log Prometheus exposition errors through server telemetry and return HTTP 500 when metric collection fails.
+- 65bddbc: When `SANDCREW_SECRET_KEYS` has an invalid entry, the startup error now names the position of that entry and the kind of problem, without any part of the entry.
+- 68bb309: Keep the agent mode and model choices of a vendor in the new-session form when at least 20 newer sessions of that vendor advertised none. `GetAgentOptions` returns the options of the newest session that advertised any, however old it is.
+- 2434db1: Keep the diff and the tool title of a permission request in the restart transcript.
+- ddd81b2: `ListSessionEvents` returns `next_sequence` 0 when a page of 8 MiB or more holds the last stored event.
+- 133ce2f: Log `push_notification_failed` when a database error drops a notification before any delivery attempt.
+- 9ee451e: A shutdown after a lease acquisition that returned an error now releases the lease of the instance, so the next instance does not wait for it to expire.
+- a042a5a: Keep deleting the object key of an upload with an unknown outcome, so that a late R2 write cannot leave transcript data untracked.
+- 532c181: Keep the collector of a running session when the database fails to record an attach. The collector now waits and attaches again instead of restarting at once and replaying the guest event log.
+- d0706bc: Check the agent version that Node.js resolves from the real path of a linked preinstalled adapter in `sandcrew-bridge`, so a linked adapter whose workspace holds another agent version falls back to the locked local installation.
+- d0706bc: Install the optional native agent package of `sandcrew-bridge` even when npm omits optional dependencies, and reinstall an adapter cache that lacks the native package of the target at its locked version instead of reusing it.
+- 6a0dbee: Process each organization settings mask path once and reject runner profile lists as soon as they exceed 1000 distinct IDs.
+- cc2af02: Report a failed first read of the Codex credential file before bridge startup can fail or stop.
+- 1449a7b: Keep `sandcrew-bridge` from blocking when the Codex `auth.json` is replaced with a named pipe while the credential watcher opens it.
+- 532c181: Keep the service running when SandRun sends an exec stream response without an event. The collector now drops that stream and attaches again.
+- 1eab42c: Allow three empty guest file read attempts after a read makes progress, so that the event log replay and the `auth.json` read no longer fail one attempt early.
+- 4e149ff: Restrict Codex sign-in files to personal credentials. Legacy organization sign-in files stay visible and can be deleted or replaced by an organization manager.
+- 296d71f: Record safe failure causes and attempt counts for dropped Web Push deliveries.
+- 4a9584a: Make `sandcrew-bridge` report an input without a known case as `UNSUPPORTED` instead of `MALFORMED` in a `READ_ONLY` session.
+- e034901: Serialize decoding and storage of bridge lines over 1 MiB across live and replaying collectors so other sessions can keep processing smaller lines.
+- 6a5899b: Track agent mode changes reported by the `MODE` configuration option so SandCrew switches back to the asking mode on `ASK` and stops sessions whose adapter leaves `READ_ONLY`.
+- 60edfe7: Deliver the changes that commit while the event listener reconnects. An open `WatchSession` stream reads again once the listener is back, and ends with `not_found` for a session that was deleted in between.
+- 65bddbc: The daily re-encryption of stored secrets no longer stops at a value that it cannot open. It logs the table and row ID of that value, leaves it unchanged and re-encrypts the other values.
+
 ## 0.1.6
 
 ### Patch Changes

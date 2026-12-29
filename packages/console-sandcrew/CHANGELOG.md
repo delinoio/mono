@@ -1,5 +1,68 @@
 # @apps/sandcrew
 
+## 0.1.11
+
+### Patch Changes
+
+- 97e732f: Close the mobile navigation menu when you use browser Back or Forward, so that you can see and use the restored page.
+- e01e178: Keep the Console session and the open workspace when the translation of OwnSand, SandRun, SandCrew or Gateway Cloud fails to load. The product keeps its current language and shows a message with a retry action.
+- 02ed7ee: Reject an API or sign-in origin setting that has a control character in its authority, as the SandRun console already does. Before, a trailing control character could hide an empty port.
+- ae92256: Reject number field text with misplaced digit group separators, such as "1,2,3" or "12,5" in English, instead of reading it as 123 or 125. The field keeps the text and shows its error.
+- f61d39e: Keep the language that you chose last. A product translation that finishes loading late no longer overwrites a newer language choice that you made in another tab.
+- 84d497c: Keep the mobile navigation menu closed after you widen the window to the desktop layout and return to the compact width. Before, the menu opened again and took focus.
+- 517888d: Keep the message ID of every SandCrew message whose send failed, so retrying an earlier message after another failed send does not deliver the same prompt to the agent twice.
+- ff922a1: Keep a newer SandCrew session state when a retried message returns the stored first result, so a running chat no longer reverts to "Resume queued" and keeps its Stop button.
+- 3a721e9: Remove unused SandCrew and SandRun style rules that changed the spacing of filters, actions and labels on pages of other products.
+- f9393d5: Keep the keyboard focus on the restored SandCrew page after browser Back or Forward, so that Enter no longer leaves it again.
+- 69ec971: Close the permission requests that a restarted bridge left open, so the transcript shows them as cancelled instead of offering buttons the API rejects.
+- 69ec971: Scope tool call IDs to one bridge process, so a tool call that reuses an ID after a bridge restart no longer overwrites the earlier tool call or inherits its output.
+- 3c3b996: Show the live update status and its retry action at the end of the chat transcript so a reader who follows new messages of a long chat sees when updates stop.
+- 8ae6e6e: Say in the SandCrew vendor credential dialog title whether it changes your own credential or the organization credential.
+- 8ae6e6e: Mark the SandCrew Codex `auth.json` file input as invalid and tie it to the displayed file error.
+- ae92256: Read and format the pause delay and retention fields of the SandCrew organization settings in the selected language, also after a language switch. A German "1.200" is now 1200 minutes, not 1.
+- 926999f: Move the keyboard focus to the destination page heading after an in-console navigation in SandCrew.
+- 1625cd4: Keep the unsent chat message as the first message of the new session when the session ends, instead of discarding it.
+- 53f011a: Keep your new SandCrew session draft, including the agent and other choices, when you leave the form to add a credential or a session secret and then return.
+- a442591: Keep the restart panel of a long ended chat in view when the chat follows the end of the transcript, so that the focused first message stays visible.
+- 8e10fdb: Lock the first message of a restart while the request is pending, so that an edit is not accepted and then discarded when the new session opens.
+- 0ae33e4: Keep a runner profile that another admin allowed when you refresh Organization Settings with unsaved changes to the allowed runner profiles, so that saving no longer removes it.
+- 98f6404: Read the session again when its live updates report that it no longer exists, so that the chat shows the not-found notice instead of permission, Stop and Send actions for a missing session.
+- b57baef: Keep the browser history and scroll position when you click a SandCrew notification for the chat that the Console tab already shows.
+- 6b4076f: Return to the organization picker from the SandCrew New session page when you lost access to the organization, also when no runner profile can be selected or the runner profiles do not load.
+- 806ef52: Show only the permission choices that the SandCrew API can accept. Choices beyond the first 100, and choices with an empty or an over-500-byte ID, no longer appear as enabled buttons that always fail.
+- 3c88231: The "Add one in your settings" link under Session secrets on the SandCrew New session page now opens the Session secrets category of Settings.
+- fb7c298: Show the accepted answer of a permission request and offer no further choice for it until the agent continues, instead of enabling the other choices again after a queued answer, which the API rejects.
+- 5ddec56: Guide SandCrew users to add a personal Codex sign-in file and let organization managers delete legacy files or replace them with an API key.
+- 3463a8d: Translate the SandCrew settings, notification and paused-session option descriptions from their current English text in Japanese, Simplified Chinese, Spanish, French, German and Brazilian Portuguese.
+- 8ac92f7: Show the selected settings category when a SandCrew settings link opens on a narrow screen.
+- 926999f: Stop adding a history entry when a SandCrew link opens the URL that is already shown, so Back returns to the preceding page.
+- c556fd6: Skip automatic text-field focus in SandCrew dialogs on compact viewports and coarse pointers, so opening the credential and session secret forms does not raise the soft keyboard.
+- 69b4c69: Leave no stream idle timer behind when a hidden page or a closed chat ends a stream while the console waits to connect again.
+- c2b0b23: Underline links in running text at rest so they do not rely on color alone.
+- Updated dependencies [3ed46a9]
+- Updated dependencies [df096ae]
+- Updated dependencies [2b4711b]
+- Updated dependencies [df096ae]
+- Updated dependencies [600681b]
+- Updated dependencies [97e732f]
+- Updated dependencies [e01e178]
+- Updated dependencies [02ed7ee]
+- Updated dependencies [3ba80e8]
+- Updated dependencies [74a9514]
+- Updated dependencies [ae92256]
+- Updated dependencies [f61d39e]
+- Updated dependencies [273cbba]
+- Updated dependencies [4d1c0fb]
+- Updated dependencies [84d497c]
+- Updated dependencies [4d81a5c]
+- Updated dependencies [ce14318]
+- Updated dependencies [4e149ff]
+  - @delino/byoa-react@0.1.5
+  - delino-ui@0.0.7
+  - delino-i18n@0.1.8
+  - delino-auth@0.0.5
+  - @delino/sandcrew-protos@0.0.5
+
 ## 0.1.10
 
 ### Patch Changes

@@ -1,5 +1,352 @@
 # @apps/console
 
+## 0.1.7
+
+### Patch Changes
+
+- 899ae58: Clear the invitation email field's validation error after a successful invitation.
+- 11f7b6d: Clear a field error in the Create a sandbox dialog as soon as the corrected value satisfies the field's rules, without another submission.
+- 97e732f: Close the mobile navigation menu when you use browser Back or Forward, so that you can see and use the restored page.
+- 1712358: Close an open member or organization confirmation, and explain why, when a refresh removes its target or the viewer's role no longer allows the action.
+- f826d02: Show the error inside the open confirmation when deleting an organization, transferring ownership, removing a member or leaving fails.
+- ec9f0f2: Wrap long organization names inside the Console Overview, Members and Billing pages and their confirmation dialogs, so that phone screens no longer scroll sideways.
+- dc2de24: Keep horizontal scrolling inside the organization permissions table so the Console page and its controls stay within the viewport.
+- 588eac4: Use the glossary term "Administrator" for the admin role in the German Console catalog, and keep long role names readable in the role selects.
+- 7b39b20: Keep the language menu in the top bar of the invitation page on phones, so you can switch language without opening the account menu first.
+- e824326: Keep a product page, its drafts and its pending request IDs when one request fails with a transient `unavailable` error. Only a denied request or a failed organization access check shows the access-denied notice.
+- e01e178: Keep the Console session and the open workspace when the translation of OwnSand, SandRun, SandCrew or Gateway Cloud fails to load. The product keeps its current language and shows a message with a retry action.
+- 0b9527f: Open `/orgs/{id}/...` links whose organization UUID uses uppercase letters, as the API accepts both cases.
+- 4813213: Keep unsaved work in Console when the same signed-in user opens a product in another tab.
+- 3175858: Show the copied state and announcement of an invitation link only for the invitation that was copied, not for a newer invitation when a slow copy finishes late.
+- 02ed7ee: Reject an API or sign-in origin setting that has a control character in its authority, as the SandRun console already does. Before, a trailing control character could hide an empty port.
+- e28f41c: Warn in the ownership transfer confirmation that the former owner loses all product access until it is granted again.
+- 3ba80e8: End the session when a token refresh fails with an HTTP status other than 429 or 5xx, even if the error body names a rate limit or a server error.
+- ae92256: Reject number field text with misplaced digit group separators, such as "1,2,3" or "12,5" in English, instead of reading it as 123 or 125. The field keeps the text and shows its error.
+- 0dd6661: Explain at the Organization name field that the name cannot be blank, instead of ignoring Save in Console.
+- cd244ca: Explain the reserved `personal-` prefix at the URL field of Create organization instead of sending a URL that is rejected.
+- cd244ca: Explain at the URL field that an organization URL is already taken when Create organization is rejected for that reason.
+- d8a15e1: Keep the auto-filled team slug valid for long team names.
+- 85454a4: When the Create a sandbox dialog rejects a submission, move the focus to the first invalid field and scroll the dialog to it, so the error is visible on small screens.
+- 9387c00: Prefill the Advanced Usage query with the displayed report's date range and provider so operators can refine its filters.
+- fd50dda: Label the routes of the Gateway alias form in the order the gateway tries them, and show the Priority and Key priority settings that decide that order, so that Edit no longer marks a different route as primary than the route chain does.
+- 49d605f: When a Gateway alias route switches to an account pool, hide validation messages for its provider-only fields so the form can report the current issue with the route.
+- fa95f0b: Show the year and UTC time on each Gateway Cloud installation usage row so repeated local hours and matching hours in different years are distinguishable.
+- 0be452d: Explain the 128 UTF-8 byte limit of a Gateway installation name in the registration dialog instead of failing with a generic error.
+- 3c66f44: Show the newest known Gateway installation report in Details during loading, after a failed refresh, and when a detail response contains an older report.
+- f1a428e: Keep large Gateway installation policies publishable as loaded when editor formatting would exceed the 2 MiB limit.
+- 8205e74: Disable editing and confirmation during Hybrid policy publication. Keep the draft available for editing and retry when publication fails or the policy service is unavailable.
+- 13a6037: Reload the installation policy whenever Publish policy opens and use the loaded revision for publication. Keep a rejected draft available in the current editor.
+- 08f490e: Ask for confirmation in the Gateway alias form before binding an alias under the name of another existing alias, because that replaces the other alias.
+- 301420b: Reword the Korean placeholder for the workspace default policy, the Korean queue time limit label and the Korean Gateway description in Delino Console, and capitalize the French team count in the Gateway console.
+- f2da867: State and check the length of a new password as 12 to 1024 bytes in the console's invitation and password recovery forms, so that they accept every password that the Gateway accepts.
+- a502e64: Keep the provider and upstream model ID read-only when you edit a catalog model, and say that the form changes that model. Before, a changed ID added a second model without the context length that the form showed.
+- 7867c74: Show the saved retirement date when you edit a model, so that you can review or clear it.
+- 335da64: Offer request-specific settlement in Requests and Usage only when the gateway can reconcile the request.
+- aea1965: Refresh opened Budget alerts and Audit log tabs when Gateway Health data refreshes. Keep the current rows and the audit filter while loading, and show failures on the affected tab.
+- ab4da7f: Cancel a pending model comparison in the Gateway console when the operator leaves Models, so that its result no longer opens over another page.
+- b89ff73: Update model sync status as each provider responds, and distinguish lookup errors, failed syncs, and providers that have never synced.
+- c937aea: Show when Gateway Cloud is refreshing the installation list. Keep the last successful update time until the list arrives, and mark retained results stale when the refresh fails.
+- 1737f70: Keep a stored alias route feature that contains a comma when an edit leaves the Features field untouched, instead of splitting it into two features.
+- e98ad1a: Keep the selected workspace when a Gateway page reloads, and ask for a selection instead of switching workspaces when the selected one is no longer available.
+- 122f2e7: Keep Delino Gateway and any open form visible during a temporary management failure. Show the request ID and ask the user to check the current state before retrying.
+- 0e0ce20: Name the provider in the accessible names of the comparison checkbox, Edit and Inspect controls of each model on Models, so that the same model ID on two providers can be told apart.
+- 0df4b6f: Remove a selected model from the Models comparison when a catalog refresh no longer lists it, so the comparison does not fail on a model that no longer exists.
+- 82f4439: Count only the usable provider keys in the Overview setup checklist, so a key whose last verification failed no longer completes the Provider keys step.
+- f7bd1f5: Show a loading state on Overview while a setup or health request is pending, instead of reporting incomplete setup or no probe data.
+- 2b8f26d: Count configured workspace policies toward Gateway Overview setup readiness.
+- 347a575: Run each Gateway Overview setup check once per refresh and show loading until its latest result arrives.
+- 019a110: Keep the known setup status on Overview when a request fails, and show that the status was not refreshed or is unknown instead of reporting incomplete setup.
+- 7867c74: Leave past retirement dates out of the upcoming retirements count, warning and list on Models.
+- 6995b93: Clear the charge authorization in the Gateway Playground when the operator changes the model aliases, so that each new set of calls needs its own consent.
+- 694cf16: Keep the edits of the guided and advanced JSON policy editors when you switch modes, and apply both in Replace policy.
+- d1ca707: Show field-specific guidance for invalid policy JSON and reject empty entries in comma-separated model and provider lists before saving.
+- 694cf16: Show the text of the selected language for invalid JSON in Replace policy, not the English message of the browser.
+- e5db1ce: Show virtual key list failures on Policies, mark retained choices as potentially stale, and let users retry the list while keeping the policy visible.
+- 21c7c3f: Clear the "Replace the selected policy" confirmation of the Gateway policy form when the target key changes, so that a different policy needs its own confirmation.
+- a0a3543: Keep guard rule patterns out of the result dialogs of Look up by ID and Replace policy.
+- ab4456a: Reject unsafe numbers in Advanced JSON policy limits, including budget windows, before saving.
+- be9a91b: Clear earlier preset matches and their setup buttons after a failed search. Update the visible search error when the console language changes, keeping the original request ID without repeating the search.
+- 0e0ce20: Limit Models and Provider keys to a provider that is named `all` when the provider filter selects it, instead of showing every provider.
+- 7867c74: Reload the open Upcoming retirements list when Models refreshes.
+- f777c73: Read the policy of the selected virtual key again when Policies refreshes, so that the effective policy shows its current limits.
+- 3de8a85: Keep the request trace and its actions in sync with the filtered request log, and offer to reset filters when no requests match.
+- d59f073: Keep a request that you select in the Requests log while the list is still settling.
+- 881232a: Reset the Models filter to All providers when the selected provider leaves the catalog, and refresh Upcoming retirements without the removed provider filter.
+- fcad646: Show the end time of each session on the My sessions tab of the Access page.
+- a00a9ce: Clear Gateway shadow comparison results when the date range changes, including results from comparisons that finish after an edit.
+- 019a110: Show the token cap and the request cap separately, with their units, in the effective limits on Policies.
+- 75eb004: Show a blocking daily, weekly or monthly budget in the Budget tile of the Effective limits on Policies, instead of reporting an unlimited budget while a calendar cap applies.
+- 12d16f2: Show exact cache and tier price changes in Models reviews, including small rates that previously looked unchanged after rounding.
+- b148f9e: Remove the earlier routing decision from the Gateway simulator when its key, alias or input changes, or when a new submission is rejected, so that it never appears beside inputs it does not belong to.
+- e98ad1a: Show one navigation button for Gateway in the Console on compact screens, so that Escape returns focus to it.
+- b824595: Hide the earlier shadow comparison when a new comparison fails, for example after an invalid date range.
+- b824595: Move between page tabs with the arrow, Home and End keys, and leave the tab list with the Tab key.
+- 8483053: Keep the From and Until date fields on Usage apart on a desktop viewport, so that each date picker stays clickable.
+- b79918a: Validate incomplete or reversed Gateway Usage dates before loading the report. Apply corrected filters with Enter and clear either time bound by emptying its field.
+- 7d3fc61: Label missing Gateway Usage breakdown values before and after applying filters, and keep their totals separate from recorded values such as a customer named `unknown`.
+- 5b0b9c5: Keep Gateway Usage totals and records in sync when refreshing a filtered report. Mark unapplied filter edits and retry the submitted query on refresh after a failure.
+- e98ad1a: Name the team of each workspace in the workspace picker when names repeat, and in the Workspaces list on Access.
+- f61d39e: Keep the language that you chose last. A product translation that finishes loading late no longer overwrites a newer language choice that you made in another tab.
+- 3a923d6: Install Delino Console from the browser and open it from the home screen in a standalone window.
+- 8444c54: Keep the top bar and navigation when a product cannot load, and offer a retry.
+- 0dd6661: Keep the previous invitation link and its Revoke action in Console when the next invitation fails.
+- 0dd6661: Keep the Organization name field current in Console, so that Save on an unedited profile cannot revert a rename made elsewhere.
+- 78599d9: Keep the current page and its drafts when organization creation finishes after its dialog was dismissed.
+- 3109a82: Keep the selected tab when the Console opens a link that names an organization by ID or a personal product.
+- ce621f0: The Create a sandbox dialog no longer rounds a fractional idle or maximum TTL. It keeps the typed value and asks for a whole number of minutes or hours when you submit.
+- 5b25099: Keep the loading state of Budget alerts and Audit log until their own load settles.
+- 0fe1b95: Keep the Gateway operation dialog open while a change is pending so users can see the outcome and copy one-time tokens.
+- 5b25099: Keep the applied usage filter on the Records tab after a page refresh.
+- 84d497c: Keep the mobile navigation menu closed after you widen the window to the desktop layout and return to the compact width. Before, the menu opened again and took focus.
+- 4d81a5c: Keep an integer draft that is too large to parse when no-break spaces separate its digit groups, so forms show their range error instead of using the previous value.
+- ce14318: Use the active Console language for the compact navigation drawer’s close button in OwnSand, SandRun, SandCrew and SandFlow.
+- 42ed55c: Name each product shortcut in the Console catalog for the product that it opens.
+- 17e67cb: Show the account ID next to billing accounts in the link dialog when their names look the same, also when they differ only in repeated spaces.
+- 07ac18c: Keep the billing association unknown and offer no link action when the billing status response has no billing data, instead of showing that no billing account is linked.
+- f08bdeb: Keep the unsaved agent version policy of the OwnSand console when you open another settings section and return.
+- f08bdeb: Bring the OwnSand billing section into view and focus it when you follow a billing link, including on small phone screens.
+- f08bdeb: Move the keyboard focus to the OwnSand Settings heading when browser Back or Forward closes a settings dialog.
+- 50c44e1: Select No network in the Create sandbox dialog for a Windows source and explain why, instead of sending Outbound access that the scheduler rejects.
+- a3d97a8: Disable Create in the sandbox dialog until the source picker has loaded, so that a quick click no longer creates a sandbox from the default Linux image without showing the source.
+- b290ba2: Returning to the sandbox list now restores its search text and filters.
+- 921956e: OwnSand suspends an organization immediately when it removes another billing link less than 30 days after the last removal. The first unlink still gives a paying organization 72 hours to link a paying account, and an ownership transfer follows the same rule.
+- 3b50391: Show the vCPUs, memory, disk and network that restore a memory snapshot in the Create a sandbox dialog, and warn when the form settings would boot the snapshot cold without its memory state.
+- b290ba2: The sandbox list now says that a search is partial while not every sandbox is loaded, instead of saying that no sandbox matches.
+- 8506424: Start the Create an enrollment token dialog with the 1-hour lifetime, also after a canceled dialog had another one.
+- 527176d: Show the disk size that a snapshot or template needs in the create sandbox dialog and block a smaller disk before the request.
+- 4ae37c3: Show the device ID for devices that share a name: in the Devices list, on the device page and in the removal confirmation.
+- de1dd0f: Show a newly taken snapshot in the Snapshots list even when the first list read was still loading, instead of keeping the older empty result until a reload.
+- 8506424: Show the invitation revoke, enrollment token revoke and changed billing account toasts in the language that is active when the request completes.
+- d8a15e1: Reselect the current product in the product switcher to leave a missing page.
+- 899ae58: Refuse an organization invitation to your own email address and explain that you are already a member.
+- 3a721e9: Remove unused SandCrew and SandRun style rules that changed the spacing of filters, actions and labels on pages of other products.
+- 899ae58: Explain how to copy the invitation link yourself when the browser refuses to copy it.
+- fb9069c: Reject a two-character team URL that Create organization fills from the name.
+- 78599d9: Reopen Create organization without the error of an earlier attempt.
+- f9393d5: Keep the keyboard focus on the restored SandCrew page after browser Back or Forward, so that Enter no longer leaves it again.
+- 8ae6e6e: Say in the SandCrew vendor credential dialog title whether it changes your own credential or the organization credential.
+- 8ae6e6e: Mark the SandCrew Codex `auth.json` file input as invalid and tie it to the displayed file error.
+- ae92256: Read and format the pause delay and retention fields of the SandCrew organization settings in the selected language, also after a language switch. A German "1.200" is now 1200 minutes, not 1.
+- 53f011a: Keep your new SandCrew session draft, including the agent and other choices, when you leave the form to add a credential or a session secret and then return.
+- b57baef: Keep the browser history and scroll position when you click a SandCrew notification for the chat that the Console tab already shows.
+- 6b4076f: Return to the organization picker from the SandCrew New session page when you lost access to the organization, also when no runner profile can be selected or the runner profiles do not load.
+- 3c88231: The "Add one in your settings" link under Session secrets on the SandCrew New session page now opens the Session secrets category of Settings.
+- 3463a8d: Translate the SandCrew settings, notification and paused-session option descriptions from their current English text in Japanese, Simplified Chinese, Spanish, French, German and Brazilian Portuguese.
+- 8ac92f7: Show the selected settings category when a SandCrew settings link opens on a narrow screen.
+- c556fd6: Skip automatic text-field focus in SandCrew dialogs on compact viewports and coarse pointers, so opening the credential and session secret forms does not raise the soft keyboard.
+- c2b0b23: Underline links in running text at rest so they do not rely on color alone.
+- 3463a8d: Say in the SandFlow workflow editor to allow the runner profile in SandCrew, which is the word that the SandCrew settings use.
+- ba8eacb: Discard the cached search results of a SandFlow memory document when the owner deletes it, so a repeated search no longer shows the deleted revisions.
+- d30f80c: Close the compact navigation drawer when New opens the SandFlow workflow editor.
+- ba8eacb: Cancel the SandFlow memory deletion prompt for good when its document disappears, so a recreated document no longer reopens it.
+- 4783910: Keep long SandFlow workflow names inside their own selection buttons in the workflow list.
+- 55eb02a: Disable New in SandFlow while the editor of a new workflow is showing, so that another New does not silently keep the unsaved draft.
+- 5483903: Clear the error of a rejected SandFlow memory edit when you discard the draft.
+- 4783910: Tell a SandFlow event delivery apart from a manual start in the run trigger selector, even when the event is named like the manual option.
+- 066336f: Say in the SandFlow workflow editor that a Linux runner profile is required while Save is disabled without one.
+- 5483903: Report a SandFlow memory search over 512 bytes, and do not show a failed search as an empty result.
+- 55eb02a: Report a SandFlow editor draft that a newer workflow revision made stale and disable Save before a save that the server would reject.
+- 55eb02a: Flag a SandFlow workflow whose saved runner profile is no longer listed, and keep Save disabled until the owner selects a listed profile.
+- dffdcfa: Keep the run that the SandFlow service acknowledged for a cancel, approval or retry visible when the following read fails, so a cancelled run no longer offers approval or cancel actions.
+- 5483903: Keep a confirmed SandFlow memory edit visible when the following history refresh fails, and offer to retry the refresh.
+- fafef5e: Keep the SandFlow goal delegation choice when switching the authoring mode to TypeScript and back.
+- 55eb02a: Keep an unsaved SandFlow draft typed into the editor of an empty workflow library when a refresh finds a workflow.
+- 55eb02a: Keep the retry action of a failed SandFlow workflow list read in the sidebar while the editor of a new workflow is showing.
+- dffdcfa: Show the numbers in SandFlow run payloads, results and outputs exactly as the service stored them, so an integer above 2^53 no longer rounds.
+- 3ecb460: Keep unsaved SandFlow workflow edits, run input, selected trigger and memory draft while switching between Edit, Memory and Runs.
+- dffdcfa: Report SandFlow event data over 65,536 UTF-8 bytes at the input field and keep Send disabled, instead of sending a request that the server rejects.
+- 55eb02a: Limit a SandFlow event name to 200 UTF-8 bytes in the editor and report a longer one at the event name field instead of sending a request that the server rejects.
+- ba8eacb: Report a SandFlow memory document over 65,536 UTF-8 bytes at the editor and keep Save disabled, instead of sending a request that the server rejects.
+- 4783910: Translate the format and size hint in the label of the SandFlow manual result field.
+- fafef5e: Explain the 200 UTF-8 byte limit of a SandFlow workflow name at the name field instead of failing the save with a generic error.
+- 3ecb460: Load the current SandFlow workflow after a save conflict, so that reopening Edit starts from the newer revision.
+- dffdcfa: Reset the SandFlow run trigger to Manual when the workflow changes or removes its event, so a chosen event no longer applies silently to a different event name.
+- 5483903: Show the newer SandFlow memory revision after a conflicting edit, so discarding the draft restores the current document.
+- c74b22b: Bring a newly saved SandFlow workflow into view in the workflow list.
+- fafef5e: Report a blank SandFlow workflow name at the name field, and bring the invalid field or a failed save into view after submitting.
+- c74b22b: Report SandFlow run input above 64 KiB and keep Start run disabled for it.
+- 066336f: Show both the schedule and the event trigger in the SandFlow workflow list when a workflow has both.
+- dffdcfa: Show every field of a SandFlow step result. A result with extra keys next to the command or agent fields now shows its complete JSON instead of only the compact view.
+- 55eb02a: Show a failed first SandFlow workflow list read and its retry action in the content area, so that a compact viewport with the navigation drawer closed does not show a blank page.
+- 3ecb460: Warn that a SandFlow workflow may already exist when a create gets no definite answer, and ask for confirmation before sending another one.
+- 1713937: Show the full target ID with a Copy button on SandRun audit events, so reading or copying it needs no hover.
+- 8718a62: Exclude paused sessions and sessions waiting to resume from the running request count on SandRun Overview.
+- ee5fbd8: Use the Spanish word for device pool in the SandRun overview description.
+- 68a9fdb: Honor Integrations category links in SandRun and let users switch between All, Device pool, and GitHub.
+- 92e7900: Restore the Requests, Runners and Runner profiles filters on browser Back.
+- ff7d111: Format and validate the SandRun per-user dev session limit in the selected language, including when the language changes while Settings stays open.
+- ddaea0c: Reset the cached Requests, Runners and Dev Sessions lists when the live Overview changes, so that opening one of them no longer shows Cancel or Delete for work that has ended.
+- a55334e: Show runner profile changes in the audit events as soon as you return to them.
+- a55334e: Show the current runner profile name in the delete confirmation after the list refreshes.
+- 9f522d8: Reject runner profile durations that are not numbers instead of creating dev sessions without a maximum lifetime, and read a decimal comma as a decimal separator in languages that use it.
+- 92e7900: Remove the duplicate runner profile name error as soon as the name changes.
+- 3ef5fae: Move to the first invalid field when a runner profile cannot be saved, so the error is visible on small screens.
+- 3ef5fae: Remove the lifetime error of a GitHub job when a new runner profile switches to a dev session.
+- ee5fbd8: Use the Brazilian Portuguese word for secret in the SandRun invitation messages.
+- ae92984: Expose the CLI & MCP quick start's expanded state and controlled content to assistive technology on the SandRun Dev sessions page.
+- ddaea0c: Show a canceled request as canceled and hide its Cancel button right after the cancellation succeeds, even when the next Requests refresh fails.
+- ddaea0c: Show a deleted runner as deleting and hide its Delete button right after the deletion succeeds, even when the next Runners refresh fails.
+- 2531dcd: Ask for a whole number when the warm count in a runner profile has a fraction, and show the allowed range for integers outside it.
+- 5b25099: Show failed Budget alerts, Audit log and Provider presets loads as errors, not as empty results.
+- ac26e4d: When no device can run a new sandbox now, the Create a sandbox dialog says that no sandbox was created, shows the reason and keeps the form editable.
+- e8a98d8: Show ephemeral key issuance, limit changes and rotation actions in the virtual key inspector only while the selected key is an active primary key.
+- 60639a7: Keep Virtual keys and Overview in sync with key expiry, revoked versions and unavailable parent keys. Keep previous versions active and revocable during their rotation grace period.
+- Updated dependencies [5524ccd]
+- Updated dependencies [11f7b6d]
+- Updated dependencies [97e732f]
+- Updated dependencies [e01e178]
+- Updated dependencies [1ecd5e5]
+- Updated dependencies [02ed7ee]
+- Updated dependencies [3ba80e8]
+- Updated dependencies [74a9514]
+- Updated dependencies [ae92256]
+- Updated dependencies [85454a4]
+- Updated dependencies [fa95f0b]
+- Updated dependencies [0be452d]
+- Updated dependencies [3c66f44]
+- Updated dependencies [f1a428e]
+- Updated dependencies [8205e74]
+- Updated dependencies [13a6037]
+- Updated dependencies [c937aea]
+- Updated dependencies [f61d39e]
+- Updated dependencies [273cbba]
+- Updated dependencies [ce621f0]
+- Updated dependencies [4d1c0fb]
+- Updated dependencies [0fe1b95]
+- Updated dependencies [84d497c]
+- Updated dependencies [4d81a5c]
+- Updated dependencies [4382c28]
+- Updated dependencies [517888d]
+- Updated dependencies [ff922a1]
+- Updated dependencies [ce14318]
+- Updated dependencies [0c3b161]
+- Updated dependencies [0c3b161]
+- Updated dependencies [ac9bb15]
+- Updated dependencies [ac9bb15]
+- Updated dependencies [17e67cb]
+- Updated dependencies [07ac18c]
+- Updated dependencies [f08bdeb]
+- Updated dependencies [f08bdeb]
+- Updated dependencies [f08bdeb]
+- Updated dependencies [50c44e1]
+- Updated dependencies [a3d97a8]
+- Updated dependencies [c5b3c92]
+- Updated dependencies [b290ba2]
+- Updated dependencies [921956e]
+- Updated dependencies [3b50391]
+- Updated dependencies [b290ba2]
+- Updated dependencies [8506424]
+- Updated dependencies [527176d]
+- Updated dependencies [c5b3c92]
+- Updated dependencies [4ae37c3]
+- Updated dependencies [de1dd0f]
+- Updated dependencies [8506424]
+- Updated dependencies [c5b3c92]
+- Updated dependencies [3a721e9]
+- Updated dependencies [f9393d5]
+- Updated dependencies [69ec971]
+- Updated dependencies [69ec971]
+- Updated dependencies [3c3b996]
+- Updated dependencies [8ae6e6e]
+- Updated dependencies [8ae6e6e]
+- Updated dependencies [ae92256]
+- Updated dependencies [926999f]
+- Updated dependencies [1625cd4]
+- Updated dependencies [53f011a]
+- Updated dependencies [a442591]
+- Updated dependencies [8e10fdb]
+- Updated dependencies [0ae33e4]
+- Updated dependencies [98f6404]
+- Updated dependencies [b57baef]
+- Updated dependencies [6b4076f]
+- Updated dependencies [806ef52]
+- Updated dependencies [3c88231]
+- Updated dependencies [fb7c298]
+- Updated dependencies [5ddec56]
+- Updated dependencies [3463a8d]
+- Updated dependencies [8ac92f7]
+- Updated dependencies [926999f]
+- Updated dependencies [c556fd6]
+- Updated dependencies [69b4c69]
+- Updated dependencies [c2b0b23]
+- Updated dependencies [3463a8d]
+- Updated dependencies [1580708]
+- Updated dependencies [ba8eacb]
+- Updated dependencies [d30f80c]
+- Updated dependencies [ba8eacb]
+- Updated dependencies [4783910]
+- Updated dependencies [55eb02a]
+- Updated dependencies [5483903]
+- Updated dependencies [4783910]
+- Updated dependencies [066336f]
+- Updated dependencies [5483903]
+- Updated dependencies [ee8e391]
+- Updated dependencies [55eb02a]
+- Updated dependencies [55eb02a]
+- Updated dependencies [dffdcfa]
+- Updated dependencies [5483903]
+- Updated dependencies [fafef5e]
+- Updated dependencies [55eb02a]
+- Updated dependencies [55eb02a]
+- Updated dependencies [dffdcfa]
+- Updated dependencies [3ecb460]
+- Updated dependencies [dffdcfa]
+- Updated dependencies [55eb02a]
+- Updated dependencies [ba8eacb]
+- Updated dependencies [4783910]
+- Updated dependencies [fafef5e]
+- Updated dependencies [3ecb460]
+- Updated dependencies [dffdcfa]
+- Updated dependencies [5483903]
+- Updated dependencies [c74b22b]
+- Updated dependencies [fafef5e]
+- Updated dependencies [c74b22b]
+- Updated dependencies [066336f]
+- Updated dependencies [dffdcfa]
+- Updated dependencies [55eb02a]
+- Updated dependencies [3ecb460]
+- Updated dependencies [02d2657]
+- Updated dependencies [02d2657]
+- Updated dependencies [ce5be06]
+- Updated dependencies [1713937]
+- Updated dependencies [33bac5f]
+- Updated dependencies [2947150]
+- Updated dependencies [2947150]
+- Updated dependencies [8718a62]
+- Updated dependencies [ee5fbd8]
+- Updated dependencies [3f35f45]
+- Updated dependencies [68a9fdb]
+- Updated dependencies [6eafd7e]
+- Updated dependencies [92e7900]
+- Updated dependencies [ff7d111]
+- Updated dependencies [ddaea0c]
+- Updated dependencies [a55334e]
+- Updated dependencies [a55334e]
+- Updated dependencies [9f522d8]
+- Updated dependencies [92e7900]
+- Updated dependencies [3ef5fae]
+- Updated dependencies [3ef5fae]
+- Updated dependencies [ee5fbd8]
+- Updated dependencies [ae92984]
+- Updated dependencies [ddaea0c]
+- Updated dependencies [b738630]
+- Updated dependencies [ddaea0c]
+- Updated dependencies [6a8c6ef]
+- Updated dependencies [6a8c6ef]
+- Updated dependencies [6a8c6ef]
+- Updated dependencies [2531dcd]
+- Updated dependencies [4f1de35]
+- Updated dependencies [ac26e4d]
+  - @delino/accounts-protos@0.0.5
+  - @console/ownsand@0.3.8
+  - @console/sandcrew@0.1.11
+  - @console/sandflow@0.1.5
+  - @console/sandrun@0.4.4
+  - delino-ui@0.0.7
+  - delino-i18n@0.1.8
+  - @console/gateway-cloud@0.3.8
+  - delino-auth@0.0.5
+
 ## 0.1.6
 
 ### Patch Changes

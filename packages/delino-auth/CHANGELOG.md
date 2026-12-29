@@ -1,5 +1,12 @@
 # delino-auth
 
+## 0.0.5
+
+### Patch Changes
+
+- 02ed7ee: Reject an API or sign-in origin setting that has a control character in its authority, as the SandRun console already does. Before, a trailing control character could hide an empty port.
+- 3ba80e8: End the session when a token refresh fails with an HTTP status other than 429 or 5xx, even if the error body names a rate limit or a server error.
+
 ## 0.0.4
 
 ### Patch Changes

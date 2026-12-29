@@ -1,5 +1,15 @@
 # @servers/sandflow-api
 
+## 0.0.5
+
+### Patch Changes
+
+- c1a7e3d: Move completed and cancelled SandFlow run histories to private R2 storage. Keep summaries and resumable runs in Postgres.
+- c4a2b2f: Log Prometheus exposition errors through server telemetry and return HTTP 500 when metric collection fails.
+- a01b3c9: Keep active attempts pending through transient SandCrew and SandRun polling errors and retry supported rate-limited operations with the same saved execution state.
+- c0dfa40: Charge 30 credits per GiB per 730 hours for verified SandFlow run histories in R2. Exclude inline history and failed uploads.
+- c0dfa40: Charge one credit for each successful command or agent step in a shared organization. Exclude replay and waiting.
+
 ## 0.0.4
 
 ### Patch Changes

@@ -1,5 +1,21 @@
 # @servers/accounts-api
 
+## 0.3.5
+
+### Patch Changes
+
+- 3a35e0c: Queue the low-balance notice when a refund or chargeback of a metadata-only
+  purchase removes no credit because the due credit expired first.
+- 707b116: Reject Unicode white space and product names that are not the documented lowercase names (such as `ownſand` or `OWNSAND`) in `PRODUCT_ACCESS_CLIENTS`. The server now exits at startup for such a value instead of mapping the client.
+- 1209bc3: Keep manual and automatic top-ups available during disputes of purchases linked only by metadata.
+- 5524ccd: A top-up retry no longer starts a second charge when it reaches Accounts after the replay window. **Retry top-up** now only returns the outcome of the first request, and says so when there is nothing left to retry. Use **Make another top-up** to buy credits again.
+- cf52b99: Revoke a billing account member's outstanding invitations when they lose member management through removal, leaving, demotion, or personal account deletion.
+- 899ae58: Refuse an organization invitation to your own email address and explain that you are already a member.
+- 4557307: Export one OpenTelemetry server span for each HTTP request over OTLP/HTTP when
+  `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set.
+- 4f1de35: Let organization owners connect a billing account for CI jobs, workflow steps, hosted inference and SandFlow run history storage. Show the quantities in usage and ledger entries.
+- e5e47c0: Update the Polar customer owner after a billing ownership transfer or removal of the recorded or unknown Polar owner.
+
 ## 0.3.4
 
 ### Patch Changes
