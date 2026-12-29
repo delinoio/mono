@@ -86,6 +86,27 @@ pub async fn trigger(pool: &PgPool, clients: &rpc::Clients) -> Result<bool> {
     .fetch_optional(&mut *tx)
     .await?;
     let Some(now) = now else { return Ok(false) };
+    let next = (w.interval_seconds > 0).then(|| now + Duration::seconds(w.interval_seconds.into()));
+    let unfinished: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM runs WHERE workflow_id=$1 AND finished_at IS NULL)",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if unfinished {
+        sqlx::query(
+            "UPDATE workflows SET next_trigger=$2,last_skipped_at=$3,skipped_count=skipped_count+1
+             WHERE workflow_id=$1",
+        )
+        .bind(id)
+        .bind(next)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        tracing::info!(workflow_id=%id, "sandflow_schedule_skipped");
+        return Ok(true);
+    }
     let (rev, markdown) = memory(&mut tx, id).await?;
     let mode = match w.mode() {
         flow::Mode::Goal => Mode::Goal,
@@ -113,7 +134,6 @@ pub async fn trigger(pool: &PgPool, clients: &rpc::Clients) -> Result<bool> {
         .bind(now)
         .execute(&mut *tx)
         .await?;
-    let next = (w.interval_seconds > 0).then(|| now + Duration::seconds(w.interval_seconds.into()));
     sqlx::query("UPDATE workflows SET next_trigger=$2 WHERE workflow_id=$1")
         .bind(id)
         .bind(next)
@@ -175,6 +195,8 @@ impl Claim {
             Status::Waiting => r.wake_at,
             _ => None,
         };
+        let finished =
+            matches!(r.status, Status::Succeeded | Status::Cancelled).then_some(r.updated_at);
         let raw = serde_json::to_vec(&e)?;
         let mut tx = pool.begin().await?;
         let valid: Option<bool> = sqlx::query_scalar(
@@ -225,13 +247,15 @@ impl Claim {
             }
         }
         sqlx::query(
-            "UPDATE runs SET state=$2,summary=$3,due_at=$4,lease_id=NULL,lease_until=NULL WHERE \
+            "UPDATE runs SET \
+             state=$2,summary=$3,due_at=$4,finished_at=$5,lease_id=NULL,lease_until=NULL WHERE \
              run_id=$1",
         )
         .bind(self.id)
         .bind(raw)
         .bind(summary(&e))
         .bind(due)
+        .bind(finished)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;

@@ -111,14 +111,17 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 		_ = tel.Shutdown(end)
 	}()
 	startup, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
 	database, err := db.Open(startup, databaseURL)
+	cancel()
 	if err != nil {
 		return errors.New("database connection failed")
 	}
 	defer database.Close()
-	if err = database.Migrate(startup); err != nil {
+	if err = database.Migrate(ctx); err != nil {
 		return errors.New("database migration failed")
+	}
+	if err = database.ReconcileFinishedRuns(ctx); err != nil {
+		return errors.New("database reconciliation failed")
 	}
 	tokens := logtomachine.New(tokenURL, clientID, secret, sandrun.DefaultBaseURL, "sandrun:act-for-user")
 	var storage *usage.Client
@@ -134,6 +137,7 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 	auth := logtojwt.NewValidator(logtojwt.Config{Issuer: issuer, JWKSURL: jwks, Audience: api.Audience})
 	service, stop := context.WithCancel(ctx)
 	defer stop()
+	go database.ReconcileFinishedRunsPeriodically(service)
 	var done <-chan error
 	if !apiOnly {
 		if worker == "" {

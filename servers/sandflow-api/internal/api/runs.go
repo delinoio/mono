@@ -316,14 +316,16 @@ func save(ctx context.Context, tx pgx.Tx, e execution) error {
 	if err != nil {
 		return err
 	}
-	var due *time.Time
+	var due, finished *time.Time
 	switch e.Run.Status {
 	case engine.StatusRunning:
 		now := time.Now()
 		due = &now
 	case engine.StatusWaiting:
 		due = e.Run.WakeAt
+	case engine.StatusSucceeded, engine.StatusCancelled:
+		finished = &e.Run.UpdatedAt
 	}
-	_, err = tx.Exec(ctx, `UPDATE runs SET state=$2,summary=$3,due_at=$4,lease_id=NULL,lease_until=NULL WHERE run_id=$1`, e.Run.ID, state, brief, due)
+	_, err = tx.Exec(ctx, `UPDATE runs SET state=$2,summary=$3,due_at=$4,finished_at=$5,lease_id=NULL,lease_until=NULL WHERE run_id=$1`, e.Run.ID, state, brief, due, finished)
 	return err
 }

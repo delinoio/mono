@@ -320,8 +320,12 @@ type Workflow struct {
 	EventName       string                 `protobuf:"bytes,10,opt,name=event_name,json=eventName,proto3" json:"event_name,omitempty"`
 	Revision        uint32                 `protobuf:"varint,11,opt,name=revision,proto3" json:"revision,omitempty"`
 	AllowDelegation bool                   `protobuf:"varint,12,opt,name=allow_delegation,json=allowDelegation,proto3" json:"allow_delegation,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Output only. Most recent scheduled start skipped because a run was unfinished.
+	LastSkippedAt *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=last_skipped_at,json=lastSkippedAt,proto3" json:"last_skipped_at,omitempty"`
+	// Output only. Number of scheduled starts skipped for this workflow.
+	SkippedCount  uint64 `protobuf:"varint,14,opt,name=skipped_count,json=skippedCount,proto3" json:"skipped_count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Workflow) Reset() {
@@ -436,6 +440,20 @@ func (x *Workflow) GetAllowDelegation() bool {
 		return x.AllowDelegation
 	}
 	return false
+}
+
+func (x *Workflow) GetLastSkippedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastSkippedAt
+	}
+	return nil
+}
+
+func (x *Workflow) GetSkippedCount() uint64 {
+	if x != nil {
+		return x.SkippedCount
+	}
+	return 0
 }
 
 type Run struct {
@@ -1876,7 +1894,7 @@ var File_delino_sandflow_v1_sandflow_proto protoreflect.FileDescriptor
 
 const file_delino_sandflow_v1_sandflow_proto_rawDesc = "" +
 	"\n" +
-	"!delino/sandflow/v1/sandflow.proto\x12\x12delino.sandflow.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc1\x03\n" +
+	"!delino/sandflow/v1/sandflow.proto\x12\x12delino.sandflow.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xaa\x04\n" +
 	"\bWorkflow\x12\x1f\n" +
 	"\vworkflow_id\x18\x01 \x01(\tR\n" +
 	"workflowId\x12\x12\n" +
@@ -1892,7 +1910,9 @@ const file_delino_sandflow_v1_sandflow_proto_rawDesc = "" +
 	"event_name\x18\n" +
 	" \x01(\tR\teventName\x12\x1a\n" +
 	"\brevision\x18\v \x01(\rR\brevision\x12)\n" +
-	"\x10allow_delegation\x18\f \x01(\bR\x0fallowDelegation\"\xac\x03\n" +
+	"\x10allow_delegation\x18\f \x01(\bR\x0fallowDelegation\x12B\n" +
+	"\x0flast_skipped_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\rlastSkippedAt\x12#\n" +
+	"\rskipped_count\x18\x0e \x01(\x04R\fskippedCount\"\xac\x03\n" +
 	"\x03Run\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1f\n" +
 	"\vworkflow_id\x18\x02 \x01(\tR\n" +
@@ -2110,53 +2130,54 @@ var file_delino_sandflow_v1_sandflow_proto_goTypes = []any{
 var file_delino_sandflow_v1_sandflow_proto_depIdxs = []int32{
 	0,  // 0: delino.sandflow.v1.Workflow.mode:type_name -> delino.sandflow.v1.Mode
 	1,  // 1: delino.sandflow.v1.Workflow.vendor:type_name -> delino.sandflow.v1.Vendor
-	2,  // 2: delino.sandflow.v1.Run.status:type_name -> delino.sandflow.v1.Status
-	7,  // 3: delino.sandflow.v1.Run.steps:type_name -> delino.sandflow.v1.Step
-	30, // 4: delino.sandflow.v1.Run.created_at:type_name -> google.protobuf.Timestamp
-	30, // 5: delino.sandflow.v1.Run.updated_at:type_name -> google.protobuf.Timestamp
-	30, // 6: delino.sandflow.v1.Run.wake_at:type_name -> google.protobuf.Timestamp
-	3,  // 7: delino.sandflow.v1.Step.kind:type_name -> delino.sandflow.v1.Kind
-	2,  // 8: delino.sandflow.v1.Step.status:type_name -> delino.sandflow.v1.Status
-	8,  // 9: delino.sandflow.v1.Step.attempts:type_name -> delino.sandflow.v1.Attempt
-	30, // 10: delino.sandflow.v1.Step.wake_at:type_name -> google.protobuf.Timestamp
-	30, // 11: delino.sandflow.v1.Attempt.started_at:type_name -> google.protobuf.Timestamp
-	30, // 12: delino.sandflow.v1.Attempt.ended_at:type_name -> google.protobuf.Timestamp
-	30, // 13: delino.sandflow.v1.Memory.created_at:type_name -> google.protobuf.Timestamp
-	5,  // 14: delino.sandflow.v1.SaveWorkflowRequest.workflow:type_name -> delino.sandflow.v1.Workflow
-	5,  // 15: delino.sandflow.v1.SaveWorkflowResponse.workflow:type_name -> delino.sandflow.v1.Workflow
-	5,  // 16: delino.sandflow.v1.ListWorkflowsResponse.workflows:type_name -> delino.sandflow.v1.Workflow
-	6,  // 17: delino.sandflow.v1.StartRunResponse.run:type_name -> delino.sandflow.v1.Run
-	6,  // 18: delino.sandflow.v1.GetRunResponse.run:type_name -> delino.sandflow.v1.Run
-	6,  // 19: delino.sandflow.v1.ListRunsResponse.runs:type_name -> delino.sandflow.v1.Run
-	4,  // 20: delino.sandflow.v1.InterveneRequest.action:type_name -> delino.sandflow.v1.Action
-	6,  // 21: delino.sandflow.v1.InterveneResponse.run:type_name -> delino.sandflow.v1.Run
-	9,  // 22: delino.sandflow.v1.SaveMemoryResponse.memory:type_name -> delino.sandflow.v1.Memory
-	9,  // 23: delino.sandflow.v1.ListMemoryResponse.memories:type_name -> delino.sandflow.v1.Memory
-	26, // 24: delino.sandflow.v1.ListRunnerProfilesResponse.organizations:type_name -> delino.sandflow.v1.Organization
-	27, // 25: delino.sandflow.v1.ListRunnerProfilesResponse.profiles:type_name -> delino.sandflow.v1.RunnerProfile
-	28, // 26: delino.sandflow.v1.WorkflowService.ListRunnerProfiles:input_type -> delino.sandflow.v1.ListRunnerProfilesRequest
-	10, // 27: delino.sandflow.v1.WorkflowService.SaveWorkflow:input_type -> delino.sandflow.v1.SaveWorkflowRequest
-	12, // 28: delino.sandflow.v1.WorkflowService.ListWorkflows:input_type -> delino.sandflow.v1.ListWorkflowsRequest
-	14, // 29: delino.sandflow.v1.WorkflowService.StartRun:input_type -> delino.sandflow.v1.StartRunRequest
-	18, // 30: delino.sandflow.v1.WorkflowService.ListRuns:input_type -> delino.sandflow.v1.ListRunsRequest
-	16, // 31: delino.sandflow.v1.WorkflowService.GetRun:input_type -> delino.sandflow.v1.GetRunRequest
-	20, // 32: delino.sandflow.v1.WorkflowService.Intervene:input_type -> delino.sandflow.v1.InterveneRequest
-	22, // 33: delino.sandflow.v1.WorkflowService.SaveMemory:input_type -> delino.sandflow.v1.SaveMemoryRequest
-	24, // 34: delino.sandflow.v1.WorkflowService.ListMemory:input_type -> delino.sandflow.v1.ListMemoryRequest
-	29, // 35: delino.sandflow.v1.WorkflowService.ListRunnerProfiles:output_type -> delino.sandflow.v1.ListRunnerProfilesResponse
-	11, // 36: delino.sandflow.v1.WorkflowService.SaveWorkflow:output_type -> delino.sandflow.v1.SaveWorkflowResponse
-	13, // 37: delino.sandflow.v1.WorkflowService.ListWorkflows:output_type -> delino.sandflow.v1.ListWorkflowsResponse
-	15, // 38: delino.sandflow.v1.WorkflowService.StartRun:output_type -> delino.sandflow.v1.StartRunResponse
-	19, // 39: delino.sandflow.v1.WorkflowService.ListRuns:output_type -> delino.sandflow.v1.ListRunsResponse
-	17, // 40: delino.sandflow.v1.WorkflowService.GetRun:output_type -> delino.sandflow.v1.GetRunResponse
-	21, // 41: delino.sandflow.v1.WorkflowService.Intervene:output_type -> delino.sandflow.v1.InterveneResponse
-	23, // 42: delino.sandflow.v1.WorkflowService.SaveMemory:output_type -> delino.sandflow.v1.SaveMemoryResponse
-	25, // 43: delino.sandflow.v1.WorkflowService.ListMemory:output_type -> delino.sandflow.v1.ListMemoryResponse
-	35, // [35:44] is the sub-list for method output_type
-	26, // [26:35] is the sub-list for method input_type
-	26, // [26:26] is the sub-list for extension type_name
-	26, // [26:26] is the sub-list for extension extendee
-	0,  // [0:26] is the sub-list for field type_name
+	30, // 2: delino.sandflow.v1.Workflow.last_skipped_at:type_name -> google.protobuf.Timestamp
+	2,  // 3: delino.sandflow.v1.Run.status:type_name -> delino.sandflow.v1.Status
+	7,  // 4: delino.sandflow.v1.Run.steps:type_name -> delino.sandflow.v1.Step
+	30, // 5: delino.sandflow.v1.Run.created_at:type_name -> google.protobuf.Timestamp
+	30, // 6: delino.sandflow.v1.Run.updated_at:type_name -> google.protobuf.Timestamp
+	30, // 7: delino.sandflow.v1.Run.wake_at:type_name -> google.protobuf.Timestamp
+	3,  // 8: delino.sandflow.v1.Step.kind:type_name -> delino.sandflow.v1.Kind
+	2,  // 9: delino.sandflow.v1.Step.status:type_name -> delino.sandflow.v1.Status
+	8,  // 10: delino.sandflow.v1.Step.attempts:type_name -> delino.sandflow.v1.Attempt
+	30, // 11: delino.sandflow.v1.Step.wake_at:type_name -> google.protobuf.Timestamp
+	30, // 12: delino.sandflow.v1.Attempt.started_at:type_name -> google.protobuf.Timestamp
+	30, // 13: delino.sandflow.v1.Attempt.ended_at:type_name -> google.protobuf.Timestamp
+	30, // 14: delino.sandflow.v1.Memory.created_at:type_name -> google.protobuf.Timestamp
+	5,  // 15: delino.sandflow.v1.SaveWorkflowRequest.workflow:type_name -> delino.sandflow.v1.Workflow
+	5,  // 16: delino.sandflow.v1.SaveWorkflowResponse.workflow:type_name -> delino.sandflow.v1.Workflow
+	5,  // 17: delino.sandflow.v1.ListWorkflowsResponse.workflows:type_name -> delino.sandflow.v1.Workflow
+	6,  // 18: delino.sandflow.v1.StartRunResponse.run:type_name -> delino.sandflow.v1.Run
+	6,  // 19: delino.sandflow.v1.GetRunResponse.run:type_name -> delino.sandflow.v1.Run
+	6,  // 20: delino.sandflow.v1.ListRunsResponse.runs:type_name -> delino.sandflow.v1.Run
+	4,  // 21: delino.sandflow.v1.InterveneRequest.action:type_name -> delino.sandflow.v1.Action
+	6,  // 22: delino.sandflow.v1.InterveneResponse.run:type_name -> delino.sandflow.v1.Run
+	9,  // 23: delino.sandflow.v1.SaveMemoryResponse.memory:type_name -> delino.sandflow.v1.Memory
+	9,  // 24: delino.sandflow.v1.ListMemoryResponse.memories:type_name -> delino.sandflow.v1.Memory
+	26, // 25: delino.sandflow.v1.ListRunnerProfilesResponse.organizations:type_name -> delino.sandflow.v1.Organization
+	27, // 26: delino.sandflow.v1.ListRunnerProfilesResponse.profiles:type_name -> delino.sandflow.v1.RunnerProfile
+	28, // 27: delino.sandflow.v1.WorkflowService.ListRunnerProfiles:input_type -> delino.sandflow.v1.ListRunnerProfilesRequest
+	10, // 28: delino.sandflow.v1.WorkflowService.SaveWorkflow:input_type -> delino.sandflow.v1.SaveWorkflowRequest
+	12, // 29: delino.sandflow.v1.WorkflowService.ListWorkflows:input_type -> delino.sandflow.v1.ListWorkflowsRequest
+	14, // 30: delino.sandflow.v1.WorkflowService.StartRun:input_type -> delino.sandflow.v1.StartRunRequest
+	18, // 31: delino.sandflow.v1.WorkflowService.ListRuns:input_type -> delino.sandflow.v1.ListRunsRequest
+	16, // 32: delino.sandflow.v1.WorkflowService.GetRun:input_type -> delino.sandflow.v1.GetRunRequest
+	20, // 33: delino.sandflow.v1.WorkflowService.Intervene:input_type -> delino.sandflow.v1.InterveneRequest
+	22, // 34: delino.sandflow.v1.WorkflowService.SaveMemory:input_type -> delino.sandflow.v1.SaveMemoryRequest
+	24, // 35: delino.sandflow.v1.WorkflowService.ListMemory:input_type -> delino.sandflow.v1.ListMemoryRequest
+	29, // 36: delino.sandflow.v1.WorkflowService.ListRunnerProfiles:output_type -> delino.sandflow.v1.ListRunnerProfilesResponse
+	11, // 37: delino.sandflow.v1.WorkflowService.SaveWorkflow:output_type -> delino.sandflow.v1.SaveWorkflowResponse
+	13, // 38: delino.sandflow.v1.WorkflowService.ListWorkflows:output_type -> delino.sandflow.v1.ListWorkflowsResponse
+	15, // 39: delino.sandflow.v1.WorkflowService.StartRun:output_type -> delino.sandflow.v1.StartRunResponse
+	19, // 40: delino.sandflow.v1.WorkflowService.ListRuns:output_type -> delino.sandflow.v1.ListRunsResponse
+	17, // 41: delino.sandflow.v1.WorkflowService.GetRun:output_type -> delino.sandflow.v1.GetRunResponse
+	21, // 42: delino.sandflow.v1.WorkflowService.Intervene:output_type -> delino.sandflow.v1.InterveneResponse
+	23, // 43: delino.sandflow.v1.WorkflowService.SaveMemory:output_type -> delino.sandflow.v1.SaveMemoryResponse
+	25, // 44: delino.sandflow.v1.WorkflowService.ListMemory:output_type -> delino.sandflow.v1.ListMemoryResponse
+	36, // [36:45] is the sub-list for method output_type
+	27, // [27:36] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_delino_sandflow_v1_sandflow_proto_init() }

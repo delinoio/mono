@@ -502,6 +502,11 @@ func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Ru
 			if err := d.Pool.QueryRow(ctx, "SELECT count(*) FROM runs").Scan(&count); err != nil || count != 1 {
 				t.Fatal("unexpected scheduled runs")
 			}
+			var finishedAt *time.Time
+			if err := d.Pool.QueryRow(ctx, "SELECT finished_at FROM runs WHERE run_id=$1", flow.ID).Scan(&finishedAt); err != nil ||
+				(flow.Status == engine.StatusSucceeded) != (finishedAt != nil) {
+				t.Fatalf("unexpected finish time for %s: %v, %v", flow.Status, finishedAt, err)
+			}
 			if flow.Status == engine.StatusSucceeded && mode == engine.ModeGoal {
 				want := "new note"
 				if f.handoff {

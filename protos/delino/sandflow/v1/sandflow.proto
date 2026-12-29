@@ -76,6 +76,10 @@ message Workflow {
   string event_name = 10;
   uint32 revision = 11;
   bool allow_delegation = 12;
+  // Output only. Most recent scheduled start skipped because a run was unfinished.
+  google.protobuf.Timestamp last_skipped_at = 13;
+  // Output only. Number of scheduled starts skipped for this workflow.
+  uint64 skipped_count = 14;
 }
 
 message Run {

@@ -5,6 +5,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"embed"
 	"io/fs"
 
@@ -43,6 +44,10 @@ func (d *DB) InTx(ctx context.Context, fn func(pgx.Tx) error) error {
 }
 
 func (d *DB) Migrate(ctx context.Context) error {
+	return d.migrate(ctx, 0)
+}
+
+func (d *DB) migrate(ctx context.Context, version int64) error {
 	migrations, err := fs.Sub(files, "migrations")
 	if err != nil {
 		return err
@@ -53,10 +58,21 @@ func (d *DB) Migrate(ctx context.Context) error {
 	}
 	sqlDB := stdlib.OpenDB(*d.Pool.Config().ConnConfig)
 	defer sqlDB.Close()
-	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations, goose.WithSessionLocker(migratelock.Wrap(locker)), goose.WithDisableGlobalRegistry(true))
+	// Run the backfill outside Goose's transaction so a failed or interrupted
+	// upgrade can keep completed batches and retry the remaining rows.
+	backfill := goose.NewGoMigration(7, &goose.GoFunc{RunDB: func(ctx context.Context, _ *sql.DB) error {
+		return d.ReconcileFinishedRuns(ctx)
+	}}, nil)
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations,
+		goose.WithSessionLocker(migratelock.Wrap(locker)), goose.WithDisableGlobalRegistry(true),
+		goose.WithGoMigrations(backfill))
 	if err != nil {
 		return err
 	}
-	_, err = provider.Up(ctx)
+	if version > 0 {
+		_, err = provider.UpTo(ctx, version)
+	} else {
+		_, err = provider.Up(ctx)
+	}
 	return err
 }

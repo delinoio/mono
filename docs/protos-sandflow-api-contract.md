@@ -16,6 +16,8 @@ Signed-in users manage their own SandFlow data. The hosted service authenticates
 
 The package is `delino.sandflow.v1`. The application imports `@delino/sandflow-protos`. Retain existing field numbers and add new fields compatibly. The [service contract](servers-sandflow-api-foundation.md) defines each operation's authorization and state transitions.
 
+`Workflow.last_skipped_at` and `Workflow.skipped_count` are output-only fields returned by ListWorkflows and SaveWorkflow. The timestamp is absent and the count is zero until a scheduled start is skipped because a run of the workflow is unfinished. Edits retain both values. SaveWorkflow ignores values supplied by the client for these fields.
+
 ## Storage
 
 In shared-directory mode send one `Delino-Organization-Id` header with the selected organization UUID v7 on every request. Workflow saves and runner profile queries must specify the same organization in the message. The standalone mode rejects that header. A client cannot switch modes.
