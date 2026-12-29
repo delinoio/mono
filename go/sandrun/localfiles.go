@@ -558,7 +558,8 @@ func plainGitOutput(out []byte) ([]byte, error) { return out, nil }
 // runGit runs Git in the directory that dir holds open, which was opened from
 // dirPath. A nil dir runs Git in dirPath.
 func runGit(ctx context.Context, dir *os.File, dirPath string, args ...string) ([]byte, error) {
-	gitArgs := append([]string{"-c", "core.quotepath=off"}, args...)
+	// Disable filesystem monitoring so the checkout cannot select a monitor for sync.
+	gitArgs := append([]string{"-c", "core.quotepath=off", "-c", "core.fsmonitor=false"}, args...)
 	cmd, output := exec.CommandContext(ctx, "git", append([]string{"-C", dirPath}, gitArgs...)...), gitOutputFunc(plainGitOutput)
 	if dir != nil {
 		var err error
