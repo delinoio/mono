@@ -70,7 +70,7 @@ Derive the session of a request from `X-Delino-Gateway-Session`, otherwise from 
 
 Do not forward client session headers. Send a conversation ID only to a provider with a `SessionHeader`, as a pseudonym keyed with the installation key, workspace, logical key and account. It must not disclose a session name or content. If the request has no session, derive the ID from its first user message. This derived ID serves only the header and never selects a route. Never send an identifier header to a provider that does not document it.
 
-A guard policy checks the fragments of a stream in assembled form. Group them by the numeric value of their protocol index, so that equal values in another spelling join one group. Fail the stream when an index is present and is not an integer from 0 to 2147483647.
+A guard policy checks the fragments of a stream in assembled form. Group them by the exact numeric value of their protocol index, so that equal values in another spelling join one group. Fail the stream when an index is present and is not an integer from 0 to 2147483647.
 
 In a Gemini stream, validate candidate indexes under any enabled guard policy in both JSON arrays and server-sent events. Assemble each candidate's answer and thought summary separately. Under a content policy, fail a stream if a text part has a non-null `thought` value that is not a boolean. Match content rules against the assembled text and the original text of each part. Apply masks to the original text and keep the masked answer and thought summary in their respective parts. Preserve the response framing when masking and release responses without matches byte for byte.
 

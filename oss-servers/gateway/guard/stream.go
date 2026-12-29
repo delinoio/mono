@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"iter"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -209,9 +208,8 @@ func (p fragments) collect(group string, obj map[string]any, key string) {
 }
 
 // index returns the canonical form of a protocol index, or fallback when the
-// object has none. SDKs group fragments by the numeric value of an index, so 1,
-// 1.0 and 1e0 name one group. SDKs can read any other value differently, so it
-// fails the stream.
+// object has none. Use the exact JSON number so 1, 1.0 and 1e0 name one group
+// and a fraction near an integer still fails the stream.
 func index(obj map[string]any, key string, fallback int) (string, error) {
 	value, ok := obj[key]
 	if !ok {
@@ -221,11 +219,47 @@ func index(obj map[string]any, key string, fallback int) (string, error) {
 	if !ok {
 		return "", ErrPayload
 	}
-	n, err := number.Float64()
-	if err != nil || n < 0 || n > math.MaxInt32 || n != math.Trunc(n) {
+	unsigned, negative := strings.CutPrefix(number.String(), "-")
+	mantissa, exponent := unsigned, ""
+	if at := strings.IndexAny(unsigned, "eE"); at >= 0 {
+		mantissa, exponent = unsigned[:at], unsigned[at+1:]
+	}
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	if digits == "" {
+		return "0", nil
+	}
+	if negative {
 		return "", ErrPayload
 	}
-	return strconv.Itoa(int(n)), nil
+
+	power := 0
+	if exponent != "" {
+		var err error
+		power, err = strconv.Atoi(exponent)
+		if err != nil {
+			return "", ErrPayload
+		}
+	}
+	// After trimming trailing zeros, the exponent must move the decimal
+	// point past the last remaining digit for the number to be an integer.
+	significant := strings.TrimRight(digits, "0")
+	minimumPower := len(fraction) - (len(digits) - len(significant))
+	if power < minimumPower {
+		return "", ErrPayload
+	}
+	const maximum = "2147483647"
+	zeros := power - minimumPower
+	// A negative difference here signals overflow. Bound the result before
+	// padding so even extreme exponents cannot grow the allocation.
+	if zeros < 0 || zeros > len(maximum)-len(significant) {
+		return "", ErrPayload
+	}
+	canonical := significant + strings.Repeat("0", zeros)
+	if len(canonical) == len(maximum) && canonical > maximum {
+		return "", ErrPayload
+	}
+	return canonical, nil
 }
 
 func (p fragments) add(obj map[string]any, inspectTools, inspectContent bool) error {

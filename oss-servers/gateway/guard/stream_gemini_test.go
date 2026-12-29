@@ -10,11 +10,11 @@ import (
 
 func TestGeminiStreamArray(t *testing.T) {
 	const (
-		first    = `{"candidates":[{"content":{"parts":[{"text":"Mail test@exa"}]},"index":0}]}`
-		last     = `{"candidates":[{"content":{"parts":[{"text":"mple.test."}]},"finishReason":"STOP","index":0e0}]}`
-		masked   = `{"candidates":[{"content":{"parts":[{"text":"Mail [REDACTED]."}]},"index":0}]}`
-		empty    = `{"candidates":[{"content":{"parts":[{"text":""}]},"finishReason":"STOP","index":0e0}]}`
-		parallel = `{"candidates":[{"content":{"parts":[{"text":"mple.test."}]},"finishReason":"STOP","index":1}]}`
+		first    = `{"candidates":[{"content":{"parts":[{"text":"Mail test@exa"}]},"index":1.0}]}`
+		last     = `{"candidates":[{"content":{"parts":[{"text":"mple.test."}]},"finishReason":"STOP","index":1e0}]}`
+		masked   = `{"candidates":[{"content":{"parts":[{"text":"Mail [REDACTED]."}]},"index":1.0}]}`
+		empty    = `{"candidates":[{"content":{"parts":[{"text":""}]},"finishReason":"STOP","index":1e0}]}`
+		parallel = `{"candidates":[{"content":{"parts":[{"text":"mple.test."}]},"finishReason":"STOP","index":0}]}`
 	)
 	for _, format := range []struct {
 		name   string
@@ -71,13 +71,41 @@ func TestGeminiStreamArrayToolAndAudio(t *testing.T) {
 	}
 }
 
-func TestGeminiStreamToolOnlyIndex(t *testing.T) {
-	for _, index := range []string{`"1"`, "-1", "1.5", "2147483648"} {
-		chunk := `{"candidates":[{"index":` + index + `,"content":{"parts":[{"text":"hello"}]}}]}`
+func TestGeminiStreamCandidateIndex(t *testing.T) {
+	for _, tc := range []struct {
+		index string
+		err   error
+	}{
+		{"1.0", nil},
+		{"1e0", nil},
+		{"0.01E+2", nil},
+		{"214748364700e-2", nil},
+		{"1e+0000000000000000000000000000000001", nil},
+		{"-0e9999999999999999999999999999999999", nil},
+		{"0e-9999999999999999999999999999999999", nil},
+		{`"1"`, ErrPayload},
+		{"-1", ErrPayload},
+		{"1.5", ErrPayload},
+		{"2147483648", ErrPayload},
+		{"1.00000000000000001", ErrPayload},
+		{"2147483647.00000001", ErrPayload},
+		{"-1e-400", ErrPayload},
+		{"1e-400", ErrPayload},
+		{"100e9223372036854775807", ErrPayload},
+		{"1e9999999999999999999999999999999999", ErrPayload},
+		{"1e-9999999999999999999999999999999999", ErrPayload},
+	} {
+		chunk := `{"candidates":[{"index":` + tc.index + `,"content":{"parts":[{"text":"hello"}]}}]}`
 		for _, body := range []string{"[" + chunk + "]", "data: " + chunk + "\n\n"} {
-			out, events, err := Response([]byte(body), denied)
-			if out != nil || len(events) != 0 || err != ErrPayload {
-				t.Errorf("tool-only policy for %s: output %s, events %v, error %v", body, out, events, err)
+			want := body
+			if tc.err != nil {
+				want = ""
+			}
+			for _, policy := range []Policy{denied, block} {
+				out, events, err := Response([]byte(body), policy)
+				if string(out) != want || len(events) != 0 || err != tc.err {
+					t.Errorf("%+v for %q: output %s, events %v, error %v, want %v", policy, body, out, events, err, tc.err)
+				}
 			}
 		}
 	}
