@@ -622,6 +622,45 @@ func TestCloseStillClosesAfterAFailedSync(t *testing.T) {
 	}
 }
 
+func TestSyncedAppendFailsUntilTheLogParentIsSynced(t *testing.T) {
+	file := &recordingFile{}
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	var stdout bytes.Buffer
+	parentAttempts := 0
+	log, err := Open(path, Options{
+		Stdout:   &stdout,
+		OpenFile: func(string) (File, error) { return file, nil },
+		SyncParent: func(got string) error {
+			if got != path {
+				t.Errorf("log path = %s, want %s", got, path)
+			}
+			file.calls = append(file.calls, "sync-parent")
+			parentAttempts++
+			if parentAttempts == 1 {
+				return errors.New("injected parent sync failure")
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeLog := closeOnCleanup(t, log)
+	if err := log.AppendSynced(accepted("cancel")); !errors.Is(err, ErrWriteFailed) {
+		t.Fatalf("append error = %v, want ErrWriteFailed", err)
+	}
+	if log.HasInput("cancel") || !strings.Contains(stdout.String(), "EVENT_LOG_WRITE_FAILED") || strings.Contains(stdout.String(), "input_accepted") {
+		t.Fatalf("failed acceptance was recorded or published: %s", stdout.String())
+	}
+	if err := closeLog(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"write", "sync", "sync-parent", "sync", "sync-parent", "close"}
+	if !slices.Equal(file.calls, want) {
+		t.Fatalf("calls = %v, want %v", file.calls, want)
+	}
+}
+
 // blockingWriter blocks every write until release is closed, like a full
 // stdout pipe that nobody reads.
 type blockingWriter struct {

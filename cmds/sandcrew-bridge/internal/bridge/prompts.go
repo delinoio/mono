@@ -5,12 +5,14 @@ package bridge
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"strings"
 	"sync"
 
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/eventlog"
 	"github.com/delinoio/mono/go/uuidv7"
 )
 
@@ -40,8 +42,9 @@ import (
 // Any other line, for example the partial last line of a crash, is ignored.
 // The "end" token makes a record without its full ID list count for nothing.
 type promptLedger struct {
-	logger *slog.Logger
-	path   string
+	logger     *slog.Logger
+	path       string
+	syncParent func(path string) error
 
 	mu       sync.Mutex
 	consumed map[string]struct{}
@@ -95,10 +98,11 @@ const (
 
 func openPromptLedger(path string, logger *slog.Logger) *promptLedger {
 	l := &promptLedger{
-		logger:   logger,
-		path:     path,
-		consumed: make(map[string]struct{}),
-		inflight: make(map[string]struct{}),
+		logger:     logger,
+		path:       path,
+		syncParent: eventlog.SyncParentDirectory,
+		consumed:   make(map[string]struct{}),
+		inflight:   make(map[string]struct{}),
 	}
 	f, err := os.Open(path)
 	switch {
@@ -242,7 +246,8 @@ func (l *promptLedger) appendLocked(line string) (err error) {
 			l.file = nil
 		}
 	}()
-	if l.file == nil {
+	opening := l.file == nil
+	if opening {
 		f, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
 			return err
@@ -261,7 +266,17 @@ func (l *promptLedger) appendLocked(line string) (err error) {
 	if _, err := l.file.WriteString(line + "\n"); err != nil {
 		return err
 	}
-	return l.file.Sync()
+	if err := l.file.Sync(); err != nil {
+		return err
+	}
+	if opening {
+		// An existing pathname is insufficient after a failed sync.
+		// Sync it on the first append after each open.
+		if err := l.syncParent(l.path); err != nil {
+			return fmt.Errorf("sync prompt ledger parent directory: %w", err)
+		}
+	}
+	return nil
 }
 
 func readLastByte(path string, size int64) (byte, error) {

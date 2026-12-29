@@ -195,11 +195,12 @@ func (b *Bridge) run(ctx context.Context) ExitCode {
 	b.ctx, b.cancel = ctx, cancel
 
 	log, err := eventlog.Open(filepath.Join(b.cfg.StateDir, EventsFileName), eventlog.Options{
-		Stdout:   b.cfg.Stdout,
-		Context:  ctx,
-		Logger:   b.logger,
-		Now:      b.cfg.Now,
-		OpenFile: b.cfg.OpenEventLog,
+		Stdout:     b.cfg.Stdout,
+		Context:    ctx,
+		Logger:     b.logger,
+		Now:        b.cfg.Now,
+		OpenFile:   b.cfg.OpenEventLog,
+		SyncParent: b.cfg.syncLogParent,
 	})
 	if err != nil {
 		b.logger.Error("event log open failed", "error", err)
@@ -208,6 +209,9 @@ func (b *Bridge) run(ctx context.Context) ExitCode {
 	b.log = log
 	defer log.Close()
 	b.prompts = openPromptLedger(filepath.Join(b.cfg.StateDir, ConsumedFileName), b.logger)
+	if b.cfg.syncLogParent != nil {
+		b.prompts.syncParent = b.cfg.syncLogParent
+	}
 	b.prompts.ApplyDrops(log.HasAcceptedInput)
 	defer b.prompts.Close()
 	go log.RunSyncer(ctx)
