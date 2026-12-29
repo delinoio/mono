@@ -74,7 +74,8 @@ func (p Policy) Validate() error {
 
 type pattern struct {
 	Rule
-	re *regexp.Regexp
+	re     *regexp.Regexp
+	search *regexpSearch
 }
 
 type inspector struct {
@@ -120,7 +121,7 @@ func compile(policies []Policy) (*inspector, error) {
 			if err != nil || re.MatchString("") {
 				return nil, schema.New(ErrInvalid, path+"/Pattern", "The pattern must be a Go (RE2) regular expression that does not match empty text.", "RE2 has no lookaround or backreferences.")
 			}
-			g.rules = append(g.rules, pattern{r, re})
+			g.rules = append(g.rules, pattern{Rule: r, re: re})
 		}
 	}
 	return g, nil
@@ -157,13 +158,20 @@ func (g *inspector) redact(release string, protected bool, views iter.Seq[view])
 	matched := make([]bool, len(g.rules))
 	var hide []bool
 	for v := range views {
-		for i, rule := range g.rules {
+		for i := range g.rules {
+			rule := &g.rules[i]
 			if err := g.ctx.Err(); err != nil {
 				return "", nil, err
 			}
 			if protected || rule.Action == Block {
-				if i < blocker && rule.re.MatchString(v.text) {
-					blocker = i
+				if i < blocker {
+					matches, err := rule.matches(g.ctx, v.text)
+					if err != nil {
+						return "", nil, err
+					}
+					if matches {
+						blocker = i
+					}
 				}
 				continue
 			}
@@ -171,8 +179,11 @@ func (g *inspector) redact(release string, protected bool, views iter.Seq[view])
 				continue
 			}
 			// Bound the number of offsets allocated for dense matches.
-			matches := rule.re.FindAllStringIndex(v.text, 65537)
-			if len(matches) > 65536 {
+			matches, err := rule.maskMatches(g.ctx, v.text)
+			if err != nil {
+				return "", nil, err
+			}
+			if len(matches) > maxMaskMatches {
 				tooDense = true
 				continue
 			}
@@ -184,8 +195,13 @@ func (g *inspector) redact(release string, protected bool, views iter.Seq[view])
 					hide = make([]bool, len(release))
 				}
 				from, to := v.cover(match[0], match[1])
-				for pos := from; pos < to; pos++ {
-					hide[pos] = true
+				for base := from; base < to; base += 4096 {
+					if err := g.ctx.Err(); err != nil {
+						return "", nil, err
+					}
+					for pos := base; pos < min(base+4096, to); pos++ {
+						hide[pos] = true
+					}
 				}
 				matched[i] = true
 			}
@@ -212,6 +228,11 @@ func (g *inspector) redact(release string, protected bool, views iter.Seq[view])
 	}
 	var out strings.Builder
 	for pos, hidden := range hide {
+		if pos%4096 == 0 {
+			if err := g.ctx.Err(); err != nil {
+				return "", nil, err
+			}
+		}
 		if !hidden {
 			out.WriteByte(release[pos])
 		} else if pos == 0 || !hide[pos-1] {
@@ -329,8 +350,8 @@ func Request(body []byte, policies ...Policy) ([]byte, []Event, error) {
 	return RequestContext(context.Background(), body, policies...)
 }
 
-// RequestContext inspects a request and stops between decoding or matching
-// steps when ctx ends. A cancelled inspection releases no body or events.
+// RequestContext inspects a request and checks ctx during decoding and rule
+// matching. A cancelled inspection releases no body or events.
 func RequestContext(ctx context.Context, body []byte, policies ...Policy) ([]byte, []Event, error) {
 	return payload(ctx, body, false, policies)
 }
