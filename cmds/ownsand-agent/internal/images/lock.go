@@ -32,6 +32,71 @@ const (
 
 func publicationLockPath(dir string) string { return dir + ".publication.lock" }
 
+func publicationGateLockPath(dir string) string { return dir + ".publication.gate.lock" }
+
+// trySharedPublication checks the gate on both sides of acquiring shared
+// publication access. Normal readers leave the gate lock free for a writer.
+func trySharedPublication(dir string) (*Lock, error) {
+	gate, err := openLockPath(publicationGateLockPath(dir))
+	if err != nil {
+		return nil, err
+	}
+	defer gate.Close()
+	if err := checkPublicationGate(gate); err != nil {
+		return nil, err
+	}
+	publication, err := tryLock(publicationLockPath(dir), sharedLock)
+	if err != nil {
+		return nil, err
+	}
+	// A writer may have marked its intent since the first check. Give up
+	// publication access so that it can finish draining readers.
+	info, err := gate.Stat()
+	if err != nil {
+		publication.releaseAndLog()
+		return nil, err
+	}
+	if info.Size() != 0 {
+		publication.releaseAndLog()
+		return nil, ErrLocked
+	}
+	return publication, nil
+}
+
+// checkPublicationGate uses the file length as a marker. Metadata checks need
+// no byte lock, so readers can see a pending writer without competing with it.
+func checkPublicationGate(gate *os.File) error {
+	info, err := gate.Stat()
+	if err != nil || info.Size() == 0 {
+		return err
+	}
+	// A nonempty gate can survive a crash. The lock proves no writer is
+	// using it before we clear the stale marker on the same file.
+	if err := acquireFileLock(gate, exclusiveLock); err != nil {
+		return err
+	}
+	return errors.Join(gate.Truncate(0), unlockFile(gate))
+}
+
+func markPublicationPending(dir string, acquire func(string, lockMode) (*Lock, error)) (*Lock, error) {
+	gate, err := acquire(publicationGateLockPath(dir), exclusiveLock)
+	if err != nil {
+		return nil, err
+	}
+	if err := gate.f.Truncate(1); err != nil {
+		gate.releaseAndLog()
+		return nil, err
+	}
+	return gate, nil
+}
+
+func (l *Lock) releasePublicationGate() {
+	if err := l.f.Truncate(0); err != nil {
+		slog.Warn("clear the image publication gate failed", "lock_path", l.f.Name(), "error", err)
+	}
+	l.releaseAndLog()
+}
+
 // LockPath returns the lock file of an image directory: the sibling
 // `<dir>.build.lock` (for example images/windows.build.lock), next to the
 // staging directory `<dir>.build` that it protects. Install, Recover and the
@@ -46,7 +111,7 @@ func TryLock(dir string) (*Lock, error) {
 	return tryLock(LockPath(dir), exclusiveLock)
 }
 
-func tryLock(path string, mode lockMode) (*Lock, error) {
+func openLockPath(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create the images directory: %w", err)
 	}
@@ -54,16 +119,30 @@ func tryLock(path string, mode lockMode) (*Lock, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open the image lock: %w", err)
 	}
-	ok, err := tryLockFile(f, mode)
+	return f, nil
+}
+
+func tryLock(path string, mode lockMode) (*Lock, error) {
+	f, err := openLockPath(path)
 	if err != nil {
-		_ = f.Close()
-		return nil, fmt.Errorf("lock %s: %w", path, err)
+		return nil, err
 	}
-	if !ok {
+	if err := acquireFileLock(f, mode); err != nil {
 		_ = f.Close()
-		return nil, ErrLocked
+		return nil, err
 	}
 	return &Lock{f: f}, nil
+}
+
+func acquireFileLock(f *os.File, mode lockMode) error {
+	ok, err := tryLockFile(f, mode)
+	if err != nil {
+		return fmt.Errorf("lock %s: %w", f.Name(), err)
+	}
+	if !ok {
+		return ErrLocked
+	}
+	return nil
 }
 
 // Release unlocks and closes the lock file. It leaves the file in place:
@@ -76,13 +155,17 @@ func (l *Lock) Release() error {
 }
 
 func waitLock(ctx context.Context, path string, mode lockMode) (*Lock, error) {
+	return waitForLock(ctx, func() (*Lock, error) { return tryLock(path, mode) })
+}
+
+func waitForLock(ctx context.Context, try func() (*Lock, error)) (*Lock, error) {
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		lock, err := tryLock(path, mode)
+		lock, err := try()
 		if err == nil {
 			if err := ctx.Err(); err != nil {
 				lock.releaseAndLog()

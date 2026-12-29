@@ -40,12 +40,13 @@ var defaultLockHelperBounds = lockHelperBounds{
 	reap:  5 * time.Second,
 }
 
-// lockKinds names the two persistent lock files next to an image directory.
+// lockKinds names the persistent lock files next to an image directory.
 var lockKinds = []struct {
 	name string
 	path func(dir string) string
 }{
 	{"build", LockPath},
+	{"publication-gate", publicationGateLockPath},
 	{"publication", publicationLockPath},
 }
 

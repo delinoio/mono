@@ -251,8 +251,9 @@ func (r RecoverResult) String() string {
 // first). A complete dir takes precedence over any leftover backup, and
 // Recover never touches the build directory.
 //
-// Recover takes the build and publication locks without waiting when there
-// is a backup to restore. It returns RecoverDeferred if either lock is busy.
+// Recover takes the build lock, publication gate and publication lock without
+// waiting when there is a backup to restore. It returns RecoverDeferred if a
+// lock is busy.
 func Recover(dir string, guestOS ownsandv1.GuestOs) (RecoverResult, error) {
 	if res, needed := recoveryNeeded(dir, guestOS); !needed {
 		return res, nil
@@ -271,6 +272,11 @@ func recoverWithLocks(dir string, guestOS ownsandv1.GuestOs, acquire func(string
 		return RecoverNone, fmt.Errorf("images: recover %s: %w", dir, err)
 	}
 	defer build.releaseAndLog()
+	gate, err := markPublicationPending(dir, acquire)
+	if err != nil {
+		return RecoverNone, fmt.Errorf("images: recover %s: %w", dir, err)
+	}
+	defer gate.releasePublicationGate()
 	publication, err := acquire(publicationLockPath(dir), exclusiveLock)
 	if err != nil {
 		return RecoverNone, fmt.Errorf("images: recover %s: %w", dir, err)
@@ -286,10 +292,10 @@ var ErrIncompleteBaseImage = errors.New("images: incomplete base image")
 // WithBaseImage validates the installed image for guestOS and keeps it stable
 // until read returns. Read must finish all work that uses the base directory
 // before returning. When a backup needs recovery, release shared access before
-// taking the build and publication locks, then select the image again.
+// taking the recovery locks, then select the image again.
 func WithBaseImage(ctx context.Context, dir string, guestOS ownsandv1.GuestOs, read func() error) error {
 	for {
-		lock, err := waitLock(ctx, publicationLockPath(dir), sharedLock)
+		lock, err := waitForLock(ctx, func() (*Lock, error) { return trySharedPublication(dir) })
 		if err != nil {
 			return fmt.Errorf("images: read %s: %w", dir, err)
 		}
@@ -366,15 +372,13 @@ const maxProbeAttempts = 4
 // uses the lock order and the backup recheck of WithBaseImage: it takes shared
 // publication access, checks the disk and reads the metadata under that one
 // access, and when the installed image is incomplete but a complete backup
-// exists, it releases shared access, recovers the backup with the build and
-// publication locks and checks again.
+// exists, it releases shared access, takes the recovery locks, recovers the
+// backup and checks again.
 //
-// An Install that holds exclusive publication access (between the two renames
-// of its exchange) makes the probe return ProbeDeferred with ErrLocked, never
-// ProbeAbsent: the previous complete image is in the backup at that moment, so
-// the missing canonical directory says nothing about the image. A recovery
-// that holds a lock also defers. A complete installed image stays
-// reportable while only the build lock is held (staging).
+// An Install that marks the publication gate makes the probe return
+// ProbeDeferred with ErrLocked while existing readers finish or the image is
+// being exchanged. A recovery that holds a lock also defers. A complete
+// installed image stays reportable while only the build lock is held (staging).
 //
 // When ctx ends the probe returns ProbeDeferred with the context error, so a
 // canceled caller never sees a false missing-image result.
@@ -398,7 +402,7 @@ func ProbeBaseImageRead(ctx context.Context, dir string, guestOS ownsandv1.Guest
 		if err := ctx.Err(); err != nil {
 			return deferred(err)
 		}
-		lock, err := tryLock(publicationLockPath(dir), sharedLock)
+		lock, err := trySharedPublication(dir)
 		if errors.Is(err, ErrLocked) {
 			return deferred(err)
 		}
@@ -467,9 +471,9 @@ func recoveryNeeded(dir string, guestOS ownsandv1.GuestOs) (RecoverResult, bool)
 	return RecoverNone, true
 }
 
-// recoverLocked requires the build lock and exclusive publication access. It
-// moves directories with renameFn so a caller can scope an injected rename to
-// one invocation.
+// recoverLocked requires the build lock and exclusive access to the publication
+// gate and publication lock. It moves directories with renameFn so a caller can
+// scope an injected rename to one invocation.
 func recoverLocked(dir string, guestOS ownsandv1.GuestOs, renameFn renameFunc) (RecoverResult, error) {
 	if res, needed := recoveryNeeded(dir, guestOS); !needed {
 		return res, nil
@@ -496,9 +500,10 @@ func recoverLocked(dir string, guestOS ownsandv1.GuestOs, renameFn renameFunc) (
 }
 
 // Install replaces the image directory dir with the finished build
-// directory for guestOS. The caller holds the build lock. Install takes
-// exclusive publication access before it recovers the previous image,
-// validates the staged image and exchanges directories.
+// directory for guestOS. The caller holds the build lock. Install closes the
+// publication gate to new readers before it waits for exclusive publication
+// access. It holds both locks while it recovers the previous image, validates
+// the staged image and exchanges directories.
 //
 // The old image moves aside first and stays until the new image is in place,
 // so at every point of the exchange one complete image exists, under dir or
@@ -518,6 +523,13 @@ func Install(ctx context.Context, dir string, guestOS ownsandv1.GuestOs) error {
 // their own renameFn to scope an injected failure or pause to one call instead
 // of swapping the package-level rename that another goroutine may still read.
 func install(ctx context.Context, dir string, guestOS ownsandv1.GuestOs, renameFn renameFunc) error {
+	gate, err := markPublicationPending(dir, func(path string, mode lockMode) (*Lock, error) {
+		return waitLock(ctx, path, mode)
+	})
+	if err != nil {
+		return fmt.Errorf("images: install %s: %w", dir, err)
+	}
+	defer gate.releasePublicationGate()
 	lock, err := waitLock(ctx, publicationLockPath(dir), exclusiveLock)
 	if err != nil {
 		return fmt.Errorf("images: install %s: %w", dir, err)
