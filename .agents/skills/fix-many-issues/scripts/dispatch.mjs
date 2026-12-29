@@ -23,11 +23,15 @@ import { isWorkspaceCli } from "../../../../scripts/ci/workspace-node.mjs";
 
 const resources = ["cpu", "memoryGiB", "diskGiB"];
 const transitions = {
-  launching: ["running", "blocked", "released"],
-  running: ["waiting", "blocked", "released", "done"],
-  waiting: ["ready", "blocked", "done"],
-  blocked: ["ready", "released", "done", "running"],
+  launching: ["running", "blocked", "parked", "released"],
+  running: ["waiting", "blocked", "parked", "released", "done"],
+  waiting: ["ready", "blocked", "parked", "released", "done"],
+  ready: ["waiting", "blocked", "parked", "released", "done"],
+  blocked: ["ready", "parked", "released", "done", "running"],
+  parked: ["ready", "transfer", "released", "done"],
+  transfer: ["parked", "released", "done"],
   released: ["retry"],
+  done: ["retry"],
 };
 
 function check(condition, message) {
@@ -134,8 +138,14 @@ function plan(jobs, input) {
     if (["done", "released", "retry"].includes(job.state)) continue;
     const machine = pool.get(job.owner);
     if (machine)
-      charge(machine, job, !["waiting", "ready"].includes(job.state));
-    // A repair reuses the worktree already charged above.
+      charge(
+        machine,
+        job,
+        ["launching", "running", "blocked"].includes(job.state),
+      );
+    // Same-host continuations reuse disk. A transfer needs a second checkout.
+    if (job.state === "transfer")
+      queue.set(job.key, { ...job, owner: job.destination, rank: -1, time: 0 });
     if (job.state === "ready")
       queue.set(job.key, { ...job, diskGiB: 0, rank: -1, time: 0 });
   }
@@ -195,7 +205,20 @@ function plan(jobs, input) {
       cpu: job.cpu,
       memoryGiB: job.memoryGiB,
       diskGiB: job.diskGiB,
-      ...(job.owner ? previous : {}),
+      ...(previous?.state === "ready" ? previous : {}),
+      ...(previous?.state === "transfer"
+        ? {
+            handoff: {
+              from: previous.owner,
+              threadId: previous.threadId,
+              taskId: previous.taskId,
+              revision: previous.revision,
+              note: previous.note,
+            },
+            ...(previous.prs && { prs: previous.prs }),
+          }
+        : {}),
+      ...(previous?.recurrences && { recurrences: previous.recurrences }),
       version: (previous?.version ?? 0) + 1,
       state: "launching",
     };
@@ -223,12 +246,51 @@ function record(jobs, event) {
       !job.threadId || job.threadId === event.threadId,
       "Wrong worker thread",
     );
+    if (job.handoff)
+      check(
+        event.taskId !== job.handoff.taskId &&
+          event.threadId !== job.handoff.threadId,
+        "Transfer needs a new worker",
+      );
     job.taskId = event.taskId;
     job.threadId = event.threadId;
   } else {
     check(!job.taskId || event.taskId === job.taskId, "Wrong task");
     check(text(note), "Supply evidence or reason");
     job.note = note;
+  }
+  if (state === "parked")
+    check(event.stopped === true, "Confirm the worker stopped");
+  if (state === "transfer") {
+    check(
+      text(event.destination) &&
+        event.destination !== job.owner &&
+        text(event.revision) &&
+        event.recoverable === true,
+      "Supply a different destination and verified checkpoint",
+    );
+    job.destination = event.destination;
+    job.revision = event.revision;
+  }
+  if (job.state === "transfer") {
+    delete job.destination;
+    delete job.revision;
+  }
+  if (job.state === "done") {
+    check(
+      key.startsWith("ci:") && text(event.runUrl) && text(event.revision),
+      "Only a confirmed main CI recurrence can reopen completed work",
+    );
+    job.recurrences ??= [];
+    check(
+      !job.recurrences.some((r) => r.runUrl === event.runUrl),
+      "Already handled this CI run",
+    );
+    job.recurrences.push({
+      runUrl: event.runUrl,
+      revision: event.revision,
+      note,
+    });
   }
   if (state === "ready") check(job.threadId, "No worker thread to resume");
   if (event.prs !== undefined) {

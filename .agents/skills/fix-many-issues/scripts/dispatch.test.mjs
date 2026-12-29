@@ -206,3 +206,120 @@ test("malformed input and another writer leave the ledger untouched", async (t) 
   await assert.rejects(plan([host], []), /EEXIST/);
   assert.deepEqual(await status(), { [job.key]: job });
 });
+
+test("uncertain workers keep capacity until confirmed stopped", async (t) => {
+  const { plan, record } = await setup(t);
+  const hosts = [machine("a", 1, { diskGiB: 6 })];
+  const [job] = (await plan(hosts, [issue("first")])).launch;
+  const running = await record(job, "running", {
+    taskId: "task",
+    threadId: "thread",
+  });
+  const blocked = await record(running, "blocked", { note: "Disconnected" });
+  assert.equal((await plan(hosts, [issue("other")])).launch.length, 0);
+  await assert.rejects(
+    record(blocked, "transfer", { note: "Unreachable" }),
+    /transition/,
+  );
+  await assert.rejects(
+    record(blocked, "parked", { note: "Unreachable" }),
+    /stopped/,
+  );
+  const parked = await record(blocked, "parked", {
+    stopped: true,
+    note: "Exit confirmed",
+  });
+  assert.equal(
+    (await plan([machine("a", 1)], [issue("other")])).launch.length,
+    0,
+  );
+  const [other] = (await plan(hosts, [issue("other")])).launch;
+  assert.equal(other.key, "issue:other");
+  const ready = await record(parked, "ready", { note: "Access restored" });
+  const waiting = await record(ready, "waiting", {
+    note: "Checks restarted",
+    prs: [{ url: "pr", head: "sha" }],
+  });
+  const again = await record(waiting, "ready", { note: "Checks passed" });
+  await record(again, "done", { note: "External merge verified" });
+  assert.equal((await plan(hosts, [])).remaining, 0);
+});
+
+test("transfer preserves PRs but needs a fresh compatible checkout and worker", async (t) => {
+  const { plan, record } = await setup(t);
+  const hosts = [machine("a", 1, { tags: ["native"] })];
+  const [job] = (await plan(hosts, [issue("first", 1, { tags: ["native"] })]))
+    .launch;
+  const ids = { taskId: "task", threadId: "thread" };
+  const running = await record(job, "running", ids);
+  const prs = [{ url: "pr", head: "sha" }];
+  const parked = await record(running, "parked", {
+    stopped: true,
+    note: "Exit confirmed",
+    prs,
+  });
+  const transfer = {
+    note: "Verified remote branch",
+    destination: "b",
+    revision: "sha",
+    recoverable: true,
+  };
+  await assert.rejects(
+    record(parked, "transfer", { ...transfer, recoverable: false }),
+    /checkpoint/,
+  );
+  await assert.rejects(
+    record(parked, "transfer", { ...transfer, destination: "a" }),
+    /destination/,
+  );
+  await record(parked, "transfer", transfer);
+  for (const host of [
+    machine("b", 1),
+    machine("b", 1, { tags: ["native"], diskGiB: 2 }),
+    machine("c", 1, { tags: ["native"] }),
+  ])
+    assert.equal((await plan([...hosts, host], [])).launch.length, 0);
+  const [next] = (await plan([machine("b", 1, { tags: ["native"] })], []))
+    .launch;
+  assert.equal(next.owner, "b");
+  assert.equal(next.threadId, undefined);
+  assert.deepEqual(next.prs, prs);
+  assert.equal(next.handoff.revision, "sha");
+  await assert.rejects(record(next, "running", ids), /new worker/);
+  await assert.rejects(
+    record(running, "done", { note: "Late result" }),
+    /stale/,
+  );
+  await record(next, "running", { taskId: "new", threadId: "another" });
+});
+
+test("only fresh, explicitly confirmed main CI recurrences reopen done jobs", async (t) => {
+  const { plan, record } = await setup(t);
+  const hosts = [machine("a", 2)];
+  const candidates = [{ kind: "ci", cause: "compiler", ...cost }, issue("one")];
+  const finish = async (job, id) => {
+    const running = await record(job, "running", { taskId: id, threadId: id });
+    return record(running, "done", { note: "Verified" });
+  };
+  const [ci, other] = (await plan(hosts, candidates)).launch;
+  const fixed = await finish(ci, "first");
+  const closed = await finish(other, "second");
+  const evidence = {
+    note: "Reproduced on main",
+    runUrl: "run",
+    revision: "new",
+  };
+  await assert.rejects(record(closed, "retry", evidence), /recurrence/);
+  await assert.rejects(
+    record(fixed, "retry", { note: "Old failure" }),
+    /recurrence/,
+  );
+  await record(fixed, "retry", evidence);
+  assert.equal((await plan(hosts, [])).launch.length, 0);
+  const [repair] = (await plan(hosts, candidates)).launch;
+  assert.equal(repair.threadId, undefined);
+  assert.equal(repair.key, ci.key);
+  assert.ok(repair.version > fixed.version);
+  const done = await finish(repair, "third");
+  await assert.rejects(record(done, "retry", evidence), /Already handled/);
+});

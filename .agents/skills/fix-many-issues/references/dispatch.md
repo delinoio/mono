@@ -20,7 +20,7 @@ Save the printed path in the invoking thread. On resume restore `helper` and `ru
 
 Run `node .agents/skills/fix-many-issues/scripts/dispatch.mjs probe` in each environment. A probe returns only capacity and capabilities. The CPU idle fraction is a short sample and can be null. Free memory excludes potentially reclaimable memory. Cross-check with native pressure, sustained load, swap and worker reports before sizing builds.
 
-Give each machine a total budget for this run after allowing for other workloads. The planner subtracts this run's existing assignments. When updating budgets from free resources, add back resources already charged to this run to avoid counting them twice. Allow for retained worktrees after completion. Increase concurrency when headroom persists. Stagger competing builds or simulator sessions under pressure while overlapping lighter work. Preserve the original machine for follow-ups.
+Give each machine a total budget for this run after allowing for other workloads. The planner subtracts this run's existing assignments. When updating budgets from free resources, add back resources already charged to this run to avoid counting them twice. Allow for retained worktrees after completion. Increase concurrency when headroom persists. Stagger competing builds or simulator sessions under pressure while overlapping lighter work. Preserve the original machine for follow-ups unless a [verified transfer](#transfer-a-stopped-assignment) is necessary.
 
 ## Plan
 
@@ -40,7 +40,7 @@ node "$helper" plan "$run" "$run/snapshot.json"
 node "$helper" status "$run"
 ```
 
-The planner writes `launching` records before returning `launch`. Only dispatch those entries. `owner` is the environment. An entry with a `threadId` resumes that thread. Map `issue:` keys to the Linear IDs and `ci:` keys to the confirmed causes in the input. The planner prefers spare capacity after accounting for work only one machine can do. It ranks issues Urgent, High, Medium, Low, No priority, then oldest first. `deferred` lists candidates examined without a fit. `remaining` includes deferred and unexamined work. Replan after capacity changes.
+The planner writes `launching` records before returning `launch`. Only dispatch those entries. `owner` is the environment. A top-level `threadId` resumes that thread. An entry with only a nested `handoff.threadId` starts a replacement worker for the same claim. Map `issue:` keys to the Linear IDs and `ci:` keys to the confirmed causes in the input. The planner prefers spare capacity after accounting for work only one machine can do. It ranks issues Urgent, High, Medium, Low, No priority, then oldest first. `deferred` lists candidates examined without a fit. `remaining` includes deferred and unexamined work. Replan after capacity changes.
 
 ## Record outcomes
 
@@ -49,15 +49,35 @@ Use `node "$helper" record "$run" "$run/event.json"` for each transition. Supply
 | From | To | Evidence or action |
 | --- | --- | --- |
 | `launching` | `running` | Supply the new `taskId` and `threadId` from T3. A resumed task must retain its thread and replace the preceding task ID. |
-| `running` | `waiting` | Supply `prs` containing each `url` and current `head`, plus a `note` with pending conditions. Only disk remains charged. |
-| `waiting` | `ready` | Record the wake reason in `note`. Plan again, even with no new candidates. The existing worktree is reused. |
-| `launching`, `running`, `waiting` | `blocked` | Record uncertainty in `note`. Retain the full reservation until reconciled. Recover to `running` with verified task and thread IDs or `ready` with the reason and a known thread. |
-| `launching`, `running`, `blocked` | `released` | Confirm no live task, unfinished work or outstanding PR. Return only this run's confirmed `Taken` claim to `Todo` and read back. Record why work stopped in `note`. |
+| `running`, `ready` | `waiting` | Supply `prs` containing each `url` and current `head`, plus a `note` with pending conditions. Only disk remains charged. |
+| `waiting`, `parked` | `ready` | Confirm the previous task ended and record the wake reason in `note`. Plan again, even with no new candidates. The existing worktree is reused. |
+| `launching`, `running`, `waiting`, `ready` | `blocked` | Record uncertainty in `note`. Retain the full reservation until reconciled. Recover to `running` with verified task and thread IDs or `ready` with the reason and a known thread. |
+| `launching`, `running`, `waiting`, `ready`, `blocked`, `transfer` | `parked` | Supply `stopped: true` and evidence of termination plus the prerequisite for resuming in `note`. Retain only disk. This also cancels a pending transfer. |
+| `parked` | `transfer` | Follow the transfer procedure below. The planner reserves a new checkout on the destination. |
+| Any unfinished assignment except `retry` or `released` | `released` | Confirm no live task, unfinished work or outstanding PR. Return only this run's confirmed `Taken` claim to `Todo` and read back. Record why work stopped in `note`. |
 | `released` | `retry` | Describe the changed prerequisite in `note`. Recheck eligibility in a fresh snapshot before dispatch. |
-| `running`, `waiting`, `blocked` | `done` | Record verified disposition, evidence, final revision and Linear state where relevant in `note`. Include PRs when present. |
+| `done` | `retry` | Only for [confirmed main CI recurrence](main-ci.md). Supply the new failing `runUrl`, `revision` and reproduction evidence in `note`. Replan with the same cause in a fresh snapshot. |
+| `running`, `waiting`, `ready`, `parked`, `transfer`, `blocked` | `done` | Record verified disposition, evidence, final revision and Linear state where relevant in `note`. Include PRs when present. |
 
 ## Recover without duplicate work
 
 - Compare `status` with this run's completion notifications, Linear activity, branches and PRs. A launch without an acknowledgement may already be running. Identify the original attempt before retrying. Do not infer failure from a disconnected host.
 - A `writing` directory excludes a second writer. After a crash, verify the writer stopped and inspect `jobs.json` before removing the empty lock directory. Only the atomically renamed file is committed. Reconcile external effects separately.
 - On cancellation stop dispatching. Preserve live claims and worktrees, report their owners and evidence, and hand off unresolved work. Never reclaim another run's `Taken` issues.
+
+## Diagnose stalled work
+
+At startup and on notifications compare the last acknowledged transition with task completion, pending requests, host availability and current PR state. Silence and a long build do not prove failure. Never poll a running child.
+
+- **Abnormal exit.** On a failed, interrupted or canceled task, confirm it and any builds have stopped. Reconcile the claim, worktree, pushed commits and PRs. Park recoverable work, then use `ready` once the prerequisite clears. Release only under the table's conditions.
+- **Disconnected machine or uncertain delivery.** Keep `blocked` and the full reservation. Remove the machine from new placements. On reconnect verify the original task and re-probe capacity. Restore `running` for a live task, or reconcile its terminal result. Never infer termination from a timeout.
+- **Permission or input pending.** Surface the exact request and owner. Follow T3's pending request flow within existing authority. Do not grant new permissions, change accounts or launch a replacement. Keep the live task reserved. If it exited, park until access or input is confirmed.
+- **PR changed before resumption.** Re-read the head, checks, reviews and merge state before planning a `ready` entry. Return to `waiting` for pending checks, verify external merges before `done`, and reconcile closed PRs before parking or releasing. Keep unrelated work moving.
+
+## Transfer a stopped assignment
+
+Use only when the original environment cannot resume. Confirm termination and park first. Verify the entire change is durable at an accessible pushed revision, no local-only work is missing, the claim is still ours and no competing worker or PR has appeared. If any evidence is missing, keep the assignment parked.
+
+Record `transfer` with the compatible destination environment ID in `destination`, the full commit in `revision`, `recoverable: true` and evidence in `note`. Plan with current budgets. Until launch, the original disk remains charged. After launch include that retained checkout in the source machine's other disk usage when refreshing budgets.
+
+Dispatch the replacement in a fresh isolated worktree with the new version, handoff, original claim and existing PRs. The replacement verifies the checkpoint and current remote head before continuing on the existing branch. Never reclaim the issue, duplicate a PR or wake the retired worker. Revalidate on the destination. If the destination fails before launch, cancel the transfer by returning to `parked`.
