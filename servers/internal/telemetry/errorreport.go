@@ -94,7 +94,7 @@ func (r *errorReporter) capture(event *sentry.Event) {
 // It stops the client even when the flush fails, so that the SDK releases its
 // scheduler and transport workers. Client.Close can take longer than ctx: it
 // flushes the queue again and waits for the scheduler, each for up to five
-// seconds (sentry-go v0.50.0). It therefore runs once, in a goroutine that
+// seconds (sentry-go v0.50.1). It therefore runs once, in a goroutine that
 // keeps going after ctx is done, for at most the SDK's own bound.
 //
 // A call after an earlier or overlapping one that sent the reports returns nil,
@@ -193,7 +193,7 @@ func (rt *reportTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 // the delivery.
 //
 // Workaround: a RoundTripper does not learn what the client does with a
-// response, and the SDK (sentry-go v0.50.0) reports a rejected delivery only to
+// response, and the SDK (sentry-go v0.50.1) reports a rejected delivery only to
 // its debug log. This repeats the rules of net/http (redirectBehavior and
 // Client.do) for the client that the SDK creates, which has no CheckRedirect.
 // Remove it when the SDK tells the application about the outcome of a delivery.

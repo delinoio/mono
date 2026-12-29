@@ -20,7 +20,7 @@ require (
 	// Remove the pin once an fsnotify release contains the fix for
 	// https://github.com/fsnotify/fsnotify/issues/788.
 	github.com/fsnotify/fsnotify v1.9.0
-	github.com/getsentry/sentry-go v0.50.0
+	github.com/getsentry/sentry-go v0.50.1
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/google/jsonschema-go v0.4.3
 	github.com/google/uuid v1.6.0
