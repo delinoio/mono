@@ -257,7 +257,7 @@ func run(ctx context.Context, c config) error {
 		return errors.New("hybrid database")
 	}
 	defer control.pool.Close()
-	api := &server{control: control, engine: engine, validator: logtojwt.NewValidator(logtojwt.Config{Issuer: c.issuer, Audience: resource, JWKSURL: c.issuer + "/jwks"})}
+	api := &server{control: control, corsOrigins: c.corsOrigins, engine: engine, validator: logtojwt.NewValidator(logtojwt.Config{Issuer: c.issuer, Audience: resource, JWKSURL: c.issuer + "/jwks"})}
 	api.directory = c.directory
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", c.addr)
 	if err != nil {
@@ -282,7 +282,7 @@ func run(ctx context.Context, c config) error {
 	slog.Info("gateway_server_started")
 	// The engine keeps request contexts alive at the signal and cancels only the
 	// requests that do not finish within the window.
-	if err := engine.Serve(ctx, listener, cors(c.corsOrigins, api.handler()), shutdownWindow); err != nil {
+	if err := engine.Serve(ctx, listener, api.handler(), shutdownWindow); err != nil {
 		if ctx.Err() == nil {
 			return errors.New("serve")
 		}

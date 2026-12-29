@@ -22,11 +22,12 @@ import (
 )
 
 type server struct {
-	allowUsage func(context.Context, string) error
-	directory  accessDirectory
-	control    *controlPlane
-	engine     *gateway.Managed
-	validator  *logtojwt.Validator
+	allowUsage  func(context.Context, string) error
+	directory   accessDirectory
+	control     *controlPlane
+	corsOrigins []string
+	engine      *gateway.Managed
+	validator   *logtojwt.Validator
 }
 
 func (s *server) handler() http.Handler {
@@ -49,7 +50,7 @@ func (s *server) handler() http.Handler {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	routes := cors(s.corsOrigins, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -58,6 +59,10 @@ func (s *server) handler() http.Handler {
 			return
 		}
 		mux.ServeHTTP(w, r)
+	}))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "sandbox")
+		routes.ServeHTTP(w, r)
 	})
 }
 

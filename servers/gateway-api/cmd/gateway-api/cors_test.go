@@ -58,6 +58,34 @@ func TestCORS(t *testing.T) {
 	}
 }
 
+func TestHostedCORSPreflightSandbox(t *testing.T) {
+	const console = "https://console.example"
+	handler := (&server{corsOrigins: []string{console}}).handler()
+	for _, tc := range []struct {
+		origin, allowOrigin string
+		status              int
+	}{
+		{console, console, http.StatusNoContent},
+		{"https://other.example", "", http.StatusForbidden},
+	} {
+		t.Run(tc.origin, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodOptions, gatewayv1connect.ManagementServiceExecuteProcedure, nil)
+			r.Header.Set("Origin", tc.origin)
+			r.Header.Set("Access-Control-Request-Method", http.MethodPost)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			res := w.Result()
+			defer res.Body.Close()
+			if res.StatusCode != tc.status || res.Header.Get("Access-Control-Allow-Origin") != tc.allowOrigin || res.Header.Get("Vary") != "Origin" || w.Body.Len() != 0 {
+				t.Fatalf("preflight returned %d, headers %v, body %q", res.StatusCode, res.Header, w.Body)
+			}
+			if got := res.Header.Get("Content-Security-Policy"); got != "sandbox" {
+				t.Errorf("Content-Security-Policy = %q, want sandbox", got)
+			}
+		})
+	}
+}
+
 func TestCORSOrigins(t *testing.T) {
 	env := testEnvironment()
 	get := func(key string) string { return env[key] }
