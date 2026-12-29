@@ -200,6 +200,10 @@ function planFixtures(paths) {
       if (path.startsWith(".agents/skills/bug-bash/")) {
         tests.add(".agents/skills/bug-bash/scripts/bash-run.test.mjs");
       }
+      // The Fix Many Issues skill holds the test of its dispatcher.
+      if (path.startsWith(".agents/skills/fix-many-issues/")) {
+        tests.add(".agents/skills/fix-many-issues/scripts/dispatch.test.mjs");
+      }
     } else if (
       path === "scripts/ci/repository-rules.mjs" ||
       path === "scripts/ci/repository-rules.test.mjs"

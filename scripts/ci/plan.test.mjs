@@ -432,6 +432,17 @@ test("files that tooling tests read select those tests", async (t) => {
         "scripts/ci/imported-skills.test.mjs",
       ],
     ]),
+    ...[
+      ".agents/skills/fix-many-issues/SKILL.md",
+      ".agents/skills/fix-many-issues/scripts/dispatch.mjs",
+      ".agents/skills/fix-many-issues/scripts/dispatch.test.mjs",
+    ].map((path) => [
+      path,
+      [
+        ".agents/skills/fix-many-issues/scripts/dispatch.test.mjs",
+        "scripts/ci/imported-skills.test.mjs",
+      ],
+    ]),
     [
       ".github/workflows/ownsand-linux-image.yml",
       ["scripts/ci/deploy-scripts.test.mjs"],
