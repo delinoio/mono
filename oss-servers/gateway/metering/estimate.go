@@ -150,6 +150,12 @@ type Measurement struct {
 	items                  []inputSize
 }
 
+// RequestsLongCacheWrite reports whether a request can use the one-hour cache rate.
+func (m Measurement) RequestsLongCacheWrite() bool { return m.lifetime == oneHour }
+
+// RequestsShortCacheWrite reports whether the longest requested cache write is five minutes.
+func (m Measurement) RequestsShortCacheWrite() bool { return m.lifetime == fiveMinutes }
+
 // Measure reads the native request once, without applying a route's price.
 func Measure(body []byte) (m Measurement) {
 	if !json.Valid(body) {

@@ -81,13 +81,14 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 		}
 	}
 	// A response withheld by a guardrail may already have incurred a charge.
-	// Keep the hold until the operator verifies the outcome.
-	uncertain := result.Uncertain || failed && (result.Committed && !result.ClientRejected || result.Code == "policy_denied")
+	// A Responses read or cancellation incurs no new charge unless it
+	// successfully delivers a usage report for a legacy resource.
+	responseID, usageMode := responseUsageKey(resource, id), resource.UsageMode()
+	uncertain := !resource.ReportsResponseUsage() && (result.Uncertain || failed && (result.Committed && !result.ClientRejected || result.Code == "policy_denied"))
 	if uncertain {
 		t.Status = "uncertain"
 		t.Unsettled = true
 	}
-	usageMode := resource.UsageMode()
 	billable := !t.Mock && (uncertain || !failed && usageMode != resources.UsageNone)
 	var batch string
 	if billable && resource.CreatesBatch() {
@@ -95,18 +96,36 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	}
 	var u metering.Usage
 	var parsed bool
-	if billable && batch == "" && usageMode != resources.UsageNone {
-		u, parsed = metering.Parse(result.Body)
-		if !uncertain && (usageMode == resources.UsageReportedOnly && !parsed || parsed && !s.Resources.ClaimUsage(resource, c.ResourceAccount())) {
-			billable = false
+	pending, deferred := s.Responses[responseID]
+	if resource.CreatesDeferredResponse() && pending.ID != id {
+		if report, ok := s.Responses[id]; ok {
+			responseID, pending, deferred = id, report, true
 		}
 	}
-	attributed := attributionOf(tags, price)
-	rec := metering.Record{
-		ID: id, At: t.At, Workspace: t.Workspace, User: a.Owner, Team: s.Identity.Workspaces[t.Workspace].Team,
-		Key: t.Key, Run: t.Run, Alias: t.Alias, Model: c.Model, Provider: c.Provider, ProviderKey: c.Key, Account: c.Account,
-		Price: attributed.Price, Customer: attributed.Customer, Tags: attributed.Tags, Shadow: t.Shadow, Mock: t.Mock,
+	awaitingResponse := deferred && pending.ID == id
+	// A successful priced background stream without an attributable final
+	// report still holds its reservation for reconciliation by request ID.
+	unattributedResponse := responseID == id && billable && !price.Free
+	if billable && batch == "" && usageMode != resources.UsageNone {
+		u, parsed = metering.Parse(result.Body)
+		if !uncertain {
+			switch {
+			case deferred:
+				// The filter persists final usage before delivery. The raw
+				// result can contain a provisional report from any attempt.
+				if resource.ReportsResponseUsage() {
+					if err := g.settleReportedResponse(s, responseID, pending, now); err != nil {
+						return err
+					}
+				}
+				billable = false
+			case !parsed && (usageMode == resources.UsageReportedOnly || resource.CreatesDeferredResponse() && !price.Free),
+				parsed && !s.Resources.ClaimUsage(resource, c.ResourceAccount()):
+				billable = false
+			}
+		}
 	}
+	rec := requestUsage(s, t, a, c, attributionOf(tags, price))
 	if batch != "" {
 		// The batch has not run yet. Keep the hold, and record the usage once
 		// the batch reports its end.
@@ -119,6 +138,8 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 		}
 		t.Unsettled = true
 		slog.Info("batch usage pending", "request_id", id, "batch", batch, "model", c.Model)
+	} else if awaitingResponse || unattributedResponse {
+		t.Unsettled = true
 	} else if billable {
 		if !parsed {
 			u = quote.Usage
@@ -136,11 +157,8 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 				u.Incomplete = true
 				slog.Warn("usage missing from completed response", "request_id", id, "provider", c.Provider, "model", c.Model)
 			}
-		} else if u.ChargeUSD == "" {
-			// Some token summaries omit separately priced input media.
-			u.Images = max(u.Images, quote.Images)
-			u.AudioMS = max(u.AudioMS, quote.AudioMS)
-			u.VideoMS = max(u.VideoMS, quote.VideoMS)
+		} else {
+			u = withEstimatedMedia(u, quote.Usage)
 		}
 		if uncertain {
 			// Incomplete stream summaries cannot establish a final provider charge.
@@ -165,8 +183,13 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	} else if err := g.debit(s, t, rec, billable, now); err != nil {
 		return err
 	}
-	if err := finishRetention(s, t, retention, result, resource, failed, uncertain, now); err != nil {
+	if err := finishRetention(s, t, retention, result, resource, failed, uncertain || awaitingResponse || unattributedResponse, now); err != nil {
 		return err
+	}
+	if awaitingResponse {
+		if err := g.settleReportedResponse(s, responseID, pending, now); err != nil {
+			return err
+		}
 	}
 
 	outcome := providerOutcome(result)
@@ -180,6 +203,24 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	s.Routing.UpdateQuota(c, result.Header, now)
 	s.Monitor.Observe(monitor.Sample{Workspace: t.Workspace, Key: t.Key, Provider: c.Provider, Model: c.Model, Tokens: t.Tokens, MicroUSD: t.MicroUSD, Failed: failed, Mock: t.Mock, KeyFailure: outcome == routing.Unauthorized || outcome == routing.Throttled || outcome == routing.Exhausted || outcome == "", Latency: latency}, now)
 	return nil
+}
+
+func requestUsage(s *state, t *trace, a keys.Access, c routing.Candidate, attributed attribution) metering.Record {
+	return metering.Record{
+		ID: t.ID, At: t.At, Workspace: t.Workspace, User: a.Owner, Team: s.Identity.Workspaces[t.Workspace].Team,
+		Key: t.Key, Run: t.Run, Alias: t.Alias, Model: c.Model, Provider: c.Provider, ProviderKey: c.Key, Account: c.Account,
+		Price: attributed.Price, Customer: attributed.Customer, Tags: attributed.Tags, Shadow: t.Shadow, Mock: t.Mock,
+	}
+}
+
+// Some token summaries omit separately priced input media.
+func withEstimatedMedia(u, estimate metering.Usage) metering.Usage {
+	if u.ChargeUSD == "" {
+		u.Images = max(u.Images, estimate.Images)
+		u.AudioMS = max(u.AudioMS, estimate.AudioMS)
+		u.VideoMS = max(u.VideoMS, estimate.VideoMS)
+	}
+	return u
 }
 
 func providerOutcome(result native.Result) routing.Outcome {
@@ -326,11 +367,14 @@ func (g *gateway) reconcile(s *state, ws string, raw json.RawMessage, now time.T
 	hold := s.Ledger.Active[in.ID]
 	r, exists := s.Usage.Records[ws][in.ID]
 	batch, waiting, isBatch := s.pendingBatch(in.ID)
+	response, deferred, isResponse := s.pendingResponse(in.ID)
 	switch {
 	case exists:
 	case isBatch:
 		// A batch request keeps its attribution and rates until it ends.
 		r = waiting
+	case isResponse:
+		r = deferred
 	default:
 		r = metering.Record{ID: in.ID, Account: hold.Candidate.Account, Workspace: ws, At: t.At, Key: t.Key, Run: t.Run, Provider: t.Provider, Model: t.Model, Alias: t.Alias, Mock: t.Mock, Shadow: t.Shadow, Team: s.Identity.Workspaces[ws].Team}
 		if k := s.Keys.Keys[t.Key]; k != nil && k.Workspace == ws {
@@ -379,6 +423,9 @@ func (g *gateway) reconcile(s *state, ws string, raw json.RawMessage, now time.T
 	}
 	if isBatch {
 		delete(s.Batches, batch)
+	}
+	if isResponse {
+		delete(s.Responses, response)
 	}
 	if err := s.Privacy.Recover(ws, in.ID, true, g.idempotencyTTL, now); err != nil {
 		return nil, err

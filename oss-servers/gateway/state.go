@@ -91,9 +91,12 @@ type state struct {
 	Audit              []audit
 	// Batches attributes the usage that a running batch will report.
 	Batches map[string]metering.Record `json:",omitempty"`
+	// Responses holds deferred usage until settlement, keyed by proxy response
+	// ID or by request ID when the provider supplies no handle.
+	Responses map[string]metering.Record `json:",omitempty"`
 	// Attribution keeps, for each dispatched request that has not settled, the
-	// facts that usage.reconcile needs to rebuild its usage record after a
-	// crash. It is not part of the trace, which management replies return.
+	// facts needed to recover the dispatch or rebuild its reconciled usage
+	// record after a crash. It stays private to the installation state.
 	Attribution map[string]attribution `json:",omitempty"`
 	// Refusals holds the totals of refused management calls by action and outcome.
 	Refusals map[string]map[string]refusalCount `json:",omitempty"`
@@ -119,6 +122,11 @@ type attribution struct {
 	Customer string
 	Tags     map[string]string
 	Price    metering.Price
+	// A lost retrieval or cancellation cannot create a separate charge.
+	ResponseReport bool `json:",omitempty"`
+	// The longest requested cache lifetime can affect a later response report.
+	ShortCacheWrite bool `json:",omitempty"`
+	LongCacheWrite  bool `json:",omitempty"`
 }
 type attempt struct {
 	Provider, Key, Model, Reason, Code, Next string

@@ -29,17 +29,32 @@ func ReportsMedia(body []byte) (images, audio bool) {
 	return data["images"] != nil || data["image_count"] != nil, data["audio_ms"] != nil
 }
 
-// Parse reads a native usage summary, including the final summary in a
-// Responses stream. It deliberately never infers usage from response text.
-func Parse(body []byte) (Usage, bool) {
+func usageObject(body []byte) object {
 	body = bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(body), []byte("data:")))
 	var root object
 	if json.Unmarshal(body, &root) != nil {
-		return Usage{}, false
+		return nil
 	}
 	if nested := root.nested("response"); nested != nil {
-		root = nested
+		return nested
 	}
+	return root
+}
+
+func usageFields(root object) object {
+	if data := root.nested("usage"); data != nil {
+		return data
+	}
+	if data := root.nested("usageMetadata"); data != nil {
+		return data
+	}
+	return root.nested("meta").nested("billed_units")
+}
+
+// Parse reads a native usage summary, including the final summary in a
+// Responses stream. It deliberately never infers usage from response text.
+func Parse(body []byte) (Usage, bool) {
+	root := usageObject(body)
 	// Anthropic starts with provisional counts. Only a merged summary
 	// can account for subsequent cumulative output deltas.
 	var event string
@@ -49,13 +64,16 @@ func Parse(body []byte) (Usage, bool) {
 	if nested := root.nested("message"); nested != nil {
 		root = nested
 	}
-	data := root.nested("usage")
-	if data == nil {
-		data = root.nested("usageMetadata")
+	data := usageFields(root)
+	// A delta from Anthropic reports cumulative output but omits input. It
+	// cannot represent an entire request without the earlier start event.
+	if bytes.Equal(root["type"], []byte(`"message_delta"`)) && data["input_tokens"] == nil {
+		return Usage{}, false
 	}
-	if data == nil {
-		data = root.nested("meta").nested("billed_units")
-	}
+	return parseUsage(data, false)
+}
+
+func parseUsage(data object, backgroundResponse bool) (Usage, bool) {
 	if data == nil {
 		return Usage{}, false
 	}
@@ -89,38 +107,48 @@ func Parse(body []byte) (Usage, bool) {
 		u.ChargeUSD = n.String()
 		found = true
 	}
-	// A delta from Anthropic reports cumulative output but omits input. It
-	// cannot represent an entire request without the earlier start event.
-	if !found || bytes.Equal(root["type"], []byte(`"message_delta"`)) && data["input_tokens"] == nil {
+	if !found {
 		return Usage{}, false
 	}
 	inputDetails := data.nested("input_tokens_details")
 	if inputDetails == nil {
 		inputDetails = data.nested("prompt_tokens_details")
 	}
-	outputDetails := data.nested("output_tokens_details")
-	if outputDetails == nil {
-		outputDetails = data.nested("completion_tokens_details")
-	}
 	u.Cached = count(inputDetails, "cached_tokens")
 	// OpenAI and OpenRouter itemize cache writes inside the input tokens. Bound
 	// the count for compatible servers that report it outside, so that one
 	// unusual detail does not discard the usage and its reported charge.
 	u.CacheWrite = min(count(inputDetails, "cache_write_tokens", "cache_creation_input_tokens"), max(0, u.Input-u.Cached))
-	u.Reasoning = count(outputDetails, "reasoning_tokens")
 	if data["cachedContentTokenCount"] != nil {
 		u.Cached = count(data, "cachedContentTokenCount")
 	}
-	// Google itemizes thoughts outside the candidate count. Anthropic
-	// itemizes cache reads and writes outside regular input tokens.
-	if data["thoughtsTokenCount"] != nil {
-		u.Reasoning = count(data, "thoughtsTokenCount")
-		if u.Reasoning > math.MaxInt64-u.Output {
+	if backgroundResponse {
+		output, reasoning := responseOutputCounts(data)
+		if output.inconsistent {
 			return Usage{}, false
 		}
-		u.Output += u.Reasoning
+		u.Output, u.Reasoning = output.count, reasoning.count
+	} else {
+		outputDetails := data.nested("output_tokens_details")
+		if outputDetails == nil {
+			outputDetails = data.nested("completion_tokens_details")
+		}
+		u.Reasoning = count(outputDetails, "reasoning_tokens")
+		// Google itemizes thoughts outside the candidate count.
+		if data["thoughtsTokenCount"] != nil {
+			u.Reasoning = count(data, "thoughtsTokenCount")
+			if u.Reasoning > math.MaxInt64-u.Output {
+				return Usage{}, false
+			}
+			u.Output += u.Reasoning
+		}
 	}
-	if data["cache_read_input_tokens"] != nil || data["cache_creation_input_tokens"] != nil {
+	if backgroundResponse {
+		if !normalizeResponseCache(data, &u) {
+			return Usage{}, false
+		}
+	} else if data["cache_read_input_tokens"] != nil || data["cache_creation_input_tokens"] != nil {
+		// Anthropic itemizes cache reads and writes outside regular input.
 		u.Cached = count(data, "cache_read_input_tokens")
 		created := count(data, "cache_creation_input_tokens")
 		if math.MaxInt64-u.Cached-u.Input < created {

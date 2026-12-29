@@ -242,6 +242,123 @@ func TestResponsesMultilineStreamData(t *testing.T) {
 	}
 }
 
+func TestBackgroundResponseStreamKeepsOneHandle(t *testing.T) {
+	const first = "data: {\"type\":\"response.created\",\"response\":{\"id\":\"first\"}}\n\n"
+	const second = "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"second\"}}\n\n"
+	for _, prefix := range []string{"", first} {
+		var s State
+		q := prepare(t, &s, alice, "POST", "/v1/responses", `{"background":true,"stream":true}`)
+		if prefix == "" {
+			if _, err := s.Response(alice, &q, "provider", []byte(first), now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := s.Response(alice, &q, "provider", []byte(prefix+second), now); err != ErrUnavailable || len(s.Records) != 1 {
+			t.Errorf("a second handle was accepted in one background create: %v, %d handles", err, len(s.Records))
+		}
+	}
+}
+
+func TestBackgroundResponseTerminalID(t *testing.T) {
+	for _, tc := range []struct {
+		name, id string
+		handle   bool
+		wantErr  error
+	}{
+		{"absent", "", false, nil},
+		{"null", `"id":null,`, false, nil},
+		{"empty", `"id":"",`, false, nil},
+		{"valid", `"id":"resp_vendor",`, true, nil},
+		{"whitespace", `"id":" ",`, false, ErrInvalid},
+		{"wrong type", `"id":1,`, false, ErrInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := "{" + tc.id + `"status":"completed","usage":{"cost":"0.000037"}}`
+			for _, response := range []string{body, "data: {\"type\":\"response.completed\",\"response\":" + body + "}\n\n"} {
+				var s State
+				q := prepare(t, &s, alice, "POST", "/v1/responses", `{"background":true}`)
+				out, err := s.Response(alice, &q, "provider", []byte(response), now)
+				if err != tc.wantErr || (q.ResponseID() != "") != tc.handle || (len(s.Records) != 0) != tc.handle ||
+					err == nil && (len(q.FinalResponseReports()) != 1 || bytes.Contains(out, []byte("resp_vendor"))) {
+					t.Errorf("response=%s, handle=%q, records=%d, reports=%d, error=%v", out, q.ResponseID(), len(s.Records), len(q.FinalResponseReports()), err)
+				}
+			}
+		})
+	}
+}
+
+func TestBackgroundResponseVerifiedTerminalObject(t *testing.T) {
+	const completed = `{"id":"resp_vendor","status":"completed","usage":{"output_tokens":7}}`
+	const cancelled = `{"id":"resp_vendor","status":"cancelled","usage":{"output_tokens":7}}`
+	for _, tc := range []struct {
+		name, method, path, body string
+		status                   string
+		wantErr                  error
+	}{
+		{name: "unary create", body: completed, status: "completed"},
+		{name: "unary retrieval", method: http.MethodGet, body: completed, status: "completed"},
+		{name: "unary cancellation", method: http.MethodPost, path: "/cancel", body: cancelled, status: "cancelled"},
+		{
+			name:   "typed create stream",
+			body:   "event: response.completed\ndata: " + `{"type":"response.completed","id":"resp_vendor","status":"completed","response":` + completed + "}\n\n",
+			status: "completed",
+		},
+		{
+			name: "retrieval stream", method: http.MethodGet,
+			body:   "data: " + `{"type":"response.completed","response":` + completed + "}\n\n",
+			status: "completed",
+		},
+		{
+			name: "contradictory event state", method: http.MethodGet,
+			body: "data: " + `{"type":"response.completed","response":{"id":"resp_vendor","status":"in_progress"}}` + "\n\n",
+		},
+		{
+			name: "contradictory envelope state", method: http.MethodGet,
+			body: "data: " + `{"type":"response.completed","status":"in_progress","response":` + completed + "}\n\n",
+		},
+		{
+			name: "contradictory stream event name", method: http.MethodGet,
+			body: "event: response.in_progress\ndata: " + `{"type":"response.completed","response":` + completed + "}\n\n",
+		},
+		{
+			name: "invalid wrapper", method: http.MethodGet,
+			body: "data: " + `{"type":"response.completed","response":[]}` + "\n\n",
+		},
+		{
+			name: "different response", method: http.MethodGet,
+			body:    `{"id":"resp_other","status":"completed"}`,
+			wantErr: ErrUnavailable,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var s State
+			q := prepare(t, &s, alice, http.MethodPost, "/v1/responses", `{"background":true}`)
+			if tc.method != "" {
+				created := result(t, &s, alice, q, "provider", `{"id":"resp_vendor","status":"queued"}`)
+				q = prepare(t, &s, alice, tc.method, "/v1/responses/"+created["id"].(string)+tc.path, "")
+			}
+			out, err := s.Response(alice, &q, "provider", []byte(tc.body), now)
+			if err != tc.wantErr || bytes.Contains(out, []byte("resp_vendor")) {
+				t.Fatalf("response=%s, error=%v", out, err)
+			}
+			reports := q.FinalResponseReports()
+			if tc.status == "" {
+				if len(reports) != 0 {
+					t.Fatalf("unexpected reports: %q", reports)
+				}
+				return
+			}
+			if len(reports) != 1 {
+				t.Fatalf("want one report, got %q", reports)
+			}
+			report, err := decode(reports[0])
+			if err != nil || report["id"] != q.ResponseID() || report["status"] != tc.status || report["usage"] == nil || report["response"] != nil {
+				t.Errorf("unexpected verified report %s: %v", reports[0], err)
+			}
+		})
+	}
+}
+
 func TestVideo(t *testing.T) {
 	var s State
 	id := create(t, &s, alice, Video, "a", "job")

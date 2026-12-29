@@ -157,6 +157,8 @@ type Candidate struct {
 	Upstream                 []string `json:",omitempty"`
 	Cost, Tokens             int64
 	UnknownPrice, Unverified bool
+	// ReportOnly permits a zero-cost report on an already reserved request.
+	ReportOnly bool `json:",omitempty"`
 }
 
 // Keep policy snapshots independent of mutable configuration. A rotation or
@@ -207,7 +209,8 @@ func (a Account) check(l Limits, c Candidate, now time.Time, ahead int64) error 
 	if !fits(math.MaxInt64, a.Used, a.Reserved, c.Cost) || !fits(math.MaxInt64, a.Tokens, a.PendingTokens, c.Tokens) || a.Requests == math.MaxInt64 {
 		return ErrVerification
 	}
-	if l.Budget > 0 && !fits(l.Budget, a.Used, a.Reserved, c.Cost) {
+	checkBudget := !c.ReportOnly || c.Cost != 0
+	if checkBudget && l.Budget > 0 && !fits(l.Budget, a.Used, a.Reserved, c.Cost) {
 		return ErrBudget
 	}
 	if l.Requests > 0 && a.Requests >= l.Requests || l.Tokens > 0 && !fits(l.Tokens, a.Tokens, a.PendingTokens, c.Tokens) {
@@ -219,7 +222,7 @@ func (a Account) check(l Limits, c Candidate, now time.Time, ahead int64) error 
 			return err
 		}
 		b := a.Windows[key]
-		if w.Action == Block && !fits(w.Amount, b.Used, b.Reserved, c.Cost) {
+		if checkBudget && w.Action == Block && !fits(w.Amount, b.Used, b.Reserved, c.Cost) {
 			return ErrBudget
 		}
 	}

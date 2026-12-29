@@ -13,6 +13,7 @@ import (
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/keys"
 	"github.com/delinoio/mono/oss-servers/gateway/ledger"
+	"github.com/delinoio/mono/oss-servers/gateway/metering"
 	"github.com/delinoio/mono/oss-servers/gateway/monitor"
 	"github.com/delinoio/mono/oss-servers/gateway/secrets"
 )
@@ -67,14 +68,24 @@ func (g *gateway) maintain(ctx context.Context) error {
 func (g *gateway) sweep(s *state, now time.Time) error {
 	s.Ledger.Prune(now)
 	for id, t := range s.Requests {
-		if t.Deadline.IsZero() || now.Before(t.Deadline) {
+		if t.Deadline.IsZero() || now.Before(t.Deadline) || t.Status != "queued" && t.Status != "running" {
 			continue
 		}
+		t.DurationMS = now.Sub(t.At).Milliseconds()
 		switch t.Status {
 		case "queued":
 			s.Ledger.Cancel(id)
 			t.Status = "expired"
 		case "running":
+			if s.Attribution[id].ResponseReport {
+				t.Status = "failed"
+				if _, ok := s.Ledger.Active[id]; ok {
+					if err := g.debit(s, t, metering.Record{}, false, now); err != nil {
+						return err
+					}
+				}
+				break
+			}
 			// Dispatch may have reached the provider before the replica died.
 			// Retain the reservation and the claim until reconciliation.
 			if _, ok := s.Ledger.Active[id]; ok {
@@ -84,14 +95,16 @@ func (g *gateway) sweep(s *state, now time.Time) error {
 			}
 			t.Status = "uncertain"
 			t.Unsettled = true
-		default:
-			continue
 		}
-		t.DurationMS = now.Sub(t.At).Milliseconds()
 		if err := s.Privacy.Recover(t.Workspace, id, !t.Unsettled, g.idempotencyTTL, now); err != nil {
 			return err
 		}
 		slog.Warn("request deadline recovered", "request_id", id, "status", t.Status)
+	}
+	for id, rec := range s.Responses {
+		if err := g.settleReportedResponse(s, id, rec, now); err != nil {
+			return err
+		}
 	}
 	protected := func(id string) bool {
 		if _, ok := s.Ledger.Active[id]; ok {

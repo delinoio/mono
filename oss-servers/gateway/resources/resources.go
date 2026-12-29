@@ -81,9 +81,12 @@ type Request struct {
 	Input          *metering.Batch
 	method, id     string
 	createdID      string
+	deferred       bool
+	finalReports   [][]byte
 	workspace, key string
 	kind           Kind
 	refs, cursors  []string
+	background     bool
 	binary         bool
 	subresource    bool
 }
@@ -451,6 +454,7 @@ func (s *State) Prepare(g Grant, method, path, query string, body []byte, now ti
 		if err := authorizeResponses(data); err != nil {
 			return Request{}, err
 		}
+		q.background, _ = data["background"].(bool)
 	}
 	if err := walkRefs(data, func(k Kind, id string) (string, error) {
 		if k == Video && s.Records[id].Status != Completed {
@@ -505,8 +509,34 @@ func (q Request) UsageMode() UsageMode {
 	}
 }
 
-// ClaimUsage marks the first usable report for a response or video. Call
-// within the same write transaction that records and settles that usage.
+// ResponseID returns the handle for a Responses operation that can report usage.
+func (q Request) ResponseID() string {
+	if q.kind != Response || q.UsageMode() == UsageNone {
+		return ""
+	}
+	if q.id != "" {
+		return q.id
+	}
+	return q.createdID
+}
+
+// ReportsResponseUsage identifies a retrieval or cancellation that can report
+// usage for a stored response.
+func (q Request) ReportsResponseUsage() bool {
+	return q.kind == Response && q.UsageMode() == UsageReportedOnly
+}
+
+// CreatesDeferredResponse reports whether a creation is for background work.
+func (q Request) CreatesDeferredResponse() bool {
+	return q.deferred || q.background && q.kind == Response && q.id == "" && q.method == http.MethodPost
+}
+
+// FinalResponseReports returns the verified terminal response objects from the
+// latest Response call for a background create, retrieval or cancellation.
+func (q Request) FinalResponseReports() [][]byte { return q.finalReports }
+
+// ClaimUsage assigns billing for a response or video to one request. Call
+// within the write transaction that records the usage or binds it to its create.
 func (s *State) ClaimUsage(q Request, account string) bool {
 	id := q.createdID
 	if q.UsageMode() == UsageReportedOnly {

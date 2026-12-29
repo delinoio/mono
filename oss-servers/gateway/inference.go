@@ -215,7 +215,12 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 			if err == nil && len(b) > 0 && d.resource.Bound() {
 				var e error
 				b, e = s.Resources.Response(d.grant, &d.resource, d.candidate.ResourceAccount(), b, now)
-				return e
+				if e != nil {
+					return e
+				}
+				if d.resource.CreatesDeferredResponse() || d.resource.ReportsResponseUsage() {
+					return s.recordBackgroundResponseUsage(t, d, b)
+				}
 			}
 			return nil
 		}); e != nil {
