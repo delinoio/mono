@@ -3741,6 +3741,7 @@ function dependencyFreePlannerArgs(t) {
     "comparison.mjs",
     "empty-comparison.mjs",
     "format-changed.mjs",
+    "git-paths.mjs",
     "workspace-packages.mjs",
     "workspace-node.mjs",
   ]) {
