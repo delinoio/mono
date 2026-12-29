@@ -108,7 +108,8 @@ type commandAction struct {
 type change struct {
 	Path string `json:"path"`
 	Kind struct {
-		Type string `json:"type"`
+		Type     string `json:"type"`
+		MovePath string `json:"move_path"`
 	} `json:"kind"`
 	Diff string `json:"diff"`
 }
@@ -227,6 +228,10 @@ func toolCall(value item) *byoav1.ToolCall {
 				diff = agent.AddedFileDiff(diff)
 			case "delete":
 				diff = agent.DeletedFileDiff(diff)
+			case "update":
+				if change.Kind.MovePath != "" {
+					call.Paths = append(call.Paths, change.Kind.MovePath)
+				}
 			}
 			call.Diffs = append(call.Diffs, &byoav1.FileDiff{Path: change.Path, UnifiedDiff: diff})
 		}

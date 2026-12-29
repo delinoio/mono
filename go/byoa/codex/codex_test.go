@@ -199,6 +199,20 @@ func appServer(arguments []string) {
 				if prompt == "approve child edit" {
 					notify("item/completed", message{"threadId": "child", "turnId": "child-turn", "item": childEdit})
 				}
+			case "approve child move", "approve child edit and move":
+				notify("thread/started", message{"thread": message{"id": "child", "parentThreadId": "thread"}})
+				diff := ""
+				if prompt == "approve child edit and move" {
+					diff = childFileDiff
+				}
+				notify("item/started", message{"threadId": "child", "turnId": "child-turn", "item": message{
+					"type": "fileChange", "id": "f", "changes": []message{
+						{"path": "/source", "kind": message{"type": "update", "move_path": "/outside/destination"}, "diff": diff},
+					},
+				}})
+				stream.Write(message{"id": 96, "method": "item/fileChange/requestApproval", "params": message{
+					"threadId": "child", "turnId": "child-turn", "itemId": "f",
+				}})
 			case "withdraw":
 				stream.Write(message{"id": 91, "method": "item/fileChange/requestApproval", "params": message{"threadId": "thread", "itemId": "f"}})
 				notify("serverRequest/resolved", message{"threadId": "thread", "requestId": 91})
@@ -412,6 +426,26 @@ func TestRunFileChangeApprovalMatchesThreadAndTurn(t *testing.T) {
 			}
 			result.Expect(t, "started thread new-model", "tool "+parentEdit, "permission "+test.permission+options,
 				"resolved accept", fmt.Sprintf("message answer %q", `{"decision":"accept"}`))
+		})
+	}
+}
+
+func TestRunSubagentMoveApprovalShowsBothPaths(t *testing.T) {
+	const options = " [accept:ALLOW_ONCE:Allow once] [acceptForSession:ALLOW_ALWAYS:Always allow in this session] [decline:REJECT_ONCE:Reject]"
+	for _, test := range []struct {
+		prompt, diff string
+	}{
+		{"approve child move", ""},
+		{"approve child edit and move", childFileDiff},
+	} {
+		t.Run(test.prompt, func(t *testing.T) {
+			result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: test.prompt}, func(string) string { return "accept" })
+			if result.Err != nil || result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+				t.Fatal(result.Outcome, result.Err)
+			}
+			permission := fmt.Sprintf(`permission f EDIT IN_PROGRESS "/source, /outside/destination" paths=/source,/outside/destination diff=%q`, test.diff)
+			result.Expect(t, "started thread new-model", permission+options, "resolved accept",
+				fmt.Sprintf("message answer %q", `{"decision":"accept"}`))
 		})
 	}
 }
