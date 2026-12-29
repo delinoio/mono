@@ -76,7 +76,7 @@ func (s Store) Load(ctx context.Context, retryDeadline time.Time) ([]byte, error
 // Save replaces the credential file with content atomically. It holds the
 // store lock, so it does not interleave with a Delete of another process.
 func (s Store) Save(content []byte) error {
-	unlock, err := s.lockDir()
+	unlock, err := s.lockDir(context.Background())
 	if err != nil {
 		return err
 	}
@@ -101,20 +101,32 @@ func (s Store) Save(content []byte) error {
 // only run short local file operations and must not call a Store method that
 // takes the lock, because the lock is not reentrant.
 func (s Store) WithLock(fn func() error) error {
-	unlock, err := s.lockDir()
+	return s.WithLockContext(context.Background(), fn)
+}
+
+// WithLockContext is like WithLock. Cancellation stops the wait for the lock.
+// Once fn starts, it can finish its writes or restore the previous files.
+func (s Store) WithLockContext(ctx context.Context, fn func() error) error {
+	unlock, err := s.lockDir(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return fn()
 }
 
 // lockDir creates the restricted store directory and takes the store lock.
-func (s Store) lockDir() (func(), error) {
+func (s Store) lockDir(ctx context.Context) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := s.prepareDir(); err != nil {
 		return nil, err
 	}
-	return s.lock()
+	return s.lockUntil(ctx, time.Now().Add(lockTimeout))
 }
 
 func (s Store) prepareDir() error {
@@ -132,7 +144,7 @@ func (s Store) Delete() error {
 	if _, err := os.Stat(s.Dir); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	unlock, err := s.lockDir()
+	unlock, err := s.lockDir(context.Background())
 	if err != nil {
 		return err
 	}

@@ -3,12 +3,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -18,6 +21,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/login"
+	"github.com/delinoio/mono/cmds/internal/credstore"
 	"github.com/zalando/go-keyring"
 )
 
@@ -256,7 +260,7 @@ func TestSetupMergesAndRestores(t *testing.T) {
 			if result := setupRun(t, "", client, "--undo"); !result.Undone || setupRead(t, path) != tt.before {
 				t.Errorf("undo did not restore the file:\n%s", setupRead(t, path))
 			}
-			if entries, err := os.ReadDir(private); err != nil || len(entries) != 1 {
+			if entries, err := os.ReadDir(private); err != nil || len(entries) != 2 || entries[0].Name() != ".gitignore" || entries[1].Name() != credstore.LockFileName {
 				t.Errorf("undo left private files: %v, %v", entries, err)
 			}
 			if _, err := command(t, "", nil, "setup", client, "--undo"); err == nil {
@@ -832,9 +836,15 @@ func TestSetupFailureKeepsPreviousRecord(t *testing.T) {
 
 			// A failed first setup leaves nothing to undo.
 			reject("coding")
-			if _, err := os.Lstat(setupPrivate(t)); !os.IsNotExist(err) {
-				t.Error("rejected setup wrote private files")
+			checkNoPrivateFiles := func() {
+				t.Helper()
+				for name := range private() {
+					if name != ".gitignore" && name != credstore.LockFileName {
+						t.Errorf("failed setup left private file %s", name)
+					}
+				}
 			}
+			checkNoPrivateFiles()
 			setupWrite(t, path, tt.before)
 			failWrite := func(model string) {
 				t.Helper()
@@ -853,9 +863,7 @@ func TestSetupFailureKeepsPreviousRecord(t *testing.T) {
 				}
 			}
 			failWrite("coding")
-			if entries, _ := os.ReadDir(setupPrivate(t)); len(entries) > 1 {
-				t.Errorf("failed setup left %d private files", len(entries))
-			}
+			checkNoPrivateFiles()
 			setupRun(t, setupTestKey, client, "--model", "coding")
 			want := private()
 			reject("other")
@@ -935,6 +943,169 @@ func TestSetupKeepsConcurrentSetup(t *testing.T) {
 	result := setupRun(t, "", "codex", "--undo")
 	if _, err := os.Lstat(result.Config); !os.IsNotExist(err) {
 		t.Error("undo did not remove the configuration of the other setup")
+	}
+}
+
+func TestSetupConcurrentCommits(t *testing.T) {
+	for _, test := range []struct {
+		name, existingModel string
+	}{
+		{name: "first setup"},
+		{name: "key replacement", existingModel: "coding"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(setupHome(t), ".codex/config.toml")
+			const before = "model = 'previous'\n"
+			setupWrite(t, path, before)
+			if test.existingModel != "" {
+				setupRun(t, setupTestKey, "codex", "--model", test.existingModel)
+			}
+			files, err := newSetupFiles(clientCodex)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec := setupClients[clientCodex]
+			keys := []string{"dgv_first", "dgv_second"}
+			plans := make([]*configPlan, len(keys))
+			for i := range plans {
+				target := setupTarget{url: login.DefaultURL, model: "coding", keyFile: files.key}
+				plans[i], err = planConfig(spec, files, "setup codex", path, target.url, spec.edits(target))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			start := make(chan struct{})
+			type outcome struct {
+				key string
+				err error
+			}
+			results := make(chan outcome, len(plans))
+			for i, plan := range plans {
+				go func() {
+					<-start
+					_, err := plan.commit(t.Context(), keys[i])
+					results <- outcome{keys[i], err}
+				}()
+			}
+			close(start)
+			winner, loser := <-results, <-results
+			if winner.err != nil {
+				winner, loser = loser, winner
+			}
+			if winner.err != nil || loser.err == nil || !strings.Contains(loser.err.Error(), "changed during setup") {
+				t.Fatalf("wanted one successful commit and one rejected stale plan, got %v and %v", winner.err, loser.err)
+			}
+			if setupRead(t, files.key) != winner.key+"\n" || setupRead(t, files.backup) != before {
+				t.Fatal("the losing setup changed the winner's private files")
+			}
+			state, err := files.load()
+			if err != nil || state == nil || state.Written != digest([]byte(setupRead(t, path))) {
+				t.Fatalf("the setup record does not match the configuration: %v", err)
+			}
+			setupRun(t, "", "codex", "--undo")
+			if setupRead(t, path) != before {
+				t.Fatal("undo did not restore the original configuration")
+			}
+			for _, path := range []string{files.key, files.state, files.backup} {
+				if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("undo left %s: %v", path, err)
+				}
+			}
+		})
+	}
+}
+
+func TestSetupWaitsForDirectoryLock(t *testing.T) {
+	const helperDir = "GATEWAY_TEST_HOLD_SETUP_LOCK"
+	if dir := os.Getenv(helperDir); dir != "" {
+		store := credstore.Store{Dir: dir}
+		if err := store.WithLock(func() error {
+			if _, err := os.Stdout.Write([]byte{1}); err != nil {
+				return err
+			}
+			_, err := io.Copy(io.Discard, os.Stdin)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	for _, args := range [][]string{{"setup", "codex", "--model", "coding"}, {"setup", "codex", "--undo"}} {
+		t.Run(strings.Join(args[2:], " "), func(t *testing.T) {
+			path := filepath.Join(setupHome(t), ".codex/config.toml")
+			const before = "model = 'previous'\n"
+			setupWrite(t, path, before)
+			undo := args[2] == "--undo"
+			if undo {
+				setupRun(t, setupTestKey, "codex", "--model", "coding")
+			}
+			original := setupRead(t, path)
+			helperCtx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+			t.Cleanup(stop)
+			cmd := exec.CommandContext(helperCtx, os.Args[0], "-test.run=^TestSetupWaitsForDirectoryLock$")
+			cmd.Env = append(cmd.Environ(), helperDir+"="+setupPrivate(t))
+			cmd.Stderr = os.Stderr
+			stdin, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				stop()
+				if cmd.ProcessState == nil {
+					_ = cmd.Wait()
+				}
+			})
+			var ready [1]byte
+			if _, err := io.ReadFull(stdout, ready[:]); err != nil || ready[0] != 1 {
+				t.Fatalf("lock holder did not acquire the lock: %v", err)
+			}
+			run := func(ctx context.Context, args []string) error {
+				o, err := parse(args)
+				if err != nil {
+					return err
+				}
+				return o.setup(ctx, strings.NewReader(setupTestKey), io.Discard)
+			}
+			wait, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+			if err := run(wait, args); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("setup did not wait for the other process: %v", err)
+			}
+			preview, stopPreview := context.WithTimeout(t.Context(), time.Second)
+			defer stopPreview()
+			if err := run(preview, append(slices.Clone(args), "--dry-run")); err != nil {
+				t.Fatalf("dry run failed while the directory was locked: %v", err)
+			}
+			if setupRead(t, path) != original {
+				t.Fatal("the locked configuration changed")
+			}
+			done := make(chan error, 1)
+			go func() { done <- run(helperCtx, args) }()
+			select {
+			case err := <-done:
+				t.Fatalf("setup finished before the other process released the lock: %v", err)
+			case <-time.After(25 * time.Millisecond):
+			}
+			if err := stdin.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatalf("setup failed after the other process released the lock: %v", err)
+			}
+			if restored := setupRead(t, path) == before; restored != undo {
+				t.Fatalf("configuration did not change as expected after %v", args)
+			}
+		})
 	}
 }
 

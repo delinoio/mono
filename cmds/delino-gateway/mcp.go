@@ -82,7 +82,7 @@ func (o options) mcp(ctx context.Context, in io.Reader, out io.Writer) error {
 		return err
 	}
 	if args.install {
-		return o.installMCP(out, args)
+		return o.installMCP(ctx, out, args)
 	}
 	m := o.manager(args.cloud)
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -167,7 +167,7 @@ func mcpClient(client setupClient) (clientSpec, func(command string, args []stri
 	}
 }
 
-func (o options) installMCP(out io.Writer, args mcpOptions) error {
+func (o options) installMCP(ctx context.Context, out io.Writer, args mcpOptions) error {
 	if runtime.GOOS == "windows" {
 		return errors.New("mcp install supports Linux and macOS. Register the command delino-gateway mcp in the client")
 	}
@@ -178,9 +178,9 @@ func (o options) installMCP(out io.Writer, args mcpOptions) error {
 	}
 	var result setupResult
 	if args.undoMode {
-		result, err = undoSetup(spec, files, args.dryRun)
+		result, err = undoSetup(ctx, spec, files, args.dryRun)
 	} else {
-		result, err = o.registerMCP(spec, files, entry, args)
+		result, err = o.registerMCP(ctx, spec, files, entry, args)
 	}
 	if err != nil {
 		return err
@@ -211,7 +211,7 @@ func commandPath() (string, error) {
 	return self, nil
 }
 
-func (o options) registerMCP(spec clientSpec, files setupFiles, entry func(string, []string) setupEdit, args mcpOptions) (setupResult, error) {
+func (o options) registerMCP(ctx context.Context, spec clientSpec, files setupFiles, entry func(string, []string) setupEdit, args mcpOptions) (setupResult, error) {
 	var result setupResult
 	command, err := commandPath()
 	if err != nil {
@@ -248,7 +248,7 @@ func (o options) registerMCP(spec clientSpec, files setupFiles, entry func(strin
 	if args.dryRun {
 		return result, nil
 	}
-	result.Backup, err = plan.commit("")
+	result.Backup, err = plan.commit(ctx, "")
 	return result, err
 }
 

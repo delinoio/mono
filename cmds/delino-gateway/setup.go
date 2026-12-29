@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/login"
+	"github.com/delinoio/mono/cmds/internal/credstore"
 )
 
 type setupAction string
@@ -66,7 +68,9 @@ type setupState struct {
 	Exact bool
 	// Written is the SHA-256 digest of the file that setup wrote last.
 	Written string
-	Edits   []setupRecord
+	// Revision changes even when setup only replaces the key.
+	Revision string `json:",omitempty"`
+	Edits    []setupRecord
 	// Objects lists the parents that setup created.
 	Objects [][]string
 }
@@ -210,6 +214,26 @@ func (f setupFiles) ignoreSelf() error {
 		return err
 	}
 	return replaceFile(filepath.Join(f.directory, ".gitignore"), []byte("*\n"), 0o600)
+}
+
+func (f setupFiles) withLock(ctx context.Context, change func() error) error {
+	store := credstore.Store{Dir: f.directory}
+	var result error
+	if err := store.WithLockContext(ctx, func() error {
+		// Git must ignore the permanent lock file even if the change fails.
+		if _, err := os.Lstat(filepath.Join(f.directory, ".gitignore")); errors.Is(err, fs.ErrNotExist) {
+			if err := f.ignoreSelf(); err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		}
+		result = change()
+		return nil
+	}); err != nil {
+		return fmt.Errorf("could not lock the setup directory %s: %w", f.directory, err)
+	}
+	return result
 }
 
 func (f setupFiles) store(name string, data []byte) error {
@@ -391,7 +415,7 @@ func (o options) setup(ctx context.Context, in io.Reader, out io.Writer) error {
 	}
 	var result setupResult
 	if args.revert {
-		result, err = undoSetup(spec, files, args.dryRun)
+		result, err = undoSetup(ctx, spec, files, args.dryRun)
 	} else {
 		result, err = o.runSetup(ctx, in, spec, files, args)
 	}
@@ -471,9 +495,9 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 	if key.value == "" {
 		result.Notes = append(result.Notes, "The stored virtual key stays in use.")
 	}
-	if result.Backup, err = plan.commit(key.value); err != nil {
+	if result.Backup, err = plan.commit(ctx, key.value); err != nil {
 		if args.issueKey && key.value != "" {
-			err = errors.New(err.Error() + ". The gateway already issued the key " + key.id + ", which is not in use. Revoke it with rpc key.revoke")
+			err = fmt.Errorf("%w. The gateway already issued the key %s, which is not in use. Revoke it with rpc key.revoke", err, key.id)
 		}
 		return result, err
 	}
@@ -585,7 +609,17 @@ func planConfig(spec clientSpec, files setupFiles, command, config, base string,
 // commit writes the backup, the undo record, the optional key and then the
 // configuration that needs them. It returns the path of the backup. An error
 // leaves the previous files.
-func (p *configPlan) commit(key string) (string, error) {
+func (p *configPlan) commit(ctx context.Context, key string) (string, error) {
+	var backup string
+	err := p.files.withLock(ctx, func() error {
+		var err error
+		backup, err = p.commitLocked(key)
+		return err
+	})
+	return backup, err
+}
+
+func (p *configPlan) commitLocked(key string) (string, error) {
 	files := p.files
 	// The configuration did not change, so it still needs the previous key,
 	// and only the previous record can undo it.
@@ -619,6 +653,7 @@ func (p *configPlan) commit(key string) (string, error) {
 	}
 	// Write the record and the key before the configuration that needs them.
 	p.next.Written = digest(p.edit.data)
+	p.next.Revision = rand.Text()
 	record, err := json.MarshalIndent(p.next, "", "  ")
 	if err != nil || files.store(files.state, record) != nil {
 		return "", fail("could not write the setup record")
@@ -787,7 +822,20 @@ func issueSetupKey(ctx context.Context, client setupClient, connection login.Con
 	return setupCredential{value: issued.Token, id: issued.KeyID, workspace: request.workspace}, nil
 }
 
-func undoSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, error) {
+func undoSetup(ctx context.Context, spec clientSpec, files setupFiles, dryRun bool) (setupResult, error) {
+	if dryRun {
+		return restoreSetup(spec, files, true)
+	}
+	var result setupResult
+	err := files.withLock(ctx, func() error {
+		var err error
+		result, err = restoreSetup(spec, files, false)
+		return err
+	})
+	return result, err
+}
+
+func restoreSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, error) {
 	var result setupResult
 	state, err := files.load()
 	if err != nil {
