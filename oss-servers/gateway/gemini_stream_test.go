@@ -202,6 +202,97 @@ func TestGeminiStreamMetering(t *testing.T) {
 			last:   `{"candidates":[{"index":0,"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":6}}`,
 			output: -1,
 		},
+		{
+			name:   "aliases original protobuf names",
+			first:  `{"candidates":[{"token_count":"3","content":{"parts":[{"text":"first"}]}},{"index":1,"token_count":3}],"usage_metadata":{"candidates_token_count":6,"candidates_tokens_details":[{"modality":"TEXT","token_count":6}],"tool_use_prompt_tokens_details":[{"modality":"TEXT","token_count":2}]}}`,
+			last:   `{"candidates":[{"finish_reason":"STOP"},{"index":1,"finish_reason":1}],"usage_metadata":{"prompt_token_count":3,"cached_content_token_count":1,"tool_use_prompt_token_count":2,"candidates_token_count":6,"thoughts_token_count":4,"total_token_count":15}}`,
+			input:  5,
+			output: 10,
+		},
+		{
+			name:   "aliases mixed spellings in and across frames",
+			first:  `{"candidates":[{"token_count":3}],"usage_metadata":{"candidatesTokenCount":6,"candidates_tokens_details":[{"modality":"TEXT","tokenCount":4}]}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finish_reason":"STOP","tokenCount":3}],"usageMetadata":{"prompt_token_count":3,"candidates_token_count":6,"candidatesTokensDetails":[{"modality":"IMAGE","token_count":2}],"totalTokenCount":9}}`,
+			output: 6,
+		},
+		{
+			name:   "aliases earlier aggregate exceeds final count",
+			first:  `{"usage_metadata":{"candidates_token_count":7}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":6}}`,
+			output: -1,
+		},
+		{
+			name:   "aliases earlier candidate tokens exceed final aggregate",
+			first:  `{"candidates":[{"token_count":7}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":6}}`,
+			output: -1,
+		},
+		{
+			name:   "aliases earlier modality and final modality exceed final aggregate",
+			first:  `{"usage_metadata":{"candidates_tokens_details":[{"modality":"TEXT","token_count":4}]}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4,"candidatesTokensDetails":[{"modality":"IMAGE","tokenCount":4}]}}`,
+			output: -1,
+		},
+		{
+			name:   "aliases earlier usage objects conflict",
+			first:  `{"usageMetadata":{"candidatesTokenCount":3},"usage_metadata":{"candidates_token_count":7}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":6}}`,
+			output: -1,
+		},
+		{
+			name:   "aliases earlier scalar counts conflict",
+			first:  `{"usageMetadata":{"candidatesTokenCount":3,"candidates_token_count":7}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":6}}`,
+			output: -1,
+		},
+		{
+			name:   "aliases earlier detail counts conflict",
+			first:  `{"usageMetadata":{"candidatesTokensDetails":[{"modality":"TEXT","tokenCount":3,"token_count":7}]}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":6}}`,
+			output: -1,
+		},
+		{
+			name:   "aliases final finish reasons conflict",
+			first:  `{"candidates":[{"content":{"parts":[{"text":"first"}]}}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP","finish_reason":"FINISH_REASON_UNSPECIFIED"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":6}}`,
+			output: -1,
+		},
+		{
+			name:   "aliases prompt block",
+			first:  `{"prompt_feedback":{"block_reason":"SAFETY"}}`,
+			last:   `{"usageMetadata":{"prompt_token_count":3,"total_token_count":3}}`,
+			output: 0,
+		},
+		{
+			name:   "modalities answer text and reported image count exceed aggregate",
+			first:  `{"candidates":[{"content":{"parts":[{"text":"answer"}]}}],"usageMetadata":{"candidatesTokensDetails":[{"modality":"IMAGE","tokenCount":4}]}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4}}`,
+			output: -1,
+		},
+		{
+			name:   "modalities answer text and reported image count fit aggregate",
+			first:  `{"candidates":[{"content":{"parts":[{"text":"answer"}]}}],"usageMetadata":{"candidatesTokensDetails":[{"modality":"IMAGE","tokenCount":4}]}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":5}}`,
+			output: 5,
+		},
+		{
+			name:   "modalities image and reported text count exceed aggregate",
+			first:  `{"candidates":[{"content":{"parts":[{"inline_data":{"mime_type":"image/png","data":"AA=="}}]}}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4,"candidatesTokensDetails":[{"modality":"TEXT","tokenCount":4}]}}`,
+			output: -1,
+		},
+		{
+			name:   "modalities text and image in one candidate need two tokens",
+			first:  `{"candidates":[{"tokenCount":1,"content":{"parts":[{"text":"answer"},{"file_data":{"mime_type":"image/png","file_uri":"https://example.invalid/image"}}]}}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":1}}`,
+			output: -1,
+		},
+		{
+			name:   "modalities overlapping counts are included once",
+			first:  `{"candidates":[{"tokenCount":2,"content":{"parts":[{"text":"answer"},{"inlineData":{"mimeType":"image/png","data":"AA=="}}]}}],"usageMetadata":{"candidatesTokensDetails":[{"modality":"IMAGE","tokenCount":1}]}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2,"candidatesTokensDetails":[{"modality":"TEXT","tokenCount":1},{"modality":"IMAGE","tokenCount":1}]}}`,
+			output: 2,
+		},
 	} {
 		firstEvent := "data: " + tc.first + "\n\n"
 		lastEvent := "data: " + tc.last + "\n\n"

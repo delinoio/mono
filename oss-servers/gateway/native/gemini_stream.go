@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/delinoio/mono/oss-servers/gateway/internal/geminijson"
 	"github.com/delinoio/mono/oss-servers/gateway/metering"
@@ -14,31 +15,73 @@ import (
 
 type geminiStreamFrame struct {
 	streamError
-	Candidates []struct {
-		Index        geminijson.Int32 `json:"index"`
-		FinishReason json.RawMessage  `json:"finishReason"`
-		TokenCount   geminijson.Int32 `json:"tokenCount"`
-		Content      struct {
-			Parts []geminiStreamPart `json:"parts"`
-		} `json:"content"`
-	} `json:"candidates"`
-	Feedback struct {
-		BlockReason json.RawMessage `json:"blockReason"`
-	} `json:"promptFeedback"`
-	Usage json.RawMessage `json:"usageMetadata"`
+	Candidates  []geminiStreamCandidate
+	BlockReason json.RawMessage
+	Usage       json.RawMessage
+}
+
+func (frame *geminiStreamFrame) UnmarshalJSON(raw []byte) error {
+	var feedback json.RawMessage
+	if err := geminijson.UnmarshalObject(raw, map[string]any{
+		"type": &frame.Type, "error": &frame.Error,
+		"candidates": &frame.Candidates, "promptFeedback": &feedback, "usageMetadata": &frame.Usage,
+	}); err != nil {
+		return err
+	}
+	if feedback != nil {
+		return geminijson.UnmarshalObject(feedback, map[string]any{"blockReason": &frame.BlockReason})
+	}
+	return nil
+}
+
+type geminiStreamCandidate struct {
+	Index        geminijson.Int32
+	FinishReason json.RawMessage
+	TokenCount   geminijson.Int32
+	Content      struct {
+		Parts []geminiStreamPart `json:"parts"`
+	}
+}
+
+func (candidate *geminiStreamCandidate) UnmarshalJSON(raw []byte) error {
+	return geminijson.UnmarshalObject(raw, map[string]any{
+		"index": &candidate.Index, "finishReason": &candidate.FinishReason,
+		"tokenCount": &candidate.TokenCount, "content": &candidate.Content,
+	})
 }
 
 type geminiStreamPart struct {
-	Text                string    `json:"text"`
-	Thought             bool      `json:"thought"`
-	InlineData          *struct{} `json:"inlineData"`
-	FileData            *struct{} `json:"fileData"`
-	FunctionCall        *struct{} `json:"functionCall"`
-	FunctionResponse    *struct{} `json:"functionResponse"`
-	ExecutableCode      *struct{} `json:"executableCode"`
-	CodeExecutionResult *struct{} `json:"codeExecutionResult"`
-	ToolCall            *struct{} `json:"toolCall"`
-	ToolResponse        *struct{} `json:"toolResponse"`
+	Text                string
+	Thought             bool
+	InlineData          *geminiStreamMedia
+	FileData            *geminiStreamMedia
+	FunctionCall        *struct{}
+	FunctionResponse    *struct{}
+	ExecutableCode      *struct{}
+	CodeExecutionResult *struct{}
+	ToolCall            *struct{}
+	ToolResponse        *struct{}
+}
+
+func (part *geminiStreamPart) UnmarshalJSON(raw []byte) error {
+	return geminijson.UnmarshalObject(raw, map[string]any{
+		"text": &part.Text, "thought": &part.Thought, "inlineData": &part.InlineData, "fileData": &part.FileData,
+		"functionCall": &part.FunctionCall, "functionResponse": &part.FunctionResponse,
+		"executableCode": &part.ExecutableCode, "codeExecutionResult": &part.CodeExecutionResult,
+		"toolCall": &part.ToolCall, "toolResponse": &part.ToolResponse,
+	})
+}
+
+type geminiStreamMedia struct {
+	MIMEType string
+}
+
+func (media *geminiStreamMedia) UnmarshalJSON(raw []byte) error {
+	return geminijson.UnmarshalObject(raw, map[string]any{"mimeType": &media.MIMEType})
+}
+
+func (media *geminiStreamMedia) isImage() bool {
+	return media != nil && strings.HasPrefix(strings.ToLower(media.MIMEType), "image/")
 }
 
 func (part geminiStreamPart) hasContent() bool {
@@ -54,6 +97,7 @@ type geminiCandidateProgress struct {
 	tokens   int64
 	finished bool
 	hasText  bool
+	hasImage bool
 }
 
 type geminiStreamEvidence struct {
@@ -144,11 +188,11 @@ func (e *geminiStreamEvidence) observe(frame *geminiStreamFrame) bool {
 		return false
 	}
 	e.frameNumber++
-	if len(frame.Candidates) > 0 || frame.Feedback.BlockReason != nil {
+	if len(frame.Candidates) > 0 || frame.BlockReason != nil {
 		// Require a summary on or after the last generation frame.
 		e.summary = nil
 	}
-	e.blocked = e.blocked || geminiBlockReasons.contains(frame.Feedback.BlockReason)
+	e.blocked = e.blocked || geminiBlockReasons.contains(frame.BlockReason)
 	if e.progress == nil && len(frame.Candidates) > 0 {
 		e.progress = make(map[int32]geminiCandidateProgress)
 	}
@@ -163,6 +207,7 @@ func (e *geminiStreamEvidence) observe(frame *geminiStreamFrame) bool {
 		prior.finished = geminiFinishReasons.contains(candidate.FinishReason)
 		for _, part := range candidate.Content.Parts {
 			prior.hasText = prior.hasText || !part.Thought && part.Text != ""
+			prior.hasImage = prior.hasImage || !part.Thought && (part.InlineData.isImage() || part.FileData.isImage())
 			e.hasOutput = e.hasOutput || !part.Thought && part.hasContent()
 			e.hasThoughts = e.hasThoughts || part.Thought
 		}
@@ -189,18 +234,29 @@ func (e *geminiStreamEvidence) finalUsage(requestedCandidates int32) *metering.U
 		e.hasOutput && e.summary.Output == e.summary.Reasoning || e.hasThoughts && e.summary.Reasoning == 0 {
 		return nil
 	}
-	// Nonempty answer text proves at least one token for that candidate.
-	// Check each candidate's lower bound against output, excluding thoughts.
-	remaining := e.summary.Output - e.summary.Reasoning
+	// Answer text and typed images establish independent lower bounds for a
+	// candidate. Thoughts use their own count.
+	output := e.summary.Output - e.summary.Reasoning
+	remaining := output
+	var textCandidates, imageCandidates int64
 	for index, candidate := range e.progress {
-		minimum := candidate.tokens
+		var observed int64
 		if candidate.hasText {
-			minimum = max(minimum, 1)
+			textCandidates++
+			observed++
 		}
+		if candidate.hasImage {
+			imageCandidates++
+			observed++
+		}
+		minimum := max(candidate.tokens, observed)
 		if !candidate.finished || int(index) >= len(e.progress) || minimum > remaining {
 			return nil
 		}
 		remaining -= minimum
+	}
+	if !e.counts.CoversCandidateModalities(output, textCandidates, imageCandidates) {
+		return nil
 	}
 	return e.summary
 }

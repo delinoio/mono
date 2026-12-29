@@ -75,12 +75,24 @@ type GeminiUsageEvidence struct {
 	modalities                                        map[string]map[string]int64
 }
 
+const geminiCandidateTokenDetails = "candidatesTokensDetails"
+
 // Observe reads one usageMetadata object and returns usage only when it can
 // account for the observed stream. Earlier reports are lower bounds, never
 // substitutes for counts missing from the final report.
 func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usage {
-	var data object
+	var data geminijson.Object
 	if json.Unmarshal(metadata, &data) != nil {
+		e.invalidCounts = true
+		return nil
+	}
+	if data.Normalize(
+		"promptTokenCount", "promptTokensDetails",
+		"toolUsePromptTokenCount", "toolUsePromptTokensDetails",
+		"candidatesTokenCount", geminiCandidateTokenDetails,
+		"thoughtsTokenCount", "cachedContentTokenCount", "cacheTokensDetails", "totalTokenCount",
+	) != nil {
+		e.invalidCounts = true
 		return nil
 	}
 	consistent := true
@@ -109,7 +121,7 @@ func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usag
 	}
 	prompt := count("promptTokenCount", "promptTokensDetails", &e.prompt)
 	tool := count("toolUsePromptTokenCount", "toolUsePromptTokensDetails", &e.tool)
-	candidates := count("candidatesTokenCount", "candidatesTokensDetails", &e.candidates)
+	candidates := count("candidatesTokenCount", geminiCandidateTokenDetails, &e.candidates)
 	thoughts := count("thoughtsTokenCount", "", &e.thoughts)
 	cached := count("cachedContentTokenCount", "cacheTokensDetails", &e.cached)
 	total := count("totalTokenCount", "", nil)
@@ -132,11 +144,36 @@ func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usag
 	return &u
 }
 
-func (e *GeminiUsageEvidence) observeModalities(field string, raw json.RawMessage) (int64, bool) {
-	var details []struct {
-		Modality   json.RawMessage  `json:"modality"`
-		TokenCount geminijson.Int32 `json:"tokenCount"`
+// CoversCandidateModalities checks the combined lower bound for distinct
+// modalities. Each content observation can overlap with its provider count.
+func (e *GeminiUsageEvidence) CoversCandidateModalities(total, text, images int64) bool {
+	for modality, tokens := range e.modalities[geminiCandidateTokenDetails] {
+		switch modality {
+		case "TEXT":
+			text = max(text, tokens)
+		case "IMAGE":
+			images = max(images, tokens)
+		default:
+			if tokens > total {
+				return false
+			}
+			total -= tokens
+		}
 	}
+	return text <= total && images <= total-text
+}
+
+type geminiModalityCount struct {
+	Modality   json.RawMessage
+	TokenCount geminijson.Int32
+}
+
+func (detail *geminiModalityCount) UnmarshalJSON(raw []byte) error {
+	return geminijson.UnmarshalObject(raw, map[string]any{"modality": &detail.Modality, "tokenCount": &detail.TokenCount})
+}
+
+func (e *GeminiUsageEvidence) observeModalities(field string, raw json.RawMessage) (int64, bool) {
+	var details []geminiModalityCount
 	if json.Unmarshal(raw, &details) != nil {
 		e.invalidCounts = true
 		return 0, false
