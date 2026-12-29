@@ -2757,6 +2757,12 @@ test(
         waitForCall: (call) => call.startsWith("curl "),
       },
       {
+        phase: "route preparation before POST",
+        block: "exec caddy caddy adapt *",
+        waitForCall: (call) =>
+          call.startsWith("docker exec caddy caddy adapt "),
+      },
+      {
         phase: "accepted route switch",
         block: "exec -i *",
         waitForCall: isProxyLoad,
@@ -2842,6 +2848,9 @@ sys.exit(status)`,
           label,
         );
         assert.equal(calls.some(isProxyLoad), switched || rejected, label);
+        assert.deepEqual(readdirSync(join(setup.deployRoot, "caddy/sites")), [
+          "api.caddy",
+        ]);
         assert.equal(calls.includes("docker rm old2"), cleanup, label);
         assert.equal(
           calls.includes("docker image prune --force"),

@@ -81,7 +81,9 @@
 # the containers it stopped for UDP. An unresolved switch retains the
 # installed route and backup and exits without publishing state or cleanup.
 # A write to closed SSH output raises `SIGPIPE`. The script redirects both
-# output streams to /dev/null and uses the same recovery as for `SIGHUP`.
+# output streams to /dev/null. If it detects the disconnect before the Caddy
+# load request, it restores any staged route and runs pre-switch recovery.
+# After the request starts, it defers the signal until it handles the result.
 # During outgoing cleanup it finishes the cleanup before returning 141.
 #
 # Every deployment reads a fresh identifier under the service lock, before it
@@ -580,6 +582,7 @@ main() {
   # result can go stale while waiting for this lock, so check once more while
   # the pre-switch traps and the SandRun fence cancellation are still active.
   local live_deployment=""
+  local output_closed="" route_load_started=""
   local pending_signal="" route_result=1 failure="the route of $service was not switched"
   if acquire_proxy_lock "$root/state/.proxy.lock" "$proxy_lock_timeout" "$service" proxy_lock_fd; then
     local recheck_timeout=$((health_timeout < 5 ? health_timeout : 5))
@@ -587,7 +590,7 @@ main() {
       trap 'pending_signal=TERM' TERM
       trap 'pending_signal=INT' INT
       trap 'pending_signal=HUP' HUP
-      trap 'silence_output; pending_signal=PIPE' PIPE
+      trap 'silence_output; output_closed=yes; pending_signal=PIPE' PIPE
       route_result=0
       # From the first possible route write, retain the fence unless Caddy's
       # result proves that the replacement did not take over.
@@ -606,6 +609,9 @@ main() {
     fail "the route switch for $service is unresolved. Retained $new and the previous containers, the installed route and its backups. Image state and container cleanup were skipped. Retry the deployment or rollback after Caddy's admin API is available."
   fi
   if (( route_result == 1 )); then
+    if [[ -n "$output_closed" && -z "$route_load_started" ]]; then
+      interrupted PIPE "$new" "$replacement_stop_timeout" "${stopped[@]}"
+    fi
     discard_replacement "$new" "$replacement_stop_timeout"
     # An unverified route with no container to restart still means that
     # nothing is confirmed to serve.
@@ -621,7 +627,6 @@ main() {
   record_state "$state" "$image" "$env_ref" "$live_deployment" || fail "the route of $service now serves $image, but the state files $state.current and $state.previous were not updated."
   prune_env_snapshots "$snapshots" "$state"
   trap - TERM INT HUP
-  local output_closed=""
   trap 'silence_output; output_closed=yes' PIPE
   if [[ -n "$pending_signal" ]]; then
     local previous_status="any running previous containers keep running"
@@ -1745,8 +1750,10 @@ if digest != "none":
 # Route preparation (adapt, live read and the route and network checks) can
 # take up to a minute, so one more single-attempt readiness check of the
 # replacement runs immediately before the load request. Its failure is a
-# definitive rejection: no load request is sent. `$13` is the replacement
-# container and `$14` the capped timeout in seconds of that check.
+# definitive rejection, as is a closed SSH output detected during route
+# preparation. `output_closed` and `route_load_started` belong to main.
+# `$13` is the replacement container and `$14` the capped timeout in seconds
+# of the final check.
 write_route() {
   local site="$1" service="$2" upstream="$3" port="$4" hostnames="$5" proxy="$6" protocol="$7" deployment_id="$8"
   local network="$9" snapshots="${10}" manual_env="${11}"
@@ -1819,12 +1826,14 @@ write_route() {
     { [[ -z "$outgoing_dial" ]] ||
       outgoing="$(check_network_inventory route "$network" "$service" "$outgoing_dial" "$snapshots" "$manual_env" "$@")"; } &&
     { wait_healthy "$replacement" "$network" "$port" "$final_timeout" once ||
-      { echo "::error::$replacement did not pass the final health check before the route load; no load request was sent for $service." >&2; false; }; }; then
+      { echo "::error::$replacement did not pass the final health check before the route load; no load request was sent for $service." >&2; false; }; } &&
+    [[ -z "$output_closed" ]]; then
     etag="${snapshot##*$'\n'}"
     # Each successful switch uses a unique alias, which changes the tag and
     # prevents a delayed load from bringing back a removed upstream.
     # Capture the body and status together. Docker can lose the HTTP status
     # if it tries to forward the body to SSH's closed stderr first.
+    route_load_started=yes
     if response="$(proxy_admin "$proxy" yes --header "If-Match: $etag" \
       --header 'Content-Type: application/json' \
       --header 'Caddy-Config-Source-File: /etc/caddy/Caddyfile' \
