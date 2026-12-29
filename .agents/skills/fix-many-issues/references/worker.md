@@ -27,7 +27,7 @@ Investigate failures, feedback and conflicts on the current head. Report suspect
 
 When external checks or review are pending, return the PR URLs, heads and pending conditions to the coordinator. On wake re-read the PRs before acting. Confirm the merged revisions and full resolution on the default branch before verifying Linear reached `Done` or completing that transition if still ours. A queued, partially merged or closed-unmerged PR does not establish completion.
 
-Return the assignment key, issue or run URL, verified state, evidence, head and merge revisions, checks performed or omitted, resource bottlenecks and any remaining action. The coordinator records the result.
+Return the assignment key, issue or run URL, verified state, evidence, head and merge revisions, checks performed or omitted, resource bottlenecks, [additional retries since the last report](dispatch.md#run-statistics) and any remaining action. The coordinator records the result.
 
 ## Independent review
 

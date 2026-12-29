@@ -42,6 +42,7 @@ async function setup(t) {
   return {
     dir,
     status: () => main(["status", dir]),
+    stats: () => main(["stats", dir]),
     plan: (machines, candidates, maxStarts = 100, maxNewIssues) =>
       send("plan", { machines, candidates, maxStarts, maxNewIssues }),
     record: ({ key, version, taskId }, state, fields) =>
@@ -166,7 +167,10 @@ test("waits keep disk only and repairs resume on the original thread ahead of ne
     record(resumed, "done", { taskId: running.taskId, note: "Old attempt" }),
     /Wrong task/,
   );
-  await record(resumed, "done", { note: "Merged and verified" });
+  await record(resumed, "done", {
+    note: "Merged and verified",
+    outcome: "merged",
+  });
   assert.equal((await status())[first.key].state, "done");
   assert.equal(
     (await plan(hosts, [issue("first"), issue("second")])).launch.length,
@@ -241,7 +245,10 @@ test("uncertain workers keep capacity until confirmed stopped", async (t) => {
     prs: [{ url: "pr", head: "sha" }],
   });
   const again = await record(waiting, "ready", { note: "Checks passed" });
-  await record(again, "done", { note: "External merge verified" });
+  await record(again, "done", {
+    note: "External merge verified",
+    outcome: "merged",
+  });
   assert.equal((await plan(hosts, [])).remaining, 0);
 });
 
@@ -299,7 +306,7 @@ test("only fresh, explicitly confirmed main CI recurrences reopen done jobs", as
   const candidates = [{ kind: "ci", cause: "compiler", ...cost }, issue("one")];
   const finish = async (job, id) => {
     const running = await record(job, "running", { taskId: id, threadId: id });
-    return record(running, "done", { note: "Verified" });
+    return record(running, "done", { note: "Verified", outcome: "merged" });
   };
   const [ci, other] = (await plan(hosts, candidates)).launch;
   const fixed = await finish(ci, "first");
@@ -363,4 +370,79 @@ test("merge-ready work leads repairs and a backlog limit only throttles new issu
     ["issue:urgent"],
   );
   assert.equal(limited.remaining, 1);
+});
+
+test("stats separate merged throughput, waiting, releases and real retries", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const { plan, record, stats, status } = await setup(t);
+  const hosts = [machine("a", 2)];
+  assert.equal((await stats()).mergedPerHour, null);
+  const [job, other] = (await plan(hosts, [issue("one"), issue("two")])).launch;
+  const running = await record(job, "running", {
+    taskId: "first",
+    threadId: "worker",
+  });
+  const released = await record(other, "released", { note: "Lost claim" });
+  t.mock.timers.tick(600000);
+  const wait = {
+    note: "CI queued",
+    bottleneck: "ci",
+    prs: [{ url: "pr", head: "head" }],
+    retries: 2,
+  };
+  await assert.rejects(
+    record(running, "waiting", { ...wait, retries: -1 }),
+    /retry count/,
+  );
+  const waiting = await record(running, "waiting", wait);
+  await assert.rejects(record(running, "waiting", wait), /stale/);
+  t.mock.timers.tick(2400000);
+  await record(waiting, "ready", { note: "Passed" });
+  const [resume] = (await plan(hosts, [])).launch;
+  const resumed = await record(resume, "running", {
+    taskId: "second",
+    threadId: "worker",
+  });
+  t.mock.timers.tick(600000);
+  await assert.rejects(record(resumed, "done", { note: "Unknown" }), /outcome/);
+  await record(resumed, "done", { note: "Verified", outcome: "merged" });
+  t.mock.timers.tick(600000);
+  const snapshot = await status();
+  const report = await stats();
+  assert.deepEqual(await status(), snapshot);
+  assert.equal(report.partial, false);
+  assert.equal(report.mergedPerHour, 1);
+  assert.equal(report.retries, 2);
+  const [m] = report.machines;
+  assert.equal(m.successRate, 0.5);
+  assert.equal(m.runningMs, 1200000);
+  assert.equal(m.elapsedMs, 3600000);
+  assert.deepEqual(m.bottlenecks.ci, { count: 1, ms: 2400000 });
+  await record(released, "retry", { note: "Access restored" });
+  const [again] = (await plan([machine("b", 1)], [issue("two")])).launch;
+  const checked = await record(again, "running", {
+    taskId: "third",
+    threadId: "other",
+  });
+  await record(checked, "done", {
+    note: "Landed independently",
+    outcome: "already-fixed",
+  });
+  const final = await stats();
+  assert.equal(final.retries, 3);
+  assert.equal(final.merged, 1);
+  assert.equal(final.machines[1].successRate, 1);
+  assert.equal(final.machines[1].retries, 1);
+  assert.equal(final.machines[0].successRate, 0.5);
+});
+
+test("status ledgers from before metrics remain readable and flag missing history", async (t) => {
+  const { dir, stats } = await setup(t);
+  writeFileSync(
+    join(dir, "jobs.json"),
+    JSON.stringify({ "issue:old": { state: "done", version: 3 } }),
+  );
+  const report = await stats();
+  assert.equal(report.partial, true);
+  assert.equal(report.mergedPerHour, null);
 });

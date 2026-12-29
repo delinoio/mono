@@ -237,6 +237,10 @@ function plan(jobs, input) {
       state: "launching",
     };
     delete entry.mergeReady;
+    entry.timeline = previous?.timeline ?? [];
+    stamp(entry, {
+      retries: ["retry", "transfer"].includes(previous?.state) ? 1 : 0,
+    });
     jobs[job.key] = entry;
     launch.push(entry);
   }
@@ -328,7 +332,107 @@ function record(jobs, event) {
   }
   job.state = state;
   job.version++;
+  stamp(job, event);
   return job;
+}
+
+// Persist measurements with the transition so rejected or replayed events
+// cannot advance counters. Use the coordinator's clock across all hosts.
+function stamp(job, { retries = 0, bottleneck, outcome }) {
+  check(Number.isSafeInteger(retries) && retries >= 0, "Invalid retry count");
+  if (bottleneck !== undefined)
+    check(
+      [
+        "ci",
+        "review",
+        "permissions",
+        "offline",
+        "worker",
+        "cpu",
+        "memory",
+        "disk",
+        "capacity",
+        "other",
+      ].includes(bottleneck),
+      "Invalid bottleneck",
+    );
+  if (job.state === "done")
+    check(
+      ["merged", "already-fixed", "canceled"].includes(outcome),
+      "Supply a verified outcome",
+    );
+  const { owner, state, version } = job;
+  job.timeline ??= [];
+  const entry = { at: Date.now(), owner, state, version, retries };
+  if (bottleneck) entry.bottleneck = bottleneck;
+  if (state === "done") entry.outcome = outcome;
+  job.timeline.push(entry);
+}
+
+function stats(jobs) {
+  const now = Date.now();
+  let start = now,
+    end = 0,
+    partial = false;
+  const machines = new Map();
+  let merged = 0,
+    retries = 0;
+  for (const job of Object.values(jobs)) {
+    const events = job.timeline ?? [];
+    if (events[0]?.version !== 1) partial = true;
+    for (const [i, event] of events.entries()) {
+      const { owner, state, at, bottleneck, outcome } = event;
+      const terminal = state === "done" || state === "released";
+      const until = terminal ? at : (events[i + 1]?.at ?? now);
+      const ms = Math.max(0, until - at);
+      start = Math.min(start, at);
+      end = Math.max(end, until);
+      if (!machines.has(owner))
+        machines.set(owner, {
+          owner,
+          done: 0,
+          released: 0,
+          merged: 0,
+          retries: 0,
+          runningMs: 0,
+          elapsedMs: 0,
+          bottlenecks: {},
+        });
+      const m = machines.get(owner);
+      if (terminal) m[state]++;
+      if (outcome === "merged") {
+        merged++;
+        m.merged++;
+      }
+      retries += event.retries;
+      m.retries += event.retries;
+      m.elapsedMs += ms;
+      if (state === "running") m.runningMs += ms;
+      const reason =
+        bottleneck ??
+        (["waiting", "blocked", "parked", "ready", "transfer"].includes(state)
+          ? state
+          : undefined);
+      if (reason) {
+        const b = (m.bottlenecks[reason] ??= { count: 0, ms: 0 });
+        b.count++;
+        b.ms += ms;
+      }
+    }
+  }
+  const elapsedMs = Math.max(0, end - start);
+  for (const m of machines.values()) {
+    const finished = m.done + m.released;
+    m.successRate = finished ? m.done / finished : null;
+  }
+  return {
+    partial,
+    elapsedMs,
+    merged,
+    mergedPerHour: elapsedMs ? (merged * 3600000) / elapsedMs : null,
+    retries,
+    machines: [...machines.values()],
+  };
 }
 
 function read(file) {
@@ -344,9 +448,10 @@ export async function main(args) {
     return dir;
   }
   const usage =
-    "Expected probe, start, status RUN, plan RUN INPUT or record RUN EVENT";
+    "Expected probe, start, status RUN, stats RUN, plan RUN INPUT or record RUN EVENT";
   check(run, usage);
   const file = join(run, "jobs.json");
+  if (command === "stats" && args.length === 2) return stats(read(file));
   if (command === "status" && args.length === 2) return read(file);
   check(["record", "plan"].includes(command) && args.length === 3, usage);
   const lock = join(run, "writing");

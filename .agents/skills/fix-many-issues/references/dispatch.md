@@ -63,7 +63,7 @@ Use `node "$helper" record "$run" "$run/event.json"` for each transition. Supply
 | Any unfinished assignment except `retry` or `released` | `released` | Confirm no live task, unfinished work or outstanding PR. Return only this run's confirmed `Taken` claim to `Todo` and read back. Record why work stopped in `note`. |
 | `released` | `retry` | Describe the changed prerequisite in `note`. Recheck eligibility in a fresh snapshot before dispatch. |
 | `done` | `retry` | Only for [confirmed main CI recurrence](main-ci.md). Supply the new failing `runUrl`, `revision` and reproduction evidence in `note`. Replan with the same cause in a fresh snapshot. |
-| `running`, `waiting`, `ready`, `parked`, `transfer`, `blocked` | `done` | Record verified disposition, evidence, final revision and Linear state where relevant in `note`. Include PRs when present. |
+| `running`, `waiting`, `ready`, `parked`, `transfer`, `blocked` | `done` | Supply `outcome` of `merged`, `already-fixed` or `canceled`. Record evidence, final revision and Linear state where relevant in `note`. Include PRs when present. |
 
 ## Recover without duplicate work
 
@@ -87,3 +87,12 @@ Use only when the original environment cannot resume. Confirm termination and pa
 Record `transfer` with the compatible destination environment ID in `destination`, the full commit in `revision`, `recoverable: true` and evidence in `note`. Plan with current budgets. Until launch, the original disk remains charged. After launch include that retained checkout in the source machine's other disk usage when refreshing budgets.
 
 Dispatch the replacement in a fresh isolated worktree with the new version, handoff, original claim and existing PRs. The replacement verifies the checkpoint and current remote head before continuing on the existing branch. Never reclaim the issue, duplicate a PR or wake the retired worker. Revalidate on the destination. If the destination fails before launch, cancel the transfer by returning to `parked`.
+
+## Run statistics
+
+Run `node "$helper" stats "$run"` on handoff and completion. The coordinator records timestamps and machine IDs with accepted transitions in the private ledger. No extra worker polling is needed.
+
+- Set `bottleneck` on entry to a delay when known. Use `ci`, `review`, `permissions`, `offline`, `worker`, `cpu`, `memory`, `disk`, `capacity` or `other`. Otherwise wait durations use the state name. Include observed resource constraints in the worker report. Durations measure time in the tagged state.
+- Record `retries` as the nonnegative count of additional failed-work attempts since the last report, including retried checks. The planner already counts a new launch from `retry` or `transfer`. Exclude those launches and routine PR wakes from worker counts.
+- Report verified merges per wall-clock hour from first launch through the latest completion or the current time for outstanding work. Already-fixed and canceled issues contribute no merges. Report retries and per-machine running time, total assignment time, bottleneck counts and durations. Concurrent assignments accumulate independently.
+- Per-machine success rate is verified dispositions divided by verified dispositions plus releases on that machine. Show counts alongside rates. Pending and transferred-away assignments have no terminal outcome on that host. A null rate lacks a denominator. Label `partial` reports from older ledgers and never infer missing history.
