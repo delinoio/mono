@@ -1378,3 +1378,76 @@ test("a legacy merged job lacking per-PR data reports missing coverage", async (
   assert.equal(merged, 1);
   assert.equal(untrackedMerges, 1);
 });
+
+test("intake limits persist across refills and never count cached input twice", async (t) => {
+  const { dir, send } = await setup(t);
+  const snapshot = {
+    machines: [machine("linux", 8)],
+    candidates: [issue("A"), issue("B")],
+    maxStarts: 8,
+  };
+  const usage = {
+    input: 479010532,
+    cached: 468312807,
+    output: 1416144,
+    usd: 166.76,
+    partial: true,
+  };
+  const budget = await send("limits", { maxActiveIssues: 1, usage });
+  assert.equal(budget.tokens, 480426676);
+  assert.equal((await send("next", snapshot)).launch.length, 1);
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  await send("limits", { maxActiveIssues: 6, maxUsd: 300 });
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  await send("limits", { usage: { ...usage, partial: false }, maxUsd: 150 });
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  await send("limits", { maxUsd: 300, reviewQuota: true });
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  await send("limits", { reviewQuota: false });
+  assert.equal((await send("next", snapshot)).launch.length, 1);
+  await assert.rejects(
+    send("limits", { usage: { ...usage, cached: usage.input + 1 } }),
+  );
+  await main(["stop", dir]);
+  await assert.rejects(send("plan", snapshot), /stopped/);
+  await assert.rejects(send("next", snapshot), /stopped/);
+  assert.equal((await main(["budget", dir])).stopped, true);
+});
+
+test("reassess repeated repairs across heads and leave capacity for existing work", async (t) => {
+  const { send, record, plan, dir } = await setup(t);
+  const hosts = [machine("linux", 2)];
+  const [first] = (await plan(hosts, [issue("A")])).launch;
+  let job = first;
+  const url = "https://github.com/org/repo/pull/1";
+  for (let i = 0; i < 3; i++) {
+    const prs = [{ url, head: String(i).repeat(40) }];
+    const running = await record(job, "running", {
+      taskId: "task" + i,
+      threadId: "worker",
+    });
+    const waiting = await record(running, "waiting", { note: "review", prs });
+    const { key, version } = await send("observe", {
+      key: waiting.key,
+      version: waiting.version,
+      ...prs[0],
+      state: "open",
+      independent: "failed",
+    });
+    const wake = { key, version, prs, repairUrl: url, note: "fix regression" };
+    if (i === 2) {
+      await assert.rejects(send("wake", wake), /Reassess/);
+      wake.reassessment =
+        "One remaining regression in the touched path, test reproduces it";
+    }
+    await send("wake", wake);
+    await send("limits", { maxActiveIssues: 1 });
+    const { launch } = await plan(hosts, [issue("B")]);
+    assert.deepEqual(
+      launch.map((x) => x.key),
+      [first.key],
+    );
+    job = launch[0];
+    assert.equal((await main(["pr", dir, url])).repairRounds, i + 1);
+  }
+});

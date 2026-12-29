@@ -27,7 +27,7 @@ Set `stack` to true for a verified GitHub stack, even with one remaining layer. 
 | `unresolved` | List unresolved review thread IDs. Use `[]` only after confirming none remain. |
 | `codspeed` | Read the current analysis or matching report. Pass if absent from the repository, confirmed skipped, free of regressions or [accepted](#assess-regressions). Running analysis is pending. Use `review` for a complete list of regressions awaiting assessment. Fail rejected or incomplete regression reports and missing results after benchmark jobs ran. |
 
-Use `passed`, `pending` or `failed` for checks and reviews unless specified otherwise. Mark unavailable evidence `unknown`. Record the time, inputs, verdicts and reasons for recovery. In a dry run report the verdicts now and stop. Otherwise the coordinator updates [observations](dispatch.md#prioritize-open-prs) from these reads.
+Use `passed`, `pending` or `failed` for checks and reviews unless specified otherwise. When the connector explicitly reports exhausted review allowance for the current head, use `codex: "quota"` and set the [run control](dispatch.md#run-controls). This returns `wait` even with other failures. Preserve all findings for recovery and disable unsafe auto-merge. Mark other unavailable evidence `unknown`. Record the time, inputs, verdicts and reasons for recovery. In a dry run report the verdicts now and stop. Otherwise the coordinator updates [observations](dispatch.md#prioritize-open-prs) from these reads.
 
 ## Act on the verdicts
 
@@ -54,6 +54,10 @@ Use the checked head as a precondition for every squash merge. With `$merge-pr` 
 While a request is pending, pause merges and repairs across its stack. If a required condition stops passing, cancel the pending request within scope or immediately report the blocker. Read back each layer's state and merge commit. Continue remaining layers after refreshing their bases, reviews and checks. Follow [final verification](worker.md#deliver-and-follow-up) before closing the assignment.
 
 ## Repair and recheck
+
+Before a repair, group findings by root cause. Verify triggers against the base, acceptance criteria and changed contracts. Fix regressions and missing requirements together across affected paths. Document rejected claims with evidence. Separate unrelated pre-existing improvements from the repair. Never dismiss a real blocker to save budget or resolve an outstanding thread without addressing it.
+
+After two repair rounds on a URL, pause before each further repair. Record the remaining blocker, why previous attempts missed it, the smallest testable fix and remaining budget. Proceed only with a concrete new approach that fits the assignment and budget. Otherwise park with evidence and a resumption condition. Count from the original URL across pushes. The ten-attempt stop still applies.
 
 Run independent repairs concurrently through the existing [dispatcher](dispatch.md#plan). Resume each owning worker in its assigned worktree. Never start competing workers for a stack. Repair only the lowest failing layer of each stack this round. Preserve ready lower layers and unrelated changes.
 

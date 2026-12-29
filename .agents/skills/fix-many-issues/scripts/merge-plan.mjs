@@ -17,7 +17,7 @@ function assess(pr, allowAutoMerge) {
     autoMergeEnabled: typeof pr.autoMergeEnabled === "boolean",
     mergePending: typeof pr.mergePending === "boolean",
     ci: statuses.includes(pr.ci),
-    codex: statuses.includes(pr.codex),
+    codex: statuses.includes(pr.codex) || pr.codex === "quota",
     codspeed: statuses.includes(pr.codspeed) || pr.codspeed === "review",
     highRisk: typeof pr.highRisk === "boolean",
     independent:
@@ -29,6 +29,7 @@ function assess(pr, allowAutoMerge) {
   const missing = Object.keys(fields).filter((key) => !fields[key]);
   if (missing.length) return ["error", ...missing];
 
+  if (pr.codex === "quota") return ["wait", "quota"];
   const checks = ["ci", "codex", "codspeed", "independent", "mergeability"];
   const failures = checks.filter((key) =>
     ["failed", "conflict"].includes(pr[key]),

@@ -179,3 +179,15 @@ test("plan a single contiguous merge and defer repairs above the first failure",
     /standalone/,
   );
 });
+
+test("review quota cannot authorize a repair or keep auto-merge enabled", () => {
+  const result = single({
+    codex: "quota",
+    autoMergeEnabled: true,
+    ci: "failed",
+  });
+  assert.equal(result.verdict, "wait");
+  assert.deepEqual(result.reasons, ["quota"]);
+  assert.equal(result.disableAutoMerge, true);
+  assert.equal(single({ codex: "failed" }).verdict, "repair");
+});

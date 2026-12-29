@@ -281,7 +281,81 @@ function capacity(jobs, machines) {
   });
 }
 
-function plan(jobs, input) {
+// Intake limits survive coordinator restarts. Usage is a cumulative snapshot,
+// so replaying a measurement cannot charge the same turn twice.
+function budget(jobs, limits) {
+  const {
+    maxActiveIssues,
+    maxUsd,
+    usage,
+    reviewQuota = false,
+    stopped = false,
+  } = limits;
+  const activeIssues = Object.values(jobs).filter(
+    (job) =>
+      job.key.startsWith("issue:") &&
+      !finished(job) &&
+      (!job.prs?.length ||
+        activePrs(job).some(
+          (pr) => !["merged", "closed"].includes(pr.signals?.state),
+        )),
+  ).length;
+  const reasons = [];
+  if (stopped) reasons.push("stopped");
+  if (reviewQuota) reasons.push("reviewQuota");
+  if (maxActiveIssues != null && activeIssues >= maxActiveIssues)
+    reasons.push("maxActiveIssues");
+  if (maxUsd != null) {
+    if (usage?.usd == null || usage.partial) reasons.push("incompleteUsage");
+    else if (usage.usd >= maxUsd) reasons.push("maxUsd");
+  }
+  return {
+    ...limits,
+    activeIssues,
+    tokens: usage ? usage.input + usage.output : null,
+    reasons,
+  };
+}
+
+function updateLimits(current, patch) {
+  check(
+    patch &&
+      typeof patch === "object" &&
+      !Array.isArray(patch) &&
+      Object.keys(patch).every((k) =>
+        ["maxActiveIssues", "maxUsd", "usage", "reviewQuota"].includes(k),
+      ),
+    "Invalid run limits",
+  );
+  const limits = { ...current, ...patch };
+  const { maxActiveIssues, maxUsd, usage, reviewQuota } = limits;
+  const count = (n) => Number.isSafeInteger(n) && n >= 0;
+  const money = (n) => Number.isFinite(n) && n >= 0;
+  check(
+    maxActiveIssues == null || count(maxActiveIssues),
+    "Invalid issue limit",
+  );
+  check(maxUsd == null || money(maxUsd), "Invalid USD limit");
+  check(
+    reviewQuota === undefined || typeof reviewQuota === "boolean",
+    "Invalid review quota",
+  );
+  if (usage !== undefined) {
+    check(
+      usage &&
+        count(usage.input) &&
+        count(usage.cached) &&
+        usage.cached <= usage.input &&
+        count(usage.output) &&
+        typeof usage.partial === "boolean" &&
+        (usage.usd === null || money(usage.usd)),
+      "Invalid cumulative usage",
+    );
+  }
+  return limits;
+}
+
+function plan(jobs, input, limits) {
   const { machines, candidates, maxStarts, maxNewIssues = maxStarts } = input;
   const { maxProviderStarts = {} } = input;
   check(
@@ -290,8 +364,8 @@ function plan(jobs, input) {
       !Array.isArray(maxProviderStarts),
     "Invalid provider limits",
   );
-  const limits = new Map(Object.entries(maxProviderStarts));
-  for (const [provider, limit] of limits)
+  const providerLimits = new Map(Object.entries(maxProviderStarts));
+  for (const [provider, limit] of providerLimits)
     check(
       Object.values(providers).includes(provider) &&
         Number.isSafeInteger(limit) &&
@@ -312,6 +386,13 @@ function plan(jobs, input) {
     Number.isSafeInteger(maxStarts) && maxStarts >= 0,
     "Expected available agent slots",
   );
+  const intake = budget(jobs, limits);
+  const issueLimit = intake.reasons.length
+    ? 0
+    : Math.min(
+        maxNewIssues,
+        (limits.maxActiveIssues ?? Infinity) - intake.activeIssues,
+      );
   const budgets = capacity(jobs, machines);
   const pool = new Map(
     machines.map((m, i) => [m.id, { ...m, ...budgets[i].available }]),
@@ -366,7 +447,7 @@ function plan(jobs, input) {
       for (const [index, profile] of profiles.entries()) {
         const provider = providers[profile];
         if (profile && !machine.profiles.includes(profile)) continue;
-        if (limits.get(provider) === 0) continue;
+        if (providerLimits.get(provider) === 0) continue;
         choices.push({ machine, profile, provider, index });
       }
     }
@@ -378,7 +459,7 @@ function plan(jobs, input) {
   const demand = new Map();
   const providerDemand = new Map();
   for (const job of ordered) {
-    if (maxNewIssues === 0 && isNewIssue(job)) continue;
+    if (issueLimit === 0 && isNewIssue(job)) continue;
     const choices = eligible(job);
     if (!choices.length) continue;
     // Protect scarce starts when an earlier job can use another provider.
@@ -386,7 +467,7 @@ function plan(jobs, input) {
       a.index <= b.index ? a : b,
     ).provider;
     if (
-      limits.has(preferred) &&
+      providerLimits.has(preferred) &&
       (job.tier === "high-risk" ||
         choices.every((c) => c.provider === preferred))
     ) {
@@ -405,7 +486,7 @@ function plan(jobs, input) {
   const deferred = [];
   for (const job of ordered) {
     if (launch.length >= maxStarts) break;
-    if (isNewIssue(job) && newIssues >= maxNewIssues) break;
+    if (isNewIssue(job) && newIssues >= issueLimit) break;
     if (job.only) charge(demand.get(job.only), job, true);
     if (job.reservedProvider)
       providerDemand.set(
@@ -413,7 +494,8 @@ function plan(jobs, input) {
         providerDemand.get(job.reservedProvider) - 1,
       );
     const scarce = (provider) =>
-      (limits.get(provider) ?? Infinity) <= (providerDemand.get(provider) ?? 0);
+      (providerLimits.get(provider) ?? Infinity) <=
+      (providerDemand.get(provider) ?? 0);
     const room = (m) => {
       const spare = (key) => m[key] - (demand.get(m.id)?.[key] ?? 0);
       return Math.min(
@@ -446,7 +528,8 @@ function plan(jobs, input) {
     const { machine, profile, provider } = choice;
     count(active, profile);
     count(starts, profile);
-    if (limits.has(provider)) limits.set(provider, limits.get(provider) - 1);
+    if (providerLimits.has(provider))
+      providerLimits.set(provider, providerLimits.get(provider) - 1);
     if (isNewIssue(job)) newIssues++;
     charge(machine, job, true);
     const previous = jobs[job.key];
@@ -472,6 +555,7 @@ function plan(jobs, input) {
             ...(previous.prs && { prs: previous.prs }),
           }
         : {}),
+      ...(previous?.repairs && { repairs: previous.repairs }),
       ...(previous?.recurrences && { recurrences: previous.recurrences }),
       version: (previous?.version ?? 0) + 1,
       state: "launching",
@@ -506,9 +590,9 @@ function plan(jobs, input) {
       else if (launch.length >= maxStarts) reason = "start limit";
       else if (!compatible.length) reason = "platform or owner";
       else if (
-        compatible.every((job) => isNewIssue(job) && newIssues >= maxNewIssues)
+        compatible.every((job) => isNewIssue(job) && newIssues >= issueLimit)
       )
-        reason = "new issue limit";
+        reason = intake.reasons[0] ?? "new issue limit";
       else if (!m.slots) reason = "slots";
       else if (compatible.some((job) => fits(m, job)))
         reason = "profile or provider limit";
@@ -825,6 +909,7 @@ function currentWaits(job) {
   if (!["waiting", "blocked", "parked"].includes(job.state)) return [];
   const reasons = new Set();
   for (const pr of activePrs(job) ?? []) {
+    if (pr.signals?.codex === "quota") reasons.add("reviewQuota");
     if (pr.signals?.ci === "pending" || pr.signals?.codspeed === "pending")
       reasons.add("ci");
     if (
@@ -883,7 +968,7 @@ function dashboard(jobs) {
   return { states, held, waits, bottleneck, ...throughput(jobs), ...report };
 }
 
-function progress(jobs, snapshot, run) {
+function progress(jobs, snapshot, run, limits) {
   const {
     states,
     held,
@@ -925,6 +1010,7 @@ function progress(jobs, snapshot, run) {
   // Compare milestones, ignoring the clock and routine load fluctuations.
   const key = JSON.stringify({
     ...summary,
+    intake: budget(jobs, limits).reasons,
     machines: machines.map(({ load, ...activity }) => activity),
   });
   const file = join(run, "last-progress.json");
@@ -932,11 +1018,11 @@ function progress(jobs, snapshot, run) {
     return { changed: false };
   writeFileSync(file + ".new", key);
   renameSync(file + ".new", file);
-  return { changed: true, ...summary, machines };
+  return { changed: true, ...summary, machines, budget: budget(jobs, limits) };
 }
 
-function next(jobs, snapshot) {
-  const { launch, remaining, idle } = plan(jobs, snapshot);
+function next(jobs, snapshot, limits) {
+  const { launch, remaining, idle } = plan(jobs, snapshot, limits);
   return {
     launch: launch.map((job) => ({
       key: job.key,
@@ -1011,7 +1097,7 @@ const signals = {
   state: ["unknown", "open", "closed", "merged"],
   ci: verdicts,
   codspeed: [...verdicts, "review"],
-  codex: [...verdicts, "not-required"],
+  codex: [...verdicts, "not-required", "quota"],
   independent: [...verdicts, "not-required"],
   mergeability: ["unknown", "pending", "clean", "conflict"],
 };
@@ -1085,6 +1171,21 @@ function applyEvent(jobs, command, event) {
     );
     if (job.prs && !job.prs.some((pr) => pr.hold))
       check(sameHeads(job.prs, event.prs), "Supply all current PR heads");
+    if (event.repairUrl !== undefined) {
+      const pr = activePrs(job)?.find((p) => p.url === event.repairUrl);
+      check(
+        pr && pr.signals?.state === "open" && pr.signals.codex !== "quota",
+        "Expected an open repair target without quota failure",
+      );
+      job.repairs ??= {};
+      const prior = job.repairs[pr.url] ?? 0;
+      check(prior < 10, "Repair limit reached");
+      check(
+        prior < 2 || text(event.reassessment),
+        "Reassess scope before another repair",
+      );
+      job.repairs[pr.url] = prior + 1;
+    }
     record(jobs, { ...event, state: "ready", taskId: job.taskId });
   } else {
     check(text(result?.taskId), "Missing T3 task ID");
@@ -1140,9 +1241,13 @@ export async function main(args) {
     return dir;
   }
   const usage =
-    "Expected probe, start, (status|stats|dashboard) RUN or pr RUN URL or (capacity|report|plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
+    "Expected probe, start, (status|stats|dashboard|budget|stop) RUN or pr RUN URL or (limits|capacity|report|plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
   check(run, usage);
   const file = join(run, "jobs.json");
+  const controls = join(run, "limits.json");
+  const loadLimits = () => (existsSync(controls) ? read(controls) : {});
+  if (command === "budget" && args.length === 2)
+    return budget(read(file), loadLimits());
   if (command === "stats" && args.length === 2) return stats(read(file));
   if (command === "dashboard" && args.length === 2)
     return dashboard(read(file));
@@ -1155,6 +1260,7 @@ export async function main(args) {
       key: job.key,
       version: job.version,
       assignment: job.state,
+      ...(job.repairs?.[pr.url] && { repairRounds: job.repairs[pr.url] }),
       url: pr.url,
       head: pr.head,
       hold: pr.hold,
@@ -1162,7 +1268,8 @@ export async function main(args) {
     };
   }
   check(
-    [
+    ([
+      "limits",
       "record",
       "report",
       "plan",
@@ -1173,18 +1280,35 @@ export async function main(args) {
       "observe",
       "hold",
       "resume",
-    ].includes(command) && args.length === 3,
+    ].includes(command) &&
+      args.length === 3) ||
+      (command === "stop" && args.length === 2),
     usage,
   );
   const lock = join(run, "writing");
   mkdirSync(lock);
   try {
     const jobs = read(file);
+    const limits = loadLimits();
+    if (command === "stop" || command === "limits") {
+      const updated =
+        command === "stop"
+          ? { ...limits, stopped: true }
+          : updateLimits(limits, read(input === "-" ? 0 : input));
+      writeFileSync(controls + ".new", JSON.stringify(updated));
+      renameSync(controls + ".new", controls);
+      return budget(jobs, updated);
+    }
+    if (limits.stopped)
+      check(
+        !["plan", "next", "wake", "resume"].includes(command),
+        "Run stopped",
+      );
     const data = read(input === "-" ? 0 : input);
-    if (command === "report") return progress(jobs, data, run);
+    if (command === "report") return progress(jobs, data, run, limits);
     let result;
-    if (command === "plan") result = plan(jobs, data);
-    else if (command === "next") result = next(jobs, data);
+    if (command === "plan") result = plan(jobs, data, limits);
+    else if (command === "next") result = next(jobs, data, limits);
     else if (command === "record") result = record(jobs, data);
     else if (command === "observe") result = observe(jobs, data);
     else if (command === "hold" || command === "resume")
