@@ -74,10 +74,10 @@ type fakeHostDNS struct {
 	// opt counts the queries with an OPT record and do those with the DO bit;
 	// optSize is the UDP size of the last OPT record.
 	opt, do, optSize atomic.Int64
-	// udpDelay delays every UDP answer, and silentTCP answers nothing over
-	// TCP. Both are set before the server starts.
-	udpDelay  time.Duration
-	silentTCP bool
+	// These controls are set before the server starts.
+	udpDelay     time.Duration
+	silentTCP    bool
+	truncatedTCP bool
 }
 
 // typeRRSIG is the DNSSEC signature record type, which dnsmessage reads as an
@@ -133,7 +133,7 @@ func (f *fakeHostDNS) respond(req []byte, tcp bool) []byte {
 	case "broken.test.":
 		resp.RCode = dnsmessage.RCodeServerFailure
 	case "mid.test.", "big.test.":
-		if !tcp {
+		if !tcp || f.truncatedTCP {
 			resp.Truncated = true
 			break
 		}
@@ -580,6 +580,36 @@ func TestGatewayForwardTruncation(t *testing.T) {
 	}
 	if host.tcp.Load() == 0 {
 		t.Error("the forwarder never repeated a truncated query over TCP")
+	}
+}
+
+func TestGatewayForwardIncompleteUpstreamTCP(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		silentTCP    bool
+		truncatedTCP bool
+	}{
+		{name: "TCP timeout", silentTCP: true},
+		{name: "TCP truncation", truncatedTCP: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			host := serveFakeHostDNS(t, &fakeHostDNS{silentTCP: tc.silentTCP, truncatedTCP: tc.truncatedTCP})
+			n, g := forwardNetwork(t, func() []string { return []string{host.addr} })
+			gateway := n.opts.Link.Gateway.String()
+			udp := queryUDP(t, g, gateway, packQuery(t, 0x40, "big.test.", typeCAA, 1232))
+			tcp := dialGatewayTCP(t, g, gateway)
+			writeTCPQuery(t, tcp, packQuery(t, 0x41, "big.test.", typeCAA, 0))
+			for _, reply := range []dnsmessage.Message{udp, readTCPReply(t, tcp)} {
+				if reply.RCode != dnsmessage.RCodeServerFailure || reply.Truncated || len(reply.Answers) != 0 {
+					t.Errorf("reply %#x: rcode %v, truncated %t, answers %d; want SERVFAIL", reply.ID, reply.RCode, reply.Truncated, len(reply.Answers))
+				}
+			}
+			if got := host.tcp.Load(); got != 2 {
+				t.Errorf("got %d upstream TCP attempts, want one per guest query", got)
+			}
+		})
 	}
 }
 

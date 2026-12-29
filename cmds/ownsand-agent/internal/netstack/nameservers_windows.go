@@ -10,10 +10,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// hostNameservers reads the DNS servers of the Windows host on every call,
-// so a change of the host DNS configuration (a VPN, a network switch) applies
-// to the next query. See dnsforward.go.
-var hostNameservers = windowsNameservers
+// newHostNameservers returns a source that reads the Windows DNS servers for
+// each query, so the next query sees a VPN or network switch.
+func newHostNameservers() func() []string { return windowsNameservers }
 
 // windowsNameservers returns the DNS servers ("ip:53") of the operational
 // adapters that have a gateway, in adapter order and without repeats. It

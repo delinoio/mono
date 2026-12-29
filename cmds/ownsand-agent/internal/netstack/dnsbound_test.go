@@ -59,10 +59,9 @@ func (*gatedResolver) LookupSRV(context.Context, string, string, string) (string
 }
 func (*gatedResolver) LookupTXT(context.Context, string) ([]string, error) { return nil, nil }
 
-// hostWithoutNameservers starts a sandbox network on a host that has no
-// nameserver source, as macOS: the DNS service answers every query through
-// resolver.
-func hostWithoutNameservers(t *testing.T, limits flowLimits, resolver upstreamResolver) (*Network, *guest) {
+// networkWithTypedResolver starts a sandbox network for tests of DNS queries
+// that use the typed resolver.
+func networkWithTypedResolver(t *testing.T, limits flowLimits, resolver upstreamResolver) (*Network, *guest) {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	link, _ := netpolicy.LinkFor(1)
@@ -100,7 +99,7 @@ func expectNoReply(t *testing.T, c net.Conn, wait time.Duration) {
 func TestGatewayDNSBoundsUDPQueriesInFlight(t *testing.T) {
 	t.Parallel()
 	resolver := newGatedResolver(t)
-	n, g := hostWithoutNameservers(t, flowLimits{maxDNSQueries: 2}, resolver)
+	n, g := networkWithTypedResolver(t, flowLimits{maxDNSQueries: 2}, resolver)
 	c := g.dialUDP(t, n.opts.Link.Gateway.String()+":53")
 
 	// Resolve the gateway address first, so that the datagrams below keep
@@ -143,7 +142,7 @@ func TestGatewayDNSBoundsUDPQueriesInFlight(t *testing.T) {
 func TestGatewayDNSUDPSlotExpires(t *testing.T) {
 	t.Parallel()
 	resolver := newGatedResolver(t)
-	n, g := hostWithoutNameservers(t, flowLimits{maxDNSQueries: 1, dnsQueryTimeout: 200 * time.Millisecond, dnsLookupTimeout: time.Hour}, resolver)
+	n, g := networkWithTypedResolver(t, flowLimits{maxDNSQueries: 1, dnsQueryTimeout: 200 * time.Millisecond, dnsLookupTimeout: time.Hour}, resolver)
 	c := g.dialUDP(t, n.opts.Link.Gateway.String()+":53")
 	sendQuery(t, c, 0xff, "fast.test.")
 	readUDPReply(t, c)
@@ -159,7 +158,7 @@ func TestGatewayDNSUDPSlotExpires(t *testing.T) {
 func TestGatewayDNSLookupTimeout(t *testing.T) {
 	t.Parallel()
 	resolver := newGatedResolver(t)
-	n, g := hostWithoutNameservers(t, flowLimits{dnsLookupTimeout: 200 * time.Millisecond}, resolver)
+	n, g := networkWithTypedResolver(t, flowLimits{dnsLookupTimeout: 200 * time.Millisecond}, resolver)
 	c := g.dialUDP(t, n.opts.Link.Gateway.String()+":53")
 	sendQuery(t, c, 0xff, "fast.test.")
 	readUDPReply(t, c)
@@ -173,11 +172,11 @@ func TestGatewayDNSLookupTimeout(t *testing.T) {
 	}
 }
 
-// Without a nameserver source, the TCP limit still holds: a connection beyond
-// it is closed and a closed connection returns its slot.
-func TestGatewayDNSBoundsTCPConnectionsWithoutNameservers(t *testing.T) {
+// The gateway enforces the TCP connection limit for typed resolver queries
+// and returns the slot when a connection closes.
+func TestGatewayDNSBoundsTCPConnectionsForTypedQueries(t *testing.T) {
 	t.Parallel()
-	n, g := hostWithoutNameservers(t, flowLimits{maxDNSConns: 2}, newGatedResolver(t))
+	n, g := networkWithTypedResolver(t, flowLimits{maxDNSConns: 2}, newGatedResolver(t))
 	gateway := n.opts.Link.Gateway.String()
 	lookup := func(c net.Conn, id uint16) {
 		t.Helper()
@@ -203,7 +202,7 @@ func TestGatewayDNSBoundsTCPConnectionsWithoutNameservers(t *testing.T) {
 func TestGatewayDNSTCPDeadline(t *testing.T) {
 	t.Parallel()
 	const deadline = 300 * time.Millisecond
-	n, g := hostWithoutNameservers(t, flowLimits{dnsConnDeadline: deadline}, newGatedResolver(t))
+	n, g := networkWithTypedResolver(t, flowLimits{dnsConnDeadline: deadline}, newGatedResolver(t))
 	c := dialGatewayTCP(t, g, n.opts.Link.Gateway.String())
 	start := time.Now()
 	for id := uint16(1); ; id++ {
