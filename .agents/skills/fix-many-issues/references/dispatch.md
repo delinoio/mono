@@ -49,11 +49,10 @@ For example, a machine may supply `"profiles": ["luna", "haiku", "helium"]` and 
 Resources are numeric `cpu` (cores), `memoryGiB` and `diskGiB`. Estimate positive peak costs including build parallelism and checkout space. Machine budgets may be zero. Tags are arrays of exact strings for capabilities such as `win32`, `darwin`, `arm64` or a required toolchain. Use `[]` for portable work. Hard requirements must all match. For a preference, try the native tag first and relax it only when equivalent validation is available. Take missing platforms out of the eligible pool until they return.
 
 ```sh
-node "$helper" plan "$run" "$run/snapshot.json"
-node "$helper" status "$run"
+node "$helper" next "$run" "$run/snapshot.json"
 ```
 
-The planner writes `launching` records before returning `launch`. Only dispatch those entries. Use the `profile` of each new launch on its assigned environment. `owner` is the environment. A top-level `threadId` resumes that thread. An entry with only a nested `handoff.threadId` starts a replacement worker for the same claim. Map `issue:` keys to the Linear IDs and `ci:` keys to the confirmed causes in the input. The planner prefers spare capacity after accounting for work only one machine can do. It ranks issues Urgent, High, Medium, Low, No priority, then oldest first. `deferred` lists candidates examined without a fit. `remaining` includes deferred and unexamined work. Replan after capacity changes.
+Both `next` and the detailed `plan` reserve work. Run only one per snapshot. The planner writes `launching` records before returning `launch`. Only dispatch those entries. Use the `profile` of each new launch on its assigned environment. `owner` is the environment. A top-level `threadId` resumes that thread. An entry with only a nested `handoff.threadId` starts a replacement worker for the same claim. Map `issue:` keys to the Linear IDs and `ci:` keys to the confirmed causes in the input. The planner prefers spare capacity after accounting for work only one machine can do. It ranks issues Urgent, High, Medium, Low, No priority, then oldest first. Only `plan` returns full records and `deferred`, the candidates examined without a fit. `remaining` includes deferred and unexamined work. Replan after capacity changes.
 
 ## Prioritize open PRs
 
@@ -61,9 +60,21 @@ On each wake, check the current heads, unresolved comments, required checks, con
 
 Compare open PR count, oldest wait, CI queue time, reviewer availability and overlapping changes with the previous snapshot. If new submissions would delay those PRs, set optional snapshot `maxNewIssues` to the number of new issues the queue can absorb, including zero. It defaults to `maxStarts` and never limits follow-ups or main CI repairs. Deduct active reviewers from worker and machine budgets. Reassess on every result or notification and restore capacity as pressure clears. Reserve a slot for actionable PR work, avoid starting conflicting changes, and keep independent machines productive. When no existing work can progress from a notification, reassess the limit before yielding so a stale cap cannot strand the queue.
 
+## Compact events
+
+Run `node "$helper" COMMAND "$run" INPUT` with a private JSON file or `-` for JSON on stdin. Pass tool data as data, never shell code. Use `key` and `version` from the last accepted transition. Each command below returns just the key, new version and state. On a mismatch reconcile the original attempt before retrying.
+
+- **ack** takes `{key, version, result}` for one launch. Pass the dispatch response's `taskId` and `childThreadId`, `remoteChild` (environment and thread IDs) or resumed `threadId` in `result`. Keep the returned version for completion.
+- **complete** takes `{key, version, result, state, note, ...}`. Use the completion notification once for evidence. Choose the destination and include its required fields from the table below, including retries and bottlenecks. Pass the actual task receipt as `result`. Never fill in missing flags from the ledger.
+- **wake** takes `{key, version, note, ...}` after confirming the previous task ended and the prerequisite changed. It reuses the stored task ID, marks the worker ready and leaves placement to `next`. Include current PRs for PR work.
+
+Use the completion notification directly when it includes all terminal metadata and delivery is confirmed. Otherwise after notification read `task_status` once for receipt or required delivery. Where tools support projection, pass only `taskId`, worker identity, `status`, `workState`, `hasPendingChildRuns`, `hasPendingQuestion` and `pendingApproval` to the helper. Surface any pending request and follow T3's `next`. Read the summary only if missing, truncated or inconsistent. Do not reread a child thread for the same result. A completed task requires `result_available`, no pending children or question and null approval. Keep uncertain work reserved and follow [stall recovery](#diagnose-stalled-work). Apply the same delivery checks to reviews, which have their own task IDs and never complete an implementation assignment.
+
+Use `node "$helper" dashboard "$run"` for counts, per-machine reservations and bottlenecks. Reservations describe the ledger. Use probes for live machine load. Reserve full `status` for reconciliation.
+
 ## Record outcomes
 
-Use `node "$helper" record "$run" "$run/event.json"` for each transition. Supply `key`, the current ledger `version` and the destination `state`. Only the coordinator advances versions. Include the higher `tier` on a [reassessment](models.md#reassess-after-discovery). It applies to future placements and leaves the existing thread on its assigned profile. Use the launch version to acknowledge a dispatch, then the version returned by that acknowledgement for the worker's result. Include `taskId` on every event once known. Use the actual reporting task ID for results. On a mismatch read `status` and reconcile instead of replaying with newer identifiers.
+For recovery, non-T3 workers or other transitions use `node "$helper" record "$run" "$run/event.json"`. Supply `key`, the current ledger `version` and the destination `state`. Only the coordinator advances versions. Include the higher `tier` on a [reassessment](models.md#reassess-after-discovery). It applies to future placements and leaves the existing thread on its assigned profile. Use the launch version to acknowledge a dispatch, then the version returned by that acknowledgement for the worker's result. Include `taskId` on every event once known. Use the actual reporting task ID for results. On a mismatch read `status` and reconcile instead of replaying with newer identifiers.
 
 | From | To | Evidence or action |
 | --- | --- | --- |

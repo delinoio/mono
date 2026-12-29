@@ -42,6 +42,7 @@ async function setup(t) {
   }
   return {
     dir,
+    send,
     status: () => main(["status", dir]),
     stats: () => main(["stats", dir]),
     plan: (
@@ -663,4 +664,133 @@ test("an existing XHigh thread can resume without offering XHigh for new work", 
   assert.equal(launch[0].threadId, "original");
   assert.equal(launch[0].profile, job.profile);
   assert.deepEqual(deferred, ["issue:new"]);
+});
+
+const receipt = {
+  taskId: "task",
+  status: "completed",
+  workState: "result_available",
+  hasPendingChildRuns: false,
+  hasPendingQuestion: false,
+  pendingApproval: null,
+  summary: "Already delivered in the notification",
+};
+
+test("compact commands reserve, acknowledge, finish and resume without echoing results", async (t) => {
+  const { dir, send, status } = await setup(t);
+  const snapshot = {
+    machines: [machine("a", 1)],
+    candidates: [issue("one"), issue("two")],
+    maxStarts: 1,
+  };
+  const [launch] = (await send("next", snapshot)).launch;
+  assert.equal(launch.timeline, undefined);
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  const key = launch.key;
+  const ack = {
+    key,
+    version: 1,
+    result: { taskId: "task", childThreadId: "thread" },
+  };
+  const running = await send("ack", ack);
+  assert.deepEqual(running, { key, version: 2, state: "running" });
+  await assert.rejects(send("ack", ack), /stale/);
+  const prs = [{ url: "pr", head: "sha" }];
+  const event = {
+    ...running,
+    result: receipt,
+    state: "waiting",
+    prs,
+    note: "queue",
+    bottleneck: "ci",
+    retries: 2,
+  };
+  const waiting = await send("complete", event);
+  await assert.rejects(send("complete", event), /stale/);
+  const dashboard = await main(["dashboard", dir]);
+  assert.equal(dashboard.states.waiting, 1);
+  assert.equal(dashboard.machines[0].bottlenecks.ci.count, 1);
+  assert.deepEqual(dashboard.machines[0].reserved, {
+    slots: 0,
+    cpu: 0,
+    memoryGiB: 0,
+    diskGiB: 3,
+  });
+  assert.equal(dashboard.retries, 2);
+  assert.ok(!JSON.stringify(await status()).includes(receipt.summary));
+  const ready = await send("wake", { ...waiting, note: "CI failed", prs });
+  assert.equal(ready.state, "ready");
+  const [resume] = (await send("next", snapshot)).launch;
+  assert.equal(resume.threadId, "thread");
+  assert.equal(resume.taskId, undefined);
+  assert.equal(resume.key, key);
+  const result = { taskId: "resumed", threadId: "thread" };
+  const second = await send("ack", { key, version: resume.version, result });
+  const done = {
+    ...second,
+    state: "done",
+    note: "Verified merge",
+    outcome: "merged",
+  };
+  await assert.rejects(
+    send("complete", { ...done, result: receipt }),
+    /Wrong task/,
+  );
+  await send("complete", { ...done, result: { ...receipt, ...result } });
+  assert.equal((await main(["dashboard", dir])).merged, 1);
+});
+
+test("check remote acknowledgements and require terminal evidence before releasing capacity", async (t) => {
+  const { plan, send, status, dir } = await setup(t);
+  const [job] = (await plan([machine("mac", 1)], [issue("one")])).launch;
+  const { key, version } = job;
+  const remoteChild = { environmentId: "mac", threadId: "remote" };
+  const result = { taskId: "task", childThreadId: null, remoteChild };
+  await assert.rejects(
+    send("ack", {
+      key,
+      version,
+      result: {
+        ...result,
+        remoteChild: { ...remoteChild, environmentId: "win" },
+      },
+    }),
+    /environment/,
+  );
+  const running = await send("ack", { key, version, result });
+  assert.equal((await status())[key].threadId, "remote");
+  const event = {
+    ...running,
+    state: "done",
+    note: "verified",
+    outcome: "already-fixed",
+  };
+  for (const change of [
+    { status: "failed" },
+    { workState: "waiting_for_children" },
+    { hasPendingChildRuns: true },
+    { hasPendingChildRuns: undefined },
+    { hasPendingQuestion: true },
+    { pendingApproval: {} },
+    { childThreadId: "another" },
+  ])
+    await assert.rejects(
+      send("complete", { ...event, result: { ...receipt, ...change } }),
+    );
+  assert.equal((await status())[key].version, running.version);
+  assert.equal((await main(["dashboard", dir])).machines[0].reserved.slots, 1);
+});
+
+test("a launch response cannot acknowledge two assignments", async (t) => {
+  const { plan, send, status } = await setup(t);
+  const {
+    launch: [first, second],
+  } = await plan([machine("a", 2)], [issue("one"), issue("two")]);
+  const result = { taskId: "task", childThreadId: "thread" };
+  await send("ack", { key: first.key, version: first.version, result });
+  await assert.rejects(
+    send("ack", { key: second.key, version: second.version, result }),
+    /already assigned/,
+  );
+  assert.deepEqual((await status())[second.key], second);
 });

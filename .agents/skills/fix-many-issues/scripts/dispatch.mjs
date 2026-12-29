@@ -118,6 +118,18 @@ function validateBudget(item, machine) {
     );
 }
 
+function finished(job) {
+  return ["done", "released", "retry"].includes(job.state);
+}
+
+function usesCompute(job) {
+  return ["launching", "running", "blocked"].includes(job.state);
+}
+
+function emptyBudget() {
+  return { slots: 0, cpu: 0, memoryGiB: 0, diskGiB: 0 };
+}
+
 function charge(machine, job, computing, count = 1) {
   machine.diskGiB -= count * job.diskGiB;
   if (computing) {
@@ -199,11 +211,11 @@ function plan(jobs, input) {
   for (const job of Object.values(jobs)) {
     for (const event of job.timeline ?? [])
       if (event.state === "launching") count(starts, event.profile);
-    if (["done", "released", "retry"].includes(job.state)) continue;
+    if (finished(job)) continue;
     const machine = pool.get(job.owner);
-    const computing = ["launching", "running", "blocked"].includes(job.state);
-    if (computing) count(active, job.profile);
-    if (machine) charge(machine, job, computing);
+    const activeJob = usesCompute(job);
+    if (activeJob) count(active, job.profile);
+    if (machine) charge(machine, job, activeJob);
     // Same-host continuations reuse disk. A transfer needs a second checkout.
     if (job.state === "transfer")
       queue.set(job.key, {
@@ -278,8 +290,7 @@ function plan(jobs, input) {
     if (choices.every((c) => c.machine === choices[0].machine)) {
       const m = choices[0].machine;
       job.only = m.id;
-      if (!demand.has(m.id))
-        demand.set(m.id, { slots: 0, cpu: 0, memoryGiB: 0, diskGiB: 0 });
+      if (!demand.has(m.id)) demand.set(m.id, emptyBudget());
       charge(demand.get(m.id), job, true, -1);
     }
   }
@@ -370,13 +381,18 @@ function plan(jobs, input) {
   return { launch, deferred, remaining: ordered.length - launch.length };
 }
 
-function record(jobs, event) {
-  const { key, version, state, note } = event;
+function assignment(jobs, key, version) {
   const job = jobs[key];
   check(
     Object.hasOwn(jobs, key) && job.version === version,
     "Unknown or stale assignment",
   );
+  return job;
+}
+
+function record(jobs, event) {
+  const { key, version, state, note } = event;
+  const job = assignment(jobs, key, version);
   check(transitions[job.state]?.includes(state), "Invalid transition");
   if (event.tier !== undefined) job.tier = higherTier(job.tier, event.tier);
   if (state === "running") {
@@ -560,6 +576,98 @@ function stats(jobs) {
   };
 }
 
+function dashboard(jobs) {
+  const report = stats(jobs);
+  const states = {};
+  const reserved = new Map();
+  for (const job of Object.values(jobs)) {
+    states[job.state] = (states[job.state] ?? 0) + 1;
+    if (finished(job)) continue;
+    if (!reserved.has(job.owner)) reserved.set(job.owner, emptyBudget());
+    charge(reserved.get(job.owner), job, usesCompute(job), -1);
+  }
+  for (const machine of report.machines) {
+    machine.reserved = reserved.get(machine.owner) ?? emptyBudget();
+    reserved.delete(machine.owner);
+  }
+  // A ledger from before metrics may still hold active reservations.
+  for (const [owner, budget] of reserved)
+    report.machines.push({ owner, reserved: budget });
+  return { states, ...report };
+}
+
+function next(jobs, snapshot) {
+  const { launch, remaining } = plan(jobs, snapshot);
+  return {
+    launch: launch.map((job) => ({
+      key: job.key,
+      version: job.version,
+      owner: job.owner,
+      tier: job.tier,
+      profile: job.profile,
+      threadId: job.threadId,
+      handoff: job.handoff,
+      prs: job.prs,
+      note: job.note,
+    })),
+    remaining,
+  };
+}
+
+function applyEvent(jobs, command, event) {
+  const { key, version, result } = event;
+  const job = assignment(jobs, key, version);
+  if (command === "wake") {
+    check(
+      job.state === "waiting" || job.state === "parked",
+      "Expected a waiting or parked worker",
+    );
+    check(
+      event.taskId === undefined || event.taskId === job.taskId,
+      "Wrong task",
+    );
+    record(jobs, { ...event, state: "ready", taskId: job.taskId });
+  } else {
+    check(text(result?.taskId), "Missing T3 task ID");
+    if (result.remoteChild)
+      check(
+        result.remoteChild.environmentId === job.owner,
+        "Wrong worker environment",
+      );
+    const threadId =
+      result.remoteChild?.threadId ?? result.childThreadId ?? result.threadId;
+    if (command === "ack") {
+      check(job.state === "launching", "Expected a launch");
+      check(
+        !Object.values(jobs).some(
+          (other) => other !== job && other.taskId === result.taskId,
+        ),
+        "Task already assigned",
+      );
+      record(jobs, {
+        key,
+        version,
+        state: "running",
+        taskId: result.taskId,
+        threadId,
+      });
+    } else {
+      check(job.state === "running", "Expected a running worker");
+      check(!threadId || threadId === job.threadId, "Wrong worker thread");
+      check(
+        result.status === "completed" &&
+          result.workState === "result_available" &&
+          result.hasPendingChildRuns === false &&
+          result.hasPendingQuestion === false &&
+          result.pendingApproval === null,
+        "Expected a completed task without pending work",
+      );
+      record(jobs, { ...event, taskId: result.taskId });
+    }
+  }
+  return { key, version: job.version, state: job.state };
+}
+
 function read(file) {
   return JSON.parse(readFileSync(file, "utf8"));
 }
@@ -573,18 +681,28 @@ export async function main(args) {
     return dir;
   }
   const usage =
-    "Expected probe, start, status RUN, stats RUN, plan RUN INPUT or record RUN EVENT";
+    "Expected probe, start, (status|stats|dashboard) RUN or (plan|next|record|ack|complete|wake) RUN INPUT";
   check(run, usage);
   const file = join(run, "jobs.json");
   if (command === "stats" && args.length === 2) return stats(read(file));
+  if (command === "dashboard" && args.length === 2)
+    return dashboard(read(file));
   if (command === "status" && args.length === 2) return read(file);
-  check(["record", "plan"].includes(command) && args.length === 3, usage);
+  check(
+    ["record", "plan", "next", "ack", "complete", "wake"].includes(command) &&
+      args.length === 3,
+    usage,
+  );
   const lock = join(run, "writing");
   mkdirSync(lock);
   try {
     const jobs = read(file);
-    const result =
-      command === "plan" ? plan(jobs, read(input)) : record(jobs, read(input));
+    const data = read(input === "-" ? 0 : input);
+    let result;
+    if (command === "plan") result = plan(jobs, data);
+    else if (command === "next") result = next(jobs, data);
+    else if (command === "record") result = record(jobs, data);
+    else result = applyEvent(jobs, command, data);
     writeFileSync(file + ".new", JSON.stringify(jobs));
     renameSync(file + ".new", file);
     return result;
