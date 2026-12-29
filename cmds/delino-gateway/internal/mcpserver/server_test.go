@@ -371,6 +371,57 @@ func TestRunAction(t *testing.T) {
 	}
 }
 
+func TestRunActionInputFieldNames(t *testing.T) {
+	const action = "test.read"
+	for _, tc := range []struct {
+		name  string
+		input object
+		want  string
+	}{
+		{"ASCII", object{"Label": "first", "label": "second"}, `input fields "Label" and "label" match ignoring case`},
+		{"long s", object{"Size": "first", "ſize": "second"}, `input fields "Size" and "ſize" match ignoring case`},
+		{"Kelvin sign", object{"Key": "first", "Key": "second"}, `input fields "Key" and "Key" match ignoring case`},
+		{"final sigma", object{"ς": "first", "σ": "second"}, `input fields "ς" and "σ" match ignoring case`},
+		{"multiple conflicts", object{"Tag": 1, "tag": 2, "Label": 3, "label": 4}, `input fields "Label" and "label" match ignoring case`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gateway := &fakeGateway{}
+			server := &Server{cfg: Config{Caller: gateway, Level: Read}}
+			_, _, err := server.runAction(t.Context(), nil, runInput{Action: action, Input: tc.input})
+			if err == nil || err.Error() != tc.want {
+				t.Errorf("expected %q, got %v", tc.want, err)
+			}
+			if len(gateway.calls) != 0 {
+				t.Errorf("gateway calls after invalid input: %q", gateway.calls)
+			}
+		})
+	}
+
+	t.Run("single spelling and nested keys", func(t *testing.T) {
+		gateway := &fakeGateway{answers: map[string]func(object) (any, error){}}
+		gateway.set("action.describe", actionInfo{Name: action, ReadOnly: true, Available: true})
+		gateway.set(action, object{})
+		server := &Server{cfg: Config{Caller: gateway, Level: Read}}
+		input := object{
+			"lAbEl":   "value",
+			"Straße":  "first",
+			"STRASSE": "second",
+			"Nested":  object{"Key": "first", "key": "second"},
+		}
+		_, result, err := server.runAction(t.Context(), nil, runInput{Action: action, Input: input})
+		if err != nil || result.Status != statusDone {
+			t.Fatalf("runAction returned %+v, %v", result, err)
+		}
+		want, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if calls := gateway.called(action); !slices.Equal(calls, []string{string(want)}) {
+			t.Errorf("gateway inputs %q, want [%s]", calls, want)
+		}
+	})
+}
+
 func TestApplyConfig(t *testing.T) {
 	f := start(t, Configure, nil, "", nil)
 	f.g.answers["config.preview"] = func(in object) (any, error) {

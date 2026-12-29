@@ -8,9 +8,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -188,6 +191,25 @@ func secretInput(input map[string]any, fields []string) string {
 
 func (s *Server) runAction(ctx context.Context, req *mcp.CallToolRequest, in runInput) (*mcp.CallToolResult, gated[actionResult], error) {
 	var out gated[actionResult]
+	seen := make(map[string]string, len(in.Input))
+	// Sort the original names so the diagnostic always names the same pair.
+	for _, field := range slices.Sorted(maps.Keys(in.Input)) {
+		// The smallest rune in each simple-fold cycle gives the same
+		// equivalence as strings.EqualFold.
+		folded := strings.Map(func(r rune) rune {
+			for {
+				next := unicode.SimpleFold(r)
+				if next <= r {
+					return next
+				}
+				r = next
+			}
+		}, field)
+		if other, ok := seen[folded]; ok {
+			return nil, out, fmt.Errorf("input fields %q and %q match ignoring case", other, field)
+		}
+		seen[folded] = field
+	}
 	if in.Input == nil {
 		in.Input = map[string]any{}
 	}
