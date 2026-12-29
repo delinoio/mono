@@ -64,6 +64,10 @@ import {
 
 const useSupervisor = process.platform !== "win32";
 const SuperviseFlag = "--supervise";
+// Bound for the wait until a phase's process group has no live member after
+// the group was ended with SIGKILL. A member that SIGKILL cannot end promptly
+// (for example one in uninterruptible sleep) must not keep the launcher open.
+const GroupExitTimeoutMs = StopGraceMs;
 const DevelopmentConsoleOrigins = Object.freeze([
   "http://127.0.0.1:14100",
   "https://console.delino.localhost",
@@ -112,19 +116,73 @@ function installSignalHandlers() {
 
 const logFailure = failureLogger("sandcrew_api");
 
-// Waits until the group has no live member besides its supervisor. If the
-// listing becomes unavailable while waiting (the preflight passed earlier), the
-// emptiness is unknown. The group is then ended with SIGKILL and the wait
-// continues with a group signal, which needs no `ps`, until the group no
-// longer exists. The wait is bounded by the same grace period as the other group
-// stops, so owned descendants are gone before the caller removes the build
-// output.
-async function waitForGroupExit(groupId) {
+// How a wait for a process group ended.
+// - Exited: the group has no live member besides its supervisor, or no longer
+//   exists.
+// - StillLive: successful listings kept reporting a live member until the
+//   deadline, so the group is confirmed live.
+// - Unconfirmed: the listing failed and the fallback group signal could not
+//   confirm that the group is gone, because it failed or the group still
+//   existed at the deadline (the failure is logged).
+// Only Exited lets the launcher go on. After another result a member of the
+// group may still run.
+const GroupExit = Object.freeze({
+  Exited: "exited",
+  StillLive: "still-live",
+  Unconfirmed: "unconfirmed",
+});
+
+// The failure record of each wait result that does not confirm the exit.
+const GroupNotStoppedReport = Object.freeze({
+  [GroupExit.StillLive]: {
+    event: "sandcrew_api_dev_group_still_live",
+    reason: (phase, groupId) =>
+      `The ${phase} process group ${groupId} still has a live member after SIGKILL`,
+    action:
+      "A process that SIGKILL cannot end yet (for example one in uninterruptible sleep) is still a member of the process group. The launcher left the build directory in place and started no further phase. Once the process has exited, remove the build directory.",
+  },
+  [GroupExit.Unconfirmed]: {
+    event: "sandcrew_api_dev_group_exit_unconfirmed",
+    reason: (phase, groupId) =>
+      `The exit of the ${phase} process group ${groupId} is not confirmed`,
+    action:
+      "`ps` failed and the SIGKILL of the process group did not confirm that the group is gone. The launcher left the build directory in place and started no further phase. Check that `ps` works and that the process group has no member, then remove the build directory.",
+  },
+});
+
+// Thrown by `run` when the group of a phase is not confirmed stopped after the
+// wait. The phase is not over, so the caller must neither remove the build
+// output nor start another phase.
+class GroupNotStoppedError extends Error {
+  constructor(phase, groupId, groupExit) {
+    const report = GroupNotStoppedReport[groupExit];
+    super(report.reason(phase, groupId));
+    this.phase = phase;
+    this.groupId = groupId;
+    this.report = report;
+  }
+}
+
+// Waits until the group has no live member besides its supervisor, for at most
+// `timeoutMs`. If successful listings still report a live member at the
+// deadline, the group is confirmed live and the wait returns
+// `GroupExit.StillLive`. If the listing becomes unavailable while waiting (the
+// preflight passed earlier), the emptiness is unknown. The group is then ended
+// with SIGKILL and the wait continues with a group signal, which needs no
+// `ps`, until the group no longer exists. That wait is bounded by the same
+// grace period as the other group stops, so owned descendants are gone before
+// the caller removes the build output.
+async function waitForGroupExit(groupId, timeoutMs = GroupExitTimeoutMs) {
+  const deadline = performance.now() + timeoutMs;
   try {
-    while (hasLiveGroupDescendants(groupId)) await delay(GroupPollMs);
+    while (hasLiveGroupDescendants(groupId)) {
+      if (performance.now() >= deadline) return GroupExit.StillLive;
+      await delay(GroupPollMs);
+    }
+    return GroupExit.Exited;
   } catch (error) {
     logFailure(error);
-    await killGroupAndWait(groupId);
+    return killGroupAndWait(groupId);
   }
 }
 
@@ -136,13 +194,13 @@ async function killGroupAndWait(groupId) {
     try {
       process.kill(-groupId, "SIGKILL");
     } catch (error) {
-      if (error?.code === "ESRCH") return;
+      if (error?.code === "ESRCH") return GroupExit.Exited;
       logFailure(error);
-      return;
+      return GroupExit.Unconfirmed;
     }
     if (performance.now() >= deadline) {
       logFailure(new Error("The server process group did not stop"));
-      return;
+      return GroupExit.Unconfirmed;
     }
     await delay(GroupPollMs);
   }
@@ -245,7 +303,11 @@ function run(phase, command, args, env, launcherLifetime) {
             if (error?.code !== "ESRCH") logFailure(error);
           }
         }
-        await waitForGroupExit(child.pid);
+        const groupExit = await waitForGroupExit(child.pid);
+        if (groupExit !== GroupExit.Exited) {
+          reject(new GroupNotStoppedError(phase, child.pid, groupExit));
+          return;
+        }
         resolvePromise(
           finishedBuildStatus ?? serverStatus ?? code ?? signalExitCode(signal),
         );
@@ -299,6 +361,9 @@ async function main() {
 
 async function runPhases(env, launcherAllowsPhase, launcherLifetime) {
   const buildDir = await mkdtemp(join(resolve(tmpdir()), "sandcrew-api-dev-"));
+  // Set when a phase's process group is not confirmed stopped: removing the
+  // build output then could pull it from under a running process.
+  let keepBuildDir = false;
   try {
     if (launcherAllowsPhase && !(await launcherAllowsPhase())) return 1;
     if (received) return stoppedStatus();
@@ -324,8 +389,23 @@ async function runPhases(env, launcherAllowsPhase, launcherLifetime) {
       launcherLifetime,
     );
     return received ? stoppedStatus() : serverStatus;
+  } catch (error) {
+    if (!(error instanceof GroupNotStoppedError)) throw error;
+    // Report a failure instead of the stop status: the phase did not stop.
+    keepBuildDir = true;
+    console.error(
+      JSON.stringify({
+        event: error.report.event,
+        phase: error.phase,
+        processGroupId: error.groupId,
+        buildDir,
+        reason: String(error),
+        action: error.report.action,
+      }),
+    );
+    return 1;
   } finally {
-    await rm(buildDir, { recursive: true, force: true });
+    if (!keepBuildDir) await rm(buildDir, { recursive: true, force: true });
   }
 }
 
