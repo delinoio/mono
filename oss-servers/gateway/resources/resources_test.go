@@ -259,6 +259,32 @@ func TestBackgroundResponseStreamKeepsOneHandle(t *testing.T) {
 	}
 }
 
+func TestBackgroundResponseTerminalID(t *testing.T) {
+	for _, tc := range []struct {
+		name, id string
+		handle   bool
+		wantErr  error
+	}{
+		{"absent", "", false, nil},
+		{"null", `"id":null,`, false, nil},
+		{"empty", `"id":"",`, false, nil},
+		{"valid", `"id":"resp_vendor",`, true, nil},
+		{"whitespace", `"id":" ",`, false, ErrInvalid},
+		{"wrong type", `"id":1,`, false, ErrInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var s State
+			q := prepare(t, &s, alice, "POST", "/v1/responses", `{"background":true,"stream":true}`)
+			frame := "data: {\"type\":\"response.completed\",\"response\":{" + tc.id + `"status":"completed","usage":{"cost":"0.000037"}}}` + "\n\n"
+			out, err := s.Response(alice, &q, "provider", []byte(frame), now)
+			if err != tc.wantErr || (q.ResponseID() != "") != tc.handle || (len(s.Records) != 0) != tc.handle ||
+				err == nil && (len(q.FinalResponseReports()) != 1 || bytes.Contains(out, []byte("resp_vendor"))) {
+				t.Errorf("response=%s, handle=%q, records=%d, reports=%d, error=%v", out, q.ResponseID(), len(s.Records), len(q.FinalResponseReports()), err)
+			}
+		})
+	}
+}
+
 func TestVideo(t *testing.T) {
 	var s State
 	id := create(t, &s, alice, Video, "a", "job")

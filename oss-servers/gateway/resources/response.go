@@ -338,7 +338,7 @@ func (s *stateRewriter) rewrite(g Grant, q Request, account string, body []byte,
 			final = !hasStatus || status == string(responseIncomplete)
 		}
 		if ok {
-			if final && q.CreatesDeferredResponse() && obj["id"] == nil {
+			if id := obj["id"]; final && q.CreatesDeferredResponse() && (id == nil || id == "") {
 				// The create can report usage without granting a handle.
 				err = s.references(g, q, account, obj, now)
 			} else {

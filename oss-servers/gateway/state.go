@@ -124,6 +124,8 @@ type attribution struct {
 	Price    metering.Price
 	// A lost retrieval or cancellation cannot create a separate charge.
 	ResponseReport bool `json:",omitempty"`
+	// The longest requested cache lifetime can affect a later response report.
+	LongCacheWrite bool `json:",omitempty"`
 }
 type attempt struct {
 	Provider, Key, Model, Reason, Code, Next string

@@ -63,7 +63,7 @@ func (s *state) recordBackgroundResponseUsage(t *trace, d *dispatch, body []byte
 	}
 	for _, report := range reports {
 		if usage, ok := metering.ParseResponseReport(report); ok {
-			rec = responseUsageReport(id, rec, usage, report)
+			rec = responseUsageReport(id, rec, usage, report, s.Attribution[rec.ID].LongCacheWrite)
 			if !rec.Estimated {
 				break
 			}
@@ -74,11 +74,11 @@ func (s *state) recordBackgroundResponseUsage(t *trace, d *dispatch, body []byte
 }
 
 // responseUsageReport keeps the first report that can settle the original hold.
-func responseUsageReport(id string, rec metering.Record, usage metering.Usage, body []byte) metering.Record {
+func responseUsageReport(id string, rec metering.Record, usage metering.Usage, body []byte, longCacheWrite bool) metering.Record {
 	if !rec.Estimated {
 		return rec
 	}
-	if usage.ChargeUSD == "" && !metering.CoversResponseUsage(body, usage, rec.Usage, rec.Price) {
+	if usage.ChargeUSD == "" && !metering.CoversResponseUsage(body, usage, rec.Usage, rec.Price, longCacheWrite) {
 		slog.Warn("response usage is incomplete or inconsistent", "request_id", rec.ID, "response_id", id)
 		return rec
 	}

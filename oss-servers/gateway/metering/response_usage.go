@@ -27,7 +27,7 @@ func ParseResponseReport(body []byte) (Usage, bool) {
 // CoversResponseUsage checks whether a final background response reports the
 // quantities needed to price it. Call after ParseResponseReport verifies the usage values.
 // An explicit provider charge is authoritative and needs no rate-card coverage.
-func CoversResponseUsage(body []byte, usage, estimate Usage, price Price) bool {
+func CoversResponseUsage(body []byte, usage, estimate Usage, price Price, longCacheWrite bool) bool {
 	data := usageFields(usageObject(body))
 	input := responseCount(data["prompt_tokens"], data["input_tokens"], data["promptTokenCount"])
 	output := responseCount(data["completion_tokens"], data["output_tokens"], data["candidatesTokenCount"])
@@ -60,10 +60,23 @@ func CoversResponseUsage(body []byte, usage, estimate Usage, price Price) bool {
 		usage.Output > 0 && !reasoningTokens.present && ratesDiffer(reasoning, price.OutputUSD) {
 		return false
 	}
+	if usage.CacheWrite > 0 && !cache.short.present && !cache.long.present &&
+		(longCacheWrite || estimate.CacheWrite1h > 0) && !price.sameCacheWriteLifetimeRates() {
+		return false
+	}
 
 	return (images.present || estimate.Images == 0 || !rateMayCharge(price.ImageUSD)) &&
 		(data["audio_ms"] != nil || estimate.AudioMS == 0 || !rateMayCharge(price.AudioSecondUSD)) &&
 		(data["video_ms"] != nil || estimate.VideoMS == 0 || !rateMayCharge(price.VideoSecondUSD))
+}
+
+// If the request could use long writes and the report omits the split, the
+// admission rates must give the same price for every possible lifetime.
+func (p Price) sameCacheWriteLifetimeRates() bool {
+	ordinary, known := p.writeRate(noCacheLifetime)
+	short, knownShort := p.writeRate(fiveMinutes)
+	long, knownLong := p.writeRate(oneHour)
+	return known && knownShort && knownLong && short.Cmp(long) == 0 && ordinary.Cmp(long) == 0
 }
 
 type responseCacheQuantities struct {
