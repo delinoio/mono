@@ -10,6 +10,23 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func TestDecodeJSONLRejectsInvalidLines(t *testing.T) {
+	const first = `{"sequence":"1","inputAccepted":{"inputId":"prompt"}}` + "\n"
+	for _, tc := range []struct{ name, data string }{
+		{"malformed JSON", first + `{"sequence":"2","futureEvent":{"value":}}` + "\n"},
+		{"sequence gap", first + `{"sequence":"3","inputAccepted":{}}` + "\n"},
+		{"missing sequence", `{"futureEvent":{}}` + "\n"},
+		{"zero sequence", `{"sequence":"0","futureEvent":{}}` + "\n"},
+		{"missing newline", strings.TrimSuffix(first, "\n")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := DecodeJSONL([]byte(tc.data)); err != errEvent {
+				t.Fatalf("DecodeJSONL error = %v, want %v", err, errEvent)
+			}
+		})
+	}
+}
+
 func TestRestartDiff(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
