@@ -16,6 +16,9 @@ serde = { version = "1", features = ["derive"] }
 tauri = { version = "=3.0.0-alpha.7", default-features = false }
 tracing = "0.1"
 
+[dev-dependencies]
+tauri = { version = "=3.0.0-alpha.7", default-features = false, features = ["test"] }
+
 [[test]]
 # This binary also acts as the `byoa` command, so it has its own `main`.
 name = "connection"

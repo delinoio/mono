@@ -22,12 +22,12 @@ mod connection;
 mod find;
 mod policy;
 
-use connection::DispatchTask;
+use connection::{ChannelHandoff, Delivery};
 pub use connection::{CloseReason, Connections, Event, NotConnected, Owner};
 pub use policy::{Agent, Policy};
 use tauri::{
-    AppHandle, Manager, RunEvent, Runtime, State, Webview, WindowEvent, async_runtime,
-    ipc::Channel,
+    AppHandle, Manager, RunEvent, Runtime, State, Webview, WindowEvent,
+    ipc::{Channel, InvokeResponseBody, IpcResponse},
     plugin::{Builder, TauriPlugin},
     webview::PageLoadEvent,
 };
@@ -36,26 +36,38 @@ type PolicyFn<R> = dyn Fn(&AppHandle<R>) -> Policy + Send + Sync;
 
 struct PolicySource<R: Runtime>(Box<PolicyFn<R>>);
 
-// Keep the plugin's connections behind its event-loop close paths. Public
-// Rust Connections can also deliver arbitrary callbacks on worker threads.
-#[derive(Default)]
-struct PluginConnections(Connections);
+struct ChannelEvent {
+    body: InvokeResponseBody,
+    handoff: Option<ChannelHandoff>,
+}
 
-impl PluginConnections {
-    async fn close_on_main_thread(
-        &self,
-        webview: String,
-        id: u32,
-        schedule: impl FnOnce(DispatchTask) -> Result<(), NotConnected>,
-    ) -> Result<(), NotConnected> {
-        let connections = self.0.clone();
-        let (done, mut receipt) = async_runtime::channel(1);
-        schedule(Box::new(move || {
-            connections.close(&webview, id);
-            let _ = done.try_send(());
-        }))?;
-        receipt.recv().await.ok_or(NotConnected)
+impl IpcResponse for ChannelEvent {
+    fn body(self) -> tauri::Result<InvokeResponseBody> {
+        // The pinned Tauri version calls body inside Channel::send before it
+        // invokes the app interceptor or forwards the message. Release the
+        // handoff here so an interceptor can request or wait for closure.
+        drop(self.handoff);
+        Ok(self.body)
     }
+}
+
+fn send_channel_event(
+    channel: &Channel<ChannelEvent>,
+    delivery: &Delivery,
+    event: Event,
+) -> tauri::Result<()> {
+    let terminal = matches!(event, Event::Closed { .. });
+    // Serialize before admission so close never waits on payload size.
+    let body = event.body()?;
+    let handoff = if terminal {
+        None
+    } else {
+        let Some(handoff) = delivery.begin_channel_send() else {
+            return Ok(());
+        };
+        Some(handoff)
+    };
+    channel.send(ChannelEvent { body, handoff })
 }
 
 /// Returns the plugin. `policy` runs for each new connection, so it can return
@@ -67,28 +79,25 @@ pub fn init<R: Runtime>(
     Builder::new("byoa")
         .invoke_handler(tauri::generate_handler![connect, send, close])
         .setup(|app, _api| {
-            app.manage(PluginConnections::default());
+            app.manage(Connections::default());
             app.manage(PolicySource(Box::new(policy)));
             Ok(())
         })
         .on_page_load(|webview, payload| {
             // The scripts of the earlier page cannot close their connections.
             if matches!(payload.event(), PageLoadEvent::Started) {
-                let connections = webview.state::<PluginConnections>().0.clone();
-                let label = webview.label().to_owned();
-                let _ = webview.app_handle().run_on_main_thread(move || {
-                    connections.close_webview(&label);
-                });
+                webview
+                    .state::<Connections>()
+                    .close_webview(webview.label());
             }
         })
-        // RunEvent is delivered by the runtime's main event loop.
         .on_event(|app, event| match event {
             RunEvent::WindowEvent {
                 label,
                 event: WindowEvent::Destroyed,
                 ..
-            } => app.state::<PluginConnections>().0.close_window(label),
-            RunEvent::Exit => app.state::<PluginConnections>().0.close_all(),
+            } => app.state::<Connections>().close_window(label),
+            RunEvent::Exit => app.state::<Connections>().close_all(),
             _ => {}
         })
         .build()
@@ -100,31 +109,19 @@ pub fn init<R: Runtime>(
 async fn connect<R: Runtime>(
     app: AppHandle<R>,
     webview: Webview<R>,
-    connections: State<'_, PluginConnections>,
+    connections: State<'_, Connections>,
     policy: State<'_, PolicySource<R>>,
-    events: Channel<Event>,
+    events: Channel<ChannelEvent>,
 ) -> Result<u32, CloseReason> {
     let owner = Owner {
         webview: webview.label().to_owned(),
         window: webview.window().label().to_owned(),
     };
-    let dispatcher = app.clone();
-    connections.0.connect_with_delivery(
+    connections.connect_with_delivery(
         owner,
         || (policy.0)(&app),
         move |delivery, event| {
-            let events = events.clone();
-            delivery.dispatch(
-                event,
-                |task| {
-                    // Check for closure on the main thread at Channel::send,
-                    // after the task leaves the event queue.
-                    let _ = dispatcher.run_on_main_thread(task);
-                },
-                move |event| {
-                    let _ = events.send(event);
-                },
-            );
+            let _ = send_channel_event(&events, delivery, event);
         },
     )
 }
@@ -132,25 +129,19 @@ async fn connect<R: Runtime>(
 #[tauri::command]
 async fn send<R: Runtime>(
     webview: Webview<R>,
-    connections: State<'_, PluginConnections>,
+    connections: State<'_, Connections>,
     connection: u32,
     line: String,
 ) -> Result<(), NotConnected> {
-    connections.0.send(webview.label(), connection, line)
+    connections.send(webview.label(), connection, line)
 }
 
 #[tauri::command]
 async fn close<R: Runtime>(
     webview: Webview<R>,
-    connections: State<'_, PluginConnections>,
+    connections: State<'_, Connections>,
     connection: u32,
 ) -> Result<(), NotConnected> {
-    connections
-        .close_on_main_thread(webview.label().to_owned(), connection, |task| {
-            webview
-                .app_handle()
-                .run_on_main_thread(task)
-                .map_err(|_| NotConnected)
-        })
-        .await
+    connections.close(webview.label(), connection);
+    Ok(())
 }

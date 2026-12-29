@@ -6,7 +6,7 @@ use std::{
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
@@ -73,14 +73,18 @@ pub struct Owner {
 
 struct Connection {
     owner: Owner,
-    lines: mpsc::Sender<String>,
+    lines: Option<mpsc::Sender<String>>,
     delivery: Arc<Delivery>,
 }
 
 impl Connection {
-    fn begin_close(&self) {
-        // Stop admitting lines before removal drops the stdin sender.
-        self.delivery.closing.store(true, Ordering::Release);
+    fn begin_close(&mut self) -> Arc<Delivery> {
+        {
+            let _handoff = self.delivery.channel.pending();
+            self.delivery.closing.store(true, Ordering::Release);
+        }
+        self.lines = None;
+        Arc::clone(&self.delivery)
     }
 }
 
@@ -89,23 +93,52 @@ impl State {
         // The map stays valid after a panic in another thread.
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    fn finish_close(&self, id: u32, delivery: &Arc<Delivery>) {
+        let channel = &delivery.channel;
+        // Close only waits for an admitted send to enter Tauri's body resolver.
+        // Keep the registry unlocked so another connection can close meanwhile.
+        drop(
+            channel
+                .entered
+                .wait_while(channel.pending(), |pending| *pending)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        let mut open = self.open();
+        if open
+            .get(&id)
+            .is_some_and(|connection| Arc::ptr_eq(&connection.delivery, delivery))
+        {
+            open.remove(&id);
+        }
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct Delivery {
     closing: AtomicBool,
-    channel_send: Mutex<ChannelSend>,
+    channel: Arc<ChannelEntry>,
 }
 
-pub(crate) type DispatchTask = Box<dyn FnOnce() + Send>;
-
 #[derive(Default)]
-enum ChannelSend {
-    #[default]
-    Idle,
-    Line {
-        terminal: Option<DispatchTask>,
-    },
+struct ChannelEntry {
+    pending: Mutex<bool>,
+    entered: Condvar,
+}
+
+impl ChannelEntry {
+    fn pending(&self) -> MutexGuard<'_, bool> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+pub(crate) struct ChannelHandoff(Arc<ChannelEntry>);
+
+impl Drop for ChannelHandoff {
+    fn drop(&mut self) {
+        *self.0.pending() = false;
+        self.0.entered.notify_all();
+    }
 }
 
 impl Delivery {
@@ -116,57 +149,15 @@ impl Delivery {
         }
     }
 
-    fn channel_send(&self) -> MutexGuard<'_, ChannelSend> {
-        self.channel_send
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(crate) fn dispatch(
-        self: &Arc<Self>,
-        event: Event,
-        schedule: impl FnOnce(DispatchTask),
-        emit: impl FnOnce(Event) + Send + 'static,
-    ) {
-        let delivery = Arc::clone(self);
-        if matches!(event, Event::Closed { .. }) {
-            schedule(Box::new(move || {
-                let mut send = delivery.channel_send();
-                if let ChannelSend::Line { terminal } = &mut *send {
-                    // A channel interceptor can reenter the event loop while
-                    // a line is being sent. Defer the terminal event to it.
-                    *terminal = Some(Box::new(move || emit(event)));
-                    return;
-                }
-                drop(send);
-                emit(event);
-            }));
-            return;
+    pub(crate) fn begin_channel_send(&self) -> Option<ChannelHandoff> {
+        let mut pending = self.channel.pending();
+        if self.closing.load(Ordering::Acquire) {
+            return None;
         }
-        let (finished, receipt) = mpsc::channel();
-        schedule(Box::new(move || {
-            // This check and the channel call run on the same event loop as
-            // Tauri close requests. No lock is held during the channel call.
-            if !delivery.closing.load(Ordering::Acquire) {
-                *delivery.channel_send() = ChannelSend::Line { terminal: None };
-                emit(event);
-                let send = std::mem::take(&mut *delivery.channel_send());
-                if let ChannelSend::Line {
-                    terminal: Some(terminal),
-                } = send
-                {
-                    terminal();
-                }
-            }
-            let _ = finished.send(());
-        }));
-        // Keep at most one line pending. Closing releases the supervisor to
-        // drain stdout even if the event loop no longer runs the queued task.
-        while !self.closing.load(Ordering::Acquire) {
-            if receipt.recv_timeout(POLL_INTERVAL) != Err(mpsc::RecvTimeoutError::Timeout) {
-                break;
-            }
-        }
+        // One supervisor owns all the sends for this connection.
+        debug_assert!(!*pending);
+        *pending = true;
+        Some(ChannelHandoff(Arc::clone(&self.channel)))
     }
 }
 
@@ -193,14 +184,14 @@ impl Connections {
         &self,
         owner: Owner,
         policy: impl FnOnce() -> Policy,
-        emit: impl Fn(&Arc<Delivery>, Event) + Send + 'static,
+        emit: impl Fn(&Delivery, Event) + Send + 'static,
     ) -> Result<u32, CloseReason> {
         let (lines, receiver) = mpsc::channel();
         let delivery = Arc::new(Delivery::default());
         let id = self.0.next.fetch_add(1, Ordering::Relaxed);
         let connection = Connection {
             owner,
-            lines,
+            lines: Some(lines),
             delivery: Arc::clone(&delivery),
         };
         self.0.open().insert(id, connection);
@@ -248,23 +239,25 @@ impl Connections {
             return Err(NotConnected);
         }
         let open = self.0.open();
-        let connection = open
+        let lines = open
             .get(&id)
             .filter(|connection| connection.owner.webview == webview)
+            .and_then(|connection| connection.lines.as_ref())
             .ok_or(NotConnected)?;
-        connection.lines.send(line).map_err(|_| NotConnected)
+        lines.send(line).map_err(|_| NotConnected)
     }
 
     /// Stops admitting output and requests stdin closure without waiting for
     /// callbacks. `byoa` then stops its runs and exits, and `Closed` follows.
     pub fn close(&self, webview: &str, id: u32) {
-        let mut open = self.0.open();
-        if let Some(connection) = open
-            .get(&id)
+        let delivery = self
+            .0
+            .open()
+            .get_mut(&id)
             .filter(|connection| connection.owner.webview == webview)
-        {
-            connection.begin_close();
-            open.remove(&id);
+            .map(Connection::begin_close);
+        if let Some(delivery) = delivery {
+            self.0.finish_close(id, &delivery);
         }
     }
 
@@ -285,13 +278,16 @@ impl Connections {
     }
 
     fn close_where(&self, matches: impl Fn(&Connection) -> bool) {
-        self.0.open().retain(|_, connection| {
-            if matches(connection) {
-                connection.begin_close();
-                return false;
-            }
-            true
-        });
+        let deliveries: Vec<_> = self
+            .0
+            .open()
+            .iter_mut()
+            .filter(|(_, connection)| matches(connection))
+            .map(|(&id, connection)| (id, connection.begin_close()))
+            .collect();
+        for (id, delivery) in deliveries {
+            self.0.finish_close(id, &delivery);
+        }
     }
 }
 
@@ -425,7 +421,24 @@ fn supervise(
 
 #[cfg(test)]
 mod tests {
+    use tauri::{
+        WebviewUrl, WebviewWindowBuilder,
+        ipc::{Channel, InvokeResponseBody, IpcResponse, JavaScriptChannelId},
+        test::{mock_builder, mock_context, noop_assets},
+    };
+
     use super::*;
+    use crate::{ChannelEvent, send_channel_event};
+
+    fn line(line: &str) -> Event {
+        Event::Line { line: line.into() }
+    }
+
+    fn closed() -> Event {
+        Event::Closed {
+            reason: CloseReason::Closed,
+        }
+    }
 
     fn register_delivery(connections: &Connections, id: u32, webview: &str) -> Arc<Delivery> {
         let delivery = Arc::new(Delivery::default());
@@ -437,11 +450,159 @@ mod tests {
                     webview: webview.into(),
                     window: "window".into(),
                 },
-                lines,
+                lines: Some(lines),
                 delivery: Arc::clone(&delivery),
             },
         );
         delivery
+    }
+
+    #[test]
+    fn tauri_interceptor_runs_off_the_application_thread() {
+        let connections = Connections::default();
+        let first = register_delivery(&connections, 0, "main");
+        let second = register_delivery(&connections, 1, "other");
+        let (entered, waiting) = mpsc::channel();
+        let (resume, application_work) = mpsc::channel();
+        let application_work = Mutex::new(application_work);
+        let (sent, events) = mpsc::channel();
+        let application = thread::current().id();
+        let reentrant = connections.clone();
+        let app = mock_builder()
+            .channel_interceptor(move |_, callback, index, body| {
+                assert_ne!(thread::current().id(), application);
+                let event: Event = body.clone().deserialize().unwrap();
+                if event == line("pause") {
+                    entered.send(()).unwrap();
+                    application_work
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(10))
+                        .unwrap();
+                } else if event == line("close from interceptor") {
+                    reentrant.close("other", 1);
+                }
+                sent.send((callback.0, index, event)).unwrap();
+                true
+            })
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let webview = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
+            .build()
+            .unwrap();
+        let first_channel = "__CHANNEL__:1"
+            .parse::<JavaScriptChannelId>()
+            .unwrap()
+            .channel_on(webview.as_ref().clone());
+        let second_channel = "__CHANNEL__:2"
+            .parse::<JavaScriptChannelId>()
+            .unwrap()
+            .channel_on(webview.as_ref().clone());
+        let first_worker = thread::spawn(move || {
+            send_channel_event(&first_channel, &first, line("pause")).unwrap();
+            send_channel_event(&first_channel, &first, line("late")).unwrap();
+            send_channel_event(&first_channel, &first, closed()).unwrap();
+        });
+        waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+        connections.close("main", 0);
+
+        let second_worker = thread::spawn(move || {
+            send_channel_event(&second_channel, &second, line("close from interceptor")).unwrap();
+            send_channel_event(&second_channel, &second, line("late")).unwrap();
+            send_channel_event(&second_channel, &second, closed()).unwrap();
+        });
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(5)).unwrap(),
+            (2, 0, line("close from interceptor"))
+        );
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(5)).unwrap(),
+            (2, 1, closed())
+        );
+        resume.send(()).unwrap();
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(5)).unwrap(),
+            (1, 0, line("pause"))
+        );
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(5)).unwrap(),
+            (1, 1, closed())
+        );
+        first_worker.join().unwrap();
+        second_worker.join().unwrap();
+        assert_eq!(events.try_recv(), Err(mpsc::TryRecvError::Empty));
+    }
+
+    #[test]
+    fn close_waits_for_an_admitted_send_to_enter_tauri() {
+        struct ObservedResponse {
+            event: ChannelEvent,
+            entered: Arc<AtomicBool>,
+        }
+
+        impl IpcResponse for ObservedResponse {
+            fn body(self) -> tauri::Result<InvokeResponseBody> {
+                self.entered.store(true, Ordering::Release);
+                self.event.body()
+            }
+        }
+
+        let connections = Connections::default();
+        let delivery = register_delivery(&connections, 0, "main");
+        let other = register_delivery(&connections, 1, "other");
+        let entered = Arc::new(AtomicBool::new(false));
+        let (claimed, ready) = mpsc::channel();
+        let (release, proceed) = mpsc::channel();
+        let (sent, events) = mpsc::channel();
+        let channel = Channel::new(move |body| {
+            sent.send(body.deserialize::<Event>()?).unwrap();
+            Ok(())
+        });
+        let sender = thread::spawn({
+            let delivery = Arc::clone(&delivery);
+            let entered = Arc::clone(&entered);
+            move || {
+                let body = line("admitted").body().unwrap();
+                let handoff = delivery.begin_channel_send().unwrap();
+                claimed.send(()).unwrap();
+                proceed.recv_timeout(Duration::from_secs(5)).unwrap();
+                channel
+                    .send(ObservedResponse {
+                        event: ChannelEvent {
+                            body,
+                            handoff: Some(handoff),
+                        },
+                        entered,
+                    })
+                    .unwrap();
+            }
+        });
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        let closers = [0, 1].map(|_| {
+            let connections = connections.clone();
+            let entered = Arc::clone(&entered);
+            thread::spawn(move || {
+                connections.close("main", 0);
+                assert!(entered.load(Ordering::Acquire));
+            })
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !delivery.closing.load(Ordering::Acquire) {
+            assert!(Instant::now() < deadline, "close did not stop admission");
+            thread::yield_now();
+        }
+        assert!(delivery.begin_channel_send().is_none());
+        connections.close("other", 1);
+        assert!(other.begin_channel_send().is_none());
+        release.send(()).unwrap();
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(5)).unwrap(),
+            line("admitted")
+        );
+        for closer in closers {
+            closer.join().unwrap();
+        }
+        sender.join().unwrap();
     }
 
     #[test]
@@ -452,193 +613,15 @@ mod tests {
         let (resume, admit) = mpsc::channel();
         let (sent, events) = mpsc::channel();
         let worker = thread::spawn(move || {
-            let line = Event::Line {
-                line: "buffered".into(),
-            };
             ready.send(()).unwrap();
             admit.recv_timeout(Duration::from_secs(5)).unwrap();
-            delivery.emit(line, |event| sent.send(event).unwrap());
+            delivery.emit(line("buffered"), |event| sent.send(event).unwrap());
         });
         buffered.recv_timeout(Duration::from_secs(5)).unwrap();
         connections.close("main", 0);
         resume.send(()).unwrap();
         worker.join().unwrap();
         assert_eq!(events.try_recv(), Err(mpsc::TryRecvError::Disconnected));
-    }
-
-    #[test]
-    fn tauri_close_replies_after_the_event_loop_orders_it_with_the_channel_send() {
-        use std::{
-            future::Future,
-            pin::pin,
-            task::{Context, Waker},
-        };
-
-        let connections = Connections::default();
-        let delivery = register_delivery(&connections, 0, "main");
-        let plugin = crate::PluginConnections(connections);
-        let (queued, tasks) = mpsc::channel();
-        let (before_send, entering_send) = mpsc::channel();
-        let (close_queued, close_pending) = mpsc::channel();
-        let (sent, events) = mpsc::channel();
-
-        let close_queue = queued.clone();
-        let closer = thread::spawn(move || {
-            entering_send.recv_timeout(Duration::from_secs(5)).unwrap();
-            let mut close = pin!(plugin.close_on_main_thread("main".into(), 0, |task| {
-                close_queue.send(task).unwrap();
-                Ok(())
-            }));
-            let mut context = Context::from_waker(Waker::noop());
-            assert!(close.as_mut().poll(&mut context).is_pending());
-            close_queued.send(()).unwrap();
-            tauri::async_runtime::block_on(close).unwrap();
-        });
-        let worker = thread::spawn(move || {
-            delivery.dispatch(
-                Event::Line {
-                    line: "first".into(),
-                },
-                |task| queued.send(task).unwrap(),
-                move |event| {
-                    // Pause the fake send after the plugin has admitted it.
-                    before_send.send(()).unwrap();
-                    close_pending.recv_timeout(Duration::from_secs(5)).unwrap();
-                    sent.send(event).unwrap();
-                },
-            );
-        });
-        let line = tasks.recv_timeout(Duration::from_secs(5)).unwrap();
-        line();
-        let close = tasks.recv_timeout(Duration::from_secs(5)).unwrap();
-        close();
-        closer.join().unwrap();
-        worker.join().unwrap();
-        assert_eq!(
-            events.into_iter().collect::<Vec<_>>(),
-            [Event::Line {
-                line: "first".into()
-            }]
-        );
-    }
-
-    #[test]
-    fn reentrant_terminal_dispatch_follows_an_admitted_channel_send() {
-        let connections = Connections::default();
-        let delivery = register_delivery(&connections, 0, "main");
-        let (queued, tasks) = mpsc::channel();
-        let tasks = Arc::new(Mutex::new(tasks));
-        let nested_tasks = Arc::clone(&tasks);
-        let (sent, events) = mpsc::channel();
-        let line = Event::Line {
-            line: "line".into(),
-        };
-        let closed = Event::Closed {
-            reason: CloseReason::Closed,
-        };
-        let first = line.clone();
-        let terminal = closed.clone();
-        let supervisor = thread::spawn(move || {
-            let sent_line = sent.clone();
-            delivery.dispatch(
-                first,
-                |task| queued.send(task).unwrap(),
-                move |event| {
-                    connections.close("main", 0);
-                    // Model an interceptor that runs a nested event loop.
-                    let finish = nested_tasks
-                        .lock()
-                        .unwrap()
-                        .recv_timeout(Duration::from_secs(5))
-                        .unwrap();
-                    finish();
-                    sent_line.send(event).unwrap();
-                },
-            );
-            delivery.dispatch(
-                terminal,
-                |task| queued.send(task).unwrap(),
-                move |event| sent.send(event).unwrap(),
-            );
-        });
-
-        let task = tasks
-            .lock()
-            .unwrap()
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap();
-        task();
-        supervisor.join().unwrap();
-        assert_eq!(events.into_iter().collect::<Vec<_>>(), [line, closed]);
-    }
-
-    #[test]
-    fn closes_a_queued_delivery_while_another_connection_is_in_its_callback() {
-        let connections = Connections::default();
-        let paused = register_delivery(&connections, 0, "paused");
-        let delivery = register_delivery(&connections, 1, "queued");
-        let (entered, ready) = mpsc::channel();
-        let (release, resume) = mpsc::channel();
-        let callback = thread::spawn(move || {
-            paused.emit(
-                Event::Line {
-                    line: "pause".into(),
-                },
-                |_| {
-                    entered.send(()).unwrap();
-                    resume.recv_timeout(Duration::from_secs(10)).unwrap();
-                },
-            );
-        });
-        ready.recv_timeout(Duration::from_secs(5)).unwrap();
-
-        let (queued, tasks) = mpsc::channel();
-        let (sent, events) = mpsc::channel();
-        let closed = Event::Closed {
-            reason: CloseReason::Closed,
-        };
-        let terminal = closed.clone();
-        let worker = thread::spawn(move || {
-            for event in [
-                Event::Line {
-                    line: "queued".into(),
-                },
-                terminal,
-            ] {
-                let sent = sent.clone();
-                delivery.dispatch(
-                    event,
-                    |task| queued.send(task).unwrap(),
-                    move |event| sent.send(event).unwrap(),
-                );
-            }
-        });
-
-        let line = tasks.recv_timeout(Duration::from_secs(5)).unwrap();
-        let plugin = crate::PluginConnections(connections);
-        let (queued_close, close_tasks) = mpsc::channel();
-        let (finished, done) = mpsc::channel();
-        let closer = thread::spawn(move || {
-            let result = tauri::async_runtime::block_on(plugin.close_on_main_thread(
-                "queued".into(),
-                1,
-                |task| queued_close.send(task).map_err(|_| NotConnected),
-            ));
-            let _ = finished.send(result);
-        });
-        let close = close_tasks.recv_timeout(Duration::from_secs(5)).unwrap();
-        close();
-        done.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
-        // The supervisor can move on while the dispatcher still holds the line
-        // and the other callback is still in flight.
-        let terminal = tasks.recv_timeout(Duration::from_secs(5)).unwrap();
-        line();
-        terminal();
-        worker.join().unwrap();
-        assert_eq!(events.into_iter().collect::<Vec<_>>(), [closed]);
-        closer.join().unwrap();
-        release.send(()).unwrap();
-        callback.join().unwrap();
     }
 
     #[test]
