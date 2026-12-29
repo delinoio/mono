@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -163,6 +164,122 @@ func TestSyncAndDownloadThroughTransferStatus(t *testing.T) {
 	var recovered transferResult
 	if text, isErr := h.call("sync", map[string]any{"session_id": id}, &recovered); isErr || recovered.Sync == nil {
 		t.Fatalf("sync after a failed transfer = %q %+v, want a completed sync", text, recovered)
+	}
+}
+
+func TestSyncAdmissionWithConcurrentCallsAndUnavailableCredentials(t *testing.T) {
+	needPOSIX(t)
+	repo := newTransferRepo(t)
+	if err := os.WriteFile(filepath.Join(repo, "main.c"), []byte("int main(){}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	setupReady := make(chan struct{}, 2)
+	setupGate, releaseSetup := context.WithCancel(ctx)
+	defer releaseSetup()
+	workerGate, releaseWorker := context.WithCancel(t.Context())
+	defer releaseWorker()
+	var holdSetup, credentialsUnavailable atomic.Bool
+	var unavailableSetups atomic.Int32
+	transport := toolDeadlineTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == sandrunv1connect.DevSessionServiceGetDevSessionProcedure {
+			select {
+			case <-workerGate.Done():
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			}
+		}
+		return http.DefaultTransport.RoundTrip(req)
+	})
+	var h *harness
+	h = newHarness(t, Config{WorkDir: repo, Client: func(ctx context.Context) (*sandrun.Client, error) {
+		if credentialsUnavailable.Load() {
+			unavailableSetups.Add(1)
+			return nil, errors.New("credentials unavailable")
+		}
+		if holdSetup.Load() {
+			setupReady <- struct{}{}
+			select {
+			case <-setupGate.Done():
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return sandrun.New(sandrun.Options{BaseURL: h.srv.URL, APIKey: h.srv.APIKey,
+			HTTPClient: &http.Client{Transport: transport}})
+	}})
+	id := h.running()
+	otherID := h.running()
+
+	// Hold both calls at client setup so they reach registration as contenders.
+	type outcome struct {
+		result transferResult
+		err    error
+	}
+	results := make(chan outcome, 2)
+	holdSetup.Store(true)
+	for _, force := range []bool{false, true} {
+		go func() {
+			_, result, err := withToolDeadline(MaxWait, h.server.sync)(ctx, nil, syncArgs{
+				SessionID: id, Force: force, WaitSeconds: new(0),
+			})
+			results <- outcome{result: result, err: err}
+		}()
+	}
+	for range 2 {
+		select {
+		case <-setupReady:
+		case <-ctx.Done():
+			t.Fatal("both sync calls did not reach client setup")
+		}
+	}
+	holdSetup.Store(false)
+	releaseSetup()
+	var active transferResult
+	var rejected error
+	for range 2 {
+		select {
+		case got := <-results:
+			if got.err != nil {
+				rejected = got.err
+			} else if active.TransferID != "" {
+				t.Fatalf("both syncs started: %+v and %+v", active, got.result)
+			} else {
+				active = got.result
+			}
+		case <-ctx.Done():
+			t.Fatal("the competing sync calls did not return")
+		}
+	}
+	if !active.Running || active.TransferID == "" || rejected == nil ||
+		!strings.HasPrefix(rejected.Error(), "failed_precondition:") || !strings.Contains(rejected.Error(), active.TransferID) {
+		t.Fatalf("competing sync calls = %+v and %v, want one running sync and a rejection with its ID", active, rejected)
+	}
+
+	credentialsUnavailable.Store(true)
+	if msg, isErr := h.callContext(ctx, "sync", map[string]any{"session_id": id, "force": true}, nil); !isErr ||
+		!strings.HasPrefix(msg, "failed_precondition:") || !strings.Contains(msg, active.TransferID) || !strings.Contains(msg, "transfer_status") {
+		t.Fatalf("duplicate sync with unavailable credentials = %q, want failed_precondition with transfer %s", msg, active.TransferID)
+	}
+	if got := unavailableSetups.Load(); got != 0 {
+		t.Fatalf("duplicate sync tried %d credential lookups", got)
+	}
+	if msg, isErr := h.callContext(ctx, "sync", map[string]any{"session_id": otherID}, nil); !isErr || !strings.HasPrefix(msg, "unauthenticated:") {
+		t.Fatalf("new sync with unavailable credentials = %q, want unauthenticated", msg)
+	}
+	args := map[string]any{"transfer_id": active.TransferID, "wait_seconds": 0}
+	var status transferResult
+	if msg, isErr := h.callContext(ctx, "transfer_status", args, &status); isErr || !status.Running {
+		t.Fatalf("active sync status with unavailable credentials = %q %+v, want running", msg, status)
+	}
+	releaseWorker()
+	delete(args, "wait_seconds")
+	if msg, isErr := h.callContext(ctx, "transfer_status", args, &status); isErr || status.Sync == nil {
+		t.Fatalf("finished sync status with unavailable credentials = %q %+v, want a completed sync", msg, status)
+	}
+	if msg, isErr := h.callContext(ctx, "sync", map[string]any{"session_id": id}, nil); !isErr || !strings.HasPrefix(msg, "unauthenticated:") {
+		t.Fatalf("sync after completion with unavailable credentials = %q, want unauthenticated", msg)
 	}
 }
 

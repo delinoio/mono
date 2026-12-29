@@ -106,6 +106,18 @@ func (t *transfer) onProgress(p sandrun.TransferProgress) {
 	t.mu.Unlock()
 }
 
+// checkTransferAdmission reports whether a transfer can start. The caller holds s.mu.
+func (s *Server) checkTransferAdmission(syncSessionID string) error {
+	if s.closed || s.ctx.Err() != nil {
+		// Shutdown cancels the context before it closes admission.
+		return context.Canceled
+	}
+	if activeID := s.activeSyncs[syncSessionID]; activeID != "" {
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("this MCP server is already syncing this dev session. Use transfer_status with transfer_id %s", activeID))
+	}
+	return nil
+}
+
 func (s *Server) startTransfer(kind, syncSessionID string, run func(ctx context.Context, t *transfer)) (*transfer, error) {
 	id, err := uuidv7.NewString()
 	if err != nil {
@@ -113,14 +125,9 @@ func (s *Server) startTransfer(kind, syncSessionID string, run func(ctx context.
 	}
 	t := &transfer{id: id, kind: kind, syncSessionID: syncSessionID, done: make(chan struct{})}
 	s.mu.Lock()
-	if s.closed || s.ctx.Err() != nil {
+	if err := s.checkTransferAdmission(syncSessionID); err != nil {
 		s.mu.Unlock()
-		// Shutdown cancels the context before it closes admission.
-		return nil, context.Canceled
-	}
-	if activeID := s.activeSyncs[syncSessionID]; activeID != "" {
-		s.mu.Unlock()
-		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("this MCP server is already syncing this dev session. Use transfer_status with transfer_id %s", activeID))
+		return nil, err
 	}
 	if syncSessionID != "" {
 		s.activeSyncs[syncSessionID] = id
@@ -224,6 +231,20 @@ func (s *Server) sync(ctx context.Context, _ *mcp.CallToolRequest, in syncArgs) 
 	if err != nil {
 		return nil, transferResult{}, err
 	}
+	// The API accepts UUIDs in either case and validates malformed IDs.
+	var syncSessionID string
+	if sessionID, err := uuidv7.Parse(in.SessionID); err == nil {
+		syncSessionID = sessionID.String()
+	}
+	// Like transfer_status for a known ID, this lookup uses the local registry
+	// even when credentials are unavailable. startTransfer checks again under
+	// the same lock because another sync can start during client setup.
+	s.mu.Lock()
+	err = s.checkTransferAdmission(syncSessionID)
+	s.mu.Unlock()
+	if err != nil {
+		return nil, transferResult{}, toolError(err)
+	}
 	c, err := s.client(ctx)
 	if err != nil {
 		return nil, transferResult{}, err
@@ -234,11 +255,6 @@ func (s *Server) sync(ctx context.Context, _ *mcp.CallToolRequest, in syncArgs) 
 	}
 	wait = remainingWait(ctx, wait)
 	dir := syncpath.FromWorkDir(s.cfg.WorkDir, in.LocalPath)
-	// The API accepts UUIDs in either case and validates malformed IDs.
-	var syncSessionID string
-	if sessionID, err := uuidv7.Parse(in.SessionID); err == nil {
-		syncSessionID = sessionID.String()
-	}
 	t, err := s.startTransfer("sync", syncSessionID, func(tctx context.Context, t *transfer) {
 		res, err := c.Sync(tctx, sandrun.SyncParams{OrganizationID: s.cfg.OrganizationID, DevSessionID: in.SessionID, LocalDir: dir, Force: in.Force, Progress: t.onProgress})
 		t.mu.Lock()
