@@ -7,15 +7,15 @@ import (
 	"math"
 )
 
-// ParseResponseReport keeps a valid provider charge even when its token
-// breakdown is unusable. In that case the charge is known and token usage
-// remains incomplete.
+// ParseResponseReport reads an already verified terminal Responses object. A
+// valid provider charge can be used when its token breakdown is incomplete.
 func ParseResponseReport(body []byte) (Usage, bool) {
-	if usage, ok := parseUsage(body, true); ok {
+	data := verifiedResponseUsage(body)
+	if usage, ok := parseUsage(data, true); ok {
 		return usage, true
 	}
 	var charge json.Number
-	if err := json.Unmarshal(usageFields(usageObject(body))["cost"], &charge); err != nil {
+	if err := json.Unmarshal(data["cost"], &charge); err != nil {
 		return Usage{}, false
 	}
 	if _, ok := amount(charge.String()); !ok {
@@ -24,26 +24,25 @@ func ParseResponseReport(body []byte) (Usage, bool) {
 	return Usage{ChargeUSD: charge.String(), Incomplete: true}, true
 }
 
+func verifiedResponseUsage(body []byte) object {
+	var response object
+	if json.Unmarshal(body, &response) != nil {
+		return nil
+	}
+	return usageFields(response)
+}
+
 // CoversResponseUsage checks whether a final background response reports the
 // quantities needed to price it. Call after ParseResponseReport verifies the usage values.
 // An explicit provider charge is authoritative and needs no rate-card coverage.
 func CoversResponseUsage(body []byte, usage, estimate Usage, schedule Price, shortCacheWrite, longCacheWrite bool) bool {
-	data := usageFields(usageObject(body))
+	data := verifiedResponseUsage(body)
 	input := responseCount(data["prompt_tokens"], data["input_tokens"], data["promptTokenCount"])
 	output := responseCount(data["completion_tokens"], data["output_tokens"], data["candidatesTokenCount"])
 	total := responseCount(data["total_tokens"], data["totalTokenCount"])
 	if input.inconsistent || output.inconsistent || !total.agreesWith(usage.Tokens()) {
 		return false
 	}
-	price := schedule.At(usage.Input)
-	cached := fallback(price.CachedUSD, price.InputUSD)
-	write := fallback(price.CacheWriteUSD, price.InputUSD)
-	reasoning := fallback(price.ReasoningUSD, price.OutputUSD)
-	if !input.present && (len(schedule.Tiers) > 0 || rateMayCharge(price.InputUSD) || rateMayCharge(cached) || rateMayCharge(write)) ||
-		!output.present && (rateMayCharge(price.OutputUSD) || rateMayCharge(reasoning)) {
-		return false
-	}
-
 	outputDetails := data.nested("output_tokens_details")
 	completionDetails := data.nested("completion_tokens_details")
 	cache := responseCacheCounts(data)
@@ -60,8 +59,11 @@ func CoversResponseUsage(body []byte, usage, estimate Usage, schedule Price, sho
 	// can also count cache usage beside the input, making the reported input a
 	// lower bound. A matching total rules out additional usage of that kind.
 	split := cache.readsOutside || cache.writesOutside
-	missingSeparateReads := !total.present && split && !cache.reads.present
-	missingSeparateWrites := !total.present && (split || shortCacheWrite) && !cache.writes.present
+	unknownInput := !input.present
+	missingSeparateReads := !cache.reads.present && (unknownInput || !total.present && split)
+	missingSeparateWrites := !cache.writes.present && (unknownInput || !total.present && (split || shortCacheWrite))
+	maxInput := int64(math.MaxInt64) - usage.Output
+	moreInput := usage.Input < maxInput && (unknownInput || missingSeparateReads || missingSeparateWrites)
 	coversRates := func(rates Price) bool {
 		cached := fallback(rates.CachedUSD, rates.InputUSD)
 		write := fallback(rates.CacheWriteUSD, rates.InputUSD)
@@ -69,38 +71,32 @@ func CoversResponseUsage(body []byte, usage, estimate Usage, schedule Price, sho
 		needsWriteCount := ratesDiffer(write, rates.InputUSD) ||
 			shortCacheWrite && rates.cacheWriteRateDiffersFromInput(fiveMinutes) ||
 			longCacheWrite && rates.cacheWriteRateDiffersFromInput(oneHour)
-		return !(usage.Input > usage.CacheWrite && !cache.reads.present && ratesDiffer(cached, rates.InputUSD) ||
+		return !(moreInput && (unknownInput && rateMayCharge(rates.InputUSD) || !rates.separateCacheIsFree(missingSeparateReads, missingSeparateWrites, longCacheWrite)) ||
+			!output.present && (rateMayCharge(rates.OutputUSD) || rateMayCharge(reasoning)) ||
+			usage.Input > usage.CacheWrite && !cache.reads.present && ratesDiffer(cached, rates.InputUSD) ||
 			usage.Input > usage.Cached && !cache.writes.present && needsWriteCount ||
 			usage.Output > 0 && !reasoningTokens.present && ratesDiffer(reasoning, rates.OutputUSD) ||
-			usage.CacheWrite > 0 && !cache.short.present && !cache.long.present && longCacheWrite && !rates.sameCacheWriteLifetimeRates())
+			usage.CacheWrite > 0 && !cache.short.present && !cache.long.present && longCacheWrite && !rates.sameCacheWriteLifetimeRates() ||
+			!images.present && estimate.Images > 0 && rateMayCharge(rates.ImageUSD) ||
+			data["audio_ms"] == nil && estimate.AudioMS > 0 && rateMayCharge(rates.AudioSecondUSD) ||
+			data["video_ms"] == nil && estimate.VideoMS > 0 && rateMayCharge(rates.VideoSecondUSD))
 	}
-	if !coversRates(price) || (missingSeparateReads || missingSeparateWrites) &&
-		!schedule.coversUnreportedSeparateCache(usage, price, missingSeparateReads, missingSeparateWrites, longCacheWrite, coversRates) {
+	current := schedule.At(usage.Input)
+	charge, known := Cost(usage, current)
+	if !known || !coversRates(current) {
 		return false
 	}
-
-	return (images.present || estimate.Images == 0 || !rateMayCharge(price.ImageUSD)) &&
-		(data["audio_ms"] != nil || estimate.AudioMS == 0 || !rateMayCharge(price.AudioSecondUSD)) &&
-		(data["video_ms"] != nil || estimate.VideoMS == 0 || !rateMayCharge(price.VideoSecondUSD))
-}
-
-// Missing separate counts can only be ignored if every reachable tier gives
-// those tokens a zero rate and still charges the same amount for known usage.
-func (p Price) coversUnreportedSeparateCache(u Usage, current Price, reads, writes, long bool, coversRates func(Price) bool) bool {
-	maxInput := int64(math.MaxInt64) - u.Output
-	if u.Input == maxInput {
+	if !moreInput {
 		return true
 	}
-	charge, known := Cost(u, current)
-	if !known || !current.separateCacheIsFree(reads, writes, long) {
-		return false
-	}
-	for _, tier := range p.Tiers {
-		if tier.AboveInput < u.Input || tier.AboveInput >= maxInput {
+	// Unreported input can change the effective tier. Every reachable tier
+	// must give the same charge and account for every omitted quantity.
+	for _, tier := range schedule.Tiers {
+		if tier.AboveInput < usage.Input || tier.AboveInput >= maxInput {
 			continue
 		}
-		rates := p.At(tier.AboveInput + 1)
-		if cost, ok := Cost(u, rates); !ok || cost != charge || !rates.separateCacheIsFree(reads, writes, long) || !coversRates(rates) {
+		rates := schedule.At(tier.AboveInput + 1)
+		if cost, ok := Cost(usage, rates); !ok || cost != charge || !coversRates(rates) {
 			return false
 		}
 	}

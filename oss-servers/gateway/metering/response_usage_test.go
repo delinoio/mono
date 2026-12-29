@@ -22,7 +22,7 @@ func TestBackgroundResponseUsageCoverage(t *testing.T) {
 		{"omitted cache writes", `"input_tokens":7,"output_tokens":0`, Price{InputUSD: "1", CacheWriteUSD: "2", OutputUSD: "2"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body := []byte(`{"response":{"usage":{` + tc.fields + `}}}`)
+			body := []byte(`{"usage":{` + tc.fields + `}}`)
 			usage, ok := ParseResponseReport(body)
 			if !ok {
 				t.Fatal("usage parser rejected the fixture")
@@ -31,6 +31,14 @@ func TestBackgroundResponseUsageCoverage(t *testing.T) {
 				t.Errorf("coverage = %t, want %t", got, tc.covered)
 			}
 		})
+	}
+}
+
+func TestBackgroundResponseVerifiedUsageObject(t *testing.T) {
+	body := []byte(`{"usage":{"input_tokens":7,"output_tokens":11,"cost":"0.000029"},"message":{"role":"assistant"},"response":{"status":"completed"}}`)
+	usage, ok := ParseResponseReport(body)
+	if !ok || usage.Input != 7 || usage.Output != 11 || usage.ChargeUSD != "0.000029" {
+		t.Errorf("verified object usage=%+v, parsed=%t", usage, ok)
 	}
 }
 
@@ -171,6 +179,33 @@ func TestBackgroundResponseSeparateCacheCoverage(t *testing.T) {
 		{"matching total rules out separate writes", reads + `,"total_tokens":21`, expensiveOutput, true},
 		{"explicit zero rules out separate writes", reads + `,"cache_creation_input_tokens":0`, expensiveOutput, true},
 		{"omitted separate reads can also change the tier", `"input_tokens":7,"output_tokens":14,"cache_creation_input_tokens":0`, expensiveOutput, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"usage":{` + tc.counts + `}}`)
+			u, ok := ParseResponseReport(body)
+			if got := ok && CoversResponseUsage(body, u, Usage{}, tc.price, false, false); got != tc.covered {
+				t.Errorf("coverage = %t, want %t (parsed=%t)", got, tc.covered, ok)
+			}
+		})
+	}
+}
+
+func TestBackgroundResponseMissingOutputCoverage(t *testing.T) {
+	free := Price{InputUSD: "0", OutputUSD: "0", CacheWriteUSD: "0"}
+	tiered := free
+	tiered.Tiers = []PriceTier{{AboveInput: 8, OutputUSD: "3"}}
+	const split = `"input_tokens":0,"cache_read_input_tokens":7`
+	for _, tc := range []struct {
+		name, counts string
+		price        Price
+		covered      bool
+	}{
+		{"output is free in all reachable tiers", split, free, true},
+		{"output becomes billable when input tier changes", split, tiered, false},
+		{"explicit zero output stays zero across tiers", split + `,"output_tokens":0`, tiered, true},
+		{"explicit zero input prevents a tier change", `"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0`, tiered, true},
+		{"omitted input can change the output tier", `"images":0`, tiered, false},
+		{"known input above threshold requires output", `"input_tokens":9`, tiered, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := []byte(`{"usage":{` + tc.counts + `}}`)

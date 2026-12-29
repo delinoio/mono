@@ -21,7 +21,7 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 		"interrupted read", "lost read", "idempotency", "zero media", "omitted media", "lost create", "over budget",
 		"interrupted stream", "completed stream", "lost after stream report", "provisional stream usage", "stream report omits media", "usage on create",
 		"lost after retrieval report", "lost after cancellation report", "reports during active stream",
-		"interim create report", "interim retrieval report", "interim cancellation report", "ambiguous retrieval report",
+		"interim create report", "interim retrieval report", "interim cancellation report", "ambiguous retrieval report", "inconsistent retrieval event status",
 		"terminal omits output", "terminal omits input", "terminal total differs", "terminal explicit zero", "terminal reported charge",
 		"overlapping incomplete report", "terminal omits reasoning", "conflicting cache writes", "conflicting cache writes with charge",
 		"conflicting cache lifetimes", "equivalent included cache writes",
@@ -130,6 +130,10 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 					}
 					if !finalReport.Load() {
 						switch scenario {
+						case "inconsistent retrieval event status":
+							w.Header().Set("Content-Type", "text/event-stream")
+							io.WriteString(w, "event: response.completed\ndata: "+`{"type":"response.completed","response":`+interim+"}\n\n")
+							return
 						case "terminal omits input":
 							io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"output_tokens":11,"total_tokens":18}}`)
 							return
@@ -140,7 +144,7 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 							io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"output_tokens":0,"total_tokens":7}}`)
 							return
 						case "terminal reported charge":
-							io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"output_tokens":null,"total_tokens":18,"cost":"0.000029"}}`)
+							io.WriteString(w, `{"id":"resp_job","status":"completed","message":{"role":"assistant"},"usage":{"input_tokens":7,"output_tokens":null,"total_tokens":18,"cost":"0.000029"}}`)
 							return
 						case "overlapping incomplete report":
 							io.WriteString(w, missingOutput)
@@ -469,7 +473,7 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 				if read.Code != http.StatusOK {
 					t.Fatalf("report status %d: %s", read.Code, read.Body)
 				}
-			case "terminal omits output", "terminal omits input", "terminal total differs", "terminal omits reasoning", "conflicting cache writes", "conflicting cache lifetimes":
+			case "terminal omits output", "terminal omits input", "terminal total differs", "terminal omits reasoning", "conflicting cache writes", "conflicting cache lifetimes", "inconsistent retrieval event status":
 				if scenario != "terminal omits output" {
 					call(http.MethodGet, path, "", "", http.StatusOK)
 				}

@@ -311,6 +311,9 @@ func (s *stateRewriter) list(g Grant, q Request, account string, data map[string
 }
 
 func (s *stateRewriter) responseItem(g Grant, q Request, account string, data map[string]any, now time.Time, final bool) error {
+	if q.kind == Response && final && !matchesResponseID(data["response_id"], data["id"]) {
+		return ErrUnavailable
+	}
 	if id := data["id"]; final && q.CreatesDeferredResponse() && (id == nil || id == "") {
 		// The create can report usage without granting a handle.
 		return s.references(g, q, account, data, now)
@@ -318,58 +321,116 @@ func (s *stateRewriter) responseItem(g Grant, q Request, account string, data ma
 	return s.item(g, q, account, data, now)
 }
 
-func (s *stateRewriter) rewrite(g Grant, q Request, account string, body []byte, now time.Time) ([]byte, error) {
+func terminalResponseStatus(status any) responseStatus {
+	switch status {
+	case string(responseCompleted):
+		return responseCompleted
+	case string(responseIncomplete):
+		return responseIncomplete
+	case string(responseCancelled):
+		return responseCancelled
+	case string(responseFailed):
+		return responseFailed
+	}
+	return ""
+}
+
+func matchesResponseEvent(name, kind string) bool {
+	return name == "" || name == "message" || name == kind
+}
+
+func matchesResponseStatus(data map[string]any, status responseStatus) bool {
+	reported, present := data["status"]
+	return !present || reported == string(status)
+}
+
+func matchesResponseID(id, expected any) bool {
+	if id == nil || id == "" {
+		return true
+	}
+	value, ok := id.(string)
+	return ok && expected == value
+}
+
+// Response events normally wrap the response object. Some compatible create
+// streams put terminal fields directly on the event. In both cases only the
+// object checked by responseItem can report usage.
+func (s *stateRewriter) responseEvent(g Grant, q Request, account string, data map[string]any, event string, now time.Time) (map[string]any, error) {
+	kind, _ := data["type"].(string)
+	var status responseStatus
+	if name, ok := strings.CutPrefix(kind, "response."); ok {
+		status = terminalResponseStatus(name)
+	}
+	obj, nested := data["response"].(map[string]any)
+	if !nested {
+		if !q.CreatesDeferredResponse() || data["response"] != nil || status == "" {
+			return nil, s.references(g, q, account, data, now)
+		}
+		obj = data
+	}
+	final := status != "" && matchesResponseEvent(event, kind) && matchesResponseStatus(obj, status) && matchesResponseStatus(data, status)
+	if !nested && !final {
+		return nil, s.references(g, q, account, data, now)
+	}
+	if status != "" && nested {
+		for _, field := range []string{"id", "response_id"} {
+			if !matchesResponseID(data[field], obj["id"]) {
+				return nil, ErrUnavailable
+			}
+		}
+	}
+	if err := s.responseItem(g, q, account, obj, now, final); err != nil {
+		return nil, err
+	}
+	if nested {
+		if status != "" && data["id"] != nil && data["id"] != "" {
+			data["id"] = obj["id"]
+		}
+		delete(data, "response")
+		err := s.references(g, q, account, data, now)
+		data["response"] = obj
+		if err != nil {
+			return nil, err
+		}
+	}
+	if final {
+		return obj, nil
+	}
+	return nil, nil
+}
+
+func (s *stateRewriter) rewrite(g Grant, q Request, account string, body []byte, event string, now time.Time) ([]byte, error) {
 	data, err := decode(body)
 	if err != nil {
 		return nil, err
 	}
-	reportsUsage := q.ReportsResponseUsage() || q.CreatesDeferredResponse()
-	var final bool
+	var report map[string]any
 	switch {
 	case q.method == http.MethodGet && q.id == "" && (q.kind == File || q.kind == Batch):
 		err = s.list(g, q, account, data, now)
 	case q.kind == Response && strings.HasSuffix(q.Path, "/input_items"):
 		err = s.references(g, q, account, data, now)
 	case q.kind == Response && data["type"] != nil:
-		// Stream events carry the same response in multiple frames. Keep its ID
-		// stable through completion, including partial output events.
-		obj, ok := data["response"].(map[string]any)
-		statusSource := data
-		if ok {
-			statusSource = obj
-		}
-		status, hasStatus := statusSource["status"]
-		switch data["type"] {
-		case "response.completed":
-			final = !hasStatus || status == string(responseCompleted)
-		case "response.incomplete":
-			final = !hasStatus || status == string(responseIncomplete)
-		}
-		if ok {
-			err = s.responseItem(g, q, account, obj, now, final)
-			delete(data, "response")
-		}
-		if err == nil {
-			err = s.references(g, q, account, data, now)
-		}
-		if ok {
-			data["response"] = obj
-		} else if !q.CreatesDeferredResponse() || data["response"] != nil {
-			final = false
-		}
+		report, err = s.responseEvent(g, q, account, data, event, now)
 	default:
-		status, _ := data["status"].(string)
-		switch responseStatus(status) {
-		case responseCompleted, responseIncomplete, responseCancelled, responseFailed:
-			final = true
-		}
+		status := terminalResponseStatus(data["status"])
+		final := status != "" && matchesResponseEvent(event, "response."+string(status))
 		err = s.responseItem(g, q, account, data, now, final)
+		if final {
+			report = data
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
-	if reportsUsage && final {
-		s.finalReports = append(s.finalReports, body)
+	if report != nil && (q.ReportsResponseUsage() || q.CreatesDeferredResponse()) {
+		if object, hasObject := report["object"]; !hasObject || object == "response" {
+			verified, err := json.Marshal(report)
+			if err != nil {
+				return nil, err
+			}
+			s.finalReports = append(s.finalReports, verified)
+		}
 	}
 	return json.Marshal(data)
 }
@@ -418,14 +479,17 @@ func (s *State) Response(g Grant, q *Request, account string, body []byte, now t
 	var rewritten []byte
 	var err error
 	if q.kind != Response || bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
-		rewritten, err = rewriter.rewrite(g, *q, account, body, now)
+		rewritten, err = rewriter.rewrite(g, *q, account, body, "", now)
 		if err == nil {
 			q.deferred = rewriter.deferred
 		}
 	} else {
 		rewritten, err = rewriter.rewriteStream(g, *q, account, body, now)
 	}
-	q.finalReports = rewriter.finalReports
+	q.finalReports = nil
+	if err == nil {
+		q.finalReports = rewriter.finalReports
+	}
 	if err == nil && rewriter.createdID != "" {
 		q.createdID = rewriter.createdID
 		q.deferred = q.deferred || q.background
@@ -464,18 +528,23 @@ func (s *stateRewriter) rewriteStream(g Grant, q Request, account string, body [
 func (s *stateRewriter) rewriteEvent(g Grant, q Request, account string, event [][]byte, now time.Time) ([][]byte, error) {
 	var data []int
 	var parts [][]byte
+	var eventName string
 	for i, raw := range event {
 		name, value, _ := bytes.Cut(bytes.TrimSuffix(raw, []byte("\r")), []byte(":"))
-		if bytes.Equal(name, []byte("data")) {
+		value = bytes.TrimPrefix(value, []byte(" "))
+		switch string(name) {
+		case "data":
 			data = append(data, i)
-			parts = append(parts, bytes.TrimPrefix(value, []byte(" ")))
+			parts = append(parts, value)
+		case "event":
+			eventName = string(value)
 		}
 	}
 	value := bytes.TrimSpace(bytes.Join(parts, []byte("\n")))
 	if len(value) == 0 || bytes.Equal(value, []byte("[DONE]")) {
 		return event, nil
 	}
-	payload, err := s.rewrite(g, q, account, value, now)
+	payload, err := s.rewrite(g, q, account, value, eventName, now)
 	if err != nil {
 		return nil, err
 	}

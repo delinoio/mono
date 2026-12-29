@@ -54,10 +54,6 @@ func usageFields(root object) object {
 // Parse reads a native usage summary, including the final summary in a
 // Responses stream. It deliberately never infers usage from response text.
 func Parse(body []byte) (Usage, bool) {
-	return parseUsage(body, false)
-}
-
-func parseUsage(body []byte, backgroundResponse bool) (Usage, bool) {
 	root := usageObject(body)
 	// Anthropic starts with provisional counts. Only a merged summary
 	// can account for subsequent cumulative output deltas.
@@ -69,6 +65,15 @@ func parseUsage(body []byte, backgroundResponse bool) (Usage, bool) {
 		root = nested
 	}
 	data := usageFields(root)
+	// A delta from Anthropic reports cumulative output but omits input. It
+	// cannot represent an entire request without the earlier start event.
+	if bytes.Equal(root["type"], []byte(`"message_delta"`)) && data["input_tokens"] == nil {
+		return Usage{}, false
+	}
+	return parseUsage(data, false)
+}
+
+func parseUsage(data object, backgroundResponse bool) (Usage, bool) {
 	if data == nil {
 		return Usage{}, false
 	}
@@ -102,9 +107,7 @@ func parseUsage(body []byte, backgroundResponse bool) (Usage, bool) {
 		u.ChargeUSD = n.String()
 		found = true
 	}
-	// A delta from Anthropic reports cumulative output but omits input. It
-	// cannot represent an entire request without the earlier start event.
-	if !found || bytes.Equal(root["type"], []byte(`"message_delta"`)) && data["input_tokens"] == nil {
+	if !found {
 		return Usage{}, false
 	}
 	inputDetails := data.nested("input_tokens_details")

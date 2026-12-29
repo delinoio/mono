@@ -44,6 +44,14 @@ func TestBackgroundResponseCacheEvidence(t *testing.T) {
 			complete: `{"input_tokens":0,"output_tokens":14,"cache_read_input_tokens":7,"cache_creation_input_tokens":6}`,
 			cost:     54,
 		},
+		{
+			name:     "missing output is billable in a reachable tier",
+			rates:    `"InputUSD":"0","OutputUSD":"0","CacheWriteUSD":"0","Tiers":[{"AboveInput":8,"OutputUSD":"0.000003"}]`,
+			input:    `"job"`,
+			partial:  `{"input_tokens":0,"cache_read_input_tokens":7}`,
+			complete: `{"input_tokens":0,"output_tokens":14,"cache_read_input_tokens":7,"cache_creation_input_tokens":6}`,
+			cost:     42,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

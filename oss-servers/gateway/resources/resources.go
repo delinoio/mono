@@ -531,7 +531,7 @@ func (q Request) CreatesDeferredResponse() bool {
 	return q.deferred || q.background && q.kind == Response && q.id == "" && q.method == http.MethodPost
 }
 
-// FinalResponseReports returns the accepted final response envelopes from the
+// FinalResponseReports returns the verified terminal response objects from the
 // latest Response call for a background create, retrieval or cancellation.
 func (q Request) FinalResponseReports() [][]byte { return q.finalReports }
 
