@@ -17,6 +17,7 @@ import (
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
+	"github.com/delinoio/mono/servers/internal/flyproxy"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/productaccess"
 )
@@ -60,10 +61,10 @@ func (s *server) handler() http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	}))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return flyproxy.WrapRemoteAddr(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "sandbox")
 		routes.ServeHTTP(w, r)
-	})
+	}))
 }
 
 func bearer(h http.Header) string {
