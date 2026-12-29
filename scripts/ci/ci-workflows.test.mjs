@@ -1100,6 +1100,88 @@ test("platform Go jobs split the full suite and propagate errors", (t) => {
   assert.equal(goTestRunner(job, agent)("other").status, 1);
 });
 
+test("platform Go vet checks the alternate architecture and propagates errors", (t) => {
+  if (spawnSync("bash", ["--version"]).error?.code === "ENOENT")
+    return t.skip("bash is not installed");
+  const job = validationJobs().get("go-platforms");
+  const step = job
+    .split(
+      "      - name: Vet the other build configurations of the host OS\n",
+    )[1]
+    .split("      - name:")[0];
+  const script = step.split("        run: |\n")[1];
+  const dir = mkdtempSync(join(tmpdir(), "platform-go-vet-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const summary = join(dir, "summary.md");
+
+  function run(os, nativeArch, failCgo = "") {
+    writeFileSync(summary, "");
+    const result = spawnSync(
+      "bash",
+      [
+        "-eo",
+        "pipefail",
+        "-c",
+        `
+        unset GOARCH CGO_ENABLED
+        go() {
+          case "$*" in
+            'env GOARCH') printf '%s\\n' "\${GOARCH:-$NATIVE_ARCH}" ;;
+            'vet ./...')
+              printf '%s/%s\\n' "\${GOARCH:-$NATIVE_ARCH}" "\${CGO_ENABLED-unset}"
+              if [[ "\${CGO_ENABLED-unset}" == "$FAIL_CGO" ]]; then return 42; fi
+              ;;
+            *) return 99 ;;
+          esac
+        }
+        ${script}`,
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          BASH_ENV: "",
+          RUNNER_OS: os,
+          GITHUB_STEP_SUMMARY: summary,
+          NATIVE_ARCH: nativeArch,
+          FAIL_CGO: failCgo,
+        },
+      },
+    );
+    if (result.error) throw result.error;
+    return { ...result, summary: readFileSync(summary, "utf8") };
+  }
+
+  for (const [nativeArch, alternateArch] of [
+    ["arm64", "amd64"],
+    ["amd64", "arm64"],
+  ]) {
+    const result = run("macOS", nativeArch);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, `${alternateArch}/1\n${alternateArch}/0\n`);
+    assert.equal(
+      result.summary,
+      `Other architecture vetted: ${alternateArch}\n`,
+    );
+  }
+
+  const firstFailure = run("macOS", "arm64", "1");
+  assert.equal(firstFailure.status, 42, firstFailure.stderr);
+  assert.equal(firstFailure.stdout, "amd64/1\n");
+  assert.equal(firstFailure.summary, "");
+
+  const secondFailure = run("macOS", "arm64", "0");
+  assert.equal(secondFailure.status, 42, secondFailure.stderr);
+  assert.equal(secondFailure.stdout, "amd64/1\namd64/0\n");
+  assert.equal(secondFailure.summary, "");
+
+  const windows = run("Windows", "amd64");
+  assert.equal(windows.status, 0, windows.stderr);
+  assert.equal(windows.stdout, "arm64/unset\n");
+  assert.equal(windows.summary, "Other architecture vetted: arm64\n");
+});
+
 // A Postgres-backed test skips, and the job stays green, when a job that runs
 // it does not set its database URL. The names come from the Go fixtures, so a
 // new service cannot be left out.

@@ -486,7 +486,7 @@ jobs:
               # The Virtualization.framework runtime has a cgo file for each
               # architecture and a fallback for builds without cgo.
               GOARCH="$other_arch" CGO_ENABLED=1 go vet ./...
-              CGO_ENABLED=0 go vet ./...
+              GOARCH="$other_arch" CGO_ENABLED=0 go vet ./...
               ;;
             Windows)
               GOARCH="$other_arch" go vet ./...
@@ -548,7 +548,7 @@ jobs:
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
             echo "Platform: $PLATFORM ($(go env GOOS)/$(go env GOARCH))"
             if [[ "$SHARD" != other ]]; then
-              echo 'Commands: go vet ./... on the host and the other architecture, plus the macOS build without cgo'
+              echo 'Commands: go vet ./... on the host and the other architecture (with and without cgo on the other macOS architecture)'
             fi
             echo "Shard: $SHARD. Commands: go list ./...; go test -count=1 for the selected packages without Postgres"
             echo "Result: $RESULT"
