@@ -62,6 +62,10 @@ Every user query filters by the authenticated subject. No workflow may supply a 
 
 Log RPC names, request IDs, statuses, worker failures and run IDs through the shared OpenTelemetry log bridge. If metric collection fails during an internal scrape, `GET /metrics` returns HTTP 500. The service logs exposition errors at error level through the same bridge. Keep bearer tokens, prompts, outputs, memory and database connection details out of logs.
 
+Include the Logto user ID in RPC logs after validating a user token, including when the token lacks the required scope. For each authentication rejection, log the API resource and one reason with the RPC name and request ID. Distinguish an unavailable signing key set from an unknown signing key. Keep the unavailable reason through the retry cooldown for uncached keys. Use a separate reason when the request ends while waiting for the key set. Omit machine subjects and unvalidated identities.
+
+Log the error type and PostgreSQL SQLSTATE when available for unexpected RPC failures. For runner profile lookup failures, log the failed step and its Connect code with the request ID. Omit request content and error messages from these records.
+
 ## Build and Test
 
 Run `pnpm --filter @servers/sandflow-api dev` to start development. Run `go test ./servers/sandflow-api/...` and `go vet ./servers/sandflow-api/...`. Archive tests use a local HTTP fixture and check recovery, owner isolation and delivery retries. Database integration tests use `SANDFLOW_TEST_DATABASE_URL` and isolated test databases. Build both executables with `pnpm --filter @servers/sandflow-api build`. For cross-language integration tests, also set `SANDFLOW_TEST_WORKER` to the absolute path of the worker binary. The Linux deployment build targets `x86_64-unknown-linux-musl` for the worker and includes its Rust notices.

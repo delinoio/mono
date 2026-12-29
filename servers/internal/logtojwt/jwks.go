@@ -30,9 +30,15 @@ const (
 )
 
 var (
-	errUnknownKeyID = errors.New("unknown key id")
-	errJWKSTooLarge = errors.New("jwks response too large")
+	errUnknownKeyID      = errors.New("unknown key id")
+	errKeySetUnavailable = &keySetLoadError{}
+	errJWKSTooLarge      = errors.New("jwks response too large")
 )
+
+type keySetLoadError struct{ cause error }
+
+func (e *keySetLoadError) Error() string { return "key set unavailable" }
+func (e *keySetLoadError) Unwrap() error { return e.cause }
 
 // fetchErrorKind is the stable classification that the JWKS fetch failure
 // record logs instead of the error text. Request errors carry the configured
@@ -132,8 +138,9 @@ func (v *Validator) key(ctx context.Context, kid string) (*jose.JSONWebKey, erro
 		return nil, err
 	}
 	if cooling && !v.fetching {
+		err := v.cooldownErrorLocked()
 		v.mu.Unlock()
-		return nil, errUnknownKeyID
+		return nil, err
 	}
 	result := v.refresh(ctx)
 	v.mu.Unlock()
@@ -166,6 +173,13 @@ func (v *Validator) coolingLocked(now time.Time) bool {
 	return !v.attemptedAt.IsZero() && now.Sub(v.attemptedAt) < minRefresh
 }
 
+func (v *Validator) cooldownErrorLocked() error {
+	if v.lastLoadFailed {
+		return errKeySetUnavailable
+	}
+	return errUnknownKeyID
+}
+
 func (v *Validator) findLocked(kid string) *jose.JSONWebKey {
 	for i := range v.keys.Keys {
 		key := &v.keys.Keys[i]
@@ -183,8 +197,9 @@ func (v *Validator) refresh(ctx context.Context) <-chan singleflight.Result {
 		// singleflight runs this function. Recheck the cooldown here.
 		now := v.cfg.Now()
 		if v.coolingLocked(now) {
+			err := v.cooldownErrorLocked()
 			v.mu.Unlock()
-			return nil, errUnknownKeyID
+			return nil, err
 		}
 		v.attemptedAt = now
 		v.fetching = true
@@ -196,9 +211,13 @@ func (v *Validator) refresh(ctx context.Context) <-chan singleflight.Result {
 			v.keys = keys
 			v.fetchedAt = v.cfg.Now()
 		}
+		v.lastLoadFailed = err != nil
 		v.fetching = false
 		v.mu.Unlock()
-		return nil, err
+		if err != nil {
+			return nil, &keySetLoadError{cause: err}
+		}
+		return nil, nil
 	})
 }
 
