@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readFileSync } from "node:fs";
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import { TransportCloseReason } from "@delino/byoa-protocol/transport";
 import {
@@ -562,6 +563,37 @@ describe("RunView", () => {
       optionId: "yes",
     });
     expect(document.activeElement).toBe(container.querySelector(".byoa-run"));
+  });
+
+  test("preserves the separation between requested access and the reason", async () => {
+    const byoa = new FakeByoa();
+    const { id } = await startRun(byoa);
+    const reason =
+      "Requested access: network, write /data with spaces\n\nSave the output.";
+    act(() =>
+      byoa.event(id, {
+        case: "permissionRequest",
+        value: {
+          permissionRequestId: "1",
+          toolCall: {
+            toolCallId: "permissions",
+            kind: ToolKind.OTHER,
+            title: "Use additional permissions",
+          },
+          reason,
+        },
+      }),
+    );
+    const description = screen.getByText(
+      "Requested access: network, write /data with spaces Save the output.",
+    );
+    expect(description.textContent).toBe(reason);
+    expect(description.matches(".byoa-permission-reason")).toBe(true);
+    // happy-dom does not apply the styles inside the byoa cascade layer.
+    const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+    const rule = css.match(/\.byoa-permission-reason\s*\{([^}]+)\}/)?.[1];
+    expect(rule).toContain("white-space: pre-wrap;");
+    expect(rule).toContain("overflow-wrap: anywhere;");
   });
 
   test("shows the complete action of a permission request", async () => {

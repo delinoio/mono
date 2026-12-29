@@ -405,6 +405,11 @@
     border-radius: 10px;
   }
 
+  .byoa-permission-reason {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
   .byoa-action {
     display: block;
     margin: 6px 0;

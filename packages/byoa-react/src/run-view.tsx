@@ -160,7 +160,9 @@ function PermissionCard({ permission }: { permission: PermissionView }) {
   return (
     <Run.Permission permission={permission} className="byoa-permission">
       <Run.PermissionTitle className="byoa-name" />
-      {permission.reason && <p className="byoa-hint">{permission.reason}</p>}
+      {permission.reason && (
+        <p className="byoa-hint byoa-permission-reason">{permission.reason}</p>
+      )}
       <code className="byoa-action">{title}</code>
       {call.workingDirectory && (
         <code className="byoa-path">{call.workingDirectory}</code>
