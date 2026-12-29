@@ -98,13 +98,13 @@ func anthropicToolIdentity(spelling string) string {
 
 var openAIWebSearchVersion = regexp.MustCompile(`^web_search(_preview)?_[0-9]{4}_[0-9]{2}_[0-9]{2}$`)
 
-// openAIToolIdentity recognizes the types of versioned OpenAI built-in tools
-// and returns their call identity. An empty result leaves other types alone.
+// openAIToolIdentity returns the call identity for supported OpenAI built-in
+// tool types and selectors. An empty result leaves other types alone.
 func openAIToolIdentity(spelling string) string {
 	switch spelling {
 	case "web_search", "web_search_preview":
 		return "web_search"
-	case "computer", "computer_use_preview":
+	case "computer", "computer_use", "computer_use_preview":
 		return "computer"
 	}
 	if openAIWebSearchVersion.MatchString(spelling) {
@@ -234,6 +234,18 @@ func (g *inspector) checkTools(obj map[string]any) error {
 			if key == "tool_choice" {
 				switch text(tool, "type") {
 				case "auto", "any", "none":
+					continue
+				case "allowed_tools":
+					// Responses carries the list directly. Chat Completions
+					// nests it under allowed_tools. The envelope walk checks
+					// the entries in both shapes.
+					choice := tool
+					if nested, ok := tool["allowed_tools"].(map[string]any); ok {
+						choice = nested
+					}
+					if _, ok := choice["tools"].([]any); !ok {
+						return ErrPayload
+					}
 					continue
 				case "tool":
 					if err := g.tool(text(tool, "name"), "function"); err != nil {
