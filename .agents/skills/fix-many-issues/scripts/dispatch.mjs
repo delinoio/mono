@@ -309,7 +309,6 @@ function budget(jobs, limits) {
     maxActiveIssues,
     maxUsd,
     usage,
-    reviewQuota = false,
     stopped = false,
   } = limits;
   const parked = { count: 0, diskGiB: 0 };
@@ -332,7 +331,6 @@ function budget(jobs, limits) {
   ).length;
   const reasons = [];
   if (stopped) reasons.push("stopped");
-  if (reviewQuota) reasons.push("reviewQuota");
   if (maxActiveIssues != null && activeIssues >= maxActiveIssues)
     reasons.push("maxActiveIssues");
   if (maxUsd != null) {
@@ -411,8 +409,7 @@ function issueIntake(
   for (const job of Object.values(jobs)) {
     if (job.state !== "waiting" || !activePrs(job)?.length) continue;
     const waits = currentWaits(job);
-    if (waits.has("ci") || waits.has("review") || waits.has("reviewQuota"))
-      backlog++;
+    if (waits.has("ci") || waits.has("review")) backlog++;
   }
   const pressure = Math.max(0, backlog - slots);
   const newIssues = current.reasons.length
@@ -693,10 +690,7 @@ function prepareRepairs(job, event) {
     );
     for (const url of urls) {
       const pr = activePrs(job)?.find((p) => p.url === url);
-      check(
-        pr?.signals?.state === "open" && pr.signals.codex !== "quota",
-        "Expected an open repair target without quota failure",
-      );
+      check(pr?.signals?.state === "open", "Expected an open repair target");
       const prior = job.repairs?.[url] ?? 0;
       check(prior < 10, "Repair limit reached");
       check(
@@ -1017,7 +1011,6 @@ function currentWaits(job) {
     (pr) => !["closed", "merged"].includes(pr.signals?.state),
   );
   for (const pr of open ?? []) {
-    if (pr.signals?.codex === "quota") reasons.add("reviewQuota");
     if (pr.signals?.ci === "pending" || pr.signals?.codspeed === "pending")
       reasons.add("ci");
     if (
@@ -1349,6 +1342,30 @@ function prStatus(jobs, url) {
   };
 }
 
+function activeJobs(jobs) {
+  return Object.values(jobs)
+    .filter((job) => !finished(job))
+    .map((job) => ({
+      key: job.key,
+      version: job.version,
+      state: job.state,
+      owner: job.owner,
+      tier: job.tier,
+      profile: job.profile,
+      ...(job.taskId && { taskId: job.taskId }),
+      ...(job.threadId && { threadId: job.threadId }),
+      ...(job.prs?.length && {
+        prs: job.prs.map((pr) => ({
+          url: pr.url,
+          head: pr.head,
+          ...(pr.hold && { hold: pr.hold }),
+          ...(job.repairs?.[pr.url] && { repairRounds: job.repairs[pr.url] }),
+        })),
+      }),
+      ...(job.note && { note: job.note }),
+    }));
+}
+
 export async function main(args) {
   const [command, run, input, machineId, probeInput] = args;
   if (command === "probe" && args.length === 1) return probe();
@@ -1358,7 +1375,7 @@ export async function main(args) {
     return dir;
   }
   const usage =
-    "Expected probe, start, (status|stats|dashboard|budget|stop) RUN or pr RUN URL... or sample RUN SNAPSHOT MACHINE [PROBE] or (limits|intake|capacity|report|plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
+    "Expected probe, start, (status|active|stats|dashboard|budget|stop) RUN or pr RUN URL... or sample RUN SNAPSHOT MACHINE [PROBE] or (limits|intake|capacity|report|plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
   check(run, usage);
   const file = join(run, "jobs.json");
   const controls = join(run, "limits.json");
@@ -1368,6 +1385,8 @@ export async function main(args) {
   if (command === "stats" && args.length === 2) return stats(read(file));
   if (command === "dashboard" && args.length === 2)
     return dashboard(read(file));
+  if (command === "active" && args.length === 2)
+    return activeJobs(read(file));
   if (command === "status" && args.length === 2) return read(file);
   if (command === "intake" && args.length === 3) {
     const jobs = read(file);

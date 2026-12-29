@@ -28,7 +28,7 @@ Only use `exceptional` when evidence supports 2 points on all four dimensions. R
 
 ## Resolve profiles before planning
 
-Check `orchestrator_capabilities` for each environment. Search by model ID if the shortlist is incomplete. Include in the machine's `profiles` only authorized, available targets that support child tasks, the required provider crossing and the exact option. Respect any narrower human selection. Keep the resolved provider instance IDs per environment in the private run directory. Outside T3, use only profiles the local worker runtime can select and verify.
+Check `orchestrator_capabilities` once per environment at startup. Search by model ID if the shortlist is incomplete. Include in the machine's `profiles` only authorized, available targets that support child tasks, the required provider crossing and the exact option. Respect any narrower human selection. Save the resolved provider instance IDs, models and options per environment in the private run directory (for example `$run/profiles.json`) and reuse that cache across subsequent launches; do not re-call `orchestrator_capabilities` before every delegation unless an environment joins, provider configuration changes or a launch reports an unavailable target. Outside T3, use only profiles the local worker runtime can select and verify.
 
 | Profile | Budget group | Model ID | Option |
 | --- | --- | --- | --- |
