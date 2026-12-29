@@ -53,19 +53,20 @@ const managerProtocol = `You are the read-only manager of one SandFlow workflow.
 Return exactly one JSON object, without code fences. To finish, return {"done":true,"output":...} and optionally "memory" containing a complete nonempty replacement Markdown document for future runs (64 KiB maximum). Otherwise return {"done":false,"steps":[{"kind":"agent","name":"Investigate","payload":{"prompt":"..."}}]}. Available kinds and payloads are agent {"prompt":"..."}, command {"command":["program","arg"]}, approval {"prompt":"..."}, event {"event":"..."}, sleep {"ms":1000}. All steps in a batch run independently. Use another turn for dependent steps. Optional "retries" is an integer 0 to 10, default 0. Only enable retries on an explicit request. A batch with commands or agents may require owner approval. Never claim work completed without evidence.
 `
 
+type managerEvidence struct {
+	Kind   Kind            `json:"kind"`
+	Name   string          `json:"name"`
+	Value  json.RawMessage `json:"result"`
+	Manual bool            `json:"owner_supplied,omitempty"`
+}
+
 // Bound the evidence in a manager prompt. The complete results remain
 // available in the step history, including when only a preview fits.
 func (r *Run) prompt() string {
-	type evidence struct {
-		Kind   Kind            `json:"kind"`
-		Name   string          `json:"name"`
-		Value  json.RawMessage `json:"result"`
-		Manual bool            `json:"owner_supplied,omitempty"`
-	}
-	var latest []evidence
+	var latest []managerEvidence
 	size := 0
-	all := make([]evidence, 0, len(r.Steps))
-	latestBatch := make([]evidence, 0, len(r.Steps))
+	all := make([]managerEvidence, 0, len(r.Steps))
+	latestBatch := make([]managerEvidence, 0, len(r.Steps))
 	seenBatch := false
 	for i := len(r.Steps) - 2; i >= 0; i-- {
 		s := &r.Steps[i]
@@ -79,11 +80,11 @@ func (r *Run) prompt() string {
 			continue
 		}
 		result := s.Result
-		fullItem := evidence{s.Kind, s.Name, result, s.latest().Manual}
+		fullItem := managerEvidence{s.Kind, s.Name, result, s.latest().Manual}
 		if len(result) > 16<<10 {
 			result, _ = json.Marshal(map[string]string{"preview": string(result[:16<<10]), "note": "Result truncated."})
 		}
-		item := evidence{s.Kind, s.Name, result, s.latest().Manual}
+		item := managerEvidence{s.Kind, s.Name, result, s.latest().Manual}
 		all = append(all, fullItem)
 		if !seenBatch {
 			latestBatch = append(latestBatch, fullItem)
@@ -98,15 +99,19 @@ func (r *Run) prompt() string {
 		// Preserve the old prompt exactly until its byte budget would hide a
 		// result from the latest batch. In the overflow case, reserve an equal
 		// preview share for every latest result before including older evidence.
-		perResult := 16 << 10
-		if len(latestBatch) > 0 {
-			perResult = (128 << 10) / len(latestBatch)
+		perResult := 4
+		base := make([]managerEvidence, 0, len(latestBatch))
+		for _, item := range latestBatch {
+			item.Value = json.RawMessage(`null`)
+			base = append(base, item)
+		}
+		if len(latestBatch) > 0 && evidenceBudgetSize(base) <= 128<<10 {
+			perResult += ((128 << 10) - evidenceBudgetSize(base)) / len(latestBatch)
 			if perResult > 16<<10 {
 				perResult = 16 << 10
 			}
 		}
 		latest = latest[:0]
-		used := 0
 		for _, item := range latestBatch {
 			preview, ok := boundedResult(item.Value, perResult)
 			if !ok {
@@ -114,25 +119,32 @@ func (r *Run) prompt() string {
 			}
 			item.Value = preview
 			latest = append(latest, item)
-			used += len(preview)
 		}
 		omittedEarlier := 0
 		if r.ManagerSessionID == "" {
 			older := all[len(latestBatch):]
 			included := 0
 			for _, item := range older {
-				remaining := (128 << 10) - used
-				limit := 16 << 10
-				if remaining < limit {
-					limit = remaining
+				base := append(append([]managerEvidence(nil), latest...), item)
+				base[len(base)-1].Value = json.RawMessage(`null`)
+				baseSize := evidenceBudgetSize(base)
+				if baseSize > 128<<10 {
+					break
+				}
+				limit := 4 + (128<<10 - baseSize)
+				if limit > 16<<10 {
+					limit = 16 << 10
 				}
 				preview, ok := boundedResult(item.Value, limit)
 				if !ok {
 					break
 				}
 				item.Value = preview
-				latest = append(latest, item)
-				used += len(preview)
+				candidate := append(append([]managerEvidence(nil), latest...), item)
+				if evidenceBudgetSize(candidate) > 128<<10 {
+					break
+				}
+				latest = candidate
 				included++
 			}
 			omittedEarlier = len(older) - included
@@ -150,11 +162,17 @@ func (r *Run) prompt() string {
 	return managerProtocol + string(context)
 }
 
+func evidenceBudgetSize(items []managerEvidence) int {
+	encoded, _ := json.Marshal(map[string]any{"latest_results_newest_first": items})
+	return len(encoded)
+}
+
 func boundedResult(result json.RawMessage, limit int) (json.RawMessage, bool) {
 	if len(result) == 0 {
 		result = json.RawMessage(`null`)
 	}
-	if len(result) <= limit {
+	encoded, err := json.Marshal(result)
+	if err == nil && len(encoded) <= limit {
 		return result, true
 	}
 	if limit < len(`{"preview":"","note":"Result truncated."}`) {

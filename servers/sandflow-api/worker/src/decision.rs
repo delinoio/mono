@@ -22,6 +22,33 @@ pub(crate) struct Operation {
     pub parent: usize,
 }
 
+#[derive(Clone, Serialize)]
+struct ManagerEvidence<'a> {
+    kind: Kind,
+    name: &'a str,
+    result: Json,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    owner_supplied: bool,
+}
+
+fn prompt_json_string(value: &Json) -> String {
+    value
+        .get()
+        .replace('&', "\\u0026")
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+
+pub(crate) fn prompt_json_size(value: &Json) -> usize {
+    prompt_json_string(value).len()
+}
+
+fn evidence_budget_size(items: &[ManagerEvidence<'_>]) -> usize {
+    prompt_json_size(&encode(json!({"latest_results_newest_first": items})))
+}
+
 fn text(s: &str) -> bool {
     !s.trim().is_empty() && !s.contains('\0')
 }
@@ -213,14 +240,6 @@ impl Run {
     }
 
     pub fn prompt(&self) -> String {
-        #[derive(Clone, Serialize)]
-        struct Evidence<'a> {
-            kind: Kind,
-            name: &'a str,
-            result: Json,
-            #[serde(skip_serializing_if = "std::ops::Not::not")]
-            owner_supplied: bool,
-        }
         let mut latest = vec![];
         let mut size = 0;
         let mut all = vec![];
@@ -235,7 +254,7 @@ impl Run {
                 continue;
             }
             let result = s.result.clone().unwrap_or_else(|| encode(()));
-            let full_item = Evidence {
+            let full_item = ManagerEvidence {
                 kind: s.kind,
                 name: &s.name,
                 result: result.clone(),
@@ -248,7 +267,7 @@ impl Run {
                     "note": "Result truncated."
                 }));
             }
-            let item = Evidence {
+            let item = ManagerEvidence {
                 kind: s.kind,
                 name: &s.name,
                 result: legacy_result.clone(),
@@ -265,16 +284,20 @@ impl Run {
         }
         let mut data = std::collections::BTreeMap::new();
         if latest.len() < all.len() {
-            let mut per_result = 16 << 10;
-            if !latest_batch.is_empty() {
-                per_result = ((128 << 10) / latest_batch.len()).min(16 << 10);
+            let mut base = latest_batch.clone();
+            for item in &mut base {
+                item.result = encode(());
             }
+            let base_size = evidence_budget_size(&base);
+            let mut per_result = 4usize;
+            if !latest_batch.is_empty() && base_size <= 128 << 10 {
+                per_result += ((128 << 10) - base_size) / latest_batch.len();
+            }
+            per_result = per_result.min(16 << 10);
             latest.clear();
-            let mut used = 0;
             for mut item in latest_batch.iter().cloned() {
                 item.result =
                     bounded_result(&item.result, per_result).unwrap_or_else(|| encode(()));
-                used += item.result.get().len();
                 latest.push(item);
             }
             let mut omitted_earlier = 0;
@@ -282,14 +305,25 @@ impl Run {
                 let older = &all[latest_batch.len()..];
                 let mut included = 0;
                 for mut item in older.iter().cloned() {
-                    let remaining = (128usize << 10).saturating_sub(used);
-                    let limit = remaining.min(16 << 10);
-                    let Some(result) = bounded_result(&item.result, limit) else {
+                    let result = item.result.clone();
+                    let mut base = latest.clone();
+                    item.result = encode(());
+                    base.push(item.clone());
+                    let base_size = evidence_budget_size(&base);
+                    if base_size > 128 << 10 {
+                        break;
+                    }
+                    let limit = (4 + (128 << 10) - base_size).min(16 << 10);
+                    let Some(result) = bounded_result(&result, limit) else {
                         break;
                     };
                     item.result = result;
-                    used += item.result.get().len();
-                    latest.push(item);
+                    let mut candidate = latest.clone();
+                    candidate.push(item);
+                    if evidence_budget_size(&candidate) > 128 << 10 {
+                        break;
+                    }
+                    latest = candidate;
                     included += 1;
                 }
                 omitted_earlier = older.len() - included;
@@ -311,19 +345,13 @@ impl Run {
             data.insert("input", self.input.clone());
         }
         // SandCrew matches prompts byte for byte, including Go HTML escaping.
-        let context = encode(data)
-            .get()
-            .replace('&', "\\u0026")
-            .replace('<', "\\u003c")
-            .replace('>', "\\u003e")
-            .replace('\u{2028}', "\\u2028")
-            .replace('\u{2029}', "\\u2029");
+        let context = prompt_json_string(&encode(data));
         format!("{}{context}", include_str!("manager.txt"))
     }
 }
 
 fn bounded_result(result: &Json, limit: usize) -> Option<Json> {
-    if result.get().len() <= limit {
+    if prompt_json_size(result) <= limit {
         return Some(result.clone());
     }
     if limit
@@ -343,12 +371,11 @@ fn bounded_result(result: &Json, limit: usize) -> Option<Json> {
             "preview": &raw[..end],
             "note": "Result truncated."
         }));
-        if preview.get().len() <= limit {
+        let size = prompt_json_size(&preview);
+        if size <= limit {
             return Some(preview);
         }
-        end = end
-            .saturating_sub(preview.get().len() - limit)
-            .saturating_sub(1);
+        end = end.saturating_sub(size - limit).saturating_sub(1);
     }
     None
 }

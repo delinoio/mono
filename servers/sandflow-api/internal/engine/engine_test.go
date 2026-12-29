@@ -372,7 +372,7 @@ func TestManagerPromptKeepsEveryLatestBatchResultWithinPreviewBudget(t *testing.
 	r.Steps = []Step{{Kind: KindManager, Attempts: []Attempt{{}}}}
 	for i := 0; i < 128; i++ {
 		r.Steps = append(r.Steps, Step{
-			Kind: KindAgent, Name: fmt.Sprintf("step-%03d", i),
+			Kind: KindAgent, Name: fmt.Sprintf("step-%03d-%s", i, strings.Repeat("a&<b", 60)),
 			Result: json.RawMessage(`"` + strings.Repeat("x", 20<<10) + `"`), Attempts: []Attempt{{}},
 		})
 	}
@@ -383,25 +383,20 @@ func TestManagerPromptKeepsEveryLatestBatchResultWithinPreviewBudget(t *testing.
 	if err := json.Unmarshal([]byte(prompt[strings.Index(prompt, "\n{")+1:]), &context); err != nil {
 		t.Fatal(err)
 	}
-	var results []struct {
-		Name   string          `json:"name"`
-		Result json.RawMessage `json:"result"`
-	}
+	var results []managerEvidence
 	if err := json.Unmarshal(context["latest_results_newest_first"], &results); err != nil {
 		t.Fatal(err)
 	}
 	if len(results) != 128 {
 		t.Fatalf("prompt included %d latest results, want all 128", len(results))
 	}
-	total := 0
 	for i, result := range results {
-		if result.Name != fmt.Sprintf("step-%03d", 127-i) {
+		if result.Name != fmt.Sprintf("step-%03d-%s", 127-i, strings.Repeat("a&<b", 60)) {
 			t.Fatalf("result %d has name %q", i, result.Name)
 		}
-		total += len(result.Result)
 	}
-	if total > 128<<10 {
-		t.Fatalf("preview payload used %d bytes, over 128 KiB", total)
+	if total := evidenceBudgetSize(results); total > 128<<10 {
+		t.Fatalf("serialized evidence used %d bytes, over 128 KiB", total)
 	}
 }
 

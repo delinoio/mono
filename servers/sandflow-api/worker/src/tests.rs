@@ -185,7 +185,7 @@ fn manager_prompt_keeps_every_latest_batch_result_within_preview_budget() {
     for i in 0..128 {
         run.steps.push(prompt_step(
             Kind::Agent,
-            format!("step-{i:03}"),
+            format!("step-{i:03}-{}", "a&<b".repeat(60)),
             &"x".repeat(20 << 10),
             now,
         ));
@@ -197,12 +197,17 @@ fn manager_prompt_keeps_every_latest_batch_result_within_preview_budget() {
         serde_json::from_str(prompt.strip_prefix(include_str!("manager.txt")).unwrap()).unwrap();
     let results = context["latest_results_newest_first"].as_array().unwrap();
     assert_eq!(results.len(), 128);
-    let mut total = 0;
     for (i, result) in results.iter().enumerate() {
-        assert_eq!(result["name"], format!("step-{:03}", 127 - i));
-        total += result["result"].to_string().len();
+        assert_eq!(
+            result["name"],
+            format!("step-{:03}-{}", 127 - i, "a&<b".repeat(60))
+        );
     }
-    assert!(total <= 128 << 10, "preview payload used {total} bytes");
+    let evidence = encode(json!({
+        "latest_results_newest_first": results
+    }));
+    let total = crate::decision::prompt_json_size(&evidence);
+    assert!(total <= 128 << 10, "serialized evidence used {total} bytes");
 }
 
 #[test]
