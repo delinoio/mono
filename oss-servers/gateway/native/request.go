@@ -162,7 +162,13 @@ func Parse(r *http.Request, body []byte) (Request, error) {
 	values.Del("key")
 	for name, v := range values {
 		switch name {
-		case "model", "alt", "prettyPrint", "after", "before", "limit", "order", "purpose", "starting_after", "stream", "include[]", "include", "variant", "index", "$alt", "output":
+		case "model", "prettyPrint", "after", "before", "limit", "order", "purpose", "starting_after", "stream", "include[]", "include", "variant", "index", "output":
+		case "alt", "$alt":
+			// Gemini model operations carry the alias in the path. Limit
+			// them to response formats the gateway can inspect and meter.
+			if gemini.MatchString(q.Path) && !slices.Contains([]string{"json", "json;enum-encoding=int", "sse"}, v[0]) {
+				return Request{}, ErrInvalid
+			}
 		case "beta":
 			// Anthropic SDKs mark beta calls of the Messages API with this
 			// parameter. Claude Code sends it on every call.

@@ -56,10 +56,24 @@ func Parse(body []byte) (Usage, bool) {
 	if data == nil {
 		data = root.nested("meta").nested("billed_units")
 	}
-	if data == nil {
+	// A delta from Anthropic reports cumulative output but omits input. It
+	// cannot represent an entire request without the earlier start event.
+	if data == nil || bytes.Equal(root["type"], []byte(`"message_delta"`)) && data["input_tokens"] == nil {
 		return Usage{}, false
 	}
+	return parseUsage(data)
+}
 
+// ParseGeminiUsage reads the usageMetadata object of a Gemini response.
+func ParseGeminiUsage(metadata []byte) (Usage, bool) {
+	var data object
+	if json.Unmarshal(metadata, &data) != nil {
+		return Usage{}, false
+	}
+	return parseUsage(data)
+}
+
+func parseUsage(data object) (Usage, bool) {
 	var invalid, found bool
 	count := func(obj object, names ...string) int64 {
 		for _, name := range names {
@@ -89,9 +103,7 @@ func Parse(body []byte) (Usage, bool) {
 		u.ChargeUSD = n.String()
 		found = true
 	}
-	// A delta from Anthropic reports cumulative output but omits input. It
-	// cannot represent an entire request without the earlier start event.
-	if !found || bytes.Equal(root["type"], []byte(`"message_delta"`)) && data["input_tokens"] == nil {
+	if !found {
 		return Usage{}, false
 	}
 	inputDetails := data.nested("input_tokens_details")

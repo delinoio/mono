@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/delinoio/mono/oss-servers/gateway/metering"
 )
 
 // A Step is one ordered Mock attempt. Chunks contain raw SSE events.
@@ -84,6 +86,9 @@ type Result struct {
 	First  time.Duration
 	Body   []byte
 	Header http.Header
+	// GeminiJSONUsage is the final usage from a completed Gemini JSON stream.
+	// Body still carries the relayed payload for response retention.
+	GeminiJSONUsage *metering.Usage
 }
 
 func Error(w http.ResponseWriter, r *http.Request, status int, code, requestID string, retryable bool) {
@@ -324,6 +329,9 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		}
 		reset(0)
 		res.First = elapsed()
+		if t.Mock == nil && strings.HasSuffix(q.Operation, ":streamGenerateContent") {
+			res.GeminiJSONUsage = geminiJSONStreamUsage(body)
+		}
 		if t.Filter != nil {
 			body, err = t.Filter(body)
 			if err != nil {
@@ -527,15 +535,18 @@ func keepalive(payload []byte) bool {
 	}
 }
 
-func streamFailure(data []byte) bool {
-	var frame struct {
-		Type  string          `json:"type"`
-		Error json.RawMessage `json:"error"`
-	}
-	if json.Unmarshal(data, &frame) != nil {
-		return false
-	}
+type streamError struct {
+	Type  string          `json:"type"`
+	Error json.RawMessage `json:"error"`
+}
+
+func (frame streamError) failed() bool {
 	return frame.Type == "error" || frame.Type == "response.failed" || frame.Error != nil && string(frame.Error) != "null"
+}
+
+func streamFailure(data []byte) bool {
+	var frame streamError
+	return json.Unmarshal(data, &frame) == nil && frame.failed()
 }
 
 // An event boundary alone cannot distinguish normal completion from a

@@ -345,6 +345,8 @@ Use exactly one inference credential. The same credential in more than one heade
 
 The matrix lists recognized paths. Use only verified upstream combinations. Delino Gateway checks top-level parameters and forwards supported native formats. It cannot translate arbitrary vendor fields. Unary responses are limited to 64 MiB, SSE events to 8 MiB and Realtime frames to 16 MiB. Protected SSE can buffer up to 8 MiB until the last fragment. Policies that require inspection block multipart, speech, content downloads and Realtime calls. Tool checks apply to Anthropic `mcp_tool_use` blocks as they do to other tool calls, with the tool type `mcp`. A policy with content rules also blocks audio output of other calls, because the gateway cannot examine audio. A policy with only tool checks keeps audio output. The gateway never executes a proposed tool. The executor must authorize every action independently.
 
+For Gemini, omit `alt` for the default JSON format or set `alt` or `$alt` to `json`, `json;enum-encoding=int` or `sse`. Other values return `invalid_request`. A Gemini JSON array stream has the 64 MiB response body limit.
+
 Files and video bytes stay with the provider. Keep the authorized workspace, key and upstream account available for later access. Expiry or deletion ends access. The gateway cannot restore originals. Listings filter one provider page at a time.
 
 ### Batches
@@ -416,6 +418,8 @@ The gateway does not forward these headers. A provider with a `SessionHeader`, o
 Use a unique `Idempotency-Key` for a logical request. Reusing it for a different payload causes a conflict. The default retention after completion is 24 hours across APIs. Pending or uncertain work can outlive that period. A repeated request can report status or an unavailable result if no permitted copy exists. Do not replay a disconnected stream or an ambiguous submission. A stream that closes before the final event of its API, including an image or audio stream, is uncertain. Check the original Request ID before deciding whether a new request is safe.
 
 A completed stream without a usage summary does not settle at the estimate. Unless the route is free, the request has `Unsettled` set to true and keeps its reservation until you [reconcile it](#incident-response). Chat completion clients must send `"stream_options": {"include_usage": true}`, because the gateway does not change the request. The gateway does not read usage from Realtime frames. A normally closed Realtime session on a priced route releases its concurrency slot and keeps its reservation until you reconcile the verified provider charge. A rejected client WebSocket upgrade releases its reservation and returns the upgrade error.
+
+A Gemini JSON array stream settles once from its last cumulative `usageMetadata` summary when the array is complete, has a finish or block reason at the end of generation and contains no error element. On a priced route, a successful HTTP response with unusable or missing array usage releases concurrency and leaves the reservation for reconciliation.
 
 Read `X-Request-ID`, `X-Delino-Gateway-Code`, `X-Delino-Gateway-Retryable` and any `Retry-After` on native errors. Automatic fallback stops after downstream commitment, including a stream comment. A keepalive does not restart the first-output timer.
 
