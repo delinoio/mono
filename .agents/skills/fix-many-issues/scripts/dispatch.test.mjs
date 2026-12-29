@@ -1457,6 +1457,7 @@ test("only acknowledged repairs consume each independent PR's allowance", async 
         ci: "pending",
       });
       assert.equal((await main(["status", dir]))[key].state, "waiting");
+      assert.equal((await main(["status", dir]))[key].note, wake.note);
       wake.version = waiting.version;
       assert.equal(await rounds("pr1"), 0);
       await assert.rejects(
@@ -1477,15 +1478,47 @@ test("only acknowledged repairs consume each independent PR's allowance", async 
     assert.deepEqual(launch[0].repairUrls, repairUrls);
     assert.equal(await rounds("pr1"), i);
     const result = { taskId: "task" + i, threadId: "worker" };
-    const ack = await send("ack", { key, version: launch[0].version, result });
+    let versionToAck = launch[0].version;
+    if (i === 0 || i === 1) {
+      const blocked = await record(
+        { ...launch[0], taskId: running.taskId },
+        "blocked",
+        { note: "delivery uncertain" },
+      );
+      if (i === 1) {
+        running = await record(blocked, "running", result);
+        assert.equal(await rounds("pr1"), i + 1);
+        continue;
+      }
+      await record(blocked, "ready", { note: "delivery failed" });
+      const retry = await send("next", {
+        machines,
+        candidates: [],
+        maxStarts: 1,
+      });
+      assert.deepEqual(retry.launch[0].repairUrls, repairUrls);
+      versionToAck = retry.launch[0].version;
+    }
+    const ack = await send("ack", { key, version: versionToAck, result });
     running = { ...ack, taskId: result.taskId };
     for (const url of repairUrls) assert.equal(await rounds(url), i + 1);
   }
   const current = (await main(["status", dir]))[key];
+  assert.equal(current.reassessments.pr1.round, 10);
   const parked = await record(current, "parked", {
     stopped: true,
     note: "transfer",
   });
+  await assert.rejects(
+    record(parked, "transfer", {
+      note: "verified",
+      destination: "b",
+      revision: "sha10",
+      recoverable: true,
+      repairUrls,
+    }),
+    /Repair limit/,
+  );
   await record(parked, "transfer", {
     note: "verified",
     destination: "b",
@@ -1598,4 +1631,45 @@ test("stop fences both delayed wake and resume", async (t) => {
   await main(["stop", dir]);
   for (const action of ["wake", "resume"])
     await assert.rejects(send(action, {}), /Run stopped/);
+});
+
+test("a transferred repair is sent and counted on its destination", async (t) => {
+  const { send, dir, record, plan } = await setup(t);
+  const [job] = (await plan([machine("a", 1)], [issue("A")])).launch;
+  const running = await record(job, "running", {
+    taskId: "source",
+    threadId: "source",
+  });
+  const pr = { url: "pr", head: "sha" };
+  const parked = await record(running, "parked", {
+    note: "offline",
+    stopped: true,
+    prs: [pr],
+  });
+  const { key, version } = await send("observe", {
+    key: job.key,
+    version: parked.version,
+    ...pr,
+    state: "open",
+    ci: "failed",
+  });
+  await record({ ...parked, version }, "transfer", {
+    note: "confirmed",
+    revision: "sha",
+    destination: "b",
+    recoverable: true,
+    repairUrls: ["pr"],
+  });
+  const { launch } = await send("next", {
+    machines: [machine("b", 1)],
+    candidates: [],
+    maxStarts: 1,
+  });
+  assert.deepEqual(launch[0].repairUrls, ["pr"]);
+  await send("ack", {
+    key,
+    version: launch[0].version,
+    result: { taskId: "dest", childThreadId: "dest" },
+  });
+  assert.equal((await main(["pr", dir, "pr"])).repairRounds, 1);
 });
