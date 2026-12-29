@@ -286,13 +286,13 @@ func (s *State) reserve(now time.Time) ([]turn, error) {
 			}
 			if s.Execution == (Execution{}) {
 				if err := s.blocked(now, v, "Connect an execution device and a model to continue.", now.Add(time.Hour)); err != nil {
-					return nil, err
+					return nil, &turnFailure{id: v.ID, cause: err}
 				}
 				continue
 			}
 			if s.ModelTurns >= s.Settings.DailyModelTurns || v.Operation == research && s.ResearchTurns >= s.Settings.DailyResearchTurns {
 				if err := s.blocked(now, v, "The daily turn limit has been reached.", now.UTC().Truncate(24*time.Hour).Add(24*time.Hour)); err != nil {
-					return nil, err
+					return nil, &turnFailure{id: v.ID, cause: err}
 				}
 				continue
 			}
