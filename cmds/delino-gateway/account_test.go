@@ -272,6 +272,20 @@ func TestReadBatch(t *testing.T) {
 	}
 }
 
+func TestReadBatchRejectsGatewayCredential(t *testing.T) {
+	const credential = "dgh_dummy"
+	input := keyInput{
+		args: accountOptions{own: true},
+		pool: "plans",
+		in:   strings.NewReader("go-1=sk-example\ngo-2=" + credential + "\n"),
+	}
+	accounts, err := input.batch(t.Context())
+	if accounts != nil || err == nil || !strings.Contains(err.Error(), "line 2 ") ||
+		!strings.Contains(err.Error(), "Nothing was saved") || strings.Contains(err.Error(), credential) {
+		t.Fatal("expected the whole batch to be rejected with a sanitized line error")
+	}
+}
+
 // callerFunc is a gateway that a test controls.
 type callerFunc func(ctx context.Context, action string) error
 

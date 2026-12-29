@@ -121,9 +121,9 @@ func (osProc) stat(name string) ([]byte, error) {
 const maxGroupScans = 16
 
 // othersAlive scans /proc for a process of the group other than the leader. A
-// zombie does not count: the retained leader is one, and a zombie member is
-// gone for the purpose of the cleanup. It answers true when /proc cannot be
-// read, which leaves the group to the SIGTERM and SIGKILL sequence.
+// zombie member with no remaining threads is gone for the purpose of the
+// cleanup. It answers true when /proc cannot be read, which leaves the group
+// to the SIGTERM and SIGKILL sequence.
 //
 // One pass over /proc is not atomic with fork: a member that ends after the
 // listing, and the listing does not hold its child, hides a live descendant.
@@ -209,15 +209,17 @@ func (b linuxBackend) scanGroup(history scanHistory) (alive, changed bool) {
 			// A member whose state cannot be read: keep the group.
 			return true, false
 		}
-		state, _, start, ok := parseProcStat(data)
+		stat, ok := parseProcStat(data)
 		if !ok {
 			// An unknown format: keep the group.
 			return true, false
 		}
-		if state != 'Z' && state != 'X' {
+		// The state describes the main thread, which can exit while other
+		// threads of the same process are still running.
+		if (stat.state != 'Z' && stat.state != 'X') || stat.threads > 1 {
 			return true, false
 		}
-		if zombie := (processIdentity{pid: pid, start: start}); !history.zombies[zombie] {
+		if zombie := (processIdentity{pid: pid, start: stat.start}); !history.zombies[zombie] {
 			history.zombies[zombie] = true
 			changed = true
 		}
@@ -226,29 +228,38 @@ func (b linuxBackend) scanGroup(history scanHistory) (alive, changed bool) {
 	return false, changed
 }
 
-// parseProcStat returns the state, the process group and the start time of a
-// /proc/<pid>/stat record: "pid (comm) state ppid pgrp ... starttime ...".
-// The command name can hold spaces and parentheses, so the fields start after
-// the last ")". The start time is field 22 of the record.
-func parseProcStat(data []byte) (state byte, pgrp int, start uint64, ok bool) {
+type procStat struct {
+	state   byte
+	pgrp    int
+	threads uint64
+	start   uint64
+}
+
+// parseProcStat reads a /proc/<pid>/stat record. The command name can hold
+// spaces and parentheses, so the fields start after the last ")".
+func parseProcStat(data []byte) (procStat, bool) {
 	end := bytes.LastIndexByte(data, ')')
 	if end < 0 {
-		return 0, 0, 0, false
+		return procStat{}, false
 	}
 	// fields[0] is field 3 of the record.
 	fields := bytes.Fields(data[end+1:])
 	if len(fields) < 20 || len(fields[0]) != 1 {
-		return 0, 0, 0, false
+		return procStat{}, false
 	}
 	pgrp, err := strconv.Atoi(string(fields[2]))
 	if err != nil {
-		return 0, 0, 0, false
+		return procStat{}, false
 	}
-	start, err = strconv.ParseUint(string(fields[19]), 10, 64)
+	threads, err := strconv.ParseUint(string(fields[17]), 10, 64) // num_threads, field 20
 	if err != nil {
-		return 0, 0, 0, false
+		return procStat{}, false
 	}
-	return fields[0][0], pgrp, start, true
+	start, err := strconv.ParseUint(string(fields[19]), 10, 64) // starttime, field 22
+	if err != nil {
+		return procStat{}, false
+	}
+	return procStat{state: fields[0][0], pgrp: pgrp, threads: threads, start: start}, true
 }
 
 func (b linuxBackend) release() { _ = b.cmd.Wait() }

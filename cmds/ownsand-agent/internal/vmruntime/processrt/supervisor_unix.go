@@ -13,7 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
-	"sync/atomic"
+	"sync"
 	"syscall"
 	"time"
 
@@ -47,7 +47,13 @@ func init() {
 	// particular, the guest must not inherit the supervisor's reply writer.
 	unix.CloseOnExec(controlFD)
 	unix.CloseOnExec(replyFD)
-	if err := superviseGuest(os.Args[2:], control, replies, defaultGuestCleanup()); err != nil {
+	cleanup := defaultGuestCleanup()
+	cleanup.reservation, cleanup.reservationWriter = inheritedSessionReservation()
+	initializeSupervisorCleanup(&cleanup)
+	if err := superviseGuest(os.Args[2:], control, replies, cleanup); err != nil {
+		if errors.Is(err, errGuestSessionIncomplete) {
+			os.Exit(2)
+		}
 		_ = json.NewEncoder(replies).Encode(supervisorReply{Error: err.Error()})
 		os.Exit(1)
 	}
@@ -80,13 +86,13 @@ func supervisorCleanedUp(state *os.ProcessState) bool {
 }
 
 // verifyHelperExit decides the verdict after a supervisor that did not clean
-// up. A known identity is verified in the process table (see
-// confirmHelperExit). Without one, only the kernel backstop on Linux shows
-// that the helper ended; macOS proves nothing and keeps the verdict
-// unconfirmed.
+// up. A known identity is verified in the process table. A reported PID
+// without its start time leaves cleanup unconfirmed. Linux's parent-death
+// signal is sufficient only for startup abandoned before any PID was
+// reported, when the agent has not sent the helper any execs.
 func verifyHelperExit(ctx context.Context, id identifiedProcess, check helperExitCheck) helperExit {
 	if !id.known() {
-		if supervisorDeathKillsHelper {
+		if id.pid == 0 && supervisorDeathKillsHelper {
 			return helperExitVerified
 		}
 		return helperExitUnconfirmed
@@ -94,11 +100,22 @@ func verifyHelperExit(ctx context.Context, id identifiedProcess, check helperExi
 	return confirmHelperExit(ctx, id, check)
 }
 
-// defaultHelperExitCheck verifies through the process table and kills through
-// the helper's session, the same cleanup the supervisor runs.
-func defaultHelperExitCheck() helperExitCheck {
-	cleanup := guestCleanup{budget: supervisorCleanupBudget, list: listProcesses}
-	return helperExitCheck{probe: probeProcess, kill: cleanup.killSession, poll: stopPoll}
+// defaultHelperExitCheck verifies through the process table and cleans up
+// the helper's session after an abnormal supervisor exit.
+func defaultHelperExitCheck(id identifiedProcess, reservation *os.File, keeper int, logger *slog.Logger) helperExitCheck {
+	cleanup := guestCleanup{list: listProcesses}
+	return helperExitCheck{
+		probe: probeProcess,
+		kill: func(ctx context.Context, _ int) error {
+			err := cleanup.recoverSession(ctx, id, reservation, keeper)
+			if err != nil {
+				logger.Warn("guest session cleanup after supervisor exit failed", "helper_pid", id.pid, "error", err)
+			}
+			return err
+		},
+		cleanExitedSession: supervisorDeathKillsHelper,
+		poll:               stopPoll,
+	}
 }
 
 // processStart returns the start time that identifies the process pid.
@@ -129,6 +146,22 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 		return helperProcess{}, neverStartedEnd(), err
 	}
 	defer replyWrite.Close()
+	sessionRead, sessionWrite, err := newSessionReservation()
+	if err != nil {
+		controlWrite.Close()
+		replyRead.Close()
+		return helperProcess{}, neverStartedEnd(), err
+	}
+	lifecycleSupervisor, lifecycleAgent, err := newSupervisorLifecycle()
+	if err != nil {
+		controlWrite.Close()
+		replyRead.Close()
+		if sessionRead != nil {
+			sessionRead.Close()
+			sessionWrite.Close()
+		}
+		return helperProcess{}, neverStartedEnd(), err
+	}
 
 	supervisor := exec.Command(self, append([]string{supervisorArg}, cmd.Args...)...)
 	supervisor.Dir, supervisor.Env = cmd.Dir, cmd.Env
@@ -141,6 +174,12 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 	// wait. Remove it when the helper can no longer outlive its supervisor.
 	supervisor.WaitDelay = supervisorWaitDelay
 	supervisor.ExtraFiles = []*os.File{controlRead, replyWrite}
+	if sessionRead != nil {
+		supervisor.ExtraFiles = append(supervisor.ExtraFiles, sessionRead, sessionWrite)
+	}
+	if lifecycleSupervisor != nil {
+		supervisor.ExtraFiles = append(supervisor.ExtraFiles, lifecycleSupervisor)
+	}
 	// Keep the supervisor out of both the agent's and helper's process
 	// groups. It must survive their signals long enough to reap the helper.
 	procgroup.Set(supervisor)
@@ -148,15 +187,38 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 		// No supervisor started, so no helper did.
 		controlWrite.Close()
 		replyRead.Close()
+		if sessionRead != nil {
+			sessionRead.Close()
+			sessionWrite.Close()
+		}
+		if lifecycleSupervisor != nil {
+			lifecycleSupervisor.Close()
+			lifecycleAgent.Close()
+		}
 		return helperProcess{}, neverStartedEnd(), err
 	}
 	// The agent retains only the control writer and reply reader. EOF on
 	// the control pipe then reports an agent exit, including SIGKILL.
 	controlRead.Close()
 	replyWrite.Close()
-	// observed is the supervisor's first reply, kept even when it arrives after
-	// the start was abandoned: it carries the identity of the helper.
-	var observed atomic.Pointer[supervisorReply]
+	if sessionRead != nil {
+		sessionRead.Close()
+	}
+	if lifecycleSupervisor != nil {
+		lifecycleSupervisor.Close()
+	}
+	cleaning := func() bool { return supervisorCleanupStarted(lifecycleAgent) }
+	killUnresponsive := func() {
+		if !cleaning() {
+			_ = supervisor.Process.Kill()
+		}
+	}
+	// Keep the supervisor's first reply even when startup was abandoned. The
+	// lock orders descriptor receipt and closure if startup readback races
+	// with the exit verdict.
+	var verdictMu sync.Mutex
+	var observed *supervisorReply
+	var verified bool
 	// supervisorExited ends when wait has reaped the supervisor.
 	supervisorExited := make(chan struct{})
 	// startupRead ends when the read of the first reply returned.
@@ -168,30 +230,49 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 		// way the runtime learns how the supervisor ended and what that proves
 		// about the helper; a killed supervisor leaves the helper's exit to be
 		// verified by its identity.
-		go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, func() { _ = supervisor.Process.Kill() }, supervisorExited, supervisorReapGrace)
+		go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, killUnresponsive, supervisorExited, supervisorReapGrace)
 	})
 	wait := func() {
 		_ = supervisor.Wait()
 		controlWrite.Close()
 		channel.closeReplies(replyRead, startupRead, supervisorWaitDelay)
+		if lifecycleAgent != nil {
+			lifecycleAgent.Close()
+		}
 		close(supervisorExited)
 	}
 	// verdict is the proof that the original helper exited, for the reaped
 	// supervisor. It needs the exit status of the supervisor, so call it after
 	// supervisorExited ended.
 	verdict := func(ctx context.Context) helperExit {
-		if supervisorCleanedUp(supervisor.ProcessState) {
+		verdictMu.Lock()
+		defer verdictMu.Unlock()
+		if verified {
 			return helperExitVerified
 		}
-		var id identifiedProcess
-		if reply := observed.Load(); reply != nil {
-			id = identifiedProcess{pid: reply.PID, start: reply.Start}
+		result := helperExitVerified
+		reply := observed
+		if !supervisorCleanedUp(supervisor.ProcessState) {
+			var id identifiedProcess
+			var keeper int
+			var keeperProcess *os.File
+			if reply != nil {
+				id, keeper = identifiedProcess{pid: reply.PID, start: reply.Start}, reply.KeeperPID
+				keeperProcess = reply.keeperProcess
+			}
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), supervisorCleanupBudget)
+			defer cancel()
+			result = verifyHelperExit(ctx, id, defaultHelperExitCheck(id, keeperProcess, keeper, logger))
+			if !result.proven() {
+				logger.Error("guest supervisor ended without confirmed cleanup", "supervisor_status", supervisor.ProcessState.String(), "helper_pid", id.pid, "helper_identity_known", id.known())
+			}
 		}
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), supervisorCleanupBudget)
-		defer cancel()
-		result := verifyHelperExit(ctx, id, defaultHelperExitCheck())
-		if result == helperExitUnconfirmed {
-			logger.Error("guest supervisor ended without proof that the guest helper exited", "supervisor_status", supervisor.ProcessState.String(), "helper_pid", id.pid, "helper_identity_known", id.known())
+		verified = result.proven()
+		if verified && sessionWrite != nil {
+			sessionWrite.Close()
+			if reply != nil && reply.keeperProcess != nil {
+				reply.keeperProcess.Close()
+			}
 		}
 		return result
 	}
@@ -212,9 +293,15 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 	// settled returns the end of a start that failed after the supervisor
 	// started and is already over, for the caller to decide at once.
 	settled := func() helperEnd {
-		ready := make(chan helperExit, 1)
-		ready <- <-done
-		return helperEnd{done: ready, reconfirm: end.reconfirm}
+		select {
+		case verdict := <-done:
+			ready := make(chan helperExit, 1)
+			ready <- verdict
+			return helperEnd{done: ready, reconfirm: end.reconfirm}
+		case <-time.After(stopTimeout):
+			// Linux may still own the helper while verification is retried.
+			return end
+		}
 	}
 
 	ready, err := awaitSupervisorReply(ctx, supervisorStartTimeout, func() (supervisorReply, error) {
@@ -222,7 +309,15 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 		defer close(startupRead)
 		err := channel.decoder.Decode(&reply)
 		if err == nil && reply.PID > 0 {
-			observed.Store(&reply)
+			verdictMu.Lock()
+			defer verdictMu.Unlock()
+			if verified {
+				return reply, errHelperExited
+			}
+			if reply.KeeperPID > 0 {
+				reply.keeperProcess, err = receiveSessionKeeper(sessionWrite)
+			}
+			observed = &reply
 		}
 		return reply, err
 	})
@@ -233,7 +328,7 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 			// supervisor kill the helper, and SIGKILL covers a stuck one.
 			// The exit of the supervisor ends the blocked decode. The caller
 			// keeps the sandbox until end.done shows proof.
-			go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, func() { _ = supervisor.Process.Kill() }, supervisorExited, supervisorReapGrace)
+			go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, killUnresponsive, supervisorExited, supervisorReapGrace)
 			return helperProcess{}, end, err
 		}
 		controlWrite.Close()
@@ -247,8 +342,26 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 		}
 		return helperProcess{}, end, fmt.Errorf("guest supervisor startup: %s", ready.Error)
 	}
+	if supervisorDeathKillsHelper {
+		if ready.Start == "" {
+			controlWrite.Close()
+			return helperProcess{}, settled(), errors.New("guest supervisor did not report the helper start time")
+		}
+		if err := checkSessionReservation(ready.keeperProcess); err != nil {
+			controlWrite.Close()
+			return helperProcess{}, settled(), fmt.Errorf("guest supervisor did not establish a session reservation: %w", err)
+		}
+	}
 
 	helper := helperProcess{pid: ready.PID, identity: identifiedProcess{pid: ready.PID, start: ready.Start}, signal: channel.signal}
+	if ready.KeeperPID > 0 {
+		helper.supervisorCleaning = cleaning
+		helper.shutdownSupervisor = func() { _ = controlWrite.Close() }
+		helper.excludeProcess = func(p process) bool {
+			return p.pid == ready.KeeperPID && checkSessionReservation(ready.keeperProcess) == nil
+		}
+		configureWorkerOwnership(&helper, ready)
+	}
 	if runtime.GOOS == "linux" {
 		// A Linux pause stops the helper alone before its group; see
 		// vm.signalHelper. macOS has no such deadlock.
@@ -278,7 +391,21 @@ type guestWatch interface {
 	close()
 }
 
-func superviseGuest(args []string, control, replies *os.File, cleanup guestCleanup) error {
+var errGuestSessionIncomplete = errors.New("guest session cleanup is incomplete")
+
+// Keep the unreaped helper across attempts. Reaping it on an incomplete
+// attempt would discard the session identity if the keeper also died.
+func retryGuestSessionCleanup(ctx context.Context, budget time.Duration, attempt func(context.Context) error, retry func() bool) error {
+	err := attempt(ctx)
+	for err != nil && retry() {
+		attemptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
+		err = attempt(attemptCtx)
+		cancel()
+	}
+	return err
+}
+
+func superviseGuest(args []string, control, replies *os.File, cleanup guestCleanup) (result error) {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	// The helper leads a session of its own, and so also a process group of
@@ -287,16 +414,26 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 	// the helper exited and their parent links are gone; see killSession.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	configureGuestHelper(cmd)
-	if err := cmd.Start(); err != nil {
+	keeper, err := launchGuestWithReservation(cmd, cleanup.reservation)
+	if err != nil {
 		return err
 	}
-	exited := false
+	if keeper > 0 {
+		reservationWriter := cleanup.reservationWriter
+		cleanup.list = filterProcesses(cleanup.list, func(p process) bool {
+			return p.pid == keeper && checkReservationEndpoint(reservationWriter) == nil
+		})
+	}
+	var exited, reported bool
+	stopReaper := cleanup.startOrphanReaper(cmd.Process.Pid)
 	defer func() {
+		notifySupervisorCleanup(cleanup.lifecycle)
+		stopReaper()
 		ctx, cancel := context.WithTimeout(context.Background(), cleanup.budget)
 		defer cancel()
 		var workerErr error
 		if !exited {
-			workerErr = cleanup.killWorkers(ctx, cmd.Process.Pid)
+			workerErr = cleanup.killWorkers(ctx, cmd.Process.Pid, keeper > 0)
 			// SIGKILL also ends a paused helper. Keep the child PID reserved
 			// until all signals to its process group have finished.
 			_ = procgroup.Signal(cmd.Process, syscall.SIGKILL)
@@ -306,10 +443,30 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 		// so its PID, which names its session, cannot be reused.
 		sessionCtx, cancelSession := cleanup.sessionContext(ctx)
 		defer cancelSession()
-		sessionErr := cleanup.killSession(sessionCtx, cmd.Process.Pid)
+		var sessionErr error
+		if keeper > 0 {
+			var warned bool
+			sessionErr = retryGuestSessionCleanup(sessionCtx, cleanup.budget, func(ctx context.Context) error {
+				err := cleanup.killReservedSession(ctx, cmd.Process.Pid, keeper)
+				if err != nil && reported && !warned {
+					slog.Warn("guest session cleanup is unconfirmed", "helper_pid", cmd.Process.Pid, "error", err)
+					warned = true
+				}
+				return err
+			}, func() bool { return reported && waitSupervisorRetry(cleanup.lifecycle) })
+		} else {
+			sessionErr = cleanup.killSession(sessionCtx, cmd.Process.Pid)
+		}
 		_ = cmd.Wait()
+		cleanup.reapFinishedOrphans()
 		if err := errors.Join(workerErr, sessionErr); err != nil {
 			slog.Error("guest supervisor could not clean up exec workers", "helper_pid", cmd.Process.Pid, "helper_exited", exited, "error", err)
+		}
+		if keeper > 0 && sessionErr != nil {
+			// A Linux supervisor exit is proof only when its session
+			// inventory and signals succeeded. The agent still holds the
+			// keeper and can retry without relying on this exit status.
+			result = errors.Join(result, errGuestSessionIncomplete, sessionErr)
 		}
 	}()
 
@@ -323,7 +480,7 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 	// yet, so the PID cannot belong to another process. Without a start time
 	// the agent cannot verify the exit of this helper after the supervisor is
 	// gone, and keeps the sandbox for a later check.
-	reply := supervisorReply{PID: cmd.Process.Pid}
+	reply := supervisorReply{PID: cmd.Process.Pid, KeeperPID: keeper}
 	if cleanup.start != nil {
 		startCtx, cancelStart := context.WithTimeout(context.Background(), cleanup.budget)
 		start, err := cleanup.start(startCtx, cmd.Process.Pid)
@@ -336,6 +493,7 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 	if err := encoder.Encode(reply); err != nil {
 		return nil // The agent closed its reply reader.
 	}
+	reported = reply.Start != ""
 
 	// One event loop owns all group signals and the wait. The watch reports
 	// the child's exit without reaping it, so no signal can hit a reused PID.
@@ -381,6 +539,11 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 // workers. Production uses defaultGuestCleanup; tests inject slow or failing
 // steps to check that the helper is killed whatever happens to the workers.
 type guestCleanup struct {
+	lifecycle         *os.File
+	childReaper       bool
+	childExits        <-chan os.Signal
+	reservation       *os.File
+	reservationWriter *os.File
 	// budget bounds the stop confirmations and the process listings together;
 	// only the session kill can run past it, by at most sessionReserve.
 	// The agent's reaper (supervisorReapGrace) gives the supervisor longer
@@ -407,7 +570,7 @@ func defaultGuestCleanup() guestCleanup {
 // between the listing and its death. The caller bounds ctx with c.budget,
 // so the cleanup ends within that budget (plus the signals, which do not
 // block) and the caller always reaches the helper-group SIGKILL.
-func (c guestCleanup) killWorkers(ctx context.Context, pid int) error {
+func (c guestCleanup) killWorkers(ctx context.Context, pid int, reservedSession bool) error {
 	if runtime.GOOS == "linux" {
 		// A group-wide SIGSTOP can deadlock a helper that is inside a
 		// vfork-style clone (see vm.signalHelper). Stop the helper alone
@@ -438,7 +601,12 @@ func (c guestCleanup) killWorkers(ctx context.Context, pid int) error {
 		procs, listErr = c.list(ctx)
 		return procs, listErr
 	})
-	killErr := signalSandboxGroups(procs, pid, groups, sigKill)
+	var killErr error
+	if reservedSession {
+		killErr = signalReservedSessionWorkers(ctx, procs, pid, groups)
+	} else {
+		killErr = signalSandboxGroups(procs, pid, groups, sigKill)
+	}
 	if err != nil {
 		err = fmt.Errorf("list guest exec process groups: %w", err)
 	}
@@ -457,7 +625,8 @@ func (c guestCleanup) sessionContext(ctx context.Context) (context.Context, cont
 	return ctx, func() {}
 }
 
-// killSession kills every process that is still in the session of the helper:
+// killSession is the portable cleanup used without a Linux reservation. It
+// kills the processes still in the session of the helper:
 // the helper's group and the exec worker groups, whether or not the helper is
 // alive to be their ancestor. Call it only while the helper is not reaped.
 //
