@@ -7,6 +7,7 @@ package guard
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,6 +78,7 @@ type pattern struct {
 }
 
 type inspector struct {
+	ctx          context.Context
 	policies     []Policy
 	rules        []pattern
 	inspectTools bool
@@ -84,7 +86,7 @@ type inspector struct {
 }
 
 func compile(policies []Policy) (*inspector, error) {
-	g := &inspector{policies: policies}
+	g := &inspector{ctx: context.Background(), policies: policies}
 	for _, p := range policies {
 		if len(p.Rules) > 128 {
 			return nil, schema.New(ErrInvalid, "/Rules", "A policy can have at most 128 rules.", "")
@@ -156,6 +158,9 @@ func (g *inspector) redact(release string, protected bool, views iter.Seq[view])
 	var hide []bool
 	for v := range views {
 		for i, rule := range g.rules {
+			if err := g.ctx.Err(); err != nil {
+				return "", nil, err
+			}
 			if protected || rule.Action == Block {
 				if i < blocker && rule.re.MatchString(v.text) {
 					blocker = i
@@ -185,6 +190,9 @@ func (g *inspector) redact(release string, protected bool, views iter.Seq[view])
 				matched[i] = true
 			}
 		}
+	}
+	if err := g.ctx.Err(); err != nil {
+		return "", nil, err
 	}
 	if blocker < len(g.rules) {
 		g.record(Event{Rule: g.rules[blocker].ID, Outcome: "blocked"})
@@ -233,7 +241,10 @@ func (g *inspector) filterJSON(text string) (string, error) {
 	}
 	outcome := "masked"
 	if value != literal {
-		if _, err := decode([]byte(value)); err != nil {
+		if _, err := decodeContext(g.ctx, []byte(value)); err != nil {
+			if err := g.ctx.Err(); err != nil {
+				return "", err
+			}
 			outcome = "blocked"
 		}
 	}
@@ -315,20 +326,30 @@ func escapedRune(escape string) rune {
 }
 
 func Request(body []byte, policies ...Policy) ([]byte, []Event, error) {
-	return payload(body, false, policies)
+	return RequestContext(context.Background(), body, policies...)
+}
+
+// RequestContext inspects a request and stops between decoding or matching
+// steps when ctx ends. A cancelled inspection releases no body or events.
+func RequestContext(ctx context.Context, body []byte, policies ...Policy) ([]byte, []Event, error) {
+	return payload(ctx, body, false, policies)
 }
 
 // payload filters one JSON document. Set response for provider output, which
 // can carry audio that no rule reads.
-func payload(body []byte, response bool, policies []Policy) ([]byte, []Event, error) {
+func payload(ctx context.Context, body []byte, response bool, policies []Policy) ([]byte, []Event, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	g, err := compile(policies)
 	if err != nil {
 		return nil, nil, err
 	}
+	g.ctx = ctx
 	if len(body) == 0 || (!g.inspectTools && len(g.rules) == 0) {
 		return body, nil, nil
 	}
-	obj, err := decode(body)
+	obj, err := decodeContext(ctx, body)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -342,11 +363,17 @@ func payload(body []byte, response bool, policies []Policy) ([]byte, []Event, er
 	} else {
 		err = g.walk(obj)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	if err != nil {
 		return nil, g.events, err
 	}
 	if len(g.events) > 0 {
 		body, err = json.Marshal(obj)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
 	}
 	return body, g.events, err
 }
@@ -366,18 +393,28 @@ func Response(body []byte, policies ...Policy) ([]byte, []Event, error) {
 		}
 		return s.Finish()
 	}
-	return payload(body, true, policies)
+	return payload(context.Background(), body, true, policies)
 }
 
 // Reject duplicate keys before filtering. Consumers that interpret the first
 // value of a duplicate field must not observe an unchecked tool or text.
 func decode(body []byte) (any, error) {
+	return decodeContext(context.Background(), body)
+}
+
+func decodeContext(ctx context.Context, body []byte) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if !utf8.Valid(body) {
 		return nil, ErrPayload
 	}
 	d := json.NewDecoder(bytes.NewReader(body))
 	d.UseNumber()
-	obj, err := readValue(d, 0)
+	obj, err := readValue(ctx, d, 0)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err != nil {
 		return nil, ErrPayload
 	}
@@ -387,7 +424,10 @@ func decode(body []byte) (any, error) {
 	return obj, nil
 }
 
-func readValue(d *json.Decoder, depth int) (any, error) {
+func readValue(ctx context.Context, d *json.Decoder, depth int) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if depth > 128 {
 		return nil, ErrPayload
 	}
@@ -407,7 +447,7 @@ func readValue(d *json.Decoder, depth int) (any, error) {
 			if _, exists := obj[key]; exists {
 				return nil, ErrPayload
 			}
-			obj[key], err = readValue(d, depth+1)
+			obj[key], err = readValue(ctx, d, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -417,7 +457,7 @@ func readValue(d *json.Decoder, depth int) (any, error) {
 	case json.Delim('['):
 		list := make([]any, 0)
 		for d.More() {
-			v, err := readValue(d, depth+1)
+			v, err := readValue(ctx, d, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -438,6 +478,9 @@ func (g *inspector) walk(v any) error {
 // literals inside application JSON. Arrays keep the field names of their
 // containing value so protocol lookups work in both objects and array items.
 func (g *inspector) walkValue(v any, parent, envelope string, inspectTools, application bool) error {
+	if err := g.ctx.Err(); err != nil {
+		return err
+	}
 	switch obj := v.(type) {
 	case map[string]any:
 		if inspectTools {

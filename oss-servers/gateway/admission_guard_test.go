@@ -4,19 +4,92 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/oss-servers/gateway/guard"
+	"github.com/delinoio/mono/oss-servers/gateway/ledger"
 	"github.com/delinoio/mono/oss-servers/gateway/native"
 )
 
 const guardedChat = `{"model":"coding","messages":[{"role":"user","content":"private-test-input"}]}`
+
+func TestAdmissionGuardWorkLimitsConcurrency(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var pool admissionGuardWork
+		ctx := t.Context()
+		if err := pool.run(ctx, func() {}); err != nil {
+			t.Fatal(err)
+		}
+		release := make(chan struct{})
+		finished := make(chan error, cap(pool.running))
+		defer func() {
+			close(release)
+			for range cap(pool.running) {
+				if err := <-finished; err != nil {
+					t.Error(err)
+				}
+			}
+		}()
+		for range cap(pool.running) {
+			go func() {
+				finished <- pool.run(ctx, func() { <-release })
+			}()
+		}
+		synctest.Wait()
+
+		waiting, cancel := context.WithCancel(ctx)
+		defer cancel()
+		results := make(chan error, cap(pool.running))
+		for range cap(pool.running) {
+			go func() {
+				results <- pool.run(waiting, func() { t.Error("waiting request started an inspection") })
+			}()
+		}
+		synctest.Wait()
+		if got, want := len(pool.admitted), cap(pool.admitted); got != want {
+			t.Fatalf("requests admitted to the pool = %d, want %d", got, want)
+		}
+		if err := pool.run(ctx, func() { t.Error("overload started an inspection") }); !errors.Is(err, ledger.ErrCapacity) {
+			t.Fatalf("overload returned %v, want capacity error", err)
+		}
+		cancel()
+		for range cap(pool.running) {
+			if err := <-results; !errors.Is(err, context.Canceled) {
+				t.Errorf("waiting request returned %v, want cancellation", err)
+			}
+		}
+		if got, want := len(pool.admitted), cap(pool.running); got != want {
+			t.Errorf("requests admitted after cancellation = %d, want %d", got, want)
+		}
+	})
+}
+
+func TestAdmissionGuardStopsAtDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		g := gateway{inspectRequest: func(ctx context.Context, _ native.Request, _ []guard.Policy) ([]byte, []guard.Event, error) {
+			<-ctx.Done()
+			return nil, nil, ctx.Err()
+		}}
+		op := call{deadline: time.Now().Add(time.Second)}
+		if err := g.inspectAdmission(t.Context(), &op, nil); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("inspection returned %v, want deadline exceeded", err)
+		}
+		if len(g.guardWork.running) != 0 || len(g.guardWork.admitted) != 0 {
+			t.Error("inspection kept its slot after cancellation")
+		}
+	})
+}
 
 func TestAdmissionGuardRechecksPolicyOutsideWriteLock(t *testing.T) {
 	t.Parallel()
@@ -29,8 +102,8 @@ func TestAdmissionGuardRechecksPolicyOutsideWriteLock(t *testing.T) {
 	resume := sync.OnceFunc(func() { close(release) })
 	defer resume()
 	inspections := 0
-	p.g.inspectRequest = func(q native.Request, policies []guard.Policy) ([]byte, []guard.Event, error) {
-		body, events, err := guardRequest(q, policies)
+	p.g.inspectRequest = func(ctx context.Context, q native.Request, policies []guard.Policy) ([]byte, []guard.Event, error) {
+		body, events, err := guardRequest(ctx, q, policies)
 		inspections++
 		if inspections == 1 {
 			close(entered)
@@ -94,13 +167,24 @@ func TestAdmissionGuardReusesMaskOnFallback(t *testing.T) {
 		{ID: "mask", Pattern: "private-test-input", Action: guard.Mask},
 	}}})
 	inspections := 0
-	p.g.inspectRequest = func(q native.Request, policies []guard.Policy) ([]byte, []guard.Event, error) {
+	p.g.inspectRequest = func(ctx context.Context, q native.Request, policies []guard.Policy) ([]byte, []guard.Event, error) {
 		inspections++
-		return guardRequest(q, policies)
+		return guardRequest(ctx, q, policies)
 	}
 	w, attempts := p.send(t, "/v1/chat/completions", guardedChat)
 	if w.Code != http.StatusOK || !slices.Equal(attempts, []string{"first", "second"}) || inspections != 1 {
 		t.Fatalf("status %d, provider attempts %v, inspections %d", w.Code, attempts, inspections)
+	}
+	if len(p.bodies) != len(attempts) {
+		t.Fatalf("recorded %d bodies for %d attempts", len(p.bodies), len(attempts))
+	}
+	for i, raw := range p.bodies {
+		var body struct {
+			Messages []struct{ Content string }
+		}
+		if err := json.Unmarshal(raw, &body); err != nil || len(body.Messages) != 1 || body.Messages[0].Content != "[REDACTED]" {
+			t.Errorf("provider attempt %s did not receive the masked message: %s", attempts[i], raw)
+		}
 	}
 	if err := p.g.db.View(t.Context(), func(s *state) error {
 		tr := s.Requests[w.Header().Get("X-Request-ID")]

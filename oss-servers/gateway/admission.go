@@ -78,13 +78,13 @@ type dispatch struct {
 }
 
 // guardRequest applies the content and tool policies to a request.
-func guardRequest(q native.Request, policies []guard.Policy) ([]byte, []guard.Event, error) {
+func guardRequest(ctx context.Context, q native.Request, policies []guard.Policy) ([]byte, []guard.Event, error) {
 	if q.AudioOutput {
 		if events, err := guard.AudioOutput(policies...); err != nil {
 			return nil, events, err
 		}
 	}
-	return guard.Request(q.Body, policies...)
+	return guard.RequestContext(ctx, q.Body, policies...)
 }
 
 func (g *gateway) authorize(s *state, r *http.Request, now time.Time) (keys.Access, error) {
@@ -112,11 +112,18 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 		if !errors.Is(err, errInspectRequest) {
 			return d, err
 		}
-		if err := ctx.Err(); err != nil {
+		if err := g.inspectAdmission(ctx, op, d.decision.Guards); err != nil {
 			return d, err
 		}
-		// The store has rolled back. Inspect the original body here, then
-		// check live grants, resources and policies again before reserving.
+	}
+}
+
+func (g *gateway) inspectAdmission(ctx context.Context, op *call, policies []guard.Policy) error {
+	// The store has rolled back. Inspect the original body here, then
+	// check live grants, resources and policies again before reserving.
+	ctx, cancel := context.WithDeadline(ctx, op.deadline)
+	defer cancel()
+	return g.guardWork.run(ctx, func() {
 		if op.inspection == nil {
 			op.guardBodyDigest = sha256.Sum256(op.original.Body)
 		}
@@ -124,9 +131,9 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 		if inspect == nil {
 			inspect = guardRequest
 		}
-		body, events, err := inspect(op.original, d.decision.Guards)
-		op.inspection = &requestInspection{key: op.guardKey(d.decision.Guards), body: body, events: events, err: err}
-	}
+		body, events, err := inspect(ctx, op.original, policies)
+		op.inspection = &requestInspection{key: op.guardKey(policies), body: body, events: events, err: err}
+	})
 }
 
 func (g *gateway) admitOnce(ctx context.Context, r *http.Request, op *call) (dispatch, error) {

@@ -40,6 +40,7 @@ type accountPool struct {
 	mu       sync.Mutex
 	answers  map[string]answer
 	attempts []string
+	bodies   [][]byte
 }
 
 // newAccountPool configures one credential for each name. A route is
@@ -51,10 +52,15 @@ func newAccountPool(t *testing.T, routes ...string) *accountPool {
 	p.g.idempotencyTTL = 24 * time.Hour
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer secret-")
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
 		var body struct{ Model string }
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		_ = json.Unmarshal(raw, &body)
 		p.mu.Lock()
 		p.attempts = append(p.attempts, key)
+		p.bodies = append(p.bodies, raw)
 		a, ok := p.answers[key+":"+body.Model]
 		if !ok {
 			a, ok = p.answers[key]
@@ -120,6 +126,7 @@ func (p *accountPool) send(t *testing.T, path, body string) (*httptest.ResponseR
 	t.Helper()
 	p.mu.Lock()
 	p.attempts = nil
+	p.bodies = nil
 	p.mu.Unlock()
 	r := httptest.NewRequest("POST", path, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")

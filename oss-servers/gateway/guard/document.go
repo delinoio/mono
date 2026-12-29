@@ -174,5 +174,5 @@ func (g *inspector) filterArguments(value any) (any, error) {
 	if filtered == doc {
 		return value, nil
 	}
-	return decode([]byte(filtered))
+	return decodeContext(g.ctx, []byte(filtered))
 }
