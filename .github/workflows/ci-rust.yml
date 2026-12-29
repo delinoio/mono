@@ -59,11 +59,9 @@ jobs:
           cache-directories: ~/.cache/cef
           # The cache key includes the job ID, so the clippy and test jobs,
           # which write different `target/` content, keep separate entries.
-          # A successful run of this job on main, from a push or a manual
-          # dispatch, saves the cache when the action has a new entry to save.
-          # Pull requests restore the main cache and do not use the repository
-          # cache quota for their builds.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Only successful pushes to main can save a new cache entry.
+          # Manual runs and pull requests can restore the main cache.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Lint Rust workspace with clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Record validation result
@@ -129,11 +127,9 @@ jobs:
           cache-directories: ~/.cache/cef
           # The cache key includes the job ID, so the clippy and test jobs,
           # which write different `target/` content, keep separate entries.
-          # A successful run of this job on main, from a push or a manual
-          # dispatch, saves the cache when the action has a new entry to save.
-          # Pull requests restore the main cache and do not use the repository
-          # cache quota for their builds.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Only successful pushes to main can save a new cache entry.
+          # Manual runs and pull requests can restore the main cache.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Test Rust workspace
         run: cargo test --workspace --locked
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
