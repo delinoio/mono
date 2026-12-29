@@ -109,7 +109,7 @@ func (s *Service) Interceptors(authn *Authenticator, mode clientaddr.Mode) []con
 	return []connect.Interceptor{
 		&logInterceptor{logger: s.Logger, now: s.Now, addressMode: mode},
 		&meterInterceptor{s: s},
-		&authInterceptor{authn: authn},
+		&authInterceptor{authn: authn, logger: s.Logger},
 	}
 }
 
@@ -173,7 +173,8 @@ func (l *logInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc)
 }
 
 type authInterceptor struct {
-	authn *Authenticator
+	authn  *Authenticator
+	logger *slog.Logger
 }
 
 func (a *authInterceptor) authenticate(ctx context.Context, procedure string, header http.Header) (context.Context, error) {
@@ -198,6 +199,12 @@ func (a *authInterceptor) authenticate(ctx context.Context, procedure string, he
 		p, err = a.authn.Authenticate(ctx, header.Get("Authorization"), clientAddr(ctx))
 	}
 	if err != nil {
+		var rejection *tokenRejection
+		if ctx.Err() == nil && errors.As(err, &rejection) {
+			a.logger.LogAttrs(ctx, slog.LevelInfo, "auth_rejected",
+				slog.String("procedure", procedure),
+				slog.String("reason", string(rejection.reason)))
+		}
 		return ctx, err
 	}
 	if info := rpcInfoFrom(ctx); info != nil {
@@ -302,8 +309,21 @@ func tokenError(err error, rejected string) error {
 	case errors.Is(err, context.Canceled):
 		return connect.NewError(connect.CodeCanceled, errors.New("request canceled"))
 	}
+	var invalid *auth.InvalidTokenError
+	if errors.As(err, &invalid) {
+		return connect.NewError(connect.CodeUnauthenticated, &tokenRejection{message: rejected, reason: invalid.Reason()})
+	}
 	return errUnauthenticated(rejected)
 }
+
+// tokenRejection carries the log reason through the RPC status. Connect sends
+// the fixed message returned by Error to the client.
+type tokenRejection struct {
+	message string
+	reason  auth.RejectReason
+}
+
+func (e *tokenRejection) Error() string { return e.message }
 
 func (a *Authenticator) apiKey(ctx context.Context, token, client string) (auth.Principal, error) {
 	s := a.Service

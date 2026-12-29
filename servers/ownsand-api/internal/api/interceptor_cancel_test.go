@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -44,42 +45,59 @@ func (c streamConn) Spec() connect.Spec         { return connect.Spec{Procedure:
 func (c streamConn) Peer() connect.Peer         { return connect.Peer{} }
 func (c streamConn) RequestHeader() http.Header { return c.header }
 
-// managedRequest and managedStreamConn name a procedure that accepts managed
-// SandRun requests.
-type managedRequest struct{ connect.AnyRequest }
-
-func (managedRequest) Spec() connect.Spec {
-	return connect.Spec{Procedure: ownsandv1connect.DeviceServiceListDevicesProcedure}
+type authRequest struct {
+	connect.AnyRequest
+	procedure string
 }
 
+func (r authRequest) Spec() connect.Spec {
+	return connect.Spec{Procedure: r.procedure}
+}
+
+// managedStreamConn names a procedure that accepts managed SandRun requests.
 type managedStreamConn struct{ streamConn }
 
 func (managedStreamConn) Spec() connect.Spec {
 	return connect.Spec{Procedure: ownsandv1connect.RelayServiceExecProcedure}
 }
 
-// codeLog collects the `code` attribute of every "rpc" log record.
+// codeLog collects RPC codes and every field of authentication rejections.
 type codeLog struct {
-	mu    sync.Mutex
-	codes []string
+	mu         sync.Mutex
+	codes      []string
+	rejections []map[string]any
 }
 
 func (l *codeLog) Enabled(context.Context, slog.Level) bool { return true }
 func (l *codeLog) WithAttrs([]slog.Attr) slog.Handler       { return l }
 func (l *codeLog) WithGroup(string) slog.Handler            { return l }
 func (l *codeLog) Handle(_ context.Context, r slog.Record) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if r.Message == "auth_rejected" {
+		fields := make(map[string]any, r.NumAttrs())
+		r.Attrs(func(a slog.Attr) bool {
+			fields[a.Key] = a.Value.Any()
+			return true
+		})
+		l.rejections = append(l.rejections, fields)
+	}
 	if r.Message != "rpc" {
 		return nil
 	}
 	r.Attrs(func(a slog.Attr) bool {
 		if a.Key == "code" {
-			l.mu.Lock()
 			l.codes = append(l.codes, a.Value.String())
-			l.mu.Unlock()
 		}
 		return true
 	})
 	return nil
+}
+
+func (l *codeLog) authRejections() []map[string]any {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]map[string]any(nil), l.rejections...)
 }
 
 func (l *codeLog) all() []string {
@@ -93,11 +111,9 @@ func (l *codeLog) all() []string {
 type cancelFixture struct {
 	managed      bool
 	interceptors []connect.Interceptor
+	gate         connect.RequestGateFunc
 	token        string
-	// otherClient and userToken are signed by the same key with the fixture's
-	// scope, but are not the configured machine.
-	otherClient  string
-	userToken    string
+	sign         func(subject, client, audience, scope string) string
 	organization string
 	arrived      <-chan struct{}
 	release      func()
@@ -142,9 +158,9 @@ func newCancelFixture(t *testing.T, managed bool) cancelFixture {
 	if managed {
 		subject, scope = "app-1", productaccess.ManagedScope
 	}
-	sign := func(subject, client string) string {
+	sign := func(subject, client, audience, scope string) string {
 		token, err := jwt.Signed(signer).Claims(map[string]any{
-			"iss": issuer, "aud": cancelTestAudience, "sub": subject, "client_id": client,
+			"iss": issuer, "aud": audience, "sub": subject, "client_id": client,
 			"exp": now.Add(time.Hour).Unix(), "iat": now.Unix(), "scope": scope,
 		}).Serialize()
 		if err != nil {
@@ -158,12 +174,13 @@ func newCancelFixture(t *testing.T, managed bool) cancelFixture {
 	if managed {
 		svc.Directory, svc.SandRunClientID = &testDirectory{}, "app-1"
 	}
+	authn := &api.Authenticator{Service: svc, Logto: validator}
 	return cancelFixture{
 		managed:      managed,
-		interceptors: svc.Interceptors(&api.Authenticator{Service: svc, Logto: validator}, clientaddr.ModeDirect),
-		token:        sign(subject, "app-1"),
-		otherClient:  sign("app-2", "app-2"),
-		userToken:    sign("user-1", "app-1"),
+		interceptors: svc.Interceptors(authn, clientaddr.ModeDirect),
+		gate:         (&api.DataPlane{S: svc}).RelayGate(authn, clientaddr.ModeDirect),
+		token:        sign(subject, "app-1", cancelTestAudience, scope),
+		sign:         sign,
 		organization: newUUID(t),
 		arrived:      seen,
 		release:      release,
@@ -179,17 +196,21 @@ func (f cancelFixture) header(header http.Header, bearer string) {
 }
 
 func (f cancelFixture) unary(ctx context.Context, bearer string) error {
-	var req connect.AnyRequest = connect.NewRequest(&struct{}{})
+	req := authRequest{connect.NewRequest(&struct{}{}), ownsandv1connect.DeviceServiceListDevicesProcedure}
 	f.header(req.Header(), bearer)
-	if f.managed {
-		req = managedRequest{req}
-	}
 	next := func(context.Context, connect.AnyRequest) (connect.AnyResponse, error) { return nil, nil }
 	wrapped := connect.UnaryFunc(next)
 	for i := len(f.interceptors) - 1; i >= 0; i-- {
 		wrapped = f.interceptors[i].WrapUnary(wrapped)
 	}
 	_, err := wrapped(ctx, req)
+	return err
+}
+
+func (f cancelFixture) relay(ctx context.Context, bearer string) error {
+	header := http.Header{}
+	f.header(header, bearer)
+	_, err := f.gate(ctx, connect.Spec{Procedure: ownsandv1connect.RelayServiceExecProcedure}, connect.Peer{}, header)
 	return err
 }
 
@@ -265,27 +286,78 @@ func TestAuthenticateCallerContextEndsDuringKeyLookup(t *testing.T) {
 			if err := <-live; err != nil {
 				t.Fatalf("live waiter: %v", err)
 			}
+			if got := len(f.logs.authRejections()); got != 0 {
+				t.Fatalf("auth_rejected records = %d, want 0", got)
+			}
 		})
 	}
 }
 
-func TestAuthenticateInvalidCredentialsStayUnauthenticated(t *testing.T) {
+func TestAuthenticateLogsLogtoRejection(t *testing.T) {
 	t.Parallel()
-	for _, managed := range []bool{false, true} {
-		f := newCancelFixture(t, managed)
-		f.release()
-		message, tokens := "invalid access token", []string{"a.b.c"}
-		if managed {
-			message, tokens = "invalid service credential", []string{"a.b.c", f.otherClient, f.userToken}
-		}
-		for _, token := range tokens {
-			for name, call := range map[string]func(context.Context, string) error{"unary": f.unary, "streaming": f.stream} {
-				err := call(context.Background(), token)
-				var ce *connect.Error
-				if !errors.As(err, &ce) || ce.Code() != connect.CodeUnauthenticated || ce.Message() != message {
-					t.Fatalf("%s: err = %v, want unauthenticated %s", name, err, message)
+	for name, managed := range map[string]bool{"user": false, "managed": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newCancelFixture(t, managed)
+			f.release()
+			message, subject, scope := "invalid access token", "user-1", auth.RequiredScope
+			wrongKind := "app-1"
+			if managed {
+				message, subject, scope = "invalid service credential", "app-1", productaccess.ManagedScope
+				wrongKind = "user-1"
+			}
+			for _, call := range []func(context.Context, string) error{f.unary, f.stream} {
+				if err := call(t.Context(), f.token); err != nil {
+					t.Fatalf("valid token: %v", err)
 				}
 			}
-		}
+			if got := len(f.logs.authRejections()); got != 0 {
+				t.Fatalf("auth_rejected records for valid tokens = %d, want 0", got)
+			}
+
+			type rejectionCase struct{ name, token, reason string }
+			tests := []rejectionCase{
+				{"malformed", "dummy-token-that-is-not-a-jwt", "malformed"},
+				{"wrong audience", f.sign(subject, "app-1", "https://wrong.example.test", scope), "claims"},
+				{"missing scope", f.sign(subject, "app-1", cancelTestAudience, "openid"), "missing_scope"},
+				{"wrong kind", f.sign(wrongKind, "app-1", cancelTestAudience, scope), "token_kind"},
+			}
+			if managed {
+				tests = append(tests, rejectionCase{
+					"wrong client", f.sign("app-2", "app-2", cancelTestAudience, scope), "token_kind",
+				})
+			}
+
+			calls := []struct {
+				name, procedure string
+				call            func(context.Context, string) error
+			}{
+				{"unary", ownsandv1connect.DeviceServiceListDevicesProcedure, f.unary},
+				{"stream", "/test/Stream", f.stream},
+				{"relay gate", ownsandv1connect.RelayServiceExecProcedure, f.relay},
+			}
+			if managed {
+				calls[1].procedure = ownsandv1connect.RelayServiceExecProcedure
+			}
+			for _, tc := range tests {
+				for _, call := range calls {
+					t.Run(tc.name+"/"+call.name, func(t *testing.T) {
+						before := len(f.logs.authRejections())
+						err := call.call(t.Context(), tc.token)
+						var ce *connect.Error
+						if !errors.As(err, &ce) || ce.Code() != connect.CodeUnauthenticated || ce.Message() != message {
+							t.Fatalf("err = %v, want unauthenticated %s", err, message)
+						}
+						records := f.logs.authRejections()[before:]
+						if len(records) != 1 {
+							t.Fatalf("auth_rejected records = %d, want 1", len(records))
+						}
+						want := map[string]any{"procedure": call.procedure, "reason": tc.reason}
+						if !maps.Equal(records[0], want) {
+							t.Fatalf("auth_rejected fields do not match %v", want)
+						}
+					})
+				}
+			}
+		})
 	}
 }
