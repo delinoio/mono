@@ -75,6 +75,17 @@ type Secret struct {
 	ExpiresAt    time.Time `json:",omitzero"`
 }
 
+type keychainPayload struct {
+	Secret
+	LogtoEndpoint string `json:",omitempty"`
+	LogtoAppID    string `json:",omitempty"`
+}
+
+type savedSecret struct {
+	Secret
+	refreshBlocked bool
+}
+
 type record struct {
 	Login
 	Storage Storage
@@ -258,8 +269,8 @@ func withKeychain[T any](call func() (T, error)) (T, error) {
 	}
 }
 
-func setKeychain(account string, secret Secret) error {
-	raw, err := json.Marshal(secret)
+func setKeychain(account string, payload keychainPayload) error {
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
@@ -275,33 +286,49 @@ func deleteKeychain(account string) error {
 	return err
 }
 
-func (r record) secret() (Secret, error) {
+func (r record) secretStorage() Storage {
 	if r.Storage == File && r.Secret != nil {
-		return *r.Secret, nil
+		return File
+	}
+	return Keychain
+}
+
+func (r record) secret() (savedSecret, error) {
+	if r.secretStorage() == File {
+		return r.checkSecret(*r.Secret, true), nil
 	}
 	raw, err := withKeychain(func() (string, error) { return keychainGet(program, r.account()) })
 	if errors.Is(err, keyring.ErrNotFound) {
-		return Secret{}, errKeychainMissing
+		return savedSecret{}, errKeychainMissing
 	}
 	if err != nil {
-		return Secret{}, errors.New("cannot read the OS keychain. Unlock it, or sign in again with --save and " + StorageVariable + "=file")
+		return savedSecret{}, errors.New("cannot read the OS keychain. Unlock it, or sign in again with --save and " + StorageVariable + "=file")
 	}
-	var secret Secret
-	if json.Unmarshal([]byte(raw), &secret) != nil || secret.Token == "" {
-		return Secret{}, errors.New("the OS keychain entry of this login is not valid. Sign in again with --save")
+	var payload keychainPayload
+	if json.Unmarshal([]byte(raw), &payload) != nil || payload.Token == "" {
+		return savedSecret{}, errors.New("the OS keychain entry of this login is not valid. Sign in again with --save")
 	}
-	return secret, nil
+	return r.checkSecret(payload.Secret, payload.LogtoEndpoint == r.LogtoEndpoint && payload.LogtoAppID == r.LogtoAppID), nil
+}
+
+func (r record) checkSecret(secret Secret, bindingMatches bool) savedSecret {
+	return savedSecret{
+		Secret: secret,
+		refreshBlocked: secret.RefreshToken != "" &&
+			(r.Kind != Cloud || !bindingMatches || ValidateCloudLogto(r.logto()) != nil),
+	}
 }
 
 // put stores one login and its secret. The caller holds the lock. It prefers
 // the given storage and falls back to the file when the keychain refuses.
 func (s *Store) put(x index, l Login, secret Secret, storage Storage) (Storage, error) {
 	key := l.key()
-	previous := x.Logins[key]
+	previous, exists := x.Logins[key]
 	r := record{Login: l, Storage: storage}
 	if storage == Keychain {
 		r.Generation = rand.Text()
-		if setKeychain(r.account(), secret) != nil {
+		payload := keychainPayload{Secret: secret, LogtoEndpoint: l.LogtoEndpoint, LogtoAppID: l.LogtoAppID}
+		if setKeychain(r.account(), payload) != nil {
 			r.Storage, r.Generation = File, ""
 		}
 	}
@@ -315,7 +342,7 @@ func (s *Store) put(x index, l Login, secret Secret, storage Storage) (Storage, 
 		}
 		return "", err
 	}
-	if previous.Storage == Keychain {
+	if exists && previous.secretStorage() == Keychain {
 		// The old keychain entry is unreachable now. It must not outlive the
 		// login, but a locked keychain cannot stop the new one.
 		_ = deleteKeychain(previous.account())
@@ -328,6 +355,11 @@ func (s *Store) put(x index, l Login, secret Secret, storage Storage) (Storage, 
 func (s *Store) Save(ctx context.Context, l Login, secret Secret) (Storage, error) {
 	if secret.Token == "" || l.URL == "" {
 		return "", errors.New("incomplete login")
+	}
+	if l.Kind == Cloud && secret.RefreshToken != "" {
+		if err := ValidateCloudLogto(l.logto()); err != nil {
+			return "", err
+		}
 	}
 	unlock, err := s.lock(ctx)
 	if err != nil {
@@ -350,6 +382,8 @@ type Removal struct {
 	// Revoked is false when the server did not confirm the revocation. The
 	// login is gone from this computer in both cases.
 	Revoked bool
+	// RefreshBlocked means the saved refresh token's destination could not be verified.
+	RefreshBlocked bool
 }
 
 // Remove revokes a saved login and then deletes it. An empty URL selects the
@@ -373,11 +407,14 @@ func (s *Store) Remove(ctx context.Context, kind Kind, url string, revoke func(c
 	}
 	removed := Removal{Login: r.Login}
 	if secret, err := r.secret(); err == nil {
-		call, cancel := context.WithTimeout(ctx, refreshTimeout)
-		removed.Revoked = revoke(call, r.Login, secret) == nil
-		cancel()
+		removed.RefreshBlocked = secret.refreshBlocked
+		if !removed.RefreshBlocked {
+			call, cancel := context.WithTimeout(ctx, refreshTimeout)
+			removed.Revoked = revoke(call, r.Login, secret.Secret) == nil
+			cancel()
+		}
 	}
-	if r.Storage == Keychain && deleteKeychain(r.account()) != nil {
+	if r.secretStorage() == Keychain && deleteKeychain(r.account()) != nil {
 		return removed, errors.New("cannot delete the login from the OS keychain. Unlock it and try again")
 	}
 	delete(x.Logins, r.key())

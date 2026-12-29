@@ -202,9 +202,9 @@ func (o options) saveLogin(ctx context.Context, in io.Reader, out, notice io.Wri
 // only a person can revoke a service account.
 func (o options) revoke(ctx context.Context, l login.Login, secret login.Secret) error {
 	switch {
-	case l.LogtoEndpoint != "":
+	case l.Kind == login.Cloud && secret.RefreshToken != "":
 		return login.RevokeCloud(ctx, l, secret)
-	case l.SessionID != "":
+	case l.Kind == login.Installation && l.SessionID != "":
 		o.url, o.workspace = l.URL, ""
 		input, _ := json.Marshal(map[string]string{"ID": l.SessionID})
 		_, _, err := o.call(ctx, "session.revoke", input, secret.Token)
@@ -237,7 +237,10 @@ func (o options) logout(ctx context.Context, out, notice io.Writer) error {
 	}
 	if !removed.Revoked {
 		text := "The server did not confirm the revocation. The login may stay valid until it expires."
-		if removed.LogtoEndpoint == "" && removed.SessionID == "" {
+		switch {
+		case removed.RefreshBlocked:
+			text = "The saved Cloud sign-in destination could not be verified. The local login was removed without sending a revocation."
+		case removed.LogtoEndpoint == "" && removed.SessionID == "":
 			text = "The service token stays valid. Revoke it with service.revoke if you no longer need it."
 		}
 		if _, err := fmt.Fprintln(notice, text); err != nil {

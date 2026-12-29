@@ -4,6 +4,7 @@ package login
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -359,14 +360,25 @@ func TestCloudRefresh(t *testing.T) {
 	s := setup(t, "")
 	f := newIssuer(t)
 	l, secret := f.login()
+	checkDestination := func() {
+		t.Helper()
+		raw, err := keyring.Get(program, keychainAccount(t, s, l))
+		var payload struct{ LogtoEndpoint, LogtoAppID string }
+		if err != nil || json.Unmarshal([]byte(raw), &payload) != nil || payload.LogtoEndpoint != l.LogtoEndpoint || payload.LogtoAppID != l.LogtoAppID {
+			t.Fatal("keychain entry is missing its Logto destination")
+		}
+	}
 	save(t, s, l, secret)
+	checkDestination()
 	for range 2 {
 		c := resolve(t, Request{Kind: Cloud})
 		if c.Token != "access-1" || !c.Renews || c.Workspace != "ws" || time.Until(c.ExpiresAt) < time.Minute {
 			t.Fatalf("refresh gave %+v", c)
 		}
 	}
-	if err := RevokeCloud(t.Context(), l, Secret{RefreshToken: "refresh-1"}); err != nil || !f.revoked {
+	checkDestination()
+	removed, err := s.Remove(t.Context(), Cloud, CloudURL, RevokeCloud)
+	if err != nil || !removed.Revoked || !f.revoked {
 		t.Fatalf("revocation: %v", err)
 	}
 	secret.RefreshToken = "refresh-1"
@@ -377,6 +389,80 @@ func TestCloudRefresh(t *testing.T) {
 	f.Close()
 	if _, err := Resolve(t.Context(), Request{Kind: Cloud}); err == nil || !strings.Contains(err.Error(), "try again") {
 		t.Fatalf("unreachable issuer: %v", err)
+	}
+}
+
+func TestCloudLoginWithUnverifiedDestination(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*record, *keychainPayload)
+	}{
+		{"legacy", func(_ *record, p *keychainPayload) { p.LogtoEndpoint, p.LogtoAppID = "", "" }},
+		{"endpoint mismatch", func(_ *record, p *keychainPayload) { p.LogtoEndpoint += "/tenant" }},
+		{"app mismatch", func(r *record, _ *keychainPayload) { r.LogtoAppID = "different-app" }},
+		{"keychain lookup from file record", func(r *record, p *keychainPayload) {
+			r.Storage, p.LogtoAppID = File, ""
+		}},
+		{"insecure file endpoint", func(r *record, p *keychainPayload) {
+			r.Storage, r.Secret = File, &p.Secret
+			r.LogtoEndpoint = strings.Replace(r.LogtoEndpoint, "127.0.0.1", "localhost", 1)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := setup(t, Keychain)
+			f := newIssuer(t)
+			l, secret := f.login()
+			save(t, s, l, secret)
+			x, err := s.read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := x.Logins[l.key()]
+			payload := keychainPayload{Secret: secret, LogtoEndpoint: l.LogtoEndpoint, LogtoAppID: l.LogtoAppID}
+			tc.change(&r, &payload)
+			write := func(expiresAt time.Time) {
+				t.Helper()
+				payload.ExpiresAt = expiresAt
+				if r.Storage == Keychain || r.Secret == nil {
+					if err := setKeychain(r.account(), payload); err != nil {
+						t.Fatal(err)
+					}
+				}
+				x.Logins[l.key()] = r
+				if err := s.write(x); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(secret.ExpiresAt)
+			q := Request{Kind: Cloud}
+			if c := resolve(t, q); c.Token != secret.Token || c.Renews {
+				t.Fatal("the current access token should work without renewal")
+			}
+			write(time.Now().Add(-time.Second))
+			if c, err := Resolve(t.Context(), q); !errors.Is(err, errCloudSignIn) || c.Token != "" {
+				t.Fatalf("expired access token should require a new sign-in: %v", err)
+			}
+			removed, err := s.Remove(t.Context(), Cloud, CloudURL, func(context.Context, Login, Secret) error {
+				t.Error("called revoke without a verified destination")
+				return nil
+			})
+			if err != nil || removed.Revoked || !removed.RefreshBlocked {
+				t.Fatalf("logout should remove the local login: %+v, %v", removed, err)
+			}
+			if c := resolve(t, q); c.Token != "" || c.Source != None {
+				t.Fatal("the saved login survived logout")
+			}
+			if r.Secret == nil {
+				if _, err := keyring.Get(program, r.account()); !errors.Is(err, keyring.ErrNotFound) {
+					t.Fatal("the keychain entry survived logout")
+				}
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.refreshes != 0 || f.revoked {
+				t.Fatal("used a refresh token without a verified destination")
+			}
+		})
 	}
 }
 
