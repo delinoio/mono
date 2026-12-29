@@ -34,7 +34,6 @@ func (s *Service) tasks() []workerTask {
 		{"reconcile_pending_subscription_cancellations", s.reconcilePendingSubscriptionCancellations},
 		{"reconcile_pending_account_deletions", s.ReconcilePendingAccountDeletions},
 		{"process_auto_top_ups", s.ProcessAutoTopUps},
-		{"time_out_top_ups", s.TimeOutTopUps},
 		{"expire_grants", s.ExpireGrants},
 		{"reconcile_pending_adjustments", s.ReconcilePendingAdjustments},
 		{"suspend_due_organizations", func(ctx context.Context) error { return s.SuspendDue(ctx, SuspendFilter{}) }},
@@ -42,6 +41,8 @@ func (s *Service) tasks() []workerTask {
 		{"deliver_notifications", s.deliverWorkerNotifications},
 		{"refresh_status_metrics", s.RefreshStatusMetrics},
 		{"reconcile_polar_owners", s.reconcilePolarOwners},
+		// Polar order lookups can take the rest of the pass.
+		{"time_out_top_ups", s.TimeOutTopUps},
 	}
 }
 

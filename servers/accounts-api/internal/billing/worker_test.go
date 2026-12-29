@@ -16,8 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 	"github.com/delinoio/mono/servers/accounts-api/internal/metrics"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 	"github.com/delinoio/mono/servers/internal/telemetry"
 )
 
@@ -33,6 +36,87 @@ func TestRunWorkerSkipsPreCanceledStartup(t *testing.T) {
 
 	if logs.Len() != 0 {
 		t.Errorf("worker logs after canceled startup = %q, want no logs", logs.String())
+	}
+}
+
+func TestRunOnceCompletesMaintenanceBeforeBlockedTopUpLookups(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	grant := f.grant(f.account(), LedgerManualTopUp, 25*usd)
+	org := f.link(f.account(), "Due for suspension")
+	f.wantStatus(org, StatusBlocked, ReasonNoActiveSubscription)
+	f.clock.Set(GrantExpireTime(f.clock.Now()).Add(time.Minute))
+
+	acct := f.account()
+	orders := []polar.Order{
+		{ID: f.polar.NewID(), Status: polar.OrderStatusDraft},
+		{ID: f.polar.NewID(), Status: polar.OrderStatusPaid},
+	}
+	for i, order := range orders {
+		id, err := uuidv7.NewString()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stale := f.clock.Now().Add(-TopUpTimeout - time.Duration(len(orders)-i)*time.Minute)
+		if _, err := f.db.Pool.Exec(t.Context(), `INSERT INTO top_ups
+			(top_up_id, billing_account_id, kind, idempotency_key, amount_usd_micros, status, provider_order_id, create_time, update_time)
+			VALUES ($1, $2, 'manual', $1, $3, 'unknown', $4, $5, $5)`, id, acct, 25*usd, order.ID, stale); err != nil {
+			t.Fatal(err)
+		}
+		f.polar.SetOrder(order)
+	}
+
+	lookupStarted := make(chan string, len(orders))
+	blocked := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		lookupStarted <- r.Method + " " + r.URL.Path
+		<-r.Context().Done()
+	}))
+	defer blocked.Close()
+	normalPolar := f.s.polar
+	f.s.polar = polar.New(polar.Config{BaseURL: blocked.URL, AccessToken: polartest.AccessToken})
+
+	// Cancel at the blocked lookup so the pass ends before it can write an
+	// outcome, without depending on how long the database tasks take.
+	passCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	passDone := make(chan struct{})
+	go func() {
+		defer close(passDone)
+		f.s.RunOnce(passCtx)
+	}()
+	select {
+	case lookup := <-lookupStarted:
+		if want := "GET /v1/orders/" + orders[0].ID; lookup != want {
+			t.Fatalf("blocked request = %q, want %q", lookup, want)
+		}
+	case <-passDone:
+		t.Fatal("pass ended before the first Polar order lookup")
+	case <-time.After(10 * time.Second):
+		t.Fatal("first Polar order lookup did not start")
+	}
+	cancel()
+	select {
+	case <-passDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("pass did not stop after cancellation")
+	}
+
+	if got := f.remaining(grant); got != 0 {
+		t.Errorf("expired grant remaining credit = %d, want 0", got)
+	}
+	f.wantStatus(org, StatusSuspended, ReasonNoActiveSubscription)
+	wantStatuses(t, "canceled pass", f.topUpStatuses(acct), "unknown", "unknown")
+
+	f.s.polar = normalPolar
+	f.s.RunOnce(t.Context())
+	wantStatuses(t, "next pass", f.topUpStatuses(acct), "failed:payment_failed", "failed:timed_out")
+	isPaymentFailed := func(msg email.Message) bool { return msg.Kind == email.KindPaymentFailed }
+	if slices.ContainsFunc(f.email.Messages(), isPaymentFailed) {
+		t.Error("payment failure notice was sent in the same pass as the timeout")
+	}
+	f.s.RunOnce(t.Context())
+	if !slices.ContainsFunc(f.email.Messages(), isPaymentFailed) {
+		t.Error("payment failure notice was not sent in the following pass")
 	}
 }
 
