@@ -32,6 +32,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isWorkspaceCli } from "../../../scripts/ci/workspace-node.mjs";
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const versionPackage =
@@ -336,9 +337,8 @@ function main() {
 }
 
 // import.meta.main is true for a direct and a symlinked invocation and false on
-// import. Comparing resolve(process.argv[1]) with import.meta.url fails for a
-// symlink because argv[1] keeps the link path while import.meta.url is the
-// resolved real path, so a symlinked run would exit 0 without building.
-if (import.meta.main) {
+// import. The shared guard detects direct and symlinked entry points on runtimes
+// with and without import.meta.main.
+if (isWorkspaceCli(import.meta)) {
   main();
 }
