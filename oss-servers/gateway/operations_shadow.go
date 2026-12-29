@@ -128,7 +128,12 @@ func launchShadow(r *http.Request, q native.Request, a keys.Access, cfg settings
 	}
 	sample := shadowSample{workspace: a.Workspace, key: a.KeyID, child: a.EphemeralID, source: source, target: cfg.ShadowAlias, bucket: int(draw.Int64()),
 		mock: cfg.Providers[src.Routes[0].Provider].Mock, localOnly: src.LocalOnly}
-	ctx := context.WithValue(context.Background(), shadowKey{}, sample)
+	parent := context.Background()
+	drain, _ := r.Context().Value(requestDrainKey{}).(*requestDrain)
+	if drain != nil {
+		parent = drain.requests
+	}
+	ctx := context.WithValue(parent, shadowKey{}, sample)
 	if !shadowAllowed(ctx, cfg, a, cfg.ShadowAlias) {
 		return
 	}
@@ -154,7 +159,7 @@ func launchShadow(r *http.Request, q native.Request, a keys.Access, cfg settings
 	q.Body = bytes.Clone(q.Body)
 	// Detach only after authorization. The original response can now complete
 	// independently, while the copy must obtain its own admission and deadline.
-	go func() {
+	run := func() {
 		if !shadowText(q.Body) {
 			return
 		}
@@ -172,7 +177,13 @@ func launchShadow(r *http.Request, q native.Request, a keys.Access, cfg settings
 		req.Header = header
 		req.RemoteAddr = addr
 		infer(shadowSink{io.Discard, make(http.Header)}, req)
-	}()
+	}
+	if drain != nil {
+		// Register while the primary handler still holds its place in the drain.
+		drain.active.Go(run)
+		return
+	}
+	go run()
 }
 
 type experimentStats struct {

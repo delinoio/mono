@@ -284,6 +284,136 @@ func TestShutdownWindowLeavesRequestsUncertain(t *testing.T) {
 	})
 }
 
+func TestShutdownDrainsShadowMirrors(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []struct {
+		name       string
+		deadline   bool
+		disconnect bool
+	}{
+		{name: "settles during drain"},
+		{name: "retains hold at deadline", deadline: true},
+		{name: "survives client disconnect", disconnect: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			window := 20 * time.Second
+			if scenario.deadline {
+				window = 300 * time.Millisecond
+			}
+			f := newDrainFixture(t, window)
+			entered, release := make(chan struct{}, 1), make(chan struct{})
+			testContext := t.Context()
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				entered <- struct{}{}
+				select {
+				case <-release:
+					io.WriteString(w, drainCompletion)
+				case <-r.Context().Done():
+				case <-testContext.Done():
+				}
+			}))
+			t.Cleanup(up.Close)
+			if err := f.g.db.Update(t.Context(), func(s *state) error {
+				for _, input := range []struct{ action, raw string }{
+					{"provider.set", `{"Name":"mirror","Operations":["/v1/chat/completions"],"BaseURL":"` + up.URL + `"}`},
+					{"alias.set", `{"Name":"candidate","Routes":[{"Provider":"mirror","Model":"model-shadow","Context":2048,"InputUSD":"0.000001","OutputUSD":"0.000001"}]}`},
+				} {
+					if _, err := f.g.configure(s, f.person.Actor, f.person.Workspace, input.action, []byte(input.raw), time.Now()); err != nil {
+						return err
+					}
+				}
+				cfg := &s.space(f.person.Workspace).Config
+				cfg.ShadowAlias, cfg.ShadowPercent = "candidate", 100
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			ctx, disconnect := context.WithCancel(t.Context())
+			defer disconnect()
+			response := f.send(ctx, "primary", false)
+			await(t, entered, "shadow provider request")
+			await(t, f.entered, "primary provider request")
+			var primaryID, mirrorID string
+			f.view(t, func(s *state) {
+				for id, tr := range s.Requests {
+					if tr.Shadow {
+						mirrorID = id
+					} else {
+						primaryID = id
+					}
+				}
+			})
+			if primaryID == "" || mirrorID == "" {
+				t.Fatal("missing primary or shadow trace")
+			}
+
+			if scenario.disconnect {
+				disconnect()
+				if res := await(t, response, "disconnected client"); !errors.Is(res.err, context.Canceled) {
+					t.Fatalf("response: %+v", res)
+				}
+				awaitStatus := func(id, want string) {
+					t.Helper()
+					for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+						var status string
+						f.view(t, func(s *state) { status = s.Requests[id].Status })
+						if status == want {
+							return
+						}
+						if status != "running" || time.Now().After(end) {
+							t.Fatalf("trace %s after disconnect: got %q, want %q", id, status, want)
+						}
+					}
+				}
+				awaitStatus(primaryID, "uncertain")
+				close(release)
+				awaitStatus(mirrorID, "completed")
+			} else {
+				close(f.release)
+				if res := await(t, response, "primary response"); res.err != nil || res.status != http.StatusOK {
+					t.Fatalf("response: %+v", res)
+				}
+			}
+
+			f.signal(t)
+			if scenario.deadline {
+				if err := await(t, f.done, "server"); !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("shutdown with a blocked shadow: %v", err)
+				}
+				f.view(t, func(s *state) {
+					if tr := s.Requests[mirrorID]; tr.Status != "uncertain" || !tr.Unsettled {
+						t.Errorf("shadow trace at shutdown: %+v", tr)
+					}
+					if hold, held := s.Ledger.Active[mirrorID]; !held || !hold.Uncertain {
+						t.Errorf("shadow hold: %v %+v", held, hold)
+					}
+				})
+				return
+			}
+			if !scenario.disconnect {
+				select {
+				case err := <-f.done:
+					t.Fatal("server stopped with a shadow in flight", err)
+				case <-time.After(200 * time.Millisecond):
+				}
+				close(release)
+			}
+			if err := await(t, f.done, "server"); err != nil {
+				t.Fatal(err)
+			}
+			f.view(t, func(s *state) {
+				if tr := s.Requests[mirrorID]; tr.Status != "completed" || tr.Unsettled || tr.MicroUSD != 5 {
+					t.Errorf("shadow trace at shutdown: %+v", tr)
+				}
+				if _, held := s.Ledger.Active[mirrorID]; held {
+					t.Error("shadow hold remains")
+				}
+			})
+		})
+	}
+}
+
 func TestShutdownReleasesQueuedRequests(t *testing.T) {
 	t.Parallel()
 	f := newDrainFixture(t, 20*time.Second)
