@@ -449,6 +449,9 @@ func decodeContext(ctx context.Context, body []byte) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if ctx.Done() != nil && len(body) > jsonReadSize {
+		return decodeBoundedJSON(ctx, body)
+	}
 	if !utf8.Valid(body) {
 		return nil, ErrPayload
 	}

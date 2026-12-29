@@ -75,3 +75,28 @@ func TestRedactCancelsDuringRegexp(t *testing.T) {
 		})
 	}
 }
+
+func TestDecodeCancelsDuringLargeJSONString(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	deadline := &cancelAfterChecks{Context: ctx, cancel: cancel, remaining: 16}
+	body := []byte(`{"content":"` + strings.Repeat("a", 512<<10) + `"}`)
+	value, err := decodeContext(deadline, body)
+	if !errors.Is(err, context.Canceled) || value != nil {
+		t.Errorf("cancelled decode returned %T, error %v", value, err)
+	}
+}
+
+func TestDecodeCancelsWhileUnquotingLargeJSONString(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// There are five scanned pieces. Cancel while normalizing the second.
+	stop := &cancelAfterChecks{Context: ctx, cancel: cancel, remaining: 7}
+	body := []byte(`"` + strings.Repeat(`\n`, 2*jsonReadSize+1) + `"`)
+	d := boundedJSON{ctx: stop, body: body}
+	if value, err := d.quoted(); !errors.Is(err, context.Canceled) || value != "" {
+		t.Errorf("cancelled unquoting returned %d bytes, error %v", len(value), err)
+	}
+}
