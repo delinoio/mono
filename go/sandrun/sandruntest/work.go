@@ -156,8 +156,8 @@ func (w *workService) ListRequests(_ context.Context, req *connect.Request[sandr
 		mine = append(mine, r)
 	}
 	slices.SortStableFunc(mine, compareListRequests)
-	// Mirror the production activeOnly rule: explicit or default states that
-	// are all open. Such listings continue from a sort-key token.
+	// Like the server's open list order, use a queue sort key when the
+	// effective filter selects only non-terminal states.
 	activeOnly := len(states) > 0 && !slices.ContainsFunc(states, func(state sandrunv1.RequestState) bool {
 		return !slices.Contains(openRequestStates, state)
 	})
