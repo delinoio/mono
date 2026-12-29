@@ -2237,7 +2237,24 @@ for (const [command, signal, status] of [
     `waits for the macOS stock CLI ${command} to handle ${signal} before removing notices`,
     { ...unixOnly, timeout: 5000 },
     async (t) => {
-      const { root, staging, start } = fixture(t, "darwin");
+      const { root, staging, start } = fixture(t, "darwin", {
+        preloads: ["stall-after-spawn.cjs"],
+      });
+      // A busy runner can suspend the wrapper right after it spawns the CLI.
+      // Stall it there, so that the signal arrives as early as it can.
+      writeFileSync(
+        join(root, "stall-after-spawn.cjs"),
+        `const childProcess = require("node:child_process");
+const { syncBuiltinESMExports } = require("node:module");
+const { spawn } = childProcess;
+childProcess.spawn = (...args) => {
+  const child = spawn(...args);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+  return child;
+};
+syncBuiltinESMExports();
+`,
+      );
       writeFileSync(
         stockCliPath(root),
         `const { existsSync } = require("node:fs");
