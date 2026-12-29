@@ -7,16 +7,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/servers/lino-api/internal/assistant"
+	"github.com/delinoio/mono/servers/lino-api/internal/db"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type workerLogRecords chan []byte
@@ -26,15 +33,32 @@ func (r workerLogRecords) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+type workerQueryInterruption struct {
+	prefix           string
+	fired, interrupt atomic.Bool
+}
+
+func (f *workerQueryInterruption) TraceQueryStart(ctx context.Context, _ *pgx.Conn, query pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(query.SQL, f.prefix) && f.fired.CompareAndSwap(false, true) {
+		f.interrupt.Store(true)
+	}
+	return ctx
+}
+
+func (*workerQueryInterruption) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
 func TestWorkerFailureLogs(t *testing.T) {
 	const owner = "synthetic-private-owner"
 	const prompt = "synthetic-private-prompt"
 	for _, test := range []struct {
 		name, stage, message, level, class, fault string
 		multipleTurns, withCleanup, cancelSecond  bool
+		interruptedQuery                          string
 	}{
 		{name: "claim", stage: "claim", message: "lino_claim_failed", level: "ERROR", class: "database"},
+		{name: "claim transport", stage: "claim", message: "lino_claim_failed", level: "ERROR", class: "database", interruptedQuery: "UPDATE assistants SET lease_id=$1"},
 		{name: "single reservation", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "reserve"},
+		{name: "reservation transport", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "reserve", interruptedQuery: "UPDATE assistants SET state=$2"},
 		{name: "reservation without runtime", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "reserve"},
 		{name: "reservation without budget", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "reserve"},
 		{name: "multiple reservations", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "reserve", multipleTurns: true},
@@ -46,6 +70,7 @@ func TestWorkerFailureLogs(t *testing.T) {
 		{name: "turn transition", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database"},
 		{name: "invalid turn ID", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database"},
 		{name: "release", stage: "release", message: "lino_release_failed", level: "ERROR", class: "database"},
+		{name: "release transport", stage: "release", message: "lino_release_failed", level: "ERROR", class: "database", interruptedQuery: "UPDATE assistants SET lease_id=NULL"},
 		{name: "state decode", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "state_decode"},
 		{name: "success"},
 	} {
@@ -103,7 +128,7 @@ func TestWorkerFailureLogs(t *testing.T) {
 RETURNING next_wake`, owner, payload).Scan(&due); err != nil {
 				t.Fatal(err)
 			}
-			if test.class == "database" {
+			if test.class == "database" && test.interruptedQuery == "" {
 				if _, err := pool.Exec(ctx, `CREATE FUNCTION synthetic_worker_failure() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF (CASE TG_ARGV[0]
@@ -132,6 +157,26 @@ FOR EACH ROW EXECUTE FUNCTION synthetic_worker_failure('`+fault+`')`); err != ni
 				}
 			}
 
+			workerPool := pool
+			transport := workerQueryInterruption{prefix: test.interruptedQuery}
+			if test.interruptedQuery != "" {
+				cfg := pool.Config()
+				cfg.MaxConns = 1
+				cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
+				cfg.ConnConfig.Tracer = &transport
+				cfg.ConnConfig.AfterNetConnect = func(_ context.Context, _ *pgconn.Config, conn net.Conn) (net.Conn, error) {
+					return interruptedDatabaseConn{Conn: conn, interrupt: &transport.interrupt}, nil
+				}
+				workerPool, err = pgxpool.NewWithConfig(ctx, cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(workerPool.Close)
+				if err := workerPool.Ping(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+
 			records := make(workerLogRecords, 16)
 			previous := slog.Default()
 			slog.SetDefault(slog.New(slog.NewJSONHandler(records, nil)))
@@ -140,7 +185,7 @@ FOR EACH ROW EXECUTE FUNCTION synthetic_worker_failure('`+fault+`')`); err != ni
 			rollbackState, savedWake := payload, due
 			go func() {
 				defer close(done)
-				Run(ctx, pool, "", func(work context.Context) (string, error) {
+				Run(ctx, workerPool, "", func(work context.Context) (string, error) {
 					if test.cancelSecond {
 						// Apply a concurrent cancellation after the reservation committed.
 						if err := (store{pool: pool}).update(ctx, owner, func(s *assistant.State) error {
@@ -214,6 +259,9 @@ FOR EACH ROW EXECUTE FUNCTION synthetic_worker_failure('`+fault+`')`); err != ni
 				}
 			}
 			got := readLog()
+			if test.interruptedQuery != "" && (!transport.fired.Load() || transport.interrupt.Load()) {
+				t.Error("the worker did not read the interrupted PostgreSQL response")
+			}
 			want := map[string]string{"msg": test.message, "level": test.level, "stage": test.stage, "error_class": test.class}
 			if test.stage != "claim" {
 				if !uuidv7.Valid(got["lease_id"]) {
@@ -221,7 +269,7 @@ FOR EACH ROW EXECUTE FUNCTION synthetic_worker_failure('`+fault+`')`); err != ni
 				}
 				delete(got, "lease_id")
 			}
-			if test.class == "database" {
+			if test.class == "database" && test.interruptedQuery == "" {
 				want["sqlstate"] = "P0001"
 			}
 			if turnID != "" {
@@ -266,7 +314,11 @@ func TestClassifyWorkerError(t *testing.T) {
 		{name: "connect", err: connect.NewError(connect.CodeUnavailable, private), class: workerErrorConnect, code: slog.String("connect_code", "unavailable")},
 		{name: "deadline", err: context.DeadlineExceeded, class: workerErrorDeadline},
 		{name: "canceled", err: context.Canceled, class: workerErrorCanceled},
+		{name: "database deadline", err: db.WrapError(context.DeadlineExceeded), class: workerErrorDeadline},
+		{name: "database cancellation", err: db.WrapError(context.Canceled), class: workerErrorCanceled},
 		{name: "invalid SQLSTATE", err: &pgconn.PgError{Code: private.Error()}, class: workerErrorDatabase},
+		{name: "database read", err: db.WrapError(io.EOF), class: workerErrorDatabase},
+		{name: "non-database read", err: io.EOF, class: workerErrorOther},
 		{name: "other", err: private, class: workerErrorOther},
 	} {
 		t.Run(test.name, func(t *testing.T) {

@@ -14,6 +14,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/servers/lino-api/internal/assistant"
+	"github.com/delinoio/mono/servers/lino-api/internal/db"
 	"github.com/delinoio/mono/servers/lino-api/internal/memory"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -63,6 +64,9 @@ func classifyWorkerError(err error) (workerErrorClass, slog.Attr) {
 	if _, ok := errors.AsType[stateDecodeError](err); ok {
 		return workerErrorStateDecode, slog.Attr{}
 	}
+	if _, ok := errors.AsType[db.OperationError](err); ok {
+		return workerErrorDatabase, slog.Attr{}
+	}
 	if _, ok := errors.AsType[*pgconn.ConnectError](err); ok || errors.Is(err, pgx.ErrNoRows) || errors.Is(err, pgx.ErrTxCommitRollback) {
 		return workerErrorDatabase, slog.Attr{}
 	}
@@ -96,7 +100,7 @@ func (s store) claim(ctx context.Context) (claim, error) {
     WHERE next_wake<=statement_timestamp() AND (lease_until IS NULL OR lease_until<=statement_timestamp())
     ORDER BY next_wake,owner_id LIMIT 1 FOR UPDATE SKIP LOCKED)
   RETURNING owner_id`, id).Scan(&c.owner)
-	return c, err
+	return c, db.WrapError(err)
 }
 
 func (s store) release(ctx context.Context, c claim, failed bool) error {
@@ -105,7 +109,7 @@ func (s store) release(ctx context.Context, c claim, failed bool) error {
 	_, err := s.pool.Exec(ctx, `UPDATE assistants SET lease_id=NULL,lease_until=NULL,
   next_wake=CASE WHEN $3 AND next_wake<statement_timestamp() THEN statement_timestamp()+interval '5 seconds' ELSE next_wake END
   WHERE owner_id=$1 AND lease_id=$2`, c.owner, c.lease, failed)
-	return err
+	return db.WrapError(err)
 }
 
 func (s store) workerUpdate(ctx context.Context, owner string, fn func(*assistant.State, assistant.Documents) error) error {

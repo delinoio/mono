@@ -64,7 +64,7 @@ Each authentication rejection records `auth_rejected` with the RPC procedure, AP
 
 Internal RPC failures and RPC deadlines record `lino_rpc_failed` with the procedure and one of `database`, `deadline`, `state_decode` or `other`. Invalid input and client cancellation return their Connect errors without this event. The `database` class includes failures reading a PostgreSQL connection. A PostgreSQL failure can also include its SQLSTATE code. Clients receive the existing Connect error codes and messages.
 
-The background worker records `stage` as `claim`, `tick` or `release`, with an `error_class` of `database`, `connect`, `deadline`, `canceled`, `state_decode` or `other`. It includes a valid PostgreSQL `sqlstate` or a `connect_code` when available. Tick and release failure records include the lease ID. A failed turn transition includes its turn ID when known.
+The background worker records `stage` as `claim`, `tick` or `release`, with an `error_class` of `database`, `connect`, `deadline`, `canceled`, `state_decode` or `other`. The `database` class includes PostgreSQL connection failures without a SQLSTATE. The worker includes a valid PostgreSQL `sqlstate` or a `connect_code` when available. Tick and release failure records include the lease ID. A failed turn transition includes its turn ID when known.
 
 ## Build and Test
 
