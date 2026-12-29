@@ -90,6 +90,10 @@ func Error(w http.ResponseWriter, r *http.Request, status int, code, requestID s
 	if status < 400 || status > 599 {
 		status = 502
 	}
+	writeError(w, r, status, code, requestID, retryable, http.StatusText(status))
+}
+
+func writeError(w http.ResponseWriter, r *http.Request, status int, code, requestID string, retryable bool, message string) {
 	h := w.Header()
 	h.Set("X-Request-ID", requestID)
 	h.Set("X-Delino-Gateway-Code", code)
@@ -97,7 +101,6 @@ func Error(w http.ResponseWriter, r *http.Request, status int, code, requestID s
 	h.Set("Content-Type", "application/json")
 	h.Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	message := http.StatusText(status)
 	var body any
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/v1/messages"):

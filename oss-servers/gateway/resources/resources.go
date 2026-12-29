@@ -341,6 +341,25 @@ func authorizeResponses(data map[string]any) error {
 	return nil
 }
 
+// ValidateBatchReferences checks a batch line's request body. Use the request
+// rules for every line because its URL does not establish how the provider
+// interprets the body. References cannot be authorized or rewritten in a file.
+func ValidateBatchReferences(body []byte) error {
+	data, err := decode(body)
+	if err != nil {
+		return err
+	}
+	if _, stored := data["prompt"].(map[string]any); stored {
+		return ErrUnavailable
+	}
+	if err := authorizeResponses(data); err != nil {
+		return err
+	}
+	return walkRefs(data, func(Kind, string) (string, error) {
+		return "", ErrUnavailable
+	})
+}
+
 // Prepare authorizes each path, pagination cursor and nested reference.
 // The returned Account, when present, is a required routing constraint.
 func (s *State) Prepare(g Grant, method, path, query string, body []byte, now time.Time) (Request, error) {

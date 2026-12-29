@@ -308,6 +308,8 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 		var refused native.BatchInputError
 		if errors.As(err, &refused) {
 			slog.Info("batch input refused", "request_id", op.id, "line", refused.Line, "reason", refused.Reason)
+			refused.Respond(w, r, op.id)
+			return
 		}
 		reject(w, r, op.id, err)
 		return

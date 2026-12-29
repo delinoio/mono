@@ -4,6 +4,7 @@ package native
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -49,6 +50,35 @@ func TestBatchInputFieldSpelling(t *testing.T) {
 	}
 }
 
+func TestBatchInputReferences(t *testing.T) {
+	t.Parallel()
+	valid := batchLine(`"input":"hello"`)
+	for _, test := range []struct{ name, fields string }{
+		{"previous response", `"previous_response_id":"sample"`},
+		{"nested file", `"input":[{"content":[{"type":"input_file","file_id":"sample"}]}]`},
+		{"file list", `"tools":[{"type":"code_interpreter","container":{"type":"auto","file_ids":["sample"]}}]`},
+		{"malformed reference", `"file_ids":false`},
+		{"item reference", `"input":[{"type":"item_reference","id":"sample"}]`},
+		{"vector store", `"tools":[{"type":"file_search","vector_store_ids":["sample"]}]`},
+		{"stored prompt", `"prompt":{"id":"sample"}`},
+		{"conversation string", `"conversation":"sample"`},
+		{"conversation object", `"conversation":{"id":"sample"}`},
+		{"named container", `"tools":[{"type":"code_interpreter","container":"sample"}]`},
+		{"input item tool", `"input":[{"type":"additional_tools","tools":[{"type":"code_interpreter","container":"sample"}]}]`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, endpoint := range []string{"/v1/responses", "/v1/chat/completions"} {
+				line := fmt.Sprintf(`{"url":%q,"body":{"model":"m",%s}}`, endpoint, test.fields)
+				_, err := readBatchInput([]byte(valid + "\n\n" + line + "\n"))
+				var refused BatchInputError
+				if !errors.As(err, &refused) || refused.Line != 3 {
+					t.Errorf("%s: expected a refusal on line 3, got %v", endpoint, err)
+				}
+			}
+		})
+	}
+}
+
 func TestBatchInputExactFields(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -64,6 +94,11 @@ func TestBatchInputExactFields(t *testing.T) {
 		{`"messages":[{"content":[{"type":"tool_use","input":{"Messages":1,"Title":"t"}}]}],"tools":[{"Input":{}}]`, 256},
 		// The estimate does not read names in wrappers of another type.
 		{`"generateContentRequest":"x","requests":["x"]`, 256},
+		{`"input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}]`, 256},
+		{`"prompt":"hello"`, 256},
+		{`"prompt":["hello","world"]`, 256},
+		{`"tools":[{"type":"code_interpreter","container":{"type":"auto","file_ids":[]}}]`, 256},
+		{`"metadata":{"conversation":{"id":"sample"},"prompt":{"id":"sample"},"file_ids":["sample"]},"tools":[{"type":"function","name":"lookup","parameters":{"type":"object","properties":{"file_id":{"type":"string"},"conversation_id":{"type":"string"}}}}]`, 256},
 	} {
 		batch, err := readBatchInput([]byte(batchLine(test.fields)))
 		if err != nil {

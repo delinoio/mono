@@ -203,6 +203,37 @@ func (f *batchFixture) balance() (reserved, used int64) {
 	return reserved, used
 }
 
+func TestBatchUploadReferences(t *testing.T) {
+	t.Parallel()
+	f := newBatchFixture(t)
+	valid := batchLines("granted-model")
+	reference := `{"url":"/v1/responses","body":{"model":"granted-model","input":[{"type":"input_file","file_id":"sample"}]}}`
+	w := f.upload(valid + "\n" + reference + "\n")
+	var response struct {
+		Error struct{ Code, Message string }
+	}
+	if w.Code != http.StatusBadRequest || json.Unmarshal(w.Body.Bytes(), &response) != nil ||
+		response.Error.Code != "invalid_request" || response.Error.Message != "batch input line 3: provider_reference" {
+		t.Fatalf("batch upload: %d %s", w.Code, w.Body)
+	}
+	if f.vendor.count("") != 0 {
+		t.Fatal("the provider received a request for the refused file")
+	}
+	f.view(func(s *state) {
+		if len(s.Resources.Records) != 0 {
+			t.Error("the refused upload stored a resource")
+		}
+	})
+
+	accepted := `{"url":"/v1/responses", "body":{"model":"granted-model", "input":"hello", "metadata":{"file_id":"sample"}}}` + "\r\n"
+	f.id(f.upload(accepted))
+	f.vendor.mu.Lock()
+	defer f.vendor.mu.Unlock()
+	if len(f.vendor.calls) != 1 || !strings.Contains(f.vendor.calls[0], "\r\n\r\n"+accepted+"\r\n--") {
+		t.Fatal("the provider did not receive the original file")
+	}
+}
+
 func TestBatchInputAuthorization(t *testing.T) {
 	t.Parallel()
 	f := newBatchFixture(t)
