@@ -275,30 +275,18 @@ func (h *handler) admitExec(req *ownsandv1.ExecRequest, digest []byte) (op *exec
 		return nil, false, fail(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "agent could not record the exec")
 	}
 	sandboxID := req.GetSandboxId()
-	held := 0
-	var oldestID string
-	var oldestEnd time.Time
+	occupied := 0
 	for id, op := range d.execs {
-		if op.sandboxID != sandboxID || !op.evictedAt.IsZero() {
+		if op.sandboxID != sandboxID {
 			continue
 		}
-		held++
-		if _, pending := d.pending[id]; pending {
-			continue
-		}
-		if end := op.log.EndTime(); !end.IsZero() && (oldestID == "" || end.Before(oldestEnd)) {
-			oldestID, oldestEnd = id, end
+		if _, pending := d.pending[id]; pending || op.log.EndTime().IsZero() {
+			occupied++
 		}
 	}
-	var evictedID string
-	if held >= d.maxHeldExecs {
-		now := d.now()
-		if oldestID == "" {
-			d.logCapacityRejectionLocked(d.execRejections, sandboxID, now, d.maxHeldExecs, "exec rejected at sandbox capacity")
-			return nil, false, fail(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "agent exec capacity for this sandbox reached")
-		}
-		evictedID = oldestID
-		d.execs[evictedID].evictedAt = now
+	if occupied >= d.maxHeldExecs {
+		d.logCapacityRejectionLocked(d.execRejections, sandboxID, d.now(), d.maxHeldExecs, "exec rejected at sandbox capacity")
+		return nil, false, fail(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "agent exec capacity for this sandbox reached")
 	}
 
 	execCtx, cancel := context.WithCancel(d.ctx)
@@ -312,7 +300,7 @@ func (h *handler) admitExec(req *ownsandv1.ExecRequest, digest []byte) (op *exec
 		recorded:  make(chan struct{}),
 	}
 	d.execs[req.GetExecId()] = op
-	d.pending[req.GetExecId()] = evictedID
+	d.pending[req.GetExecId()] = struct{}{}
 	d.wg.Add(1)
 	if !d.savingAdmissions {
 		d.savingAdmissions = true

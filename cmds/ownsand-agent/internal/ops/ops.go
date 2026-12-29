@@ -17,6 +17,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -130,8 +131,8 @@ type execOp struct {
 	// forwarding worker. Only a successful save lets the worker start.
 	recorded  chan struct{}
 	recordErr error
-	// evictedAt is set under d.mu while a pending admission reserves this
-	// ended exec's slot. Its result stays available until that save succeeds.
+	// evictedAt is set under d.mu while a save has reserved this ended
+	// exec's slot. Its result stays available until that save succeeds.
 	evictedAt time.Time
 	// guestRegistered is set when a guest stream delivered an exec event of
 	// this exec, which shows that the guest helper registered it. Until then
@@ -186,9 +187,8 @@ type Dispatcher struct {
 	closed bool
 	// execs are the execs with an in-memory log.
 	execs map[string]*execOp
-	// pending maps each unsaved exec to the ID of the ended exec it will
-	// evict, or to an empty ID if it did not need to reserve a slot.
-	pending          map[string]string
+	// pending contains the execs that have yet to be saved.
+	pending          map[string]struct{}
 	savingAdmissions bool
 	// Track capacity warnings for each operation group until the sandbox ends.
 	execRejections   map[string]capacityRejections
@@ -245,7 +245,7 @@ func New(sb Sandboxes, st *store.Store, opts Options) (*Dispatcher, error) {
 		ctx:              ctx,
 		cancel:           cancel,
 		execs:            map[string]*execOp{},
-		pending:          map[string]string{},
+		pending:          map[string]struct{}{},
 		execRejections:   map[string]capacityRejections{},
 		fileOpRejections: map[string]capacityRejections{},
 		lost:             map[string]persistedExec{},
@@ -343,6 +343,7 @@ func (d *Dispatcher) saveExecs() error {
 	}
 	hook := d.persistHook
 	pending := maps.Clone(d.pending)
+	evictions := d.reserveExecEvictionsLocked()
 	records := make([]persistedExec, 0, len(d.execs)+len(d.lost))
 	for id, e := range d.execs {
 		// A reserved result is evicted if this write succeeds. Its ID
@@ -363,26 +364,78 @@ func (d *Dispatcher) saveExecs() error {
 	err := d.st.SaveExecs(records)
 
 	d.mu.Lock()
+	for _, id := range evictions {
+		evicted := d.execs[id]
+		evictedAt := evicted.evictedAt
+		evicted.evictedAt = time.Time{}
+		if err == nil {
+			d.forgetExecLocked(id, evicted, evictedAt)
+			d.ended[id] = evictedAt
+			d.logger.Debug("evicted ended exec at sandbox capacity", "sandbox_id", evicted.sandboxID, "exec_id", id)
+		}
+	}
 	d.finishAdmissionsLocked(pending, err)
 	d.mu.Unlock()
 	return err
 }
 
+// reserveExecEvictionsLocked chooses the oldest results only when taking the
+// save snapshot. The failure of a previous save can free slots for this batch.
+func (d *Dispatcher) reserveExecEvictionsLocked() []string {
+	if len(d.pending) == 0 {
+		return nil
+	}
+	type endedExec struct {
+		id  string
+		end time.Time
+	}
+	type sandboxCapacity struct {
+		held  int
+		ended []endedExec
+	}
+	capacity := map[string]*sandboxCapacity{}
+	for id := range d.pending {
+		sandboxID := d.execs[id].sandboxID
+		if capacity[sandboxID] == nil {
+			capacity[sandboxID] = &sandboxCapacity{}
+		}
+	}
+	for id, op := range d.execs {
+		slots := capacity[op.sandboxID]
+		if slots == nil {
+			continue
+		}
+		slots.held++
+		if _, pending := d.pending[id]; pending {
+			continue
+		}
+		if end := op.log.EndTime(); !end.IsZero() {
+			slots.ended = append(slots.ended, endedExec{id, end})
+		}
+	}
+	now := d.now()
+	var evictions []string
+	for _, slots := range capacity {
+		excess := slots.held - d.maxHeldExecs
+		if excess <= 0 {
+			continue
+		}
+		// Admission caps the pending and running execs combined, so
+		// every excess record can be covered by an ended exec.
+		slices.SortFunc(slots.ended, func(a, b endedExec) int { return a.end.Compare(b.end) })
+		for _, victim := range slots.ended[:excess] {
+			d.execs[victim.id].evictedAt = now
+			evictions = append(evictions, victim.id)
+		}
+	}
+	return evictions
+}
+
 // finishAdmissionsLocked publishes the shared result only to the admissions
 // in the snapshot. Registrations that arrived during the write stay pending.
-func (d *Dispatcher) finishAdmissionsLocked(batch map[string]string, err error) {
-	for id, evictedID := range batch {
+func (d *Dispatcher) finishAdmissionsLocked(batch map[string]struct{}, err error) {
+	for id := range batch {
 		op := d.execs[id]
-		if evictedID != "" {
-			evicted := d.execs[evictedID]
-			evictedAt := evicted.evictedAt
-			evicted.evictedAt = time.Time{}
-			if err == nil {
-				d.forgetExecLocked(evictedID, evicted, evictedAt)
-				d.ended[evictedID] = evictedAt
-				d.logger.Debug("evicted ended exec at sandbox capacity", "sandbox_id", op.sandboxID, "exec_id", evictedID)
-			}
-		}
 		delete(d.pending, id)
 		if err != nil {
 			delete(d.execs, id)

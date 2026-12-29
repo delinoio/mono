@@ -163,15 +163,7 @@ func TestExecSaveFailureSharesResultAndReleasesReservedSlot(t *testing.T) {
 	waitForExecRecordSignal(t, ctx, retryCtx.waiting, "retry waiting for the save")
 	waitForExecRecordSignal(t, ctx, attachCtx.waiting, "attach waiting for the save")
 
-	// Force the atomic replacement to fail even when the test runs as root.
-	path := e.st.Path(store.ExecsFile)
-	backup := path + ".backup"
-	if err := os.Rename(path, backup); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(path, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	restore := obstructExecRecordSave(t, e.st)
 	openGate()
 	for _, done := range []<-chan ops.Outcome{original, retry, attach} {
 		out := waitForExecRecordOutcome(t, ctx, done)
@@ -185,12 +177,7 @@ func TestExecSaveFailureSharesResultAndReleasesReservedSlot(t *testing.T) {
 	if _, kept := e.d.ExecContextErr(req.GetExecId()); kept {
 		t.Fatal("failed admission still has an exec record")
 	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(backup, path); err != nil {
-		t.Fatal(err)
-	}
+	restore()
 	assertExecRecordIDs(t, e.st, kept.GetExecId())
 	if out, _, _ := e.handle(&ownsandv1.AttachExecRequest{
 		OrganizationId: orgID, SandboxId: e.sandbox, ExecId: kept.GetExecId(),
@@ -204,6 +191,97 @@ func TestExecSaveFailureSharesResultAndReleasesReservedSlot(t *testing.T) {
 		t.Fatalf("command start marker: %q, %v; want one start", data, err)
 	}
 	assertExecRecordIDs(t, e.st, kept.GetExecId(), req.GetExecId())
+}
+
+func TestExecSaveRechecksEvictionAfterEarlierBatchFails(t *testing.T) {
+	e := newEnvWith(t, envOptions{maxHeldExecs: 2})
+	kept := e.execReq("/bin/true")
+	if out, _, _ := e.handle(kept, nil); !out.Finished {
+		t.Fatalf("setup exec: %+v", out)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), waitBound)
+	defer cancel()
+	started := make(chan int, 2)
+	releaseFirst, releaseSecond := make(chan struct{}), make(chan struct{})
+	openFirst := sync.OnceFunc(func() { close(releaseFirst) })
+	openSecond := sync.OnceFunc(func() { close(releaseSecond) })
+	t.Cleanup(openFirst)
+	t.Cleanup(openSecond)
+	var saves int
+	e.d.SetPersistHookForTest(func() {
+		saves++
+		switch saves {
+		case 1:
+			started <- 1
+			<-releaseFirst
+		case 2:
+			started <- 2
+			<-releaseSecond
+		}
+	})
+	waitForSave := func(want int) {
+		t.Helper()
+		select {
+		case got := <-started:
+			if got != want {
+				t.Fatalf("save = %d, want %d", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for save %d", want)
+		}
+	}
+
+	first := e.execReq("/bin/true")
+	firstDone, _ := startExecRecordRequest(ctx, e, first)
+	waitForSave(1)
+	second := e.execReq("/bin/true")
+	secondDone, _ := startExecRecordRequest(ctx, e, second)
+	if !waitUntil(waitBound, func() bool {
+		_, pending := e.d.ExecContextErr(second.GetExecId())
+		return pending
+	}) {
+		t.Fatal("second exec did not register before the first save failed")
+	}
+
+	restore := obstructExecRecordSave(t, e.st)
+	openFirst()
+	if out := waitForExecRecordOutcome(t, ctx, firstDone); out.Error.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+		t.Fatalf("failed first exec: %+v", out)
+	}
+	waitForSave(2)
+	restore()
+	openSecond()
+	if out := waitForExecRecordOutcome(t, ctx, secondDone); !out.Finished {
+		t.Fatalf("second exec: %+v", out)
+	}
+	if out, _, _ := e.handle(&ownsandv1.AttachExecRequest{
+		OrganizationId: orgID, SandboxId: e.sandbox, ExecId: kept.GetExecId(),
+	}, nil); !out.Finished {
+		t.Fatalf("result evicted even though the failed save freed a slot: %+v", out)
+	}
+	assertExecRecordIDs(t, e.st, kept.GetExecId(), second.GetExecId())
+}
+
+// obstructExecRecordSave forces an atomic replacement to fail even as root.
+func obstructExecRecordSave(t *testing.T, st *store.Store) func() {
+	t.Helper()
+	path := st.Path(store.ExecsFile)
+	backup := path + ".backup"
+	if err := os.Rename(path, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(backup, path); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestSandboxEndWhileExecRecordIsPending(t *testing.T) {
