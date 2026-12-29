@@ -668,6 +668,10 @@ function record(jobs, event) {
           event.threadId !== job.handoff.threadId,
         "Transfer needs a new worker",
       );
+    for (const url of job.pendingRepairs ?? []) {
+      job.repairs ??= {};
+      job.repairs[url] = (job.repairs[url] ?? 0) + 1;
+    }
     job.taskId = event.taskId;
     job.threadId = event.threadId;
   } else {
@@ -741,6 +745,9 @@ function record(jobs, event) {
     );
     job.mergeReady = true;
   }
+  // An uncertain launch can still be acknowledged during reconciliation.
+  if (state !== "blocked" || job.state !== "launching")
+    delete job.pendingRepairs;
   job.state = state;
   job.version++;
   stamp(job, event);
@@ -1042,6 +1049,7 @@ function next(jobs, snapshot, limits) {
       profile: job.profile,
       threadId: job.threadId,
       handoff: job.handoff,
+      ...(job.pendingRepairs && { repairUrls: job.pendingRepairs }),
       prs: job.prs?.map(({ url, head }) => ({ url, head })),
       note: job.note,
     })),
@@ -1151,8 +1159,16 @@ function observe(jobs, input) {
   if (changed.length) {
     if (Object.keys(values).length) pr.signals = values;
     delete job.mergeReady;
-    // An observation invalidates older writes without restarting the wait timer.
-    job.version++;
+    if (job.pendingRepairs) {
+      record(jobs, {
+        key,
+        version,
+        taskId: job.taskId,
+        state: "waiting",
+        prs: activePrs(job),
+        note: "Replan queued repairs after a changed observation",
+      });
+    } else job.version++;
   }
   return { key, version: job.version, changed };
 }
@@ -1181,22 +1197,30 @@ function applyEvent(jobs, command, event) {
     );
     if (job.prs && !job.prs.some((pr) => pr.hold))
       check(sameHeads(job.prs, event.prs), "Supply all current PR heads");
-    if (event.repairUrl !== undefined) {
-      const pr = activePrs(job)?.find((p) => p.url === event.repairUrl);
+    const urls = event.repairUrls;
+    if (urls !== undefined) {
       check(
-        pr && pr.signals?.state === "open" && pr.signals.codex !== "quota",
-        "Expected an open repair target without quota failure",
+        Array.isArray(urls) &&
+          urls.length &&
+          new Set(urls).size === urls.length,
+        "Expected distinct repair URLs",
       );
-      job.repairs ??= {};
-      const prior = job.repairs[pr.url] ?? 0;
-      check(prior < 10, "Repair limit reached");
-      check(
-        prior < 2 || text(event.reassessment),
-        "Reassess scope before another repair",
-      );
-      job.repairs[pr.url] = prior + 1;
+      for (const url of urls) {
+        const pr = activePrs(job)?.find((p) => p.url === url);
+        check(
+          pr?.signals?.state === "open" && pr.signals.codex !== "quota",
+          "Expected an open repair target without quota failure",
+        );
+        const prior = job.repairs?.[url] ?? 0;
+        check(prior < 10, "Repair limit reached");
+        check(
+          prior < 2 || text(event.reassessment),
+          "Reassess scope before another repair",
+        );
+      }
     }
     record(jobs, { ...event, state: "ready", taskId: job.taskId });
+    if (urls) job.pendingRepairs = urls;
   } else {
     check(text(result?.taskId), "Missing T3 task ID");
     if (result.remoteChild)

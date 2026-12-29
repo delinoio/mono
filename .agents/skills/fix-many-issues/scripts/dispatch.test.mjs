@@ -1414,42 +1414,114 @@ test("intake limits persist across refills and never count cached input twice", 
   assert.equal((await main(["budget", dir])).stopped, true);
 });
 
-test("reassess repeated repairs across heads and leave capacity for existing work", async (t) => {
+test("only acknowledged repairs consume each independent PR's allowance", async (t) => {
   const { send, record, plan, dir } = await setup(t);
-  const hosts = [machine("linux", 2)];
-  const [first] = (await plan(hosts, [issue("A")])).launch;
-  let job = first;
-  const url = "https://github.com/org/repo/pull/1";
-  for (let i = 0; i < 3; i++) {
-    const prs = [{ url, head: String(i).repeat(40) }];
-    const running = await record(job, "running", {
-      taskId: "task" + i,
-      threadId: "worker",
-    });
-    const waiting = await record(running, "waiting", { note: "review", prs });
-    const { key, version } = await send("observe", {
-      key: waiting.key,
-      version: waiting.version,
-      ...prs[0],
-      state: "open",
-      independent: "failed",
-    });
-    const wake = { key, version, prs, repairUrl: url, note: "fix regression" };
-    if (i === 2) {
-      await assert.rejects(send("wake", wake), /Reassess/);
+  const machines = [machine("linux", 2)];
+  const [first] = (await plan(machines, [issue("A")])).launch;
+  let running = await record(first, "running", {
+    taskId: "initial",
+    threadId: "worker",
+  });
+  const key = first.key;
+  const repairUrls = ["pr1", "pr2"];
+  const rounds = async (url) =>
+    (await main(["pr", dir, url])).repairRounds ?? 0;
+  await send("limits", { maxActiveIssues: 1 });
+  for (let i = 0; i <= 10; i++) {
+    const prs = repairUrls.map((url) => ({ url, head: "sha" + i }));
+    let { version } = await record(running, "waiting", { note: "review", prs });
+    for (const pr of prs)
+      ({ version } = await send("observe", {
+        key,
+        version,
+        ...pr,
+        state: "open",
+        independent: "failed",
+      }));
+    const wake = { key, version, prs, repairUrls, note: "fix regressions" };
+    if (i >= 2) {
+      if (i === 2) await assert.rejects(send("wake", wake), /Reassess/);
       wake.reassessment =
-        "One remaining regression in the touched path, test reproduces it";
+        "Reproduced both remaining regressions, fixes fit budget";
+    }
+    if (i === 10) {
+      await assert.rejects(send("wake", wake), /Repair limit/);
+      break;
+    }
+    if (i === 0) {
+      const ready = await send("wake", wake);
+      const waiting = await send("observe", {
+        key,
+        version: ready.version,
+        ...prs[0],
+        ci: "pending",
+      });
+      assert.equal((await main(["status", dir]))[key].state, "waiting");
+      wake.version = waiting.version;
+      assert.equal(await rounds("pr1"), 0);
+      await assert.rejects(
+        send("wake", { ...wake, repairUrls: ["pr1", "pr1"] }),
+        /repair URLs/,
+      );
     }
     await send("wake", wake);
-    await send("limits", { maxActiveIssues: 1 });
-    const { launch } = await plan(hosts, [issue("B")]);
+    const { launch } = await send("next", {
+      machines,
+      candidates: [issue("B")],
+      maxStarts: 2,
+    });
     assert.deepEqual(
       launch.map((x) => x.key),
-      [first.key],
+      [key],
     );
-    job = launch[0];
-    assert.equal((await main(["pr", dir, url])).repairRounds, i + 1);
+    assert.deepEqual(launch[0].repairUrls, repairUrls);
+    assert.equal(await rounds("pr1"), i);
+    const result = { taskId: "task" + i, threadId: "worker" };
+    const ack = await send("ack", { key, version: launch[0].version, result });
+    running = { ...ack, taskId: result.taskId };
+    for (const url of repairUrls) assert.equal(await rounds(url), i + 1);
   }
+  const current = (await main(["status", dir]))[key];
+  const parked = await record(current, "parked", {
+    stopped: true,
+    note: "transfer",
+  });
+  await record(parked, "transfer", {
+    note: "verified",
+    destination: "b",
+    revision: "sha10",
+    recoverable: true,
+  });
+  await plan([machine("b", 1)], []);
+  assert.equal(await rounds("pr2"), 10);
+});
+
+test("quota blocks a repair and identifies the wait and idle cause", async (t) => {
+  const { send, record, plan, dir } = await setup(t);
+  const [first] = (await plan([machine("a", 1)], [issue("A")])).launch;
+  const running = await record(first, "running", {
+    taskId: "task",
+    threadId: "owner",
+  });
+  const prs = [{ url: "pr", head: "sha" }];
+  const waiting = await record(running, "waiting", { note: "checks", prs });
+  const { key, version } = await send("observe", {
+    key: first.key,
+    version: waiting.version,
+    ...prs[0],
+    state: "open",
+    codex: "quota",
+  });
+  await assert.rejects(
+    send("wake", { key, version, prs, repairUrls: ["pr"], note: "retry" }),
+    /quota/,
+  );
+  assert.equal((await main(["dashboard", dir])).waits.reviewQuota, 1);
+  await send("limits", { reviewQuota: true });
+  assert.equal(
+    (await plan([machine("a", 2)], [issue("B")])).idle[0].reason,
+    "reviewQuota",
+  );
 });
 
 test("parked assignments retain disk but free intake, including after recovery", async (t) => {
