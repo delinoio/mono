@@ -132,9 +132,7 @@ type Options struct {
 	// and production leaves it nil, which selects the host resolver.
 	resolver upstreamResolver
 	// nameservers returns the host DNS servers ("ip:port") that the gateway
-	// forwards the record types of dnsforward.go to. Tests replace it;
-	// production leaves it nil, which selects hostNameservers, itself nil
-	// where the DNS service finds the host servers on its own.
+	// forwards generic record types to. A nil value selects the host default.
 	nameservers func() []string
 }
 
@@ -426,13 +424,11 @@ func (n *Network) startServices(gw tcpip.Address, pool *tap.IPPool) error {
 	if upstream == nil {
 		upstream = &net.Resolver{}
 	}
-	// The forwarder bounds the DNS work of the sandbox on every host. It
-	// answers the generic record types itself only where a nameserver source
-	// exists (Windows); elsewhere it passes every message to the DNS service
-	// and only admits it.
+	// The forwarder bounds the sandbox's DNS work and handles generic record
+	// types on the userspace gateway's supported hosts.
 	nameservers := n.opts.nameservers
 	if nameservers == nil {
-		nameservers = hostNameservers
+		nameservers = newHostNameservers()
 	}
 	n.dnsFwd = newDNSForwarder(n.ctx, nameservers, n.logger, n.opts.limits)
 	var udpConn net.PacketConn = &forwardPacketConn{PacketConn: udpLn, forwarder: n.dnsFwd}

@@ -74,10 +74,11 @@ type fakeHostDNS struct {
 	// opt counts the queries with an OPT record and do those with the DO bit;
 	// optSize is the UDP size of the last OPT record.
 	opt, do, optSize atomic.Int64
-	// udpDelay delays every UDP answer, and silentTCP answers nothing over
-	// TCP. Both are set before the server starts.
-	udpDelay  time.Duration
-	silentTCP bool
+	// These controls are set before the server starts.
+	udpDelay         time.Duration
+	silentTCP        bool
+	truncatedTCP     bool
+	incompleteAnswer bool
 }
 
 // typeRRSIG is the DNSSEC signature record type, which dnsmessage reads as an
@@ -133,7 +134,7 @@ func (f *fakeHostDNS) respond(req []byte, tcp bool) []byte {
 	case "broken.test.":
 		resp.RCode = dnsmessage.RCodeServerFailure
 	case "mid.test.", "big.test.":
-		if !tcp {
+		if !tcp || f.truncatedTCP {
 			resp.Truncated = true
 			break
 		}
@@ -175,6 +176,9 @@ func (f *fakeHostDNS) respond(req []byte, tcp bool) []byte {
 	packed, err := resp.Pack()
 	if err != nil {
 		return nil
+	}
+	if f.incompleteAnswer && len(resp.Answers) > 0 {
+		return packed[:len(packed)-1]
 	}
 	return packed
 }
@@ -580,6 +584,77 @@ func TestGatewayForwardTruncation(t *testing.T) {
 	}
 	if host.tcp.Load() == 0 {
 		t.Error("the forwarder never repeated a truncated query over TCP")
+	}
+}
+
+func TestGatewayForwardIncompleteUpstreamTCP(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		silentTCP    bool
+		truncatedTCP bool
+	}{
+		{name: "TCP timeout", silentTCP: true},
+		{name: "TCP truncation", truncatedTCP: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			host := serveFakeHostDNS(t, &fakeHostDNS{silentTCP: tc.silentTCP, truncatedTCP: tc.truncatedTCP})
+			n, g := forwardNetwork(t, func() []string { return []string{host.addr} })
+			gateway := n.opts.Link.Gateway.String()
+			udp := queryUDP(t, g, gateway, packQuery(t, 0x40, "big.test.", typeCAA, 1232))
+			tcp := dialGatewayTCP(t, g, gateway)
+			writeTCPQuery(t, tcp, packQuery(t, 0x41, "big.test.", typeCAA, 0))
+			for _, reply := range []dnsmessage.Message{udp, readTCPReply(t, tcp)} {
+				if reply.RCode != dnsmessage.RCodeServerFailure || reply.Truncated || len(reply.Answers) != 0 {
+					t.Errorf("reply %#x: rcode %v, truncated %t, answers %d; want SERVFAIL", reply.ID, reply.RCode, reply.Truncated, len(reply.Answers))
+				}
+			}
+			if got := host.tcp.Load(); got != 2 {
+				t.Errorf("got %d upstream TCP attempts, want one per guest query", got)
+			}
+		})
+	}
+}
+
+func TestGatewayForwardMalformedUpstreamAnswer(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		query    string
+		fallback bool
+		answers  int
+	}{
+		{name: "UDP with another resolver", query: "example.test.", fallback: true, answers: 1},
+		{name: "TCP fallback with another resolver", query: "mid.test.", fallback: true, answers: midAnswers},
+		{name: "TCP fallback without another resolver", query: "mid.test."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			bad := serveFakeHostDNS(t, &fakeHostDNS{incompleteAnswer: true})
+			servers := []string{bad.addr}
+			wantCode := dnsmessage.RCodeServerFailure
+			if tc.fallback {
+				servers = append(servers, startFakeHostDNS(t).addr)
+				wantCode = dnsmessage.RCodeSuccess
+			}
+			n, g := forwardNetwork(t, func() []string { return servers })
+			gateway := n.opts.Link.Gateway.String()
+			check := func(t *testing.T, reply dnsmessage.Message) {
+				t.Helper()
+				if reply.RCode != wantCode || reply.Truncated || len(reply.Answers) != tc.answers {
+					t.Errorf("rcode %v, truncated %t, answers %d; want %v and %d answers", reply.RCode, reply.Truncated, len(reply.Answers), wantCode, tc.answers)
+				}
+			}
+			t.Run("guest UDP", func(t *testing.T) {
+				check(t, queryUDP(t, g, gateway, packQuery(t, 0x42, tc.query, typeCAA, 1232)))
+			})
+			t.Run("guest TCP", func(t *testing.T) {
+				tcp := dialGatewayTCP(t, g, gateway)
+				writeTCPQuery(t, tcp, packQuery(t, 0x43, tc.query, typeCAA, 0))
+				check(t, readTCPReply(t, tcp))
+			})
+		})
 	}
 }
 

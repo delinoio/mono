@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -22,32 +23,25 @@ import (
 // look up.
 //
 // The DNS service of gvisor-tap-vsock answers A, AAAA, CNAME, MX, NS, SRV
-// and TXT queries through the host resolver. For every other type (SOA,
-// CAA, PTR, ...) it forwards the raw query to the nameservers that it reads
-// from /etc/resolv.conf, and it answers an empty NOERROR when it finds none.
-// A Windows host has no /etc/resolv.conf, so the guest got an empty success
-// for records that exist. The package cannot inject another nameserver
-// source, so the network puts the readers below in front of the DNS service
-// listeners: they answer the generic record types themselves from the host
-// nameservers and pass every other message to the DNS service unchanged.
+// and TXT queries through the host resolver. Its generic forwarding uses
+// /etc/resolv.conf and only sends upstream UDP queries. The readers below
+// forward standard IN queries for generic types (SOA, CAA, PTR, ...) to the
+// configured host nameservers, retrying truncated answers over TCP. They
+// pass other queries to the DNS service.
 //
-// The same readers bound the DNS work of one sandbox on every host, also
-// where no nameserver source exists (macOS) and they pass every message on:
-// the DNS service starts a goroutine for each UDP datagram and each TCP
-// connection and gives them no limit. One sandbox can have only a fixed number
-// of UDP queries in flight and a fixed number of TCP connections open at a
-// time, each limit on its own. A UDP query holds its slot until its response
-// is written or dnsQueryTimeout passes; a TCP connection ends dnsConnDeadline
-// after its admission. A UDP query beyond the limit is dropped (the guest
+// The readers also bound the DNS work of one sandbox. The DNS service starts
+// a goroutine for each UDP datagram and each TCP connection. One sandbox has
+// separate limits for UDP queries in flight and open TCP connections. A UDP
+// query holds its slot until the response is written or dnsQueryTimeout
+// passes. A TCP connection ends dnsConnDeadline after its admission. A UDP
+// query beyond the limit is dropped (the guest
 // resolver retries) and a TCP connection beyond the limit is closed right
 // after it is accepted; neither starts upstream work.
 //
-// WORKAROUND scope: the answers of the generic record types are active only
-// when a nameserver source exists, which production provides on Windows only
-// (hostNameservers). Remove them, and the source, when the pinned
-// gvisor-tap-vsock DNS service accepts an injected nameserver source or reads
-// the Windows DNS configuration itself. The admission limits stay: remove them
-// when the DNS service bounds its own concurrency.
+// WORKAROUND: the userspace gateway on macOS and Windows forwards generic
+// records here until gvisor-tap-vsock supports TCP retries and both hosts'
+// nameserver sources. Remove the admission limits when the dependency
+// bounds its own DNS concurrency.
 
 const (
 	// dnsForwardTimeout bounds the whole forwarding of one query over all
@@ -60,6 +54,8 @@ const (
 	dnsMinUDPSize = 512
 	// dnsHeaderSize is the size of the fixed DNS message header.
 	dnsHeaderSize = 12
+	// dnsTruncated is the TC bit in the first DNS flags byte.
+	dnsTruncated = 0x02
 	// dnsEDNSSize is the UDP size that the gateway puts in its own OPT
 	// records. It avoids IP fragmentation (DNS Flag Day 2020); a larger
 	// answer of a host nameserver arrives over TCP.
@@ -406,7 +402,8 @@ func dnssecOKRecord() (dnsmessage.Resource, error) {
 // exchangeDNS sends a recursive query of question to server ("ip:port") over
 // UDP and repeats it over TCP when the response is truncated, all within
 // dnsAttemptTimeout. With dnssecOK, the query carries the DO bit on both
-// transports. It returns the packed response, whose question matches.
+// transports. It returns a packed response with the matching question and
+// all declared records present.
 func exchangeDNS(ctx context.Context, server string, question dnsmessage.Question, dnssecOK bool) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, dnsAttemptTimeout)
 	defer cancel()
@@ -434,10 +431,38 @@ func exchangeDNS(ctx context.Context, server string, question dnsmessage.Questio
 	if err != nil {
 		return nil, err
 	}
-	if len(resp) > 2 && resp[2]&0x02 != 0 {
-		return exchangeOverConn(ctx, "tcp", server, packed, id, question)
+	if resp[2]&dnsTruncated != 0 {
+		resp, err = exchangeOverConn(ctx, "tcp", server, packed, id, question)
+		if err != nil {
+			return nil, err
+		}
+		if resp[2]&dnsTruncated != 0 {
+			return nil, errors.New("upstream DNS response truncated over TCP")
+		}
+	}
+	if err := checkDNSResponseSections(resp); err != nil {
+		return nil, fmt.Errorf("incomplete upstream DNS response: %w", err)
 	}
 	return resp, nil
+}
+
+// checkDNSResponseSections checks that each declared question and record fits
+// in the response. The gateway can forward record types that it cannot decode.
+func checkDNSResponseSections(resp []byte) error {
+	var p dnsmessage.Parser
+	if _, err := p.Start(resp); err != nil {
+		return err
+	}
+	if err := p.SkipAllQuestions(); err != nil {
+		return err
+	}
+	if err := p.SkipAllAnswers(); err != nil {
+		return err
+	}
+	if err := p.SkipAllAuthorities(); err != nil {
+		return err
+	}
+	return p.SkipAllAdditionals()
 }
 
 // exchangeOverConn exchanges query with server over one socket, until ctx ends.
