@@ -52,6 +52,52 @@ func TestConfirmHelperExitVerifiedByProcessTable(t *testing.T) {
 	}
 }
 
+func TestConfirmHelperExitCleansExitedSession(t *testing.T) {
+	t.Parallel()
+	zombie := processProbe{exists: true, dead: true, start: original.start}
+	reused := processProbe{exists: true, start: "start-b"}
+	alive := processProbe{exists: true, start: original.start}
+	failure := errors.New("session cleanup failed")
+	for _, tc := range []struct {
+		name      string
+		probes    []processProbe
+		killErr   error
+		want      helperExit
+		wantKills int
+	}{
+		{name: "absent", probes: []processProbe{{}}, want: helperExitVerified, wantKills: 1},
+		{name: "zombie", probes: []processProbe{zombie}, want: helperExitVerified, wantKills: 1},
+		{name: "reused", probes: []processProbe{reused}, want: helperExitVerified},
+		{name: "reused after absence", probes: []processProbe{{}, reused}, want: helperExitVerified},
+		{name: "reused after zombie", probes: []processProbe{zombie, reused}, want: helperExitVerified},
+		{name: "failed cleanup after exit", probes: []processProbe{{}}, killErr: failure, want: helperExitUnconfirmed, wantKills: 1},
+		{name: "failed cleanup while alive", probes: []processProbe{alive, {}}, killErr: failure, want: helperExitUnconfirmed, wantKills: 1},
+		{name: "live helper killed once", probes: []processProbe{alive, zombie}, want: helperExitVerified, wantKills: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			probe, _ := scriptedTable(tc.probes, nil)
+			kills := 0
+			check := checkWith(probe, func(_ context.Context, pid int) error {
+				kills++
+				if pid != original.pid {
+					t.Errorf("session kill targeted %d; want %d", pid, original.pid)
+				}
+				return tc.killErr
+			})
+			check.cleanExitedSession = true
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			if got := confirmHelperExit(ctx, original, check); got != tc.want {
+				t.Errorf("verdict = %v; want %v", got, tc.want)
+			}
+			if kills != tc.wantKills {
+				t.Errorf("kills = %d; want %d", kills, tc.wantKills)
+			}
+		})
+	}
+}
+
 func TestConfirmHelperExitKillsOnlyTheVerifiedIdentityOnce(t *testing.T) {
 	t.Parallel()
 	alive := processProbe{exists: true, start: original.start}

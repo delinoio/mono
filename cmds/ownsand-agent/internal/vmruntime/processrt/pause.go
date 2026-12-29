@@ -73,9 +73,8 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 		}
 		return err
 	}
-	if v.hasExited() {
-		// The helper was reaped while the workers were stopping.
-		return fmt.Errorf("processrt: pause sandbox %s: %w", v.id, errHelperExited)
+	if err := v.workerScope(); err != nil {
+		return fmt.Errorf("processrt: pause sandbox %s: %w", v.id, err)
 	}
 	return nil
 }
@@ -131,6 +130,9 @@ func (v *vm) waitWorkersStopped(ctx context.Context, groups []int) ([]int, error
 			return slices.Sorted(maps.Keys(groupIDs)), confirmationError(err)
 		}
 		if worker.pid == 0 {
+			if err := v.workerScope(); err != nil {
+				return slices.Sorted(maps.Keys(groupIDs)), confirmationError(err)
+			}
 			return slices.Sorted(maps.Keys(groupIDs)), nil
 		}
 		select {
@@ -251,17 +253,18 @@ func (r *Runtime) execGroups(ctx context.Context, v *vm) ([]int, error) {
 		// process now.
 		return nil, nil
 	}
-	if v.exitUnconfirmed() {
-		// The supervisor ended, so the helper PID may belong to another
-		// process now, and its descendants are not the workers.
-		return nil, fmt.Errorf("processrt: list exec process groups of sandbox %s: %w", v.id, errHelperExitUnconfirmed)
+	if err := v.workerScope(); err != nil {
+		return nil, fmt.Errorf("processrt: list exec process groups of sandbox %s: %w", v.id, err)
 	}
 	// The groups that the walk found come back with the error when a member
 	// of a discovered group is unreadable. A caller that must not act on an
 	// inventory with an unconfirmed member (Pause, Resume) drops them whenever
 	// the error is not nil. A cleanup (killDescendants for Delete, and the
 	// supervisor's killWorkers) signals them, or the workers stay orphaned.
-	groups, err := descendantGroups(ctx, v.helper.pid, v.listProcesses)
+	groups, err := descendantGroups(ctx, v.helper.pid, v.workerProcessList())
+	if scopeErr := v.workerScope(); scopeErr != nil {
+		return nil, fmt.Errorf("processrt: list exec process groups of sandbox %s: %w", v.id, scopeErr)
+	}
 	if err != nil {
 		return groups, fmt.Errorf("processrt: list exec process groups of sandbox %s: %w", v.id, err)
 	}
@@ -278,16 +281,58 @@ func (r *Runtime) signalGroups(ctx context.Context, v *vm, groups []int, sig sys
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), groupListTimeout)
 	defer cancel()
-	list := v.listProcesses
-	if list == nil {
-		list = listProcesses
-	}
-	procs, err := list(ctx)
-	if err == nil {
-		err = signalSandboxGroups(procs, v.helper.pid, groups, sig)
-	}
-	if err != nil {
+	if err := v.signalWorkerGroups(ctx, groups, sig); err != nil {
 		return fmt.Errorf("processrt: signal exec process groups of sandbox %s: %w", v.id, err)
 	}
 	return nil
+}
+
+// workerScope checks whether the observations for a lifecycle operation may
+// still belong to this sandbox.
+func (v *vm) workerScope() error {
+	if v.hasExited() {
+		return errHelperExited
+	}
+	if v.exitUnconfirmed() {
+		return errHelperExitUnconfirmed
+	}
+	if v.helper.checkWorkerScope != nil {
+		return v.helper.checkWorkerScope()
+	}
+	return nil
+}
+
+func (v *vm) signalWorkerGroups(ctx context.Context, groups []int, sig syscall.Signal) error {
+	if err := v.workerScope(); err != nil {
+		return err
+	}
+	list := v.workerProcessList()
+	if v.helper.signalWorkers != nil {
+		return v.helper.signalWorkers(ctx, list, groups, sig)
+	}
+	procs, err := list(ctx)
+	if err != nil {
+		return err
+	}
+	if err := v.workerScope(); err != nil {
+		return err
+	}
+	return signalSandboxGroups(procs, v.helper.pid, groups, sig)
+}
+
+func (v *vm) workerProcessList() func(context.Context) ([]process, error) {
+	return filterProcesses(v.listProcesses, v.helper.excludeProcess)
+}
+
+func filterProcesses(list func(context.Context) ([]process, error), exclude func(process) bool) func(context.Context) ([]process, error) {
+	if list == nil {
+		list = listProcesses
+	}
+	if exclude == nil {
+		return list
+	}
+	return func(ctx context.Context) ([]process, error) {
+		procs, err := list(ctx)
+		return slices.DeleteFunc(slices.Clone(procs), exclude), err
+	}
 }
