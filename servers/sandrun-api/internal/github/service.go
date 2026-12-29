@@ -169,6 +169,9 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 	if group == nil {
 		return nil, api.ErrPrecondition("the GitHub organization has no Default runner group")
 	}
+	if err := s.RecheckDirectoryMembership(ctx, c, authz.ActionManageIntegrations); err != nil {
+		return nil, err
+	}
 	var out *Installation
 	err = db.InTxWithContexts(ctx, ctx, func(ctx context.Context) (pgx.Tx, error) {
 		return s.DB.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
@@ -177,6 +180,9 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 			return err
 		}
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
+			return err
+		}
+		if err := s.RecheckMembershipLocked(ctx, tx, c, authz.ActionManageIntegrations); err != nil {
 			return err
 		}
 		existing, err := l.byGitHubID(ctx, tx, ghID, lockUpdate)
@@ -427,8 +433,17 @@ func (h *Handler) UpdateGitHubInstallation(ctx context.Context, req *connect.Req
 	if group == nil {
 		return nil, api.ErrInvalidf("invalid github_runner_group_id: the GitHub organization has no such runner group")
 	}
+	if err := s.RecheckDirectoryMembership(ctx, c, authz.ActionManageIntegrations); err != nil {
+		return nil, err
+	}
 	var out *Installation
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
+			return err
+		}
+		if err := s.RecheckMembershipLocked(ctx, tx, c, authz.ActionManageIntegrations); err != nil {
+			return err
+		}
 		// A lifecycle event or unlink can commit while GitHub lists the groups.
 		current, err := l.installation(ctx, tx, c.OrganizationID, inst.ID, lockUpdate)
 		if err != nil {
@@ -478,10 +493,16 @@ func (h *Handler) UnlinkGitHubInstallation(ctx context.Context, req *connect.Req
 	if err != nil {
 		return nil, s.Internal(ctx, "get github installation", err)
 	}
+	if err := s.RecheckDirectoryMembership(ctx, c, authz.ActionManageIntegrations); err != nil {
+		return nil, err
+	}
 	var retired, deleted []string
 	var released bool
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
+			return err
+		}
+		if err := s.RecheckMembershipLocked(ctx, tx, c, authz.ActionManageIntegrations); err != nil {
 			return err
 		}
 		cur, err := l.byGitHubID(ctx, tx, inst.GitHubID, lockUpdate)

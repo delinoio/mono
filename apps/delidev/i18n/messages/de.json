@@ -267,6 +267,7 @@
   "byoa.msg.reasoning": "Gedankengang",
   "byoa.msg.output": "Ausgabe",
   "byoa.msg.truncated": "Dies war zu lang, daher wird nur ein Teil angezeigt.",
+  "byoa.msg.workingDirectoryOutsideRun": "Dieses Tool arbeitet außerhalb des Ausführungsverzeichnisses.",
   "byoa.msg.toolAction.read": "Lesen",
   "byoa.msg.toolAction.edit": "Bearbeiten",
   "byoa.msg.toolAction.search": "Suchen",

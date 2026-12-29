@@ -100,3 +100,21 @@ func TestNewerMinorVersionIsReadable(t *testing.T) {
 		t.Errorf("unexpected request: %v", request)
 	}
 }
+
+func TestToolCallWorkingDirectoryRoundTrip(t *testing.T) {
+	want := &byoav1.ToolCall{
+		WorkingDirectory:           "/work/outside",
+		WorkingDirectoryOutsideRun: true,
+	}
+	line, err := protojson.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := &byoav1.ToolCall{}
+	if err := protojson.Unmarshal(line, got); err != nil {
+		t.Fatal(err)
+	}
+	if !proto.Equal(got, want) {
+		t.Fatalf("tool call = %v, want %v", got, want)
+	}
+}

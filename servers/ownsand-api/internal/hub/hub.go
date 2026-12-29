@@ -44,6 +44,15 @@ var ErrChannelClosed = errors.New("the agent channel closed")
 // open.
 var ErrSendRefused = errors.New("the send guard refused the envelope")
 
+// UpdateEvaluationReason identifies the work covered by a pending request.
+type UpdateEvaluationReason uint32
+
+const (
+	UpdateEvaluationRequired UpdateEvaluationReason = 1 << iota
+	UpdateEvaluationHeartbeat
+	UpdateEvaluationPendingHeartbeat
+)
+
 // Conn is one agent channel.
 type Conn struct {
 	DeviceID       string
@@ -77,6 +86,9 @@ type Conn struct {
 	// updateLock serializes the update decisions of the channel, from reading
 	// the policy to queueing the command; see LockUpdates.
 	updateLock chan struct{}
+	// updateRequests holds one wake-up for the reasons in updateReasons.
+	updateRequests chan struct{}
+	updateReasons  atomic.Uint32
 	// configLock serializes the configuration sends of the channel, from
 	// reading the device limits to queueing the message; see LockConfig.
 	configLock chan struct{}
@@ -277,12 +289,29 @@ func (c *Conn) ClaimValue(key any) bool {
 	return true
 }
 
+// RequestUpdateEvaluation records another reason to evaluate the current
+// policy and releases. One wake-up covers all pending reasons.
+func (c *Conn) RequestUpdateEvaluation(reason UpdateEvaluationReason) {
+	c.updateReasons.Or(uint32(reason))
+	select {
+	case c.updateRequests <- struct{}{}:
+	default:
+	}
+}
+
+// UpdateEvaluationRequests wakes the channel's update worker.
+func (c *Conn) UpdateEvaluationRequests() <-chan struct{} { return c.updateRequests }
+
+// TakeUpdateEvaluationReasons removes the pending reasons after a wake-up.
+// A producer can signal after this method already took its reason, so a
+// wake-up can have no remaining work.
+func (c *Conn) TakeUpdateEvaluationReasons() UpdateEvaluationReason {
+	return UpdateEvaluationReason(c.updateReasons.Swap(0))
+}
+
 // LockUpdates takes the per-channel update lock and returns its release
-// function. The channel handler and the control event processor both decide
-// on updates for the same channel. Without one lock, a decision that read an
-// older policy can queue its command after the command of a newer decision,
-// and the agent then applies the older decision last. Hold the lock from
-// reading the policy until the command is queued.
+// function. Hold the lock from reading the policy until the command is queued
+// to keep older decisions from overtaking newer ones.
 func (c *Conn) LockUpdates(ctx context.Context) (unlock func(), err error) {
 	return c.lock(ctx, c.updateLock)
 }
@@ -583,7 +612,7 @@ func (h *Hub) register(parent context.Context, deviceID, orgID string) (*Conn, e
 		out: make(chan *ownsandv1.AgentEnvelope, outboundQueue), occupied: make(chan struct{}, outboundQueue),
 		ctx: ctx, cancel: cancel,
 		queueFullWait: h.QueueFullWait, updateLock: make(chan struct{}, 1), configLock: make(chan struct{}, 1),
-		configSettled: make(chan struct{}),
+		updateRequests: make(chan struct{}, 1), configSettled: make(chan struct{}),
 	}
 	h.mu.Lock()
 	if err := parent.Err(); err != nil {

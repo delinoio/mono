@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -90,6 +91,7 @@ async function probe() {
   const disk = statfsSync(".");
   const gib = (bytes) => Math.floor(bytes / 2 ** 20) / 1024;
   return {
+    at: Date.now(),
     platform: platform(),
     arch: arch(),
     cpu: availableParallelism(),
@@ -116,6 +118,18 @@ function validateBudget(item, machine) {
       text(item.id) && Number.isSafeInteger(item.slots) && item.slots >= 0,
       "Expected environment ID and slot count",
     );
+}
+
+function finished(job) {
+  return ["done", "released", "retry"].includes(job.state);
+}
+
+function usesCompute(job) {
+  return ["launching", "running", "blocked"].includes(job.state);
+}
+
+function emptyBudget() {
+  return { slots: 0, cpu: 0, memoryGiB: 0, diskGiB: 0 };
 }
 
 function charge(machine, job, computing, count = 1) {
@@ -153,6 +167,120 @@ function candidate(row) {
   return { ...cost, key: "issue:" + row.id, rank: row.priority || 5, time };
 }
 
+const probeLifetimeMs = 5 * 60 * 1000;
+
+function measuredBudget(sample, now) {
+  const { at, cpu, idleFraction, freeGiB, diskGiB } = sample;
+  check(
+    Number.isSafeInteger(at) &&
+      at > 0 &&
+      at <= now &&
+      Number.isSafeInteger(cpu) &&
+      cpu > 0 &&
+      (idleFraction === null ||
+        (Number.isFinite(idleFraction) &&
+          idleFraction >= 0 &&
+          idleFraction <= 1)) &&
+      [freeGiB, diskGiB].every((n) => Number.isFinite(n) && n >= 0),
+    "Invalid machine probe",
+  );
+  return {
+    slots: Infinity,
+    cpu: Math.round(cpu * idleFraction),
+    memoryGiB: freeGiB,
+    diskGiB,
+  };
+}
+
+function capacity(jobs, machines) {
+  const now = Date.now();
+  const seen = new Set();
+  return machines.map((m) => {
+    validateBudget(m, true);
+    check(
+      Array.isArray(m.profiles) &&
+        m.profiles.every((p) => text(p) && Object.hasOwn(providers, p)),
+      "Invalid machine model profiles",
+    );
+    check(!seen.has(m.id), "Duplicate environment");
+    seen.add(m.id);
+    const { slots, cpu, memoryGiB, diskGiB, reviews = [], samples = [] } = m;
+    check(Array.isArray(reviews), "Invalid reviewer reservations");
+    check(
+      Array.isArray(samples) &&
+        samples.length <= 2 &&
+        (samples.length !== 2 || samples[0].at < samples[1].at),
+      "Expected consecutive machine probes",
+    );
+    const available = { slots, cpu, memoryGiB, diskGiB };
+    const workers = Object.values(jobs).filter(
+      (job) => job.owner === m.id && !finished(job),
+    );
+    for (const worker of workers)
+      charge(available, worker, usesCompute(worker));
+    for (const review of reviews) {
+      validateBudget({ ...review, tags: [] }, false);
+      charge(available, review, true);
+    }
+    let idleReason = m.idleReason;
+    if (idleReason !== undefined)
+      check(text(idleReason), "Expected a machine exclusion reason");
+    const latest = samples.at(-1);
+    const readings = samples.map((sample) => measuredBudget(sample, now));
+    if (latest && now - latest.at > probeLifetimeMs)
+      idleReason ??= "stale probe";
+    if (latest?.idleFraction === null) idleReason ??= "unknown CPU load";
+    const sustained =
+      samples.length === 2 &&
+      now - samples[0].at <= probeLifetimeMs &&
+      samples[0].idleFraction !== null;
+    for (const [index, budget] of readings.entries()) {
+      if (!sustained && index === 0 && samples.length === 2) continue;
+      if (!sustained) budget.slots = 1;
+      // Free resources already reflect work running at measurement time.
+      // Charge launches that the sample could not have seen on every replan.
+      const at = samples[index].at;
+      for (const worker of workers) {
+        const since = worker.timeline?.at(-1)?.at;
+        if (
+          worker.state === "launching" ||
+          worker.state === "blocked" ||
+          since === undefined ||
+          since >= at
+        )
+          charge(budget, worker, usesCompute(worker));
+      }
+      for (const review of reviews)
+        if (!(
+          Number.isSafeInteger(review.startedAt) &&
+          review.startedAt > 0 &&
+          review.startedAt < at
+        ))
+          charge(budget, review, true);
+      for (const key of Object.keys(available))
+        available[key] = Math.min(available[key], budget[key]);
+    }
+    if (idleReason) available.slots = 0;
+    for (const key of Object.keys(available))
+      available[key] = Math.max(0, available[key]);
+    return {
+      id: m.id,
+      implementations: workers.filter(usesCompute).length,
+      reviews: reviews.length,
+      available,
+      idleReason,
+      ...(latest && {
+        load: {
+          at: latest.at,
+          idleFraction: latest.idleFraction,
+          freeGiB: latest.freeGiB,
+          diskGiB: latest.diskGiB,
+        },
+      }),
+    };
+  });
+}
+
 function plan(jobs, input) {
   const { machines, candidates, maxStarts, maxNewIssues = maxStarts } = input;
   const { maxProviderStarts = {} } = input;
@@ -184,26 +312,16 @@ function plan(jobs, input) {
     Number.isSafeInteger(maxStarts) && maxStarts >= 0,
     "Expected available agent slots",
   );
-  const pool = new Map();
-  for (const m of machines) {
-    validateBudget(m, true);
-    check(
-      Array.isArray(m.profiles) &&
-        m.profiles.every((p) => text(p) && Object.hasOwn(providers, p)),
-      "Invalid machine model profiles",
-    );
-    check(!pool.has(m.id), "Duplicate environment");
-    pool.set(m.id, { ...m });
-  }
+  const budgets = capacity(jobs, machines);
+  const pool = new Map(
+    machines.map((m, i) => [m.id, { ...m, ...budgets[i].available }]),
+  );
   const queue = new Map();
   for (const job of Object.values(jobs)) {
     for (const event of job.timeline ?? [])
       if (event.state === "launching") count(starts, event.profile);
-    if (["done", "released", "retry"].includes(job.state)) continue;
-    const machine = pool.get(job.owner);
-    const computing = ["launching", "running", "blocked"].includes(job.state);
-    if (computing) count(active, job.profile);
-    if (machine) charge(machine, job, computing);
+    if (finished(job)) continue;
+    if (usesCompute(job)) count(active, job.profile);
     // Same-host continuations reuse disk. A transfer needs a second checkout.
     if (job.state === "transfer")
       queue.set(job.key, {
@@ -278,8 +396,7 @@ function plan(jobs, input) {
     if (choices.every((c) => c.machine === choices[0].machine)) {
       const m = choices[0].machine;
       job.only = m.id;
-      if (!demand.has(m.id))
-        demand.set(m.id, { slots: 0, cpu: 0, memoryGiB: 0, diskGiB: 0 });
+      if (!demand.has(m.id)) demand.set(m.id, emptyBudget());
       charge(demand.get(m.id), job, true, -1);
     }
   }
@@ -365,19 +482,81 @@ function plan(jobs, input) {
       retries: ["retry", "transfer"].includes(previous?.state) ? 1 : 0,
     });
     jobs[job.key] = entry;
-    launch.push(entry);
+    launch.push(
+      entry.prs?.some((pr) => pr.hold)
+        ? { ...entry, prs: activePrs(entry) }
+        : entry,
+    );
   }
-  return { launch, deferred, remaining: ordered.length - launch.length };
+  const idle = [];
+  const launched = new Set(launch.map((job) => job.key));
+  const pending = ordered.filter((job) => !launched.has(job.key));
+  for (const { id, implementations, reviews, idleReason } of budgets) {
+    if (implementations || reviews || launch.some((job) => job.owner === id))
+      continue;
+    const m = pool.get(id);
+    const compatible = pending.filter(
+      (job) =>
+        (!job.owner || job.owner === id) &&
+        job.tags.every((tag) => m.tags.includes(tag)),
+    );
+    let reason = idleReason;
+    if (!reason) {
+      if (!pending.length) reason = "no queued work";
+      else if (launch.length >= maxStarts) reason = "start limit";
+      else if (!compatible.length) reason = "platform or owner";
+      else if (
+        compatible.every((job) => isNewIssue(job) && newIssues >= maxNewIssues)
+      )
+        reason = "new issue limit";
+      else if (!m.slots) reason = "slots";
+      else if (compatible.some((job) => fits(m, job)))
+        reason = "profile or provider limit";
+      else
+        reason =
+          resources.find((k) => compatible.every((job) => job[k] > m[k])) ??
+          "resources";
+    }
+    idle.push({ id, reason });
+  }
+  return { launch, deferred, remaining: ordered.length - launch.length, idle };
 }
 
-function record(jobs, event) {
-  const { key, version, state, note } = event;
+function assignment(jobs, key, version) {
   const job = jobs[key];
   check(
     Object.hasOwn(jobs, key) && job.version === version,
     "Unknown or stale assignment",
   );
+  return job;
+}
+
+function activePrs(job) {
+  return job.prs?.filter((pr) => !pr.hold);
+}
+
+function record(jobs, event) {
+  const { key, version, state, note } = event;
+  const job = assignment(jobs, key, version);
   check(transitions[job.state]?.includes(state), "Invalid transition");
+  const held = job.prs?.filter((pr) => pr.hold) ?? [];
+  if (held.length) {
+    check(
+      !["released", "done", "transfer"].includes(state),
+      "Cannot finish or transfer work with held PRs",
+    );
+    if (state === "ready") {
+      const active = activePrs(job);
+      check(
+        active.length && sameHeads(active, event.prs),
+        "Supply only non-held PR heads",
+      );
+      check(
+        event.independent === true,
+        "Confirm remaining PRs are independent",
+      );
+    }
+  }
   if (event.tier !== undefined) job.tier = higherTier(job.tier, event.tier);
   if (state === "running") {
     check(text(event.taskId) && text(event.threadId), "Missing task or thread");
@@ -443,7 +622,21 @@ function record(jobs, event) {
         event.prs.every((pr) => text(pr.url) && text(pr.head)),
       "Missing PR URL or head",
     );
-    job.prs = event.prs.map(({ url, head }) => ({ url, head }));
+    check(
+      new Set(event.prs.map((pr) => pr.url)).size === event.prs.length,
+      "Duplicate PR",
+    );
+    check(
+      !held.some((h) => event.prs.some((p) => p.url === h.url)),
+      "Cannot update a held PR",
+    );
+    const updates = event.prs.map(({ url, head }) => {
+      const previous = job.prs?.find(
+        (pr) => pr.url === url && pr.head === head,
+      );
+      return previous ?? { url, head };
+    });
+    job.prs = [...updates, ...held];
   }
   if (state === "waiting") check(event.prs, "Supply current PRs");
   delete job.mergeReady;
@@ -462,7 +655,7 @@ function record(jobs, event) {
 
 // Persist measurements with the transition so rejected or replayed events
 // cannot advance counters. Use the coordinator's clock across all hosts.
-function stamp(job, { retries = 0, bottleneck, outcome }) {
+function stamp(job, { retries = 0, bottleneck, outcome, prs }) {
   check(Number.isSafeInteger(retries) && retries >= 0, "Invalid retry count");
   if (bottleneck !== undefined)
     check(
@@ -490,7 +683,10 @@ function stamp(job, { retries = 0, bottleneck, outcome }) {
   const entry = { at: Date.now(), owner, state, version, retries };
   if (state === "launching" && job.profile) entry.profile = job.profile;
   if (bottleneck) entry.bottleneck = bottleneck;
-  if (state === "done") entry.outcome = outcome;
+  if (state === "done") {
+    entry.outcome = outcome;
+    if (outcome === "merged") entry.prs = mergedPrs(job, prs);
+  }
   job.timeline.push(entry);
 }
 
@@ -560,6 +756,375 @@ function stats(jobs) {
   };
 }
 
+// Keep verified per-PR times with the completion, even if a CI cause recurs.
+function mergedPrs(job, prs) {
+  return (job.prs ?? []).map(({ url }) => {
+    const { openedAt, mergedAt } = prs?.find((pr) => pr.url === url) ?? {};
+    for (const at of [openedAt, mergedAt]) {
+      if (at !== undefined)
+        check(
+          Number.isSafeInteger(at) && at > 0 && at <= Date.now(),
+          "Invalid PR time",
+        );
+    }
+    check(
+      openedAt === undefined || mergedAt === undefined || openedAt <= mergedAt,
+      "Invalid PR time order",
+    );
+    return { url, openedAt, mergedAt };
+  });
+}
+
+function throughput(jobs) {
+  const cutoff = Date.now() - 3600000;
+  let mergedLastHour = 0,
+    untrackedMerges = 0,
+    lastHour = 0,
+    timed = 0,
+    total = 0,
+    missingMergeTime = 0;
+  const unique = new Map();
+  for (const job of Object.values(jobs)) {
+    for (const event of job.timeline ?? []) {
+      if (event.outcome !== "merged") continue;
+      if (event.at > cutoff) mergedLastHour++;
+      if (!event.prs?.length) untrackedMerges++;
+      for (const pr of event.prs ?? []) {
+        const previous = unique.get(pr.url);
+        if (
+          !previous ||
+          (!previous.mergedAt && pr.mergedAt) ||
+          (!previous.openedAt && pr.openedAt && pr.mergedAt)
+        )
+          unique.set(pr.url, pr);
+      }
+    }
+  }
+  for (const { openedAt, mergedAt } of unique.values()) {
+    if (!mergedAt) missingMergeTime++;
+    else if (mergedAt > cutoff) lastHour++;
+    if (openedAt && mergedAt) {
+      timed++;
+      total += mergedAt - openedAt;
+    }
+  }
+  return {
+    mergedLastHour,
+    untrackedMerges,
+    pullRequests: {
+      merged: unique.size,
+      lastHour,
+      timed,
+      averageMs: timed ? total / timed : null,
+      missingMergeTime,
+    },
+  };
+}
+
+function currentWaits(job) {
+  if (!["waiting", "blocked", "parked"].includes(job.state)) return [];
+  const reasons = new Set();
+  for (const pr of activePrs(job) ?? []) {
+    if (pr.signals?.ci === "pending") reasons.add("ci");
+    if (
+      pr.signals?.codex === "pending" ||
+      pr.signals?.independent === "pending"
+    )
+      reasons.add("review");
+  }
+  const reason = job.timeline?.at(-1)?.bottleneck;
+  // A newer observation can supersede the reason recorded on entry to waiting.
+  if (reason === "ci" || reason === "review") {
+    const known = activePrs(job)?.every(({ signals }) =>
+      reason === "ci"
+        ? signals?.ci && signals.ci !== "unknown"
+        : [signals?.codex, signals?.independent].every(
+            (v) => v && v !== "unknown",
+          ),
+    );
+    if (!known && !reasons.size) reasons.add(reason);
+  } else if (reason) reasons.add(reason);
+  if (!reasons.size) reasons.add(job.state);
+  return reasons;
+}
+
+function dashboard(jobs) {
+  const report = stats(jobs);
+  const states = {};
+  const held = [];
+  const waits = { ci: 0, review: 0, permissions: 0 };
+  const reserved = new Map();
+  for (const job of Object.values(jobs)) {
+    const state =
+      job.prs?.length && !activePrs(job).length ? "held" : job.state;
+    states[state] = (states[state] ?? 0) + 1;
+    if (state !== "held")
+      for (const reason of currentWaits(job))
+        waits[reason] = (waits[reason] ?? 0) + 1;
+    for (const pr of job.prs ?? [])
+      if (pr.hold)
+        held.push({ key: job.key, url: pr.url, head: pr.head, ...pr.hold });
+    if (finished(job)) continue;
+    if (!reserved.has(job.owner)) reserved.set(job.owner, emptyBudget());
+    charge(reserved.get(job.owner), job, usesCompute(job), -1);
+  }
+  for (const machine of report.machines) {
+    machine.reserved = reserved.get(machine.owner) ?? emptyBudget();
+    reserved.delete(machine.owner);
+  }
+  // A ledger from before metrics may still hold active reservations.
+  for (const [owner, budget] of reserved)
+    report.machines.push({ owner, reserved: budget });
+  const bottleneck =
+    Object.keys(waits)
+      .filter((reason) => waits[reason] > 0)
+      .sort((a, b) => waits[b] - waits[a])[0] ?? null;
+  return { states, held, waits, bottleneck, ...throughput(jobs), ...report };
+}
+
+function progress(jobs, snapshot, run) {
+  const {
+    states,
+    held,
+    merged,
+    mergedLastHour,
+    untrackedMerges,
+    pullRequests,
+    waits,
+    bottleneck,
+    retries,
+    partial,
+  } = dashboard(jobs);
+  const machines = capacity(jobs, snapshot.machines)
+    .map(({ id, implementations, reviews, idleReason, load, available }) => ({
+      exhausted: Object.keys(available).filter((k) => available[k] === 0),
+      id,
+      implementations,
+      reviews,
+      load,
+      idleReason:
+        idleReason ??
+        (!implementations && !reviews
+          ? snapshot.idle?.find((m) => m.id === id)?.reason
+          : undefined),
+    }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const summary = {
+    states,
+    held,
+    merged,
+    mergedLastHour,
+    untrackedMerges,
+    pullRequests,
+    waits,
+    bottleneck,
+    retries,
+    partial,
+  };
+  // Compare milestones, ignoring the clock and routine load fluctuations.
+  const key = JSON.stringify({
+    ...summary,
+    machines: machines.map(({ load, ...activity }) => activity),
+  });
+  const file = join(run, "last-progress.json");
+  if (existsSync(file) && readFileSync(file, "utf8") === key)
+    return { changed: false };
+  writeFileSync(file + ".new", key);
+  renameSync(file + ".new", file);
+  return { changed: true, ...summary, machines };
+}
+
+function next(jobs, snapshot) {
+  const { launch, remaining, idle } = plan(jobs, snapshot);
+  return {
+    launch: launch.map((job) => ({
+      key: job.key,
+      version: job.version,
+      owner: job.owner,
+      tier: job.tier,
+      profile: job.profile,
+      threadId: job.threadId,
+      handoff: job.handoff,
+      prs: job.prs?.map(({ url, head }) => ({ url, head })),
+      note: job.note,
+    })),
+    remaining,
+    idle,
+  };
+}
+
+function findPr(jobs, url) {
+  const matches = [];
+  for (const job of Object.values(jobs)) {
+    if (finished(job)) continue;
+    for (const pr of job.prs ?? [])
+      if (pr.url === url) matches.push({ job, pr });
+  }
+  check(matches.length === 1, "Unknown or ambiguous PR");
+  return matches[0];
+}
+
+function setHold(jobs, command, event) {
+  const { key, version, url, head, reason, until, note } = event;
+  const job = assignment(jobs, key, version);
+  const { job: owner, pr } = findPr(jobs, url);
+  check(owner === job && text(head), "Wrong assignment or missing head");
+  check(
+    ["waiting", "ready", "parked"].includes(job.state),
+    "Confirm worker stopped before changing holds",
+  );
+  if (command === "hold") {
+    check(!pr.hold && head === pr.head, "Already held or stale head");
+    check(
+      text(reason) && text(until),
+      "Supply a reason and resumption condition",
+    );
+  } else {
+    check(pr.hold && text(note), "Expected a held PR and resume evidence");
+  }
+  // Changing scope invalidates a queued wake. Keep the original worker and disk.
+  if (job.state === "ready") {
+    record(jobs, {
+      key,
+      version,
+      state: "waiting",
+      taskId: job.taskId,
+      prs: activePrs(job),
+      note: reason ?? note,
+    });
+  } else job.version++;
+  delete pr.signals;
+  delete job.mergeReady;
+  if (command === "hold") pr.hold = { reason, until };
+  else {
+    delete pr.hold;
+    pr.head = head;
+    job.note = note;
+  }
+  return { key, version: job.version, state: job.state, url };
+}
+
+// These observations guide scheduling only. A merge always requires fresh evidence.
+const verdicts = ["unknown", "pending", "passed", "failed"];
+const signals = {
+  state: ["unknown", "open", "closed", "merged"],
+  ci: verdicts,
+  codex: [...verdicts, "not-required"],
+  independent: [...verdicts, "not-required"],
+  mergeability: ["unknown", "clean", "conflict"],
+};
+
+function observe(jobs, input) {
+  const { key, version, url, head } = input;
+  const job = assignment(jobs, key, version);
+  check(
+    ["waiting", "ready", "parked"].includes(job.state),
+    "Expected a waiting or ready assignment or a parked worker",
+  );
+  const { job: owner, pr } = findPr(jobs, url);
+  check(owner === job && text(head), "Wrong assignment or missing head");
+  check(!pr.hold, "Cannot observe a held PR");
+  const changed = [];
+  if (head !== pr.head) {
+    pr.head = head;
+    delete pr.signals;
+    changed.push("head");
+  }
+  const values = pr.signals ?? {};
+  for (const [name, options] of Object.entries(signals)) {
+    if (!Object.hasOwn(input, name)) continue;
+    check(options.includes(input[name]), "Invalid PR " + name);
+    if (values[name] === input[name]) continue;
+    values[name] = input[name];
+    changed.push(name);
+  }
+  if (input.unresolved !== undefined) {
+    const ids = input.unresolved;
+    check(
+      ids === null || (Array.isArray(ids) && ids.every(text)),
+      "Expected unresolved thread IDs or null",
+    );
+    const sorted = ids === null ? null : [...new Set(ids)].sort();
+    if (JSON.stringify(sorted) !== JSON.stringify(values.unresolved)) {
+      values.unresolved = sorted;
+      changed.push("unresolved");
+    }
+  }
+  if (changed.length) {
+    if (Object.keys(values).length) pr.signals = values;
+    delete job.mergeReady;
+    // An observation invalidates older writes without restarting the wait timer.
+    job.version++;
+  }
+  return { key, version: job.version, changed };
+}
+
+function sameHeads(current, reported) {
+  if (!Array.isArray(reported) || current.length !== reported.length)
+    return false;
+  const heads = new Map(reported.map(({ url, head }) => [url, head]));
+  return (
+    heads.size === current.length &&
+    current.every((pr) => heads.get(pr.url) === pr.head)
+  );
+}
+
+function applyEvent(jobs, command, event) {
+  const { key, version, result } = event;
+  const job = assignment(jobs, key, version);
+  if (command === "wake") {
+    check(
+      job.state === "waiting" || job.state === "parked",
+      "Expected a waiting or parked worker",
+    );
+    check(
+      event.taskId === undefined || event.taskId === job.taskId,
+      "Wrong task",
+    );
+    if (job.prs && !job.prs.some((pr) => pr.hold))
+      check(sameHeads(job.prs, event.prs), "Supply all current PR heads");
+    record(jobs, { ...event, state: "ready", taskId: job.taskId });
+  } else {
+    check(text(result?.taskId), "Missing T3 task ID");
+    if (result.remoteChild)
+      check(
+        result.remoteChild.environmentId === job.owner,
+        "Wrong worker environment",
+      );
+    const threadId =
+      result.remoteChild?.threadId ?? result.childThreadId ?? result.threadId;
+    if (command === "ack") {
+      check(job.state === "launching", "Expected a launch");
+      check(
+        !Object.values(jobs).some(
+          (other) => other !== job && other.taskId === result.taskId,
+        ),
+        "Task already assigned",
+      );
+      record(jobs, {
+        key,
+        version,
+        state: "running",
+        taskId: result.taskId,
+        threadId,
+      });
+    } else {
+      check(job.state === "running", "Expected a running worker");
+      check(!threadId || threadId === job.threadId, "Wrong worker thread");
+      check(
+        result.status === "completed" &&
+          result.workState === "result_available" &&
+          result.hasPendingChildRuns === false &&
+          result.hasPendingQuestion === false &&
+          result.pendingApproval === null,
+        "Expected a completed task without pending work",
+      );
+      record(jobs, { ...event, taskId: result.taskId });
+    }
+  }
+  return { key, version: job.version, state: job.state };
+}
+
 function read(file) {
   return JSON.parse(readFileSync(file, "utf8"));
 }
@@ -573,18 +1138,56 @@ export async function main(args) {
     return dir;
   }
   const usage =
-    "Expected probe, start, status RUN, stats RUN, plan RUN INPUT or record RUN EVENT";
+    "Expected probe, start, (status|stats|dashboard) RUN or pr RUN URL or (capacity|report|plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
   check(run, usage);
   const file = join(run, "jobs.json");
   if (command === "stats" && args.length === 2) return stats(read(file));
+  if (command === "dashboard" && args.length === 2)
+    return dashboard(read(file));
   if (command === "status" && args.length === 2) return read(file);
-  check(["record", "plan"].includes(command) && args.length === 3, usage);
+  if (command === "capacity" && args.length === 3)
+    return capacity(read(file), read(input === "-" ? 0 : input).machines);
+  if (command === "pr" && args.length === 3) {
+    const { job, pr } = findPr(read(file), input);
+    return {
+      key: job.key,
+      version: job.version,
+      assignment: job.state,
+      url: pr.url,
+      head: pr.head,
+      hold: pr.hold,
+      ...pr.signals,
+    };
+  }
+  check(
+    [
+      "record",
+      "report",
+      "plan",
+      "next",
+      "ack",
+      "complete",
+      "wake",
+      "observe",
+      "hold",
+      "resume",
+    ].includes(command) && args.length === 3,
+    usage,
+  );
   const lock = join(run, "writing");
   mkdirSync(lock);
   try {
     const jobs = read(file);
-    const result =
-      command === "plan" ? plan(jobs, read(input)) : record(jobs, read(input));
+    const data = read(input === "-" ? 0 : input);
+    if (command === "report") return progress(jobs, data, run);
+    let result;
+    if (command === "plan") result = plan(jobs, data);
+    else if (command === "next") result = next(jobs, data);
+    else if (command === "record") result = record(jobs, data);
+    else if (command === "observe") result = observe(jobs, data);
+    else if (command === "hold" || command === "resume")
+      result = setHold(jobs, command, data);
+    else result = applyEvent(jobs, command, data);
     writeFileSync(file + ".new", JSON.stringify(jobs));
     renameSync(file + ".new", file);
     return result;

@@ -40,6 +40,8 @@ The agent decides which options a request has. The kinds are:
 When you build your own interface:
 
 - Show the command or the title, all paths, the changes and the reason. The user bases the decision on this information.
+- For execute calls, show the reported working directory and warn when it is outside the run directory. Remove control and direction-changing characters from the path before rendering it.
+- Show the reported working directory for execute calls and warn when it is outside the run directory. Remove control and direction-changing characters from the path before rendering it.
 - When `truncated` is true, tell the user that the action is longer than the part shown.
 - Show the text as text and never as HTML.
 - Do not select an option for the user, and do not move the focus to **Allow** when a request appears.

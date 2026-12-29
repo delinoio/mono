@@ -4,6 +4,15 @@ Work only on the assigned issue or [main CI repair](main-ci.md). Keep implementa
 
 [Reassess the assigned model](models.md#reassess-after-discovery) after reading the evidence, before claiming an issue or editing for a main CI repair. Report newly discovered risks and concrete blockers to the coordinator. Keep retry counts separate from the risk assessment.
 
+## Verify the publishing account
+
+When the human has authorized bot mode, apply these checks in each worker thread, including retries, transfers and continuations. Use the coordinator's expected bot login and repository. Never derive the expected identity from a PR.
+
+1. First run `gh-bot-auth activate --repo OWNER/REPO` in the worker. Require `active: true`. Run `node .agents/skills/fix-many-issues/scripts/verify-bot.mjs OWNER/REPO BOT_LOGIN` before claiming work and again immediately before each publication. Quote the full login including `[bot]`. The helper checks thread activation, both shims, installation and effective identity. If unavailable on an older checkout, perform the equivalent checks with `gh-bot-auth status --json` and `gh-bot-auth whoami`.
+2. Use the authorized bot's `git` and `gh` shims from PATH for writes, including through publication helpers. Verify bot commit authors and committers before pushing. Do not use tools that write as the human or override credentials. A read-only reviewer never publishes.
+3. Immediately link each created or adopted PR in T3. Read its live metadata with `pull_request_read`. Run the same verifier with two additional arguments `PR_URL HEAD_SHA` using the intended URL and pushed commit. Supply the read result's JSON fields `repository`, `url`, `headSha` and `author` on stdin. If the helper is unavailable, check those fields directly. Report the verified login, URL and head. Repeat for each stack layer and before continuing work on an existing PR.
+4. On failure or uncertain identity, stop writes and merge actions for the affected work and report the exact failed check and PR to the coordinator. Preserve the PR and evidence. Never silently switch accounts, close a PR or create a replacement. Resume only after authorized reconciliation.
+
 ## Claim a Linear issue
 
 1. On a new assignment, verify the exact `AI` team and `Todo` state IDs. Read the full assigned issue, acceptance criteria, evidence, relevant comments, recent activity, dependencies and linked PRs before claiming. Check for competing work, overlap, unresolved decisions and platform or resource mismatches. If ineligible, leave it untouched and report the reason and condition for reconsideration so the coordinator can refill the slot. Do not browse for a replacement. Preserve the assignee and unrelated fields.
@@ -29,7 +38,7 @@ Investigate failures, feedback and conflicts on the current head. Report suspect
 
 When external checks or review are pending, return the PR URLs, heads and pending conditions to the coordinator. On wake re-read the PRs before acting. Confirm the merged revisions and full resolution on the default branch before verifying Linear reached `Done` or completing that transition if still ours. A queued, partially merged or closed-unmerged PR does not establish completion.
 
-Return the assignment key, issue or run URL, verified state, evidence, head and merge revisions, checks performed or omitted, resource bottlenecks, [additional retries since the last report](dispatch.md#run-statistics) and any remaining action. The coordinator records the result.
+Send one concise final report with the launch version, assignment key, issue or run URL, verified state, evidence, head and merge revisions, checks performed or omitted, resource bottlenecks, [additional retries since the last report](dispatch.md#run-statistics) and any remaining action. For verified merges include each PR URL and its actual opening and merge times when available. The coordinator records the result from the completion notification. Avoid sending the same report separately.
 
 ## Independent review
 

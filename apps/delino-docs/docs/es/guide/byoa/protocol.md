@@ -2,7 +2,7 @@
 
 `byoa serve --stdio` presta servicio a una aplicación a través de la entrada estándar (stdin) y la salida estándar (stdout). Use el protocolo directamente cuando no utilice Tauri, por ejemplo, en Electron, en una extensión de un editor o en un programa escrito en otro lenguaje.
 
-La versión del protocolo es `1.0`. El nombre del paquete de mensajes es `delino.byoa.v1`. Las [definiciones de los mensajes](https://github.com/delinoio/mono/tree/byoa%400.2.5/protos/delino/byoa/v1) son archivos de Protocol Buffers.
+La versión del protocolo es `1.1`. El nombre del paquete de mensajes es `delino.byoa.v1`. Las [definiciones de los mensajes](https://github.com/delinoio/mono/tree/byoa%400.2.5/protos/delino/byoa/v1) son archivos de Protocol Buffers.
 
 ## Iniciar el servidor
 

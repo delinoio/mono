@@ -16,6 +16,7 @@ import (
 	rpc "github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
 )
 
 type Directory interface {
@@ -110,6 +111,27 @@ func (s *Service) liveGrant(ctx context.Context, p auth.Principal, org string) (
 		return productaccess.Grant{}, ErrUnavailable("organization directory unavailable")
 	}
 	return grant, nil
+}
+
+// RecheckDirectoryMembership verifies the Accounts grant for a write without
+// reusing the admission grant or updating the local projection. Call it just
+// before opening the write transaction, so the Accounts call holds no local
+// locks. Use RecheckMembershipLocked separately to guard the local rows.
+func (s *Service) RecheckDirectoryMembership(ctx context.Context, c Caller, action authz.Action) error {
+	if s.Directory == nil {
+		return nil
+	}
+	grant, err := s.liveGrant(ctx, c.Principal, c.OrganizationID)
+	if err != nil {
+		return err
+	}
+	if grant.MembershipID != c.MembershipID {
+		return ErrNotFound("organization")
+	}
+	if !authz.RoleAllowed(productRole(grant), action) {
+		return ErrPermission("the caller cannot perform this action")
+	}
+	return nil
 }
 
 func (s *Service) removeProjection(ctx context.Context, org, user, member string) error {

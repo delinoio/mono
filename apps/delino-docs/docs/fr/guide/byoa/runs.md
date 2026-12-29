@@ -40,6 +40,7 @@ L’agent détermine les options proposées pour chaque demande. Les types d’o
 Si vous créez votre propre interface :
 
 - Affichez la commande ou le titre, tous les chemins, les modifications et le motif. L’utilisateur prend sa décision à partir de ces informations.
+- Pour les appels d’exécution, affichez le répertoire de travail indiqué et signalez s’il se trouve en dehors du répertoire d’exécution. Supprimez les caractères de contrôle et ceux qui modifient le sens du texte avant d’afficher le chemin.
 - Lorsque `truncated` vaut true, indiquez à l’utilisateur que seule une partie de l’action est affichée.
 - Affichez le texte en tant que texte brut, jamais en HTML.
 - Ne sélectionnez pas d’option à la place de l’utilisateur et ne placez pas le focus sur **Autoriser** lorsqu’une demande apparaît.

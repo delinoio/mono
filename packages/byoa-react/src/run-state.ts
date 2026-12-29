@@ -53,6 +53,8 @@ export interface ToolCallView {
   diffs: readonly { path: string; unifiedDiff: string }[];
   output: string;
   truncated: boolean;
+  workingDirectory?: string;
+  workingDirectoryOutsideRun?: boolean;
 }
 
 export interface PermissionView {
@@ -218,7 +220,13 @@ export function enumName(
 
 function toolCallView(call: ToolCall): ToolCallView {
   const { toolCallId: id, title, kind, status, command } = call;
-  const { paths, output, truncated } = call;
+  const {
+    paths,
+    output,
+    truncated,
+    workingDirectory,
+    workingDirectoryOutsideRun,
+  } = call;
   return {
     id,
     title,
@@ -232,7 +240,16 @@ function toolCallView(call: ToolCall): ToolCallView {
     })),
     output,
     truncated,
+    workingDirectory: sanitizePath(workingDirectory),
+    workingDirectoryOutsideRun,
   };
+}
+
+function sanitizePath(path: string): string {
+  return path.replace(
+    /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+    "",
+  );
 }
 
 function optionView({ optionId: id, label, kind }: PermissionOption) {

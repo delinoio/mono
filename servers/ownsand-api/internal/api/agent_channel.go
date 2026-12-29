@@ -340,6 +340,11 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 		}
 	}()
 
+	updateDone := make(chan struct{})
+	go func() {
+		defer close(updateDone)
+		h.runUpdateEvaluations(conn, log)
+	}()
 	defer func() {
 		conn.Close(hub.ErrChannelClosed)
 		// The commands that this channel carried may still be answered on a
@@ -387,6 +392,7 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 			<-writerDone
 			log.InfoContext(context.WithoutCancel(ctx), "agent_channel_writer_ended")
 		}
+		<-updateDone
 	}()
 
 	err = h.sendConfiguration(conn.Context(), conn)
@@ -742,10 +748,9 @@ func (s *Service) handleHeartbeat(ctx context.Context, conn *hub.Conn, hb *ownsa
 	}
 	if conn.Reconciled() {
 		if conn.Value(releaseKey{}) == nil && updateState != nil && mayQueueUpdate(ownsandv1.AgentUpdateState(*updateState)) {
-			return s.evaluateUpdate(ctx, conn, updateEvaluationPendingHeartbeat)
-		}
-		if conn.Value(initialUpdateEvaluatedKey{}) == nil {
-			return s.evaluateUpdate(ctx, conn, updateEvaluationHeartbeat)
+			conn.RequestUpdateEvaluation(hub.UpdateEvaluationPendingHeartbeat)
+		} else if conn.Value(initialUpdateEvaluatedKey{}) == nil {
+			conn.RequestUpdateEvaluation(hub.UpdateEvaluationHeartbeat)
 		}
 	}
 	return nil
@@ -782,7 +787,8 @@ func (s *Service) handleCapabilityReport(ctx context.Context, conn *hub.Conn, r 
 	}
 	conn.SetValue(resumeFenceSupportKey{}, r.GetResumeFenceSupported())
 	conn.SetValue(pauseFenceSupportKey{}, r.GetPauseFenceSupported())
-	return s.evaluateUpdate(ctx, conn, updateEvaluationRequired)
+	conn.RequestUpdateEvaluation(hub.UpdateEvaluationRequired)
+	return nil
 }
 
 // warnRejectedStateEpoch logs the rejection of an invalid state_epoch of a
@@ -868,7 +874,8 @@ func (s *Service) handleStateReport(ctx context.Context, conn *hub.Conn, r *owns
 	for _, id := range res.snapshotDeletes {
 		s.sendDeleteSnapshot(ctx, conn, conn.OrganizationID, id)
 	}
-	return s.evaluateUpdate(ctx, conn, updateEvaluationRequired)
+	conn.RequestUpdateEvaluation(hub.UpdateEvaluationRequired)
+	return nil
 }
 
 // sandboxUpdateAck acknowledges e with the lowercase sandbox ID that the

@@ -40,6 +40,7 @@ O agente decide quais opções cada solicitação oferece. Os tipos são:
 Ao criar sua própria interface:
 
 - Mostre o comando ou o título, todos os caminhos, as alterações e o motivo. O usuário toma a decisão com base nessas informações.
+- Nas chamadas de execução, mostre o diretório de trabalho informado e avise se ele estiver fora do diretório da execução. Remova os caracteres de controle e os que alteram a direção do texto antes de exibir o caminho.
 - Quando `truncated` for verdadeiro, informe ao usuário que a ação é mais longa que o trecho exibido.
 - Exiba o texto como texto simples, nunca como HTML.
 - Não selecione uma opção pelo usuário nem mova o foco para **Permitir** quando uma solicitação aparecer.

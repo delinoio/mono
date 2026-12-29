@@ -267,6 +267,7 @@
   "byoa.msg.reasoning": "추론",
   "byoa.msg.output": "출력",
   "byoa.msg.truncated": "내용이 너무 길어 일부만 표시됩니다.",
+  "byoa.msg.workingDirectoryOutsideRun": "이 도구는 실행 디렉터리 밖에서 작업합니다.",
   "byoa.msg.toolAction.read": "읽기",
   "byoa.msg.toolAction.edit": "편집",
   "byoa.msg.toolAction.search": "검색",

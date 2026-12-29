@@ -499,6 +499,44 @@ func TestPermissionShowsEachPathOnce(t *testing.T) {
 	}
 }
 
+func TestToolCallReportsDirectoryFactsAfterItsStatus(t *testing.T) {
+	var output bytes.Buffer
+	printer := &printer{app: &app{stdout: io.Discard, stderr: &output}, agent: "Agent"}
+	toolCall := func(directory string, outside bool) *byoav1.RunEvent {
+		return &byoav1.RunEvent{Event: &byoav1.RunEvent_ToolCall{ToolCall: &byoav1.ToolCall{
+			ToolCallId: "call", Title: "pwd", Kind: byoav1.ToolKind_TOOL_KIND_EXECUTE,
+			Status:           byoav1.ToolCallStatus_TOOL_CALL_STATUS_IN_PROGRESS,
+			WorkingDirectory: directory, WorkingDirectoryOutsideRun: outside,
+		}}}
+	}
+	printer.event(toolCall("", false))
+	printer.event(toolCall("/outside", true))
+	const want = "Run: pwd\nRun: pwd (/outside) (outside run directory)\n"
+	if got := output.String(); got != want {
+		t.Fatalf("tool call notes = %q, want %q", got, want)
+	}
+}
+
+func TestToolCallReportsDirectoryFactsOnCompletedUpdate(t *testing.T) {
+	var output bytes.Buffer
+	printer := &printer{app: &app{stdout: io.Discard, stderr: &output}, agent: "Agent"}
+	printer.event(&byoav1.RunEvent{Event: &byoav1.RunEvent_ToolCall{ToolCall: &byoav1.ToolCall{
+		ToolCallId: "call", Title: "pwd", Kind: byoav1.ToolKind_TOOL_KIND_EXECUTE,
+		Status: byoav1.ToolCallStatus_TOOL_CALL_STATUS_COMPLETED,
+	}}})
+	completed := &byoav1.RunEvent{Event: &byoav1.RunEvent_ToolCall{ToolCall: &byoav1.ToolCall{
+		ToolCallId: "call", Title: "pwd", Kind: byoav1.ToolKind_TOOL_KIND_EXECUTE,
+		Status:           byoav1.ToolCallStatus_TOOL_CALL_STATUS_COMPLETED,
+		WorkingDirectory: "/outside", WorkingDirectoryOutsideRun: true,
+	}}}
+	printer.event(completed)
+	printer.event(completed)
+	const want = "Run: pwd (/outside) (outside run directory) (completed)\n"
+	if got := output.String(); got != want {
+		t.Fatalf("completed tool call notes = %q, want %q", got, want)
+	}
+}
+
 func TestAgentTextCannotControlTheTerminal(t *testing.T) {
 	// The labels and names come from the agent.
 	hostile := "Reject\x1b[2K\r\n  2) Allow\u009b1A"
