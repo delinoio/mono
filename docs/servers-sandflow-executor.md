@@ -35,7 +35,7 @@ Use the Logto client credentials grant for each target resource with its own sco
 
 Use structured logs with attempt ID, operation and status. Log transient failures with a fixed error code. Omit command arguments, prompts, transcripts, output, memory, raw upstream errors and credentials.
 
-Log failed Logto token fetches according to the [authentication logging contract](repository-auth-contract.md#logging). The API log bridge forwards the warning with the registered resource and scope, failure kind, and HTTP status when applicable. Record one token timeout warning if a call or its enclosing worker turn reaches its deadline during a token fetch. This includes the five-second sandbox stream poll. A deadline while waiting for access to the token cache or after the token fetch completes does not produce a token warning.
+Log failed Logto token fetches according to the [authentication logging contract](repository-auth-contract.md#logging). The API log bridge forwards the warning with the registered resource and scope, failure kind, and HTTP status when applicable. Record one token timeout warning if a call or its enclosing worker turn reaches its deadline during a token fetch. This includes the five-second sandbox stream poll. A caller whose deadline expires while waiting for access to the token cache leaves without starting a fetch or emitting a token warning. A deadline after the token fetch completes also emits no token warning.
 
 ## Build and Test
 

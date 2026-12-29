@@ -306,7 +306,10 @@ impl Session<'_> {
             }
             other => {
                 x.interruptions = 0;
-                other.unwrap_or(Err(Error::Interrupted))
+                match other {
+                    Err(_) | Ok(Err(Error::DeadlineExpired)) => Err(Error::Interrupted),
+                    Ok(result) => result,
+                }
             }
         };
         if matches!(result, Err(Error::Interrupted))

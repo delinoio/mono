@@ -100,6 +100,64 @@ fn fixture_response(mut stream: TcpStream, content_type: &str, body: &[u8]) {
 }
 
 #[tokio::test]
+async fn expired_stream_waiters_do_not_start_or_log_a_token_fetch() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let logs = Arc::new(StdMutex::new(Vec::new()));
+    let captured = logs.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_writer(move || LogWriter(captured.clone()))
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let service = fixture_service(&listener);
+    let cache = service.cache.lock().await;
+    let deadline = Instant::now() + Duration::from_millis(200);
+    let exec = || {
+        timeout_at(
+            deadline,
+            service.stream(
+                deadline,
+                "fixture-owner",
+                "ExecDevSession",
+                crate::sand::ExecDevSessionRequest::default(),
+            ),
+        )
+    };
+    let mut first = Box::pin(exec());
+    let mut second = Box::pin(exec());
+    let mut unary = Box::pin(service.before::<GetDevSessionResponse>(
+        deadline,
+        "fixture-owner",
+        "GetDevSession",
+        crate::sand::GetDevSessionRequest::default(),
+    ));
+    assert!(futures_util::poll!(first.as_mut()).is_pending());
+    assert!(futures_util::poll!(second.as_mut()).is_pending());
+    assert!(futures_util::poll!(unary.as_mut()).is_pending());
+
+    // Keep the calls unpolled until their timers and cache access are ready
+    // together. Tokio polls each call before its timer.
+    tokio::time::sleep_until(deadline).await;
+    drop(cache);
+    assert!(matches!(first.await, Ok(Err(Error::DeadlineExpired))));
+    assert!(matches!(second.await, Ok(Err(Error::DeadlineExpired))));
+    assert_eq!(unary.await, Err(Error::Timeout));
+    tokio::task::yield_now().await;
+    let bytes = logs.lock().unwrap();
+    assert!(
+        bytes.is_empty(),
+        "unexpected warning after the cache wait: {}",
+        String::from_utf8_lossy(&bytes)
+    );
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+}
+
+#[tokio::test]
 async fn sandbox_poll_deadline_logs_one_in_flight_token_timeout() {
     check_sandbox_poll_timeout(true).await;
 }

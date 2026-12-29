@@ -40,6 +40,7 @@ pub enum Error {
     Wire(Code),
     Transport,
     Timeout,
+    DeadlineExpired,
     GatewayUnavailable,
     Interrupted,
     Invalid,
@@ -430,6 +431,10 @@ impl Service {
     async fn token(&self, deadline: Instant) -> RpcResult<String> {
         let mut cache = self.cache.lock().await;
         let now = Instant::now();
+        // The caller can poll this future once more before polling its timer.
+        if now >= deadline {
+            return Err(Error::DeadlineExpired);
+        }
         if let Some((refresh, token)) = &*cache
             && *refresh > now
         {
@@ -562,9 +567,10 @@ impl Service {
         if Instant::now() >= deadline {
             return Err(Error::Timeout);
         }
-        timeout_at(deadline, self.call(deadline, owner, method, request))
-            .await
-            .map_err(|_| Error::Timeout)?
+        match timeout_at(deadline, self.call(deadline, owner, method, request)).await {
+            Err(_) | Ok(Err(Error::DeadlineExpired)) => Err(Error::Timeout),
+            Ok(result) => result,
+        }
     }
 
     pub async fn poll<T: Message + Default>(

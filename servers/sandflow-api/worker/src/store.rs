@@ -70,6 +70,9 @@ pub async fn trigger(
         .authorize(&owner, &w.organization_id, member, turn_deadline)
         .await
     {
+        if Instant::now() >= turn_deadline {
+            return Err(error.into());
+        }
         sqlx::query(
             "UPDATE workflows SET next_trigger=now()+interval '1 minute' WHERE workflow_id=$1 AND \
              next_trigger=$2 AND definition=$3",
