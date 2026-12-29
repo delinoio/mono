@@ -1889,3 +1889,127 @@ test("active returns compact unfinished assignments without timelines", async (t
   ]);
   assert.equal("timeline" in list[0], false);
 });
+
+test("batch applies chained wake transitions and report atomically", async (t) => {
+  const { dir, send, status } = await setup(t);
+  const snapFile = join(dir, "snapshot.json");
+  const snapshot = {
+    machines: [machine("a", 2)],
+    candidates: [issue("A"), issue("B")],
+    maxStarts: 2,
+  };
+  writeFileSync(snapFile, JSON.stringify(snapshot));
+  const [planned, report1] = await send("batch", [
+    { op: "next", snapshot: snapFile },
+    { op: "report", snapshot: snapFile },
+  ]);
+  assert.equal(planned.launch.length, 2);
+  assert.equal(report1.changed, true);
+
+  const [a, b] = planned.launch;
+  const prUrl = "https://github.com/delinoio/mono/pull/10";
+  const [ackA, ackB, doneA, obsA, wakeA, nextLaunch] = await send("batch", [
+    {
+      op: "ack",
+      key: a.key,
+      version: a.version,
+      result: { taskId: "tA1", childThreadId: "wA" },
+    },
+    {
+      op: "ack",
+      key: b.key,
+      version: b.version,
+      result: { taskId: "tB1", childThreadId: "wB" },
+    },
+    {
+      op: "complete",
+      key: a.key,
+      version: "prev",
+      state: "waiting",
+      note: "PR opened",
+      prs: [{ url: prUrl, head: "sha1" }],
+      result: {
+        taskId: "tA1",
+        childThreadId: "wA",
+        status: "completed",
+        workState: "result_available",
+        hasPendingChildRuns: false,
+        hasPendingQuestion: false,
+        pendingApproval: null,
+      },
+    },
+    {
+      op: "observe",
+      key: a.key,
+      version: "prev",
+      url: prUrl,
+      head: "sha1",
+      state: "open",
+      ci: "failed",
+    },
+    {
+      op: "wake",
+      key: a.key,
+      version: "prev",
+      note: "Repair CI failure",
+      prs: [{ url: prUrl, head: "sha1" }],
+      repairUrls: [prUrl],
+    },
+    {
+      op: "next",
+      snapshot: { machines: [machine("a", 2)], candidates: [], maxStarts: 2 },
+    },
+  ]);
+  assert.equal(ackA.state, "running");
+  assert.equal(ackB.state, "running");
+  assert.equal(doneA.state, "waiting");
+  assert.deepEqual(obsA.changed, ["state", "ci"]);
+  assert.equal(wakeA.state, "ready");
+  assert.equal(nextLaunch.launch.length, 1);
+  assert.equal(nextLaunch.launch[0].key, a.key);
+  assert.deepEqual(nextLaunch.launch[0].repairUrls, [prUrl]);
+
+  const saved = await status();
+  assert.equal(saved[a.key].state, "launching");
+  assert.equal(saved[a.key].version, nextLaunch.launch[0].version);
+  assert.equal(saved[b.key].state, "running");
+});
+
+test("batch rolls back all mutations on error and enforces stopped fence", async (t) => {
+  const { dir, send, status, plan, record } = await setup(t);
+  const [a] = (await plan([machine("a", 2)], [issue("A")])).launch;
+  const running = await record(a, "running", { taskId: "t1", threadId: "w1" });
+  const before = await status();
+
+  await assert.rejects(
+    send("batch", [
+      {
+        op: "record",
+        key: a.key,
+        version: running.version,
+        taskId: "t1",
+        state: "waiting",
+        prs: [{ url: "https://github.com/delinoio/mono/pull/1", head: "sha1" }],
+        note: "waiting",
+      },
+      {
+        op: "report",
+        snapshot: { machines: [machine("a", 2)], candidates: [], maxStarts: 2 },
+      },
+      { op: "wake", key: "issue:missing", version: "prev", note: "bad" },
+    ]),
+    /No prior version in batch/,
+  );
+  assert.deepEqual(await status(), before);
+
+  await main(["stop", dir]);
+  await assert.rejects(
+    send("batch", [
+      {
+        op: "next",
+        snapshot: { machines: [machine("a", 2)], candidates: [], maxStarts: 2 },
+      },
+    ]),
+    /Run stopped/,
+  );
+});

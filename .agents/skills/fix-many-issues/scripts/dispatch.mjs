@@ -1069,7 +1069,7 @@ function dashboard(jobs) {
   return { states, held, waits, bottleneck, ...throughput(jobs), ...report };
 }
 
-function progress(jobs, snapshot, run, limits) {
+function progressState(jobs, snapshot, limits, previousKey) {
   const {
     states,
     held,
@@ -1115,12 +1115,26 @@ function progress(jobs, snapshot, run, limits) {
     usage: limits.usage,
     machines: machines.map(({ load, ...activity }) => activity),
   });
+  if (previousKey === key) return { result: { changed: false }, key };
+  return {
+    result: {
+      changed: true,
+      ...summary,
+      machines,
+      budget: budget(jobs, limits),
+    },
+    key,
+  };
+}
+
+function progress(jobs, snapshot, run, limits) {
   const file = join(run, "last-progress.json");
-  if (existsSync(file) && readFileSync(file, "utf8") === key)
-    return { changed: false };
+  const previousKey = existsSync(file) ? readFileSync(file, "utf8") : null;
+  const { result, key } = progressState(jobs, snapshot, limits, previousKey);
+  if (!result.changed) return result;
   writeFileSync(file + ".new", key);
   renameSync(file + ".new", file);
-  return { changed: true, ...summary, machines, budget: budget(jobs, limits) };
+  return result;
 }
 
 function next(jobs, snapshot, limits) {
@@ -1366,6 +1380,106 @@ function activeJobs(jobs) {
     }));
 }
 
+function runBatch(jobs, limits, steps, run) {
+  check(
+    Array.isArray(steps) && steps.length > 0,
+    "Expected a nonempty batch of operations",
+  );
+  const progressFile = join(run, "last-progress.json");
+  const initialProgressKey = existsSync(progressFile)
+    ? readFileSync(progressFile, "utf8")
+    : null;
+  let progressKey = initialProgressKey;
+  let jobsChanged = false;
+  const versions = new Map();
+  const resolveVersion = (payload) => {
+    if (payload.version !== "prev") return payload;
+    check(
+      text(payload.key) && versions.has(payload.key),
+      "No prior version in batch for key",
+    );
+    return { ...payload, version: versions.get(payload.key) };
+  };
+  const loadSnapshot = (snapshot) => {
+    check(
+      typeof snapshot === "string"
+        ? text(snapshot)
+        : snapshot && typeof snapshot === "object" && !Array.isArray(snapshot),
+      "Expected snapshot path or object",
+    );
+    return typeof snapshot === "string" ? read(snapshot) : snapshot;
+  };
+  const results = [];
+  for (const step of steps) {
+    check(
+      step && typeof step === "object" && !Array.isArray(step) && text(step.op),
+      "Expected batch step with op",
+    );
+    const { op, ...rest } = step;
+    if (limits.stopped)
+      check(!["plan", "next", "wake", "resume"].includes(op), "Run stopped");
+    if (op === "pr") {
+      if (Array.isArray(rest.urls)) {
+        check(rest.urls.length > 0, "Expected PR URLs");
+        results.push(rest.urls.map((url) => prStatus(jobs, url)));
+      } else {
+        check(text(rest.url), "Expected PR URL");
+        results.push(prStatus(jobs, rest.url));
+      }
+    } else if (op === "active") {
+      results.push(activeJobs(jobs));
+    } else if (op === "budget") {
+      results.push(budget(jobs, limits));
+    } else if (op === "dashboard") {
+      results.push(dashboard(jobs));
+    } else if (op === "capacity") {
+      results.push(capacity(jobs, loadSnapshot(rest.snapshot).machines));
+    } else if (op === "intake") {
+      const snap = loadSnapshot(rest.snapshot);
+      results.push(issueIntake(jobs, snap, limits, capacity(jobs, snap.machines)));
+    } else if (op === "report") {
+      const nextProgress = progressState(
+        jobs,
+        loadSnapshot(rest.snapshot),
+        limits,
+        progressKey,
+      );
+      if (nextProgress.result.changed) progressKey = nextProgress.key;
+      results.push(nextProgress.result);
+    } else if (op === "plan" || op === "next") {
+      const snap = loadSnapshot(rest.snapshot);
+      const res =
+        op === "plan" ? plan(jobs, snap, limits) : next(jobs, snap, limits);
+      for (const entry of res.launch) versions.set(entry.key, entry.version);
+      jobsChanged = true;
+      results.push(res);
+    } else if (op === "record") {
+      const res = record(jobs, resolveVersion(rest));
+      versions.set(res.key, res.version);
+      jobsChanged = true;
+      results.push(res);
+    } else if (op === "observe") {
+      const res = observe(jobs, resolveVersion(rest));
+      versions.set(res.key, res.version);
+      jobsChanged = true;
+      results.push(res);
+    } else if (op === "hold" || op === "resume") {
+      const res = setHold(jobs, op, resolveVersion(rest));
+      versions.set(res.key, res.version);
+      jobsChanged = true;
+      results.push(res);
+    } else if (op === "ack" || op === "complete" || op === "wake") {
+      const res = applyEvent(jobs, op, resolveVersion(rest));
+      versions.set(res.key, res.version);
+      jobsChanged = true;
+      results.push(res);
+    } else {
+      check(false, "Unsupported batch op: " + op);
+    }
+  }
+  return { results, jobsChanged, progressFile, initialProgressKey, progressKey };
+}
+
 export async function main(args) {
   const [command, run, input, machineId, probeInput] = args;
   if (command === "probe" && args.length === 1) return probe();
@@ -1375,7 +1489,7 @@ export async function main(args) {
     return dir;
   }
   const usage =
-    "Expected probe, start, (status|active|stats|dashboard|budget|stop) RUN or pr RUN URL... or sample RUN SNAPSHOT MACHINE [PROBE] or (limits|intake|capacity|report|plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
+    "Expected probe, start, (status|active|stats|dashboard|budget|stop) RUN or pr RUN URL... or sample RUN SNAPSHOT MACHINE [PROBE] or (limits|intake|capacity|report|plan|next|record|ack|complete|wake|observe|hold|resume|batch) RUN INPUT";
   check(run, usage);
   const file = join(run, "jobs.json");
   const controls = join(run, "limits.json");
@@ -1430,6 +1544,7 @@ export async function main(args) {
       "observe",
       "hold",
       "resume",
+      "batch",
     ].includes(command) &&
       args.length === 3) ||
       (command === "stop" && args.length === 2),
@@ -1455,6 +1570,24 @@ export async function main(args) {
         "Run stopped",
       );
     const data = read(input === "-" ? 0 : input);
+    if (command === "batch") {
+      const {
+        results,
+        jobsChanged,
+        progressFile,
+        initialProgressKey,
+        progressKey,
+      } = runBatch(jobs, limits, data, run);
+      if (jobsChanged) {
+        writeFileSync(file + ".new", JSON.stringify(jobs));
+        renameSync(file + ".new", file);
+      }
+      if (progressKey !== initialProgressKey) {
+        writeFileSync(progressFile + ".new", progressKey);
+        renameSync(progressFile + ".new", progressFile);
+      }
+      return results;
+    }
     if (command === "report") return progress(jobs, data, run, limits);
     let result;
     if (command === "plan") result = plan(jobs, data, limits);
