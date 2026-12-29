@@ -157,7 +157,7 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 	}
 	archive := guestSibling(s, ".sandrun-download-"+id+".tar")
 	env := map[string]string{guestEnvPath: guestPath, guestEnvDLArchive: archive}
-	pr, err := c.runGuest(ctx, s, opProbe, env)
+	pr, err := c.runGuest(ctx, s, opProbe, env, guestScanPaths{})
 	// The guest archive is removed once: right after a directory archive is
 	// read completely, or when download returns, whichever comes first. The
 	// early removal keeps the archive out of the workspace parent while the
@@ -381,7 +381,7 @@ func (c *Client) cleanupDownloadArchive(ctx context.Context, s *sandrunv1.DevSes
 	}
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
-	r, err := c.runGuest(cleanupCtx, s, opRemoveArchive, map[string]string{guestEnvDLArchive: archive})
+	r, err := c.runGuest(cleanupCtx, s, opRemoveArchive, map[string]string{guestEnvDLArchive: archive}, guestScanPaths{})
 	c.logGuestCleanupFailure(ctx, "sandrun download clean-up failed", s, r, err)
 }
 

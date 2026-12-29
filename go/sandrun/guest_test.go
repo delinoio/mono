@@ -202,7 +202,7 @@ func TestRunGuestStderr(t *testing.T) {
 				}})
 			})
 			session := &sandrunv1.DevSession{GuestOs: sandrunv1.GuestOs_GUEST_OS_LINUX}
-			r, err := c.runGuest(t.Context(), session, opProbe, nil)
+			r, err := c.runGuest(t.Context(), session, opProbe, nil, guestScanPaths{})
 			if err != nil {
 				t.Fatal(err)
 			}

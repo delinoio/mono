@@ -226,7 +226,7 @@ func (c *Client) inspectGuest(ctx context.Context, s *sandrunv1.DevSession, sync
 	}
 	r, err := c.runGuest(ctx, s, opInspect, map[string]string{
 		guestEnvInspectWorkspace: s.GetWorkspacePath(), guestEnvInspectList: list, guestEnvInspectResult: result,
-	})
+	}, guestScanPaths{})
 	if err != nil {
 		return nil, sent, err
 	}
