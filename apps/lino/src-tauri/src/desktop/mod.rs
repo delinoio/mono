@@ -19,6 +19,28 @@ use tray_icon::{
 };
 
 #[tauri::command]
+async fn ownsand(
+    state: tauri::State<'_, service::Management>,
+    action: service::Action,
+    organization_id: Option<String>,
+    token: Option<String>,
+    confirmation: Option<String>,
+) -> Result<service::Status, &'static str> {
+    let result = service::manage(
+        &state,
+        action,
+        organization_id.as_deref().unwrap_or_default(),
+        token,
+        confirmation,
+    )
+    .await;
+    if let Err(reason) = result {
+        tracing::warn!(?action, reason, "ownsand_failed")
+    }
+    result
+}
+
+#[tauri::command]
 async fn lino_uninstall(app: AppHandle) -> Result<(), &'static str> {
     tokio::task::spawn_blocking(platform::uninstall_desktop)
         .await
@@ -159,7 +181,7 @@ pub fn run() {
         .is_some_and(|arg| arg == "--review-ownsand-removal")
     {
         let _ = rustls::crypto::ring::default_provider().install_default();
-        if tauri::async_runtime::block_on(installer::run(true)).is_err() || platform::installed() {
+        if tauri::async_runtime::block_on(service::remove_agent()).is_err() {
             std::process::exit(1);
         }
         return;
@@ -196,7 +218,7 @@ pub fn run() {
             lino_uninstall,
             recognize::lino_recognize,
             lino_tray,
-            service::ownsand
+            ownsand
         ])
         .build(crate::main_window::defer_creation(
             tauri::generate_context!(),

@@ -6,7 +6,6 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     sync::Mutex,
@@ -15,7 +14,13 @@ use tokio::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+#[cfg(any(target_os = "macos", windows))]
 use super::{installer, platform};
+#[cfg(all(test, target_os = "linux"))]
+#[path = "tests/service.rs"]
+mod fixture;
+#[cfg(all(test, target_os = "linux"))]
+use fixture::{installer, platform};
 
 type Result<T> = std::result::Result<T, &'static str>;
 const UNAVAILABLE: &str = "unavailable";
@@ -237,25 +242,29 @@ impl Review {
 pub struct Management {
     review: Mutex<Option<Review>>,
     mutation: Mutex<()>,
+    enrollment_generation: Mutex<u64>,
 }
 
-async fn enroll(org: &str, offered: Option<String>) -> Result<Status> {
-    let stored = pending()?;
-    let enrollment = if let Some(existing) = stored {
-        if existing.organization_id != org {
-            return Err(CONFLICT);
+async fn enroll(state: &Management, org: &str, offered: Option<String>) -> Result<Status> {
+    let enrollment = {
+        let mut generation = state.enrollment_generation.lock().await;
+        *generation = generation.wrapping_add(1);
+        if let Some(existing) = pending()? {
+            if existing.organization_id != org {
+                return Err(CONFLICT);
+            }
+            existing
+        } else {
+            let token = offered.filter(|v| !v.is_empty()).ok_or("missing_token")?;
+            let new = Pending {
+                organization_id: org.into(),
+                token: Zeroizing::new(token),
+            };
+            platform::save(&Zeroizing::new(
+                serde_json::to_vec(&new).map_err(|_| INVALID)?,
+            ))?;
+            new
         }
-        existing
-    } else {
-        let token = offered.filter(|v| !v.is_empty()).ok_or("missing_token")?;
-        let new = Pending {
-            organization_id: org.into(),
-            token: Zeroizing::new(token),
-        };
-        platform::save(&Zeroizing::new(
-            serde_json::to_vec(&new).map_err(|_| INVALID)?,
-        ))?;
-        new
     };
     let result = request(Action::Enroll, org, &enrollment.token).await;
     if matches!(result, Err("enrollment_token_invalid")) {
@@ -271,7 +280,16 @@ async fn enroll(org: &str, offered: Option<String>) -> Result<Status> {
     result
 }
 
-async fn manage(
+pub(super) async fn remove_agent() -> Result<()> {
+    installer::run(true).await?;
+    if platform::installed() {
+        return Err("install_canceled");
+    }
+    platform::forget();
+    Ok(())
+}
+
+pub(super) async fn manage(
     state: &Management,
     action: Action,
     org: &str,
@@ -279,19 +297,32 @@ async fn manage(
     confirmation: Option<String>,
 ) -> Result<Status> {
     if action == Action::Status {
+        let generation = *state.enrollment_generation.lock().await;
         let mut s = status().await?;
-        if s.installed
-            && !s.needs_repair
-            && s.device_id.is_empty()
-            && let Some(entry) = pending()?
-        {
-            s.check(&entry.organization_id)?;
-            s.pending_organization_id = entry.organization_id;
+        if !s.device_id.is_empty() {
+            // A delayed status reply can describe the previous registration
+            // after a new attempt starts.
+            let current_generation = state.enrollment_generation.lock().await;
+            if *current_generation == generation {
+                platform::forget();
+            }
+        } else if s.installed && !s.needs_repair {
+            match pending() {
+                Ok(Some(entry)) => {
+                    s.check(&entry.organization_id)?;
+                    s.pending_organization_id = entry.organization_id;
+                }
+                Ok(None) => {}
+                Err(_) => tracing::warn!("enrollment_read_failed"),
+            }
         }
         return Ok(s);
     }
     let _guard = state.mutation.try_lock().map_err(|_| UNAVAILABLE)?;
     let current = status().await?;
+    if action == Action::Enroll && !current.device_id.is_empty() {
+        platform::forget();
+    }
     current.check(org)?;
     match action {
         Action::Status => unreachable!(),
@@ -325,7 +356,7 @@ async fn manage(
             if !current.installed || current.needs_repair || !current.supported {
                 return Err(UNAVAILABLE);
             }
-            enroll(org, token).await
+            enroll(state, org, token).await
         }
         Action::Pause | Action::Resume | Action::Image => request(action, org, "").await,
         Action::Impact | Action::Uninstall => {
@@ -343,36 +374,10 @@ async fn manage(
             }
             let review = state.review.lock().await.take().ok_or(CHANGED)?;
             review.verify(confirmation.as_deref().ok_or(CHANGED)?, &impact)?;
-            installer::run(true).await?;
-            if platform::installed() {
-                return Err("install_canceled");
-            }
-            platform::forget();
+            remove_agent().await?;
             status().await
         }
     }
-}
-
-#[tauri::command]
-pub async fn ownsand(
-    state: State<'_, Management>,
-    action: Action,
-    organization_id: Option<String>,
-    token: Option<String>,
-    confirmation: Option<String>,
-) -> Result<Status> {
-    let result = manage(
-        &state,
-        action,
-        organization_id.as_deref().unwrap_or_default(),
-        token,
-        confirmation,
-    )
-    .await;
-    if let Err(reason) = result {
-        tracing::warn!(?action, reason, "ownsand_failed")
-    }
-    result
 }
 
 #[cfg(test)]
