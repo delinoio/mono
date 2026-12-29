@@ -19,6 +19,7 @@ const DefaultWorkerInterval = 30 * time.Second
 const workerRunTimeout = 2 * time.Minute
 
 const (
+	workerTopUpTimeoutBudget   = 30 * time.Second
 	notificationDeliveryBudget = 30 * time.Second
 	workerMetricsReserve       = 10 * time.Second
 )
@@ -34,6 +35,7 @@ func (s *Service) tasks() []workerTask {
 		{"reconcile_pending_subscription_cancellations", s.reconcilePendingSubscriptionCancellations},
 		{"reconcile_pending_account_deletions", s.ReconcilePendingAccountDeletions},
 		{"process_auto_top_ups", s.ProcessAutoTopUps},
+		{"time_out_top_ups", s.timeOutWorkerTopUps},
 		{"expire_grants", s.ExpireGrants},
 		{"reconcile_pending_adjustments", s.ReconcilePendingAdjustments},
 		{"suspend_due_organizations", func(ctx context.Context) error { return s.SuspendDue(ctx, SuspendFilter{}) }},
@@ -41,9 +43,24 @@ func (s *Service) tasks() []workerTask {
 		{"deliver_notifications", s.deliverWorkerNotifications},
 		{"refresh_status_metrics", s.RefreshStatusMetrics},
 		{"reconcile_polar_owners", s.reconcilePolarOwners},
-		// Polar order lookups can take the rest of the pass.
-		{"time_out_top_ups", s.TimeOutTopUps},
 	}
+}
+
+// Run the timeout task before credit expiry can block on an account lock.
+// Leave at least half of the remaining pass for later tasks.
+func (s *Service) timeOutWorkerTopUps(ctx context.Context) error {
+	budget := workerTopUpTimeoutBudget
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(deadline)/2)
+	}
+	taskCtx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	err := s.TimeOutTopUps(taskCtx)
+	if isContextErr(err) && taskCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+		s.logger.InfoContext(ctx, "billing_top_up_timeout_budget_spent", slog.Int64("budget_ms", budget.Milliseconds()))
+		return nil
+	}
+	return err
 }
 
 // deliverWorkerNotifications limits new delivery work and leaves time for

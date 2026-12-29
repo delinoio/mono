@@ -39,7 +39,25 @@ func TestRunWorkerSkipsPreCanceledStartup(t *testing.T) {
 	}
 }
 
-func TestRunOnceCompletesMaintenanceBeforeBlockedTopUpLookups(t *testing.T) {
+func (f *fixture) staleWorkerTopUp(acct string, kind TopUpKind, status polar.OrderStatus, agePastTimeout time.Duration) string {
+	f.t.Helper()
+	order := polar.Order{ID: f.polar.NewID(), Status: status}
+	id, err := uuidv7.NewString()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	stale := f.clock.Now().Add(-TopUpTimeout - agePastTimeout)
+	if _, err := f.db.Pool.Exec(f.t.Context(), `INSERT INTO top_ups
+		(top_up_id, billing_account_id, kind, idempotency_key, amount_usd_micros, status, provider_order_id, create_time, update_time)
+		VALUES ($1, $2, $3, CASE WHEN $3 = 'manual' THEN $1::uuid END, $4, 'unknown', $5, $6, $6)`,
+		id, acct, kind, 25*usd, order.ID, stale); err != nil {
+		f.t.Fatal(err)
+	}
+	f.polar.SetOrder(order)
+	return order.ID
+}
+
+func TestRunOnceLeavesTimeForMaintenanceDuringBlockedTopUpLookups(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	grant := f.grant(f.account(), LedgerManualTopUp, 25*usd)
@@ -48,76 +66,126 @@ func TestRunOnceCompletesMaintenanceBeforeBlockedTopUpLookups(t *testing.T) {
 	f.clock.Set(GrantExpireTime(f.clock.Now()).Add(time.Minute))
 
 	acct := f.account()
-	orders := []polar.Order{
-		{ID: f.polar.NewID(), Status: polar.OrderStatusDraft},
-		{ID: f.polar.NewID(), Status: polar.OrderStatusPaid},
-	}
-	for i, order := range orders {
-		id, err := uuidv7.NewString()
-		if err != nil {
-			t.Fatal(err)
-		}
-		stale := f.clock.Now().Add(-TopUpTimeout - time.Duration(len(orders)-i)*time.Minute)
-		if _, err := f.db.Pool.Exec(t.Context(), `INSERT INTO top_ups
-			(top_up_id, billing_account_id, kind, idempotency_key, amount_usd_micros, status, provider_order_id, create_time, update_time)
-			VALUES ($1, $2, 'manual', $1, $3, 'unknown', $4, $5, $5)`, id, acct, 25*usd, order.ID, stale); err != nil {
-			t.Fatal(err)
-		}
-		f.polar.SetOrder(order)
-	}
-
-	lookupStarted := make(chan string, len(orders))
-	blocked := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		lookupStarted <- r.Method + " " + r.URL.Path
-		<-r.Context().Done()
-	}))
-	defer blocked.Close()
-	normalPolar := f.s.polar
-	f.s.polar = polar.New(polar.Config{BaseURL: blocked.URL, AccessToken: polartest.AccessToken})
-
-	// Cancel at the blocked lookup so the pass ends before it can write an
-	// outcome, without depending on how long the database tasks take.
-	passCtx, cancel := context.WithCancel(t.Context())
+	firstOrder := f.staleWorkerTopUp(acct, TopUpManual, polar.OrderStatusDraft, 2*time.Minute)
+	f.staleWorkerTopUp(acct, TopUpManual, polar.OrderStatusPaid, time.Minute)
+	const getOrders = "GET /v1/orders/"
+	f.polar.Fail(getOrders, &polartest.Failure{Hang: true})
+	passCtx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	passDone := make(chan struct{})
-	go func() {
-		defer close(passDone)
-		f.s.RunOnce(passCtx)
-	}()
-	select {
-	case lookup := <-lookupStarted:
-		if want := "GET /v1/orders/" + orders[0].ID; lookup != want {
-			t.Fatalf("blocked request = %q, want %q", lookup, want)
-		}
-	case <-passDone:
-		t.Fatal("pass ended before the first Polar order lookup")
-	case <-time.After(10 * time.Second):
-		t.Fatal("first Polar order lookup did not start")
+	f.s.RunOnce(passCtx)
+	if err := passCtx.Err(); err != nil {
+		t.Errorf("blocked order lookup exhausted the pass: %v", err)
 	}
-	cancel()
-	select {
-	case <-passDone:
-	case <-time.After(5 * time.Second):
-		t.Fatal("pass did not stop after cancellation")
+	if calls := f.polar.Requests(); len(calls) != 1 || calls[0].Method != http.MethodGet || calls[0].Path != "/v1/orders/"+firstOrder {
+		t.Fatalf("Polar requests during the blocked pass = %v, want one GET for the oldest order", calls)
 	}
 
 	if got := f.remaining(grant); got != 0 {
 		t.Errorf("expired grant remaining credit = %d, want 0", got)
 	}
 	f.wantStatus(org, StatusSuspended, ReasonNoActiveSubscription)
-	wantStatuses(t, "canceled pass", f.topUpStatuses(acct), "unknown", "unknown")
+	wantStatuses(t, "interrupted timeout task", f.topUpStatuses(acct), "unknown", "unknown")
 
-	f.s.polar = normalPolar
+	f.polar.Fail(getOrders, nil)
 	f.s.RunOnce(t.Context())
 	wantStatuses(t, "next pass", f.topUpStatuses(acct), "failed:payment_failed", "failed:timed_out")
-	isPaymentFailed := func(msg email.Message) bool { return msg.Kind == email.KindPaymentFailed }
-	if slices.ContainsFunc(f.email.Messages(), isPaymentFailed) {
-		t.Error("payment failure notice was sent in the same pass as the timeout")
+	if got := f.workerPaymentFailureCount(); got != 2 {
+		t.Errorf("payment failure emails in the completed pass = %d, want one per billing manager", got)
 	}
 	f.s.RunOnce(t.Context())
-	if !slices.ContainsFunc(f.email.Messages(), isPaymentFailed) {
-		t.Error("payment failure notice was not sent in the following pass")
+	if got := f.workerPaymentFailureCount(); got != 2 {
+		t.Errorf("payment failure emails after another pass = %d, want no duplicate", got)
 	}
+}
+
+func TestRunOnceTimesOutTopUpsDuringAnUnrelatedExpiryLock(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	expiringAccount := f.account()
+	grant := f.grant(expiringAccount, LedgerManualTopUp, 25*usd)
+	f.clock.Set(GrantExpireTime(f.clock.Now()).Add(time.Minute))
+
+	topUpAccount := f.account()
+	f.staleWorkerTopUp(topUpAccount, TopUpAuto, polar.OrderStatusDraft, time.Minute)
+	release := f.holdLockOnDedicatedConn(`SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, expiringAccount)
+	for pass := 1; pass <= 2; pass++ {
+		passCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+		f.s.RunOnce(passCtx)
+		err := passCtx.Err()
+		cancel()
+		if err != context.DeadlineExceeded {
+			t.Fatalf("pass %d ended with context error %v, want the expiry lock to hold it until the deadline", pass, err)
+		}
+		if got := f.topUpStatuses(topUpAccount); !slices.Equal(got, []string{"failed:payment_failed"}) {
+			t.Errorf("top-up statuses after locked pass %d = %v, want [failed:payment_failed]", pass, got)
+		}
+		if got := f.workerPaymentFailureCount(); got != 0 {
+			t.Errorf("payment failure emails after locked pass %d = %d, want 0", pass, got)
+		}
+	}
+	if got := f.remaining(grant); got != 25*usd {
+		t.Errorf("credit on the locked account = %d, want %d", got, 25*usd)
+	}
+	if calls := f.polar.Requests(); len(calls) != 1 {
+		t.Errorf("Polar requests after the locked passes = %d, want 1", len(calls))
+	}
+
+	release()
+	f.s.RunOnce(t.Context())
+	if got := f.remaining(grant); got != 0 {
+		t.Errorf("credit on the unlocked account = %d, want 0", got)
+	}
+	settings, err := loadSettings(t.Context(), f.db.Pool, topUpAccount)
+	if err != nil || settings.ConsecutiveFailures != 1 {
+		t.Errorf("recorded auto top-up failures = %d, error = %v, want one failure", settings.ConsecutiveFailures, err)
+	}
+	if got := f.workerPaymentFailureCount(); got != 2 {
+		t.Errorf("payment failure emails after the unlocked pass = %d, want one per billing manager", got)
+	}
+}
+
+func TestRunOnceCancelsTheTopUpTimeoutTaskWithThePass(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	grant := f.grant(f.account(), LedgerManualTopUp, 25*usd)
+	f.clock.Set(GrantExpireTime(f.clock.Now()).Add(time.Minute))
+	acct := f.account()
+	order := f.staleWorkerTopUp(acct, TopUpManual, polar.OrderStatusDraft, time.Minute)
+	passCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	lookups := 0
+	f.s.polar = polar.New(polar.Config{
+		BaseURL: f.polar.URL,
+		Client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.Method != http.MethodGet || req.URL.Path != "/v1/orders/"+order {
+				t.Errorf("unexpected Polar request %s %s", req.Method, req.URL.Path)
+			}
+			lookups++
+			cancel()
+			if err := req.Context().Err(); err != context.Canceled {
+				t.Errorf("lookup context error = %v, want context canceled", err)
+			}
+			return nil, context.Canceled
+		})},
+	})
+	f.s.RunOnce(passCtx)
+	if lookups != 1 {
+		t.Errorf("order lookups = %d, want 1", lookups)
+	}
+	if got := f.remaining(grant); got != 25*usd {
+		t.Errorf("credit after cancellation = %d, want %d", got, 25*usd)
+	}
+	wantStatuses(t, "canceled pass", f.topUpStatuses(acct), "unknown")
+}
+
+func (f *fixture) workerPaymentFailureCount() int {
+	count := 0
+	for _, msg := range f.email.Messages() {
+		if msg.Kind == email.KindPaymentFailed {
+			count++
+		}
+	}
+	return count
 }
 
 func TestRunOnceRefreshesMetricsWithDueNotifications(t *testing.T) {
