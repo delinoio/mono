@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
 import { resolveChildEnv } from "./dev.mjs";
@@ -1227,6 +1227,287 @@ test(
       performance.now() - started < CleanupTimeout,
       "the bounded shutdown took too long",
     );
+  },
+);
+
+// A `ps` shim for the group wait after a forced stop. Its first call (the
+// prerequisite check) and the rows of real processes come from the real `ps`.
+// Once the fake build has published its process group, every later listing
+// also reports one extra non-zombie member of that group (state `D`, as for a
+// process in uninterruptible sleep that SIGKILL has not ended yet) for the
+// first `liveListings` listings, or for all of them when it is null.
+function fakePsReportingLiveMember(t, { liveListings }) {
+  const dir = mkdtempSync(join(tmpdir(), "sandcrew-api-live-ps-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const realPs = ["/bin/ps", "/usr/bin/ps"].find((file) => existsSync(file));
+  const groupFile = join(dir, "group");
+  const calls = join(dir, "called");
+  const limit = liveListings === null ? "" : `&& [ "$n" -le ${liveListings} ]`;
+  writeStub(
+    join(dir, "ps"),
+    [
+      `if [ ! -e "${calls}" ]; then : > "${calls}"; exec ${realPs} "$@"; fi`,
+      `${realPs} "$@"`,
+      `if [ -s "${groupFile}" ]; then`,
+      `  echo x >> "${calls}"; n=$(wc -l < "${calls}")`,
+      `  if :${limit}; then echo "2147483646 $(cat "${groupFile}") D"; fi`,
+      "fi",
+      "",
+    ].join("\n"),
+  );
+  return { psDir: dir, groupFile, realPs };
+}
+
+// A fake `go` whose build succeeds, writes a server that records that it ran
+// and publishes the process group of the build.
+function fakeGoPublishingGroup(t) {
+  return fakeGo(
+    t,
+    [
+      'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
+      `cat > "$out" <<'SERVER'\n#!/bin/sh\n: > "$SERVER_MARKER"\nSERVER`,
+      'chmod 755 "$out"',
+      '"$REAL_PS" -o pgid= -p $$ | tr -d " " > "$GROUP_FILE"',
+      "exit 0",
+    ].join("\n"),
+  );
+}
+
+const liveGroupRecords = (output) =>
+  output
+    .split("\n")
+    .filter((line) => line.includes("sandcrew_api_dev_group_still_live"));
+
+test(
+  "a group that stays live after SIGKILL ends the launcher with a failure and keeps the build directory",
+  { skip, timeout: Timeout },
+  async (t) => {
+    const { psDir, groupFile, realPs } = fakePsReportingLiveMember(t, {
+      liveListings: null,
+    });
+    const markerDir = mkdtempSync(join(tmpdir(), "sandcrew-api-server-ran-"));
+    t.after(() => rmSync(markerDir, { recursive: true, force: true }));
+    const serverMarker = join(markerDir, "ran");
+    const goDir = fakeGoPublishingGroup(t);
+    const started = performance.now();
+    const { code, output, tmp } = await runLauncher(t, {
+      env: {
+        DATABASE_URL: "postgres://launcher-test",
+        GROUP_FILE: groupFile,
+        REAL_PS: realPs,
+        SERVER_MARKER: serverMarker,
+        PATH: [psDir, goDir, process.env.PATH].join(delimiter),
+      },
+      goDir,
+    });
+    const elapsed = performance.now() - started;
+
+    // The wait ends at its five-second deadline with one structured failure
+    // record instead of the build's own status or a stop status.
+    assert.equal(code, 1, output);
+    const records = liveGroupRecords(output);
+    assert.equal(records.length, 1, output);
+    const record = JSON.parse(records[0]);
+    assert.equal(record.phase, "build");
+    assert.equal(
+      record.processGroupId,
+      Number(readFileSync(groupFile, "utf8")),
+    );
+    assert.ok(elapsed >= 4_500, `the wait ended early after ${elapsed} ms`);
+    assert.ok(elapsed < CleanupTimeout, `the wait took ${elapsed} ms`);
+    // The group is not reported stopped: no server phase ran and the build
+    // output named in the record is still in place.
+    assert.equal(existsSync(serverMarker), false, "the server started");
+    assert.deepEqual(readdirSync(tmp), [record.buildDir.split("/").pop()]);
+    assert.equal(existsSync(record.buildDir), true);
+    assert.deepEqual(failureRecords(output), [], output);
+  },
+);
+
+test(
+  "a group that becomes empty after a delay is waited for and then cleaned up",
+  { skip, timeout: Timeout },
+  async (t) => {
+    // The member leaves after about one second of listings.
+    const { psDir, groupFile, realPs } = fakePsReportingLiveMember(t, {
+      liveListings: 10,
+    });
+    const markerDir = mkdtempSync(join(tmpdir(), "sandcrew-api-server-ran-"));
+    t.after(() => rmSync(markerDir, { recursive: true, force: true }));
+    const serverMarker = join(markerDir, "ran");
+    const goDir = fakeGoPublishingGroup(t);
+    const started = performance.now();
+    const { code, output, tmp } = await runLauncher(t, {
+      env: {
+        DATABASE_URL: "postgres://launcher-test",
+        GROUP_FILE: groupFile,
+        REAL_PS: realPs,
+        SERVER_MARKER: serverMarker,
+        PATH: [psDir, goDir, process.env.PATH].join(delimiter),
+      },
+      goDir,
+    });
+    const elapsed = performance.now() - started;
+
+    assert.equal(code, 0, output);
+    assert.deepEqual(liveGroupRecords(output), [], output);
+    assert.ok(elapsed >= 1_000, `the launcher did not wait: ${elapsed} ms`);
+    assert.ok(elapsed < 4_500, `the wait took ${elapsed} ms`);
+    // Cleanup and the next phase are unchanged once the group is empty.
+    assert.equal(existsSync(serverMarker), true, "the server did not start");
+    assert.deepEqual(readdirSync(tmp), [], "the build directory stayed");
+  },
+);
+
+// A `ps` whose listings start to fail once `failFile` exists. The launcher's
+// prerequisite check runs before that, with the real `ps`.
+function fakePsFailingAfter(t) {
+  const dir = mkdtempSync(join(tmpdir(), "sandcrew-api-failing-ps-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const realPs = ["/bin/ps", "/usr/bin/ps"].find((file) => existsSync(file));
+  const failFile = join(dir, "fail");
+  writeStub(
+    join(dir, "ps"),
+    `if [ -e "${failFile}" ]; then exit 1; fi\nexec ${realPs} "$@"\n`,
+  );
+  return { psDir: dir, failFile };
+}
+
+// No test can keep a real process group alive through SIGKILL, so this preload
+// replaces the coordinator's group SIGKILL: it either reports success while the
+// group stays in place or fails with EPERM. The supervisors keep the real call.
+function groupKillFault(t, fault) {
+  const dir = mkdtempSync(join(tmpdir(), "sandcrew-api-group-kill-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const preload = join(dir, "preload.mjs");
+  const calls = join(dir, "calls");
+  writeFileSync(
+    preload,
+    `import { appendFileSync } from "node:fs";
+if (process.argv[2] === "--coordinate") {
+  const kill = process.kill.bind(process);
+  process.kill = (pid, signal) => {
+    if (pid >= 0 || signal !== "SIGKILL") return kill(pid, signal);
+    appendFileSync(${JSON.stringify(calls)}, "x");
+    if (${JSON.stringify(fault)} === "denied") {
+      throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+    }
+    return true;
+  };
+}
+`,
+  );
+  return {
+    nodeOptions: [
+      process.env.NODE_OPTIONS,
+      `--import=${pathToFileURL(preload).href}`,
+    ]
+      .filter(Boolean)
+      .join(" "),
+    calls: () => (existsSync(calls) ? readFileSync(calls, "utf8").length : 0),
+  };
+}
+
+const unconfirmedGroupRecords = (output) =>
+  output
+    .split("\n")
+    .filter((line) =>
+      line.includes('"event":"sandcrew_api_dev_group_exit_unconfirmed"'),
+    );
+
+function assertUnconfirmedStop({ output, tmp }, phase) {
+  const records = unconfirmedGroupRecords(output);
+  assert.equal(records.length, 1, output);
+  const record = JSON.parse(records[0]);
+  assert.equal(record.phase, phase);
+  assert.ok(record.processGroupId > 1, output);
+  assert.deepEqual(readdirSync(tmp), [record.buildDir.split("/").pop()]);
+}
+
+test(
+  "a failed ps and an expired fallback wait start no server and keep the build directory",
+  { skip, timeout: Timeout },
+  async (t) => {
+    const { psDir, failFile } = fakePsFailingAfter(t);
+    const fault = groupKillFault(t, "ignored");
+    const markerDir = mkdtempSync(join(tmpdir(), "sandcrew-api-server-ran-"));
+    t.after(() => rmSync(markerDir, { recursive: true, force: true }));
+    const serverMarker = join(markerDir, "ran");
+    // The build succeeds, and every later listing fails.
+    const goDir = fakeGo(
+      t,
+      [
+        'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
+        `cat > "$out" <<'SERVER'\n#!/bin/sh\n: > "$SERVER_MARKER"\nSERVER`,
+        'chmod 755 "$out"',
+        ': > "$PS_FAIL_FILE"',
+        "exit 0",
+      ].join("\n"),
+    );
+    const started = performance.now();
+    const run = await runLauncher(t, {
+      env: {
+        DATABASE_URL: "postgres://launcher-test",
+        NODE_OPTIONS: fault.nodeOptions,
+        PS_FAIL_FILE: failFile,
+        SERVER_MARKER: serverMarker,
+        PATH: [psDir, goDir, process.env.PATH].join(delimiter),
+      },
+      goDir,
+    });
+    const elapsed = performance.now() - started;
+
+    assert.equal(run.code, 1, run.output);
+    assert.ok(fault.calls() > 1, "the fallback did not repeat its signal");
+    assert.ok(elapsed >= 4_500, `the wait ended early after ${elapsed} ms`);
+    assert.ok(elapsed < CleanupTimeout, `the wait took ${elapsed} ms`);
+    assert.equal(existsSync(serverMarker), false, "the server started");
+    assertUnconfirmedStop(run, "build");
+  },
+);
+
+test(
+  "a failed group signal during server shutdown keeps the build directory",
+  { skip, timeout: Timeout },
+  async (t) => {
+    const { psDir, failFile } = fakePsFailingAfter(t);
+    const fault = groupKillFault(t, "denied");
+    // The server makes later listings fail, then drains on SIGTERM.
+    const goDir = fakeGo(
+      t,
+      [
+        'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
+        `cat > "$out" <<'SERVER'\n#!/bin/sh\ntrap 'exit 0' TERM\n: > "$PS_FAIL_FILE"\necho server-ready\nsleep 30 &\nwait\nSERVER`,
+        'chmod 755 "$out"',
+      ].join("\n"),
+    );
+    const tmp = mkdtempSync(join(tmpdir(), "sandcrew-api-dev-test-"));
+    const env = {
+      ...process.env,
+      DATABASE_URL: "postgres://launcher-test",
+      NODE_OPTIONS: fault.nodeOptions,
+      PS_FAIL_FILE: failFile,
+      PATH: [psDir, goDir, process.env.PATH].join(delimiter),
+      TMPDIR: tmp,
+    };
+    const run = start(t, env, tmp);
+    const ready = new Promise((resolveReady) => {
+      run.child.stdout.on("data", () => {
+        if (run.output().includes("server-ready")) resolveReady(true);
+      });
+    });
+    assert.equal(
+      await Promise.race([ready, run.closed.then(() => false)]),
+      true,
+      run.output(),
+    );
+    run.child.kill("SIGTERM");
+    const { code } = await run.closed;
+
+    // The failure replaces the stop status 143.
+    assert.equal(code, 1, run.output());
+    assert.ok(fault.calls() > 0, "the group signal was not attempted");
+    assertUnconfirmedStop({ output: run.output(), tmp }, "server");
   },
 );
 
