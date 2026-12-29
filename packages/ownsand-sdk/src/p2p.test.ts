@@ -5,7 +5,12 @@ import { runInNewContext } from "node:vm";
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, rs, test } from "@rstest/core";
-import { encodeMessages, FrameCodecError, FrameDecoder } from "./codec.ts";
+import {
+  encodeMessages,
+  FrameCodecError,
+  FrameDecoder,
+  MAX_FILE_CHUNK_SIZE,
+} from "./codec.ts";
 import { ActivityRegistry } from "./connection.ts";
 import { readFileBinding, requestDigest, writeFileBinding } from "./digest.ts";
 import {
@@ -2496,6 +2501,40 @@ describe("peer-to-peer data path", () => {
     expect(failure).toBeInstanceOf(DataPathError);
     expect(failure).toMatchObject({ code: Code.Internal });
     expect(writes).toEqual([0n]);
+    expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+    expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+  });
+
+  test("rejects a finished acknowledgement for a non-final peer write chunk", async () => {
+    const { h, rtc } = p2pSetup((frame, peer) => {
+      if (frame.payload.case !== "fileWriteChunk") return;
+      const req = frame.payload.value;
+      peer.send({
+        streamId: frame.streamId,
+        sandboxId: SANDBOX,
+        kind: DataFrameKind.FILE_WRITE_RESULT,
+        payload: {
+          case: "fileWriteResult",
+          value: {
+            writeId: req.writeId,
+            offset: req.offset,
+            length: BigInt(req.data.length),
+            finished: true,
+            sizeBytes: req.finish?.sizeBytes ?? 0n,
+          },
+        },
+      });
+    });
+    const data = new Uint8Array(MAX_FILE_CHUNK_SIZE + 1);
+    const error = await h.clock
+      .run(h.client.sandbox(SANDBOX).writeFile("/out", data))
+      .catch((failure: unknown) => failure);
+
+    expect(error).toBeInstanceOf(DataPathError);
+    expect(error).toMatchObject({ code: Code.Internal });
+    expect(
+      rtc.frames.filter((frame) => frame.payload.case === "fileWriteChunk"),
+    ).toHaveLength(1);
     expect(h.api.callsOf("OpenSession")).toHaveLength(1);
     expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
   });
