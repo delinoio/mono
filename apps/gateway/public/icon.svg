@@ -20,7 +20,7 @@
       <stop offset="46%" stop-color="#FA8266"/>
       <stop offset="100%" stop-color="#F2387B"/>
     </linearGradient>
-    <mask id="gw-wave-under-left">
+    <mask id="gw-wave-under-left" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
       <rect width="512" height="512" fill="white"/>
       <!-- Uniform 11px gap on both sides of left pillar (x=140..204 -> cut x=129..215) -->
       <rect x="129" y="150" width="86" height="270" fill="black"/>
