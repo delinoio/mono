@@ -173,6 +173,7 @@ func (s *state) accountUsage(actor, ws string, now time.Time) usageOverview {
 		if p.Owner == person || manages {
 			row := s.poolUsage(ws, p, now)
 			if p.Owner != person {
+				row.NextReset = nil
 				row.DepletedAt = nil
 			}
 			out.Pools = append(out.Pools, row)
