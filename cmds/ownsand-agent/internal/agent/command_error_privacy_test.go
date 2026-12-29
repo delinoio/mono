@@ -22,6 +22,9 @@ func TestPauseResumeRecordFailureHidesStatePath(t *testing.T) {
 	for _, kind := range []string{"pause_sandbox", "resume_sandbox"} {
 		t.Run(kind, func(t *testing.T) {
 			cp := testcp.New(t)
+			// State acknowledgments can rewrite the sandbox record between
+			// removing the file and creating the directory that blocks the save.
+			cp.SetAck(true, false)
 			st, id := enrollDevice(t, cp)
 			var logs syncBuffer
 			h := startWith(t, cp, st, id, func(o *Options) {
