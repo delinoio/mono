@@ -31,7 +31,7 @@ test("keeps the navigation and offers a retry when a product download fails", as
   // An async act returns after React handled the rejected import, so no query
   // has a time limit. In development React builds the component stack of the
   // error, and the first stack reads the source map of the test bundle. On a
-  // busy runner that takes longer than the 1 s limit of `findByRole`.
+  // busy runner that takes longer than 1 s, the default limit of `findByRole`.
   await act(async () => {
     render(
       <I18nProvider initial={{ lang: "en", messages }}>
