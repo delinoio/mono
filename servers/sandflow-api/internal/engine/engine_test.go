@@ -365,3 +365,120 @@ func TestManagerFailureRetryStartsFreshWithEvidence(t *testing.T) {
 		t.Fatal(r.Status)
 	}
 }
+
+func TestManagerPromptKeepsEveryLatestBatchResultWithinPreviewBudget(t *testing.T) {
+	r := fresh(t, ModeGoal)
+	r.ManagerSessionID = "manager"
+	r.Steps = []Step{{Kind: KindManager, Attempts: []Attempt{{}}}}
+	for i := 0; i < 128; i++ {
+		r.Steps = append(r.Steps, Step{
+			Kind: KindAgent, Name: fmt.Sprintf("step-%03d", i),
+			Result: json.RawMessage(`"` + strings.Repeat("x", 20<<10) + `"`), Attempts: []Attempt{{}},
+		})
+	}
+	r.Steps = append(r.Steps, Step{Kind: KindManager, Attempts: []Attempt{{}}})
+
+	var context map[string]json.RawMessage
+	prompt := r.prompt()
+	if err := json.Unmarshal([]byte(prompt[strings.Index(prompt, "\n{")+1:]), &context); err != nil {
+		t.Fatal(err)
+	}
+	var results []struct {
+		Name   string          `json:"name"`
+		Result json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal(context["latest_results_newest_first"], &results); err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 128 {
+		t.Fatalf("prompt included %d latest results, want all 128", len(results))
+	}
+	total := 0
+	for i, result := range results {
+		if result.Name != fmt.Sprintf("step-%03d", 127-i) {
+			t.Fatalf("result %d has name %q", i, result.Name)
+		}
+		total += len(result.Result)
+	}
+	if total > 128<<10 {
+		t.Fatalf("preview payload used %d bytes, over 128 KiB", total)
+	}
+}
+
+func TestManagerFreshPromptCountsOmittedEarlierResults(t *testing.T) {
+	r := fresh(t, ModeGoal)
+	r.Steps = []Step{{Kind: KindManager, Attempts: []Attempt{{}}}}
+	for i := 0; i < 4; i++ {
+		r.Steps = append(r.Steps, Step{Kind: KindAgent, Name: fmt.Sprintf("older-%d", i), Result: json.RawMessage(`"` + strings.Repeat("o", 20<<10) + `"`), Attempts: []Attempt{{}}})
+	}
+	r.Steps = append(r.Steps, Step{Kind: KindManager, Attempts: []Attempt{{}}})
+	for i := 0; i < 10; i++ {
+		r.Steps = append(r.Steps, Step{Kind: KindCommand, Name: fmt.Sprintf("latest-%d", i), Result: json.RawMessage(`"` + strings.Repeat("n", 20<<10) + `"`), Attempts: []Attempt{{}}})
+	}
+	r.Steps = append(r.Steps, Step{Kind: KindManager, Attempts: []Attempt{{}}})
+
+	var context map[string]json.RawMessage
+	prompt := r.prompt()
+	if err := json.Unmarshal([]byte(prompt[strings.Index(prompt, "\n{")+1:]), &context); err != nil {
+		t.Fatal(err)
+	}
+	var omitted int
+	if err := json.Unmarshal(context["omitted_earlier_results"], &omitted); err != nil {
+		t.Fatalf("missing omitted earlier count: %v", err)
+	}
+	if omitted != 4 {
+		t.Fatalf("omitted %d earlier results, want 4", omitted)
+	}
+	var latest []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(context["latest_results_newest_first"], &latest); err != nil {
+		t.Fatal(err)
+	}
+	if len(latest) != 10 || latest[0].Name != "latest-9" || latest[9].Name != "latest-0" {
+		t.Fatalf("latest batch missing or out of order: %#v", latest)
+	}
+}
+
+func TestManagerFreshPromptUsesRemainingBudgetForEarlierResults(t *testing.T) {
+	r := fresh(t, ModeGoal)
+	r.Steps = []Step{{Kind: KindManager, Attempts: []Attempt{{}}}}
+	for i := 0; i < 9; i++ {
+		r.Steps = append(r.Steps, Step{Kind: KindAgent, Name: fmt.Sprintf("older-%d", i), Result: json.RawMessage(`"` + strings.Repeat("o", 20<<10) + `"`), Attempts: []Attempt{{}}})
+	}
+	r.Steps = append(r.Steps, Step{Kind: KindManager, Attempts: []Attempt{{}}})
+	for i := 0; i < 2; i++ {
+		r.Steps = append(r.Steps, Step{Kind: KindCommand, Name: fmt.Sprintf("latest-%d", i), Result: json.RawMessage(`"ok"`), Attempts: []Attempt{{}}})
+	}
+	r.Steps = append(r.Steps, Step{Kind: KindManager, Attempts: []Attempt{{}}})
+
+	var context map[string]json.RawMessage
+	prompt := r.prompt()
+	if err := json.Unmarshal([]byte(prompt[strings.Index(prompt, "\n{")+1:]), &context); err != nil {
+		t.Fatal(err)
+	}
+	var latest []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(context["latest_results_newest_first"], &latest); err != nil {
+		t.Fatal(err)
+	}
+	if len(latest) <= 2 || latest[0].Name != "latest-1" || latest[1].Name != "latest-0" {
+		t.Fatalf("remaining budget was not used for earlier results: %#v", latest)
+	}
+	var omitted int
+	if err := json.Unmarshal(context["omitted_earlier_results"], &omitted); err != nil || omitted == 0 {
+		t.Fatalf("earlier omitted results were not counted: count=%d err=%v", omitted, err)
+	}
+}
+
+func TestManagerPromptSmallBatchKeepsLegacyShape(t *testing.T) {
+	r := fresh(t, ModeGoal)
+	r.Steps = []Step{
+		{Kind: KindAgent, Name: "small", Result: json.RawMessage(`"ok"`), Attempts: []Attempt{{}}},
+		{Kind: KindManager, Attempts: []Attempt{{}}},
+	}
+	if got, want := r.prompt(), managerProtocol+`{"constraints":"stay in scope","goal":"goal","input":{"ticket":2},"latest_results_newest_first":[{"kind":"agent","name":"small","result":"ok"}],"workflow_memory":"past"}`; got != want {
+		t.Fatalf("small batch prompt changed\ngot:  %s\nwant: %s", got, want)
+	}
+}

@@ -168,3 +168,134 @@ fn continue_go_execution_without_changing_identity_or_input() {
     assert_eq!(run.status, Status::Succeeded);
     assert_eq!(run.output.as_ref().unwrap().get(), "null");
 }
+
+fn prompt_step(kind: Kind, name: String, value: &str, now: chrono::DateTime<Utc>) -> Step {
+    let mut step = Step::new(kind, &name, now);
+    step.result = Some(encode(value));
+    step
+}
+
+#[test]
+fn manager_prompt_keeps_every_latest_batch_result_within_preview_budget() {
+    let now = Utc::now();
+    let mut run = fresh(Mode::Goal);
+    run.manager_session_id = "manager".into();
+    run.steps.clear();
+    run.steps.push(Step::new(Kind::Manager, "previous", now));
+    for i in 0..128 {
+        run.steps.push(prompt_step(
+            Kind::Agent,
+            format!("step-{i:03}"),
+            &"x".repeat(20 << 10),
+            now,
+        ));
+    }
+    run.steps.push(Step::new(Kind::Manager, "current", now));
+
+    let prompt = run.prompt();
+    let context: serde_json::Value =
+        serde_json::from_str(prompt.strip_prefix(include_str!("manager.txt")).unwrap()).unwrap();
+    let results = context["latest_results_newest_first"].as_array().unwrap();
+    assert_eq!(results.len(), 128);
+    let mut total = 0;
+    for (i, result) in results.iter().enumerate() {
+        assert_eq!(result["name"], format!("step-{:03}", 127 - i));
+        total += result["result"].to_string().len();
+    }
+    assert!(total <= 128 << 10, "preview payload used {total} bytes");
+}
+
+#[test]
+fn fresh_manager_prompt_counts_omitted_earlier_results() {
+    let now = Utc::now();
+    let mut run = fresh(Mode::Goal);
+    run.steps.clear();
+    run.steps
+        .push(Step::new(Kind::Manager, "older controller", now));
+    for i in 0..4 {
+        run.steps.push(prompt_step(
+            Kind::Agent,
+            format!("older-{i}"),
+            &"o".repeat(20 << 10),
+            now,
+        ));
+    }
+    run.steps
+        .push(Step::new(Kind::Manager, "latest controller", now));
+    for i in 0..10 {
+        run.steps.push(prompt_step(
+            Kind::Command,
+            format!("latest-{i}"),
+            &"n".repeat(20 << 10),
+            now,
+        ));
+    }
+    run.steps.push(Step::new(Kind::Manager, "retry", now));
+
+    let prompt = run.prompt();
+    let context: serde_json::Value =
+        serde_json::from_str(prompt.strip_prefix(include_str!("manager.txt")).unwrap()).unwrap();
+    assert_eq!(context["omitted_earlier_results"], 4);
+    let latest = context["latest_results_newest_first"].as_array().unwrap();
+    assert_eq!(latest.len(), 10);
+    assert_eq!(latest[0]["name"], "latest-9");
+    assert_eq!(latest[9]["name"], "latest-0");
+}
+
+#[test]
+fn fresh_manager_prompt_uses_remaining_budget_for_earlier_results() {
+    let now = Utc::now();
+    let mut run = fresh(Mode::Goal);
+    run.steps.clear();
+    run.steps
+        .push(Step::new(Kind::Manager, "older controller", now));
+    for i in 0..9 {
+        run.steps.push(prompt_step(
+            Kind::Agent,
+            format!("older-{i}"),
+            &"o".repeat(20 << 10),
+            now,
+        ));
+    }
+    run.steps
+        .push(Step::new(Kind::Manager, "latest controller", now));
+    for i in 0..2 {
+        run.steps
+            .push(prompt_step(Kind::Command, format!("latest-{i}"), "ok", now));
+    }
+    run.steps.push(Step::new(Kind::Manager, "retry", now));
+
+    let prompt = run.prompt();
+    let context: serde_json::Value =
+        serde_json::from_str(prompt.strip_prefix(include_str!("manager.txt")).unwrap()).unwrap();
+    let latest = context["latest_results_newest_first"].as_array().unwrap();
+    assert!(latest.len() > 2);
+    assert_eq!(latest[0]["name"], "latest-1");
+    assert_eq!(latest[1]["name"], "latest-0");
+    assert!(context["omitted_earlier_results"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn small_manager_batch_keeps_legacy_prompt_bytes() {
+    let now = Utc::now();
+    let mut run = fresh(Mode::Goal);
+    run.steps.clear();
+    run.steps
+        .push(prompt_step(Kind::Agent, "small".into(), "ok", now));
+    run.steps.push(Step::new(Kind::Manager, "current", now));
+    let expected = encode(json!({
+        "constraints": "",
+        "goal": "export default async function run() {}",
+        "input": null,
+        "latest_results_newest_first": [{
+            "kind": "agent",
+            "name": "small",
+            "result": "ok"
+        }],
+        "workflow_memory": ""
+    }));
+    assert_eq!(
+        run.prompt(),
+        format!("{}{}", include_str!("manager.txt"), expected.get())
+    );
+}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+	"unicode/utf8"
 
 	"github.com/delinoio/mono/servers/sandflow-api/internal/sje"
 )
@@ -63,31 +64,121 @@ func (r *Run) prompt() string {
 	}
 	var latest []evidence
 	size := 0
+	all := make([]evidence, 0, len(r.Steps))
+	latestBatch := make([]evidence, 0, len(r.Steps))
+	seenBatch := false
 	for i := len(r.Steps) - 2; i >= 0; i-- {
 		s := &r.Steps[i]
 		if s.Kind == KindManager {
+			if !seenBatch {
+				seenBatch = true
+			}
 			if r.ManagerSessionID != "" {
 				break
 			}
 			continue
 		}
 		result := s.Result
+		fullItem := evidence{s.Kind, s.Name, result, s.latest().Manual}
 		if len(result) > 16<<10 {
 			result, _ = json.Marshal(map[string]string{"preview": string(result[:16<<10]), "note": "Result truncated."})
 		}
-		size += len(result) + len(s.Name)
-		if size > 128<<10 {
-			break
+		item := evidence{s.Kind, s.Name, result, s.latest().Manual}
+		all = append(all, fullItem)
+		if !seenBatch {
+			latestBatch = append(latestBatch, fullItem)
 		}
-		latest = append(latest, evidence{s.Kind, s.Name, result, s.latest().Manual})
+		size += len(result) + len(s.Name)
+		if size <= 128<<10 {
+			latest = append(latest, item)
+		}
 	}
 	data := map[string]any{"latest_results_newest_first": latest}
+	if len(latest) < len(all) {
+		// Preserve the old prompt exactly until its byte budget would hide a
+		// result from the latest batch. In the overflow case, reserve an equal
+		// preview share for every latest result before including older evidence.
+		perResult := 16 << 10
+		if len(latestBatch) > 0 {
+			perResult = (128 << 10) / len(latestBatch)
+			if perResult > 16<<10 {
+				perResult = 16 << 10
+			}
+		}
+		latest = latest[:0]
+		used := 0
+		for _, item := range latestBatch {
+			preview, ok := boundedResult(item.Value, perResult)
+			if !ok {
+				preview = json.RawMessage(`null`)
+			}
+			item.Value = preview
+			latest = append(latest, item)
+			used += len(preview)
+		}
+		omittedEarlier := 0
+		if r.ManagerSessionID == "" {
+			older := all[len(latestBatch):]
+			included := 0
+			for _, item := range older {
+				remaining := (128 << 10) - used
+				limit := 16 << 10
+				if remaining < limit {
+					limit = remaining
+				}
+				preview, ok := boundedResult(item.Value, limit)
+				if !ok {
+					break
+				}
+				item.Value = preview
+				latest = append(latest, item)
+				used += len(preview)
+				included++
+			}
+			omittedEarlier = len(older) - included
+		}
+		data["latest_results_newest_first"] = latest
+		if omittedEarlier > 0 {
+			data["omitted_earlier_results"] = omittedEarlier
+		}
+	}
 	if r.ManagerSessionID == "" {
 		data["goal"], data["constraints"] = r.Definition.Source, r.Definition.Constraints
 		data["workflow_memory"], data["input"] = r.Memory, r.Input
 	}
 	context, _ := json.Marshal(data)
 	return managerProtocol + string(context)
+}
+
+func boundedResult(result json.RawMessage, limit int) (json.RawMessage, bool) {
+	if len(result) == 0 {
+		result = json.RawMessage(`null`)
+	}
+	if len(result) <= limit {
+		return result, true
+	}
+	if limit < len(`{"preview":"","note":"Result truncated."}`) {
+		return nil, false
+	}
+	end := len(result)
+	if end > limit {
+		end = limit
+	}
+	for end > 0 {
+		for end > 0 && end < len(result) && !utf8.RuneStart(result[end]) {
+			end--
+		}
+		preview, err := json.Marshal(map[string]string{"preview": string(result[:end]), "note": "Result truncated."})
+		if err == nil && len(preview) <= limit {
+			return preview, true
+		}
+		if err == nil {
+			end -= len(preview) - limit
+		} else {
+			end--
+		}
+	}
+	return nil, false
 }
 
 // A controller may only propose steps. It cannot set the owner, credentials,

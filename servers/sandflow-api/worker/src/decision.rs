@@ -213,7 +213,7 @@ impl Run {
     }
 
     pub fn prompt(&self) -> String {
-        #[derive(Serialize)]
+        #[derive(Clone, Serialize)]
         struct Evidence<'a> {
             kind: Kind,
             name: &'a str,
@@ -223,35 +223,87 @@ impl Run {
         }
         let mut latest = vec![];
         let mut size = 0;
+        let mut all = vec![];
+        let mut latest_batch = vec![];
+        let mut seen_batch = false;
         for s in self.steps.iter().rev().skip(1) {
             if s.kind == Kind::Manager {
+                seen_batch = true;
                 if !self.manager_session_id.is_empty() {
                     break;
                 }
                 continue;
             }
-            let mut result = s.result.clone().unwrap_or_else(|| encode(()));
-            if result.get().len() > 16384 {
-                result = encode(
-                    json!({"preview":String::from_utf8_lossy(&result.get().as_bytes()[..16384]),"note":"Result truncated."}),
-                );
-            }
-            size += result.get().len() + s.name.len();
-            if size > 128 << 10 {
-                break;
-            }
-            latest.push(Evidence {
+            let result = s.result.clone().unwrap_or_else(|| encode(()));
+            let full_item = Evidence {
                 kind: s.kind,
                 name: &s.name,
-                result,
+                result: result.clone(),
                 owner_supplied: s.latest().manual,
-            });
+            };
+            let mut legacy_result = result.clone();
+            if legacy_result.get().len() > 16384 {
+                legacy_result = encode(json!({
+                    "preview": String::from_utf8_lossy(&legacy_result.get().as_bytes()[..16384]),
+                    "note": "Result truncated."
+                }));
+            }
+            let item = Evidence {
+                kind: s.kind,
+                name: &s.name,
+                result: legacy_result.clone(),
+                owner_supplied: s.latest().manual,
+            };
+            all.push(full_item.clone());
+            if !seen_batch {
+                latest_batch.push(full_item);
+            }
+            size += legacy_result.get().len() + s.name.len();
+            if size <= 128 << 10 {
+                latest.push(item);
+            }
         }
         let mut data = std::collections::BTreeMap::new();
-        data.insert(
-            "latest_results_newest_first",
-            encode((!latest.is_empty()).then_some(latest)),
-        );
+        if latest.len() < all.len() {
+            let mut per_result = 16 << 10;
+            if !latest_batch.is_empty() {
+                per_result = ((128 << 10) / latest_batch.len()).min(16 << 10);
+            }
+            latest.clear();
+            let mut used = 0;
+            for mut item in latest_batch.iter().cloned() {
+                item.result =
+                    bounded_result(&item.result, per_result).unwrap_or_else(|| encode(()));
+                used += item.result.get().len();
+                latest.push(item);
+            }
+            let mut omitted_earlier = 0;
+            if self.manager_session_id.is_empty() {
+                let older = &all[latest_batch.len()..];
+                let mut included = 0;
+                for mut item in older.iter().cloned() {
+                    let remaining = (128usize << 10).saturating_sub(used);
+                    let limit = remaining.min(16 << 10);
+                    let Some(result) = bounded_result(&item.result, limit) else {
+                        break;
+                    };
+                    item.result = result;
+                    used += item.result.get().len();
+                    latest.push(item);
+                    included += 1;
+                }
+                omitted_earlier = older.len() - included;
+            }
+            data.insert("latest_results_newest_first", encode(latest));
+            if omitted_earlier > 0 {
+                data.insert("omitted_earlier_results", encode(omitted_earlier));
+            }
+        } else {
+            data.insert(
+                "latest_results_newest_first",
+                encode((!latest.is_empty()).then_some(latest)),
+            );
+        }
         if self.manager_session_id.is_empty() {
             data.insert("goal", encode(&self.definition.source));
             data.insert("constraints", encode(&self.definition.constraints));
@@ -268,4 +320,35 @@ impl Run {
             .replace('\u{2029}', "\\u2029");
         format!("{}{context}", include_str!("manager.txt"))
     }
+}
+
+fn bounded_result(result: &Json, limit: usize) -> Option<Json> {
+    if result.get().len() <= limit {
+        return Some(result.clone());
+    }
+    if limit
+        < encode(json!({"preview":"","note":"Result truncated."}))
+            .get()
+            .len()
+    {
+        return None;
+    }
+    let raw = result.get();
+    let mut end = raw.len().min(limit);
+    while end > 0 {
+        while !raw.is_char_boundary(end) {
+            end -= 1;
+        }
+        let preview = encode(json!({
+            "preview": &raw[..end],
+            "note": "Result truncated."
+        }));
+        if preview.get().len() <= limit {
+            return Some(preview);
+        }
+        end = end
+            .saturating_sub(preview.get().len() - limit)
+            .saturating_sub(1);
+    }
+    None
 }
