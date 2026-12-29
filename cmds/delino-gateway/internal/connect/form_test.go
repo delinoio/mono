@@ -12,8 +12,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -68,6 +70,66 @@ func send(t *testing.T, a attempt) (int, http.Header, string) {
 }
 
 var tokenPattern = regexp.MustCompile(`name="token" value="([^"]+)"`)
+
+func TestFormChecksPeerBeforeDispatch(t *testing.T) {
+	const currentUID = 1001
+	owner, found := uint32(1002), true
+	client := netip.MustParseAddrPort("127.0.0.1:50000")
+	server := netip.MustParseAddrPort("127.0.0.1:8000")
+	var notice bytes.Buffer
+	f := &Form{
+		page: Page{Authorization: &Authorization{}}, port: "8000", path: "/test-page", csrf: "test-token",
+		authorized: true, entries: make(chan Entry, 1), failed: make(chan error, 1),
+		allowPeer: requireFormPeer(currentUID, func(gotClient, gotServer netip.AddrPort) (uint32, bool) {
+			if gotClient != client || gotServer != server {
+				t.Fatalf("lookup got %v -> %v, want %v -> %v", gotClient, gotServer, client, server)
+			}
+			return owner, found
+		}, &notice),
+	}
+	request := func(method, address string, body io.Reader) *httptest.ResponseRecorder {
+		ctx := context.WithValue(t.Context(), http.LocalAddrContextKey, net.TCPAddrFromAddrPort(server))
+		r := httptest.NewRequestWithContext(ctx, method, address, body)
+		r.RemoteAddr = client.String()
+		if method == http.MethodPost {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r.Header.Set("Origin", "http://"+r.Host)
+		}
+		w := httptest.NewRecorder()
+		f.ServeHTTP(w, r)
+		return w
+	}
+	for _, peer := range []struct {
+		uid   uint32
+		found bool
+	}{{1002, true}, {0, false}} {
+		owner, found = peer.uid, peer.found
+		for _, w := range []*httptest.ResponseRecorder{
+			request(http.MethodGet, f.URL(), nil),
+			request(http.MethodPost, f.URL(), strings.NewReader("token=test-token&own=yes")),
+			request(http.MethodGet, f.callback(), nil),
+		} {
+			if w.Code != http.StatusForbidden || w.Body.String() != "forbidden\n" || f.done() {
+				t.Fatalf("owner known = %t, status = %d, claimed = %t", found, w.Code, f.done())
+			}
+		}
+	}
+	if msg := notice.String(); strings.Count(msg, "terminal prompt") != 1 || !strings.Contains(msg, "standard input") || !strings.Contains(msg, "DELINO_GATEWAY_PROVIDER_KEY") {
+		t.Fatalf("wrong diagnostic: %s", msg)
+	}
+	for _, allowed := range []uint32{currentUID, 0} {
+		owner, found = allowed, true
+		if w := request(http.MethodGet, f.URL(), nil); w.Code != http.StatusOK || !tokenPattern.MatchString(w.Body.String()) {
+			t.Fatalf("UID %d could not load page: %d", owner, w.Code)
+		}
+	}
+	if w := request(http.MethodGet, f.callback(), nil); w.Code != http.StatusOK {
+		t.Fatalf("root could not complete callback: %d", w.Code)
+	}
+	if _, err := f.Wait(t.Context()); !errors.Is(err, ErrDenied) {
+		t.Fatalf("Wait after allowed callback = %v", err)
+	}
+}
 
 func submission(t *testing.T, f *Form, fields url.Values) attempt {
 	t.Helper()
