@@ -3,16 +3,19 @@
 package gateway
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/delinoio/mono/oss-servers/gateway/config"
 	"github.com/delinoio/mono/oss-servers/gateway/hybrid"
+	"github.com/delinoio/mono/oss-servers/gateway/monitor"
 	"github.com/delinoio/mono/oss-servers/gateway/schema"
 )
 
@@ -50,6 +53,104 @@ func (d actionDoc) schema() map[string]any {
 		document["contentSchema"] = inputNotes.JSON(schema.Object{Type: reflect.TypeOf(d.Document)})
 	}
 	return out
+}
+
+func checkActionInput(action string, raw json.RawMessage, cause error) error {
+	located := inputNotes.Check(raw, actionDocs[action].object(), cause)
+	if action != "monitor.configure" || located == nil {
+		return located
+	}
+	var problem *schema.Error
+	if !errors.As(located, &problem) || !strings.HasPrefix(problem.Message, "This value must be one of:") {
+		return located
+	}
+	parts := strings.Split(problem.Field, "/")
+	if len(parts) != 4 || parts[1] != "Rules" || parts[3] != "Metric" {
+		return located
+	}
+	index, err := strconv.Atoi(parts[2])
+	if err != nil {
+		return located
+	}
+	kind, ok := monitorRuleKind(raw, index)
+	if !ok {
+		return schema.New(cause, problem.Field, "This metric is not valid for this rule kind.", "")
+	}
+	switch kind {
+	case monitor.Anomaly:
+		return schema.New(cause, problem.Field, "The metric of an anomaly rule must be requests, tokens, cost or error_rate.", "")
+	case monitor.PoolCapacity:
+		return schema.New(cause, problem.Field, "The metric of a pool rule must be unavailable or depletion.", "")
+	default:
+		if !slices.Contains(kind.EnumValues(), string(kind)) {
+			return schema.New(cause, problem.Field, "This metric is not valid for this rule kind.", "")
+		}
+		return located
+	}
+}
+
+func monitorRuleKind(raw json.RawMessage, index int) (monitor.Kind, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return "", false
+	}
+	var rulesRaw json.RawMessage
+	foundRules := false
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return "", false
+		}
+		name, ok := token.(string)
+		if !ok {
+			return "", false
+		}
+		var value json.RawMessage
+		if decoder.Decode(&value) != nil {
+			return "", false
+		}
+		if strings.EqualFold(name, "Rules") {
+			if foundRules {
+				return "", false
+			}
+			foundRules = true
+			rulesRaw = value
+		}
+	}
+	if !foundRules {
+		return "", false
+	}
+	var rules []json.RawMessage
+	if json.Unmarshal(rulesRaw, &rules) != nil || index < 0 || index >= len(rules) {
+		return "", false
+	}
+	ruleDecoder := json.NewDecoder(bytes.NewReader(rules[index]))
+	if token, err := ruleDecoder.Token(); err != nil || token != json.Delim('{') {
+		return "", false
+	}
+	var kind monitor.Kind
+	foundKind := false
+	for ruleDecoder.More() {
+		token, err := ruleDecoder.Token()
+		if err != nil {
+			return "", false
+		}
+		name, ok := token.(string)
+		if !ok {
+			return "", false
+		}
+		var value json.RawMessage
+		if ruleDecoder.Decode(&value) != nil {
+			return "", false
+		}
+		if strings.EqualFold(name, "Kind") {
+			if foundKind || json.Unmarshal(value, &kind) != nil {
+				return "", false
+			}
+			foundKind = true
+		}
+	}
+	return kind, foundKind
 }
 
 func (g *gateway) describe(raw json.RawMessage) (any, error) {
@@ -140,7 +241,7 @@ func explain(action string, raw json.RawMessage, err error) error {
 	}
 	var problem *schema.Error
 	if !errors.As(err, &problem) {
-		located := inputNotes.Check(raw, actionDocs[action].object(), err)
+		located := checkActionInput(action, raw, err)
 		switch {
 		case located != nil:
 		case refused:

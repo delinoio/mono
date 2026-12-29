@@ -246,6 +246,10 @@ Keep a held webhook delivery for 30 days from the hold and allow its replay duri
 
 The rule kinds `pool`, `credential` and `renewal` watch owned accounts and pools, with and without a `Destination`. A renewal and an expiry alert once for each date.
 
+`Dimension` and `Metric` must be empty or use a declared value on every rule kind. Dimensions are `workspace`, `key`, `provider` and `model`; metrics are `requests`, `tokens`, `cost`, `error_rate`, `unavailable` and `depletion`. Anomaly rules require an anomaly dimension and metric. A pool rule accepts only `unavailable` or `depletion` when `Metric` is set.
+
+An existing configuration with an undeclared value remains readable and continues to produce alerts. Before the next `monitor.configure`, use `monitor.get` to find the saved configuration and clear or correct each undeclared `Dimension` and `Metric`; otherwise the complete replacement is rejected. The gateway does not rewrite saved configurations automatically.
+
 `monitor.configure` preserves active alert conditions and their window end dates for budget, retirement, pool, credential and renewal rules whose fields are unchanged, even when rules move or publications change. Editing or removing one of these rules clears its active conditions. A changed or re-added rule can alert again when evaluated, as can an unchanged rule after its condition clears and recurs.
 
 A monitoring rule without a `Destination` records its alerts in the workspace and never makes an outbound call. It cannot set `MaxAttempts`. Keep each alert for 30 days and at most the 1,000 newest alerts per workspace. Return them in `Alerts` of `monitor.get`, apart from webhook `Deliveries`. A destination always names an endpoint that the installation operator registered, never a URL.

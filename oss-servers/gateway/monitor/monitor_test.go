@@ -159,6 +159,118 @@ func TestRejectInvalidConfigAndCrossWorkspace(t *testing.T) {
 	}
 }
 
+func TestRuleDimensionAndMetricMustBeDeclared(t *testing.T) {
+	kinds := []struct {
+		kind      Kind
+		dimension Dimension
+		metric    Metric
+		threshold float64
+	}{
+		{kind: Anomaly, dimension: ByWorkspace, metric: Requests, threshold: 2},
+		{kind: Budget, threshold: 80},
+		{kind: Incident, threshold: 2},
+		{kind: Retirement, threshold: 2},
+		{kind: PoolCapacity, threshold: 50},
+		{kind: CredentialState, threshold: 2},
+		{kind: Renewal, threshold: 2},
+	}
+	for _, test := range kinds {
+		t.Run(string(test.kind), func(t *testing.T) {
+			valid := Config{Rules: []Rule{{Name: "rule", Kind: test.kind, Dimension: test.dimension, Metric: test.metric, Threshold: test.threshold}}}
+			for _, field := range []string{"Dimension", "Metric"} {
+				t.Run(field, func(t *testing.T) {
+					t.Setenv("WEBHOOKS", "[]")
+					var s State
+					raw, err := json.Marshal(valid)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := s.Execute("tenant", "monitor.configure", raw, now); err != nil {
+						t.Fatalf("configure valid rule: %v", err)
+					}
+					invalid := valid
+					invalid.Rules = append([]Rule(nil), valid.Rules...)
+					if field == "Dimension" {
+						invalid.Rules[0].Dimension = "x"
+					} else {
+						invalid.Rules[0].Metric = "x"
+					}
+					raw, err = json.Marshal(invalid)
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, err = s.Execute("tenant", "monitor.configure", raw, now)
+					var inputErr *schema.Error
+					if !errors.As(err, &inputErr) || inputErr.Field != "/Rules/0/"+field {
+						t.Fatalf("configure accepted undeclared %s or returned the wrong path: %v", field, err)
+					}
+					result, err := s.Execute("tenant", "monitor.get", nil, now)
+					if err != nil {
+						t.Fatal(err)
+					}
+					got, ok := result.(struct {
+						Config     Config
+						Deliveries []Delivery
+						Discarded  int
+						Alerts     []Alert
+					})
+					if !ok || !slices.Equal(got.Config.Rules, valid.Rules) {
+						t.Fatalf("invalid config changed stored rules: %#v", result)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestInvalidMetricErrorListsOnlyRuleKindValues(t *testing.T) {
+	for _, test := range []struct {
+		kind    Kind
+		allowed []string
+		forbid  string
+	}{
+		{kind: Anomaly, allowed: []string{"requests", "tokens", "cost", "error_rate"}, forbid: "depletion"},
+		{kind: PoolCapacity, allowed: []string{"unavailable", "depletion"}, forbid: "requests"},
+	} {
+		t.Run(string(test.kind), func(t *testing.T) {
+			err := (Config{Rules: []Rule{{Name: "rule", Kind: test.kind, Dimension: ByWorkspace, Metric: "x", Threshold: 2}}}).Validate("tenant")
+			var inputErr *schema.Error
+			if !errors.As(err, &inputErr) || inputErr.Field != "/Rules/0/Metric" {
+				t.Fatalf("unexpected metric validation error: %v", err)
+			}
+			for _, value := range test.allowed {
+				if !strings.Contains(inputErr.Message, value) {
+					t.Errorf("metric error omits allowed value %q: %s", value, inputErr.Message)
+				}
+			}
+			if strings.Contains(inputErr.Message, test.forbid) {
+				t.Errorf("metric error lists disallowed value %q: %s", test.forbid, inputErr.Message)
+			}
+		})
+	}
+}
+
+func TestBudgetRuleKeepsEmptyAndDeclaredMonitoringValues(t *testing.T) {
+	t.Setenv("WEBHOOKS", "[]")
+	for _, rule := range []Rule{
+		{Name: "empty", Kind: Budget, Threshold: 80},
+		{Name: "declared", Kind: Budget, Dimension: ByWorkspace, Metric: Requests, Threshold: 80},
+	} {
+		var s State
+		raw, err := json.Marshal(Config{Rules: []Rule{rule}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Execute("tenant", "monitor.configure", raw, now); err != nil {
+			t.Fatalf("configure %s rule: %v", rule.Name, err)
+		}
+		s.Notify("tenant", Budget, "workspace", 81, now)
+		if alerts := recorded(t, &s, now); len(alerts) != 1 || alerts[0].Event.Rule != rule {
+			t.Fatalf("unexpected alert for %s rule: %+v", rule.Name, alerts)
+		}
+	}
+}
+
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

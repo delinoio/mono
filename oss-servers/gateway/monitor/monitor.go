@@ -161,6 +161,19 @@ func (cfg Config) Validate(workspace string) error {
 			return invalid("Destination", "This webhook destination is not configured for the workspace.", "Use the Name of an entry for this workspace in the WEBHOOKS setting.")
 		}
 		seen[r.Name] = true
+		if r.Dimension != "" && !slices.Contains(r.Dimension.EnumValues(), string(r.Dimension)) {
+			return schema.OneOf(errConfig, path+"/Dimension", r.Dimension)
+		}
+		if r.Metric != "" && !slices.Contains(r.Metric.EnumValues(), string(r.Metric)) {
+			switch r.Kind {
+			case Anomaly:
+				return invalid("Metric", "The metric of an anomaly rule must be requests, tokens, cost or error_rate.", "")
+			case PoolCapacity:
+				return invalid("Metric", "The metric of a pool rule must be unavailable or depletion.", "")
+			default:
+				return schema.OneOf(errConfig, path+"/Metric", r.Metric)
+			}
+		}
 		switch r.Kind {
 		case Anomaly:
 			if r.Threshold <= 1 {

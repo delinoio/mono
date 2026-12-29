@@ -15,6 +15,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/keys"
+	"github.com/delinoio/mono/oss-servers/gateway/monitor"
 	"github.com/delinoio/mono/oss-servers/gateway/schema"
 	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 	"github.com/google/jsonschema-go/jsonschema"
@@ -560,4 +561,85 @@ func TestManagedDenialExplainsDeployment(t *testing.T) {
 	if err := (externalCaller{approved: approved}).denial("alias.set", "w", json.RawMessage(`{"Name":1}`)); !errors.Is(err, errDenied) || errors.As(err, &e) {
 		t.Errorf("explained the denial of an anonymous caller: %v", err)
 	}
+}
+
+func TestHostedMonitorFallbackMetricHintsMatchRuleKind(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		kind    monitor.Kind
+		allowed []string
+		forbid  string
+	}{
+		{kind: monitor.PoolCapacity, allowed: []string{"unavailable", "depletion"}, forbid: "requests"},
+		{kind: monitor.Anomaly, allowed: []string{"requests", "tokens", "cost", "error_rate"}, forbid: "depletion"},
+	} {
+		t.Run(string(tc.kind), func(t *testing.T) {
+			raw := json.RawMessage(`{"Rules":[{"Name":"r","Kind":"` + string(tc.kind) + `","Metric":"historical","Threshold":"50"}]}`)
+			for _, fallback := range []struct {
+				name string
+				call func() error
+			}{
+				{name: "denial", call: func() error {
+					return (externalCaller{subject: "subject"}).denial("monitor.configure", "w", raw)
+				}},
+				{name: "explain", call: func() error {
+					return explain("monitor.configure", raw, errDenied)
+				}},
+			} {
+				t.Run(fallback.name, func(t *testing.T) {
+					err := fallback.call()
+					var inputErr *schema.Error
+					if !errors.As(err, &inputErr) || inputErr.Field != "/Rules/0/Metric" {
+						t.Fatalf("unexpected metric fallback: %v", err)
+					}
+					for _, value := range tc.allowed {
+						if !strings.Contains(inputErr.Message, value) {
+							t.Errorf("metric hint omits valid value %q: %s", value, inputErr.Message)
+						}
+					}
+					if strings.Contains(inputErr.Message, tc.forbid) {
+						t.Errorf("metric hint recommends disallowed value %q: %s", tc.forbid, inputErr.Message)
+					}
+				})
+			}
+		})
+	}
+	t.Run("unknown rule kind", func(t *testing.T) {
+		raw := json.RawMessage(`{"Rules":[{"Name":"r","Metric":"historical","Threshold":"50"}]}`)
+		err := (externalCaller{subject: "subject"}).denial("monitor.configure", "w", raw)
+		var inputErr *schema.Error
+		if !errors.As(err, &inputErr) || inputErr.Field != "/Rules/0/Metric" {
+			t.Fatalf("unexpected metric fallback: %v", err)
+		}
+		if strings.Contains(inputErr.Message, "requests") || strings.Contains(inputErr.Message, "depletion") {
+			t.Fatalf("metric hint guesses values without a rule kind: %s", inputErr.Message)
+		}
+	})
+	t.Run("case-equivalent rule keys", func(t *testing.T) {
+		raw := json.RawMessage(`{"Rules":[{"Name":"r","Kind":"anomaly","Metric":"historical","Threshold":"50"}],"rules":[{"Name":"r","Kind":"pool","Metric":"historical","Threshold":"50"}]}`)
+		for _, fallback := range []struct {
+			name string
+			call func() error
+		}{
+			{name: "denial", call: func() error {
+				return (externalCaller{subject: "subject"}).denial("monitor.configure", "w", raw)
+			}},
+			{name: "explain", call: func() error {
+				return explain("monitor.configure", raw, errDenied)
+			}},
+		} {
+			t.Run(fallback.name, func(t *testing.T) {
+				err := fallback.call()
+				var inputErr *schema.Error
+				if !errors.As(err, &inputErr) || inputErr.Field != "/Rules/0/Metric" {
+					t.Fatalf("unexpected metric fallback: %v", err)
+				}
+				for _, value := range []string{"requests", "depletion", "unavailable"} {
+					if strings.Contains(inputErr.Message, value) {
+						t.Errorf("ambiguous metric hint includes %q: %s", value, inputErr.Message)
+					}
+				}
+			})
+		}
+	})
 }
