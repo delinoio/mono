@@ -27,7 +27,7 @@ func TestBackgroundResponseUsageCoverage(t *testing.T) {
 			if !ok {
 				t.Fatal("usage parser rejected the fixture")
 			}
-			if got := CoversResponseUsage(body, usage, Usage{}, tc.price, false); got != tc.covered {
+			if got := CoversResponseUsage(body, usage, Usage{}, tc.price, false, false); got != tc.covered {
 				t.Errorf("coverage = %t, want %t", got, tc.covered)
 			}
 		})
@@ -61,7 +61,7 @@ func TestBackgroundResponseUsageAliases(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			body := []byte(`{"usage":{` + tc.fields + `}}`)
 			usage, ok := ParseResponseReport(body)
-			if got := ok && CoversResponseUsage(body, usage, Usage{}, price, false); got != tc.covered {
+			if got := ok && CoversResponseUsage(body, usage, Usage{}, price, false, false); got != tc.covered {
 				t.Errorf("coverage = %t, want %t (parsed=%t)", got, tc.covered, ok)
 			}
 		})
@@ -119,7 +119,7 @@ func TestBackgroundResponseCacheNormalization(t *testing.T) {
 
 func TestBackgroundResponseCacheLifetimeCoverage(t *testing.T) {
 	const tokens = `"input_tokens":1,"output_tokens":11,`
-	const writes = tokens + `"cache_creation_input_tokens":6`
+	const writes = tokens + `"cache_creation_input_tokens":6,"cache_read_input_tokens":0`
 	standard := Price{InputUSD: "1", OutputUSD: "2", CacheWriteUSD: "1"}
 	equal := Price{InputUSD: "1", OutputUSD: "2", CacheWriteUSD: "2"}
 	tiered := Price{InputUSD: "1", OutputUSD: "2", CacheWriteUSD: "0", Tiers: []PriceTier{{AboveInput: 3, InputUSD: "2"}}}
@@ -133,7 +133,7 @@ func TestBackgroundResponseCacheLifetimeCoverage(t *testing.T) {
 		{"long request and null breakdown", writes + `,"cache_creation":null`, standard, true, false},
 		{"long request and equal rates", writes, equal, true, true},
 		{"equal alias counts still need a lifetime", `"input_tokens":7,"output_tokens":11,"cache_creation_input_tokens":6,"input_tokens_details":{"cache_write_tokens":6}`, standard, true, false},
-		{"explicit zero writes", tokens + `"cache_creation_input_tokens":0`, standard, true, true},
+		{"explicit zero writes", tokens + `"cache_creation_input_tokens":0,"cache_read_input_tokens":0`, standard, true, true},
 		{"explicit long count", writes + `,"cache_creation":{"ephemeral_1h_input_tokens":6}`, standard, true, true},
 		{"explicit zero long count", writes + `,"cache_creation":{"ephemeral_1h_input_tokens":0}`, standard, true, true},
 		{"reported input selects differing tier rates", writes, Price{InputUSD: "1", OutputUSD: "2", CacheWriteUSD: "2", Tiers: []PriceTier{{AboveInput: 6, InputUSD: "2", CacheWriteUSD: "2"}}}, true, false},
@@ -144,7 +144,38 @@ func TestBackgroundResponseCacheLifetimeCoverage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			body := []byte(`{"usage":{` + tc.counts + `}}`)
 			u, ok := ParseResponseReport(body)
-			if got := ok && CoversResponseUsage(body, u, Usage{}, tc.price, tc.long); got != tc.covered {
+			if got := ok && CoversResponseUsage(body, u, Usage{}, tc.price, false, tc.long); got != tc.covered {
+				t.Errorf("coverage = %t, want %t (parsed=%t)", got, tc.covered, ok)
+			}
+		})
+	}
+}
+
+func TestBackgroundResponseSeparateCacheCoverage(t *testing.T) {
+	const reads = `"input_tokens":0,"output_tokens":14,"cache_read_input_tokens":7`
+	freeWrites := Price{InputUSD: "0", OutputUSD: "2", CacheWriteUSD: "0"}
+	sameTier := freeWrites
+	sameTier.Tiers = []PriceTier{{AboveInput: 8, CacheWriteUSD: "0"}}
+	paidTier := freeWrites
+	paidTier.Tiers = []PriceTier{{AboveInput: 8, CacheWriteUSD: "1"}}
+	expensiveOutput := freeWrites
+	expensiveOutput.Tiers = []PriceTier{{AboveInput: 8, OutputUSD: "3"}}
+	for _, tc := range []struct {
+		name, counts string
+		price        Price
+		covered      bool
+	}{
+		{"all reachable tiers give a zero cost for extra writes", reads, sameTier, true},
+		{"an upper tier prices extra writes", reads, paidTier, false},
+		{"an upper tier reprices known usage", reads, expensiveOutput, false},
+		{"matching total rules out separate writes", reads + `,"total_tokens":21`, expensiveOutput, true},
+		{"explicit zero rules out separate writes", reads + `,"cache_creation_input_tokens":0`, expensiveOutput, true},
+		{"omitted separate reads can also change the tier", `"input_tokens":7,"output_tokens":14,"cache_creation_input_tokens":0`, expensiveOutput, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"usage":{` + tc.counts + `}}`)
+			u, ok := ParseResponseReport(body)
+			if got := ok && CoversResponseUsage(body, u, Usage{}, tc.price, false, false); got != tc.covered {
 				t.Errorf("coverage = %t, want %t (parsed=%t)", got, tc.covered, ok)
 			}
 		})

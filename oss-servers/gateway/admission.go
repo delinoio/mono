@@ -315,6 +315,7 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 		}
 		attributed := attributionOf(op.tags, dec.Prices[d.index])
 		attributed.ResponseReport = d.resource.ReportsResponseUsage()
+		attributed.ShortCacheWrite = dec.shortCacheWrite
 		attributed.LongCacheWrite = dec.longCacheWrite
 		s.Attribution[op.id] = attributed
 		return nil

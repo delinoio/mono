@@ -27,7 +27,7 @@ func ParseResponseReport(body []byte) (Usage, bool) {
 // CoversResponseUsage checks whether a final background response reports the
 // quantities needed to price it. Call after ParseResponseReport verifies the usage values.
 // An explicit provider charge is authoritative and needs no rate-card coverage.
-func CoversResponseUsage(body []byte, usage, estimate Usage, price Price, longCacheWrite bool) bool {
+func CoversResponseUsage(body []byte, usage, estimate Usage, schedule Price, shortCacheWrite, longCacheWrite bool) bool {
 	data := usageFields(usageObject(body))
 	input := responseCount(data["prompt_tokens"], data["input_tokens"], data["promptTokenCount"])
 	output := responseCount(data["completion_tokens"], data["output_tokens"], data["candidatesTokenCount"])
@@ -35,12 +35,11 @@ func CoversResponseUsage(body []byte, usage, estimate Usage, price Price, longCa
 	if input.inconsistent || output.inconsistent || !total.agreesWith(usage.Tokens()) {
 		return false
 	}
-	tiered := len(price.Tiers) > 0
-	price = price.At(usage.Input)
+	price := schedule.At(usage.Input)
 	cached := fallback(price.CachedUSD, price.InputUSD)
 	write := fallback(price.CacheWriteUSD, price.InputUSD)
 	reasoning := fallback(price.ReasoningUSD, price.OutputUSD)
-	if !input.present && (tiered || rateMayCharge(price.InputUSD) || rateMayCharge(cached) || rateMayCharge(write)) ||
+	if !input.present && (len(schedule.Tiers) > 0 || rateMayCharge(price.InputUSD) || rateMayCharge(cached) || rateMayCharge(write)) ||
 		!output.present && (rateMayCharge(price.OutputUSD) || rateMayCharge(reasoning)) {
 		return false
 	}
@@ -56,22 +55,69 @@ func CoversResponseUsage(body []byte, usage, estimate Usage, price Price, longCa
 		return false
 	}
 	longCacheWrite = longCacheWrite || estimate.CacheWrite1h > 0
-	needsWriteCount := ratesDiffer(write, price.InputUSD) ||
-		(estimate.CacheWrite5m > 0 || longCacheWrite) && price.cacheWriteRateDiffersFromInput(fiveMinutes) ||
-		longCacheWrite && price.cacheWriteRateDiffersFromInput(oneHour)
-	if usage.Input > usage.CacheWrite && !cache.reads.present && ratesDiffer(cached, price.InputUSD) ||
-		usage.Input > usage.Cached && !cache.writes.present && needsWriteCount ||
-		usage.Output > 0 && !reasoningTokens.present && ratesDiffer(reasoning, price.OutputUSD) {
-		return false
+	shortCacheWrite = shortCacheWrite || estimate.CacheWrite5m > 0 || longCacheWrite
+	// Inclusive breakdowns only redistribute known input. A compatible report
+	// can also count cache usage beside the input, making the reported input a
+	// lower bound. A matching total rules out additional usage of that kind.
+	split := cache.readsOutside || cache.writesOutside
+	missingSeparateReads := !total.present && split && !cache.reads.present
+	missingSeparateWrites := !total.present && (split || shortCacheWrite) && !cache.writes.present
+	coversRates := func(rates Price) bool {
+		cached := fallback(rates.CachedUSD, rates.InputUSD)
+		write := fallback(rates.CacheWriteUSD, rates.InputUSD)
+		reasoning := fallback(rates.ReasoningUSD, rates.OutputUSD)
+		needsWriteCount := ratesDiffer(write, rates.InputUSD) ||
+			shortCacheWrite && rates.cacheWriteRateDiffersFromInput(fiveMinutes) ||
+			longCacheWrite && rates.cacheWriteRateDiffersFromInput(oneHour)
+		return !(usage.Input > usage.CacheWrite && !cache.reads.present && ratesDiffer(cached, rates.InputUSD) ||
+			usage.Input > usage.Cached && !cache.writes.present && needsWriteCount ||
+			usage.Output > 0 && !reasoningTokens.present && ratesDiffer(reasoning, rates.OutputUSD) ||
+			usage.CacheWrite > 0 && !cache.short.present && !cache.long.present && longCacheWrite && !rates.sameCacheWriteLifetimeRates())
 	}
-	if usage.CacheWrite > 0 && !cache.short.present && !cache.long.present &&
-		longCacheWrite && !price.sameCacheWriteLifetimeRates() {
+	if !coversRates(price) || (missingSeparateReads || missingSeparateWrites) &&
+		!schedule.coversUnreportedSeparateCache(usage, price, missingSeparateReads, missingSeparateWrites, longCacheWrite, coversRates) {
 		return false
 	}
 
 	return (images.present || estimate.Images == 0 || !rateMayCharge(price.ImageUSD)) &&
 		(data["audio_ms"] != nil || estimate.AudioMS == 0 || !rateMayCharge(price.AudioSecondUSD)) &&
 		(data["video_ms"] != nil || estimate.VideoMS == 0 || !rateMayCharge(price.VideoSecondUSD))
+}
+
+// Missing separate counts can only be ignored if every reachable tier gives
+// those tokens a zero rate and still charges the same amount for known usage.
+func (p Price) coversUnreportedSeparateCache(u Usage, current Price, reads, writes, long bool, coversRates func(Price) bool) bool {
+	maxInput := int64(math.MaxInt64) - u.Output
+	if u.Input == maxInput {
+		return true
+	}
+	charge, known := Cost(u, current)
+	if !known || !current.separateCacheIsFree(reads, writes, long) {
+		return false
+	}
+	for _, tier := range p.Tiers {
+		if tier.AboveInput < u.Input || tier.AboveInput >= maxInput {
+			continue
+		}
+		rates := p.At(tier.AboveInput + 1)
+		if cost, ok := Cost(u, rates); !ok || cost != charge || !rates.separateCacheIsFree(reads, writes, long) || !coversRates(rates) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p Price) separateCacheIsFree(reads, writes, long bool) bool {
+	if reads && rateMayCharge(fallback(p.CachedUSD, p.InputUSD)) {
+		return false
+	}
+	if !writes {
+		return true
+	}
+	ordinary, known := p.writeRate(noCacheLifetime)
+	short, knownShort := p.writeRate(fiveMinutes)
+	extended, knownExtended := p.writeRate(oneHour)
+	return known && ordinary.Sign() == 0 && knownShort && short.Sign() == 0 && (!long || knownExtended && extended.Sign() == 0)
 }
 
 func (p Price) cacheWriteRateDiffersFromInput(lifetime cacheLifetime) bool {

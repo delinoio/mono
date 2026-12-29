@@ -25,14 +25,15 @@ import (
 // The ledger chooses one index into the ranked routes, prices and quotes.
 // None of these values authorizes a later retry without a fresh plan.
 type decision struct {
-	Request        routing.Request
-	Plan           routing.Plan
-	Admission      ledger.Request
-	Prices         []metering.Price
-	Quotes         []metering.Quote
-	Guards         []guard.Policy
-	Choices        []choice
-	longCacheWrite bool
+	Request         routing.Request
+	Plan            routing.Plan
+	Admission       ledger.Request
+	Prices          []metering.Price
+	Quotes          []metering.Quote
+	Guards          []guard.Policy
+	Choices         []choice
+	shortCacheWrite bool
+	longCacheWrite  bool
 }
 
 func featureNames(names []string) []string {
@@ -367,7 +368,10 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 			// measurement for every candidate in this plan.
 			if !measured {
 				measurement = metering.Measure(body)
-				d.longCacheWrite = q.Method == http.MethodPost && q.Path == "/v1/responses" && measurement.RequestsLongCacheWrite()
+				if q.Method == http.MethodPost && q.Path == "/v1/responses" {
+					d.shortCacheWrite = measurement.RequestsShortCacheWrite()
+					d.longCacheWrite = measurement.RequestsLongCacheWrite()
+				}
 				measured = true
 			}
 			quote = measurement.Quote(d.Request.Output, price)
