@@ -21,12 +21,22 @@ Fetch the latest default branch. Compare every acceptance criterion with the rel
 
 For no-code outcomes, reuse matching evidence comments and confirm the final state. After an uncertain write, read back before retrying. Stop if a human changed the issue. Do not publish a PR for a comment-only disposition.
 
+## Start a new implementation
+
+Immediately before the first edit for each independent fix, stack bottom or main CI repair, fetch main on the assigned machine. Repeat this step even if the coordinator or worker fetched main during triage. A delegated worktree can start at the coordinator's commit.
+
+1. Run `git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main` and record the SHA from `git rev-parse --verify 'refs/remotes/origin/main^{commit}'`.
+2. Start the implementation in a clean worktree at that SHA. If the assigned checkout starts elsewhere, create a fresh branch at the fetched SHA with `git switch --no-track -c <new-branch> <sha>`. Preserve existing branches and local changes.
+3. Verify that `git rev-parse HEAD` equals the recorded SHA. If the fetch or verification fails, report the blocker before editing. If main advanced since triage, confirm the gap still exists at the new revision.
+
+For an upper stack layer, start from its committed parent. For a continuation, PR repair or transfer, resume the verified branch and checkpoint. Never reset existing work to main.
+
 ## Plan and publish PRs
 
 Follow the [repository instructions](../../../../AGENTS.md). Reproduce the gap and state the planned branches and bases, listing each stack from bottom to top. Proceed within the assignment. In an unattended run, defer changes that need a product or design decision and continue independent work.
 
 - Keep a fix and its tests together. Group changes with one root cause or no useful reviewable intermediate state. Each PR must build, pass its tests and make sense to review and revert as a unit.
-- Start independent PRs and stack bottoms from fresh `origin/main` unless the human specified another base. Keep [main CI repairs](main-ci.md) standalone on main. Use isolated branches and separate worktrees for concurrent work. Preserve unrelated changes.
+- Follow [the starting procedure](#start-a-new-implementation) for each new branch. If the human specified a different PR destination, apply only the assignment's commits to that base and validate the resulting diff there before publication. Keep [main CI repairs](main-ci.md) standalone on main. Use isolated branches and separate worktrees for concurrent work. Preserve unrelated changes.
 - Stack a change only when it depends on the preceding layer to build, pass tests or make sense, or when the changes would conflict on the same lines. Separate edits to one file can stay independent. Split large dependent changes into reviewable layers, such as types, implementation and callers. Start each upper branch from the committed tip directly below it.
 
 Track [disposable build outputs](#clean-up-build-outputs). Run focused regression tests, applicable builds and linters and `pnpm check:changed` for each PR. Commit coherent units and confirm a clean tree. For stacks, check `git merge-base --is-ancestor <parent> <child>`, inspect each diff against its immediate parent and validate the combined result at the top.

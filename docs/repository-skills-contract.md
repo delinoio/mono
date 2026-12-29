@@ -18,6 +18,8 @@ PR notifications refresh the affected PRs and dependent layers. The ledger track
 
 A human can hold an individual PR. The coordinator stops its work and watches, preserves the claim and disk reservation and reports the reason and resumption condition separately. Held PRs do not prevent completion of unrelated work. Resumption requires fresh checks and reviews.
 
+Immediately before implementing each independent fix, stack bottom or main CI repair, the worker [fetches main](../.agents/skills/fix-many-issues/references/worker.md#start-a-new-implementation) on its assigned machine and verifies that the clean checkout starts at the fetched SHA. A different PR destination does not change this starting point. Upper layers start at their committed parent. Existing work resumes from its verified checkpoint.
+
 One worker [plans and publishes](../.agents/skills/fix-many-issues/references/worker.md#plan-and-publish-prs) all PRs for its assignment. Independent changes target the base directly. Dependent changes form a verified GitHub stack, published and checked bottom to top. Main CI repairs stay standalone on main. Only a PR that completes an issue may close it.
 
 Workers verify each published PR against the expected repository, URL and pushed revision. A mismatch stops writes and merge actions on the affected work until reconciled. Bot-authored PRs require no separate human review.
