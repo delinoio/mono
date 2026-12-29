@@ -10,6 +10,8 @@ import (
 	"os"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 )
 
 // copyDisk copies a disk image, with a reflink where the file system
@@ -152,12 +154,5 @@ func growDisk(ctx context.Context, path string, size int64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	st, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if size <= st.Size() {
-		return nil
-	}
-	return os.Truncate(path, size)
+	return vmruntime.GrowDiskImage(path, size)
 }
