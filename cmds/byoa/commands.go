@@ -446,7 +446,8 @@ func (p *printer) toolCall(call *byoav1.ToolCall) {
 		return
 	}
 	// An agent can report the same state several times.
-	key := call.GetToolCallId() + state
+	key := fmt.Sprintf("%s\x00%s\x00%s\x00%t\x00%t", call.GetToolCallId(), state,
+		call.GetWorkingDirectory(), call.GetWorkingDirectoryOutsideRun(), call.GetTruncated())
 	if _, shown := p.shown[key]; shown {
 		return
 	}

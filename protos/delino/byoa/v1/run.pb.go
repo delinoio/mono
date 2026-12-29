@@ -685,7 +685,7 @@ type ToolCall struct {
 	Diffs []*FileDiff `protobuf:"bytes,7,rep,name=diffs,proto3" json:"diffs,omitempty"`
 	// The text output of the tool.
 	Output string `protobuf:"bytes,8,opt,name=output,proto3" json:"output,omitempty"`
-	// True when byoa shortened output or diffs to fit the message size limit.
+	// True when byoa omitted or shortened data, including an overlong or invalid working directory.
 	Truncated bool `protobuf:"varint,9,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	// The resolved working directory of a TOOL_KIND_EXECUTE call, when known.
 	WorkingDirectory string `protobuf:"bytes,10,opt,name=working_directory,json=workingDirectory,proto3" json:"working_directory,omitempty"`

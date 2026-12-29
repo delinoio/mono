@@ -120,7 +120,7 @@ message ToolCall {
   repeated FileDiff diffs = 7;
   // The text output of the tool.
   string output = 8;
-  // True when byoa shortened output or diffs to fit the message size limit.
+  // True when byoa omitted or shortened data, including an overlong or invalid working directory.
   bool truncated = 9;
   // The resolved working directory of a TOOL_KIND_EXECUTE call, when known.
   string working_directory = 10;

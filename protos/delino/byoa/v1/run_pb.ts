@@ -239,7 +239,7 @@ export type ToolCall = Message<"delino.byoa.v1.ToolCall"> & {
   output: string;
 
   /**
-   * True when byoa shortened output or diffs to fit the message size limit.
+   * True when byoa omitted or shortened data, including an overlong or invalid working directory.
    *
    * @generated from field: bool truncated = 9;
    */

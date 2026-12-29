@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/delinoio/mono/go/byoa/acp/wire"
 	"github.com/delinoio/mono/go/byoa/agent"
@@ -125,22 +126,9 @@ func (s *session) merge(update toolUpdate) *byoav1.ToolCall {
 	if call.GetKind() == byoav1.ToolKind_TOOL_KIND_EXECUTE {
 		if directory, ok := executeDirectory(update.RawInput); ok {
 			path, outside := resolveToolDirectory(s.directory, directory)
-			call.WorkingDirectoryOutsideRun = outside
-			if len(path) <= 4096 {
-				call.WorkingDirectory = path
-			} else {
-				call.WorkingDirectory = ""
-				call.Truncated = true
-			}
-		} else if len(update.Locations) > 0 {
-			path, outside := chooseDirectory(s.directory, update.Locations)
-			call.WorkingDirectoryOutsideRun = outside
-			if len(path) <= 4096 {
-				call.WorkingDirectory = path
-			} else {
-				call.WorkingDirectory = ""
-				call.Truncated = true
-			}
+			setWorkingDirectory(call, path, outside)
+		} else if path, outside, ok := chooseDirectory(s.directory, update.Locations); ok {
+			setWorkingDirectory(call, path, outside)
 		}
 		if command := commandOf(update.RawInput); command != "" {
 			call.Command, call.Title = command, command
@@ -207,24 +195,33 @@ func executeDirectory(raw json.RawMessage) (string, bool) {
 
 func chooseDirectory(runDirectory string, locations []struct {
 	Path string `json:"path"`
-}) (string, bool) {
+}) (string, bool, bool) {
 	var first string
+	found := false
 	for _, location := range locations {
 		if location.Path == "" {
 			continue
 		}
 		path, outside := resolveToolDirectory(runDirectory, location.Path)
-		if first == "" {
+		if !found {
 			first = path
+			found = true
 		}
 		if outside {
-			return path, true
+			return path, true, true
 		}
 	}
-	return first, false
+	return first, false, found
 }
 
 func resolveToolDirectory(runDirectory, value string) (string, bool) {
+	if isUNCPath(runDirectory) {
+		path := value
+		if !filepath.IsAbs(path) {
+			path = strings.TrimRight(runDirectory, string(filepath.Separator)) + string(filepath.Separator) + path
+		}
+		return path, true
+	}
 	if isUNCPath(value) {
 		return value, true
 	}
@@ -242,8 +239,16 @@ func resolveToolDirectory(runDirectory, value string) (string, bool) {
 		}
 		return filepath.Clean(path), true
 	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.IsDir() {
+		return resolved, true
+	}
 	base, baseErr := resolveSymlinksBeforeDotDot(runDirectory)
 	if baseErr != nil {
+		return resolved, true
+	}
+	baseInfo, err := os.Stat(base)
+	if err != nil || !baseInfo.IsDir() {
 		return resolved, true
 	}
 	rel, err := filepath.Rel(base, resolved)
@@ -251,7 +256,24 @@ func resolveToolDirectory(runDirectory, value string) (string, bool) {
 }
 
 func isUNCPath(path string) bool {
-	return strings.HasPrefix(path, `\\`) || strings.HasPrefix(path, `//`)
+	if filepath.Separator != '\\' {
+		return false
+	}
+	return len(path) >= 2 && isWindowsSeparator(path[0]) && isWindowsSeparator(path[1])
+}
+
+func isWindowsSeparator(char byte) bool {
+	return char == '\\' || char == '/'
+}
+
+func setWorkingDirectory(call *byoav1.ToolCall, path string, outside bool) {
+	call.WorkingDirectoryOutsideRun = outside
+	if len(path) <= 4096 && utf8.ValidString(path) {
+		call.WorkingDirectory = path
+		return
+	}
+	call.WorkingDirectory = ""
+	call.Truncated = true
 }
 
 // resolveSymlinksBeforeDotDot walks path components in order so a symlink is
@@ -308,7 +330,10 @@ func resolveSymlinksBeforeDotDot(path string) (string, error) {
 }
 
 func pathComponents(path string) []string {
-	return strings.FieldsFunc(path, func(char rune) bool { return char == '/' || char == '\\' })
+	if filepath.Separator == '\\' {
+		return strings.FieldsFunc(path, func(char rune) bool { return char == '/' || char == '\\' })
+	}
+	return strings.Split(path, string(filepath.Separator))
 }
 
 func toolKind(kind string) byoav1.ToolKind {
