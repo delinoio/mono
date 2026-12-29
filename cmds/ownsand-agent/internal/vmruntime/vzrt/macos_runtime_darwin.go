@@ -86,7 +86,7 @@ func (r *Runtime) createMacOS(ctx context.Context, spec vmruntime.Spec, ops vmCr
 
 	memoryRestore := vmruntime.MemoryRestoreEligible(spec, memoryStateSupported)
 	if memoryRestore {
-		err := r.restoreMacOS(ctx, v, spec)
+		err := r.restoreMacOSWithWaitReady(ctx, v, spec, ops.waitReady)
 		if err == nil && ctx.Err() == nil {
 			err = syncRestoreClock(ctx, r.logger, v.id, func(ctx context.Context, now time.Time) error {
 				return ops.setClock(ctx, v, now)
@@ -180,6 +180,10 @@ func (r *Runtime) coldBootMacOS(ctx context.Context, v *vm, spec vmruntime.Spec)
 // restoreMacOS restores the saved state of a macOS snapshot with the
 // snapshot's machine identifier, which no other VM may use at that time.
 func (r *Runtime) restoreMacOS(ctx context.Context, v *vm, spec vmruntime.Spec) error {
+	return r.restoreMacOSWithWaitReady(ctx, v, spec, r.waitGuest)
+}
+
+func (r *Runtime) restoreMacOSWithWaitReady(ctx context.Context, v *vm, spec vmruntime.Spec, waitReady func(context.Context, *vm) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -209,7 +213,7 @@ func (r *Runtime) restoreMacOS(ctx context.Context, v *vm, spec vmruntime.Spec) 
 	if err := v.machine.Resume(); err != nil {
 		return fmt.Errorf("vzrt: resume restored macOS VM: %w", err)
 	}
-	return r.waitGuest(ctx, v)
+	return waitReady(ctx, v)
 }
 
 // snapshotMacOS writes the snapshot of a paused macOS guest: APFS clones of

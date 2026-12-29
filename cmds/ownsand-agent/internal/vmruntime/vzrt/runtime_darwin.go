@@ -378,6 +378,7 @@ func (r *Runtime) createOps() vmCreateOps {
 		setClock: func(ctx context.Context, v *vm, now time.Time) error {
 			return guestclient.SetClockOnce(ctx, v.Dial, now)
 		},
+		waitReady:   r.waitGuest,
 		stopRestore: r.stopVM,
 	}
 }
@@ -388,6 +389,7 @@ type vmCreateOps struct {
 	growFile    func(string, int64) error
 	fitGPT      func(string) error
 	setClock    func(context.Context, *vm, time.Time) error
+	waitReady   func(context.Context, *vm) error
 	stopRestore func(*vm) error
 }
 
@@ -482,7 +484,7 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 	r.mu.Unlock()
 
 	if memoryRestore {
-		err := r.restoreMemory(ctx, v, spec)
+		err := r.restoreMemoryWithWaitReady(ctx, v, spec, ops.waitReady)
 		if err == nil && ctx.Err() == nil {
 			err = syncRestoreClock(ctx, r.logger, v.id, func(ctx context.Context, now time.Time) error {
 				return ops.setClock(ctx, v, now)
@@ -1186,6 +1188,10 @@ func (r *Runtime) saveSnapshotMemory(ctx context.Context, v *vm, path string) (b
 // and restores its saved state, then resumes it and waits for the guest
 // helper.
 func (r *Runtime) restoreMemory(ctx context.Context, v *vm, spec vmruntime.Spec) error {
+	return r.restoreMemoryWithWaitReady(ctx, v, spec, r.waitGuest)
+}
+
+func (r *Runtime) restoreMemoryWithWaitReady(ctx context.Context, v *vm, spec vmruntime.Spec, waitReady func(context.Context, *vm) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -1216,7 +1222,7 @@ func (r *Runtime) restoreMemory(ctx context.Context, v *vm, spec vmruntime.Spec)
 	if err := v.machine.Resume(); err != nil {
 		return fmt.Errorf("vzrt: resume restored VM: %w", err)
 	}
-	return r.waitGuest(ctx, v)
+	return waitReady(ctx, v)
 }
 
 // vzMachine adapts a Virtualization.framework VM to stoppableMachine.
