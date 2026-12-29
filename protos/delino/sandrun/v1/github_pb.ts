@@ -419,6 +419,8 @@ export const GitHubService: GenService<{
   },
   /**
    * Link an installation with `github_installation_id`, `code` and `state`.
+   * GitHub must confirm that the user can administer the organization's
+   * self-hosted runners. A refusal returns `permission_denied`.
    *
    * @generated from rpc delino.sandrun.v1.GitHubService.LinkGitHubInstallation
    */
