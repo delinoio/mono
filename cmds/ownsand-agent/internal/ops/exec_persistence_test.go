@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -101,6 +102,42 @@ func TestExecSaveReleasesManagerAndBatchesPendingAdmissions(t *testing.T) {
 		t.Fatalf("save count = %d, want 2", got)
 	}
 	assertExecRecordIDs(t, e.st, running.GetExecId(), first.GetExecId(), second.GetExecId(), third.GetExecId())
+}
+
+func TestDetachedExecReportsAcceptanceAfterSave(t *testing.T) {
+	e := newEnv(t)
+	blocked, openGate, _ := blockNextExecSave(t, e.d)
+	ctx, cancel := context.WithTimeout(t.Context(), waitBound)
+	defer cancel()
+	streamCtx, detach := context.WithCancel(ctx)
+	defer detach()
+	req := e.execReq("/bin/true")
+	accepted := make(chan struct{})
+	done := make(chan ops.Outcome, 1)
+	go func() {
+		done <- e.d.Handle(streamCtx, ops.Request{
+			Frame:      datapath.MustNewFrame(1, e.sandbox, req),
+			SandboxID:  e.sandbox,
+			OnAccepted: func() { close(accepted) },
+		}, &sink{})
+	}()
+	waitForExecRecordSignal(t, ctx, blocked, "pending exec save")
+	detach()
+	select {
+	case <-done:
+		t.Fatal("request returned before it could report acceptance")
+	case <-accepted:
+		t.Fatal("request reported acceptance before the save")
+	case <-time.After(100 * time.Millisecond):
+	}
+	openGate()
+	waitForExecRecordSignal(t, ctx, accepted, "detached exec acceptance")
+	if out := waitForExecRecordOutcome(t, ctx, done); out.Error != nil {
+		t.Fatalf("detached exec: %+v", out)
+	}
+	if !waitUntil(waitBound, func() bool { return e.d.ExecEnded(req.GetExecId()) }) {
+		t.Fatal("accepted exec did not finish after its stream detached")
+	}
 }
 
 func TestExecSaveFailureSharesResultAndReleasesReservedSlot(t *testing.T) {

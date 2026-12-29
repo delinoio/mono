@@ -217,24 +217,29 @@ func (h *handler) exec(ctx context.Context, req *ownsandv1.ExecRequest) (Outcome
 	if admitErr != nil {
 		return Outcome{}, admitErr
 	}
-	if !existing {
-		// admitExec counted this worker before Close could begin waiting.
+	if existing {
+		// A retry of the same request attaches from offset 0.
+		return h.awaitExecRecord(ctx, op, 0, 0, false)
+	}
+
+	// A newly registered exec belongs to the agent even if this stream
+	// closes. Report acceptance after the save so the relay can release its
+	// grant when the detached exec finishes.
+	<-op.recorded
+	if op.recordErr == nil {
 		go func() {
 			defer d.wg.Done()
 			defer op.cancel()
-			<-op.recorded
-			if op.recordErr != nil {
-				if !errors.Is(op.recordErr, errPersistFenced) {
-					d.logger.Error("persist exec record failed", "exec_id", req.GetExecId(), "sandbox_id", op.sandboxID, "error", op.recordErr)
-				}
-				return
-			}
 			d.logger.Info("exec accepted", "exec_id", req.GetExecId(), "sandbox_id", req.GetSandboxId())
 			d.sb.Touch(req.GetSandboxId())
 			d.forwardExec(op.ctx, op, req)
 		}()
+	} else {
+		d.wg.Done()
+		if !errors.Is(op.recordErr, errPersistFenced) {
+			d.logger.Error("persist exec record failed", "exec_id", req.GetExecId(), "sandbox_id", op.sandboxID, "error", op.recordErr)
+		}
 	}
-	// A retry of the same request attaches from offset 0.
 	return h.streamExec(ctx, op, 0, 0, false)
 }
 
@@ -243,8 +248,7 @@ func (h *handler) exec(ctx context.Context, req *ownsandv1.ExecRequest) (Outcome
 // lock and must not call the sandbox manager. existing is true when op is the
 // record of an earlier request with the same digest. A new exec is counted in
 // d.wg here, under d.mu, so that Close, which sets d.closed under d.mu before
-// it waits, either refuses the exec or waits for its worker. The caller
-// starts the worker whenever it gets a new op and no error.
+// it waits, either refuses the exec or waits for its save and forwarding.
 func (h *handler) admitExec(req *ownsandv1.ExecRequest, digest []byte) (op *execOp, existing bool, err error) {
 	d := h.d
 	d.mu.Lock()
@@ -349,20 +353,29 @@ func (h *handler) attach(ctx context.Context, req *ownsandv1.AttachExecRequest) 
 	if err := h.checkGrantDigest(op.digest); err != nil {
 		return Outcome{}, err
 	}
-	return h.streamExec(ctx, op, req.GetStdoutOffset(), req.GetStderrOffset(), state == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	return h.awaitExecRecord(ctx, op, req.GetStdoutOffset(), req.GetStderrOffset(), state == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
 }
 
-// streamExec waits for the record before accepting the stream. It then
-// sends events from the offsets and reports Paused if the sandbox is paused
-// and the exec has not ended.
-func (h *handler) streamExec(ctx context.Context, op *execOp, stdoutOff, stderrOff int64, paused bool) (Outcome, error) {
+// awaitExecRecord lets observers detach while a save is pending. Prefer a
+// completed save so an already recorded exec still reports acceptance.
+func (h *handler) awaitExecRecord(ctx context.Context, op *execOp, stdoutOff, stderrOff int64, paused bool) (Outcome, error) {
 	select {
-	case <-ctx.Done():
-		return Outcome{}, nil
 	case <-op.recorded:
-		if op.recordErr != nil {
-			return Outcome{}, fail(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "agent could not record the exec")
+	default:
+		select {
+		case <-ctx.Done():
+			return Outcome{}, nil
+		case <-op.recorded:
 		}
+	}
+	return h.streamExec(ctx, op, stdoutOff, stderrOff, paused)
+}
+
+// streamExec reports the save result, then sends events from the offsets.
+// It reports Paused if the sandbox is paused and the exec has not ended.
+func (h *handler) streamExec(ctx context.Context, op *execOp, stdoutOff, stderrOff int64, paused bool) (Outcome, error) {
+	if op.recordErr != nil {
+		return Outcome{}, fail(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "agent could not record the exec")
 	}
 	h.accepted()
 	c := op.log.Cursor(stdoutOff, stderrOff)
