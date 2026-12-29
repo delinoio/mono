@@ -314,8 +314,9 @@ func TestPaymentWebhookExpiresCreditBeforePendingAdjustment(t *testing.T) {
 			}
 			// Model an adjustment left pending by an older release.
 			const txnID, adjustmentID, eventID = "txn_buy", "adj_pending", "evt_payment"
+			queuedAt := f.clock.Now()
 			insertPending(t, f.db, adjustmentID, txnID, string(polar.AdjustmentRefund),
-				tc.cents*MicrosPerCent, f.clock.Now())
+				tc.cents*MicrosPerCent, queuedAt)
 			accountingTime := f.grantExpireTime(tc.grants[0].transactionID).Add(tc.releaseOffset)
 			eventTime := accountingTime.Add(-time.Minute)
 			f.clock.Set(eventTime)
@@ -339,15 +340,18 @@ func TestPaymentWebhookExpiresCreditBeforePendingAdjustment(t *testing.T) {
 					t.Errorf("grant %s remaining %d, want %d", g.transactionID, got, g.remaining)
 				}
 			}
-			var processedAt, refundedAt time.Time
+			var processedAt, adjustmentTime, ledgerTime time.Time
 			if err := f.db.Pool.QueryRow(ctx(), `SELECT process_time FROM paddle_events WHERE paddle_event_id = $1`, eventID).Scan(&processedAt); err != nil {
 				t.Fatal(err)
 			}
-			if err := f.db.Pool.QueryRow(ctx(), `SELECT create_time FROM credit_refunds WHERE paddle_adjustment_id = $1`, adjustmentID).Scan(&refundedAt); err != nil {
+			if err := f.db.Pool.QueryRow(ctx(), `SELECT r.create_time, l.create_time FROM credit_refunds r
+				JOIN ledger_entries l USING (ledger_entry_id) WHERE r.paddle_adjustment_id = $1`, adjustmentID).
+				Scan(&adjustmentTime, &ledgerTime); err != nil {
 				t.Fatal(err)
 			}
-			if !processedAt.Equal(eventTime) || !refundedAt.Equal(accountingTime) {
-				t.Errorf("payment processed at %s, refund at %s, want %s and %s", processedAt, refundedAt, eventTime, accountingTime)
+			if !processedAt.Equal(eventTime) || !adjustmentTime.Equal(queuedAt) || !ledgerTime.Equal(accountingTime) {
+				t.Errorf("payment time %s, adjustment time %s, ledger time %s, want %s, %s, and %s",
+					processedAt, adjustmentTime, ledgerTime, eventTime, queuedAt, accountingTime)
 			}
 			if f.pendingCount() != 0 || f.refundCount() != 1 {
 				t.Fatalf("after drain: pending %d, refunds %d, want 0 and 1", f.pendingCount(), f.refundCount())
