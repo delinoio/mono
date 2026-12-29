@@ -3,6 +3,7 @@ import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
   encodeMessages,
+  FrameCodecError,
   FrameDecoder,
   MAX_FRAME_SIZE,
   validateFrame,
@@ -500,7 +501,19 @@ export class PeerSession {
     signal: AbortSignal | undefined,
   ): Promise<void> {
     // Encode before the turn so that the critical section is only I/O.
-    const messages = encodeMessages(frame);
+    let messages: Uint8Array<ArrayBuffer>[];
+    try {
+      messages = encodeMessages(frame);
+    } catch (error) {
+      if (error instanceof FrameCodecError) {
+        // A cause from the codec would classify this as a transport interruption.
+        throw new ConnectError(
+          "request exceeds the peer frame size limit",
+          Code.InvalidArgument,
+        );
+      }
+      throw error;
+    }
     const previous = this.#sendTail;
     const turn = previous.then(() => {
       signal?.throwIfAborted();
