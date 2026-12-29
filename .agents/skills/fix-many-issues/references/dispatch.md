@@ -56,7 +56,7 @@ Both `next` and the detailed `plan` reserve work. Run only one per snapshot. The
 
 ## Prioritize open PRs
 
-Reconcile all open PRs on startup, recovery, gaps in watch coverage and before finishing. During normal operation, group notifications by PR URL. Refresh only affected PRs, including dependent layers when the base or stack changes. Keep watches active. Apply any stricter checks from the invoked merge workflow.
+Reconcile all open PRs outside [explicit holds](#hold-or-resume-a-pr) on startup, recovery, gaps in watch coverage and before finishing. During normal operation, group notifications by PR URL. Refresh only affected PRs, including dependent layers when the base or stack changes. Keep watches active. Apply any stricter checks from the invoked merge workflow.
 
 1. Use `node "$helper" pr "$run" "$url"` to read one PR's assignment, version, head and known signals. Check the live head and state. Never use a notification's old SHA as the current head. For a live worker, retain the notification for reconciliation when it returns.
 2. For a waiting, ready or parked assignment, refresh the affected checks or threads. Read all signals on a new head or uncertain evidence. Match reviews to the exact head and discard stale approvals. Send `node "$helper" observe "$run" INPUT` a JSON object with `key`, current `version`, `url`, full `head` and the refreshed fields below. Use the returned version for the next write, including another layer of the same assignment.
@@ -65,8 +65,15 @@ Reconcile all open PRs on startup, recovery, gaps in watch coverage and before f
 
 Use `state` (open, closed, merged), `mergeability` (clean, conflict), `ci`, `codex` and `independent` (pending, passed, failed). Only reviews that the active rules do not require may use `not-required`. Use `unknown` for unavailable evidence and `unresolved` with thread IDs, an empty array for none or null when unknown. Omit unchanged fields on the same head. Keep the detailed evidence in the private run directory.
 
-
 Compare open PR count, oldest wait, CI queue time, reviewer availability and overlapping changes with the previous snapshot. If new submissions would delay those PRs, set optional snapshot `maxNewIssues` to the number of new issues the queue can absorb, including zero. It defaults to `maxStarts` and never limits follow-ups or main CI repairs. Deduct active reviewers from worker and machine budgets. Reassess on every result or notification and restore capacity as pressure clears. Reserve a slot for actionable PR work, avoid starting conflicting changes, and keep independent machines productive. When no existing work can progress from a notification, reassess the limit before yielding so a stale cap cannot strand the queue.
+
+## Hold or resume a PR
+
+On a human request to defer one PR, immediately exclude its URL from work, reviews, merge rounds and watches, including after recovery. Stop its active work safely, confirm termination and preserve the checkout and claim. Remove the watch and verify that no auto-merge or queued merge can land it. Disable or dequeue within existing authority. Report any uncertainty immediately and keep resources reserved until reconciled.
+
+- Use `pr RUN URL` for the key and version. For a waiting, ready or parked worker, run `hold RUN INPUT` with `{key, version, url, head, reason, until}`. Record the reason and the human's resumption condition. If none is specified, wait for explicit resumption. Ignore late notifications. Retain the disk reservation.
+- Continue unrelated work. Within a shared assignment, wake only independently actionable siblings with `independent: true` and all **non-held** heads. Keep dependent stack layers waiting. Never merge through a held layer. Exclude held URLs from worker reports of current PRs and pass their exclusion in each brief. Keep the issue open until all layers finish.
+- Once authorized, confirm the condition and re-read the live PR. Run `resume RUN INPUT` with `{key, version, url, head, note}` including evidence and the current head. Both commands invalidate cached decisions and queued wakes. Reconcile the PR and refresh checks and reviews before a new wake. Restore watches for open waiting PRs. Verify any external merge separately.
 
 ## Compact events
 

@@ -376,7 +376,11 @@ function plan(jobs, input) {
       retries: ["retry", "transfer"].includes(previous?.state) ? 1 : 0,
     });
     jobs[job.key] = entry;
-    launch.push(entry);
+    launch.push(
+      entry.prs?.some((pr) => pr.hold)
+        ? { ...entry, prs: activePrs(entry) }
+        : entry,
+    );
   }
   return { launch, deferred, remaining: ordered.length - launch.length };
 }
@@ -390,10 +394,32 @@ function assignment(jobs, key, version) {
   return job;
 }
 
+function activePrs(job) {
+  return job.prs?.filter((pr) => !pr.hold);
+}
+
 function record(jobs, event) {
   const { key, version, state, note } = event;
   const job = assignment(jobs, key, version);
   check(transitions[job.state]?.includes(state), "Invalid transition");
+  const held = job.prs?.filter((pr) => pr.hold) ?? [];
+  if (held.length) {
+    check(
+      !["released", "done", "transfer"].includes(state),
+      "Cannot finish or transfer work with held PRs",
+    );
+    if (state === "ready") {
+      const active = activePrs(job);
+      check(
+        active.length && sameHeads(active, event.prs),
+        "Supply only non-held PR heads",
+      );
+      check(
+        event.independent === true,
+        "Confirm remaining PRs are independent",
+      );
+    }
+  }
   if (event.tier !== undefined) job.tier = higherTier(job.tier, event.tier);
   if (state === "running") {
     check(text(event.taskId) && text(event.threadId), "Missing task or thread");
@@ -463,12 +489,17 @@ function record(jobs, event) {
       new Set(event.prs.map((pr) => pr.url)).size === event.prs.length,
       "Duplicate PR",
     );
-    job.prs = event.prs.map(({ url, head }) => {
+    check(
+      !held.some((h) => event.prs.some((p) => p.url === h.url)),
+      "Cannot update a held PR",
+    );
+    const updates = event.prs.map(({ url, head }) => {
       const previous = job.prs?.find(
         (pr) => pr.url === url && pr.head === head,
       );
       return previous ?? { url, head };
     });
+    job.prs = [...updates, ...held];
   }
   if (state === "waiting") check(event.prs, "Supply current PRs");
   delete job.mergeReady;
@@ -588,9 +619,15 @@ function stats(jobs) {
 function dashboard(jobs) {
   const report = stats(jobs);
   const states = {};
+  const held = [];
   const reserved = new Map();
   for (const job of Object.values(jobs)) {
-    states[job.state] = (states[job.state] ?? 0) + 1;
+    const state =
+      job.prs?.length && !activePrs(job).length ? "held" : job.state;
+    states[state] = (states[state] ?? 0) + 1;
+    for (const pr of job.prs ?? [])
+      if (pr.hold)
+        held.push({ key: job.key, url: pr.url, head: pr.head, ...pr.hold });
     if (finished(job)) continue;
     if (!reserved.has(job.owner)) reserved.set(job.owner, emptyBudget());
     charge(reserved.get(job.owner), job, usesCompute(job), -1);
@@ -602,7 +639,7 @@ function dashboard(jobs) {
   // A ledger from before metrics may still hold active reservations.
   for (const [owner, budget] of reserved)
     report.machines.push({ owner, reserved: budget });
-  return { states, ...report };
+  return { states, held, ...report };
 }
 
 function next(jobs, snapshot) {
@@ -634,6 +671,46 @@ function findPr(jobs, url) {
   return matches[0];
 }
 
+function setHold(jobs, command, event) {
+  const { key, version, url, head, reason, until, note } = event;
+  const job = assignment(jobs, key, version);
+  const { job: owner, pr } = findPr(jobs, url);
+  check(owner === job && text(head), "Wrong assignment or missing head");
+  check(
+    ["waiting", "ready", "parked"].includes(job.state),
+    "Confirm worker stopped before changing holds",
+  );
+  if (command === "hold") {
+    check(!pr.hold && head === pr.head, "Already held or stale head");
+    check(
+      text(reason) && text(until),
+      "Supply a reason and resumption condition",
+    );
+  } else {
+    check(pr.hold && text(note), "Expected a held PR and resume evidence");
+  }
+  // Changing scope invalidates a queued wake. Keep the original worker and disk.
+  if (job.state === "ready") {
+    record(jobs, {
+      key,
+      version,
+      state: "waiting",
+      taskId: job.taskId,
+      prs: activePrs(job),
+      note: reason ?? note,
+    });
+  } else job.version++;
+  delete pr.signals;
+  delete job.mergeReady;
+  if (command === "hold") pr.hold = { reason, until };
+  else {
+    delete pr.hold;
+    pr.head = head;
+    job.note = note;
+  }
+  return { key, version: job.version, state: job.state, url };
+}
+
 // These observations guide scheduling only. A merge always requires fresh evidence.
 const verdicts = ["unknown", "pending", "passed", "failed"];
 const signals = {
@@ -653,6 +730,7 @@ function observe(jobs, input) {
   );
   const { job: owner, pr } = findPr(jobs, url);
   check(owner === job && text(head), "Wrong assignment or missing head");
+  check(!pr.hold, "Cannot observe a held PR");
   const changed = [];
   if (head !== pr.head) {
     pr.head = head;
@@ -710,7 +788,7 @@ function applyEvent(jobs, command, event) {
       event.taskId === undefined || event.taskId === job.taskId,
       "Wrong task",
     );
-    if (job.prs)
+    if (job.prs && !job.prs.some((pr) => pr.hold))
       check(sameHeads(job.prs, event.prs), "Supply all current PR heads");
     record(jobs, { ...event, state: "ready", taskId: job.taskId });
   } else {
@@ -767,7 +845,7 @@ export async function main(args) {
     return dir;
   }
   const usage =
-    "Expected probe, start, (status|stats|dashboard) RUN or pr RUN URL or (plan|next|record|ack|complete|wake|observe) RUN INPUT";
+    "Expected probe, start, (status|stats|dashboard) RUN or pr RUN URL or (plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
   check(run, usage);
   const file = join(run, "jobs.json");
   if (command === "stats" && args.length === 2) return stats(read(file));
@@ -782,13 +860,22 @@ export async function main(args) {
       assignment: job.state,
       url: pr.url,
       head: pr.head,
+      hold: pr.hold,
       ...pr.signals,
     };
   }
   check(
-    ["record", "plan", "next", "ack", "complete", "wake", "observe"].includes(
-      command,
-    ) && args.length === 3,
+    [
+      "record",
+      "plan",
+      "next",
+      "ack",
+      "complete",
+      "wake",
+      "observe",
+      "hold",
+      "resume",
+    ].includes(command) && args.length === 3,
     usage,
   );
   const lock = join(run, "writing");
@@ -801,6 +888,8 @@ export async function main(args) {
     else if (command === "next") result = next(jobs, data);
     else if (command === "record") result = record(jobs, data);
     else if (command === "observe") result = observe(jobs, data);
+    else if (command === "hold" || command === "resume")
+      result = setHold(jobs, command, data);
     else result = applyEvent(jobs, command, data);
     writeFileSync(file + ".new", JSON.stringify(jobs));
     renameSync(file + ".new", file);

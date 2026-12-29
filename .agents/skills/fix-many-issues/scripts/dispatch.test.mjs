@@ -951,3 +951,125 @@ test("observations cannot alter a live assignment or acknowledge a stale wake", 
   assert.equal((await lookup("first")).version, launch.version);
   assert.equal((await status())[key].state, "launching");
 });
+
+test("hold removes a ready PR from dispatch and survives stale events and restart", async (t) => {
+  const { send, dir, waiting, lookup, prs, plan, record, status } =
+    await waitingForReviews(t);
+  const { key, version } = waiting;
+  const ready = await send("wake", {
+    key,
+    version,
+    prs,
+    note: "CI passed",
+    mergeReady: true,
+  });
+  const input = {
+    key,
+    version: ready.version,
+    ...prs[0],
+    reason: "design pending",
+    until: "operator decides",
+  };
+  await assert.rejects(send("hold", { ...input, until: "" }), /reason/);
+  await assert.rejects(send("hold", { ...input, head: "old" }), /head/);
+  const held = await send("hold", input);
+  assert.equal((await lookup("first")).hold.until, input.until);
+  assert.equal((await status())[key].mergeReady, undefined);
+  await assert.rejects(send("hold", input), /stale/);
+  await assert.rejects(
+    send("observe", { ...held, ...prs[0], ci: "passed" }),
+    /held/,
+  );
+  await assert.rejects(
+    send("wake", { ...held, prs, note: "late notification" }),
+    /held/,
+  );
+  await assert.rejects(
+    record((await status())[key], "done", { outcome: "merged", note: "early" }),
+    /held/,
+  );
+  const [other] = (await plan([machine("a", 2)], [issue("new")])).launch;
+  assert.equal(other.key, "issue:new");
+  const report = await main(["dashboard", dir]);
+  assert.equal(report.held.length, 1);
+  assert.equal(report.held[0].url, "first");
+  assert.equal(report.machines[0].reserved.diskGiB, 6);
+  const resumed = await send("resume", {
+    key,
+    version: held.version,
+    url: "first",
+    head: "new",
+    note: "approved",
+  });
+  assert.equal((await lookup("first")).hold, undefined);
+  assert.equal((await lookup("first")).head, "new");
+  assert.equal((await lookup("first")).ci, undefined);
+  assert.equal(resumed.state, "waiting");
+  assert.deepEqual((await plan([machine("a", 3)], [])).launch, []);
+  await send("wake", {
+    ...resumed,
+    prs: [{ url: "first", head: "new" }, prs[1]],
+    note: "Rechecked",
+  });
+  assert.equal((await plan([machine("a", 3)], [])).launch[0].key, key);
+});
+
+test("only verified independent siblings can run alongside a held PR", async (t) => {
+  const { send, waiting, prs, lookup, status, record } =
+    await waitingForReviews(t);
+  const held = await send("hold", {
+    ...waiting,
+    ...prs[0],
+    reason: "hold",
+    until: "approval",
+  });
+  const wake = { ...held, prs: [prs[1]], note: "repair" };
+  await assert.rejects(send("wake", wake), /independent/);
+  await send("wake", { ...wake, independent: true });
+  const [job] = (
+    await send("next", {
+      machines: [machine("a", 1)],
+      maxStarts: 1,
+      candidates: [],
+    })
+  ).launch;
+  assert.deepEqual(job.prs, [prs[1]]);
+  const running = await record((await status())[job.key], "running", {
+    taskId: "new",
+    threadId: "thread",
+  });
+  await assert.rejects(
+    send("resume", { ...running, ...prs[0], note: "go" }),
+    /stopped/,
+  );
+  await record(running, "waiting", {
+    prs: [{ url: "second", head: "fixed" }],
+    note: "CI",
+  });
+  assert.equal((await lookup("first")).hold.reason, "hold");
+  assert.equal((await lookup("second")).head, "fixed");
+});
+
+test("a fully held assignment cannot wake or transfer and reserves disk only", async (t) => {
+  const { send, waiting, prs, dir, status, record } =
+    await waitingForReviews(t);
+  let last = waiting;
+  for (const pr of prs)
+    last = await send("hold", {
+      ...last,
+      ...pr,
+      reason: "pause",
+      until: "approval",
+    });
+  await assert.rejects(
+    send("wake", { ...last, prs: [], independent: true, note: "wake" }),
+    /held/,
+  );
+  const job = (await status())[waiting.key];
+  await assert.rejects(record(job, "released", { note: "abandon" }), /held/);
+  const report = await main(["dashboard", dir]);
+  assert.equal(report.held.length, 2);
+  assert.equal(report.machines[0].reserved.slots, 0);
+  assert.equal(report.machines[0].reserved.diskGiB, 3);
+  assert.equal(report.states.held, 1);
+});
