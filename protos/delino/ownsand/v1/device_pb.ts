@@ -346,11 +346,10 @@ export type Device = Message<"delino.ownsand.v1.Device"> & {
   effectiveVcpuLimitCount: bigint;
 
   /**
-   * The revision of the limits. The server increments it in the same
-   * transaction that changes the limits, so a larger value was committed
-   * after a smaller one for the same device. A client compares the values of
-   * two responses for one device to find the newer limits; the value has no
-   * other meaning. It is absent when an older server sent the message.
+   * The server increments the limits revision in the transaction that changes
+   * the limits. Compare revisions only between active responses for the same
+   * device. A removed device reports 0. Treat DEVICE_STATE_REMOVED as newer
+   * than any active revision for that device. Older servers can omit this field.
    *
    * @generated from field: optional int64 limits_revision = 17;
    */

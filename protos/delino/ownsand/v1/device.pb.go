@@ -443,11 +443,10 @@ type Device struct {
 	// that the scheduler uses for placement. It is 0 for a device with zero
 	// limits.
 	EffectiveVcpuLimitCount int64 `protobuf:"varint,16,opt,name=effective_vcpu_limit_count,json=effectiveVcpuLimitCount,proto3" json:"effective_vcpu_limit_count,omitempty"`
-	// The revision of the limits. The server increments it in the same
-	// transaction that changes the limits, so a larger value was committed
-	// after a smaller one for the same device. A client compares the values of
-	// two responses for one device to find the newer limits; the value has no
-	// other meaning. It is absent when an older server sent the message.
+	// The server increments the limits revision in the transaction that changes
+	// the limits. Compare revisions only between active responses for the same
+	// device. A removed device reports 0. Treat DEVICE_STATE_REMOVED as newer
+	// than any active revision for that device. Older servers can omit this field.
 	LimitsRevision *int64 `protobuf:"varint,17,opt,name=limits_revision,json=limitsRevision,proto3,oneof" json:"limits_revision,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
