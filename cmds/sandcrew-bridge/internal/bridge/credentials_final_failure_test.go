@@ -47,6 +47,18 @@ func isCredentialWatchFailed(e *sandcrewv1.BridgeEvent) bool {
 	return e.GetBridgeError().GetKind() == sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_CREDENTIAL_WATCH_FAILED
 }
 
+// awaitCredentialWatch changes the file in place and waits for its update. The
+// watcher publishes only after it registered its notification watch, and a
+// replacement that overlaps that registration can lose every later
+// notification of the file (fsnotify on macOS, kqueue).
+func awaitCredentialWatch(t *testing.T, h *harness, idle int, authFile string) {
+	t.Helper()
+	writeAuth(t, authFile, `{"tokens":"final-failure-registered"}`)
+	h.waitFor(idle, "credential_update 1", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetCredentialUpdate().GetRevision() == 1
+	})
+}
+
 // TestFinalCredentialCheckReportsAFailedRead covers the check before
 // agent_exited. It writes CREDENTIAL_WATCH_FAILED when it starts a failing
 // period, and nothing more when the watcher reported that period already.
@@ -73,6 +85,7 @@ func TestFinalCredentialCheckReportsAFailedRead(t *testing.T) {
 		{
 			name: "failure that the watcher reported",
 			beforePrompt: func(t *testing.T, h *harness, idle int, authFile string) {
+				awaitCredentialWatch(t, h, idle, authFile)
 				replaceWithDirectory(t, authFile)
 				h.waitFor(idle, "CREDENTIAL_WATCH_FAILED", isCredentialWatchFailed)
 			},
@@ -81,14 +94,15 @@ func TestFinalCredentialCheckReportsAFailedRead(t *testing.T) {
 		{
 			name: "failure after a successful check",
 			beforePrompt: func(t *testing.T, h *harness, idle int, authFile string) {
+				awaitCredentialWatch(t, h, idle, authFile)
 				replaceWithDirectory(t, authFile)
 				h.waitFor(idle, "CREDENTIAL_WATCH_FAILED", isCredentialWatchFailed)
 				if err := os.Remove(authFile); err != nil {
 					t.Error(err)
 				}
 				writeAuth(t, authFile, refreshed)
-				h.waitFor(idle, "credential_update 1", func(e *sandcrewv1.BridgeEvent) bool {
-					return e.GetCredentialUpdate().GetRevision() == 1
+				h.waitFor(idle, "credential_update 2", func(e *sandcrewv1.BridgeEvent) bool {
+					return e.GetCredentialUpdate().GetRevision() == 2
 				})
 			},
 			beforeExit: func(t *testing.T, authFile string) {
