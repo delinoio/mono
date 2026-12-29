@@ -15,10 +15,9 @@ type geminiStreamFrame struct {
 	Candidates []struct {
 		Index        int32           `json:"index"`
 		FinishReason json.RawMessage `json:"finishReason"`
+		TokenCount   int64           `json:"tokenCount"`
 		Content      struct {
-			Parts []struct {
-				Thought bool `json:"thought"`
-			} `json:"parts"`
+			Parts []geminiStreamPart `json:"parts"`
 		} `json:"content"`
 	} `json:"candidates"`
 	Feedback struct {
@@ -27,8 +26,30 @@ type geminiStreamFrame struct {
 	Usage json.RawMessage `json:"usageMetadata"`
 }
 
+type geminiStreamPart struct {
+	Text                string    `json:"text"`
+	Thought             bool      `json:"thought"`
+	InlineData          *struct{} `json:"inlineData"`
+	FileData            *struct{} `json:"fileData"`
+	FunctionCall        *struct{} `json:"functionCall"`
+	FunctionResponse    *struct{} `json:"functionResponse"`
+	ExecutableCode      *struct{} `json:"executableCode"`
+	CodeExecutionResult *struct{} `json:"codeExecutionResult"`
+	ToolCall            *struct{} `json:"toolCall"`
+	ToolResponse        *struct{} `json:"toolResponse"`
+}
+
+func (part geminiStreamPart) hasContent() bool {
+	// A thought signature can travel in a part with empty text. Only the
+	// Part data fields provide evidence that content was emitted.
+	return part.Text != "" || part.InlineData != nil || part.FileData != nil ||
+		part.FunctionCall != nil || part.FunctionResponse != nil || part.ExecutableCode != nil ||
+		part.CodeExecutionResult != nil || part.ToolCall != nil || part.ToolResponse != nil
+}
+
 type geminiCandidateProgress struct {
 	frame    int
+	tokens   int64
 	finished bool
 }
 
@@ -63,14 +84,16 @@ func geminiJSONStreamUsage(body []byte, requestedCandidates int32) *metering.Usa
 		}
 		blocked = blocked || geminiReasonSet(frame.Feedback.BlockReason, "BLOCK_REASON_UNSPECIFIED")
 		for _, candidate := range frame.Candidates {
-			if candidate.Index < 0 || progress[candidate.Index].frame == frameNumber {
+			prior := progress[candidate.Index]
+			if candidate.Index < 0 || candidate.TokenCount < 0 || prior.frame == frameNumber {
 				return nil
 			}
 			progress[candidate.Index] = geminiCandidateProgress{
-				frame: frameNumber, finished: geminiReasonSet(candidate.FinishReason, "FINISH_REASON_UNSPECIFIED"),
+				frame: frameNumber, tokens: max(prior.tokens, candidate.TokenCount),
+				finished: geminiReasonSet(candidate.FinishReason, "FINISH_REASON_UNSPECIFIED"),
 			}
 			for _, part := range candidate.Content.Parts {
-				hasOutput = hasOutput || !part.Thought
+				hasOutput = hasOutput || !part.Thought && part.hasContent()
 				hasThoughts = hasThoughts || part.Thought
 			}
 		}
@@ -95,10 +118,14 @@ func geminiJSONStreamUsage(body []byte, requestedCandidates int32) *metering.Usa
 		hasOutput && summary.Output == summary.Reasoning || hasThoughts && summary.Reasoning == 0 {
 		return nil
 	}
+	// Each candidate count covers that candidate alone. Check their
+	// combined lower bound against candidate output, excluding thoughts.
+	remaining := summary.Output - summary.Reasoning
 	for index, candidate := range progress {
-		if !candidate.finished || int(index) >= len(progress) {
+		if !candidate.finished || int(index) >= len(progress) || candidate.tokens > remaining {
 			return nil
 		}
+		remaining -= candidate.tokens
 	}
 	return summary
 }

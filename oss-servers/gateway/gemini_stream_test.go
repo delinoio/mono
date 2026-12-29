@@ -28,9 +28,18 @@ func (w geminiDisconnectedWriter) Write([]byte) (int, error) {
 
 type geminiFlushErrorWriter struct {
 	*httptest.ResponseRecorder
+	failAt  int
+	flushes int
 }
 
-func (geminiFlushErrorWriter) FlushError() error { return io.ErrClosedPipe }
+func (w *geminiFlushErrorWriter) FlushError() error {
+	w.flushes++
+	if w.flushes == w.failAt {
+		return io.ErrClosedPipe
+	}
+	w.ResponseRecorder.Flush()
+	return nil
+}
 
 func TestGeminiStreamMetering(t *testing.T) {
 	t.Parallel()
@@ -45,12 +54,16 @@ func TestGeminiStreamMetering(t *testing.T) {
 		input, output                  int64
 		candidates                     int
 		deliveryFailure                string
+		unary                          bool
+		flushAt                        int
 	}
 	tests := []fixture{
 		{name: "default JSON", body: cumulative, output: 50000},
 		{name: "explicit JSON", query: "?alt=json", body: cumulative, output: 50000},
 		{name: "downstream disconnect", body: cumulative, output: 50000, deliveryFailure: "cancelled"},
 		{name: "downstream flush error", body: cumulative, output: 50000, deliveryFailure: "uncertain"},
+		{name: "unary final flush error", unary: true, body: `{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`, output: 8, deliveryFailure: "uncertain"},
+		{name: "SSE final flush error", query: "?alt=sse", contentType: "text/event-stream", body: "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"part\"}]}}]}\n\ndata: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":8}}\n\n", output: 8, deliveryFailure: "uncertain", flushAt: 2},
 		{name: "numeric enum", query: "?$alt=json%3Benum-encoding%3Dint", body: `[{"candidates":[{"finishReason":1}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, output: 8},
 		{name: "usage after block", body: `[{"promptFeedback":{"blockReason":"SAFETY"}},{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":0}}]`, output: 0},
 		{name: "SSE", query: "?alt=sse", contentType: "text/event-stream", body: "data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":5}}\n\n", output: 5},
@@ -63,6 +76,13 @@ func TestGeminiStreamMetering(t *testing.T) {
 		{name: "one candidate unfinished", body: `[{"candidates":[{"index":0,"content":{"parts":[{"text":"first"}]}},{"index":1,"content":{"parts":[{"text":"second"}]}}]},{"candidates":[{"index":0,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4}}]`, output: -1},
 		{name: "candidates finish in separate frames", body: `[{"candidates":[{"index":0,"content":{"parts":[{"text":"first"}]}},{"index":1,"content":{"parts":[{"text":"second"}]}}]},{"candidates":[{"index":0,"finishReason":"STOP"}]},{"candidates":[{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4}}]`, candidates: 2, output: 4},
 		{name: "requested candidate missing", body: `[{"candidates":[{"index":0,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4}}]`, candidates: 2, output: -1},
+		{name: "candidate tokens exceed aggregate", body: `[{"candidates":[{"tokenCount":50,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":5,"totalTokenCount":8}}]`, output: -1},
+		{name: "combined candidate tokens exceed aggregate", body: `[{"candidates":[{"index":0,"tokenCount":3,"finishReason":"STOP"}]},{"candidates":[{"index":1,"tokenCount":3,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":5,"totalTokenCount":8}}]`, candidates: 2, output: -1},
+		{name: "consistent candidate tokens and modality breakdown", body: `[{"candidates":[{"index":0,"tokenCount":3,"finishReason":"STOP"}]},{"candidates":[{"index":1,"tokenCount":3,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":6,"candidatesTokensDetails":[{"modality":"TEXT","tokenCount":4},{"modality":"IMAGE","tokenCount":2}],"totalTokenCount":9}}]`, candidates: 2, output: 6},
+		{name: "tool modality details without scalar", body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":5,"toolUsePromptTokensDetails":[{"modality":"TEXT","tokenCount":1000}]}}]`, output: -1},
+		{name: "earlier prompt details exceed final count", body: `[{"usageMetadata":{"promptTokensDetails":[{"modality":"TEXT","tokenCount":2},{"modality":"IMAGE","tokenCount":2}]}},{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":5}}]`, output: -1},
+		{name: "thought signature without answer text", body: `[{"candidates":[{"content":{"parts":[{"text":"","thoughtSignature":"dGhvdWdodA=="}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"thoughtsTokenCount":10,"totalTokenCount":13}}]`, output: 10},
+		{name: "answer and thought signature", body: `[{"candidates":[{"content":{"parts":[{"text":"answer","thoughtSignature":"dGhvdWdodA=="}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":5,"thoughtsTokenCount":10,"totalTokenCount":18}}]`, output: 15},
 		{name: "tool usage", body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"toolUsePromptTokenCount":1000,"candidatesTokenCount":5,"totalTokenCount":1008}}]`, input: 1003, output: 5},
 		{name: "cached input and thoughts", body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"cachedContentTokenCount":2,"candidatesTokenCount":5,"thoughtsTokenCount":4,"totalTokenCount":12}}]`, output: 9},
 		{name: "inconsistent usage total", body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2,"totalTokenCount":50003}}]`, output: -1},
@@ -85,7 +105,11 @@ func TestGeminiStreamMetering(t *testing.T) {
 			return
 		}
 		wantQuery := httptest.NewRequest(http.MethodPost, path+tc.query, nil).URL.Query().Encode()
-		if r.URL.Path != "/v1beta/models/fixture:streamGenerateContent" || r.URL.Query().Encode() != wantQuery {
+		wantPath := "/v1beta/models/fixture:streamGenerateContent"
+		if tc.unary {
+			wantPath = "/v1beta/models/fixture:generateContent"
+		}
+		if r.URL.Path != wantPath || r.URL.Query().Encode() != wantQuery {
 			t.Errorf("upstream URL = %s, want resolved model and query %q", r.URL, wantQuery)
 		}
 		ct := tc.contentType
@@ -125,7 +149,7 @@ func TestGeminiStreamMetering(t *testing.T) {
 		case "cancelled":
 			writer = geminiDisconnectedWriter{w, cancel}
 		case "uncertain":
-			writer = geminiFlushErrorWriter{w}
+			writer = &geminiFlushErrorWriter{ResponseRecorder: w, failAt: max(1, tc.flushAt)}
 		}
 		h.ServeHTTP(writer, r)
 		return w
@@ -136,7 +160,11 @@ func TestGeminiStreamMetering(t *testing.T) {
 			response.Store(&tc)
 			t.Cleanup(func() { response.Store(nil) })
 			before := upstreamCalls.Load()
-			w := send(path+tc.query, tc)
+			target := path
+			if tc.unary {
+				target = "/v1beta/models/code:generateContent"
+			}
+			w := send(target+tc.query, tc)
 			wantBody := tc.body
 			if tc.deliveryFailure == "cancelled" {
 				wantBody = ""

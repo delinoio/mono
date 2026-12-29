@@ -68,6 +68,7 @@ func Parse(body []byte) (Usage, bool) {
 // Gemini JSON stream. A later summary must account for all observed usage.
 type GeminiUsageEvidence struct {
 	prompt, tool, candidates, thoughts, cached, total int64
+	invalidDetails                                    bool
 }
 
 // Observe reads one usageMetadata object and returns usage only when it can
@@ -79,30 +80,35 @@ func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usag
 		return nil
 	}
 	consistent := true
-	count := func(name string, lowerBound *int64) int64 {
+	count := func(name, details string, lowerBound *int64) int64 {
 		var n int64
 		if raw := data[name]; raw != nil && (bytes.Equal(raw, []byte("null")) || json.Unmarshal(raw, &n) != nil || n < 0) {
 			consistent = false
-			return 0
+			n = 0
 		}
 		if lowerBound != nil {
+			if raw := data[details]; details != "" && raw != nil {
+				reported, ok := geminiModalityTokens(raw)
+				e.invalidDetails = e.invalidDetails || !ok
+				*lowerBound = max(*lowerBound, reported)
+			}
 			consistent = consistent && n >= *lowerBound
 			*lowerBound = max(*lowerBound, n)
 		}
 		return n
 	}
-	prompt := count("promptTokenCount", &e.prompt)
-	tool := count("toolUsePromptTokenCount", &e.tool)
-	candidates := count("candidatesTokenCount", &e.candidates)
-	thoughts := count("thoughtsTokenCount", &e.thoughts)
-	cached := count("cachedContentTokenCount", &e.cached)
-	total := count("totalTokenCount", nil)
+	prompt := count("promptTokenCount", "promptTokensDetails", &e.prompt)
+	tool := count("toolUsePromptTokenCount", "toolUsePromptTokensDetails", &e.tool)
+	candidates := count("candidatesTokenCount", "candidatesTokensDetails", &e.candidates)
+	thoughts := count("thoughtsTokenCount", "", &e.thoughts)
+	cached := count("cachedContentTokenCount", "cacheTokensDetails", &e.cached)
+	total := count("totalTokenCount", "", nil)
 	previousTotal := e.total
 	e.total = max(e.total, total)
 
 	// Require the prompt count and, when there are candidates, either their
 	// count or a total that can corroborate an omitted zero candidate count.
-	if !consistent || data["promptTokenCount"] == nil ||
+	if !consistent || e.invalidDetails || data["promptTokenCount"] == nil ||
 		hasCandidates && data["candidatesTokenCount"] == nil && data["totalTokenCount"] == nil ||
 		cached > prompt || tool > math.MaxInt64-prompt || thoughts > math.MaxInt64-candidates {
 		return nil
@@ -114,6 +120,23 @@ func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usag
 		return nil
 	}
 	return &u
+}
+
+func geminiModalityTokens(raw json.RawMessage) (int64, bool) {
+	var details []struct {
+		TokenCount int64 `json:"tokenCount"`
+	}
+	if json.Unmarshal(raw, &details) != nil {
+		return 0, false
+	}
+	var total int64
+	for _, detail := range details {
+		if detail.TokenCount < 0 || detail.TokenCount > math.MaxInt64-total {
+			return 0, false
+		}
+		total += detail.TokenCount
+	}
+	return total, true
 }
 
 func parseUsage(data object) (Usage, bool) {

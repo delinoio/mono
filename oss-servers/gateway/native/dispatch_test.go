@@ -568,6 +568,40 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
 
+type failedFlushRecorder struct {
+	*httptest.ResponseRecorder
+}
+
+func (failedFlushRecorder) FlushError() error { return io.ErrClosedPipe }
+
+func TestSSEFlushFailureAfterUsage(t *testing.T) {
+	r, q := parsed(t, "/v1/chat/completions", `{"model":"code","stream":true}`)
+	const usageFrame = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":8}}\n\n"
+	for _, tc := range []struct {
+		name, tail string
+		complete   bool
+	}{
+		{"confirmed terminal event", "data: [DONE]\n\n", true},
+		{"no terminal event", "", false},
+		{"upstream error", "data: {\"error\":{\"message\":\"upstream unavailable\"}}\n\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader(usageFrame + tc.tail)),
+				}, nil
+			})}
+			w := failedFlushRecorder{httptest.NewRecorder()}
+			res := Dispatch(t.Context(), w, r, q, Target{BaseURL: "https://provider.invalid", Client: client})
+			if !res.Committed || res.Code == "" || res.UpstreamCompleted() != tc.complete || w.Body.String() != usageFrame {
+				t.Fatalf("result = %+v, response = %q, want failed delivery and upstream completion %v", res, w.Body.String(), tc.complete)
+			}
+		})
+	}
+}
+
 type cancelOnReadEnd struct {
 	io.Reader
 	cancel context.CancelFunc

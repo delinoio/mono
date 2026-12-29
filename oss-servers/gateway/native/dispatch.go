@@ -89,6 +89,15 @@ type Result struct {
 	// GeminiJSONUsage confirms a complete, policy-approved upstream Gemini
 	// JSON stream, even if downstream delivery fails.
 	GeminiJSONUsage *metering.Usage
+	// FlushFailedAfterCompletion records a delivery failure after the
+	// upstream response finished and passed response filtering.
+	FlushFailedAfterCompletion bool
+}
+
+// UpstreamCompleted reports success for accounting and provider health. An
+// attempt can still carry a client delivery error.
+func (r Result) UpstreamCompleted() bool {
+	return r.GeminiJSONUsage != nil || r.FlushFailedAfterCompletion || r.Code == "" && !r.Uncertain && r.Status < 300
 }
 
 func Error(w http.ResponseWriter, r *http.Request, status int, code, requestID string, retryable bool) {
@@ -294,9 +303,9 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 	}
 	res.Header = relayedHeaders(resp.Header)
 	controller := http.NewResponseController(w)
-	send := func(data []byte) error {
+	send := func(data []byte) (written bool, err error) {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return false, ctx.Err()
 		}
 		if !res.Committed {
 			for _, name := range []string{"Content-Type", "Content-Range"} {
@@ -309,13 +318,13 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 			res.Committed = true
 		}
 		if _, err := w.Write(data); err != nil {
-			return err
+			return false, err
 		}
-		err := controller.Flush()
+		err = controller.Flush()
 		if errors.Is(err, http.ErrNotSupported) {
-			return nil
+			err = nil
 		}
-		return err
+		return true, err
 	}
 	blocked := func() Result { res.Status, res.Code = 403, "policy_denied"; return res }
 	framing := FramingEvents
@@ -325,6 +334,10 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 	if t.Framed != nil {
 		t.Framed(framing)
 	}
+	flushFailure := func() Result {
+		res.FlushFailedAfterCompletion = true
+		return interrupted()
+	}
 	if framing == FramingBody {
 		const maxResponse = 64 << 20
 		body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
@@ -333,7 +346,8 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		}
 		reset(0)
 		var geminiUsage *metering.Usage
-		if t.Mock == nil && strings.HasSuffix(q.Operation, ":streamGenerateContent") {
+		geminiStream := strings.HasSuffix(q.Operation, ":streamGenerateContent")
+		if t.Mock == nil && geminiStream {
 			geminiUsage = geminiJSONStreamUsage(body, q.geminiCandidates)
 		}
 		// A clean upstream EOF can race downstream cancellation. Verified
@@ -359,7 +373,10 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		}
 		res.Body = body
 		res.GeminiJSONUsage = geminiUsage
-		if send(body) != nil {
+		if written, err := send(body); err != nil {
+			if written && (!geminiStream || geminiUsage != nil) {
+				return flushFailure()
+			}
 			return interrupted()
 		}
 		return res
@@ -367,7 +384,7 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Split(splitEvent)
 	scanner.Buffer(nil, 8<<20)
-	complete := false
+	var complete, flushFailed bool
 	for scanner.Scan() {
 		frame := scanner.Bytes()
 		if ctx.Err() != nil {
@@ -400,11 +417,24 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 				return blocked()
 			}
 		}
-		if len(frame) > 0 && send(frame) != nil {
-			return interrupted()
+		if len(frame) > 0 && !flushFailed {
+			if written, err := send(frame); err != nil {
+				if !written {
+					return interrupted()
+				}
+				if !complete {
+					if _, reported := metering.Parse(res.Body); !reported {
+						return interrupted()
+					}
+				}
+				// Usage can arrive just before the terminal event.
+				// Stop writing, but require completion and clean EOF
+				// before settling a response whose flush failed.
+				flushFailed = true
+			}
 		}
 	}
-	if scanner.Err() != nil || ctx.Err() != nil || !complete {
+	if scanner.Err() != nil || !complete || ctx.Err() != nil && !flushFailed {
 		return interrupted()
 	}
 	reset(0)
@@ -413,12 +443,20 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		if err != nil {
 			return blocked()
 		}
-		if len(tail) > 0 && send(tail) != nil {
-			return interrupted()
+		if len(tail) > 0 && !flushFailed {
+			if written, err := send(tail); err != nil {
+				if !written {
+					return interrupted()
+				}
+				return flushFailure()
+			}
 		}
 	}
 	if !res.Committed || res.First == 0 {
 		return interrupted()
+	}
+	if flushFailed {
+		return flushFailure()
 	}
 	return res
 }
