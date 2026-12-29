@@ -179,3 +179,11 @@ func TestAdmitExpiryForgetsOrganizationsWithoutOverdueRequests(t *testing.T) {
 		t.Fatalf("line = %v after a scan without overdue requests", e.expiryLine)
 	}
 }
+
+// expireAll runs one expiry round, as Run does for each tick, and returns when
+// that round ended.
+func (e *Engine) expireAll(ctx context.Context) {
+	var wg sync.WaitGroup
+	e.startExpiry(ctx, &wg)
+	wg.Wait()
+}

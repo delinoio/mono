@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, rs, test } from "@rstest/core";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -75,10 +76,14 @@ async function openKeyScope() {
       await waitFor(() => expect(waiting.has(id)).toBe(true));
     },
     async settle(id: string, value: unknown) {
-      waiting.get(id)!(value);
-      waiting.delete(id);
-      // Let the console consume the reply before the next assertion.
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      // The console reads the reply before the timer fires, and act renders
+      // the result before it returns. A timer alone can fire before React
+      // renders.
+      await act(async () => {
+        waiting.get(id)!(value);
+        waiting.delete(id);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
     },
   };
 }

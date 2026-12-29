@@ -183,7 +183,7 @@ delino-gateway actions alias.set
 | `config.rollback`      | `manage` 和 `manage_keys` | `Version`、`Confirmation`                                                                                          |
 | `config.import`        | `manage`                  | `YAML`                                                                                                             |
 | `cache.invalidate`     | `manage`                  | 无                                                                                                                 |
-| `backup.create`        | `manage_keys`             | `Password`                                                                                                         |
+| `backup.create`        | `view` 和 `manage_keys`   | `Password`                                                                                                         |
 | `backup.restore`       | `manage` 和 `manage_keys` | `Password`、`Archive`、`Confirmation`、`SourceWorkspace`、`GrantMappings`                                          |
 
 ### 虚拟密钥和运行

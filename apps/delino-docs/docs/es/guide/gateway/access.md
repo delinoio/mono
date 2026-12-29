@@ -12,13 +12,15 @@ Los espacios de trabajo no tienen roles propios. Para separar los permisos de ac
 
 ## Roles {#roles}
 
-| Permiso        | `viewer` | `member` | `admin` | `owner` | Permite                                                                                                                                  |
-| -------------- | -------- | -------- | ------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `view`         | Sí       | Sí       | Sí      | Sí      | Consultar la configuración, las solicitudes, el uso y el estado.                                                                         |
-| `use`          | No       | Sí       | Sí      | Sí      | Tener una clave virtual que funcione, realizar simulaciones, usar el Playground e iniciar ejecuciones.                                   |
-| `manage`       | No       | No       | Sí      | Sí      | Modificar alias, políticas, claves virtuales, modelos y alertas. Consultar el registro de auditoría.                                     |
-| `manage_keys`  | No       | No       | Sí      | Sí      | Modificar proveedores y claves de proveedor, conectar cuentas propias y modificar grupos propios, crear y restaurar copias de seguridad. |
-| `manage_roles` | No       | No       | Sí      | Sí      | Invitar a personas y asignar roles.                                                                                                      |
+| Permiso        | `viewer` | `member` | `admin` | `owner` | Permite                                                                                                |
+| -------------- | -------- | -------- | ------- | ------- | ------------------------------------------------------------------------------------------------------ |
+| `view`         | Sí       | Sí       | Sí      | Sí      | Consultar la configuración, las solicitudes, el uso y el estado.                                       |
+| `use`          | No       | Sí       | Sí      | Sí      | Tener una clave virtual que funcione, realizar simulaciones, usar el Playground e iniciar ejecuciones. |
+| `manage`       | No       | No       | Sí      | Sí      | Modificar alias, políticas, claves virtuales, modelos y alertas. Consultar el registro de auditoría.   |
+| `manage_keys`  | No       | No       | Sí      | Sí      | Modificar proveedores y claves de proveedor, conectar cuentas propias y modificar grupos propios.      |
+| `manage_roles` | No       | No       | Sí      | Sí      | Invitar a personas y asignar roles.                                                                    |
+
+`backup.create` requiere `view` y `manage_keys`. `backup.restore` requiere `manage` y `manage_keys`.
 
 Un administrador solo puede asignar los roles `viewer` y `member`. Un propietario puede asignar todos los roles. Usted no puede cambiar su propio rol y cada organización debe conservar al menos un propietario.
 

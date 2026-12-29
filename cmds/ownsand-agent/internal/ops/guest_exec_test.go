@@ -18,6 +18,7 @@ type execAttemptStream struct {
 	receive       func() error
 	closeResponse func()
 	requestClosed chan struct{}
+	response      *ownsandv1.ServeResponse
 }
 
 func (s *execAttemptStream) Send(*ownsandv1.ServeRequest) error {
@@ -25,7 +26,7 @@ func (s *execAttemptStream) Send(*ownsandv1.ServeRequest) error {
 }
 
 func (s *execAttemptStream) Receive() (*ownsandv1.ServeResponse, error) {
-	return nil, s.receive()
+	return s.response, s.receive()
 }
 
 func (s *execAttemptStream) CloseRequest() error {

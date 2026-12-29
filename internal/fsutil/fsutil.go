@@ -516,6 +516,8 @@ func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 // operation goes through an os.Root opened on dir, so no entry can read or
 // write outside dir, including through symbolic links that the same archive
 // created earlier; such an entry fails with an error.
+// Sparse entries are unsupported because their contents can expand beyond
+// the size of the tar stream.
 //
 // The lexical link target check cannot see a link that resolves outside dir
 // only because an earlier or later link of the same archive stands for a
@@ -563,6 +565,12 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 		}
 		if err != nil {
 			return err
+		}
+		// archive/tar presents GNU sparse PAX entries as regular files.
+		for key := range hdr.PAXRecords {
+			if strings.HasPrefix(key, "GNU.sparse.") {
+				return errors.New("fsutil: sparse tar entries are unsupported")
+			}
 		}
 		name := filepath.FromSlash(hdr.Name)
 		if !filepath.IsLocal(name) {

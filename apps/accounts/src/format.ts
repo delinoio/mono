@@ -229,6 +229,21 @@ export function formatDate(
   return timestampDate(ts).toLocaleDateString(lang, { dateStyle: "medium" });
 }
 
+/**
+ * Formats a date string of the Logto Account API. A missing value gives an
+ * empty string, and a value that is not a date is returned unchanged.
+ */
+export function formatIsoDate(value: string | undefined, lang: string): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat(lang, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(date);
+}
+
 /** A UTC calendar month. */
 export interface UtcMonth {
   year: number;

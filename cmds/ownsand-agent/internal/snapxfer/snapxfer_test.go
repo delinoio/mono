@@ -211,6 +211,54 @@ func requireMode(t *testing.T, path string, want os.FileMode) {
 	}
 }
 
+func TestImportRejectsSparsePAXMetadata(t *testing.T) {
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	for _, hdr := range []tar.Header{
+		{Name: "previous", Mode: 0o600, Typeflag: tar.TypeReg},
+		{Name: "marked", Mode: 0o600, Typeflag: tar.TypeReg, PAXRecords: map[string]string{"test.vendor.key": "marker"}},
+	} {
+		if err := tw.WriteHeader(&hdr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The writer reserves the GNU sparse namespace. Rename an inert record
+	// without changing its length. The entry has no sparse map or data.
+	data := bytes.Replace(archive.Bytes(), []byte("test.vendor.key="), []byte("GNU.sparse.note="), 1)
+
+	t.Run("extract", func(t *testing.T) {
+		dst := t.TempDir()
+		err := fsutil.ReadTarContext(t.Context(), bytes.NewReader(data), dst)
+		if err == nil || !strings.Contains(err.Error(), "sparse tar entries are unsupported") {
+			t.Fatalf("extract error = %v, want sparse entry rejection", err)
+		}
+		if _, err := os.Lstat(filepath.Join(dst, "marked")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("marked entry should be absent: %v", err)
+		}
+	})
+
+	t.Run("import", func(t *testing.T) {
+		b := newBucket(t)
+		b.objects["/snap/1"] = data
+		sum := sha256.Sum256(data)
+		parts := []*ownsandv1.SnapshotPart{{PartNumber: 1, SizeBytes: int64(len(data)), Sha256: sum[:]}}
+		tr := &Transfer{HTTP: b.srv.Client(), URLs: b, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), TempDir: t.TempDir()}
+		dst := filepath.Join(t.TempDir(), "content")
+		err := tr.Import(t.Context(), "snap", parts, dst)
+		if err == nil || !strings.Contains(err.Error(), "sparse tar entries are unsupported") {
+			t.Fatalf("import error = %v, want sparse entry rejection", err)
+		}
+		for _, path := range []string{dst, dst + ".importing"} {
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("%s should be absent after failed import: %v", path, err)
+			}
+		}
+	})
+}
+
 // TestImportRejectsSymlinkEscape imports an archive whose chained symbolic
 // links resolve outside the snapshot directory and checks that nothing is
 // written there and that the import fails.

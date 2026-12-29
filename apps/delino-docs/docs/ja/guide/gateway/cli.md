@@ -183,7 +183,7 @@ delino-gateway actions alias.set
 | `config.rollback`      | `manage` と `manage_keys` | `Version`、`Confirmation`                                                                                                |
 | `config.import`        | `manage`                  | `YAML`                                                                                                                   |
 | `cache.invalidate`     | `manage`                  | なし                                                                                                                     |
-| `backup.create`        | `manage_keys`             | `Password`                                                                                                               |
+| `backup.create`        | `view` と `manage_keys`   | `Password`                                                                                                               |
 | `backup.restore`       | `manage` と `manage_keys` | `Password`、`Archive`、`Confirmation`、`SourceWorkspace`、`GrantMappings`                                                |
 
 ### 仮想キーと実行

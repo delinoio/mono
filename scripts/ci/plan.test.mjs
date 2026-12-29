@@ -328,6 +328,7 @@ test("skill and rule changes select only their tooling tests", (t) => {
   assert.equal(selected.fixtures, true);
   assert.deepEqual(selected.fixtureTests, [
     "scripts/ci/imported-skills.test.mjs",
+    "scripts/ci/plan.test.mjs",
     "scripts/ci/repository-rules.test.mjs",
   ]);
   t.mock.method(console, "log", () => {});
@@ -386,6 +387,10 @@ test("files that tooling tests read select those tests", async (t) => {
     [".github/workflows/ci-rust.yml", [workflows, planner]],
     ["servers/sandflow-api/worker/build.rs", [planner]],
     ["oss-servers/gateway/packaging/dependencies.test.mjs", [planner]],
+    [
+      "scripts/ci/repository-rules.mjs",
+      [planner, "scripts/ci/repository-rules.test.mjs"],
+    ],
     ["cmds/ownsand-agent/images/linux/kernelcache_test.go", [planner]],
     [
       "apps/delidev/src-tauri/tauri.conf.json",

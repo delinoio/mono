@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"time"
 
@@ -530,10 +531,15 @@ func (d *Dispatcher) runGuestExec(ctx context.Context, open func(context.Context
 	for {
 		resp, err := s.Receive()
 		if err != nil {
+			if guestclient.IsResponseTooLarge(err) {
+				rejection := d.rejectGuestReceiveLimit(ctx, op.sandboxID, op.log.ExecID())
+				d.finishGuestExec(op, guestExecFailed(rejection.Error()))
+				return true, nil
+			}
 			return false, err
 		}
 		f := resp.GetFrame()
-		var final *ownsandv1.ExecEvent
+		var event *ownsandv1.ExecEvent
 		switch p := f.GetPayload().(type) {
 		case *ownsandv1.DataFrame_ExecEvent:
 			// Any exec event proves that the helper registered the exec, so
@@ -541,28 +547,38 @@ func (d *Dispatcher) runGuestExec(ctx context.Context, open func(context.Context
 			if op != nil {
 				op.guestRegistered.Store(true)
 			}
-			if !execlog.IsFinal(p.ExecEvent) {
-				if p.ExecEvent.GetKeepalive() == nil {
-					op.log.Apply(p.ExecEvent, d.now())
-				}
-				continue
+			event = p.ExecEvent
+			if failed := event.GetFailed(); failed != nil {
+				failed.Message = boundedGuestMessage(failed.GetMessage())
 			}
-			final = p.ExecEvent
 		case *ownsandv1.DataFrame_Error:
 			// The guest rejected the request or no longer knows the exec.
-			final = &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Failed{Failed: &ownsandv1.ExecFailed{
-				Reason:  ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER,
-				Message: "guest helper: " + p.Error.GetMessage(),
-			}}}
+			event = guestExecFailed("guest helper: " + boundedGuestMessage(p.Error.GetMessage()))
 		default:
 			continue
 		}
-		// Tick uses the exec log to decide whether idle expiry can proceed.
-		// Renew the deadline before making the final event visible.
-		d.sb.Touch(op.sandboxID)
-		op.log.Finish(final, d.now())
+		// An attach can replay this event on any stream. Allow for the
+		// largest encoded stream ID before admitting it to the log.
+		frame := datapath.MustNewFrame(math.MaxUint64, op.sandboxID, event)
+		if err := d.checkGuestFrame(ctx, op.log.ExecID(), frame); err != nil {
+			event = guestExecFailed(err.Error())
+		}
+		if !execlog.IsFinal(event) {
+			if event.GetKeepalive() == nil {
+				op.log.Apply(event, d.now())
+			}
+			continue
+		}
+		d.finishGuestExec(op, event)
 		return true, nil
 	}
+}
+
+func (d *Dispatcher) finishGuestExec(op *execOp, event *ownsandv1.ExecEvent) {
+	// Tick uses the exec log to decide whether idle expiry can proceed.
+	// Renew the deadline before making the final event visible.
+	d.sb.Touch(op.sandboxID)
+	op.log.Finish(event, d.now())
 }
 
 // fileOpFor returns the record of a read or write and registers a new one
@@ -694,18 +710,22 @@ func (h *handler) read(ctx context.Context, req *ownsandv1.ReadFileRequest) (Out
 	for {
 		resp, err := s.Receive()
 		if err != nil {
-			return Outcome{}, guestError(err)
+			return Outcome{}, h.guestFileReceiveError(ctx, req.GetReadId(), err)
 		}
 		switch p := resp.GetFrame().GetPayload().(type) {
 		case *ownsandv1.DataFrame_FileReadEvent:
-			if err := h.send(ctx, p.FileReadEvent); err != nil {
+			frame, err := h.guestFrame(ctx, req.GetReadId(), p.FileReadEvent)
+			if err != nil {
+				return Outcome{}, err
+			}
+			if err := h.sink.Send(ctx, frame); err != nil {
 				return Outcome{}, nil
 			}
 			if p.FileReadEvent.GetEnd() != nil {
 				return Outcome{Finished: true}, nil
 			}
 		case *ownsandv1.DataFrame_Error:
-			return Outcome{}, &opErr{detail: p.Error}
+			return Outcome{}, h.guestFileError(ctx, req.GetReadId(), p.Error)
 		}
 	}
 }
@@ -756,24 +776,31 @@ func (h *handler) write(ctx context.Context, req *ownsandv1.WriteFileRequest) (O
 	for {
 		resp, err := s.Receive()
 		if err != nil {
-			return Outcome{}, guestError(err)
+			return Outcome{}, h.guestFileReceiveError(ctx, req.GetWriteId(), err)
 		}
 		switch p := resp.GetFrame().GetPayload().(type) {
 		case *ownsandv1.DataFrame_FileWriteResult:
-			finished := p.FileWriteResult.GetFinished()
-			if finished {
-				h.d.sb.TouchFile(req.GetSandboxId())
+			frame, err := h.guestFrame(ctx, req.GetWriteId(), p.FileWriteResult)
+			if err != nil {
+				return Outcome{}, err
 			}
 			// The acknowledgement echoes the text of this request, which the
 			// SDKs compare with what they sent. The guest helper only saw the
 			// lowercase text, and can return a result that it retained.
 			p.FileWriteResult.WriteId = writeID
-			if err := h.send(ctx, p.FileWriteResult); err != nil {
+			if err := h.d.checkGuestFrame(ctx, req.GetWriteId(), frame); err != nil {
+				return Outcome{}, err
+			}
+			finished := p.FileWriteResult.GetFinished()
+			if finished {
+				h.d.sb.TouchFile(req.GetSandboxId())
+			}
+			if err := h.sink.Send(ctx, frame); err != nil {
 				return Outcome{}, nil
 			}
 			return Outcome{Finished: finished}, nil
 		case *ownsandv1.DataFrame_Error:
-			return Outcome{}, &opErr{detail: p.Error}
+			return Outcome{}, h.guestFileError(ctx, req.GetWriteId(), p.Error)
 		}
 	}
 }

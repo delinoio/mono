@@ -229,6 +229,9 @@ func authorizeManagement(s *state, actor, ws, action string) error {
 		if !s.Identity.Authorize(actor, ws, permission) || (replacesPolicy && !s.Identity.Authorize(actor, ws, identity.Manage)) {
 			return errDenied
 		}
+		if action == "backup.create" && !s.Identity.Authorize(actor, ws, identity.View) {
+			return errDenied
+		}
 	}
 	return nil
 }
