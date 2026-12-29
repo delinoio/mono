@@ -9,7 +9,47 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
+
+func TestUnambiguousSocketUID(t *testing.T) {
+	const (
+		fullMap  = "         0          0 4294967295\n"
+		splitMap = "         0       1000 4294966295\n4294966295          0       1000\n"
+		shortMap = "         0     100000      65536\n"
+	)
+	for _, tc := range []struct {
+		name, uidMap, overflow string
+		owner                  uint32
+		want                   bool
+	}{
+		{"initial namespace retains UID 65534", fullMap, "65534\n", 65534, true},
+		{"initial namespace retains root", fullMap, "0\n", 0, true},
+		{"complete map with multiple ranges", splitMap, "60000\n", 60000, true},
+		{"overflow unavailable with complete map", fullMap, "", 0, true},
+		{"non-overflow owner in partial map", shortMap, "65534\n", 1000, true},
+		{"default overflow in partial map", shortMap, "65534\n", 65534, false},
+		{"configured overflow in partial map", shortMap, "60000\n", 60000, false},
+		{"root overflow in partial map", shortMap, "0\n", 0, false},
+		{"overflow unavailable with partial map", shortMap, "", 0, false},
+		{"malformed overflow with partial map", shortMap, "unknown\n", 0, false},
+		{"map unavailable for overflow owner", "", "65534\n", 65534, false},
+		{"map unavailable for non-overflow owner", "", "65534\n", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proc := fstest.MapFS{}
+			if tc.uidMap != "" {
+				proc["self/uid_map"] = &fstest.MapFile{Data: []byte(tc.uidMap)}
+			}
+			if tc.overflow != "" {
+				proc["sys/kernel/overflowuid"] = &fstest.MapFile{Data: []byte(tc.overflow)}
+			}
+			if got := unambiguousSocketUID(proc, tc.owner); got != tc.want {
+				t.Fatalf("unambiguousSocketUID(%d) = %t, want %t", tc.owner, got, tc.want)
+			}
+		})
+	}
+}
 
 func TestScanTCPOwner(t *testing.T) {
 	const (

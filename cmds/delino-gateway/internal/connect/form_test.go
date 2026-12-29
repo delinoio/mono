@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 )
 
@@ -72,62 +73,87 @@ func send(t *testing.T, a attempt) (int, http.Header, string) {
 var tokenPattern = regexp.MustCompile(`name="token" value="([^"]+)"`)
 
 func TestFormChecksPeerBeforeDispatch(t *testing.T) {
-	const currentUID = 1001
-	owner, found := uint32(1002), true
-	client := netip.MustParseAddrPort("127.0.0.1:50000")
-	server := netip.MustParseAddrPort("127.0.0.1:8000")
-	var notice bytes.Buffer
-	f := &Form{
-		page: Page{Authorization: &Authorization{}}, port: "8000", path: "/test-page", csrf: "test-token",
-		authorized: true, entries: make(chan Entry, 1), failed: make(chan error, 1),
-		allowPeer: requireFormPeer(currentUID, func(gotClient, gotServer netip.AddrPort) (uint32, bool) {
-			if gotClient != client || gotServer != server {
-				t.Fatalf("lookup got %v -> %v, want %v -> %v", gotClient, gotServer, client, server)
-			}
-			return owner, found
-		}, &notice),
-	}
-	request := func(method, address string, body io.Reader) *httptest.ResponseRecorder {
-		ctx := context.WithValue(t.Context(), http.LocalAddrContextKey, net.TCPAddrFromAddrPort(server))
-		r := httptest.NewRequestWithContext(ctx, method, address, body)
-		r.RemoteAddr = client.String()
-		if method == http.MethodPost {
-			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			r.Header.Set("Origin", "http://"+r.Host)
-		}
-		w := httptest.NewRecorder()
-		f.ServeHTTP(w, r)
-		return w
-	}
+	const currentUID = 65534
 	for _, peer := range []struct {
-		uid   uint32
-		found bool
-	}{{1002, true}, {0, false}} {
-		owner, found = peer.uid, peer.found
-		for _, w := range []*httptest.ResponseRecorder{
-			request(http.MethodGet, f.URL(), nil),
-			request(http.MethodPost, f.URL(), strings.NewReader("token=test-token&own=yes")),
-			request(http.MethodGet, f.callback(), nil),
-		} {
-			if w.Code != http.StatusForbidden || w.Body.String() != "forbidden\n" || f.done() {
-				t.Fatalf("owner known = %t, status = %d, claimed = %t", found, w.Code, f.done())
+		name, overflow string
+		uid            uint32
+		found, warn    bool
+	}{
+		{"other user", "65534\n", 1002, true, false},
+		{"unknown owner", "65534\n", 0, false, true},
+		{"owner matches default overflow UID", "65534\n", currentUID, true, true},
+		{"owner matches configured root overflow UID", "0\n", 0, true, true},
+	} {
+		t.Run(peer.name, func(t *testing.T) {
+			owner, found := peer.uid, peer.found
+			proc := fstest.MapFS{
+				"self/uid_map":           {Data: []byte("         0     100000      65536\n")},
+				"sys/kernel/overflowuid": {Data: []byte(peer.overflow)},
 			}
-		}
-	}
-	if msg := notice.String(); strings.Count(msg, "terminal prompt") != 1 || !strings.Contains(msg, "standard input") || !strings.Contains(msg, "DELINO_GATEWAY_PROVIDER_KEY") {
-		t.Fatalf("wrong diagnostic: %s", msg)
-	}
-	for _, allowed := range []uint32{currentUID, 0} {
-		owner, found = allowed, true
-		if w := request(http.MethodGet, f.URL(), nil); w.Code != http.StatusOK || !tokenPattern.MatchString(w.Body.String()) {
-			t.Fatalf("UID %d could not load page: %d", owner, w.Code)
-		}
-	}
-	if w := request(http.MethodGet, f.callback(), nil); w.Code != http.StatusOK {
-		t.Fatalf("root could not complete callback: %d", w.Code)
-	}
-	if _, err := f.Wait(t.Context()); !errors.Is(err, ErrDenied) {
-		t.Fatalf("Wait after allowed callback = %v", err)
+			client := netip.MustParseAddrPort("127.0.0.1:50000")
+			server := netip.MustParseAddrPort("127.0.0.1:8000")
+			var notice bytes.Buffer
+			f := &Form{
+				page: Page{Authorization: &Authorization{}}, port: "8000", path: "/test-page", csrf: "test-token",
+				authorized: true, entries: make(chan Entry, 1), failed: make(chan error, 1),
+				allowPeer: requireFormPeer(currentUID, func(gotClient, gotServer netip.AddrPort) (uint32, bool) {
+					if gotClient != client || gotServer != server {
+						t.Fatalf("lookup got %v -> %v, want %v -> %v", gotClient, gotServer, client, server)
+					}
+					return owner, found
+				}, proc, &notice),
+			}
+			request := func(method, address string, body io.Reader) *httptest.ResponseRecorder {
+				ctx := context.WithValue(t.Context(), http.LocalAddrContextKey, net.TCPAddrFromAddrPort(server))
+				r := httptest.NewRequestWithContext(ctx, method, address, body)
+				r.RemoteAddr = client.String()
+				if method == http.MethodPost {
+					r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+					r.Header.Set("Origin", "http://"+r.Host)
+				}
+				w := httptest.NewRecorder()
+				f.ServeHTTP(w, r)
+				return w
+			}
+
+			for _, req := range []struct {
+				method, address string
+				body            io.Reader
+			}{
+				{http.MethodGet, f.URL(), nil},
+				{http.MethodPost, f.URL(), strings.NewReader("token=test-token&own=yes")},
+				{http.MethodGet, f.callback(), nil},
+			} {
+				w := request(req.method, req.address, req.body)
+				if w.Code != http.StatusForbidden || w.Body.String() != "forbidden\n" || f.done() {
+					t.Errorf("%s %s: status = %d, claimed = %t", req.method, req.address, w.Code, f.done())
+				}
+			}
+			if t.Failed() {
+				return
+			}
+			if msg := notice.String(); peer.warn {
+				if strings.Count(msg, "terminal prompt") != 1 || !strings.Contains(msg, "standard input") || !strings.Contains(msg, "DELINO_GATEWAY_PROVIDER_KEY") {
+					t.Fatalf("wrong diagnostic: %s", msg)
+				}
+			} else if msg != "" {
+				t.Fatalf("unexpected diagnostic: %s", msg)
+			}
+
+			proc["sys/kernel/overflowuid"].Data = []byte("60000\n")
+			for _, allowed := range []uint32{currentUID, 0} {
+				owner, found = allowed, true
+				if w := request(http.MethodGet, f.URL(), nil); w.Code != http.StatusOK || !tokenPattern.MatchString(w.Body.String()) {
+					t.Fatalf("UID %d could not load page: %d", owner, w.Code)
+				}
+			}
+			if w := request(http.MethodGet, f.callback(), nil); w.Code != http.StatusOK {
+				t.Fatalf("root could not complete callback: %d", w.Code)
+			}
+			if _, err := f.Wait(t.Context()); !errors.Is(err, ErrDenied) {
+				t.Fatalf("Wait after allowed callback = %v", err)
+			}
+		})
 	}
 }
 

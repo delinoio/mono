@@ -7,7 +7,9 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -22,10 +24,10 @@ func localFormPeerCheck() func(*http.Request) bool {
 	if runtime.GOOS != "linux" {
 		return func(*http.Request) bool { return true }
 	}
-	return requireFormPeer(uint32(os.Getuid()), lookupTCPOwner, os.Stderr)
+	return requireFormPeer(uint32(os.Getuid()), lookupTCPOwner, os.DirFS("/proc"), os.Stderr)
 }
 
-func requireFormPeer(uid uint32, lookup func(client, server netip.AddrPort) (uint32, bool), notice io.Writer) func(*http.Request) bool {
+func requireFormPeer(uid uint32, lookup func(client, server netip.AddrPort) (uint32, bool), proc fs.FS, notice io.Writer) func(*http.Request) bool {
 	var warn sync.Once
 	return func(r *http.Request) bool {
 		// Both addresses come from net/http's accepted connection.
@@ -33,7 +35,12 @@ func requireFormPeer(uid uint32, lookup func(client, server netip.AddrPort) (uin
 		client, err := netip.ParseAddrPort(r.RemoteAddr)
 		if err == nil && server != nil {
 			if owner, found := lookup(client, server.AddrPort()); found {
-				return owner == uid || owner == 0
+				if owner != uid && owner != 0 {
+					return false
+				}
+				if unambiguousSocketUID(proc, owner) {
+					return true
+				}
 			}
 		}
 		warn.Do(func() {
@@ -41,6 +48,39 @@ func requireFormPeer(uid uint32, lookup func(client, server netip.AddrPort) (uin
 		})
 		return false
 	}
+}
+
+func unambiguousSocketUID(proc fs.FS, owner uint32) bool {
+	uidMap, err := fs.ReadFile(proc, "self/uid_map")
+	if err == nil && mapsAllLinuxUIDs(string(uidMap)) {
+		return true
+	}
+	// The TCP tables report the configured overflow UID for unmapped socket
+	// owners. In a partial mapping this value can also name a mapped owner.
+	overflow, err := fs.ReadFile(proc, "sys/kernel/overflowuid")
+	if err != nil {
+		return false
+	}
+	uid, err := strconv.ParseUint(strings.TrimSpace(string(overflow)), 10, 32)
+	return err == nil && uint32(uid) != owner
+}
+
+func mapsAllLinuxUIDs(uidMap string) bool {
+	// The kernel's UID map ranges cannot overlap. A complete map covers all
+	// 32-bit values except the reserved UID -1.
+	var mapped uint64
+	for line := range strings.Lines(uidMap) {
+		fields := strings.Fields(line)
+		if len(fields) != 3 {
+			return false
+		}
+		count, err := strconv.ParseUint(fields[2], 10, 32)
+		if err != nil || count == 0 {
+			return false
+		}
+		mapped += count
+	}
+	return mapped == math.MaxUint32
 }
 
 func lookupTCPOwner(client, server netip.AddrPort) (uint32, bool) {
