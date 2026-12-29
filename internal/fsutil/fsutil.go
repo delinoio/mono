@@ -597,7 +597,7 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 			if err := mkdirTarDirs(root, parent, 0, true); err != nil {
 				return err
 			}
-			f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+			f, err := openTarFile(root, name, mode)
 			if err != nil {
 				return err
 			}
@@ -633,7 +633,7 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 			// os.Symlink converts the separators, and Root.Symlink does too
 			// from Go 1.27. FromSlash changes nothing on Linux and macOS.
 			// Remove the conversion when go.mod requires Go 1.27 or later.
-			if err := root.Symlink(filepath.FromSlash(hdr.Linkname), name); err != nil {
+			if err := createTarLink(root, filepath.FromSlash(hdr.Linkname), name); err != nil {
 				return err
 			}
 			links = append(links, name)
@@ -684,14 +684,43 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 	return ctx.Err()
 }
 
+func openTarFile(root *os.Root, name string, mode fs.FileMode) (_ *os.File, err error) {
+	if runtime.GOOS == "windows" {
+		defer recoverTarRootPanic(&err)
+	}
+	return root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+}
+
+func createTarLink(root *os.Root, target, name string) (err error) {
+	if runtime.GOOS == "windows" {
+		defer recoverTarRootPanic(&err)
+	}
+	return root.Symlink(target, name)
+}
+
+var errTarRootPanic = errors.New("os.Root panicked during tar extraction")
+
+// Workaround: the Windows os.Root path walker can panic while resolving
+// an archive link (see recoverStat). Root.Symlink also uses that walker to
+// look up the target when it chooses the link type. Defer recovery at the
+// rooted filesystem operations so extraction returns an error and the caller
+// can discard the partial tree. Remove this recovery when go.mod requires a
+// Go version with the corrected Windows os.Root path walk.
+func recoverTarRootPanic(err *error) {
+	if r := recover(); r != nil {
+		*err = fmt.Errorf("%w: %v", errTarRootPanic, r)
+	}
+}
+
 // mkdirTarDirs creates the missing directories of name. A directory header
 // passes intermediate false, so a dangling link at the named path is an
 // error like it is for Mkdir. The parent of a file or link entry passes
 // intermediate true, because that parent is a path component of the entry and
 // may populate the missing target of an in-root directory link, as Root.MkdirAll
 // does for a component.
-func mkdirTarDirs(root *os.Root, name string, mode fs.FileMode, intermediate bool) error {
+func mkdirTarDirs(root *os.Root, name string, mode fs.FileMode, intermediate bool) (err error) {
 	if runtime.GOOS == "windows" {
+		defer recoverTarRootPanic(&err)
 		return root.MkdirAll(name, mode|0o700)
 	}
 	return mkdirTarDir(root, name, intermediate, 8)

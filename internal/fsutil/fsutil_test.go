@@ -557,6 +557,35 @@ func TestRecoverStatReturnsPanicAsError(t *testing.T) {
 	}
 }
 
+func TestRecoverTarRootPanic(t *testing.T) {
+	run := func(operation func() error) (err error) {
+		defer recoverTarRootPanic(&err)
+		return operation()
+	}
+
+	t.Run("panic", func(t *testing.T) {
+		err := run(func() error { panic("test filesystem panic") })
+		if !errors.Is(err, errTarRootPanic) {
+			t.Fatalf("panic not returned as errTarRootPanic: %v", err)
+		}
+		if !strings.Contains(err.Error(), "test filesystem panic") {
+			t.Fatalf("error lost the panic value: %v", err)
+		}
+	})
+
+	t.Run("operation error", func(t *testing.T) {
+		if err := run(func() error { return fs.ErrPermission }); err != fs.ErrPermission {
+			t.Fatalf("error changed: %v", err)
+		}
+	})
+
+	t.Run("success", func(t *testing.T) {
+		if err := run(func() error { return nil }); err != nil {
+			t.Fatalf("successful operation returned an error: %v", err)
+		}
+	})
+}
+
 func TestRecoverStatKeepsStatResult(t *testing.T) {
 	want := fs.ErrNotExist
 	if _, err := recoverStat(func() (fs.FileInfo, error) { return nil, want }); !errors.Is(err, want) {
