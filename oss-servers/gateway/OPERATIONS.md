@@ -352,6 +352,12 @@ The matrix lists recognized paths. Use only verified upstream combinations. Deli
 
 Files and video bytes stay with the provider. Keep the authorized workspace, key and upstream account available for later access. Expiry or deletion ends access. The gateway cannot restore originals. Listings filter one provider page at a time.
 
+### Service tiers
+
+The gateway accepts an omitted or `null` `service_tier` on `/v1/chat/completions`, `/v1/responses` and `/v1/messages`. Chat Completions and Responses also accept `auto`, `default`, `flex` and `on_demand`. Messages also accepts `auto` and `standard_only`. The gateway forwards accepted values unchanged.
+
+Route rates do not price separate service tiers. Any other value, including `fast` and `priority`, returns HTTP 400 `invalid_request` before the request reaches a provider. If your client sends either value, turn off fast mode. When the request leaves the choice of tier to the provider, check the upstream account's default tier against your route rates.
+
 ### Background responses
 
 When a priced background `POST /v1/responses` returns without usage, the gateway releases the concurrency slot and keeps the create's reservation and idempotency claim. This applies to `background: true`, including streaming creates, and unary results that say `queued` or `in_progress`. The create shows `Unsettled` in `request.get`.

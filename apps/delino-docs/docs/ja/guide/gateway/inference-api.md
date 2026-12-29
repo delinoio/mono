@@ -35,6 +35,12 @@ Gemini のメソッドは `generateContent`、`streamGenerateContent`、`countTo
 
 ゲートウェイはリクエストをネイティブ形式のまま転送します。プロバイダーがその操作をサポートしているかどうかは、プロバイダーのドキュメントで確認してください。ゲートウェイは各形式のトップレベルフィールドを認識します。未知のフィールド、未知のクエリパラメーター、重複するフィールドがある場合はステータス 400 で拒否するため、プロバイダーの新しい機能は動作しない可能性があります。Anthropic の操作では、クエリパラメーター `beta=true` を受け付けます。
 
+## サービスレベル {#service-tiers}
+
+`service_tier` は、`null` に設定するか、省略できます。対象は `/v1/chat/completions`、`/v1/responses`、`/v1/messages` です。Chat Completions と Responses では、`auto`、`default`、`flex`、`on_demand` も指定できます。Messages では、`auto` と `standard_only` も指定できます。ゲートウェイは受け付けた値を変更せずに転送します。
+
+ゲートウェイはサービスレベルごとに異なる料金を適用できません。`fast` や `priority` など、ほかの値を指定すると、リクエストがプロバイダーに届く前に HTTP 400 `invalid_request` が返ります。クライアントがこれらの値を送信する場合は、高速モードをオフにしてください。サービスレベルの選択をプロバイダーに任せる場合は、プロバイダーアカウントの既定のサービスレベルがルートの料金と一致することを確認してください。
+
 ## モデルの選択 {#model}
 
 - `model` フィールドにエイリアスを指定して送信します。Gemini の場合、エイリアスは URL に含めます：`/v1beta/models/<alias>:generateContent`。

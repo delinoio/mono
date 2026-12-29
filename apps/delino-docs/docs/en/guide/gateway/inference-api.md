@@ -35,6 +35,12 @@ The Gemini methods are `generateContent`, `streamGenerateContent`, `countTokens`
 
 The gateway forwards the request in its native format. Check the provider's documentation to make sure that it supports the operation. The gateway knows the top-level fields of each format and refuses unknown fields, unknown query parameters and duplicate fields with status 400, so a very new provider feature may not work. For the Anthropic operations, it accepts the `beta=true` query parameter.
 
+## Service tiers {#service-tiers}
+
+You can omit `service_tier` or set it to `null` on `/v1/chat/completions`, `/v1/responses` and `/v1/messages`. Chat Completions and Responses also accept `auto`, `default`, `flex` and `on_demand`. Messages also accepts `auto` and `standard_only`. The gateway forwards accepted values unchanged.
+
+The gateway cannot apply a separate rate for a service tier. Other values, including `fast` and `priority`, return HTTP 400 `invalid_request` before the request reaches a provider. Turn off fast mode if your client sends either value. When you leave the choice of tier to the provider, check that the upstream account's default tier matches the route rates.
+
 ## Select the model {#model}
 
 - Send the alias in the `model` field. For Gemini, the alias is in the URL: `/v1beta/models/<alias>:generateContent`.

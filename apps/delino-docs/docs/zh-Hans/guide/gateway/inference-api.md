@@ -35,6 +35,12 @@ Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`�
 
 网关按原生格式转发请求。请查阅提供商的文档，确认其支持相应操作。网关可识别每种格式的顶级字段。如果请求中存在未知字段、未知查询参数或重复字段，网关会拒绝请求并返回状态码 400，因此提供商刚推出的功能可能无法使用。对于 Anthropic 操作，网关接受查询参数 `beta=true`。
 
+## 服务层级 {#service-tiers}
+
+在 `/v1/chat/completions`、`/v1/responses` 和 `/v1/messages` 中，您可以省略 `service_tier`，也可以将其设为 `null`。Chat Completions 和 Responses 还接受 `auto`、`default`、`flex` 和 `on_demand`。Messages 还接受 `auto` 和 `standard_only`。网关会原样转发接受的值。
+
+网关无法针对服务层级应用单独的费率。对于 `fast` 和 `priority` 等其他值，网关会在请求到达提供商之前返回 HTTP 400 `invalid_request`。如果您的客户端发送其中任一值，请关闭快速模式。如果您让提供商选择服务层级，请确认提供商账户的默认层级与路由费率一致。
+
 ## 选择模型 {#model}
 
 - 在 `model` 字段中发送别名。对于 Gemini，别名位于 URL 中：`/v1beta/models/<alias>:generateContent`。
