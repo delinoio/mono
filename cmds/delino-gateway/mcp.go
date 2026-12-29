@@ -103,6 +103,11 @@ func (o options) mcp(ctx context.Context, in io.Reader, out io.Writer) error {
 	// The client learns about a missing login from the first tool call. A server
 	// that stops at the start shows no reason in most clients.
 	err = mcpserver.New(cfg).Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(in), Writer: writeCloser{out}})
+	// Tool errors stay in the protocol. After the session closes, tell the
+	// CLI if a refresh handled a signal so that it can terminate by signal.
+	if interrupted := m.interruptedRefresh(); interrupted != nil {
+		return interrupted
+	}
 	if err != nil && ctx.Err() == nil && !errors.Is(err, io.EOF) {
 		return errors.New("the MCP client ended the session with an error")
 	}
