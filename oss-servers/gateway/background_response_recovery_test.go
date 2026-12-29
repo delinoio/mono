@@ -23,7 +23,7 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 		"lost after retrieval report", "lost after cancellation report", "reports during active stream",
 		"interim create report", "interim retrieval report", "interim cancellation report", "ambiguous retrieval report",
 		"terminal omits output", "terminal omits input", "terminal total differs", "terminal explicit zero", "terminal reported charge",
-		"overlapping incomplete report", "terminal omits reasoning",
+		"overlapping incomplete report", "terminal omits reasoning", "conflicting cache writes", "conflicting cache writes with charge",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
@@ -101,7 +101,17 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 						case "overlapping incomplete report":
 							io.WriteString(w, missingOutput)
 							return
+						case "conflicting cache writes":
+							io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"output_tokens":11,"input_tokens_details":{"cache_write_tokens":0,"cache_creation_input_tokens":6},"total_tokens":18}}`)
+							return
+						case "conflicting cache writes with charge":
+							io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"output_tokens":11,"input_tokens_details":{"cache_write_tokens":0,"cache_creation_input_tokens":6},"total_tokens":18,"cost":"0.000047"}}`)
+							return
 						}
+					}
+					if scenario == "conflicting cache writes" || scenario == "conflicting cache writes with charge" {
+						io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"output_tokens":11,"input_tokens_details":{"cache_write_tokens":6,"cache_creation_input_tokens":6},"total_tokens":18}}`)
+						return
 					}
 					if scenario == "terminal omits reasoning" && finalReport.Load() {
 						io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"output_tokens":11,"output_tokens_details":{"reasoning_tokens":2},"total_tokens":18}}`)
@@ -137,8 +147,11 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 			}
 			alias := func(s *state, price string) error {
 				var detail string
-				if scenario == "terminal omits reasoning" {
+				switch scenario {
+				case "terminal omits reasoning":
 					detail = `,"ReasoningUSD":"0.000003"`
+				case "conflicting cache writes", "conflicting cache writes with charge":
+					detail = `,"CacheWriteUSD":"0.000004"`
 				}
 				_, err := g.configure(s, owner.Actor, owner.Workspace, "alias.set", []byte(fmt.Sprintf(`{"Name":"default","Routes":[{"Provider":"loop","Model":"fixture","Context":100000,"Features":["streaming","images"],"InputUSD":%q,"OutputUSD":"0.000002","ImageUSD":"0.000100"%s}]}`, price, detail)), time.Now())
 				return err
@@ -336,7 +349,7 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 				if read.Code != http.StatusOK {
 					t.Fatalf("report status %d: %s", read.Code, read.Body)
 				}
-			case "terminal omits output", "terminal omits input", "terminal total differs", "terminal omits reasoning":
+			case "terminal omits output", "terminal omits input", "terminal total differs", "terminal omits reasoning", "conflicting cache writes":
 				if scenario != "terminal omits output" {
 					call(http.MethodGet, path, "", "", http.StatusOK)
 				}
@@ -346,14 +359,20 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 					}
 					return nil
 				})
-				if scenario == "terminal omits reasoning" {
+				switch scenario {
+				case "terminal omits reasoning":
 					want = 31
+				case "conflicting cache writes":
+					want = 47
 				}
 				finalReport.Store(true)
 				call(http.MethodGet, path, "", "", http.StatusOK)
-			case "terminal explicit zero", "terminal reported charge":
-				if scenario == "terminal explicit zero" {
+			case "terminal explicit zero", "terminal reported charge", "conflicting cache writes with charge":
+				switch scenario {
+				case "terminal explicit zero":
 					want = 7
+				case "conflicting cache writes with charge":
+					want = 47
 				}
 				call(http.MethodGet, path, "", "", http.StatusOK)
 				finalReport.Store(true)

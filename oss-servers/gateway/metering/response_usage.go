@@ -26,10 +26,10 @@ func ParseResponseReport(body []byte) (Usage, bool) {
 // An explicit provider charge is authoritative and needs no rate-card coverage.
 func CoversResponseUsage(body []byte, usage, estimate Usage, price Price) bool {
 	data := usageFields(usageObject(body))
-	_, input, validInput := responseCount(data, "prompt_tokens", "input_tokens", "promptTokenCount")
-	_, output, validOutput := responseCount(data, "completion_tokens", "output_tokens", "candidatesTokenCount")
-	total, hasTotal, validTotal := responseCount(data, "total_tokens", "totalTokenCount")
-	if !validInput || !validOutput || !validTotal || hasTotal && total != usage.Tokens() {
+	input := responseCount(data["prompt_tokens"], data["input_tokens"], data["promptTokenCount"])
+	output := responseCount(data["completion_tokens"], data["output_tokens"], data["candidatesTokenCount"])
+	total := responseCount(data["total_tokens"], data["totalTokenCount"])
+	if input.inconsistent || output.inconsistent || !total.agreesWith(usage.Tokens()) {
 		return false
 	}
 	tiered := len(price.Tiers) > 0
@@ -37,47 +37,62 @@ func CoversResponseUsage(body []byte, usage, estimate Usage, price Price) bool {
 	cached := fallback(price.CachedUSD, price.InputUSD)
 	write := fallback(price.CacheWriteUSD, price.InputUSD)
 	reasoning := fallback(price.ReasoningUSD, price.OutputUSD)
-	if !input && (tiered || rateMayCharge(price.InputUSD) || rateMayCharge(cached) || rateMayCharge(write)) ||
-		!output && (rateMayCharge(price.OutputUSD) || rateMayCharge(reasoning)) {
+	if !input.present && (tiered || rateMayCharge(price.InputUSD) || rateMayCharge(cached) || rateMayCharge(write)) ||
+		!output.present && (rateMayCharge(price.OutputUSD) || rateMayCharge(reasoning)) {
 		return false
 	}
 
 	inputDetails := data.nested("input_tokens_details")
-	if inputDetails == nil {
-		inputDetails = data.nested("prompt_tokens_details")
-	}
+	promptDetails := data.nested("prompt_tokens_details")
 	outputDetails := data.nested("output_tokens_details")
-	if outputDetails == nil {
-		outputDetails = data.nested("completion_tokens_details")
+	completionDetails := data.nested("completion_tokens_details")
+	cacheReads := responseCount(inputDetails["cached_tokens"], promptDetails["cached_tokens"], data["cache_read_input_tokens"], data["cachedContentTokenCount"])
+	cacheWrites := responseCount(inputDetails["cache_write_tokens"], inputDetails["cache_creation_input_tokens"],
+		promptDetails["cache_write_tokens"], promptDetails["cache_creation_input_tokens"], data["cache_creation_input_tokens"])
+	reasoningTokens := responseCount(outputDetails["reasoning_tokens"], completionDetails["reasoning_tokens"], data["thoughtsTokenCount"])
+	images := responseCount(data["images"], data["image_count"])
+	// The rate-card charge must use the reported quantities. The general
+	// parser can prefer one detail object or clamp a cache-write count.
+	if !cacheReads.agreesWith(usage.Cached) || !cacheWrites.agreesWith(usage.CacheWrite) ||
+		!reasoningTokens.agreesWith(usage.Reasoning) || !images.agreesWith(usage.Images) {
+		return false
 	}
-	cachedReported := inputDetails["cached_tokens"] != nil || data["cache_read_input_tokens"] != nil || data["cachedContentTokenCount"] != nil
-	writesReported := inputDetails["cache_write_tokens"] != nil || inputDetails["cache_creation_input_tokens"] != nil || data["cache_creation_input_tokens"] != nil
-	reasoningReported := outputDetails["reasoning_tokens"] != nil || data["thoughtsTokenCount"] != nil
-	if usage.Input > usage.CacheWrite && !cachedReported && ratesDiffer(cached, price.InputUSD) ||
-		usage.Input > usage.Cached && !writesReported && (ratesDiffer(write, price.InputUSD) || estimate.CacheWrite5m > 0 || estimate.CacheWrite1h > 0) ||
-		usage.Output > 0 && !reasoningReported && ratesDiffer(reasoning, price.OutputUSD) {
+	if usage.Input > usage.CacheWrite && !cacheReads.present && ratesDiffer(cached, price.InputUSD) ||
+		usage.Input > usage.Cached && !cacheWrites.present && (ratesDiffer(write, price.InputUSD) || estimate.CacheWrite5m > 0 || estimate.CacheWrite1h > 0) ||
+		usage.Output > 0 && !reasoningTokens.present && ratesDiffer(reasoning, price.OutputUSD) {
 		return false
 	}
 
-	return (data["images"] != nil || data["image_count"] != nil || estimate.Images == 0 || !rateMayCharge(price.ImageUSD)) &&
+	return (images.present || estimate.Images == 0 || !rateMayCharge(price.ImageUSD)) &&
 		(data["audio_ms"] != nil || estimate.AudioMS == 0 || !rateMayCharge(price.AudioSecondUSD)) &&
 		(data["video_ms"] != nil || estimate.VideoMS == 0 || !rateMayCharge(price.VideoSecondUSD))
 }
 
+type responseQuantity struct {
+	count        int64
+	present      bool
+	inconsistent bool
+}
+
+func (q responseQuantity) agreesWith(count int64) bool {
+	return !q.inconsistent && (!q.present || q.count == count)
+}
+
 // A null quantity differs from an explicit zero. Multiple spellings must agree.
-func responseCount(data object, names ...string) (count int64, present, valid bool) {
-	for _, name := range names {
-		raw, ok := data[name]
-		if !ok {
+func responseCount(fields ...json.RawMessage) responseQuantity {
+	var q responseQuantity
+	for _, raw := range fields {
+		if raw == nil {
 			continue
 		}
 		var n *int64
-		if err := json.Unmarshal(raw, &n); err != nil || n == nil || *n < 0 || present && count != *n {
-			return 0, true, false
+		if err := json.Unmarshal(raw, &n); err != nil || n == nil || *n < 0 || q.present && q.count != *n {
+			q.inconsistent = true
+			break
 		}
-		count, present = *n, true
+		q.count, q.present = *n, true
 	}
-	return count, present, true
+	return q
 }
 
 func rateMayCharge(rate string) bool {

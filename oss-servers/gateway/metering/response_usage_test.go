@@ -34,6 +34,43 @@ func TestBackgroundResponseUsageCoverage(t *testing.T) {
 	}
 }
 
+func TestBackgroundResponseUsageAliases(t *testing.T) {
+	const tokens = `"input_tokens":7,"output_tokens":11,`
+	price := Price{InputUSD: "1", OutputUSD: "2", CacheWriteUSD: "4", ImageUSD: "1"}
+	for _, tc := range []struct {
+		name, fields string
+		covered      bool
+	}{
+		{"standard cache write count", tokens + `"input_tokens_details":{"cache_write_tokens":6}`, true},
+		{"compatible cache write count", tokens + `"prompt_tokens_details":{"cache_creation_input_tokens":6}`, true},
+		{"provider cache write count outside input", `"input_tokens":1,"output_tokens":11,"cache_creation_input_tokens":6,"total_tokens":18`, true},
+		{"equal write aliases", tokens + `"input_tokens_details":{"cache_write_tokens":6,"cache_creation_input_tokens":6},"prompt_tokens_details":{"cache_write_tokens":6}`, true},
+		{"equal explicit zero write aliases", tokens + `"input_tokens_details":{"cache_write_tokens":0,"cache_creation_input_tokens":0}`, true},
+		{"omitted alternative to explicit zero", tokens + `"input_tokens_details":{"cache_write_tokens":0}`, true},
+		{"null alternative to explicit zero", tokens + `"input_tokens_details":{"cache_write_tokens":0,"cache_creation_input_tokens":null}`, false},
+		{"conflicting write aliases", tokens + `"input_tokens_details":{"cache_write_tokens":0,"cache_creation_input_tokens":6}`, false},
+		{"conflicting write detail objects", tokens + `"input_tokens_details":{"cache_write_tokens":0},"prompt_tokens_details":{"cache_creation_input_tokens":6}`, false},
+		{"write count exceeds input", tokens + `"input_tokens_details":{"cache_write_tokens":8}`, false},
+		{"contradictory cached counts", tokens + `"input_tokens_details":{"cache_write_tokens":0,"cached_tokens":0},"cachedContentTokenCount":3`, false},
+		{"equal cached counts", tokens + `"input_tokens_details":{"cache_write_tokens":0,"cached_tokens":3},"cachedContentTokenCount":3`, true},
+		{"contradictory reasoning counts", tokens + `"input_tokens_details":{"cache_write_tokens":0},"output_tokens_details":{"reasoning_tokens":0},"completion_tokens_details":{"reasoning_tokens":4}`, false},
+		{"equal reasoning counts", tokens + `"input_tokens_details":{"cache_write_tokens":0},"output_tokens_details":{"reasoning_tokens":4},"completion_tokens_details":{"reasoning_tokens":4}`, true},
+		{"contradictory image aliases", tokens + `"input_tokens_details":{"cache_write_tokens":0},"images":0,"image_count":1`, false},
+		{"equal image aliases", tokens + `"input_tokens_details":{"cache_write_tokens":0},"images":1,"image_count":1`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"usage":{` + tc.fields + `}}`)
+			usage, ok := ParseResponseReport(body)
+			if !ok {
+				t.Fatal("usage parser rejected the fixture")
+			}
+			if got := CoversResponseUsage(body, usage, Usage{}, price); got != tc.covered {
+				t.Errorf("coverage = %t, want %t", got, tc.covered)
+			}
+		})
+	}
+}
+
 func TestBackgroundResponseChargeWithIncompleteCounts(t *testing.T) {
 	for _, test := range []struct {
 		cost string
