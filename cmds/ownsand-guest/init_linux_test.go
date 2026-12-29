@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +16,167 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/delinoio/mono/cmds/ownsand-guest/guestlisten"
 )
+
+func TestInitRPCPort(t *testing.T) {
+	t.Setenv(envListen, "")
+	if port := initRPCPort(nil); port != guestlisten.DefaultVsockPort {
+		t.Fatalf("default RPC port = %d, want %d", port, guestlisten.DefaultVsockPort)
+	}
+	t.Setenv(envListen, "vsock://:1234")
+	if port := initRPCPort(nil); port != 1234 {
+		t.Fatalf("RPC port from environment = %d, want 1234", port)
+	}
+	if port := initRPCPort([]string{"--clock", "ignore", "--listen=vsock://:2345"}); port != 2345 {
+		t.Fatalf("RPC port from flag = %d, want 2345", port)
+	}
+	for _, args := range [][]string{
+		{"--listen", "tcp://127.0.0.1:0"},
+		{"--listen=unix://@test"},
+		{"--listen=vsock://:0"},
+		{"--version"},
+		{"--unknown"},
+	} {
+		if port := initRPCPort(args); port != 0 {
+			t.Errorf("initRPCPort(%q) = %d, want no init bind", args, port)
+		}
+	}
+}
+
+func TestInitRetainsVsockListeners(t *testing.T) {
+	const (
+		fixture = "OWNSAND_GUEST_TEST_INIT_VSOCK"
+		runFlag = "-test.run=^TestInitRetainsVsockListeners$"
+		served  = "adopted both init listeners"
+	)
+	if spec := os.Getenv(fixture); spec != "" {
+		parts := strings.Split(spec, ",")
+		rpc := parseInitFixturePort(t, parts[0])
+		tunnel := parseInitFixturePort(t, parts[1])
+		if isInitChild() {
+			checkInitChildListeners(t, rpc, tunnel)
+			fmt.Println(served)
+			return
+		}
+		starts := 0
+		superviseInitHelper([]string{runFlag, "-test.v"}, rpc, tunnel, 0, func() bool {
+			if starts > 0 {
+				// The helper has exited, including its copies of both descriptors.
+				requireVsockBindError(t, rpc, unix.EADDRINUSE)
+				requireVsockBindError(t, tunnel, unix.EADDRINUSE)
+			}
+			starts++
+			return starts <= 2
+		})
+		requireVsockBindError(t, rpc, nil)
+		requireVsockBindError(t, tunnel, nil)
+		return
+	}
+
+	rpc := reserveInitFixtureVsock(t)
+	tunnel := reserveInitFixtureVsock(t)
+	rpcPort, tunnelPort := initFixtureVsockPort(t, rpc), initFixtureVsockPort(t, tunnel)
+	rpc.Close()
+	tunnel.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, selfExecutable, runFlag, "-test.v")
+	cmd.Env = append(os.Environ(), fixture+"="+fmt.Sprintf("%d,%d", rpcPort, tunnelPort))
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.Count(string(out), served) != 2 {
+		t.Fatalf("supervisor fixture did not start both children successfully: %v\n%s", err, out)
+	}
+}
+
+func TestStandaloneGuestBindsVsock(t *testing.T) {
+	t.Setenv(envInitChild, "")
+	probe := reserveInitFixtureVsock(t)
+	port := initFixtureVsockPort(t, probe)
+	probe.Close()
+
+	l, err := listenGuest(fmt.Sprintf("vsock://:%d", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	requireVsockBindError(t, port, unix.EADDRINUSE)
+}
+
+func parseInitFixturePort(t *testing.T, port string) uint32 {
+	t.Helper()
+	value, err := strconv.ParseUint(port, 10, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return uint32(value)
+}
+
+func reserveInitFixtureVsock(t *testing.T) *os.File {
+	t.Helper()
+	file, err := guestlisten.ListenVsockFile(unix.VMADDR_PORT_ANY)
+	switch {
+	case errors.Is(err, unix.EAFNOSUPPORT), errors.Is(err, unix.ENODEV),
+		errors.Is(err, unix.EPROTONOSUPPORT), errors.Is(err, unix.EPERM), errors.Is(err, unix.EACCES):
+		t.Skipf("native vsock unavailable: %v", err)
+	case err != nil:
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { file.Close() })
+	return file
+}
+
+func initFixtureVsockPort(t *testing.T, file *os.File) uint32 {
+	t.Helper()
+	addr, err := unix.Getsockname(int(file.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return addr.(*unix.SockaddrVM).Port
+}
+
+func requireVsockBindError(t *testing.T, port uint32, want error) {
+	t.Helper()
+	file, err := guestlisten.ListenVsockFile(port)
+	if file != nil {
+		file.Close()
+	}
+	if !errors.Is(err, want) {
+		t.Fatalf("bind port %d returned %v, want %v", port, err, want)
+	}
+}
+
+func checkInitChildListeners(t *testing.T, rpcPort, tunnelPort uint32) {
+	t.Helper()
+	if os.Getenv(envInitChild) != initChildWithTunnel {
+		t.Fatal("child was started without the inherited tunnel marker")
+	}
+	rpc, err := listenGuest(fmt.Sprintf("vsock://:%d", rpcPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rpc.Close()
+	tunnel, err := guestlisten.InheritVsock(initTunnelFD, tunnelPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tunnel.Close()
+
+	out, err := exec.Command("ls", "-l", "/proc/self/fd").CombinedOutput()
+	if err != nil {
+		t.Fatalf("list child descriptors: %v\n%s", err, out)
+	}
+	for _, fd := range []int{initRPCFD, initTunnelFD} {
+		target, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", fd))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(out), target) {
+			t.Errorf("exec inherited the listener at fd %d (%s):\n%s", fd, target, out)
+		}
+	}
+}
 
 func TestDefaultLinuxGuestHome(t *testing.T) {
 	for _, tc := range []struct {
@@ -206,7 +367,7 @@ func runInitSupervisorFixture(t *testing.T, dir string) {
 		t.Fatalf("move the running executable: %v", err)
 	}
 	for i := 0; i < 2; i++ {
-		cmd := initChildCommand([]string{"-test.run=^TestInitChildCommandSurvivesExecutableMove$", "-test.v"})
+		cmd := initChildCommand([]string{"-test.run=^TestInitChildCommandSurvivesExecutableMove$", "-test.v"}, nil, nil)
 		if err := cmd.Run(); err != nil {
 			t.Fatalf("start %d after the move: %v", i, err)
 		}

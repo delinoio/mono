@@ -78,13 +78,11 @@ func createCloexec(create func() (int, error), mark func(int) error) (int, error
 	return fd, nil
 }
 
-// listenVsock listens on port. Port vsockPortAny asks the kernel to choose a
-// free port; the listener's Addr then reports the chosen port. Parse never
-// produces vsockPortAny, so only tests reach that path.
-func listenVsock(port uint32) (net.Listener, error) {
+// bindVsock creates a non-blocking, close-on-exec listener socket.
+func bindVsock(port uint32) (int, error) {
 	fd, err := socketCloexec()
 	if err != nil {
-		return nil, fmt.Errorf("guestlisten: vsock socket: %w", err)
+		return -1, fmt.Errorf("guestlisten: vsock socket: %w", err)
 	}
 	// The listener must stay non-blocking: acceptNonblock holds
 	// syscall.ForkLock for reading around each accept on macOS, and a
@@ -92,15 +90,26 @@ func listenVsock(port uint32) (net.Listener, error) {
 	// os/exec start in the process.
 	if err := unix.SetNonblock(fd, true); err != nil {
 		unix.Close(fd)
-		return nil, fmt.Errorf("guestlisten: vsock nonblock: %w", err)
+		return -1, fmt.Errorf("guestlisten: vsock nonblock: %w", err)
 	}
 	if err := unix.Bind(fd, &unix.SockaddrVM{CID: unix.VMADDR_CID_ANY, Port: port}); err != nil {
 		unix.Close(fd)
-		return nil, fmt.Errorf("guestlisten: vsock bind port %d: %w", port, err)
+		return -1, fmt.Errorf("guestlisten: vsock bind port %d: %w", port, err)
 	}
 	if err := unix.Listen(fd, 128); err != nil {
 		unix.Close(fd)
-		return nil, fmt.Errorf("guestlisten: vsock listen: %w", err)
+		return -1, fmt.Errorf("guestlisten: vsock listen: %w", err)
+	}
+	return fd, nil
+}
+
+// listenVsock listens on port. Port vsockPortAny asks the kernel to choose a
+// free port; the listener's Addr then reports the chosen port. Parse never
+// produces vsockPortAny, so only tests reach that path.
+func listenVsock(port uint32) (net.Listener, error) {
+	fd, err := bindVsock(port)
+	if err != nil {
+		return nil, err
 	}
 	if port == vsockPortAny {
 		bound, err := unix.Getsockname(fd)
@@ -115,6 +124,11 @@ func listenVsock(port uint32) (net.Listener, error) {
 		}
 		port = vm.Port
 	}
+	return newVsockListener(fd, port)
+}
+
+// newVsockListener takes ownership of a non-blocking, close-on-exec fd.
+func newVsockListener(fd int, port uint32) (net.Listener, error) {
 	f := os.NewFile(uintptr(fd), "vsock-listener")
 	raw, err := f.SyscallConn()
 	if err != nil {

@@ -479,7 +479,7 @@ type setupRecorder struct {
 	tap          *fakeTap
 	listener     *fakeListener
 	listenCalls  int
-	listenAddr   string
+	listenPort   uint32
 	resolverPath string
 	resolverData string
 }
@@ -494,9 +494,9 @@ func (r *setupRecorder) deps() tunnelDeps {
 			r.resolverPath, r.resolverData = path, string(data)
 			return nil
 		},
-		listen: func(address string) (net.Listener, error) {
+		listen: func(port uint32) (net.Listener, error) {
 			r.listenCalls++
-			r.listenAddr = address
+			r.listenPort = port
 			return r.listener, nil
 		},
 	}
@@ -544,7 +544,7 @@ func TestTunnelSetupListenFailureClosesTapAndKeepsResolver(t *testing.T) {
 	rec := newSetupRecorder()
 	deps := rec.deps()
 	listenErr := errors.New("vsock unavailable")
-	deps.listen = func(string) (net.Listener, error) { return nil, listenErr }
+	deps.listen = func(uint32) (net.Listener, error) { return nil, listenErr }
 	resolverWrites := 0
 	deps.writeResolver = func(string, []byte) error { resolverWrites++; return nil }
 
@@ -576,8 +576,8 @@ func TestTunnelSetupWritesGatewayAndStartsRelay(t *testing.T) {
 	if rec.resolverPath != "/etc/resolv.conf" || rec.resolverData != "nameserver 172.30.0.5\n" {
 		t.Errorf("resolver %q: %q", rec.resolverPath, rec.resolverData)
 	}
-	if rec.listenCalls != 1 || rec.listenAddr != "vsock://:1025" {
-		t.Errorf("listen calls %d address %q", rec.listenCalls, rec.listenAddr)
+	if rec.listenCalls != 1 || rec.listenPort != 1025 {
+		t.Errorf("listen calls %d port %d", rec.listenCalls, rec.listenPort)
 	}
 	if rec.tap.isClosed() {
 		t.Error("the TAP device closed on a successful setup")

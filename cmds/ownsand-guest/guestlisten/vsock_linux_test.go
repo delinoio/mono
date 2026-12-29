@@ -3,9 +3,12 @@
 package guestlisten
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -145,6 +148,106 @@ func TestVsockLoopbackPeerIsRejected(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("timeout waiting for Accept to end after Close")
+	}
+}
+
+func TestInheritedVsockPeerAdmissionAcrossRestart(t *testing.T) {
+	const (
+		fixture = "OWNSAND_GUEST_TEST_INHERITED_VSOCK"
+		reply   = "ready"
+	)
+	if mode := os.Getenv(fixture); mode != "" {
+		addr, err := unix.Getsockname(3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, err := InheritVsock(3, addr.(*unix.SockaddrVM).Port)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		if mode == "host-only" {
+			var cid uint32
+			ReportRejectedPeers(l, func(peerCID uint32) {
+				cid = peerCID
+				l.Close()
+			})
+			conn, err := l.Accept()
+			if conn != nil {
+				conn.Close()
+			}
+			if err == nil || cid != unix.VMADDR_CID_LOCAL {
+				t.Fatalf("production admission returned %v, rejected CID %d", err, cid)
+			}
+			return
+		}
+		admit := admitVsockPeer
+		admitVsockPeer = func(cid uint32) bool { return cid == unix.VMADDR_CID_LOCAL }
+		t.Cleanup(func() { admitVsockPeer = admit })
+		conn, err := l.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if _, err := io.WriteString(conn, reply); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+
+	requireVsockLoopback(t)
+	file, err := ListenVsockFile(vsockPortAny)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	address, err := unix.Getsockname(int(file.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := address.(*unix.SockaddrVM).Port
+	for _, mode := range []string{"host-only", "loopback"} {
+		t.Run(mode, func(t *testing.T) {
+			// Queue the connection before the helper starts, including during
+			// the interval after the first helper has exited.
+			fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unix.Close(fd)
+			timeout := unix.NsecToTimeval((5 * time.Second).Nanoseconds())
+			if err := unix.SetsockoptTimeval(fd, unix.AF_VSOCK, unix.SO_VM_SOCKETS_CONNECT_TIMEOUT, &timeout); err != nil {
+				t.Fatal(err)
+			}
+			if err := unix.Connect(fd, &unix.SockaddrVM{CID: unix.VMADDR_CID_LOCAL, Port: port}); err != nil {
+				t.Fatalf("connect while the helper is down: %v", err)
+			}
+
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "/proc/self/exe", "-test.run=^TestInheritedVsockPeerAdmissionAcrossRestart$", "-test.v")
+			cmd.Env = append(os.Environ(), fixture+"="+mode)
+			cmd.ExtraFiles = []*os.File{file}
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("helper fixture failed on port %d: %v\n%s", port, err, out)
+			}
+			if mode == "loopback" {
+				if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &timeout); err != nil {
+					t.Fatal(err)
+				}
+				data := make([]byte, len(reply))
+				for n := 0; n < len(data); {
+					count, err := unix.Read(fd, data[n:])
+					if count <= 0 || err != nil {
+						t.Fatalf("read helper reply at offset %d: %d, %v", n, count, err)
+					}
+					n += count
+				}
+				if string(data) != reply {
+					t.Fatalf("helper reply = %q, want %q", data, reply)
+				}
+			}
+		})
 	}
 }
 

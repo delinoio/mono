@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -13,11 +15,21 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/delinoio/mono/cmds/ownsand-guest/guestlisten"
 )
 
 // envInitChild marks the guest helper process that the init process
 // started.
 const envInitChild = "OWNSAND_GUEST_INIT_CHILD"
+
+const initChildWithTunnel = "tunnel"
+
+// ExtraFiles maps its entries to descriptors starting at 3.
+const (
+	initRPCFD = 3 + iota
+	initTunnelFD
+)
 
 // isInit reports whether the helper runs as PID 1 of a Linux guest (the
 // Linux base image boots it as /sbin/init).
@@ -77,14 +89,75 @@ func runInit(args []string) int {
 		os.Setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
 	}
 	os.Setenv("HOME", defaultLinuxGuestHome(os.Getenv("HOME")))
+	tunnel, err := readTunnelSpec(os.ReadFile)
+	if err != nil {
+		slog.Error("network tunnel failed", "error", err)
+	}
+	superviseInitHelper(args, initRPCPort(args), tunnel.port, initRestartDelay, func() bool { return true })
+	return 0
+}
+
+// initRPCPort uses the same flag and environment precedence as the helper.
+// A zero result leaves argument diagnostics and non-vsock binds to the child.
+func initRPCPort(args []string) uint32 {
+	fs, opts := guestFlags()
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args); err != nil || opts.showVersion {
+		return 0
+	}
+	spec, err := guestlisten.Parse(opts.listen)
+	if err != nil || spec.Scheme != guestlisten.SchemeVsock {
+		return 0
+	}
+	return spec.Port
+}
+
+// superviseInitHelper holds successful binds across helper starts and exits.
+// A failed RPC bind prevents starting a helper. A failed tunnel bind allows a
+// helper to serve RPC, and init retries the tunnel bind at the next start.
+func superviseInitHelper(args []string, rpcPort, tunnelPort uint32, delay time.Duration, again func() bool) {
+	var rpc, tunnel *os.File
+	defer func() {
+		for _, file := range []*os.File{rpc, tunnel} {
+			if file != nil {
+				file.Close()
+			}
+		}
+	}()
 	superviseHelper(func() (*os.Process, error) {
-		cmd := initChildCommand(args)
+		if rpcPort != 0 && rpc == nil {
+			var err error
+			rpc, err = guestlisten.ListenVsockFile(rpcPort)
+			if err != nil {
+				return nil, fmt.Errorf("listen for RPC: %w", err)
+			}
+		}
+		if tunnelPort != 0 && tunnel == nil {
+			var err error
+			tunnel, err = guestlisten.ListenVsockFile(tunnelPort)
+			if err != nil {
+				slog.Error("network tunnel failed", "error", fmt.Errorf("tunnel: listen: %w", err))
+			}
+		}
+		cmd := initChildCommand(args, rpc, tunnel)
 		if err := cmd.Start(); err != nil {
 			return nil, err
 		}
 		return cmd.Process, nil
-	}, initRestartDelay, func() bool { return true })
-	return 0
+	}, delay, again)
+}
+
+func listenGuest(address string) (net.Listener, error) {
+	if isInitChild() {
+		spec, err := guestlisten.Parse(address)
+		if err != nil {
+			return nil, err
+		}
+		if spec.Scheme == guestlisten.SchemeVsock {
+			return guestlisten.InheritVsock(initRPCFD, spec.Port)
+		}
+	}
+	return guestlisten.Listen(address)
 }
 
 // initRestartDelay is the pause before the init process starts the helper
@@ -159,12 +232,21 @@ const selfExecutable = "/proc/self/exe"
 // launches the helper through selfExecutable and not through the path that
 // os.Executable resolved once, because that path can be stale when the
 // restart loop runs again.
-func initChildCommand(args []string) *exec.Cmd {
+func initChildCommand(args []string, rpc, tunnel *os.File) *exec.Cmd {
 	cmd := exec.Command(selfExecutable, args...)
 	if len(os.Args) > 0 {
 		cmd.Args[0] = os.Args[0]
 	}
-	cmd.Env = append(os.Environ(), envInitChild+"=1")
+	mode := "1"
+	if tunnel != nil {
+		mode = initChildWithTunnel
+		// A nil RPC entry keeps the tunnel at initTunnelFD even when RPC
+		// uses a non-vsock test listener.
+		cmd.ExtraFiles = []*os.File{rpc, tunnel}
+	} else if rpc != nil {
+		cmd.ExtraFiles = []*os.File{rpc}
+	}
+	cmd.Env = append(os.Environ(), envInitChild+"="+mode)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd
 }

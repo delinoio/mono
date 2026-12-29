@@ -82,7 +82,7 @@ type tunnelDeps struct {
 	openTap            func(name string) (io.ReadWriteCloser, error)
 	configureInterface func(name string, addr netip.Prefix, gateway netip.Addr) error
 	writeResolver      func(path string, data []byte) error
-	listen             func(address string) (net.Listener, error)
+	listen             func(port uint32) (net.Listener, error)
 }
 
 // systemTunnelDeps returns the operations that act on the real system.
@@ -102,8 +102,16 @@ func systemTunnelDeps() tunnelDeps {
 		writeResolver: func(path string, data []byte) error {
 			return os.WriteFile(path, data, 0o644)
 		},
-		listen: guestlisten.Listen,
 	}
+}
+
+func readTunnelSpec(readFile func(string) ([]byte, error)) (tunnelSpec, error) {
+	cmdline, err := readFile(cmdlinePath)
+	if err != nil {
+		return tunnelSpec{}, fmt.Errorf("tunnel: read %s: %w", cmdlinePath, err)
+	}
+	spec, _, err := parseTunnelSpec(string(cmdline))
+	return spec, err
 }
 
 // startTunnel starts the network tunnel when the kernel command line asks
@@ -116,19 +124,31 @@ func systemTunnelDeps() tunnelDeps {
 // failed read of the command line or a failed write of the resolver
 // configuration, is returned as an error and leaves no tunnel running.
 func startTunnel(logger *slog.Logger) (<-chan error, error) {
-	return startTunnelFromCmdline(systemTunnelDeps(), logger)
+	if os.Getenv(envInitChild) != initChildWithTunnel {
+		return nil, nil
+	}
+	fd := initTunnelFD
+	defer func() {
+		// Setup can fail before it hands the descriptor to the listener.
+		if fd >= 0 {
+			unix.Close(fd)
+		}
+	}()
+	deps := systemTunnelDeps()
+	deps.listen = func(port uint32) (net.Listener, error) {
+		l, err := guestlisten.InheritVsock(fd, port)
+		fd = -1
+		return l, err
+	}
+	return startTunnelFromCmdline(deps, logger)
 }
 
 // startTunnelFromCmdline is startTunnel with the given operations. A failed
 // read is an error, because the command line can ask for a tunnel. A command
 // line without tunnelParam returns neither a channel nor an error.
 func startTunnelFromCmdline(deps tunnelDeps, logger *slog.Logger) (<-chan error, error) {
-	cmdline, err := deps.readFile(cmdlinePath)
-	if err != nil {
-		return nil, fmt.Errorf("tunnel: read %s: %w", cmdlinePath, err)
-	}
-	spec, ok, err := parseTunnelSpec(string(cmdline))
-	if !ok || err != nil {
+	spec, err := readTunnelSpec(deps.readFile)
+	if err != nil || spec.port == 0 {
 		return nil, err
 	}
 	return startTunnelWith(spec, deps, logger)
@@ -148,7 +168,7 @@ func startTunnelWith(spec tunnelSpec, deps tunnelDeps, logger *slog.Logger) (<-c
 		tapFile.Close()
 		return nil, fmt.Errorf("tunnel: configure %s: %w", tunnelInterface, err)
 	}
-	l, err := deps.listen(fmt.Sprintf("vsock://:%d", spec.port))
+	l, err := deps.listen(spec.port)
 	if err != nil {
 		tapFile.Close()
 		return nil, fmt.Errorf("tunnel: listen: %w", err)
