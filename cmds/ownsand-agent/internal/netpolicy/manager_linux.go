@@ -293,21 +293,28 @@ func runCommand(cmd *exec.Cmd) error {
 // ipRouteDump runs `ip -4 -o route show table all` and returns its output.
 // Tests replace it so that the route source runs without the `ip` command.
 var ipRouteDump = func(ctx context.Context) ([]byte, error) {
-	cmd := hostCommand(ctx, "ip", "-4", "-o", "route", "show", "table", "all")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("netpolicy: ip -4 -o route show table all: %w: %s", err, strings.TrimSpace(stderr.String()))
+	return ipDump(ctx, "route", "show", "table", "all")
+}
+
+func ipRuleDump(ctx context.Context) ([]byte, error) {
+	return ipDump(ctx, "rule", "show")
+}
+
+func ipDump(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := hostCommand(ctx, "ip", append([]string{"-4", "-o"}, args...)...)
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	if err := runCommand(cmd); err != nil {
+		return nil, err
 	}
 	return stdout.Bytes(), nil
 }
 
-// HostRoutes reads the IPv4 and IPv6 routes and the interface prefixes of
-// the host, without the agent's own tap devices. The IPv4 routes come from
-// `ip -4 -o route show table all`, so routes of the policy routing tables
-// count like routes of the main table; /proc/net/route lists only the main
-// table. A failed route dump is an error: the caller keeps the rules it
-// applied last and reports the failure.
+// HostRoutes reads the IPv4 and IPv6 routes and the host prefixes. The host
+// prefixes include interface prefixes, excluding the agent's tap devices,
+// and destinations selected by IPv4 routing rules that use a table's default
+// route. A failed dump is an error: the caller keeps the rules it applied
+// last and reports the failure.
 func HostRoutes() ([]Route, []netip.Prefix, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
 	defer cancel()
@@ -321,6 +328,8 @@ func HostRoutes() ([]Route, []netip.Prefix, error) {
 type hostRouteReaders struct {
 	// ipv4Dump returns the output of `ip -4 -o route show table all`.
 	ipv4Dump func(context.Context) ([]byte, error)
+	// ipv4RuleDump returns the output of `ip -4 -o rule show`.
+	ipv4RuleDump func(context.Context) ([]byte, error)
 	// ipv6Routes opens the /proc/net/ipv6_route table. An error that matches
 	// os.ErrNotExist means the host has no IPv6 routing table.
 	ipv6Routes func() (io.ReadCloser, error)
@@ -332,7 +341,8 @@ type hostRouteReaders struct {
 func hostRoutes(ctx context.Context) ([]Route, []netip.Prefix, error) {
 	return collectHostRoutes(ctx, hostRouteReaders{
 		// Call through the variable on every read: tests replace ipRouteDump.
-		ipv4Dump: func(ctx context.Context) ([]byte, error) { return ipRouteDump(ctx) },
+		ipv4Dump:     func(ctx context.Context) ([]byte, error) { return ipRouteDump(ctx) },
+		ipv4RuleDump: ipRuleDump,
 		ipv6Routes: func() (io.ReadCloser, error) {
 			return os.Open("/proc/net/ipv6_route")
 		},
@@ -342,9 +352,9 @@ func hostRoutes(ctx context.Context) ([]Route, []netip.Prefix, error) {
 	})
 }
 
-// collectHostRoutes combines the IPv4 routes of every table, the IPv6 routes
-// and the interface prefixes. A missing IPv6 route table is tolerated; any
-// other read or parse failure is returned.
+// collectHostRoutes reads routes of every IPv4 table and the IPv6 routes,
+// together with the interface and policy routing prefixes. A missing IPv6
+// route table is tolerated. Other read or parse failures are returned.
 func collectHostRoutes(ctx context.Context, readers hostRouteReaders) ([]Route, []netip.Prefix, error) {
 	dump, err := readers.ipv4Dump(ctx)
 	if err != nil {
@@ -354,6 +364,15 @@ func collectHostRoutes(ctx context.Context, readers hostRouteReaders) ([]Route, 
 	if err != nil {
 		return nil, nil, err
 	}
+	ruleDump, err := readers.ipv4RuleDump(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	lookups, err := parseIPRuleShow(bytes.NewReader(ruleDump))
+	if err != nil {
+		return nil, nil, err
+	}
+	policyPrefixes := policyRoutePrefixes(routes, lookups)
 	f, err := readers.ipv6Routes()
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -371,7 +390,7 @@ func collectHostRoutes(ctx context.Context, readers hostRouteReaders) ([]Route, 
 	if err != nil {
 		return nil, nil, err
 	}
-	return routes, onLink, nil
+	return routes, append(onLink, policyPrefixes...), nil
 }
 
 // Refresh recomputes the ruleset from the host routes and the current DNS
@@ -421,7 +440,7 @@ func (m *Manager) refreshPolicy(ctx context.Context, mode refreshMode) error {
 	}
 	cleanups := m.cleanups
 	m.mu.Unlock()
-	routes, onLink, routeErr := m.hostRoutes(ctx)
+	routes, prefixes, routeErr := m.hostRoutes(ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.cleanups != cleanups {
@@ -453,7 +472,7 @@ func (m *Manager) refreshPolicy(ctx context.Context, mode refreshMode) error {
 			return err
 		}
 	}
-	v4, v6 := Blocked(routes, onLink)
+	v4, v6 := Blocked(routes, prefixes)
 	assignments := make([]TapGateway, 0, len(m.gateways))
 	for _, g := range m.gateways {
 		assignments = append(assignments, g)

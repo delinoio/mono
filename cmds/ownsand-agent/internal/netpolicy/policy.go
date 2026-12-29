@@ -88,8 +88,8 @@ func halfDefaults(routes []Route) map[Route]bool {
 
 // Blocked returns the sorted, deduplicated IPv4 and IPv6 prefixes that
 // guests must not reach, given the host routes (including on-link routes)
-// and the prefixes of the host interface addresses.
-func Blocked(routes []Route, onLink []netip.Prefix) (v4, v6 []netip.Prefix) {
+// and the host prefixes from interface addresses and policy routing rules.
+func Blocked(routes []Route, hostPrefixes []netip.Prefix) (v4, v6 []netip.Prefix) {
 	set4 := map[netip.Prefix]bool{}
 	set6 := map[netip.Prefix]bool{}
 	add := func(p netip.Prefix) {
@@ -113,7 +113,7 @@ func Blocked(routes []Route, onLink []netip.Prefix) (v4, v6 []netip.Prefix) {
 		}
 		add(r.Prefix)
 	}
-	for _, p := range onLink {
+	for _, p := range hostPrefixes {
 		if p.IsValid() && p.Bits() > 0 {
 			add(p)
 		}

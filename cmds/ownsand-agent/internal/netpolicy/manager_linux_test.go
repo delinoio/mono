@@ -1219,6 +1219,7 @@ func useIPRouteDump(t *testing.T, dump func(context.Context) ([]byte, error)) {
 func emptyHostRouteReaders(dump string) hostRouteReaders {
 	return hostRouteReaders{
 		ipv4Dump:          func(context.Context) ([]byte, error) { return []byte(dump), nil },
+		ipv4RuleDump:      func(context.Context) ([]byte, error) { return nil, nil },
 		ipv6Routes:        func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("")), nil },
 		interfacePrefixes: func() ([]netip.Prefix, error) { return nil, nil },
 	}
@@ -1411,6 +1412,83 @@ func TestRefreshKeepsRulesWhenRouteDumpFails(t *testing.T) {
 			t.Fatal("no error log for the failed refresh")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestRefreshKeepsRulesWhenIPRuleDumpFails(t *testing.T) {
+	m, h := newFakeManager(t)
+	applied, _ := useRealRefresh(m)
+	m.hostRoutes = func(ctx context.Context) ([]Route, []netip.Prefix, error) {
+		readers := emptyHostRouteReaders("")
+		readers.ipv4Dump = ipRouteDump
+		readers.ipv4RuleDump = ipRuleDump
+		return collectHostRoutes(ctx, readers)
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	ruleDump := filepath.Join(dir, "rules")
+	t.Setenv("TEST_RULE_DUMP", ruleDump)
+	writeRefreshShim(t, dir, "ip", `
+case "$*" in
+  "-4 -o route show table all") printf '%s\n' 'default dev tunnel0 table 100' ;;
+  "-4 -o rule show")
+    if [ ! -f "$TEST_RULE_DUMP" ]; then
+      echo 'rule inventory unavailable' >&2
+      exit 1
+    fi
+    /bin/cat "$TEST_RULE_DUMP" ;;
+  *) exit 2 ;;
+esac
+`)
+	if err := os.WriteFile(ruleDump, []byte("100: from all to 198.51.100.0/24 lookup 100\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	before := m.rules
+	for _, prefix := range []string{"198.51.100.0/24", "::ffff:198.51.100.0/120", "64:ff9b::c633:6400/120"} {
+		if !strings.Contains(before, prefix) {
+			t.Errorf("initial rules lack %s", prefix)
+		}
+	}
+	if err := os.WriteFile(ruleDump, []byte("100: from all to invalid lookup 100\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Refresh(); err == nil || !strings.Contains(err.Error(), "ip rule") {
+		t.Fatalf("Refresh error = %v, want a rule parse error", err)
+	}
+	if err := os.Remove(ruleDump); err != nil {
+		t.Fatal(err)
+	}
+	m.interval = time.Millisecond
+	m.refresh = m.refreshPolicy
+	m.attached["s"] = &attachment{}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	go func() {
+		m.Run(ctx)
+		close(done)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		logs := h.log()
+		if strings.Contains(logs, "network policy refresh failed") && strings.Contains(logs, "rule inventory unavailable") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no rule dump diagnostic in the refresh log: %s", logs)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	<-done
+	if len(applied()) != 1 || m.rules != before {
+		t.Fatal("a failed rule dump changed the applied rules")
 	}
 }
 
