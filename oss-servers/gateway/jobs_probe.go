@@ -14,6 +14,8 @@ import (
 	"github.com/delinoio/mono/oss-servers/gateway/secrets"
 )
 
+const healthProbeTimeout = 10 * time.Second
+
 type healthProbe struct {
 	candidate routing.Candidate
 	epoch     uint64
@@ -104,13 +106,13 @@ func (g *gateway) probe(ctx context.Context) error {
 	if err != nil || !due {
 		return err
 	}
-	call, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
 	c := p.candidate
 	var key string
 	var refreshErr error
 	if c.Key != "" {
-		key, refreshErr = secrets.Resolve(call, g.key, c.Namespace, c.Key, p.provider.BaseURL, p.key.Value)
+		lookup, cancel := context.WithTimeout(ctx, healthProbeTimeout)
+		key, refreshErr = secrets.Resolve(lookup, g.key, c.Namespace, c.Key, p.provider.BaseURL, p.key.Value)
+		cancel()
 	}
 	started := time.Now()
 	var outcome routing.Outcome
@@ -126,7 +128,9 @@ func (g *gateway) probe(ctx context.Context) error {
 			return err
 		}
 		started = time.Now()
+		call, cancel := context.WithTimeout(ctx, healthProbeTimeout)
 		outcome, header = p.check(call, key)
+		cancel()
 	}
 	elapsed := time.Since(started)
 	return g.db.Update(ctx, func(s *state) error {
