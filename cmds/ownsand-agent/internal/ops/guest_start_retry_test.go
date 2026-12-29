@@ -151,3 +151,39 @@ func TestExecStopsSendingTheStartRequestAfterTheGuestDeduplicationWindow(t *test
 		t.Fatalf("the guest saw %d streams after the failure, want %d", got, sent)
 	}
 }
+
+func TestExecStartRetryWindowExpiresWhilePaused(t *testing.T) {
+	guest := &silentFirstStreamGuest{silentStreams: 1 << 30}
+	e := newEnvWith(t, envOptions{frozenClock: true, wrap: func(m *sandboxes.Manager) ops.Sandboxes {
+		return &faultySandboxes{Manager: m, wrap: func(guestclient.Dialer) guestclient.Dialer {
+			return serveScriptedGuest(t, guest)
+		}}
+	}})
+	ctx, cancel := context.WithTimeout(t.Context(), waitBound)
+	defer cancel()
+	req := e.execReq("/bin/sh", "-c", ":")
+	done, response := startExecRecordRequest(ctx, e, req)
+	if !waitUntil(waitBound, func() bool { return len(guest.firstFrames()) > 0 }) {
+		t.Fatal("the guest did not receive the first start request")
+	}
+	if _, err := e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: e.sandbox}); err != nil {
+		t.Fatal(err)
+	}
+	atPause := len(guest.firstFrames())
+	e.clk.Advance(10 * time.Minute)
+
+	select {
+	case out := <-done:
+		if failed := last(response.frames).GetExecEvent().GetFailed(); !out.Finished || failed == nil {
+			t.Fatalf("paused exec did not report the start failure: %+v %v", out, response.frames)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the exec did not end while paused after the retry window")
+	}
+	if !e.d.ExecEnded(req.GetExecId()) {
+		t.Fatal("start failure did not end the exec")
+	}
+	if got := len(guest.firstFrames()); got != atPause {
+		t.Fatalf("the guest saw %d start requests while paused", got-atPause)
+	}
+}

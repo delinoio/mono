@@ -444,15 +444,15 @@ func (d *Dispatcher) forwardExec(ctx context.Context, op *execOp, req *ownsandv1
 	logger := d.logger.With("exec_id", req.GetExecId(), "sandbox_id", op.sandboxID)
 	var firstAttempt time.Time
 	for attempt := 0; ; attempt++ {
-		if op.log.Final() != nil || ctx.Err() != nil {
-			return
-		}
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(time.Second):
 			}
+		}
+		if op.log.Final() != nil || ctx.Err() != nil {
+			return
 		}
 		registered := op.guestRegistered.Load()
 		var guest *guestclient.Client
@@ -467,7 +467,7 @@ func (d *Dispatcher) forwardExec(ctx context.Context, op *execOp, req *ownsandv1
 			guest, ok = d.sb.GuestForExecStart(op.sandboxID, markStarted)
 			if ok && firstAttempt.IsZero() {
 				firstAttempt = d.now()
-			} else if ok && d.now().Sub(firstAttempt) >= execStartRetryWindow {
+			} else if !firstAttempt.IsZero() && d.now().Sub(firstAttempt) >= execStartRetryWindow {
 				logger.Warn("guest never showed the exec; ending it instead of sending the start request after the helper may have forgotten it", "attempt", attempt, "window", execStartRetryWindow)
 				d.sb.Touch(op.sandboxID)
 				op.log.Finish(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Failed{Failed: &ownsandv1.ExecFailed{
