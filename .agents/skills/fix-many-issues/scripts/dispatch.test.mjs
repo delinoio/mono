@@ -1857,3 +1857,32 @@ test("pr reads multiple URLs in one call while keeping single-URL object output"
     ],
   );
 });
+
+test("active returns compact unfinished assignments without timelines", async (t) => {
+  const { dir, plan, record } = await setup(t);
+  const [a, b] = (await plan([machine("a", 2)], [issue("A"), issue("B")]))
+    .launch;
+  const runA = await record(a, "running", { taskId: "tA", threadId: "wA" });
+  const runB = await record(b, "running", { taskId: "tB", threadId: "wB" });
+  await record(runA, "waiting", {
+    note: "ci",
+    prs: [{ url: "https://github.com/delinoio/mono/pull/1", head: "sha1" }],
+  });
+  await record(runB, "done", { outcome: "already-fixed", note: "landed" });
+  const list = await main(["active", dir]);
+  assert.deepEqual(list, [
+    {
+      key: "issue:A",
+      version: 3,
+      state: "waiting",
+      owner: "a",
+      tier: "standard",
+      profile: "luna",
+      taskId: "tA",
+      threadId: "wA",
+      prs: [{ url: "https://github.com/delinoio/mono/pull/1", head: "sha1" }],
+      note: "ci",
+    },
+  ]);
+  assert.equal("timeline" in list[0], false);
+});

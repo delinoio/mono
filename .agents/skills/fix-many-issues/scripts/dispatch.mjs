@@ -1349,6 +1349,30 @@ function prStatus(jobs, url) {
   };
 }
 
+function activeJobs(jobs) {
+  return Object.values(jobs)
+    .filter((job) => !finished(job))
+    .map((job) => ({
+      key: job.key,
+      version: job.version,
+      state: job.state,
+      owner: job.owner,
+      tier: job.tier,
+      profile: job.profile,
+      ...(job.taskId && { taskId: job.taskId }),
+      ...(job.threadId && { threadId: job.threadId }),
+      ...(job.prs?.length && {
+        prs: job.prs.map((pr) => ({
+          url: pr.url,
+          head: pr.head,
+          ...(pr.hold && { hold: pr.hold }),
+          ...(job.repairs?.[pr.url] && { repairRounds: job.repairs[pr.url] }),
+        })),
+      }),
+      ...(job.note && { note: job.note }),
+    }));
+}
+
 export async function main(args) {
   const [command, run, input, machineId, probeInput] = args;
   if (command === "probe" && args.length === 1) return probe();
@@ -1358,7 +1382,7 @@ export async function main(args) {
     return dir;
   }
   const usage =
-    "Expected probe, start, (status|stats|dashboard|budget|stop) RUN or pr RUN URL... or sample RUN SNAPSHOT MACHINE [PROBE] or (limits|intake|capacity|report|plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
+    "Expected probe, start, (status|active|stats|dashboard|budget|stop) RUN or pr RUN URL... or sample RUN SNAPSHOT MACHINE [PROBE] or (limits|intake|capacity|report|plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
   check(run, usage);
   const file = join(run, "jobs.json");
   const controls = join(run, "limits.json");
@@ -1368,6 +1392,8 @@ export async function main(args) {
   if (command === "stats" && args.length === 2) return stats(read(file));
   if (command === "dashboard" && args.length === 2)
     return dashboard(read(file));
+  if (command === "active" && args.length === 2)
+    return activeJobs(read(file));
   if (command === "status" && args.length === 2) return read(file);
   if (command === "intake" && args.length === 3) {
     const jobs = read(file);
