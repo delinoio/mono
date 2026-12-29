@@ -273,7 +273,7 @@ func (s *setup) stop() (bool, error) {
 	for time.Now().Before(deadline) {
 		status, err = s.existing.Query()
 		if err != nil {
-			return false, err
+			return true, err
 		}
 		if status.State == svc.Stopped {
 			return true, nil
@@ -333,15 +333,14 @@ func (s *setup) install() (err error) {
 	if err != nil {
 		return err
 	}
-	wasRunning, err := s.stop()
+	var wasRunning bool
+	defer packaging.RestartAfterSetupError(&err, &wasRunning, func() error {
+		return s.existing.Start()
+	})
+	wasRunning, err = s.stop()
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err != nil && wasRunning {
-			err = errors.Join(err, s.existing.Start())
-		}
-	}()
 	if err := s.checkVersion(st); err != nil {
 		return err
 	}
@@ -415,15 +414,14 @@ func (s *setup) remove() (err error) {
 	if choice != buttonYes {
 		return canceled
 	}
-	wasRunning, err := s.stop()
+	var wasRunning bool
+	defer packaging.RestartAfterSetupError(&err, &wasRunning, func() error {
+		return s.existing.Start()
+	})
+	wasRunning, err = s.stop()
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err != nil && wasRunning {
-			err = errors.Join(err, s.existing.Start())
-		}
-	}()
 	after, err := s.impact()
 	if err != nil {
 		return err
