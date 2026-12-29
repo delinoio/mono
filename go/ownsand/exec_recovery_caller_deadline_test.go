@@ -97,7 +97,13 @@ func TestExecRecoveryExpiryBeforeCallerDeadline(t *testing.T) {
 			ctx := newFirstFailureDeadlineCtx(t)
 			cp.relayScript = func(method string, n int) relayAction {
 				if method == "Exec" {
-					ctx.arm(tc.callerTimeout)
+					if n == 1 {
+						// Model a slow initial attempt before the first relay
+						// failure. A caller deadline that starts with Exec would
+						// lose this time before the recovery window even begins.
+						time.Sleep(skew + gap)
+						ctx.arm(tc.callerTimeout)
+					}
 					return relayAction{err: connect.NewError(connect.CodeUnavailable, errors.New("relay unavailable"))}
 				}
 				// The continuation never gets a terminal reply.
