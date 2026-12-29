@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/delinoio/mono/oss-servers/gateway/metering"
+	"github.com/delinoio/mono/oss-servers/gateway/resources"
 )
 
 // batchPurpose is the upload purpose of a batch input file.
@@ -24,6 +26,7 @@ const (
 	BatchInputModel       BatchInputReason = "missing_model"
 	BatchInputMixedModels BatchInputReason = "more_than_one_model"
 	BatchInputSize        BatchInputReason = "size_out_of_range"
+	BatchInputReference   BatchInputReason = "provider_reference"
 )
 
 // BatchInputError locates the first refused line of a batch input file. It
@@ -38,6 +41,11 @@ func (e BatchInputError) Error() string {
 }
 
 func (BatchInputError) Unwrap() error { return ErrInvalid }
+
+// Respond returns the line and reason to the upload client.
+func (e BatchInputError) Respond(w http.ResponseWriter, r *http.Request, requestID string) {
+	writeError(w, r, http.StatusBadRequest, "invalid_request", requestID, false, e.Error())
+}
 
 // readBatchInput reads the JSON Lines of an uploaded batch input file. The
 // provider runs the model that each line names, so the gateway must know it
@@ -79,6 +87,9 @@ func readBatchInput(data []byte) (*metering.Batch, error) {
 		limit, ok := batchOutputLimit(url, body)
 		if !ok {
 			return refuse(BatchInputLine)
+		}
+		if resources.ValidateBatchReferences(fields["body"]) != nil {
+			return refuse(BatchInputReference)
 		}
 		if batch.Add(fields["body"], limit) != nil {
 			return refuse(BatchInputSize)
