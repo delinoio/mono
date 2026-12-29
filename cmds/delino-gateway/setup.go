@@ -48,6 +48,7 @@ type setupResult struct {
 	Client          setupClient
 	Config          string
 	URL, Model      string        `json:",omitempty"`
+	Workspace       string        `json:",omitempty"`
 	KeyFile, Backup string        `json:",omitempty"`
 	KeyID           string        `json:",omitempty"`
 	DryRun, Undone  bool          `json:",omitempty"`
@@ -58,6 +59,7 @@ type setupResult struct {
 // setupState records how to undo the changes of one client.
 type setupState struct {
 	Config, URL, KeyID string
+	Workspace          string `json:",omitempty"`
 	// Created is set when the configuration file did not exist.
 	Created bool
 	// Exact is set while Backup differs from the file only by our changes.
@@ -145,8 +147,7 @@ func (o options) setupServer(ctx context.Context, args setupOptions) (string, er
 		base = os.Getenv("DELINO_GATEWAY_URL")
 	}
 	if base == "" && args.issueKey {
-		connection, err := login.Resolve(ctx, o.flags)
-		return connection.URL, err
+		return login.DefaultInstallationURL(ctx)
 	}
 	if base == "" {
 		base = login.DefaultURL
@@ -445,24 +446,38 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 			return result, fmt.Errorf("another setting in %s reads %s and may use a different gateway. Remove that setting or the key file first", config, files.key)
 		}
 	}
-	key, keyID, err := o.setupKey(ctx, in, files, args, base, stored, plan.next.KeyID)
+	var previous *setupState
+	if stored {
+		if _, err := os.Stat(files.key); err == nil {
+			previous = state
+		}
+	}
+	workspace := o.flags.Workspace
+	if workspace == "" && !args.cloud {
+		workspace = os.Getenv("DELINO_GATEWAY_WORKSPACE")
+	}
+	key, err := setupKey(ctx, in, args, base, workspace, previous)
 	if err != nil {
 		return result, err
 	}
-	plan.next.KeyID, result.KeyID = keyID, keyID
+	plan.next.KeyID, result.KeyID = key.id, key.id
+	plan.next.Workspace, result.Workspace = key.workspace, key.workspace
+	if args.issueKey && key.value == "" && key.id != "" && key.workspace == "" && workspace != "" {
+		result.Notes = append(result.Notes, fmt.Sprintf("The setup record has no workspace for the stored key. Setup cannot verify it belongs to the requested workspace %q.", workspace))
+	}
 	if args.dryRun {
 		return result, nil
 	}
-	if key == "" {
+	if key.value == "" {
 		result.Notes = append(result.Notes, "The stored virtual key stays in use.")
 	}
-	if result.Backup, err = plan.commit(key); err != nil {
-		if args.issueKey && key != "" {
-			err = errors.New(err.Error() + ". The gateway already issued the key " + keyID + ", which is not in use. Revoke it with rpc key.revoke")
+	if result.Backup, err = plan.commit(key.value); err != nil {
+		if args.issueKey && key.value != "" {
+			err = errors.New(err.Error() + ". The gateway already issued the key " + key.id + ", which is not in use. Revoke it with rpc key.revoke")
 		}
 		return result, err
 	}
-	if key != "" && state != nil && state.KeyID != "" {
+	if key.value != "" && state != nil && state.KeyID != "" {
 		result.Notes = append(result.Notes, "The gateway at "+state.URL+" still accepts the previous key "+state.KeyID+", which is not in use now. Revoke it with rpc key.revoke.")
 	}
 	return result, nil
@@ -670,33 +685,36 @@ func replaceConfig(path string, original, data []byte, mode fs.FileMode) error {
 	return nil
 }
 
-// setupKey returns an empty key when the stored key stays in use.
-func (o options) setupKey(ctx context.Context, in io.Reader, files setupFiles, args setupOptions, base string, stored bool, keyID string) (string, string, error) {
-	if stored {
-		_, err := os.Stat(files.key)
-		stored = err == nil
-	}
+type setupCredential struct {
+	value, id, workspace string
+}
+
+// setupKey leaves the value empty when the stored key stays in use.
+func setupKey(ctx context.Context, in io.Reader, args setupOptions, base, workspace string, stored *setupState) (setupCredential, error) {
 	if args.issueKey {
-		if stored && keyID != "" {
-			return "", keyID, nil
+		if stored != nil && stored.KeyID != "" {
+			if workspace != "" && stored.Workspace != "" && workspace != stored.Workspace {
+				return setupCredential{}, fmt.Errorf("the stored key belongs to workspace %q. You requested workspace %q. Run delino-gateway setup %s --undo and revoke the stored key with rpc key.revoke before issuing another key", stored.Workspace, workspace, args.client)
+			}
+			return setupCredential{id: stored.KeyID, workspace: stored.Workspace}, nil
 		}
 		// The address selects the token, so that no other gateway gets it.
-		request := login.Request{Kind: login.Installation, URL: base, Workspace: o.flags.Workspace}
+		request := login.Request{Kind: login.Installation, URL: base, Workspace: workspace}
 		if args.cloud {
 			request.Kind = login.Cloud
 		}
 		connection, err := login.Resolve(ctx, request)
 		if err != nil {
-			return "", "", err
+			return setupCredential{}, err
 		}
 		if connection.Token == "" {
 			if args.cloud {
-				return "", "", errors.New("--issue-key needs a Cloud login for " + base + ". Run cloud login --save or set DELINO_GATEWAY_CLOUD_TOKEN")
+				return setupCredential{}, errors.New("--issue-key needs a Cloud login for " + base + ". Run cloud login --save or set DELINO_GATEWAY_CLOUD_TOKEN")
 			}
-			return "", "", errors.New("--issue-key needs a login for " + base + ". Run login EMAIL --save or set DELINO_GATEWAY_TOKEN")
+			return setupCredential{}, errors.New("--issue-key needs a login for " + base + ". Run login EMAIL --save or set DELINO_GATEWAY_TOKEN")
 		}
 		if args.dryRun {
-			return "", "", nil
+			return setupCredential{}, nil
 		}
 		return issueSetupKey(ctx, args.client, connection)
 	}
@@ -705,28 +723,28 @@ func (o options) setupKey(ctx context.Context, in io.Reader, files setupFiles, a
 		if f, ok := in.(*os.File); !ok || !terminal(f) {
 			data, err := io.ReadAll(io.LimitReader(in, 4097))
 			if err != nil || len(data) > 4096 {
-				return "", "", errors.New("could not read one key of up to 4096 bytes")
+				return setupCredential{}, errors.New("could not read one key of up to 4096 bytes")
 			}
 			key = strings.TrimSpace(string(data))
 		}
 	}
 	if key == "" {
-		if stored {
-			return "", keyID, nil
+		if stored != nil {
+			return setupCredential{id: stored.KeyID, workspace: stored.Workspace}, nil
 		}
 		if args.dryRun {
-			return "", "", nil
+			return setupCredential{}, nil
 		}
-		return "", "", errors.New("supply a virtual key in DELINO_GATEWAY_KEY or on standard input, or use --issue-key")
+		return setupCredential{}, errors.New("supply a virtual key in DELINO_GATEWAY_KEY or on standard input, or use --issue-key")
 	}
 	// A management credential in a client would give it far more access.
 	if !strings.HasPrefix(key, "dgv_") && !strings.HasPrefix(key, "dge_") || strings.ContainsFunc(key, func(r rune) bool { return r <= ' ' || r > '~' }) {
-		return "", "", errors.New("the key is not a gateway virtual key")
+		return setupCredential{}, errors.New("the key is not a gateway virtual key")
 	}
-	return key, "", nil
+	return setupCredential{value: key}, nil
 }
 
-func issueSetupKey(ctx context.Context, client setupClient, connection login.Connection) (string, string, error) {
+func issueSetupKey(ctx context.Context, client setupClient, connection login.Connection) (setupCredential, error) {
 	request := options{url: connection.URL, workspace: connection.Workspace, flags: login.Request{Kind: connection.Kind}}
 	call := func(action string, input any, result any) error {
 		data, err := json.Marshal(input)
@@ -745,7 +763,7 @@ func issueSetupKey(ctx context.Context, client setupClient, connection login.Con
 	if request.workspace == "" {
 		workspace, err := onlyWorkspace(ctx, connection)
 		if err != nil {
-			return "", "", err
+			return setupCredential{}, err
 		}
 		request.workspace = workspace
 	}
@@ -757,16 +775,16 @@ func issueSetupKey(ctx context.Context, client setupClient, connection login.Con
 	err := call("key.issue", map[string]string{"Name": name}, &issued)
 	var failed *rpcFailure
 	if errors.As(err, &failed) && (&connect.Problem{Code: failed.code}).Refused() {
-		return "", "", err // The gateway issued nothing.
+		return setupCredential{}, err // The gateway issued nothing.
 	}
 	if err == nil && (issued.Token == "" || issued.KeyID == "") {
 		err = errors.New("the gateway returned an unexpected result for key.issue")
 	}
 	if err != nil {
 		// The name is not unique, so only the person can select the key.
-		return "", "", fmt.Errorf("%w. The gateway may have issued a virtual key with the name %q and without an expiry, which nothing uses. Before you run the command again, look for a new key with this name in the result of rpc key.list, and revoke it with rpc key.revoke", err, name)
+		return setupCredential{}, fmt.Errorf("%w. The gateway may have issued a virtual key with the name %q and without an expiry, which nothing uses. Before you run the command again, look for a new key with this name in the result of rpc key.list, and revoke it with rpc key.revoke", err, name)
 	}
-	return issued.Token, issued.KeyID, nil
+	return setupCredential{value: issued.Token, id: issued.KeyID, workspace: request.workspace}, nil
 }
 
 func undoSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, error) {
@@ -778,7 +796,7 @@ func undoSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, err
 	if state == nil {
 		return result, errors.New("setup has not changed " + spec.title + " for this user")
 	}
-	result = setupResult{Config: state.Config, KeyID: state.KeyID, Undone: !dryRun}
+	result = setupResult{Config: state.Config, KeyID: state.KeyID, Workspace: state.Workspace, Undone: !dryRun}
 	current, mode, err := readConfig(state.Config)
 	if err != nil {
 		return result, err
@@ -893,6 +911,7 @@ func (r setupResult) text(title string) string {
 	line("Client", title)
 	line("Configuration", r.Config)
 	line("Gateway", r.URL)
+	line("Workspace", r.Workspace)
 	line("Model", r.Model)
 	if r.KeyFile != "" {
 		line("Virtual key", "******** in "+r.KeyFile+" (only you can read it)")
