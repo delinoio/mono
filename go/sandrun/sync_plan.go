@@ -224,13 +224,24 @@ func stalePending(local *localList, old manifest, pending map[string]struct{}, o
 // Windows) resolves a differently spelled path into the same skipped tree. The
 // comparison checks the path boundary: "sub-other" is not at or below "sub".
 func skippedMatcher(skipped []string, key func(string) string) func(rel string) bool {
-	roots := make([]string, len(skipped))
-	for i, d := range skipped {
-		roots[i] = key(d)
+	if len(skipped) == 0 {
+		return func(string) bool { return false }
+	}
+	roots := make(map[string]struct{}, len(skipped))
+	for _, d := range skipped {
+		roots[key(d)] = struct{}{}
 	}
 	return func(rel string) bool {
-		k := key(rel)
-		return slices.Contains(roots, k) || underSkipped(roots, k)
+		for p := key(rel); ; {
+			if _, ok := roots[p]; ok {
+				return true
+			}
+			i := strings.LastIndexByte(p, '/')
+			if i < 0 {
+				return false
+			}
+			p = p[:i]
+		}
 	}
 }
 
