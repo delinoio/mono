@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { AgentId, RunStatus } from "@delino/byoa-react";
 import { expect, test } from "@rstest/core";
+import { create } from "@bufbuild/protobuf";
 import {
   act,
   fireEvent,
@@ -14,7 +15,15 @@ import { App } from "./App.tsx";
 import { formatCredits, formatUsd } from "./api.ts";
 import { I18nProvider } from "./i18n.ts";
 import { isLocalRunBusy, resumableSessionId } from "./screens/local-agents.tsx";
-import { countDiffLines } from "./screens/session-diffs.ts";
+import { countDiffLines, summarizeDiffs } from "./screens/session-diffs.ts";
+import { TranscriptEventSchema } from "@delino/sandcrew-protos/v1/session_pb";
+import {
+  DiffSchema,
+  ToolCallContentListSchema,
+  ToolCallContentSchema,
+  ToolCallSchema,
+  ToolCallUpdateSchema,
+} from "@delino/sandcrew-protos/v1/bridge_pb";
 import { FakeBackend } from "./testing/fake-backend.ts";
 import { renderApp } from "./testing/render.tsx";
 
@@ -2130,6 +2139,94 @@ test("counts changed lines accurately in the session Changed files inspector", a
   expect(await within(inspector).findByText("src/example.ts")).toBeTruthy();
   expect(within(inspector).getByText("+1")).toBeTruthy();
   expect(within(inspector).getByText("−1")).toBeTruthy();
+});
+
+function diffContent(oldText: string, newText: string) {
+  return create(ToolCallContentSchema, {
+    content: {
+      case: "diff",
+      value: create(DiffSchema, { path: "a.go", oldText, newText }),
+    },
+  });
+}
+
+function toolCall(toolCallId: string, content: ReturnType<typeof diffContent>) {
+  return create(TranscriptEventSchema, {
+    event: {
+      case: "toolCall",
+      value: create(ToolCallSchema, { toolCallId, content: [content] }),
+    },
+  });
+}
+
+function toolCallUpdate(
+  toolCallId: string,
+  content?: ReturnType<typeof diffContent>[],
+) {
+  return create(TranscriptEventSchema, {
+    event: {
+      case: "toolCallUpdate",
+      value: create(ToolCallUpdateSchema, {
+        toolCallId,
+        content:
+          content === undefined
+            ? undefined
+            : create(ToolCallContentListSchema, { items: content }),
+      }),
+    },
+  });
+}
+
+test("counts repeated tool call diffs once in Changed files totals", () => {
+  const diff = diffContent("a\n", "b\n");
+
+  expect(
+    summarizeDiffs([toolCall("c1", diff), toolCallUpdate("c1", [diff])]),
+  ).toEqual([{ path: "a.go", added: 1, removed: 1 }]);
+});
+
+test("clears a tool call diff when an update replaces content with an empty list", () => {
+  const diff = diffContent("a\n", "b\n");
+
+  expect(
+    summarizeDiffs([toolCall("c1", diff), toolCallUpdate("c1", [])]),
+  ).toEqual([]);
+});
+
+test("counts replacement diff content for a tool call", () => {
+  const original = diffContent("a\n", "b\n");
+  const replacement = diffContent("a\n", "c\nd\n");
+
+  expect(
+    summarizeDiffs([
+      toolCall("c1", original),
+      toolCallUpdate("c1", [replacement]),
+    ]),
+  ).toEqual([{ path: "a.go", added: 2, removed: 1 }]);
+});
+
+test("counts diffs from separate tool calls on the same path", () => {
+  const diff = diffContent("a\n", "b\n");
+
+  expect(summarizeDiffs([toolCall("c1", diff), toolCall("c2", diff)])).toEqual([
+    { path: "a.go", added: 2, removed: 2 },
+  ]);
+});
+
+test("keeps earlier content when a tool call update omits content", () => {
+  const diff = diffContent("a\n", "b\n");
+
+  expect(summarizeDiffs([toolCall("c1", diff), toolCallUpdate("c1")])).toEqual([
+    { path: "a.go", added: 1, removed: 1 },
+  ]);
+});
+
+test("keeps the single tool call diff totals", () => {
+  const diff = diffContent("a\n", "b\n");
+
+  expect(summarizeDiffs([toolCall("c1", diff)])).toEqual([
+    { path: "a.go", added: 1, removed: 1 },
+  ]);
 });
 
 test("invites organization members and creates session secrets in Workspace Admin", async () => {
