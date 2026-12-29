@@ -1067,6 +1067,33 @@ func TestListLocalFilesInheritedRepositorySelectorsInvalidRoot(t *testing.T) { /
 	}
 }
 
+func TestRunGitDisablesFsmonitor(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t, nil, nil, "")
+	git(t, dir, "config", "--local", "core.fsmonitor", "true")
+	git(t, dir, "config", "--local", "core.useBuiltinFSMonitor", "true")
+	opened, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+
+	// Query the effective setting without running a command that uses the monitor.
+	out, err := runGit(t.Context(), opened, dir, "config", "--null", "--get", "core.fsmonitor")
+	if err != nil || string(out) != "\x00" {
+		t.Fatalf("effective core.fsmonitor = %q, %v, want an empty value", out, err)
+	}
+	out, err = runGit(t.Context(), opened, dir, "config", "--type=bool", "--get", "core.useBuiltinFSMonitor")
+	if err != nil || strings.TrimSpace(string(out)) != "false" {
+		t.Fatalf("effective core.useBuiltinFSMonitor = %q, %v, want false", out, err)
+	}
+	for _, key := range []string{"core.fsmonitor", "core.useBuiltinFSMonitor"} {
+		if got := git(t, dir, "config", "--local", "--get", key); strings.TrimSpace(got) != "true" {
+			t.Fatalf("stored %s = %q, want true", key, got)
+		}
+	}
+}
+
 func TestGitEnvironmentDropsOnlyRepositorySelectors(t *testing.T) {
 	t.Parallel()
 	in := []string{
@@ -1104,8 +1131,10 @@ func installGitShim(t *testing.T) {
 	shimDir := t.TempDir()
 	shim := `#!/bin/sh
 matches() {
-	# Skip -C <dir> -c core.quotepath=off.
-	shift 4
+	# Match the subcommand after the global options.
+	while [ "$1" = "-C" ] || [ "$1" = "-c" ]; do
+		shift 2
+	done
 	[ "$*" = "$SANDRUN_TEST_GIT_COMMAND" ]
 }
 if matches "$@"; then
