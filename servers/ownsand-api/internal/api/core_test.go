@@ -1123,12 +1123,13 @@ func TestRemovedDeviceRowsHoldNoInventory(t *testing.T) {
 	type inventoryColumns struct {
 		hostOS, arch, updateState int16
 		memoryMiB, diskGiB        int64
+		limitsRevision            int64
 		updateTarget              string
 	}
 	inventoryColumnsOf := func(id string) (c inventoryColumns) {
 		t.Helper()
-		if err := env.DB.Pool.QueryRow(ctx, `SELECT host_os, arch, limit_memory_mib, limit_disk_gib, update_state, update_target_version
-			FROM devices WHERE device_id = $1`, id).Scan(&c.hostOS, &c.arch, &c.memoryMiB, &c.diskGiB, &c.updateState, &c.updateTarget); err != nil {
+		if err := env.DB.Pool.QueryRow(ctx, `SELECT host_os, arch, limit_memory_mib, limit_disk_gib, update_state, update_target_version, limits_revision
+			FROM devices WHERE device_id = $1`, id).Scan(&c.hostOS, &c.arch, &c.memoryMiB, &c.diskGiB, &c.updateState, &c.updateTarget, &c.limitsRevision); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -1139,7 +1140,7 @@ func TestRemovedDeviceRowsHoldNoInventory(t *testing.T) {
 	// Every seeded column holds a non-neutral value before removal, so a
 	// tombstone that keeps one of them fails the checks below.
 	for _, d := range []*testenv.Device{viaRPC, viaOrg, keep} {
-		if c := inventoryColumnsOf(d.ID); c.hostOS == 0 || c.arch == 0 || c.memoryMiB != 4096 || c.diskGiB != 100 || c.updateState != 2 || c.updateTarget != "2.4.0" {
+		if c := inventoryColumnsOf(d.ID); c.hostOS == 0 || c.arch == 0 || c.memoryMiB != 4096 || c.diskGiB != 100 || c.updateState != 2 || c.updateTarget != "2.4.0" || c.limitsRevision != 1 {
 			t.Fatalf("active device %s seed = %+v", d.ID, c)
 		}
 	}
@@ -1167,6 +1168,11 @@ func TestRemovedDeviceRowsHoldNoInventory(t *testing.T) {
 	if ld := list.Msg.GetDevices()[0]; ld.GetHostOs() != ownsandv1.HostOs_HOST_OS_UNSPECIFIED || ld.GetArch() != ownsandv1.Arch_ARCH_UNSPECIFIED ||
 		ld.GetLimits().GetMemoryMib() != 0 || ld.GetLimits().GetDiskGib() != 0 || ld.GetUpdateState() != ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UNSPECIFIED {
 		t.Fatalf("ListDevices(removed) inventory = %v", ld)
+	}
+	for method, device := range map[string]*ownsandv1.Device{"RemoveDevice": rd, "ListDevices(removed)": list.Msg.GetDevices()[0]} {
+		if device.LimitsRevision == nil || device.GetLimitsRevision() != 0 {
+			t.Errorf("%s limits_revision: want explicit 0, got %v", method, device)
+		}
 	}
 
 	// A late capability report, update fields and built images on the
