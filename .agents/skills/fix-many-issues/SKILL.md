@@ -1,6 +1,6 @@
 ---
 name: fix-many-issues
-description: Work through Linear AI Todo issues by priority across T3 Code environments and repair main CI in separate PRs. Only a human or a T3 Code automation configured by a human may explicitly start this workflow.
+description: Work through Linear AI Todo issues by priority across T3 Code environments and repair main CI in separate PRs. Publish independent fixes in parallel and stack dependent changes. Only a human or a T3 Code automation configured by a human may explicitly start this workflow.
 disable-model-invocation: true
 ---
 
@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Start only when a human explicitly requests Fix Many Issues, including `$fix-many-issues` or `/fix-many-issues` in a T3 Code automation they configured. Editing, testing or discussing the skill does not launch it. A delegated assignment never starts a new queue.
 
-Maximize verified fixes merged into main. Use every capable machine, including the coordinator's, while keeping CI and review queues moving. One coordinator selects work. Each worker owns one issue or one main CI repair on its assigned machine through verification, publication, repairs and merge.
+Maximize verified fixes merged into main. Use every capable machine, including the coordinator's, while keeping CI and review queues moving. One coordinator selects work. Each worker owns one issue or one main CI repair on its assigned machine through verification, publication, repairs and merge. The assignment can include [multiple PRs](references/worker.md#plan-and-publish-prs). Keep them with the same worker and track every URL and head.
 
 Configure new coordinators with GPT-6.2 Sol High or Claude Sonnet 5.6 High. Follow [model selection](references/models.md) for each issue, main CI repair and review. Balance ordinary work across Luna, Haiku and Helium. Prioritize quality and independent review for high-risk work. Never upgrade a model based on retry counts.
 
@@ -28,7 +28,7 @@ Run these steps on startup, worker results and PR notifications. Do all immediat
 4. **Check capacity.** Refresh machine samples and reserve reviews separately. Use `capacity` before discovery and fill sustainable slots. Record why any eligible machine is idle. Plan confirmed main repairs first. Skip Linear discovery when no compatible slots remain or new issues are paused. Count only slots available under the machine budgets, provider limits, `maxStarts` and `maxNewIssues`.
 5. **Shortlist from summaries.** Follow [bounded discovery](references/dispatch.md#bounded-discovery). Fetch only enough lightweight rows to fill those slots. Dispatch promising matches immediately. Only the assigned worker reads the full issue and supporting evidence before claiming it.
 6. **Plan and launch.** Run [dispatch.mjs next](references/dispatch.md#plan) for available slots. It ranks the current shortlist by priority and age. Reduce `maxStarts` by launches and `maxNewIssues` by new issue launches in this round before replanning. Use the planned `profile` to set the provider, model and effort. Send each new assignment asynchronously with `delegate_task`, `isolation: "worktree"` and the resolved remote `target.environmentId` and `target.projectId` where applicable. Use a separate task and worktree per issue even on the same machine. Resume existing assignments with `t3_thread_send`. Do not wait for a whole batch to finish.
-7. **Hand off.** Children receive only their brief. Include the repository, authorized scope, assignment key and version, tier, profile, reason for classification, issue ID and URL or CI evidence, platform and validation requirements, and [worker procedure](references/worker.md). Pass the applicable steps inline if missing or outdated on that checkout. Never send credentials. Pass each launch response to `ack` immediately.
+7. **Hand off.** Children receive only their brief. Include the repository, authorized scope, assignment key and version, tier, profile, reason for classification, issue ID and URL or CI evidence, platform and validation requirements, [worker procedure](references/worker.md) and the planned standalone PRs or stack order when known. Pass the applicable steps inline if missing or outdated on that checkout. Never send credentials. Pass each launch response to `ack` immediately.
 8. **Report progress.** Run [report](references/dispatch.md#progress-updates) at dispatch, completion and capacity milestones. Summarize changed throughput, machine load, waits and corrective action before yielding. Skip unchanged routine reports.
 9. **Yield.** Follow T3's `next` instruction. The coordinator owns PR watches. After refilling capacity call `watch_pull_request` with `until: "merged"` for each newly waiting PR. Revalidate all merge conditions on the live head before merge or auto-merge. Keep existing watches across wakes and remove them at completion or handoff.
 

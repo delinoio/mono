@@ -16,14 +16,28 @@ Fetch the latest default branch. Compare every acceptance criterion with the rel
 
 - **Already fixed.** Cite the landed revision, relevant code or tests and verification results in an English Linear comment. Confirm the comment, then move to `Done`.
 - **Obsolete.** When the requested fix no longer applies, describe the removal or replacement and cite the revision or contract in an English Linear comment. Confirm the comment, then move to `Canceled`. Age, a failed reproduction, missing access or difficult implementation alone do not justify cancellation.
-- **Open gap.** Implement the remaining work. A partial fix or an open PR alone cannot close the issue.
+- **Open gap.** Follow [the PR plan and publication steps](#plan-and-publish-prs) for the remaining work. A partial fix or an open PR alone cannot close the issue.
 - **Blocked.** Report the missing prerequisite, whether the claim is ours and any outstanding changes or PRs. Never guess an unattended product decision.
 
 For no-code outcomes, reuse matching evidence comments and confirm the final state. After an uncertain write, read back before retrying. Stop if a human changed the issue. Do not publish a PR for a comment-only disposition.
 
-## Deliver and follow up
+## Plan and publish PRs
 
-Follow the [repository instructions](../../../../AGENTS.md). Track [disposable build outputs](#clean-up-build-outputs) as you create them. Reproduce the gap, implement a focused fix, run targeted regression checks and `pnpm check:changed`, and commit coherent units. Include validation evidence and the appropriate `Closes <identifier>` or `Refs <identifier>` lines under the [issue tracker contract](../../../../docs/repository-issue-tracker-contract.md). Immediately link every created or adopted PR in T3. Use `pull_request_read` to verify the repository, URL and pushed head for each PR, including every stack layer. Repeat before continuing work. On a mismatch, stop writes and merges for that PR and report the discrepancy to the coordinator.
+Follow the [repository instructions](../../../../AGENTS.md). Reproduce the gap and state the planned branches and bases, listing each stack from bottom to top. Proceed within the assignment. In an unattended run, defer changes that need a product or design decision and continue independent work.
+
+- Keep a fix and its tests together. Group changes with one root cause or no useful reviewable intermediate state. Each PR must build, pass its tests and make sense to review and revert as a unit.
+- Start independent PRs and stack bottoms from fresh `origin/main` unless the human specified another base. Keep [main CI repairs](main-ci.md) standalone on main. Use isolated branches and separate worktrees for concurrent work. Preserve unrelated changes.
+- Stack a change only when it depends on the preceding layer to build, pass tests or make sense, or when the changes would conflict on the same lines. Separate edits to one file can stay independent. Split large dependent changes into reviewable layers, such as types, implementation and callers. Start each upper branch from the committed tip directly below it.
+
+Track [disposable build outputs](#clean-up-build-outputs). Run focused regression tests, applicable builds and linters and `pnpm check:changed` for each PR. Commit coherent units and confirm a clean tree. For stacks, check `git merge-base --is-ancestor <parent> <child>`, inspect each diff against its immediate parent and validate the combined result at the top.
+
+1. Confirm authenticated access to the target repository. For stacks, check `gh stack init --help`, `gh stack link --help` and `gh stack view --help`. If the extension is missing, report the affected stack and continue standalone work. Do not install it or collapse the layers. Reuse matching tracking from `gh stack view --json` or run `gh stack init --base <base> <bottom-branch> ... <top-branch>` before publishing.
+2. Publish standalone PRs independently and stacks bottom to top. Use the installed `$create-pr` and its `$write-ste` dependency when available. Supply the authorized scope, repository, worktree, branch, immediate base, exact head SHA, issue references and validation results. On machines without those skills, use the host's PR tools (`pull_request_create` in T3). Reuse a matching open PR for the same repository, head branch and base. Reconcile uncertain writes before retrying. Never retarget, close or replace unrelated PRs.
+3. In each English PR body, record the tested revision, commands, results and omitted checks. Follow the [issue tracker contract](../../../../docs/repository-issue-tracker-contract.md). Use `Refs <identifier>` for partial work. Use `Closes <identifier>` only when merging that PR completes the issue, including its prerequisites. If independent PRs could land in either order, keep partial references and verify completion after all land.
+4. Immediately link every created, adopted or pushed PR in T3. Use `pull_request_read` to verify the repository, URL, base, branch and pushed head for each PR. Repeat before continuing work. On a mismatch, stop writes and merges for that PR and report the discrepancy to the coordinator.
+5. Recheck live stack membership and revisions after publication. If the layers still need linking, run `gh stack link --base <base> --remote <head-remote> <bottom-pr-url> ... <top-pr-url>` with verified URLs in order. Confirm with `gh stack view --json` and reverify each changed PR. Report the URLs, branches, bases, heads, stack order, link status, validation and any blocked or skipped work to the coordinator.
+
+## Deliver and follow up
 
 Investigate failures, feedback and conflicts on the current head. Report suspected inherited failures to the coordinator with reproduction evidence. Keep unrelated main repairs out of the issue PR. Revalidate after changes, push and resolve addressed threads. Classify risk on every head and follow [independent review](#independent-review) before merging or enabling auto-merge. Bot-authored PRs require no separate human review. Respect all required checks and merge conditions on the exact head.
 
