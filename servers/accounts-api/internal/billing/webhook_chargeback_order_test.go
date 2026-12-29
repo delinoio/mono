@@ -171,6 +171,37 @@ func TestCappedRefundAppliesAfterChargebackReversal(t *testing.T) {
 	}
 }
 
+func TestCappedRefundDoesNotUseCreditRestoredAfterExpiry(t *testing.T) {
+	t.Parallel()
+	for _, order := range permutations([]string{"chargeback", "refund"}) {
+		t.Run(strings.Join(order, "-"), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			acct := f.account()
+			f.buyRecorded(acct, "txn_buy", 10000)
+			adjustments := map[string]polartest.AdjustmentData{
+				"refund":     polartest.Adjustment("adj_refund", polar.AdjustmentRefund, true, "txn_buy", 5000),
+				"chargeback": polartest.Adjustment("adj_cb", polar.AdjustmentChargeback, true, "txn_buy", 10000),
+				"reversal":   polartest.Adjustment("adj_cb", polar.AdjustmentChargebackReverse, true, "txn_buy", 10000),
+			}
+			for _, name := range order {
+				f.wantResult(f.webhookResult(polartest.EventAdjustmentUpdated, adjustments[name]), webhookApplied)
+			}
+			f.clock.Set(f.grantExpireTime("txn_buy").Add(time.Minute))
+			f.wantResult(f.webhookResult(polartest.EventAdjustmentUpdated, adjustments["reversal"]), webhookApplied)
+			if balance := f.balance(acct); balance != 0 {
+				t.Fatalf("balance %d, want 0", balance)
+			}
+			entries := f.ledger(acct)
+			if entries[len(entries)-1].Kind != LedgerExpiry {
+				t.Fatalf("last ledger entry is %s, want %s", entries[len(entries)-1].Kind, LedgerExpiry)
+			}
+			f.checkInvariant(acct)
+			f.replayAdjustments(acct, adjustments)
+		})
+	}
+}
+
 func TestCappedRefundsApplyOldestFirstAfterChargebackShortfalls(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

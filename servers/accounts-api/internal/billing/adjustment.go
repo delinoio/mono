@@ -343,8 +343,9 @@ func ownChargebackRequest(ctx context.Context, tx pgx.Tx, grantID, reversalID st
 // the clock read after both locks.
 func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID string, adj pendingAdjustment, fromPending bool, now time.Time) (reversalOutcome, error) {
 	var refunded int64
-	if err := tx.QueryRow(ctx, `SELECT refunded_usd_micros FROM credit_grants
-		WHERE credit_grant_id = $1 FOR UPDATE`, grantID).Scan(&refunded); err != nil {
+	var expireTime time.Time
+	if err := tx.QueryRow(ctx, `SELECT refunded_usd_micros, expire_time FROM credit_grants
+		WHERE credit_grant_id = $1 FOR UPDATE`, grantID).Scan(&refunded, &expireTime); err != nil {
 		return reversalDuplicate, err
 	}
 	var done bool
@@ -406,7 +407,11 @@ func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *Tx
 	observations.pending = append(observations.pending, func() {
 		s.logger.LogAttrs(ctx, slog.LevelInfo, "billing_credit_restored", attrs...)
 	})
-	if err := s.reapplyAdjustmentShortfalls(ctx, tx, observations, acct, grantID, adj.TransactionID, amount > 0, fromPending, now); err != nil {
+	// A reversal of an expired grant leaves no usable credit for a capped
+	// refund. Reapplying it would debit other grants or create debt after
+	// restoreCredit already expired the restored credit of this grant.
+	canReapplyRefunds := amount > 0 && expireTime.After(now)
+	if err := s.reapplyAdjustmentShortfalls(ctx, tx, observations, acct, grantID, adj.TransactionID, canReapplyRefunds, fromPending, now); err != nil {
 		return reversalDuplicate, err
 	}
 	return reversalApplied, nil
@@ -414,10 +419,10 @@ func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *Tx
 
 // reapplyAdjustmentShortfalls gives chargebacks the first claim on the credit
 // that the grant can lose again, within the chargeback shortfall that no
-// reversal cancelled. When the reversal restores credit, refunds can use the
-// rest of the grant's cap because refunds have no chargeback exposure.
+// reversal cancelled. When the reversal restores credit to an unexpired
+// grant, refunds can use the rest of the cap without using chargeback exposure.
 // The caller holds the purchase lock, the grant row lock and the lock of acct.
-func (s *Service) reapplyAdjustmentShortfalls(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, creditRestored, fromPending bool, now time.Time) error {
+func (s *Service) reapplyAdjustmentShortfalls(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, canReapplyRefunds, fromPending bool, now time.Time) error {
 	var original, refunded int64
 	if err := tx.QueryRow(ctx, `SELECT original_usd_micros, refunded_usd_micros FROM credit_grants
 		WHERE credit_grant_id = $1 FOR UPDATE`, grantID).Scan(&original, &refunded); err != nil {
@@ -429,7 +434,7 @@ func (s *Service) reapplyAdjustmentShortfalls(ctx context.Context, tx pgx.Tx, ob
 	}
 	available := original - refunded
 	removed, err := s.reapplyShortfalls(ctx, tx, observations, acct, grantID, transactionID, polar.AdjustmentChargeback, min(exposure-outstanding, available), fromPending, now)
-	if err != nil || !creditRestored {
+	if err != nil || !canReapplyRefunds {
 		return err
 	}
 	_, err = s.reapplyShortfalls(ctx, tx, observations, acct, grantID, transactionID, polar.AdjustmentRefund, available-removed, fromPending, now)
