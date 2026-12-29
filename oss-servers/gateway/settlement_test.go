@@ -377,10 +377,11 @@ func TestSettlementMediaAndManagedRetention(t *testing.T) {
 // Eight synthetic PCM frames followed by an empty data chunk.
 const unmeasurableWAVInput = `{"type":"input_audio","input_audio":{"format":"wav","data":"UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgGRhdGEAAAAA"}}`
 
+const measurableWAVInput = `{"type":"input_audio","input_audio":{"format":"wav","data":"UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA=="}}`
+
 func TestSettlementUnmeasurableWAV(t *testing.T) {
 	t.Parallel()
 	const tokens = `"input_tokens":1,"output_tokens":2`
-	const measurableWAV = `{"type":"input_audio","input_audio":{"format":"wav","data":"UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA=="}}`
 	for _, test := range []struct {
 		name, rate, counts string
 		cost               int64
@@ -392,6 +393,7 @@ func TestSettlementUnmeasurableWAV(t *testing.T) {
 		{"explicit zero with a measured clip", "0.01", tokens + `,"audio_ms":0`, 5, metering.RateCard, true},
 		{"reported duration", "0.01", tokens + `,"audio_ms":2`, 25, metering.RateCard, false},
 		{"reported cost", "0.01", `"cost":0.000004`, 4, metering.Reported, false},
+		{"reported cost with null audio", "0.01", `"audio_ms":null,"cost":0.000004`, 4, metering.Reported, false},
 		{"zero audio rate", "0", tokens, 5, metering.RateCard, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -400,7 +402,7 @@ func TestSettlementUnmeasurableWAV(t *testing.T) {
 			input := unmeasurableWAVInput
 			var measured int64
 			if test.mixed {
-				input += "," + measurableWAV
+				input += "," + measurableWAVInput
 				measured = 1
 			}
 			f.quote = metering.Estimate([]byte(`{"messages":[{"role":"user","content":[`+input+`]}]}`), 2, f.p)

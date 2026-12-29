@@ -47,7 +47,7 @@ func (s *state) recordBackgroundResponseUsage(t *trace, d *dispatch, body []byte
 			delete(s.Responses, t.ID)
 		} else {
 			rec = requestUsage(s, t, d.access, d.candidate, a)
-			rec.Usage, rec.Estimated = d.decision.Quotes[d.index].Usage, true
+			rec.Usage, rec.Estimated, rec.WAVChecked = d.decision.Quotes[d.index].Usage, true, true
 		}
 		if bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
 			// A unary result ends dispatch. An open stream keeps its
@@ -78,7 +78,7 @@ func responseUsageReport(id string, rec metering.Record, usage metering.Usage, b
 	if !rec.Estimated {
 		return rec
 	}
-	if usage.ChargeUSD == "" && !metering.CoversResponseUsage(body, usage, rec.Usage, rec.Price, original.ShortCacheWrite, original.LongCacheWrite) {
+	if usage.ChargeUSD == "" && !metering.CoversResponseUsage(body, usage, rec.SettlementEstimate(), rec.Price, original.ShortCacheWrite, original.LongCacheWrite) {
 		slog.Warn("response usage is incomplete or inconsistent", "request_id", rec.ID, "response_id", id)
 		return rec
 	}
@@ -86,7 +86,7 @@ func responseUsageReport(id string, rec metering.Record, usage metering.Usage, b
 		slog.Warn("response usage cannot be priced; reconcile the request", "request_id", rec.ID, "response_id", id)
 		return rec
 	}
-	rec.Usage, rec.Estimated = usage, false
+	rec.Usage, rec.Estimated, rec.WAVChecked = usage, false, false
 	return rec
 }
 

@@ -9,8 +9,19 @@ import (
 	"strings"
 )
 
-func missingPricedAudio(data object, price Price) bool {
-	return data["audio_ms"] == nil && !price.Free && rateMayCharge(price.AudioSecondUSD)
+// MayChargeAudio reports whether the duration can affect the charge.
+func (p Price) MayChargeAudio() bool {
+	return !p.Free && rateMayCharge(p.AudioSecondUSD)
+}
+
+func (u Usage) withWAVCheck(checked bool) Usage {
+	// Older estimates can include a short duration from a WAV with an empty
+	// data chunk, or omit the duration altogether. Neither fact can establish
+	// the duration without the original audio, which the gateway does not keep.
+	if !checked && (u.AudioMS > 0 || u.Incomplete) {
+		u.AudioUnmeasured = true
+	}
+	return u
 }
 
 // wavDuration reads inline PCM without retaining decoded samples. Do not

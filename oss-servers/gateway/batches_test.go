@@ -562,6 +562,86 @@ func TestBatchUnmeasurableWAV(t *testing.T) {
 	}
 }
 
+func TestBatchLegacyWAV(t *testing.T) {
+	t.Parallel()
+	f := newBatchFixture(t)
+	file := f.id(f.upload(batchLines("granted-model")))
+	if err := f.g.db.Update(t.Context(), func(s *state) error {
+		s.space(f.ws).Config.Aliases["default"].Routes[0].Price.AudioSecondUSD = "0.01"
+		record := s.Resources.Records[file]
+		record.Input = &metering.Batch{Model: "granted-model", Requests: 1, AudioMS: 1, MaxOutput: 100}
+		s.Resources.Records[file] = record
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if w := f.create(file); w.Code != http.StatusServiceUnavailable || w.Header().Get("X-Delino-Gateway-Code") != "price_unknown" {
+		t.Fatalf("want an unknown-price refusal for a legacy WAV, got %d %s", w.Code, w.Body)
+	}
+	if err := f.g.db.Update(t.Context(), func(s *state) error {
+		s.space(f.ws).Config.AllowUnknownPrice = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	batch := f.id(f.create(file))
+	// Also exercise a pending reservation saved before the strict WAV check.
+	if err := f.g.db.Update(t.Context(), func(s *state) error {
+		rec := s.Batches[batch]
+		s.Batches[batch] = metering.Record{
+			ID: rec.ID, Workspace: rec.Workspace, Key: rec.Key, At: rec.At, Price: rec.Price,
+			Usage: metering.Usage{AudioMS: 1}, Estimated: true,
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const report = `"status":"completed","request_counts":{"total":1,"completed":1},"usage":{"input_tokens":1,"output_tokens":2`
+	f.vendor.set("batch_up1", report+`}`)
+	f.id(f.send("GET", "/v1/batches/"+batch, "", nil))
+	if records := f.records(); len(records) != 0 {
+		t.Fatal("settled from legacy audio estimate", records)
+	}
+	f.vendor.set("batch_up1", report+`,"audio_ms":2}`)
+	f.id(f.send("GET", "/v1/batches/"+batch, "", nil))
+	if records := f.records(); len(records) != 1 || records[0].MicroUSD != 25 || records[0].Usage.AudioMS != 2 {
+		t.Fatal("want one settlement with reported audio usage", records)
+	}
+}
+
+func TestBatchWAVSettlementControls(t *testing.T) {
+	t.Parallel()
+	const line = `{"url":"/v1/chat/completions","body":{"model":"granted-model","messages":[{"role":"user","content":[`
+	const suffix = `]}],"max_tokens":100}}` + "\n"
+	for _, test := range []struct {
+		name, rate, report, secondAudio string
+		cost                            int64
+	}{
+		{"explicit charge with null audio", "0.01", `"status":"completed","request_counts":{"total":2,"completed":2},"usage":{"audio_ms":null,"cost":0.000004}`, unmeasurableWAVInput, 4},
+		{"partial batch with zero audio rate", "0", `"status":"expired","request_counts":{"total":2,"completed":1},"usage":{"input_tokens":1,"output_tokens":2}`, unmeasurableWAVInput, 5},
+		{"completed with measured WAVs", "0.01", `"status":"completed","request_counts":{"total":2,"completed":2},"usage":{"input_tokens":1,"output_tokens":2}`, measurableWAVInput, 25},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newBatchFixture(t)
+			if err := f.g.db.Update(t.Context(), func(s *state) error {
+				cfg := &s.space(f.ws).Config
+				cfg.AllowUnknownPrice = true
+				cfg.Aliases["default"].Routes[0].Price.AudioSecondUSD = test.rate
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			file := f.id(f.upload(line + measurableWAVInput + suffix + line + test.secondAudio + suffix))
+			batch := f.id(f.create(file))
+			f.vendor.set("batch_up1", test.report)
+			f.id(f.send("GET", "/v1/batches/"+batch, "", nil))
+			if records := f.records(); len(records) != 1 || records[0].MicroUSD != test.cost {
+				t.Fatalf("want one settlement for %d micro-USD, got %+v", test.cost, records)
+			}
+		})
+	}
+}
+
 func TestBatchUnsettleableReportDoesNotWrite(t *testing.T) {
 	t.Parallel()
 	name := newID()

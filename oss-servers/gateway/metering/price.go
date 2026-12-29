@@ -122,7 +122,7 @@ type Usage struct {
 	Images, AudioMS, VideoMS   int64
 	ChargeUSD                  string
 	Incomplete                 bool
-	// AudioUnmeasured means AudioMS omits at least one inline WAV input.
+	// AudioUnmeasured means AudioMS is not a complete, verified WAV duration.
 	AudioUnmeasured bool `json:",omitempty"`
 }
 

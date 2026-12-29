@@ -172,7 +172,8 @@ func (report batchReport) settlement(s *state, ws string) (batchSettlementAction
 	if t := s.Requests[rec.ID]; t == nil || !t.Unsettled || !hold.Uncertain {
 		return batchUnchanged, metering.Record{}
 	}
-	usage, reported := metering.ParseForSettlement(report.body, rec.Usage, rec.Price)
+	estimate := rec.SettlementEstimate()
+	usage, reported := metering.ParseForSettlement(report.body, estimate, rec.Price)
 	if !reported {
 		// A batch that ran no request has no charge.
 		if report.Counts != nil && report.Counts.Completed != nil && *report.Counts.Completed == 0 {
@@ -186,20 +187,20 @@ func (report batchReport) settlement(s *state, ws string) (batchSettlementAction
 		// quantities of the file replace them only when every request ran.
 		// Otherwise nothing tells which media the provider processed.
 		images, audio := metering.ReportsMedia(report.body)
-		missing := !images && rec.Usage.Images > 0 || !audio && rec.Usage.AudioMS > 0
+		missing := !images && estimate.Images > 0 || !audio && estimate.AudioMS > 0 && rec.Price.MayChargeAudio()
 		ranAll := report.ranAll()
 		if missing && !rec.Price.Free && !ranAll {
 			slog.Warn("partial batch usage omits input media; reconcile the request", "batch", id, "request_id", rec.ID)
 			return batchUnchanged, metering.Record{}
 		}
 		if !images && ranAll {
-			usage.Images = rec.Usage.Images
+			usage.Images = estimate.Images
 		}
-		if !audio && ranAll && !rec.Usage.AudioUnmeasured {
-			usage.AudioMS = rec.Usage.AudioMS
+		if !audio && ranAll && !estimate.AudioUnmeasured {
+			usage.AudioMS = estimate.AudioMS
 		}
 	}
-	rec.Usage, rec.Estimated = usage, false
+	rec.Usage, rec.Estimated, rec.WAVChecked = usage, false, false
 	if _, known := metering.Cost(rec.Usage, rec.Price); !known {
 		slog.Warn("batch usage cannot be priced; reconcile the request", "batch", id, "request_id", rec.ID)
 		return batchUnchanged, metering.Record{}

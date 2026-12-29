@@ -10,18 +10,7 @@ import (
 // ParseResponseReport reads an already verified terminal Responses object. A
 // valid provider charge can be used when its token breakdown is incomplete.
 func ParseResponseReport(body []byte) (Usage, bool) {
-	data := verifiedResponseUsage(body)
-	if usage, ok := parseUsage(data, true); ok {
-		return usage, true
-	}
-	var charge json.Number
-	if err := json.Unmarshal(data["cost"], &charge); err != nil {
-		return Usage{}, false
-	}
-	if _, ok := amount(charge.String()); !ok {
-		return Usage{}, false
-	}
-	return Usage{ChargeUSD: charge.String(), Incomplete: true}, true
+	return parseSettlementUsage(verifiedResponseUsage(body), true)
 }
 
 func verifiedResponseUsage(body []byte) object {
@@ -37,7 +26,7 @@ func verifiedResponseUsage(body []byte) object {
 // An explicit provider charge is authoritative and needs no rate-card coverage.
 func CoversResponseUsage(body []byte, usage, estimate Usage, schedule Price, shortCacheWrite, longCacheWrite bool) bool {
 	data := verifiedResponseUsage(body)
-	if (estimate.AudioMS > 0 || estimate.AudioUnmeasured) && missingPricedAudio(data, schedule) {
+	if (estimate.AudioMS > 0 || estimate.AudioUnmeasured) && data["audio_ms"] == nil && schedule.MayChargeAudio() {
 		return false
 	}
 	input := responseCount(data["prompt_tokens"], data["input_tokens"], data["promptTokenCount"])

@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/delinoio/mono/oss-servers/gateway/metering"
 )
 
 func TestBackgroundResponseUsageEvidence(t *testing.T) {
@@ -25,7 +27,21 @@ func TestBackgroundResponseUsageEvidence(t *testing.T) {
 		cost, output, reasoning             int64
 		waitsForComplete, incomplete        bool
 		allowUnknownPrice                   bool
+		legacyIncomplete                    bool
 	}{
+		{
+			name: "new opaque input keeps existing settlement", rates: audioRates,
+			input:    `[{"role":"user","content":[{"type":"input_audio","input_audio":{"format":"mp3","data":"AA=="}}]}]`,
+			first:    `{"input_tokens":1,"output_tokens":2}`,
+			complete: `{"input_tokens":1,"output_tokens":2}`,
+			cost:     5, output: 2, allowUnknownPrice: true,
+		},
+		{
+			name: "older incomplete estimate waits for audio evidence", rates: audioRates, input: audioInput,
+			first:    `{"input_tokens":1,"output_tokens":2}`,
+			complete: `{"input_tokens":1,"output_tokens":2,"audio_ms":0}`,
+			cost:     5, output: 2, waitsForComplete: true, allowUnknownPrice: true, legacyIncomplete: true,
+		},
 		{
 			name: "unmeasurable WAV waits for audio usage", rates: audioRates, input: audioInput,
 			first:    `{"input_tokens":1,"output_tokens":2}`,
@@ -156,6 +172,21 @@ func TestBackgroundResponseUsageEvidence(t *testing.T) {
 			}
 			w := call(http.MethodPost, "/v1/responses", `{"background":true,"input":`+input+`}`)
 			request := w.Header().Get("X-Request-ID")
+			if test.legacyIncomplete {
+				if err := g.db.Update(t.Context(), func(s *state) error {
+					id, rec, ok := s.pendingResponse(request)
+					if !ok {
+						return fmt.Errorf("original estimate missing")
+					}
+					s.Responses[id] = metering.Record{
+						ID: rec.ID, Workspace: rec.Workspace, Key: rec.Key, At: rec.At, Price: rec.Price,
+						Usage: metering.Usage{Incomplete: true}, Estimated: true,
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			var result struct{ ID string }
 			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.ID == "" {
 				t.Fatalf("missing proxy ID: %s", w.Body)

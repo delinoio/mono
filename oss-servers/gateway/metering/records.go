@@ -36,8 +36,16 @@ type Record struct {
 	Usage                               Usage
 	Price                               Price
 	Estimated, Mock, Shadow             bool
-	Basis                               Basis
-	MicroUSD                            int64
+	// WAVChecked is set on pending estimates that apply the empty-chunk check.
+	WAVChecked bool `json:",omitempty"`
+	Basis      Basis
+	MicroUSD   int64
+}
+
+// SettlementEstimate reads a pending estimate with the WAV checks required of
+// estimates made before the gateway recorded unmeasurable audio.
+func (r Record) SettlementEstimate() Usage {
+	return r.Usage.withWAVCheck(r.WAVChecked)
 }
 
 // State changes belong in the same transaction as the corresponding budget

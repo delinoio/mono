@@ -129,7 +129,7 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	if batch != "" {
 		// The batch has not run yet. Keep the hold, and record the usage once
 		// the batch reports its end.
-		rec.Usage, rec.Estimated = quote.Usage, true
+		rec.Usage, rec.Estimated, rec.WAVChecked = quote.Usage, true, true
 		if s.Batches == nil {
 			s.Batches = map[string]metering.Record{}
 		}

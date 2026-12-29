@@ -18,6 +18,8 @@ type Batch struct {
 	InputSizes
 	Images, AudioMS int64
 	AudioUnmeasured bool `json:",omitempty"`
+	// WAVChecked records that the file was measured with the empty-chunk check.
+	WAVChecked bool `json:",omitempty"`
 	// Incomplete is set when a line has input that cannot be measured.
 	Incomplete bool
 	// MaxOutput sums the output limits of all lines.
@@ -63,6 +65,7 @@ func (b *Batch) Add(body []byte, maxOutput int64) error {
 	if maxOutput < 0 || maxOutput > maxBatchOutput {
 		return ErrInvalid
 	}
+	wavChecked := b.WAVChecked || b.AudioMS == 0 && !b.Incomplete
 	m := Measure(body)
 	present := func(size int64) int64 { return min(size, 1) }
 	line := InputSizes{
@@ -102,6 +105,7 @@ func (b *Batch) Add(body []byte, maxOutput int64) error {
 	}
 	b.Incomplete = b.Incomplete || !m.complete
 	b.AudioUnmeasured = b.AudioUnmeasured || m.audioUnmeasured
+	b.WAVChecked = wavChecked
 	// Keep the context dimensions that an estimate with default width uses.
 	context := m.contextSize(defaultBytesPerToken)
 	b.ContextText = max(b.ContextText, context.text)
@@ -141,11 +145,13 @@ func (b Batch) Quote(p Price) Quote {
 		fiveMinutes:     input(b.FiveMinutes),
 		oneHour:         input(b.InputSizes.minus(b.Uncached).minus(b.FiveMinutes)),
 	}
-	q := Quote{Usage: Usage{
+	estimate := Usage{
 		// No line produces more than its limit or than the expected output.
 		Output: b.MaxOutput,
 		Images: b.Images, AudioMS: b.AudioMS, Incomplete: b.Incomplete, AudioUnmeasured: b.AudioUnmeasured,
-	}}
+	}.withWAVCheck(b.WAVChecked)
+	estimate.Incomplete = estimate.Incomplete || estimate.AudioUnmeasured && p.MayChargeAudio()
+	q := Quote{Usage: estimate}
 	for _, count := range lifetimes {
 		q.Input += count
 	}

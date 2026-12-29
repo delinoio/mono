@@ -21,11 +21,7 @@ func (o object) nested(name string) object {
 // ReportsMedia says which input media quantities the usage summary of an
 // object names. Parse reads an absent quantity as zero.
 func ReportsMedia(body []byte) (images, audio bool) {
-	var root object
-	if json.Unmarshal(body, &root) != nil {
-		return false, false
-	}
-	data := root.nested("usage")
+	data := usageSummary(body)
 	return data["images"] != nil || data["image_count"] != nil, data["audio_ms"] != nil
 }
 
@@ -61,11 +57,26 @@ func Parse(body []byte) (Usage, bool) {
 // that the original request could not measure. A provider charge is sufficient.
 func ParseForSettlement(body []byte, estimate Usage, price Price) (Usage, bool) {
 	data := usageSummary(body)
-	u, ok := parseUsage(data, false)
-	if ok && estimate.AudioUnmeasured && u.ChargeUSD == "" && missingPricedAudio(data, price) {
+	u, ok := parseSettlementUsage(data, false)
+	if ok && estimate.AudioUnmeasured && u.ChargeUSD == "" && data["audio_ms"] == nil && price.MayChargeAudio() {
 		u.Incomplete = true
 	}
 	return u, ok
+}
+
+// A valid provider charge can settle a report even if its counts are invalid.
+func parseSettlementUsage(data object, backgroundResponse bool) (Usage, bool) {
+	if usage, ok := parseUsage(data, backgroundResponse); ok {
+		return usage, true
+	}
+	var charge json.Number
+	if err := json.Unmarshal(data["cost"], &charge); err != nil {
+		return Usage{}, false
+	}
+	if _, ok := amount(charge.String()); !ok {
+		return Usage{}, false
+	}
+	return Usage{ChargeUSD: charge.String(), Incomplete: true}, true
 }
 
 func usageSummary(body []byte) object {
