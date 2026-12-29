@@ -136,12 +136,17 @@ func (b *Bridge) remove(item inbox.Item) {
 }
 
 func (b *Bridge) accept(id string) bool {
+	return b.acceptWith(id, b.log.Append)
+}
+
+func (b *Bridge) acceptWith(id string, appendEvent func(*sandcrewv1.BridgeEvent) error) bool {
 	b.inputMu.Lock()
 	defer b.inputMu.Unlock()
 	if b.inputAdmissionClosed() {
 		return false
 	}
-	if !b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_InputAccepted{InputAccepted: &sandcrewv1.InputAccepted{InputId: id}}}) {
+	event := &sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_InputAccepted{InputAccepted: &sandcrewv1.InputAccepted{InputId: id}}}
+	if published, _ := b.publishWith(event, appendEvent); !published {
 		return false
 	}
 	b.logger.Info("input accepted", "input_id", id)

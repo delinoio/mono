@@ -28,7 +28,11 @@ func (b *Bridge) emit(event *sandcrewv1.BridgeEvent) bool {
 // wait for a reaction to it, such as the answer to a permission request. ok
 // is false when the log failed and the bridge stops.
 func (b *Bridge) publish(event *sandcrewv1.BridgeEvent) (published, ok bool) {
-	originalLineBytes, err := b.appendBounded(event)
+	return b.publishWith(event, b.log.Append)
+}
+
+func (b *Bridge) publishWith(event *sandcrewv1.BridgeEvent, appendEvent func(*sandcrewv1.BridgeEvent) error) (published, ok bool) {
+	originalLineBytes, err := b.appendBounded(event, appendEvent)
 	if errors.Is(err, eventlog.ErrEncode) {
 		// Only this event is lost; the log is intact. Record one protocol
 		// error with a fixed message (the event content is agent data and is
@@ -93,8 +97,8 @@ func (b *Bridge) publish(event *sandcrewv1.BridgeEvent) (published, ok bool) {
 // event before any bounding, and is set only when that line was over the
 // limit. The caller needs it for the warning of a dropped event, because the
 // error of the last append attempt carries the size of a bounded copy.
-func (b *Bridge) appendBounded(event *sandcrewv1.BridgeEvent) (originalLineBytes int, err error) {
-	err = b.log.Append(event)
+func (b *Bridge) appendBounded(event *sandcrewv1.BridgeEvent, appendEvent func(*sandcrewv1.BridgeEvent) error) (originalLineBytes int, err error) {
+	err = appendEvent(event)
 	if !errors.Is(err, eventlog.ErrLineTooLong) {
 		return 0, err
 	}
@@ -109,7 +113,7 @@ func (b *Bridge) appendBounded(event *sandcrewv1.BridgeEvent) (originalLineBytes
 			continue
 		}
 		boundedEvent := bounded.(*sandcrewv1.BridgeEvent)
-		err = b.log.Append(boundedEvent)
+		err = appendEvent(boundedEvent)
 		if errors.Is(err, eventlog.ErrLineTooLong) {
 			continue
 		}

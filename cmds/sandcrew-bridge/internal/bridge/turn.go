@@ -99,7 +99,9 @@ func (b *Bridge) cancelTurn(id string) {
 		b.reject(id, sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_UNSPECIFIED)
 		return
 	}
-	if !b.accept(id) {
+	// Recovery needs both the drop record and the acceptance. Sync the
+	// acceptance before stdout can acknowledge the cancel.
+	if !b.acceptWith(id, b.log.AppendSynced) {
 		b.mu.Unlock()
 		return
 	}

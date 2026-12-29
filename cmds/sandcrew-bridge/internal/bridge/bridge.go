@@ -43,7 +43,7 @@ const (
 	ExitUsage ExitCode = 1
 	// ExitStartFailed: the start failed before the first IDLE.
 	ExitStartFailed ExitCode = 2
-	// ExitEventLogFailed: the event log could not be appended.
+	// ExitEventLogFailed: the event log could not be appended or synced as required.
 	ExitEventLogFailed ExitCode = 3
 )
 
