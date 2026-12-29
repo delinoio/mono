@@ -17,6 +17,24 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestDefaultLinuxGuestHome(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		home string
+		want string
+	}{
+		{name: "unset", home: "", want: "/root"},
+		{name: "kernel default", home: "/", want: "/root"},
+		{name: "custom home", home: "/srv/x", want: "/srv/x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := defaultLinuxGuestHome(tc.home); got != tc.want {
+				t.Fatalf("defaultLinuxGuestHome(%q) = %q, want %q", tc.home, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestWaitInitHelperReleasesPidfd(t *testing.T) {
 	const subprocess = "OWNSAND_GUEST_TEST_INIT_PIDFD"
 	if os.Getenv(subprocess) != "1" {
