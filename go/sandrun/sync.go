@@ -247,7 +247,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	lr, err := c.runGuest(ctx, s, opLock, map[string]string{
 		guestEnvLock: lock, guestEnvForce: force, guestEnvWorkspace: s.GetWorkspacePath(),
-	})
+	}, guestScanPaths{})
 	if err != nil {
 		var streamErr *ExecStreamError
 		if errors.As(err, &streamErr) && c.syncLockAcquired(ctx, s, streamErr) {
@@ -474,7 +474,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		ar, err := c.runGuest(ctx, s, opApply, applyEnv)
+		ar, err := c.runGuest(ctx, s, opApply, applyEnv, guestScanPaths{links: links, removals: removals})
 		if err != nil {
 			var streamErr *ExecStreamError
 			if errors.As(err, &streamErr) {
@@ -655,7 +655,7 @@ func keepSyncLock(env map[string]string) string {
 func (c *Client) cleanupSync(ctx context.Context, s *sandrunv1.DevSession, env map[string]string) (*guestResult, error) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
-	return c.runGuest(cleanupCtx, s, opCleanup, env)
+	return c.runGuest(cleanupCtx, s, opCleanup, env, guestScanPaths{})
 }
 
 func (c *Client) cleanupFailedSync(ctx context.Context, s *sandrunv1.DevSession, env map[string]string) {

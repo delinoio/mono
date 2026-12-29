@@ -195,10 +195,34 @@ type linkFailureScan struct {
 	long  bool // the current line is longer than guestOutputLimit
 	lost  bool
 	paths []string
+	// sentLinks and sentRemovals limit retained marker paths to entries the
+	// apply command received. A nil map keeps the scanner's standalone mode.
+	sentLinks    map[string]struct{}
+	sentRemovals map[string]struct{}
+	seenLinks    map[string]struct{}
+	seenRemovals map[string]struct{}
 	// skipped holds the decoded paths of the deleteSkippedPrefix lines.
 	skipped []string
 	// pruneDone is true after a pruneDoneLine line.
 	pruneDone bool
+}
+
+type guestScanPaths struct {
+	links    []localFile
+	removals []string
+}
+
+// expect records the paths sent to the apply command. Guest output is
+// untrusted, so marker lines for other paths must not grow retained state.
+func (s *linkFailureScan) expect(paths guestScanPaths) {
+	s.sentLinks = make(map[string]struct{}, len(paths.links))
+	for _, link := range paths.links {
+		s.sentLinks[strings.ReplaceAll(link.rel, `\`, "/")] = struct{}{}
+	}
+	s.sentRemovals = make(map[string]struct{}, len(paths.removals))
+	for _, rel := range paths.removals {
+		s.sentRemovals[rel] = struct{}{}
+	}
 }
 
 func (s *linkFailureScan) write(b []byte) {
@@ -228,10 +252,28 @@ func (s *linkFailureScan) end() {
 	if !s.long {
 		line := strings.TrimRight(string(s.line), "\r")
 		if rel, ok := strings.CutPrefix(line, linkFailedPrefix); ok {
-			s.paths = append(s.paths, rel)
+			key := strings.ReplaceAll(rel, `\`, "/")
+			if s.sentLinks == nil || hasPath(s.sentLinks, key) {
+				if s.seenLinks == nil {
+					s.seenLinks = make(map[string]struct{})
+				}
+				if _, exists := s.seenLinks[key]; !exists {
+					s.seenLinks[key] = struct{}{}
+					s.paths = append(s.paths, rel)
+				}
+			}
 		} else if encoded, ok := strings.CutPrefix(line, deleteSkippedPrefix); ok {
 			if rel, err := hex.DecodeString(encoded); err == nil {
-				s.skipped = append(s.skipped, string(rel))
+				path := string(rel)
+				if s.sentRemovals == nil || hasPath(s.sentRemovals, path) {
+					if s.seenRemovals == nil {
+						s.seenRemovals = make(map[string]struct{})
+					}
+					if _, exists := s.seenRemovals[path]; !exists {
+						s.seenRemovals[path] = struct{}{}
+						s.skipped = append(s.skipped, path)
+					}
+				}
 			} else {
 				s.lost = true
 			}
@@ -240,6 +282,11 @@ func (s *linkFailureScan) end() {
 		}
 	}
 	s.line, s.long = s.line[:0], false
+}
+
+func hasPath(paths map[string]struct{}, path string) bool {
+	_, ok := paths[path]
+	return ok
 }
 
 // guestRoot returns a working directory that is independent of the workspace.
@@ -258,7 +305,7 @@ func guestRoot(s *sandrunv1.DevSession) string {
 
 // runGuest runs one guest command through Exec and captures its output.
 // It returns a result only when the command reports an explicit exit code.
-func (c *Client) runGuest(ctx context.Context, s *sandrunv1.DevSession, op guestOp, env map[string]string) (*guestResult, error) {
+func (c *Client) runGuest(ctx context.Context, s *sandrunv1.DevSession, op guestOp, env map[string]string, scanPaths guestScanPaths) (*guestResult, error) {
 	cmd, err := guestCommand(s.GetGuestOs(), op)
 	if err != nil {
 		return nil, err
@@ -270,6 +317,7 @@ func (c *Client) runGuest(ctx context.Context, s *sandrunv1.DevSession, op guest
 	var out bytes.Buffer
 	var stderr guestStderrCapture
 	var scan linkFailureScan
+	scan.expect(scanPaths)
 	res, err := c.Exec(ctx, ExecParams{
 		OrganizationID:   s.GetOrganizationId(),
 		DevSessionID:     s.GetDevSessionId(),

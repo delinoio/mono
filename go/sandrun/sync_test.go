@@ -4341,7 +4341,7 @@ exit 7
 		t.Run(name, func(t *testing.T) {
 			probe, err := c.runGuest(t.Context(), ds, opProbe, map[string]string{
 				guestEnvPath: filepath.Join(ws, name), guestEnvDLArchive: filepath.Join(t.TempDir(), "probe.tar"),
-			})
+			}, guestScanPaths{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -5219,12 +5219,35 @@ func TestRunGuestReadsEveryLinkFailure(t *testing.T) { //nolint:paralleltest // 
 	t.Cleanup(func() { posixScripts[opApply] = saved })
 	const n = 5000
 	posixScripts[opApply] = `i=0; while [ $i -lt 5000 ]; do echo "SANDRUN-LINK-FAILED dir/link-$i"; i=$((i+1)); done`
-	r, err := c.runGuest(context.Background(), ds, opApply, map[string]string{})
+	links := make([]localFile, n)
+	for i := range n {
+		links[i] = localSymlink(fmt.Sprintf("dir/link-%d", i), "target")
+	}
+	r, err := c.runGuest(context.Background(), ds, opApply, map[string]string{}, guestScanPaths{links: links})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(r.stdout) > guestOutputLimit+ChunkSize || len(r.linkFailures) != n || r.outputLost || r.linkFailures[n-1] != "dir/link-4999" {
 		t.Fatalf("captured %d bytes, %d link failures, lost %v", len(r.stdout), len(r.linkFailures), r.outputLost)
+	}
+}
+
+func TestRunGuestRetainsOnlySentMarkerPathsOnce(t *testing.T) { //nolint:paralleltest // Not parallel: replaces a guest script.
+	needPOSIX(t)
+	c, srv, org := newTestClient(t, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	saved := posixScripts[opApply]
+	t.Cleanup(func() { posixScripts[opApply] = saved })
+	posixScripts[opApply] = `i=0; while [ $i -lt 2000 ]; do echo "SANDRUN-LINK-FAILED sent\\link"; echo "SANDRUN-LINK-FAILED unknown-$i"; echo "SANDRUN-DELETE-SKIPPED 6f6c642f66696c65"; echo "SANDRUN-DELETE-SKIPPED 6e6f742d73656e74"; i=$((i+1)); done`
+	r, err := c.runGuest(context.Background(), ds, opApply, map[string]string{}, guestScanPaths{
+		links:    []localFile{localSymlink("sent/link", "target")},
+		removals: []string{"old/file"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.linkFailures, []string{`sent\link`}) || !slices.Equal(r.skippedPaths, []string{"old/file"}) || r.outputLost {
+		t.Fatalf("retained markers: links %q skipped %q lost %v", r.linkFailures, r.skippedPaths, r.outputLost)
 	}
 }
 
