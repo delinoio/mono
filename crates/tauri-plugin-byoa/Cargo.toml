@@ -12,6 +12,7 @@ links = "tauri-plugin-byoa"
 tauri-plugin = { version = "=3.0.0-alpha.5", features = ["build"] }
 
 [dependencies]
+parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "=3.0.0-alpha.7", default-features = false }
 tracing = "0.1"

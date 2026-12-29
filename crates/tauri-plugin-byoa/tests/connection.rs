@@ -10,6 +10,7 @@ use std::{
     path::PathBuf,
     process,
     sync::mpsc::{self, Receiver, Sender},
+    thread,
     time::Duration,
 };
 
@@ -34,11 +35,13 @@ fn main() {
     passes_lines_in_order_and_closes();
     reports_an_unexpected_exit();
     drains_output_without_delivering_it_after_close(&log);
+    close_waits_for_line_delivery();
+    can_close_from_a_line_callback();
     separates_owners();
     does_not_start_for_an_ended_webview();
     reports_a_missing_command();
     forwards_the_log_past_invalid_utf8(&log);
-    println!("test result: ok. 7 passed");
+    println!("test result: ok. 9 passed");
 }
 
 fn fake_byoa(arguments: &[String]) -> ! {
@@ -145,13 +148,15 @@ fn reports_an_unexpected_exit() {
     );
 }
 
+const CLOSE_MODES: [fn(&Connections, u32); 4] = [
+    |c, id| c.close("main", id),
+    |c, _| c.close_webview("main"),
+    |c, _| c.close_window("window"),
+    |c, _| c.close_all(),
+];
+
 fn drains_output_without_delivering_it_after_close(log: &Receiver<String>) {
-    for close in [
-        (|c, id| c.close("main", id)) as fn(&Connections, u32),
-        |c, _| c.close_webview("main"),
-        |c, _| c.close_window("window"),
-        |c, _| c.close_all(),
-    ] {
+    for close in CLOSE_MODES {
         let connections = Connections::default();
         let (id, events) = connect(&connections, "main");
         connections
@@ -164,6 +169,67 @@ fn drains_output_without_delivering_it_after_close(log: &Receiver<String>) {
         assert_eq!(next(&events), closed(CloseReason::Closed));
         expect_log(log, "finished writing after EOF");
     }
+}
+
+fn close_waits_for_line_delivery() {
+    for close in CLOSE_MODES {
+        let connections = Connections::default();
+        let (sender, events) = mpsc::channel();
+        let (entered, ready) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        let id = connections
+            .connect(owner("main"), policy, move |event| {
+                if event == line("pause delivery") {
+                    entered.send(()).unwrap();
+                    resume.recv_timeout(Duration::from_secs(5)).unwrap();
+                }
+                sender.send(event).unwrap();
+            })
+            .unwrap();
+        assert_eq!(next(&events), line("serve --stdio"));
+        connections
+            .send("main", id, "pause delivery".into())
+            .unwrap();
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        thread::scope(|scope| {
+            let (starting, started) = mpsc::channel();
+            let (finished, done) = mpsc::channel();
+            let closing = &connections;
+            scope.spawn(move || {
+                starting.send(()).unwrap();
+                close(closing, id);
+                finished.send(()).unwrap();
+            });
+            started.recv_timeout(Duration::from_secs(5)).unwrap();
+            let outcome = done.recv_timeout(Duration::from_millis(100));
+            release.send(()).unwrap();
+            assert_eq!(outcome, Err(mpsc::RecvTimeoutError::Timeout));
+            done.recv_timeout(Duration::from_secs(5)).unwrap();
+        });
+        assert_eq!(next(&events), line("pause delivery"));
+        assert_eq!(next(&events), closed(CloseReason::Closed));
+    }
+}
+
+fn can_close_from_a_line_callback() {
+    let connections = Connections::default();
+    let closing = connections.clone();
+    let (sender, events) = mpsc::channel();
+    let id = connections
+        .connect(owner("main"), policy, move |event| {
+            if event == line("close from callback") {
+                closing.close_all();
+            }
+            sender.send(event).unwrap();
+        })
+        .unwrap();
+    assert_eq!(next(&events), line("serve --stdio"));
+    connections
+        .send("main", id, "close from callback".into())
+        .unwrap();
+    assert_eq!(next(&events), line("close from callback"));
+    assert_eq!(next(&events), closed(CloseReason::Closed));
 }
 
 fn separates_owners() {

@@ -82,12 +82,23 @@ async fn connect<R: Runtime>(
         webview: webview.label().to_owned(),
         window: webview.window().label().to_owned(),
     };
-    connections.connect(
+    let dispatcher = app.clone();
+    connections.connect_with_delivery(
         owner,
         || (policy.0)(&app),
-        move |event| {
-            // A closed webview ends the connection through its own event.
-            let _ = events.send(event);
+        move |delivery, event| {
+            let events = events.clone();
+            delivery.dispatch(
+                event,
+                |task| {
+                    // Channel::send can need the main thread. Acquire the
+                    // delivery lock there, where lifecycle hooks also run.
+                    let _ = dispatcher.run_on_main_thread(task);
+                },
+                move |event| {
+                    let _ = events.send(event);
+                },
+            );
         },
     )
 }

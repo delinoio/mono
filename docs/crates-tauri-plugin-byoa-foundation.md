@@ -40,7 +40,7 @@ tauri::Builder::default().plugin(tauri_plugin_byoa::init(|app| {
 - Reparenting a connected child webview via `Webview::reparent` is unsupported. Applications must close the connection before moving the child. Reparenting sends no event to the plugin. The connection stays bound to the window recorded at `connect`. Destroying the original window closes the connection. Destroying the new window leaves it open.
 - The plugin has the commands `connect`, `send` and `close`. The permission set `byoa:default` permits them.
 - While a connection is open, the plugin forwards output lines unchanged and in order. If `byoa` exits unexpectedly, the plugin forwards the remaining output lines it reads before reporting `UnexpectedExit` in the final `Closed` event.
-- When closing starts, the plugin stops forwarding new output lines and continues to drain the process output during shutdown. The final event is `Closed` with the reason `Closed`. The same rule applies to the `close` command and to closures on page load, window destruction and application exit.
+- The `close` command and the handlers for page load, window destruction and application exit serialize closing with line delivery. An output line that is still waiting to be sent when the connection closes is discarded. The plugin continues to drain process output during shutdown and sends a final `Closed` event with the reason `Closed`.
 - The plugin rejects a line sent through `send` if it contains a line feed or a carriage return, because it would become two messages.
 
 ### TypeScript
@@ -74,7 +74,7 @@ The crate uses `tracing`: `byoa_command_not_found`, `byoa_start_failed`, `byoa_s
 
 ## Dependencies and Integrations
 
-- `tauri` and `tauri-plugin` 3 alpha, `serde` and `tracing`.
+- `tauri` and `tauri-plugin` 3 alpha, `parking_lot`, `serde` and `tracing`.
 - `@delino/byoa-protocol`, `@bufbuild/protobuf` and `@tauri-apps/api`.
 - The [`byoa` command](cmds-byoa-foundation.md).
 
