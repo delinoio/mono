@@ -314,7 +314,7 @@ test("every shared fixture input selects tests", async (t) => {
 test("skill and rule changes select only their tooling tests", (t) => {
   const f = fixture(t);
   for (const path of [
-    ".agents/skills/batch-mode/SKILL.md",
+    ".agents/skills/example/SKILL.md",
     "AGENTS.md",
     "docs/repository-issue-tracker-contract.md",
     "scripts/ci/repository-rules.mjs",
@@ -436,13 +436,13 @@ test("files that tooling tests read select those tests", async (t) => {
       ".agents/skills/fix-many-issues/SKILL.md",
       ".agents/skills/fix-many-issues/scripts/dispatch.mjs",
       ".agents/skills/fix-many-issues/scripts/dispatch.test.mjs",
-      ".agents/skills/fix-many-issues/scripts/verify-bot.mjs",
-      ".agents/skills/fix-many-issues/scripts/verify-bot.test.mjs",
+      ".agents/skills/fix-many-issues/scripts/merge-plan.mjs",
+      ".agents/skills/fix-many-issues/scripts/merge-plan.test.mjs",
     ].map((path) => [
       path,
       [
         ".agents/skills/fix-many-issues/scripts/dispatch.test.mjs",
-        ".agents/skills/fix-many-issues/scripts/verify-bot.test.mjs",
+        ".agents/skills/fix-many-issues/scripts/merge-plan.test.mjs",
         "scripts/ci/imported-skills.test.mjs",
       ],
     ]),

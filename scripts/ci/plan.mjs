@@ -203,7 +203,7 @@ function planFixtures(paths) {
       // The Fix Many Issues skill holds the tests of its scripts.
       if (path.startsWith(".agents/skills/fix-many-issues/")) {
         tests.add(".agents/skills/fix-many-issues/scripts/dispatch.test.mjs");
-        tests.add(".agents/skills/fix-many-issues/scripts/verify-bot.test.mjs");
+        tests.add(".agents/skills/fix-many-issues/scripts/merge-plan.test.mjs");
       }
     } else if (
       path === "scripts/ci/repository-rules.mjs" ||
