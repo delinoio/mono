@@ -32,8 +32,13 @@ func TestExecuteWorkingDirectory(t *testing.T) {
 			ID: "tool", Kind: "execute",
 			RawInput: json.RawMessage(`{"command":"pwd","cwd":"link/../outside"}`),
 		})
-		if !call.GetWorkingDirectoryOutsideRun() || call.GetWorkingDirectory() != expected {
-			t.Fatalf("resolved working directory = %q outside=%v", call.GetWorkingDirectory(), call.GetWorkingDirectoryOutsideRun())
+		want := expected
+		if filepath.Separator == '\\' {
+			// Windows junctions and symlinks are unresolved reparse points.
+			want = filepath.Join(runDirectory, "outside")
+		}
+		if !call.GetWorkingDirectoryOutsideRun() || call.GetWorkingDirectory() != want {
+			t.Fatalf("working directory = %q outside=%v, want %q outside", call.GetWorkingDirectory(), call.GetWorkingDirectoryOutsideRun(), want)
 		}
 	} else {
 		t.Logf("symlink traversal subcase unavailable: %v", err)
@@ -63,12 +68,17 @@ func TestExecuteWorkingDirectory(t *testing.T) {
 	}
 	rootAlias := runDirectory + "-alias"
 	if err := os.Symlink(runDirectory, rootAlias); err == nil {
+		aliasInside := filepath.Join(rootAlias, "inside")
 		call = callSession.merge(toolUpdate{
 			ID: "tool", Kind: "execute",
-			RawInput: json.RawMessage(`{"Cwd":` + mustJSON(t, filepath.Join(rootAlias, "inside")) + `}`),
+			RawInput: json.RawMessage(`{"Cwd":` + mustJSON(t, aliasInside) + `}`),
 		})
-		if call.GetWorkingDirectory() != inside || call.GetWorkingDirectoryOutsideRun() {
-			t.Fatalf("symlinked run root = %q outside=%v", call.GetWorkingDirectory(), call.GetWorkingDirectoryOutsideRun())
+		want, wantOutside := inside, false
+		if filepath.Separator == '\\' {
+			want, wantOutside = aliasInside, true
+		}
+		if call.GetWorkingDirectory() != want || call.GetWorkingDirectoryOutsideRun() != wantOutside {
+			t.Fatalf("symlinked run root = %q outside=%v, want %q outside=%v", call.GetWorkingDirectory(), call.GetWorkingDirectoryOutsideRun(), want, wantOutside)
 		}
 	} else {
 		t.Logf("symlinked run root subcase unavailable: %v", err)
