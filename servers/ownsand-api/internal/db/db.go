@@ -66,17 +66,24 @@ type DB struct {
 	// session is the separate pool on the direct URL. It is nil when no
 	// direct URL is set; SessionPool then returns Pool.
 	session *pgxpool.Pool
-	// dials and sessionDials abort connection attempts that are still in
+	// agentUpdates isolates slow update evaluations from request work.
+	agentUpdates *pgxpool.Pool
+	// The trackers abort connection attempts that are still in
 	// progress when the pools close. They are nil for a DB that is not built
-	// by OpenWithDirect.
-	dials        *dialtrack.Tracker
-	sessionDials *dialtrack.Tracker
+	// through the database open functions.
+	dials            *dialtrack.Tracker
+	sessionDials     *dialtrack.Tracker
+	agentUpdateDials *dialtrack.Tracker
 }
 
 // minimumPoolConns is the smallest accepted pool_max_conns of the request
 // pool. A sandbox ordering lock holds one connection while its callback and
 // agent result reconciliation use the pool.
 const minimumPoolConns = 2
+
+// agentUpdatePoolMaxConns lets two evaluations make progress independently
+// while bounding the extra connections on the request endpoint.
+const agentUpdatePoolMaxConns = 2
 
 // Open connects to Postgres and checks the connection. Session advisory locks
 // and migrations use the same pool, so url must keep each client connection
@@ -106,6 +113,17 @@ func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
 			return nil, errors.New("parse direct database url: invalid connection string")
 		}
 	}
+	return openWithPoolConfigs(ctx, cfg, directCfg)
+}
+
+// OpenWithPoolConfig opens the database with caller-supplied request pool
+// settings. Both the request and agent update pools use its connection
+// settings, including any query tracer.
+func OpenWithPoolConfig(ctx context.Context, cfg *pgxpool.Config) (*DB, error) {
+	return openWithPoolConfigs(ctx, cfg, nil)
+}
+
+func openWithPoolConfigs(ctx context.Context, cfg, directCfg *pgxpool.Config) (*DB, error) {
 	if cfg.MaxConns < minimumPoolConns {
 		return nil, fmt.Errorf("DATABASE_URL pool_max_conns must be at least %d", minimumPoolConns)
 	}
@@ -115,7 +133,7 @@ func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
 	if directCfg != nil && directCfg.HealthCheckPeriod <= 0 {
 		return nil, errInvalidDirectHealthCheckPeriod
 	}
-	pool, dials, err := openPool(ctx, cfg, "database")
+	pool, dials, err := openPool(ctx, cfg.Copy(), "database")
 	if err != nil {
 		return nil, err
 	}
@@ -129,18 +147,36 @@ func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
 		d.session = session
 		d.sessionDials = sessionDials
 	}
+	updateCfg := cfg.Copy()
+	updateCfg.MaxConns = agentUpdatePoolMaxConns
+	updateCfg.MinConns = 0
+	updateCfg.MinIdleConns = 0
+	d.agentUpdates, d.agentUpdateDials, err = newTrackedPool(ctx, updateCfg, "agent update database")
+	if err != nil {
+		d.Close()
+		return nil, err
+	}
 	return d, nil
+}
+
+// newTrackedPool creates a pool whose pending connections can be aborted.
+func newTrackedPool(ctx context.Context, cfg *pgxpool.Config, name string) (*pgxpool.Pool, *dialtrack.Tracker, error) {
+	dials := dialtrack.Track(cfg)
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		dials.Abort()
+		return nil, nil, fmt.Errorf("open %s: %w", name, err)
+	}
+	return pool, dials, nil
 }
 
 // openPool creates a pool and checks one connection. name labels the errors.
 // A failure aborts the connection attempts that are still in progress before
 // it closes the pool.
 func openPool(ctx context.Context, cfg *pgxpool.Config, name string) (*pgxpool.Pool, *dialtrack.Tracker, error) {
-	dials := dialtrack.Track(cfg)
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	pool, dials, err := newTrackedPool(ctx, cfg, name)
 	if err != nil {
-		dials.Abort()
-		return nil, nil, fmt.Errorf("open %s: %w", name, err)
+		return nil, nil, err
 	}
 	if err := pool.Ping(ctx); err != nil {
 		dials.Abort()
@@ -163,10 +199,23 @@ func (d *DB) SessionPool() *pgxpool.Pool {
 // SeparateSession reports whether SessionPool is a pool of its own.
 func (d *DB) SeparateSession() bool { return d.session != nil }
 
+// AgentUpdatePool returns the pool for policy evaluation and recording update
+// offers. Fixtures that build a DB directly with one pool use that pool.
+func (d *DB) AgentUpdatePool() *pgxpool.Pool {
+	if d.agentUpdates != nil {
+		return d.agentUpdates
+	}
+	return d.Pool
+}
+
 // Close closes the pools. It aborts connection attempts that are still in
 // progress, such as the initial preconnects of a positive pool minimum, so a
 // stalled database endpoint cannot delay Close until the connect timeout.
 func (d *DB) Close() {
+	d.agentUpdateDials.Abort()
+	if d.agentUpdates != nil {
+		d.agentUpdates.Close()
+	}
 	d.sessionDials.Abort()
 	if d.session != nil {
 		d.session.Close()

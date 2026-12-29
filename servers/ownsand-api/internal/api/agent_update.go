@@ -12,19 +12,13 @@ import (
 
 	"github.com/delinoio/mono/internal/semver"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 )
 
-// initialUpdateEvaluatedKey records a completed evaluation after reconciliation.
+// initialUpdateEvaluatedKey marks a reconciled channel that completed its
+// latest required evaluation.
 type initialUpdateEvaluatedKey struct{}
-
-type updateEvaluationTrigger uint8
-
-const (
-	updateEvaluationRequired updateEvaluationTrigger = iota
-	updateEvaluationHeartbeat
-	updateEvaluationPendingHeartbeat
-)
 
 // releaseKey is the per-channel value of the last update decision queued.
 type releaseKey struct{}
@@ -67,10 +61,10 @@ type updateDecision struct {
 // running version, so a default that was rolled back never downgrades a
 // healthy device. HOLD withdraws queued updates. FOLLOW_DEFAULT does so
 // when it has no eligible target and the device may still hold an update.
-func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDecision, error) {
+func (s *Service) updateTarget(ctx context.Context, queries db.Querier, deviceID string) (updateDecision, error) {
 	var orgID, running, offerID string
 	var hostOS, arch, updateState int16
-	err := s.DB.Pool.QueryRow(ctx, `SELECT organization_id::text, agent_version, host_os, arch, update_state, COALESCE(update_offer_id::text, '')
+	err := queries.QueryRow(ctx, `SELECT organization_id::text, agent_version, host_os, arch, update_state, COALESCE(update_offer_id::text, '')
 		FROM devices WHERE device_id = $1 AND state <> $2`, deviceID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED)).
 		Scan(&orgID, &running, &hostOS, &arch, &updateState, &offerID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -79,7 +73,7 @@ func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDeci
 	if err != nil {
 		return updateDecision{}, err
 	}
-	policy, err := s.loadPolicy(ctx, s.DB.Pool, orgID)
+	policy, err := s.loadPolicy(ctx, queries, orgID)
 	if err != nil {
 		return updateDecision{}, err
 	}
@@ -88,7 +82,7 @@ func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDeci
 	// recovery cannot select the old default after a new revocation.
 	var def string
 	var runningRevoked, pinnedRevoked bool
-	err = s.DB.Pool.QueryRow(ctx, `SELECT
+	err = queries.QueryRow(ctx, `SELECT
 		COALESCE((SELECT version FROM agent_releases WHERE host_os = $1 AND arch = $2 AND is_default), ''),
 		EXISTS (SELECT 1 FROM agent_releases WHERE host_os = $1 AND arch = $2 AND version = $3 AND revoked),
 		EXISTS (SELECT 1 FROM agent_releases WHERE host_os = $1 AND arch = $2 AND version = $4 AND revoked)`,
@@ -130,6 +124,28 @@ func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDeci
 	return updateDecision{target: def}, nil
 }
 
+// runUpdateEvaluations keeps update lookups and command enqueues out of the
+// channel receive loop so it can continue processing heartbeats and grant acks.
+func (s *Service) runUpdateEvaluations(conn *hub.Conn, log *slog.Logger) {
+	ctx := conn.Context()
+	for {
+		select {
+		case <-conn.Done():
+			return
+		case <-conn.UpdateEvaluationRequests():
+			reasons := conn.TakeUpdateEvaluationReasons()
+			if reasons == 0 {
+				continue
+			}
+			if err := s.evaluateUpdate(ctx, conn, reasons); err != nil && ctx.Err() == nil {
+				heartbeatRequested := reasons&(hub.UpdateEvaluationHeartbeat|hub.UpdateEvaluationPendingHeartbeat) != 0
+				log.WarnContext(ctx, "agent_update_evaluation_failed",
+					slog.Bool("heartbeat_requested", heartbeatRequested), slog.Any("error", err))
+			}
+		}
+	}
+}
+
 // evaluateUpdate sends an update command when the combination of target and
 // recovery mark differs from the last decision sent on the channel. A pin
 // or recovery targeting the running version can clear a queued update, so
@@ -143,12 +159,9 @@ func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDeci
 // with UNIMPLEMENTED. The server only logs that result (agent_command_result)
 // and does not retry or negotiate; such an agent keeps its queued update.
 //
-// The channel handler (reports and startup retries) and the control event
-// processor (policy changes) both call it for the same channel, so the whole
-// decision, from reading the policy to queueing the command, runs under the
-// per-channel update lock. A decision that read an older policy then cannot
-// send its command after the command of a newer decision.
-func (s *Service) evaluateUpdate(ctx context.Context, conn *hub.Conn, trigger updateEvaluationTrigger) error {
+// The whole decision, from reading the policy to queueing the command, runs
+// under the per-channel update lock.
+func (s *Service) evaluateUpdate(ctx context.Context, conn *hub.Conn, reasons hub.UpdateEvaluationReason) error {
 	unlock, err := conn.LockUpdates(ctx)
 	if err != nil {
 		return err
@@ -158,13 +171,11 @@ func (s *Service) evaluateUpdate(ctx context.Context, conn *hub.Conn, trigger up
 		return nil
 	}
 	reconciled := conn.Reconciled()
-	// A policy event may have completed the evaluation while the heartbeat
-	// handler was waiting for the lock.
-	if conn.Value(initialUpdateEvaluatedKey{}) != nil {
-		if trigger == updateEvaluationHeartbeat ||
-			(trigger == updateEvaluationPendingHeartbeat && conn.Value(releaseKey{}) != nil) {
-			return nil
-		}
+	if reasons&hub.UpdateEvaluationRequired != 0 {
+		conn.SetValue(initialUpdateEvaluatedKey{}, nil)
+	} else if conn.Value(initialUpdateEvaluatedKey{}) != nil &&
+		(reasons&hub.UpdateEvaluationPendingHeartbeat == 0 || conn.Value(releaseKey{}) != nil) {
+		return nil
 	}
 	if err := s.applyUpdateDecision(ctx, conn); err != nil {
 		return err
@@ -176,7 +187,8 @@ func (s *Service) evaluateUpdate(ctx context.Context, conn *hub.Conn, trigger up
 }
 
 func (s *Service) applyUpdateDecision(ctx context.Context, conn *hub.Conn) error {
-	d, err := s.updateTarget(ctx, conn.DeviceID)
+	pool := s.DB.AgentUpdatePool()
+	d, err := s.updateTarget(ctx, pool, conn.DeviceID)
 	if errors.Is(err, errDeviceRemoved) {
 		return nil
 	}
@@ -196,7 +208,7 @@ func (s *Service) applyUpdateDecision(ctx context.Context, conn *hub.Conn) error
 		return err
 	}
 	var running string
-	err = s.DB.Pool.QueryRow(ctx, "SELECT agent_version FROM devices WHERE device_id = $1 AND state <> $2",
+	err = pool.QueryRow(ctx, "SELECT agent_version FROM devices WHERE device_id = $1 AND state <> $2",
 		conn.DeviceID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED)).Scan(&running)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -218,7 +230,7 @@ func (s *Service) applyUpdateDecision(ctx context.Context, conn *hub.Conn) error
 	// Persist the offer before sending it. The agent can receive the
 	// command and reconnect before sending any heartbeat about the update.
 	offerID := newID()
-	tag, err := s.DB.Pool.Exec(ctx, "UPDATE devices SET update_offer_id = $2 WHERE device_id = $1 AND state <> $3",
+	tag, err := pool.Exec(ctx, "UPDATE devices SET update_offer_id = $2 WHERE device_id = $1 AND state <> $3",
 		conn.DeviceID, offerID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED))
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
