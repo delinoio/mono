@@ -88,6 +88,56 @@ func TestStreamChatToolCallIdentity(t *testing.T) {
 	}
 }
 
+func TestStreamChatToolNameDenials(t *testing.T) {
+	for _, format := range []struct {
+		name  string
+		frame func(string) string
+	}{
+		{
+			name: "tool_calls",
+			frame: func(name string) string {
+				return chatToolFrame(0, fmt.Sprintf(`{"index":0,"function":{"name":%q}}`, name))
+			},
+		},
+		{
+			name: "function_call",
+			frame: func(name string) string {
+				return fmt.Sprintf("data: {\"choices\":[{\"delta\":{\"function_call\":{\"name\":%q}}}]}\r\n\r\n", name)
+			},
+		},
+	} {
+		t.Run(format.name, func(t *testing.T) {
+			for _, tt := range []struct {
+				name, first, second string
+				block               bool
+			}{
+				{name: "repeated name", first: "erase", second: "erase", block: true},
+				{name: "replacement name", first: "read", second: "erase", block: true},
+				{name: "earlier name", first: "erase", second: "read", block: true},
+				{name: "split denied name", first: "er", second: "ase", block: true},
+				{name: "split allowed name", first: "get_", second: "weather"},
+			} {
+				t.Run(tt.name, func(t *testing.T) {
+					raw := []byte(format.frame(tt.first) + format.frame(tt.second) + "data: [DONE]\r\n\r\n")
+					policy := Policy{DenyNames: []string{"erase"}}
+					if !tt.block {
+						policy.AllowNames = []string{"get_weather"}
+					}
+					out, events, err := Response(raw, policy)
+					if tt.block {
+						want := []Event{{Rule: "tool.deny_name", Tool: "erase", Outcome: "blocked"}}
+						if out != nil || err != ErrBlocked || !slices.Equal(events, want) {
+							t.Fatalf("output present %t, events %v, error %v; want no output, %v, %v", out != nil, events, err, want, ErrBlocked)
+						}
+					} else if err != nil || len(events) != 0 || !bytes.Equal(raw, out) {
+						t.Fatalf("stream changed %t, events %v, error %v", !bytes.Equal(raw, out), events, err)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestStreamChatIndexedToolCallIDs(t *testing.T) {
 	first := chatToolFrame(0, `{"index":0,"id":"a","function":{"name":"fore"}}`)
 	second := chatToolFrame(0, `{"index":0,"id":"b","function":{"name":"cast"}}`)
