@@ -30,7 +30,7 @@ import { hrefOf, Link, navigate } from "../router.tsx";
 import { Failure } from "../ui/failure.tsx";
 import { LoadingList } from "../ui/screen.tsx";
 import { useWorkspace } from "../workspace-context.tsx";
-import { sessionStateTone, vendors } from "./sessions.tsx";
+import { sessionStateTone, vendors } from "./session-labels.ts";
 
 enum InboxFilter {
   All = "all",
