@@ -404,17 +404,19 @@ async function runCli(args, options) {
   // Windows has no process groups: the child stays attached to the console
   // and an interruption ends its process tree instead (see process-group.mjs).
   const windows = process.platform === "win32";
-  const child = spawn(
-    process.execPath,
-    [require.resolve("@tauri-apps/cli/tauri.js"), ...args],
-    { ...options, detached: !windows },
-  );
   const { promise: cancellation, resolve: onSignal } = Promise.withResolvers();
   const signals = windows
     ? ["SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"]
     : ["SIGINT", "SIGTERM"];
+  // Listen before the spawn. The CLI can run while the wrapper does not, and a
+  // signal that ends the wrapper then leaves the CLI and the staging directory.
   for (const signal of signals) process.on(signal, onSignal);
   try {
+    const child = spawn(
+      process.execPath,
+      [require.resolve("@tauri-apps/cli/tauri.js"), ...args],
+      { ...options, detached: !windows },
+    );
     let failure;
     child.on("error", (error) => {
       failure = error;
