@@ -1589,7 +1589,9 @@ test("the browser matrix shards the Console once and includes other apps", () =>
         `
       args=()
       ${selection}
-      printf '%s\\n' "\${filters[@]}" "\${args[@]}"
+      # Bash 3.2 on macOS treats the expansion of an empty array as unbound under
+      # -u. Remove the guard when the test no longer has to run on Bash before 4.4.
+      printf '%s\\n' "\${filters[@]}" \${args[@]+"\${args[@]}"}
     `,
       ],
       { env: { ...process.env, SUITE: suite }, encoding: "utf8" },
