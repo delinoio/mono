@@ -124,38 +124,64 @@ func TestSettlementGeminiEmbedContentEstimate(t *testing.T) {
 
 func TestSettlementGeminiStreamToolUsePromptTokens(t *testing.T) {
 	t.Parallel()
-	f := newSettlement(t)
 	const path = "/v1beta/models/alias:streamGenerateContent"
-	f.retention.Path, f.retention.Idempotency = path, ""
-	f.p.Tiers = []metering.PriceTier{{AboveInput: 1000, InputUSD: "0.000003", CachedUSD: "0.000001"}}
 	const body = `{"contents":[{"parts":[{"text":"hello"}]}]}`
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path+"?alt=sse", strings.NewReader(body))
-	r.Header.Set("Content-Type", "application/json")
-	q, err := native.Parse(r, []byte(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	upstream := native.Step{Chunks: []string{
-		`data: {"candidates":[{"content":{"parts":[{"text":"hello"}]}}],"usageMetadata":{"promptTokenCount":27}}` + "\n\n",
-		`data: {"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":27,"cachedContentTokenCount":7,"candidatesTokenCount":45,"thoughtsTokenCount":31,"toolUsePromptTokenCount":10309,"totalTokenCount":10412}}` + "\n\n",
-	}}
-	res := native.Dispatch(t.Context(), httptest.NewRecorder(), r, q, native.Target{Mock: &upstream, Model: f.c.Model})
-	if res.Status != http.StatusOK || res.Uncertain || !res.Committed {
-		t.Fatalf("stream did not complete: %+v", res)
-	}
-	if err := f.finish(res); err != nil {
-		t.Fatal(err)
-	}
+	const first = `{"candidates":[{"content":{"parts":[{"text":"hello"}]}}],"usageMetadata":{"promptTokenCount":27}}`
+	const final = `{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":27,"cachedContentTokenCount":7,"candidatesTokenCount":45,"thoughtsTokenCount":31,"toolUsePromptTokenCount":10309,"totalTokenCount":10412}}`
+	const stop = `{"candidates":[{"finishReason":"STOP"}]}`
+	const invalid = `{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":27,"toolUsePromptTokenCount":null}}`
 	const cost = 10329*3 + 7 + 76*2
 	want := metering.Usage{Input: 10336, Cached: 7, Output: 76, Reasoning: 31}
-	record := f.s.Usage.Records["ws"]["request"]
-	if record.Usage != want || record.MicroUSD != cost || record.Basis != metering.RateCard {
-		t.Fatalf("usage = %+v, want %+v at %d micro-USD", record, want, cost)
-	}
-	for _, account := range f.s.Ledger.Accounts {
-		if account.Used != cost || account.Tokens != want.Tokens() || account.Running != 0 || account.Reserved != 0 {
-			t.Fatalf("incorrect settled balance: %+v", account)
-		}
+	for _, tc := range []struct {
+		name     string
+		query    string
+		upstream native.Step
+		unusable bool
+	}{
+		{name: "SSE", query: "?alt=sse", upstream: native.Step{Chunks: []string{"data: " + first + "\n\n", "data: " + final + "\n\n"}}},
+		{name: "JSON array", upstream: native.Step{Body: "[" + first + "," + final + `,{"modelVersion":"fixture"}]`}},
+		{name: "JSON array with invalid final usage", upstream: native.Step{Body: "[" + first + "," + invalid + "]"}, unusable: true},
+		{name: "JSON array without usage", upstream: native.Step{Body: "[" + stop + "]"}, unusable: true},
+		{name: "JSON array with trailing data", upstream: native.Step{Body: "[" + final + "]{}"}, unusable: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSettlement(t)
+			f.retention.Path, f.retention.Idempotency = path, ""
+			f.p.Tiers = []metering.PriceTier{{AboveInput: 1000, InputUSD: "0.000003", CachedUSD: "0.000001"}}
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path+tc.query, strings.NewReader(body))
+			r.Header.Set("Content-Type", "application/json")
+			q, err := native.Parse(r, []byte(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			res := native.Dispatch(t.Context(), w, r, q, native.Target{Mock: &tc.upstream, Model: f.c.Model})
+			if res.Status != http.StatusOK || res.Uncertain || !res.Committed {
+				t.Fatalf("stream did not complete: %+v", res)
+			}
+			if tc.upstream.Body != "" && w.Body.String() != tc.upstream.Body {
+				t.Fatalf("relayed array changed: %q", w.Body.String())
+			}
+			if err := f.finish(res); err != nil {
+				t.Fatal(err)
+			}
+			record := f.s.Usage.Records["ws"]["request"]
+			if tc.unusable {
+				account := f.s.Ledger.Accounts["ws"]
+				if record.Basis != metering.Unknown || account.Used != 0 || account.Running != 0 || account.Reserved != f.quote.Expected {
+					t.Fatalf("expected an unsettled stream: usage=%+v balance=%+v", record, account)
+				}
+				return
+			}
+			if record.Usage != want || record.MicroUSD != cost || record.Basis != metering.RateCard {
+				t.Fatalf("usage = %+v, want %+v at %d micro-USD", record, want, cost)
+			}
+			for _, account := range f.s.Ledger.Accounts {
+				if account.Used != cost || account.Tokens != want.Tokens() || account.Running != 0 || account.Reserved != 0 {
+					t.Fatalf("incorrect settled balance: %+v", account)
+				}
+			}
+		})
 	}
 }
 

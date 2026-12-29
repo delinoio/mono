@@ -73,6 +73,35 @@ func Parse(body []byte) (Usage, bool) {
 	return parseUsage(data, false)
 }
 
+// ParseGeminiStreamArray reads the last usage summary in a Gemini JSON stream.
+// A later report supersedes earlier cumulative counts even if it is unusable.
+func ParseGeminiStreamArray(body []byte) (Usage, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('[') {
+		return Usage{}, false
+	}
+	var report json.RawMessage
+	for decoder.More() {
+		var event struct {
+			UsageMetadata json.RawMessage `json:"usageMetadata"`
+		}
+		if err := decoder.Decode(&event); err != nil {
+			return Usage{}, false
+		}
+		if event.UsageMetadata != nil {
+			report = event.UsageMetadata
+		}
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim(']') || len(bytes.Trim(body[decoder.InputOffset():], " \t\r\n")) != 0 {
+		return Usage{}, false
+	}
+	var data object
+	if json.Unmarshal(report, &data) != nil {
+		return Usage{}, false
+	}
+	return parseUsage(data, false)
+}
+
 func parseUsage(data object, backgroundResponse bool) (Usage, bool) {
 	if data == nil {
 		return Usage{}, false
