@@ -559,14 +559,56 @@ func TestSetupIssuesKey(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(home, ".codex")); !os.IsNotExist(err) {
 		t.Fatal("failed setup wrote a configuration")
 	}
+	setupWrite(t, filepath.Join(home, ".codex", "config.toml"), "# local settings\n")
 	workspaces, actions = `[{"ID":"ws-1"}]`, nil
 	result := setupRun(t, "", args...)
-	if result.KeyID != "key-1" || result.URL != server.URL || setupRead(t, result.KeyFile) != setupTestKey+"\n" {
+	if result.KeyID != "key-1" || result.Workspace != "ws-1" || result.URL != server.URL || setupRead(t, result.KeyFile) != setupTestKey+"\n" {
 		t.Errorf("unexpected result: %+v", result)
 	}
+	t.Setenv("DELINO_GATEWAY_TOKEN", "")
+	files, err := newSetupFiles(clientCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := map[string]string{
+		result.Config: setupRead(t, result.Config),
+		files.key:     setupRead(t, files.key),
+		files.state:   setupRead(t, files.state),
+		files.backup:  setupRead(t, files.backup),
+	}
+	refuseWorkspace := func(flags ...string) {
+		t.Helper()
+		// Change the model too, so a mistaken reuse would edit the config.
+		change := append([]string{"setup", "codex", "--model", "other", "--issue-key", "--url", server.URL}, flags...)
+		if _, err := command(t, "", nil, change...); err == nil {
+			t.Error("reused a key in a different workspace")
+		} else {
+			for _, want := range []string{"ws-1", "ws-2", "setup codex --undo", "key.revoke"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+			if strings.Contains(err.Error(), setupTestKey) {
+				t.Error("error contains the key")
+			}
+		}
+		for path, previous := range before {
+			if setupRead(t, path) != previous {
+				t.Errorf("changed %s after refusing the workspace", path)
+			}
+		}
+	}
+	refuseWorkspace("--workspace", "ws-2")
+	t.Setenv("DELINO_GATEWAY_WORKSPACE", "ws-2")
+	refuseWorkspace()
+	refuseWorkspace("--dry-run")
 	// A repeated command does not collect unused keys.
-	if result := setupRun(t, "", args...); result.KeyID != "key-1" {
-		t.Errorf("unexpected key %s", result.KeyID)
+	if result := setupRun(t, "", append(args, "--workspace", "ws-1")...); result.KeyID != "key-1" || result.Workspace != "ws-1" {
+		t.Errorf("unexpected result: %+v", result)
+	}
+	t.Setenv("DELINO_GATEWAY_WORKSPACE", "")
+	if result := setupRun(t, "", args...); result.KeyID != "key-1" || result.Workspace != "ws-1" {
+		t.Errorf("unexpected result: %+v", result)
 	}
 	if !slices.Equal(actions, []string{"identity.list ", "key.issue ws-1"}) {
 		t.Errorf("unexpected calls: %v", actions)
@@ -575,19 +617,80 @@ func TestSetupIssuesKey(t *testing.T) {
 	if _, err := command(t, "", nil, "setup", "codex", "--model", "coding", "--url", "https://other.example.org"); err == nil || !strings.Contains(err.Error(), "supply a virtual key") {
 		t.Errorf("reused the key: %v", err)
 	}
-	if result := setupRun(t, "", "codex", "--undo"); result.KeyID != "key-1" || !strings.Contains(strings.Join(result.Notes, " "), "key.revoke") {
+	if result := setupRun(t, "", "codex", "--undo"); result.KeyID != "key-1" || result.Workspace != "ws-1" || !strings.Contains(strings.Join(result.Notes, " "), "key.revoke") {
 		t.Errorf("undo does not report the key: %+v", result)
 	}
 
 	actions = nil
+	t.Setenv("DELINO_GATEWAY_TOKEN", "management")
 	t.Setenv("DELINO_GATEWAY_WORKSPACE", "ws-env")
-	setupRun(t, "", args...)
+	if result := setupRun(t, "", args...); result.Workspace != "ws-env" {
+		t.Errorf("unexpected workspace: %q", result.Workspace)
+	}
 	t.Setenv("DELINO_GATEWAY_TOKEN", "self-hosted")
 	t.Setenv("DELINO_GATEWAY_CLOUD_TOKEN", "management")
 	setupRun(t, "", "codex", "--undo")
-	setupRun(t, "", append(args, "--cloud", "--workspace", "ws-cloud")...)
+	cloudArgs := append(args, "--cloud", "--workspace", "ws-cloud")
+	if result := setupRun(t, "", cloudArgs...); result.Workspace != "ws-cloud" {
+		t.Errorf("unexpected workspace: %q", result.Workspace)
+	}
+	t.Setenv("DELINO_GATEWAY_CLOUD_TOKEN", "")
+	text, err := command(t, "", nil, append([]string{"setup"}, cloudArgs...)...)
+	if err != nil || !strings.Contains(text, "Workspace: ws-cloud\n") || strings.Contains(text, setupTestKey) {
+		t.Error("text result did not report the workspace and mask the key")
+	}
+
+	manualArgs := []string{"codex", "--model", "coding", "--url", server.URL}
+	if result := setupRun(t, "", manualArgs...); result.Workspace != "ws-cloud" || result.KeyID != "key-1" {
+		t.Errorf("reuse without --issue-key lost the key metadata: %+v", result)
+	}
+	const replacementKey = "dgv_setup-fixture-replacement"
+	result = setupRun(t, replacementKey, manualArgs...)
+	if state, err := files.load(); err != nil || state == nil || state.Workspace != "" || state.KeyID != "" {
+		t.Errorf("replacement left issued key metadata in the record: %+v, %v", state, err)
+	}
+	if result.Workspace != "" || result.KeyID != "" || setupRead(t, files.key) != replacementKey+"\n" {
+		t.Error("replacement did not store the supplied key and clear the issued key metadata")
+	}
 	if !slices.Equal(actions, []string{"key.issue ws-env", "key.issue ws-cloud"}) {
 		t.Errorf("unexpected calls: %v", actions)
+	}
+}
+
+func TestSetupReusesLegacyIssuedKey(t *testing.T) {
+	setupHome(t)
+	args := []string{"codex", "--model", "coding"}
+	setupRun(t, setupTestKey, args...)
+	files, err := newSetupFiles(clientCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(setupRead(t, files.state)), &record); err != nil {
+		t.Fatal(err)
+	}
+	record["KeyID"] = json.RawMessage(`"legacy-key"`)
+	delete(record, "Workspace")
+	legacy, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setupWrite(t, files.state, string(legacy))
+
+	args = append(args, "--issue-key")
+	for _, workspace := range []string{"", "ws-requested"} {
+		t.Setenv("DELINO_GATEWAY_WORKSPACE", workspace)
+		result := setupRun(t, "", args...)
+		notes := strings.Join(result.Notes, " ")
+		if result.KeyID != "legacy-key" || result.Workspace != "" || setupRead(t, files.key) != setupTestKey+"\n" {
+			t.Errorf("legacy key was not kept with an unknown workspace: %+v", result)
+		}
+		if hasNote := strings.Contains(notes, "no workspace for the stored key"); hasNote != (workspace != "") || hasNote && !strings.Contains(notes, workspace) {
+			t.Errorf("unexpected notes for workspace %q: %s", workspace, notes)
+		}
+	}
+	if strings.Contains(setupRead(t, files.state), `"Workspace"`) {
+		t.Error("the requested workspace was written into the legacy record")
 	}
 }
 
@@ -624,8 +727,8 @@ func TestSetupUsesSavedLogin(t *testing.T) {
 	save(login.Login{Kind: login.Cloud, URL: own, Resource: login.CloudResource, Workspace: "ws-cloud"}, "saved-cloud", later)
 	run := func(want setupResult, args ...string) {
 		t.Helper()
-		if got := setupRun(t, "", append([]string{"codex", "--model", "coding"}, args...)...); got.URL != want.URL || got.KeyID != want.KeyID {
-			t.Errorf("%v: got %s with key %q, want %+v", args, got.URL, got.KeyID, want)
+		if got := setupRun(t, "", append([]string{"codex", "--model", "coding"}, args...)...); got.URL != want.URL || got.KeyID != want.KeyID || got.Workspace != want.Workspace {
+			t.Errorf("%v: got %s with key %q in workspace %q, want %+v", args, got.URL, got.KeyID, got.Workspace, want)
 		}
 		if !want.DryRun {
 			setupRun(t, "", "codex", "--undo")
@@ -643,9 +746,9 @@ func TestSetupUsesSavedLogin(t *testing.T) {
 		t.Fatal("dry run called the gateway")
 	}
 	// The saved login supplies the server, the token and the workspace.
-	run(setupResult{URL: own, KeyID: "key-1"}, "--issue-key")
-	run(setupResult{URL: own, KeyID: "key-1"}, "--issue-key", "--workspace", "ws-flag", "--url", own+"/")
-	run(setupResult{URL: own, KeyID: "key-1"}, "--issue-key", "--cloud", "--url", own)
+	run(setupResult{URL: own, KeyID: "key-1", Workspace: "ws-saved"}, "--issue-key")
+	run(setupResult{URL: own, KeyID: "key-1", Workspace: "ws-flag"}, "--issue-key", "--workspace", "ws-flag", "--url", own+"/")
+	run(setupResult{URL: own, KeyID: "key-1", Workspace: "ws-cloud"}, "--issue-key", "--cloud", "--url", own)
 	if want := []call{{"saved", "key.issue", "ws-saved"}, {"saved", "key.issue", "ws-flag"}, {"saved-cloud", "key.issue", "ws-cloud"}}; !slices.Equal(ownCalls, want) {
 		t.Errorf("unexpected calls: %v", ownCalls)
 	}
@@ -664,7 +767,7 @@ func TestSetupUsesSavedLogin(t *testing.T) {
 	// Neither an environment token nor a supplied key goes to the saved server.
 	t.Setenv("DELINO_GATEWAY_TOKEN", "environment")
 	run(setupResult{URL: login.DefaultURL, DryRun: true}, "--issue-key", "--dry-run")
-	run(setupResult{URL: other, KeyID: "key-1"}, "--issue-key", "--workspace", "ws-1", "--url", other)
+	run(setupResult{URL: other, KeyID: "key-1", Workspace: "ws-1"}, "--issue-key", "--workspace", "ws-1", "--url", other)
 	if want := []call{{"environment", "key.issue", "ws-1"}}; !slices.Equal(otherCalls, want) {
 		t.Errorf("unexpected calls: %v", otherCalls)
 	}
@@ -673,14 +776,15 @@ func TestSetupUsesSavedLogin(t *testing.T) {
 	run(setupResult{URL: login.DefaultURL})
 	t.Setenv("DELINO_GATEWAY_KEY", "")
 
-	// A repeated command with a known address keeps its key without a login.
-	args := []string{"codex", "--model", "coding", "--issue-key", "--url", own}
+	// A repeated command can read the default address without using its login.
+	args := []string{"codex", "--model", "coding", "--issue-key"}
 	setupRun(t, "", args...)
 	issued := len(ownCalls)
-	save(login.Login{Kind: login.Installation, URL: own}, "expired", time.Now().Add(-time.Hour))
-	if result := setupRun(t, "", args...); result.KeyID != "key-1" || len(ownCalls) != issued {
+	save(login.Login{Kind: login.Installation, URL: own, Workspace: "ws-other"}, "expired", time.Now().Add(-time.Hour))
+	if result := setupRun(t, "", args...); result.KeyID != "key-1" || result.Workspace != "ws-saved" || len(ownCalls) != issued {
 		t.Errorf("the repeated command did not keep the key: %+v", result)
 	}
+	refuse("You requested workspace \"ws-other\"", "--issue-key", "--workspace", "ws-other")
 	setupRun(t, "", "codex", "--undo")
 	refuse("the saved login expired", "--issue-key")
 }

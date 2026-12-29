@@ -75,11 +75,22 @@ func BaseURL(raw string) (string, error) {
 	return strings.TrimRight(u.String(), "/"), nil
 }
 
+// DefaultInstallationURL selects an installation address without reading or
+// refreshing a saved credential. A caller that needs a token still uses Resolve.
+func DefaultInstallationURL(ctx context.Context) (string, error) {
+	c, err := resolveConnection(ctx, Request{Kind: Installation}, true)
+	return c.URL, err
+}
+
 // Resolve selects the server, token and workspace of a command. Flags win over
 // environment variables, and those win over a saved login. A token from the
 // environment never uses a saved server or workspace. A saved token goes only
 // to the server that it was saved for. An expired Cloud token is refreshed.
 func Resolve(ctx context.Context, q Request) (Connection, error) {
+	return resolveConnection(ctx, q, false)
+}
+
+func resolveConnection(ctx context.Context, q Request, addressOnly bool) (Connection, error) {
 	c := Connection{Kind: q.Kind, URL: q.URL, Workspace: q.Workspace, Source: None}
 	fallback := CloudURL
 	if q.Kind == Cloud {
@@ -102,7 +113,7 @@ func Resolve(ctx context.Context, q Request) (Connection, error) {
 	}
 	if c.Token != "" {
 		c.Source = Environment
-	} else if err := c.load(ctx, q.Kind); err != nil {
+	} else if err := c.load(ctx, q.Kind, addressOnly); err != nil {
 		return Connection{}, err
 	}
 	if c.URL == "" {
@@ -111,7 +122,7 @@ func Resolve(ctx context.Context, q Request) (Connection, error) {
 	return c, nil
 }
 
-func (c *Connection) load(ctx context.Context, kind Kind) error {
+func (c *Connection) load(ctx context.Context, kind Kind, addressOnly bool) error {
 	s, err := Open()
 	if errors.Is(err, errNoDirectory) {
 		return nil
@@ -125,6 +136,10 @@ func (c *Connection) load(ctx context.Context, kind Kind) error {
 	}
 	r, err := x.find(kind, c.URL)
 	if errors.Is(err, ErrNotSaved) {
+		return nil
+	}
+	if addressOnly {
+		c.URL = r.URL
 		return nil
 	}
 	secret, err := r.secret()
