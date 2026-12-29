@@ -892,11 +892,22 @@ func TestPauseAndResumeDevSession(t *testing.T) {
 	if IsTerminalState(sandrunv1.RequestState_REQUEST_STATE_PAUSED) {
 		t.Fatal("PAUSED is terminal")
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	// The context ends during the tenth poll, so the wait saw nine PAUSED
+	// replies and polled again. A time limit can end before the first reply.
+	waitCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if got, err := c.WaitDevSession(waitCtx, WaitDevSessionParams{OrganizationID: org, DevSessionID: id}); !errors.Is(err, context.DeadlineExceeded) || got.GetState() != sandrunv1.RequestState_REQUEST_STATE_PAUSED {
+	upstream := c.devSessions
+	polls := 0
+	c.devSessions = waitDevSessionClientStub{DevSessionServiceClient: upstream, get: func(ctx context.Context) (*connect.Response[sandrunv1.GetDevSessionResponse], error) {
+		if polls++; polls == 10 {
+			cancel()
+		}
+		return upstream.GetDevSession(ctx, connect.NewRequest(&sandrunv1.GetDevSessionRequest{OrganizationId: org, DevSessionId: id}))
+	}}
+	if got, err := c.WaitDevSession(waitCtx, WaitDevSessionParams{OrganizationID: org, DevSessionID: id}); !errors.Is(err, context.Canceled) || got.GetState() != sandrunv1.RequestState_REQUEST_STATE_PAUSED {
 		t.Fatalf("wait on a paused session: %v (%v)", got, err)
 	}
+	c.devSessions = upstream
 	if _, err := c.DevSessions().ResumeDevSession(ctx, connect.NewRequest(&sandrunv1.ResumeDevSessionRequest{OrganizationId: org, DevSessionId: id})); err != nil {
 		t.Fatal(err)
 	}
