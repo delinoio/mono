@@ -65,8 +65,21 @@ type geminiStreamPart struct {
 }
 
 func (part *geminiStreamPart) UnmarshalJSON(raw []byte) error {
-	return geminijson.UnmarshalObject(raw, map[string]any{
-		"text": &part.Text, "thought": &part.Thought, "inlineData": &part.InlineData, "fileData": &part.FileData,
+	var object geminijson.Object
+	if err := json.Unmarshal(raw, &object); err != nil {
+		return err
+	}
+	thought, err := object.Lookup("thought")
+	if err != nil {
+		return err
+	}
+	if thought != nil {
+		if err := json.Unmarshal(thought, &part.Thought); err != nil {
+			return err
+		}
+	}
+	return object.DecodeOneof(map[string]any{
+		"text": &part.Text, "inlineData": &part.InlineData, "fileData": &part.FileData,
 		"functionCall": &part.FunctionCall, "functionResponse": &part.FunctionResponse,
 		"executableCode": &part.ExecutableCode, "codeExecutionResult": &part.CodeExecutionResult,
 		"toolCall": &part.ToolCall, "toolResponse": &part.ToolResponse,
@@ -137,32 +150,35 @@ func (part geminiStreamPart) hasContent() bool {
 }
 
 type geminiCandidateProgress struct {
-	frame    int
-	tokens   int64
-	finished bool
-	hasText  bool
-	hasImage bool
-	hasCall  bool
+	frame        int
+	tokens       int64
+	finishReason string
+	hasText      bool
+	hasImage     bool
+	hasCall      bool
 }
 
 type geminiStreamEvidence struct {
-	frameNumber int
-	progress    map[int32]geminiCandidateProgress
-	counts      metering.GeminiUsageEvidence
-	summary     *metering.GeminiUsageSummary
-	blocked     bool
-	hasOutput   bool
-	hasThoughts bool
+	requestedCandidates int32
+	frameNumber         int
+	progress            map[int32]geminiCandidateProgress
+	counts              metering.GeminiUsageEvidence
+	summary             *metering.GeminiUsageSummary
+	blockReason         string
+	hasOutput           bool
+	hasThoughts         bool
 }
 
 type geminiTerminalReasons struct {
-	numbered  []string
-	namedOnly []string
+	unspecified string
+	numbered    []string
+	namedOnly   []string
 }
 
 // Numeric enum values follow the Gemini v1 and v1beta protobuf definitions.
 // The REST reference also documents terminal labels without numeric values.
 var geminiFinishReasons = geminiTerminalReasons{
+	unspecified: "FINISH_REASON_UNSPECIFIED",
 	numbered: []string{
 		1:  "STOP",
 		2:  "MAX_TOKENS",
@@ -186,6 +202,7 @@ var geminiFinishReasons = geminiTerminalReasons{
 }
 
 var geminiBlockReasons = geminiTerminalReasons{
+	unspecified: "BLOCK_REASON_UNSPECIFIED",
 	numbered: []string{
 		1: "SAFETY",
 		2: "OTHER",
@@ -195,16 +212,22 @@ var geminiBlockReasons = geminiTerminalReasons{
 	},
 }
 
-func (reasons geminiTerminalReasons) contains(raw json.RawMessage) bool {
+func (reasons geminiTerminalReasons) canonical(raw json.RawMessage) (string, bool) {
 	if !present(raw) {
-		return false
+		return "", true
 	}
 	var label string
 	if json.Unmarshal(raw, &label) == nil {
-		return label != "" && (slices.Contains(reasons.numbered, label) || slices.Contains(reasons.namedOnly, label))
+		if label == "" || label == reasons.unspecified {
+			return "", true
+		}
+		return label, slices.Contains(reasons.numbered, label) || slices.Contains(reasons.namedOnly, label)
 	}
 	var code geminijson.Int32
-	return json.Unmarshal(raw, &code) == nil && code > 0 && int(code) < len(reasons.numbered) && reasons.numbered[code] != ""
+	if json.Unmarshal(raw, &code) != nil || code < 0 || int(code) >= len(reasons.numbered) {
+		return "", false
+	}
+	return reasons.numbered[code], code == 0 || reasons.numbered[code] != ""
 }
 
 func geminiJSONStreamUsage(body []byte, requestedCandidates int32) *metering.Usage {
@@ -212,7 +235,7 @@ func geminiJSONStreamUsage(body []byte, requestedCandidates int32) *metering.Usa
 	if start, err := dec.Token(); err != nil || start != json.Delim('[') || requestedCandidates < 0 {
 		return nil
 	}
-	var evidence geminiStreamEvidence
+	evidence := geminiStreamEvidence{requestedCandidates: requestedCandidates}
 	for dec.More() {
 		var frame *geminiStreamFrame
 		if err := dec.Decode(&frame); err != nil || !evidence.observe(frame) {
@@ -225,7 +248,7 @@ func geminiJSONStreamUsage(body []byte, requestedCandidates int32) *metering.Usa
 	if _, err := dec.Token(); err != io.EOF {
 		return nil
 	}
-	return evidence.finalUsage(requestedCandidates)
+	return evidence.finalUsage()
 }
 
 func (e *geminiStreamEvidence) observe(frame *geminiStreamFrame) bool {
@@ -233,61 +256,101 @@ func (e *geminiStreamEvidence) observe(frame *geminiStreamFrame) bool {
 		return false
 	}
 	e.frameNumber++
-	if len(frame.Candidates) > 0 || frame.BlockReason != nil {
-		// Require a summary on or after the last generation frame.
+	blockReason, valid := geminiBlockReasons.canonical(frame.BlockReason)
+	if !valid || blockReason != "" && e.blockReason != "" && blockReason != e.blockReason {
+		return false
+	}
+	if blockReason != "" && e.blockReason == "" {
+		e.blockReason = blockReason
 		e.summary = nil
 	}
-	e.blocked = e.blocked || geminiBlockReasons.contains(frame.BlockReason)
+	if e.blockReason != "" && (len(e.progress) > 0 || len(frame.Candidates) > 0) {
+		return false
+	}
 	if e.progress == nil && len(frame.Candidates) > 0 {
 		e.progress = make(map[int32]geminiCandidateProgress)
 	}
 	for _, candidate := range frame.Candidates {
 		index := int32(candidate.Index)
 		prior := e.progress[index]
-		if index < 0 || candidate.TokenCount < 0 || prior.frame == e.frameNumber {
+		reason, valid := geminiFinishReasons.canonical(candidate.FinishReason)
+		if !valid || index < 0 || candidate.TokenCount < 0 || prior.frame == e.frameNumber {
 			return false
+		}
+		alreadyFinished := prior.finishReason != ""
+		if alreadyFinished {
+			if reason != "" && reason != prior.finishReason {
+				return false
+			}
+		} else {
+			if e.summary != nil && e.summary.ChargeUSD != "" {
+				return false
+			}
+			// A new generation frame needs its own or a later summary.
+			e.summary = nil
+			prior.finishReason = reason
 		}
 		prior.frame = e.frameNumber
 		prior.tokens = max(prior.tokens, int64(candidate.TokenCount))
-		prior.finished = geminiFinishReasons.contains(candidate.FinishReason)
 		for _, part := range candidate.Content.Parts {
+			content := part.hasContent()
+			if alreadyFinished && content {
+				return false
+			}
 			prior.hasText = prior.hasText || !part.Thought && part.Text != ""
 			prior.hasImage = prior.hasImage || !part.Thought && (part.InlineData.isImage() || part.FileData.isImage())
 			prior.hasCall = prior.hasCall || !part.Thought && (part.FunctionCall.valid() || part.ToolCall.valid())
-			e.hasOutput = e.hasOutput || !part.Thought && part.hasContent()
-			e.hasThoughts = e.hasThoughts || part.Thought
+			e.hasOutput = e.hasOutput || !part.Thought && content
+			e.hasThoughts = e.hasThoughts || part.Thought && content
 		}
 		e.progress[index] = prior
 	}
+	complete := e.complete()
 	if frame.Usage != nil {
-		e.summary = e.counts.Observe(frame.Usage, len(e.progress) > 0)
+		e.summary = e.counts.Observe(frame.Usage, len(e.progress) > 0, complete)
+		if e.summary == nil {
+			return false
+		}
+	}
+	return !complete || e.summary == nil || e.coversOutput(false)
+}
+
+func (e *geminiStreamEvidence) complete() bool {
+	if e.blockReason != "" {
+		return len(e.progress) == 0
+	}
+	if len(e.progress) < max(1, int(e.requestedCandidates)) {
+		return false
+	}
+	for index, candidate := range e.progress {
+		if candidate.finishReason == "" || int(index) >= len(e.progress) {
+			return false
+		}
 	}
 	return true
 }
 
-func (e *geminiStreamEvidence) finalUsage(requestedCandidates int32) *metering.Usage {
-	if e == nil || e.summary == nil || requestedCandidates < 0 {
-		return nil
+func (e *geminiStreamEvidence) coversOutput(assumeMissingZero bool) bool {
+	if e.blockReason != "" {
+		return !e.summary.CandidateTokensObserved
 	}
-	if e.blocked {
-		// A prompt block can account for prompt and thought tokens, but
-		// candidate output contradicts completion without candidates.
-		if len(e.progress) == 0 && !e.summary.CandidateTokensObserved {
-			return &e.summary.Usage
-		}
-		return nil
-	}
+	knownCandidates := assumeMissingZero || e.summary.CandidateTokensKnown
+	knownThoughts := assumeMissingZero || e.summary.ThoughtTokensKnown
 	output := e.summary.Output - e.summary.Reasoning
-	if len(e.progress) < max(1, int(requestedCandidates)) ||
-		e.hasOutput && e.summary.CandidateTokensKnown && output == 0 ||
-		e.hasThoughts && e.summary.ThoughtTokensKnown && e.summary.Reasoning == 0 {
-		return nil
+	if e.hasThoughts && knownThoughts && e.summary.Reasoning == 0 {
+		return false
+	}
+	if !knownCandidates {
+		return true
+	}
+	if e.hasOutput && output == 0 {
+		return false
 	}
 	// Answer text and typed images establish independent lower bounds for a
 	// candidate. A call proves output as well and can overlap those bounds.
 	remaining := output
 	var textCandidates, imageCandidates int64
-	for index, candidate := range e.progress {
+	for _, candidate := range e.progress {
 		var observed int64
 		if candidate.hasText {
 			textCandidates++
@@ -301,17 +364,20 @@ func (e *geminiStreamEvidence) finalUsage(requestedCandidates int32) *metering.U
 			observed = max(observed, 1)
 		}
 		minimum := max(candidate.tokens, observed)
-		if !candidate.finished || int(index) >= len(e.progress) {
-			return nil
+		if minimum > remaining {
+			return false
 		}
-		if e.summary.CandidateTokensKnown {
-			if minimum > remaining {
-				return nil
-			}
-			remaining -= minimum
-		}
+		remaining -= minimum
 	}
-	if e.summary.CandidateTokensKnown && !e.counts.CoversCandidateModalities(output, textCandidates, imageCandidates) {
+	return e.counts.CoversCandidateModalities(output, textCandidates, imageCandidates)
+}
+
+func (e *geminiStreamEvidence) finalUsage() *metering.Usage {
+	if e == nil || e.summary == nil || !e.complete() {
+		return nil
+	}
+	rateCard := e.summary.ChargeUSD == ""
+	if rateCard && !e.summary.RateCardReady || !e.coversOutput(rateCard) {
 		return nil
 	}
 	return &e.summary.Usage

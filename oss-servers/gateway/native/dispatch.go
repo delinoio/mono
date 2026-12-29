@@ -389,12 +389,12 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 	verifyRecovery := geminiStream && t.Mock == nil
 	var evidence *geminiStreamEvidence
 	if verifyRecovery && q.geminiCandidates >= 0 {
-		evidence = &geminiStreamEvidence{}
+		evidence = &geminiStreamEvidence{requestedCandidates: q.geminiCandidates}
 	}
 	remainingEvidence := maxResponse
 	finishSSEFlushFailure := func() Result {
 		if verifyRecovery {
-			res.VerifiedGeminiUsage = evidence.finalUsage(q.geminiCandidates)
+			res.VerifiedGeminiUsage = evidence.finalUsage()
 			if res.VerifiedGeminiUsage == nil {
 				return interrupted()
 			}

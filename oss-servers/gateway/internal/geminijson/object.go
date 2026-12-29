@@ -76,6 +76,30 @@ func UnmarshalObject(raw []byte, fields map[string]any) error {
 	return nil
 }
 
+// DecodeOneof decodes at most one non-null alternative. The original order of
+// distinct members is unavailable after object decoding.
+func (o Object) DecodeOneof(fields map[string]any) error {
+	var selected json.RawMessage
+	var destination any
+	for name, member := range fields {
+		value, err := o.Lookup(name)
+		if err != nil {
+			return err
+		}
+		if value == nil {
+			continue
+		}
+		if selected != nil {
+			return fmt.Errorf("multiple Gemini data alternatives")
+		}
+		selected, destination = value, member
+	}
+	if selected != nil {
+		return json.Unmarshal(selected, destination)
+	}
+	return nil
+}
+
 // Messages decodes a repeated message field. A null field is unset, but a null
 // element inside the array is invalid ProtoJSON.
 type Messages[T any] []*T

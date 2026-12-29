@@ -135,11 +135,14 @@ func TestGeminiStreamMetering(t *testing.T) {
 	}
 	// Both transports need the same evidence even when a delivery failure
 	// prevents the client from seeing the terminal frame.
+	const finishedPair = `"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}]`
+	const finishedUsage = `{` + finishedPair + `,"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`
+	const finalCharge = `{` + finishedPair + `,"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8,"cost":0.000017}}`
 	for _, tc := range []struct {
-		name, first, last string
-		requestSettings   string
-		input, output     int64
-		reportedCharge    *int64
+		name, first, middle, last string
+		requestSettings           string
+		input, output             int64
+		reportedCharge            *int64
 	}{
 		{
 			name:   "equivalent ProtoJSON counts",
@@ -569,20 +572,149 @@ func TestGeminiStreamMetering(t *testing.T) {
 			last:   `{"promptFeedback":{"blockReason":"SAFETY"},"usageMetadata":{"cost":0.000017}}`,
 			output: -1,
 		},
+		{
+			name:  "transition terminal charge survives omission",
+			first: finalCharge, last: `{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			input: 3, output: 8, reportedCharge: new(int64(17)),
+		},
+		{
+			name:  "transition terminal zero survives omission",
+			first: `{` + finishedPair + `,"usageMetadata":{"cost":"0"}}`,
+			last:  `{"usage_metadata":{"prompt_token_count":3,"candidates_token_count":8}}`,
+			input: 3, output: 8, reportedCharge: new(int64(0)),
+		},
+		{
+			name:  "transition terminal costs compare by decimal value",
+			first: finalCharge, last: `{"usage_metadata":{"prompt_token_count":3,"candidates_token_count":8,"cost":"17e-6"}}`,
+			input: 3, output: 8, reportedCharge: new(int64(17)),
+		},
+		{
+			name:  "transition conflicting terminal cost survives a later match",
+			first: finalCharge, middle: `{"usageMetadata":{"cost":0}}`,
+			last: `{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8,"cost":0.000017}}`, output: -1,
+		},
+		{
+			name:  "transition different exact costs can round to the same micros",
+			first: `{` + finishedPair + `,"usageMetadata":{"cost":"0.0000171"}}`,
+			last:  `{"usageMetadata":{"cost":"0.0000174"}}`, output: -1,
+		},
+		{
+			name:  "transition provisional cost does not become terminal evidence",
+			first: `{"candidates":[{"content":{"parts":[{"text":"part"}]}}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2,"cost":0.000007}}`,
+			last:  finishedUsage, output: 8,
+		},
+		{
+			name:  "transition repeated terminal metadata retains the charge",
+			first: finalCharge, last: `{"candidates":[{"finish_reason":1.0},{"index":1}]}`,
+			input: 3, output: 8, reportedCharge: new(int64(17)),
+		},
+		{
+			name:  "transition terminal reason cannot change and then recover",
+			first: finishedUsage, middle: `{"candidates":[{"finishReason":"MAX_TOKENS"}]}`,
+			last: finishedUsage, output: -1,
+		},
+		{
+			name:  "transition generation cannot resume after a terminal reason",
+			first: finishedUsage, middle: `{"candidates":[{"content":{"parts":[{"text":"later"}]},"finishReason":"STOP"}]}`,
+			last: finishedUsage, output: -1,
+		},
+		{
+			name:   "transition a later good report cannot erase a cached count contradiction",
+			first:  `{"usageMetadata":{"promptTokenCount":3,"cachedContentTokenCount":4}}`,
+			last:   `{` + finishedPair + `,"usageMetadata":{"promptTokenCount":5,"cachedContentTokenCount":4,"candidatesTokenCount":8}}`,
+			output: -1,
+		},
+		{
+			name:  "transition a later good report cannot erase a total below present counts",
+			first: `{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2,"totalTokenCount":4}}`,
+			last:  finishedUsage, output: -1,
+		},
+		{
+			name:  "transition a later good report cannot erase a contradictory complete total",
+			first: `{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2,"toolUsePromptTokenCount":0,"thoughtsTokenCount":0,"totalTokenCount":7}}`,
+			last:  finishedUsage, output: -1,
+		},
+		{
+			name:   "transition omitted progressive counts can reconcile with a later report",
+			first:  `{"usageMetadata":{"cachedContentTokenCount":2,"candidatesTokenCount":2,"totalTokenCount":7}}`,
+			last:   `{` + finishedPair + `,"usageMetadata":{"promptTokenCount":3,"cachedContentTokenCount":2,"candidatesTokenCount":8}}`,
+			output: 8,
+		},
+		{
+			name:  "transition a cumulative regression cannot recover",
+			first: `{"usageMetadata":{"candidatesTokenCount":5}}`, middle: `{"usageMetadata":{"candidatesTokenCount":4}}`,
+			last: finishedUsage, output: -1,
+		},
+		{
+			name:  "transition a terminal output contradiction cannot recover",
+			first: `{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"answer"}]}},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"candidatesTokenCount":0}}`,
+			last:  `{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`, output: -1,
+		},
+		{
+			name:  "transition distinct data alternatives invalidate a part",
+			first: `{"candidates":[{"content":{"parts":[{"text":"","function_call":{"name":"lookup"}}]}}]}`,
+			last:  finishedUsage, output: -1,
+		},
+		{
+			name:  "transition built-in and file data alternatives conflict",
+			first: `{"candidates":[{"content":{"parts":[{"tool_response":{},"fileData":{"mimeType":"image/png"}}]}}]}`,
+			last:  finishedUsage, output: -1,
+		},
+		{
+			name:  "transition null alternative and metadata can accompany data",
+			first: `{"candidates":[{"content":{"parts":[{"text":null,"inline_data":{"mime_type":"image/png"},"thought_signature":"dGhvdWdodA=="}]}}]}`,
+			last:  finishedUsage, output: 8,
+		},
+		{
+			name:  "transition terminal cost works with cached but unknown prompt count",
+			first: `{` + finishedPair + `,"usage_metadata":{"cached_content_token_count":2,"cost":0.000017}}`,
+			last:  `{}`, reportedCharge: new(int64(17)),
+		},
+		{
+			name:  "transition terminal cost works with total and unknown output count",
+			first: `{"candidates":[{"content":{"parts":[{"text":"answer"}]}}]}`,
+			last:  `{` + finishedPair + `,"usageMetadata":{"promptTokenCount":3,"totalTokenCount":11,"cost":0.000017}}`,
+			input: 3, reportedCharge: new(int64(17)),
+		},
+		{
+			name:   "transition terminal cost still checks a total below known counts",
+			first:  `{"candidates":[{"content":{"parts":[{"text":"answer"}]}}]}`,
+			last:   `{` + finishedPair + `,"usageMetadata":{"promptTokenCount":5,"totalTokenCount":4,"cost":0.000017}}`,
+			output: -1,
+		},
+		{
+			name:   "transition complete counts must cover an earlier reported total",
+			first:  `{"usageMetadata":{"totalTokenCount":18}}`,
+			last:   `{` + finishedPair + `,"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8,"toolUsePromptTokenCount":0,"thoughtsTokenCount":0,"cost":0.000017}}`,
+			output: -1,
+		},
+		{
+			name:  "transition terminal cost works with unknown thought count",
+			first: `{"candidates":[{"content":{"parts":[{"text":"thought","thought":true}]}}]}`,
+			last:  `{` + finishedPair + `,"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8,"cost":0.000017}}`,
+			input: 3, output: 8, reportedCharge: new(int64(17)),
+		},
 	} {
 		firstEvent := "data: " + tc.first + "\n\n"
 		lastEvent := "data: " + tc.last + "\n\n"
+		arrayBody, eventBody := "["+tc.first, firstEvent
+		if tc.middle != "" {
+			arrayBody += "," + tc.middle
+			eventBody += "data: " + tc.middle + "\n\n"
+		}
+		arrayBody += "," + tc.last + "]"
+		eventBody += lastEvent
 		candidateCount := `"2.0"`
 		if tc.requestSettings != "" {
 			candidateCount = ""
 		}
 		tests = append(tests, fixture{
-			name: "strict usage JSON " + tc.name, body: "[" + tc.first + "," + tc.last + "]",
+			name: "strict usage JSON " + tc.name, body: arrayBody,
 			candidateCountJSON: candidateCount, requestSettingsJSON: tc.requestSettings,
 			input: tc.input, output: tc.output, reportedCharge: tc.reportedCharge,
 		}, fixture{
 			name: "strict usage SSE " + tc.name, query: "?alt=sse", contentType: "text/event-stream",
-			body: firstEvent + lastEvent, deliveredPrefix: firstEvent, deliveryFailure: "uncertain",
+			body: eventBody, deliveredPrefix: firstEvent, deliveryFailure: "uncertain",
 			candidateCountJSON: candidateCount, requestSettingsJSON: tc.requestSettings,
 			input: tc.input, output: tc.output, reportedCharge: tc.reportedCharge, idempotencyKey: "strict-usage-" + tc.name,
 		})
