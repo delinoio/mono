@@ -34,7 +34,7 @@ func TestExecSaveReleasesManagerAndBatchesPendingAdmissions(t *testing.T) {
 	finishRunning := filepath.Join(dir, "finish")
 	running := e.execReq("/bin/sh", "-c", `touch "$1"; while [ ! -e "$2" ]; do sleep 0.02; done`, "exec", runningMarker, finishRunning)
 	running.SandboxId = otherSandbox
-	runningDone, _ := startExecRecordRequest(ctx, e, running)
+	runningDone, runningResponse := startExecRecordRequest(ctx, e, running)
 	if !waitUntil(waitBound, func() bool {
 		_, err := os.Stat(runningMarker)
 		return err == nil
@@ -46,7 +46,7 @@ func TestExecSaveReleasesManagerAndBatchesPendingAdmissions(t *testing.T) {
 
 	marker := filepath.Join(dir, "starts")
 	first := e.execReq("/bin/sh", "-c", `printf x >> "$1"`, "exec", marker)
-	firstDone, _ := startExecRecordRequest(ctx, e, first)
+	firstDone, firstResponse := startExecRecordRequest(ctx, e, first)
 	waitForExecRecordSignal(t, ctx, blocked, "first save")
 
 	managerDone := make(chan struct{})
@@ -57,23 +57,20 @@ func TestExecSaveReleasesManagerAndBatchesPendingAdmissions(t *testing.T) {
 		close(managerDone)
 	}()
 	waitForExecRecordSignal(t, ctx, managerDone, "State, Touch and Tick")
-	attachDone, _ := startExecRecordRequest(ctx, e, &ownsandv1.AttachExecRequest{
+	attachDone, runningAttach := startExecRecordRequest(ctx, e, &ownsandv1.AttachExecRequest{
 		OrganizationId: orgID, SandboxId: otherSandbox, ExecId: running.GetExecId(),
 	})
 	if err := os.WriteFile(finishRunning, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, done := range []<-chan ops.Outcome{runningDone, attachDone} {
-		if out := waitForExecRecordOutcome(t, ctx, done); !out.Finished {
-			t.Fatalf("previously running exec during a save: %+v", out)
-		}
-	}
+	waitForExecRecordExit(t, ctx, runningDone, runningResponse)
+	waitForExecRecordExit(t, ctx, attachDone, runningAttach)
 
-	second := e.execReq("/bin/true")
+	second := e.execReq("/bin/sh", "-c", ":")
 	second.SandboxId = otherSandbox
-	third := e.execReq("/bin/true")
-	secondDone, _ := startExecRecordRequest(ctx, e, second)
-	thirdDone, _ := startExecRecordRequest(ctx, e, third)
+	third := e.execReq("/bin/sh", "-c", ":")
+	secondDone, secondResponse := startExecRecordRequest(ctx, e, second)
+	thirdDone, thirdResponse := startExecRecordRequest(ctx, e, third)
 	if !waitUntil(waitBound, func() bool {
 		_, secondPending := e.d.ExecContextErr(second.GetExecId())
 		_, thirdPending := e.d.ExecContextErr(third.GetExecId())
@@ -90,11 +87,9 @@ func TestExecSaveReleasesManagerAndBatchesPendingAdmissions(t *testing.T) {
 	assertExecRecordIDs(t, e.st, running.GetExecId())
 
 	openGate()
-	for _, done := range []<-chan ops.Outcome{firstDone, secondDone, thirdDone} {
-		if out := waitForExecRecordOutcome(t, ctx, done); !out.Finished {
-			t.Fatalf("exec after save: %+v", out)
-		}
-	}
+	waitForExecRecordExit(t, ctx, firstDone, firstResponse)
+	waitForExecRecordExit(t, ctx, secondDone, secondResponse)
+	waitForExecRecordExit(t, ctx, thirdDone, thirdResponse)
 	if data, err := os.ReadFile(marker); err != nil || string(data) != "x" {
 		t.Fatalf("command start marker: %q, %v; want one start", data, err)
 	}
@@ -111,7 +106,7 @@ func TestDetachedExecReportsAcceptanceAfterSave(t *testing.T) {
 	defer cancel()
 	streamCtx, detach := context.WithCancel(ctx)
 	defer detach()
-	req := e.execReq("/bin/true")
+	req := e.execReq("/bin/sh", "-c", ":")
 	accepted := make(chan struct{})
 	done := make(chan ops.Outcome, 1)
 	go func() {
@@ -138,6 +133,10 @@ func TestDetachedExecReportsAcceptanceAfterSave(t *testing.T) {
 	if !waitUntil(waitBound, func() bool { return e.d.ExecEnded(req.GetExecId()) }) {
 		t.Fatal("accepted exec did not finish after its stream detached")
 	}
+	attachDone, response := startExecRecordRequest(ctx, e, &ownsandv1.AttachExecRequest{
+		OrganizationId: orgID, SandboxId: e.sandbox, ExecId: req.GetExecId(),
+	})
+	waitForExecRecordExit(t, ctx, attachDone, response)
 }
 
 func TestPendingAttachUsesSandboxStateAfterSave(t *testing.T) {
@@ -145,7 +144,7 @@ func TestPendingAttachUsesSandboxStateAfterSave(t *testing.T) {
 	blocked, openGate, _ := blockNextExecSave(t, e.d)
 	ctx, cancel := context.WithTimeout(t.Context(), waitBound)
 	defer cancel()
-	req := e.execReq("/bin/true")
+	req := e.execReq("/bin/sh", "-c", ":")
 	execDone, original := startExecRecordRequest(ctx, e, req)
 	waitForExecRecordSignal(t, ctx, blocked, "pending exec save")
 
@@ -238,7 +237,7 @@ func TestExecSavedAfterDeadlineCannotStartBeforeTick(t *testing.T) {
 			blocked, openGate, _ := blockNextExecSave(t, e.d)
 			ctx, cancel := context.WithTimeout(t.Context(), waitBound)
 			defer cancel()
-			req := e.execReq("/bin/true")
+			req := e.execReq("/bin/sh", "-c", ":")
 			done, response := startExecRecordRequest(ctx, e, req)
 			waitForExecRecordSignal(t, ctx, blocked, "pending exec save")
 			if tc.reason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED {
@@ -273,10 +272,12 @@ func TestExecSavedAfterDeadlineCannotStartBeforeTick(t *testing.T) {
 
 func TestExecSaveFailureSharesResultAndReleasesReservedSlot(t *testing.T) {
 	e := newEnvWith(t, envOptions{maxHeldExecs: 1})
-	kept := e.execReq("/bin/true")
-	if out, _, _ := e.handle(kept, nil); !out.Finished {
+	kept := e.execReq("/bin/sh", "-c", ":")
+	out, frames, _ := e.handle(kept, nil)
+	if !out.Finished {
 		t.Fatalf("setup exec: %+v", out)
 	}
+	requireCleanExit(t, frames)
 	blocked, openGate, _ := blockNextExecSave(t, e.d)
 	ctx, cancel := context.WithTimeout(t.Context(), waitBound)
 	defer cancel()
@@ -310,14 +311,12 @@ func TestExecSaveFailureSharesResultAndReleasesReservedSlot(t *testing.T) {
 	}
 	restore()
 	assertExecRecordIDs(t, e.st, kept.GetExecId())
-	if out, _, _ := e.handle(&ownsandv1.AttachExecRequest{
+	attachResult, response := startExecRecordRequest(ctx, e, &ownsandv1.AttachExecRequest{
 		OrganizationId: orgID, SandboxId: e.sandbox, ExecId: kept.GetExecId(),
-	}, nil); !out.Finished {
-		t.Fatalf("attach to the restored result: %+v", out)
-	}
-	if out, _, _ := e.handle(req, nil); !out.Finished {
-		t.Fatalf("retry after the save failure: %+v", out)
-	}
+	})
+	waitForExecRecordExit(t, ctx, attachResult, response)
+	retryResult, retryResponse := startExecRecordRequest(ctx, e, req)
+	waitForExecRecordExit(t, ctx, retryResult, retryResponse)
 	if data, err := os.ReadFile(marker); err != nil || string(data) != "x" {
 		t.Fatalf("command start marker: %q, %v; want one start", data, err)
 	}
@@ -326,10 +325,12 @@ func TestExecSaveFailureSharesResultAndReleasesReservedSlot(t *testing.T) {
 
 func TestExecSaveRechecksEvictionAfterEarlierBatchFails(t *testing.T) {
 	e := newEnvWith(t, envOptions{maxHeldExecs: 2})
-	kept := e.execReq("/bin/true")
-	if out, _, _ := e.handle(kept, nil); !out.Finished {
+	kept := e.execReq("/bin/sh", "-c", ":")
+	out, frames, _ := e.handle(kept, nil)
+	if !out.Finished {
 		t.Fatalf("setup exec: %+v", out)
 	}
+	requireCleanExit(t, frames)
 	ctx, cancel := context.WithTimeout(t.Context(), waitBound)
 	defer cancel()
 	started := make(chan int, 2)
@@ -362,11 +363,11 @@ func TestExecSaveRechecksEvictionAfterEarlierBatchFails(t *testing.T) {
 		}
 	}
 
-	first := e.execReq("/bin/true")
+	first := e.execReq("/bin/sh", "-c", ":")
 	firstDone, _ := startExecRecordRequest(ctx, e, first)
 	waitForSave(1)
-	second := e.execReq("/bin/true")
-	secondDone, _ := startExecRecordRequest(ctx, e, second)
+	second := e.execReq("/bin/sh", "-c", ":")
+	secondDone, secondResponse := startExecRecordRequest(ctx, e, second)
 	if !waitUntil(waitBound, func() bool {
 		_, pending := e.d.ExecContextErr(second.GetExecId())
 		return pending
@@ -382,14 +383,11 @@ func TestExecSaveRechecksEvictionAfterEarlierBatchFails(t *testing.T) {
 	waitForSave(2)
 	restore()
 	openSecond()
-	if out := waitForExecRecordOutcome(t, ctx, secondDone); !out.Finished {
-		t.Fatalf("second exec: %+v", out)
-	}
-	if out, _, _ := e.handle(&ownsandv1.AttachExecRequest{
+	waitForExecRecordExit(t, ctx, secondDone, secondResponse)
+	attachDone, response := startExecRecordRequest(ctx, e, &ownsandv1.AttachExecRequest{
 		OrganizationId: orgID, SandboxId: e.sandbox, ExecId: kept.GetExecId(),
-	}, nil); !out.Finished {
-		t.Fatalf("result evicted even though the failed save freed a slot: %+v", out)
-	}
+	})
+	waitForExecRecordExit(t, ctx, attachDone, response)
 	assertExecRecordIDs(t, e.st, kept.GetExecId(), second.GetExecId())
 }
 
@@ -564,6 +562,14 @@ func waitForExecRecordOutcome(t *testing.T, ctx context.Context, done <-chan ops
 		t.Fatal("exec record request did not finish")
 		return ops.Outcome{}
 	}
+}
+
+func waitForExecRecordExit(t *testing.T, ctx context.Context, done <-chan ops.Outcome, response *sink) {
+	t.Helper()
+	if out := waitForExecRecordOutcome(t, ctx, done); !out.Finished {
+		t.Fatalf("exec stream did not finish: %+v", out)
+	}
+	requireCleanExit(t, response.frames)
 }
 
 func assertExecRecordIDs(t *testing.T, st *store.Store, want ...string) {
