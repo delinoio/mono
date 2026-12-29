@@ -15,15 +15,15 @@ import (
 
 // stagingCreateMode is the mode that the exclusive create of a download's
 // staging file requests. The default for a new destination is 0666 before the
-// umask, the mode that os.Create gives. For an existing destination, the
-// request keeps only the permission bits that the destination has, so that
-// the staging file never has a bit that the destination lacks, not even
-// between the create and the Chmod that sets the exact bits.
+// umask, the mode that os.Create gives. For a replacement, request only the
+// destination's owner read and write bits until the CLI sets the group and ACL.
+// On Linux this mode also masks access from inherited ACL entries. On macOS
+// inherited ACEs apply independently of the mode until the CLI sets the ACL.
 func stagingCreateMode(destination os.FileInfo) os.FileMode {
 	if destination == nil {
 		return 0o666
 	}
-	return 0o666 & destination.Mode().Perm()
+	return destination.Mode().Perm() & 0o600
 }
 
 // preserveDownloadGroup gives the staging file f the numeric group ID of the

@@ -153,12 +153,9 @@ func openDownloadTargetWith(ctx context.Context, to string, openStaging openStag
 		// Keep the directory prefix from Split so the OS checks each path
 		// component, including a missing directory before "..".
 		tmp := dir + ".ownsand-" + hex.EncodeToString(b[:]) + ".tmp"
-		// A new destination gets 0666 before the umask, the mode that
-		// os.Create would give it. A staging file for an existing file
-		// requests no bit that the file lacks, so that no reader can open
-		// the staging file with more access than the destination grants. On
-		// Windows, where mode bits do not limit access, createStagingFile gives
-		// that staging file the DACL of the destination when it creates it.
+		// On Linux and macOS, a replacement requests only the destination's
+		// owner read and write bits. On Windows, createStagingFile applies the
+		// destination DACL at creation.
 		f, err := createStagingFile(openStaging, tmp, path, info)
 		if errors.Is(err, os.ErrExist) {
 			continue

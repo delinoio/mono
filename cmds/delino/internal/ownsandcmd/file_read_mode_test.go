@@ -27,10 +27,11 @@ func TestDownloadStagingCreateMode(t *testing.T) {
 		want     os.FileMode
 	}{
 		{name: "owner only", existing: 0o600, want: 0o600},
-		{name: "group read", existing: 0o640, want: 0o640},
-		{name: "read only", existing: 0o444, want: 0o444},
-		{name: "executable keeps no execute request", existing: 0o755, want: 0o644},
-		{name: "wide open", existing: 0o666, want: 0o666},
+		{name: "group read", existing: 0o640, want: 0o600},
+		{name: "read only", existing: 0o444, want: 0o400},
+		{name: "executable", existing: 0o755, want: 0o600},
+		{name: "wide open", existing: 0o666, want: 0o600},
+		{name: "no owner read or write", existing: 0o066, want: 0},
 		{name: "missing destination", want: 0o666},
 	}
 	for _, tc := range tests {
