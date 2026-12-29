@@ -67,24 +67,33 @@ func Parse(body []byte) (Usage, bool) {
 	return parseUsage(data)
 }
 
-// GeminiUsageEvidence tracks the highest reported cumulative counts in a
-// Gemini JSON stream. A later summary must account for all observed usage.
+// GeminiUsageEvidence separates cumulative lower bounds from quantities
+// reported after the last generation frame.
 type GeminiUsageEvidence struct {
-	prompt, tool, candidates, thoughts, cached, total int64
-	invalidEvidence                                   bool
-	modalities                                        map[string]map[string]int64
-	terminalCharge                                    string
+	minimum      [geminiTokenFields]int64
+	modalities   map[string]map[string]int64
+	terminal     geminiTokenReport
+	charge       string
+	contradicted bool
 }
 
-// GeminiUsageSummary distinguishes omitted token quantities from zero when a
-// final provider charge can establish spend without a full token breakdown.
-type GeminiUsageSummary struct {
-	Usage
-	CandidateTokensKnown    bool
-	ThoughtTokensKnown      bool
-	CandidateTokensObserved bool
-	RateCardReady           bool
+// GeminiOutputEvidence carries lower bounds established by observed candidates.
+type GeminiOutputEvidence struct {
+	CandidateTokens, TextCandidates, ImageCandidates, ThoughtTokens int64
+	PromptBlocked                                                   bool
 }
+
+type geminiTokenField uint8
+
+const (
+	geminiCached geminiTokenField = iota
+	geminiPrompt
+	geminiTool
+	geminiCandidates
+	geminiThoughts
+	geminiTotal
+	geminiTokenFields
+)
 
 const (
 	geminiCacheTokenDetails     = "cacheTokensDetails"
@@ -92,144 +101,209 @@ const (
 	geminiCandidateTokenDetails = "candidatesTokensDetails"
 )
 
-// Observe checks each report before retaining its evidence. A contradiction
-// poisons the stream. Missing counts can be supplied by a later report.
-func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates, terminal bool) *GeminiUsageSummary {
-	if e.invalidEvidence {
-		return nil
-	}
-	summary := e.observe(metadata, hasCandidates, terminal)
-	e.invalidEvidence = summary == nil
-	return summary
+var geminiTokenNames = [geminiTokenFields]struct{ count, details string }{
+	geminiCached:     {"cachedContentTokenCount", geminiCacheTokenDetails},
+	geminiPrompt:     {"promptTokenCount", geminiPromptTokenDetails},
+	geminiTool:       {"toolUsePromptTokenCount", "toolUsePromptTokensDetails"},
+	geminiCandidates: {"candidatesTokenCount", geminiCandidateTokenDetails},
+	geminiThoughts:   {count: "thoughtsTokenCount"},
+	geminiTotal:      {count: "totalTokenCount"},
 }
 
-func (e *GeminiUsageEvidence) observe(metadata []byte, hasCandidates, terminal bool) *GeminiUsageSummary {
+type geminiTokenCount struct {
+	value int64
+	known bool
+}
+
+type geminiTokenReport [geminiTokenFields]geminiTokenCount
+
+func (r geminiTokenReport) tokens() int64 {
+	return r[geminiPrompt].value + r[geminiTool].value + r[geminiCandidates].value + r[geminiThoughts].value
+}
+
+func (r geminiTokenReport) hasAllComponents() bool {
+	return r[geminiPrompt].known && r[geminiTool].known && r[geminiCandidates].known && r[geminiThoughts].known
+}
+
+// Observe checks each report. After generation finishes, compatible reports
+// can supply or update quantities while preserving the other terminal facts.
+func (e *GeminiUsageEvidence) Observe(metadata []byte, terminal bool, output GeminiOutputEvidence) bool {
+	if e.contradicted {
+		return false
+	}
+	e.contradicted = !e.observe(metadata, terminal, output)
+	return !e.contradicted
+}
+
+func (e *GeminiUsageEvidence) observe(metadata []byte, terminal bool, output GeminiOutputEvidence) bool {
 	var data geminijson.Object
 	if json.Unmarshal(metadata, &data) != nil {
-		return nil
-	}
-	if data.Normalize(
-		"promptTokenCount", geminiPromptTokenDetails,
-		"toolUsePromptTokenCount", "toolUsePromptTokensDetails",
-		"candidatesTokenCount", geminiCandidateTokenDetails,
-		"thoughtsTokenCount", "cachedContentTokenCount", geminiCacheTokenDetails, "totalTokenCount",
-	) != nil {
-		return nil
+		return false
 	}
 	charge, valid := parseReportedCharge(data["cost"])
 	if valid && charge != "" {
 		_, valid = Cost(Usage{ChargeUSD: charge}, Price{})
 	}
 	if !valid {
-		return nil
+		return false
 	}
-	known := func(name string) bool { return data[name] != nil }
-	consistent := true
-	count := func(name, details string, lowerBound *int64) int64 {
-		var decoded geminijson.Int32
-		if raw := data[name]; raw != nil && (json.Unmarshal(raw, &decoded) != nil || decoded < 0) {
-			consistent = false
-			return 0
-		}
-		n := int64(decoded)
-		if raw := data[details]; details != "" && raw != nil {
-			reported, compatible := e.observeModalities(details, raw)
-			consistent = consistent && compatible
-			*lowerBound = max(*lowerBound, reported)
-		}
-		consistent = consistent && (!known(name) || n >= *lowerBound)
-		*lowerBound = max(*lowerBound, n)
-		return n
+
+	var report geminiTokenReport
+	if terminal {
+		report = e.terminal
 	}
-	// Read cached detail first so this frame's prompt breakdown can verify it.
-	cached := count("cachedContentTokenCount", geminiCacheTokenDetails, &e.cached)
-	prompt := count("promptTokenCount", geminiPromptTokenDetails, &e.prompt)
-	tool := count("toolUsePromptTokenCount", "toolUsePromptTokensDetails", &e.tool)
-	candidates := count("candidatesTokenCount", geminiCandidateTokenDetails, &e.candidates)
-	thoughts := count("thoughtsTokenCount", "", &e.thoughts)
-	total := count("totalTokenCount", "", &e.total)
-	reportedSum := prompt + tool + candidates + thoughts
-	allComponentsKnown := known("promptTokenCount") && known("toolUsePromptTokenCount") &&
-		known("candidatesTokenCount") && known("thoughtsTokenCount")
-	if !consistent || known("promptTokenCount") && !e.coversPrompt(prompt) ||
-		allComponentsKnown && reportedSum < e.total {
-		return nil
-	}
-	if known("totalTokenCount") {
-		remaining := total
-		for _, floor := range []int64{e.tool, e.candidates, e.thoughts} {
-			if floor > remaining {
-				return nil
+	// The cache breakdown comes first so the prompt breakdown can check it.
+	for field, names := range geminiTokenNames {
+		if names.details != "" {
+			raw, err := data.Lookup(names.details)
+			if err != nil {
+				return false
 			}
-			remaining -= floor
+			if raw != nil {
+				count, valid := e.observeModalities(names.details, raw)
+				if !valid {
+					return false
+				}
+				e.minimum[field] = max(e.minimum[field], count)
+			}
 		}
-		if !e.coversPrompt(remaining) || allComponentsKnown && reportedSum != total {
+		raw, err := data.Lookup(names.count)
+		if err != nil {
+			return false
+		}
+		if raw != nil {
+			var decoded geminijson.Int32
+			if json.Unmarshal(raw, &decoded) != nil || decoded < 0 {
+				return false
+			}
+			count := int64(decoded)
+			e.minimum[field] = max(e.minimum[field], count)
+			report[field] = geminiTokenCount{value: count, known: true}
+		}
+	}
+
+	if !report.agrees(e.bounds(output), output.PromptBlocked) {
+		return false
+	}
+	if terminal {
+		if charge != "" {
+			if e.charge != "" {
+				prior, _ := amount(e.charge)
+				current, _ := amount(charge)
+				if prior.Cmp(current) != 0 {
+					return false
+				}
+			} else {
+				e.charge = charge
+			}
+		}
+		e.terminal = report
+	}
+	return true
+}
+
+// HasTerminalCharge reports whether a charge was reported after completion.
+func (e *GeminiUsageEvidence) HasTerminalCharge() bool {
+	return e.charge != ""
+}
+
+// ResetTerminalQuantities discards exact quantities when later generation
+// makes a previous completion provisional. The lower bounds still apply.
+func (e *GeminiUsageEvidence) ResetTerminalQuantities() {
+	e.terminal = geminiTokenReport{}
+}
+
+// CoversTerminal also checks candidate evidence that arrives without a
+// usageMetadata field after completion.
+func (e *GeminiUsageEvidence) CoversTerminal(output GeminiOutputEvidence) bool {
+	return !e.contradicted && e.terminal.agrees(e.bounds(output), output.PromptBlocked)
+}
+
+// FinalUsage returns the verified charge or enough usage to price at rates.
+func (e *GeminiUsageEvidence) FinalUsage(hasCandidates bool, output GeminiOutputEvidence) *Usage {
+	report, floors := e.terminal, e.bounds(output)
+	if e.contradicted || !report.agrees(floors, output.PromptBlocked) {
+		return nil
+	}
+	if e.charge == "" {
+		// An omitted optional count can represent zero at the rate card only
+		// when every lower bound and any reported total agree.
+		if !report[geminiPrompt].known ||
+			hasCandidates && !report[geminiCandidates].known && !report[geminiTotal].known ||
+			report.tokens() < floors[geminiTotal] ||
+			report[geminiTotal].known && report.tokens() != report[geminiTotal].value {
 			return nil
 		}
-	}
-	if terminal && charge != "" {
-		if e.terminalCharge != "" {
-			prior, _ := amount(e.terminalCharge)
-			current, _ := amount(charge)
-			if prior.Cmp(current) != 0 {
+		for field := geminiTokenField(0); field < geminiTotal; field++ {
+			if report[field].value < floors[field] {
 				return nil
 			}
-		} else {
-			e.terminalCharge = charge
 		}
 	}
-	// Rate-card pricing needs actual quantities covering all lower bounds.
-	// Missing optional counts can represent zero only when those bounds and
-	// the reported total agree with that interpretation.
-	rateCardReady := known("promptTokenCount") &&
-		(!hasCandidates || known("candidatesTokenCount") || known("totalTokenCount")) &&
-		prompt >= e.prompt && tool >= e.tool && candidates >= e.candidates &&
-		thoughts >= e.thoughts && cached >= e.cached && reportedSum >= e.total &&
-		(!known("totalTokenCount") || reportedSum == total)
-	if !known("promptTokenCount") {
+	cached := report[geminiCached].value
+	if !report[geminiPrompt].known {
 		// The ledger represents cached tokens as a subset of reported input.
-		// Their evidence stays in e.cached until a prompt count is supplied.
 		cached = 0
 	}
-	return &GeminiUsageSummary{
-		Usage: Usage{
-			Input: prompt + tool, Output: candidates + thoughts, Cached: cached,
-			Reasoning: thoughts, ChargeUSD: e.terminalCharge,
-		},
-		CandidateTokensKnown: known("candidatesTokenCount"), ThoughtTokensKnown: known("thoughtsTokenCount"),
-		CandidateTokensObserved: e.candidates > 0, RateCardReady: rateCardReady,
+	return &Usage{
+		Input:  report[geminiPrompt].value + report[geminiTool].value,
+		Output: report[geminiCandidates].value + report[geminiThoughts].value,
+		Cached: cached, Reasoning: report[geminiThoughts].value, ChargeUSD: e.charge,
 	}
 }
 
-func (e *GeminiUsageEvidence) coversPrompt(prompt int64) bool {
-	return prompt >= max(e.prompt, e.cached) &&
-		geminiModalitiesFit(prompt, e.modalities[geminiPromptTokenDetails], e.modalities[geminiCacheTokenDetails])
+func (e *GeminiUsageEvidence) bounds(output GeminiOutputEvidence) [geminiTokenFields]int64 {
+	floors := e.minimum
+	floors[geminiPrompt] = max(floors[geminiPrompt], floors[geminiCached],
+		geminiModalityMinimum(e.modalities[geminiPromptTokenDetails], e.modalities[geminiCacheTokenDetails]))
+	floors[geminiCandidates] = max(floors[geminiCandidates], output.CandidateTokens, geminiModalityMinimum(
+		e.modalities[geminiCandidateTokenDetails], map[string]int64{"TEXT": output.TextCandidates, "IMAGE": output.ImageCandidates}))
+	floors[geminiThoughts] = max(floors[geminiThoughts], output.ThoughtTokens)
+	return floors
 }
 
-// CoversCandidateModalities checks the combined lower bound for distinct
-// modalities. Each content observation can overlap with its provider count.
-func (e *GeminiUsageEvidence) CoversCandidateModalities(total, text, images int64) bool {
-	return geminiModalitiesFit(total, e.modalities[geminiCandidateTokenDetails], map[string]int64{"TEXT": text, "IMAGE": images})
-}
-
-// geminiModalitiesFit adds disjoint modality bounds. Reports of the same
-// modality can overlap, so only the larger of those bounds counts.
-func geminiModalitiesFit(remaining int64, first, second map[string]int64) bool {
-	for modality, tokens := range first {
-		remaining -= max(tokens, second[modality])
-		if remaining < 0 {
+func (report geminiTokenReport) agrees(floors [geminiTokenFields]int64, blocked bool) bool {
+	if blocked && floors[geminiCandidates] != 0 {
+		return false
+	}
+	for field, count := range report {
+		if count.known && count.value < floors[field] {
 			return false
 		}
 	}
-	for modality, tokens := range second {
-		if _, covered := first[modality]; !covered {
-			remaining -= tokens
-			if remaining < 0 {
+	remaining := report[geminiTotal].value
+	if report[geminiTotal].known {
+		for _, field := range []geminiTokenField{geminiPrompt, geminiTool, geminiCandidates, geminiThoughts} {
+			if floors[field] > remaining {
 				return false
 			}
+			remaining -= floors[field]
+		}
+		return !report.hasAllComponents() || report.tokens() == report[geminiTotal].value
+	}
+	return !report.hasAllComponents() || report.tokens() >= floors[geminiTotal]
+}
+
+// geminiModalityMinimum adds bounds for different modalities and takes the
+// larger bound where the two sources can overlap.
+func geminiModalityMinimum(first, second map[string]int64) int64 {
+	var minimum int64
+	for modality, tokens := range first {
+		bound := max(tokens, second[modality])
+		if bound > math.MaxInt64-minimum {
+			return math.MaxInt64
+		}
+		minimum += bound
+	}
+	for modality, tokens := range second {
+		if _, covered := first[modality]; !covered {
+			if tokens > math.MaxInt64-minimum {
+				return math.MaxInt64
+			}
+			minimum += tokens
 		}
 	}
-	return true
+	return minimum
 }
 
 type geminiModalityCount struct {

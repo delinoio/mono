@@ -163,7 +163,6 @@ type geminiStreamEvidence struct {
 	frameNumber         int
 	progress            map[int32]geminiCandidateProgress
 	counts              metering.GeminiUsageEvidence
-	summary             *metering.GeminiUsageSummary
 	blockReason         string
 	hasOutput           bool
 	hasThoughts         bool
@@ -262,7 +261,7 @@ func (e *geminiStreamEvidence) observe(frame *geminiStreamFrame) bool {
 	}
 	if blockReason != "" && e.blockReason == "" {
 		e.blockReason = blockReason
-		e.summary = nil
+		e.counts.ResetTerminalQuantities()
 	}
 	if e.blockReason != "" && (len(e.progress) > 0 || len(frame.Candidates) > 0) {
 		return false
@@ -283,11 +282,11 @@ func (e *geminiStreamEvidence) observe(frame *geminiStreamFrame) bool {
 				return false
 			}
 		} else {
-			if e.summary != nil && e.summary.ChargeUSD != "" {
+			if e.counts.HasTerminalCharge() {
 				return false
 			}
 			// A new generation frame needs its own or a later summary.
-			e.summary = nil
+			e.counts.ResetTerminalQuantities()
 			prior.finishReason = reason
 		}
 		prior.frame = e.frameNumber
@@ -306,13 +305,14 @@ func (e *geminiStreamEvidence) observe(frame *geminiStreamFrame) bool {
 		e.progress[index] = prior
 	}
 	complete := e.complete()
-	if frame.Usage != nil {
-		e.summary = e.counts.Observe(frame.Usage, len(e.progress) > 0, complete)
-		if e.summary == nil {
-			return false
-		}
+	var output metering.GeminiOutputEvidence
+	if complete {
+		output = e.outputEvidence()
 	}
-	return !complete || e.summary == nil || e.coversOutput(false)
+	if frame.Usage != nil {
+		return e.counts.Observe(frame.Usage, complete, output)
+	}
+	return !complete || e.counts.CoversTerminal(output)
 }
 
 func (e *geminiStreamEvidence) complete() bool {
@@ -330,55 +330,37 @@ func (e *geminiStreamEvidence) complete() bool {
 	return true
 }
 
-func (e *geminiStreamEvidence) coversOutput(assumeMissingZero bool) bool {
-	if e.blockReason != "" {
-		return !e.summary.CandidateTokensObserved
-	}
-	knownCandidates := assumeMissingZero || e.summary.CandidateTokensKnown
-	knownThoughts := assumeMissingZero || e.summary.ThoughtTokensKnown
-	output := e.summary.Output - e.summary.Reasoning
-	if e.hasThoughts && knownThoughts && e.summary.Reasoning == 0 {
-		return false
-	}
-	if !knownCandidates {
-		return true
-	}
-	if e.hasOutput && output == 0 {
-		return false
+func (e *geminiStreamEvidence) outputEvidence() metering.GeminiOutputEvidence {
+	output := metering.GeminiOutputEvidence{PromptBlocked: e.blockReason != ""}
+	if e.hasThoughts {
+		output.ThoughtTokens = 1
 	}
 	// Answer text and typed images establish independent lower bounds for a
 	// candidate. A call proves output as well and can overlap those bounds.
-	remaining := output
-	var textCandidates, imageCandidates int64
 	for _, candidate := range e.progress {
 		var observed int64
 		if candidate.hasText {
-			textCandidates++
+			output.TextCandidates++
 			observed++
 		}
 		if candidate.hasImage {
-			imageCandidates++
+			output.ImageCandidates++
 			observed++
 		}
 		if candidate.hasCall {
 			observed = max(observed, 1)
 		}
-		minimum := max(candidate.tokens, observed)
-		if minimum > remaining {
-			return false
-		}
-		remaining -= minimum
+		output.CandidateTokens += max(candidate.tokens, observed)
 	}
-	return e.counts.CoversCandidateModalities(output, textCandidates, imageCandidates)
+	if e.hasOutput {
+		output.CandidateTokens = max(output.CandidateTokens, 1)
+	}
+	return output
 }
 
 func (e *geminiStreamEvidence) finalUsage() *metering.Usage {
-	if e == nil || e.summary == nil || !e.complete() {
+	if e == nil || !e.complete() {
 		return nil
 	}
-	rateCard := e.summary.ChargeUSD == ""
-	if rateCard && !e.summary.RateCardReady || !e.coversOutput(rateCard) {
-		return nil
-	}
-	return &e.summary.Usage
+	return e.counts.FinalUsage(len(e.progress) > 0, e.outputEvidence())
 }

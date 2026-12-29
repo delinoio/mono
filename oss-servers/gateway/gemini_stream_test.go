@@ -694,6 +694,70 @@ func TestGeminiStreamMetering(t *testing.T) {
 			last:  `{` + finishedPair + `,"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8,"cost":0.000017}}`,
 			input: 3, output: 8, reportedCharge: new(int64(17)),
 		},
+		{
+			name:   "ledger total covers earlier candidate token count",
+			first:  `{"candidates":[{"tokenCount":8}]}`,
+			last:   `{` + finishedPair + `,"usageMetadata":{"promptTokenCount":3,"totalTokenCount":10,"cost":0.000017}}`,
+			output: -1,
+		},
+		{
+			name:  "ledger total can exactly cover a candidate lower bound",
+			first: `{"candidates":[{"tokenCount":8}]}`,
+			last:  `{` + finishedPair + `,"usageMetadata":{"promptTokenCount":3,"totalTokenCount":11,"cost":0.000017}}`,
+			input: 3, reportedCharge: new(int64(17)),
+		},
+		{
+			name:   "ledger total covers candidate tokens plus thought and tool counts",
+			first:  `{"candidates":[{"tokenCount":8}]}`,
+			last:   `{` + finishedPair + `,"usageMetadata":{"promptTokenCount":3,"toolUsePromptTokenCount":4,"thoughtsTokenCount":2,"totalTokenCount":16,"cost":0.000017}}`,
+			output: -1,
+		},
+		{
+			name:  "ledger independent count bounds fit without inferring candidate count",
+			first: `{"candidates":[{"tokenCount":8}]}`,
+			last:  `{` + finishedPair + `,"usageMetadata":{"promptTokenCount":3,"toolUsePromptTokenCount":4,"thoughtsTokenCount":2,"totalTokenCount":17,"cost":0.000017}}`,
+			input: 7, output: 2, reportedCharge: new(int64(17)),
+		},
+		{
+			name:   "ledger total covers disjoint observed output modalities",
+			first:  `{"candidates":[{"content":{"parts":[{"text":"answer"}]}}],"usage_metadata":{"candidates_tokens_details":[{"modality":"IMAGE","token_count":4}]}}`,
+			last:   `{` + finishedPair + `,"usageMetadata":{"promptTokenCount":3,"totalTokenCount":7,"cost":0.000017}}`,
+			output: -1,
+		},
+		{
+			name:  "ledger total counts overlapping evidence once",
+			first: `{"candidates":[{"tokenCount":5,"content":{"parts":[{"text":"answer"}]}}],"usageMetadata":{"candidatesTokensDetails":[{"modality":"TEXT","tokenCount":5}]}}`,
+			last:  `{` + finishedPair + `,"usageMetadata":{"promptTokenCount":3,"totalTokenCount":8,"cost":0.000017}}`,
+			input: 3, reportedCharge: new(int64(17)),
+		},
+		{
+			name:  "ledger cost-only repeat retains terminal token counts",
+			first: finalCharge, last: `{"usage_metadata":{"cost":"17e-6"}}`,
+			input: 3, output: 8, reportedCharge: new(int64(17)),
+		},
+		{
+			name:  "ledger zero-cost repeat retains terminal quantities",
+			first: `{` + finishedPair + `,"usageMetadata":{"promptTokenCount":3,"toolUsePromptTokenCount":4,"candidatesTokenCount":8,"thoughtsTokenCount":2,"cost":0}}`,
+			last:  `{"usageMetadata":{"cost":"0","candidatesTokenCount":null}}`,
+			input: 7, output: 10, reportedCharge: new(int64(0)),
+		},
+		{
+			name:  "ledger later summary retains terminal quantities and charge",
+			first: finalCharge, last: `{"usageMetadata":{"toolUsePromptTokenCount":4}}`,
+			input: 7, output: 8, reportedCharge: new(int64(17)),
+		},
+		{
+			name:  "ledger late candidate count cannot contradict terminal total",
+			first: `{` + finishedPair + `,"usageMetadata":{"promptTokenCount":3,"totalTokenCount":10,"cost":0.000017}}`,
+			last:  `{"candidates":[{"index":0,"tokenCount":8}]}`, output: -1,
+		},
+		{
+			name:            "ledger later generation invalidates earlier final quantities",
+			requestSettings: `"generationConfig":{"candidateCount":1}`,
+			first:           `{"candidates":[{"finishReason":"STOP","tokenCount":4}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4,"totalTokenCount":7}}`,
+			last:            `{"candidates":[{"index":1,"finishReason":"STOP"}],"usageMetadata":{"cost":0.000017}}`,
+			reportedCharge:  new(int64(17)),
+		},
 	} {
 		firstEvent := "data: " + tc.first + "\n\n"
 		lastEvent := "data: " + tc.last + "\n\n"
