@@ -20,6 +20,7 @@ const entryPoints = [
   rootDev,
   "scripts/dev/start-portless-proxy.mjs",
   "scripts/dev/with-infisical.mjs",
+  "cmds/sandcrew-bridge/scripts/build.mjs",
   "servers/accounts-api/scripts/dev.mjs",
   "servers/lino-api/scripts/dev.mjs",
   "servers/sandflow-api/scripts/dev.mjs",
@@ -71,7 +72,7 @@ test("workspace CLI entry points reject unsupported Node.js before work", () => 
 });
 
 test("the CLI guard detects a direct invocation without import.meta.main", () => {
-  const script = "scripts/ci/format-changed.mjs";
+  const script = "cmds/sandcrew-bridge/scripts/build.mjs";
   const helper = new URL("scripts/ci/workspace-node.mjs", root).href;
   const url = new URL(script, root).href;
   const source = `import { isWorkspaceCli } from ${JSON.stringify(helper)};

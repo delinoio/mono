@@ -41,10 +41,20 @@ export function overlapFixture(t) {
   const pinsDir = join(fixture, "internal/pins");
   const bin = join(root, "bin");
   const state = join(root, "state");
-  for (const dir of [dirname(script), pinsDir, bin, state]) {
+  for (const dir of [
+    dirname(script),
+    pinsDir,
+    bin,
+    state,
+    join(root, "scripts/ci"),
+  ]) {
     mkdirSync(dir, { recursive: true });
   }
   copyFileSync(join(packageDir, "scripts/build.mjs"), script);
+  copyFileSync(
+    join(packageDir, "../../scripts/ci/workspace-node.mjs"),
+    join(root, "scripts/ci/workspace-node.mjs"),
+  );
   copyFileSync(
     join(packageDir, "internal/pins/pins.json"),
     join(pinsDir, "pins.json"),

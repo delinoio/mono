@@ -132,10 +132,14 @@ test("the build rejects a mismatched Node.js pin before touching managed output"
   const script = join(fixture, "scripts/build.mjs");
   const pinsDir = join(fixture, "internal/pins");
   const out = join(fixture, "dist");
-  for (const dir of [dirname(script), pinsDir, out]) {
+  for (const dir of [dirname(script), pinsDir, out, join(root, "scripts/ci")]) {
     mkdirSync(dir, { recursive: true });
   }
   copyFileSync(join(packageDir, "scripts/build.mjs"), script);
+  copyFileSync(
+    join(packageDir, "../../scripts/ci/workspace-node.mjs"),
+    join(root, "scripts/ci/workspace-node.mjs"),
+  );
   const pins = JSON.parse(
     readFileSync(join(packageDir, "internal/pins/pins.json"), "utf8"),
   );
@@ -158,6 +162,48 @@ test("the build rejects a mismatched Node.js pin before touching managed output"
   );
   assert.equal(result.stdout, "");
   assert.equal(readFileSync(sentinel, "utf8"), "keep this file");
+});
+
+test("the build rejects an unsupported Node.js version before taking its lock", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "sandcrew-bridge-node-version-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const fixture = join(root, "cmds/sandcrew-bridge");
+  const scripts = join(fixture, "scripts");
+  const pinsDir = join(fixture, "internal/pins");
+  mkdirSync(scripts, { recursive: true });
+  mkdirSync(pinsDir, { recursive: true });
+  mkdirSync(join(root, "scripts/ci"), { recursive: true });
+  copyFileSync(
+    join(packageDir, "scripts/build.mjs"),
+    join(scripts, "build.mjs"),
+  );
+  copyFileSync(
+    join(packageDir, "../../scripts/ci/workspace-node.mjs"),
+    join(root, "scripts/ci/workspace-node.mjs"),
+  );
+  copyFileSync(
+    join(packageDir, "internal/pins/pins.json"),
+    join(pinsDir, "pins.json"),
+  );
+  copyFileSync(join(packageDir, "../../.nvmrc"), join(root, ".nvmrc"));
+
+  const preload = `Object.defineProperty(process.versions, "node", { value: "24.7.0" });`;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      `data:text/javascript,${encodeURIComponent(preload)}`,
+      join(scripts, "build.mjs"),
+    ],
+    { encoding: "utf8", env: { ...process.env, PATH: "" } },
+  );
+
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /^Node\.js 24\.7\.0 is unsupported\./);
+  assert.match(result.stderr, /requires Node\.js 24\.8\.0 or newer/);
+  assert.equal(result.stdout, "");
+  assert.equal(existsSync(join(fixture, "dist")), false);
+  assert.equal(existsSync(join(fixture, "dist.lock")), false);
 });
 
 test("the build runs through a symlink to the script and builds nothing on import", (t) => {
