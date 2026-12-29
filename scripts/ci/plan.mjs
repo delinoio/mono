@@ -290,14 +290,30 @@ function isPnpmPatchInput(path) {
 // their `turbo.json` files name the same files.
 const siteLogo = /^assets\/delino-logo[^/]*\.png$/;
 
-// Paths inside an app package or inside a workspace package that an app
-// depends on select the app e2e suites.
+// The native Tauri apps have no browser suite, and no workspace package
+// depends on them, so their sources cannot change a browser test job.
+// plan.test.mjs fails when one of them gains a `test:e2e*` script or a
+// workspace dependent. Their manifests and Turbo configurations stay inputs:
+// every browser job installs the workspace and loads its task graph.
+export const e2eExcludedApps = ["apps/delidev/", "apps/lino/"];
+const appConfiguration = /^apps\/[^/]+\/(?:package\.json|turbo\.jsonc?)$/;
+
+function isE2eAppInput(path) {
+  return (
+    /^apps\/[^/]+\//.test(path) &&
+    (appConfiguration.test(path) ||
+      !e2eExcludedApps.some((app) => path.startsWith(app)))
+  );
+}
+
+// Paths inside an app package (except the sources of an excluded app) or inside
+// a workspace package that an app depends on select the app e2e suites.
 export function isE2eInput(path) {
   return (
     e2eInputs.has(path) ||
     isPnpmPatchInput(path) ||
     siteLogo.test(path) ||
-    /^apps\/[^/]+\//.test(path) ||
+    isE2eAppInput(path) ||
     e2eWorkspacePackages.some((prefix) => path.startsWith(prefix))
   );
 }

@@ -41,6 +41,7 @@ import {
   SCHEDULE_EVENT,
   e2eWorkspacePackages,
   isE2eApiInput,
+  e2eExcludedApps,
   isSandflowWorkerTestInput,
   isE2eInput,
   isGoInput,
@@ -2125,11 +2126,36 @@ test("the real API suite selection covers the Go packages that it builds", () =>
     assert.ok(isE2eApiInput(`${directory}/example.go`), directory);
 });
 
-function assertE2eWorkspacePackages(packages, plannerPackages) {
+// The directories of the workspace packages that one manifest names with
+// `workspace:` in the given dependency fields.
+function workspaceDependencyDirs(packages, dir, manifest, fields) {
   const packageDirs = new Map(
     packages.map(({ dir, manifest }) => [manifest.name, dir]),
   );
   const workspaceDirs = new Set(packages.map(({ dir }) => dir));
+  const targets = [];
+  for (const field of fields) {
+    for (const [key, spec] of Object.entries(manifest[field] ?? {})) {
+      if (typeof spec !== "string" || !spec.startsWith("workspace:")) continue;
+      const target = spec.slice("workspace:".length);
+      if (target.startsWith("./") || target.startsWith("../")) {
+        const targetDir = posix.join(dir, target).replace(/\/+$/, "");
+        assert.ok(
+          workspaceDirs.has(targetDir),
+          `${targetDir} is not a workspace package`,
+        );
+        targets.push(targetDir);
+        continue;
+      }
+      const name = namedWorkspaceAlias(target) ?? key;
+      assert.ok(packageDirs.has(name), `${name} is not a workspace package`);
+      targets.push(packageDirs.get(name));
+    }
+  }
+  return targets;
+}
+
+function assertE2eWorkspacePackages(packages, plannerPackages) {
   const manifests = new Map(
     packages.map(({ dir, manifest }) => [dir, manifest]),
   );
@@ -2137,34 +2163,15 @@ function assertE2eWorkspacePackages(packages, plannerPackages) {
   // The apps, followed by each workspace package that they reach.
   const pending = packages.filter(({ dir }) => dir.startsWith("apps/"));
   const visited = new Set(pending.map(({ dir }) => dir));
-  const addExpected = (targetDir) => {
-    expected.add(`${targetDir}/`);
-    if (visited.has(targetDir)) return;
-    visited.add(targetDir);
-    pending.push({ dir: targetDir, manifest: manifests.get(targetDir) });
-  };
   for (const { dir, manifest } of pending) {
-    for (const dependencies of [
-      manifest.dependencies,
-      manifest.devDependencies,
-    ]) {
-      for (const [key, spec] of Object.entries(dependencies ?? {})) {
-        if (typeof spec !== "string" || !spec.startsWith("workspace:"))
-          continue;
-        const target = spec.slice("workspace:".length);
-        if (target.startsWith("./") || target.startsWith("../")) {
-          const targetDir = posix.join(dir, target).replace(/\/+$/, "");
-          assert.ok(
-            workspaceDirs.has(targetDir),
-            `${targetDir} is not a workspace package`,
-          );
-          addExpected(targetDir);
-          continue;
-        }
-        const name = namedWorkspaceAlias(target) ?? key;
-        assert.ok(packageDirs.has(name), `${name} is not a workspace package`);
-        addExpected(packageDirs.get(name));
-      }
+    for (const targetDir of workspaceDependencyDirs(packages, dir, manifest, [
+      "dependencies",
+      "devDependencies",
+    ])) {
+      expected.add(`${targetDir}/`);
+      if (visited.has(targetDir)) continue;
+      visited.add(targetDir);
+      pending.push({ dir: targetDir, manifest: manifests.get(targetDir) });
     }
   }
   assert.deepEqual([...plannerPackages].sort(), [...expected].sort());
@@ -2173,6 +2180,68 @@ function assertE2eWorkspacePackages(packages, plannerPackages) {
 test("the e2e workspace packages equal the workspace dependencies of the apps", () => {
   // The planner lists these paths so it can run without installed dependencies.
   assertE2eWorkspacePackages(readWorkspacePackages(root), e2eWorkspacePackages);
+});
+
+test("the apps outside the e2e selection have no suite and no dependent", () => {
+  const packages = readWorkspacePackages(root);
+  // The root manifest is not a workspace package but can depend on one.
+  const dependents = [
+    ...packages,
+    {
+      dir: ".",
+      manifest: JSON.parse(readFileSync(join(root, "package.json"), "utf8")),
+    },
+  ];
+  for (const app of e2eExcludedApps) {
+    const appDir = app.replace(/\/$/, "");
+    const excluded = packages.find(({ dir }) => dir === appDir);
+    assert.ok(excluded, `${appDir} is not a workspace package`);
+    // A browser suite reads the app, so it has to select the browser jobs.
+    assert.deepEqual(
+      Object.keys(excluded.manifest.scripts ?? {}).filter((script) =>
+        script.startsWith("test:e2e"),
+      ),
+      [],
+      `${appDir} has a browser suite: remove it from e2eExcludedApps`,
+    );
+    // A dependent can render the app in its own browser suite.
+    for (const { dir, manifest } of dependents) {
+      const targets = workspaceDependencyDirs(packages, dir, manifest, [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+      ]);
+      assert.ok(
+        !targets.includes(appDir),
+        `${dir} depends on ${appDir}: remove it from e2eExcludedApps`,
+      );
+    }
+  }
+});
+
+test("native app sources do not select the e2e suites", () => {
+  for (const path of [
+    "apps/delidev/src/App.tsx",
+    "apps/delidev/src-tauri/src/main.rs",
+    "apps/delidev/third-party-licenses.mjs",
+    "apps/lino/src/App.tsx",
+    "apps/lino/src-tauri/tauri.conf.json",
+    "apps/lino/nested/package.json",
+  ]) {
+    assert.equal(isE2eInput(path), false, path);
+  }
+  for (const path of [
+    "apps/delidev/package.json",
+    "apps/delidev/turbo.json",
+    "apps/lino/package.json",
+    "apps/lino/turbo.jsonc",
+    "apps/accounts/src/App.tsx",
+    // An app that is not listed selects the suites, so a new one is not missed.
+    "apps/example/src/App.tsx",
+  ]) {
+    assert.equal(isE2eInput(path), true, path);
+  }
 });
 
 test("the e2e workspace comparison follows transitive dependencies", () => {
