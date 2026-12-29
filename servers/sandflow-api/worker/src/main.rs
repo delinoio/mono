@@ -53,6 +53,7 @@ async fn advance(pool: &PgPool, clients: &rpc::Clients, turn_deadline: Instant) 
             &claim.owner,
             &claim.execution.organization_id,
             claim.membership,
+            turn_deadline,
         )
         .await?;
     let due = claim.execution.run.prepare(Utc::now())?;
@@ -110,7 +111,7 @@ async fn worker(pool: PgPool, clients: Arc<rpc::Clients>, scheduler: bool) {
         let deadline = Instant::now() + Duration::from_secs(50);
         let turn = async {
             if scheduler {
-                store::trigger(&pool, &clients).await
+                store::trigger(&pool, &clients, deadline).await
             } else {
                 advance(&pool, &clients, deadline).await
             }

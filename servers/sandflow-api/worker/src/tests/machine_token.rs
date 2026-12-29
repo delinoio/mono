@@ -7,7 +7,10 @@ use std::{
     thread,
 };
 
+use sandflow_worker::{Definition, Execution, Kind, Mode, Run, encode};
+
 use super::*;
+use crate::sand::{DevSession, DeviceState, GetDevSessionResponse, GuestOs, RequestState};
 
 const FIXTURE_ID: &str = "fixture-client-id";
 const FIXTURE_SECRET: &str = "fixture-client-secret";
@@ -40,44 +43,216 @@ fn token_fixture_with(
     respond: impl FnOnce(TcpStream) + Send + 'static,
 ) -> (Service, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let token_url = format!(
-        "http://{}/fixture-token-endpoint",
-        listener.local_addr().unwrap()
-    )
-    .parse()
-    .unwrap();
+    let service = fixture_service(&listener);
     let server = thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        let mut request = BufReader::new(stream);
-        let mut content_length = 0;
-        loop {
-            let mut line = String::new();
-            assert_ne!(request.read_line(&mut line).unwrap(), 0);
-            if line == "\r\n" {
-                break;
-            }
-            if let Some(value) = line.strip_prefix("content-length: ") {
-                content_length = value.trim().parse().unwrap();
-            }
-        }
-        request.read_exact(&mut vec![0; content_length]).unwrap();
-        respond(request.into_inner());
+        let (path, stream) = accept_fixture_request(&listener);
+        assert_eq!(path, "/fixture-token-endpoint");
+        respond(stream);
     });
-    let service = Service {
+    (service, server)
+}
+
+fn fixture_service(listener: &TcpListener) -> Service {
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    let token_url = format!("{base}fixture-token-endpoint").parse().unwrap();
+    Service {
         http: Client::builder().no_proxy().build().unwrap(),
-        base: String::new(),
+        base,
         resource: "https://fixture-resource.example",
         scope: "fixture:scope",
         token_url,
         id: FIXTURE_ID.into(),
         secret: FIXTURE_SECRET.into(),
         cache: Mutex::new(None),
+    }
+}
+
+fn accept_fixture_request(listener: &TcpListener) -> (String, TcpStream) {
+    let (stream, _) = listener.accept().unwrap();
+    let mut request = BufReader::new(stream);
+    let mut request_line = String::new();
+    request.read_line(&mut request_line).unwrap();
+    let path = request_line.split_whitespace().nth(1).unwrap().into();
+    let mut content_length = 0;
+    loop {
+        let mut line = String::new();
+        assert_ne!(request.read_line(&mut line).unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("content-length: ") {
+            content_length = value.trim().parse().unwrap();
+        }
+    }
+    request.read_exact(&mut vec![0; content_length]).unwrap();
+    (path, request.into_inner())
+}
+
+fn fixture_response(mut stream: TcpStream, content_type: &str, body: &[u8]) {
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: \
+         close\r\n\r\n",
+        body.len()
+    )
+    .unwrap();
+    stream.write_all(body).unwrap();
+}
+
+#[tokio::test]
+async fn sandbox_poll_deadline_logs_one_in_flight_token_timeout() {
+    check_sandbox_poll_timeout(true).await;
+}
+
+#[tokio::test]
+async fn sandbox_poll_deadline_after_token_fetch_is_silent() {
+    check_sandbox_poll_timeout(false).await;
+}
+
+async fn check_sandbox_poll_timeout(stall_token: bool) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let logs = Arc::new(StdMutex::new(Vec::new()));
+    let captured = logs.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_writer(move || LogWriter(captured.clone()))
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let service = fixture_service(&listener);
+    let (received, request) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (path, stream) = accept_fixture_request(&listener);
+        assert_eq!(path, "/fixture-token-endpoint");
+        // The first grant is valid but has too little lifetime for reuse
+        // when this fixture needs to stall the second token POST.
+        let ttl = if stall_token { 30 } else { 120 };
+        fixture_response(
+            stream,
+            "application/json",
+            format!(
+                r#"{{"access_token":"{FIXTURE_TOKEN}","token_type":"Bearer","expires_in":{ttl}}}"#
+            )
+            .as_bytes(),
+        );
+        let (path, stream) = accept_fixture_request(&listener);
+        assert_eq!(path, "/GetDevSession");
+        let response = GetDevSessionResponse {
+            dev_session: Some(DevSession {
+                dev_session_id: "fixture-session".into(),
+                organization_id: "fixture-org".into(),
+                runner_profile_id: "fixture-profile".into(),
+                owner_user_id: "fixture-owner".into(),
+                guest_os: GuestOs::Linux.into(),
+                state: RequestState::Running.into(),
+                device_state: DeviceState::Online.into(),
+                ..Default::default()
+            }),
+        };
+        fixture_response(stream, "application/proto", &response.encode_to_vec());
+        let (path, _stream) = accept_fixture_request(&listener);
+        received.send(path).unwrap();
+        let _ = wait.recv_timeout(Duration::from_secs(12));
+    });
+
+    let now = chrono::Utc::now();
+    let mut execution = Execution {
+        run: Run::new(
+            "fixture-workflow".into(),
+            Definition {
+                mode: Mode::Goal,
+                source: String::new(),
+                constraints: String::new(),
+                allow_delegation: false,
+            },
+            String::new(),
+            now,
+        ),
+        organization_id: "fixture-org".into(),
+        runner_profile_id: "fixture-profile".into(),
+        vendor: 0,
+        memory_revision: 0,
     };
-    (service, server)
+    let step = &mut execution.run.steps[0];
+    step.kind = Kind::Command;
+    step.payload = Some(encode(serde_json::json!({"command": ["fixture-command"]})));
+    step.attempts[0].session_id = "fixture-session".into();
+    step.attempts[0].state = Some(encode(serde_json::json!({
+        "ExecID": "fixture-exec",
+        "Attach": !stall_token,
+        "Finished": false,
+        "Error": ""
+    })));
+    let begin = Instant::now();
+    let result = tokio::time::timeout(
+        Duration::from_secs(7),
+        crate::sandbox::execute(
+            &service,
+            "fixture-owner",
+            &execution,
+            &execution.run.steps[0],
+            begin + Duration::from_secs(15),
+        ),
+    )
+    .await;
+    let _ = release.send(());
+    let response = result
+        .expect("the 5-second poll must end")
+        .ok()
+        .expect("pending response");
+    server.join().unwrap();
+    assert!(begin.elapsed() >= Duration::from_secs(5));
+    assert!(response.pending && response.error.is_empty());
+    let state: serde_json::Value = serde_json::from_str(response.state.unwrap().get()).unwrap();
+    assert_eq!(state["ExecID"], "fixture-exec");
+    assert_eq!(state["Attach"], true);
+    assert_eq!(
+        request.try_recv().unwrap(),
+        if stall_token {
+            "/fixture-token-endpoint"
+        } else {
+            "/AttachDevSessionExec"
+        }
+    );
+    let bytes = std::mem::take(&mut *logs.lock().unwrap());
+    if !stall_token {
+        assert!(bytes.is_empty());
+        return;
+    }
+    let output = std::str::from_utf8(&bytes).unwrap();
+    for forbidden in [
+        service.token_url.as_str(),
+        FIXTURE_ID,
+        FIXTURE_SECRET,
+        FIXTURE_TOKEN,
+    ] {
+        assert!(
+            !output.contains(forbidden),
+            "sensitive fixture data in {output}"
+        );
+    }
+    let event: serde_json::Value = serde_json::from_slice(&bytes).expect("one JSON record");
+    assert_eq!(event["level"], "WARN");
+    let fields = &event["fields"];
+    assert_eq!(fields["message"], "logto_machine_token_failed");
+    assert_eq!(fields["resource"], service.resource);
+    assert_eq!(fields["scope"], service.scope);
+    assert_eq!(fields["kind"], "timeout");
+    assert!(fields.get("status").is_none());
 }
 
 #[tokio::test]
 async fn accounts_deadline_logs_one_in_flight_token_timeout() {
+    check_accounts_token_timeout(false).await;
+}
+
+#[tokio::test]
+async fn worker_turn_deadline_logs_one_in_flight_accounts_token_timeout() {
+    check_accounts_token_timeout(true).await;
+}
+
+async fn check_accounts_token_timeout(turn_expires_first: bool) {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let logs = Arc::new(StdMutex::new(Vec::new()));
     let captured = logs.clone();
@@ -110,15 +285,26 @@ async fn accounts_deadline_logs_one_in_flight_token_timeout() {
         directory: Some(directory),
         billing: None,
     };
-    let result = tokio::time::timeout(
-        Duration::from_millis(9500),
-        clients.authorize("fixture-user", "fixture-org", Some(uuid::Uuid::nil())),
+    let turn_deadline =
+        Instant::now() + Duration::from_millis(if turn_expires_first { 800 } else { 9500 });
+    let result = timeout_at(
+        turn_deadline,
+        clients.authorize(
+            "fixture-user",
+            "fixture-org",
+            Some(uuid::Uuid::nil()),
+            turn_deadline,
+        ),
     )
     .await;
     release.send(()).unwrap();
     server.join().unwrap();
     request.try_recv().expect("fixture received the token POST");
-    assert_eq!(result.unwrap(), Err(FAILED));
+    if turn_expires_first {
+        assert!(result.is_err());
+    } else {
+        assert_eq!(result.unwrap(), Err(FAILED));
+    }
 
     let bytes = std::mem::take(&mut *logs.lock().unwrap());
     let output = std::str::from_utf8(&bytes).unwrap();
@@ -161,6 +347,7 @@ async fn machine_token_logs_only_failed_fetches() {
         .with_writer(move || LogWriter(captured.clone()))
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
+    let deadline = Instant::now() + Duration::from_secs(20);
 
     for (status, body, error, kind, logged_status) in [
         (
@@ -180,7 +367,7 @@ async fn machine_token_logs_only_failed_fetches() {
         ),
     ] {
         let (service, server) = token_fixture(status, body);
-        assert_eq!(service.token(&mut false).await, Err(error));
+        assert_eq!(service.token(deadline).await, Err(error));
         server.join().unwrap();
         let bytes = std::mem::take(&mut *logs.lock().unwrap());
         let output = std::str::from_utf8(&bytes).unwrap();
@@ -214,14 +401,8 @@ async fn machine_token_logs_only_failed_fetches() {
         "200 OK",
         r#"{"access_token":"fixture-access-token","token_type":"Bearer","expires_in":120}"#,
     );
-    assert_eq!(
-        service.token(&mut false).await.as_deref(),
-        Ok(FIXTURE_TOKEN)
-    );
+    assert_eq!(service.token(deadline).await.as_deref(), Ok(FIXTURE_TOKEN));
     server.join().unwrap();
-    assert_eq!(
-        service.token(&mut false).await.as_deref(),
-        Ok(FIXTURE_TOKEN)
-    );
+    assert_eq!(service.token(deadline).await.as_deref(), Ok(FIXTURE_TOKEN));
     assert!(logs.lock().unwrap().is_empty());
 }
