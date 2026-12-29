@@ -40,11 +40,9 @@ func (s *Store) SyncPendingIdentityDirectories() error {
 	}
 }
 
-// SyncStateDirectory flushes the entries of the resolved state directory
-// itself, which hold agent.json and identity.json. Enrollment calls it after
-// each completion rename, so the origin and the completed identity survive a
-// power loss before the command reports success. The ancestors need no flush
-// here: SyncPendingIdentityDirectories flushed them before the Enroll call.
+// SyncStateDirectory flushes entries of the resolved state directory after
+// replacing state files such as identity.json and execs.json. Enrollment
+// flushes the ancestors separately before the Enroll call.
 func (s *Store) SyncStateDirectory() error {
 	dir, err := filepath.Abs(s.dir)
 	if err == nil {

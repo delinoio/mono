@@ -85,6 +85,41 @@ func TestSyncStateDirectoryFlushesOnlyResolvedStateDirectory(t *testing.T) {
 	}
 }
 
+func TestSaveExecsFlushesDirectoryAfterReplace(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveExecs([]string{"previous"}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"previous", "pending"}
+	errFlush := errors.New("exec directory flush failed")
+	calls := recordSyncDir(t, func(string) error {
+		var saved []string
+		if err := st.LoadExecs(&saved); err != nil || !slices.Equal(saved, want) {
+			t.Fatalf("records at directory flush = %v, %v; want %v", saved, err, want)
+		}
+		return errFlush
+	})
+	if err := st.SaveExecs(want); !errors.Is(err, errFlush) {
+		t.Fatalf("SaveExecs = %v, want the directory flush error", err)
+	}
+	if !slices.Equal(*calls, []string{dir}) {
+		t.Fatalf("flushed directories = %v, want %s", *calls, dir)
+	}
+	// A failed flush happened after publication. The replacement can be
+	// present even though the dispatcher must refuse the pending exec.
+	var saved []string
+	if err := st.LoadExecs(&saved); err != nil || !slices.Equal(saved, want) {
+		t.Fatalf("records after directory flush failure = %v, %v; want %v", saved, err, want)
+	}
+}
+
 // recordSyncDir replaces syncDir for one test and returns the paths that it
 // was called with, in order. onSync, when set, runs after recording each call.
 func recordSyncDir(t *testing.T, onSync func(string) error) *[]string {

@@ -674,9 +674,13 @@ func (s *Store) LoadSnapshots(decode func(data []byte) error, handleIncomplete f
 	return nil
 }
 
-// SaveExecs writes the exec records.
+// SaveExecs replaces the exec records and flushes the state directory on
+// Linux. A directory flush error can leave the replacement visible.
 func (s *Store) SaveExecs(v any) error {
-	return s.writeJSON(s.Path(ExecsFile), v)
+	if err := s.writeJSON(s.Path(ExecsFile), v); err != nil {
+		return err
+	}
+	return s.SyncStateDirectory()
 }
 
 // LoadExecs reads the exec records into v. A top-level JSON null is an error,
