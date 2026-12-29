@@ -2,6 +2,8 @@
 
 Work only on the assigned issue or [main CI repair](main-ci.md). Keep implementation, validation, PR changes, repairs and final verification on the assigned environment. Only the coordinator can [transfer a stopped assignment](dispatch.md#transfer-a-stopped-assignment). A replacement verifies the supplied checkpoint and resumes the existing claim and branch. Do not dispatch additional issues. Confirm repository identity, platform, tools, authorized bot access and the required checks before claiming work. Report missing access without switching accounts.
 
+[Reassess the assigned model](models.md#reassess-after-discovery) after reading the evidence, before claiming an issue or editing for a main CI repair. Report newly discovered risks and repeated failures to the coordinator.
+
 ## Claim a Linear issue
 
 1. On a new assignment, verify the exact `AI` team and `Todo` state IDs. Read the full assigned issue, acceptance criteria, evidence, relevant comments, recent activity, dependencies and linked PRs before claiming. Check for competing work, overlap, unresolved decisions and platform or resource mismatches. If ineligible, leave it untouched and report the reason and condition for reconsideration so the coordinator can refill the slot. Do not browse for a replacement. Preserve the assignee and unrelated fields.
@@ -31,7 +33,7 @@ Return the assignment key, issue or run URL, verified state, evidence, head and 
 
 ## Independent review
 
-Treat a PR as high risk when a defect could expose data or credentials, cross an authorization boundary, change billing, lose persisted data, break compatibility, disrupt shared concurrency or weaken CI or release protections. Apply this to main CI repairs too. Report the risk and reason to the coordinator with the PR URL and head. The coordinator independently checks the classification.
+Treat a PR as high risk when a defect could expose data or credentials, cross an authorization boundary, change billing, lose persisted data, break compatibility, disrupt shared concurrency or weaken CI or release protections. Apply this to main CI repairs too. Report the risk and reason to the coordinator with the PR URL and head. The coordinator independently checks the classification and selects the [reviewer profile](models.md#balance-throughput-and-protect-high-risk-work).
 
 1. For high risk, the worker returns to `waiting` even if checks pass. The coordinator starts a fresh agent uninvolved in implementation with `delegate_task`, `role: "review"` and isolated worktree. Start during CI when possible. Record the review task ID, PR, base and head in the private run directory before yielding. Reconcile unfinished reviews before launching another.
 2. Give the reviewer the original brief, contracts, diff range, checks, prior findings and objections. Verify the reviewer can read the exact commits. Request a read-only assessment of correctness, regressions, failure paths and test gaps, with severity, file, line and evidence. Reviewers return findings to the coordinator without editing, posting, merging or watching.

@@ -40,9 +40,11 @@ Write `snapshot.json` in the run directory. Populate the following fields with c
 | Object | Required fields |
 | --- | --- |
 | Snapshot | `maxStarts` (free agent slots across the run), `machines` and `candidates` arrays |
-| Machine | `id` from runtime discovery, `slots` (total sustainable concurrent workers), resource budget and available `tags` |
-| Issue | `kind: "issue"`, Linear `id`, exact `team` key and `state` name, numeric `priority`, ISO `createdAt`, resource cost and required `tags` |
-| Main CI repair | `kind: "ci"`, stable `cause` shared by reruns of the same defect, resource cost and required `tags` |
+| Machine | `id` from runtime discovery, `slots` (total sustainable concurrent workers), resource budget, available `tags` and [model profiles](models.md#resolve-profiles-before-planning) in `profiles` |
+| Issue | `kind: "issue"`, Linear `id`, exact `team` key and `state` name, numeric `priority`, ISO `createdAt`, [model tier](models.md#classify-each-candidate) in `tier`, resource cost and required `tags` |
+| Main CI repair | `kind: "ci"`, stable `cause` shared by reruns of the same defect, [model tier](models.md#classify-each-candidate) in `tier`, resource cost and required `tags` |
+
+For example, a machine may supply `"profiles": ["sol", "neon", "opus-xhigh"]` and a candidate `"tier": "standard"`. Apply [provider budgets](models.md#balance-throughput-and-protect-high-risk-work) across the pool. Rebuild old snapshots with the new fields. Existing threads without a recorded profile keep their original settings. Confirm their provider availability and account for their starts manually.
 
 Resources are numeric `cpu` (cores), `memoryGiB` and `diskGiB`. Estimate positive peak costs including build parallelism and checkout space. Machine budgets may be zero. Tags are arrays of exact strings for capabilities such as `win32`, `darwin`, `arm64` or a required toolchain. Use `[]` for portable work. Hard requirements must all match. For a preference, try the native tag first and relax it only when equivalent validation is available. Take missing platforms out of the eligible pool until they return.
 
@@ -51,7 +53,7 @@ node "$helper" plan "$run" "$run/snapshot.json"
 node "$helper" status "$run"
 ```
 
-The planner writes `launching` records before returning `launch`. Only dispatch those entries. `owner` is the environment. A top-level `threadId` resumes that thread. An entry with only a nested `handoff.threadId` starts a replacement worker for the same claim. Map `issue:` keys to the Linear IDs and `ci:` keys to the confirmed causes in the input. The planner prefers spare capacity after accounting for work only one machine can do. It ranks issues Urgent, High, Medium, Low, No priority, then oldest first. `deferred` lists candidates examined without a fit. `remaining` includes deferred and unexamined work. Replan after capacity changes.
+The planner writes `launching` records before returning `launch`. Only dispatch those entries. Use the `profile` of each new launch on its assigned environment. `owner` is the environment. A top-level `threadId` resumes that thread. An entry with only a nested `handoff.threadId` starts a replacement worker for the same claim. Map `issue:` keys to the Linear IDs and `ci:` keys to the confirmed causes in the input. The planner prefers spare capacity after accounting for work only one machine can do. It ranks issues Urgent, High, Medium, Low, No priority, then oldest first. `deferred` lists candidates examined without a fit. `remaining` includes deferred and unexamined work. Replan after capacity changes.
 
 ## Prioritize open PRs
 
@@ -61,7 +63,7 @@ Compare open PR count, oldest wait, CI queue time, reviewer availability and ove
 
 ## Record outcomes
 
-Use `node "$helper" record "$run" "$run/event.json"` for each transition. Supply `key`, the current ledger `version` and the destination `state`. Only the coordinator advances versions. Use the launch version to acknowledge a dispatch, then the version returned by that acknowledgement for the worker's result. Include `taskId` on every event once known. Use the actual reporting task ID for results. On a mismatch read `status` and reconcile instead of replaying with newer identifiers.
+Use `node "$helper" record "$run" "$run/event.json"` for each transition. Supply `key`, the current ledger `version` and the destination `state`. Only the coordinator advances versions. Include the higher `tier` on a [reassessment](models.md#reassess-after-discovery). It applies to future placements and leaves the existing thread on its assigned profile. Use the launch version to acknowledge a dispatch, then the version returned by that acknowledgement for the worker's result. Include `taskId` on every event once known. Use the actual reporting task ID for results. On a mismatch read `status` and reconcile instead of replaying with newer identifiers.
 
 | From | To | Evidence or action |
 | --- | --- | --- |
@@ -101,7 +103,7 @@ Dispatch the replacement in a fresh isolated worktree with the new version, hand
 
 ## Run statistics
 
-Run `node "$helper" stats "$run"` on handoff and completion. The coordinator records timestamps and machine IDs with accepted transitions in the private ledger. No extra worker polling is needed.
+Run `node "$helper" stats "$run"` on handoff and completion. The coordinator records launch profiles, timestamps and machine IDs with accepted transitions in the private ledger. No extra worker polling is needed.
 
 - Set `bottleneck` on entry to a delay when known. Use `ci`, `review`, `permissions`, `offline`, `worker`, `cpu`, `memory`, `disk`, `capacity` or `other`. Otherwise wait durations use the state name. Include observed resource constraints in the worker report. Durations measure time in the tagged state.
 - Record `retries` as the nonnegative count of additional failed-work attempts since the last report, including retried checks. The planner already counts a new launch from `retry` or `transfer`. Exclude those launches and routine PR wakes from worker counts.

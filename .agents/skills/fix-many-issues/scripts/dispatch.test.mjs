@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { main } from "./dispatch.mjs";
 
-const cost = { cpu: 1, memoryGiB: 2, diskGiB: 3, tags: [] };
+const cost = { tier: "standard", cpu: 1, memoryGiB: 2, diskGiB: 3, tags: [] };
 function issue(id, priority = 3, overrides = {}) {
   return {
     kind: "issue",
@@ -22,6 +22,7 @@ function issue(id, priority = 3, overrides = {}) {
 function machine(id, slots, overrides = {}) {
   return {
     id,
+    profiles: ["sol", "sonnet", "neon"],
     slots,
     cpu: slots,
     memoryGiB: slots * 2,
@@ -43,8 +44,20 @@ async function setup(t) {
     dir,
     status: () => main(["status", dir]),
     stats: () => main(["stats", dir]),
-    plan: (machines, candidates, maxStarts = 100, maxNewIssues) =>
-      send("plan", { machines, candidates, maxStarts, maxNewIssues }),
+    plan: (
+      machines,
+      candidates,
+      maxStarts = 100,
+      maxNewIssues,
+      maxProviderStarts,
+    ) =>
+      send("plan", {
+        machines,
+        candidates,
+        maxStarts,
+        maxNewIssues,
+        maxProviderStarts,
+      }),
     record: ({ key, version, taskId }, state, fields) =>
       send("record", { key, version, taskId, state, ...fields }),
   };
@@ -146,6 +159,7 @@ test("waits keep disk only and repairs resume on the original thread ahead of ne
   await record(second, "released", { note: "Lost claim" });
   const [repair] = (await plan(hosts, [issue("urgent", 1)])).launch;
   assert.equal(repair.threadId, "thread");
+  assert.equal(repair.profile, first.profile);
   assert.equal(repair.diskGiB, 3);
   await assert.rejects(
     record(repair, "running", { threadId: "other", taskId: "next" }),
@@ -445,4 +459,139 @@ test("status ledgers from before metrics remain readable and flag missing histor
   const report = await stats();
   assert.equal(report.partial, true);
   assert.equal(report.mergedPerHour, null);
+});
+
+test("balance providers across hosts and refills while honoring shared start limits", async (t) => {
+  const { plan, record } = await setup(t);
+  const hosts = [machine("a", 4), machine("b", 4)];
+  const [first] = (await plan(hosts, [issue("a")])).launch;
+  assert.equal(first.profile, "sol");
+  const more = await plan(hosts, [issue("b"), issue("c"), issue("d")]);
+  assert.deepEqual(
+    more.launch.map((j) => j.profile),
+    ["sonnet", "neon", "sol"],
+  );
+  const limited = await plan(hosts, [issue("e"), issue("f")], 2, 2, {
+    codex: 0,
+    claude: 1,
+    gemini: 0,
+  });
+  assert.deepEqual(
+    limited.launch.map((j) => j.profile),
+    ["sonnet"],
+  );
+  assert.deepEqual(limited.deferred, ["issue:f"]);
+  await record(first, "released", { note: "No claim" });
+  assert.equal((await plan(hosts, [issue("g")])).launch[0].profile, "neon");
+});
+
+test("high risk prefers Astra even under load and never uses a weaker worker", async (t) => {
+  const { plan } = await setup(t);
+  const hosts = [
+    machine("a", 4, { profiles: ["sol", "opus-xhigh"] }),
+    machine("b", 2, { profiles: ["astra-xhigh"] }),
+  ];
+  const ci = { kind: "ci", cause: "protection", ...cost, tier: "high-risk" };
+  const risky = (id) => issue(id, 1, { tier: "high-risk" });
+  const { launch } = await plan(hosts, [risky("a"), risky("b"), ci]);
+  assert.deepEqual(
+    launch.map((j) => j.profile),
+    ["astra-xhigh", "astra-xhigh", "opus-xhigh"],
+  );
+  const ordinary = [
+    machine("c", 2, { profiles: ["astra", "opus", "hydrogen"] }),
+  ];
+  const result = await plan(ordinary, [
+    risky("c"),
+    issue("d", 2, { tier: "simple" }),
+  ]);
+  assert.deepEqual(result.deferred, ["issue:c"]);
+  assert.equal(result.launch[0].profile, "hydrogen");
+});
+
+test("a continuation stays pinned and a transfer uses the destination's eligible profiles", async (t) => {
+  const { plan, record } = await setup(t);
+  const host = (id, profile) => machine(id, 1, { profiles: [profile] });
+  const [job] = (
+    await plan(
+      [host("a", "astra-xhigh")],
+      [issue("a", 4, { tier: "high-risk" })],
+    )
+  ).launch;
+  const running = await record(job, "running", {
+    taskId: "task",
+    threadId: "thread",
+  });
+  const waiting = await record(running, "waiting", {
+    note: "CI",
+    prs: [{ url: "pr", head: "sha" }],
+  });
+  const ready = await record(waiting, "ready", { note: "Reviews" });
+  assert.deepEqual((await plan([host("a", "opus-xhigh")], [])).launch, []);
+  const parked = await record(ready, "parked", {
+    note: "Exit confirmed",
+    stopped: true,
+  });
+  await record(parked, "transfer", {
+    note: "Verified",
+    destination: "b",
+    revision: "sha",
+    recoverable: true,
+  });
+  assert.deepEqual((await plan([host("b", "sol")], [])).launch, []);
+  const [replacement] = (await plan([host("b", "opus-xhigh")], [])).launch;
+  assert.equal(replacement.profile, "opus-xhigh");
+  assert.equal(replacement.tier, "high-risk");
+});
+
+test("reject invalid routing inputs before reserving work", async (t) => {
+  const { plan, status } = await setup(t);
+  await assert.rejects(
+    plan([machine("a", 1)], [issue("a", 1, { tier: "other" })]),
+    /tier/,
+  );
+  await assert.rejects(
+    plan([machine("a", 1, { profiles: ["unknown"] })], []),
+    /profile/,
+  );
+  await assert.rejects(plan([], [], 1, 1, { codex: -1 }), /provider/);
+  assert.deepEqual(await status(), {});
+});
+
+test("a worker's higher risk assessment survives release and stale shortlist data", async (t) => {
+  const { plan, record } = await setup(t);
+  const hosts = [machine("a", 2, { profiles: ["hydrogen", "astra-xhigh"] })];
+  const candidates = [issue("a", 1, { tier: "simple" })];
+  const [first] = (await plan(hosts, candidates)).launch;
+  const running = await record(first, "running", {
+    taskId: "task",
+    threadId: "thread",
+  });
+  const released = await record(running, "released", {
+    note: "Billing change, stopped before claim",
+    tier: "high-risk",
+  });
+  await record(released, "retry", { note: "Qualified worker available" });
+  const [next] = (await plan(hosts, candidates)).launch;
+  assert.equal(next.tier, "high-risk");
+  assert.equal(next.profile, "astra-xhigh");
+  assert.equal(next.threadId, undefined);
+});
+
+test("leave a limited provider start for a repair that requires it", async (t) => {
+  const { plan } = await setup(t);
+  const hosts = [
+    machine("a", 2, { profiles: ["sol", "sonnet", "astra-xhigh"] }),
+  ];
+  const { launch } = await plan(
+    hosts,
+    [issue("urgent", 1), issue("sensitive", 2, { tier: "high-risk" })],
+    2,
+    2,
+    { codex: 1 },
+  );
+  assert.deepEqual(
+    launch.map((j) => j.profile),
+    ["sonnet", "astra-xhigh"],
+  );
 });
