@@ -150,7 +150,8 @@ func FinishSavedState(dir string) (int64, error) {
 // ReadSavedState returns the record of the complete state in dir and the total
 // size of its files. A missing or damaged record and a missing, irregular or
 // resized file wrap ErrIncompleteSavedState. Other errors accessing a state
-// file wrap ErrUnreadableSavedState.
+// file wrap ErrUnreadableSavedState. If a listed file fails its check, the
+// valid record accompanies the error.
 func ReadSavedState(dir string) (SavedState, int64, error) {
 	incomplete := func(err error) (SavedState, int64, error) {
 		return SavedState{}, 0, fmt.Errorf("%w: %w", ErrIncompleteSavedState, err)
@@ -169,22 +170,24 @@ func ReadSavedState(dir string) (SavedState, int64, error) {
 	if len(s.Files) == 0 {
 		return incomplete(errors.New("the record names no file"))
 	}
-	var total int64
 	for _, f := range s.Files {
 		// The record names files of its own directory only.
 		if f.Name != filepath.Base(f.Name) || f.Name == "." || f.Name == ".." {
 			return incomplete(errors.New("the record is damaged"))
 		}
+	}
+	var total int64
+	for _, f := range s.Files {
 		path := filepath.Join(dir, f.Name)
 		st, err := StatSavedStateFile(path)
 		if err != nil {
-			return SavedState{}, 0, err
+			return s, 0, err
 		}
 		if st.Size() != f.SizeBytes {
-			return incomplete(fmt.Errorf("the state file %s has %d of %d bytes", f.Name, st.Size(), f.SizeBytes))
+			return s, 0, fmt.Errorf("%w: the state file %s has %d of %d bytes", ErrIncompleteSavedState, f.Name, st.Size(), f.SizeBytes)
 		}
 		if err := CheckSavedStateFileReadable(path); err != nil {
-			return SavedState{}, 0, err
+			return s, 0, err
 		}
 		total += f.SizeBytes
 	}

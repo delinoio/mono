@@ -340,6 +340,67 @@ func TestMemoryStateRestoreCannotRetryWhenStopIsUnconfirmed(t *testing.T) {
 	requireSavedState(t, r, dir, true)
 }
 
+func TestMemoryStateRestoreAccessRecoversDuringStop(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the test needs file permissions to restrict the runtime")
+	}
+	for _, tc := range []struct {
+		name         string
+		changeMarker func(string) error
+	}{
+		{name: "marker intact"},
+		{name: "marker removed", changeMarker: os.Remove},
+		{name: "marker damaged", changeMarker: func(path string) error {
+			return os.WriteFile(path, []byte("{"), 0o600)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, v, spec, dir, calls := newStateTestRuntime(t, ownsandv1.GuestOs_GUEST_OS_MACOS, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
+			if _, err := r.PauseToMemoryState(t.Context(), v, dir); err != nil {
+				t.Fatal(err)
+			}
+			load, stop := r.stateOps.load, r.stateOps.stop
+			statePath := filepath.Join(dir, snapState)
+			denied := &vz.NSError{Domain: "VZErrorDomain", Code: 12, LocalizedDescription: "cannot be opened"}
+			r.stateOps.load = func(_ *vm, _ vmruntime.Spec, _ []byte, path string) error {
+				if err := os.Chmod(path, 0); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.ReadFile(path); !errors.Is(err, fs.ErrPermission) {
+					t.Fatalf("read during load = %v, want permission denied", err)
+				}
+				return denied
+			}
+			r.stateOps.stop = func(vm *vm) error {
+				if err := os.Chmod(statePath, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if tc.changeMarker != nil {
+					if err := tc.changeMarker(filepath.Join(dir, "state.json")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return stop(vm)
+			}
+			_, err := r.RestoreFromMemoryState(t.Context(), spec, dir)
+			wantRetry := tc.changeMarker == nil
+			if !errors.Is(err, denied) || errors.Is(err, vmruntime.ErrUnreadableSavedState) != wantRetry || errors.Is(err, fs.ErrPermission) != wantRetry {
+				t.Fatalf("restore after access recovered = %v, want retryable = %v", err, wantRetry)
+			}
+			if calls.starts != 0 || len(r.vms) != 0 {
+				t.Fatalf("failed load started %d guests and left %d VMs", calls.starts, len(r.vms))
+			}
+			requireSavedState(t, r, dir, wantRetry)
+			if wantRetry {
+				r.stateOps.load, r.stateOps.stop = load, stop
+				if _, err := r.RestoreFromMemoryState(t.Context(), spec, dir); err != nil {
+					t.Fatalf("retry after the stop restored access = %v", err)
+				}
+			}
+		})
+	}
+}
+
 func TestMemoryStatePauseIsOptional(t *testing.T) {
 	r, v, _, dir, calls := newStateTestRuntime(t, ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	r.opts.MemoryStatePause = false

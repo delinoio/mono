@@ -287,7 +287,18 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 	ops := r.memoryOps()
 	loadErr := ops.load(v, spec, machineID, filepath.Join(stateDir, snapState))
 	err = loadErr
-	if err == nil {
+	var loadAccessErr error
+	if loadErr != nil {
+		// Virtualization.framework can report the same code for an access
+		// error and corrupt state. Check access before stopping the VM, since
+		// stopping it can resolve an access error.
+		_, checkErr := r.CheckSavedState(stateDir)
+		if errors.Is(checkErr, vmruntime.ErrUnreadableSavedState) {
+			loadAccessErr = checkErr
+		} else if isSavedMemoryReadError(loadErr) {
+			loadAccessErr = vmruntime.ErrUnreadableSavedState
+		}
+	} else {
 		err = r.startRestoredMemoryState(ctx, v, stateDir, ops)
 	}
 	if err != nil {
@@ -298,15 +309,13 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 		}
 		r.release(v)
 		if loadErr != nil {
-			// Virtualization.framework can return the same load error code for
-			// inaccessible and corrupt state. Check file access again after the
-			// stop, before treating an ambiguous load error as retryable.
-			_, checkErr := r.CheckSavedState(stateDir)
-			if errors.Is(checkErr, vmruntime.ErrUnreadableSavedState) {
-				return nil, errors.Join(err, checkErr)
-			}
-			if checkErr == nil && isSavedMemoryReadError(loadErr) {
-				return nil, fmt.Errorf("%w: %w", vmruntime.ErrUnreadableSavedState, err)
+			state, _, checkErr := vmruntime.ReadSavedState(stateDir)
+			// A retry needs a valid completion record after the confirmed stop,
+			// even if the permission error seen during load has gone away.
+			if len(state.Files) != 0 && state.CheckSpec(spec) == nil &&
+				(checkErr == nil || errors.Is(checkErr, vmruntime.ErrUnreadableSavedState)) &&
+				(loadAccessErr != nil || checkErr != nil) {
+				return nil, errors.Join(err, loadAccessErr, checkErr)
 			}
 		}
 		return nil, err
