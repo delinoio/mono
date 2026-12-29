@@ -28,6 +28,7 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/cpclient"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/management"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/runtimes"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/service"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sysinfo"
@@ -634,16 +635,23 @@ func status(cfg config.Config, stdout, stderr io.Writer, c colors) int {
 	// result is discarded, the line shows the count as unavailable, the
 	// diagnostic names the inventory on standard error, and the command exits
 	// with exitError after both inventory lines have printed.
-	var sandboxes []string
+	var sandboxCount int
 	if err := st.LoadSandboxes(func(b []byte) error {
-		sandboxes = append(sandboxes, string(b))
+		var record *sandboxes.Record
+		if err := json.Unmarshal(b, &record); err != nil {
+			return err
+		}
+		if record == nil {
+			return errors.New("expected a sandbox record object, got null")
+		}
+		sandboxCount++
 		return nil
 	}); err != nil {
 		fmt.Fprintf(report, "%s %s\n", c.bold("Sandboxes:"), c.bad(fmt.Sprintf("unavailable (%v)", err)))
 		fmt.Fprintln(stderr, "ownsand-agent: read sandbox records:", err)
 		code = exitError
 	} else {
-		fmt.Fprintf(report, "%s %d records\n", c.bold("Sandboxes:"), len(sandboxes))
+		fmt.Fprintf(report, "%s %d records\n", c.bold("Sandboxes:"), sandboxCount)
 	}
 	entries, err := os.ReadDir(st.Path(store.SnapshotsDir))
 	if err != nil {

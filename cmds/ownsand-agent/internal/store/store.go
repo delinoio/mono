@@ -462,7 +462,7 @@ func (s *Store) DeleteSandboxFiles(id string) error {
 	return removeAll(s.Path(SandboxesDir, id))
 }
 
-// LoadSandboxes decodes every sandbox record with decode.
+// LoadSandboxes decodes listed sandbox records that are still present.
 func (s *Store) LoadSandboxes(decode func(data []byte) error) error {
 	entries, err := os.ReadDir(s.Path(SandboxesDir))
 	if err != nil {
@@ -472,8 +472,16 @@ func (s *Store) LoadSandboxes(decode func(data []byte) error) error {
 		if e.IsDir() || filepath.Ext(e.Name()) != ".json" || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
-		data, err := os.ReadFile(s.Path(SandboxesDir, e.Name()))
+		path := s.Path(SandboxesDir, e.Name())
+		data, err := os.ReadFile(path)
 		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				// ReadFile also reports a missing target for a dangling link.
+				// Skip the record only if the directory entry itself is gone.
+				if _, statErr := os.Lstat(path); errors.Is(statErr, fs.ErrNotExist) {
+					continue
+				}
+			}
 			return err
 		}
 		if err := decode(data); err != nil {

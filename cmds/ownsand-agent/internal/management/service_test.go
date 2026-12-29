@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -178,5 +180,52 @@ func TestImpactListsLiveRecordsAndRejectsUnreadableInventory(t *testing.T) {
 	}
 	if got := s.execute(t.Context(), request{Action: impact}); got.Error != unavailable || got.Sandboxes != 0 {
 		t.Fatalf("partial inventory: %+v", got)
+	}
+}
+
+func TestImpactRejectsDamagedSandboxRecord(t *testing.T) {
+	for _, name := range []string{"dangling link", "permission denied", "invalid JSON"} {
+		t.Run(name, func(t *testing.T) {
+			s := fixture(t, io.Discard)
+			if err := s.st.SaveSandbox("a", &sandboxes.Record{SandboxID: "a", State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING}); err != nil {
+				t.Fatal(err)
+			}
+			path := s.st.Path(store.SandboxesDir, "b.json")
+			var wantErr error
+			switch name {
+			case "dangling link":
+				if err := os.Symlink(s.st.Path(store.SandboxesDir, "missing"), path); err != nil {
+					t.Skipf("cannot create a symlink on this system: %v", err)
+				}
+				wantErr = fs.ErrNotExist
+			case "permission denied":
+				if err := s.st.SaveSandbox("b", &sandboxes.Record{SandboxID: "b", State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING}); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(path, 0); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.ReadFile(path); err == nil {
+					t.Skip("this process can read a mode-000 file")
+				} else if !errors.Is(err, fs.ErrPermission) {
+					t.Fatalf("read permission fixture: %v", err)
+				}
+				wantErr = fs.ErrPermission
+			case "invalid JSON":
+				if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			inv, err := Impact(s.st)
+			if err == nil || inv.SandboxIDs != nil || inv.Sandboxes != 0 {
+				t.Fatalf("Impact = %+v, %v; want an error and no partial inventory", inv, err)
+			}
+			if wantErr != nil && !errors.Is(err, wantErr) {
+				t.Fatalf("Impact error = %v, want %v", err, wantErr)
+			}
+			if got := s.execute(t.Context(), request{Action: status}); got.Error != unavailable || got.Sandboxes != 0 {
+				t.Fatalf("desktop status with damaged inventory: %+v", got)
+			}
+		})
 	}
 }

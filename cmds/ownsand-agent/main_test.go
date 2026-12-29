@@ -1466,6 +1466,27 @@ func TestStatusUnreadableSandboxRecord(t *testing.T) {
 	}
 }
 
+func TestStatusRejectsMalformedSandboxRecord(t *testing.T) {
+	for _, contents := range []string{"{", "null"} {
+		t.Run(contents, func(t *testing.T) {
+			st := statusFixture(t)
+			if err := st.SaveSandbox("a", struct{}{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(st.Path(store.SandboxesDir, "b.json"), []byte(contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out, errb bytes.Buffer
+			code := run([]string{"status", "--no-color"}, nil, &out, &errb)
+			if code != exitError || !strings.Contains(out.String(), "Sandboxes: unavailable (") ||
+				!strings.Contains(out.String(), "Snapshots: 0\n") ||
+				!strings.Contains(errb.String(), "ownsand-agent: read sandbox records: store: decode sandbox record b.json:") {
+				t.Fatalf("status with malformed sandbox record: %d %q / %q", code, out.String(), errb.String())
+			}
+		})
+	}
+}
+
 // TestReadOnlyCommandOperands covers the flags-only commands: a stray operand
 // before flags, after flags or after `--` is a usage error before the handler
 // runs, and a final `--` stays valid.
