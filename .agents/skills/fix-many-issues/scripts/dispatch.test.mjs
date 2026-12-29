@@ -1172,3 +1172,185 @@ test("measured free capacity accounts for running work once and guards invalid s
     /budgets/,
   );
 });
+
+test("progress reports show measured throughput, separate reviews and suppress unchanged updates", async (t) => {
+  const now = 9000000;
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const { send, plan, record, dir, status } = await setup(t);
+  const host = machine("a", 4, {
+    samples: [sample(now - 600), sample(now - 10)],
+    reviews: [{ cpu: 1, memoryGiB: 1, diskGiB: 1 }],
+  });
+  const snapshot = { machines: [host] };
+  const [launch] = (await plan([host], [issue("one")])).launch;
+  const running = await record(launch, "running", {
+    taskId: "task",
+    threadId: "thread",
+  });
+  const start = await send("report", snapshot);
+  assert.equal(start.machines[0].implementations, 1);
+  assert.equal(start.machines[0].reviews, 1);
+  assert.equal(start.machines[0].load.idleFraction, 0.75);
+  t.mock.timers.tick(1000);
+  host.samples = [
+    host.samples.at(-1),
+    sample(now + 500, { idleFraction: 0.74 }),
+  ];
+  assert.deepEqual(await send("report", snapshot), { changed: false });
+  const prs = [
+    { url: "first", head: "sha", openedAt: now - 60000, mergedAt: now - 1000 },
+    {
+      url: "second",
+      head: "other",
+      openedAt: now - 4800000,
+      mergedAt: now - 4200000,
+    },
+  ];
+  await assert.rejects(
+    record(running, "done", {
+      note: "delivered",
+      outcome: "merged",
+      prs: [{ ...prs[0], mergedAt: now - 70000 }],
+    }),
+    /time/,
+  );
+  await record(running, "done", { note: "delivered", outcome: "merged", prs });
+  const before = await status();
+  const report = await send("report", snapshot);
+  assert.equal(report.merged, 1);
+  assert.equal(report.mergedLastHour, 1);
+  assert.deepEqual(report.pullRequests, {
+    merged: 2,
+    lastHour: 1,
+    timed: 2,
+    averageMs: 329500,
+    missingMergeTime: 0,
+  });
+  assert.deepEqual(await send("report", snapshot), { changed: false });
+  assert.deepEqual(await status(), before);
+  t.mock.timers.tick(3600001);
+  const later = await send("report", snapshot);
+  assert.equal(later.mergedLastHour, 0);
+  assert.equal(later.pullRequests.lastHour, 0);
+  assert.equal(later.machines[0].idleReason, "stale probe");
+  assert.equal((await main(["dashboard", dir])).pullRequests.merged, 2);
+});
+
+test("report current blockers separately from historical waits and held PRs", async (t) => {
+  const { send, waiting, prs, plan, record, dir } = await waitingForReviews(t);
+  const host = machine("a", 4);
+  const [extra] = (await plan([host], [issue("two")])).launch;
+  const blocked = await record(extra, "blocked", {
+    note: "access expired",
+    bottleneck: "permissions",
+  });
+  const snapshot = { machines: [host] };
+  const pending = await send("report", snapshot);
+  assert.equal(pending.waits.ci, 1);
+  assert.equal(pending.waits.permissions, 1);
+  await send("observe", {
+    key: waiting.key,
+    version: waiting.version,
+    ...prs[1],
+    independent: "pending",
+    ci: "pending",
+  });
+  const review = await send("report", snapshot);
+  assert.equal(review.waits.review, 1);
+  assert.equal(review.waits.ci, 1);
+  assert.ok(["ci", "review", "permissions"].includes(review.bottleneck));
+  let last = review;
+  let version = waiting.version + 1;
+  for (const pr of prs) {
+    last = await send("hold", {
+      key: waiting.key,
+      version,
+      ...pr,
+      reason: "pause",
+      until: "approval",
+    });
+    version = last.version;
+  }
+  const held = await send("report", snapshot);
+  assert.equal(held.held.length, 2);
+  assert.equal(held.waits.ci, 0);
+  assert.equal(held.waits.review, 0);
+  assert.equal(held.bottleneck, "permissions");
+  await record(blocked, "released", { note: "No live task or claim" });
+  const finished = await main(["dashboard", dir]);
+  assert.equal(finished.waits.permissions, 0);
+  assert.equal(finished.bottleneck, null);
+  assert.equal(finished.pullRequests.averageMs, null);
+});
+
+test("keep unknown PR times out of the average and report a single URL only once", async (t) => {
+  const { plan, record, send } = await setup(t);
+  const m = machine("a", 2);
+  const { launch } = await plan([m], [issue("a"), issue("b")]);
+  for (const job of launch) {
+    const running = await record(job, "running", {
+      taskId: job.key,
+      threadId: job.key,
+    });
+    await record(running, "done", {
+      outcome: "merged",
+      note: "verified",
+      prs: [{ url: "one", head: "sha" }],
+    });
+  }
+  const report = await send("report", { machines: [m] });
+  assert.equal(report.merged, 2);
+  assert.equal(report.pullRequests.merged, 1);
+  assert.equal(report.pullRequests.missingMergeTime, 1);
+  assert.equal(report.pullRequests.averageMs, null);
+  assert.equal(report.pullRequests.timed, 0);
+});
+
+test("fresh check results clear earlier wait labels and resource pressure triggers an update", async (t) => {
+  const { send, waiting, prs } = await waitingForReviews(t);
+  const { key, version } = waiting;
+  const machines = [machine("a", 4, { samples: [sample(Date.now())] })];
+  await send("report", { machines });
+  let current = version;
+  for (const pr of prs) {
+    const seen = await send("observe", {
+      key,
+      version: current,
+      ...pr,
+      ci: "passed",
+    });
+    current = seen.version;
+  }
+  const cleared = await send("report", { machines });
+  assert.equal(cleared.waits.ci, 0);
+  machines[0].samples = [sample(Date.now(), { idleFraction: 0 })];
+  const pressure = await send("report", { machines });
+  assert.ok(pressure.machines[0].exhausted.includes("cpu"));
+  assert.deepEqual(await send("report", { machines }), { changed: false });
+});
+
+test("a legacy merged job lacking per-PR data reports missing coverage", async (t) => {
+  const { dir } = await setup(t);
+  writeFileSync(
+    join(dir, "jobs.json"),
+    JSON.stringify({
+      "issue:old": {
+        state: "done",
+        version: 1,
+        timeline: [
+          {
+            at: Date.now(),
+            version: 1,
+            owner: "a",
+            state: "done",
+            outcome: "merged",
+            retries: 0,
+          },
+        ],
+      },
+    }),
+  );
+  const { merged, untrackedMerges } = await main(["dashboard", dir]);
+  assert.equal(merged, 1);
+  assert.equal(untrackedMerges, 1);
+});

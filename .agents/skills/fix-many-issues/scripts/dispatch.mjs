@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -654,7 +655,7 @@ function record(jobs, event) {
 
 // Persist measurements with the transition so rejected or replayed events
 // cannot advance counters. Use the coordinator's clock across all hosts.
-function stamp(job, { retries = 0, bottleneck, outcome }) {
+function stamp(job, { retries = 0, bottleneck, outcome, prs }) {
   check(Number.isSafeInteger(retries) && retries >= 0, "Invalid retry count");
   if (bottleneck !== undefined)
     check(
@@ -682,7 +683,10 @@ function stamp(job, { retries = 0, bottleneck, outcome }) {
   const entry = { at: Date.now(), owner, state, version, retries };
   if (state === "launching" && job.profile) entry.profile = job.profile;
   if (bottleneck) entry.bottleneck = bottleneck;
-  if (state === "done") entry.outcome = outcome;
+  if (state === "done") {
+    entry.outcome = outcome;
+    if (outcome === "merged") entry.prs = mergedPrs(job, prs);
+  }
   job.timeline.push(entry);
 }
 
@@ -752,15 +756,111 @@ function stats(jobs) {
   };
 }
 
+// Keep verified per-PR times with the completion, even if a CI cause recurs.
+function mergedPrs(job, prs) {
+  return (job.prs ?? []).map(({ url }) => {
+    const { openedAt, mergedAt } = prs?.find((pr) => pr.url === url) ?? {};
+    for (const at of [openedAt, mergedAt]) {
+      if (at !== undefined)
+        check(
+          Number.isSafeInteger(at) && at > 0 && at <= Date.now(),
+          "Invalid PR time",
+        );
+    }
+    check(
+      openedAt === undefined || mergedAt === undefined || openedAt <= mergedAt,
+      "Invalid PR time order",
+    );
+    return { url, openedAt, mergedAt };
+  });
+}
+
+function throughput(jobs) {
+  const cutoff = Date.now() - 3600000;
+  let mergedLastHour = 0,
+    untrackedMerges = 0,
+    lastHour = 0,
+    timed = 0,
+    total = 0,
+    missingMergeTime = 0;
+  const unique = new Map();
+  for (const job of Object.values(jobs)) {
+    for (const event of job.timeline ?? []) {
+      if (event.outcome !== "merged") continue;
+      if (event.at > cutoff) mergedLastHour++;
+      if (!event.prs?.length) untrackedMerges++;
+      for (const pr of event.prs ?? []) {
+        const previous = unique.get(pr.url);
+        if (
+          !previous ||
+          (!previous.mergedAt && pr.mergedAt) ||
+          (!previous.openedAt && pr.openedAt && pr.mergedAt)
+        )
+          unique.set(pr.url, pr);
+      }
+    }
+  }
+  for (const { openedAt, mergedAt } of unique.values()) {
+    if (!mergedAt) missingMergeTime++;
+    else if (mergedAt > cutoff) lastHour++;
+    if (openedAt && mergedAt) {
+      timed++;
+      total += mergedAt - openedAt;
+    }
+  }
+  return {
+    mergedLastHour,
+    untrackedMerges,
+    pullRequests: {
+      merged: unique.size,
+      lastHour,
+      timed,
+      averageMs: timed ? total / timed : null,
+      missingMergeTime,
+    },
+  };
+}
+
+function currentWaits(job) {
+  if (!["waiting", "blocked", "parked"].includes(job.state)) return [];
+  const reasons = new Set();
+  for (const pr of activePrs(job) ?? []) {
+    if (pr.signals?.ci === "pending") reasons.add("ci");
+    if (
+      pr.signals?.codex === "pending" ||
+      pr.signals?.independent === "pending"
+    )
+      reasons.add("review");
+  }
+  const reason = job.timeline?.at(-1)?.bottleneck;
+  // A newer observation can supersede the reason recorded on entry to waiting.
+  if (reason === "ci" || reason === "review") {
+    const known = activePrs(job)?.every(({ signals }) =>
+      reason === "ci"
+        ? signals?.ci && signals.ci !== "unknown"
+        : [signals?.codex, signals?.independent].every(
+            (v) => v && v !== "unknown",
+          ),
+    );
+    if (!known && !reasons.size) reasons.add(reason);
+  } else if (reason) reasons.add(reason);
+  if (!reasons.size) reasons.add(job.state);
+  return reasons;
+}
+
 function dashboard(jobs) {
   const report = stats(jobs);
   const states = {};
   const held = [];
+  const waits = { ci: 0, review: 0, permissions: 0 };
   const reserved = new Map();
   for (const job of Object.values(jobs)) {
     const state =
       job.prs?.length && !activePrs(job).length ? "held" : job.state;
     states[state] = (states[state] ?? 0) + 1;
+    if (state !== "held")
+      for (const reason of currentWaits(job))
+        waits[reason] = (waits[reason] ?? 0) + 1;
     for (const pr of job.prs ?? [])
       if (pr.hold)
         held.push({ key: job.key, url: pr.url, head: pr.head, ...pr.hold });
@@ -775,7 +875,63 @@ function dashboard(jobs) {
   // A ledger from before metrics may still hold active reservations.
   for (const [owner, budget] of reserved)
     report.machines.push({ owner, reserved: budget });
-  return { states, held, ...report };
+  const bottleneck =
+    Object.keys(waits)
+      .filter((reason) => waits[reason] > 0)
+      .sort((a, b) => waits[b] - waits[a])[0] ?? null;
+  return { states, held, waits, bottleneck, ...throughput(jobs), ...report };
+}
+
+function progress(jobs, snapshot, run) {
+  const {
+    states,
+    held,
+    merged,
+    mergedLastHour,
+    untrackedMerges,
+    pullRequests,
+    waits,
+    bottleneck,
+    retries,
+    partial,
+  } = dashboard(jobs);
+  const machines = capacity(jobs, snapshot.machines)
+    .map(({ id, implementations, reviews, idleReason, load, available }) => ({
+      exhausted: Object.keys(available).filter((k) => available[k] === 0),
+      id,
+      implementations,
+      reviews,
+      load,
+      idleReason:
+        idleReason ??
+        (!implementations && !reviews
+          ? snapshot.idle?.find((m) => m.id === id)?.reason
+          : undefined),
+    }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const summary = {
+    states,
+    held,
+    merged,
+    mergedLastHour,
+    untrackedMerges,
+    pullRequests,
+    waits,
+    bottleneck,
+    retries,
+    partial,
+  };
+  // Compare milestones, ignoring the clock and routine load fluctuations.
+  const key = JSON.stringify({
+    ...summary,
+    machines: machines.map(({ load, ...activity }) => activity),
+  });
+  const file = join(run, "last-progress.json");
+  if (existsSync(file) && readFileSync(file, "utf8") === key)
+    return { changed: false };
+  writeFileSync(file + ".new", key);
+  renameSync(file + ".new", file);
+  return { changed: true, ...summary, machines };
 }
 
 function next(jobs, snapshot) {
@@ -982,7 +1138,7 @@ export async function main(args) {
     return dir;
   }
   const usage =
-    "Expected probe, start, (status|stats|dashboard) RUN or pr RUN URL or (capacity|plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
+    "Expected probe, start, (status|stats|dashboard) RUN or pr RUN URL or (capacity|report|plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
   check(run, usage);
   const file = join(run, "jobs.json");
   if (command === "stats" && args.length === 2) return stats(read(file));
@@ -1006,6 +1162,7 @@ export async function main(args) {
   check(
     [
       "record",
+      "report",
       "plan",
       "next",
       "ack",
@@ -1022,6 +1179,7 @@ export async function main(args) {
   try {
     const jobs = read(file);
     const data = read(input === "-" ? 0 : input);
+    if (command === "report") return progress(jobs, data, run);
     let result;
     if (command === "plan") result = plan(jobs, data);
     else if (command === "next") result = next(jobs, data);

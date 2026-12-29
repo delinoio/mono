@@ -132,6 +132,15 @@ Record `transfer` with the compatible destination environment ID in `destination
 
 Dispatch the replacement in a fresh isolated worktree with the new version, handoff, original claim and existing PRs. The replacement verifies the checkpoint and current remote head before continuing on the existing branch. Never reclaim the issue, duplicate a PR or wake the retired worker. Revalidate on the destination. If the destination fails before launch, cancel the transfer by returning to `parked`.
 
+## Progress updates
+
+Run `node "$helper" report "$run" "$run/snapshot.json"` after the initial dispatch, after processing a batch of completions, merges, holds or capacity changes, and when a blocker appears or clears. Use the current machines and reviews and copy the latest planner `idle` list to the snapshot for context. Do not wake workers for statistics. On `changed: false`, skip the routine update. Always surface decisions, failures requiring attention and the final handoff. For an explicit status request use `dashboard` and `capacity` even if unchanged.
+
+Give a short update in the user's language. Include verified merges in the last hour and overall, average PR duration and sample size, CI, review and permission waits, each machine's implementation and review reservations, latest CPU usage (one minus `idleFraction`), free memory, disk and any idle reason. Label stale or missing measurements. Explain the largest current wait and the action taken or next step, such as routing a review, addressing a failed check or reporting blocked access. Group related changes. Do not repeat a status solely because an elapsed time or sample changed.
+
+- `merged` and `mergedLastHour` count verified assignment completions. For actual PR throughput, include every merged URL and head in the final `prs` and add the host's verified `openedAt` and `mergedAt` as epoch milliseconds when available. Omit unavailable times. Never substitute assignment times.
+- `pullRequests` counts unique URLs from verified merges. Its `lastHour` uses known merge times and `averageMs` uses the `timed` subset with both timestamps. Disclose `missingMergeTime` and any untracked merges. Each assignment counts once per active wait reason and can wait on both CI and review. Held work is listed separately.
+
 ## Run statistics
 
 Run `node "$helper" stats "$run"` on handoff and completion. The coordinator records launch profiles, timestamps and machine IDs with accepted transitions in the private ledger. No extra worker polling is needed.
