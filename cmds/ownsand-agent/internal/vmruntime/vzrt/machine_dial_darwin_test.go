@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Code-Hex/vz/v3"
 )
 
 // closeTracker is a net.Conn that records Close calls.
@@ -199,6 +201,52 @@ func TestDialGuestAtRejectsLateNativeErrorAsTimeout(t *testing.T) {
 	if conn != nil || !errors.Is(err, errDialTimeout) {
 		t.Fatalf("got (%v, %v), want (nil, errDialTimeout)", conn, err)
 	}
+}
+
+func TestDialGuestWithRejectsTypedNilConnectionOnNativeError(t *testing.T) {
+	t.Parallel()
+	var nativeConn *vz.VirtioSocketConnection
+	var conn net.Conn = nativeConn
+	wantErr := errors.New("native connect failed")
+	gotConn, err := dialGuestWith(context.Background(), func(uint32) (net.Conn, error) {
+		return conn, wantErr
+	}, 1024, nil, time.Minute)
+	if gotConn != nil || !errors.Is(err, wantErr) {
+		t.Fatalf("got (%v, %v), want (nil, native connect error)", gotConn, err)
+	}
+}
+
+func TestDialGuestWithIgnoresLateTypedNilConnectionOnNativeError(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	connectStarted := make(chan struct{})
+	release := make(chan struct{})
+	connectReturned := make(chan struct{})
+	var nativeConn *vz.VirtioSocketConnection
+	var conn net.Conn = nativeConn
+	wantErr := errors.New("native connect failed")
+	go func() {
+		<-connectStarted
+		cancel()
+		close(release)
+	}()
+	gotConn, err := dialGuestWith(ctx, func(uint32) (net.Conn, error) {
+		close(connectStarted)
+		<-release
+		defer close(connectReturned)
+		return conn, wantErr
+	}, 1024, nil, time.Minute)
+	if gotConn != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("got (%v, %v), want (nil, context.Canceled)", gotConn, err)
+	}
+	select {
+	case <-connectReturned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("connect did not return")
+	}
+	// Let the abandoned-result goroutine drain the failed result. It must not
+	// call Close on the typed nil connection.
+	time.Sleep(50 * time.Millisecond)
 }
 
 func TestDialGuestAtReturnsConnectionCompletedBeforeDeadline(t *testing.T) {

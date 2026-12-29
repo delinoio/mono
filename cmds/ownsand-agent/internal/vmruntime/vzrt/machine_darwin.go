@@ -128,6 +128,11 @@ func dialGuestAt(ctx context.Context, connect func(port uint32) (net.Conn, error
 	ch := make(chan result, 1)
 	go func() {
 		c, err := connect(port)
+		if err != nil {
+			// Native connect can return a typed nil *VirtioSocketConnection;
+			// do not put that non-nil interface in the result or close it later.
+			c = nil
+		}
 		ch <- result{conn: c, err: err, at: now()}
 	}()
 	timer := time.NewTimer(timeout)
