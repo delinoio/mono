@@ -12,6 +12,8 @@ By default the API starts the sibling `sandflow-worker` executable after migrati
 
 Set `DATABASE_URL`, `LOGTO_ISSUER`, `LOGTO_TOKEN_ENDPOINT`, `LOGTO_M2M_CLIENT_ID` and `LOGTO_M2M_CLIENT_SECRET`. The issuer's `/jwks` path supplies signing keys. `LOGTO_JWKS_URL` overrides it. `CORS_ORIGINS` lists comma-separated browser origins and defaults to `https://console.delino.io`. `SANDRUN_API_URL` and `SANDCREW_API_URL` default to the public service origins. Use the standard telemetry settings. The server applies embedded goose migrations at startup.
 
+The Go API removes leading and trailing ASCII whitespace from `LOGTO_M2M_CLIENT_SECRET` before validating it at startup and using it for machine-token requests. This covers space, tab, line feed, vertical tab, form feed and carriage return. The remaining bytes are preserved. An unset or empty result causes startup to fail with `invalid execution service settings` before the database connection or HTTP listener opens.
+
 ### Run archive configuration
 
 Use a private Cloudflare R2 bucket for each environment. Set `R2_ENDPOINT` to the HTTPS S3 account origin, `R2_BUCKET` to the bucket name and `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to credentials with read and write access to that bucket. Only the API needs these settings. A loopback HTTP endpoint is valid for tests. The API rejects partial settings.

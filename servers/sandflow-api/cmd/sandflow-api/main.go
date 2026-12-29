@@ -77,6 +77,43 @@ func allowedOrigins(raw string) ([]string, error) {
 	return origins, nil
 }
 
+type executionSettings struct {
+	tokenURL string
+	clientID string
+	secret   string
+	origin   string
+}
+
+func readExecutionSettings() (executionSettings, error) {
+	settings := executionSettings{
+		tokenURL: setting("LOGTO_TOKEN_ENDPOINT", ""),
+		clientID: setting("LOGTO_M2M_CLIENT_ID", ""),
+		secret:   strings.Trim(os.Getenv("LOGTO_M2M_CLIENT_SECRET"), " \t\n\v\f\r"),
+		origin:   setting("SANDRUN_API_URL", sandrun.DefaultBaseURL),
+	}
+	target, err := url.Parse(settings.origin)
+	if err != nil || !validURL(settings.origin) || target.Path != "" && target.Path != "/" || !validURL(settings.tokenURL) || settings.clientID == "" || settings.secret == "" {
+		return executionSettings{}, errors.New("invalid execution service settings")
+	}
+	return settings, nil
+}
+
+func (settings executionSettings) configure(service *api.Service) (*usage.Client, error) {
+	tokens := logtomachine.New(settings.tokenURL, settings.clientID, settings.secret, sandrun.DefaultBaseURL, "sandrun:act-for-user")
+	service.Profiles = api.NewProfiles(settings.origin, tokens)
+	directory := setting("ACCOUNTS_API_URL", "")
+	if directory == "" {
+		return nil, nil
+	}
+	if !validURL(directory) {
+		return nil, errors.New("invalid Accounts URL")
+	}
+	storage := usage.New(directory, settings.tokenURL, settings.clientID, settings.secret, accounts.ServiceId_SERVICE_ID_SANDFLOW, accounts.Meter_METER_SANDFLOW_R2_STORAGE)
+	service.Billing = usage.New(directory, settings.tokenURL, settings.clientID, settings.secret, accounts.ServiceId_SERVICE_ID_SANDFLOW, accounts.Meter_METER_SANDFLOW_STEP)
+	service.Access = productaccess.New(directory, settings.tokenURL, settings.clientID, settings.secret, accounts.Product_PRODUCT_SANDFLOW)
+	return storage, nil
+}
+
 func run(ctx context.Context, worker string, apiOnly bool) error {
 	archive, err := runArchive()
 	if err != nil {
@@ -92,13 +129,9 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 	if !validURL(issuer) || !validURL(jwks) || databaseURL == "" {
 		return errors.New("invalid identity or database settings")
 	}
-	tokenURL := setting("LOGTO_TOKEN_ENDPOINT", "")
-	clientID := setting("LOGTO_M2M_CLIENT_ID", "")
-	secret := os.Getenv("LOGTO_M2M_CLIENT_SECRET")
-	origin := setting("SANDRUN_API_URL", sandrun.DefaultBaseURL)
-	target, err := url.Parse(origin)
-	if err != nil || !validURL(origin) || target.Path != "" && target.Path != "/" || !validURL(tokenURL) || clientID == "" || secret == "" {
-		return errors.New("invalid execution service settings")
+	execution, err := readExecutionSettings()
+	if err != nil {
+		return err
 	}
 	tel, err := telemetry.New(ctx, telemetry.Options{ServiceName: "sandflow-api"})
 	if err != nil {
@@ -120,16 +153,10 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 	if err = database.Migrate(startup); err != nil {
 		return errors.New("database migration failed")
 	}
-	tokens := logtomachine.New(tokenURL, clientID, secret, sandrun.DefaultBaseURL, "sandrun:act-for-user")
-	var storage *usage.Client
-	s := &api.Service{DB: database, Archive: archive, Profiles: api.NewProfiles(origin, tokens)}
-	if directory := setting("ACCOUNTS_API_URL", ""); directory != "" {
-		if !validURL(directory) {
-			return errors.New("invalid Accounts URL")
-		}
-		storage = usage.New(directory, tokenURL, clientID, secret, accounts.ServiceId_SERVICE_ID_SANDFLOW, accounts.Meter_METER_SANDFLOW_R2_STORAGE)
-		s.Billing = usage.New(directory, tokenURL, clientID, secret, accounts.ServiceId_SERVICE_ID_SANDFLOW, accounts.Meter_METER_SANDFLOW_STEP)
-		s.Access = productaccess.New(directory, tokenURL, clientID, secret, accounts.Product_PRODUCT_SANDFLOW)
+	s := &api.Service{DB: database, Archive: archive}
+	storage, err := execution.configure(s)
+	if err != nil {
+		return err
 	}
 	auth := logtojwt.NewValidator(logtojwt.Config{Issuer: issuer, JWKSURL: jwks, Audience: api.Audience})
 	service, stop := context.WithCancel(ctx)
