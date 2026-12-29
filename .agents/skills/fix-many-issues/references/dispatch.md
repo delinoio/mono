@@ -42,6 +42,12 @@ node "$helper" status "$run"
 
 The planner writes `launching` records before returning `launch`. Only dispatch those entries. `owner` is the environment. A top-level `threadId` resumes that thread. An entry with only a nested `handoff.threadId` starts a replacement worker for the same claim. Map `issue:` keys to the Linear IDs and `ci:` keys to the confirmed causes in the input. The planner prefers spare capacity after accounting for work only one machine can do. It ranks issues Urgent, High, Medium, Low, No priority, then oldest first. `deferred` lists candidates examined without a fit. `remaining` includes deferred and unexamined work. Replan after capacity changes.
 
+## Prioritize open PRs
+
+On each wake, check the current heads, unresolved comments, required checks, conflicts and independent review results. When recording `ready`, set `mergeReady: true` with current `prs` only if the worker can merge immediately. This gives the next launch priority over other follow-ups. Recheck all conditions at merge. Then handle repairs, review findings and conflicts before new issues.
+
+Compare open PR count, oldest wait, CI queue time, reviewer availability and overlapping changes with the previous snapshot. If new submissions would delay those PRs, set optional snapshot `maxNewIssues` to the number of new issues the queue can absorb, including zero. It defaults to `maxStarts` and never limits follow-ups or main CI repairs. Deduct active reviewers from worker and machine budgets. Reassess on every result or notification and restore capacity as pressure clears. Reserve a slot for actionable PR work, avoid starting conflicting changes, and keep independent machines productive. When no existing work can progress from a notification, reassess the limit before yielding so a stale cap cannot strand the queue.
+
 ## Record outcomes
 
 Use `node "$helper" record "$run" "$run/event.json"` for each transition. Supply `key`, the current ledger `version` and the destination `state`. Only the coordinator advances versions. Use the launch version to acknowledge a dispatch, then the version returned by that acknowledgement for the worker's result. Include `taskId` on every event once known. Use the actual reporting task ID for results. On a mismatch read `status` and reconcile instead of replaying with newer identifiers.

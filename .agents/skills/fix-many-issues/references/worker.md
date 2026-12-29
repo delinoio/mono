@@ -23,8 +23,17 @@ For no-code outcomes, reuse matching evidence comments and confirm the final sta
 
 Follow the [repository instructions](../../../../AGENTS.md). Reproduce the gap, implement a focused fix, run targeted regression checks and `pnpm check:changed`, and commit coherent units. Include validation evidence and the appropriate `Closes <identifier>` or `Refs <identifier>` lines under the [issue tracker contract](../../../../docs/repository-issue-tracker-contract.md). Immediately link every PR in T3.
 
-Investigate failures, feedback and conflicts on the current head. Report suspected inherited failures to the coordinator with reproduction evidence. Keep unrelated main repairs out of the issue PR. Revalidate after changes, push and resolve addressed threads. The configured bot needs no separate human approval. Respect all required checks and merge conditions on the exact head.
+Investigate failures, feedback and conflicts on the current head. Report suspected inherited failures to the coordinator with reproduction evidence. Keep unrelated main repairs out of the issue PR. Revalidate after changes, push and resolve addressed threads. Classify risk on every head and follow [independent review](#independent-review) before merging or enabling auto-merge. The configured bot needs no separate human approval. Respect all required checks and merge conditions on the exact head.
 
 When external checks or review are pending, return the PR URLs, heads and pending conditions to the coordinator. On wake re-read the PRs before acting. Confirm the merged revisions and full resolution on the default branch before verifying Linear reached `Done` or completing that transition if still ours. A queued, partially merged or closed-unmerged PR does not establish completion.
 
 Return the assignment key, issue or run URL, verified state, evidence, head and merge revisions, checks performed or omitted, resource bottlenecks and any remaining action. The coordinator records the result.
+
+## Independent review
+
+Treat a PR as high risk when a defect could expose data or credentials, cross an authorization boundary, change billing, lose persisted data, break compatibility, disrupt shared concurrency or weaken CI or release protections. Apply this to main CI repairs too. Report the risk and reason to the coordinator with the PR URL and head. The coordinator independently checks the classification.
+
+1. For high risk, the worker returns to `waiting` even if checks pass. The coordinator starts a fresh agent uninvolved in implementation with `delegate_task`, `role: "review"` and isolated worktree. Start during CI when possible. Record the review task ID, PR, base and head in the private run directory before yielding. Reconcile unfinished reviews before launching another.
+2. Give the reviewer the original brief, contracts, diff range, checks, prior findings and objections. Verify the reviewer can read the exact commits. Request a read-only assessment of correctness, regressions, failure paths and test gaps, with severity, file, line and evidence. Reviewers return findings to the coordinator without editing, posting, merging or watching.
+3. Route findings to the worker. Fix confirmed defects, explain rejected findings with evidence, revalidate and push. Request a fresh independent check of the revised head and any disputed findings. Track each finding through resolution.
+4. Require a completed independent review for the current head with no unresolved defects before merging. Discard stale approvals on a push. If a reviewer or the reviewed revision is unavailable, report the blocker and continue other work. Recheck repository merge conditions separately.

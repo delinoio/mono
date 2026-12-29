@@ -122,7 +122,11 @@ function candidate(row) {
 }
 
 function plan(jobs, input) {
-  const { machines, candidates, maxStarts } = input;
+  const { machines, candidates, maxStarts, maxNewIssues = maxStarts } = input;
+  check(
+    Number.isSafeInteger(maxNewIssues) && maxNewIssues >= 0,
+    "Expected a nonnegative new issue limit",
+  );
   check(
     Number.isSafeInteger(maxStarts) && maxStarts >= 0,
     "Expected available agent slots",
@@ -147,7 +151,12 @@ function plan(jobs, input) {
     if (job.state === "transfer")
       queue.set(job.key, { ...job, owner: job.destination, rank: -1, time: 0 });
     if (job.state === "ready")
-      queue.set(job.key, { ...job, diskGiB: 0, rank: -1, time: 0 });
+      queue.set(job.key, {
+        ...job,
+        diskGiB: 0,
+        rank: job.mergeReady ? -2 : -1,
+        time: 0,
+      });
   }
   for (const row of candidates) {
     if (row.kind === "issue" && (row.team !== "AI" || row.state !== "Todo"))
@@ -165,9 +174,11 @@ function plan(jobs, input) {
       (m) => (!job.owner || m.id === job.owner) && fits(m, job),
     );
 
+  const isNewIssue = (job) => !job.owner && job.key.startsWith("issue:");
   // Leave room for work that can run only on one machine when placing portable work.
   const demand = new Map();
   for (const job of ordered) {
+    if (maxNewIssues === 0 && isNewIssue(job)) continue;
     const choices = eligible(job);
     if (choices.length === 1) {
       const m = choices[0];
@@ -178,9 +189,11 @@ function plan(jobs, input) {
     }
   }
   const launch = [];
+  let newIssues = 0;
   const deferred = [];
   for (const job of ordered) {
     if (launch.length >= maxStarts) break;
+    if (isNewIssue(job) && newIssues >= maxNewIssues) break;
     if (job.only) charge(demand.get(job.only), job, true);
     const room = (m) => {
       const spare = (key) => m[key] - (demand.get(m.id)?.[key] ?? 0);
@@ -196,6 +209,7 @@ function plan(jobs, input) {
       deferred.push(job.key);
       continue;
     }
+    if (isNewIssue(job)) newIssues++;
     charge(machine, job, true);
     const previous = jobs[job.key];
     const entry = {
@@ -222,6 +236,7 @@ function plan(jobs, input) {
       version: (previous?.version ?? 0) + 1,
       state: "launching",
     };
+    delete entry.mergeReady;
     jobs[job.key] = entry;
     launch.push(entry);
   }
@@ -303,6 +318,14 @@ function record(jobs, event) {
     job.prs = event.prs.map(({ url, head }) => ({ url, head }));
   }
   if (state === "waiting") check(event.prs, "Supply current PRs");
+  delete job.mergeReady;
+  if (event.mergeReady === true) {
+    check(
+      state === "ready" && event.prs,
+      "Supply current merge-ready PR heads",
+    );
+    job.mergeReady = true;
+  }
   job.state = state;
   job.version++;
   return job;

@@ -57,6 +57,8 @@ The checked-in copy of an imported skill, with its local corrections and its `LI
 
 The explicit [Fix Many Issues workflow](../.agents/skills/fix-many-issues/SKILL.md) reserves full capacity for uncertain launches or disconnected workers. A confirmed stopped assignment can retain its checkout while releasing compute capacity. Follow the [dispatch procedure](../.agents/skills/fix-many-issues/references/dispatch.md) to reconcile a PR before resumption or transfer verified work to a compatible machine without duplicating claims. A verified later main CI failure can reopen a completed repair under the same cause.
 
+The coordinator prioritizes merge-ready PRs and can limit new issues when CI or review is congested. High-risk changes require [independent review](../.agents/skills/fix-many-issues/references/worker.md#independent-review) of the current head and resolution of findings before merge.
+
 ## Installation
 
 Workspace tooling requires Node.js 24.8.0 or newer, as declared in root `package.json`. This minimum also covers the [browser E2E tooling](repository-e2e-contract.md#framework). Use the Node.js 24 LTS release pinned in root `.nvmrc` for local development. CI and deployment read the same pin. Run `nvm install` and `nvm use` from the repository root if you use nvm. Direct entry points that use `import.meta.main` check the version before running their commands. On an older version, they report the detected version, the minimum and upgrade instructions, then exit with status 1.

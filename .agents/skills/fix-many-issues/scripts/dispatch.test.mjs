@@ -42,8 +42,8 @@ async function setup(t) {
   return {
     dir,
     status: () => main(["status", dir]),
-    plan: (machines, candidates, maxStarts = 100) =>
-      send("plan", { machines, candidates, maxStarts }),
+    plan: (machines, candidates, maxStarts = 100, maxNewIssues) =>
+      send("plan", { machines, candidates, maxStarts, maxNewIssues }),
     record: ({ key, version, taskId }, state, fields) =>
       send("record", { key, version, taskId, state, ...fields }),
   };
@@ -322,4 +322,45 @@ test("only fresh, explicitly confirmed main CI recurrences reopen done jobs", as
   assert.ok(repair.version > fixed.version);
   const done = await finish(repair, "third");
   await assert.rejects(record(done, "retry", evidence), /Already handled/);
+});
+
+test("merge-ready work leads repairs and a backlog limit only throttles new issues", async (t) => {
+  const { plan, record } = await setup(t);
+  const hosts = [machine("a", 6)];
+  const prs = [{ url: "pr", head: "revision" }];
+  const { launch } = await plan(hosts, [issue("a"), issue("b")]);
+  for (const job of launch) {
+    const running = await record(job, "running", {
+      taskId: job.key,
+      threadId: job.key,
+    });
+    const waiting = await record(running, "waiting", { note: "Checks", prs });
+    const mergeReady = job.key === "issue:b";
+    await assert.rejects(
+      record(waiting, "ready", { note: "Stale", mergeReady: true }),
+      /heads/,
+    );
+    await record(waiting, "ready", { note: "Rechecked", prs, mergeReady });
+  }
+  const candidates = [
+    issue("urgent", 1),
+    issue("lower"),
+    { kind: "ci", cause: "build", ...cost },
+  ];
+  await assert.rejects(plan(hosts, candidates, 6, -1), /limit/);
+  const first = await plan(hosts, candidates, 1, 0);
+  assert.equal(first.launch[0].key, "issue:b");
+  assert.equal(first.launch[0].mergeReady, undefined);
+  const next = await plan(hosts, candidates, 6, 0);
+  assert.deepEqual(
+    next.launch.map((job) => job.key),
+    ["issue:a", "ci:build"],
+  );
+  assert.equal(next.remaining, 2);
+  const limited = await plan(hosts, candidates, 6, 1);
+  assert.deepEqual(
+    limited.launch.map((job) => job.key),
+    ["issue:urgent"],
+  );
+  assert.equal(limited.remaining, 1);
 });
