@@ -3,9 +3,8 @@
 // The POSIX coordinator of the development launchers of sandcrew-api and
 // sandrun-api (`servers/<name>/scripts/dev.mjs`). The launcher starts its own
 // script again with `--coordinate` as a detached process that runs the build
-// and server phases. Each launcher keeps its phases, its wait for the end of a
-// process group and its environment defaults. The launcher tests of the two
-// packages cover this module.
+// and server phases, which supervised-launcher.mjs runs. The launcher tests of
+// the two packages cover this module.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { signalExitCode } from "./phase-supervisor.mjs";
