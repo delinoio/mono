@@ -112,18 +112,29 @@ func (p Policy) requestDirectory(path string, resolve func(string) (string, erro
 }
 
 func (p Policy) allowsVolume(path string) bool {
-	volume := filepath.VolumeName(path)
+	volume := directoryVolume(path)
 	// Only Windows returns volumes. UNC and device volumes start with a backslash.
 	if !strings.HasPrefix(volume, `\`) {
 		return true
 	}
 	for _, permitted := range p.directories {
-		if strings.EqualFold(volume, filepath.VolumeName(permitted.configured)) ||
-			strings.EqualFold(volume, filepath.VolumeName(permitted.resolved)) {
+		if strings.EqualFold(volume, directoryVolume(permitted.configured)) ||
+			strings.EqualFold(volume, directoryVolume(permitted.resolved)) {
 			return true
 		}
 	}
 	return false
+}
+
+func directoryVolume(path string) string {
+	volume := filepath.VolumeName(path)
+	// Go 1.26 reports only these device prefixes for UNC paths. Parse the
+	// server and share as an ordinary UNC volume until Go 1.27 is the minimum.
+	if strings.EqualFold(volume, `\\?\UNC`) || strings.EqualFold(volume, `\??\UNC`) {
+		uncVolume := filepath.VolumeName(`\` + path[len(volume):])
+		return volume + strings.TrimPrefix(uncVolume, `\`)
+	}
+	return volume
 }
 
 func containsDirectory(base, directory string) bool {
