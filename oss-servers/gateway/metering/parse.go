@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"math"
 	"strconv"
+
+	"github.com/delinoio/mono/oss-servers/gateway/internal/geminijson"
 )
 
 type object map[string]json.RawMessage
@@ -69,7 +71,7 @@ func Parse(body []byte) (Usage, bool) {
 // Gemini JSON stream. A later summary must account for all observed usage.
 type GeminiUsageEvidence struct {
 	prompt, tool, candidates, thoughts, cached, total int64
-	invalidDetails                                    bool
+	invalidCounts                                     bool
 	modalities                                        map[string]map[string]int64
 }
 
@@ -83,11 +85,17 @@ func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usag
 	}
 	consistent := true
 	count := func(name, details string, lowerBound *int64) int64 {
-		var n int64
-		if raw := data[name]; raw != nil && (bytes.Equal(raw, []byte("null")) || json.Unmarshal(raw, &n) != nil || n < 0) {
-			consistent = false
-			n = 0
+		var decoded geminijson.Int32
+		if raw := data[name]; raw != nil {
+			if bytes.Equal(raw, []byte("null")) {
+				consistent = false
+			} else if json.Unmarshal(raw, &decoded) != nil || decoded < 0 {
+				// A later summary cannot establish a bound for a malformed count.
+				e.invalidCounts = true
+				decoded = 0
+			}
 		}
+		n := int64(decoded)
 		if lowerBound != nil {
 			if raw := data[details]; details != "" && raw != nil {
 				reported, compatible := e.observeModalities(details, raw)
@@ -110,7 +118,7 @@ func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usag
 
 	// Require the prompt count and, when there are candidates, either their
 	// count or a total that can corroborate an omitted zero candidate count.
-	if !consistent || e.invalidDetails || data["promptTokenCount"] == nil ||
+	if !consistent || e.invalidCounts || data["promptTokenCount"] == nil ||
 		hasCandidates && data["candidatesTokenCount"] == nil && data["totalTokenCount"] == nil ||
 		cached > prompt || tool > math.MaxInt64-prompt || thoughts > math.MaxInt64-candidates {
 		return nil
@@ -126,24 +134,25 @@ func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usag
 
 func (e *GeminiUsageEvidence) observeModalities(field string, raw json.RawMessage) (int64, bool) {
 	var details []struct {
-		Modality   json.RawMessage `json:"modality"`
-		TokenCount int64           `json:"tokenCount"`
+		Modality   json.RawMessage  `json:"modality"`
+		TokenCount geminijson.Int32 `json:"tokenCount"`
 	}
 	if json.Unmarshal(raw, &details) != nil {
-		e.invalidDetails = true
+		e.invalidCounts = true
 		return 0, false
 	}
 	current := make(map[string]int64)
 	var total int64
 	for _, detail := range details {
 		modality, ok := geminiModality(detail.Modality)
-		if !ok || detail.TokenCount < 0 || detail.TokenCount > math.MaxInt64-total {
-			e.invalidDetails = true
+		tokens := int64(detail.TokenCount)
+		if !ok || tokens < 0 || tokens > math.MaxInt64-total {
+			e.invalidCounts = true
 			return 0, false
 		}
-		total += detail.TokenCount
+		total += tokens
 		if modality != "" {
-			current[modality] += detail.TokenCount
+			current[modality] += tokens
 		}
 	}
 
@@ -165,7 +174,7 @@ func (e *GeminiUsageEvidence) observeModalities(field string, raw json.RawMessag
 	var identified int64
 	for _, tokens := range floor {
 		if tokens > math.MaxInt64-identified {
-			e.invalidDetails = true
+			e.invalidCounts = true
 			return 0, false
 		}
 		identified += tokens
@@ -181,7 +190,7 @@ func geminiModality(raw json.RawMessage) (string, bool) {
 		}
 		return name, true
 	}
-	var code int32
+	var code geminijson.Int32
 	if json.Unmarshal(raw, &code) != nil || code < 0 {
 		return "", false
 	}

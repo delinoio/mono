@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/delinoio/mono/oss-servers/gateway/internal/geminijson"
 	"github.com/delinoio/mono/oss-servers/gateway/metering"
 )
 
@@ -469,7 +470,7 @@ func (q *Request) inspect() error {
 				if strings.HasSuffix(q.Operation, ":streamGenerateContent") {
 					for _, name := range []string{"candidateCount", "candidate_count"} {
 						if raw := conf[name]; present(raw) {
-							var count geminiInt32
+							var count geminijson.Int32
 							if q.geminiCandidates != 0 || json.Unmarshal(raw, &count) != nil || count <= 0 {
 								q.geminiCandidates = -1
 							} else {

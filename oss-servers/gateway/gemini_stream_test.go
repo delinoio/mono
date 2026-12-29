@@ -129,6 +129,91 @@ func TestGeminiStreamMetering(t *testing.T) {
 		{name: "truncated JSON", body: strings.TrimSuffix(cumulative, "]"), output: -1},
 		{name: "unexpected object", body: `{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":5}}`, output: -1},
 	}
+	// Both transports need the same evidence even when a delivery failure
+	// prevents the client from seeing the terminal frame.
+	for _, tc := range []struct {
+		name, first, last string
+		input, output     int64
+	}{
+		{
+			name:   "equivalent ProtoJSON counts",
+			first:  `{"candidates":[{"index":"0","tokenCount":"3e0","content":{"parts":[{"text":"first"}]}},{"index":1.0,"tokenCount":3.0,"content":{"parts":[{"text":"second"}]}}],"usageMetadata":{"candidatesTokenCount":"6","candidatesTokensDetails":[{"modality":"TEXT","tokenCount":"6e0"}],"toolUsePromptTokensDetails":[{"modality":"TEXT","tokenCount":2.0}]}}`,
+			last:   `{"candidates":[{"index":0,"finishReason":1.0},{"index":"1e0","finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":"30e-1","cachedContentTokenCount":1.0,"toolUsePromptTokenCount":"2","candidatesTokenCount":60e-1,"candidatesTokensDetails":[{"modality":1e0,"tokenCount":6.0}],"thoughtsTokenCount":"4.0","totalTokenCount":"15e0"}}`,
+			input:  5,
+			output: 10,
+		},
+		{
+			name:   "earlier aggregate exceeds final count",
+			first:  `{"usageMetadata":{"candidatesTokenCount":"7.0"}}`,
+			last:   `{"candidates":[{"index":0,"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":6}}`,
+			output: -1,
+		},
+		{
+			name:   "earlier candidate tokens exceed final aggregate",
+			first:  `{"candidates":[{"index":0,"tokenCount":"7e0"}]}`,
+			last:   `{"candidates":[{"index":0,"tokenCount":1,"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":6}}`,
+			output: -1,
+		},
+		{
+			name:   "earlier tool details exceed final aggregate",
+			first:  `{"usageMetadata":{"toolUsePromptTokensDetails":[{"modality":"TEXT","tokenCount":"7e0"}]}}`,
+			last:   `{"candidates":[{"index":0,"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":6,"toolUsePromptTokenCount":6}}`,
+			output: -1,
+		},
+		{
+			name:   "two text candidates with one output token",
+			first:  `{"candidates":[{"index":0,"content":{"parts":[{"text":"first"}]}},{"index":1,"content":{"parts":[{"text":"second"}]}}]}`,
+			last:   `{"candidates":[{"index":0,"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":1,"thoughtsTokenCount":4,"totalTokenCount":8}}`,
+			output: -1,
+		},
+		{
+			name:   "candidate count and text floor share allowance",
+			first:  `{"candidates":[{"index":0,"tokenCount":3,"content":{"parts":[{"text":"first"}]}},{"index":1,"content":{"parts":[{"text":"second"}]}}]}`,
+			last:   `{"candidates":[{"index":0,"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":3}}`,
+			output: -1,
+		},
+		{
+			name:   "repeated fragments and thought text",
+			first:  `{"candidates":[{"index":0,"content":{"parts":[{"text":"f"},{"text":"irst"}]}},{"index":1,"content":{"parts":[{"text":"thought","thought":true},{"text":""}]}}]}`,
+			last:   `{"candidates":[{"index":0,"finishReason":"STOP","content":{"parts":[{"text":"!"}]}},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":1,"thoughtsTokenCount":1,"totalTokenCount":5}}`,
+			output: 2,
+		},
+		{
+			name:   "fractional earlier aggregate",
+			first:  `{"usageMetadata":{"candidatesTokenCount":"6.0000000000000000001"}}`,
+			last:   `{"candidates":[{"index":0,"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":6}}`,
+			output: -1,
+		},
+		{
+			name:   "overflowing earlier aggregate",
+			first:  `{"usageMetadata":{"candidatesTokenCount":2147483648.0}}`,
+			last:   `{"candidates":[{"index":0,"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":6}}`,
+			output: -1,
+		},
+		{
+			name:   "overflowing final aggregate",
+			first:  `{"usageMetadata":{"candidatesTokenCount":6}}`,
+			last:   `{"candidates":[{"index":0,"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2147483648}}`,
+			output: -1,
+		},
+		{
+			name:   "fractional candidate count",
+			first:  `{"candidates":[{"index":0,"tokenCount":"2.01"}]}`,
+			last:   `{"candidates":[{"index":0,"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":6}}`,
+			output: -1,
+		},
+	} {
+		firstEvent := "data: " + tc.first + "\n\n"
+		lastEvent := "data: " + tc.last + "\n\n"
+		tests = append(tests, fixture{
+			name: "strict usage JSON " + tc.name, body: "[" + tc.first + "," + tc.last + "]",
+			candidateCountJSON: `"2.0"`, input: tc.input, output: tc.output,
+		}, fixture{
+			name: "strict usage SSE " + tc.name, query: "?alt=sse", contentType: "text/event-stream",
+			body: firstEvent + lastEvent, deliveredPrefix: firstEvent, deliveryFailure: "uncertain",
+			candidateCountJSON: `"2.0"`, input: tc.input, output: tc.output, idempotencyKey: "strict-usage-" + tc.name,
+		})
+	}
 	var upstreamCalls atomic.Int64
 	var response atomic.Pointer[fixture]
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

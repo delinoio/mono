@@ -8,17 +8,16 @@ import (
 	"io"
 	"slices"
 
+	"github.com/delinoio/mono/oss-servers/gateway/internal/geminijson"
 	"github.com/delinoio/mono/oss-servers/gateway/metering"
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 type geminiStreamFrame struct {
 	streamError
 	Candidates []struct {
-		Index        geminiInt32     `json:"index"`
-		FinishReason json.RawMessage `json:"finishReason"`
-		TokenCount   int64           `json:"tokenCount"`
+		Index        geminijson.Int32 `json:"index"`
+		FinishReason json.RawMessage  `json:"finishReason"`
+		TokenCount   geminijson.Int32 `json:"tokenCount"`
 		Content      struct {
 			Parts []geminiStreamPart `json:"parts"`
 		} `json:"content"`
@@ -54,6 +53,7 @@ type geminiCandidateProgress struct {
 	frame    int
 	tokens   int64
 	finished bool
+	hasText  bool
 }
 
 type geminiStreamEvidence struct {
@@ -64,23 +64,6 @@ type geminiStreamEvidence struct {
 	blocked     bool
 	hasOutput   bool
 	hasThoughts bool
-}
-
-// geminiInt32 uses ProtoJSON's exact integer parser for decimal and exponent
-// notation, including quoted numbers in integer fields.
-type geminiInt32 int32
-
-func (n *geminiInt32) UnmarshalJSON(raw []byte) error {
-	if bytes.Equal(raw, []byte("null")) {
-		*n = 0
-		return nil
-	}
-	var value wrapperspb.Int32Value
-	if err := protojson.Unmarshal(raw, &value); err != nil {
-		return err
-	}
-	*n = geminiInt32(value.Value)
-	return nil
 }
 
 type geminiTerminalReasons struct {
@@ -131,7 +114,7 @@ func (reasons geminiTerminalReasons) contains(raw json.RawMessage) bool {
 	if json.Unmarshal(raw, &label) == nil {
 		return label != "" && (slices.Contains(reasons.numbered, label) || slices.Contains(reasons.namedOnly, label))
 	}
-	var code geminiInt32
+	var code geminijson.Int32
 	return json.Unmarshal(raw, &code) == nil && code > 0 && int(code) < len(reasons.numbered) && reasons.numbered[code] != ""
 }
 
@@ -175,14 +158,15 @@ func (e *geminiStreamEvidence) observe(frame *geminiStreamFrame) bool {
 		if index < 0 || candidate.TokenCount < 0 || prior.frame == e.frameNumber {
 			return false
 		}
-		e.progress[index] = geminiCandidateProgress{
-			frame: e.frameNumber, tokens: max(prior.tokens, candidate.TokenCount),
-			finished: geminiFinishReasons.contains(candidate.FinishReason),
-		}
+		prior.frame = e.frameNumber
+		prior.tokens = max(prior.tokens, int64(candidate.TokenCount))
+		prior.finished = geminiFinishReasons.contains(candidate.FinishReason)
 		for _, part := range candidate.Content.Parts {
+			prior.hasText = prior.hasText || !part.Thought && part.Text != ""
 			e.hasOutput = e.hasOutput || !part.Thought && part.hasContent()
 			e.hasThoughts = e.hasThoughts || part.Thought
 		}
+		e.progress[index] = prior
 	}
 	if frame.Usage != nil {
 		e.summary = e.counts.Observe(frame.Usage, len(e.progress) > 0)
@@ -205,14 +189,18 @@ func (e *geminiStreamEvidence) finalUsage(requestedCandidates int32) *metering.U
 		e.hasOutput && e.summary.Output == e.summary.Reasoning || e.hasThoughts && e.summary.Reasoning == 0 {
 		return nil
 	}
-	// Each candidate count covers that candidate alone. Check their
-	// combined lower bound against candidate output, excluding thoughts.
+	// Nonempty answer text proves at least one token for that candidate.
+	// Check each candidate's lower bound against output, excluding thoughts.
 	remaining := e.summary.Output - e.summary.Reasoning
 	for index, candidate := range e.progress {
-		if !candidate.finished || int(index) >= len(e.progress) || candidate.tokens > remaining {
+		minimum := candidate.tokens
+		if candidate.hasText {
+			minimum = max(minimum, 1)
+		}
+		if !candidate.finished || int(index) >= len(e.progress) || minimum > remaining {
 			return nil
 		}
-		remaining -= candidate.tokens
+		remaining -= minimum
 	}
 	return e.summary
 }
