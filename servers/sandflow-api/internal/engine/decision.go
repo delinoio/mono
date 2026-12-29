@@ -54,10 +54,11 @@ Return exactly one JSON object, without code fences. To finish, return {"done":t
 `
 
 type managerEvidence struct {
-	Kind   Kind            `json:"kind"`
-	Name   string          `json:"name"`
-	Value  json.RawMessage `json:"result"`
-	Manual bool            `json:"owner_supplied,omitempty"`
+	Kind          Kind            `json:"kind"`
+	Name          string          `json:"name"`
+	Value         json.RawMessage `json:"result"`
+	Manual        bool            `json:"owner_supplied,omitempty"`
+	NameTruncated bool            `json:"name_truncated,omitempty"`
 }
 
 // Bound the evidence in a manager prompt. The complete results remain
@@ -80,11 +81,11 @@ func (r *Run) prompt() string {
 			continue
 		}
 		result := s.Result
-		fullItem := managerEvidence{s.Kind, s.Name, result, s.latest().Manual}
+		fullItem := managerEvidence{s.Kind, s.Name, result, s.latest().Manual, false}
 		if len(result) > 16<<10 {
 			result, _ = json.Marshal(map[string]string{"preview": string(result[:16<<10]), "note": "Result truncated."})
 		}
-		item := managerEvidence{s.Kind, s.Name, result, s.latest().Manual}
+		item := managerEvidence{s.Kind, s.Name, result, s.latest().Manual, false}
 		all = append(all, fullItem)
 		if !seenBatch {
 			latestBatch = append(latestBatch, fullItem)
@@ -95,7 +96,7 @@ func (r *Run) prompt() string {
 		}
 	}
 	data := map[string]any{"latest_results_newest_first": latest}
-	if len(latest) < len(all) {
+	if len(latest) < len(all) || evidenceBudgetSize(latest) > 128<<10 {
 		// Preserve the old prompt exactly until its byte budget would hide a
 		// result from the latest batch. In the overflow case, reserve an equal
 		// preview share for every latest result before including older evidence.
@@ -105,6 +106,10 @@ func (r *Run) prompt() string {
 			item.Value = json.RawMessage(`null`)
 			base = append(base, item)
 		}
+		minimumPreview, _ := json.Marshal(map[string]string{"preview": "", "note": "Result truncated."})
+		if len(base) > 0 {
+			fitEvidenceNames(base, (128<<10)-(len(minimumPreview)-len(`null`))*len(base))
+		}
 		if len(latestBatch) > 0 && evidenceBudgetSize(base) <= 128<<10 {
 			perResult += ((128 << 10) - evidenceBudgetSize(base)) / len(latestBatch)
 			if perResult > 16<<10 {
@@ -112,8 +117,8 @@ func (r *Run) prompt() string {
 			}
 		}
 		latest = latest[:0]
-		for _, item := range latestBatch {
-			preview, ok := boundedResult(item.Value, perResult)
+		for i, item := range base {
+			preview, ok := boundedResult(latestBatch[i].Value, perResult)
 			if !ok {
 				preview = json.RawMessage(`null`)
 			}
@@ -165,6 +170,52 @@ func (r *Run) prompt() string {
 func evidenceBudgetSize(items []managerEvidence) int {
 	encoded, _ := json.Marshal(map[string]any{"latest_results_newest_first": items})
 	return len(encoded)
+}
+
+func fitEvidenceNames(items []managerEvidence, budget int) {
+	if evidenceBudgetSize(items) <= budget {
+		return
+	}
+	base := append([]managerEvidence(nil), items...)
+	for i := range base {
+		base[i].Name = ""
+		base[i].NameTruncated = true
+	}
+	baseSize := evidenceBudgetSize(base)
+	limit := 2
+	if len(items) > 0 && baseSize <= budget {
+		limit += (budget - baseSize) / len(items)
+	}
+	for i := range items {
+		items[i].Name, items[i].NameTruncated = boundedName(items[i].Name, limit)
+	}
+}
+
+func boundedName(name string, limit int) (string, bool) {
+	encoded, _ := json.Marshal(name)
+	if len(encoded) <= limit {
+		return name, false
+	}
+	const marker = "…"
+	best := ""
+	encoded, _ = json.Marshal(marker)
+	if len(encoded) <= limit {
+		best = marker
+	}
+	for end := 0; end < len(name); {
+		_, width := utf8.DecodeRuneInString(name[end:])
+		if width == 0 {
+			break
+		}
+		end += width
+		candidate := name[:end] + marker
+		encoded, _ := json.Marshal(candidate)
+		if len(encoded) > limit {
+			break
+		}
+		best = candidate
+	}
+	return best, true
 }
 
 func boundedResult(result json.RawMessage, limit int) (json.RawMessage, bool) {

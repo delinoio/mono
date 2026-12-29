@@ -4,6 +4,7 @@ use chrono::Utc;
 use serde_json::json;
 
 use super::*;
+use crate::decision::Operation;
 
 fn fresh(mode: Mode) -> Run {
     Run::new(
@@ -208,6 +209,82 @@ fn manager_prompt_keeps_every_latest_batch_result_within_preview_budget() {
     }));
     let total = crate::decision::prompt_json_size(&evidence);
     assert!(total <= 128 << 10, "serialized evidence used {total} bytes");
+}
+
+#[test]
+fn manager_prompt_detects_serialized_overflow_on_fast_path() {
+    let now = Utc::now();
+    let mut run = fresh(Mode::Goal);
+    run.steps.clear();
+    run.steps.push(Step::new(Kind::Manager, "previous", now));
+    let name = format!("{}{}", "&".repeat(130), "a".repeat(126));
+    let op = Operation {
+        ordinal: 1,
+        kind: Kind::Agent,
+        name: name.clone(),
+        payload: encode(json!({"prompt":"work"})),
+        retries: 0,
+        group: String::new(),
+        parent: 0,
+    };
+    assert!(op.valid());
+    for _ in 0..128 {
+        run.steps.push(prompt_step(
+            Kind::Agent,
+            name.clone(),
+            &"x".repeat(128),
+            now,
+        ));
+    }
+    run.steps.push(Step::new(Kind::Manager, "current", now));
+
+    let prompt = run.prompt();
+    let context: serde_json::Value =
+        serde_json::from_str(prompt.strip_prefix(include_str!("manager.txt")).unwrap()).unwrap();
+    let results = context["latest_results_newest_first"].as_array().unwrap();
+    assert_eq!(results.len(), 128);
+    assert!(results.iter().all(|item| item["name"] == name));
+    assert!(results.iter().all(|item| item["name_truncated"].is_null()));
+    let evidence = encode(json!({"latest_results_newest_first": results}));
+    assert!(crate::decision::prompt_json_size(&evidence) <= 128 << 10);
+}
+
+#[test]
+fn manager_prompt_bounds_names_when_names_alone_exceed_budget() {
+    let now = Utc::now();
+    let mut run = fresh(Mode::Goal);
+    run.steps.clear();
+    run.steps.push(Step::new(Kind::Manager, "previous", now));
+    let name = "\u{0001}".repeat(256);
+    let op = Operation {
+        ordinal: 1,
+        kind: Kind::Agent,
+        name: name.clone(),
+        payload: encode(json!({"prompt":"work"})),
+        retries: 0,
+        group: String::new(),
+        parent: 0,
+    };
+    assert!(op.valid());
+    for _ in 0..128 {
+        run.steps
+            .push(prompt_step(Kind::Agent, name.clone(), "ok", now));
+    }
+    run.steps.push(Step::new(Kind::Manager, "current", now));
+
+    let prompt = run.prompt();
+    let context: serde_json::Value =
+        serde_json::from_str(prompt.strip_prefix(include_str!("manager.txt")).unwrap()).unwrap();
+    let results = context["latest_results_newest_first"].as_array().unwrap();
+    assert_eq!(results.len(), 128);
+    assert!(results.iter().all(|item| item["name_truncated"] == true));
+    assert!(
+        results
+            .iter()
+            .all(|item| item["name"].as_str().unwrap().ends_with('…'))
+    );
+    let evidence = encode(json!({"latest_results_newest_first": results}));
+    assert!(crate::decision::prompt_json_size(&evidence) <= 128 << 10);
 }
 
 #[test]

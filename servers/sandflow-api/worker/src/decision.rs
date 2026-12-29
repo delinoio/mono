@@ -23,12 +23,14 @@ pub(crate) struct Operation {
 }
 
 #[derive(Clone, Serialize)]
-struct ManagerEvidence<'a> {
+struct ManagerEvidence {
     kind: Kind,
-    name: &'a str,
+    name: String,
     result: Json,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     owner_supplied: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    name_truncated: bool,
 }
 
 fn prompt_json_string(value: &Json) -> String {
@@ -45,8 +47,50 @@ pub(crate) fn prompt_json_size(value: &Json) -> usize {
     prompt_json_string(value).len()
 }
 
-fn evidence_budget_size(items: &[ManagerEvidence<'_>]) -> usize {
+fn evidence_budget_size(items: &[ManagerEvidence]) -> usize {
     prompt_json_size(&encode(json!({"latest_results_newest_first": items})))
+}
+
+fn bounded_name(name: &str, limit: usize) -> (String, bool) {
+    if prompt_json_size(&encode(name)) <= limit {
+        return (name.into(), false);
+    }
+    let marker = "…";
+    let mut best = if prompt_json_size(&encode(marker)) <= limit {
+        marker.to_owned()
+    } else {
+        String::new()
+    };
+    for (end, ch) in name.char_indices() {
+        let candidate = format!("{}{}", &name[..end + ch.len_utf8()], marker);
+        if prompt_json_size(&encode(&candidate)) > limit {
+            break;
+        }
+        best = candidate;
+    }
+    (best, true)
+}
+
+fn fit_evidence_names(items: &mut [ManagerEvidence], budget: usize) {
+    if evidence_budget_size(items) <= budget {
+        return;
+    }
+    let mut base = items.to_vec();
+    for item in &mut base {
+        item.name.clear();
+        item.name_truncated = true;
+    }
+    let base_size = evidence_budget_size(&base);
+    let limit = if !items.is_empty() && base_size <= budget {
+        2 + (budget - base_size) / items.len()
+    } else {
+        2
+    };
+    for item in items {
+        let (name, truncated) = bounded_name(&item.name, limit);
+        item.name = name;
+        item.name_truncated = truncated;
+    }
 }
 
 fn text(s: &str) -> bool {
@@ -256,9 +300,10 @@ impl Run {
             let result = s.result.clone().unwrap_or_else(|| encode(()));
             let full_item = ManagerEvidence {
                 kind: s.kind,
-                name: &s.name,
+                name: s.name.clone(),
                 result: result.clone(),
                 owner_supplied: s.latest().manual,
+                name_truncated: false,
             };
             let mut legacy_result = result.clone();
             if legacy_result.get().len() > 16384 {
@@ -269,9 +314,10 @@ impl Run {
             }
             let item = ManagerEvidence {
                 kind: s.kind,
-                name: &s.name,
+                name: s.name.clone(),
                 result: legacy_result.clone(),
                 owner_supplied: s.latest().manual,
+                name_truncated: false,
             };
             all.push(full_item.clone());
             if !seen_batch {
@@ -283,10 +329,18 @@ impl Run {
             }
         }
         let mut data = std::collections::BTreeMap::new();
-        if latest.len() < all.len() {
+        if latest.len() < all.len() || evidence_budget_size(&latest) > 128 << 10 {
             let mut base = latest_batch.clone();
             for item in &mut base {
                 item.result = encode(());
+            }
+            let minimum_preview = prompt_json_size(&encode(json!({
+                "preview": "",
+                "note": "Result truncated."
+            })));
+            if !base.is_empty() {
+                let name_budget = (128 << 10) - (minimum_preview - 4) * base.len();
+                fit_evidence_names(&mut base, name_budget);
             }
             let base_size = evidence_budget_size(&base);
             let mut per_result = 4usize;
@@ -295,9 +349,9 @@ impl Run {
             }
             per_result = per_result.min(16 << 10);
             latest.clear();
-            for mut item in latest_batch.iter().cloned() {
+            for (mut item, original) in base.into_iter().zip(latest_batch.iter()) {
                 item.result =
-                    bounded_result(&item.result, per_result).unwrap_or_else(|| encode(()));
+                    bounded_result(&original.result, per_result).unwrap_or_else(|| encode(()));
                 latest.push(item);
             }
             let mut omitted_earlier = 0;
@@ -308,6 +362,7 @@ impl Run {
                     let result = item.result.clone();
                     let mut base = latest.clone();
                     item.result = encode(());
+                    item.name_truncated = false;
                     base.push(item.clone());
                     let base_size = evidence_budget_size(&base);
                     if base_size > 128 << 10 {

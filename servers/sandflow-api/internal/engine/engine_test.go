@@ -400,6 +400,76 @@ func TestManagerPromptKeepsEveryLatestBatchResultWithinPreviewBudget(t *testing.
 	}
 }
 
+func TestManagerPromptDetectsSerializedOverflowOnFastPath(t *testing.T) {
+	r := fresh(t, ModeGoal)
+	r.Steps = []Step{{Kind: KindManager, Attempts: []Attempt{{}}}}
+	for i := 0; i < 128; i++ {
+		name := strings.Repeat("&", 130) + strings.Repeat("a", 126)
+		if err := sje.Validate(sje.Step{Ordinal: i + 1, Kind: "agent", Name: name, Payload: json.RawMessage(`{"prompt":"work"}`)}); err != nil {
+			t.Fatalf("escaped name failed validation: %v", err)
+		}
+		r.Steps = append(r.Steps, Step{
+			Kind: KindAgent, Name: name, Result: json.RawMessage(`"` + strings.Repeat("x", 128) + `"`), Attempts: []Attempt{{}},
+		})
+	}
+	r.Steps = append(r.Steps, Step{Kind: KindManager, Attempts: []Attempt{{}}})
+
+	var context map[string]json.RawMessage
+	prompt := r.prompt()
+	if err := json.Unmarshal([]byte(prompt[strings.Index(prompt, "\n{")+1:]), &context); err != nil {
+		t.Fatal(err)
+	}
+	var results []managerEvidence
+	if err := json.Unmarshal(context["latest_results_newest_first"], &results); err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 128 {
+		t.Fatalf("prompt included %d latest results, want 128", len(results))
+	}
+	for _, result := range results {
+		if result.NameTruncated || result.Name != strings.Repeat("&", 130)+strings.Repeat("a", 126) {
+			t.Fatal("short-result overflow changed a name")
+		}
+	}
+	if total := evidenceBudgetSize(results); total > 128<<10 {
+		t.Fatalf("serialized evidence used %d bytes, over 128 KiB", total)
+	}
+}
+
+func TestManagerPromptBoundsNamesWhenNamesAloneExceedBudget(t *testing.T) {
+	r := fresh(t, ModeGoal)
+	r.Steps = []Step{{Kind: KindManager, Attempts: []Attempt{{}}}}
+	name := strings.Repeat("\x01", 256)
+	if err := sje.Validate(sje.Step{Ordinal: 1, Kind: "agent", Name: name, Payload: json.RawMessage(`{"prompt":"work"}`)}); err != nil {
+		t.Fatalf("control-character name failed validation: %v", err)
+	}
+	for i := 0; i < 128; i++ {
+		r.Steps = append(r.Steps, Step{Kind: KindAgent, Name: name, Result: json.RawMessage(`"ok"`), Attempts: []Attempt{{}}})
+	}
+	r.Steps = append(r.Steps, Step{Kind: KindManager, Attempts: []Attempt{{}}})
+
+	var context map[string]json.RawMessage
+	prompt := r.prompt()
+	if err := json.Unmarshal([]byte(prompt[strings.Index(prompt, "\n{")+1:]), &context); err != nil {
+		t.Fatal(err)
+	}
+	var results []managerEvidence
+	if err := json.Unmarshal(context["latest_results_newest_first"], &results); err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 128 {
+		t.Fatalf("prompt included %d latest results, want 128", len(results))
+	}
+	for _, result := range results {
+		if !result.NameTruncated || !strings.HasSuffix(result.Name, "…") {
+			t.Fatal("oversized name was not visibly truncated")
+		}
+	}
+	if total := evidenceBudgetSize(results); total > 128<<10 {
+		t.Fatalf("serialized evidence used %d bytes, over 128 KiB", total)
+	}
+}
+
 func TestManagerFreshPromptCountsOmittedEarlierResults(t *testing.T) {
 	r := fresh(t, ModeGoal)
 	r.Steps = []Step{{Kind: KindManager, Attempts: []Attempt{{}}}}
