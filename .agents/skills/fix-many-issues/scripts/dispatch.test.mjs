@@ -1693,3 +1693,66 @@ test("publish new cost evidence once even when the queue has not moved", async (
   await send("limits", { usage });
   assert.deepEqual(await send("report", snapshot), { changed: false });
 });
+
+test("intake follows slots and distinct CI and review waits across refills", async (t) => {
+  const { dir, send, record, plan } = await setup(t);
+  const hosts = [machine("a", 8, { diskGiB: 100 })];
+  const initial = await plan(
+    hosts,
+    Array.from({ length: 8 }, (_, i) => issue("old" + i)),
+  );
+  assert.equal(initial.launch.length, 8);
+  for (const [i, job] of initial.launch.entries()) {
+    const running = await record(job, "running", {
+      taskId: "task" + i,
+      threadId: "worker" + i,
+    });
+    const pr = { url: "pr" + i, head: "sha" };
+    const waiting = await record(running, "waiting", {
+      note: "pending",
+      prs: [pr],
+    });
+    await send("observe", {
+      key: job.key,
+      version: waiting.version,
+      ...pr,
+      state: "open",
+      ci: i < 5 ? "pending" : "passed",
+      independent: i >= 3 ? "pending" : "passed",
+    });
+  }
+  const machines = [machine("a", 5, { diskGiB: 100 })];
+  const candidates = Array.from({ length: 8 }, (_, i) => issue("new" + i));
+  const snapshot = { machines, candidates, maxStarts: 8 };
+  const input = join(dir, "intake.json");
+  writeFileSync(input, JSON.stringify(snapshot));
+  const result = await main(["intake", dir, input]);
+  assert.equal(result.backlog, 8);
+  assert.equal(result.newIssues, 2);
+  assert.equal((await send("next", snapshot)).launch.length, 2);
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  assert.equal((await main(["intake", dir, input])).newIssues, 0);
+  assert.equal((await plan(hosts, candidates, 8, 1)).launch.length, 1);
+});
+
+test("existing work resumes above the optional intake threshold", async (t) => {
+  const { send, plan, record, dir } = await setup(t);
+  const hosts = [machine("a", 3)];
+  await send("limits", { maxActiveIssues: 1 });
+  const [a] = (await plan(hosts, [issue("A")])).launch;
+  const owner = await record(a, "running", {
+    threadId: "worker",
+    taskId: "task",
+  });
+  const parked = await record(owner, "parked", {
+    note: "waiting for input",
+    stopped: true,
+  });
+  assert.equal((await plan(hosts, [issue("B")])).launch.length, 1);
+  await send("wake", { key: a.key, version: parked.version, note: "answered" });
+  assert.deepEqual(
+    (await plan(hosts, [issue("C")])).launch.map((job) => job.key),
+    [a.key],
+  );
+  assert.equal((await main(["budget", dir])).activeIssues, 2);
+});

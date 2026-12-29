@@ -365,8 +365,48 @@ function updateLimits(current, patch) {
   return limits;
 }
 
+function issueIntake(
+  jobs,
+  { maxStarts, maxNewIssues = maxStarts },
+  limits,
+  budgets,
+) {
+  check(
+    Number.isSafeInteger(maxNewIssues) && maxNewIssues >= 0,
+    "Expected a nonnegative new issue limit",
+  );
+  check(
+    Number.isSafeInteger(maxStarts) && maxStarts >= 0,
+    "Expected available agent slots",
+  );
+  const current = budget(jobs, limits);
+  const free = budgets.reduce((n, m) => n + m.available.slots, 0);
+  // A start moves one slot from free to running. Keep that slot in the
+  // baseline so immediately replanning cannot evade or double the reduction.
+  const slots =
+    free +
+    budgets.reduce((n, m) => n + (m.idleReason ? 0 : m.implementations), 0);
+  let backlog = 0;
+  for (const job of Object.values(jobs)) {
+    if (job.state !== "waiting" || !activePrs(job)?.length) continue;
+    const waits = currentWaits(job);
+    if (waits.has("ci") || waits.has("review") || waits.has("reviewQuota"))
+      backlog++;
+  }
+  const pressure = Math.max(0, backlog - slots);
+  const newIssues = current.reasons.length
+    ? 0
+    : Math.min(
+        maxStarts,
+        maxNewIssues,
+        (limits.maxActiveIssues ?? Infinity) - current.activeIssues,
+        Math.max(0, free - pressure),
+      );
+  return { free, slots, backlog, newIssues, reasons: current.reasons };
+}
+
 function plan(jobs, input, limits) {
-  const { machines, candidates, maxStarts, maxNewIssues = maxStarts } = input;
+  const { machines, candidates, maxStarts } = input;
   const { maxProviderStarts = {} } = input;
   check(
     maxProviderStarts &&
@@ -388,22 +428,9 @@ function plan(jobs, input, limits) {
     const provider = providers[profile];
     if (provider) map.set(provider, (map.get(provider) ?? 0) + 1);
   }
-  check(
-    Number.isSafeInteger(maxNewIssues) && maxNewIssues >= 0,
-    "Expected a nonnegative new issue limit",
-  );
-  check(
-    Number.isSafeInteger(maxStarts) && maxStarts >= 0,
-    "Expected available agent slots",
-  );
-  const intake = budget(jobs, limits);
-  const issueLimit = intake.reasons.length
-    ? 0
-    : Math.min(
-        maxNewIssues,
-        (limits.maxActiveIssues ?? Infinity) - intake.activeIssues,
-      );
   const budgets = capacity(jobs, machines);
+  const intake = issueIntake(jobs, input, limits, budgets);
+  const issueLimit = intake.newIssues;
   const pool = new Map(
     machines.map((m, i) => [m.id, { ...m, ...budgets[i].available }]),
   );
@@ -605,7 +632,11 @@ function plan(jobs, input, limits) {
       else if (
         compatible.every((job) => isNewIssue(job) && newIssues >= issueLimit)
       )
-        reason = intake.reasons[0] ?? "new issue limit";
+        reason =
+          intake.reasons[0] ??
+          (intake.backlog > intake.slots
+            ? "CI or review backlog"
+            : "new issue limit");
       else if (!m.slots) reason = "slots";
       else if (compatible.some((job) => fits(m, job)))
         reason = "profile or provider limit";
@@ -1292,7 +1323,7 @@ export async function main(args) {
     return dir;
   }
   const usage =
-    "Expected probe, start, (status|stats|dashboard|budget|stop) RUN or pr RUN URL or (limits|capacity|report|plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
+    "Expected probe, start, (status|stats|dashboard|budget|stop) RUN or pr RUN URL or (limits|intake|capacity|report|plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
   check(run, usage);
   const file = join(run, "jobs.json");
   const controls = join(run, "limits.json");
@@ -1303,6 +1334,16 @@ export async function main(args) {
   if (command === "dashboard" && args.length === 2)
     return dashboard(read(file));
   if (command === "status" && args.length === 2) return read(file);
+  if (command === "intake" && args.length === 3) {
+    const jobs = read(file);
+    const snapshot = read(input === "-" ? 0 : input);
+    return issueIntake(
+      jobs,
+      snapshot,
+      loadLimits(),
+      capacity(jobs, snapshot.machines),
+    );
+  }
   if (command === "capacity" && args.length === 3)
     return capacity(read(file), read(input === "-" ? 0 : input).machines);
   if (command === "pr" && args.length === 3) {
