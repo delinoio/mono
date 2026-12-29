@@ -82,6 +82,17 @@ type workspace struct {
 
 type aliasRoute struct{ Key, Pool, Provider string }
 
+type aliasRow struct {
+	Name   string
+	Routes []aliasRoute
+}
+
+func (k *Connector) listAliases(ctx context.Context) ([]aliasRow, error) {
+	var aliases []aliasRow
+	err := k.Caller.Call(ctx, "alias.list", struct{}{}, &aliases)
+	return aliases, err
+}
+
 func optional(err error) (bool, error) {
 	var p *Problem
 	if errors.As(err, &p) && p.Code == "permission_denied" {
@@ -99,11 +110,8 @@ func (k *Connector) load(ctx context.Context) (workspace, error) {
 	if w.knowsModels, err = optional(k.Caller.Call(ctx, "model.list", struct{}{}, &w.models)); err != nil {
 		return w, err
 	}
-	var aliases []struct {
-		Name   string
-		Routes []aliasRoute
-	}
-	if w.knowsAliases, err = optional(k.Caller.Call(ctx, "alias.list", struct{}{}, &aliases)); err != nil {
+	aliases, err := k.listAliases(ctx)
+	if w.knowsAliases, err = optional(err); err != nil {
 		return w, err
 	}
 	var providers []providerRow

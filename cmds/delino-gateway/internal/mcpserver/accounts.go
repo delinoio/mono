@@ -359,21 +359,35 @@ func (s *Server) registerAccountsManage() {
 			if in.Name == "" {
 				return nil, gated[removedAccount]{}, errors.New("name is empty. Call list_accounts to see the names")
 			}
-			reports, err := s.connector.Accounts(ctx, in.Name)
+			impact, err := s.connector.InspectRemoval(ctx, in.Name)
 			if err != nil {
 				return nil, gated[removedAccount]{}, err
 			}
-			account := reports[0]
-			p := preview{Summary: "Remove the account " + account.Name + " from the gateway?", Details: []string{"Its key is deleted from the gateway.", "Pools: " + cmp.Or(strings.Join(account.Pools, ", "), "none")}}
-			if len(account.Aliases) > 0 {
-				p.Details = append(p.Details, "Aliases that lose this account: "+strings.Join(account.Aliases, ", "))
+			p := preview{Summary: "Remove the account " + in.Name + " from the gateway?", Details: []string{"Its key is deleted from the gateway.", "Pools: " + cmp.Or(strings.Join(impact.Pools, ", "), "none")}}
+			if len(impact.DeletedAliases) > 0 {
+				p.Details = append(p.Details, "Aliases that will be deleted: "+strings.Join(impact.DeletedAliases, ", "))
 			}
-			if !account.Mine {
+			if len(impact.SurvivingAliases) > 0 {
+				p.Details = append(p.Details, "Aliases that stay configured but lose a route or pool member: "+strings.Join(impact.SurvivingAliases, ", "))
+			}
+			if impact.ClearedDefault != "" {
+				p.Details = append(p.Details, "The default alias will be cleared: "+impact.ClearedDefault)
+			}
+			if impact.ClearedShadow != "" {
+				p.Details = append(p.Details, "The shadow alias will be cleared: "+impact.ClearedShadow)
+			}
+			if impact.AliasesUnavailable {
+				p.Details = append(p.Details, "Could not check the effects on aliases or the default and shadow settings.")
+			}
+			if impact.AliasSettingsUnavailable {
+				p.Details = append(p.Details, "Could not check whether the default or shadow alias will be cleared.")
+			}
+			if !impact.Mine {
 				p.Details = append(p.Details, "This account belongs to another person.")
 			}
 			confirmation := in.Confirmation
 			in.Confirmation = ""
-			res, out, ok, err := approve[removedAccount](ctx, s, req, in, []any{account.Providers, account.Pools, account.Aliases, account.Mine}, confirmation, p)
+			res, out, ok, err := approve[removedAccount](ctx, s, req, in, impact, confirmation, p)
 			if err != nil || !ok {
 				return res, out, err
 			}

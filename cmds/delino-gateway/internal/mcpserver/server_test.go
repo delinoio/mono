@@ -227,7 +227,7 @@ func TestApprovalByDialog(t *testing.T) {
 				t.Fatalf("%s %+v: %+v", protocol, tc.answer, g)
 			}
 		}
-		if len(f.asked) != 4 || !strings.Contains(f.asked[0], "Aliases that lose this account: coding") {
+		if len(f.asked) != 4 || !strings.Contains(f.asked[0], "Aliases that stay configured but lose a route or pool member: coding") {
 			t.Fatalf("%q", f.asked)
 		}
 	}
@@ -287,6 +287,58 @@ func TestApprovalByConfirmation(t *testing.T) {
 	if g.Status != statusChanged || len(f.g.called("credential.revoke")) != 1 {
 		t.Fatalf("used twice %+v", g)
 	}
+}
+
+func TestRemoveAccountAliasPreview(t *testing.T) {
+	f := start(t, Manage, nil, "", nil)
+	coding := object{"Name": "coding", "Routes": []object{{"Key": "go-1"}}}
+	shadow := object{"Name": "shadow", "Routes": []object{{"Key": "go-1"}, {"Key": "go-1"}}}
+	team := object{"Name": "team", "Routes": []object{{"Key": "go-1"}, {"Pool": "plans"}}}
+	unrelated := object{"Name": "unrelated", "Routes": []object{{"Key": "go-2"}}}
+	f.g.set("alias.list", []object{team, shadow, unrelated, coding})
+	f.g.set("config.get", object{"DefaultAlias": "coding", "ShadowAlias": "shadow"})
+
+	preview := func(confirmation string, status approvalStatus, details ...string) gate {
+		t.Helper()
+		var g gate
+		f.decode("remove_account", object{"name": "go-1", "confirmation": confirmation}, &g)
+		want := append([]string{"Its key is deleted from the gateway.", "Pools: plans"}, details...)
+		if g.Status != status || g.Confirmation == "" || g.Preview == nil || !slices.Equal(g.Preview.Details, want) {
+			t.Fatalf("want %s with %q, got %+v (preview %+v)", status, want, g, g.Preview)
+		}
+		if calls := f.g.called("credential.revoke"); len(calls) != 0 {
+			t.Fatalf("unexpected revocation: %q", calls)
+		}
+		return g
+	}
+
+	const deleted = "Aliases that will be deleted: coding, shadow"
+	const surviving = "Aliases that stay configured but lose a route or pool member: team"
+	const clearsDefault = "The default alias will be cleared: coding"
+	const clearsShadow = "The shadow alias will be cleared: shadow"
+	g := preview("", statusConfirm, deleted, surviving, clearsDefault, clearsShadow)
+
+	// Both aliases still reach go-1, but coding now survives the removal.
+	coding["Routes"] = []object{{"Key": "go-1"}, {"Key": "go-2"}}
+	f.g.set("alias.list", []object{team, shadow, unrelated, coding})
+	const shadowOnly = "Aliases that will be deleted: shadow"
+	const twoSurvivors = "Aliases that stay configured but lose a route or pool member: coding, team"
+	g = preview(g.Confirmation, statusChanged, shadowOnly, twoSurvivors, clearsShadow)
+
+	// Moving the shadow setting changes the approval even with identical routes.
+	f.g.set("config.get", object{"DefaultAlias": "coding", "ShadowAlias": "unrelated"})
+	g = preview(g.Confirmation, statusChanged, shadowOnly, twoSurvivors)
+
+	f.g.set("config.get", "invalid")
+	g = preview(g.Confirmation, statusChanged, shadowOnly, twoSurvivors, "Could not check whether the default or shadow alias will be cleared.")
+
+	f.g.mu.Lock()
+	delete(f.g.answers, "alias.list")
+	f.g.mu.Unlock()
+	g = preview(g.Confirmation, statusChanged, "Could not check the effects on aliases or the default and shadow settings.")
+
+	f.g.set("alias.list", []object{unrelated})
+	preview(g.Confirmation, statusChanged)
 }
 
 // A person must see everything that they approve.

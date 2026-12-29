@@ -317,6 +317,70 @@ func (k *Connector) Find(ctx context.Context, name string) (Existing, error) {
 	return out, nil
 }
 
+// RemovalImpact describes what removing an account will change in the workspace.
+type RemovalImpact struct {
+	Providers, Pools                 []string
+	Mine                             bool
+	DeletedAliases, SurvivingAliases []string
+	ClearedDefault, ClearedShadow    string
+	AliasesUnavailable               bool
+	AliasSettingsUnavailable         bool
+}
+
+// InspectRemoval reads the facts needed to approve removal of a visible account.
+func (k *Connector) InspectRemoval(ctx context.Context, name string) (RemovalImpact, error) {
+	rows, err := k.usage(ctx)
+	if err != nil {
+		return RemovalImpact{}, err
+	}
+	i := slices.IndexFunc(rows, func(row usageRow) bool { return row.Key == name })
+	if i < 0 {
+		return RemovalImpact{}, &Problem{Code: "not_found", Message: "There is no account with this name.", Hint: "List the accounts to see their names."}
+	}
+	row := rows[i]
+	out := RemovalImpact{Providers: row.Providers, Pools: row.Pools, Mine: row.Details != nil}
+	aliases, err := k.listAliases(ctx)
+	if err != nil || aliases == nil {
+		out.AliasesUnavailable = true
+		return out, nil
+	}
+	for _, alias := range aliases {
+		left := len(alias.Routes)
+		losesPoolMember := false
+		for _, route := range alias.Routes {
+			if route.Key == name {
+				left--
+			} else if route.Pool != "" && slices.Contains(out.Pools, route.Pool) {
+				losesPoolMember = true
+			}
+		}
+		// Revocation strips direct routes. A pool route stays even if the pool is empty.
+		switch {
+		case len(alias.Routes) > 0 && left == 0:
+			out.DeletedAliases = append(out.DeletedAliases, alias.Name)
+		case left < len(alias.Routes) || losesPoolMember:
+			out.SurvivingAliases = append(out.SurvivingAliases, alias.Name)
+		}
+	}
+	slices.Sort(out.DeletedAliases)
+	slices.Sort(out.SurvivingAliases)
+	if len(out.DeletedAliases) == 0 {
+		return out, nil
+	}
+	var settings *struct{ DefaultAlias, ShadowAlias string }
+	if err := k.Caller.Call(ctx, "config.get", struct{}{}, &settings); err != nil || settings == nil {
+		out.AliasSettingsUnavailable = true
+		return out, nil
+	}
+	if slices.Contains(out.DeletedAliases, settings.DefaultAlias) {
+		out.ClearedDefault = settings.DefaultAlias
+	}
+	if slices.Contains(out.DeletedAliases, settings.ShadowAlias) {
+		out.ClearedShadow = settings.ShadowAlias
+	}
+	return out, nil
+}
+
 // Remove deletes the credential of an account and its place in the pools.
 func (k *Connector) Remove(ctx context.Context, name string) error {
 	return k.Caller.Call(ctx, "credential.revoke", map[string]string{"Name": name}, nil)
