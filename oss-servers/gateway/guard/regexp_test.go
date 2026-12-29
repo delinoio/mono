@@ -17,6 +17,7 @@ func TestCancellableRegexpMatchesStandardLibrary(t *testing.T) {
 		`a*`, `a*?`, `^|b`, `\b`, `\B`, `\baba\b`, `\Bba`, `ab|\A|^x`, `(?m:^a|b$)`,
 		`a\z|ab`, `a$`, `a\B`, `(?s:a.*b)`, `a.*?b`, `a(?:🌱|.)+?b`, `(?i:k)`,
 		`(?P<word>\p{Greek}+)`, `[\x00-\x7f]+`, `\x{fffd}`, `\Q(quoted)[text]`, `🌱b`,
+		`\A[A-Z]+z`, `^literal`, `(?m:^[ab])`, `\A[A-Z]+z|ba`, `(?:\Aab|\Aba)+`,
 	}
 	inputs := []string{"", "a", "aba ababa abb", "\na\nb\nxa", "ab\n", "a🌱b ΔΣ kKK", "\x80a\x00b\xef\xbf\xbd", "(quoted)[text]"}
 	for _, expr := range expressions {
@@ -40,6 +41,20 @@ func TestCancellableRegexpKeepsCrossRangeMatchesAndDensityLimit(t *testing.T) {
 	assertRegexpAgreement(t, ctx, &p, strings.Repeat("a", 4095)+"🌱b")
 	p = pattern{Rule: Rule{Pattern: `a`}, re: regexp.MustCompile(`a`)}
 	assertRegexpAgreement(t, ctx, &p, strings.Repeat("a", maxMaskMatches+2))
+}
+
+func TestCancellableRegexpStopsAfterAbsoluteStartMismatch(t *testing.T) {
+	t.Parallel()
+	for _, expr := range []string{`\A[A-Z]+z`, `^literal`} {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		budget := &cancelAfterChecks{Context: ctx, cancel: cancel, remaining: 16}
+		p := pattern{Rule: Rule{Pattern: expr}, re: regexp.MustCompile(expr)}
+		found, err := p.matches(budget, strings.Repeat("a", 512<<10))
+		if found || err != nil {
+			t.Errorf("pattern %q should stop after it fails at the start, got match %t and error %v", expr, found, err)
+		}
+	}
 }
 
 func assertRegexpAgreement(t *testing.T, ctx context.Context, p *pattern, text string) {

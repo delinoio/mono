@@ -68,7 +68,12 @@ func (p *pattern) prepareSearch() error {
 		return err
 	}
 	prefix, _ := p.re.LiteralPrefix()
-	p.search = &regexpSearch{program: program, seen: make([]uint64, len(program.Inst)), prefix: prefix}
+	p.search = &regexpSearch{
+		program:  program,
+		prefix:   prefix,
+		absolute: program.StartCond()&syntax.EmptyBeginText != 0,
+		seen:     make([]uint64, len(program.Inst)),
+	}
 	return nil
 }
 
@@ -81,12 +86,13 @@ type regexpThread struct {
 // for request inspection. Replace it when regexp can enumerate matches with
 // cancellation. Inspections without a cancellation context use regexp directly.
 type regexpSearch struct {
-	program *syntax.Prog
-	prefix  string
-	seen    []uint64
-	epoch   uint64
-	queues  [2][]regexpThread
-	stack   []regexpThread
+	program  *syntax.Prog
+	prefix   string
+	absolute bool
+	seen     []uint64
+	epoch    uint64
+	queues   [2][]regexpThread
+	stack    []regexpThread
 }
 
 // find searches from offset in the full text, so anchors and word boundaries
@@ -108,7 +114,10 @@ func (s *regexpSearch) find(ctx context.Context, text string, offset int, anyMat
 	found := false
 	steps := 0
 	for pos := offset; ; {
-		if !found && len(*current) == 0 && s.prefix != "" {
+		if s.absolute && pos > 0 && len(*current) == 0 {
+			return match, found, ctx.Err()
+		}
+		if !s.absolute && !found && len(*current) == 0 && s.prefix != "" {
 			start, err := findRegexpPrefix(ctx, text, s.prefix, pos)
 			if err != nil || start < 0 {
 				return match, false, err
@@ -124,7 +133,7 @@ func (s *regexpSearch) find(ctx context.Context, text string, offset int, anyMat
 		}
 		boundary := syntax.EmptyOpContext(before, after)
 		s.epoch++
-		if !found {
+		if !found && (!s.absolute || pos == 0) {
 			*current = append(*current, regexpThread{pc: uint32(s.program.Start), start: pos})
 		}
 	threads:

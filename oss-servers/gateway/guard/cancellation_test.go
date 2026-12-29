@@ -40,15 +40,15 @@ func TestRedactStopsMatchingOnCancellation(t *testing.T) {
 	}
 }
 
-// cancelDuringMatch cancels at a checkpoint after matching starts, independent
+// cancelAfterChecks cancels at a checkpoint during work, independent
 // of the machine's speed and scheduling.
-type cancelDuringMatch struct {
+type cancelAfterChecks struct {
 	context.Context
 	cancel    context.CancelFunc
 	remaining int
 }
 
-func (c *cancelDuringMatch) Err() error {
+func (c *cancelAfterChecks) Err() error {
 	c.remaining--
 	if c.remaining == 0 {
 		c.cancel()
@@ -67,7 +67,7 @@ func TestRedactCancelsDuringRegexp(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			g.ctx = &cancelDuringMatch{Context: ctx, cancel: cancel, remaining: 16}
+			g.ctx = &cancelAfterChecks{Context: ctx, cancel: cancel, remaining: 16}
 			out, err := g.filter(strings.Repeat("ab", 32<<10), false)
 			if !errors.Is(err, context.Canceled) || out != "" || len(g.events) != 0 {
 				t.Errorf("cancelled match released %d bytes and %d events, error %v", len(out), len(g.events), err)
