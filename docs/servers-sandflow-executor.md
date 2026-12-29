@@ -12,6 +12,8 @@ The adapters run in the Rust worker. Only a SandRun guest runs a command or eval
 
 A workflow owner selects a SandRun organization and a Linux dev session profile. The profile must be eligible for SandCrew and its image must supply `/usr/local/bin/sje` for TypeScript. The owner or organization configures a vendor credential in SandCrew. Operators configure the two API origins and Logto machine credentials through Infisical.
 
+The worker trims surrounding whitespace from `LOGTO_M2M_CLIENT_SECRET` before requesting a machine token. An unset or blank secret fails startup with `missing machine identity`.
+
 ## Interfaces and Contracts
 
 - The service binds the authenticated owner, organization, runner profile and agent vendor to an executor for each workflow. A prompt, script or agent response cannot select another actor.

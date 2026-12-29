@@ -203,7 +203,7 @@ impl Clients {
             let origin = endpoint(&setting(env, resource), true)?;
             let token_url = endpoint(&setting("LOGTO_TOKEN_ENDPOINT", ""), false)?;
             let id = setting("LOGTO_M2M_CLIENT_ID", "");
-            let secret = std::env::var("LOGTO_M2M_CLIENT_SECRET")?;
+            let secret = setting("LOGTO_M2M_CLIENT_SECRET", "");
             if id.is_empty() || secret.is_empty() {
                 return Err("missing machine identity".into());
             }
