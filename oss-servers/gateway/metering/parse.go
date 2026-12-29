@@ -29,22 +29,6 @@ func ReportsMedia(body []byte) (images, audio bool) {
 	return data["images"] != nil || data["image_count"] != nil, data["audio_ms"] != nil
 }
 
-// CoversResponseMedia requires explicit quantities of potentially billable
-// input media. An estimate cannot tell how much media a cancelled job used.
-func CoversResponseMedia(body []byte, estimate Usage, price Price) bool {
-	media := usageObject(body).nested("usage")
-	needsCount := func(quantity int64, rate string) bool {
-		if quantity == 0 {
-			return false
-		}
-		p, known := amount(rate)
-		return !known || p.Sign() != 0
-	}
-	return (media["images"] != nil || media["image_count"] != nil || !needsCount(estimate.Images, price.ImageUSD)) &&
-		(media["audio_ms"] != nil || !needsCount(estimate.AudioMS, price.AudioSecondUSD)) &&
-		(media["video_ms"] != nil || !needsCount(estimate.VideoMS, price.VideoSecondUSD))
-}
-
 func usageObject(body []byte) object {
 	body = bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(body), []byte("data:")))
 	var root object
@@ -55,6 +39,16 @@ func usageObject(body []byte) object {
 		return nested
 	}
 	return root
+}
+
+func usageFields(root object) object {
+	if data := root.nested("usage"); data != nil {
+		return data
+	}
+	if data := root.nested("usageMetadata"); data != nil {
+		return data
+	}
+	return root.nested("meta").nested("billed_units")
 }
 
 // Parse reads a native usage summary, including the final summary in a
@@ -70,13 +64,7 @@ func Parse(body []byte) (Usage, bool) {
 	if nested := root.nested("message"); nested != nil {
 		root = nested
 	}
-	data := root.nested("usage")
-	if data == nil {
-		data = root.nested("usageMetadata")
-	}
-	if data == nil {
-		data = root.nested("meta").nested("billed_units")
-	}
+	data := usageFields(root)
 	if data == nil {
 		return Usage{}, false
 	}

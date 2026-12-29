@@ -45,7 +45,7 @@ func (s *state) recordBackgroundResponseUsage(t *trace, d *dispatch, body []byte
 		slog.Info("response usage pending", "request_id", t.ID, "response_id", id, "model", rec.Model)
 	}
 	for _, report := range reports {
-		if usage, ok := metering.Parse(report); ok {
+		if usage, ok := metering.ParseResponseReport(report); ok {
 			rec = responseUsageReport(id, rec, usage, report)
 			if !rec.Estimated {
 				break
@@ -61,8 +61,8 @@ func responseUsageReport(id string, rec metering.Record, usage metering.Usage, b
 	if !rec.Estimated {
 		return rec
 	}
-	if usage.ChargeUSD == "" && !metering.CoversResponseMedia(body, rec.Usage, rec.Price) {
-		slog.Warn("response usage omits billable media; reconcile the request", "request_id", rec.ID, "response_id", id)
+	if usage.ChargeUSD == "" && !metering.CoversResponseUsage(body, usage, rec.Usage, rec.Price) {
+		slog.Warn("response usage is incomplete or inconsistent", "request_id", rec.ID, "response_id", id)
 		return rec
 	}
 	if _, known := metering.Cost(usage, rec.Price); !known {

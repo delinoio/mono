@@ -22,6 +22,8 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 		"interrupted stream", "completed stream", "lost after stream report", "provisional stream usage", "stream report omits media", "usage on create",
 		"lost after retrieval report", "lost after cancellation report", "reports during active stream",
 		"interim create report", "interim retrieval report", "interim cancellation report", "ambiguous retrieval report",
+		"terminal omits output", "terminal omits input", "terminal total differs", "terminal explicit zero", "terminal reported charge",
+		"overlapping incomplete report", "terminal omits reasoning",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
@@ -35,13 +37,14 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 			const queued = `{"id":"resp_job","status":"queued","usage":null}`
 			const completed = `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"output_tokens":11}}`
 			const interim = `{"id":"resp_job","status":"in_progress","usage":{"input_tokens":7,"output_tokens":0}}`
+			const missingOutput = `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"total_tokens":18}}`
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/v1/responses":
 					creates.Add(1)
 					switch scenario {
-					case "interrupted stream", "completed stream", "lost after stream report", "provisional stream usage", "stream report omits media", "reports during active stream":
+					case "interrupted stream", "completed stream", "lost after stream report", "provisional stream usage", "stream report omits media", "reports during active stream", "overlapping incomplete report":
 						w.Header().Set("Content-Type", "text/event-stream")
 						io.WriteString(w, `data: {"type":"response.created","response":`+queued+`}`+"\n\n")
 						switch scenario {
@@ -57,6 +60,8 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 						io.WriteString(w, completed)
 					case "interim create report":
 						io.WriteString(w, interim)
+					case "terminal omits output":
+						io.WriteString(w, missingOutput)
 					default:
 						io.WriteString(w, queued)
 					}
@@ -79,10 +84,33 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 						io.WriteString(w, `{"id":"resp_job","usage":{"input_tokens":7,"output_tokens":0}}`)
 						return
 					}
+					if !finalReport.Load() {
+						switch scenario {
+						case "terminal omits input":
+							io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"output_tokens":11,"total_tokens":18}}`)
+							return
+						case "terminal total differs":
+							io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"output_tokens":11,"total_tokens":7}}`)
+							return
+						case "terminal explicit zero":
+							io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"output_tokens":0,"total_tokens":7}}`)
+							return
+						case "terminal reported charge":
+							io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"output_tokens":null,"total_tokens":18,"cost":"0.000029"}}`)
+							return
+						case "overlapping incomplete report":
+							io.WriteString(w, missingOutput)
+							return
+						}
+					}
+					if scenario == "terminal omits reasoning" && finalReport.Load() {
+						io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"output_tokens":11,"output_tokens_details":{"reasoning_tokens":2},"total_tokens":18}}`)
+						return
+					}
 					io.WriteString(w, completed)
 				case "/v1/responses/resp_job/cancel":
 					switch scenario {
-					case "lost after cancellation report":
+					case "lost after cancellation report", "overlapping incomplete report":
 						io.WriteString(w, `{"id":"resp_job","status":"cancelled","usage":{"input_tokens":7,"output_tokens":11}}`)
 					case "reports during active stream":
 						io.WriteString(w, `{"id":"resp_job","status":"cancelled","usage":{"input_tokens":7,"output_tokens":99}}`)
@@ -108,7 +136,11 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 				}
 			}
 			alias := func(s *state, price string) error {
-				_, err := g.configure(s, owner.Actor, owner.Workspace, "alias.set", []byte(fmt.Sprintf(`{"Name":"default","Routes":[{"Provider":"loop","Model":"fixture","Context":100000,"Features":["streaming","images"],"InputUSD":%q,"OutputUSD":"0.000002","ImageUSD":"0.000100"}]}`, price)), time.Now())
+				var detail string
+				if scenario == "terminal omits reasoning" {
+					detail = `,"ReasoningUSD":"0.000003"`
+				}
+				_, err := g.configure(s, owner.Actor, owner.Workspace, "alias.set", []byte(fmt.Sprintf(`{"Name":"default","Routes":[{"Provider":"loop","Model":"fixture","Context":100000,"Features":["streaming","images"],"InputUSD":%q,"OutputUSD":"0.000002","ImageUSD":"0.000100"%s}]}`, price, detail)), time.Now())
 				return err
 			}
 			update(func(s *state) error {
@@ -162,7 +194,7 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 				createBody = `{"background":true,"input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.test/image.png"}]}]}`
 			} else if scenario == "stream report omits media" {
 				createBody = `{"background":true,"stream":true,"input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.test/image.png"}]}]}`
-			} else if strings.Contains(scenario, "stream") {
+			} else if strings.Contains(scenario, "stream") || scenario == "overlapping incomplete report" {
 				createBody = `{"background":true,"stream":true,"input":"job"}`
 			}
 			create := httptest.NewRecorder()
@@ -197,7 +229,7 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 					})
 				}}
 			}
-			if scenario == "reports during active stream" {
+			if scenario == "reports during active stream" || scenario == "overlapping incomplete report" {
 				writer = &onResponseFlush{ResponseRecorder: create, after: func() {
 					read := httptest.NewRecorder()
 					readWriter := &onResponseFlush{ResponseRecorder: read, after: func() {
@@ -304,6 +336,28 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 				if read.Code != http.StatusOK {
 					t.Fatalf("report status %d: %s", read.Code, read.Body)
 				}
+			case "terminal omits output", "terminal omits input", "terminal total differs", "terminal omits reasoning":
+				if scenario != "terminal omits output" {
+					call(http.MethodGet, path, "", "", http.StatusOK)
+				}
+				update(func(s *state) error {
+					if !s.Requests[id].Unsettled || len(s.Usage.Records[owner.Workspace]) != 0 {
+						t.Error("an incomplete report settled the create")
+					}
+					return nil
+				})
+				if scenario == "terminal omits reasoning" {
+					want = 31
+				}
+				finalReport.Store(true)
+				call(http.MethodGet, path, "", "", http.StatusOK)
+			case "terminal explicit zero", "terminal reported charge":
+				if scenario == "terminal explicit zero" {
+					want = 7
+				}
+				call(http.MethodGet, path, "", "", http.StatusOK)
+				finalReport.Store(true)
+				call(http.MethodGet, path, "", "", http.StatusOK)
 			case "interim create report", "interim retrieval report", "interim cancellation report", "ambiguous retrieval report":
 				switch scenario {
 				case "interim retrieval report", "ambiguous retrieval report":
