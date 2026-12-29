@@ -493,7 +493,8 @@ func TestScrubRemovedDeviceTrigger(t *testing.T) {
 }
 
 func TestScrubRemovedDeviceLimitsRevisionMigration(t *testing.T) {
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 38))
 	if err != nil {
 		t.Fatal(err)
@@ -503,12 +504,13 @@ func TestScrubRemovedDeviceLimitsRevisionMigration(t *testing.T) {
 	const org = "018f0000-0000-7000-8000-000000000001"
 	const active = "018f0000-0000-7000-8000-0000000000a1"
 	const removed = "018f0000-0000-7000-8000-0000000000a2"
-	for id, state := range map[string]int16{active: 1, removed: 3} {
+	const removing = "018f0000-0000-7000-8000-0000000000a3"
+	for id, state := range map[string]int16{active: 1, removed: 3, removing: 1} {
 		if _, err := d.Pool.Exec(ctx, insertInventoryDevice, id, org, state); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := d.Pool.Exec(ctx, "UPDATE devices SET limits_revision = 7 WHERE device_id IN ($1, $2)", active, removed); err != nil {
+	if _, err := d.Pool.Exec(ctx, "UPDATE devices SET limits_revision = 7 WHERE organization_id = $1", org); err != nil {
 		t.Fatal(err)
 	}
 	checkRevision := func(id string, want int64) {
@@ -519,10 +521,42 @@ func TestScrubRemovedDeviceLimitsRevisionMigration(t *testing.T) {
 		}
 	}
 	checkRevision(removed, 7)
-	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
+
+	// The old trigger runs in this transaction before the migration starts.
+	// The backfill must wait for this removal to commit before reading devices.
+	tx, err := d.Pool.Begin(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := tx.Exec(ctx, "UPDATE devices SET state = 3 WHERE device_id = $1", removing); err != nil {
+		t.Fatal(err)
+	}
+	blockerPID := int32(tx.Conn().PgConn().PID())
+	migrated := make(chan error, 1)
+	go func() { migrated <- d.Migrate(ctx, testenv.Discard()) }()
+	testenv.Eventually(t, "migration to wait for the device removal", func() bool {
+		select {
+		case err := <-migrated:
+			t.Fatalf("migration finished before the removal committed: %v", err)
+		default:
+		}
+		var blocked bool
+		if err := d.Pool.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_locks WHERE NOT granted AND locktype = 'relation'
+				AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+				AND relation = 'devices'::regclass AND $1 = ANY(pg_blocking_pids(pid))
+		)`, blockerPID).Scan(&blocked); err != nil {
+			t.Fatalf("observe the migration waiting for devices: %v", err)
+		}
+		return blocked
+	})
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitForMigrationTestWorker(t, ctx, migrated, "migration")
 	checkRevision(removed, 0)
+	checkRevision(removing, 0)
 	checkRevision(active, 7)
 }
 
