@@ -12,7 +12,9 @@ The coordinator verifies new machines as they connect. Placement respects per-ma
 
 At dispatch and completion milestones or when capacity or blockers change, the coordinator reports recent and cumulative throughput, measured PR duration, machine activity and load, and the leading wait with its next action. Repeated routine updates are suppressed. Missing measurements remain unknown.
 
-PR notifications refresh the affected PRs and dependent layers. The ledger tracks CI, Codex review, independent review, unresolved threads and mergeability per URL and head. A push invalidates prior observations. Recovery reconciles all open PRs. Merge and auto-merge decisions always require fresh checks on the current head.
+PR notifications refresh the affected PRs and dependent layers. The ledger tracks CI, CodSpeed, Codex review, independent review, unresolved threads and mergeability per URL and head. A push invalidates prior observations. Recovery reconciles all open PRs. Merge and auto-merge decisions always require fresh checks on the current head.
+
+[Merge rounds](../.agents/skills/fix-many-issues/references/merge.md) cover only the assignment's own PRs. A read-only [planner](../.agents/skills/fix-many-issues/scripts/merge-plan.mjs) evaluates fresh evidence for each standalone PR and stack. Merge requires current Codex approval, any required independent review, resolved feedback, acceptable performance, passing required checks and no conflict. Only standalone PRs waiting solely on GitHub checks or mergeability can enter auto-merge. Disable unsafe auto-merge before repairs. Merge ready stack layers together and repair at most the lowest failing layer per stack each round. The coordinator owns watches and records per-head waits, repair outcomes and stop reasons.
 
 A human can hold an individual PR. The coordinator stops its work and watches, preserves the claim and disk reservation and reports the reason and resumption condition separately. Held PRs do not prevent completion of unrelated work. Resumption requires fresh checks and reviews.
 

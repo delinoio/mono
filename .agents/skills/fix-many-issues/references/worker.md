@@ -39,9 +39,9 @@ Track [disposable build outputs](#clean-up-build-outputs). Run focused regressio
 
 ## Deliver and follow up
 
-Investigate failures, feedback and conflicts on the current head. Report suspected inherited failures to the coordinator with reproduction evidence. Keep unrelated main repairs out of the issue PR. Revalidate after changes, push and resolve addressed threads. Classify risk on every head and follow [independent review](#independent-review) before merging or enabling auto-merge. Bot-authored PRs require no separate human review. Respect all required checks and merge conditions on the exact head.
+Follow [merge rounds](merge.md) for every assigned PR. Classify risk on every head and follow [independent review](#independent-review) before merging or enabling auto-merge. Bot-authored PRs require no separate human review.
 
-When external checks or review are pending, return the PR URLs, heads and pending conditions to the coordinator. On wake re-read the PRs before acting. Confirm the merged revisions and full resolution on the default branch before verifying Linear reached `Done` or completing that transition if still ours. A queued, partially merged or closed-unmerged PR does not establish completion.
+When only external checks or review remain, return the PR URLs, heads and pending conditions to the coordinator. On wake re-read the PRs before acting. Confirm the merged revisions and full resolution on the default branch before verifying Linear reached `Done` or completing that transition if still ours. A queued, partially merged or closed-unmerged PR does not establish completion.
 
 Send one concise final report with the launch version, assignment key, issue or run URL, verified state, evidence, head and merge revisions, checks performed or omitted, resource bottlenecks, [additional retries since the last report](dispatch.md#run-statistics) and any remaining action. For verified merges include each PR URL and its actual opening and merge times when available. The coordinator records the result from the completion notification. Avoid sending the same report separately.
 

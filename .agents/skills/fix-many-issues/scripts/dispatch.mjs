@@ -825,7 +825,8 @@ function currentWaits(job) {
   if (!["waiting", "blocked", "parked"].includes(job.state)) return [];
   const reasons = new Set();
   for (const pr of activePrs(job) ?? []) {
-    if (pr.signals?.ci === "pending") reasons.add("ci");
+    if (pr.signals?.ci === "pending" || pr.signals?.codspeed === "pending")
+      reasons.add("ci");
     if (
       pr.signals?.codex === "pending" ||
       pr.signals?.independent === "pending"
@@ -1009,9 +1010,10 @@ const verdicts = ["unknown", "pending", "passed", "failed"];
 const signals = {
   state: ["unknown", "open", "closed", "merged"],
   ci: verdicts,
+  codspeed: [...verdicts, "review"],
   codex: [...verdicts, "not-required"],
   independent: [...verdicts, "not-required"],
-  mergeability: ["unknown", "clean", "conflict"],
+  mergeability: ["unknown", "pending", "clean", "conflict"],
 };
 
 function observe(jobs, input) {
