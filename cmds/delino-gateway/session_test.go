@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -224,6 +225,23 @@ func TestSavedServiceToken(t *testing.T) {
 	out, notice, err := invoke(t, "", "logout", "--json")
 	if err != nil || !strings.Contains(out, `"Revoked":false`) || !strings.Contains(notice, "service.revoke") || s.revoked.Load() != 0 {
 		t.Fatalf("logout gave %s %s %v", out, notice, err)
+	}
+}
+
+func TestLogoutWarnsWhenAbandonedKeychainCleanupFails(t *testing.T) {
+	s := newSavedServer(t)
+	s.tokens["dgsa_private-fixture"] = "service"
+	keyring.MockInitWithError(errors.New("private-keychain-error"))
+	out, notice, err := invoke(t, "dgsa_private-fixture\n", "login", "--token", "--save", "--url", s.URL, "--json")
+	if err != nil || decodeAccount(t, out).Storage != login.File || !strings.Contains(notice, "Saved the login without encryption") {
+		t.Fatalf("file fallback gave %s %s %v", out, notice, err)
+	}
+	out, notice, err = invoke(t, "", "logout", "--json")
+	if err != nil || !strings.Contains(out, `"Revoked":false`) || !strings.Contains(notice, "could not delete a previous write from the OS keychain") {
+		t.Fatalf("logout gave %s %s %v", out, notice, err)
+	}
+	if _, _, err := invoke(t, "", "logout"); err == nil {
+		t.Fatal("the saved login survived logout")
 	}
 }
 

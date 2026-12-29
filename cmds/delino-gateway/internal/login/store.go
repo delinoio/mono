@@ -92,11 +92,15 @@ type record struct {
 	// Generation is a random part of the keychain account name. Each write
 	// uses a new one, so a call that the keychain finishes too late cannot
 	// change or delete a newer secret.
-	Generation string  `json:",omitempty"`
-	Secret     *Secret `json:",omitempty"`
+	Generation string `json:",omitempty"`
+	// AbandonedGenerations identifies failed writes that may have stored a secret.
+	AbandonedGenerations []string `json:",omitempty"`
+	Secret               *Secret  `json:",omitempty"`
 }
 
-func (r record) account() string { return r.key() + "|" + r.Generation }
+func (r record) account() string { return r.accountFor(r.Generation) }
+
+func (r record) accountFor(generation string) string { return r.key() + "|" + generation }
 
 type index struct {
 	Version int
@@ -247,23 +251,36 @@ var (
 	errKeychainMissing = errors.New("the OS keychain no longer has this login. Sign in again with --save")
 )
 
-// keychainGet is a variable so that a test can interleave a write.
-var keychainGet = keyring.Get
+// Tests can interleave calls or simulate a keychain that refuses a write.
+var (
+	keychainGet    = keyring.Get
+	keychainSet    = keyring.Set
+	keychainDelete = keyring.Delete
+)
 
-func withKeychain[T any](call func() (T, error)) (T, error) {
+// If the caller stops waiting, late runs after call returns.
+func withKeychain[T any](call func() (T, error), late func()) (T, error) {
 	type result struct {
 		value T
 		err   error
 	}
-	done := make(chan result, 1)
+	done := make(chan result)
+	abandoned := make(chan struct{})
 	go func() {
 		value, err := call()
-		done <- result{value, err}
+		select {
+		case done <- result{value, err}:
+		case <-abandoned:
+			if late != nil {
+				late()
+			}
+		}
 	}()
 	select {
 	case r := <-done:
 		return r.value, r.err
 	case <-time.After(keychainWait):
+		close(abandoned)
 		var zero T
 		return zero, errKeychainBusy
 	}
@@ -274,16 +291,50 @@ func setKeychain(account string, payload keychainPayload) error {
 	if err != nil {
 		return err
 	}
-	_, err = withKeychain(func() (struct{}, error) { return struct{}{}, keyring.Set(program, account, string(raw)) })
+	set, remove := keychainSet, keychainDelete
+	_, err = withKeychain(
+		func() (struct{}, error) { return struct{}{}, set(program, account, string(raw)) },
+		// A late write can store the secret even when it returns an error.
+		func() { _ = remove(program, account) },
+	)
 	return err
 }
 
 func deleteKeychain(account string) error {
-	_, err := withKeychain(func() (struct{}, error) { return struct{}{}, keyring.Delete(program, account) })
+	remove := keychainDelete
+	_, err := withKeychain(func() (struct{}, error) { return struct{}{}, remove(program, account) }, nil)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil
 	}
 	return err
+}
+
+// cleanupAbandonedKeychain returns the generations that still need cleanup.
+// The whole batch shares a deadline so a locked keychain cannot delay saving
+// or signing out for one timeout per abandoned write.
+func (r record) cleanupAbandonedKeychain() ([]string, error) {
+	if len(r.AbandonedGenerations) == 0 {
+		return nil, nil
+	}
+	remove := keychainDelete
+	remaining, err := withKeychain(func() ([]string, error) {
+		var remaining []string
+		var failed error
+		for _, generation := range r.AbandonedGenerations {
+			if err := remove(program, r.accountFor(generation)); err != nil {
+				// An absent entry may still appear after the caller exits.
+				remaining = append(remaining, generation)
+				if !errors.Is(err, keyring.ErrNotFound) {
+					failed = err
+				}
+			}
+		}
+		return remaining, failed
+	}, nil)
+	if errors.Is(err, errKeychainBusy) {
+		return r.AbandonedGenerations, err
+	}
+	return remaining, err
 }
 
 func (r record) secretStorage() Storage {
@@ -297,7 +348,7 @@ func (r record) secret() (savedSecret, error) {
 	if r.secretStorage() == File {
 		return r.checkSecret(*r.Secret, true), nil
 	}
-	raw, err := withKeychain(func() (string, error) { return keychainGet(program, r.account()) })
+	raw, err := withKeychain(func() (string, error) { return keychainGet(program, r.account()) }, nil)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return savedSecret{}, errKeychainMissing
 	}
@@ -324,14 +375,16 @@ func (r record) checkSecret(secret Secret, bindingMatches bool) savedSecret {
 func (s *Store) put(x index, l Login, secret Secret, storage Storage) (Storage, error) {
 	key := l.key()
 	previous, exists := x.Logins[key]
-	r := record{Login: l, Storage: storage}
+	r := record{Login: l, Storage: storage, AbandonedGenerations: previous.AbandonedGenerations}
 	if storage == Keychain {
 		r.Generation = rand.Text()
 		payload := keychainPayload{Secret: secret, LogtoEndpoint: l.LogtoEndpoint, LogtoAppID: l.LogtoAppID}
 		if setKeychain(r.account(), payload) != nil {
+			r.AbandonedGenerations = append(r.AbandonedGenerations, r.Generation)
 			r.Storage, r.Generation = File, ""
 		}
 	}
+	r.AbandonedGenerations, _ = r.cleanupAbandonedKeychain()
 	if r.Storage == File {
 		r.Secret = &secret
 	}
@@ -384,6 +437,8 @@ type Removal struct {
 	Revoked bool
 	// RefreshBlocked means the saved refresh token's destination could not be verified.
 	RefreshBlocked bool
+	// KeychainCleanupFailed means an abandoned write could not be deleted.
+	KeychainCleanupFailed bool
 }
 
 // Remove revokes a saved login and then deletes it. An empty URL selects the
@@ -417,6 +472,8 @@ func (s *Store) Remove(ctx context.Context, kind Kind, url string, revoke func(c
 	if r.secretStorage() == Keychain && deleteKeychain(r.account()) != nil {
 		return removed, errors.New("cannot delete the login from the OS keychain. Unlock it and try again")
 	}
+	_, cleanupErr := r.cleanupAbandonedKeychain()
+	removed.KeychainCleanupFailed = cleanupErr != nil
 	delete(x.Logins, r.key())
 	if x.Default == r.URL && kind == Installation {
 		x.Default = ""

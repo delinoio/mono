@@ -235,6 +235,11 @@ func (o options) logout(ctx context.Context, out, notice io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if removed.KeychainCleanupFailed {
+		if _, err := fmt.Fprintln(notice, "Logout could not delete a previous write from the OS keychain."); err != nil {
+			return err
+		}
+	}
 	if !removed.Revoked {
 		text := "The server did not confirm the revocation. The login may stay valid until it expires."
 		switch {

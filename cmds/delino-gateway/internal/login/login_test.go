@@ -198,7 +198,7 @@ func TestStuckKeychain(t *testing.T) {
 	t.Cleanup(func() { keychainWait = old })
 	block := make(chan struct{})
 	t.Cleanup(func() { close(block) })
-	if _, err := withKeychain(func() (string, error) { <-block; return "late", nil }); !errors.Is(err, errKeychainBusy) {
+	if _, err := withKeychain(func() (string, error) { <-block; return "late", nil }, nil); !errors.Is(err, errKeychainBusy) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -228,6 +228,118 @@ func TestLateKeychainCallsLeaveNewLogin(t *testing.T) {
 	}
 	if c := resolve(t, Request{}); c.Token != "new" {
 		t.Fatalf("a late call replaced the login: %+v", c)
+	}
+}
+
+func TestRefusedKeychainWriteIsDeleted(t *testing.T) {
+	s := setup(t, "")
+	l := Login{Kind: Installation, URL: server}
+	var account string
+	keychainSet = func(service, user, secret string) error {
+		account = user
+		if err := keyring.Set(service, user, secret); err != nil {
+			return err
+		}
+		return errors.New("write refused")
+	}
+	t.Cleanup(func() { keychainSet = keyring.Set })
+	if got := save(t, s, l, Secret{Token: "dgsa_dummy-refused"}); got != File {
+		t.Fatalf("stored in %s", got)
+	}
+	if c := resolve(t, Request{}); c.Token != "dgsa_dummy-refused" {
+		t.Fatal("the file fallback did not save the login")
+	}
+	if _, err := keyring.Get(program, account); !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatalf("the keychain kept the refused write: %v", err)
+	}
+}
+
+func TestTimedOutKeychainWriteIsDeletedAfterItFinishes(t *testing.T) {
+	s := setup(t, "")
+	l := Login{Kind: Installation, URL: server}
+	oldWait := keychainWait
+	keychainWait = 20 * time.Millisecond
+	t.Cleanup(func() { keychainWait = oldWait })
+	release := make(chan struct{})
+	stored := make(chan error, 1)
+	deleted := make(chan struct{}, 1)
+	var keychainMu sync.Mutex
+	keychainSet = func(service, user, secret string) error {
+		<-release
+		keychainMu.Lock()
+		defer keychainMu.Unlock()
+		err := keyring.Set(service, user, secret)
+		stored <- err
+		return err
+	}
+	keychainDelete = func(service, user string) error {
+		keychainMu.Lock()
+		defer keychainMu.Unlock()
+		err := keyring.Delete(service, user)
+		if err == nil {
+			deleted <- struct{}{}
+		}
+		return err
+	}
+	t.Cleanup(func() { keychainSet, keychainDelete = keyring.Set, keyring.Delete })
+	storage, err := s.Save(t.Context(), l, Secret{Token: "dgsa_dummy-late"})
+	close(release)
+	if setErr := <-stored; setErr != nil {
+		t.Fatal(setErr)
+	}
+	if err != nil || storage != File {
+		t.Fatalf("stored in %s: %v", storage, err)
+	}
+	select {
+	case <-deleted:
+	case <-time.After(time.Second):
+		t.Fatal("the keychain kept the timed-out write")
+	}
+}
+
+func TestAbandonedKeychainWriteIsRetried(t *testing.T) {
+	for _, action := range []string{"save", "logout"} {
+		t.Run(action, func(t *testing.T) {
+			s := setup(t, "")
+			l := Login{Kind: Installation, URL: server}
+			var abandoned string
+			keychainSet = func(_, user, _ string) error {
+				abandoned = user
+				return errors.New("write refused")
+			}
+			t.Cleanup(func() { keychainSet = keyring.Set })
+			if got := save(t, s, l, Secret{Token: "dgsa_dummy-abandoned"}); got != File {
+				t.Fatalf("stored in %s", got)
+			}
+			keychainSet = keyring.Set
+			// A new process saves the same login before the abandoned entry appears.
+			s, err := Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := save(t, s, l, Secret{Token: "dgsa_dummy-current"}); got != Keychain {
+				t.Fatalf("stored in %s", got)
+			}
+			// The keychain finishes the earlier write after its process exited.
+			if err := keyring.Set(program, abandoned, `{"Token":"dgsa_dummy-abandoned"}`); err != nil {
+				t.Fatal(err)
+			}
+			if action == "save" {
+				if got := save(t, s, l, Secret{Token: "dgsa_dummy-new"}); got != Keychain {
+					t.Fatalf("stored in %s", got)
+				}
+				if c := resolve(t, Request{}); c.Token != "dgsa_dummy-new" {
+					t.Fatal("cleanup removed the new login")
+				}
+			} else {
+				if _, err := s.Remove(t.Context(), Installation, "", func(context.Context, Login, Secret) error { return nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := keyring.Get(program, abandoned); !errors.Is(err, keyring.ErrNotFound) {
+				t.Fatalf("the keychain kept the abandoned write: %v", err)
+			}
+		})
 	}
 }
 
