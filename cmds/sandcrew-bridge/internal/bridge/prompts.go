@@ -22,7 +22,7 @@ import (
 // effect. The inbox file of a prompt therefore stays until the prompt is
 // consumed, and the ledger holds the IDs of the consumed prompts. A prompt is
 // consumed when its session/prompt was written to the agent, or when
-// cancel_turn dropped it from the queue. The file of an accepted prompt that
+// an accepted cancel_turn covers it. The file of an accepted prompt that
 // is not consumed is delivered again by the next bridge process, without a
 // second input_accepted.
 //
@@ -31,9 +31,9 @@ import (
 //
 //   - a canonical input ID: the prompt of that ID is consumed;
 //   - "drop <cancel ID> <input ID>... end": the cancel_turn of the cancel ID
-//     drops the queued prompts that follow. The bridge writes it before the
-//     input_accepted of the cancel, so a crash between the acceptance and the
-//     consumption of every dropped prompt cannot bring a dropped prompt back.
+//     covers the active and queued prompts whose IDs follow. The bridge
+//     writes it before the input_accepted of the cancel, so a crash after the
+//     acceptance cannot cause recovery to deliver any of those prompts.
 //     The record counts only when the event log holds the acceptance of the
 //     cancel (see ApplyDrops).
 //
@@ -190,7 +190,7 @@ func (l *promptLedger) ApplyDrops(accepted func(cancelID string) bool) {
 }
 
 // RecordDrop records, before the cancel_turn of cancelID is accepted, the
-// queued prompts that it drops, in one synced append.
+// active prompt and any queued prompts, in one synced append.
 func (l *promptLedger) RecordDrop(cancelID string, ids []string) {
 	if len(ids) == 0 {
 		return

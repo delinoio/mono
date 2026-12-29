@@ -108,9 +108,10 @@ type Bridge struct {
 	failOnce sync.Once
 	inputMu  sync.Mutex // orders input acceptance and protocol errors
 
-	mu         sync.Mutex
-	activity   sandcrewv1.AgentActivity
-	turnActive bool
+	mu             sync.Mutex
+	activity       sandcrewv1.AgentActivity
+	turnActive     bool
+	activePromptID string
 	// turnSeq numbers the turns. It is the value of the active turn while
 	// turnActive is true and stays at the last turn after it ended.
 	turnSeq uint64

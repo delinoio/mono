@@ -24,14 +24,6 @@ type queuedPrompt struct {
 	text string
 }
 
-func queuedPromptIDs(queue []queuedPrompt) []string {
-	ids := make([]string, len(queue))
-	for i, prompt := range queue {
-		ids[i] = prompt.id
-	}
-	return ids
-}
-
 // startTurnLocked starts the turn of the accepted prompt id. The inbox file
 // of the prompt stays until the session/prompt is written.
 func (b *Bridge) startTurnLocked(id, text string) {
@@ -39,6 +31,7 @@ func (b *Bridge) startTurnLocked(id, text string) {
 		Content: &sandcrewv1.ContentBlock{Block: &sandcrewv1.ContentBlock_Text{Text: text}},
 	}}})
 	b.turnActive = true
+	b.activePromptID = id
 	b.turnSeq++
 	sent := make(chan struct{})
 	b.promptSent = sent
@@ -71,6 +64,7 @@ func (b *Bridge) finishTurn(result turnResult, allowFollowUp bool) {
 	b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_TurnEnded{TurnEnded: &sandcrewv1.TurnEnded{StopReason: stopReason}}})
 	b.logger.Info("turn ended", "stop_reason", stopReason.String())
 	b.turnActive = false
+	b.activePromptID = ""
 	if !allowFollowUp || b.ctx.Err() != nil || b.currentAgent().InputClosed() {
 		return
 	}
@@ -90,11 +84,17 @@ func (b *Bridge) cancelTurn(id string) {
 		b.reject(id, sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_NO_ACTIVE_TURN)
 		return
 	}
-	// Record the drop before the acceptance, in one synced append. A bridge
-	// that ends after the acceptance still knows which prompts the cancel
-	// dropped: a restart applies the record when the log holds the acceptance
-	// of the cancel, and ignores it otherwise.
-	b.prompts.RecordDrop(id, queuedPromptIDs(b.queue))
+	// Record the active and queued prompts in one synced append before
+	// acceptance. If the active prompt's write is still unconfirmed at
+	// shutdown, the accepted cancel still prevents it from running after
+	// restart. Recovery applies the record only if the event log holds the
+	// acceptance.
+	droppedIDs := make([]string, 0, 1+len(b.queue))
+	droppedIDs = append(droppedIDs, b.activePromptID)
+	for _, prompt := range b.queue {
+		droppedIDs = append(droppedIDs, prompt.id)
+	}
+	b.prompts.RecordDrop(id, droppedIDs)
 	if !b.accept(id) {
 		b.mu.Unlock()
 		return
@@ -183,7 +183,8 @@ func (b *Bridge) deliverCancel(a agent.Agent, turn uint64) {
 // of the bridge never delivers it again, also when its turn did not finish,
 // because the new agent session cannot continue the old turn. When the write
 // failed, or the closure of the connection hides whether it finished, the
-// prompt stays in the inbox and the next bridge process delivers it.
+// prompt stays in the inbox. Recovery delivers it unless an accepted cancel
+// covers it.
 func (b *Bridge) promptWritten(id string, written bool) {
 	if !written {
 		b.logger.Warn("session/prompt may not have been written; the prompt stays in the inbox", "input_id", id)

@@ -193,10 +193,11 @@ func TestCancelTurnDropsQueuedPromptForGood(t *testing.T) {
 	h := newHarness(t)
 	h.run()
 	idle := h.waitIdle()
-	h.write(prompt("block"))
+	active := h.write(prompt("block"))
 	working := h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
 	queued := h.write(prompt("dropped"))
 	h.waitAccepted(working, queued)
+	h.waitInboxFile(active, false)
 	cancel := h.write(&sandcrewv1.BridgeInput{Input: &sandcrewv1.BridgeInput_CancelTurn{CancelTurn: &sandcrewv1.CancelTurnInput{}}})
 	accepted := h.waitAccepted(working, cancel)
 	h.waitKind(accepted, "turn_ended")
@@ -209,7 +210,7 @@ func TestCancelTurnDropsQueuedPromptForGood(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "drop " + cancel + " " + queued + " end"; !slices.Contains(strings.Split(string(data), "\n"), want) {
+	if want := "drop " + cancel + " " + active + " " + queued + " end"; !slices.Contains(strings.Split(string(data), "\n"), want) {
 		t.Fatalf("consumed.log lacks %q:\n%s", want, data)
 	}
 
@@ -223,8 +224,8 @@ func TestCancelTurnDropsQueuedPromptForGood(t *testing.T) {
 }
 
 // TestRestartKeepsTheDropOfAnAcceptedCancel covers the bridge ending after it
-// accepted a cancel_turn and before it consumed every queued prompt that the
-// cancel dropped: the dropped prompts do not run in the next bridge process.
+// accepted a cancel_turn with an unwritten active prompt and dropped queued
+// prompts. None of those prompts run in the next bridge process.
 // A drop record of a cancel that the log does not hold is ignored.
 func TestRestartKeepsTheDropOfAnAcceptedCancel(t *testing.T) {
 	const (
@@ -240,7 +241,7 @@ func TestRestartKeepsTheDropOfAnAcceptedCancel(t *testing.T) {
 		want           []string
 	}{
 		{name: "accepted cancel", cancelAccepted: true, want: []string{"received queued after the cancel"}},
-		{name: "cancel not accepted", want: []string{"received dropped b", "received queued after the cancel"}},
+		{name: "cancel not accepted", want: []string{"received active", "received dropped b", "received queued after the cancel"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newHarness(t)
@@ -254,11 +255,9 @@ func TestRestartKeepsTheDropOfAnAcceptedCancel(t *testing.T) {
 				h.write(&sandcrewv1.BridgeInput{InputId: cancel, Input: &sandcrewv1.BridgeInput_CancelTurn{CancelTurn: &sandcrewv1.CancelTurnInput{}}})
 				seedEvent(t, h.stateDir, acceptedEvent(cancel))
 			}
-			// The active prompt was written to the agent, and the first dropped
-			// prompt was consumed before the bridge ended. The record was
-			// written before the acceptance of the cancel. The prompt after the
-			// cancel is no part of it.
-			ledger := active + "\n" + droppedA + "\ndrop " + cancel + " " + droppedA + " " + droppedB + " end\n"
+			// The first queued prompt has a separate consume record. The
+			// active and second queued prompts depend on the drop record.
+			ledger := droppedA + "\ndrop " + cancel + " " + active + " " + droppedA + " " + droppedB + " end\n"
 			if err := os.WriteFile(filepath.Join(h.stateDir, ConsumedFileName), []byte(ledger), 0o600); err != nil {
 				t.Fatal(err)
 			}
