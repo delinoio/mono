@@ -68,7 +68,7 @@ func TestAnthropicBuiltinAliasesPreserveOtherToolIdentities(t *testing.T) {
 		{`{"content":[{"type":"tool_use","name":"bash_code_execution","input":{}}]}`, "bash_code_execution", "function", "code_execution", "code_execution"},
 		{`{"content":[{"type":"mcp_tool_use","name":"web_fetch_20250910","input":{}}]}`, "web_fetch_20250910", "mcp", "web_fetch", "web_fetch"},
 		{`{"tools":[{"type":"web_search"}]}`, "web_search", "web_search", "web_search_20260209", "web_search_20260209"},
-		{`{"tools":[{"type":"web_search_preview_2025_03_11"}]}`, "web_search_preview_2025_03_11", "web_search_preview_2025_03_11", "web_search", "web_search"},
+		{`{"tools":[{"type":"web_search_preview_2025_03_11"}]}`, "web_search", "web_search", "web_search_20260209", "web_search_20260209"},
 		{`{"tools":[{"type":"computer_20250124","name":"computer"}]}`, "computer", "computer_20250124", "computer_20250124", "computer"},
 	} {
 		body := []byte(tc.payload)
