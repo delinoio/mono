@@ -1465,7 +1465,7 @@ func TestChallengeRateLimit(t *testing.T) {
 	}
 }
 
-func TestSignedDeviceRPCsAfterFailureLimit(t *testing.T) {
+func TestSignedDeviceRPCFailureLimit(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t, func(o *app.Options) {
 		o.Limits = &api.Limits{
@@ -1479,13 +1479,17 @@ func TestSignedDeviceRPCsAfterFailureLimit(t *testing.T) {
 	agent := env.Clients("").Agent
 	for _, purpose := range []string{auth.PurposeAuthenticate, auth.PurposeConfirmRemoval} {
 		t.Run(purpose, func(t *testing.T) {
-			dev := env.EnrollDeviceT(t, org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
-			if purpose == auth.PurposeConfirmRemoval {
-				if _, err := org.OwnerClient.Device.RemoveDevice(ctx, connect.NewRequest(&ownsandv1.RemoveDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID})); err != nil {
-					t.Fatal(err)
+			enroll := func(t *testing.T) *testenv.Device {
+				t.Helper()
+				dev := env.EnrollDeviceT(t, org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
+				if purpose == auth.PurposeConfirmRemoval {
+					if _, err := org.OwnerClient.Device.RemoveDevice(ctx, connect.NewRequest(&ownsandv1.RemoveDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID})); err != nil {
+						t.Fatal(err)
+					}
 				}
+				return dev
 			}
-			challenge := func() []byte {
+			challenge := func(t *testing.T, dev *testenv.Device) []byte {
 				t.Helper()
 				resp, err := agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: dev.ID}))
 				if err != nil {
@@ -1493,7 +1497,7 @@ func TestSignedDeviceRPCsAfterFailureLimit(t *testing.T) {
 				}
 				return resp.Msg.GetNonce()
 			}
-			call := func(ctx context.Context, nonce, signature []byte) error {
+			call := func(ctx context.Context, dev *testenv.Device, nonce, signature []byte) error {
 				if purpose == auth.PurposeConfirmRemoval {
 					_, err := agent.ConfirmRemoval(ctx, connect.NewRequest(&ownsandv1.ConfirmRemovalRequest{DeviceId: dev.ID, Nonce: nonce, Signature: signature}))
 					return err
@@ -1504,7 +1508,28 @@ func TestSignedDeviceRPCsAfterFailureLimit(t *testing.T) {
 				}
 				return err
 			}
-			nonce := challenge()
+			t.Run("valid proof leaves the last failure token", func(t *testing.T) {
+				dev := enroll(t)
+				invalidNonce := func() {
+					t.Helper()
+					if err := call(ctx, dev, nil, nil); testenv.Code(err) != connect.CodeUnauthenticated {
+						t.Fatalf("invalid nonce with a failure token available: %v", err)
+					}
+				}
+				invalidNonce()
+				invalidNonce()
+				nonce := challenge(t, dev)
+				if err := call(ctx, dev, nonce, dev.Sign(purpose, nonce)); err != nil {
+					t.Fatalf("valid signature with one failure token left: %v", err)
+				}
+				// Nonce validation still charges the bucket after ConfirmRemoval deletes the tombstone.
+				invalidNonce()
+				if err := call(ctx, dev, nil, nil); rateLimitRetry(t, err) <= 0 {
+					t.Fatalf("invalid nonce with an empty failure bucket: want a retry delay, got %v", err)
+				}
+			})
+			dev := enroll(t)
+			nonce := challenge(t, dev)
 			badSignature := dev.Sign(purpose, nonce)
 			badSignature[0] ^= 1
 			t.Run("invalid signatures do not wait for a row lock", func(t *testing.T) {
@@ -1518,12 +1543,12 @@ func TestSignedDeviceRPCsAfterFailureLimit(t *testing.T) {
 				}
 				lockCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				defer cancel()
-				if err := call(lockCtx, nonce, badSignature); testenv.Code(err) != connect.CodeUnauthenticated {
+				if err := call(lockCtx, dev, nonce, badSignature); testenv.Code(err) != connect.CodeUnauthenticated {
 					t.Fatalf("invalid signature while the device row is locked: %v", err)
 				}
 			})
 			for i := 1; i < 10; i++ {
-				err := call(ctx, nonce, badSignature)
+				err := call(ctx, dev, nonce, badSignature)
 				if i < 3 && testenv.Code(err) != connect.CodeUnauthenticated {
 					t.Fatalf("invalid signature %d: %v", i+1, err)
 				}
@@ -1531,8 +1556,8 @@ func TestSignedDeviceRPCsAfterFailureLimit(t *testing.T) {
 					t.Fatalf("invalid signature %d: want a retry delay, got %v", i+1, err)
 				}
 			}
-			nonce = challenge()
-			if err := call(ctx, nonce, dev.Sign(purpose, nonce)); err != nil {
+			nonce = challenge(t, dev)
+			if err := call(ctx, dev, nonce, dev.Sign(purpose, nonce)); err != nil {
 				t.Fatalf("valid signature with an exhausted failure bucket: %v", err)
 			}
 			if purpose == auth.PurposeConfirmRemoval {

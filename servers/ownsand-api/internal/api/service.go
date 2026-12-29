@@ -55,22 +55,22 @@ type DisplayNameSource interface {
 // Limits holds the rate limiters of the unauthenticated and secret-taking
 // RPCs (see the Security section of the contract).
 type Limits struct {
-	// PerDevice limits Enroll, CreateChallenge, Authenticate and
-	// ConfirmRemoval per device ID (Enroll per token prefix).
+	// PerDevice limits Enroll by token display prefix and AcceptInvitation by
+	// user. It limits failed Authenticate and ConfirmRemoval proofs by device
+	// ID and RPC.
 	PerDevice *ratelimit.Limiter
 	// PerPrefix limits AcceptInvitation per invitation prefix and failed API
 	// key validations per key prefix.
 	PerPrefix *ratelimit.Limiter
-	// PerClient limits the same RPCs per client address when a trusted
-	// client address is known. It holds one bucket per address, keyed by the
-	// bare address, that the device RPCs, AcceptInvitation and failed API key
-	// validations share.
+	// PerClient limits device RPCs, AcceptInvitation and failed API key
+	// validations when a trusted client address is known. These calls share
+	// one bucket per bare client address.
 	PerClient *ratelimit.Limiter
 }
 
-// DefaultLimits returns the recorded limits: 10 requests per device ID or
-// prefix per minute with a burst of 10, and 120 per client address per
-// minute with a burst of 60.
+// DefaultLimits gives each device, user or prefix bucket 10 tokens per minute
+// with a burst of 10. Each client address bucket gets 120 tokens per minute
+// with a burst of 60.
 func DefaultLimits(now func() time.Time) Limits {
 	return Limits{
 		PerDevice: ratelimit.New(10.0/60, 10, now),
