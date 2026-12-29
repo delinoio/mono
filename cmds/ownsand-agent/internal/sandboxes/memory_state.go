@@ -102,30 +102,43 @@ func (m *Manager) memoryBytes(memoryMiB int64) int64 {
 	return int64(min(vmruntime.EffectiveMemoryMiB(m.rt.Kind(), memoryMiB), math.MaxInt64>>20)) << 20
 }
 
-// reserveMemoryStateDisk takes the disk sample under the same lock as release.
+// admitMemoryStateSave takes the disk sample under the same lock as release.
 // The sample can precede writes by an in-flight save, so its reservation must
 // still count even if the save finishes as the sample comes back.
-func (m *Manager) reserveMemoryStateDisk(id string, need int64, retry bool) (func(), error) {
-	m.memoryStateDiskMu.Lock()
+func (m *Manager) admitMemoryStateSave(id string, need int64, retry bool) (func(), error) {
 	// A repeated pause can have its state on disk already. It must proceed
 	// to settle the runtime state even when the disk has little space left.
-	if !retry {
-		free, err := m.freeDisk()
-		reservedMiB := m.memoryStateReservedMiB
-		if err == nil && (free < need || (free-need)>>20 < reservedMiB) {
-			m.memoryStateDiskMu.Unlock()
-			m.logger.Warn("sandbox pause refused: not enough free disk space for the memory state", "sandbox_id", id, "free_bytes", free, "memory_bytes", need, "reserved_memory_mib", reservedMiB)
-			return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "the state directory does not have enough free disk space for the sandbox memory")
-		}
+	if retry {
+		return m.reserveMemoryStateDisk(need), nil
 	}
+	m.memoryStateDiskMu.Lock()
+	free, err := m.freeDisk()
+	reservedMiB := m.memoryStateReservedMiB
+	if err == nil && (free < need || (free-need)>>20 < reservedMiB) {
+		m.memoryStateDiskMu.Unlock()
+		m.logger.Warn("sandbox pause refused: not enough free disk space for the memory state", "sandbox_id", id, "free_bytes", free, "memory_bytes", need, "reserved_memory_mib", reservedMiB)
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "the state directory does not have enough free disk space for the sandbox memory")
+	}
+	release := m.reserveMemoryStateDiskLocked(need)
+	m.memoryStateDiskMu.Unlock()
+	return release, nil
+}
+
+// reserveMemoryStateDisk accounts for recovery space without a disk check.
+func (m *Manager) reserveMemoryStateDisk(need int64) func() {
+	m.memoryStateDiskMu.Lock()
+	defer m.memoryStateDiskMu.Unlock()
+	return m.reserveMemoryStateDiskLocked(need)
+}
+
+func (m *Manager) reserveMemoryStateDiskLocked(need int64) func() {
 	needMiB := need >> 20
 	m.memoryStateReservedMiB += needMiB
-	m.memoryStateDiskMu.Unlock()
 	return func() {
 		m.memoryStateDiskMu.Lock()
 		m.memoryStateReservedMiB -= needMiB
 		m.memoryStateDiskMu.Unlock()
-	}, nil
+	}
 }
 
 // beginStateMoveLocked marks a save or a restore under m.mu and returns its context,
@@ -167,7 +180,7 @@ func (m *Manager) saveMemoryState(ctx context.Context, sb *sandbox, vm vmruntime
 	entry, retry := sb.reportedRecordLocked().Entry(m.epoch), sb.savePending
 	need := m.memoryBytes(sb.rec.MemoryMiB)
 	m.mu.Unlock()
-	release, err := m.reserveMemoryStateDisk(id, need, retry)
+	release, err := m.admitMemoryStateSave(id, need, retry)
 	if err != nil {
 		return entry, err
 	}
@@ -331,6 +344,10 @@ func (m *Manager) restoreMemoryState(ctx context.Context, sb *sandbox) (*ownsand
 	ctx, done := m.beginStateMoveLocked(ctx, sb, &sb.restoring)
 	m.mu.Unlock()
 	defer done()
+	// The restore can remove the saved files before the revision is durable.
+	// Hold space from before that removal through any save that undoes the restore.
+	release := m.reserveMemoryStateDisk(m.memoryBytes(rec.MemoryMiB))
+	defer release()
 	vm, err := m.pauser.RestoreFromMemoryState(ctx, m.runtimeSpec(&rec), dir)
 	if err != nil {
 		return m.failRestore(ctx, sb, dir, err)
@@ -390,7 +407,8 @@ func (m *Manager) endAfterFailedRestore(sb *sandbox) (*ownsandv1.SandboxStateEnt
 
 // undoRestore runs after a restore whose record update failed. When the record
 // still says PAUSED, the VM is saved again, so that the record is right. An undo
-// that fails leaves the state uncertain, and Tick repeats it.
+// that fails leaves the state uncertain, and Tick repeats it. The caller still
+// holds the disk reservation it took before the restore.
 func (m *Manager) undoRestore(sb *sandbox, vm vmruntime.VM, dir string, updateErr error) error {
 	m.mu.Lock()
 	if !sb.rec.SavedPause() {
@@ -423,6 +441,8 @@ func (m *Manager) finishSave(ctx context.Context, sb *sandbox, vm vmruntime.VM, 
 	id := sb.rec.SandboxID
 	dir, err := m.st.MemoryStateDir(id)
 	if err == nil {
+		release := m.reserveMemoryStateDisk(m.memoryBytes(sb.rec.MemoryMiB))
+		defer release()
 		_, err = m.pauser.PauseToMemoryState(ctx, vm, dir)
 	}
 	if err != nil {
