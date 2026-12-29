@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -245,8 +246,8 @@ func TestDeletePrefix(t *testing.T) {
 	}))
 	defer srv.Close()
 	r := &R2{Endpoint: srv.URL, Bucket: "bucket", AccessKeyID: "k", SecretAccessKey: "s"}
-	if err := r.DeletePrefix(context.Background(), prefix); err != nil {
-		t.Fatal(err)
+	if deleted, err := r.DeletePrefix(context.Background(), prefix); err != nil || deleted != len(keys) {
+		t.Fatalf("DeletePrefix = (%d, %v), want (%d, nil)", deleted, err, len(keys))
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -258,6 +259,76 @@ func TestDeletePrefix(t *testing.T) {
 	}
 	if len(objects) != 1 || !objects["organizations/other/x"] {
 		t.Fatalf("remaining = %v", objects)
+	}
+}
+
+type deleteFixtureTransport func(*http.Request) (*http.Response, error)
+
+func (f deleteFixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestDeletePrefixReportsProgressOnDeadline(t *testing.T) {
+	const listing = `<ListBucketResult>` +
+		`<Contents><Key>p/1</Key><Size>1</Size></Contents>` +
+		`<Contents><Key>p/2</Key><Size>1</Size></Contents>` +
+		`<Contents><Key>p/3</Key><Size>1</Size></Contents></ListBucketResult>`
+	transport := deleteFixtureTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodGet {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(listing))}, nil
+		}
+		switch req.URL.Path {
+		case "/bucket/p/1":
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		case "/bucket/p/2":
+			return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+		default:
+			return nil, context.DeadlineExceeded
+		}
+	})
+	r := &R2{Endpoint: "https://r2.example", Bucket: "bucket", AccessKeyID: "k", SecretAccessKey: "s",
+		Client: &http.Client{Transport: transport}}
+	if deleted, err := r.DeletePrefix(t.Context(), "p/"); deleted != 2 || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("DeletePrefix = (%d, %v), want 2 confirmed deletions and a deadline error", deleted, err)
+	}
+}
+
+func TestDeletePrefixMakesProgressWhenListingExceedsSweepBudget(t *testing.T) {
+	const firstPage = `<ListBucketResult><Contents><Key>p/1</Key><Size>1</Size></Contents>` +
+		`<IsTruncated>true</IsTruncated><NextContinuationToken>next</NextContinuationToken></ListBucketResult>`
+	const remainingPage = `<ListBucketResult><Contents><Key>p/2</Key><Size>1</Size></Contents></ListBucketResult>`
+	var deletes []string
+	transport := deleteFixtureTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodDelete {
+			deletes = append(deletes, req.URL.Path)
+			return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
+		}
+		if req.URL.Query().Get("continuation-token") == "next" {
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		}
+		page := firstPage
+		if len(deletes) != 0 {
+			page = remainingPage
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(page))}, nil
+	})
+	r := &R2{Endpoint: "https://r2.example", Bucket: "bucket", AccessKeyID: "k", SecretAccessKey: "s",
+		Client: &http.Client{Transport: transport}}
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	deleted, err := r.DeletePrefix(ctx, "p/")
+	cancel()
+	if deleted != 1 || !errors.Is(err, ErrSweepBudget) {
+		t.Errorf("first sweep = (%d, %v), want 1 confirmed deletion and a budget error", deleted, err)
+	}
+	ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if deleted, err := r.DeletePrefix(ctx, "p/"); deleted != 1 || err != nil {
+		t.Errorf("second sweep = (%d, %v), want (1, nil)", deleted, err)
+	}
+	if want := []string{"/bucket/p/1", "/bucket/p/2"}; !slices.Equal(deletes, want) {
+		t.Errorf("DELETE requests = %q, want %q", deletes, want)
 	}
 }
 
@@ -292,9 +363,9 @@ func TestDeletePrefixDoesNotFollowRedirects(t *testing.T) {
 				if injected {
 					r.Client = srv.Client()
 				}
-				err := r.DeletePrefix(t.Context(), "p/")
-				if want := fmt.Sprintf("objectstore: delete status %d", status); err == nil || err.Error() != want {
-					t.Fatalf("DeletePrefix error = %v, want %q", err, want)
+				deleted, err := r.DeletePrefix(t.Context(), "p/")
+				if want := fmt.Sprintf("objectstore: delete status %d", status); deleted != 0 || err == nil || err.Error() != want {
+					t.Fatalf("DeletePrefix = (%d, %v), want (0, %q)", deleted, err, want)
 				}
 				mu.Lock()
 				defer mu.Unlock()
@@ -531,8 +602,8 @@ func TestListPrefixAndDeletePrefixRejectInvalidPages(t *testing.T) {
 			})
 			t.Run("DeletePrefix", func(t *testing.T) {
 				r, tokens := listServer(t, prefix, tc.pages)
-				if err := r.DeletePrefix(ctx, prefix); err == nil || err.Error() != tc.wantError {
-					t.Fatalf("DeletePrefix error = %v, want %q", err, tc.wantError)
+				if deleted, err := r.DeletePrefix(ctx, prefix); deleted != 0 || err == nil || err.Error() != tc.wantError {
+					t.Fatalf("DeletePrefix = (%d, %v), want (0, %q)", deleted, err, tc.wantError)
 				}
 				if got := tokens(); !slices.Equal(got, tc.wantTokens) {
 					t.Fatalf("request tokens = %q, want %q", got, tc.wantTokens)
@@ -595,8 +666,8 @@ func TestListPrefixRejectsMalformedValuesAndTrailingContent(t *testing.T) {
 				t.Fatalf("request tokens = %q, want %q", got, tc.wantTokens)
 			}
 			r, _ = listServer(t, prefix, tc.pages)
-			if err := r.DeletePrefix(t.Context(), prefix); err == nil || err.Error() != tc.wantError {
-				t.Fatalf("DeletePrefix error = %v, want %q", err, tc.wantError)
+			if deleted, err := r.DeletePrefix(t.Context(), prefix); deleted != 0 || err == nil || err.Error() != tc.wantError {
+				t.Fatalf("DeletePrefix = (%d, %v), want (0, %q)", deleted, err, tc.wantError)
 			}
 		})
 	}
@@ -812,16 +883,16 @@ func TestListPrefixHonorsContextEndedDuringFinalPage(t *testing.T) {
 		t.Run("DeletePrefix "+tc.name, func(t *testing.T) {
 			ctx, end, wantErr := tc.ctx(t)
 			rt := &finalPageRoundTripper{pages: []string{finalPageBody}, onClose: end}
-			err := finalPageStore(rt).DeletePrefix(ctx, "p/")
+			deleted, err := finalPageStore(rt).DeletePrefix(ctx, "p/")
 			deletes := rt.count(http.MethodDelete)
 			if wantErr == nil {
-				if err != nil || deletes != 1 {
-					t.Fatalf("DeletePrefix = %v with %d deletes, want nil with 1", err, deletes)
+				if deleted != 1 || err != nil || deletes != 1 {
+					t.Fatalf("DeletePrefix = (%d, %v) with %d DELETE requests, want (1, nil) with 1 request", deleted, err, deletes)
 				}
 				return
 			}
-			if !errors.Is(err, wantErr) {
-				t.Fatalf("DeletePrefix error = %v, want errors.Is %v", err, wantErr)
+			if deleted != 0 || !errors.Is(err, wantErr) {
+				t.Fatalf("DeletePrefix = (%d, %v), want 0 and errors.Is %v", deleted, err, wantErr)
 			}
 			if deletes != 0 {
 				t.Fatalf("DELETE requests = %d, want 0", deletes)
