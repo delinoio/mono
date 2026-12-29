@@ -134,6 +134,7 @@ const fixtureTestInputs = new Map([
   ["servers/internal/devlauncher/group.mjs", launcherTests],
   ["servers/internal/devlauncher/launcher.mjs", launcherTests],
   ["servers/internal/devlauncher/phase-supervisor.mjs", launcherTests],
+  ["servers/internal/devlauncher/supervised-launcher.mjs", launcherTests],
   // The launcher that the lino-api and sandflow-api entry points import.
   ["oss-servers/gateway/dev/dev.mjs", launcherTests],
   // The DeliDev release tests require this file.

@@ -1687,6 +1687,7 @@ for (const path of [
   "servers/internal/devlauncher/group.mjs",
   "servers/internal/devlauncher/launcher.mjs",
   "servers/internal/devlauncher/phase-supervisor.mjs",
+  "servers/internal/devlauncher/supervised-launcher.mjs",
 ]) {
   test(`${path} selects the Go checks and the workspace jobs`, (t) => {
     const f = fixture(t);
