@@ -3,6 +3,7 @@
 package processrt
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -14,6 +15,48 @@ import (
 // configureGuestHelper adjusts the helper command in the supervisor. macOS has
 // no parent-death signal, so there is nothing to add.
 func configureGuestHelper(*exec.Cmd) {}
+
+func (c guestCleanup) recoverSession(ctx context.Context, id identifiedProcess, _ *os.File, _ int) error {
+	return c.killSession(ctx, id.pid)
+}
+
+func newSessionReservation() (*os.File, *os.File, error) { return nil, nil, nil }
+
+func newSupervisorLifecycle() (*os.File, *os.File, error) { return nil, nil, nil }
+
+func initializeSupervisorCleanup(*guestCleanup) {}
+
+func notifySupervisorCleanup(*os.File) {}
+
+func supervisorCleanupStarted(*os.File) bool { return false }
+
+func waitSupervisorRetry(*os.File) bool { return false }
+
+func (guestCleanup) startOrphanReaper(int) func() { return func() {} }
+
+func (guestCleanup) reapFinishedOrphans() {}
+
+func inheritedSessionReservation() (*os.File, *os.File) { return nil, nil }
+
+func checkSessionReservation(*os.File) error { return errors.ErrUnsupported }
+
+func checkReservationEndpoint(*os.File) error { return errors.ErrUnsupported }
+
+func receiveSessionKeeper(*os.File) (*os.File, error) { return nil, errors.ErrUnsupported }
+
+func configureWorkerOwnership(*helperProcess, supervisorReply) {}
+
+func signalReservedSessionWorkers(context.Context, []process, int, []int) error {
+	return errors.ErrUnsupported
+}
+
+func (guestCleanup) killReservedSession(context.Context, int, int) error {
+	return errors.ErrUnsupported
+}
+
+func launchGuestWithReservation(cmd *exec.Cmd, _ *os.File) (int, error) {
+	return 0, cmd.Start()
+}
 
 type kqueueWatch struct {
 	queue   int

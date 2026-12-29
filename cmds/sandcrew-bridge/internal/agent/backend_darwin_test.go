@@ -113,6 +113,80 @@ func TestDarwinOthersAliveDoesNotCountTheRetainedLeader(t *testing.T) {
 	b.release()
 }
 
+func TestDarwinOthersAliveConfirmsEmptyGroup(t *testing.T) {
+	const leaderPID = 100
+	leader := unix.KinfoProc{Proc: unix.ExternProc{P_pid: leaderPID, P_stat: processStateZombie}}
+	zombie := unix.KinfoProc{Proc: unix.ExternProc{P_pid: 101, P_stat: processStateZombie}}
+	live := unix.KinfoProc{Proc: unix.ExternProc{P_pid: 102, P_stat: 2}}
+	type listing struct {
+		members []unix.KinfoProc
+		err     error
+	}
+	for _, tc := range []struct {
+		name     string
+		listings []listing
+		wantLive bool
+	}{
+		{
+			name: "live child on second listing",
+			listings: []listing{
+				{members: []unix.KinfoProc{leader}},
+				{members: []unix.KinfoProc{leader, live}},
+			},
+			wantLive: true,
+		},
+		{
+			name: "only zombies on both listings",
+			listings: []listing{
+				{members: []unix.KinfoProc{leader, zombie}},
+				{members: []unix.KinfoProc{leader, zombie}},
+			},
+		},
+		{
+			name: "second listing fails",
+			listings: []listing{
+				{members: []unix.KinfoProc{leader}},
+				{err: syscall.EIO},
+			},
+			wantLive: true,
+		},
+		{
+			name:     "live child on first listing",
+			listings: []listing{{members: []unix.KinfoProc{leader, live}}},
+			wantLive: true,
+		},
+		{
+			name:     "first listing fails",
+			listings: []listing{{err: syscall.EIO}},
+			wantLive: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := 0
+			b := darwinBackend{
+				unixBackend: unixBackend{pid: leaderPID},
+				listGroup: func(pgid int) ([]unix.KinfoProc, error) {
+					if pgid != leaderPID {
+						t.Fatalf("listed group %d, want %d", pgid, leaderPID)
+					}
+					if reads == len(tc.listings) {
+						t.Fatalf("unexpected listing after %d reads", reads)
+					}
+					result := tc.listings[reads]
+					reads++
+					return result.members, result.err
+				},
+			}
+			if got := b.othersAlive(); got != tc.wantLive {
+				t.Errorf("othersAlive() = %t, want %t", got, tc.wantLive)
+			}
+			if reads != len(tc.listings) {
+				t.Errorf("listed group %d times, want %d", reads, len(tc.listings))
+			}
+		})
+	}
+}
+
 func TestDarwinEmptyGroupAfterNaturalExitFinishesEarly(t *testing.T) {
 	process, err := ExecProcess("sh", []string{"-c", "exit 3"}, t.TempDir(), nil, nil)
 	if err != nil {

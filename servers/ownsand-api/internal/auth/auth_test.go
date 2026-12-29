@@ -273,7 +273,7 @@ func TestLogtoValidator(t *testing.T) {
 			}
 			continue
 		}
-		if err != ErrInvalidToken {
+		if !errors.Is(err, ErrInvalidToken) {
 			t.Fatalf("%s: error = %v, want ErrInvalidToken", name, err)
 		}
 	}

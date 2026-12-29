@@ -18,10 +18,18 @@ import (
 // table: macOS has no waitid with WNOWAIT, and the cgo-disabled build has no
 // libproc. A zombie leader keeps its PID and process group ID reserved until
 // release, as on Linux.
-type darwinBackend struct{ unixBackend }
+type darwinBackend struct {
+	unixBackend
+	listGroup func(pgid int) ([]unix.KinfoProc, error)
+}
 
 func newBackend(cmd *exec.Cmd) groupBackend {
-	return darwinBackend{newUnixBackend(cmd)}
+	return darwinBackend{
+		unixBackend: newUnixBackend(cmd),
+		listGroup: func(pgid int) ([]unix.KinfoProc, error) {
+			return unix.SysctlKinfoProcSlice("kern.proc.pgrp", pgid)
+		},
+	}
 }
 
 // processStateZombie is SZOMB of <sys/proc.h>.
@@ -50,17 +58,20 @@ func (b darwinBackend) observe() (Exit, observation, error) {
 	}
 }
 
-// othersAlive lists the process group in the process table. A zombie does not
-// count: the retained leader is one. It answers true when the table cannot
-// be read, which leaves the group to the SIGTERM and SIGKILL sequence.
+// othersAlive confirms an empty group with a second listing. The kernel
+// collects PIDs before it reads their records, so the first listing can miss
+// a child forked by a member that exits before the kernel reads its record.
+// If either read fails, cleanup continues with the SIGTERM and SIGKILL sequence.
 func (b darwinBackend) othersAlive() bool {
-	members, err := unix.SysctlKinfoProcSlice("kern.proc.pgrp", b.pid)
-	if err != nil {
-		return true
-	}
-	for _, member := range members {
-		if int(member.Proc.P_pid) != b.pid && member.Proc.P_stat != processStateZombie {
+	for range 2 {
+		members, err := b.listGroup(b.pid)
+		if err != nil {
 			return true
+		}
+		for _, member := range members {
+			if int(member.Proc.P_pid) != b.pid && member.Proc.P_stat != processStateZombie {
+				return true
+			}
 		}
 	}
 	return false
