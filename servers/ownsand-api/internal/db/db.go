@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -33,6 +32,7 @@ import (
 
 	"github.com/delinoio/mono/servers/internal/dialtrack"
 	"github.com/delinoio/mono/servers/internal/migratelock"
+	"github.com/delinoio/mono/servers/internal/migrationconn"
 	"github.com/delinoio/mono/servers/internal/pgerror"
 )
 
@@ -43,13 +43,6 @@ var migrationFiles embed.FS
 // migration runs of several instances. It differs from the goose default so
 // that another goose user of the same database cannot block ownsand-api.
 const migrationLockID int64 = 0x6f776e73616e64 // "ownsand"
-
-// migrationTimeZone is the session time zone of the migration connections.
-// goose stores the application time in a `timestamp` column without a time
-// zone, from now() in the session time zone. Migration 0009 reads the time
-// of migration 0008 from that column as UTC, so every session that writes it
-// must use UTC.
-const migrationTimeZone = "UTC"
 
 // The health check period errors are fixed messages, because the parsed
 // duration and the URL that carried it must not reach the logs.
@@ -263,19 +256,6 @@ func (d *DB) Migrate(ctx context.Context, logger *slog.Logger) error {
 	return d.MigrateUpTo(ctx, logger, 0)
 }
 
-func migrationConnConfig(config *pgx.ConnConfig) *pgx.ConnConfig {
-	config = config.Copy()
-	// pgx preserves startup parameter names. PostgreSQL treats their case
-	// variants as the same setting.
-	for name := range config.RuntimeParams {
-		if strings.EqualFold(name, "timezone") {
-			delete(config.RuntimeParams, name)
-		}
-	}
-	config.RuntimeParams["timezone"] = migrationTimeZone
-	return config
-}
-
 // MigrateUpTo applies the embedded migrations that the database has not
 // applied yet, up to and including maxVersion; 0 means all of them. Upgrade
 // tests use it to build a database at an older schema version and then
@@ -312,7 +292,9 @@ func (d *DB) migrateUpTo(ctx context.Context, logger *slog.Logger, maxVersion in
 	// The migration connections are separate from the pools, so the session
 	// time zone does not change the sessions that serve requests. They use
 	// the session endpoint, because goose holds a session advisory lock.
-	connConfig := migrationConnConfig(d.SessionPool().Config().ConnConfig)
+	// They use UTC because migration 0009 reads the time of migration 0008
+	// that goose stored without a time zone.
+	connConfig := migrationconn.UTC(d.SessionPool().Config().ConnConfig)
 	sqlDB := stdlib.OpenDB(*connConfig)
 	defer func() { _ = sqlDB.Close() }()
 

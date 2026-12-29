@@ -54,6 +54,7 @@ import (
 
 	"github.com/delinoio/mono/servers/internal/dialtrack"
 	"github.com/delinoio/mono/servers/internal/migratelock"
+	"github.com/delinoio/mono/servers/internal/migrationconn"
 	"github.com/delinoio/mono/servers/internal/pgerror"
 )
 
@@ -64,12 +65,6 @@ var migrationFiles embed.FS
 // migration runs of several instances. It differs from the goose default so
 // that another goose user of the same database cannot block sandrun-api.
 const migrationLockID int64 = 0x746964652d617069 // "sandrun-api"
-
-// migrationTimeZone is the session time zone of the migration connections.
-// goose stores the application time in a `timestamp` column without a time
-// zone, from now() in the session time zone. UTC keeps those times
-// comparable if a later migration reads them.
-const migrationTimeZone = "UTC"
 
 const watchTransactionVersion int64 = 9
 
@@ -298,26 +293,11 @@ func (d *DB) MigrateUpTo(ctx context.Context, logger *slog.Logger, maxVersion in
 	return d.migrate(ctx, logger, maxVersion, false)
 }
 
-// migrationConnConfig returns a copy of config for the migration connections
-// whose startup parameters hold exactly one time zone entry, set to UTC.
-func migrationConnConfig(config *pgx.ConnConfig) *pgx.ConnConfig {
-	config = config.Copy()
-	// pgx preserves startup parameter names. PostgreSQL treats their case
-	// variants as the same setting, so remove every variant before setting UTC.
-	for name := range config.RuntimeParams {
-		if strings.EqualFold(name, "timezone") {
-			delete(config.RuntimeParams, name)
-		}
-	}
-	config.RuntimeParams["timezone"] = migrationTimeZone
-	return config
-}
-
 func (d *DB) migrate(ctx context.Context, logger *slog.Logger, maxVersion int64, quiesced bool) error {
 	// The migration connections are separate from the pool, so the session
 	// time zone does not change the sessions that serve requests. They use
 	// the session endpoint, because goose holds a session advisory lock.
-	connConfig := migrationConnConfig(d.sessionConfig())
+	connConfig := migrationconn.UTC(d.sessionConfig())
 	connector := driver.Connector(stdlib.GetConnector(*connConfig))
 	if d.wrapMigrationConnector != nil {
 		connector = d.wrapMigrationConnector(connector)
