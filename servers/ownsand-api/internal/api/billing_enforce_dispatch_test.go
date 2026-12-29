@@ -121,6 +121,48 @@ func TestBillingEnforcementReselectsRecoveryAfterPauseCompletes(t *testing.T) {
 	assertNoBillingRetry(t, unexpected)
 }
 
+func TestBillingEnforcementReselectsSuspensionAfterResumeCompletes(t *testing.T) {
+	t.Parallel()
+	f := newMarkerFixtureWith(t, func(o *app.Options) {
+		o.Timing.CommandWait = 30 * time.Second
+	})
+	id := f.create(t)
+	f.suspendAll(t, id)
+	resume := holdResume(f.agent, id)
+	probeOrg := linkedOrg(t, f.env, f.fake, "bob", billingAccountB)
+	dev, agent := setupAgent(t, f.env, probeOrg, nil)
+	probe := &markerFixture{env: f.env, org: probeOrg, dev: dev, agent: agent}
+	probeID := probe.create(t)
+
+	// Disable periodic selection so the new suspension depends on its kick.
+	enforcer := api.NewBillingEnforcer(f.env.App.Service, time.Hour)
+	startFixtureLockWorker(t, "billing enforcement worker", func(ctx context.Context) struct{} {
+		enforcer.Run(ctx)
+		return struct{}{}
+	})
+	setOrgPhase(t, f.env, f.org, billing.PhaseAllowed)
+	enforcer.Kick()
+	awaitBillingResume(t, resume)
+
+	setOrgPhase(t, f.env, f.org, billing.PhaseSuspended)
+	setOrgPhase(t, f.env, probeOrg, billing.PhaseSuspended)
+	enforcer.Kick()
+	// The probe proves that the new pass finished selecting targets while
+	// the first sandbox was still PAUSED with its pending resume marker.
+	waitState(t, probeOrg.OwnerClient, probeOrg.ID, probeID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	if got := pauseCommands(f.agent, id); got != 1 {
+		t.Fatalf("sent %d pauses before the resume result, want only the original pause", got)
+	}
+	resume.Release()
+	testenv.Eventually(t, "billing pauses the sandbox again without another kick", func() bool {
+		return pauseCommands(f.agent, id) == 2
+	})
+	waitState(t, f.org.OwnerClient, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	if got := resumeCommands(f.agent, id); got != 1 {
+		t.Fatalf("sent %d resumes, want one", got)
+	}
+}
+
 func TestBillingEnforcementResumeRejectionsWaitForAnotherPass(t *testing.T) {
 	t.Parallel()
 	f := newMarkerFixtureWith(t, func(o *app.Options) {

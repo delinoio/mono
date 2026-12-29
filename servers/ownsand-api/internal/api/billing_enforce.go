@@ -163,6 +163,7 @@ var allowedPhaseSQL = fmt.Sprintf("b.phase = %d", int16(billing.PhaseAllowed))
 type billingTarget struct {
 	orgID, sandboxID, deviceID string
 	state                      ownsandv1.SandboxState
+	phase                      ownsandv1.BillingPhase
 	deletePending              bool
 	callerPausePending         bool
 	billingResumePending       bool
@@ -237,7 +238,7 @@ func (e *BillingEnforcer) selectBillingWork(ctx context.Context, period *lease.P
 }
 
 func (e *BillingEnforcer) targets(ctx context.Context, sandboxID, condition string, args ...any) ([]billingTarget, error) {
-	query := `SELECT s.organization_id::text, s.sandbox_id::text, s.device_id::text, s.agent_state, s.delete_pending,
+	query := `SELECT s.organization_id::text, s.sandbox_id::text, s.device_id::text, s.agent_state, b.phase, s.delete_pending,
 			s.caller_pause_command_id IS NOT NULL, s.billing_resume_command_id IS NOT NULL
 		FROM sandboxes s JOIN organization_billing b ON b.organization_id = s.organization_id
 		WHERE (` + condition + `)`
@@ -251,11 +252,12 @@ func (e *BillingEnforcer) targets(ctx context.Context, sandboxID, condition stri
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (billingTarget, error) {
 		var t billingTarget
-		var state int16
-		if err := row.Scan(&t.orgID, &t.sandboxID, &t.deviceID, &state, &t.deletePending, &t.callerPausePending, &t.billingResumePending); err != nil {
+		var state, phase int16
+		if err := row.Scan(&t.orgID, &t.sandboxID, &t.deviceID, &state, &phase, &t.deletePending, &t.callerPausePending, &t.billingResumePending); err != nil {
 			return billingTarget{}, err
 		}
 		t.state = ownsandv1.SandboxState(state)
+		t.phase = ownsandv1.BillingPhase(phase)
 		return t, nil
 	})
 }

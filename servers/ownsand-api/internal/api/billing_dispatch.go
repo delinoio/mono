@@ -30,6 +30,8 @@ func (s billingSelection) changedFrom(previous billingSelection) bool {
 	// marker's appearance alone must not request another attempt if that
 	// resume fails. A marker that was present at selection can still clear
 	// while a job is pending, making the sandbox eligible for a new resume.
+	// Keep the observed billing phase so a suspension during resume still
+	// triggers a recheck even if the marker keeps the sandbox selected.
 	if !previous.resume.billingResumePending {
 		s.resume.billingResumePending = false
 	}
