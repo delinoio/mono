@@ -5,11 +5,32 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 )
+
+// runBillingWork drains one batch for tests that drive enforcement manually.
+func runBillingWork(ctx context.Context, work []billingWork, parallel, perOrg int, admit func() error) error {
+	var commands sync.WaitGroup
+	d := newBillingDispatcher(parallel, perOrg, &commands)
+	defer commands.Wait()
+	d.enqueue(work)
+	for len(d.pending) != 0 {
+		if err := d.dispatch(ctx, admit); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case w := <-d.done:
+			d.complete(w)
+		}
+	}
+	return nil
+}
 
 // gatedWork is a command that reports its start and ends when released.
 type gatedWork struct {
@@ -33,7 +54,7 @@ func newGatedWork() *gatedWork {
 
 // work returns a command of org that blocks until the gate opens.
 func (g *gatedWork) work(org, name string) billingWork {
-	return billingWork{org: org, run: func() {
+	return billingWork{org: org, sandbox: name, run: func() {
 		g.mu.Lock()
 		g.started = append(g.started, name)
 		g.inflight++
@@ -73,6 +94,53 @@ func waitStarted(t *testing.T, g *gatedWork, name string) {
 
 func noAdmitCheck() error { return nil }
 
+func TestBillingDispatcherDeduplicatesAndDropsQueuedWork(t *testing.T) {
+	t.Parallel()
+	var commands sync.WaitGroup
+	d := newBillingDispatcher(2, 1, &commands)
+	defer commands.Wait()
+	old := newGatedWork()
+	release := sync.OnceFunc(func() { close(old.release) })
+	defer release()
+	batch := []billingWork{old.work("org-a", "a1"), old.work("org-a", "a2")}
+	d.enqueue(batch)
+	if err := d.dispatch(t.Context(), noAdmitCheck); err != nil {
+		t.Fatal(err)
+	}
+	waitStarted(t, old, "a1")
+	for range 5 {
+		d.enqueue(batch)
+	}
+	if got := len(d.queues["org-a"]); got != 1 || len(d.pending) != 2 {
+		t.Fatalf("repeated selections left %d queued and %d pending, want 1 and 2", got, len(d.pending))
+	}
+
+	d.dropQueued()
+	// Work selected in the new period can reuse a queued ID. The ID of a
+	// started command stays reserved until that command releases its slot.
+	fresh := make(chan struct{})
+	d.enqueue([]billingWork{batch[0], {org: "org-a", sandbox: "a2", run: func() { close(fresh) }}})
+	if err := d.dispatch(t.Context(), noAdmitCheck); err != nil {
+		t.Fatal(err)
+	}
+	if d.total != 1 || len(d.queues["org-a"]) != 1 {
+		t.Fatal("new work for the organization started before its old command returned")
+	}
+	release()
+	d.complete(<-d.done)
+	if err := d.dispatch(t.Context(), noAdmitCheck); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-fresh:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the fresh selection did not start")
+	}
+	if got := old.startedNames(); !slices.Equal(got, []string{"a1"}) {
+		t.Fatalf("old work started %v, want only a1", got)
+	}
+}
+
 // TestRunBillingWorkUnresponsiveOrganizationLeavesSlots checks the case of
 // the old FIFO admission: 16 pauses of one organization never answer, and the
 // resume of another organization still starts and finishes, because the 16
@@ -85,7 +153,7 @@ func TestRunBillingWorkUnresponsiveOrganizationLeavesSlots(t *testing.T) {
 		work = append(work, hung.work("org-a", "pause-a"+string(rune('a'+i))))
 	}
 	resumed := make(chan struct{})
-	work = append(work, billingWork{org: "org-b", run: func() { close(resumed) }})
+	work = append(work, billingWork{org: "org-b", sandbox: "resume-b", run: func() { close(resumed) }})
 	done := make(chan error, 1)
 	go func() {
 		done <- runBillingWork(t.Context(), work, billingEnforceParallel, billingEnforceOrgParallel, noAdmitCheck)
@@ -128,7 +196,7 @@ func TestRunBillingWorkKeepsGlobalLimit(t *testing.T) {
 	var work []billingWork
 	for _, org := range []string{"org-a", "org-b", "org-c"} {
 		for i := 0; i < 6; i++ {
-			work = append(work, g.work(org, org))
+			work = append(work, g.work(org, fmt.Sprintf("%s-%d", org, i)))
 		}
 	}
 	done := make(chan error, 1)
@@ -167,7 +235,7 @@ func TestRunBillingWorkRoundRobinOrder(t *testing.T) {
 	t.Parallel()
 	var order []string
 	record := func(org, name string) billingWork {
-		return billingWork{org: org, run: func() { order = append(order, name) }}
+		return billingWork{org: org, sandbox: name, run: func() { order = append(order, name) }}
 	}
 	work := []billingWork{
 		record("org-a", "a1"), record("org-a", "a2"), record("org-a", "a3"),
@@ -195,7 +263,7 @@ func TestRunBillingWorkStopsAdmission(t *testing.T) {
 		ran := 0
 		var work []billingWork
 		for i := 0; i < 5; i++ {
-			work = append(work, billingWork{org: "org-a", run: func() { mu.Lock(); ran++; mu.Unlock() }})
+			work = append(work, billingWork{org: "org-a", sandbox: fmt.Sprint(i), run: func() { mu.Lock(); ran++; mu.Unlock() }})
 		}
 		calls := 0
 		err := runBillingWork(t.Context(), work, 1, 1, func() error {

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sync"
 	"time"
 
@@ -23,14 +22,10 @@ import (
 // DefaultBillingEnforceInterval is the interval of the suspension worker.
 const DefaultBillingEnforceInterval = 10 * time.Second
 
-// billingEnforceParallel bounds the pause and resume commands that one pass
-// waits for at the same time.
+// billingEnforceParallel bounds the commands in flight across all passes.
 const billingEnforceParallel = 8
 
-// billingEnforceOrgParallel bounds the commands of one organization that one
-// pass waits for at the same time, so the pause commands of organizations
-// whose agents do not answer cannot hold every slot of billingEnforceParallel
-// and delay the pauses and resumes of the other organizations.
+// billingEnforceOrgParallel caps the share of one organization.
 const billingEnforceOrgParallel = 4
 
 // BillingEnforcer is the suspension worker
@@ -49,7 +44,7 @@ type BillingEnforcer struct {
 	s        *Service
 	interval time.Duration
 	kick     chan struct{}
-	mu       sync.Mutex
+	commands sync.WaitGroup
 }
 
 // NewBillingEnforcer returns the suspension worker; a zero interval selects
@@ -69,34 +64,71 @@ func (e *BillingEnforcer) Kick() {
 	}
 }
 
-// Run runs passes on the lease holder until ctx ends.
+// Run selects targets on the lease holder and dispatches them across passes.
+// It waits for started work to return before shutdown.
 func (e *BillingEnforcer) Run(ctx context.Context) {
+	if e.s.Lease == nil || e.s.Billing == nil {
+		return
+	}
+	e.s.initOrderSlots()
+	// A silent organization must leave ordering slots available as well as
+	// dispatcher slots. For the default shared pool, this means one of two.
+	perOrg := min(billingEnforceOrgParallel, max(1, cap(e.s.orderSlots.sem)/2))
+	d := newBillingDispatcher(billingEnforceParallel, perOrg, &e.commands)
+	defer e.commands.Wait()
+
+	var period *lease.Period
+	var periodCtx context.Context
+	var cancelPeriod context.CancelFunc
+	var lost <-chan struct{}
+	endPeriod := func() {
+		if period != nil {
+			cancelPeriod()
+			period, lost = nil, nil
+			d.dropQueued()
+		}
+	}
+	defer endPeriod()
+	dispatch := func() {
+		if period != nil && d.dispatch(periodCtx, func() error { return e.s.checkBillingPeriod(periodCtx, period) }) != nil {
+			endPeriod()
+		}
+	}
+
 	t := time.NewTicker(e.interval)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-lost:
+			endPeriod()
+			continue
+		case work := <-d.done:
+			d.complete(work)
+			dispatch()
+			continue
 		case <-t.C:
 		case <-e.kick:
 		}
-		e.runPass(ctx)
+		var held *lease.Period
+		e.s.Lease.WhileHeld(func(current *lease.Period) { held = current })
+		if held != period {
+			endPeriod()
+			if held != nil {
+				period = held
+				periodCtx, cancelPeriod = period.ContextUntilLoss(ctx)
+				lost = periodCtx.Done()
+			}
+		}
+		if period != nil {
+			work, err := e.selectBillingWork(periodCtx, period, nil)
+			if err == nil {
+				d.enqueue(work)
+			}
+			dispatch()
+		}
 	}
-}
-
-// runPass captures the period before waiting for a concurrent pass to finish.
-func (e *BillingEnforcer) runPass(parent context.Context) {
-	if e.s.Lease == nil {
-		return
-	}
-	var period *lease.Period
-	e.s.Lease.WhileHeld(func(held *lease.Period) { period = held })
-	if period == nil {
-		return
-	}
-	ctx, cancel := period.ContextUntilLoss(parent)
-	defer cancel()
-	_ = e.pass(ctx, period, nil)
 }
 
 // errBillingStale is returned by the send hook of a pause or resume that an
@@ -128,20 +160,13 @@ type billingTarget struct {
 	fencePending               bool
 }
 
-// Pass runs one suspension and resume pass without requiring the lease.
-func (e *BillingEnforcer) Pass(ctx context.Context) error {
-	return e.pass(ctx, nil, nil)
-}
-
-func (e *BillingEnforcer) pass(ctx context.Context, period *lease.Period, observeTargets func(pause, resume []billingTarget)) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+func (e *BillingEnforcer) selectBillingWork(ctx context.Context, period *lease.Period, observeTargets func(pause, resume []billingTarget)) ([]billingWork, error) {
 	s := e.s
 	if s.Billing == nil {
-		return nil
+		return nil, nil
 	}
 	if err := s.checkBillingPeriod(ctx, period); err != nil {
-		return err
+		return nil, err
 	}
 	now := s.now()
 	suspendedSince := now.Add(-billing.SuspendAfter)
@@ -155,10 +180,10 @@ func (e *BillingEnforcer) pass(ctx context.Context, period *lease.Period, observ
 		if ctx.Err() == nil {
 			s.Logger.WarnContext(ctx, "billing_enforcement_failed", slog.Any("error", err))
 		}
-		return err
+		return nil, err
 	}
 	if err := s.checkBillingPeriod(ctx, period); err != nil {
-		return err
+		return nil, err
 	}
 	resume, err := e.targets(ctx, `SELECT s.organization_id::text, s.sandbox_id::text, s.device_id::text, s.agent_state, s.delete_pending, (s.billing_resume_command_id IS NOT NULL OR s.caller_pause_command_id IS NOT NULL)
 		FROM sandboxes s JOIN organization_billing b ON b.organization_id = s.organization_id
@@ -168,94 +193,32 @@ func (e *BillingEnforcer) pass(ctx context.Context, period *lease.Period, observ
 		if ctx.Err() == nil {
 			s.Logger.WarnContext(ctx, "billing_enforcement_failed", slog.Any("error", err))
 		}
-		return err
+		return nil, err
 	}
 	if observeTargets != nil {
 		observeTargets(pause, resume)
 	}
 	work := make([]billingWork, 0, len(pause)+len(resume))
+	pauses := make(map[string]int, len(pause))
 	for _, target := range pause {
-		work = append(work, billingWork{org: target.orgID, run: func() { e.pause(ctx, period, target) }})
+		pauses[target.sandboxID] = len(work)
+		work = append(work, billingWork{org: target.orgID, sandbox: target.sandboxID, run: func() { e.pause(ctx, period, target) }})
 	}
 	for _, target := range resume {
-		work = append(work, billingWork{org: target.orgID, run: func() { e.resume(ctx, period, target) }})
-	}
-	return runBillingWork(ctx, work, billingEnforceParallel, billingEnforceOrgParallel, func() error { return s.checkBillingPeriod(ctx, period) })
-}
-
-// billingWork is one pause or resume command of a pass and the organization
-// whose sandbox it concerns.
-type billingWork struct {
-	org string
-	run func()
-}
-
-// runBillingWork runs work with at most parallel commands in flight and at
-// most perOrg of them for one organization, and returns after every started
-// command returned. The queue of an organization keeps the order of work.
-// Admission goes round-robin over the organizations that have queued work and
-// are below perOrg, so commands that wait for an unresponsive agent keep
-// their organization's slots but cannot take the slots that the ready work
-// of the other organizations needs, whether it is a pause or a resume.
-// admit runs before each start; an error from it or the end of ctx stops
-// further admission.
-func runBillingWork(ctx context.Context, work []billingWork, parallel, perOrg int, admit func() error) error {
-	queues := make(map[string][]billingWork)
-	var orgs []string
-	for _, w := range work {
-		if _, ok := queues[w.org]; !ok {
-			orgs = append(orgs, w.org)
-		}
-		queues[w.org] = append(queues[w.org], w)
-	}
-	slices.Sort(orgs)
-	inflight := make(map[string]int, len(orgs))
-	total, cursor := 0, 0
-	// done never blocks: at most parallel commands are in flight.
-	done := make(chan string, parallel)
-	var commands sync.WaitGroup
-	var err error
-	for remaining := len(work); remaining > 0 && err == nil; {
-		if err = ctx.Err(); err != nil {
-			break
-		}
-		next := -1
-		if total < parallel {
-			for i := range orgs {
-				idx := (cursor + i) % len(orgs)
-				if org := orgs[idx]; len(queues[org]) > 0 && inflight[org] < perOrg {
-					next = idx
-					break
-				}
-			}
-		}
-		if next < 0 {
-			select {
-			case org := <-done:
-				inflight[org]--
-				total--
-			case <-ctx.Done():
-				err = ctx.Err()
+		if i, ok := pauses[target.sandboxID]; ok {
+			// A sandbox can need both a fence for an unresolved command and
+			// a pause. Run both checks in one job so deduplication does not
+			// suppress the fence. Each step still rechecks the current state.
+			pause := work[i].run
+			work[i].run = func() {
+				e.resume(ctx, period, target)
+				pause()
 			}
 			continue
 		}
-		if err = admit(); err != nil {
-			break
-		}
-		org := orgs[next]
-		w := queues[org][0]
-		queues[org] = queues[org][1:]
-		inflight[org]++
-		total++
-		remaining--
-		cursor = next + 1
-		commands.Go(func() {
-			defer func() { done <- w.org }()
-			w.run()
-		})
+		work = append(work, billingWork{org: target.orgID, sandbox: target.sandboxID, run: func() { e.resume(ctx, period, target) }})
 	}
-	commands.Wait()
-	return err
+	return work, nil
 }
 
 func (e *BillingEnforcer) targets(ctx context.Context, sql string, args ...any) ([]billingTarget, error) {

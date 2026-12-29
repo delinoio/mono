@@ -68,12 +68,10 @@ func TestBillingEnforcementDropsQueuedPauseAfterLeaseReacquisition(t *testing.T)
 			}
 			finishFixtureLock(t, "roll back", lock.Rollback)
 
-			// Wait for the old pass to leave the mutex. The barrier's context
-			// is already canceled, so the barrier cannot select its own targets.
-			barrier := startFixtureLockWorker(t, "billing pass barrier", func(ctx context.Context) error {
-				ctx, cancel := context.WithCancel(ctx)
-				cancel()
-				return enforcer.Pass(ctx)
+			// Join the old command without triggering a pass in the new period.
+			barrier := startFixtureLockWorker(t, "old billing command", func(context.Context) struct{} {
+				enforcer.WaitForBillingCommandsForTest()
+				return struct{}{}
 			})
 			select {
 			case <-barrier:
@@ -120,7 +118,7 @@ func TestBillingEnforcementChecksDatabaseLeaseExpiryBeforeMark(t *testing.T) {
 		t.Fatal(err)
 	}
 	enforcer := api.NewBillingEnforcer(f.env.App.Service, time.Hour)
-	_ = startFixtureLockWorker(t, "billing enforcement worker", func(ctx context.Context) struct{} {
+	done, stop := startCancelableFixtureLockWorker(t, "billing enforcement worker", func(ctx context.Context) struct{} {
 		enforcer.Run(ctx)
 		return struct{}{}
 	})
@@ -133,6 +131,8 @@ func TestBillingEnforcementChecksDatabaseLeaseExpiryBeforeMark(t *testing.T) {
 	}
 	t.Log("the database expiry prevented marking and dispatch while local ownership persisted")
 	// A direct pass can still enforce billing without the scheduled lease.
+	stop()
+	awaitFixtureLockWorker(t, done, stop, "stop billing enforcement worker")
 	if err := enforcer.Pass(ctx); err != nil {
 		t.Fatalf("manual pass: %v", err)
 	}

@@ -124,6 +124,27 @@ func (e *BillingEnforcer) HasPendingKickForTest() bool {
 	return len(e.kick) > 0
 }
 
+// WaitForBillingCommandsForTest joins started commands after the test ends
+// their lease period and before it triggers a new pass.
+func (e *BillingEnforcer) WaitForBillingCommandsForTest() {
+	e.commands.Wait()
+}
+
+// Pass runs one suspension and resume pass with background enforcement stopped.
+func (e *BillingEnforcer) Pass(ctx context.Context) error {
+	return e.pass(ctx, nil, nil)
+}
+
+func (e *BillingEnforcer) pass(ctx context.Context, period *lease.Period, observe func(pause, resume []billingTarget)) error {
+	work, err := e.selectBillingWork(ctx, period, observe)
+	if err != nil {
+		return err
+	}
+	return runBillingWork(ctx, work, billingEnforceParallel, billingEnforceOrgParallel, func() error {
+		return e.s.checkBillingPeriod(ctx, period)
+	})
+}
+
 // PassUnderLeaseForTest runs one pass the way the scheduled worker does: it
 // captures the current lease period, so the billing writes of the pass run in
 // a transaction that rechecks the lease. It returns nil without a pass when
