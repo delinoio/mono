@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -32,6 +34,40 @@ import (
 
 func testEnvironment() map[string]string {
 	return map[string]string{"ADDR": ":8080", "MASTER_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)), "DATABASE_URL": "postgres://test", "LOGTO_ISSUER": "https://example.org/oidc"}
+}
+
+func TestAPIListenerAddressFamily(t *testing.T) {
+	for _, tc := range []struct {
+		name, app, addr, wantHost string
+	}{
+		{"Fly IPv4 wildcard", "gateway-test", "0.0.0.0:0", "0.0.0.0"},
+		{"Fly rejects IPv6", "gateway-test", "[::1]:0", ""},
+		{"local IPv4", "", "127.0.0.1:0", "127.0.0.1"},
+		{"off Fly IPv6", "", "[::1]:0", "::1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("FLY_APP_NAME", tc.app)
+			listener, err := listenAPI(t.Context(), tc.addr)
+			if listener != nil {
+				t.Cleanup(func() { _ = listener.Close() })
+			}
+			if tc.wantHost == "" {
+				if err == nil {
+					t.Fatalf("listenAPI accepted %s on Fly", tc.addr)
+				}
+				return
+			}
+			if tc.wantHost == "::1" && (errors.Is(err, syscall.EAFNOSUPPORT) || errors.Is(err, syscall.EADDRNOTAVAIL)) {
+				t.Skipf("IPv6 loopback is unavailable: %v", err)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := listener.Addr().(*net.TCPAddr).IP.String(); got != tc.wantHost {
+				t.Errorf("listener host = %q, want %q", got, tc.wantHost)
+			}
+		})
+	}
 }
 
 func TestConfiguration(t *testing.T) {

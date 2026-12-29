@@ -221,6 +221,16 @@ func (c config) recordInference(ctx context.Context, tx pgx.Tx, org string) erro
 	return err
 }
 
+func listenAPI(ctx context.Context, addr string) (net.Listener, error) {
+	network := "tcp"
+	if os.Getenv("FLY_APP_NAME") != "" {
+		// Fly Proxy connects over IPv4. Force that family so a wildcard
+		// address cannot also accept direct connections over Fly's private IPv6 network.
+		network = "tcp4"
+	}
+	return (&net.ListenConfig{}).Listen(ctx, network, addr)
+}
+
 func run(ctx context.Context, c config) error {
 	tel, err := telemetry.New(ctx, telemetry.Options{ServiceName: "gateway-api", Level: slog.LevelInfo})
 	if err != nil {
@@ -259,7 +269,7 @@ func run(ctx context.Context, c config) error {
 	defer control.pool.Close()
 	api := &server{control: control, corsOrigins: c.corsOrigins, engine: engine, validator: logtojwt.NewValidator(logtojwt.Config{Issuer: c.issuer, Audience: resource, JWKSURL: c.issuer + "/jwks"})}
 	api.directory = c.directory
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", c.addr)
+	listener, err := listenAPI(ctx, c.addr)
 	if err != nil {
 		return errors.New("listen")
 	}
