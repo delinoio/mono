@@ -182,7 +182,7 @@ func TestTransferStatusRetainsMostRecentCompletions(t *testing.T) {
 	const limit = 64
 	progressReady := make(chan struct{})
 	release := make(chan struct{})
-	active, err := s.startTransfer("sync", func(ctx context.Context, t *transfer) {
+	active, err := s.startTransfer("sync", "", func(ctx context.Context, t *transfer) {
 		t.onProgress(sandrun.TransferProgress{Phase: sandrun.TransferUploading, BytesDone: 1})
 		close(progressReady)
 		select {
@@ -240,7 +240,7 @@ func TestTransferStatusRetainsMostRecentCompletions(t *testing.T) {
 		want := newOutcome()
 		stored := newOutcome()
 		failed := stored.err != ""
-		entry, err := s.startTransfer(stored.result.Kind, func(_ context.Context, t *transfer) {
+		entry, err := s.startTransfer(stored.result.Kind, "", func(_ context.Context, t *transfer) {
 			t.sync, t.download = stored.result.Sync, stored.result.Download
 			if failed {
 				t.err = failure
@@ -307,7 +307,7 @@ func TestTransferStatusInFlightSurvivesEviction(t *testing.T) {
 
 		release := make(chan struct{})
 		stored := &sandrun.DownloadResult{Files: 1, Bytes: 7}
-		first, err := s.startTransfer("download", func(ctx context.Context, t *transfer) {
+		first, err := s.startTransfer("download", "", func(ctx context.Context, t *transfer) {
 			t.download = stored
 			select {
 			case <-release:
@@ -332,7 +332,7 @@ func TestTransferStatusInFlightSurvivesEviction(t *testing.T) {
 		<-first.done
 		<-woke
 		for range 64 {
-			newer, err := s.startTransfer("sync", func(context.Context, *transfer) {})
+			newer, err := s.startTransfer("sync", "", func(context.Context, *transfer) {})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -370,7 +370,7 @@ func TestTransferStatusKnownIDCallerContext(t *testing.T) {
 					defer s.Close()
 					release := make(chan struct{})
 					want := &sandrun.DownloadResult{Files: 1, Bytes: 7}
-					tr, err := s.startTransfer("download", func(ctx context.Context, t *transfer) {
+					tr, err := s.startTransfer("download", "", func(ctx context.Context, t *transfer) {
 						select {
 						case <-release:
 							t.mu.Lock()
@@ -435,7 +435,7 @@ func TestTransferStatusKnownIDFailedTransferCallerContext(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					s := New(Config{maxWait: time.Minute})
 					defer s.Close()
-					tr, err := s.startTransfer("download", func(_ context.Context, t *transfer) {
+					tr, err := s.startTransfer("download", "", func(_ context.Context, t *transfer) {
 						t.mu.Lock()
 						t.err = connect.NewError(connect.CodeFailedPrecondition, errors.New("fixture did not download"))
 						t.mu.Unlock()
@@ -505,7 +505,7 @@ func TestTransferStatusKnownIDPendingCallerDeadline(t *testing.T) {
 				}})
 				defer s.Close()
 				want := &sandrun.DownloadResult{Files: 1, Bytes: 7}
-				tr, err := s.startTransfer("download", func(ctx context.Context, t *transfer) {
+				tr, err := s.startTransfer("download", "", func(ctx context.Context, t *transfer) {
 					select {
 					case <-time.After(tc.finish):
 						t.mu.Lock()
@@ -550,7 +550,7 @@ func TestTransferStatusKnownIDWaitTimeoutSnapshot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := New(Config{maxWait: time.Minute})
 		defer s.Close()
-		tr, err := s.startTransfer("sync", func(ctx context.Context, _ *transfer) { <-ctx.Done() })
+		tr, err := s.startTransfer("sync", "", func(ctx context.Context, _ *transfer) { <-ctx.Done() })
 		if err != nil {
 			t.Fatal(err)
 		}

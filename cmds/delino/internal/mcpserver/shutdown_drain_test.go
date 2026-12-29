@@ -212,7 +212,12 @@ func (f *shutdownFixture) startTransfer(tool string, args map[string]any) string
 
 func (f *shutdownFixture) session() string {
 	f.t.Helper()
-	res, err := f.client.CallTool(f.t.Context(), &mcp.CallToolParams{Name: "create_session", Arguments: map[string]any{"profile": "linux"}})
+	return f.sessionForProfile("linux")
+}
+
+func (f *shutdownFixture) sessionForProfile(profile string) string {
+	f.t.Helper()
+	res, err := f.client.CallTool(f.t.Context(), &mcp.CallToolParams{Name: "create_session", Arguments: map[string]any{"profile": profile}})
 	if err != nil || res.IsError {
 		f.t.Fatalf("create_session = %v, %+v", err, res)
 	}
@@ -465,7 +470,7 @@ func TestRunDrainDeadlineBoundsShutdown(t *testing.T) {
 	release := sync.OnceFunc(func() { close(stuck) })
 	t.Cleanup(release)
 	var workerCanceled atomic.Bool
-	if _, err := f.server.startTransfer("sync", func(ctx context.Context, _ *transfer) {
+	if _, err := f.server.startTransfer("sync", "", func(ctx context.Context, _ *transfer) {
 		close(started)
 		<-ctx.Done()
 		workerCanceled.Store(true)
@@ -502,7 +507,7 @@ func TestRunDrainDeadlineBoundsShutdown(t *testing.T) {
 
 	// Run rejects a transfer after the drain instead of starting a worker
 	// that nothing waits for.
-	if _, err := f.server.startTransfer("sync", func(context.Context, *transfer) {}); err == nil {
+	if _, err := f.server.startTransfer("sync", "", func(context.Context, *transfer) {}); err == nil {
 		t.Error("startTransfer after shutdown succeeded")
 	}
 	release()
@@ -585,6 +590,53 @@ func TestCanceledToolWaitKeepsTransferRunning(t *testing.T) {
 	if transferID == "" {
 		t.Fatal("canceling the call removed the transfer")
 	}
+	lockRequests := func() []string {
+		t.Helper()
+		var forces []string
+		for _, req := range f.srv.ExecRequests() {
+			if force, isLock := req.GetEnv()["SANDRUN_SYNC_FORCE"]; isLock && req.GetDevSessionId() == id {
+				forces = append(forces, force)
+			}
+		}
+		return forces
+	}
+	guestCommands := len(f.srv.ExecRequests())
+	for _, retry := range []struct {
+		id    string
+		force bool
+	}{
+		{id: id},
+		{id: id, force: true},
+		{id: strings.ToUpper(id), force: true},
+	} {
+		retryCtx, cancelRetry := context.WithTimeout(t.Context(), 5*time.Second)
+		res, err := f.client.CallTool(retryCtx, &mcp.CallToolParams{Name: "sync", Arguments: map[string]any{
+			"session_id": retry.id, "force": retry.force,
+		}})
+		cancelRetry()
+		if err != nil || !res.IsError {
+			t.Fatalf("retry sync (session %s, force %t) = %+v, %v; want a tool error", retry.id, retry.force, res, err)
+		}
+		msg := res.Content[0].(*mcp.TextContent).Text
+		if !strings.HasPrefix(msg, "failed_precondition:") || !strings.Contains(msg, transferID) || !strings.Contains(msg, "transfer_status") {
+			t.Fatalf("retry sync (session %s, force %t) = %q; want failed_precondition with %s and transfer_status", retry.id, retry.force, msg, transferID)
+		}
+	}
+	if got := len(f.srv.ExecRequests()); got != guestCommands {
+		t.Fatalf("rejected retries started %d guest commands", got-guestCommands)
+	}
+	if forces := lockRequests(); len(forces) != 1 || forces[0] != "0" {
+		t.Fatalf("lock requests before release = %v, want one unforced lock", forces)
+	}
+
+	otherWorkspace := t.TempDir()
+	f.srv.AddDevSessionProfile(f.org, "other", sandrunv1.GuestOs_GUEST_OS_LINUX, otherWorkspace)
+	otherSession := f.sessionForProfile("other")
+	otherTransfer := f.startTransfer("sync", map[string]any{"session_id": otherSession})
+	if otherTransfer == transferID {
+		t.Fatal("sync for a different session returned the original transfer ID")
+	}
+
 	poll := func(args map[string]any) map[string]any {
 		t.Helper()
 		res, err := f.client.CallTool(t.Context(), &mcp.CallToolParams{Name: "transfer_status", Arguments: args})
@@ -601,6 +653,22 @@ func TestCanceledToolWaitKeepsTransferRunning(t *testing.T) {
 	sc := poll(map[string]any{"transfer_id": transferID})
 	if sc["running"] == true || sc["sync"] == nil {
 		t.Fatalf("transfer after release = %+v, want a completed sync", sc)
+	}
+	if sc := poll(map[string]any{"transfer_id": otherTransfer}); sc["running"] == true || sc["sync"] == nil {
+		t.Fatalf("other session transfer after release = %+v, want a completed sync", sc)
+	}
+	res, err := f.client.CallTool(t.Context(), &mcp.CallToolParams{Name: "sync", Arguments: map[string]any{
+		"session_id": id, "force": true,
+	}})
+	if err != nil || res.IsError {
+		t.Fatalf("forced sync after completion = %+v, %v", res, err)
+	}
+	sc, _ = res.StructuredContent.(map[string]any)
+	if sc["running"] == true || sc["sync"] == nil || sc["transfer_id"] == transferID {
+		t.Fatalf("forced sync after completion = %+v, want a new completed sync", sc)
+	}
+	if forces := lockRequests(); len(forces) != 2 || forces[1] != "1" {
+		t.Fatalf("lock requests after retry = %v, want the original lock and one forced lock", forces)
 	}
 }
 

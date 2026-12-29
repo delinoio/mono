@@ -85,14 +85,15 @@ type transferResult struct {
 
 // transfer is one sync or download that runs in the server process.
 type transfer struct {
-	id       string
-	kind     string
-	done     chan struct{}
-	mu       sync.Mutex
-	progress sandrun.TransferProgress
-	sync     *sandrun.SyncResult
-	download *sandrun.DownloadResult
-	err      error
+	id            string
+	kind          string
+	syncSessionID string
+	done          chan struct{}
+	mu            sync.Mutex
+	progress      sandrun.TransferProgress
+	sync          *sandrun.SyncResult
+	download      *sandrun.DownloadResult
+	err           error
 	// doneAt is when the transfer ended. finishTransfer sets it under mu
 	// before it closes done, so a waiter that sees done closed reads the
 	// time the result became ready, not the time the waiter woke.
@@ -105,17 +106,24 @@ func (t *transfer) onProgress(p sandrun.TransferProgress) {
 	t.mu.Unlock()
 }
 
-func (s *Server) startTransfer(kind string, run func(ctx context.Context, t *transfer)) (*transfer, error) {
+func (s *Server) startTransfer(kind, syncSessionID string, run func(ctx context.Context, t *transfer)) (*transfer, error) {
 	id, err := uuidv7.NewString()
 	if err != nil {
 		return nil, err
 	}
-	t := &transfer{id: id, kind: kind, done: make(chan struct{})}
+	t := &transfer{id: id, kind: kind, syncSessionID: syncSessionID, done: make(chan struct{})}
 	s.mu.Lock()
 	if s.closed || s.ctx.Err() != nil {
 		s.mu.Unlock()
 		// Shutdown cancels the context before it closes admission.
 		return nil, context.Canceled
+	}
+	if activeID := s.activeSyncs[syncSessionID]; activeID != "" {
+		s.mu.Unlock()
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("this MCP server is already syncing this dev session. Use transfer_status with transfer_id %s", activeID))
+	}
+	if syncSessionID != "" {
+		s.activeSyncs[syncSessionID] = id
 	}
 	s.transfers[id] = t
 	s.transferWorkers.Add(1)
@@ -136,6 +144,7 @@ func (s *Server) finishTransfer(t *transfer) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	delete(s.activeSyncs, t.syncSessionID)
 	if oldest := s.completeIDs[s.nextCompleteSlot]; oldest != "" {
 		delete(s.transfers, oldest)
 	}
@@ -225,7 +234,12 @@ func (s *Server) sync(ctx context.Context, _ *mcp.CallToolRequest, in syncArgs) 
 	}
 	wait = remainingWait(ctx, wait)
 	dir := syncpath.FromWorkDir(s.cfg.WorkDir, in.LocalPath)
-	t, err := s.startTransfer("sync", func(tctx context.Context, t *transfer) {
+	// The API accepts UUIDs in either case and validates malformed IDs.
+	var syncSessionID string
+	if sessionID, err := uuidv7.Parse(in.SessionID); err == nil {
+		syncSessionID = sessionID.String()
+	}
+	t, err := s.startTransfer("sync", syncSessionID, func(tctx context.Context, t *transfer) {
 		res, err := c.Sync(tctx, sandrun.SyncParams{OrganizationID: s.cfg.OrganizationID, DevSessionID: in.SessionID, LocalDir: dir, Force: in.Force, Progress: t.onProgress})
 		t.mu.Lock()
 		t.sync, t.err = res, err
@@ -257,7 +271,7 @@ func (s *Server) download(ctx context.Context, _ *mcp.CallToolRequest, in downlo
 	}
 	wait = remainingWait(ctx, wait)
 	local := syncpath.FromWorkDir(s.cfg.WorkDir, in.LocalPath)
-	t, err := s.startTransfer("download", func(tctx context.Context, t *transfer) {
+	t, err := s.startTransfer("download", "", func(tctx context.Context, t *transfer) {
 		res, err := c.Download(tctx, sandrun.DownloadParams{OrganizationID: s.cfg.OrganizationID, DevSessionID: in.SessionID, GuestPath: in.GuestPath, LocalPath: local, Progress: t.onProgress})
 		t.mu.Lock()
 		t.download, t.err = res, err

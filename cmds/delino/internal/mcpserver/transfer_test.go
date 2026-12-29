@@ -159,6 +159,11 @@ func TestSyncAndDownloadThroughTransferStatus(t *testing.T) {
 	if text, isErr := h.call("sync", map[string]any{"session_id": id}, nil); !isErr || !strings.HasPrefix(text, "failed_precondition") {
 		t.Fatalf("sync of a starting session = %q", text)
 	}
+	h.srv.SetSessionState(id, sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+	var recovered transferResult
+	if text, isErr := h.call("sync", map[string]any{"session_id": id}, &recovered); isErr || recovered.Sync == nil {
+		t.Fatalf("sync after a failed transfer = %q %+v, want a completed sync", text, recovered)
+	}
 }
 
 func TestAwaitTransferStopsOnServerCancellation(t *testing.T) {

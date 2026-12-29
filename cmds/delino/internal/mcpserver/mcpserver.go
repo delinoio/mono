@@ -71,6 +71,7 @@ type Server struct {
 	mu               sync.Mutex
 	closed           bool
 	transfers        map[string]*transfer
+	activeSyncs      map[string]string // dev session ID to running sync transfer ID
 	completeIDs      [transferHistoryLimit]string
 	nextCompleteSlot int
 }
@@ -87,7 +88,10 @@ func New(cfg Config) *Server {
 		cfg.drainTimeout = transferDrainTimeout
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Server{cfg: cfg, ctx: ctx, cancel: cancel, transfers: map[string]*transfer{}}
+	s := &Server{
+		cfg: cfg, ctx: ctx, cancel: cancel,
+		transfers: make(map[string]*transfer), activeSyncs: make(map[string]string),
+	}
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "sandrun", Title: "SandRun dev sessions", Version: cfg.Version}, &mcp.ServerOptions{
 		Instructions: "Dev sessions are Linux or macOS sandboxes on the team's SandRun device pool. " +
 			"Call list_profiles, create_session and wait_session until the state is RUNNING, then sync the local working tree, " +
