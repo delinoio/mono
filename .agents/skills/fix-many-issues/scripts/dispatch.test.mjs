@@ -42,8 +42,9 @@ async function setup(t) {
   return {
     dir,
     status: () => main(["status", dir]),
-    plan: (machines, candidates, maxStarts = 100) =>
-      send("plan", { machines, candidates, maxStarts }),
+    stats: () => main(["stats", dir]),
+    plan: (machines, candidates, maxStarts = 100, maxNewIssues) =>
+      send("plan", { machines, candidates, maxStarts, maxNewIssues }),
     record: ({ key, version, taskId }, state, fields) =>
       send("record", { key, version, taskId, state, ...fields }),
   };
@@ -166,7 +167,10 @@ test("waits keep disk only and repairs resume on the original thread ahead of ne
     record(resumed, "done", { taskId: running.taskId, note: "Old attempt" }),
     /Wrong task/,
   );
-  await record(resumed, "done", { note: "Merged and verified" });
+  await record(resumed, "done", {
+    note: "Merged and verified",
+    outcome: "merged",
+  });
   assert.equal((await status())[first.key].state, "done");
   assert.equal(
     (await plan(hosts, [issue("first"), issue("second")])).launch.length,
@@ -205,4 +209,240 @@ test("malformed input and another writer leave the ledger untouched", async (t) 
   mkdirSync(join(dir, "writing"));
   await assert.rejects(plan([host], []), /EEXIST/);
   assert.deepEqual(await status(), { [job.key]: job });
+});
+
+test("uncertain workers keep capacity until confirmed stopped", async (t) => {
+  const { plan, record } = await setup(t);
+  const hosts = [machine("a", 1, { diskGiB: 6 })];
+  const [job] = (await plan(hosts, [issue("first")])).launch;
+  const running = await record(job, "running", {
+    taskId: "task",
+    threadId: "thread",
+  });
+  const blocked = await record(running, "blocked", { note: "Disconnected" });
+  assert.equal((await plan(hosts, [issue("other")])).launch.length, 0);
+  await assert.rejects(
+    record(blocked, "transfer", { note: "Unreachable" }),
+    /transition/,
+  );
+  await assert.rejects(
+    record(blocked, "parked", { note: "Unreachable" }),
+    /stopped/,
+  );
+  const parked = await record(blocked, "parked", {
+    stopped: true,
+    note: "Exit confirmed",
+  });
+  assert.equal(
+    (await plan([machine("a", 1)], [issue("other")])).launch.length,
+    0,
+  );
+  const [other] = (await plan(hosts, [issue("other")])).launch;
+  assert.equal(other.key, "issue:other");
+  const ready = await record(parked, "ready", { note: "Access restored" });
+  const waiting = await record(ready, "waiting", {
+    note: "Checks restarted",
+    prs: [{ url: "pr", head: "sha" }],
+  });
+  const again = await record(waiting, "ready", { note: "Checks passed" });
+  await record(again, "done", {
+    note: "External merge verified",
+    outcome: "merged",
+  });
+  assert.equal((await plan(hosts, [])).remaining, 0);
+});
+
+test("transfer preserves PRs but needs a fresh compatible checkout and worker", async (t) => {
+  const { plan, record } = await setup(t);
+  const hosts = [machine("a", 1, { tags: ["native"] })];
+  const [job] = (await plan(hosts, [issue("first", 1, { tags: ["native"] })]))
+    .launch;
+  const ids = { taskId: "task", threadId: "thread" };
+  const running = await record(job, "running", ids);
+  const prs = [{ url: "pr", head: "sha" }];
+  const parked = await record(running, "parked", {
+    stopped: true,
+    note: "Exit confirmed",
+    prs,
+  });
+  const transfer = {
+    note: "Verified remote branch",
+    destination: "b",
+    revision: "sha",
+    recoverable: true,
+  };
+  await assert.rejects(
+    record(parked, "transfer", { ...transfer, recoverable: false }),
+    /checkpoint/,
+  );
+  await assert.rejects(
+    record(parked, "transfer", { ...transfer, destination: "a" }),
+    /destination/,
+  );
+  await record(parked, "transfer", transfer);
+  for (const host of [
+    machine("b", 1),
+    machine("b", 1, { tags: ["native"], diskGiB: 2 }),
+    machine("c", 1, { tags: ["native"] }),
+  ])
+    assert.equal((await plan([...hosts, host], [])).launch.length, 0);
+  const [next] = (await plan([machine("b", 1, { tags: ["native"] })], []))
+    .launch;
+  assert.equal(next.owner, "b");
+  assert.equal(next.threadId, undefined);
+  assert.deepEqual(next.prs, prs);
+  assert.equal(next.handoff.revision, "sha");
+  await assert.rejects(record(next, "running", ids), /new worker/);
+  await assert.rejects(
+    record(running, "done", { note: "Late result" }),
+    /stale/,
+  );
+  await record(next, "running", { taskId: "new", threadId: "another" });
+});
+
+test("only fresh, explicitly confirmed main CI recurrences reopen done jobs", async (t) => {
+  const { plan, record } = await setup(t);
+  const hosts = [machine("a", 2)];
+  const candidates = [{ kind: "ci", cause: "compiler", ...cost }, issue("one")];
+  const finish = async (job, id) => {
+    const running = await record(job, "running", { taskId: id, threadId: id });
+    return record(running, "done", { note: "Verified", outcome: "merged" });
+  };
+  const [ci, other] = (await plan(hosts, candidates)).launch;
+  const fixed = await finish(ci, "first");
+  const closed = await finish(other, "second");
+  const evidence = {
+    note: "Reproduced on main",
+    runUrl: "run",
+    revision: "new",
+  };
+  await assert.rejects(record(closed, "retry", evidence), /recurrence/);
+  await assert.rejects(
+    record(fixed, "retry", { note: "Old failure" }),
+    /recurrence/,
+  );
+  await record(fixed, "retry", evidence);
+  assert.equal((await plan(hosts, [])).launch.length, 0);
+  const [repair] = (await plan(hosts, candidates)).launch;
+  assert.equal(repair.threadId, undefined);
+  assert.equal(repair.key, ci.key);
+  assert.ok(repair.version > fixed.version);
+  const done = await finish(repair, "third");
+  await assert.rejects(record(done, "retry", evidence), /Already handled/);
+});
+
+test("merge-ready work leads repairs and a backlog limit only throttles new issues", async (t) => {
+  const { plan, record } = await setup(t);
+  const hosts = [machine("a", 6)];
+  const prs = [{ url: "pr", head: "revision" }];
+  const { launch } = await plan(hosts, [issue("a"), issue("b")]);
+  for (const job of launch) {
+    const running = await record(job, "running", {
+      taskId: job.key,
+      threadId: job.key,
+    });
+    const waiting = await record(running, "waiting", { note: "Checks", prs });
+    const mergeReady = job.key === "issue:b";
+    await assert.rejects(
+      record(waiting, "ready", { note: "Stale", mergeReady: true }),
+      /heads/,
+    );
+    await record(waiting, "ready", { note: "Rechecked", prs, mergeReady });
+  }
+  const candidates = [
+    issue("urgent", 1),
+    issue("lower"),
+    { kind: "ci", cause: "build", ...cost },
+  ];
+  await assert.rejects(plan(hosts, candidates, 6, -1), /limit/);
+  const first = await plan(hosts, candidates, 1, 0);
+  assert.equal(first.launch[0].key, "issue:b");
+  assert.equal(first.launch[0].mergeReady, undefined);
+  const next = await plan(hosts, candidates, 6, 0);
+  assert.deepEqual(
+    next.launch.map((job) => job.key),
+    ["issue:a", "ci:build"],
+  );
+  assert.equal(next.remaining, 2);
+  const limited = await plan(hosts, candidates, 6, 1);
+  assert.deepEqual(
+    limited.launch.map((job) => job.key),
+    ["issue:urgent"],
+  );
+  assert.equal(limited.remaining, 1);
+});
+
+test("stats separate merged throughput, waiting, releases and real retries", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const { plan, record, stats, status } = await setup(t);
+  const hosts = [machine("a", 2)];
+  assert.equal((await stats()).mergedPerHour, null);
+  const [job, other] = (await plan(hosts, [issue("one"), issue("two")])).launch;
+  const running = await record(job, "running", {
+    taskId: "first",
+    threadId: "worker",
+  });
+  const released = await record(other, "released", { note: "Lost claim" });
+  t.mock.timers.tick(600000);
+  const wait = {
+    note: "CI queued",
+    bottleneck: "ci",
+    prs: [{ url: "pr", head: "head" }],
+    retries: 2,
+  };
+  await assert.rejects(
+    record(running, "waiting", { ...wait, retries: -1 }),
+    /retry count/,
+  );
+  const waiting = await record(running, "waiting", wait);
+  await assert.rejects(record(running, "waiting", wait), /stale/);
+  t.mock.timers.tick(2400000);
+  await record(waiting, "ready", { note: "Passed" });
+  const [resume] = (await plan(hosts, [])).launch;
+  const resumed = await record(resume, "running", {
+    taskId: "second",
+    threadId: "worker",
+  });
+  t.mock.timers.tick(600000);
+  await assert.rejects(record(resumed, "done", { note: "Unknown" }), /outcome/);
+  await record(resumed, "done", { note: "Verified", outcome: "merged" });
+  t.mock.timers.tick(600000);
+  const snapshot = await status();
+  const report = await stats();
+  assert.deepEqual(await status(), snapshot);
+  assert.equal(report.partial, false);
+  assert.equal(report.mergedPerHour, 1);
+  assert.equal(report.retries, 2);
+  const [m] = report.machines;
+  assert.equal(m.successRate, 0.5);
+  assert.equal(m.runningMs, 1200000);
+  assert.equal(m.elapsedMs, 3600000);
+  assert.deepEqual(m.bottlenecks.ci, { count: 1, ms: 2400000 });
+  await record(released, "retry", { note: "Access restored" });
+  const [again] = (await plan([machine("b", 1)], [issue("two")])).launch;
+  const checked = await record(again, "running", {
+    taskId: "third",
+    threadId: "other",
+  });
+  await record(checked, "done", {
+    note: "Landed independently",
+    outcome: "already-fixed",
+  });
+  const final = await stats();
+  assert.equal(final.retries, 3);
+  assert.equal(final.merged, 1);
+  assert.equal(final.machines[1].successRate, 1);
+  assert.equal(final.machines[1].retries, 1);
+  assert.equal(final.machines[0].successRate, 0.5);
+});
+
+test("status ledgers from before metrics remain readable and flag missing history", async (t) => {
+  const { dir, stats } = await setup(t);
+  writeFileSync(
+    join(dir, "jobs.json"),
+    JSON.stringify({ "issue:old": { state: "done", version: 3 } }),
+  );
+  const report = await stats();
+  assert.equal(report.partial, true);
+  assert.equal(report.mergedPerHour, null);
 });
