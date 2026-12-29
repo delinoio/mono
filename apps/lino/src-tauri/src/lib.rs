@@ -13,6 +13,10 @@ mod desktop;
 #[cfg(any(target_os = "macos", windows))]
 pub use desktop::run;
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "desktop/service.rs"]
+mod ownsand_management;
+
 #[cfg(desktop)]
 mod files;
 #[cfg(desktop)]
