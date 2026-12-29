@@ -1073,3 +1073,102 @@ test("a fully held assignment cannot wake or transfer and reserves disk only", a
   assert.equal(report.machines[0].reserved.diskGiB, 3);
   assert.equal(report.states.held, 1);
 });
+
+function sample(at, fields = {}) {
+  return {
+    at,
+    cpu: 8,
+    idleFraction: 0.75,
+    freeGiB: 16,
+    diskGiB: 40,
+    ...fields,
+  };
+}
+
+test("sustained measurements expand placement, new probes reduce it, and a reused sample cannot refill twice", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000000 });
+  const { send, status } = await setup(t);
+  const host = machine("a", 8, { samples: [sample(999000)] });
+  const snapshot = {
+    machines: [host],
+    maxStarts: 8,
+    candidates: Array.from({ length: 8 }, (_, i) => issue(String(i))),
+  };
+  assert.equal((await send("next", snapshot)).launch.length, 1);
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  host.samples.push(sample(999500, { freeGiB: 8 }));
+  assert.equal((await send("next", snapshot)).launch.length, 3);
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  host.samples = [sample(999500), sample(999900, { idleFraction: 0 })];
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  assert.equal(Object.keys(await status()).length, 4);
+});
+
+test("review reservations, resource ceilings and idle reasons cover all eligible machines", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000000 });
+  const { send } = await setup(t);
+  const samples = [sample(999000), sample(999500)];
+  const host = machine("a", 4, {
+    samples,
+    reviews: [{ cpu: 2, memoryGiB: 2, diskGiB: 3 }],
+  });
+  const machines = [
+    host,
+    machine("b", 2, { samples: [sample(1)] }),
+    machine("c", 2, { idleReason: "Missing bot" }),
+    machine("d", 3, {
+      samples: [sample(999000), sample(999500, { diskGiB: 1 })],
+    }),
+  ];
+  const snapshot = {
+    machines,
+    maxStarts: 10,
+    candidates: [issue("one"), issue("two"), issue("three")],
+  };
+  const before = await send("capacity", snapshot);
+  assert.equal(before[0].reviews, 1);
+  assert.equal(before[0].available.cpu, 2);
+  assert.equal(before[1].idleReason, "stale probe");
+  assert.equal(before[2].idleReason, "Missing bot");
+  const { launch, idle } = await send("next", snapshot);
+  assert.deepEqual(
+    launch.map((job) => job.owner),
+    ["a", "a"],
+  );
+  assert.equal(idle.find((row) => row.id === "d").reason, "diskGiB");
+  const after = await send("capacity", snapshot);
+  assert.equal(after[0].implementations, 2);
+  assert.equal(after[0].available.cpu, 0);
+  machines.push(machine("new", 2, { samples }));
+  assert.equal((await send("next", snapshot)).launch[0].owner, "new");
+});
+
+test("measured free capacity accounts for running work once and guards invalid samples", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000000 });
+  const { send, plan, record } = await setup(t);
+  const host = machine("a", 4);
+  const [job] = (await plan([host], [issue("a")])).launch;
+  await record(job, "running", { taskId: "task", threadId: "thread" });
+  t.mock.timers.tick(10000);
+  host.samples = [
+    sample(1001000, { freeGiB: 2 }),
+    sample(1002000, { freeGiB: 2 }),
+  ];
+  const snapshot = {
+    machines: [host],
+    maxStarts: 3,
+    candidates: [issue("b"), issue("c")],
+  };
+  assert.equal((await send("next", snapshot)).launch.length, 1);
+  for (const samples of [
+    [sample(1002000, { freeGiB: -1 })],
+    [sample(1002000, { idleFraction: 1.1 })],
+    [sample(1002000), sample(1002000)],
+  ]) {
+    await assert.rejects(plan([{ ...host, samples }], []), /probe/);
+  }
+  await assert.rejects(
+    plan([{ ...host, reviews: [{ cpu: -1 }] }], []),
+    /budgets/,
+  );
+});

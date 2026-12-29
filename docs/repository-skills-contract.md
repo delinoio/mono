@@ -8,6 +8,8 @@ The [Fix Many Issues skill](../.agents/skills/fix-many-issues/SKILL.md) uses Sol
 
 The [dispatcher](../.agents/skills/fix-many-issues/references/dispatch.md) reserves launches before returning them. The coordinator records acknowledgements, completed tasks and wakes against an assignment version. Each completion uses the delivered report once and verifies the task identity and terminal state before releasing capacity. The dashboard shows ledger reservations and bottlenecks. Detailed records remain available for recovery.
 
+The coordinator verifies new machines as they connect. Placement respects per-machine resource ceilings, separate reviewer reservations and recent CPU, memory and disk samples. Sustained headroom permits additional work. Pressure limits new starts. The planner reports idle machines and their constraints.
+
 PR notifications refresh the affected PRs and dependent layers. The ledger tracks CI, Codex review, independent review, unresolved threads and mergeability per URL and head. A push invalidates prior observations. Recovery reconciles all open PRs. Merge and auto-merge decisions always require fresh checks on the current head.
 
 A human can hold an individual PR. The coordinator stops its work and watches, preserves the claim and disk reservation and reports the reason and resumption condition separately. Held PRs do not prevent completion of unrelated work. Resumption requires fresh checks and reviews.

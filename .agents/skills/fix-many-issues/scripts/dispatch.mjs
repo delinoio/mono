@@ -90,6 +90,7 @@ async function probe() {
   const disk = statfsSync(".");
   const gib = (bytes) => Math.floor(bytes / 2 ** 20) / 1024;
   return {
+    at: Date.now(),
     platform: platform(),
     arch: arch(),
     cpu: availableParallelism(),
@@ -165,6 +166,120 @@ function candidate(row) {
   return { ...cost, key: "issue:" + row.id, rank: row.priority || 5, time };
 }
 
+const probeLifetimeMs = 5 * 60 * 1000;
+
+function measuredBudget(sample, now) {
+  const { at, cpu, idleFraction, freeGiB, diskGiB } = sample;
+  check(
+    Number.isSafeInteger(at) &&
+      at > 0 &&
+      at <= now &&
+      Number.isSafeInteger(cpu) &&
+      cpu > 0 &&
+      (idleFraction === null ||
+        (Number.isFinite(idleFraction) &&
+          idleFraction >= 0 &&
+          idleFraction <= 1)) &&
+      [freeGiB, diskGiB].every((n) => Number.isFinite(n) && n >= 0),
+    "Invalid machine probe",
+  );
+  return {
+    slots: Infinity,
+    cpu: Math.round(cpu * idleFraction),
+    memoryGiB: freeGiB,
+    diskGiB,
+  };
+}
+
+function capacity(jobs, machines) {
+  const now = Date.now();
+  const seen = new Set();
+  return machines.map((m) => {
+    validateBudget(m, true);
+    check(
+      Array.isArray(m.profiles) &&
+        m.profiles.every((p) => text(p) && Object.hasOwn(providers, p)),
+      "Invalid machine model profiles",
+    );
+    check(!seen.has(m.id), "Duplicate environment");
+    seen.add(m.id);
+    const { slots, cpu, memoryGiB, diskGiB, reviews = [], samples = [] } = m;
+    check(Array.isArray(reviews), "Invalid reviewer reservations");
+    check(
+      Array.isArray(samples) &&
+        samples.length <= 2 &&
+        (samples.length !== 2 || samples[0].at < samples[1].at),
+      "Expected consecutive machine probes",
+    );
+    const available = { slots, cpu, memoryGiB, diskGiB };
+    const workers = Object.values(jobs).filter(
+      (job) => job.owner === m.id && !finished(job),
+    );
+    for (const worker of workers)
+      charge(available, worker, usesCompute(worker));
+    for (const review of reviews) {
+      validateBudget({ ...review, tags: [] }, false);
+      charge(available, review, true);
+    }
+    let idleReason = m.idleReason;
+    if (idleReason !== undefined)
+      check(text(idleReason), "Expected a machine exclusion reason");
+    const latest = samples.at(-1);
+    const readings = samples.map((sample) => measuredBudget(sample, now));
+    if (latest && now - latest.at > probeLifetimeMs)
+      idleReason ??= "stale probe";
+    if (latest?.idleFraction === null) idleReason ??= "unknown CPU load";
+    const sustained =
+      samples.length === 2 &&
+      now - samples[0].at <= probeLifetimeMs &&
+      samples[0].idleFraction !== null;
+    for (const [index, budget] of readings.entries()) {
+      if (!sustained && index === 0 && samples.length === 2) continue;
+      if (!sustained) budget.slots = 1;
+      // Free resources already reflect work running at measurement time.
+      // Charge launches that the sample could not have seen on every replan.
+      const at = samples[index].at;
+      for (const worker of workers) {
+        const since = worker.timeline?.at(-1)?.at;
+        if (
+          worker.state === "launching" ||
+          worker.state === "blocked" ||
+          since === undefined ||
+          since >= at
+        )
+          charge(budget, worker, usesCompute(worker));
+      }
+      for (const review of reviews)
+        if (!(
+          Number.isSafeInteger(review.startedAt) &&
+          review.startedAt > 0 &&
+          review.startedAt < at
+        ))
+          charge(budget, review, true);
+      for (const key of Object.keys(available))
+        available[key] = Math.min(available[key], budget[key]);
+    }
+    if (idleReason) available.slots = 0;
+    for (const key of Object.keys(available))
+      available[key] = Math.max(0, available[key]);
+    return {
+      id: m.id,
+      implementations: workers.filter(usesCompute).length,
+      reviews: reviews.length,
+      available,
+      idleReason,
+      ...(latest && {
+        load: {
+          at: latest.at,
+          idleFraction: latest.idleFraction,
+          freeGiB: latest.freeGiB,
+          diskGiB: latest.diskGiB,
+        },
+      }),
+    };
+  });
+}
+
 function plan(jobs, input) {
   const { machines, candidates, maxStarts, maxNewIssues = maxStarts } = input;
   const { maxProviderStarts = {} } = input;
@@ -196,26 +311,16 @@ function plan(jobs, input) {
     Number.isSafeInteger(maxStarts) && maxStarts >= 0,
     "Expected available agent slots",
   );
-  const pool = new Map();
-  for (const m of machines) {
-    validateBudget(m, true);
-    check(
-      Array.isArray(m.profiles) &&
-        m.profiles.every((p) => text(p) && Object.hasOwn(providers, p)),
-      "Invalid machine model profiles",
-    );
-    check(!pool.has(m.id), "Duplicate environment");
-    pool.set(m.id, { ...m });
-  }
+  const budgets = capacity(jobs, machines);
+  const pool = new Map(
+    machines.map((m, i) => [m.id, { ...m, ...budgets[i].available }]),
+  );
   const queue = new Map();
   for (const job of Object.values(jobs)) {
     for (const event of job.timeline ?? [])
       if (event.state === "launching") count(starts, event.profile);
     if (finished(job)) continue;
-    const machine = pool.get(job.owner);
-    const activeJob = usesCompute(job);
-    if (activeJob) count(active, job.profile);
-    if (machine) charge(machine, job, activeJob);
+    if (usesCompute(job)) count(active, job.profile);
     // Same-host continuations reuse disk. A transfer needs a second checkout.
     if (job.state === "transfer")
       queue.set(job.key, {
@@ -382,7 +487,38 @@ function plan(jobs, input) {
         : entry,
     );
   }
-  return { launch, deferred, remaining: ordered.length - launch.length };
+  const idle = [];
+  const launched = new Set(launch.map((job) => job.key));
+  const pending = ordered.filter((job) => !launched.has(job.key));
+  for (const { id, implementations, reviews, idleReason } of budgets) {
+    if (implementations || reviews || launch.some((job) => job.owner === id))
+      continue;
+    const m = pool.get(id);
+    const compatible = pending.filter(
+      (job) =>
+        (!job.owner || job.owner === id) &&
+        job.tags.every((tag) => m.tags.includes(tag)),
+    );
+    let reason = idleReason;
+    if (!reason) {
+      if (!pending.length) reason = "no queued work";
+      else if (launch.length >= maxStarts) reason = "start limit";
+      else if (!compatible.length) reason = "platform or owner";
+      else if (
+        compatible.every((job) => isNewIssue(job) && newIssues >= maxNewIssues)
+      )
+        reason = "new issue limit";
+      else if (!m.slots) reason = "slots";
+      else if (compatible.some((job) => fits(m, job)))
+        reason = "profile or provider limit";
+      else
+        reason =
+          resources.find((k) => compatible.every((job) => job[k] > m[k])) ??
+          "resources";
+    }
+    idle.push({ id, reason });
+  }
+  return { launch, deferred, remaining: ordered.length - launch.length, idle };
 }
 
 function assignment(jobs, key, version) {
@@ -643,7 +779,7 @@ function dashboard(jobs) {
 }
 
 function next(jobs, snapshot) {
-  const { launch, remaining } = plan(jobs, snapshot);
+  const { launch, remaining, idle } = plan(jobs, snapshot);
   return {
     launch: launch.map((job) => ({
       key: job.key,
@@ -657,6 +793,7 @@ function next(jobs, snapshot) {
       note: job.note,
     })),
     remaining,
+    idle,
   };
 }
 
@@ -845,13 +982,15 @@ export async function main(args) {
     return dir;
   }
   const usage =
-    "Expected probe, start, (status|stats|dashboard) RUN or pr RUN URL or (plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
+    "Expected probe, start, (status|stats|dashboard) RUN or pr RUN URL or (capacity|plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
   check(run, usage);
   const file = join(run, "jobs.json");
   if (command === "stats" && args.length === 2) return stats(read(file));
   if (command === "dashboard" && args.length === 2)
     return dashboard(read(file));
   if (command === "status" && args.length === 2) return read(file);
+  if (command === "capacity" && args.length === 3)
+    return capacity(read(file), read(input === "-" ? 0 : input).machines);
   if (command === "pr" && args.length === 3) {
     const { job, pr } = findPr(read(file), input);
     return {
