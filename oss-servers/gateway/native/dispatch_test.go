@@ -643,11 +643,11 @@ func TestGeminiUsageWhenClientCancelsAtUpstreamEOF(t *testing.T) {
 				}, nil
 			})}
 			res := Dispatch(ctx, httptest.NewRecorder(), r, q, Target{BaseURL: "https://provider.invalid", Client: client})
-			if res.Committed || res.Code != "cancelled" || res.Retryable || (res.GeminiJSONUsage != nil) != tc.complete {
+			if res.Committed || res.Code != "cancelled" || res.Retryable || (res.VerifiedGeminiUsage != nil) != tc.complete {
 				t.Fatalf("result = %+v, want cancelled delivery and complete usage %v", res, tc.complete)
 			}
-			if tc.complete && (res.GeminiJSONUsage.Input != 3 || res.GeminiJSONUsage.Output != 8) {
-				t.Fatalf("usage = %+v, want 3 input and 8 output tokens", res.GeminiJSONUsage)
+			if tc.complete && (res.VerifiedGeminiUsage.Input != 3 || res.VerifiedGeminiUsage.Output != 8) {
+				t.Fatalf("usage = %+v, want 3 input and 8 output tokens", res.VerifiedGeminiUsage)
 			}
 		})
 	}

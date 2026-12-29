@@ -86,9 +86,9 @@ type Result struct {
 	First  time.Duration
 	Body   []byte
 	Header http.Header
-	// GeminiJSONUsage confirms a complete, policy-approved upstream Gemini
-	// JSON stream, even if downstream delivery fails.
-	GeminiJSONUsage *metering.Usage
+	// VerifiedGeminiUsage is validated accounting for a complete, policy-
+	// approved Gemini JSON stream or an SSE stream whose delivery failed.
+	VerifiedGeminiUsage *metering.Usage
 	// FlushFailedAfterCompletion records a delivery failure after the
 	// upstream response finished and passed response filtering.
 	FlushFailedAfterCompletion bool
@@ -97,7 +97,7 @@ type Result struct {
 // UpstreamCompleted reports success for accounting and provider health. An
 // attempt can still carry a client delivery error.
 func (r Result) UpstreamCompleted() bool {
-	return r.GeminiJSONUsage != nil || r.FlushFailedAfterCompletion || r.Code == "" && !r.Uncertain && r.Status < 300
+	return r.VerifiedGeminiUsage != nil || r.FlushFailedAfterCompletion || r.Code == "" && !r.Uncertain && r.Status < 300
 }
 
 func Error(w http.ResponseWriter, r *http.Request, status int, code, requestID string, retryable bool) {
@@ -338,15 +338,15 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		res.FlushFailedAfterCompletion = true
 		return interrupted()
 	}
+	const maxResponse = 64 << 20
+	geminiStream := strings.HasSuffix(q.Operation, ":streamGenerateContent")
 	if framing == FramingBody {
-		const maxResponse = 64 << 20
 		body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 		if err != nil || len(body) > maxResponse {
 			return interrupted()
 		}
 		reset(0)
 		var geminiUsage *metering.Usage
-		geminiStream := strings.HasSuffix(q.Operation, ":streamGenerateContent")
 		if t.Mock == nil && geminiStream {
 			geminiUsage = geminiJSONStreamUsage(body, q.geminiCandidates)
 		}
@@ -372,7 +372,7 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 			return blocked()
 		}
 		res.Body = body
-		res.GeminiJSONUsage = geminiUsage
+		res.VerifiedGeminiUsage = geminiUsage
 		if written, err := send(body); err != nil {
 			if written && (!geminiStream || geminiUsage != nil) {
 				return flushFailure()
@@ -384,6 +384,23 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Split(splitEvent)
 	scanner.Buffer(nil, 8<<20)
+	// A flush can fail after an early usage report. Observe Gemini frames
+	// from the start so recovery can apply the same evidence as JSON arrays.
+	verifyRecovery := geminiStream && t.Mock == nil
+	var evidence *geminiStreamEvidence
+	if verifyRecovery && q.geminiCandidates >= 0 {
+		evidence = &geminiStreamEvidence{}
+	}
+	remainingEvidence := maxResponse
+	finishSSEFlushFailure := func() Result {
+		if verifyRecovery {
+			res.VerifiedGeminiUsage = evidence.finalUsage(q.geminiCandidates)
+			if res.VerifiedGeminiUsage == nil {
+				return interrupted()
+			}
+		}
+		return flushFailure()
+	}
 	var complete, flushFailed bool
 	for scanner.Scan() {
 		frame := scanner.Bytes()
@@ -397,6 +414,15 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 			// Return a safe envelope before commitment, or terminate afterwards.
 			res.Status, res.Code, res.Uncertain = 502, "upstream_failure", true
 			return res
+		}
+		if evidence != nil && len(payload) > 0 && !bytes.Equal(payload, []byte("[DONE]")) {
+			// Bound verification work and retained evidence by the same
+			// payload budget as the buffered JSON response.
+			remainingEvidence -= len(payload)
+			var event *geminiStreamFrame
+			if remainingEvidence < 0 || json.Unmarshal(payload, &event) != nil || !evidence.observe(event) {
+				evidence = nil
+			}
 		}
 		if len(payload) > 0 && !bytes.Equal(payload, []byte("[DONE]")) && !keepalive(payload) {
 			if res.First == 0 {
@@ -429,7 +455,7 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 			}
 		}
 	}
-	if scanner.Err() != nil || !complete || ctx.Err() != nil && !flushFailed {
+	if scanner.Err() != nil || !complete && !(flushFailed && verifyRecovery) || ctx.Err() != nil && !flushFailed {
 		return interrupted()
 	}
 	reset(0)
@@ -443,7 +469,7 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 				if !written {
 					return interrupted()
 				}
-				return flushFailure()
+				return finishSSEFlushFailure()
 			}
 		}
 	}
@@ -451,7 +477,7 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		return interrupted()
 	}
 	if flushFailed {
-		return flushFailure()
+		return finishSSEFlushFailure()
 	}
 	return res
 }

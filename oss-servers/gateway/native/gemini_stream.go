@@ -53,6 +53,16 @@ type geminiCandidateProgress struct {
 	finished bool
 }
 
+type geminiStreamEvidence struct {
+	frameNumber int
+	progress    map[int32]geminiCandidateProgress
+	counts      metering.GeminiUsageEvidence
+	summary     *metering.Usage
+	blocked     bool
+	hasOutput   bool
+	hasThoughts bool
+}
+
 func geminiReasonSet(raw json.RawMessage, unspecified string) bool {
 	var label string
 	if json.Unmarshal(raw, &label) == nil {
@@ -69,63 +79,78 @@ func geminiJSONStreamUsage(body []byte, requestedCandidates int32) *metering.Usa
 	if start, err := dec.Token(); err != nil || start != json.Delim('[') || requestedCandidates < 0 {
 		return nil
 	}
-	progress := make(map[int32]geminiCandidateProgress)
-	var evidence metering.GeminiUsageEvidence
-	var summary *metering.Usage
-	var blocked, hasOutput, hasThoughts bool
-	for frameNumber := 1; dec.More(); frameNumber++ {
+	var evidence geminiStreamEvidence
+	for dec.More() {
 		var frame *geminiStreamFrame
-		if err := dec.Decode(&frame); err != nil || frame == nil || frame.failed() {
+		if err := dec.Decode(&frame); err != nil || !evidence.observe(frame) {
 			return nil
-		}
-		if len(frame.Candidates) > 0 || frame.Feedback.BlockReason != nil {
-			// Require a summary on or after the last generation frame.
-			summary = nil
-		}
-		blocked = blocked || geminiReasonSet(frame.Feedback.BlockReason, "BLOCK_REASON_UNSPECIFIED")
-		for _, candidate := range frame.Candidates {
-			prior := progress[candidate.Index]
-			if candidate.Index < 0 || candidate.TokenCount < 0 || prior.frame == frameNumber {
-				return nil
-			}
-			progress[candidate.Index] = geminiCandidateProgress{
-				frame: frameNumber, tokens: max(prior.tokens, candidate.TokenCount),
-				finished: geminiReasonSet(candidate.FinishReason, "FINISH_REASON_UNSPECIFIED"),
-			}
-			for _, part := range candidate.Content.Parts {
-				hasOutput = hasOutput || !part.Thought && part.hasContent()
-				hasThoughts = hasThoughts || part.Thought
-			}
-		}
-		if frame.Usage != nil {
-			summary = evidence.Observe(frame.Usage, len(progress) > 0)
 		}
 	}
 	if end, err := dec.Token(); err != nil || end != json.Delim(']') {
 		return nil
 	}
-	if _, err := dec.Token(); err != io.EOF || summary == nil {
+	if _, err := dec.Token(); err != io.EOF {
 		return nil
 	}
-	if blocked {
+	return evidence.finalUsage(requestedCandidates)
+}
+
+func (e *geminiStreamEvidence) observe(frame *geminiStreamFrame) bool {
+	if frame == nil || frame.failed() {
+		return false
+	}
+	e.frameNumber++
+	if len(frame.Candidates) > 0 || frame.Feedback.BlockReason != nil {
+		// Require a summary on or after the last generation frame.
+		e.summary = nil
+	}
+	e.blocked = e.blocked || geminiReasonSet(frame.Feedback.BlockReason, "BLOCK_REASON_UNSPECIFIED")
+	if e.progress == nil && len(frame.Candidates) > 0 {
+		e.progress = make(map[int32]geminiCandidateProgress)
+	}
+	for _, candidate := range frame.Candidates {
+		prior := e.progress[candidate.Index]
+		if candidate.Index < 0 || candidate.TokenCount < 0 || prior.frame == e.frameNumber {
+			return false
+		}
+		e.progress[candidate.Index] = geminiCandidateProgress{
+			frame: e.frameNumber, tokens: max(prior.tokens, candidate.TokenCount),
+			finished: geminiReasonSet(candidate.FinishReason, "FINISH_REASON_UNSPECIFIED"),
+		}
+		for _, part := range candidate.Content.Parts {
+			e.hasOutput = e.hasOutput || !part.Thought && part.hasContent()
+			e.hasThoughts = e.hasThoughts || part.Thought
+		}
+	}
+	if frame.Usage != nil {
+		e.summary = e.counts.Observe(frame.Usage, len(e.progress) > 0)
+	}
+	return true
+}
+
+func (e *geminiStreamEvidence) finalUsage(requestedCandidates int32) *metering.Usage {
+	if e == nil || e.summary == nil || requestedCandidates < 0 {
+		return nil
+	}
+	if e.blocked {
 		// Prompt-level blocks finish the request without any candidates.
-		if len(progress) == 0 {
-			return summary
+		if len(e.progress) == 0 {
+			return e.summary
 		}
 		return nil
 	}
-	if len(progress) < max(1, int(requestedCandidates)) ||
-		hasOutput && summary.Output == summary.Reasoning || hasThoughts && summary.Reasoning == 0 {
+	if len(e.progress) < max(1, int(requestedCandidates)) ||
+		e.hasOutput && e.summary.Output == e.summary.Reasoning || e.hasThoughts && e.summary.Reasoning == 0 {
 		return nil
 	}
 	// Each candidate count covers that candidate alone. Check their
 	// combined lower bound against candidate output, excluding thoughts.
-	remaining := summary.Output - summary.Reasoning
-	for index, candidate := range progress {
-		if !candidate.finished || int(index) >= len(progress) || candidate.tokens > remaining {
+	remaining := e.summary.Output - e.summary.Reasoning
+	for index, candidate := range e.progress {
+		if !candidate.finished || int(index) >= len(e.progress) || candidate.tokens > remaining {
 			return nil
 		}
 		remaining -= candidate.tokens
 	}
-	return summary
+	return e.summary
 }

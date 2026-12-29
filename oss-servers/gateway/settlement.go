@@ -98,11 +98,9 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	geminiStream := strings.HasSuffix(retention.Path, ":streamGenerateContent")
 	sse := eventStream(result.Header)
 	if billable && batch == "" && usageMode != resources.UsageNone {
-		if geminiStream && !sse {
-			if result.GeminiJSONUsage != nil {
-				u, parsed = *result.GeminiJSONUsage, true
-			}
-		} else {
+		if result.VerifiedGeminiUsage != nil {
+			u, parsed = *result.VerifiedGeminiUsage, true
+		} else if !geminiStream || sse {
 			u, parsed = metering.Parse(result.Body)
 		}
 		if !uncertain && (usageMode == resources.UsageReportedOnly && !parsed || parsed && !s.Resources.ClaimUsage(resource, c.ResourceAccount())) {

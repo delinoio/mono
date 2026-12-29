@@ -47,6 +47,8 @@ func TestGeminiStreamMetering(t *testing.T) {
 	const path = "/v1beta/models/code:streamGenerateContent"
 	const firstEvent = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"part\"}]}}]}\n\n"
 	const finalEvent = "data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":8}}\n\n"
+	const provisionalEvent = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"part\"}]}}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":2}}\n\n"
+	const twoCandidatesEvent = "data: {\"candidates\":[{\"index\":0,\"content\":{\"parts\":[{\"text\":\"first\"}]}},{\"index\":1,\"content\":{\"parts\":[{\"text\":\"second\"}]}}]}\n\n"
 	const cumulative = `[
   {"candidates":[{"content":{"parts":[{"text":"part"}]}}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2}},
   {"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":50000}}
@@ -57,6 +59,7 @@ func TestGeminiStreamMetering(t *testing.T) {
 		candidates                     int
 		deliveryFailure                string
 		deliveredPrefix                string
+		idempotencyKey                 string
 		unary                          bool
 		flushAt                        int
 	}
@@ -67,7 +70,11 @@ func TestGeminiStreamMetering(t *testing.T) {
 		{name: "downstream flush error", body: cumulative, output: 50000, deliveryFailure: "uncertain"},
 		{name: "unary final flush error", unary: true, body: `{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`, output: 8, deliveryFailure: "uncertain"},
 		{name: "SSE final flush error", query: "?alt=sse", contentType: "text/event-stream", body: firstEvent + finalEvent, output: 8, deliveryFailure: "uncertain", flushAt: 2},
-		{name: "SSE first flush error", query: "?alt=sse", contentType: "text/event-stream", body: firstEvent + finalEvent, deliveredPrefix: firstEvent, output: 8, deliveryFailure: "uncertain"},
+		{name: "SSE first flush error", query: "?alt=sse", contentType: "text/event-stream", body: firstEvent + finalEvent, deliveredPrefix: firstEvent, output: 8, deliveryFailure: "uncertain", idempotencyKey: "verified-sse-flush"},
+		{name: "SSE flush with only provisional usage", query: "?alt=sse", contentType: "text/event-stream", body: provisionalEvent + "data: {\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[{\"text\":\"more\"}]}}]}\n\n", deliveredPrefix: provisionalEvent, output: -1, deliveryFailure: "uncertain"},
+		{name: "SSE flush with unfinished candidate", query: "?alt=sse", contentType: "text/event-stream", body: twoCandidatesEvent + finalEvent, deliveredPrefix: twoCandidatesEvent, candidates: 2, output: -1, deliveryFailure: "uncertain"},
+		{name: "SSE flush with unspecified finish", query: "?alt=sse", contentType: "text/event-stream", body: firstEvent + "data: {\"candidates\":[{\"finishReason\":\"FINISH_REASON_UNSPECIFIED\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":8}}\n\n", deliveredPrefix: firstEvent, output: -1, deliveryFailure: "uncertain"},
+		{name: "SSE flush with numeric finish", query: "?alt=sse", contentType: "text/event-stream", body: firstEvent + "data: {\"candidates\":[{\"finishReason\":1}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":8}}\n\n", deliveredPrefix: firstEvent, output: 8, deliveryFailure: "uncertain"},
 		{name: "numeric enum", query: "?$alt=json%3Benum-encoding%3Dint", body: `[{"candidates":[{"finishReason":1}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, output: 8},
 		{name: "usage after block", body: `[{"promptFeedback":{"blockReason":"SAFETY"}},{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":0}}]`, output: 0},
 		{name: "SSE", query: "?alt=sse", contentType: "text/event-stream", body: "data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":5}}\n\n", output: 5},
@@ -139,6 +146,8 @@ func TestGeminiStreamMetering(t *testing.T) {
 				return fmt.Errorf("%s: %w", in.action, err)
 			}
 		}
+		// Keep consecutive uncertain attempts from blocking later metering cases.
+		s.space(owner.Workspace).Config.Health.Failures = len(tests) + 1
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -153,6 +162,9 @@ func TestGeminiStreamMetering(t *testing.T) {
 		}
 		r := httptest.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(`{"contents":[{"parts":[{"text":"hello"}]}],"generationConfig":{`+config+`}}`))
 		r.Header.Set("X-Goog-Api-Key", token)
+		if tc.idempotencyKey != "" {
+			r.Header.Set("Idempotency-Key", tc.idempotencyKey)
+		}
 		w := httptest.NewRecorder()
 		var writer http.ResponseWriter = w
 		switch tc.deliveryFailure {
@@ -189,6 +201,14 @@ func TestGeminiStreamMetering(t *testing.T) {
 				t.Fatalf("upstream calls = %d, want 1", got)
 			}
 			id := w.Header().Get("X-Request-ID")
+			if tc.idempotencyKey != "" {
+				retry := tc
+				retry.deliveryFailure = ""
+				replayed := send(target+tc.query, retry)
+				if replayed.Code != http.StatusConflict || replayed.Header().Get("X-Request-ID") != id || upstreamCalls.Load() != before+1 {
+					t.Fatalf("retry returned %d, request %q and upstream call count %d", replayed.Code, replayed.Header().Get("X-Request-ID"), upstreamCalls.Load()-before)
+				}
+			}
 			unknown := tc.output < 0
 			if err := g.db.View(t.Context(), func(s *state) error {
 				tr := s.Requests[id]
@@ -198,8 +218,12 @@ func TestGeminiStreamMetering(t *testing.T) {
 				if tr == nil || !recorded || tr.Unsettled != unknown || active != unknown {
 					t.Fatalf("trace = %+v, usage = %+v, hold = %+v, want unsettled %v", tr, usage, hold, unknown)
 				}
-				if tc.deliveryFailure != "" && (tr.Status != "completed" || len(tr.Attempts) != 1 || tr.Attempts[0].Code != tc.deliveryFailure) {
-					t.Fatalf("request = %+v, want completed provider work and delivery failure %q", tr, tc.deliveryFailure)
+				status := "completed"
+				if unknown {
+					status = "uncertain"
+				}
+				if tc.deliveryFailure != "" && (tr.Status != status || len(tr.Attempts) != 1 || tr.Attempts[0].Code != tc.deliveryFailure) {
+					t.Fatalf("request = %+v, want %s provider work and delivery failure %q", tr, status, tc.deliveryFailure)
 				}
 				if unknown {
 					if !hold.Uncertain || hold.Candidate.Cost <= 0 || hold.Candidate.Tokens <= 0 || usage.Basis != metering.Unknown || usage.MicroUSD != 0 {
