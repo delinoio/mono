@@ -176,6 +176,7 @@ pub fn run() {
             app.manage(auth::Auth::new()?);
             app.manage(service::Management::default());
             tray(app.handle())?;
+            crate::main_window::create(app)?;
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -197,7 +198,9 @@ pub fn run() {
             lino_tray,
             service::ownsand
         ])
-        .build(tauri::generate_context!())
+        .build(crate::main_window::defer_creation(
+            tauri::generate_context!(),
+        ))
         .expect("cannot build Lino Desktop")
         .run(|_app, _event| {
             #[cfg(target_os = "macos")]

@@ -15,6 +15,8 @@ pub use desktop::run;
 
 #[cfg(desktop)]
 mod files;
+#[cfg(desktop)]
+mod main_window;
 
 #[cfg(any(mobile, target_os = "linux"))]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -25,6 +27,10 @@ pub fn run() {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
         .init();
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "linux")]
+    let context = main_window::defer_creation(context);
+
     let builder = tauri::Builder::default();
     #[cfg(mobile)]
     let builder = builder.runtime(tauri_runtime_wry::Wry::default());
@@ -40,6 +46,8 @@ pub fn run() {
         )
         .setup(|app| {
             app.manage(auth::Auth::new()?);
+            #[cfg(target_os = "linux")]
+            main_window::create(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -57,7 +65,7 @@ pub fn run() {
             #[cfg(target_os = "ios")]
             share::lino_finish_share
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("cannot build Lino");
     app.run(|_app, _event| {
         #[cfg(mobile)]
