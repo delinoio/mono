@@ -30,7 +30,7 @@ On human cancellation, first run `node "$helper" stop "$run"`. This permanently 
 
 ## Measure and budget
 
-Run `node .agents/skills/fix-many-issues/scripts/dispatch.mjs probe` on each authorized machine at startup and on capacity changes. On a link or pool change, immediately verify the newly allowed project's identity, access, platform and profiles, probe it and include it in the next refill. Reassess on completions, resource warnings and recovery. Never poll a worker. Reuse fresh measurements between events.
+Run `node .agents/skills/fix-many-issues/scripts/dispatch.mjs probe` on each authorized machine at startup and on capacity changes. A new link alone never expands the [authorized pool](../SKILL.md#machine-scope). When an explicitly authorized machine becomes available, verify its project identity, access, platform and profiles, probe it and include it in the next refill. Reassess on completions, resource warnings and recovery. Never poll a worker. Reuse fresh measurements between events.
 
 For each machine supply the following in the snapshot.
 
