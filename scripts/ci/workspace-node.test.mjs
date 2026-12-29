@@ -7,11 +7,16 @@ import test from "node:test";
 const root = new URL("../../", import.meta.url);
 const rootDev = "scripts/dev/start-dev.mjs";
 const entryPoints = [
+  "scripts/ci/change-coverage.mjs",
   "scripts/ci/comparison.mjs",
+  "scripts/ci/dependency-licenses.mjs",
   "scripts/ci/deploy-plan.mjs",
   "scripts/ci/format-changed.mjs",
   "scripts/ci/plan.mjs",
+  "scripts/ci/repository-rules.mjs",
   "scripts/dev/rspress-preview.mjs",
+  "scripts/dev/check-changed.mjs",
+  "scripts/dev/qa/run.mjs",
   rootDev,
   "scripts/dev/start-portless-proxy.mjs",
   "scripts/dev/with-infisical.mjs",
@@ -185,10 +190,15 @@ register(${JSON.stringify(hooksUrl)});
 Object.defineProperty(process.versions, "node", { value: "18.0.0" });`;
   const preloadUrl = `data:text/javascript,${encodeURIComponent(preload)}`;
   for (const entry of [
+    "scripts/ci/change-coverage.mjs",
+    "scripts/ci/dependency-licenses.mjs",
     "scripts/ci/format-changed.mjs",
     "scripts/ci/comparison.mjs",
     "scripts/ci/plan.mjs",
     "scripts/ci/imported-skills.mjs",
+    "scripts/ci/repository-rules.mjs",
+    "scripts/dev/check-changed.mjs",
+    "scripts/dev/qa/run.mjs",
     "scripts/dev/with-infisical.mjs",
   ]) {
     const result = runCli(["--import", preloadUrl, entry, "--help"]);

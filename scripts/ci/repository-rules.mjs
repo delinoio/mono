@@ -20,7 +20,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join, normalize, posix, resolve, sep } from "node:path";
-import { parseArgs } from "node:util";
+import * as nodeUtil from "node:util";
 import {
   check as checkNativeVersionFiles,
   NativeVersionError,
@@ -1640,7 +1640,7 @@ export function main(
   argv,
   { stdout = process.stdout, stderr = process.stderr } = {},
 ) {
-  const { values } = parseArgs({
+  const { values } = nodeUtil.parseArgs({
     args: argv,
     options: { root: { type: "string" }, untracked: { type: "boolean" } },
   });

@@ -23,7 +23,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, relative, sep } from "node:path";
-import { parseArgs } from "node:util";
+import * as nodeUtil from "node:util";
 import { splitBatches } from "../ci/format-changed.mjs";
 import {
   isE2eInput,
@@ -517,7 +517,7 @@ function runStep(step, command, { root, head, stdout }) {
 }
 
 export function main(argv, { stdout = process.stdout } = {}) {
-  const { values } = parseArgs({
+  const { values } = nodeUtil.parseArgs({
     args: argv,
     options: {
       base: { type: "string" },
