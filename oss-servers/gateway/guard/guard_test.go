@@ -167,6 +167,41 @@ func TestFragmentedCall(t *testing.T) {
 	}
 }
 
+func TestGuardedEventStreamFraming(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		frames []string
+		err    error
+	}{
+		{"single-line JSON", []string{"{\"candidates\":[]}\n\n"}, ErrPayload},
+		{"multi-line JSON", []string{"{\n", "  \"candidates\": []\n", "}\n\n"}, ErrPayload},
+		{"unknown field without data", []string{": keepalive\n\n", "extension: value\n\n"}, ErrPayload},
+		{"metadata only", []string{"\uFEFF: keepalive\r\n\r\n", "event: update\r\nid: 1\r\nretry: 1000\r\n\r\n"}, nil},
+		{"data and metadata", []string{": keepalive\n\n", "event: update\ndata: {}\n\n", "data: [DONE]\n\n"}, nil},
+		{"terminal data and unknown fields", []string{"extension: first\n\n", "data: [DONE]\n\n", "extension: last\n\n"}, nil},
+		{"empty data and unknown field", []string{"extension: value\n\ndata\n\n"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream := NewStream(denied)
+			for _, frame := range tc.frames {
+				if out, _, err := stream.Push([]byte(frame)); out != nil || err != nil {
+					t.Fatalf("Push released %q with error %v", out, err)
+				}
+			}
+			out, _, err := stream.Finish()
+			if tc.err != nil {
+				if out != nil || err != tc.err {
+					t.Fatalf("Finish returned %q with error %v, want nil and %v", out, err, tc.err)
+				}
+				return
+			}
+			if want := strings.Join(tc.frames, ""); err != nil || string(out) != want {
+				t.Fatalf("Finish returned %q with error %v, want %q", out, err, want)
+			}
+		})
+	}
+}
+
 func TestStreamingContent(t *testing.T) {
 	for _, fragments := range [][2]string{
 		{`{"choices":[{"delta":{"content":"restric"}}]}`, `{"choices":[{"delta":{"content":"ted"}}]}`},
