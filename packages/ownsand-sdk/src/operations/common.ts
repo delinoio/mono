@@ -2,6 +2,7 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
   classifyFailure,
+  DataPathError,
   FailureClass,
   MissingSandboxError,
   retryAfterMs,
@@ -15,6 +16,23 @@ import type { OperationContext } from "../relay/context.ts";
 import { Timing } from "../relay/context.ts";
 import type { RecoveryWindow } from "../relay/recovery.ts";
 import { linkedController } from "../relay/stream.ts";
+
+const MAX_CHUNK_END = 2n ** 63n - 1n;
+
+/** Checks a received chunk's byte range before the SDK uses its offset. */
+export function checkedChunkEnd(
+  offset: bigint,
+  length: number,
+  operation: "exec output" | "file read",
+): bigint {
+  const end = offset + BigInt(length);
+  if (offset < 0n || end > MAX_CHUNK_END) {
+    throw new DataPathError(`${operation} chunk has an invalid byte range`, {
+      code: Code.DataLoss,
+    });
+  }
+  return end;
+}
 
 /**
  * Settles with `promise`, or rejects with the signal's reason as soon as the

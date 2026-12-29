@@ -38,13 +38,20 @@ import {
   type ReadFileRequest,
   ReadFileRequestSchema,
 } from "@delino/ownsand-protos/v1/data_frame_pb";
-import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
+import {
+  ReadFileResponseSchema,
+  RelayService,
+} from "@delino/ownsand-protos/v1/relay_pb";
 import {
   type DeleteSandboxResponse,
   DeleteSandboxResponseSchema,
   SandboxService,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
-import { ExecEventType, ExecResultKind } from "./operations/exec.ts";
+import {
+  ExecEventType,
+  ExecResultKind,
+  type ExecStreamEvent,
+} from "./operations/exec.ts";
 import {
   PeerSession,
   PeerUnavailableError,
@@ -179,6 +186,173 @@ function execEvent(
     payload: { case: "execEvent", value: { event } },
   });
 }
+
+describe.each([
+  ["relay", DataPathTransport.RELAY],
+  ["automatic peer", undefined],
+] as const)("response chunk offsets over %s", (_mode, transport) => {
+  const maxOffset = 2n ** 63n - 1n;
+  const execId = "0192f4b6-8000-7000-8000-000000000001";
+
+  function outputStream(
+    rpc: "Exec" | "AttachExec",
+    chunk: ReturnType<typeof ev.stdout>,
+  ) {
+    const events = [ev.accepted(), ev.started(), chunk, ev.exited(0)];
+    const fixture = p2pSetup(
+      (frame, peer) => {
+        for (const event of events) execEvent(peer, frame.streamId, event);
+      },
+      transport === undefined ? {} : { transport },
+    );
+    fixture.h.api.stream(RelayService, rpc, function* () {
+      yield* events.map(rpc === "Exec" ? execMsg : attachMsg);
+    });
+    return fixture;
+  }
+
+  test.each([
+    ["Exec", "stdout", -10n],
+    ["Exec", "stderr", -2n],
+    ["Exec", "stdout", maxOffset - 1n],
+    ["AttachExec", "stderr", -10n],
+    ["AttachExec", "stdout", -2n],
+    ["AttachExec", "stderr", maxOffset - 1n],
+  ] as const)("%s rejects a %s chunk at %s", async (rpc, stream, offset) => {
+    const { h, rtc } = outputStream(rpc, {
+      case: stream,
+      value: { offset, data: new TextEncoder().encode("abcde") },
+    });
+    const sandbox = h.client.sandbox(SANDBOX);
+    const handle =
+      rpc === "Exec"
+        ? sandbox.exec({ command: ["x"] })
+        : sandbox.attachExec(execId);
+    const seen: ExecEventType[] = [];
+    const failure = await h.clock
+      .run(
+        (async () => {
+          for await (const event of handle) seen.push(event.type);
+        })(),
+      )
+      .catch((error: unknown) => error);
+
+    expect(seen.filter((type) => type !== ExecEventType.Started)).toEqual([]);
+    expect(failure).toBeInstanceOf(DataPathError);
+    expect(failure).toMatchObject({ code: Code.DataLoss });
+    await expect(handle.wait()).rejects.toBe(failure);
+    const methods = h.api.calls.map((call) => call.method);
+    expect(methods).toEqual(
+      transport === undefined
+        ? ["GetIceServers", "OpenSession"]
+        : ["AuthorizeRelay", rpc],
+    );
+    expect(rtc.frames.map((frame) => frame.kind)).toEqual(
+      transport === undefined
+        ? [
+            rpc === "Exec"
+              ? DataFrameKind.EXEC_REQUEST
+              : DataFrameKind.EXEC_ATTACH_REQUEST,
+          ]
+        : [],
+    );
+  });
+
+  test("AttachExec trims an overlapping chunk ending at the signed limit", async () => {
+    const { h } = outputStream("AttachExec", {
+      case: "stdout",
+      value: {
+        offset: maxOffset - 5n,
+        data: new TextEncoder().encode("abcde"),
+      },
+    });
+    const handle = h.client.sandbox(SANDBOX).attachExec(execId, {
+      stdoutOffset: maxOffset - 3n,
+    });
+    const seen: ExecStreamEvent[] = [];
+    await h.clock.run(
+      (async () => {
+        for await (const event of handle) seen.push(event);
+      })(),
+    );
+    expect(seen.filter((event) => event.type === ExecEventType.Stdout)).toEqual(
+      [
+        {
+          type: ExecEventType.Stdout,
+          offset: maxOffset - 3n,
+          data: new TextEncoder().encode("cde"),
+        },
+      ],
+    );
+    expect(await handle.wait()).toMatchObject({
+      kind: ExecResultKind.Exited,
+      complete: true,
+    });
+  });
+
+  test.each([
+    ["readFile", -5n],
+    ["readFile", maxOffset - 1n],
+    ["readFileBytes", -5n],
+    ["readFileBytes", maxOffset - 1n],
+  ] as const)("%s rejects a chunk at %s", async (method, offset) => {
+    const events = [
+      create(FileReadEventSchema, { event: { case: "accepted", value: {} } }),
+      create(FileReadEventSchema, {
+        event: {
+          case: "chunk",
+          value: { offset, data: new Uint8Array(20).fill(65) },
+        },
+      }),
+      create(FileReadEventSchema, {
+        event: { case: "end", value: { sizeBytes: 15n } },
+      }),
+    ];
+    const { h, rtc } = p2pSetup(
+      (frame, peer) => {
+        for (const event of events) {
+          peer.send({
+            streamId: frame.streamId,
+            sandboxId: SANDBOX,
+            kind: DataFrameKind.FILE_READ_EVENT,
+            payload: { case: "fileReadEvent", value: event },
+          });
+        }
+      },
+      transport === undefined ? {} : { transport },
+    );
+    h.api.stream(RelayService, "ReadFile", function* () {
+      for (const event of events)
+        yield create(ReadFileResponseSchema, { event });
+    });
+    const sandbox = h.client.sandbox(SANDBOX);
+    const seen: Uint8Array[] = [];
+    const read =
+      method === "readFileBytes"
+        ? sandbox.readFileBytes("/f")
+        : (async () => {
+            for await (const chunk of sandbox.readFile("/f")) seen.push(chunk);
+          })();
+    const failure = await h.clock
+      .run<void | Uint8Array>(read)
+      .catch((error: unknown) => error);
+
+    expect(seen).toEqual([]);
+    expect(failure).toBeInstanceOf(DataPathError);
+    expect(failure).toMatchObject({
+      code: Code.DataLoss,
+      message: "file read chunk has an invalid byte range",
+    });
+    expect(h.api.calls.map((call) => call.method)).toEqual(
+      transport === undefined
+        ? ["GetIceServers", "OpenSession"]
+        : ["AuthorizeRelay", "ReadFile"],
+    );
+    expect(rtc.frames.map((frame) => frame.kind)).toEqual(
+      transport === undefined ? [DataFrameKind.FILE_READ_REQUEST] : [],
+    );
+  });
+});
 
 describe("peer-to-peer data path", () => {
   describe.each([DataPathTransport.RELAY, DataPathTransport.PEER_TO_PEER])(
