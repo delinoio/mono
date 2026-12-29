@@ -359,7 +359,7 @@ func payload(body []byte, kind payloadKind, policies []Policy) ([]byte, []Event,
 	}
 	if value, ok := obj.(string); ok {
 		obj, err = g.filter(value, false)
-	} else if frames, ok := obj.([]any); ok && kind == responsePayload && len(g.rules) > 0 {
+	} else if frames, ok := obj.([]any); ok && kind == responsePayload {
 		err = g.walkGeminiStreamArray(frames)
 	} else {
 		err = g.walk(obj)

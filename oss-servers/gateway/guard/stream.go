@@ -163,7 +163,7 @@ func (g *inspector) walkGeminiStreamArray(frames []any) error {
 	parts := fragments{fields: make(map[string][]field)}
 	for _, frame := range frames {
 		if obj, ok := frame.(map[string]any); ok {
-			if err := parts.addGemini(obj, true); err != nil {
+			if err := parts.addGemini(obj, len(g.rules) > 0); err != nil {
 				return err
 			}
 		}

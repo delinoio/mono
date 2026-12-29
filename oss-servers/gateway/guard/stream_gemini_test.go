@@ -71,6 +71,18 @@ func TestGeminiStreamArrayToolAndAudio(t *testing.T) {
 	}
 }
 
+func TestGeminiStreamToolOnlyIndex(t *testing.T) {
+	for _, index := range []string{`"1"`, "-1", "1.5", "2147483648"} {
+		chunk := `{"candidates":[{"index":` + index + `,"content":{"parts":[{"text":"hello"}]}}]}`
+		for _, body := range []string{"[" + chunk + "]", "data: " + chunk + "\n\n"} {
+			out, events, err := Response([]byte(body), denied)
+			if out != nil || len(events) != 0 || err != ErrPayload {
+				t.Errorf("tool-only policy for %s: output %s, events %v, error %v", body, out, events, err)
+			}
+		}
+	}
+}
+
 func TestGeminiStreamContentRules(t *testing.T) {
 	const (
 		first  = `{"candidates":[{"content":{"parts":[{"text":"Consider ","thought":true},{"text":"Answer test@exa"}]}}]}`
