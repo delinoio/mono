@@ -94,8 +94,8 @@ type state struct {
 	// Responses holds deferred usage by proxy response ID until settlement.
 	Responses map[string]metering.Record `json:",omitempty"`
 	// Attribution keeps, for each dispatched request that has not settled, the
-	// facts that usage.reconcile needs to rebuild its usage record after a
-	// crash. It is not part of the trace, which management replies return.
+	// facts needed to recover the dispatch or rebuild its reconciled usage
+	// record after a crash. It stays private to the installation state.
 	Attribution map[string]attribution `json:",omitempty"`
 	// Refusals holds the totals of refused management calls by action and outcome.
 	Refusals map[string]map[string]refusalCount `json:",omitempty"`
@@ -121,6 +121,8 @@ type attribution struct {
 	Customer string
 	Tags     map[string]string
 	Price    metering.Price
+	// A lost retrieval or cancellation cannot create a separate charge.
+	ResponseReport bool `json:",omitempty"`
 }
 type attempt struct {
 	Provider, Key, Model, Reason, Code, Next string

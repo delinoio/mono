@@ -313,7 +313,9 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 		if s.Attribution == nil {
 			s.Attribution = map[string]attribution{}
 		}
-		s.Attribution[op.id] = attributionOf(op.tags, dec.Prices[d.index])
+		attributed := attributionOf(op.tags, dec.Prices[d.index])
+		attributed.ResponseReport = d.resource.ReportsResponseUsage()
+		s.Attribution[op.id] = attributed
 		return nil
 	})
 	return d, err

@@ -242,6 +242,23 @@ func TestResponsesMultilineStreamData(t *testing.T) {
 	}
 }
 
+func TestBackgroundResponseStreamKeepsOneHandle(t *testing.T) {
+	const first = "data: {\"type\":\"response.created\",\"response\":{\"id\":\"first\"}}\n\n"
+	const second = "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"second\"}}\n\n"
+	for _, prefix := range []string{"", first} {
+		var s State
+		q := prepare(t, &s, alice, "POST", "/v1/responses", `{"background":true,"stream":true}`)
+		if prefix == "" {
+			if _, err := s.Response(alice, &q, "provider", []byte(first), now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := s.Response(alice, &q, "provider", []byte(prefix+second), now); err != ErrUnavailable || len(s.Records) != 1 {
+			t.Errorf("a second handle was accepted in one background create: %v, %d handles", err, len(s.Records))
+		}
+	}
+}
+
 func TestVideo(t *testing.T) {
 	var s State
 	id := create(t, &s, alice, Video, "a", "job")

@@ -519,7 +519,13 @@ func (q Request) ResponseID() string {
 	return q.createdID
 }
 
-// CreatesDeferredResponse reports whether a unary creation is for background work.
+// ReportsResponseUsage identifies a retrieval or cancellation that can report
+// usage for a stored response.
+func (q Request) ReportsResponseUsage() bool {
+	return q.kind == Response && q.UsageMode() == UsageReportedOnly
+}
+
+// CreatesDeferredResponse reports whether a creation is for background work.
 func (q Request) CreatesDeferredResponse() bool { return q.deferred }
 
 // ClaimUsage assigns billing for a response or video to one request. Call

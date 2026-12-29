@@ -309,6 +309,11 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	}
 	routes, choices, denied := s.planRoutes(ws, sp, a, access, q.Operation, now)
 	d.Choices = choices
+	// Prepare has already authenticated the response handle and fixed its
+	// account. A report can only settle an existing create's reservation.
+	responseReport := account != "" && s.Responses[q.ResourceID].Workspace == ws &&
+		(q.Method == http.MethodGet && q.Operation == "/v1/responses/{id}" ||
+			q.Method == http.MethodPost && q.Operation == "/v1/responses/{id}/cancel")
 	admission := func(c routing.Candidate, quote metering.Quote) ledger.Candidate {
 		limits := append(slices.Clone(scopes), ledger.Scope{ID: ws + "/provider/" + c.Provider, Limits: cfg.Providers[c.Provider].Limits})
 		if c.Key != "" {
@@ -318,7 +323,7 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		for _, scope := range limits[len(scopes):] {
 			upstream = append(upstream, scope.ID)
 		}
-		return ledger.Candidate{Account: c.Account, Scopes: limits, Upstream: upstream, Cost: quote.Expected, Tokens: quote.Tokens(), UnknownPrice: !quote.Known}
+		return ledger.Candidate{Account: c.Account, Scopes: limits, Upstream: upstream, Cost: quote.Expected, Tokens: quote.Tokens(), UnknownPrice: !quote.Known, ReportOnly: responseReport}
 	}
 	// refusals asks the ledger with the same limits as the admission.
 	refusals := func(candidates ...ledger.Candidate) []error {
@@ -344,6 +349,8 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		}
 		var quote metering.Quote
 		switch {
+		case responseReport:
+			quote = metering.Quote{Known: true}
 		case q.Workload != nil:
 			// A pool can offer the file's model under another upstream name,
 			// which the provider of the file would not run.

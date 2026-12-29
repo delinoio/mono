@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"bytes"
 	"log/slog"
 	"time"
 
@@ -18,14 +19,21 @@ func (s *state) deferResponseUsage(t *trace, d *dispatch, body []byte) error {
 	if t.Mock || a.Price.Free {
 		return nil
 	}
-	if _, reported := metering.Parse(body); reported || !s.Resources.ClaimUsage(d.resource, d.candidate.ResourceAccount()) {
+	if !s.Resources.ClaimUsage(d.resource, d.candidate.ResourceAccount()) {
 		return nil
-	}
-	if err := s.Ledger.Uncertain(t.ID); err != nil {
-		return err
 	}
 	rec := requestUsage(s, t, d.access, d.candidate, a)
 	rec.Usage, rec.Estimated = d.decision.Quotes[d.index].Usage, true
+	if bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
+		// Unary responses can report usage before the handle is sent. An
+		// open stream still holds its concurrency until the attempt ends.
+		if err := s.Ledger.Uncertain(t.ID); err != nil {
+			return err
+		}
+		if usage, ok := metering.Parse(body); ok {
+			rec = responseUsageReport(id, rec, usage, body)
+		}
+	}
 	if s.Responses == nil {
 		s.Responses = map[string]metering.Record{}
 	}
@@ -34,19 +42,28 @@ func (s *state) deferResponseUsage(t *trace, d *dispatch, body []byte) error {
 	return nil
 }
 
-// reportResponseUsage uses the first report that can settle the original hold.
-// If the create handler is still finishing, leave the report for that handler.
-func (g *gateway) reportResponseUsage(s *state, id string, rec metering.Record, usage metering.Usage, now time.Time) error {
-	if rec.Estimated {
-		rec.Usage = withEstimatedMedia(usage, rec.Usage)
-		if _, known := metering.Cost(rec.Usage, rec.Price); !known {
-			slog.Warn("response usage cannot be priced; reconcile the request", "request_id", rec.ID, "response_id", id)
-			return nil
-		}
-		rec.Estimated = false
+// responseUsageReport keeps the first report that can settle the original hold.
+func responseUsageReport(id string, rec metering.Record, usage metering.Usage, body []byte) metering.Record {
+	if !rec.Estimated {
+		return rec
 	}
-	if t := s.Requests[rec.ID]; t != nil && t.Status == "running" {
-		s.Responses[id] = rec
+	if usage.ChargeUSD == "" && !metering.CoversResponseMedia(body, rec.Usage, rec.Price) {
+		slog.Warn("response usage omits billable media; reconcile the request", "request_id", rec.ID, "response_id", id)
+		return rec
+	}
+	if _, known := metering.Cost(usage, rec.Price); !known {
+		slog.Warn("response usage cannot be priced; reconcile the request", "request_id", rec.ID, "response_id", id)
+		return rec
+	}
+	rec.Usage, rec.Estimated = usage, false
+	return rec
+}
+
+// settleReportedResponse waits until the create has ended. Keep reports that
+// arrive earlier so that either the create handler or deadline recovery can
+// apply them in the same transaction that closes the hold.
+func (g *gateway) settleReportedResponse(s *state, id string, rec metering.Record, now time.Time) error {
+	if rec.Estimated {
 		return nil
 	}
 	t := s.reconcilableRequest(rec.Workspace, rec.ID)
@@ -60,10 +77,10 @@ func (g *gateway) reportResponseUsage(s *state, id string, rec metering.Record, 
 		return err
 	}
 	delete(s.Responses, id)
+	if err := s.Privacy.Recover(t.Workspace, t.ID, true, g.idempotencyTTL, now); err != nil {
+		return err
+	}
 	if t.Status == "uncertain" {
-		if err := s.Privacy.Recover(t.Workspace, t.ID, true, g.idempotencyTTL, now); err != nil {
-			return err
-		}
 		t.Status = "reconciled"
 	}
 	slog.Info("response usage settled", "request_id", rec.ID, "response_id", id)

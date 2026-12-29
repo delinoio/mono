@@ -4,6 +4,7 @@ package resources
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -158,6 +159,10 @@ func videoLinks(data map[string]any, base, id string) error {
 func (s *stateRewriter) item(g Grant, q Request, account string, data map[string]any, now time.Time) error {
 	upstream, _ := data["id"].(string)
 	create := q.id == "" && q.method == http.MethodPost
+	if id := cmp.Or(s.createdID, q.createdID); create && q.background && id != "" && s.Records[id].Upstream != upstream {
+		// A background create binds one response handle to its reservation.
+		return ErrUnavailable
+	}
 	id, err := s.proxy(g, account, q.kind, upstream, create, now)
 	if err != nil {
 		return err
@@ -386,6 +391,7 @@ func (s *State) Response(g Grant, q *Request, account string, body []byte, now t
 	}
 	if err == nil && rewriter.createdID != "" {
 		q.createdID = rewriter.createdID
+		q.deferred = q.deferred || q.background
 	}
 	return rewritten, err
 }

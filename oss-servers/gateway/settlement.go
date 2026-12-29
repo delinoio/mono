@@ -81,13 +81,14 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 		}
 	}
 	// A response withheld by a guardrail may already have incurred a charge.
-	// Keep the hold until the operator verifies the outcome.
-	uncertain := result.Uncertain || failed && (result.Committed && !result.ClientRejected || result.Code == "policy_denied")
+	// A Responses read or cancellation incurs no new charge unless it
+	// successfully delivers a usage report for a legacy resource.
+	responseID, usageMode := resource.ResponseID(), resource.UsageMode()
+	uncertain := !resource.ReportsResponseUsage() && (result.Uncertain || failed && (result.Committed && !result.ClientRejected || result.Code == "policy_denied"))
 	if uncertain {
 		t.Status = "uncertain"
 		t.Unsettled = true
 	}
-	usageMode := resource.UsageMode()
 	billable := !t.Mock && (uncertain || !failed && usageMode != resources.UsageNone)
 	var batch string
 	if billable && resource.CreatesBatch() {
@@ -95,23 +96,20 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	}
 	var u metering.Usage
 	var parsed bool
-	responseID := resource.ResponseID()
 	pending, deferred := s.Responses[responseID]
 	awaitingResponse := deferred && pending.ID == id
 	if billable && batch == "" && usageMode != resources.UsageNone {
 		u, parsed = metering.Parse(result.Body)
 		if !uncertain {
 			switch {
-			case awaitingResponse:
-				if !pending.Estimated {
-					u, parsed = pending.Usage, true
-					awaitingResponse = false
-					delete(s.Responses, responseID)
-				}
 			case deferred:
 				if parsed {
-					if err := g.reportResponseUsage(s, responseID, pending, u, now); err != nil {
-						return err
+					pending = responseUsageReport(responseID, pending, u, result.Body)
+					s.Responses[responseID] = pending
+					if !awaitingResponse {
+						if err := g.settleReportedResponse(s, responseID, pending, now); err != nil {
+							return err
+						}
 					}
 				}
 				billable = false
@@ -179,8 +177,13 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	} else if err := g.debit(s, t, rec, billable, now); err != nil {
 		return err
 	}
-	if err := finishRetention(s, t, retention, result, resource, failed, uncertain, now); err != nil {
+	if err := finishRetention(s, t, retention, result, resource, failed, uncertain || awaitingResponse, now); err != nil {
 		return err
+	}
+	if awaitingResponse {
+		if err := g.settleReportedResponse(s, responseID, pending, now); err != nil {
+			return err
+		}
 	}
 
 	outcome := providerOutcome(result)

@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestBackgroundResponseRecovery(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"interrupted read", "lost read", "idempotency", "zero media", "omitted media", "lost create", "over budget", "interrupted stream", "completed stream", "usage on create"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			g, owner, token := operationTestDB(t)
+			g.requestTTL, g.usageTTL = time.Hour, time.Hour
+			if scenario == "idempotency" {
+				g.idempotencyTTL = time.Nanosecond
+			}
+			var creates atomic.Int32
+			const queued = `{"id":"resp_job","status":"queued","usage":null}`
+			const completed = `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"output_tokens":11}}`
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/v1/responses":
+					creates.Add(1)
+					switch scenario {
+					case "interrupted stream", "completed stream":
+						w.Header().Set("Content-Type", "text/event-stream")
+						io.WriteString(w, `data: {"type":"response.created","response":`+queued+`}`+"\n\n")
+						if scenario == "completed stream" {
+							io.WriteString(w, `data: {"type":"response.completed","response":`+completed+`}`+"\n\n")
+						}
+					case "usage on create":
+						io.WriteString(w, completed)
+					default:
+						io.WriteString(w, queued)
+					}
+				case "/v1/responses/resp_job":
+					if scenario == "lost read" {
+						if err := g.db.Update(t.Context(), func(s *state) error { return g.sweep(s, time.Now().Add(5*time.Minute)) }); err != nil {
+							t.Error(err)
+						}
+					}
+					if scenario == "interrupted read" || scenario == "lost read" {
+						w.Header().Set("Content-Length", "512")
+						io.WriteString(w, `{"id":"resp_job"`)
+						return
+					}
+					io.WriteString(w, completed)
+				case "/v1/responses/resp_job/cancel":
+					if scenario == "omitted media" {
+						io.WriteString(w, `{"id":"resp_job","status":"cancelled","usage":{"input_tokens":0,"output_tokens":0}}`)
+					} else {
+						io.WriteString(w, `{"id":"resp_job","status":"cancelled","usage":{"input_tokens":0,"output_tokens":0,"images":0}}`)
+					}
+				case "/v1/chat/completions":
+					io.WriteString(w, `{"usage":{"prompt_tokens":1000,"completion_tokens":1000}}`)
+				default:
+					t.Errorf("unexpected upstream path %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			t.Cleanup(upstream.Close)
+			update := func(fn func(*state) error) {
+				t.Helper()
+				if err := g.db.Update(t.Context(), fn); err != nil {
+					t.Fatal(err)
+				}
+			}
+			alias := func(s *state, price string) error {
+				_, err := g.configure(s, owner.Actor, owner.Workspace, "alias.set", []byte(fmt.Sprintf(`{"Name":"default","Routes":[{"Provider":"loop","Model":"fixture","Context":100000,"Features":["streaming","images"],"InputUSD":%q,"OutputUSD":"0.000002","ImageUSD":"0.000100"}]}`, price)), time.Now())
+				return err
+			}
+			update(func(s *state) error {
+				_, err := g.configure(s, owner.Actor, owner.Workspace, "provider.set", []byte(fmt.Sprintf(`{"Name":"loop","BaseURL":%q,"Operations":["/v1/responses","/v1/responses/{id}","/v1/responses/{id}/cancel","/v1/chat/completions"]}`, upstream.URL)), time.Now())
+				if err != nil {
+					return err
+				}
+				cfg := &s.space(owner.Workspace).Config
+				cfg.DefaultAlias = "default"
+				if scenario == "over budget" {
+					cfg.Policy.Limits.Budget = 2000
+				}
+				return alias(s, "0.000001")
+			})
+			h := g.handler(http.NotFoundHandler())
+			send := func(w http.ResponseWriter, method, path, body, key string) {
+				r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+				r.Header.Set("Authorization", "Bearer "+token)
+				r.Header.Set("Content-Type", "application/json")
+				if key != "" {
+					r.Header.Set("Idempotency-Key", key)
+				}
+				h.ServeHTTP(w, r)
+			}
+			call := func(method, path, body, key string, status int) *httptest.ResponseRecorder {
+				t.Helper()
+				w := httptest.NewRecorder()
+				send(w, method, path, body, key)
+				if w.Code != status {
+					t.Fatalf("%s %s = %d %s, want %d", method, path, w.Code, w.Body, status)
+				}
+				return w
+			}
+			responsePath := func(w *httptest.ResponseRecorder) string {
+				t.Helper()
+				var body struct {
+					ID       string
+					Response struct{ ID string }
+				}
+				raw := w.Body.String()
+				if frame, event := strings.CutPrefix(raw, "data: "); event {
+					raw, _, _ = strings.Cut(frame, "\n\n")
+				}
+				if json.Unmarshal([]byte(raw), &body) != nil || body.ID+body.Response.ID == "" {
+					t.Fatalf("missing proxy ID: %s", w.Body)
+				}
+				return "/v1/responses/" + body.ID + body.Response.ID
+			}
+			createBody := `{"background":true,"input":"job"}`
+			if scenario == "zero media" || scenario == "omitted media" {
+				createBody = `{"background":true,"input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.test/image.png"}]}]}`
+			} else if scenario == "interrupted stream" || scenario == "completed stream" {
+				createBody = `{"background":true,"stream":true,"input":"job"}`
+			}
+			create := httptest.NewRecorder()
+			writer := http.ResponseWriter(create)
+			if scenario == "lost create" || scenario == "usage on create" {
+				writer = &onResponseFlush{ResponseRecorder: create, after: func() {
+					if scenario == "usage on create" {
+						update(func(s *state) error { return alias(s, "0.000003") })
+					}
+					call(http.MethodGet, responsePath(create), "", "", http.StatusOK)
+					if scenario == "lost create" {
+						update(func(s *state) error { return g.sweep(s, time.Now().Add(5*time.Minute)) })
+					}
+				}}
+			}
+			send(writer, http.MethodPost, "/v1/responses", createBody, "create-once")
+			id := create.Header().Get("X-Request-ID")
+			path := responsePath(create)
+			reconcile := func(s *state, requestID string) error {
+				_, err := g.reconcile(s, owner.Workspace, json.RawMessage(fmt.Sprintf(`{"ID":%q,"ChargeUSD":"0.000029","Input":7,"Output":11}`, requestID)), time.Now())
+				return err
+			}
+			want := int64(29)
+			wantRecords := 1
+			switch scenario {
+			case "interrupted read", "lost read":
+				update(func(s *state) error { return reconcile(s, id) })
+				status := http.StatusBadGateway
+				if scenario == "lost read" {
+					status = http.StatusServiceUnavailable
+				}
+				read := call(http.MethodGet, path, "", "", status)
+				update(func(s *state) error {
+					if err := reconcile(s, read.Header().Get("X-Request-ID")); !errors.Is(err, errDenied) {
+						t.Errorf("interrupted read accepted independent reconciliation: %v", err)
+					}
+					return nil
+				})
+			case "idempotency":
+				call(http.MethodPost, "/v1/responses", createBody, "create-once", http.StatusConflict)
+				if creates.Load() != 1 {
+					t.Fatalf("pending create was dispatched %d times", creates.Load())
+				}
+				call(http.MethodGet, path, "", "", http.StatusOK)
+				call(http.MethodPost, "/v1/responses", createBody, "create-once", http.StatusOK)
+				if creates.Load() != 2 {
+					t.Fatal("reuse after the settled claim expired did not dispatch a new create")
+				}
+			case "zero media":
+				want = 0
+				call(http.MethodPost, path+"/cancel", "{}", "", http.StatusOK)
+			case "omitted media":
+				call(http.MethodPost, path+"/cancel", "{}", "", http.StatusOK)
+				update(func(s *state) error {
+					if tr := s.Requests[id]; !tr.Unsettled || len(s.Usage.Records[owner.Workspace]) != 0 {
+						t.Errorf("cancellation did not report image usage, but create was settled: %+v", tr)
+						return nil
+					}
+					return reconcile(s, id)
+				})
+			case "over budget":
+				wantRecords = 2
+				call(http.MethodPost, "/v1/chat/completions", `{"model":"default","messages":[{"role":"user","content":"ask"}]}`, "", http.StatusOK)
+				call(http.MethodPost, "/v1/responses", createBody, "", http.StatusPaymentRequired)
+				call(http.MethodGet, path, "", "", http.StatusOK)
+			case "interrupted stream":
+				update(func(s *state) error { return reconcile(s, id) })
+				call(http.MethodGet, path, "", "", http.StatusOK)
+			case "completed stream":
+				call(http.MethodGet, path, "", "", http.StatusOK)
+			}
+			if err := g.db.View(t.Context(), func(s *state) error {
+				records := s.Usage.Records[owner.Workspace]
+				if s.Requests[id].Unsettled || len(records) != wantRecords || records[id].ID != id || records[id].MicroUSD != want || records[id].Estimated {
+					t.Errorf("create is not settled once for %d micro-USD: trace=%+v, usage=%+v", want, s.Requests[id], records)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

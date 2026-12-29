@@ -29,17 +29,38 @@ func ReportsMedia(body []byte) (images, audio bool) {
 	return data["images"] != nil || data["image_count"] != nil, data["audio_ms"] != nil
 }
 
-// Parse reads a native usage summary, including the final summary in a
-// Responses stream. It deliberately never infers usage from response text.
-func Parse(body []byte) (Usage, bool) {
+// CoversResponseMedia requires explicit quantities of potentially billable
+// input media. An estimate cannot tell how much media a cancelled job used.
+func CoversResponseMedia(body []byte, estimate Usage, price Price) bool {
+	media := usageObject(body).nested("usage")
+	needsCount := func(quantity int64, rate string) bool {
+		if quantity == 0 {
+			return false
+		}
+		p, known := amount(rate)
+		return !known || p.Sign() != 0
+	}
+	return (media["images"] != nil || media["image_count"] != nil || !needsCount(estimate.Images, price.ImageUSD)) &&
+		(media["audio_ms"] != nil || !needsCount(estimate.AudioMS, price.AudioSecondUSD)) &&
+		(media["video_ms"] != nil || !needsCount(estimate.VideoMS, price.VideoSecondUSD))
+}
+
+func usageObject(body []byte) object {
 	body = bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(body), []byte("data:")))
 	var root object
 	if json.Unmarshal(body, &root) != nil {
-		return Usage{}, false
+		return nil
 	}
 	if nested := root.nested("response"); nested != nil {
-		root = nested
+		return nested
 	}
+	return root
+}
+
+// Parse reads a native usage summary, including the final summary in a
+// Responses stream. It deliberately never infers usage from response text.
+func Parse(body []byte) (Usage, bool) {
+	root := usageObject(body)
 	// Anthropic starts with provisional counts. Only a merged summary
 	// can account for subsequent cumulative output deltas.
 	var event string
