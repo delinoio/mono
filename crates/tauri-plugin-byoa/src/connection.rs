@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::{
-    cell::Cell,
     collections::HashMap,
     io::{BufRead, BufReader, Write},
     path::Path,
@@ -74,16 +73,14 @@ pub struct Owner {
 
 struct Connection {
     owner: Owner,
-    lines: Option<mpsc::Sender<String>>,
+    lines: mpsc::Sender<String>,
     delivery: Arc<Delivery>,
 }
 
 impl Connection {
-    fn begin_close(&mut self) -> Arc<Delivery> {
+    fn begin_close(&self) {
+        // Stop admitting lines before removal drops the stdin sender.
         self.delivery.closing.store(true, Ordering::Release);
-        // Dropping the writer's last sender lets it close stdin.
-        self.lines = None;
-        Arc::clone(&self.delivery)
     }
 }
 
@@ -94,43 +91,24 @@ impl State {
     }
 }
 
-thread_local! {
-    static IN_EVENT_CALLBACK: Cell<bool> = const { Cell::new(false) };
-}
-
-fn call_event_callback(event: Event, emit: impl FnOnce(Event)) {
-    struct RestoreCallbackState(bool);
-
-    impl Drop for RestoreCallbackState {
-        fn drop(&mut self) {
-            IN_EVENT_CALLBACK.set(self.0);
-        }
-    }
-
-    let _restore = RestoreCallbackState(IN_EVENT_CALLBACK.replace(true));
-    emit(event);
-}
-
 #[derive(Default)]
 pub(crate) struct Delivery {
-    line: Mutex<()>,
     closing: AtomicBool,
+    dispatched_line: Mutex<()>,
 }
 
 impl Delivery {
-    fn lock_line(&self) -> MutexGuard<'_, ()> {
-        self.line.lock().unwrap_or_else(PoisonError::into_inner)
+    fn emit(&self, event: Event, emit: impl FnOnce(Event)) {
+        // A line admitted here can finish even if a close is requested next.
+        if matches!(event, Event::Closed { .. }) || !self.closing.load(Ordering::Acquire) {
+            emit(event);
+        }
     }
 
-    fn emit(&self, event: Event, emit: impl FnOnce(Event)) {
-        if matches!(event, Event::Closed { .. }) {
-            call_event_callback(event, emit);
-            return;
-        }
-        let _line = self.lock_line();
-        if !self.closing.load(Ordering::Acquire) {
-            call_event_callback(event, emit);
-        }
+    fn lock_dispatched_line(&self) -> MutexGuard<'_, ()> {
+        self.dispatched_line
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn dispatch(
@@ -140,13 +118,21 @@ impl Delivery {
         emit: impl FnOnce(Event) + Send + 'static,
     ) {
         if matches!(event, Event::Closed { .. }) {
-            schedule(Box::new(move || call_event_callback(event, emit)));
+            // After draining, the supervisor waits for any admitted channel
+            // send before it schedules the terminal event. Close calls never
+            // acquire this lock.
+            drop(self.lock_dispatched_line());
+            schedule(Box::new(move || emit(event)));
             return;
         }
         let delivery = Arc::clone(self);
         let (finished, receipt) = mpsc::channel();
         schedule(Box::new(move || {
-            delivery.emit(event, emit);
+            {
+                let _line = delivery.lock_dispatched_line();
+                // A queued Tauri task admits the line at the actual send.
+                delivery.emit(event, emit);
+            }
             let _ = finished.send(());
         }));
         // Keep at most one line pending. Closing releases the supervisor to
@@ -159,20 +145,10 @@ impl Delivery {
     }
 }
 
-fn wait_for_line_callbacks(deliveries: impl IntoIterator<Item = Arc<Delivery>>) {
-    // Callbacks may close their own or another connection. Leave completion to
-    // the supervisor so two callbacks that close each other can both return.
-    if !IN_EVENT_CALLBACK.get() {
-        for delivery in deliveries {
-            drop(delivery.lock_line());
-        }
-    }
-}
-
 impl Connections {
     /// Starts `byoa` for a webview. `emit` gets the events in their order.
-    /// A callback can request closure from its own thread. Those close calls
-    /// return without waiting for in-flight line callbacks.
+    /// Close requests return without waiting for callbacks. A line admitted
+    /// before the request can finish before the terminal `Closed` event.
     ///
     /// The connection belongs to the webview from the start of this call, also
     /// while `policy` runs. When the webview ends in this time, the call
@@ -199,7 +175,7 @@ impl Connections {
         let id = self.0.next.fetch_add(1, Ordering::Relaxed);
         let connection = Connection {
             owner,
-            lines: Some(lines),
+            lines,
             delivery: Arc::clone(&delivery),
         };
         self.0.open().insert(id, connection);
@@ -226,22 +202,9 @@ impl Connections {
         thread::spawn(move || {
             // Pass the lines here, so that the last event follows all of them.
             let pass = |line| emit(&delivery, Event::Line { line });
-            let disconnect = || {
-                let mut open = state.open();
-                if !delivery.closing.load(Ordering::Acquire) {
-                    // Stdout ended unexpectedly. Drop stdin and keep the exit
-                    // reason even if a close command arrives while we reap.
-                    open.remove(&id);
-                }
-            };
+            let disconnect = || drop(state.open().remove(&id));
             let code = supervise(&mut child, &delivery.closing, &received, pass, &disconnect);
-            // A dispatched line can still be in flight while the supervisor
-            // drains. Keep the entry until it finishes so repeated closes can
-            // wait for the same callback.
-            {
-                let _line = delivery.lock_line();
-                state.open().remove(&id);
-            }
+            disconnect();
             let reason = if delivery.closing.load(Ordering::Acquire) {
                 CloseReason::Closed
             } else {
@@ -260,24 +223,24 @@ impl Connections {
             return Err(NotConnected);
         }
         let open = self.0.open();
-        let lines = open
+        let connection = open
             .get(&id)
             .filter(|connection| connection.owner.webview == webview)
-            .and_then(|connection| connection.lines.as_ref())
             .ok_or(NotConnected)?;
-        lines.send(line).map_err(|_| NotConnected)
+        connection.lines.send(line).map_err(|_| NotConnected)
     }
 
-    /// Stops forwarding output and closes stdin. `byoa` then stops its runs
-    /// and exits, and the `Closed` event follows.
+    /// Stops admitting output and requests stdin closure without waiting for
+    /// callbacks. `byoa` then stops its runs and exits, and `Closed` follows.
     pub fn close(&self, webview: &str, id: u32) {
-        let delivery = self
-            .0
-            .open()
-            .get_mut(&id)
+        let mut open = self.0.open();
+        if let Some(connection) = open
+            .get(&id)
             .filter(|connection| connection.owner.webview == webview)
-            .map(Connection::begin_close);
-        wait_for_line_callbacks(delivery);
+        {
+            connection.begin_close();
+            open.remove(&id);
+        }
     }
 
     /// Closes the connections of a webview that loads another page.
@@ -297,14 +260,13 @@ impl Connections {
     }
 
     fn close_where(&self, matches: impl Fn(&Connection) -> bool) {
-        let deliveries: Vec<_> = self
-            .0
-            .open()
-            .values_mut()
-            .filter(|connection| matches(connection))
-            .map(Connection::begin_close)
-            .collect();
-        wait_for_line_callbacks(deliveries);
+        self.0.open().retain(|_, connection| {
+            if matches(connection) {
+                connection.begin_close();
+                return false;
+            }
+            true
+        });
     }
 }
 
@@ -450,11 +412,87 @@ mod tests {
                     webview: webview.into(),
                     window: "window".into(),
                 },
-                lines: Some(lines),
+                lines,
                 delivery: Arc::clone(&delivery),
             },
         );
         delivery
+    }
+
+    #[test]
+    fn close_before_callback_admission_discards_the_line() {
+        let connections = Connections::default();
+        let delivery = register_delivery(&connections, 0, "main");
+        let (ready, buffered) = mpsc::channel();
+        let (resume, admit) = mpsc::channel();
+        let (sent, events) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let line = Event::Line {
+                line: "buffered".into(),
+            };
+            ready.send(()).unwrap();
+            admit.recv_timeout(Duration::from_secs(5)).unwrap();
+            delivery.emit(line, |event| sent.send(event).unwrap());
+        });
+        buffered.recv_timeout(Duration::from_secs(5)).unwrap();
+        connections.close("main", 0);
+        resume.send(()).unwrap();
+        worker.join().unwrap();
+        assert_eq!(events.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    }
+
+    #[test]
+    fn terminal_dispatch_follows_an_admitted_channel_send() {
+        let connections = Connections::default();
+        let delivery = register_delivery(&connections, 0, "main");
+        let (queued, tasks) = mpsc::channel();
+        let (sent, events) = mpsc::channel();
+        let (entered, sending) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        let (ending, terminal_pending) = mpsc::channel();
+        let line = Event::Line {
+            line: "line".into(),
+        };
+        let closed = Event::Closed {
+            reason: CloseReason::Closed,
+        };
+        let first = line.clone();
+        let terminal = closed.clone();
+        let supervisor = thread::spawn(move || {
+            let sent_line = sent.clone();
+            delivery.dispatch(
+                first,
+                |task| queued.send(task).unwrap(),
+                move |event| {
+                    entered.send(()).unwrap();
+                    resume.recv_timeout(Duration::from_secs(5)).unwrap();
+                    sent_line.send(event).unwrap();
+                },
+            );
+            ending.send(()).unwrap();
+            delivery.dispatch(
+                terminal,
+                |task| queued.send(task).unwrap(),
+                move |event| sent.send(event).unwrap(),
+            );
+        });
+
+        let dispatcher = thread::spawn(tasks.recv_timeout(Duration::from_secs(5)).unwrap());
+        sending.recv_timeout(Duration::from_secs(5)).unwrap();
+        connections.close("main", 0);
+        terminal_pending
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        assert!(matches!(
+            tasks.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        release.send(()).unwrap();
+        let finish = tasks.recv_timeout(Duration::from_secs(5)).unwrap();
+        finish();
+        dispatcher.join().unwrap();
+        supervisor.join().unwrap();
+        assert_eq!(events.into_iter().collect::<Vec<_>>(), [line, closed]);
     }
 
     #[test]

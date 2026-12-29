@@ -91,8 +91,8 @@ async fn connect<R: Runtime>(
             delivery.dispatch(
                 event,
                 |task| {
-                    // Channel::send can need the main thread. Acquire the
-                    // delivery lock there, where lifecycle hooks also run.
+                    // Check for closure on the main thread at Channel::send,
+                    // after the task leaves the event queue.
                     let _ = dispatcher.run_on_main_thread(task);
                 },
                 move |event| {

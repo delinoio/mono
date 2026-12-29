@@ -35,7 +35,7 @@ fn main() {
     passes_lines_in_order_and_closes();
     reports_an_unexpected_exit();
     drains_output_without_delivering_it_after_close(&log);
-    close_waits_for_line_delivery();
+    close_returns_while_a_callback_waits_for_the_application(&log);
     another_connection_delivers_and_closes_while_a_callback_waits();
     can_close_from_a_line_callback();
     callbacks_can_close_each_others_connections();
@@ -173,7 +173,7 @@ fn drains_output_without_delivering_it_after_close(log: &Receiver<String>) {
     }
 }
 
-fn close_waits_for_line_delivery() {
+fn close_returns_while_a_callback_waits_for_the_application(log: &Receiver<String>) {
     for close in CLOSE_MODES {
         let connections = Connections::default();
         let (sender, events) = mpsc::channel();
@@ -183,42 +183,43 @@ fn close_waits_for_line_delivery() {
             .connect(owner("main"), policy, move |event| {
                 if event == line("pause delivery") {
                     entered.send(()).unwrap();
-                    resume.recv_timeout(Duration::from_secs(5)).unwrap();
+                    resume.recv_timeout(Duration::from_secs(10)).unwrap();
                 }
-                sender.send(event).unwrap();
+                let _ = sender.send(event);
             })
             .unwrap();
         assert_eq!(next(&events), line("serve --stdio"));
+        connections
+            .send("main", id, "write on close".into())
+            .unwrap();
+        assert_eq!(next(&events), line("write on close"));
         connections
             .send("main", id, "pause delivery".into())
             .unwrap();
         ready.recv_timeout(Duration::from_secs(5)).unwrap();
 
-        thread::scope(|scope| {
-            let (starting, started) = mpsc::channel();
-            let (finished, done) = mpsc::channel();
-            let closing = &connections;
-            for _ in 0..2 {
-                let starting = starting.clone();
-                let finished = finished.clone();
-                scope.spawn(move || {
-                    starting.send(()).unwrap();
-                    close(closing, id);
-                    finished.send(()).unwrap();
-                });
-            }
-            for _ in 0..2 {
-                started.recv_timeout(Duration::from_secs(5)).unwrap();
-            }
-            let outcome = done.recv_timeout(Duration::from_millis(100));
-            release.send(()).unwrap();
-            assert_eq!(outcome, Err(mpsc::RecvTimeoutError::Timeout));
-            for _ in 0..2 {
-                done.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (finished, done) = mpsc::channel();
+        let (drained, proceed) = mpsc::channel();
+        let application = thread::spawn(move || {
+            close(&connections, id);
+            close(&connections, id);
+            let _ = finished.send(());
+            if proceed.recv_timeout(Duration::from_secs(5)).is_ok() {
+                release.send(()).unwrap();
             }
         });
+        done.recv_timeout(Duration::from_secs(5))
+            .expect("close must return while the callback waits on the application thread");
+        expect_log(log, "finished writing after EOF");
+        assert_eq!(events.try_recv(), Err(mpsc::TryRecvError::Empty));
+        drained.send(()).unwrap();
+        application.join().unwrap();
         assert_eq!(next(&events), line("pause delivery"));
         assert_eq!(next(&events), closed(CloseReason::Closed));
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(5)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
     }
 }
 
