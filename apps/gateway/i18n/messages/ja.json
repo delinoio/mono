@@ -1251,5 +1251,6 @@
   "field.sourceWorkspaceIdForAn": "移行元ワークスペースID (移行先が空の場合)",
   "browser.open": "ブラウザで開く",
   "browser.continue": "ここで続ける",
-  "browser.help": "ページが開かない場合は、アプリのメニューから「ブラウザで開く」を選択してください。"
+  "browser.help": "ページが開かない場合は、アプリのメニューから「ブラウザで開く」を選択してください。",
+  "form.tooManyPasswordAttempts": "試行回数が多すぎます。しばらく待ってからもう一度お試しください。"
 }

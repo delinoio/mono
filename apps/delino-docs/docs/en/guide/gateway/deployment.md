@@ -40,7 +40,9 @@ Configure the proxy with these rules:
 - Set the proxy's time limits higher than the [gateway's time limit](/guide/gateway/inference-api#limits).
 - Allow request bodies of up to 64 MiB if your applications send files or images.
 - Do not write bodies, query strings or the headers `Authorization`, `X-Api-Key` and `X-Goog-Api-Key` to the log.
-- If you need to restrict client networks, do it in the proxy. The gateway sees only the [proxy's address](/guide/gateway/policies#access).
+- If you need to restrict client networks, do it in the proxy. Inference IP rules use the [proxy's address](/guide/gateway/policies#access).
+
+For password sign-in, invitation acceptance and password recovery, the gateway tracks attempts by client IP as well as by email or ticket. By default, the gateway skips IP counting for connections from loopback peers. If your proxy reaches the gateway over a non-loopback connection, such as from the host of a Docker Compose installation, set `TRUSTED_PROXY=true`. Otherwise, all users of the proxy share its IP count. Only the trusted proxy should be able to reach the gateway listener. Configure it to set the final `X-Forwarded-For` entry to the verified client IP.
 
 The management API and the inference API can have different host names or networks. For example, publish the inference paths to your applications, and the other paths only on your office network.
 
@@ -83,7 +85,7 @@ Give the process at least 35 seconds before your service manager kills it:
 
 ## Run more than one process {#replicas}
 
-You can run several gateway processes with the same database. All processes share budgets, rate limits, sessions and the queue.
+You can run several gateway processes with the same database. All processes share budgets, inference rate limits, sessions and the queue. Password attempt limits are local to each process and reset on restart. Each process allows up to ten attempts in total per email or ticket and per client IP, counting failures in the last 15 minutes and attempts still in progress. When the gateway refuses an attempt, it returns HTTP 429 with `Retry-After`.
 
 - Use the same version, `DATABASE_URL`, `MASTER_KEY` and settings on each process. Secret stores and webhooks are configured per process, so a difference causes errors on only some requests.
 - The load balancer does not need session affinity.

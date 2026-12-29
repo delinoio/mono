@@ -134,7 +134,8 @@ func digest(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func normalize(email string) string {
+// NormalizeEmail returns the account lookup key or an empty string for invalid email.
+func NormalizeEmail(email string) string {
 	email = strings.ToLower(strings.TrimSpace(email))
 	a, err := mail.ParseAddress(email)
 	if err != nil || a.Address != email || len(email) > 254 {
@@ -180,7 +181,7 @@ func (s *State) Bootstrap(email, password string, now time.Time) (Session, error
 	if s.Owner != "" || len(s.Accounts) != 0 {
 		return Session{}, ErrConflict
 	}
-	a, err := newAccount(normalize(email), password, now)
+	a, err := newAccount(NormalizeEmail(email), password, now)
 	if err != nil {
 		return Session{}, err
 	}
@@ -336,7 +337,7 @@ func (s *State) PreparePassword(action string, raw json.RawMessage, now time.Tim
 	work := &PasswordWork{password: in.Password}
 	switch action {
 	case "login":
-		work.observed = s.find(normalize(in.Email))
+		work.observed = s.find(NormalizeEmail(in.Email))
 		// Derive even for an unknown account to avoid an account existence oracle.
 		work.salt = work.observed.Salt
 		if work.salt == "" {
@@ -372,7 +373,7 @@ func (s *State) login(email string, work *PasswordWork, now time.Time) (Session,
 	// The derivation can be older than this State. Sign in only if the account
 	// still has the email address and the password that it was compared with.
 	a, seen := s.Accounts[work.observed.ID], work.observed
-	if a.ID == "" || a.Email != normalize(email) || a.Salt != seen.Salt || !bytes.Equal(a.Digest, seen.Digest) {
+	if a.ID == "" || a.Email != NormalizeEmail(email) || a.Salt != seen.Salt || !bytes.Equal(a.Digest, seen.Digest) {
 		return Session{}, ErrUnauthenticated
 	}
 	return s.session(a.ID, now), nil

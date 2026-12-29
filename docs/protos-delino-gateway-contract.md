@@ -70,7 +70,7 @@ Do not use transport messages as a plaintext credential store.
 
 ## Security
 
-The embedded console sends `X-Delino-Gateway-Console: login` on a same-origin local login to receive an HttpOnly cookie in place of the bearer token. It sends the returned session ID in that header on later calls. Other clients continue to use bearer authentication.
+The embedded console sends `X-Delino-Gateway-Console: login` on a same-origin local login to receive an HttpOnly cookie in place of the bearer token. It sends the returned session ID in that header on later calls. Other clients continue to use bearer authentication. A password sign-in, invitation acceptance or password recovery request refused by the attempt limit returns Connect `resource_exhausted` (HTTP 429) with `Failure.code` set to `rate_limited`, `Failure.retryable` set to true and a `Retry-After` header in seconds.
 
 Authenticate installations separately. Restrict outbound exchanges to operational status and usage aggregates.
 

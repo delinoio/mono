@@ -1251,5 +1251,6 @@
   "field.sourceWorkspaceIdForAn": "ID de l’espace de travail source (destination vide)",
   "browser.open": "Ouvrir dans le navigateur",
   "browser.continue": "Continuer ici",
-  "browser.help": "Si la page ne s’ouvre pas, sélectionnez « Ouvrir dans le navigateur » dans le menu de l’application."
+  "browser.help": "Si la page ne s’ouvre pas, sélectionnez « Ouvrir dans le navigateur » dans le menu de l’application.",
+  "form.tooManyPasswordAttempts": "Trop de tentatives. Patientez un instant, puis réessayez."
 }

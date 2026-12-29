@@ -1021,7 +1021,12 @@ export async function execute<T = unknown>(
     code?: string;
     requestId?: string;
     details?: {
-      debug?: { requestId?: string; message?: string; field?: string };
+      debug?: {
+        code?: string;
+        requestId?: string;
+        message?: string;
+        field?: string;
+      };
     }[];
     resultJson?: string;
   } = await response.json();
@@ -1044,17 +1049,21 @@ export async function execute<T = unknown>(
       body.code === "unavailable"
         ? "form.couldNotVerifyTheResult"
         : "form.requestFailedCheckItsStatus";
-    const reason: ManagementErrorReason = denied
-      ? located || "form.accessDeniedAskAWorkspace"
-      : expired
-        ? "form.authenticationFailedCheckYourDetails"
-        : body.code === "already_exists" && action === "provider.set"
-          ? "form.thatProviderAlreadyExistsChoose"
-          : body.code === "already_exists" && action === "model.resolve"
-            ? "form.thisPriceChangedAgainReview"
-            : body.code === "invalid_argument"
-              ? located || "form.checkYourInputAndTry"
-              : (body.code === "already_exists" && located) || fallback;
+    const rateLimited =
+      body.code === "resource_exhausted" && problem?.code === "rate_limited";
+    const reason: ManagementErrorReason = rateLimited
+      ? "form.tooManyPasswordAttempts"
+      : denied
+        ? located || "form.accessDeniedAskAWorkspace"
+        : expired
+          ? "form.authenticationFailedCheckYourDetails"
+          : body.code === "already_exists" && action === "provider.set"
+            ? "form.thatProviderAlreadyExistsChoose"
+            : body.code === "already_exists" && action === "model.resolve"
+              ? "form.thisPriceChangedAgainReview"
+              : body.code === "invalid_argument"
+                ? located || "form.checkYourInputAndTry"
+                : (body.code === "already_exists" && located) || fallback;
     const error = new ManagementError(
       body.code || "failed",
       reason,

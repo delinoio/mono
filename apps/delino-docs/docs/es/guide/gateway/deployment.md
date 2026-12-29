@@ -40,7 +40,9 @@ Configure el proxy con estas reglas:
 - Configure los tiempos de espera del proxy por encima del [límite de tiempo de la puerta de enlace](/es/guide/gateway/inference-api#limits).
 - Permita cuerpos de solicitud de hasta 64 MiB si sus aplicaciones envían archivos o imágenes.
 - No guarde en el registro los cuerpos, las cadenas de consulta ni los encabezados `Authorization`, `X-Api-Key` y `X-Goog-Api-Key`.
-- Si necesita restringir las redes de los clientes, hágalo en el proxy. La puerta de enlace solo ve la [dirección del proxy](/es/guide/gateway/policies#access).
+- Si necesita restringir las redes de los clientes, hágalo en el proxy. Las reglas de IP para la inferencia usan la [dirección del proxy](/es/guide/gateway/policies#access).
+
+La puerta de enlace registra los intentos de iniciar sesión con contraseña, aceptar invitaciones y recuperar contraseñas tanto por correo electrónico o ticket como por IP del cliente. De forma predeterminada, omite el recuento por IP para las conexiones de bucle local. Si el proxy se conecta a la puerta de enlace mediante una conexión que no es de bucle local, como un proxy que se ejecuta en el host de una instalación de Docker Compose, configure `TRUSTED_PROXY=true`. De lo contrario, todos los usuarios del proxy comparten el límite de su IP. Permita que solo el proxy de confianza acceda a la dirección de escucha de la puerta de enlace. Configure el proxy para que el último elemento de `X-Forwarded-For` sea la IP verificada del cliente.
 
 La API de administración y la API de inferencia pueden tener nombres de host distintos o estar en redes diferentes. Por ejemplo, publique las rutas de inferencia para sus aplicaciones y las demás rutas solo en la red de su oficina.
 
@@ -83,7 +85,7 @@ Dele al proceso al menos 35 segundos antes de que el gestor de servicios fuerce 
 
 ## Ejecutar más de un proceso {#replicas}
 
-Puede ejecutar varios procesos de la puerta de enlace con la misma base de datos. Todos los procesos comparten los presupuestos, los límites de frecuencia, las sesiones y la cola.
+Puede ejecutar varios procesos de la puerta de enlace con la misma base de datos. Todos los procesos comparten los presupuestos, los límites de frecuencia de inferencia, las sesiones y la cola. Cada proceso lleva su propio recuento de intentos relacionados con contraseñas y lo pone a cero al reiniciarse. Para cada correo electrónico o ticket y cada IP de cliente, el proceso permite hasta diez intentos en total, entre los fallidos en los últimos 15 minutos y los que siguen en curso. Cuando la puerta de enlace rechaza un intento, responde con HTTP 429 y la cabecera `Retry-After`.
 
 - Use la misma versión, `DATABASE_URL`, `MASTER_KEY` y configuración en todos los procesos. Los almacenes de secretos y los webhooks se configuran en cada proceso, por lo que las diferencias provocan errores solo en algunas solicitudes.
 - El equilibrador de carga no necesita afinidad de sesión.

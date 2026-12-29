@@ -76,6 +76,7 @@
   "form.checkTheJsonIn": "Check the JSON in {label}.",
   "form.couldNotVerifyTheResult": "Could not verify the result. Check your connection and the current state before retrying.",
   "form.accessDeniedAskAWorkspace": "Access denied. Ask a workspace owner for permission.",
+  "form.tooManyPasswordAttempts": "Too many attempts. Wait a while and try again.",
   "form.authenticationFailedCheckYourDetails": "Authentication failed. Check your details and sign in again.",
   "form.thatProviderAlreadyExistsChoose": "That provider already exists. Choose a new name.",
   "form.thisPriceChangedAgainReview": "This price changed again. Review the new proposal before you decide.",

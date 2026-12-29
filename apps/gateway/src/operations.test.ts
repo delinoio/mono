@@ -258,6 +258,26 @@ test("denials preserve correlation and never echo diagnostic payloads", async ()
   });
 });
 
+test("a password attempt refusal shows the localized retry message", async () => {
+  mockFetch(async () =>
+    Response.json(
+      {
+        code: "resource_exhausted",
+        message: "rate_limited",
+        details: [{ debug: { code: "rate_limited", retryable: true } }],
+      },
+      { status: 429, headers: { "X-Request-ID": "r-429" } },
+    ),
+  );
+  await assert.rejects(execute({}, "login"), (err: ManagementError) => {
+    assert.match(
+      err.message,
+      /^Too many attempts\. Wait a while and try again\..*r-429/,
+    );
+    return true;
+  });
+});
+
 test("located problems name the field without the untyped message", async () => {
   let code: string;
   let debug: Detail | undefined;

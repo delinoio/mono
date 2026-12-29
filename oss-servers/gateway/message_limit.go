@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -49,6 +50,15 @@ func (b *countedBody) Read(p []byte) (int, error) {
 
 type countedBodyKey struct{}
 
+type prefixedBody struct {
+	io.Reader
+	io.Closer
+}
+
+type bodyReadError struct{ err error }
+
+func (e bodyReadError) Read([]byte) (int, error) { return 0, e.err }
+
 // managementHandler serves the management API. Connect reads a message before
 // the gateway knows the caller and the action. A message above
 // managementReadLimit is therefore read only for a signed-in caller, and
@@ -64,6 +74,25 @@ func (g *gateway) managementHandler() (string, http.Handler) {
 		if r.URL.Path != gatewayv1connect.ManagementServiceExecuteProcedure || !uncompressed(r.Header) || (!declared && r.ContentLength >= 0) {
 			common.ServeHTTP(w, r)
 			return
+		}
+		if !declared {
+			// For an unknown length, only check the session if the body actually
+			// crosses the normal limit. Small password calls must reach admission
+			// without loading the installation, even over chunked HTTP.
+			if r.Header.Get("Authorization") == "" && r.Header.Get(consoleHeader) == "" {
+				common.ServeHTTP(w, r)
+				return
+			}
+			prefix, err := io.ReadAll(io.LimitReader(r.Body, managementReadLimit+1))
+			body := io.MultiReader(bytes.NewReader(prefix), r.Body)
+			if err != nil {
+				body = io.MultiReader(bytes.NewReader(prefix), bodyReadError{err})
+			}
+			r.Body = &prefixedBody{Reader: body, Closer: r.Body}
+			if len(prefix) <= managementReadLimit || err != nil {
+				common.ServeHTTP(w, r)
+				return
+			}
 		}
 		signedIn := false
 		err := g.db.View(r.Context(), func(s *state) error {

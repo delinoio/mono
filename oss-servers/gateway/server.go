@@ -67,6 +67,16 @@ func Bootstrap(ctx context.Context, email, password string) (any, error) {
 }
 
 func (g *gateway) configureServer(ctx context.Context) error {
+	if value, ok := os.LookupEnv("TRUSTED_PROXY"); ok {
+		switch value {
+		case "true":
+			g.trustedProxy = true
+		case "false":
+			g.trustedProxy = false
+		default:
+			return errors.New("TRUSTED_PROXY must be true or false")
+		}
+	}
 	for name, dest := range map[string]*time.Duration{
 		"REQUEST_TTL":     &g.requestTTL,
 		"USAGE_TTL":       &g.usageTTL,

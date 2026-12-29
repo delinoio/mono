@@ -1251,5 +1251,6 @@
   "field.sourceWorkspaceIdForAn": "ID do espaço de trabalho de origem para um destino vazio",
   "browser.open": "Abrir no navegador",
   "browser.continue": "Continuar aqui",
-  "browser.help": "Se a página não abrir, selecione “Abrir no navegador” no menu do aplicativo."
+  "browser.help": "Se a página não abrir, selecione “Abrir no navegador” no menu do aplicativo.",
+  "form.tooManyPasswordAttempts": "Muitas tentativas. Aguarde um pouco e tente novamente."
 }

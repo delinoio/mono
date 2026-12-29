@@ -42,10 +42,10 @@ func (v *Verifier) Verify(ctx context.Context, token string) (Verified, error) {
 		Email    string `json:"email"`
 		Verified bool   `json:"email_verified"`
 	}
-	if id.Claims(&claims) != nil || !claims.Verified || normalize(claims.Email) == "" {
+	if id.Claims(&claims) != nil || !claims.Verified || NormalizeEmail(claims.Email) == "" {
 		return Verified{}, ErrUnauthenticated
 	}
-	return Verified{id.Issuer, id.Subject, normalize(claims.Email), id.Expiry}, nil
+	return Verified{id.Issuer, id.Subject, NormalizeEmail(claims.Email), id.Expiry}, nil
 }
 
 // OIDC binds an existing local account while authenticated. A new login
