@@ -257,6 +257,11 @@ type Manager struct {
 	now      func() time.Time
 	freeDisk func() (int64, error)
 
+	// memoryStateDiskMu serializes pause admission with reservation release.
+	// Memory estimates are whole MiB, so the sum need not fit in an int64 byte count.
+	memoryStateDiskMu      sync.Mutex
+	memoryStateReservedMiB int64
+
 	mu sync.Mutex
 	// memoryPauseOffered is the last result of the memory-state-pause check of
 	// the runtime; see SetHypervisorChecks.

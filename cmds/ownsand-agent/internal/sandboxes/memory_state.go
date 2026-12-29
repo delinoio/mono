@@ -102,6 +102,32 @@ func (m *Manager) memoryBytes(memoryMiB int64) int64 {
 	return int64(min(vmruntime.EffectiveMemoryMiB(m.rt.Kind(), memoryMiB), math.MaxInt64>>20)) << 20
 }
 
+// reserveMemoryStateDisk takes the disk sample under the same lock as release.
+// The sample can precede writes by an in-flight save, so its reservation must
+// still count even if the save finishes as the sample comes back.
+func (m *Manager) reserveMemoryStateDisk(id string, need int64, retry bool) (func(), error) {
+	m.memoryStateDiskMu.Lock()
+	// A repeated pause can have its state on disk already. It must proceed
+	// to settle the runtime state even when the disk has little space left.
+	if !retry {
+		free, err := m.freeDisk()
+		reservedMiB := m.memoryStateReservedMiB
+		if err == nil && (free < need || (free-need)>>20 < reservedMiB) {
+			m.memoryStateDiskMu.Unlock()
+			m.logger.Warn("sandbox pause refused: not enough free disk space for the memory state", "sandbox_id", id, "free_bytes", free, "memory_bytes", need, "reserved_memory_mib", reservedMiB)
+			return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "the state directory does not have enough free disk space for the sandbox memory")
+		}
+	}
+	needMiB := need >> 20
+	m.memoryStateReservedMiB += needMiB
+	m.memoryStateDiskMu.Unlock()
+	return func() {
+		m.memoryStateDiskMu.Lock()
+		m.memoryStateReservedMiB -= needMiB
+		m.memoryStateDiskMu.Unlock()
+	}, nil
+}
+
 // beginStateMoveLocked marks a save or a restore under m.mu and returns its context,
 // which Tick cancels at the maximum TTL, and the function that ends the mark.
 func (m *Manager) beginStateMoveLocked(ctx context.Context, sb *sandbox, active *bool) (context.Context, func()) {
@@ -139,14 +165,13 @@ func (m *Manager) saveMemoryState(ctx context.Context, sb *sandbox, vm vmruntime
 	}
 	m.mu.Lock()
 	entry, retry := sb.reportedRecordLocked().Entry(m.epoch), sb.savePending
+	need := m.memoryBytes(sb.rec.MemoryMiB)
 	m.mu.Unlock()
-	// A repeated pause can have its state on disk already.
-	if need := m.memoryBytes(sb.rec.MemoryMiB); !retry {
-		if free, err := m.freeDisk(); err == nil && free < need {
-			m.logger.Warn("sandbox pause refused: not enough free disk space for the memory state", "sandbox_id", id, "free_bytes", free, "memory_bytes", need)
-			return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "the state directory does not have enough free disk space for the sandbox memory")
-		}
+	release, err := m.reserveMemoryStateDisk(id, need, retry)
+	if err != nil {
+		return entry, err
 	}
+	defer release()
 	m.mu.Lock()
 	ctx, done := m.beginStateMoveLocked(ctx, sb, &sb.savingState)
 	m.mu.Unlock()

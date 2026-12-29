@@ -291,6 +291,165 @@ func TestPauseNeedsFreeDiskForTheMemory(t *testing.T) {
 	e.mustPause(id)
 }
 
+func TestConcurrentMemoryStatePausesReserveDisk(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		space     int64
+		saveErr   error
+		cancel    bool
+		probeErr  bool
+		firstCode ownsandv1.ErrorCode
+	}{
+		{name: "one fits", space: 1},
+		{name: "both fit", space: 2},
+		{name: "save fails", space: 1, saveErr: errors.New("save failed"), firstCode: ownsandv1.ErrorCode_ERROR_CODE_INTERNAL},
+		{name: "save unsupported", space: 1, saveErr: vmruntime.ErrUnsupported},
+		{name: "save canceled", space: 1, cancel: true, firstCode: ownsandv1.ErrorCode_ERROR_CODE_INTERNAL},
+		{name: "first disk probe fails", space: 1, probeErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, rt := newSavingEnv(t)
+			first := e.create(time.Hour, 2*time.Hour)
+			second := e.create(time.Hour, 2*time.Hour)
+			free := tc.space * e.m.memoryBytes(e.m.sandboxes[first.GetSandboxId()].rec.MemoryMiB)
+			var probes atomic.Int32
+			e.m.freeDisk = func() (int64, error) {
+				if probes.Add(1) == 1 && tc.probeErr {
+					return 0, errors.New("disk probe failed")
+				}
+				return free, nil
+			}
+			entered, release := make(chan struct{}, 2), make(chan struct{})
+			var saves atomic.Int32
+			rt.onSave = func(ctx context.Context) error {
+				attempt := saves.Add(1)
+				entered <- struct{}{}
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-release:
+					if attempt == 1 {
+						return tc.saveErr
+					}
+					return nil
+				}
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			firstDone := startMemoryPause(t, e, ctx, first.GetSandboxId())
+			waitMemoryPause(t, entered)
+			secondDone := startMemoryPause(t, e, t.Context(), second.GetSandboxId())
+			if tc.space == 1 {
+				result := waitRefusedMemoryPause(t, secondDone, entered)
+				requireCode(t, result.err, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED)
+				state, _ := e.m.State(second.GetSandboxId())
+				if state != stateRunning || result.GetState() != stateRunning || rt.saves.Load() != 1 {
+					t.Fatalf("second state = %v, entry = %v, saves = %d", state, result.SandboxStateEntry, rt.saves.Load())
+				}
+			} else {
+				waitMemoryPause(t, entered)
+			}
+			if tc.cancel {
+				cancel()
+			} else {
+				close(release)
+			}
+			result := waitMemoryPause(t, firstDone)
+			if tc.firstCode != 0 {
+				requireCode(t, result.err, tc.firstCode)
+			} else if result.err != nil || result.GetState() != statePaused {
+				t.Fatalf("first pause = %v, %v", result.SandboxStateEntry, result.err)
+			}
+			if tc.cancel {
+				close(release)
+			}
+			if tc.space == 1 {
+				e.mustPause(second.GetSandboxId())
+			} else if result := waitMemoryPause(t, secondDone); result.err != nil || result.GetState() != statePaused {
+				t.Fatalf("second pause = %v, %v", result.SandboxStateEntry, result.err)
+			}
+		})
+	}
+}
+
+func TestUncertainMemoryStatePauseReservesDiskOnRetry(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	first := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	second := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	rt.onSave = func(context.Context) error { return vmruntime.ErrStateUncertain }
+	_, err := e.pauseCmd(first)
+	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+
+	need := e.m.memoryBytes(e.m.sandboxes[first].rec.MemoryMiB)
+	e.freeDisk = &atomic.Int64{}
+	e.freeDisk.Store(need - 1)
+	entered, release := make(chan struct{}, 2), make(chan struct{})
+	rt.onSave = func(ctx context.Context) error {
+		entered <- struct{}{}
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	firstDone := startMemoryPause(t, e, t.Context(), first)
+	waitMemoryPause(t, entered)
+	e.freeDisk.Store(need)
+	result := waitRefusedMemoryPause(t, startMemoryPause(t, e, t.Context(), second), entered)
+	requireCode(t, result.err, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED)
+	if rt.saves.Load() != 2 {
+		t.Fatalf("saves = %d, want 2", rt.saves.Load())
+	}
+	close(release)
+	if result := waitMemoryPause(t, firstDone); result.err != nil || !result.GetMemoryStateSaved() {
+		t.Fatalf("retry = %v, %v", result.SandboxStateEntry, result.err)
+	}
+	e.mustPause(second)
+}
+
+type memoryPauseResult struct {
+	*ownsandv1.SandboxStateEntry
+	err error
+}
+
+func startMemoryPause(t *testing.T, e *env, ctx context.Context, id string) <-chan memoryPauseResult {
+	t.Helper()
+	result, finished := make(chan memoryPauseResult, 1), make(chan struct{})
+	go func() {
+		defer close(finished)
+		entry, err := e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id})
+		result <- memoryPauseResult{entry, err}
+	}()
+	t.Cleanup(func() { waitMemoryPause(t, finished) })
+	return result
+}
+
+func waitRefusedMemoryPause(t *testing.T, result <-chan memoryPauseResult, entered <-chan struct{}) memoryPauseResult {
+	t.Helper()
+	select {
+	case <-entered:
+		t.Fatal("the second pause reached the runtime while the first held the disk space")
+	case outcome := <-result:
+		return outcome
+	case <-time.After(waitStateTimeout):
+		t.Fatal("timed out waiting for the second pause to be refused")
+	}
+	return memoryPauseResult{}
+}
+
+func waitMemoryPause[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case value := <-ch:
+		return value
+	case <-time.After(waitStateTimeout):
+		t.Fatal("timed out waiting for the memory-state pause")
+		var zero T
+		return zero
+	}
+}
+
 func TestFailedSaveKeepsTheSandboxRunning(t *testing.T) {
 	e, rt := newSavingEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
