@@ -75,9 +75,10 @@ type fakeHostDNS struct {
 	// optSize is the UDP size of the last OPT record.
 	opt, do, optSize atomic.Int64
 	// These controls are set before the server starts.
-	udpDelay     time.Duration
-	silentTCP    bool
-	truncatedTCP bool
+	udpDelay         time.Duration
+	silentTCP        bool
+	truncatedTCP     bool
+	incompleteAnswer bool
 }
 
 // typeRRSIG is the DNSSEC signature record type, which dnsmessage reads as an
@@ -175,6 +176,9 @@ func (f *fakeHostDNS) respond(req []byte, tcp bool) []byte {
 	packed, err := resp.Pack()
 	if err != nil {
 		return nil
+	}
+	if f.incompleteAnswer && len(resp.Answers) > 0 {
+		return packed[:len(packed)-1]
 	}
 	return packed
 }
@@ -609,6 +613,47 @@ func TestGatewayForwardIncompleteUpstreamTCP(t *testing.T) {
 			if got := host.tcp.Load(); got != 2 {
 				t.Errorf("got %d upstream TCP attempts, want one per guest query", got)
 			}
+		})
+	}
+}
+
+func TestGatewayForwardMalformedUpstreamAnswer(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		query    string
+		fallback bool
+		answers  int
+	}{
+		{name: "UDP with another resolver", query: "example.test.", fallback: true, answers: 1},
+		{name: "TCP fallback with another resolver", query: "mid.test.", fallback: true, answers: midAnswers},
+		{name: "TCP fallback without another resolver", query: "mid.test."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			bad := serveFakeHostDNS(t, &fakeHostDNS{incompleteAnswer: true})
+			servers := []string{bad.addr}
+			wantCode := dnsmessage.RCodeServerFailure
+			if tc.fallback {
+				servers = append(servers, startFakeHostDNS(t).addr)
+				wantCode = dnsmessage.RCodeSuccess
+			}
+			n, g := forwardNetwork(t, func() []string { return servers })
+			gateway := n.opts.Link.Gateway.String()
+			check := func(t *testing.T, reply dnsmessage.Message) {
+				t.Helper()
+				if reply.RCode != wantCode || reply.Truncated || len(reply.Answers) != tc.answers {
+					t.Errorf("rcode %v, truncated %t, answers %d; want %v and %d answers", reply.RCode, reply.Truncated, len(reply.Answers), wantCode, tc.answers)
+				}
+			}
+			t.Run("guest UDP", func(t *testing.T) {
+				check(t, queryUDP(t, g, gateway, packQuery(t, 0x42, tc.query, typeCAA, 1232)))
+			})
+			t.Run("guest TCP", func(t *testing.T) {
+				tcp := dialGatewayTCP(t, g, gateway)
+				writeTCPQuery(t, tcp, packQuery(t, 0x43, tc.query, typeCAA, 0))
+				check(t, readTCPReply(t, tcp))
+			})
 		})
 	}
 }

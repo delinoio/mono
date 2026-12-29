@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -401,7 +402,8 @@ func dnssecOKRecord() (dnsmessage.Resource, error) {
 // exchangeDNS sends a recursive query of question to server ("ip:port") over
 // UDP and repeats it over TCP when the response is truncated, all within
 // dnsAttemptTimeout. With dnssecOK, the query carries the DO bit on both
-// transports. It returns the packed response, whose question matches.
+// transports. It returns a packed response with the matching question and
+// all declared records present.
 func exchangeDNS(ctx context.Context, server string, question dnsmessage.Question, dnssecOK bool) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, dnsAttemptTimeout)
 	defer cancel()
@@ -429,17 +431,38 @@ func exchangeDNS(ctx context.Context, server string, question dnsmessage.Questio
 	if err != nil {
 		return nil, err
 	}
-	if resp[2]&dnsTruncated == 0 {
-		return resp, nil
-	}
-	resp, err = exchangeOverConn(ctx, "tcp", server, packed, id, question)
-	if err != nil {
-		return nil, err
-	}
 	if resp[2]&dnsTruncated != 0 {
-		return nil, errors.New("upstream DNS response truncated over TCP")
+		resp, err = exchangeOverConn(ctx, "tcp", server, packed, id, question)
+		if err != nil {
+			return nil, err
+		}
+		if resp[2]&dnsTruncated != 0 {
+			return nil, errors.New("upstream DNS response truncated over TCP")
+		}
+	}
+	if err := checkDNSResponseSections(resp); err != nil {
+		return nil, fmt.Errorf("incomplete upstream DNS response: %w", err)
 	}
 	return resp, nil
+}
+
+// checkDNSResponseSections checks that each declared question and record fits
+// in the response. The gateway can forward record types that it cannot decode.
+func checkDNSResponseSections(resp []byte) error {
+	var p dnsmessage.Parser
+	if _, err := p.Start(resp); err != nil {
+		return err
+	}
+	if err := p.SkipAllQuestions(); err != nil {
+		return err
+	}
+	if err := p.SkipAllAnswers(); err != nil {
+		return err
+	}
+	if err := p.SkipAllAuthorities(); err != nil {
+		return err
+	}
+	return p.SkipAllAdditionals()
 }
 
 // exchangeOverConn exchanges query with server over one socket, until ctx ends.
