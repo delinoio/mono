@@ -298,12 +298,12 @@ func (s *server) line(line []byte) {
 	// These two requests must keep their order with the request that they name.
 	switch request := message.GetRequest().(type) {
 	case *byoav1.ClientMessage_Cancel:
-		s.finish(id, "cancel", s.cancel(request.Cancel), &byoav1.ServerMessage{
+		s.finish(id, "cancel", nil, s.cancel(request.Cancel), &byoav1.ServerMessage{
 			Message: &byoav1.ServerMessage_Cancel{Cancel: &byoav1.CancelResponse{}},
 		})
 		return
 	case *byoav1.ClientMessage_AnswerPermission:
-		s.finish(id, "answer_permission", s.answer(request.AnswerPermission), &byoav1.ServerMessage{
+		s.finish(id, "answer_permission", nil, s.answer(request.AnswerPermission), &byoav1.ServerMessage{
 			Message: &byoav1.ServerMessage_AnswerPermission{AnswerPermission: &byoav1.AnswerPermissionResponse{}},
 		})
 		return
@@ -365,9 +365,16 @@ func (s *server) line(line []byte) {
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
-		delete(s.requests, id)
+		// The work is finished, but the ID stays reserved until the final line
+		// is queued. Cancel and answer must stop targeting the work now.
+		active.cancelable = false
+		active.execution = nil
 		s.mu.Unlock()
-		s.finish(id, name, err, response, append(details, "duration_ms", time.Since(started).Milliseconds())...)
+		s.finish(id, name, func() {
+			s.mu.Lock()
+			delete(s.requests, id)
+			s.mu.Unlock()
+		}, err, response, append(details, "duration_ms", time.Since(started).Milliseconds())...)
 	}()
 }
 
@@ -393,7 +400,7 @@ func (s *server) isActive(id string) bool {
 }
 
 // finish sends the final message of a request.
-func (s *server) finish(id, name string, err error, response *byoav1.ServerMessage, attributes ...any) {
+func (s *server) finish(id, name string, queued func(), err error, response *byoav1.ServerMessage, attributes ...any) {
 	attributes = append(attributes, "request_id", id, "request", name)
 	if err != nil {
 		message := agent.ProtoError(err)
@@ -404,17 +411,17 @@ func (s *server) finish(id, name string, err error, response *byoav1.ServerMessa
 		} else {
 			s.Log.Info("request_failed", attributes...)
 		}
-		s.send(&byoav1.ServerMessage{RequestId: id, Message: &byoav1.ServerMessage_Error{Error: message}})
-		return
+		response = &byoav1.ServerMessage{Message: &byoav1.ServerMessage_Error{Error: message}}
+	} else {
+		s.Log.Info("request_completed", attributes...)
 	}
-	s.Log.Info("request_completed", attributes...)
 	response.RequestId = id
-	s.send(response)
+	s.send(response, queued)
 }
 
-func (s *server) fail(id string, err error) { s.finish(id, "invalid", err, nil) }
+func (s *server) fail(id string, err error) { s.finish(id, "invalid", nil, err, nil) }
 
-func (s *server) send(message *byoav1.ServerMessage) {
+func (s *server) send(message *byoav1.ServerMessage, queued func()) {
 	line, err := protojson.Marshal(message)
 	if err != nil {
 		s.Log.Error("message_encode_failed", "request_id", message.GetRequestId())
@@ -422,16 +429,16 @@ func (s *server) send(message *byoav1.ServerMessage) {
 			// The client waits for the final message of the request.
 			s.send(&byoav1.ServerMessage{RequestId: message.GetRequestId(), Message: &byoav1.ServerMessage_Error{Error: &byoav1.Error{
 				Code: byoav1.ErrorCode_ERROR_CODE_INTERNAL, Message: "internal error",
-			}}})
+			}}}, queued)
 		}
 		return
 	}
-	s.output.send(append(line, '\n'))
+	s.output.send(append(line, '\n'), queued)
 }
 
 func (s *server) hello(id string, request *byoav1.HelloRequest) {
 	if major := request.GetProtocolVersion().GetMajor(); major != ProtocolMajor {
-		s.finish(id, "hello", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_UNSUPPORTED_PROTOCOL, "protocol version %d is not supported", major), nil)
+		s.finish(id, "hello", nil, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_UNSUPPORTED_PROTOCOL, "protocol version %d is not supported", major), nil)
 		return
 	}
 	s.mu.Lock()
@@ -439,7 +446,7 @@ func (s *server) hello(id string, request *byoav1.HelloRequest) {
 	s.mu.Unlock()
 	s.Log.Info("client_connected", "client", shortText(request.GetClientName()), "client_version", shortText(request.GetClientVersion()),
 		"protocol_minor", request.GetProtocolVersion().GetMinor())
-	s.finish(id, "hello", nil, &byoav1.ServerMessage{Message: &byoav1.ServerMessage_Hello{Hello: &byoav1.HelloResponse{
+	s.finish(id, "hello", nil, nil, &byoav1.ServerMessage{Message: &byoav1.ServerMessage_Hello{Hello: &byoav1.HelloResponse{
 		ProtocolVersion: &byoav1.ProtocolVersion{Major: ProtocolMajor, Minor: ProtocolMinor}, ByoaVersion: agent.Version,
 	}}})
 }
@@ -505,7 +512,7 @@ func (s *server) login(ctx context.Context, id string, request *byoav1.LoginRequ
 	}
 	defer release()
 	err = login(ctx, driver, request.GetMethod(), func(progress *byoav1.LoginProgress) {
-		s.send(&byoav1.ServerMessage{RequestId: id, Message: &byoav1.ServerMessage_LoginProgress{LoginProgress: progress}})
+		s.send(&byoav1.ServerMessage{RequestId: id, Message: &byoav1.ServerMessage_LoginProgress{LoginProgress: progress}}, nil)
 	})
 	if err != nil {
 		return nil, err
@@ -568,7 +575,7 @@ func (s *server) run(ctx context.Context, id string, active *activeRequest, mess
 		if started := event.GetStarted(); started != nil && held == nil {
 			hold(started.GetSessionId())
 		}
-		s.send(&byoav1.ServerMessage{RequestId: id, Message: &byoav1.ServerMessage_RunEvent{RunEvent: event}})
+		s.send(&byoav1.ServerMessage{RequestId: id, Message: &byoav1.ServerMessage_RunEvent{RunEvent: event}}, nil)
 	})
 	s.mu.Lock()
 	active.execution = execution
