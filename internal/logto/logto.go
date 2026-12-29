@@ -483,6 +483,11 @@ func (c Config) PollToken(ctx context.Context, da *DeviceAuthorization, minInter
 	// it must not. The caller's own cancellation or deadline wins over the
 	// expiry; a failure that happens before the deadline is not an expiry.
 	ended := func(err error) error {
+		// Read pollCtx before ctx. A cancellation of ctx also ends pollCtx and
+		// can arrive between the two reads. ctx has its error before pollCtx
+		// gets it, so in this order the cancellation is never read as the
+		// expiry.
+		pollErr := pollCtx.Err()
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
@@ -494,7 +499,7 @@ func (c Config) PollToken(ctx context.Context, da *DeviceAuthorization, minInter
 		if d, ok := ctx.Deadline(); ok && !now.Before(d) && !d.After(deadline) {
 			return context.DeadlineExceeded
 		}
-		if pollCtx.Err() != nil || !now.Before(deadline) {
+		if pollErr != nil || !now.Before(deadline) {
 			return ErrExpired
 		}
 		return err

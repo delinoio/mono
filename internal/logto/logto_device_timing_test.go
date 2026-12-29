@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -177,5 +178,40 @@ func TestPollTokenEnforcesDeclaredCallerDeadline(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// cancelAfterReadContext cancels itself right after the first Err call that
+// follows arm, so the cancellation arrives between that read and the next one.
+type cancelAfterReadContext struct {
+	context.Context
+	cancel context.CancelFunc
+	armed  atomic.Bool
+}
+
+func (c *cancelAfterReadContext) Err() error {
+	err := c.Context.Err()
+	if c.armed.CompareAndSwap(true, false) {
+		c.cancel()
+	}
+	return err
+}
+
+// A cancellation that arrives while PollToken checks for the end of the polling
+// is the caller's cancellation, not the expiry of the device code.
+func TestPollTokenReportsACancellationThatArrivesDuringItsExpiryCheck(t *testing.T) {
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx := &cancelAfterReadContext{Context: parent, cancel: cancel}
+	cfg := Config{Endpoint: "https://issuer.example", AppID: "app", HTTPClient: &http.Client{
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			// The next read of the caller context follows this response.
+			ctx.armed.Store(true)
+			return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(strings.NewReader(`{"error":"authorization_pending"}`))}, nil
+		}),
+	}}
+	token, err := cfg.PollToken(ctx, &DeviceAuthorization{DeviceCode: "device", ExpiresIn: 60}, time.Millisecond)
+	if token != nil || err != context.Canceled {
+		t.Fatalf("got (%v, %v), want no token and %v", token, err, context.Canceled)
 	}
 }
