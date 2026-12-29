@@ -58,11 +58,11 @@ func (w *Worker) Tick(ctx context.Context, owner string) error {
 	var ready []turn
 	var cleanupQueue []cleanup
 	if err := w.Update(ctx, owner, func(s *State, _ Documents) error {
-		var err error
-		ready, err = s.reserve(now)
+		reserved, err := s.reserve(now)
 		if err != nil {
 			return err
 		}
+		ready = reserved
 		for _, c := range s.Cleanup {
 			if !c.Next.After(now) {
 				cleanupQueue = append(cleanupQueue, c)
@@ -73,6 +73,11 @@ func (w *Worker) Tick(ctx context.Context, owner string) error {
 		}
 		return nil
 	}); err != nil {
+		// A failed reservation write can identify the selected turn only
+		// when the update selected exactly one.
+		if len(ready) == 1 {
+			return &turnFailure{id: ready[0].ID, cause: err}
+		}
 		return err
 	}
 	if len(ready) == 0 && len(cleanupQueue) == 0 {

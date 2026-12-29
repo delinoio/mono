@@ -31,8 +31,12 @@ func TestWorkerFailureLogs(t *testing.T) {
 	const prompt = "synthetic-private-prompt"
 	for _, test := range []struct {
 		name, stage, message, level, class string
+		reservation                        bool
+		multipleTurns                      bool
 	}{
 		{name: "claim", stage: "claim", message: "lino_claim_failed", level: "ERROR", class: "database"},
+		{name: "single reservation", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", reservation: true},
+		{name: "multiple reservations", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", reservation: true, multipleTurns: true},
 		{name: "turn transition", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database"},
 		{name: "invalid turn ID", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database"},
 		{name: "release", stage: "release", message: "lino_release_failed", level: "ERROR", class: "database"},
@@ -54,6 +58,12 @@ func TestWorkerFailureLogs(t *testing.T) {
 				}
 				if test.name == "invalid turn ID" {
 					state.Turns[0].ID = prompt
+				} else if test.multipleTurns {
+					if _, err := state.SendMessage(id(t), prompt, nil); err != nil {
+						t.Fatal(err)
+					}
+					// A recall can run alongside the first turn. Two plans cannot.
+					state.Turns[1].Operation = "recall"
 				} else {
 					turnID = state.Turns[0].ID
 				}
@@ -65,7 +75,9 @@ func TestWorkerFailureLogs(t *testing.T) {
 			if test.name == "state decode" {
 				payload = []byte(`{"Turns":"synthetic-private-state"}`)
 			}
-			if _, err := pool.Exec(ctx, `INSERT INTO assistants(owner_id,state,next_wake) VALUES ($1,$2,statement_timestamp())`, owner, payload); err != nil {
+			var due time.Time
+			if err := pool.QueryRow(ctx, `INSERT INTO assistants(owner_id,state,next_wake) VALUES ($1,$2,statement_timestamp())
+RETURNING next_wake`, owner, payload).Scan(&due); err != nil {
 				t.Fatal(err)
 			}
 			if test.class == "database" {
@@ -73,6 +85,7 @@ func TestWorkerFailureLogs(t *testing.T) {
 BEGIN
   IF (CASE TG_ARGV[0]
     WHEN 'claim' THEN OLD.lease_id IS NULL AND NEW.lease_id IS NOT NULL
+    WHEN 'reserve' THEN NEW.state <> OLD.state
     WHEN 'tick' THEN NEW.state <> OLD.state AND convert_from(NEW.state,'UTF8')::jsonb #>> '{Turns,0,Prompt}' <> ''
     WHEN 'release' THEN OLD.lease_id IS NOT NULL AND NEW.lease_id IS NULL
   END) THEN
@@ -84,9 +97,13 @@ END;
 $$`); err != nil {
 					t.Fatal(err)
 				}
-				// The stage literals come from the fixture table above.
+				fault := test.stage
+				if test.reservation {
+					fault = "reserve"
+				}
+				// The fault name comes from the fixture literals above.
 				if _, err := pool.Exec(ctx, `CREATE TRIGGER synthetic_worker_failure BEFORE UPDATE ON assistants
-FOR EACH ROW EXECUTE FUNCTION synthetic_worker_failure('`+test.stage+`')`); err != nil {
+FOR EACH ROW EXECUTE FUNCTION synthetic_worker_failure('`+fault+`')`); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -153,6 +170,19 @@ FOR EACH ROW EXECUTE FUNCTION synthetic_worker_failure('`+test.stage+`')`); err 
 			}
 			if !maps.Equal(got, want) {
 				t.Errorf("failure log = %v, want %v", got, want)
+			}
+			if test.reservation {
+				cancel()
+				<-done
+				var rolledBack, released, delayed bool
+				if err := pool.QueryRow(t.Context(), `SELECT state=$2, lease_id IS NULL AND lease_until IS NULL,
+  next_wake >= $3::timestamptz + interval '5 seconds' FROM assistants WHERE owner_id=$1`, owner, payload, due).
+					Scan(&rolledBack, &released, &delayed); err != nil {
+					t.Fatal(err)
+				}
+				if !rolledBack || !released || !delayed {
+					t.Errorf("reservation failure: rolled back=%t, lease released=%t, retry delayed=%t", rolledBack, released, delayed)
+				}
 			}
 		})
 	}
