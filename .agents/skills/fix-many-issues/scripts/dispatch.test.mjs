@@ -42,6 +42,7 @@ async function setup(t) {
   }
   return {
     dir,
+    send,
     status: () => main(["status", dir]),
     stats: () => main(["stats", dir]),
     plan: (
@@ -663,4 +664,693 @@ test("an existing XHigh thread can resume without offering XHigh for new work", 
   assert.equal(launch[0].threadId, "original");
   assert.equal(launch[0].profile, job.profile);
   assert.deepEqual(deferred, ["issue:new"]);
+});
+
+const receipt = {
+  taskId: "task",
+  status: "completed",
+  workState: "result_available",
+  hasPendingChildRuns: false,
+  hasPendingQuestion: false,
+  pendingApproval: null,
+  summary: "Already delivered in the notification",
+};
+
+test("compact commands reserve, acknowledge, finish and resume without echoing results", async (t) => {
+  const { dir, send, status } = await setup(t);
+  const snapshot = {
+    machines: [machine("a", 1)],
+    candidates: [issue("one"), issue("two")],
+    maxStarts: 1,
+  };
+  const [launch] = (await send("next", snapshot)).launch;
+  assert.equal(launch.timeline, undefined);
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  const key = launch.key;
+  const ack = {
+    key,
+    version: 1,
+    result: { taskId: "task", childThreadId: "thread" },
+  };
+  const running = await send("ack", ack);
+  assert.deepEqual(running, { key, version: 2, state: "running" });
+  await assert.rejects(send("ack", ack), /stale/);
+  const prs = [{ url: "pr", head: "sha" }];
+  const event = {
+    ...running,
+    result: receipt,
+    state: "waiting",
+    prs,
+    note: "queue",
+    bottleneck: "ci",
+    retries: 2,
+  };
+  const waiting = await send("complete", event);
+  await assert.rejects(send("complete", event), /stale/);
+  const dashboard = await main(["dashboard", dir]);
+  assert.equal(dashboard.states.waiting, 1);
+  assert.equal(dashboard.machines[0].bottlenecks.ci.count, 1);
+  assert.deepEqual(dashboard.machines[0].reserved, {
+    slots: 0,
+    cpu: 0,
+    memoryGiB: 0,
+    diskGiB: 3,
+  });
+  assert.equal(dashboard.retries, 2);
+  assert.ok(!JSON.stringify(await status()).includes(receipt.summary));
+  const ready = await send("wake", { ...waiting, note: "CI failed", prs });
+  assert.equal(ready.state, "ready");
+  const [resume] = (await send("next", snapshot)).launch;
+  assert.equal(resume.threadId, "thread");
+  assert.equal(resume.taskId, undefined);
+  assert.equal(resume.key, key);
+  const result = { taskId: "resumed", threadId: "thread" };
+  const second = await send("ack", { key, version: resume.version, result });
+  const done = {
+    ...second,
+    state: "done",
+    note: "Verified merge",
+    outcome: "merged",
+  };
+  await assert.rejects(
+    send("complete", { ...done, result: receipt }),
+    /Wrong task/,
+  );
+  await send("complete", { ...done, result: { ...receipt, ...result } });
+  assert.equal((await main(["dashboard", dir])).merged, 1);
+});
+
+test("check remote acknowledgements and require terminal evidence before releasing capacity", async (t) => {
+  const { plan, send, status, dir } = await setup(t);
+  const [job] = (await plan([machine("mac", 1)], [issue("one")])).launch;
+  const { key, version } = job;
+  const remoteChild = { environmentId: "mac", threadId: "remote" };
+  const result = { taskId: "task", childThreadId: null, remoteChild };
+  await assert.rejects(
+    send("ack", {
+      key,
+      version,
+      result: {
+        ...result,
+        remoteChild: { ...remoteChild, environmentId: "win" },
+      },
+    }),
+    /environment/,
+  );
+  const running = await send("ack", { key, version, result });
+  assert.equal((await status())[key].threadId, "remote");
+  const event = {
+    ...running,
+    state: "done",
+    note: "verified",
+    outcome: "already-fixed",
+  };
+  for (const change of [
+    { status: "failed" },
+    { workState: "waiting_for_children" },
+    { hasPendingChildRuns: true },
+    { hasPendingChildRuns: undefined },
+    { hasPendingQuestion: true },
+    { pendingApproval: {} },
+    { childThreadId: "another" },
+  ])
+    await assert.rejects(
+      send("complete", { ...event, result: { ...receipt, ...change } }),
+    );
+  assert.equal((await status())[key].version, running.version);
+  assert.equal((await main(["dashboard", dir])).machines[0].reserved.slots, 1);
+});
+
+test("a launch response cannot acknowledge two assignments", async (t) => {
+  const { plan, send, status } = await setup(t);
+  const {
+    launch: [first, second],
+  } = await plan([machine("a", 2)], [issue("one"), issue("two")]);
+  const result = { taskId: "task", childThreadId: "thread" };
+  await send("ack", { key: first.key, version: first.version, result });
+  await assert.rejects(
+    send("ack", { key: second.key, version: second.version, result }),
+    /already assigned/,
+  );
+  assert.deepEqual((await status())[second.key], second);
+});
+
+async function waitingForReviews(t) {
+  const run = await setup(t);
+  const [job] = (await run.plan([machine("a", 1)], [issue("one")])).launch;
+  const running = await run.record(job, "running", {
+    taskId: "task",
+    threadId: "thread",
+  });
+  const prs = [
+    { url: "first", head: "sha" },
+    { url: "second", head: "other" },
+  ];
+  const waiting = await run.record(running, "waiting", {
+    prs,
+    note: "CI pending",
+    bottleneck: "ci",
+  });
+  const lookup = (url) => main(["pr", run.dir, url]);
+  return { ...run, lookup, prs, waiting };
+}
+
+test("PR observations return only changes and preserve unrelated PRs and wait metrics", async (t) => {
+  const { send, lookup, waiting, prs, stats, status } =
+    await waitingForReviews(t);
+  const { key, version } = waiting;
+  const observation = {
+    key,
+    version,
+    ...prs[0],
+    ci: "pending",
+    codex: "passed",
+    independent: "passed",
+    unresolved: ["y", "x"],
+    mergeability: "clean",
+    state: "open",
+  };
+  const first = await send("observe", observation);
+  assert.ok(first.changed.includes("ci"));
+  const repeat = await send("observe", {
+    ...observation,
+    version: first.version,
+    unresolved: ["x", "y"],
+  });
+  assert.deepEqual(repeat.changed, []);
+  assert.equal(repeat.version, first.version);
+  const update = await send("observe", {
+    key,
+    version: first.version,
+    ...prs[0],
+    ci: "passed",
+  });
+  assert.deepEqual(update.changed, ["ci"]);
+  assert.equal((await lookup("first")).codex, "passed");
+  assert.equal((await lookup("first")).ci, "passed");
+  assert.equal((await lookup("second")).ci, undefined);
+  assert.equal((await stats()).machines[0].bottlenecks.ci.count, 1);
+  assert.deepEqual((await status())[key].timeline, waiting.timeline);
+  await assert.rejects(send("observe", observation), /stale/);
+  await assert.rejects(lookup("unrelated"), /Unknown/);
+  await assert.rejects(
+    send("observe", {
+      key,
+      version: update.version,
+      url: "unrelated",
+      head: "new",
+      ci: "passed",
+    }),
+    /Unknown/,
+  );
+  await assert.rejects(
+    send("observe", {
+      key,
+      version: update.version,
+      ...prs[0],
+      independent: "approved-maybe",
+    }),
+    /independent/,
+  );
+});
+
+test("a push discards review evidence and merge priority, including for a stacked wake", async (t) => {
+  const { send, lookup, waiting, prs, status } = await waitingForReviews(t);
+  const { key, version } = waiting;
+  const observed = await send("observe", {
+    key,
+    version,
+    ...prs[0],
+    ci: "passed",
+    codex: "passed",
+    independent: "passed",
+    unresolved: [],
+  });
+  const wake = {
+    key,
+    version: observed.version,
+    prs,
+    note: "Verified both heads",
+    mergeReady: true,
+  };
+  await assert.rejects(send("wake", { ...wake, prs: [prs[0]] }), /heads/);
+  await assert.rejects(
+    send("wake", { ...wake, prs: [prs[0], prs[0]] }),
+    /heads/,
+  );
+  const ready = await send("wake", wake);
+  assert.equal((await lookup("first")).independent, "passed");
+  assert.equal((await status())[key].mergeReady, true);
+  const changed = await send("observe", {
+    key,
+    version: ready.version,
+    url: "first",
+    head: "new",
+    ci: "pending",
+  });
+  assert.ok(changed.changed.includes("head"));
+  const pr = await lookup("first");
+  assert.equal(pr.head, "new");
+  assert.equal(pr.codex, undefined);
+  assert.equal(pr.independent, undefined);
+  assert.equal(pr.unresolved, undefined);
+  assert.equal((await status())[key].mergeReady, undefined);
+  assert.equal((await lookup("second")).head, "other");
+});
+
+test("observations cannot alter a live assignment or acknowledge a stale wake", async (t) => {
+  const { send, lookup, waiting, prs, plan, status } =
+    await waitingForReviews(t);
+  const { key, version } = waiting;
+  const push = await send("observe", {
+    key,
+    version,
+    url: "second",
+    head: "new",
+  });
+  await assert.rejects(
+    send("wake", { key, version: push.version, prs, note: "late event" }),
+    /heads/,
+  );
+  await send("wake", {
+    key,
+    version: push.version,
+    prs: [prs[0], { url: "second", head: "new" }],
+    note: "repair",
+  });
+  const [launch] = (await plan([machine("a", 1)], [])).launch;
+  await assert.rejects(
+    send("observe", {
+      key,
+      version: launch.version,
+      ...prs[0],
+      state: "merged",
+    }),
+    /waiting or ready/,
+  );
+  assert.equal((await lookup("first")).version, launch.version);
+  assert.equal((await status())[key].state, "launching");
+});
+
+test("hold removes a ready PR from dispatch and survives stale events and restart", async (t) => {
+  const { send, dir, waiting, lookup, prs, plan, record, status } =
+    await waitingForReviews(t);
+  const { key, version } = waiting;
+  const ready = await send("wake", {
+    key,
+    version,
+    prs,
+    note: "CI passed",
+    mergeReady: true,
+  });
+  const input = {
+    key,
+    version: ready.version,
+    ...prs[0],
+    reason: "design pending",
+    until: "operator decides",
+  };
+  await assert.rejects(send("hold", { ...input, until: "" }), /reason/);
+  await assert.rejects(send("hold", { ...input, head: "old" }), /head/);
+  const held = await send("hold", input);
+  assert.equal((await lookup("first")).hold.until, input.until);
+  assert.equal((await status())[key].mergeReady, undefined);
+  await assert.rejects(send("hold", input), /stale/);
+  await assert.rejects(
+    send("observe", { ...held, ...prs[0], ci: "passed" }),
+    /held/,
+  );
+  await assert.rejects(
+    send("wake", { ...held, prs, note: "late notification" }),
+    /held/,
+  );
+  await assert.rejects(
+    record((await status())[key], "done", { outcome: "merged", note: "early" }),
+    /held/,
+  );
+  const [other] = (await plan([machine("a", 2)], [issue("new")])).launch;
+  assert.equal(other.key, "issue:new");
+  const report = await main(["dashboard", dir]);
+  assert.equal(report.held.length, 1);
+  assert.equal(report.held[0].url, "first");
+  assert.equal(report.machines[0].reserved.diskGiB, 6);
+  const resumed = await send("resume", {
+    key,
+    version: held.version,
+    url: "first",
+    head: "new",
+    note: "approved",
+  });
+  assert.equal((await lookup("first")).hold, undefined);
+  assert.equal((await lookup("first")).head, "new");
+  assert.equal((await lookup("first")).ci, undefined);
+  assert.equal(resumed.state, "waiting");
+  assert.deepEqual((await plan([machine("a", 3)], [])).launch, []);
+  await send("wake", {
+    ...resumed,
+    prs: [{ url: "first", head: "new" }, prs[1]],
+    note: "Rechecked",
+  });
+  assert.equal((await plan([machine("a", 3)], [])).launch[0].key, key);
+});
+
+test("only verified independent siblings can run alongside a held PR", async (t) => {
+  const { send, waiting, prs, lookup, status, record } =
+    await waitingForReviews(t);
+  const held = await send("hold", {
+    ...waiting,
+    ...prs[0],
+    reason: "hold",
+    until: "approval",
+  });
+  const wake = { ...held, prs: [prs[1]], note: "repair" };
+  await assert.rejects(send("wake", wake), /independent/);
+  await send("wake", { ...wake, independent: true });
+  const [job] = (
+    await send("next", {
+      machines: [machine("a", 1)],
+      maxStarts: 1,
+      candidates: [],
+    })
+  ).launch;
+  assert.deepEqual(job.prs, [prs[1]]);
+  const running = await record((await status())[job.key], "running", {
+    taskId: "new",
+    threadId: "thread",
+  });
+  await assert.rejects(
+    send("resume", { ...running, ...prs[0], note: "go" }),
+    /stopped/,
+  );
+  await record(running, "waiting", {
+    prs: [{ url: "second", head: "fixed" }],
+    note: "CI",
+  });
+  assert.equal((await lookup("first")).hold.reason, "hold");
+  assert.equal((await lookup("second")).head, "fixed");
+});
+
+test("a fully held assignment cannot wake or transfer and reserves disk only", async (t) => {
+  const { send, waiting, prs, dir, status, record } =
+    await waitingForReviews(t);
+  let last = waiting;
+  for (const pr of prs)
+    last = await send("hold", {
+      ...last,
+      ...pr,
+      reason: "pause",
+      until: "approval",
+    });
+  await assert.rejects(
+    send("wake", { ...last, prs: [], independent: true, note: "wake" }),
+    /held/,
+  );
+  const job = (await status())[waiting.key];
+  await assert.rejects(record(job, "released", { note: "abandon" }), /held/);
+  const report = await main(["dashboard", dir]);
+  assert.equal(report.held.length, 2);
+  assert.equal(report.machines[0].reserved.slots, 0);
+  assert.equal(report.machines[0].reserved.diskGiB, 3);
+  assert.equal(report.states.held, 1);
+});
+
+function sample(at, fields = {}) {
+  return {
+    at,
+    cpu: 8,
+    idleFraction: 0.75,
+    freeGiB: 16,
+    diskGiB: 40,
+    ...fields,
+  };
+}
+
+test("sustained measurements expand placement, new probes reduce it, and a reused sample cannot refill twice", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000000 });
+  const { send, status } = await setup(t);
+  const host = machine("a", 8, { samples: [sample(999000)] });
+  const snapshot = {
+    machines: [host],
+    maxStarts: 8,
+    candidates: Array.from({ length: 8 }, (_, i) => issue(String(i))),
+  };
+  assert.equal((await send("next", snapshot)).launch.length, 1);
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  host.samples.push(sample(999500, { freeGiB: 8 }));
+  assert.equal((await send("next", snapshot)).launch.length, 3);
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  host.samples = [sample(999500), sample(999900, { idleFraction: 0 })];
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  assert.equal(Object.keys(await status()).length, 4);
+});
+
+test("review reservations, resource ceilings and idle reasons cover all eligible machines", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000000 });
+  const { send } = await setup(t);
+  const samples = [sample(999000), sample(999500)];
+  const host = machine("a", 4, {
+    samples,
+    reviews: [{ cpu: 2, memoryGiB: 2, diskGiB: 3 }],
+  });
+  const machines = [
+    host,
+    machine("b", 2, { samples: [sample(1)] }),
+    machine("c", 2, { idleReason: "Missing bot" }),
+    machine("d", 3, {
+      samples: [sample(999000), sample(999500, { diskGiB: 1 })],
+    }),
+  ];
+  const snapshot = {
+    machines,
+    maxStarts: 10,
+    candidates: [issue("one"), issue("two"), issue("three")],
+  };
+  const before = await send("capacity", snapshot);
+  assert.equal(before[0].reviews, 1);
+  assert.equal(before[0].available.cpu, 2);
+  assert.equal(before[1].idleReason, "stale probe");
+  assert.equal(before[2].idleReason, "Missing bot");
+  const { launch, idle } = await send("next", snapshot);
+  assert.deepEqual(
+    launch.map((job) => job.owner),
+    ["a", "a"],
+  );
+  assert.equal(idle.find((row) => row.id === "d").reason, "diskGiB");
+  const after = await send("capacity", snapshot);
+  assert.equal(after[0].implementations, 2);
+  assert.equal(after[0].available.cpu, 0);
+  machines.push(machine("new", 2, { samples }));
+  assert.equal((await send("next", snapshot)).launch[0].owner, "new");
+});
+
+test("measured free capacity accounts for running work once and guards invalid samples", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000000 });
+  const { send, plan, record } = await setup(t);
+  const host = machine("a", 4);
+  const [job] = (await plan([host], [issue("a")])).launch;
+  await record(job, "running", { taskId: "task", threadId: "thread" });
+  t.mock.timers.tick(10000);
+  host.samples = [
+    sample(1001000, { freeGiB: 2 }),
+    sample(1002000, { freeGiB: 2 }),
+  ];
+  const snapshot = {
+    machines: [host],
+    maxStarts: 3,
+    candidates: [issue("b"), issue("c")],
+  };
+  assert.equal((await send("next", snapshot)).launch.length, 1);
+  for (const samples of [
+    [sample(1002000, { freeGiB: -1 })],
+    [sample(1002000, { idleFraction: 1.1 })],
+    [sample(1002000), sample(1002000)],
+  ]) {
+    await assert.rejects(plan([{ ...host, samples }], []), /probe/);
+  }
+  await assert.rejects(
+    plan([{ ...host, reviews: [{ cpu: -1 }] }], []),
+    /budgets/,
+  );
+});
+
+test("progress reports show measured throughput, separate reviews and suppress unchanged updates", async (t) => {
+  const now = 9000000;
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const { send, plan, record, dir, status } = await setup(t);
+  const host = machine("a", 4, {
+    samples: [sample(now - 600), sample(now - 10)],
+    reviews: [{ cpu: 1, memoryGiB: 1, diskGiB: 1 }],
+  });
+  const snapshot = { machines: [host] };
+  const [launch] = (await plan([host], [issue("one")])).launch;
+  const running = await record(launch, "running", {
+    taskId: "task",
+    threadId: "thread",
+  });
+  const start = await send("report", snapshot);
+  assert.equal(start.machines[0].implementations, 1);
+  assert.equal(start.machines[0].reviews, 1);
+  assert.equal(start.machines[0].load.idleFraction, 0.75);
+  t.mock.timers.tick(1000);
+  host.samples = [
+    host.samples.at(-1),
+    sample(now + 500, { idleFraction: 0.74 }),
+  ];
+  assert.deepEqual(await send("report", snapshot), { changed: false });
+  const prs = [
+    { url: "first", head: "sha", openedAt: now - 60000, mergedAt: now - 1000 },
+    {
+      url: "second",
+      head: "other",
+      openedAt: now - 4800000,
+      mergedAt: now - 4200000,
+    },
+  ];
+  await assert.rejects(
+    record(running, "done", {
+      note: "delivered",
+      outcome: "merged",
+      prs: [{ ...prs[0], mergedAt: now - 70000 }],
+    }),
+    /time/,
+  );
+  await record(running, "done", { note: "delivered", outcome: "merged", prs });
+  const before = await status();
+  const report = await send("report", snapshot);
+  assert.equal(report.merged, 1);
+  assert.equal(report.mergedLastHour, 1);
+  assert.deepEqual(report.pullRequests, {
+    merged: 2,
+    lastHour: 1,
+    timed: 2,
+    averageMs: 329500,
+    missingMergeTime: 0,
+  });
+  assert.deepEqual(await send("report", snapshot), { changed: false });
+  assert.deepEqual(await status(), before);
+  t.mock.timers.tick(3600001);
+  const later = await send("report", snapshot);
+  assert.equal(later.mergedLastHour, 0);
+  assert.equal(later.pullRequests.lastHour, 0);
+  assert.equal(later.machines[0].idleReason, "stale probe");
+  assert.equal((await main(["dashboard", dir])).pullRequests.merged, 2);
+});
+
+test("report current blockers separately from historical waits and held PRs", async (t) => {
+  const { send, waiting, prs, plan, record, dir } = await waitingForReviews(t);
+  const host = machine("a", 4);
+  const [extra] = (await plan([host], [issue("two")])).launch;
+  const blocked = await record(extra, "blocked", {
+    note: "access expired",
+    bottleneck: "permissions",
+  });
+  const snapshot = { machines: [host] };
+  const pending = await send("report", snapshot);
+  assert.equal(pending.waits.ci, 1);
+  assert.equal(pending.waits.permissions, 1);
+  await send("observe", {
+    key: waiting.key,
+    version: waiting.version,
+    ...prs[1],
+    independent: "pending",
+    ci: "pending",
+  });
+  const review = await send("report", snapshot);
+  assert.equal(review.waits.review, 1);
+  assert.equal(review.waits.ci, 1);
+  assert.ok(["ci", "review", "permissions"].includes(review.bottleneck));
+  let last = review;
+  let version = waiting.version + 1;
+  for (const pr of prs) {
+    last = await send("hold", {
+      key: waiting.key,
+      version,
+      ...pr,
+      reason: "pause",
+      until: "approval",
+    });
+    version = last.version;
+  }
+  const held = await send("report", snapshot);
+  assert.equal(held.held.length, 2);
+  assert.equal(held.waits.ci, 0);
+  assert.equal(held.waits.review, 0);
+  assert.equal(held.bottleneck, "permissions");
+  await record(blocked, "released", { note: "No live task or claim" });
+  const finished = await main(["dashboard", dir]);
+  assert.equal(finished.waits.permissions, 0);
+  assert.equal(finished.bottleneck, null);
+  assert.equal(finished.pullRequests.averageMs, null);
+});
+
+test("keep unknown PR times out of the average and report a single URL only once", async (t) => {
+  const { plan, record, send } = await setup(t);
+  const m = machine("a", 2);
+  const { launch } = await plan([m], [issue("a"), issue("b")]);
+  for (const job of launch) {
+    const running = await record(job, "running", {
+      taskId: job.key,
+      threadId: job.key,
+    });
+    await record(running, "done", {
+      outcome: "merged",
+      note: "verified",
+      prs: [{ url: "one", head: "sha" }],
+    });
+  }
+  const report = await send("report", { machines: [m] });
+  assert.equal(report.merged, 2);
+  assert.equal(report.pullRequests.merged, 1);
+  assert.equal(report.pullRequests.missingMergeTime, 1);
+  assert.equal(report.pullRequests.averageMs, null);
+  assert.equal(report.pullRequests.timed, 0);
+});
+
+test("fresh check results clear earlier wait labels and resource pressure triggers an update", async (t) => {
+  const { send, waiting, prs } = await waitingForReviews(t);
+  const { key, version } = waiting;
+  const machines = [machine("a", 4, { samples: [sample(Date.now())] })];
+  await send("report", { machines });
+  let current = version;
+  for (const pr of prs) {
+    const seen = await send("observe", {
+      key,
+      version: current,
+      ...pr,
+      ci: "passed",
+    });
+    current = seen.version;
+  }
+  const cleared = await send("report", { machines });
+  assert.equal(cleared.waits.ci, 0);
+  machines[0].samples = [sample(Date.now(), { idleFraction: 0 })];
+  const pressure = await send("report", { machines });
+  assert.ok(pressure.machines[0].exhausted.includes("cpu"));
+  assert.deepEqual(await send("report", { machines }), { changed: false });
+});
+
+test("a legacy merged job lacking per-PR data reports missing coverage", async (t) => {
+  const { dir } = await setup(t);
+  writeFileSync(
+    join(dir, "jobs.json"),
+    JSON.stringify({
+      "issue:old": {
+        state: "done",
+        version: 1,
+        timeline: [
+          {
+            at: Date.now(),
+            version: 1,
+            owner: "a",
+            state: "done",
+            outcome: "merged",
+            retries: 0,
+          },
+        ],
+      },
+    }),
+  );
+  const { merged, untrackedMerges } = await main(["dashboard", dir]);
+  assert.equal(merged, 1);
+  assert.equal(untrackedMerges, 1);
 });
