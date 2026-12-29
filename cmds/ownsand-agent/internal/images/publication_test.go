@@ -28,6 +28,61 @@ func (c *publicationWaitContext) Done() <-chan struct{} {
 	return c.Context.Done()
 }
 
+func TestUnmarkedPublicationGateDoesNotBlockReaders(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), WindowsDir)
+	writeWindowsImage(t, dir, "installed")
+	// Hold the writer lock at the point before the writer announces intent.
+	// Ordinary readers must be able to check the gate without locking it.
+	gate, err := tryLock(publicationGateLockPath(dir), exclusiveLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.releaseAndLog()
+	probe := ProbeBaseImage(t.Context(), dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+	if probe.State != ProbePresent || probe.Metadata.Source != "installed" {
+		t.Fatalf("probe before the writer marks its intent = %+v", probe)
+	}
+}
+
+func TestInstallPublishesWhileReadersKeepArriving(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), WindowsDir)
+	guest := ownsandv1.GuestOs_GUEST_OS_WINDOWS
+	writeWindowsImage(t, dir, "installed")
+	writeWindowsImage(t, BuildDir(dir), "replacement")
+	build, err := TryLock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer build.releaseAndLog()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	var started, readers sync.WaitGroup
+	defer func() {
+		cancel()
+		readers.Wait()
+	}()
+	const count = 64
+	started.Add(count)
+	read := func() error { return nil }
+	for range count {
+		readers.Go(func() {
+			err := WithBaseImage(ctx, dir, guest, read)
+			started.Done()
+			for err == nil && ctx.Err() == nil {
+				err = WithBaseImage(ctx, dir, guest, read)
+			}
+			if err != nil && !errors.Is(err, ctx.Err()) {
+				t.Errorf("read during continuous arrivals: %v", err)
+			}
+		})
+	}
+	started.Wait()
+	installCtx, stopInstall := context.WithTimeout(ctx, 2*time.Second)
+	defer stopInstall()
+	if err := Install(installCtx, dir, guest); err != nil {
+		t.Fatalf("install while readers keep arriving: %v", err)
+	}
+}
+
 func TestInstallPublishesBeforeLaterReader(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	guest := ownsandv1.GuestOs_GUEST_OS_WINDOWS
@@ -101,11 +156,11 @@ func TestInstallPublishesBeforeLaterReader(t *testing.T) {
 func TestWithBaseImageCancelsWhilePublicationGateIsHeld(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	writeWindowsImage(t, dir, "installed")
-	gate, err := tryLock(publicationGateLockPath(dir), exclusiveLock)
+	gate, err := markPublicationPending(dir, tryLock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer gate.releaseAndLog()
+	defer gate.releasePublicationGate()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	readerCtx := &publicationWaitContext{Context: ctx, waiting: make(chan struct{})}
@@ -132,6 +187,90 @@ func TestWithBaseImageCancelsWhilePublicationGateIsHeld(t *testing.T) {
 		}
 	case <-timeout.C:
 		t.Fatal("timed out waiting for the canceled reader")
+	}
+}
+
+func TestCanceledInstallReopensPublicationGate(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), WindowsDir)
+	guest := ownsandv1.GuestOs_GUEST_OS_WINDOWS
+	writeWindowsImage(t, dir, "installed")
+	writeWindowsImage(t, BuildDir(dir), "replacement")
+	build, err := TryLock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer build.releaseAndLog()
+	reader, err := tryLock(publicationLockPath(dir), sharedLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.releaseAndLog()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	installCtx := &publicationWaitContext{Context: ctx, waiting: make(chan struct{})}
+	installed := make(chan error, 1)
+	go func() { installed <- Install(installCtx, dir, guest) }()
+	timeout := time.NewTimer(5 * time.Second)
+	defer timeout.Stop()
+	select {
+	case <-installCtx.waiting:
+	case err := <-installed:
+		t.Fatalf("install returned before waiting for the reader: %v", err)
+	case <-timeout.C:
+		t.Fatal("timed out waiting for the installer to reach the publication lock")
+	}
+	if probe := ProbeBaseImage(ctx, dir, guest); probe.State != ProbeDeferred || !errors.Is(probe.Err, ErrLocked) {
+		t.Errorf("probe while the installer is waiting = %+v", probe)
+	}
+	cancel()
+	select {
+	case err := <-installed:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("install after cancellation = %v, want context.Canceled", err)
+		}
+	case <-timeout.C:
+		t.Fatal("timed out waiting for the canceled installer")
+	}
+	info, err := os.Stat(publicationGateLockPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != 0 {
+		t.Error("canceled installer left the publication gate marked")
+	}
+	if probe := ProbeBaseImage(t.Context(), dir, guest); probe.State != ProbePresent || probe.Metadata.Source != "installed" {
+		t.Errorf("probe after the installer canceled = %+v", probe)
+	}
+}
+
+func TestProbeClearsPublicationGateAfterInterruptedInstall(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), WindowsDir)
+	guest := ownsandv1.GuestOs_GUEST_OS_WINDOWS
+	writeWindowsImage(t, dir, "installed")
+	gate, err := markPublicationPending(dir, tryLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Model a process exit: the OS releases the lock and leaves the marker.
+	if err := gate.Release(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(publicationGateLockPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Size() == 0 {
+		t.Fatal("the interrupted installer left no marker")
+	}
+	if probe := ProbeBaseImage(t.Context(), dir, guest); probe.State != ProbePresent || probe.Metadata.Source != "installed" {
+		t.Errorf("probe after the installer exited = %+v", probe)
+	}
+	after, err := os.Stat(publicationGateLockPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Size() != 0 || !os.SameFile(before, after) {
+		t.Error("the probe must clear the marker on the existing gate file")
 	}
 }
 

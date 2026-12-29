@@ -272,11 +272,11 @@ func recoverWithLocks(dir string, guestOS ownsandv1.GuestOs, acquire func(string
 		return RecoverNone, fmt.Errorf("images: recover %s: %w", dir, err)
 	}
 	defer build.releaseAndLog()
-	gate, err := acquire(publicationGateLockPath(dir), exclusiveLock)
+	gate, err := markPublicationPending(dir, acquire)
 	if err != nil {
 		return RecoverNone, fmt.Errorf("images: recover %s: %w", dir, err)
 	}
-	defer gate.releaseAndLog()
+	defer gate.releasePublicationGate()
 	publication, err := acquire(publicationLockPath(dir), exclusiveLock)
 	if err != nil {
 		return RecoverNone, fmt.Errorf("images: recover %s: %w", dir, err)
@@ -375,7 +375,7 @@ const maxProbeAttempts = 4
 // exists, it releases shared access, takes the recovery locks, recovers the
 // backup and checks again.
 //
-// An Install that holds the publication gate makes the probe return
+// An Install that marks the publication gate makes the probe return
 // ProbeDeferred with ErrLocked while existing readers finish or the image is
 // being exchanged. A recovery that holds a lock also defers. A complete
 // installed image stays reportable while only the build lock is held (staging).
@@ -523,11 +523,13 @@ func Install(ctx context.Context, dir string, guestOS ownsandv1.GuestOs) error {
 // their own renameFn to scope an injected failure or pause to one call instead
 // of swapping the package-level rename that another goroutine may still read.
 func install(ctx context.Context, dir string, guestOS ownsandv1.GuestOs, renameFn renameFunc) error {
-	gate, err := waitLock(ctx, publicationGateLockPath(dir), exclusiveLock)
+	gate, err := markPublicationPending(dir, func(path string, mode lockMode) (*Lock, error) {
+		return waitLock(ctx, path, mode)
+	})
 	if err != nil {
 		return fmt.Errorf("images: install %s: %w", dir, err)
 	}
-	defer gate.releaseAndLog()
+	defer gate.releasePublicationGate()
 	lock, err := waitLock(ctx, publicationLockPath(dir), exclusiveLock)
 	if err != nil {
 		return fmt.Errorf("images: install %s: %w", dir, err)
