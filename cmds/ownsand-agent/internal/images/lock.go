@@ -32,6 +32,19 @@ const (
 
 func publicationLockPath(dir string) string { return dir + ".publication.lock" }
 
+func publicationGateLockPath(dir string) string { return dir + ".publication.gate.lock" }
+
+// trySharedPublication holds the gate only while trying the publication lock.
+// An installer can then close the gate and wait for active readers to finish.
+func trySharedPublication(dir string) (*Lock, error) {
+	gate, err := tryLock(publicationGateLockPath(dir), sharedLock)
+	if err != nil {
+		return nil, err
+	}
+	defer gate.releaseAndLog()
+	return tryLock(publicationLockPath(dir), sharedLock)
+}
+
 // LockPath returns the lock file of an image directory: the sibling
 // `<dir>.build.lock` (for example images/windows.build.lock), next to the
 // staging directory `<dir>.build` that it protects. Install, Recover and the
@@ -76,13 +89,17 @@ func (l *Lock) Release() error {
 }
 
 func waitLock(ctx context.Context, path string, mode lockMode) (*Lock, error) {
+	return waitForLock(ctx, func() (*Lock, error) { return tryLock(path, mode) })
+}
+
+func waitForLock(ctx context.Context, try func() (*Lock, error)) (*Lock, error) {
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		lock, err := tryLock(path, mode)
+		lock, err := try()
 		if err == nil {
 			if err := ctx.Err(); err != nil {
 				lock.releaseAndLog()

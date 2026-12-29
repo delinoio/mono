@@ -5,6 +5,7 @@ package images
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -14,6 +15,143 @@ import (
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
+
+// publicationWaitContext signals when waitLock first waits on contention.
+type publicationWaitContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (c *publicationWaitContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
+
+func TestInstallPublishesBeforeLaterReader(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), WindowsDir)
+	guest := ownsandv1.GuestOs_GUEST_OS_WINDOWS
+	writeWindowsImage(t, dir, "installed")
+	writeWindowsImage(t, BuildDir(dir), "replacement")
+	build, err := TryLock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer build.releaseAndLog()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	var workers sync.WaitGroup
+	defer func() {
+		cancel()
+		workers.Wait()
+	}()
+	installed := make(chan error, 1)
+	laterRead := make(chan error, 1)
+	err = WithBaseImage(ctx, dir, guest, func() error {
+		workers.Go(func() { installed <- Install(ctx, dir, guest) })
+		// The current reader holds publication access. A deferred probe
+		// tells us the installer has closed the gate before it can publish.
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			probe := ProbeBaseImage(ctx, dir, guest)
+			if probe.State == ProbeDeferred && errors.Is(probe.Err, ErrLocked) {
+				break
+			}
+			select {
+			case err := <-installed:
+				return fmt.Errorf("install returned with an active reader: %v", err)
+			case <-ctx.Done():
+				return fmt.Errorf("probe never deferred for a waiting installer: %w", ctx.Err())
+			case <-ticker.C:
+			}
+		}
+		laterCtx := &publicationWaitContext{Context: ctx, waiting: make(chan struct{})}
+		workers.Go(func() {
+			laterRead <- WithBaseImage(laterCtx, dir, guest, func() error {
+				metadata, err := ReadMetadata(dir)
+				if err != nil {
+					return err
+				}
+				if metadata.Source != "replacement" {
+					return fmt.Errorf("later reader saw %q, want replacement", metadata.Source)
+				}
+				return nil
+			})
+		})
+		select {
+		case <-laterCtx.waiting:
+			return nil // Let the current reader release publication access.
+		case err := <-laterRead:
+			return fmt.Errorf("later read returned before the installer published: %v", err)
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-installed; err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if err := <-laterRead; err != nil {
+		t.Fatalf("later read: %v", err)
+	}
+}
+
+func TestWithBaseImageCancelsWhilePublicationGateIsHeld(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), WindowsDir)
+	writeWindowsImage(t, dir, "installed")
+	gate, err := tryLock(publicationGateLockPath(dir), exclusiveLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.releaseAndLog()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	readerCtx := &publicationWaitContext{Context: ctx, waiting: make(chan struct{})}
+	read := make(chan error, 1)
+	go func() {
+		read <- WithBaseImage(readerCtx, dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS, func() error {
+			return errors.New("read ran while the gate was held")
+		})
+	}()
+	timeout := time.NewTimer(5 * time.Second)
+	defer timeout.Stop()
+	select {
+	case <-readerCtx.waiting:
+	case err := <-read:
+		t.Fatalf("read returned before waiting for the gate: %v", err)
+	case <-timeout.C:
+		t.Fatal("timed out waiting for the reader to reach the gate")
+	}
+	cancel()
+	select {
+	case err := <-read:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("read after cancellation = %v, want context.Canceled", err)
+		}
+	case <-timeout.C:
+		t.Fatal("timed out waiting for the canceled reader")
+	}
+}
+
+func TestWithBaseImageReadersOverlap(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), WindowsDir)
+	guest := ownsandv1.GuestOs_GUEST_OS_WINDOWS
+	writeWindowsImage(t, dir, "installed")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	err := WithBaseImage(ctx, dir, guest, func() error {
+		probe := ProbeBaseImage(ctx, dir, guest)
+		if probe.State != ProbePresent || probe.Metadata.Source != "installed" {
+			return fmt.Errorf("probe during shared publication access = %+v", probe)
+		}
+		return WithBaseImage(ctx, dir, guest, func() error { return nil })
+	})
+	if err != nil {
+		t.Fatalf("overlapping readers: %v", err)
+	}
+}
 
 func TestPublicationLockBlocksNewReadersUntilRelease(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), WindowsDir)
