@@ -144,7 +144,7 @@ func TestCheckMacOSMarker(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, step := range []string{"after resume", "after cold boot"} {
+			for _, step := range []string{"after resume", "after matching-resource restore", "after cold boot"} {
 				t.Run(step, func(t *testing.T) {
 					err := checkMacOSMarker(step, tc.out, tc.exited)
 					if tc.wantOK {
