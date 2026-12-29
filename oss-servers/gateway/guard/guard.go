@@ -36,8 +36,9 @@ type Rule struct {
 	Action      Action
 }
 
-// Tool identifiers are exact and case-sensitive. An omitted allowlist
-// imposes no additional restrictions. An explicitly empty allowlist denies all tools.
+// Tool identifiers are case-sensitive. Aliases of a built-in tool share one
+// identity. An omitted allowlist imposes no additional restrictions. An
+// explicitly empty allowlist denies all tools.
 type Policy struct {
 	Rules                 []Rule
 	AllowNames, DenyNames []string
