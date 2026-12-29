@@ -42,11 +42,12 @@ type stateRewriter struct {
 	*State
 	// handles holds the record handle of each identity that this call found or
 	// granted. It holds every identity when indexed is true.
-	handles   map[identity]string
-	indexed   bool
-	scans     int
-	createdID string
-	deferred  bool
+	handles      map[identity]string
+	indexed      bool
+	scans        int
+	createdID    string
+	deferred     bool
+	finalReports [][]byte
 }
 
 type responseStatus string
@@ -54,6 +55,10 @@ type responseStatus string
 const (
 	responseQueued     responseStatus = "queued"
 	responseInProgress responseStatus = "in_progress"
+	responseCompleted  responseStatus = "completed"
+	responseIncomplete responseStatus = "incomplete"
+	responseCancelled  responseStatus = "cancelled"
+	responseFailed     responseStatus = "failed"
 )
 
 func (s *stateRewriter) remember(of identity, id string) {
@@ -310,6 +315,8 @@ func (s *stateRewriter) rewrite(g Grant, q Request, account string, body []byte,
 	if err != nil {
 		return nil, err
 	}
+	reportsUsage := q.ReportsResponseUsage() || q.kind == Response && q.background && q.id == "" && q.method == http.MethodPost
+	var final bool
 	switch {
 	case q.method == http.MethodGet && q.id == "" && (q.kind == File || q.kind == Batch):
 		err = s.list(g, q, account, data, now)
@@ -328,12 +335,27 @@ func (s *stateRewriter) rewrite(g Grant, q Request, account string, body []byte,
 		}
 		if ok {
 			data["response"] = obj
+			status, hasStatus := obj["status"]
+			switch data["type"] {
+			case "response.completed":
+				final = !hasStatus || status == string(responseCompleted)
+			case "response.incomplete":
+				final = !hasStatus || status == string(responseIncomplete)
+			}
 		}
 	default:
 		err = s.item(g, q, account, data, now)
+		status, _ := data["status"].(string)
+		switch responseStatus(status) {
+		case responseCompleted, responseIncomplete, responseCancelled, responseFailed:
+			final = true
+		}
 	}
 	if err != nil {
 		return nil, err
+	}
+	if reportsUsage && final {
+		s.finalReports = append(s.finalReports, body)
 	}
 	return json.Marshal(data)
 }
@@ -389,6 +411,7 @@ func (s *State) Response(g Grant, q *Request, account string, body []byte, now t
 	} else {
 		rewritten, err = rewriter.rewriteStream(g, *q, account, body, now)
 	}
+	q.finalReports = rewriter.finalReports
 	if err == nil && rewriter.createdID != "" {
 		q.createdID = rewriter.createdID
 		q.deferred = q.deferred || q.background

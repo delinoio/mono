@@ -17,7 +17,12 @@ import (
 
 func TestBackgroundResponseRecovery(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"interrupted read", "lost read", "idempotency", "zero media", "omitted media", "lost create", "over budget", "interrupted stream", "completed stream", "usage on create"} {
+	for _, scenario := range []string{
+		"interrupted read", "lost read", "idempotency", "zero media", "omitted media", "lost create", "over budget",
+		"interrupted stream", "completed stream", "lost after stream report", "provisional stream usage", "stream report omits media", "usage on create",
+		"lost after retrieval report", "lost after cancellation report", "reports during active stream",
+		"interim create report", "interim retrieval report", "interim cancellation report", "ambiguous retrieval report",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			g, owner, token := operationTestDB(t)
@@ -26,22 +31,32 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 				g.idempotencyTTL = time.Nanosecond
 			}
 			var creates atomic.Int32
+			var finalReport atomic.Bool
 			const queued = `{"id":"resp_job","status":"queued","usage":null}`
 			const completed = `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"output_tokens":11}}`
+			const interim = `{"id":"resp_job","status":"in_progress","usage":{"input_tokens":7,"output_tokens":0}}`
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/v1/responses":
 					creates.Add(1)
 					switch scenario {
-					case "interrupted stream", "completed stream":
+					case "interrupted stream", "completed stream", "lost after stream report", "provisional stream usage", "stream report omits media", "reports during active stream":
 						w.Header().Set("Content-Type", "text/event-stream")
 						io.WriteString(w, `data: {"type":"response.created","response":`+queued+`}`+"\n\n")
-						if scenario == "completed stream" {
+						switch scenario {
+						case "completed stream", "stream report omits media":
 							io.WriteString(w, `data: {"type":"response.completed","response":`+completed+`}`+"\n\n")
+						case "lost after stream report":
+							io.WriteString(w, "data: {\"type\":\"response.completed\",\r\ndata: \"response\":"+completed+"}\r\n\r\n")
+						case "provisional stream usage":
+							io.WriteString(w, `data: {"type":"response.in_progress","response":{"id":"resp_job","status":"in_progress","usage":{"input_tokens":7,"output_tokens":0}}}`+"\n\n")
+							io.WriteString(w, `data: {"type":"response.completed","response":{"id":"resp_job","status":"completed"}}`+"\n\n")
 						}
 					case "usage on create":
 						io.WriteString(w, completed)
+					case "interim create report":
+						io.WriteString(w, interim)
 					default:
 						io.WriteString(w, queued)
 					}
@@ -56,11 +71,26 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 						io.WriteString(w, `{"id":"resp_job"`)
 						return
 					}
+					if scenario == "interim retrieval report" && !finalReport.Load() {
+						io.WriteString(w, interim)
+						return
+					}
+					if scenario == "ambiguous retrieval report" {
+						io.WriteString(w, `{"id":"resp_job","usage":{"input_tokens":7,"output_tokens":0}}`)
+						return
+					}
 					io.WriteString(w, completed)
 				case "/v1/responses/resp_job/cancel":
-					if scenario == "omitted media" {
+					switch scenario {
+					case "lost after cancellation report":
+						io.WriteString(w, `{"id":"resp_job","status":"cancelled","usage":{"input_tokens":7,"output_tokens":11}}`)
+					case "reports during active stream":
+						io.WriteString(w, `{"id":"resp_job","status":"cancelled","usage":{"input_tokens":7,"output_tokens":99}}`)
+					case "interim cancellation report":
+						io.WriteString(w, interim)
+					case "omitted media":
 						io.WriteString(w, `{"id":"resp_job","status":"cancelled","usage":{"input_tokens":0,"output_tokens":0}}`)
-					} else {
+					default:
 						io.WriteString(w, `{"id":"resp_job","status":"cancelled","usage":{"input_tokens":0,"output_tokens":0,"images":0}}`)
 					}
 				case "/v1/chat/completions":
@@ -130,7 +160,9 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 			createBody := `{"background":true,"input":"job"}`
 			if scenario == "zero media" || scenario == "omitted media" {
 				createBody = `{"background":true,"input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.test/image.png"}]}]}`
-			} else if scenario == "interrupted stream" || scenario == "completed stream" {
+			} else if scenario == "stream report omits media" {
+				createBody = `{"background":true,"stream":true,"input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.test/image.png"}]}]}`
+			} else if strings.Contains(scenario, "stream") {
 				createBody = `{"background":true,"stream":true,"input":"job"}`
 			}
 			create := httptest.NewRecorder()
@@ -144,6 +176,49 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 					if scenario == "lost create" {
 						update(func(s *state) error { return g.sweep(s, time.Now().Add(5*time.Minute)) })
 					}
+				}}
+			}
+			if scenario == "lost after stream report" {
+				writer = &onResponseFlush{ResponseRecorder: create, after: func() {
+					if !strings.Contains(create.Body.String(), `"response.completed"`) {
+						return
+					}
+					id := create.Header().Get("X-Request-ID")
+					call(http.MethodPost, "/v1/responses", createBody, "create-once", http.StatusAccepted)
+					update(func(s *state) error {
+						hold := s.Ledger.Active[id]
+						account := s.Ledger.Accounts[owner.Workspace+"/workspace/"+owner.Workspace]
+						if hold.Uncertain || account.Running != 1 || s.Requests[id].Status != "running" || len(s.Usage.Records[owner.Workspace]) != 0 || creates.Load() != 1 {
+							t.Errorf("stream released its reservation or concurrency before it ended: %+v", account)
+						}
+						// Recover on a replica with only the durable state, before the
+						// original handler can settle the terminal event from memory.
+						return g.sweep(s, time.Now().Add(5*time.Minute))
+					})
+				}}
+			}
+			if scenario == "reports during active stream" {
+				writer = &onResponseFlush{ResponseRecorder: create, after: func() {
+					read := httptest.NewRecorder()
+					readWriter := &onResponseFlush{ResponseRecorder: read, after: func() {
+						update(func(s *state) error {
+							now := time.Now()
+							s.Requests[read.Header().Get("X-Request-ID")].Deadline = now.Add(-time.Second)
+							return g.sweep(s, now)
+						})
+					}}
+					path := responsePath(create)
+					send(readWriter, http.MethodGet, path, "", "")
+					call(http.MethodPost, path+"/cancel", "{}", "", http.StatusOK)
+					update(func(s *state) error {
+						id := create.Header().Get("X-Request-ID")
+						_, pending, ok := s.pendingResponse(id)
+						account := s.Ledger.Accounts[owner.Workspace+"/workspace/"+owner.Workspace]
+						if !ok || pending.Estimated || pending.Usage.Output != 11 || account.Running != 1 || s.Ledger.Active[id].Uncertain || len(s.Usage.Records[owner.Workspace]) != 0 {
+							t.Errorf("the active create did not retain its first report and slot: %+v, %+v", pending, account)
+						}
+						return nil
+					})
 				}}
 			}
 			send(writer, http.MethodPost, "/v1/responses", createBody, "create-once")
@@ -201,6 +276,55 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 				call(http.MethodGet, path, "", "", http.StatusOK)
 			case "completed stream":
 				call(http.MethodGet, path, "", "", http.StatusOK)
+			case "lost after stream report":
+				update(func(s *state) error {
+					if s.Usage.Records[owner.Workspace][id].MicroUSD != want || s.Requests[id].Unsettled {
+						t.Error("deadline recovery did not settle the delivered terminal report")
+					}
+					return g.sweep(s, time.Now().Add(6*time.Minute))
+				})
+				call(http.MethodGet, path, "", "", http.StatusOK)
+			case "provisional stream usage", "stream report omits media":
+				update(func(s *state) error {
+					if !s.Requests[id].Unsettled || len(s.Usage.Records[owner.Workspace]) != 0 {
+						t.Error("the stream report settled an incomplete charge")
+						return nil
+					}
+					return reconcile(s, id)
+				})
+			case "lost after retrieval report", "lost after cancellation report":
+				method := http.MethodGet
+				if scenario == "lost after cancellation report" {
+					method, path = http.MethodPost, path+"/cancel"
+				}
+				read := httptest.NewRecorder()
+				send(&onResponseFlush{ResponseRecorder: read, after: func() {
+					update(func(s *state) error { return g.sweep(s, time.Now().Add(5*time.Minute)) })
+				}}, method, path, "", "")
+				if read.Code != http.StatusOK {
+					t.Fatalf("report status %d: %s", read.Code, read.Body)
+				}
+			case "interim create report", "interim retrieval report", "interim cancellation report", "ambiguous retrieval report":
+				switch scenario {
+				case "interim retrieval report", "ambiguous retrieval report":
+					call(http.MethodGet, path, "", "", http.StatusOK)
+				case "interim cancellation report":
+					call(http.MethodPost, path+"/cancel", "{}", "", http.StatusOK)
+				}
+				update(func(s *state) error {
+					if !s.Requests[id].Unsettled || len(s.Usage.Records[owner.Workspace]) != 0 {
+						t.Error("a nonfinal report settled the create")
+						return nil
+					}
+					if scenario == "ambiguous retrieval report" {
+						return reconcile(s, id)
+					}
+					return nil
+				})
+				if scenario != "ambiguous retrieval report" {
+					finalReport.Store(true)
+					call(http.MethodGet, path, "", "", http.StatusOK)
+				}
 			}
 			if err := g.db.View(t.Context(), func(s *state) error {
 				records := s.Usage.Records[owner.Workspace]

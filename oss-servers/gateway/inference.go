@@ -218,8 +218,8 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 				if e != nil {
 					return e
 				}
-				if d.resource.CreatesDeferredResponse() {
-					return s.deferResponseUsage(t, d, b)
+				if d.resource.CreatesDeferredResponse() || d.resource.ReportsResponseUsage() {
+					return s.recordBackgroundResponseUsage(t, d, b)
 				}
 			}
 			return nil

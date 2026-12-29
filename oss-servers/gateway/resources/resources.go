@@ -82,6 +82,7 @@ type Request struct {
 	method, id     string
 	createdID      string
 	deferred       bool
+	finalReports   [][]byte
 	workspace, key string
 	kind           Kind
 	refs, cursors  []string
@@ -527,6 +528,10 @@ func (q Request) ReportsResponseUsage() bool {
 
 // CreatesDeferredResponse reports whether a creation is for background work.
 func (q Request) CreatesDeferredResponse() bool { return q.deferred }
+
+// FinalResponseReports returns the accepted final response envelopes from the
+// latest Response call for a background create, retrieval or cancellation.
+func (q Request) FinalResponseReports() [][]byte { return q.finalReports }
 
 // ClaimUsage assigns billing for a response or video to one request. Call
 // within the write transaction that records the usage or binds it to its create.

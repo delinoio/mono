@@ -11,34 +11,48 @@ import (
 )
 
 // Bind the usage to the create in the same transaction that grants the handle.
-// The client can use the handle as soon as the gateway sends the response body.
-// The existing resource claim also prevents a rollback from charging a read.
-func (s *state) deferResponseUsage(t *trace, d *dispatch, body []byte) error {
+// Save final reports from creation, retrieval and cancellation before delivery.
+func (s *state) recordBackgroundResponseUsage(t *trace, d *dispatch, body []byte) error {
 	id := d.resource.ResponseID()
-	a := s.Attribution[t.ID]
-	if t.Mock || a.Price.Free {
+	if t.Mock {
 		return nil
 	}
-	if !s.Resources.ClaimUsage(d.resource, d.candidate.ResourceAccount()) {
-		return nil
-	}
-	rec := requestUsage(s, t, d.access, d.candidate, a)
-	rec.Usage, rec.Estimated = d.decision.Quotes[d.index].Usage, true
-	if bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
-		// Unary responses can report usage before the handle is sent. An
-		// open stream still holds its concurrency until the attempt ends.
-		if err := s.Ledger.Uncertain(t.ID); err != nil {
-			return err
+	create := d.resource.CreatesDeferredResponse()
+	reports := d.resource.FinalResponseReports()
+	rec, exists := s.Responses[id]
+	if exists {
+		if !rec.Estimated || len(reports) == 0 || create && rec.ID != t.ID {
+			return nil
 		}
-		if usage, ok := metering.Parse(body); ok {
-			rec = responseUsageReport(id, rec, usage, body)
+	} else {
+		a := s.Attribution[t.ID]
+		// The resource claim also prevents a rollback from charging a read.
+		if !create || a.Price.Free || !s.Resources.ClaimUsage(d.resource, d.candidate.ResourceAccount()) {
+			return nil
 		}
+		rec = requestUsage(s, t, d.access, d.candidate, a)
+		rec.Usage, rec.Estimated = d.decision.Quotes[d.index].Usage, true
+		if bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
+			// A unary result ends dispatch. An open stream keeps its
+			// concurrency until the attempt ends.
+			if err := s.Ledger.Uncertain(t.ID); err != nil {
+				return err
+			}
+		}
+		if s.Responses == nil {
+			s.Responses = map[string]metering.Record{}
+		}
+		slog.Info("response usage pending", "request_id", t.ID, "response_id", id, "model", rec.Model)
 	}
-	if s.Responses == nil {
-		s.Responses = map[string]metering.Record{}
+	for _, report := range reports {
+		if usage, ok := metering.Parse(report); ok {
+			rec = responseUsageReport(id, rec, usage, report)
+			if !rec.Estimated {
+				break
+			}
+		}
 	}
 	s.Responses[id] = rec
-	slog.Info("response usage pending", "request_id", t.ID, "response_id", id, "model", rec.Model)
 	return nil
 }
 

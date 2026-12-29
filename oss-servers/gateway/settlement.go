@@ -103,13 +103,11 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 		if !uncertain {
 			switch {
 			case deferred:
-				if parsed {
-					pending = responseUsageReport(responseID, pending, u, result.Body)
-					s.Responses[responseID] = pending
-					if !awaitingResponse {
-						if err := g.settleReportedResponse(s, responseID, pending, now); err != nil {
-							return err
-						}
+				// The filter persists final usage before delivery. The raw
+				// result can contain a provisional report from any attempt.
+				if resource.ReportsResponseUsage() {
+					if err := g.settleReportedResponse(s, responseID, pending, now); err != nil {
+						return err
 					}
 				}
 				billable = false
