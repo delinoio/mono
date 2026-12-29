@@ -46,6 +46,8 @@ type gateway struct {
 	playgroundInfer http.HandlerFunc
 	allowInference  func(context.Context, string) (bool, error)
 	recordInference InferenceRecorder
+	// inspectRequest replaces guardRequest during admission tests.
+	inspectRequest func(native.Request, []guard.Policy) ([]byte, []guard.Event, error)
 	// drain ends when the server starts to shut down. It is nil outside serve.
 	drain                   context.Context
 	billing                 []billingSource
