@@ -53,9 +53,9 @@ func (m *Manager) runtimeSpec(r *Record) vmruntime.Spec {
 }
 
 // keepSavedPauseLocked registers a paused record at startup when its saved
-// memory state is complete and no deadline passed: the sandbox then stays
-// PAUSED with its record, revision and TTL deadlines. The caller has exclusive
-// access.
+// memory state is complete or unreadable and no deadline passed. The sandbox
+// stays PAUSED with its record, revision and TTL deadlines. The caller has
+// exclusive access.
 func (m *Manager) keepSavedPauseLocked(sb *sandbox) bool {
 	if !sb.rec.SavedPause() || m.pauser == nil ||
 		sb.rec.endReasonAt(m.now()) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
@@ -66,9 +66,13 @@ func (m *Manager) keepSavedPauseLocked(sb *sandbox) bool {
 	if err != nil {
 		return false
 	}
-	size, complete := m.pauser.HasCompleteSavedState(dir)
-	if !complete {
-		m.logger.Error("the saved memory state of a paused sandbox is missing or incomplete; the sandbox is lost", "sandbox_id", id)
+	size, err := m.pauser.CheckSavedState(dir)
+	if errors.Is(err, vmruntime.ErrUnreadableSavedState) {
+		m.logger.Warn("the saved memory state is unreadable; keeping the sandbox paused", "sandbox_id", id, "error", err)
+		return true
+	}
+	if err != nil {
+		m.logger.Error("the saved memory state of a paused sandbox is missing or incomplete; the sandbox is lost", "sandbox_id", id, "error", err)
 		return false
 	}
 	m.logger.Info("paused sandbox registered from its saved memory state", "sandbox_id", id, "memory_state_bytes", size)
@@ -329,20 +333,33 @@ func (m *Manager) restoreMemoryState(ctx context.Context, sb *sandbox) (*ownsand
 	return updated, nil
 }
 
-// failRestore ends a sandbox whose saved memory state could not be restored. It
-// never boots the disk cold. The sandbox stays PAUSED only when the command was
-// canceled before the restore used the state.
+// failRestore keeps a sandbox paused after an access failure before the restore
+// used the saved state. It also preserves complete or unreadable state when a
+// restore was interrupted. A definite restore failure ends the sandbox.
 func (m *Manager) failRestore(ctx context.Context, sb *sandbox, dir string, restoreErr error) (*ownsandv1.SandboxStateEntry, error) {
 	id := sb.rec.SandboxID
 	m.mu.Lock()
 	ending := sb.ending || m.removing
 	m.mu.Unlock()
-	_, complete := m.pauser.HasCompleteSavedState(dir)
-	if ending || (ctx.Err() != nil && complete) {
+	unreadable := errors.Is(restoreErr, vmruntime.ErrUnreadableSavedState)
+	interrupted := ending
+	if !ending && ctx.Err() != nil {
+		if unreadable {
+			interrupted = true
+		} else {
+			_, err := m.pauser.CheckSavedState(dir)
+			interrupted = err == nil || errors.Is(err, vmruntime.ErrUnreadableSavedState)
+		}
+	}
+	if interrupted {
 		// Another end owns the sandbox, or the agent stops and the next process
 		// can restore the state.
 		m.logger.Warn("sandbox restore was interrupted", "sandbox_id", id, "ending", ending, "error", restoreErr)
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox restore was interrupted")
+	}
+	if unreadable {
+		m.logger.Warn("the saved memory state is unreadable; keeping the sandbox paused", "sandbox_id", id, "error", restoreErr)
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "the saved memory state is unreadable")
 	}
 	m.logger.Error("sandbox could not be restored from its memory state", "sandbox_id", id, "error", restoreErr)
 	entry, err := m.endAfterFailedRestore(sb)

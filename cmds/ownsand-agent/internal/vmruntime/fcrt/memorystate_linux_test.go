@@ -206,8 +206,8 @@ func (f *stateFixture) count(event string) int {
 
 func (f *stateFixture) requireComplete(r *Runtime, want bool) {
 	f.t.Helper()
-	if _, ok := r.HasCompleteSavedState(f.stateDir); ok != want {
-		f.t.Fatalf("complete saved state = %v, want %v", ok, want)
+	if _, err := r.CheckSavedState(f.stateDir); (err == nil) != want {
+		f.t.Fatalf("complete saved check error = %v, want complete %v", err, want)
 	}
 }
 
@@ -222,8 +222,8 @@ func TestMemoryStatePauseAndRestore(t *testing.T) {
 	if !v.(*vm).hasExited() {
 		t.Fatal("the pause left the process running")
 	}
-	if size, ok := r.HasCompleteSavedState(f.stateDir); !ok || size != info.SizeBytes || size != int64(len(fakeMemory)+len("devices")) {
-		t.Fatalf("saved state = %d, %v (%+v)", size, ok, info)
+	if size, err := r.CheckSavedState(f.stateDir); err != nil || size != info.SizeBytes || size != int64(len(fakeMemory)+len("devices")) {
+		t.Fatalf("saved state = %d, %v (%+v)", size, err, info)
 	}
 	if ids, err := r.Running(context.Background()); err != nil || len(ids) != 0 {
 		t.Fatalf("running = %v, %v", ids, err)

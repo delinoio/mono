@@ -100,8 +100,8 @@ func TestHyperVMemoryStatePause(t *testing.T) {
 
 	second, pauser := newRuntime()
 	closeRuntimeAtCleanup(t, second)
-	if size, ok := pauser.HasCompleteSavedState(stateDir); !ok || size != info.SizeBytes {
-		t.Fatalf("HasCompleteSavedState = %d, %v, want %d", size, ok, info.SizeBytes)
+	if size, err := pauser.CheckSavedState(stateDir); err != nil || size != info.SizeBytes {
+		t.Fatalf("CheckSavedState = %d, %v, want %d", size, err, info.SizeBytes)
 	}
 	if snap, err := pauser.SnapshotFromSavedState(t.Context(), spec, stateDir, filepath.Join(t.TempDir(), "snapshot")); err != nil || snap.HasMemoryState {
 		t.Fatalf("SnapshotFromSavedState = %+v, %v", snap, err)

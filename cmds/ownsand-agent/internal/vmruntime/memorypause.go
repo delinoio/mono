@@ -61,12 +61,15 @@ type MemoryStatePauser interface {
 	// stateDir on success. A failure before the guest could run keeps the state
 	// complete. On restore failure it stops any created VM, keeps the files of
 	// the sandbox for Delete and returns an error (it MUST NEVER cold-boot the
-	// disk in place of a restore).
+	// disk in place of a restore). A saved state access failure can wrap
+	// ErrUnreadableSavedState only before the runtime uses the saved state or
+	// modifies the guest disk, so the caller can retry the restore.
 	RestoreFromMemoryState(ctx context.Context, spec Spec, stateDir string) (VM, error)
 
-	// HasCompleteSavedState reports whether stateDir contains a complete saved
-	// memory state that this runtime can restore, and its total size in bytes.
-	HasCompleteSavedState(stateDir string) (int64, bool)
+	// CheckSavedState returns the size of the complete saved state in stateDir.
+	// It distinguishes missing or damaged state (ErrIncompleteSavedState) from
+	// failed file access (ErrUnreadableSavedState).
+	CheckSavedState(stateDir string) (int64, error)
 
 	// SnapshotFromSavedState captures a snapshot into dstDir from a paused
 	// sandbox whose VM is stopped with saved state in stateDir.

@@ -5,6 +5,7 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -100,9 +101,9 @@ func (r *savingRuntime) RestoreFromMemoryState(ctx context.Context, spec vmrunti
 	return v, os.RemoveAll(dir)
 }
 
-func (r *savingRuntime) HasCompleteSavedState(dir string) (int64, bool) {
+func (r *savingRuntime) CheckSavedState(dir string) (int64, error) {
 	_, size, err := vmruntime.ReadSavedState(dir)
-	return size, err == nil
+	return size, err
 }
 
 func (r *savingRuntime) SnapshotFromSavedState(_ context.Context, _ vmruntime.Spec, stateDir, dst string) (vmruntime.SnapshotInfo, error) {
@@ -398,6 +399,69 @@ func TestRestartEndsPausedSandboxWithoutCompleteState(t *testing.T) {
 			e.restart()
 			e.requireEnded(id, stateFailed, reasonLost)
 		})
+	}
+}
+
+func TestUnreadableSavedPauseSurvivesRestartAndResume(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	e.mustPause(id)
+	before := e.m.StateEntry(id)
+	dir := e.memoryStateDir(id)
+	marker := filepath.Join(dir, "state.json")
+	if err := os.Chmod(marker, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(marker); err == nil {
+		t.Skip("the test process can read a mode 0000 file")
+	} else if !errors.Is(err, fs.ErrPermission) {
+		t.Fatal(err)
+	}
+	assertKept := func() {
+		t.Helper()
+		entry := e.m.StateEntry(id)
+		if entry.GetState() != statePaused || !entry.GetMemoryStateSaved() || entry.GetRevision().GetCounter() != before.GetRevision().GetCounter() {
+			t.Fatalf("paused sandbox changed: got %v, want %v", entry, before)
+		}
+		if rt.deleteCalls != 0 || !rt.hasFiles(id) {
+			t.Fatal("the paused sandbox's runtime files were deleted")
+		}
+		for _, path := range []string{marker, filepath.Join(dir, "memory")} {
+			if _, err := os.Stat(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	e.restart()
+	assertKept()
+	_, err := e.resumeCmd(id)
+	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+	assertKept()
+	if err := os.Chmod(marker, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An interruption can leave the marker unreadable when the manager checks
+	// whether the runtime used the state.
+	rt.restoreKeepsState = true
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rt.onRestore = func(ctx context.Context) error {
+		if err := os.Chmod(marker, 0); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		return ctx.Err()
+	}
+	_, err = e.m.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_ABORTED)
+	assertKept()
+	if err := os.Chmod(marker, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt.onRestore = nil
+	rt.restoreKeepsState = false
+	if entry, err := e.resumeCmd(id); err != nil || entry.GetState() != stateRunning {
+		t.Fatalf("resume after the saved state became readable = %v, %v", entry, err)
 	}
 }
 

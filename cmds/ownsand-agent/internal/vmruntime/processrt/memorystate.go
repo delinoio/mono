@@ -115,10 +115,10 @@ func (r *Runtime) saveState(v *vm, dir string) (int64, error) {
 	return size, vmruntime.CompleteSavedState(dir)
 }
 
-// HasCompleteSavedState implements vmruntime.MemoryStatePauser.
-func (r *Runtime) HasCompleteSavedState(dir string) (int64, bool) {
+// CheckSavedState implements vmruntime.MemoryStatePauser.
+func (r *Runtime) CheckSavedState(dir string) (int64, error) {
 	_, size, err := vmruntime.ReadSavedState(dir)
-	return size, err == nil
+	return size, err
 }
 
 // RestoreFromMemoryState implements vmruntime.MemoryStatePauser; see

@@ -83,7 +83,8 @@ func newStateTestRuntime(t *testing.T, guestOS ownsandv1.GuestOs, network ownsan
 		},
 		start: func(context.Context, *vm) error {
 			calls.starts++
-			_, calls.stateDuringStart = r.HasCompleteSavedState(dir)
+			_, err := r.CheckSavedState(dir)
+			calls.stateDuringStart = err == nil
 			return calls.startErr
 		},
 		setClock: func(context.Context, *vm, time.Time) error { calls.clocks++; return nil },
@@ -95,8 +96,8 @@ func newStateTestRuntime(t *testing.T, guestOS ownsandv1.GuestOs, network ownsan
 
 func requireSavedState(t *testing.T, r *Runtime, dir string, want bool) {
 	t.Helper()
-	if _, ok := r.HasCompleteSavedState(dir); ok != want {
-		t.Fatalf("complete saved state = %v, want %v", ok, want)
+	if _, err := r.CheckSavedState(dir); (err == nil) != want {
+		t.Fatalf("complete saved check error = %v, want complete %v", err, want)
 	}
 }
 
@@ -117,8 +118,8 @@ func TestMemoryStatePauseAndRestore(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if size, ok := r.HasCompleteSavedState(dir); !ok || size != info.SizeBytes || calls.saves != 1 || calls.stops != 1 {
-				t.Fatalf("saved state = %d, %v (%+v), calls = %+v", size, ok, info, calls)
+			if size, err := r.CheckSavedState(dir); err != nil || size != info.SizeBytes || calls.saves != 1 || calls.stops != 1 {
+				t.Fatalf("saved state = %d, %v (%+v), calls = %+v", size, err, info, calls)
 			}
 			if ids, err := r.Running(t.Context()); err != nil || len(ids) != 0 {
 				t.Fatalf("running = %v, %v", ids, err)

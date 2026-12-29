@@ -4,6 +4,7 @@ package vmruntime
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -107,6 +108,13 @@ func TestSavedStateRejectsDamage(t *testing.T) {
 	for name, damage := range map[string]func(dir string) error{
 		"missing file":   func(dir string) error { return os.Remove(filepath.Join(dir, "memory")) },
 		"truncated file": func(dir string) error { return os.Truncate(filepath.Join(dir, "memory"), 3) },
+		"non-regular record": func(dir string) error {
+			path := filepath.Join(dir, savedStateRecordFile)
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+			return os.Mkdir(path, 0o700)
+		},
 		"damaged record": func(dir string) error {
 			return os.WriteFile(filepath.Join(dir, savedStateRecordFile), []byte("{"), 0o600)
 		},
@@ -132,6 +140,28 @@ func TestSavedStateRejectsDamage(t *testing.T) {
 				t.Fatalf("read = %v, want an incomplete state", err)
 			}
 		})
+	}
+}
+
+func TestSavedStateReadPermission(t *testing.T) {
+	dir := stagedState(t)
+	if err := CompleteSavedState(dir); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, savedStateRecordFile)
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(path); err == nil {
+		t.Skip("the test process can read a mode 0000 file")
+	} else if !errors.Is(err, fs.ErrPermission) {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadSavedState(dir); !errors.Is(err, ErrUnreadableSavedState) || !errors.Is(err, fs.ErrPermission) || errors.Is(err, ErrIncompleteSavedState) {
+		t.Fatalf("read = %v, want an unreadable state wrapping the permission error", err)
+	}
+	if _, err := FinishSavedState(dir); !errors.Is(err, ErrSaveUnfinished) || !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("finish = %v, want an unfinished save wrapping the permission error", err)
 	}
 }
 

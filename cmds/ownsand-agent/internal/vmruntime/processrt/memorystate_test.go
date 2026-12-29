@@ -109,8 +109,8 @@ func TestMemoryStatePauseKeepsProcesses(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireExited(t, v, true)
-	if size, ok := rt.HasCompleteSavedState(f.stateDir); !ok || size != info.SizeBytes || size == 0 {
-		t.Fatalf("saved state = %d, %v, want %d", size, ok, info.SizeBytes)
+	if size, err := rt.CheckSavedState(f.stateDir); err != nil || size != info.SizeBytes || size == 0 {
+		t.Fatalf("saved state = %d, %v, want %d", size, err, info.SizeBytes)
 	}
 	if ids, err := rt.Running(context.Background()); err != nil || len(ids) != 0 {
 		t.Fatalf("running = %v, %v", ids, err)
@@ -194,7 +194,7 @@ func TestMemoryStateFailures(t *testing.T) {
 	}
 	requireExited(t, v, false)
 	requireReady(t, v)
-	if _, ok := rt.HasCompleteSavedState(f.stateDir); ok {
+	if _, err := rt.CheckSavedState(f.stateDir); !errors.Is(err, vmruntime.ErrIncompleteSavedState) {
 		t.Fatal("a failed save left a complete state")
 	}
 
@@ -210,13 +210,13 @@ func TestMemoryStateFailures(t *testing.T) {
 	if _, err := rt.RestoreFromMemoryState(context.Background(), other, f.stateDir); err == nil {
 		t.Fatal("the state of another sandbox was restored")
 	}
-	if _, ok := rt.HasCompleteSavedState(f.stateDir); !ok {
+	if _, err := rt.CheckSavedState(f.stateDir); err != nil {
 		t.Fatal("a rejected restore used the state")
 	}
 	if _, err := rt.RestoreFromMemoryState(context.Background(), f.spec, f.stateDir); !errors.Is(err, injected) {
 		t.Fatalf("failed restore = %v", err)
 	}
-	if _, ok := rt.HasCompleteSavedState(f.stateDir); ok {
+	if _, err := rt.CheckSavedState(f.stateDir); !errors.Is(err, vmruntime.ErrIncompleteSavedState) {
 		t.Fatal("a failed restore left a complete state")
 	}
 	if err := rt.Delete(context.Background(), f.spec.SandboxID); err != nil {
