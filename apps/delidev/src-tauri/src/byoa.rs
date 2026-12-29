@@ -61,7 +61,7 @@ impl AllowedDirs {
         }))
     }
 
-    pub fn list(&self) -> Vec<String> {
+    pub fn list(&self) -> Result<Vec<String>> {
         let _guard = self.0.guard.lock().unwrap_or_else(|e| e.into_inner());
         read_stored(&self.0.data_dir)
     }
@@ -85,7 +85,7 @@ impl AllowedDirs {
         let _guard = self.0.guard.lock().unwrap_or_else(|e| e.into_inner());
         let _lock = lock_private_file(&self.0.data_dir, DIRS_LOCK)
             .map_err(|_| CommandError::from(ErrorCode::StorageFailed))?;
-        let mut dirs = read_stored(&self.0.data_dir);
+        let mut dirs = read_stored(&self.0.data_dir)?;
         if !dirs.iter().any(|entry| entry == &normalized) {
             if dirs.len() >= MAX_ALLOWED_DIRS {
                 return Err(CommandError::invalid(Field::Resource));
@@ -101,7 +101,7 @@ impl AllowedDirs {
         let _guard = self.0.guard.lock().unwrap_or_else(|e| e.into_inner());
         let _lock = lock_private_file(&self.0.data_dir, DIRS_LOCK)
             .map_err(|_| CommandError::from(ErrorCode::StorageFailed))?;
-        let mut dirs = read_stored(&self.0.data_dir);
+        let mut dirs = read_stored(&self.0.data_dir)?;
         let original_len = dirs.len();
         dirs.retain(|entry| entry != target);
         if dirs.len() != original_len {
@@ -111,15 +111,18 @@ impl AllowedDirs {
     }
 }
 
-fn read_stored(data_dir: &Path) -> Vec<String> {
-    let path = data_dir.join(DIRS_FILE);
-    let Ok(bytes) = fs::read(path) else {
-        return Vec::new();
+fn read_stored(data_dir: &Path) -> Result<Vec<String>> {
+    let bytes = match fs::read(data_dir.join(DIRS_FILE)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            tracing::warn!(kind = ?error.kind(), "byoa_dirs_not_read");
+            return Err(ErrorCode::StorageFailed.into());
+        }
     };
-    let Ok(parsed) = serde_json::from_slice::<StoredDirs>(&bytes) else {
-        return Vec::new();
-    };
-    parsed.directories
+    Ok(serde_json::from_slice::<StoredDirs>(&bytes)
+        .unwrap_or_default()
+        .directories)
 }
 
 fn write_stored(data_dir: &Path, directories: &[String]) -> Result<()> {
@@ -158,8 +161,10 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
         // `byoa` from `PATH`.
         let command = current_exe().map_or_else(|_| PROGRAM.into(), |exe| sidecar(&exe));
         let mut policy = Policy::new().command_path(command);
-        if let Some(store) = app.try_state::<AllowedDirs>() {
-            for dir in store.list() {
+        if let Some(store) = app.try_state::<AllowedDirs>()
+            && let Ok(dirs) = store.list()
+        {
+            for dir in dirs {
                 let path = PathBuf::from(dir);
                 if path.is_dir() {
                     policy = policy.allow_directory(path);
@@ -171,7 +176,7 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
 }
 
 #[tauri::command]
-pub fn byoa_dirs_read(dirs: State<'_, AllowedDirs>) -> Vec<String> {
+pub fn byoa_dirs_read(dirs: State<'_, AllowedDirs>) -> Result<Vec<String>> {
     dirs.list()
 }
 
@@ -216,7 +221,7 @@ pub fn byoa_open_login_url(app: AppHandle, url: String) -> Result<()> {
 
 fn add_picked_directory(dirs: &AllowedDirs, picked: Option<PathBuf>) -> Result<Vec<String>> {
     let Some(path) = picked else {
-        return Ok(dirs.list());
+        return dirs.list();
     };
     let Some(path) = path.to_str() else {
         return Err(CommandError::invalid(Field::Resource));
@@ -311,6 +316,8 @@ fn sidecar(app: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    mod allowed_dirs;
+
     use std::fs;
 
     use super::*;
@@ -348,125 +355,6 @@ mod tests {
         fs::write(&beside, "").unwrap();
         fs::write(prefix.0.join("bin").join(PROGRAM), "").unwrap();
         assert_eq!(sidecar(&app), beside);
-    }
-
-    #[test]
-    fn allowed_dirs_validates_persists_and_removes() {
-        let prefix = Prefix::new("dirs");
-        let data_dir = prefix.0.join("data");
-        let project = prefix.0.join("project");
-        fs::create_dir_all(&project).unwrap();
-        let file = prefix.0.join("not-a-dir.txt");
-        fs::write(&file, "x").unwrap();
-
-        let store = AllowedDirs::new(data_dir.clone());
-        assert!(store.list().is_empty());
-
-        // Reject relative, missing, and non-directory paths.
-        assert_eq!(
-            store.add("relative/path").unwrap_err().code,
-            ErrorCode::InvalidArgument
-        );
-        assert_eq!(
-            store
-                .add(&prefix.0.join("missing").to_string_lossy())
-                .unwrap_err()
-                .code,
-            ErrorCode::InvalidArgument
-        );
-        assert_eq!(
-            store.add(&file.to_string_lossy()).unwrap_err().code,
-            ErrorCode::InvalidArgument
-        );
-
-        let canonical = fs::canonicalize(&project)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        let after_add = store.add(&project.to_string_lossy()).unwrap();
-        assert_eq!(after_add, vec![canonical.clone()]);
-
-        // Adding the same directory again is idempotent.
-        assert_eq!(
-            store.add(&project.to_string_lossy()).unwrap(),
-            vec![canonical.clone()]
-        );
-
-        // A new store instance reads the persisted directory list.
-        let reloaded = AllowedDirs::new(data_dir);
-        assert_eq!(reloaded.list(), vec![canonical.clone()]);
-
-        assert!(reloaded.remove(&canonical).unwrap().is_empty());
-        assert!(reloaded.list().is_empty());
-    }
-
-    #[test]
-    fn write_stored_replaces_atomically_and_cleans_up_temp_files() {
-        let prefix = Prefix::new("atomic");
-        let data_dir = prefix.0.join("data");
-        let first = vec!["/first".to_owned()];
-        let second = vec!["/first".to_owned(), "/second".to_owned()];
-
-        write_stored(&data_dir, &first).unwrap();
-        assert_eq!(read_stored(&data_dir), first);
-
-        write_stored(&data_dir, &second).unwrap();
-        assert_eq!(read_stored(&data_dir), second);
-
-        let leftover_temps = |dir: &Path| {
-            fs::read_dir(dir)
-                .unwrap()
-                .filter_map(|entry| entry.ok())
-                .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
-                .count()
-        };
-        assert_eq!(leftover_temps(&data_dir), 0);
-
-        // Replacing the target with a directory forces `fs::rename` to fail;
-        // the temporary file must be removed and `StorageFailed` returned.
-        let target = data_dir.join(DIRS_FILE);
-        fs::remove_file(&target).unwrap();
-        fs::create_dir(&target).unwrap();
-        assert_eq!(
-            write_stored(&data_dir, &first).unwrap_err().code,
-            ErrorCode::StorageFailed
-        );
-        assert_eq!(leftover_temps(&data_dir), 0);
-    }
-
-    #[test]
-    fn add_picked_directory_handles_cancel_and_selection() {
-        let prefix = Prefix::new("picked");
-        let data_dir = prefix.0.join("data");
-        let project = prefix.0.join("project");
-        fs::create_dir_all(&project).unwrap();
-        let file = prefix.0.join("file.txt");
-        fs::write(&file, "x").unwrap();
-
-        let store = AllowedDirs::new(data_dir);
-        assert!(add_picked_directory(&store, None).unwrap().is_empty());
-
-        let canonical = fs::canonicalize(&project)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        assert_eq!(
-            add_picked_directory(&store, Some(project)).unwrap(),
-            vec![canonical.clone()]
-        );
-
-        // Canceling a subsequent picker leaves existing entries intact.
-        assert_eq!(
-            add_picked_directory(&store, None).unwrap(),
-            vec![canonical.clone()]
-        );
-
-        // Rejecting a non-directory leaves existing entries intact.
-        assert_eq!(
-            add_picked_directory(&store, Some(file)).unwrap_err().code,
-            ErrorCode::InvalidArgument
-        );
-        assert_eq!(store.list(), vec![canonical]);
     }
 
     #[test]
