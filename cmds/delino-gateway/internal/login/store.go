@@ -317,14 +317,20 @@ func (l Login) cleanupAbandonedKeychain(pending []string) []string {
 	if len(pending) == 0 {
 		return nil
 	}
-	remove := keychainDelete
+	remove, get := keychainDelete, keychainGet
 	remaining, err := withKeychain(func() ([]string, error) {
 		var remaining []string
 		for _, generation := range pending {
-			if remove(program, l.accountFor(generation)) != nil {
-				// An absent entry may still appear after the caller exits.
-				remaining = append(remaining, generation)
+			account := l.accountFor(generation)
+			if remove(program, account) == nil {
+				// go-keyring v0.2.8 reports success for a dismissed Secret Service
+				// delete prompt. Verify absence until the backend reports dismissal.
+				if _, err := get(program, account); errors.Is(err, keyring.ErrNotFound) {
+					continue
+				}
 			}
+			// An entry that was absent before deletion may still appear later.
+			remaining = append(remaining, generation)
 		}
 		return remaining, nil
 	}, nil)
@@ -476,7 +482,7 @@ func (s *Store) Remove(ctx context.Context, kind Kind, url string, revoke func(c
 		if len(x.PendingKeychainWrites[target.key()]) == 0 {
 			return Removal{}, err
 		}
-		removed := Removal{Login: target, CleanupOnly: true, KeychainCleanupFailed: x.removePendingKeychainWrites(target)}
+		removed := Removal{Login: target, CleanupOnly: true, KeychainCleanupFailed: x.cleanupPendingKeychainWrites(target)}
 		return removed, s.write(x)
 	}
 	removed := Removal{Login: r.Login}
@@ -491,7 +497,7 @@ func (s *Store) Remove(ctx context.Context, kind Kind, url string, revoke func(c
 	if r.secretStorage() == Keychain && deleteKeychain(r.account()) != nil {
 		return removed, errors.New("cannot delete the login from the OS keychain. Unlock it and try again")
 	}
-	removed.KeychainCleanupFailed = x.removePendingKeychainWrites(r.Login)
+	removed.KeychainCleanupFailed = x.cleanupPendingKeychainWrites(r.Login)
 	delete(x.Logins, r.key())
 	if x.Default == r.URL && kind == Installation {
 		x.Default = ""
@@ -499,12 +505,16 @@ func (s *Store) Remove(ctx context.Context, kind Kind, url string, revoke func(c
 	return removed, s.write(x)
 }
 
-// removePendingKeychainWrites reports whether any deletion is unconfirmed.
-func (x index) removePendingKeychainWrites(l Login) bool {
+// cleanupPendingKeychainWrites keeps any unconfirmed entries for a later retry.
+func (x index) cleanupPendingKeychainWrites(l Login) bool {
 	key := l.key()
 	remaining := l.cleanupAbandonedKeychain(x.PendingKeychainWrites[key])
+	if len(remaining) != 0 {
+		x.PendingKeychainWrites[key] = remaining
+		return true
+	}
 	delete(x.PendingKeychainWrites, key)
-	return len(remaining) != 0
+	return false
 }
 
 func (x index) loginTarget(kind Kind, url string) Login {

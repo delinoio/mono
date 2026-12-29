@@ -413,6 +413,57 @@ func TestAbandonedKeychainWriteSurvivesIndexFailure(t *testing.T) {
 	}
 }
 
+func TestRemoveRetriesSilentlyRefusedKeychainDeletion(t *testing.T) {
+	for _, kind := range []Kind{Installation, Cloud} {
+		t.Run(string(kind), func(t *testing.T) {
+			s := setup(t, "")
+			x := index{Version: indexVersion, Logins: map[string]record{}}
+			l := x.loginTarget(kind, server)
+			const generation = "dummy-pending"
+			x.PendingKeychainWrites = map[string][]string{l.key(): {generation}}
+			if err := os.MkdirAll(s.dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.write(x); err != nil {
+				t.Fatal(err)
+			}
+			account := l.accountFor(generation)
+			if err := keyring.Set(program, account, `{"Token":"dgsa_dummy-pending"}`); err != nil {
+				t.Fatal(err)
+			}
+			// The Linux backend can return success when its Delete prompt is dismissed.
+			keychainDelete = func(_, _ string) error { return nil }
+			t.Cleanup(func() { keychainDelete = keyring.Delete })
+			revoke := func(context.Context, Login, Secret) error {
+				t.Error("attempted to revoke a pending-only write")
+				return nil
+			}
+			removed, err := s.Remove(t.Context(), kind, server, revoke)
+			if err != nil || !removed.CleanupOnly {
+				t.Fatalf("cleanup-only removal returned %+v, %v", removed, err)
+			}
+			if !removed.KeychainCleanupFailed {
+				t.Error("the dismissed delete did not report unconfirmed cleanup")
+			}
+			if _, err := keyring.Get(program, account); err != nil {
+				t.Fatalf("the fake dismissed delete did not leave the item: %v", err)
+			}
+
+			keychainDelete = keyring.Delete
+			removed, err = s.Remove(t.Context(), kind, server, revoke)
+			if err != nil || !removed.CleanupOnly || removed.KeychainCleanupFailed {
+				t.Fatalf("retry returned %+v, %v", removed, err)
+			}
+			if _, err := keyring.Get(program, account); !errors.Is(err, keyring.ErrNotFound) {
+				t.Fatalf("the retry left the item in the keychain: %v", err)
+			}
+			if _, err := s.Remove(t.Context(), kind, server, revoke); !errors.Is(err, ErrNotSaved) {
+				t.Fatalf("confirmed deletion left a pending write: %v", err)
+			}
+		})
+	}
+}
+
 // Another process can replace the entry between the index and the secret.
 func TestReadDuringReplacement(t *testing.T) {
 	s := setup(t, "")
