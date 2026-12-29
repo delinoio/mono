@@ -219,7 +219,9 @@ func TestSandboxUpdateRejectsUndefinedEndReasonAndRestorePath(t *testing.T) {
 			logMark := len(env.Logs.String())
 			agent.SendUpdate(entry)
 			agent.WaitFor("sandbox update acknowledgement", func(e *ownsandv1.AgentEnvelope) bool {
-				return e.GetStateAck().GetSandboxUpdate().GetSandboxId() == id
+				ack := e.GetStateAck().GetSandboxUpdate()
+				return ack.GetSandboxId() == id && ack.GetRevision().GetEpoch() == entry.GetRevision().GetEpoch() &&
+					ack.GetRevision().GetCounter() == entry.GetRevision().GetCounter()
 			})
 
 			var state, endReason int16
@@ -248,8 +250,11 @@ func TestSandboxUpdateRejectsUndefinedEndReasonAndRestorePath(t *testing.T) {
 				}
 			}
 			if tc.name == "undefined restore path" {
-				if restorePath == nil || *restorePath != int16(ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE) {
-					t.Fatalf("stored restore path = %v, want MEMORY_STATE", restorePath)
+				if restorePath == nil {
+					t.Fatal("stored restore path is NULL, want MEMORY_STATE")
+				}
+				if *restorePath != int16(ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE) {
+					t.Fatalf("stored restore path = %d, want MEMORY_STATE", *restorePath)
 				}
 			}
 			wantWarnings := map[string]string(nil)
