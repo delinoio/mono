@@ -252,6 +252,12 @@ The optional `OPENAI_BILLING` setting maps one OpenAI project to a workspace and
 
 Use slog, metrics and traces with request IDs and outcome codes. Exclude bodies, tokens, secret references and upstream diagnostics.
 
+Hybrid policy rejection warnings include the local installation ID and a fixed reason. Use the Connect code for an RPC failure. Identify a rejected revision by the envelope or document check that failed. Use a workspace ID from the local registry when a check fails for that workspace. Use a short fingerprint for an unknown workspace ID because the document can supply arbitrary text in that field.
+
+Hybrid delivery warnings include the local installation ID, the local event ID and the failure reason. For a rejected Cloud RPC, use its Connect code. For a webhook that returns a non-success response, record the HTTP status class. Exclude peer error messages, response data, configuration content and signing keys.
+
+After the Gateway commits a Hybrid revision that changes workspace settings, log one info event with the installation ID, revision version, short digest prefix and sorted IDs of the changed workspaces. Lease renewals with unchanged settings produce no change event.
+
 ## Build and Test
 
 Run `go test -race ./apps/gateway ./cmds/delino-gateway/... ./oss-servers/gateway/... ./protos/delino/gateway/...` from the root. Set `DELINO_GATEWAY_TEST_DATABASE_URL` to a disposable PostgreSQL database for the integration tests. Exercise replica races against an isolated PostgreSQL database. Keep live accounts separate from mock and Hybrid peer checks.

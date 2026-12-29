@@ -515,7 +515,8 @@ func TestHybridPools(t *testing.T) {
 			return err
 		}
 		p.s.Hybrid = hybrid.State{}
-		return applyPolicy(p.s, hybrid.Revision{InstallationID: "i", Configuration: raw, Version: 1, Expires: p.now.Add(time.Minute)}, p.now)
+		_, err := applyPolicy(p.s, hybrid.Revision{InstallationID: "i", Configuration: raw, Version: 1, Expires: p.now.Add(time.Minute)}, p.now)
+		return err
 	}
 	if err := publish(nil); err != nil {
 		t.Fatal(err)
@@ -559,7 +560,7 @@ func TestHybridKeyWithSeveralProviders(t *testing.T) {
 			t.Errorf("%s: publication: %v", name, err)
 		}
 		p.s.Hybrid = hybrid.State{}
-		err := applyPolicy(p.s, hybrid.Revision{InstallationID: "i", Configuration: raw, Version: 1, Expires: p.now.Add(time.Minute)}, p.now)
+		_, err := applyPolicy(p.s, hybrid.Revision{InstallationID: "i", Configuration: raw, Version: 1, Expires: p.now.Add(time.Minute)}, p.now)
 		if (err == nil) != tc.used {
 			t.Errorf("%s: installation: %v", name, err)
 		}

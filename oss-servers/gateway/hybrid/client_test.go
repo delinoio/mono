@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +30,86 @@ import (
 var epoch = time.Date(2026, 1, 1, 11, 0, 0, 0, time.UTC)
 
 const signing = "0123456789abcdef0123456789abcdef"
+
+type deliveryLoggingPeer struct {
+	gatewayv1connect.UnimplementedHybridServiceHandler
+}
+
+func (deliveryLoggingPeer) Deliver(_ context.Context, req *connect.Request[v1.HybridEvent]) (*connect.Response[v1.HybridReceipt], error) {
+	if req.Msg.EventId == "cloud-refused" {
+		return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("private peer diagnostic "+req.Header().Get("Authorization")))
+	}
+	return connect.NewResponse(&v1.HybridReceipt{
+		InstallationId: req.Msg.InstallationId, EventId: "untrusted-receipt-id",
+	}), nil
+}
+
+func TestHybridDeliveryLogs(t *testing.T) {
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	const installation = "local-installation"
+	const token = "private-delivery-token"
+	handler := http.NewServeMux()
+	path, rpc := gatewayv1connect.NewHybridServiceHandler(deliveryLoggingPeer{})
+	handler.Handle(path, rpc)
+	handler.HandleFunc("/webhook", func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "private webhook diagnostic "+signing, http.StatusServiceUnavailable)
+	})
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	c, err := New(Config{
+		Endpoint: server.URL, InstallationID: installation, WebhookURL: server.URL + "/webhook",
+		Token: token, SigningKey: []byte(signing), Validity: time.Minute, MaxAttempts: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.now = func() time.Time { return epoch }
+	s := State{LastReport: epoch, Outbox: map[string]Delivery{
+		"cloud-bad-receipt": {ID: "cloud-bad-receipt", Status: &Report{}},
+		"cloud-refused":     {ID: "cloud-refused", Status: &Report{}},
+		"webhook":           {ID: "webhook", Status: &Report{}, Webhook: true},
+	}}
+	if err := c.Flush(t.Context(), func(f func(*State) error) error { return f(&s) }); err != ErrDelivery {
+		t.Fatalf("Flush returned %v", err)
+	}
+	for _, d := range s.Outbox {
+		if d.Attempts != 1 || d.Held || !d.Next.Equal(epoch.Add(time.Second)) {
+			t.Errorf("delivery retry changed: %+v", d)
+		}
+	}
+	type failure struct {
+		EventID        string `json:"event_id"`
+		InstallationID string `json:"installation_id"`
+		Message        string `json:"msg"`
+		Reason         string
+		StatusClass    string `json:"status_class"`
+	}
+	var failures []failure
+	for line := range strings.Lines(output.String()) {
+		var f failure
+		if err := json.Unmarshal([]byte(line), &f); err != nil {
+			t.Fatal(err)
+		}
+		failures = append(failures, f)
+	}
+	want := []failure{
+		{EventID: "cloud-bad-receipt", InstallationID: installation, Message: "hybrid delivery failed", Reason: "receipt_mismatch"},
+		{EventID: "cloud-refused", InstallationID: installation, Message: "hybrid delivery failed", Reason: "resource_exhausted"},
+		{EventID: "webhook", InstallationID: installation, Message: "hybrid delivery failed", Reason: "http_status", StatusClass: "5xx"},
+	}
+	if !slices.Equal(failures, want) {
+		t.Errorf("logged failures %+v, want %+v", failures, want)
+	}
+	for _, private := range []string{token, signing, "private peer diagnostic", "private webhook diagnostic", "untrusted-receipt-id", server.URL} {
+		if strings.Contains(output.String(), private) {
+			t.Error("hybrid delivery logs contain private peer data")
+		}
+	}
+}
 
 type peer struct {
 	t                    *testing.T

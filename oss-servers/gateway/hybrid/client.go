@@ -8,9 +8,11 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -77,18 +79,23 @@ func (c *Client) Fetch(ctx context.Context) (Revision, error) {
 	req.Header().Set("Authorization", "Bearer "+c.cfg.Token)
 	res, err := c.peer.Fetch(ctx, req)
 	if err != nil {
+		slog.WarnContext(ctx, "hybrid policy rejected", "installation_id", c.cfg.InstallationID, "reason", connect.CodeOf(err).String())
 		return Revision{}, ErrSync
 	}
 	msg := res.Msg
 	now := c.now().UTC()
-	expiry := time.Unix(msg.ExpiresUnix, 0).UTC()
-	if msg.InstallationId != c.cfg.InstallationID || msg.Version == 0 || len(msg.Configuration) == 0 || !now.Before(expiry) {
+	rev := Revision{
+		InstallationID: msg.InstallationId, Version: msg.Version, Configuration: msg.Configuration,
+		Expires: time.Unix(msg.ExpiresUnix, 0).UTC(),
+	}
+	if reason := rev.rejection(c.cfg.InstallationID, now); reason != "" {
+		slog.WarnContext(ctx, "hybrid policy rejected", "installation_id", c.cfg.InstallationID, "reason", reason)
 		return Revision{}, ErrRevision
 	}
-	if limit := now.Add(c.cfg.Validity); expiry.After(limit) {
-		expiry = limit
+	if limit := now.Add(c.cfg.Validity); rev.Expires.After(limit) {
+		rev.Expires = limit
 	}
-	return Revision{InstallationID: msg.InstallationId, Version: msg.Version, Expires: expiry, Configuration: msg.Configuration}, nil
+	return rev, nil
 }
 
 func unix(t time.Time) int64 {
@@ -115,36 +122,53 @@ func (d Delivery) event(installation string) *v1.HybridEvent {
 }
 
 func (c *Client) deliver(ctx context.Context, d Delivery) bool {
+	fail := func(reason string, attrs ...slog.Attr) bool {
+		fields := []slog.Attr{
+			slog.String("installation_id", c.cfg.InstallationID), slog.String("event_id", d.ID),
+			slog.Bool("webhook", d.Webhook), slog.String("reason", reason),
+		}
+		slog.LogAttrs(ctx, slog.LevelWarn, "hybrid delivery failed", append(fields, attrs...)...)
+		return false
+	}
 	event := d.event(c.cfg.InstallationID)
 	body, err := (proto.MarshalOptions{Deterministic: true}).Marshal(event)
 	if err != nil {
-		return false
+		return fail("event_encoding")
 	}
 	mac := hmac.New(sha256.New, c.cfg.SigningKey)
 	mac.Write(body)
 	signature := "sha256=" + hex.EncodeToString(mac.Sum(nil))
 	if d.Webhook {
 		if d.Status == nil || c.cfg.WebhookURL == "" {
-			return false
+			return fail("webhook_configuration")
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.WebhookURL, bytes.NewReader(body))
 		if err != nil {
-			return false
+			return fail("webhook_request")
 		}
 		req.Header.Set("Content-Type", "application/proto")
 		req.Header.Set(signatureHeader, signature)
 		res, err := c.http.Do(req)
 		if err != nil {
-			return false
+			return fail("webhook_transport")
 		}
 		res.Body.Close()
-		return res.StatusCode >= 200 && res.StatusCode < 300
+		if res.StatusCode < 200 || res.StatusCode >= 300 {
+			return fail("http_status", slog.String("status_class", strconv.Itoa(res.StatusCode/100)+"xx"))
+		}
+		return true
 	}
 	req := connect.NewRequest(event)
 	req.Header().Set("Authorization", "Bearer "+c.cfg.Token)
 	req.Header().Set(signatureHeader, signature)
 	ack, err := c.peer.Deliver(ctx, req)
-	return err == nil && ack.Msg.EventId == d.ID && ack.Msg.InstallationId == c.cfg.InstallationID
+	if err != nil {
+		return fail(connect.CodeOf(err).String())
+	}
+	if ack.Msg.EventId != d.ID || ack.Msg.InstallationId != c.cfg.InstallationID {
+		return fail("receipt_mismatch")
+	}
+	return true
 }
 
 // Flush sends at most 32 due events. The update callback must acquire a
