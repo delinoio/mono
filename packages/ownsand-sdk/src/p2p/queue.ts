@@ -49,18 +49,16 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
   }
 
   /**
-   * Fails the queue and drops every queued item at once. Use it when the
-   * consumer is gone or must not see more data: `fail` alone keeps the queued
-   * items so that the consumer drains them first, and an abandoned consumer
-   * would then pin them until it resumes.
+   * Fails the queue and drops every queued item at once, even after the queue
+   * ended or failed. Use it when the consumer is gone or must not see more
+   * data: `fail` alone keeps the queued items for the consumer to drain.
    */
   discard(error: unknown): void {
-    if (this.#done || this.#failed) {
-      return;
-    }
     this.#items.length = 0;
     this.#bytes = 0;
-    this.fail(error);
+    this.#failed = true;
+    this.#error = error;
+    this.#wake();
   }
 
   #wake(): void {
