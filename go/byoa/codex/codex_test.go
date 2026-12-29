@@ -169,14 +169,29 @@ func appServer(arguments []string) {
 			case "withdraw":
 				stream.Write(message{"id": 91, "method": "item/fileChange/requestApproval", "params": message{"threadId": "thread", "itemId": "f"}})
 				notify("serverRequest/resolved", message{"threadId": "thread", "requestId": 91})
-			case "permissions":
+			case "permissions", "permissions with reason", "permissions with long reason", "permissions over limit":
+				files := message{
+					"write": []string{"/data"}, "entries": []message{
+						{"access": "write", "path": message{"type": "path", "path": "/data"}},
+						{"access": "read", "path": message{"type": "special", "value": message{"kind": "root"}}},
+					},
+				}
+				reason := ""
+				switch prompt {
+				case "permissions with reason":
+					reason = "Save the output."
+				case "permissions with long reason":
+					reason = "Save the output. " + strings.Repeat("a", 100<<10)
+				case "permissions over limit":
+					paths := make([]string, 400)
+					for i := range paths {
+						paths[i] = fmt.Sprintf("/data/%d/%s", i, strings.Repeat("a", 80))
+					}
+					files = message{"write": paths}
+				}
 				stream.Write(message{"id": 93, "method": "item/permissions/requestApproval", "params": message{
-					"threadId": "thread", "itemId": "p", "permissions": message{"network": message{"enabled": true}, "fileSystem": message{
-						"write": []string{"/data"}, "entries": []message{
-							{"access": "write", "path": message{"type": "path", "path": "/data"}},
-							{"access": "read", "path": message{"type": "special", "value": message{"kind": "root"}}},
-						},
-					}},
+					"threadId": "thread", "itemId": "p", "reason": reason,
+					"permissions": message{"network": message{"enabled": true}, "fileSystem": files},
 				}})
 			case "subscriptions":
 				item("item/completed", message{"type": "agentMessage", "id": "a", "text": fmt.Sprint(unsubscribed)})
@@ -300,6 +315,48 @@ func TestRunPermissionShowsRequestedAccess(t *testing.T) {
 	if got := describePermissions(json.RawMessage(`{"future":1}`)); got != `{"future":1}` {
 		t.Errorf("unknown format = %s", got)
 	}
+}
+
+func TestRunPermissionPreservesRequestedAccessBeforeReason(t *testing.T) {
+	const prefix = `permission p OTHER UNSPECIFIED "Use additional permissions" reason=Requested access: network, write /data, read {"kind":"root"}` +
+		"\n\nSave the output."
+	const permissions = `{"fileSystem":{"entries":[{"access":"write","path":{"path":"/data","type":"path"}},{"access":"read","path":{"type":"special","value":{"kind":"root"}}}],"write":["/data"]},"network":{"enabled":true}}`
+	for _, test := range []struct{ prompt, scope string }{
+		{"permissions with reason", "turn"},
+		{"permissions with long reason", "session"},
+	} {
+		t.Run(test.prompt, func(t *testing.T) {
+			result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: test.prompt}, func(string) string { return test.scope })
+			if result.Err != nil || result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+				t.Fatal(result.Outcome, result.Err)
+			}
+			if len(result.Events) != 4 {
+				t.Fatalf("got %d events, want 4", len(result.Events))
+			}
+			if !strings.HasPrefix(result.Events[1], prefix) {
+				t.Errorf("permission event does not put the complete access list before the reason")
+			}
+			if want := fmt.Sprintf("message answer %q", fmt.Sprintf(`{"permissions":%s,"scope":%q}`, permissions, test.scope)); result.Events[3] != want {
+				t.Errorf("approval reply = %q, want %q", result.Events[3], want)
+			}
+		})
+	}
+}
+
+func TestRunPermissionOverLimitGrantsNothing(t *testing.T) {
+	result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: "permissions over limit"}, func(text string) string {
+		if strings.HasPrefix(text, "permission ") {
+			t.Error("oversized access list prompted for approval")
+		}
+		return "decline"
+	})
+	if result.Err != nil || result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+		t.Fatal(result.Outcome, result.Err)
+	}
+	if len(result.Events) != 2 {
+		t.Fatalf("got %d events, want a started event and the empty reply", len(result.Events))
+	}
+	result.Expect(t, "started thread new-model", `message answer "{\"permissions\":{},\"scope\":\"turn\"}"`)
 }
 
 func TestRunEndsSubscription(t *testing.T) {

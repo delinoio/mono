@@ -326,16 +326,22 @@ func (t *turn) request(message agent.Incoming) {
 			newChoice("decline", "Reject", rejectOnce, "decline"),
 		}, func(decision any) any { return map[string]any{"decision": decision} })
 	case "item/permissions/requestApproval":
+		nothing := map[string]any{"permissions": map[string]any{}, "scope": "turn"}
+		access := describePermissions(params.Permissions)
+		const maximumAccessDescription = 32 << 10
+		if len(access) > maximumAccessDescription {
+			t.client.Reply(message.ID, nothing)
+			return
+		}
 		if call.GetTitle() == "" {
 			call.Title = "Use additional permissions"
 		}
-		// The user must see what an approval permits. Each client shows the
-		// reason, also when the tool call has a command.
-		reason := "Requested access: " + describePermissions(params.Permissions)
+		// Put the bounded access list first so it fits when Execution
+		// shortens the reason to 64 KiB.
+		reason := "Requested access: " + access
 		if params.Reason != "" {
-			reason = params.Reason + " (" + reason + ")"
+			reason += "\n\n" + params.Reason
 		}
-		nothing := map[string]any{"permissions": map[string]any{}, "scope": "turn"}
 		t.ask(message.ID, call, reason, []choice{
 			newChoice("turn", "Allow once", allowOnce, map[string]any{"permissions": params.Permissions, "scope": "turn"}),
 			newChoice("session", "Always allow in this session", allowAlways, map[string]any{"permissions": params.Permissions, "scope": "session"}),
