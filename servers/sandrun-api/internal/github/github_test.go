@@ -3112,31 +3112,30 @@ func TestLinkGitHubInstallationOrganizationAdmin(t *testing.T) {
 	w := newGHWorld(t, worldOpts{manualDispatch: true})
 	const installationID = 501
 	inst := w.gh.AddInstallation(installationID, "acme", "Organization", "octo")
-	linkCount := func(t *testing.T) (count int) {
+	assertCounts := func(t *testing.T, want int) {
 		t.Helper()
-		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM github_installations").Scan(&count); err != nil {
+		var links, audits int
+		if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT
+			(SELECT count(*) FROM github_installations),
+			(SELECT count(*) FROM audit_events WHERE action = $1)`,
+			int16(sandrunv1.AuditAction_AUDIT_ACTION_GITHUB_INSTALLATION_LINKED)).Scan(&links, &audits); err != nil {
 			t.Fatal(err)
 		}
-		return count
-	}
-	attempts := 0
-	attempt := func(t *testing.T) error {
-		t.Helper()
-		attempts++
-		client, req := newGitHubLinkAttempt(t, t.Context(), w, w.org, installationID, fmt.Sprintf("admin-%d", attempts))
-		_, err := client.LinkGitHubInstallation(t.Context(), req)
-		return err
+		if links != want || audits != want {
+			t.Fatalf("got %d installation links and %d link audit events, want %d of each", links, audits, want)
+		}
 	}
 
 	for _, tc := range []struct {
 		name      string
 		nonAdmins []string
+		retry     bool
 		status    int
 		headers   http.Header
 		message   string
 		want      connect.Code
 	}{
-		{name: "visibility only", nonAdmins: []string{"octo"}, want: connect.CodePermissionDenied},
+		{name: "visibility only", nonAdmins: []string{"octo"}, retry: true, want: connect.CodePermissionDenied},
 		{name: "organization not found", status: http.StatusNotFound, want: connect.CodePermissionDenied},
 		{name: "primary rate limit", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"0"}}, want: connect.CodeUnavailable},
 		{name: "secondary rate limit", status: http.StatusForbidden, message: "You have exceeded a secondary rate limit.", want: connect.CodeUnavailable},
@@ -3150,24 +3149,44 @@ func TestLinkGitHubInstallationOrganizationAdmin(t *testing.T) {
 				inst.NonAdmins = tc.nonAdmins
 				w.gh.FailAdminCheck, w.gh.AdminCheckErrorHeaders, w.gh.AdminCheckErrorMessage = tc.status, tc.headers, tc.message
 			})
+			ctx := t.Context()
+			code := "admin-check-" + tc.name
+			client, req := newGitHubLinkAttempt(t, ctx, w, w.org, installationID, code)
 			checks := w.gh.Calls("check_organization_admin")
-			wantCode(t, "link installation", attempt(t), tc.want)
+			_, err := client.LinkGitHubInstallation(ctx, req)
+			wantCode(t, "link installation", err, tc.want)
 			if got := w.gh.Calls("check_organization_admin"); got != checks+1 {
 				t.Fatalf("administrator checks: got %d, want %d", got, checks+1)
 			}
-			if got := linkCount(t); got != 0 {
-				t.Fatalf("installation rows: got %d, want 0", got)
+			if tc.retry {
+				const freshCode = "admin-check-retry-with-used-state"
+				w.gh.AddCode(freshCode, "octo")
+				_, err := client.LinkGitHubInstallation(ctx, connect.NewRequest(&sandrunv1.LinkGitHubInstallationRequest{
+					OrganizationId: w.org.ID, GithubInstallationId: installationID, Code: freshCode, State: req.Msg.GetState(),
+				}))
+				wantCode(t, "retry with used state", err, connect.CodeInvalidArgument)
+			}
+			assertCounts(t, 0)
+			for _, logs := range []string{w.env.Logs.String(), w.ghLogs.String()} {
+				if strings.Contains(logs, code) || strings.Contains(logs, "ghu_fake_") {
+					t.Fatal("logs contain an OAuth credential")
+				}
 			}
 		})
 	}
 	// The same user links after GitHub grants admin access.
 	w.gh.Update(func() { inst.NonAdmins, w.gh.FailAdminCheck = nil, 0 })
-	if err := attempt(t); err != nil {
+	ctx := t.Context()
+	client, req := newGitHubLinkAttempt(t, ctx, w, w.org, installationID, "admin-check-authorized")
+	resp, err := client.LinkGitHubInstallation(ctx, req)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := linkCount(t); got != 1 {
-		t.Fatalf("installation rows: got %d, want 1", got)
+	linked := resp.Msg.GetInstallation()
+	if linked.GetGithubRunnerGroupId() != 1 || linked.GetRunnerGroupName() != "Default" {
+		t.Fatalf("runner group = %q (%d), want Default (1)", linked.GetRunnerGroupName(), linked.GetGithubRunnerGroupId())
 	}
+	assertCounts(t, 1)
 }
 
 // TestLinkGitHubInstallationRenameAfterAdminCheck checks that an
