@@ -49,6 +49,8 @@ On desktop, keep Logto credentials in process memory. On iOS and Android, follow
 
 Allow local UI content only. Do not expose shell or filesystem commands to assistant messages. Check the owner of the local socket or pipe before sending enrollment data. Use the fixed release origin and verify the detached Ed25519 manifest signature and the installer SHA-256 digest. Only the default non-revoked package for this host can run. OwnSand handles its own upgrades. Desktop requires at least 0.3.4, the first package version with local management. Neither enrollment secrets nor user data enter installer arguments.
 
+The desktop main window allows navigation within the bundled UI origin. The origin is `tauri://localhost` on macOS and `http://tauri.localhost` on Windows and Linux. Debug development builds also allow the exact origin of the configured `devUrl`. Lino cancels other navigation without opening it in the system browser. Chat accepts dropped attachments, and explicit HTTPS link requests through `lino_open` open in the system browser.
+
 ## Logging
 
 Use tracing events for RPC status, installation outcomes and local management failures. Never log credentials, message content, file data or local service responses.
