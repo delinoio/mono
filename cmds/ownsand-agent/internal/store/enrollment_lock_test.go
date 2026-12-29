@@ -15,6 +15,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/lockfile"
 )
 
 const (
@@ -126,8 +128,8 @@ func TestEnrollmentLockReleasesAcquisitionAfterCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	attempts := 0
-	err = waitEnrollmentLock(ctx, f, enrollmentExclusive, func(f *os.File, mode enrollmentLockAccess) (bool, error) {
-		ok, err := tryLockFile(f, mode)
+	err = waitEnrollmentLock(ctx, f, lockfile.Exclusive, func(f *os.File, mode lockfile.Mode) (bool, error) {
+		ok, err := lockfile.TryLock(f, mode)
 		attempts++
 		if attempts == 1 {
 			if ok || err != nil {
@@ -155,8 +157,8 @@ func TestEnrollmentLockReleasesAcquisitionAfterCancellation(t *testing.T) {
 // the same error with an active context stays a plain filesystem failure.
 func TestEnrollmentLockErrorsAfterContextEnds(t *testing.T) {
 	errFS := errors.New("filesystem failure")
-	tryFails := func(end func()) func(*os.File, enrollmentLockAccess) (bool, error) {
-		return func(*os.File, enrollmentLockAccess) (bool, error) {
+	tryFails := func(end func()) func(*os.File, lockfile.Mode) (bool, error) {
+		return func(*os.File, lockfile.Mode) (bool, error) {
 			end()
 			return false, errFS
 		}
@@ -177,10 +179,10 @@ func TestEnrollmentLockErrorsAfterContextEnds(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer f.Close()
-			return waitEnrollmentLock(ctx, f, enrollmentExclusive, tryFails(end))
+			return waitEnrollmentLock(ctx, f, lockfile.Exclusive, tryFails(end))
 		}},
 		{"open", func(ctx context.Context, dir string, end func()) error {
-			unlock, err := acquireEnrollmentLockWith(ctx, dir, enrollmentExclusive, openFails(end), tryLockFile)
+			unlock, err := acquireEnrollmentLockWith(ctx, dir, lockfile.Exclusive, openFails(end), lockfile.TryLock)
 			if unlock != nil {
 				unlock()
 				t.Fatal("acquired the lock after the open failed")
@@ -188,7 +190,7 @@ func TestEnrollmentLockErrorsAfterContextEnds(t *testing.T) {
 			return err
 		}},
 		{"acquire try-lock", func(ctx context.Context, dir string, end func()) error {
-			unlock, err := acquireEnrollmentLockWith(ctx, dir, enrollmentExclusive, openEnrollmentLock, tryFails(end))
+			unlock, err := acquireEnrollmentLockWith(ctx, dir, lockfile.Exclusive, openEnrollmentLock, tryFails(end))
 			if unlock != nil {
 				unlock()
 				t.Fatal("acquired the lock after the try-lock failed")
@@ -245,12 +247,12 @@ func TestEnrollmentLockChecksDeadlineBeforeRetry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := deadlineBeforeSignal{t.Context(), time.Now().Add(enrollmentLockPoll / 2)}
 		attempts := 0
-		err := waitEnrollmentLock(ctx, f, enrollmentExclusive, func(f *os.File, mode enrollmentLockAccess) (bool, error) {
+		err := waitEnrollmentLock(ctx, f, lockfile.Exclusive, func(f *os.File, mode lockfile.Mode) (bool, error) {
 			attempts++
 			if attempts != 1 {
 				t.Fatal("retried after the deadline")
 			}
-			ok, err := tryLockFile(f, mode)
+			ok, err := lockfile.TryLock(f, mode)
 			releaseHolder()
 			return ok, err
 		})

@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/lockfile"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmacl"
 	"github.com/delinoio/mono/internal/atomicfile"
 )
@@ -1382,13 +1383,13 @@ func TestOpenKeepsTrustedDeepJunction(t *testing.T) {
 
 func TestOpenEnrollmentLockAcquiresRegularFile(t *testing.T) {
 	root := t.TempDir()
-	release, err := acquireEnrollmentLock(t.Context(), root, enrollmentExclusive)
+	release, err := acquireEnrollmentLock(t.Context(), root, lockfile.Exclusive)
 	if err != nil {
 		t.Fatal(err)
 	}
 	release()
 
-	release, err = acquireEnrollmentLock(t.Context(), root, enrollmentExclusive)
+	release, err = acquireEnrollmentLock(t.Context(), root, lockfile.Exclusive)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1442,7 +1443,7 @@ func TestOpenEnrollmentLockRejectsHardLink(t *testing.T) {
 	if err := os.Link(target, path); err != nil {
 		t.Fatal(err)
 	}
-	unlock, err := acquireEnrollmentLock(t.Context(), root, enrollmentExclusive)
+	unlock, err := acquireEnrollmentLock(t.Context(), root, lockfile.Exclusive)
 	// If acquisition unexpectedly succeeds, release the handle before the
 	// temporary-directory cleanup, because an open handle blocks deletion on
 	// Windows.

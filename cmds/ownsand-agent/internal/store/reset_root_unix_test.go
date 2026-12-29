@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"os"
 	"testing"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/lockfile"
 )
 
 // Reset rejects a state directory that resolves to the filesystem root before
@@ -23,7 +25,7 @@ func TestResetRejectsFilesystemRoot(t *testing.T) {
 	}
 	locks, lists := 0, 0
 	prevLock, prevRead := lockStateDirForReset, readStateDir
-	lockStateDirForReset = func(context.Context, string, enrollmentLockAccess) (func(), error) {
+	lockStateDirForReset = func(context.Context, string, lockfile.Mode) (func(), error) {
 		locks++
 		return nil, errors.New("test: no lock in the filesystem root")
 	}

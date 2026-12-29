@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/lockfile"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -266,8 +267,8 @@ func Recover(dir string, guestOS ownsandv1.GuestOs) (RecoverResult, error) {
 	return res, err
 }
 
-func recoverWithLocks(dir string, guestOS ownsandv1.GuestOs, acquire func(string, lockMode) (*Lock, error)) (RecoverResult, error) {
-	build, err := acquire(LockPath(dir), exclusiveLock)
+func recoverWithLocks(dir string, guestOS ownsandv1.GuestOs, acquire func(string, lockfile.Mode) (*Lock, error)) (RecoverResult, error) {
+	build, err := acquire(LockPath(dir), lockfile.Exclusive)
 	if err != nil {
 		return RecoverNone, fmt.Errorf("images: recover %s: %w", dir, err)
 	}
@@ -277,7 +278,7 @@ func recoverWithLocks(dir string, guestOS ownsandv1.GuestOs, acquire func(string
 		return RecoverNone, fmt.Errorf("images: recover %s: %w", dir, err)
 	}
 	defer gate.releasePublicationGate()
-	publication, err := acquire(publicationLockPath(dir), exclusiveLock)
+	publication, err := acquire(publicationLockPath(dir), lockfile.Exclusive)
 	if err != nil {
 		return RecoverNone, fmt.Errorf("images: recover %s: %w", dir, err)
 	}
@@ -310,7 +311,7 @@ func WithBaseImage(ctx context.Context, dir string, guestOS ownsandv1.GuestOs, r
 			return read()
 		}
 		lock.releaseAndLog()
-		if _, err := recoverWithLocks(dir, guestOS, func(path string, mode lockMode) (*Lock, error) {
+		if _, err := recoverWithLocks(dir, guestOS, func(path string, mode lockfile.Mode) (*Lock, error) {
 			return waitLock(ctx, path, mode)
 		}); err != nil {
 			return err
@@ -523,14 +524,14 @@ func Install(ctx context.Context, dir string, guestOS ownsandv1.GuestOs) error {
 // their own renameFn to scope an injected failure or pause to one call instead
 // of swapping the package-level rename that another goroutine may still read.
 func install(ctx context.Context, dir string, guestOS ownsandv1.GuestOs, renameFn renameFunc) error {
-	gate, err := markPublicationPending(dir, func(path string, mode lockMode) (*Lock, error) {
+	gate, err := markPublicationPending(dir, func(path string, mode lockfile.Mode) (*Lock, error) {
 		return waitLock(ctx, path, mode)
 	})
 	if err != nil {
 		return fmt.Errorf("images: install %s: %w", dir, err)
 	}
 	defer gate.releasePublicationGate()
-	lock, err := waitLock(ctx, publicationLockPath(dir), exclusiveLock)
+	lock, err := waitLock(ctx, publicationLockPath(dir), lockfile.Exclusive)
 	if err != nil {
 		return fmt.Errorf("images: install %s: %w", dir, err)
 	}

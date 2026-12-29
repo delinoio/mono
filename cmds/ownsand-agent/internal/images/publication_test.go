@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/lockfile"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -33,7 +34,7 @@ func TestUnmarkedPublicationGateDoesNotBlockReaders(t *testing.T) {
 	writeWindowsImage(t, dir, "installed")
 	// Hold the writer lock at the point before the writer announces intent.
 	// Ordinary readers must be able to check the gate without locking it.
-	gate, err := tryLock(publicationGateLockPath(dir), exclusiveLock)
+	gate, err := tryLock(publicationGateLockPath(dir), lockfile.Exclusive)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +201,7 @@ func TestCanceledInstallReopensPublicationGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer build.releaseAndLog()
-	reader, err := tryLock(publicationLockPath(dir), sharedLock)
+	reader, err := tryLock(publicationLockPath(dir), lockfile.Shared)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +304,7 @@ func TestPublicationLockBlocksNewReadersUntilRelease(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, WindowsDisk), []byte("A"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	writer, err := tryLock(publicationLockPath(dir), exclusiveLock)
+	writer, err := tryLock(publicationLockPath(dir), lockfile.Exclusive)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,11 +340,11 @@ func TestRecoverDefersWhilePublicationHasReaders(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(old, WindowsDisk), []byte("A"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	reader, err := tryLock(publicationLockPath(dir), sharedLock)
+	reader, err := tryLock(publicationLockPath(dir), lockfile.Shared)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := tryLock(publicationLockPath(dir), sharedLock)
+	second, err := tryLock(publicationLockPath(dir), lockfile.Shared)
 	if err != nil {
 		_ = reader.Release()
 		t.Fatal(err)
@@ -683,7 +684,7 @@ func TestProbeBaseImageReadRunsUnderSharedPublicationAccess(t *testing.T) {
 		seen = m
 		// An installer needs exclusive publication access, so it must be
 		// locked out while the reader still reads the image.
-		writer, err := tryLock(publicationLockPath(dir), exclusiveLock)
+		writer, err := tryLock(publicationLockPath(dir), lockfile.Exclusive)
 		if err == nil {
 			writer.releaseAndLog()
 		}
@@ -692,7 +693,7 @@ func TestProbeBaseImageReadRunsUnderSharedPublicationAccess(t *testing.T) {
 		// the writer check alone cannot tell shared access from exclusive
 		// access. A second reader can enter only while the probe holds shared
 		// access.
-		reader, err := tryLock(publicationLockPath(dir), sharedLock)
+		reader, err := tryLock(publicationLockPath(dir), lockfile.Shared)
 		if err == nil {
 			reader.releaseAndLog()
 		}
@@ -709,7 +710,7 @@ func TestProbeBaseImageReadRunsUnderSharedPublicationAccess(t *testing.T) {
 		t.Errorf("second reader's shared access during the read = %v, want nil", sharedErr)
 	}
 	// The probe released shared access when it returned.
-	writer, err := tryLock(publicationLockPath(dir), exclusiveLock)
+	writer, err := tryLock(publicationLockPath(dir), lockfile.Exclusive)
 	if err != nil {
 		t.Fatalf("exclusive access after the probe: %v", err)
 	}
@@ -725,7 +726,7 @@ func TestProbeBaseImageReadSkipsReadWhenDeferredOrIncomplete(t *testing.T) {
 		called = true
 		return nil
 	}
-	writer, err := tryLock(publicationLockPath(dir), exclusiveLock)
+	writer, err := tryLock(publicationLockPath(dir), lockfile.Exclusive)
 	if err != nil {
 		t.Fatal(err)
 	}
