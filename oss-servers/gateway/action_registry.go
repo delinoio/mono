@@ -263,7 +263,7 @@ var actionDocs = map[string]actionDoc{
 		Description: "Preview an earlier revision. Repeat with its Confirmation to replace the current configuration. Also requires the manage permission.",
 		Example:     `{"Version":1}`},
 	"backup.create": {ReadOnly: true, Input: backupInput{}, Fields: []string{"Password"}, Required: []string{"Password"},
-		Description: "Create an encrypted archive of the workspace settings and usage. It contains no usable credential. It fails when the archive is larger than 63 MiB of Base64 text.",
+		Description: "Create an encrypted archive of the workspace settings and usage. Also requires the view permission. The archive contains no usable credential. The call fails when the archive is larger than 63 MiB of Base64 text.",
 		Example:     `{"Password":"<archive password>"}`,
 		Secrets:     []string{"Password"}},
 	"backup.restore": {Destructive: true, Input: backupInput{}, Required: []string{"Password", "Archive"},
