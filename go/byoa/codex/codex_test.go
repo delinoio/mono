@@ -20,6 +20,8 @@ import (
 type message = byoatest.Message
 
 const pipelineScript = "cat a | wc -l\nprintf done"
+const parentFileDiff = "@@ -1 +1 @@\n-old parent\n+new parent\n"
+const childFileDiff = "@@ -1 +1 @@\n-old child\n+new child\n"
 
 func TestMain(m *testing.M) {
 	byoatest.Main(m, map[string]func([]string){"codex": appServer})
@@ -166,6 +168,27 @@ func appServer(arguments []string) {
 				stream.Write(message{"id": 94, "method": "item/commandExecution/requestApproval", "params": message{
 					"threadId": "orphan", "itemId": "c", "command": "rm a", "availableDecisions": []any{"accept", "cancel"},
 				}})
+			case "approve parent edit", "approve child edit", "approve child edit without item":
+				notify("thread/started", message{"thread": message{"id": "child", "parentThreadId": "thread"}})
+				item("item/started", message{"type": "fileChange", "id": "f", "changes": []message{
+					{"path": "/parent", "kind": message{"type": "update"}, "diff": parentFileDiff},
+				}})
+				childEdit := message{"type": "fileChange", "id": "f", "changes": []message{
+					{"path": "/child", "kind": message{"type": "update"}, "diff": childFileDiff},
+				}}
+				if prompt != "approve child edit without item" {
+					notify("item/started", message{"threadId": "child", "turnId": "child-turn", "item": childEdit})
+				}
+				threadID, turnID := "child", "child-turn"
+				if prompt == "approve parent edit" {
+					threadID, turnID = "thread", "turn"
+				}
+				stream.Write(message{"id": 95, "method": "item/fileChange/requestApproval", "params": message{
+					"threadId": threadID, "turnId": turnID, "itemId": "f",
+				}})
+				if prompt != "approve child edit without item" {
+					notify("item/completed", message{"threadId": "child", "turnId": "child-turn", "item": childEdit})
+				}
 			case "withdraw":
 				stream.Write(message{"id": 91, "method": "item/fileChange/requestApproval", "params": message{"threadId": "thread", "itemId": "f"}})
 				notify("serverRequest/resolved", message{"threadId": "thread", "requestId": 91})
@@ -355,6 +378,27 @@ func TestRunCommandApprovalShowsRequestedCommand(t *testing.T) {
 			}
 			result.Expect(t, "started thread new-model", test.tool, test.permission+options, "resolved "+test.option,
 				fmt.Sprintf("message answer %q", fmt.Sprintf(`{"decision":%q}`, test.option)))
+		})
+	}
+}
+
+func TestRunFileChangeApprovalShowsOnlyTheRequestingThreadsChanges(t *testing.T) {
+	const options = " [accept:ALLOW_ONCE:Allow once] [acceptForSession:ALLOW_ALWAYS:Always allow in this session] [decline:REJECT_ONCE:Reject]"
+	parentEdit := fmt.Sprintf(`f EDIT IN_PROGRESS "/parent" paths=/parent diff=%q`, parentFileDiff)
+	for _, test := range []struct {
+		prompt, permission string
+	}{
+		{"approve parent edit", parentEdit},
+		{"approve child edit", fmt.Sprintf(`f EDIT IN_PROGRESS "/child" paths=/child diff=%q`, childFileDiff)},
+		{"approve child edit without item", `f EDIT UNSPECIFIED "Edit files (byoa cannot show the changes)"`},
+	} {
+		t.Run(test.prompt, func(t *testing.T) {
+			result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: test.prompt}, func(string) string { return "accept" })
+			if result.Err != nil || result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+				t.Fatal(result.Outcome, result.Err)
+			}
+			result.Expect(t, "started thread new-model", "tool "+parentEdit, "permission "+test.permission+options,
+				"resolved accept", fmt.Sprintf("message answer %q", `{"decision":"accept"}`))
 		})
 	}
 }

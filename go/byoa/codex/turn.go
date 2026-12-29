@@ -19,16 +19,24 @@ import (
 type turn struct {
 	client    *client
 	sink      agent.Sink
+	threadID  string
 	completed chan turnResult
 
 	// streamed has the text IDs that arrived in parts.
 	streamed map[string]struct{}
 	// calls has the last state of each tool call.
 	calls map[string]*byoav1.ToolCall
+	// subagentEdits holds pending file changes for approvals.
+	subagentEdits map[threadItem]*byoav1.ToolCall
 
 	mu sync.Mutex
 	// withdraw closes the open permission requests by JSON-RPC ID.
 	withdraw map[string]func()
+}
+
+type threadItem struct {
+	threadID string
+	itemID   string
 }
 
 type turnResult struct {
@@ -58,10 +66,11 @@ func (r turnResult) code() string {
 	return ""
 }
 
-func newTurn(c *client, sink agent.Sink) *turn {
+func newTurn(c *client, sink agent.Sink, threadID string) *turn {
 	return &turn{
-		client: c, sink: sink, completed: make(chan turnResult, 16),
-		streamed: map[string]struct{}{}, calls: map[string]*byoav1.ToolCall{}, withdraw: map[string]func(){},
+		client: c, sink: sink, threadID: threadID, completed: make(chan turnResult, 16),
+		streamed: map[string]struct{}{}, calls: map[string]*byoav1.ToolCall{},
+		subagentEdits: map[threadItem]*byoav1.ToolCall{}, withdraw: map[string]func(){},
 	}
 }
 
@@ -103,7 +112,7 @@ type change struct {
 	Diff string `json:"diff"`
 }
 
-func (t *turn) notification(message agent.Incoming) {
+func (t *turn) notification(threadID string, message agent.Incoming) {
 	switch message.Method {
 	case "item/agentMessage/delta", "item/reasoning/summaryTextDelta":
 		var delta struct {
@@ -125,7 +134,7 @@ func (t *turn) notification(message agent.Incoming) {
 			Item item `json:"item"`
 		}
 		if json.Unmarshal(message.Params, &params) == nil {
-			t.item(params.Item, message.Method == "item/completed")
+			t.item(threadID, params.Item, message.Method == "item/completed")
 		}
 	case "serverRequest/resolved":
 		var params struct {
@@ -154,7 +163,20 @@ func (t *turn) notification(message agent.Incoming) {
 	}
 }
 
-func (t *turn) item(value item, completed bool) {
+func (t *turn) item(threadID string, value item, completed bool) {
+	if threadID != t.threadID {
+		if value.Type == "fileChange" {
+			key := threadItem{threadID, value.ID}
+			if completed {
+				delete(t.subagentEdits, key)
+			} else {
+				call := toolCall(value)
+				call.Status = byoav1.ToolCallStatus_TOOL_CALL_STATUS_IN_PROGRESS
+				t.subagentEdits[key] = call
+			}
+		}
+		return
+	}
 	switch value.Type {
 	case "agentMessage":
 		if _, streamed := t.streamed[value.ID]; completed && !streamed {
@@ -287,7 +309,7 @@ const (
 )
 
 // request answers a request of Codex or forwards it to the user.
-func (t *turn) request(message agent.Incoming) {
+func (t *turn) request(threadID string, message agent.Incoming) {
 	var params struct {
 		ItemID             string            `json:"itemId"`
 		Reason             string            `json:"reason"`
@@ -300,12 +322,19 @@ func (t *turn) request(message agent.Incoming) {
 		t.client.ReplyError(message.ID, agent.RPCInvalidParams, "invalid params")
 		return
 	}
-	call := &byoav1.ToolCall{}
-	if known := t.calls[params.ItemID]; known != nil {
+	known := t.calls[params.ItemID]
+	if message.Method == "item/fileChange/requestApproval" {
+		if threadID != t.threadID {
+			known = t.subagentEdits[threadItem{threadID, params.ItemID}]
+		}
+		if known.GetKind() != byoav1.ToolKind_TOOL_KIND_EDIT {
+			known = nil
+		}
+	}
+	call := &byoav1.ToolCall{ToolCallId: params.ItemID, Kind: byoav1.ToolKind_TOOL_KIND_OTHER}
+	if known != nil {
 		// The sink keeps the reported value, so do not change it.
 		call = proto.Clone(known).(*byoav1.ToolCall)
-	} else {
-		call = &byoav1.ToolCall{ToolCallId: params.ItemID, Kind: byoav1.ToolKind_TOOL_KIND_OTHER}
 	}
 	switch message.Method {
 	case "item/commandExecution/requestApproval":
@@ -320,6 +349,9 @@ func (t *turn) request(message agent.Incoming) {
 		})
 	case "item/fileChange/requestApproval":
 		call.Kind = byoav1.ToolKind_TOOL_KIND_EDIT
+		if len(call.Diffs) == 0 {
+			call.Title = "Edit files (byoa cannot show the changes)"
+		}
 		t.ask(message.ID, call, params.Reason, []choice{
 			newChoice("accept", "Allow once", allowOnce, "accept"),
 			newChoice("acceptForSession", "Always allow in this session", allowAlways, "acceptForSession"),

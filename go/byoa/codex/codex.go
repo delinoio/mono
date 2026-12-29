@@ -266,17 +266,18 @@ func (c *client) handle(message agent.Incoming) {
 		// A subagent has its own thread. Its requests belong to the run that
 		// started it.
 		if t := c.turnOf(target.ThreadID, true); t != nil {
-			t.request(message)
+			t.request(target.ThreadID, message)
 		} else {
 			c.log.Warn("codex request has no run", "method", message.Method, "thread", target.ThreadID)
 			c.ReplyError(message.ID, agent.RPCMethodNotFound, "no run is active for this request")
 		}
 		return
 	}
-	// Codex names the thread of the subagent also when it withdraws a request of
-	// it. The other notifications of a subagent are not part of the run.
-	if t := c.turnOf(target.ThreadID, message.Method == "serverRequest/resolved"); t != nil {
-		t.notification(message)
+	// The parent run needs subagent item notifications for file change
+	// approvals and resolution notifications to withdraw those approvals.
+	withParents := message.Method == "serverRequest/resolved" || message.Method == "item/started" || message.Method == "item/completed"
+	if t := c.turnOf(target.ThreadID, withParents); t != nil {
+		t.notification(target.ThreadID, message)
 	}
 }
 
@@ -328,7 +329,7 @@ func (d *Driver) Run(ctx context.Context, request agent.RunRequest, sink agent.S
 	defer c.unsubscribe(ctx, threadID)
 	sink.Started(threadID, model)
 
-	t := newTurn(c, sink)
+	t := newTurn(c, sink, threadID)
 	c.mu.Lock()
 	c.turns[threadID] = t
 	c.started[threadID] = struct{}{}
