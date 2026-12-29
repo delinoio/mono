@@ -169,6 +169,9 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 	if group == nil {
 		return nil, api.ErrPrecondition("the GitHub organization has no Default runner group")
 	}
+	if err := s.RecheckDirectoryMembership(ctx, c, authz.ActionManageIntegrations); err != nil {
+		return nil, err
+	}
 	var out *Installation
 	err = db.InTxWithContexts(ctx, ctx, func(ctx context.Context) (pgx.Tx, error) {
 		return s.DB.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
@@ -430,6 +433,9 @@ func (h *Handler) UpdateGitHubInstallation(ctx context.Context, req *connect.Req
 	if group == nil {
 		return nil, api.ErrInvalidf("invalid github_runner_group_id: the GitHub organization has no such runner group")
 	}
+	if err := s.RecheckDirectoryMembership(ctx, c, authz.ActionManageIntegrations); err != nil {
+		return nil, err
+	}
 	var out *Installation
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
@@ -486,6 +492,9 @@ func (h *Handler) UnlinkGitHubInstallation(ctx context.Context, req *connect.Req
 	inst, err := l.installation(ctx, s.DB.Pool, c.OrganizationID, id, lockNone)
 	if err != nil {
 		return nil, s.Internal(ctx, "get github installation", err)
+	}
+	if err := s.RecheckDirectoryMembership(ctx, c, authz.ActionManageIntegrations); err != nil {
+		return nil, err
 	}
 	var retired, deleted []string
 	var released bool
