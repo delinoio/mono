@@ -314,6 +314,7 @@ export function createByoaMessages(t: Translate, lang: string): Messages {
     reasoning: t("byoa.msg.reasoning"),
     output: t("byoa.msg.output"),
     truncated: t("byoa.msg.truncated"),
+    workingDirectoryOutsideRun: t("byoa.msg.workingDirectoryOutsideRun"),
     toolAction: (kind) => {
       switch (kind) {
         case ToolKind.READ:

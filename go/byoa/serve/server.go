@@ -25,7 +25,7 @@ import (
 // The protocol version of the server.
 const (
 	ProtocolMajor = 1
-	ProtocolMinor = 0
+	ProtocolMinor = 1
 )
 
 const (

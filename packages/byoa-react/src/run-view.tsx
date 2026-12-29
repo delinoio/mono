@@ -100,6 +100,12 @@ function ToolCall({ call }: { call: ToolCallView }) {
           {messages.toolStatus(call.status)}
         </span>
       </div>
+      {call.workingDirectory && (
+        <code className="byoa-path">{call.workingDirectory}</code>
+      )}
+      {call.workingDirectoryOutsideRun && (
+        <p className="byoa-hint">{messages.workingDirectoryOutsideRun}</p>
+      )}
       <Changes call={call} />
       {call.output && (
         <pre className="byoa-pre" tabIndex={0} aria-label={messages.output}>
@@ -156,6 +162,12 @@ function PermissionCard({ permission }: { permission: PermissionView }) {
       <Run.PermissionTitle className="byoa-name" />
       {permission.reason && <p className="byoa-hint">{permission.reason}</p>}
       <code className="byoa-action">{title}</code>
+      {call.workingDirectory && (
+        <code className="byoa-path">{call.workingDirectory}</code>
+      )}
+      {call.workingDirectoryOutsideRun && (
+        <p className="byoa-hint">{messages.workingDirectoryOutsideRun}</p>
+      )}
       {[...otherPaths].map((path) => (
         <code key={path} className="byoa-path">
           {path}

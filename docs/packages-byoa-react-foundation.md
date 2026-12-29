@@ -52,8 +52,9 @@ An application can use any of the layers and combine them.
 - `useRun()` controls one run at a time. `start` has no effect while a run is active. When the component unmounts, the hook cancels the run. A run without a connection opens a new one.
 - The application continues a conversation with the `sessionId` of the earlier run. It owns the prompt field and the list of the conversations.
 - `RunStatus` separates each end of a run: `Completed`, `Refused`, `LimitReached`, `Rejected`, `Cancelled` and `Failed`. `error` is set only for `Failed`.
-- `RunView` shows the text, the reasoning in a closed section, the tool calls with their diffs and output, the open permission requests, the status and the control to stop.
-- A permission request shows the command or the title, all paths, the diffs and the reason. It also says when the action was shortened.
+- `RunView` shows the text, the reasoning in a closed section, the tool calls with their diffs, output and reported working directory, the open permission requests, the status and the control to stop. It warns when an execute call reports a directory outside the run directory, including when the path is omitted because it was too long.
+- A permission request shows the command or the title, the reported working directory, all paths, the diffs and the reason. It warns when an execute call reports a directory outside the run directory and says when the action was shortened.
+- Directory text has control characters and direction-changing characters removed before it is rendered.
 - The options of a permission request come from the agent. An answered or withdrawn request disappears.
 - Paths in the working directory are relative.
 

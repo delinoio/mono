@@ -53,6 +53,7 @@ export interface Messages {
   reasoning: string;
   output: string;
   truncated: string;
+  workingDirectoryOutsideRun?: string;
   toolAction: (kind: ToolKind) => string;
   toolStatus: (status: ToolCallStatus) => string;
   permissionTitle: (agent: string, kind: ToolKind) => string;
@@ -153,6 +154,7 @@ export const defaultMessages: Messages = {
   reasoning: "Reasoning",
   output: "Output",
   truncated: "This was too long, so only part of it is shown.",
+  workingDirectoryOutsideRun: "This tool is working outside the run directory.",
   toolAction: (kind) => {
     switch (kind) {
       case ToolKind.READ:

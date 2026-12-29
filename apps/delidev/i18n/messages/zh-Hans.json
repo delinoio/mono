@@ -267,6 +267,7 @@
   "byoa.msg.reasoning": "推理",
   "byoa.msg.output": "输出",
   "byoa.msg.truncated": "内容过长，仅显示其中一部分。",
+  "byoa.msg.workingDirectoryOutsideRun": "此工具正在运行目录之外工作。",
   "byoa.msg.toolAction.read": "读取",
   "byoa.msg.toolAction.edit": "编辑",
   "byoa.msg.toolAction.search": "搜索",

@@ -122,6 +122,10 @@ message ToolCall {
   string output = 8;
   // True when byoa shortened output or diffs to fit the message size limit.
   bool truncated = 9;
+  // The resolved working directory of a TOOL_KIND_EXECUTE call, when known.
+  string working_directory = 10;
+  // True when the working directory is outside the run directory.
+  bool working_directory_outside_run = 11;
 }
 
 message FileDiff {

@@ -612,6 +612,17 @@ describe("RunView", () => {
       "c",
       "This was too long, so only part of it is shown.",
     ]);
+    expect(
+      ask("5", {
+        kind: ToolKind.EXECUTE,
+        workingDirectory: "/outside\u202e\nwork",
+        workingDirectoryOutsideRun: true,
+      }),
+    ).toEqual([
+      "",
+      "/outsidework",
+      "This tool is working outside the run directory.",
+    ]);
     screen.getByLabelText("c", { selector: "pre" });
   });
 

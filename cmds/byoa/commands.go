@@ -392,6 +392,12 @@ func (p *printer) permission(request *byoav1.PermissionRequest) {
 	if command := call.GetCommand(); command != "" && command != call.GetTitle() {
 		fmt.Fprintln(p.app.stderr, "Command: "+printableBlock(command))
 	}
+	if call.GetWorkingDirectory() != "" {
+		fmt.Fprintln(p.app.stderr, "Working directory: "+printableLine(call.GetWorkingDirectory()))
+	}
+	if call.GetWorkingDirectoryOutsideRun() {
+		fmt.Fprintln(p.app.stderr, "This tool is working outside the run directory.")
+	}
 	for _, path := range otherPaths(call) {
 		fmt.Fprintln(p.app.stderr, "Path: "+printableLine(path))
 	}
@@ -462,6 +468,12 @@ func (p *printer) toolCall(call *byoav1.ToolCall) {
 		title = strings.Join(call.GetPaths(), ", ")
 	}
 	text := verb + ": " + printableLine(title)
+	if call.GetWorkingDirectory() != "" {
+		text += " (" + printableLine(call.GetWorkingDirectory()) + ")"
+	}
+	if call.GetWorkingDirectoryOutsideRun() {
+		text += " (outside run directory)"
+	}
 	if state == "failed" {
 		text += " (failed)"
 	}

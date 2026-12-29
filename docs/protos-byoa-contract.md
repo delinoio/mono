@@ -49,7 +49,7 @@ Protocol Buffers `proto3`. The generation tools and their versions are the same 
 ### Versions
 
 - `hello` is the first request. `byoa` answers an earlier request with `ERROR_CODE_INVALID_REQUEST`.
-- The protocol version is `1.0`. The major version is equal to the number in the protobuf package name. `byoa` answers a major version that it does not support with `ERROR_CODE_UNSUPPORTED_PROTOCOL`.
+- The protocol version is `1.1`. The major version is equal to the number in the protobuf package name. `byoa` answers a major version that it does not support with `ERROR_CODE_UNSUPPORTED_PROTOCOL`.
 - A new field, enum value, request or event increases the minor version. Both sides work with every minor version of the same major version.
 - Readers ignore what they do not know. Go readers set `DiscardUnknown`, and TypeScript readers set `ignoreUnknownFields`. An unknown enum value reads as the `UNSPECIFIED` value or is missing from a list. A client ignores a `ServerMessage` without a known case. `byoa` answers a `ClientMessage` without a known case with `ERROR_CODE_UNSUPPORTED_REQUEST`.
 - `AgentCapability` and `AgentStatus.login_methods` show which optional features an agent has. A client uses them, not a version number.
@@ -69,6 +69,7 @@ Protocol Buffers `proto3`. The generation tools and their versions are the same 
 - One `start_run` request is one turn of the agent. Its `id` is the run ID. To continue the conversation, start another run with the `session_id` of `RunStarted`.
 - `RunEvent.sequence` starts at 1 and has no gaps. `started` is the first event of a run that reached the agent.
 - `message_chunk` and `reasoning_chunk` hold parts of a text. Chunks with the same `text_id` belong together, in their sequence order. `tool_call` always holds the complete state.
+- An execute `tool_call` can include `working_directory` and `working_directory_outside_run`. ACP drivers read `cwd`, `workdir` or `Cwd` from raw input first, then ACP locations. Relative values start at the run directory. For locations, the first outside path wins; otherwise the first path wins. Symlinks are resolved before `..` components. An unresolved path and a Windows UNC path count as outside; UNC paths are not probed. Paths over 4096 bytes are omitted and set `truncated`. An update without directory data preserves the earlier values.
 - With `PERMISSION_MODE_ASK`, the agent decides which actions need a permission request. Each agent runs some actions without a request, for example reading a file or an action that an allow rule in the configuration of the user permits. `byoa` does not add a request for them.
 - With `PERMISSION_MODE_ASK`, each `permission_request` waits for one `answer_permission`. `permission_resolved` follows after an answer and also when the request closes for another reason. An answer to a closed request, or with an unknown option, gives `ERROR_CODE_NOT_FOUND`.
 - `PERMISSION_MODE_UNSPECIFIED` in `start_run` gives `ERROR_CODE_INVALID_REQUEST`, so that an unknown mode never approves an action.

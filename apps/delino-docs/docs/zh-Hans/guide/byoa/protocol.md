@@ -2,7 +2,7 @@
 
 `byoa serve --stdio` 通过标准输入和标准输出为应用程序提供服务。如果不使用 Tauri，例如在 Electron、编辑器扩展或用其他语言编写的程序中，可以直接使用此协议。
 
-协议版本为 `1.0`。消息的包名为 `delino.byoa.v1`。[消息定义](https://github.com/delinoio/mono/tree/byoa%400.2.5/protos/delino/byoa/v1)采用 Protocol Buffers 文件格式。
+协议版本为 `1.1`。消息的包名为 `delino.byoa.v1`。[消息定义](https://github.com/delinoio/mono/tree/byoa%400.2.5/protos/delino/byoa/v1)采用 Protocol Buffers 文件格式。
 
 ## 启动服务器
 
