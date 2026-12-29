@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"sync"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"connectrpc.com/connect"
 
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
+	rpc "github.com/delinoio/mono/protos/delino/sandcrew/v1/sandcrewv1connect"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/events"
@@ -143,6 +145,137 @@ func TestWatchSession(t *testing.T) {
 	}
 }
 
+// stalledWatchWriter models a client whose response write blocks during catch-up.
+type stalledWatchWriter struct {
+	http.ResponseWriter
+	ctx     context.Context
+	stalled chan struct{}
+	flushed bool
+}
+
+func (w *stalledWatchWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *stalledWatchWriter) Flush() {
+	_ = http.NewResponseController(w.ResponseWriter).Flush()
+	if !w.flushed {
+		w.flushed = true
+		close(w.stalled)
+		<-w.ctx.Done()
+	}
+}
+
+func TestWatchSessionHeartbeatDuringCatchUp(t *testing.T) {
+	stalled := make(chan struct{})
+	e := newEnv(t, func(e *env) {
+		e.wrapHandler = func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == rpc.SessionServiceWatchSessionProcedure {
+					w = &stalledWatchWriter{ResponseWriter: w, ctx: r.Context(), stalled: stalled}
+				}
+				next.ServeHTTP(w, r)
+			})
+		}
+	}).setup()
+	s, _ := e.idleSession(e.manual())
+	// Leave several pages behind the first response.
+	last := e.sequence(s.SessionId)
+	e.exec(`INSERT INTO transcript_tail(session_id,sequence,event,size)
+SELECT $1,n,event,octet_length(event) FROM generate_series($2::bigint+1,$2+3000) AS n
+CROSS JOIN LATERAL (SELECT convert_to(json_build_object('sequence',n,'agentMessageChunk',json_build_object('content',json_build_object('text','catch-up')))::text,'UTF8') AS event) AS msg`, s.SessionId, last)
+	e.exec("UPDATE sessions SET last_sequence=$2 WHERE session_id=$1", s.SessionId, last+3000)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stream, err := e.as(alice).WatchSession(ctx, connect.NewRequest(&pb.WatchSessionRequest{OrganizationId: e.org, SessionId: s.SessionId}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	if !stream.Receive() || stream.Msg().GetTranscriptEvent() == nil {
+		t.Fatalf("expected first transcript event: %v", stream.Err())
+	}
+	select {
+	case <-stalled:
+	case <-ctx.Done():
+		t.Fatal("response write did not stall")
+	}
+	heartbeat := func() time.Time {
+		return scalar[time.Time](e, "SELECT heartbeat_at FROM session_viewers WHERE session_id=$1", s.SessionId)
+	}
+	for range 2 {
+		previous := heartbeat()
+		until := time.Now().Add(time.Second)
+		for !heartbeat().After(previous) {
+			if time.Now().After(until) {
+				t.Fatal("viewer heartbeat did not advance during catch-up")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	tx, err := e.db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := tx.Exec(t.Context(), "SELECT 1 FROM session_viewers WHERE session_id=$1 FOR UPDATE", s.SessionId); err != nil {
+		t.Fatal(err)
+	}
+	e.eventually("the blocked heartbeat", func() bool {
+		return scalar[int](e, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'UPDATE session_viewers%'") > 0
+	})
+	cancel()
+	e.eventually("the blocked removal", func() bool {
+		return scalar[int](e, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'DELETE FROM session_viewers%'") > 0
+	})
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e.eventually("the removed viewer", func() bool { return e.count("session_viewers") == 0 })
+	e.quiet("the viewer returned", func() bool { return e.count("session_viewers") != 0 })
+}
+
+func TestWatchSessionHeartbeatAndRemovalFailure(t *testing.T) {
+	e := newEnv(t).setup()
+	s, _ := e.idleSession(e.manual())
+	w := e.watch(alice, s.SessionId, 0)
+	id := scalar[string](e, "SELECT stream_id::text FROM session_viewers WHERE session_id=$1", s.SessionId)
+	e.exec(`CREATE FUNCTION fail_viewer_write() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'viewer write failed'; END
+$$`)
+	e.exec(`CREATE TRIGGER fail_viewer_write BEFORE UPDATE OR DELETE ON session_viewers
+FOR EACH ROW EXECUTE FUNCTION fail_viewer_write()`)
+	select {
+	case err := <-w.done:
+		if connect.CodeOf(err) != connect.CodeInternal {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("heartbeat failure did not end the stream")
+	}
+	records := e.logs.records("session_viewer_remove_failed")
+	if len(records) != 1 || records[0]["level"] != "WARN" || records[0]["session_id"] != s.SessionId || records[0]["stream_id"] != id || len(records[0]) != 5 {
+		t.Fatalf("unexpected viewer removal logs: %v", records)
+	}
+}
+
+func TestWatchSessionPrunedViewerReconnects(t *testing.T) {
+	e := newEnv(t).setup()
+	s, _ := e.idleSession(e.manual())
+	w := e.watch(alice, s.SessionId, 0)
+	e.exec("DELETE FROM session_viewers WHERE session_id=$1", s.SessionId)
+	select {
+	case err := <-w.done:
+		if connect.CodeOf(err) != connect.CodeUnavailable {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("pruned viewer did not end the stream")
+	}
+	e.watch(alice, s.SessionId, uint64(e.sequence(s.SessionId)))
+	if got := e.count("session_viewers"); got != 1 {
+		t.Fatalf("got %d viewers after reconnect, want 1", got)
+	}
+}
+
 // The viewer heartbeat runs while a deletion of its session is not committed.
 func TestWatchSessionDeletedDuringHeartbeat(t *testing.T) {
 	e := newEnv(t).setup()
@@ -160,7 +293,7 @@ func TestWatchSessionDeletedDuringHeartbeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.eventually("the blocked heartbeat", func() bool {
-		return scalar[int](e, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'INSERT INTO session_viewers%'") > 0
+		return scalar[int](e, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'UPDATE session_viewers%'") > 0
 	})
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)

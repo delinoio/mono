@@ -64,6 +64,9 @@ func (w *watch) send(fn func() error) error {
 	if err := w.check(); err != nil {
 		return err
 	}
+	if err := w.ctx.Err(); err != nil {
+		return err
+	}
 	w.idle.Reset(w.s.Watch.Keepalive)
 	return fn()
 }
@@ -71,7 +74,7 @@ func (w *watch) send(fn func() error) error {
 var errRotated = errors.New("stream rotation")
 
 // wait returns when a change is ready. It keeps the stream alive meanwhile.
-func (w *watch) wait(changed <-chan struct{}, beat <-chan time.Time, heartbeat func() error) error {
+func (w *watch) wait(changed <-chan struct{}) error {
 	for {
 		select {
 		case <-w.ctx.Done():
@@ -86,10 +89,6 @@ func (w *watch) wait(changed <-chan struct{}, beat <-chan time.Time, heartbeat f
 			}
 		case <-w.idle.C:
 			if err := w.send(w.keepalive); err != nil {
-				return err
-			}
-		case <-beat:
-			if err := heartbeat(); err != nil {
 				return err
 			}
 		case <-changed:
@@ -107,7 +106,39 @@ func rotated(err error) error {
 
 const watchPage = 1000
 
-func (s sessionAPI) WatchSession(ctx context.Context, r *connect.Request[pb.WatchSessionRequest], out *connect.ServerStream[pb.WatchSessionResponse]) error {
+func (s *Service) refreshViewer(ctx context.Context, id, stream string) error {
+	beat := time.NewTicker(s.Watch.Heartbeat)
+	defer beat.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-beat.C:
+			// Refresh only the registered row. A canceled query can still be
+			// running in Postgres after the client returns from Exec.
+			tag, err := s.DB.Pool.Exec(ctx, `UPDATE session_viewers SET heartbeat_at=now() WHERE instance_id=$1 AND stream_id=$2`, s.InstanceID, stream)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				_, err := s.Sessions.Load(ctx, id)
+				if errors.Is(err, sessions.ErrGone) {
+					// Session deletion cascades to the viewer. The watch reports
+					// the deletion when it reads the session again.
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				// A stale row can be pruned while its stream is open. Reconnect
+				// to register a new viewer and resume from the last sequence.
+				return errWatchLost
+			}
+		}
+	}
+}
+
+func (s sessionAPI) WatchSession(ctx context.Context, r *connect.Request[pb.WatchSessionRequest], out *connect.ServerStream[pb.WatchSessionResponse]) (result error) {
 	cur, err := s.session(ctx, r.Msg.OrganizationId, r.Msg.SessionId, true)
 	if err != nil {
 		return err
@@ -135,21 +166,31 @@ func (s sessionAPI) WatchSession(ctx context.Context, r *connect.Request[pb.Watc
 	// The row lock waits for a concurrent deletion of the session, and then
 	// writes nothing. Without it, the foreign key check of this insert fails,
 	// and the stream ends with internal instead of not_found.
-	heartbeat := func() error {
-		_, err := s.DB.Pool.Exec(ctx, `INSERT INTO session_viewers(instance_id,stream_id,session_id,user_id) SELECT $1,$2,session_id,$4 FROM sessions WHERE session_id=$3 FOR KEY SHARE
- ON CONFLICT(instance_id,stream_id) DO UPDATE SET heartbeat_at=now()`, s.InstanceID, stream, id, user)
+	tag, err := s.DB.Pool.Exec(ctx, `INSERT INTO session_viewers(instance_id,stream_id,session_id,user_id) SELECT $1,$2,session_id,$4 FROM sessions WHERE session_id=$3 FOR KEY SHARE`, s.InstanceID, stream, id, user)
+	if err != nil {
 		return err
 	}
-	if err := heartbeat(); err != nil {
-		return err
+	if tag.RowsAffected() == 0 {
+		return sessions.ErrGone
 	}
+	ctx, stopHeartbeat := context.WithCancelCause(ctx)
+	heartbeatDone := make(chan struct{})
+	go func() {
+		defer close(heartbeatDone)
+		stopHeartbeat(s.refreshViewer(ctx, id, stream))
+	}()
 	defer func() {
+		if result != nil && errors.Is(result, ctx.Err()) {
+			result = context.Cause(ctx)
+		}
+		stopHeartbeat(nil)
+		<-heartbeatDone
 		end, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		_, _ = s.DB.Pool.Exec(end, "DELETE FROM session_viewers WHERE instance_id=$1 AND stream_id=$2", s.InstanceID, stream)
+		if _, err := s.DB.Pool.Exec(end, "DELETE FROM session_viewers WHERE instance_id=$1 AND stream_id=$2", s.InstanceID, stream); err != nil {
+			s.Log.WarnContext(end, "session_viewer_remove_failed", "session_id", id, "stream_id", stream)
+		}
 	}()
-	beat := time.NewTicker(s.Watch.Heartbeat)
-	defer beat.Stop()
 	w := s.newWatch(ctx, user, cur.OrganizationID, func() error {
 		return out.Send(&pb.WatchSessionResponse{Event: &pb.WatchSessionResponse_Keepalive{Keepalive: &pb.Keepalive{}}})
 	})
@@ -202,7 +243,7 @@ func (s sessionAPI) WatchSession(ctx context.Context, r *connect.Request[pb.Watc
 			// An event was stored after the page and before the session.
 			continue
 		}
-		if err := w.wait(sub.C(), beat.C, heartbeat); err != nil {
+		if err := w.wait(sub.C()); err != nil {
 			return rotated(err)
 		}
 		// The next reads start at the cursor of this stream, so they see every
@@ -250,7 +291,7 @@ func (s sessionAPI) WatchSessions(ctx context.Context, r *connect.Request[pb.Wat
 		return err
 	}
 	for {
-		if err := w.wait(sub.C(), nil, nil); err != nil {
+		if err := w.wait(sub.C()); err != nil {
 			return rotated(err)
 		}
 		changes, lost := sub.Take()

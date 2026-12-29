@@ -153,6 +153,8 @@ type env struct {
 	posted   *atomic.Int32
 	postCode *atomic.Int32
 
+	wrapHandler func(http.Handler) http.Handler
+
 	mu       sync.Mutex
 	url      string
 	instance func()
@@ -246,7 +248,11 @@ func (e *env) start() {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	s := httptest.NewServer(a.Handler())
+	handler := a.Handler()
+	if e.wrapHandler != nil {
+		handler = e.wrapHandler(handler)
+	}
+	s := httptest.NewServer(handler)
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
 	e.mu.Lock()
