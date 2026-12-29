@@ -2,8 +2,8 @@
 
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
-    net::TcpListener,
-    sync::{Arc, Mutex as StdMutex},
+    net::{TcpListener, TcpStream},
+    sync::{Arc, Mutex as StdMutex, mpsc},
     thread,
 };
 
@@ -26,6 +26,19 @@ impl Write for LogWriter {
 }
 
 fn token_fixture(status: &'static str, body: &'static str) -> (Service, thread::JoinHandle<()>) {
+    token_fixture_with(move |mut stream| {
+        write!(
+            stream,
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    })
+}
+
+fn token_fixture_with(
+    respond: impl FnOnce(TcpStream) + Send + 'static,
+) -> (Service, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let token_url = format!(
         "http://{}/fixture-token-endpoint",
@@ -48,12 +61,7 @@ fn token_fixture(status: &'static str, body: &'static str) -> (Service, thread::
             }
         }
         request.read_exact(&mut vec![0; content_length]).unwrap();
-        write!(
-            request.get_mut(),
-            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        )
-        .unwrap();
+        respond(request.into_inner());
     });
     let service = Service {
         http: Client::builder().no_proxy().build().unwrap(),
@@ -66,6 +74,81 @@ fn token_fixture(status: &'static str, body: &'static str) -> (Service, thread::
         cache: Mutex::new(None),
     };
     (service, server)
+}
+
+#[tokio::test]
+async fn accounts_deadline_logs_one_in_flight_token_timeout() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let logs = Arc::new(StdMutex::new(Vec::new()));
+    let captured = logs.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_writer(move || LogWriter(captured.clone()))
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let (received, request) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let (directory, server) = token_fixture_with(move |_stream| {
+        received.send(()).unwrap();
+        wait.recv_timeout(Duration::from_secs(12)).unwrap();
+    });
+    let token_url = directory.token_url.clone();
+    let unused_service = || Service {
+        http: directory.http.clone(),
+        base: String::new(),
+        resource: directory.resource,
+        scope: directory.scope,
+        token_url: token_url.clone(),
+        id: FIXTURE_ID.into(),
+        secret: FIXTURE_SECRET.into(),
+        cache: Mutex::new(None),
+    };
+    let clients = Clients {
+        crew: unused_service(),
+        run: unused_service(),
+        directory: Some(directory),
+        billing: None,
+    };
+    let result = tokio::time::timeout(
+        Duration::from_millis(9500),
+        clients.authorize("fixture-user", "fixture-org", Some(uuid::Uuid::nil())),
+    )
+    .await;
+    release.send(()).unwrap();
+    server.join().unwrap();
+    request.try_recv().expect("fixture received the token POST");
+    assert_eq!(result.unwrap(), Err(FAILED));
+
+    let bytes = std::mem::take(&mut *logs.lock().unwrap());
+    let output = std::str::from_utf8(&bytes).unwrap();
+    for forbidden in [token_url.as_str(), FIXTURE_ID, FIXTURE_SECRET] {
+        assert!(
+            !output.contains(forbidden),
+            "sensitive fixture data in {output}"
+        );
+    }
+    let event: serde_json::Value = serde_json::from_slice(&bytes).expect("one JSON record");
+    assert_eq!(event["level"], "WARN");
+    let fields = &event["fields"];
+    assert_eq!(fields["message"], "logto_machine_token_failed");
+    assert_eq!(fields["resource"], "https://fixture-resource.example");
+    assert_eq!(fields["scope"], "fixture:scope");
+    assert_eq!(fields["kind"], "timeout");
+    assert!(fields.get("status").is_none());
+
+    let directory = clients.directory.as_ref().unwrap();
+    let _cache = directory.cache.lock().await;
+    let result: RpcResult<accounts::CheckProductAccessResponse> = directory
+        .before(
+            Instant::now() + Duration::from_millis(20),
+            "",
+            "CheckProductAccess",
+            accounts::CheckProductAccessRequest::default(),
+        )
+        .await;
+    assert_eq!(result, Err(Error::Timeout));
+    assert!(logs.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -97,7 +180,7 @@ async fn machine_token_logs_only_failed_fetches() {
         ),
     ] {
         let (service, server) = token_fixture(status, body);
-        assert_eq!(service.token().await, Err(error));
+        assert_eq!(service.token(&mut false).await, Err(error));
         server.join().unwrap();
         let bytes = std::mem::take(&mut *logs.lock().unwrap());
         let output = std::str::from_utf8(&bytes).unwrap();
@@ -131,8 +214,14 @@ async fn machine_token_logs_only_failed_fetches() {
         "200 OK",
         r#"{"access_token":"fixture-access-token","token_type":"Bearer","expires_in":120}"#,
     );
-    assert_eq!(service.token().await.as_deref(), Ok(FIXTURE_TOKEN));
+    assert_eq!(
+        service.token(&mut false).await.as_deref(),
+        Ok(FIXTURE_TOKEN)
+    );
     server.join().unwrap();
-    assert_eq!(service.token().await.as_deref(), Ok(FIXTURE_TOKEN));
+    assert_eq!(
+        service.token(&mut false).await.as_deref(),
+        Ok(FIXTURE_TOKEN)
+    );
     assert!(logs.lock().unwrap().is_empty());
 }

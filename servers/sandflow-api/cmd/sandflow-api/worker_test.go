@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"strings"
@@ -31,6 +32,62 @@ func TestWorkerEvents(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"attempt_id":"attempt","operation":"ListSessionEvents","code":"resource_exhausted"`) {
 		t.Fatal("missing structured retry fields")
+	}
+}
+
+func TestWorkerTokenFailureEvents(t *testing.T) {
+	var out bytes.Buffer
+	original := slog.Default()
+	defer slog.SetDefault(original)
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&out, nil)))
+	for _, tc := range []struct {
+		line   string
+		kind   string
+		status int
+	}{
+		{
+			line:   `{"level":"WARN","fields":{"message":"logto_machine_token_failed","resource":"https://accounts.api.delino.io","scope":"accounts:product-access","kind":"status","status":401,"endpoint":"fixture-private","error":"fixture-private","client_id":"fixture-private","client_secret":"fixture-private","access_token":"fixture-private","body":"fixture-private"}}`,
+			kind:   "status",
+			status: 401,
+		},
+		{
+			line: `{"level":"WARN","fields":{"message":"logto_machine_token_failed","resource":"https://accounts.api.delino.io","scope":"accounts:product-access","kind":"timeout"}}`,
+			kind: "timeout",
+		},
+		{line: `{"fields":{"message":"logto_machine_token_failed","resource":"fixture-private","scope":"accounts:product-access","kind":"timeout"}}`},
+		{line: `{"fields":{"message":"logto_machine_token_failed","resource":"https://accounts.api.delino.io","scope":"fixture-private","kind":"timeout"}}`},
+		{line: `{"fields":{"message":"logto_machine_token_failed","resource":"https://accounts.api.delino.io","scope":"accounts:product-access","kind":"fixture-private"}}`},
+		{line: `{"fields":{"message":"logto_machine_token_failed","resource":"https://accounts.api.delino.io","scope":"accounts:product-access","kind":"status","status":{"error":"fixture-private"}}}`},
+	} {
+		out.Reset()
+		if workerEvent([]byte(tc.line)) {
+			t.Fatal("token warning signaled worker readiness")
+		}
+		if tc.kind == "" {
+			if out.Len() != 0 {
+				t.Fatalf("invalid token event reached the service log: %s", &out)
+			}
+			continue
+		}
+		var event struct {
+			Level    string `json:"level"`
+			Message  string `json:"msg"`
+			Resource string `json:"resource"`
+			Scope    string `json:"scope"`
+			Kind     string `json:"kind"`
+			Status   *int   `json:"status"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &event); err != nil {
+			t.Fatalf("want one worker token warning, got %q: %v", &out, err)
+		}
+		if event.Level != "WARN" || event.Message != "logto_machine_token_failed" ||
+			event.Resource != "https://accounts.api.delino.io" || event.Scope != "accounts:product-access" ||
+			event.Kind != tc.kind || strings.Contains(out.String(), "fixture-private") {
+			t.Fatalf("unexpected worker token warning: %s", &out)
+		}
+		if tc.status == 0 && event.Status != nil || tc.status != 0 && (event.Status == nil || *event.Status != tc.status) {
+			t.Fatalf("incorrect worker token warning status: %s", &out)
+		}
 	}
 }
 

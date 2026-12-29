@@ -10,7 +10,7 @@ use sandflow_worker::{Attempt, Response as ExecutionResponse};
 use serde::Deserialize;
 use tokio::{
     sync::Mutex,
-    time::{Instant, timeout_at},
+    time::{Instant, error::Elapsed, timeout_at},
 };
 
 use crate::{Result, accounts, setting};
@@ -270,13 +270,16 @@ impl Clients {
             product: accounts::Product::Sandflow.into(),
             delegating_client_id: String::new(),
         };
-        let grant: accounts::CheckProductAccessResponse = tokio::time::timeout(
-            Duration::from_secs(8),
-            directory.call("", "CheckProductAccess", request),
-        )
-        .await
-        .map_err(|_| FAILED)?
-        .map_err(Error::message)?;
+        let grant: accounts::CheckProductAccessResponse = directory
+            .call_before(
+                Instant::now() + Duration::from_secs(8),
+                "",
+                "CheckProductAccess",
+                request,
+            )
+            .await
+            .map_err(|_| FAILED)?
+            .map_err(Error::message)?;
         if grant.membership_id != member.to_string()
             || !matches!(
                 grant.role(),
@@ -287,20 +290,19 @@ impl Clients {
         }
         let billing = self.billing.as_ref().ok_or(FAILED)?;
         let service = accounts::ServiceId::Sandflow as i32;
-        let account: accounts::GetOrganizationBillingResponse = tokio::time::timeout(
-            Duration::from_secs(8),
-            billing.call(
+        let account: accounts::GetOrganizationBillingResponse = billing
+            .call_before(
+                Instant::now() + Duration::from_secs(8),
                 "",
                 "GetOrganizationBilling",
                 accounts::GetOrganizationBillingRequest {
                     service,
                     organization_id: organization.into(),
                 },
-            ),
-        )
-        .await
-        .map_err(|_| FAILED)?
-        .map_err(Error::message)?;
+            )
+            .await
+            .map_err(|_| FAILED)?
+            .map_err(Error::message)?;
         let status = account.status.ok_or(FAILED)?;
         if status.service != service
             || status.organization_id != organization
@@ -401,19 +403,30 @@ impl Service {
         error
     }
 
-    async fn token(&self) -> RpcResult<String> {
-        #[derive(Deserialize)]
-        struct Grant {
-            access_token: String,
-            token_type: String,
-            expires_in: u64,
-        }
+    async fn token(&self, fetching_token: &mut bool) -> RpcResult<String> {
         let mut cache = self.cache.lock().await;
         let now = Instant::now();
         if let Some((refresh, token)) = &*cache
             && *refresh > now
         {
             return Ok(token.clone());
+        }
+        *fetching_token = true;
+        let result = self.fetch_token(now).await;
+        *fetching_token = false;
+        let (token, expiry) = result?;
+        if let Some(refresh) = expiry.checked_sub(Duration::from_secs(60)) {
+            *cache = Some((refresh, token.clone()));
+        }
+        Ok(token)
+    }
+
+    async fn fetch_token(&self, now: Instant) -> RpcResult<(String, Instant)> {
+        #[derive(Deserialize)]
+        struct Grant {
+            access_token: String,
+            token_type: String,
+            expires_in: u64,
         }
         let http_failure =
             |error| self.log_token_failure(TokenFailure::from_http_error(error), error);
@@ -447,10 +460,7 @@ impl Service {
         {
             return Err(invalid_grant());
         }
-        if let Some(refresh) = expiry.checked_sub(Duration::from_secs(60)) {
-            *cache = Some((refresh, grant.access_token.clone()));
-        }
-        Ok(grant.access_token)
+        Ok((grant.access_token, expiry))
     }
 
     async fn send(
@@ -459,13 +469,14 @@ impl Service {
         method: &str,
         data: Vec<u8>,
         stream: bool,
+        fetching_token: &mut bool,
     ) -> RpcResult<Response> {
         let media = if stream {
             "application/connect+proto"
         } else {
             "application/proto"
         };
-        let token = self.token().await.map_err(|error| {
+        let token = self.token(fetching_token).await.map_err(|error| {
             if stream && matches!(error, Error::Transport | Error::Timeout) {
                 // The stream has not been sent. Keep a grant failure distinct
                 // from an interruption after an exec might have been admitted.
@@ -498,16 +509,33 @@ impl Service {
         Ok(response)
     }
 
-    pub async fn call<T: Message + Default>(
+    async fn call_before<T: Message + Default>(
         &self,
+        deadline: Instant,
         owner: &str,
         method: &str,
         request: impl Message,
-    ) -> RpcResult<T> {
-        let response = self
-            .send(owner, method, request.encode_to_vec(), false)
-            .await?;
-        T::decode(body(response, LIMIT).await?.as_slice()).map_err(|_| Error::Invalid)
+    ) -> std::result::Result<RpcResult<T>, Elapsed> {
+        let mut fetching_token = false;
+        let result = timeout_at(deadline, async {
+            let response = self
+                .send(
+                    owner,
+                    method,
+                    request.encode_to_vec(),
+                    false,
+                    &mut fetching_token,
+                )
+                .await?;
+            T::decode(body(response, LIMIT).await?.as_slice()).map_err(|_| Error::Invalid)
+        })
+        .await;
+        // The caller's budget can expire before the token request's own
+        // timeout. The fetch can no longer report its failure after that.
+        if result.is_err() && fetching_token {
+            self.log_token_failure(TokenFailure::Timeout, Error::Timeout);
+        }
+        result
     }
 
     pub async fn before<T: Message + Default>(
@@ -522,7 +550,7 @@ impl Service {
         if Instant::now() >= deadline {
             return Err(Error::Timeout);
         }
-        timeout_at(deadline, self.call(owner, method, request))
+        self.call_before(deadline, owner, method, request)
             .await
             .map_err(|_| Error::Timeout)?
     }
@@ -564,7 +592,7 @@ impl Service {
         let mut data = vec![0];
         data.extend_from_slice(&(size as u32).to_be_bytes());
         request.encode(&mut data).map_err(|_| Error::Invalid)?;
-        let response = self.send(owner, method, data, true).await?;
+        let response = self.send(owner, method, data, true, &mut false).await?;
         Ok(Stream {
             response,
             data: BytesMut::new(),
