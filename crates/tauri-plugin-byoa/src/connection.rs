@@ -77,6 +77,13 @@ struct Connection {
     closing: Arc<AtomicBool>,
 }
 
+impl Connection {
+    fn begin_close(&self) {
+        // Mark the connection before removing it and dropping the stdin sender.
+        self.closing.store(true, Ordering::Release);
+    }
+}
+
 impl State {
     fn open(&self) -> MutexGuard<'_, HashMap<u32, Connection>> {
         // The map stays valid after a panic in another thread.
@@ -157,15 +164,16 @@ impl Connections {
         connection.lines.send(line).map_err(|_| NotConnected)
     }
 
-    /// Closes stdin. `byoa` then stops its runs and exits, and the `Closed`
-    /// event follows.
+    /// Stops forwarding output and closes stdin. `byoa` then stops its runs
+    /// and exits, and the `Closed` event follows.
     pub fn close(&self, webview: &str, id: u32) {
         let mut open = self.0.open();
-        if open
+        if let Some(connection) = open
             .get(&id)
-            .is_some_and(|connection| connection.owner.webview == webview)
+            .filter(|connection| connection.owner.webview == webview)
         {
-            close(open.remove(&id));
+            connection.begin_close();
+            open.remove(&id);
         }
     }
 
@@ -186,21 +194,13 @@ impl Connections {
     }
 
     fn close_where(&self, matches: impl Fn(&Connection) -> bool) {
-        let ended: Vec<_> = self
-            .0
-            .open()
-            .extract_if(|_, connection| matches(connection))
-            .collect();
-        for (_, connection) in ended {
-            close(Some(connection));
-        }
-    }
-}
-
-fn close(connection: Option<Connection>) {
-    if let Some(connection) = connection {
-        // The writer thread closes stdin when the sender is dropped.
-        connection.closing.store(true, Ordering::Release);
+        self.0.open().retain(|_, connection| {
+            if matches(connection) {
+                connection.begin_close();
+                return false;
+            }
+            true
+        });
     }
 }
 
@@ -277,8 +277,8 @@ fn read_log(mut stderr: impl BufRead, mut log: impl FnMut(&str)) {
     }
 }
 
-/// Passes the lines until the process ends, and returns its exit code. A
-/// process that does not end after its connection closed is killed.
+/// Forwards lines while the connection is open, drains output during shutdown,
+/// and returns the process exit code. Kills a process that misses its deadline.
 fn supervise(
     child: &mut Child,
     closing: &AtomicBool,
@@ -286,12 +286,19 @@ fn supervise(
     pass: impl Fn(String),
     disconnect: &impl Fn(),
 ) -> Option<i32> {
+    let pass_if_open = |line| {
+        // Check each line at delivery. The callback can dispatch to the UI
+        // thread, which also handles connection closure.
+        if !closing.load(Ordering::Acquire) {
+            pass(line);
+        }
+    };
     let mut output_ended = false;
     let mut deadline = None;
     let code = loop {
         match lines.recv_timeout(POLL_INTERVAL) {
             Ok(line) => {
-                pass(line);
+                pass_if_open(line);
                 if !closing.load(Ordering::Acquire) {
                     continue;
                 }
@@ -322,7 +329,7 @@ fn supervise(
     };
     let end = Instant::now() + DRAIN_TIMEOUT;
     while let Ok(line) = lines.recv_timeout(end.saturating_duration_since(Instant::now())) {
-        pass(line);
+        pass_if_open(line);
     }
     code
 }

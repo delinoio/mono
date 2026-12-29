@@ -29,22 +29,31 @@ fn main() {
     if arguments.iter().any(|argument| argument == "--list") {
         return;
     }
+    let (sender, log) = mpsc::channel();
+    tracing::subscriber::set_global_default(Messages(sender)).unwrap();
     passes_lines_in_order_and_closes();
     reports_an_unexpected_exit();
+    drains_output_without_delivering_it_after_close(&log);
     separates_owners();
     does_not_start_for_an_ended_webview();
     reports_a_missing_command();
-    forwards_the_log_past_invalid_utf8();
-    println!("test result: ok. 6 passed");
+    forwards_the_log_past_invalid_utf8(&log);
+    println!("test result: ok. 7 passed");
 }
 
 fn fake_byoa(arguments: &[String]) -> ! {
     let mut stdout = io::stdout();
+    let mut write_on_close = false;
     writeln!(stdout, "{}", arguments.join(" ")).unwrap();
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
         if line == "exit" {
+            write!(stdout, "  last one \nlast two \u{e4}\nlast three").unwrap();
+            stdout.flush().unwrap();
             process::exit(3);
+        }
+        if line == "write on close" {
+            write_on_close = true;
         }
         if line == "log" {
             // The middle line is not valid UTF-8. A closed pipe ends this
@@ -52,6 +61,15 @@ fn fake_byoa(arguments: &[String]) -> ! {
             io::stderr().write_all(b"first\n\xff\xfe\nthird\n").unwrap();
         }
         writeln!(stdout, "{line}").unwrap();
+    }
+    if write_on_close {
+        // Write more than a pipe can hold and report that the whole write
+        // succeeded.
+        let text = "x".repeat(4096);
+        for _ in 0..1024 {
+            writeln!(stdout, "{text}").unwrap();
+        }
+        eprintln!("finished writing after EOF");
     }
     process::exit(0);
 }
@@ -117,11 +135,35 @@ fn reports_an_unexpected_exit() {
     let connections = Connections::default();
     let (id, events) = connect(&connections, "main");
     connections.send("main", id, "exit".into()).unwrap();
+    for text in ["  last one ", "last two \u{e4}", "last three"] {
+        assert_eq!(next(&events), line(text));
+    }
     assert_eq!(next(&events), closed(CloseReason::UnexpectedExit));
     assert_eq!(
         connections.send("main", id, "late".into()),
         Err(NotConnected)
     );
+}
+
+fn drains_output_without_delivering_it_after_close(log: &Receiver<String>) {
+    for close in [
+        (|c, id| c.close("main", id)) as fn(&Connections, u32),
+        |c, _| c.close_webview("main"),
+        |c, _| c.close_window("window"),
+        |c, _| c.close_all(),
+    ] {
+        let connections = Connections::default();
+        let (id, events) = connect(&connections, "main");
+        connections
+            .send("main", id, "write on close".into())
+            .unwrap();
+        assert_eq!(next(&events), line("write on close"));
+
+        close(&connections, id);
+
+        assert_eq!(next(&events), closed(CloseReason::Closed));
+        expect_log(log, "finished writing after EOF");
+    }
 }
 
 fn separates_owners() {
@@ -203,9 +245,11 @@ impl Subscriber for Messages {
     fn exit(&self, _: &span::Id) {}
 }
 
-fn forwards_the_log_past_invalid_utf8() {
-    let (sender, log) = mpsc::channel();
-    tracing::subscriber::set_global_default(Messages(sender)).unwrap();
+fn expect_log(log: &Receiver<String>, expected: &str) {
+    while log.recv_timeout(Duration::from_secs(30)).unwrap() != expected {}
+}
+
+fn forwards_the_log_past_invalid_utf8(log: &Receiver<String>) {
     let connections = Connections::default();
     let (id, events) = connect(&connections, "main");
     // The second write succeeds only when the pipe stays open.
@@ -213,7 +257,7 @@ fn forwards_the_log_past_invalid_utf8() {
         connections.send("main", id, "log".into()).unwrap();
         assert_eq!(next(&events), line("log"));
         for expected in ["first", "\u{fffd}\u{fffd}", "third"] {
-            while log.recv_timeout(Duration::from_secs(30)).unwrap() != expected {}
+            expect_log(log, expected);
         }
     }
     connections.close("main", id);
