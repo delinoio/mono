@@ -4,6 +4,7 @@ package bridge
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"slices"
@@ -55,6 +56,47 @@ func TestAutoApproveAnswersAndRecordsPermissionRequests(t *testing.T) {
 	if fmt.Sprint(permissions) != "[map[outcome:map[optionId:once outcome:selected]]]" {
 		t.Fatalf("agent received %v", permissions)
 	}
+	h.checkLog()
+}
+
+func TestAutoApproveSendsEmptyPermissionOptionID(t *testing.T) {
+	h := newHarness(t)
+	h.run()
+	idle := h.waitIdle()
+	// The "wait" prompt keeps the turn active while the fake agent asks.
+	h.write(prompt("wait"))
+	working := h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+
+	answer := make(chan json.RawMessage, 1)
+	go func() {
+		answer <- h.agent.request("session/request_permission", acp.RequestPermissionRequest{
+			SessionID: "fake-session",
+			ToolCall:  json.RawMessage(`{"toolCallId":"call-empty-id"}`),
+			Options:   []acp.PermissionOption{{Name: "Allow once", Kind: acp.PermissionAllowOnce}},
+		})
+	}()
+	select {
+	case result := <-answer:
+		if want := `{"outcome":{"outcome":"selected","optionId":""}}`; string(result) != want {
+			t.Fatalf("agent received %s, want %s", result, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the agent received no permission reply")
+	}
+
+	request := h.waitKind(working, "permission_request")
+	response := h.waitKind(request, "permission_response")
+	events := h.events()
+	want := &sandcrewv1.PermissionResponse{
+		PermissionRequestId: events[request].GetPermissionRequest().GetPermissionRequestId(),
+		Outcome:             sandcrewv1.PermissionOutcome_PERMISSION_OUTCOME_SELECTED,
+		AutoApproved:        true,
+	}
+	if got := events[response].GetPermissionResponse(); !proto.Equal(got, want) {
+		t.Fatalf("permission_response %v, want %v", got, want)
+	}
+	close(h.agent.release)
+	h.waitKind(response, "turn_ended")
 	h.checkLog()
 }
 

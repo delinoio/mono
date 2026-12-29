@@ -262,6 +262,18 @@ type PermissionOutcome struct {
 	OptionID string `json:"optionId,omitempty"`
 }
 
+// MarshalJSON includes optionId for a selected outcome even when the ID is empty.
+func (o PermissionOutcome) MarshalJSON() ([]byte, error) {
+	var optionID *string
+	if o.Outcome == OutcomeSelected {
+		optionID = &o.OptionID
+	}
+	return json.Marshal(struct {
+		Outcome  string  `json:"outcome"`
+		OptionID *string `json:"optionId,omitempty"`
+	}{Outcome: o.Outcome, OptionID: optionID})
+}
+
 // Permission outcomes.
 const (
 	OutcomeSelected  = "selected"
