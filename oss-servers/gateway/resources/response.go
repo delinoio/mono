@@ -315,7 +315,7 @@ func (s *stateRewriter) rewrite(g Grant, q Request, account string, body []byte,
 	if err != nil {
 		return nil, err
 	}
-	reportsUsage := q.ReportsResponseUsage() || q.kind == Response && q.background && q.id == "" && q.method == http.MethodPost
+	reportsUsage := q.ReportsResponseUsage() || q.CreatesDeferredResponse()
 	var final bool
 	switch {
 	case q.method == http.MethodGet && q.id == "" && (q.kind == File || q.kind == Batch):
@@ -326,8 +326,24 @@ func (s *stateRewriter) rewrite(g Grant, q Request, account string, body []byte,
 		// Stream events carry the same response in multiple frames. Keep its ID
 		// stable through completion, including partial output events.
 		obj, ok := data["response"].(map[string]any)
+		statusSource := data
 		if ok {
-			err = s.item(g, q, account, obj, now)
+			statusSource = obj
+		}
+		status, hasStatus := statusSource["status"]
+		switch data["type"] {
+		case "response.completed":
+			final = !hasStatus || status == string(responseCompleted)
+		case "response.incomplete":
+			final = !hasStatus || status == string(responseIncomplete)
+		}
+		if ok {
+			if final && q.CreatesDeferredResponse() && obj["id"] == nil {
+				// The create can report usage without granting a handle.
+				err = s.references(g, q, account, obj, now)
+			} else {
+				err = s.item(g, q, account, obj, now)
+			}
 			delete(data, "response")
 		}
 		if err == nil {
@@ -335,13 +351,8 @@ func (s *stateRewriter) rewrite(g Grant, q Request, account string, body []byte,
 		}
 		if ok {
 			data["response"] = obj
-			status, hasStatus := obj["status"]
-			switch data["type"] {
-			case "response.completed":
-				final = !hasStatus || status == string(responseCompleted)
-			case "response.incomplete":
-				final = !hasStatus || status == string(responseIncomplete)
-			}
+		} else if !q.CreatesDeferredResponse() || data["response"] != nil {
+			final = false
 		}
 	default:
 		err = s.item(g, q, account, data, now)

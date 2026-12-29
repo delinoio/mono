@@ -25,6 +25,8 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 		"terminal omits output", "terminal omits input", "terminal total differs", "terminal explicit zero", "terminal reported charge",
 		"overlapping incomplete report", "terminal omits reasoning", "conflicting cache writes", "conflicting cache writes with charge",
 		"conflicting cache lifetimes", "equivalent included cache writes",
+		"handleless partial stream", "handleless complete stream", "handleless explicit cost stream", "ordinary handleless stream",
+		"handleless nested stream",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
@@ -45,6 +47,19 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 				case "/v1/responses":
 					creates.Add(1)
 					switch scenario {
+					case "handleless partial stream", "ordinary handleless stream":
+						w.Header().Set("Content-Type", "text/event-stream")
+						io.WriteString(w, `data: {"type":"response.completed","usage":{"input_tokens":7,"total_tokens":18}}`+"\n\n")
+					case "handleless complete stream":
+						w.Header().Set("Content-Type", "text/event-stream")
+						io.WriteString(w, `data: {"type":"response.completed","usage":{"input_tokens":7,"output_tokens":11,"total_tokens":18}}`+"\n\n")
+						io.WriteString(w, "data: [DONE]\n\n")
+					case "handleless nested stream":
+						w.Header().Set("Content-Type", "text/event-stream")
+						io.WriteString(w, `data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":7,"output_tokens":11}}}`+"\n\n")
+					case "handleless explicit cost stream":
+						w.Header().Set("Content-Type", "text/event-stream")
+						io.WriteString(w, `data: {"type":"response.completed","usage":{"input_tokens":7,"cost":"0.000037"}}`+"\n\n")
 					case "interrupted stream", "completed stream", "lost after stream report", "provisional stream usage", "stream report omits media", "reports during active stream", "overlapping incomplete report":
 						w.Header().Set("Content-Type", "text/event-stream")
 						io.WriteString(w, `data: {"type":"response.created","response":`+queued+`}`+"\n\n")
@@ -224,8 +239,16 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 			} else if strings.Contains(scenario, "stream") || scenario == "overlapping incomplete report" {
 				createBody = `{"background":true,"stream":true,"input":"job"}`
 			}
+			if scenario == "ordinary handleless stream" {
+				createBody = `{"stream":true,"input":"job"}`
+			}
 			create := httptest.NewRecorder()
 			writer := http.ResponseWriter(create)
+			if scenario == "handleless nested stream" {
+				writer = &onResponseFlush{ResponseRecorder: create, after: func() {
+					update(func(s *state) error { return g.sweep(s, time.Now().Add(5*time.Minute)) })
+				}}
+			}
 			if scenario == "lost create" || scenario == "usage on create" {
 				writer = &onResponseFlush{ResponseRecorder: create, after: func() {
 					if scenario == "usage on create" {
@@ -282,7 +305,12 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 			}
 			send(writer, http.MethodPost, "/v1/responses", createBody, "create-once")
 			id := create.Header().Get("X-Request-ID")
-			path := responsePath(create)
+			var path string
+			if !strings.Contains(scenario, "handleless") {
+				path = responsePath(create)
+			} else if create.Code != http.StatusOK || !strings.Contains(create.Body.String(), `"response.completed"`) {
+				t.Fatalf("unexpected streamed response %d: %s", create.Code, create.Body)
+			}
 			reconcile := func(s *state, requestID string) error {
 				_, err := g.reconcile(s, owner.Workspace, json.RawMessage(fmt.Sprintf(`{"ID":%q,"ChargeUSD":"0.000029","Input":7,"Output":11}`, requestID)), time.Now())
 				return err
@@ -290,6 +318,26 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 			want := int64(29)
 			wantRecords := 1
 			switch scenario {
+			case "handleless partial stream":
+				call(http.MethodPost, "/v1/responses", createBody, "create-once", http.StatusConflict)
+				update(func(s *state) error {
+					account := s.Ledger.Accounts[owner.Workspace+"/workspace/"+owner.Workspace]
+					if account.Running != 0 || !s.Ledger.Active[id].Uncertain || !s.Requests[id].Unsettled || len(s.Usage.Records[owner.Workspace]) != 0 || creates.Load() != 1 {
+						t.Errorf("expected a single recoverable hold and no execution slot: %+v", account)
+						return nil
+					}
+					return reconcile(s, id)
+				})
+				update(func(s *state) error {
+					if err := reconcile(s, id); !errors.Is(err, errDenied) {
+						t.Errorf("second reconciliation: %v", err)
+					}
+					return nil
+				})
+			case "handleless explicit cost stream":
+				want = 37
+			case "ordinary handleless stream":
+				want = 7
 			case "interrupted read", "lost read":
 				update(func(s *state) error { return reconcile(s, id) })
 				status := http.StatusBadGateway

@@ -8,17 +8,29 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/oss-servers/gateway/metering"
+	"github.com/delinoio/mono/oss-servers/gateway/resources"
 )
+
+func responseUsageKey(resource resources.Request, requestID string) string {
+	if id := resource.ResponseID(); id != "" {
+		return id
+	}
+	if resource.CreatesDeferredResponse() {
+		// A request UUID cannot collide with a proxy response ID.
+		return requestID
+	}
+	return ""
+}
 
 // Bind the usage to the create in the same transaction that grants the handle.
 // Save final reports from creation, retrieval and cancellation before delivery.
 func (s *state) recordBackgroundResponseUsage(t *trace, d *dispatch, body []byte) error {
-	id := d.resource.ResponseID()
 	if t.Mock {
 		return nil
 	}
 	create := d.resource.CreatesDeferredResponse()
 	reports := d.resource.FinalResponseReports()
+	id := responseUsageKey(d.resource, t.ID)
 	rec, exists := s.Responses[id]
 	if exists {
 		if !rec.Estimated || len(reports) == 0 || create && rec.ID != t.ID {
@@ -27,11 +39,16 @@ func (s *state) recordBackgroundResponseUsage(t *trace, d *dispatch, body []byte
 	} else {
 		a := s.Attribution[t.ID]
 		// The resource claim also prevents a rollback from charging a read.
-		if !create || a.Price.Free || !s.Resources.ClaimUsage(d.resource, d.candidate.ResourceAccount()) {
+		if !create || a.Price.Free || id == t.ID && len(reports) == 0 || !s.Resources.ClaimUsage(d.resource, d.candidate.ResourceAccount()) {
 			return nil
 		}
-		rec = requestUsage(s, t, d.access, d.candidate, a)
-		rec.Usage, rec.Estimated = d.decision.Quotes[d.index].Usage, true
+		if previous, ok := s.Responses[t.ID]; ok {
+			rec = previous
+			delete(s.Responses, t.ID)
+		} else {
+			rec = requestUsage(s, t, d.access, d.candidate, a)
+			rec.Usage, rec.Estimated = d.decision.Quotes[d.index].Usage, true
+		}
 		if bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
 			// A unary result ends dispatch. An open stream keeps its
 			// concurrency until the attempt ends.

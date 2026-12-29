@@ -83,7 +83,7 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	// A response withheld by a guardrail may already have incurred a charge.
 	// A Responses read or cancellation incurs no new charge unless it
 	// successfully delivers a usage report for a legacy resource.
-	responseID, usageMode := resource.ResponseID(), resource.UsageMode()
+	responseID, usageMode := responseUsageKey(resource, id), resource.UsageMode()
 	uncertain := !resource.ReportsResponseUsage() && (result.Uncertain || failed && (result.Committed && !result.ClientRejected || result.Code == "policy_denied"))
 	if uncertain {
 		t.Status = "uncertain"
@@ -97,7 +97,15 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	var u metering.Usage
 	var parsed bool
 	pending, deferred := s.Responses[responseID]
+	if resource.CreatesDeferredResponse() && pending.ID != id {
+		if report, ok := s.Responses[id]; ok {
+			responseID, pending, deferred = id, report, true
+		}
+	}
 	awaitingResponse := deferred && pending.ID == id
+	// A successful priced background stream without an attributable final
+	// report still holds its reservation for reconciliation by request ID.
+	unattributedResponse := responseID == id && billable && !price.Free
 	if billable && batch == "" && usageMode != resources.UsageNone {
 		u, parsed = metering.Parse(result.Body)
 		if !uncertain {
@@ -130,7 +138,7 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 		}
 		t.Unsettled = true
 		slog.Info("batch usage pending", "request_id", id, "batch", batch, "model", c.Model)
-	} else if awaitingResponse {
+	} else if awaitingResponse || unattributedResponse {
 		t.Unsettled = true
 	} else if billable {
 		if !parsed {
@@ -175,7 +183,7 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	} else if err := g.debit(s, t, rec, billable, now); err != nil {
 		return err
 	}
-	if err := finishRetention(s, t, retention, result, resource, failed, uncertain || awaitingResponse, now); err != nil {
+	if err := finishRetention(s, t, retention, result, resource, failed, uncertain || awaitingResponse || unattributedResponse, now); err != nil {
 		return err
 	}
 	if awaitingResponse {

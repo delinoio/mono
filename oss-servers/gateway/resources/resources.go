@@ -527,7 +527,9 @@ func (q Request) ReportsResponseUsage() bool {
 }
 
 // CreatesDeferredResponse reports whether a creation is for background work.
-func (q Request) CreatesDeferredResponse() bool { return q.deferred }
+func (q Request) CreatesDeferredResponse() bool {
+	return q.deferred || q.background && q.kind == Response && q.id == "" && q.method == http.MethodPost
+}
 
 // FinalResponseReports returns the accepted final response envelopes from the
 // latest Response call for a background create, retrieval or cancellation.
