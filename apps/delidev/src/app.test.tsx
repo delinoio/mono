@@ -137,6 +137,19 @@ test("pages through the caller's sessions and clears the workspace on sign-out",
         : { nextPageToken: "more" },
   });
   renderApp(backend, "#/sessions/org");
+  expect(await screen.findByRole("button", { name: "Load more" })).toBeTruthy();
+  expect(screen.queryByText("Review tests")).toBeNull();
+  expect(
+    backend
+      .argsOf("sand_rpc")
+      .filter(
+        (call) =>
+          String(call.path).endsWith(
+            "/delino.sandcrew.v1.SessionService/ListSessions",
+          ) && (call.body as Record<string, unknown>).pageSize === 200,
+      ),
+  ).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
   expect(await screen.findByText("Review tests")).toBeTruthy();
   expect(
     backend
@@ -3506,3 +3519,140 @@ test.each(["en", "ko", "ja", "zh-Hans", "es", "fr", "de", "pt-BR"])(
     await expectPermissionLabel(container, label);
   },
 );
+
+test("loads run history in 200-item pages and merges repeated request IDs", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: (body) =>
+      body.pageToken === "run-page-2"
+        ? {
+            requests: [
+              {
+                requestId: "run-1",
+                sourceKey: "First run",
+                state: "REQUEST_STATE_QUEUED",
+              },
+              {
+                requestId: "run-2",
+                sourceKey: "Second run",
+                state: "REQUEST_STATE_RUNNING",
+              },
+            ],
+          }
+        : {
+            requests: [
+              {
+                requestId: "run-1",
+                sourceKey: "First run",
+                state: "REQUEST_STATE_QUEUED",
+              },
+            ],
+            nextPageToken: "run-page-2",
+          },
+  });
+
+  renderApp(backend, "#/compute/org");
+  expect(await screen.findByText("First run")).toBeTruthy();
+  expect(screen.getAllByText("1+")).toHaveLength(2);
+  const initialCalls = backend
+    .argsOf("sand_rpc")
+    .filter((call) => String(call.path).endsWith("/ListRequests"));
+  expect(initialCalls).toHaveLength(1);
+  expect((initialCalls[0]!.body as Record<string, unknown>).pageSize).toBe(200);
+
+  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+  expect(await screen.findByText("Second run")).toBeTruthy();
+  expect(screen.getAllByText("First run")).toHaveLength(1);
+  expect(
+    backend
+      .argsOf("sand_rpc")
+      .filter((call) => String(call.path).endsWith("/ListRequests")),
+  ).toHaveLength(2);
+});
+
+test("loads sessions in 200-item pages only after Load more", async () => {
+  const backend = signedIn({
+    ListSessions: (body) =>
+      body.pageToken === "session-page-2"
+        ? {
+            sessions: [
+              {
+                sessionId: "session-2",
+                label: "Second session",
+                state: "SESSION_STATE_RUNNING",
+              },
+            ],
+          }
+        : {
+            sessions: [
+              {
+                sessionId: "session-1",
+                label: "First session",
+                state: "SESSION_STATE_RUNNING",
+              },
+            ],
+            nextPageToken: "session-page-2",
+          },
+    ListRequests: () => ({ requests: [] }),
+  });
+
+  renderApp(backend, "#/sessions");
+  expect(await screen.findByText("First session")).toBeTruthy();
+  expect(screen.getByText("1+")).toBeTruthy();
+  const initialCalls = backend
+    .argsOf("sand_rpc")
+    .filter(
+      (call) =>
+        String(call.path).endsWith("/ListSessions") &&
+        (call.body as Record<string, unknown>).pageSize === 200,
+    );
+  expect(initialCalls).toHaveLength(1);
+  expect((initialCalls[0]!.body as Record<string, unknown>).pageSize).toBe(200);
+
+  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+  expect(await screen.findByText("Second session")).toBeTruthy();
+  expect(
+    backend
+      .argsOf("sand_rpc")
+      .filter(
+        (call) =>
+          String(call.path).endsWith("/ListSessions") &&
+          (call.body as Record<string, unknown>).pageSize === 200,
+      ),
+  ).toHaveLength(2);
+});
+
+test("keeps loaded sessions visible when loading a later page fails", async () => {
+  const backend = signedIn({
+    ListSessions: (body) => {
+      if (body.pageToken === "session-page-2") throw { code: "internal" };
+      return {
+        sessions: [
+          {
+            sessionId: "session-1",
+            label: "First session",
+            state: "SESSION_STATE_RUNNING",
+          },
+        ],
+        nextPageToken: "session-page-2",
+      };
+    },
+    ListRequests: () => ({ requests: [] }),
+  });
+
+  renderApp(backend, "#/sessions");
+  expect(await screen.findByText("First session")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+  await waitFor(() =>
+    expect(
+      backend
+        .argsOf("sand_rpc")
+        .filter(
+          (call) =>
+            String(call.path).endsWith("/ListSessions") &&
+            (call.body as Record<string, unknown>).pageSize === 200,
+        ).length,
+    ).toBeGreaterThan(1),
+  );
+  expect(screen.getByText("First session")).toBeTruthy();
+});

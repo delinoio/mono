@@ -22,7 +22,12 @@ import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { type Request, WorkService } from "@delino/sandrun-protos/v1/work_pb";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   AlertDialog,
   AlertDialogActions,
@@ -181,18 +186,23 @@ export function ComputeWorkspace({
     [transport],
   );
 
-  const requests = useQuery({
+  const requests = useInfiniteQuery({
     queryKey: ["runs", organizationId],
     refetchInterval: 15000,
-    queryFn: ({ signal }) =>
-      pages(signal, async (pageToken) => {
-        const { requests: items, nextPageToken } =
-          await workService.listRequests(
-            { organizationId, pageToken, includeEnded: true },
-            { signal },
-          );
-        return { items, nextPageToken };
-      }),
+    initialPageParam: "",
+    queryFn: async ({ pageParam, signal }) => {
+      const { requests: items, nextPageToken } = await workService.listRequests(
+        {
+          organizationId,
+          pageToken: pageParam,
+          pageSize: 200,
+          includeEnded: true,
+        },
+        { signal },
+      );
+      return { items, nextPageToken };
+    },
+    getNextPageParam: (page) => page.nextPageToken || undefined,
   });
 
   const runners = useQuery({
@@ -377,11 +387,19 @@ export function ComputeWorkspace({
     [lang],
   );
 
+  const requestItems = useMemo(() => {
+    const byId = new Map<string, Request>();
+    for (const page of requests.data?.pages ?? []) {
+      for (const request of page.items) byId.set(request.requestId, request);
+    }
+    return [...byId.values()];
+  }, [requests.data]);
+
   const summary = useMemo(() => {
     let queued = 0;
     let running = 0;
     let failed = 0;
-    for (const r of requests.data ?? []) {
+    for (const r of requestItems) {
       if (
         r.state === RequestState.QUEUED ||
         r.state === RequestState.RESUME_QUEUED
@@ -401,13 +419,14 @@ export function ComputeWorkspace({
         failed++;
     }
     return { queued, running, failed, runners: (runners.data ?? []).length };
-  }, [requests.data, runners.data]);
+  }, [requestItems, runners.data]);
+  const partialRequests = requests.hasNextPage || requests.isFetchNextPageError;
 
   const filteredRequests = useMemo(() => {
-    const list = requests.data ?? [];
+    const list = requestItems;
     if (kindFilter === 0) return list;
     return list.filter((r) => r.kind === kindFilter);
-  }, [requests.data, kindFilter]);
+  }, [requestItems, kindFilter]);
 
   return (
     <div className="section-stack">
@@ -470,12 +489,12 @@ export function ComputeWorkspace({
             <StatGrid className="kpi-grid">
               <StatCard
                 label={t("requests.kpi.queued")}
-                value={formatNumber(summary.queued)}
+                value={`${formatNumber(summary.queued)}${partialRequests ? "+" : ""}`}
                 tone={summary.queued > 0 ? StatTone.Warning : StatTone.Default}
               />
               <StatCard
                 label={t("requests.kpi.running")}
-                value={formatNumber(summary.running)}
+                value={`${formatNumber(summary.running)}${partialRequests ? "+" : ""}`}
                 tone={summary.running > 0 ? StatTone.Success : StatTone.Default}
               />
               <StatCard
@@ -485,7 +504,7 @@ export function ComputeWorkspace({
               />
               <StatCard
                 label={t("requests.kpi.failed")}
-                value={formatNumber(summary.failed)}
+                value={`${formatNumber(summary.failed)}${partialRequests ? "+" : ""}`}
                 tone={summary.failed > 0 ? StatTone.Danger : StatTone.Default}
               />
             </StatGrid>
@@ -493,7 +512,7 @@ export function ComputeWorkspace({
             <div className="split-60-40">
               <SectionCard
                 title={t("compute.workRequests")}
-                count={filteredRequests.length}
+                count={`${formatNumber(filteredRequests.length)}${partialRequests ? "+" : ""}`}
                 action={
                   <div className="filter-chip-row">
                     {(
@@ -529,47 +548,68 @@ export function ComputeWorkspace({
                   </div>
                 }
               >
-                {requests.isError ? (
+                {requests.isError && !requests.data ? (
                   <Failure error={requests.error} retry={requests.refetch} />
                 ) : !requests.data ? (
                   <LoadingList rows={4} />
-                ) : filteredRequests.length === 0 ? (
-                  <EmptyState title={t("requests.empty.title")} />
                 ) : (
-                  <ul className="list" aria-label={t("nav.runs")}>
-                    {filteredRequests.map((run) => (
-                      <li key={run.requestId} className="list-row">
-                        <div className="list-main">
-                          <span className="list-title">
-                            {run.githubJob
-                              ? [
-                                  run.githubJob.repositoryFullName,
-                                  run.githubJob.jobName,
-                                ].join(" / ")
-                              : run.sourceKey || run.requestId}
-                          </span>
-                          <span className="list-sub">
-                            {t(workloadKinds[run.kind] ?? "enum.unknown")}
-                          </span>
-                        </div>
-                        <div className="list-end">
-                          <Badge variant={requestStateTone(run.state)}>
-                            {t(requestStates[run.state] ?? "enum.unknown")}
-                          </Badge>
-                          {run.state === RequestState.QUEUED ? (
-                            <Button
-                              variant={ButtonVariant.Secondary}
-                              size={ButtonSize.Small}
-                              disabled={cancelRequest.isPending}
-                              onClick={() => setConfirmCancel(run)}
-                            >
-                              {t("requests.cancelDialog.confirm")}
-                            </Button>
-                          ) : null}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
+                  <>
+                    {filteredRequests.length === 0 ? (
+                      <EmptyState title={t("requests.empty.title")} />
+                    ) : (
+                      <ul className="list" aria-label={t("nav.runs")}>
+                        {filteredRequests.map((run) => (
+                          <li key={run.requestId} className="list-row">
+                            <div className="list-main">
+                              <span className="list-title">
+                                {run.githubJob
+                                  ? [
+                                      run.githubJob.repositoryFullName,
+                                      run.githubJob.jobName,
+                                    ].join(" / ")
+                                  : run.sourceKey || run.requestId}
+                              </span>
+                              <span className="list-sub">
+                                {t(workloadKinds[run.kind] ?? "enum.unknown")}
+                              </span>
+                            </div>
+                            <div className="list-end">
+                              <Badge variant={requestStateTone(run.state)}>
+                                {t(requestStates[run.state] ?? "enum.unknown")}
+                              </Badge>
+                              {run.state === RequestState.QUEUED ? (
+                                <Button
+                                  variant={ButtonVariant.Secondary}
+                                  size={ButtonSize.Small}
+                                  disabled={cancelRequest.isPending}
+                                  onClick={() => setConfirmCancel(run)}
+                                >
+                                  {t("requests.cancelDialog.confirm")}
+                                </Button>
+                              ) : null}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {requests.isFetchNextPageError ? (
+                      <Failure
+                        error={requests.error}
+                        retry={() => void requests.fetchNextPage()}
+                      />
+                    ) : null}
+                    {requests.hasNextPage ? (
+                      <Button
+                        variant={ButtonVariant.Secondary}
+                        disabled={requests.isFetchingNextPage}
+                        onClick={() => void requests.fetchNextPage()}
+                      >
+                        {requests.isFetchingNextPage
+                          ? t("common.loading")
+                          : t("common.loadMore")}
+                      </Button>
+                    ) : null}
+                  </>
                 )}
               </SectionCard>
 

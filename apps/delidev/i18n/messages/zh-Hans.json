@@ -499,5 +499,6 @@
   "sessions.openLocalAgents": "打开本地智能体",
   "sessions.vendor": "智能体供应商",
   "admin.retentionUnlimited": "无限期保留已暂停的会话",
-  "common.refresh": "刷新"
+  "common.refresh": "刷新",
+  "common.loadMore": "加载更多"
 }

@@ -499,5 +499,6 @@
   "sessions.openLocalAgents": "ローカルエージェントを開く",
   "sessions.vendor": "エージェントベンダー",
   "admin.retentionUnlimited": "一時停止セッションを無期限に保持",
-  "common.refresh": "更新"
+  "common.refresh": "更新",
+  "common.loadMore": "もっと読み込む"
 }

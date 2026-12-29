@@ -499,5 +499,6 @@
   "sessions.openLocalAgents": "Lokale Agenten öffnen",
   "sessions.vendor": "Agent-Anbieter",
   "admin.retentionUnlimited": "Pausierte Sitzungen unbegrenzt aufbewahren",
-  "common.refresh": "Aktualisieren"
+  "common.refresh": "Aktualisieren",
+  "common.loadMore": "Mehr laden"
 }
