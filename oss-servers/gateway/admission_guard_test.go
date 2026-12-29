@@ -27,7 +27,7 @@ func TestAdmissionGuardWorkLimitsConcurrency(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var pool admissionGuardWork
 		ctx := t.Context()
-		if err := pool.run(ctx, func() {}); err != nil {
+		if err := pool.run(ctx, nil, func() {}); err != nil {
 			t.Fatal(err)
 		}
 		release := make(chan struct{})
@@ -42,7 +42,7 @@ func TestAdmissionGuardWorkLimitsConcurrency(t *testing.T) {
 		}()
 		for range cap(pool.running) {
 			go func() {
-				finished <- pool.run(ctx, func() { <-release })
+				finished <- pool.run(ctx, nil, func() { <-release })
 			}()
 		}
 		synctest.Wait()
@@ -52,14 +52,14 @@ func TestAdmissionGuardWorkLimitsConcurrency(t *testing.T) {
 		results := make(chan error, cap(pool.running))
 		for range cap(pool.running) {
 			go func() {
-				results <- pool.run(waiting, func() { t.Error("waiting request started an inspection") })
+				results <- pool.run(waiting, nil, func() { t.Error("waiting request started an inspection") })
 			}()
 		}
 		synctest.Wait()
 		if got, want := len(pool.admitted), cap(pool.admitted); got != want {
 			t.Fatalf("requests admitted to the pool = %d, want %d", got, want)
 		}
-		if err := pool.run(ctx, func() { t.Error("overload started an inspection") }); !errors.Is(err, ledger.ErrCapacity) {
+		if err := pool.run(ctx, nil, func() { t.Error("overload started an inspection") }); !errors.Is(err, ledger.ErrCapacity) {
 			t.Fatalf("overload returned %v, want capacity error", err)
 		}
 		cancel()
@@ -77,7 +77,7 @@ func TestAdmissionGuardWorkLimitsConcurrency(t *testing.T) {
 func TestAdmissionGuardStopsAtDeadline(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		g := gateway{inspectRequest: func(ctx context.Context, _ native.Request, _ []guard.Policy) ([]byte, []guard.Event, error) {
+		g := gateway{inspectRequest: func(ctx context.Context, _ native.Request, _ *guard.PreparedRequest) ([]byte, []guard.Event, error) {
 			<-ctx.Done()
 			return nil, nil, ctx.Err()
 		}}
@@ -87,6 +87,38 @@ func TestAdmissionGuardStopsAtDeadline(t *testing.T) {
 		}
 		if len(g.guardWork.running) != 0 || len(g.guardWork.admitted) != 0 {
 			t.Error("inspection kept its slot after cancellation")
+		}
+	})
+}
+
+func TestAdmissionGuardPreparationDoesNotHoldInspectionSlot(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var pool admissionGuardWork
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		entered := make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			done <- pool.run(ctx, func() error {
+				close(entered)
+				<-ctx.Done()
+				return ctx.Err()
+			}, func() { t.Error("cancelled preparation ran an inspection") })
+		}()
+		<-entered
+		if len(pool.admitted) != 1 || len(pool.running) != 0 {
+			t.Error("preparation did not wait outside the inspection slots")
+		}
+		if err := pool.run(t.Context(), nil, func() {}); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("cancelled preparation returned %v", err)
+		}
+		if len(pool.admitted) != 0 || len(pool.running) != 0 {
+			t.Error("cancelled preparation kept a place in the pool")
 		}
 	})
 }
@@ -114,8 +146,8 @@ func TestAdmissionGuardReleasesSlotAfterNestedJSONCancellation(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	g := gateway{inspectRequest: func(ctx context.Context, q native.Request, policies []guard.Policy) ([]byte, []guard.Event, error) {
-		return guardRequest(&cancelDuringInspection{Context: ctx, cancel: cancel, remaining: 100}, q, policies)
+	g := gateway{inspectRequest: func(ctx context.Context, q native.Request, prepared *guard.PreparedRequest) ([]byte, []guard.Event, error) {
+		return prepared.Inspect(&cancelDuringInspection{Context: ctx, cancel: cancel, remaining: 100}, q.Body, q.AudioOutput)
 	}}
 	policies := []guard.Policy{{Rules: []guard.Rule{{ID: "block", Pattern: `^private$`, Action: guard.Block}}}}
 	op := call{original: native.Request{Body: body}, deadline: time.Now().Add(time.Minute)}
@@ -143,8 +175,8 @@ func TestAdmissionGuardRechecksPolicyOutsideWriteLock(t *testing.T) {
 	resume := sync.OnceFunc(func() { close(release) })
 	defer resume()
 	inspections := 0
-	p.g.inspectRequest = func(ctx context.Context, q native.Request, policies []guard.Policy) ([]byte, []guard.Event, error) {
-		body, events, err := guardRequest(ctx, q, policies)
+	p.g.inspectRequest = func(ctx context.Context, q native.Request, prepared *guard.PreparedRequest) ([]byte, []guard.Event, error) {
+		body, events, err := prepared.Inspect(ctx, q.Body, q.AudioOutput)
 		inspections++
 		if inspections == 1 {
 			close(entered)
@@ -208,9 +240,9 @@ func TestAdmissionGuardReusesMaskOnFallback(t *testing.T) {
 		{ID: "mask", Pattern: "private-test-input", Action: guard.Mask},
 	}}})
 	inspections := 0
-	p.g.inspectRequest = func(ctx context.Context, q native.Request, policies []guard.Policy) ([]byte, []guard.Event, error) {
+	p.g.inspectRequest = func(ctx context.Context, q native.Request, prepared *guard.PreparedRequest) ([]byte, []guard.Event, error) {
 		inspections++
-		return guardRequest(ctx, q, policies)
+		return prepared.Inspect(ctx, q.Body, q.AudioOutput)
 	}
 	w, attempts := p.send(t, "/v1/chat/completions", guardedChat)
 	if w.Code != http.StatusOK || !slices.Equal(attempts, []string{"first", "second"}) || inspections != 1 {

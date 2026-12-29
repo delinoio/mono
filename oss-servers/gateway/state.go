@@ -47,8 +47,8 @@ type gateway struct {
 	allowInference  func(context.Context, string) (bool, error)
 	recordInference InferenceRecorder
 	guardWork       admissionGuardWork
-	// inspectRequest replaces guardRequest during admission tests.
-	inspectRequest func(context.Context, native.Request, []guard.Policy) ([]byte, []guard.Event, error)
+	// inspectRequest replaces prepared inspection during admission tests.
+	inspectRequest func(context.Context, native.Request, *guard.PreparedRequest) ([]byte, []guard.Event, error)
 	// drain ends when the server starts to shut down. It is nil outside serve.
 	drain                   context.Context
 	billing                 []billingSource

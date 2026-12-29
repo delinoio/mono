@@ -19,7 +19,7 @@ type admissionGuardWork struct {
 	running  chan struct{}
 }
 
-func (g *admissionGuardWork) run(ctx context.Context, work func()) error {
+func (g *admissionGuardWork) run(ctx context.Context, prepare func() error, work func()) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -33,6 +33,11 @@ func (g *admissionGuardWork) run(ctx context.Context, work func()) error {
 		defer func() { <-g.admitted }()
 	default:
 		return ledger.ErrCapacity
+	}
+	if prepare != nil {
+		if err := prepare(); err != nil {
+			return err
+		}
 	}
 	select {
 	case g.running <- struct{}{}:

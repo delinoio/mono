@@ -123,7 +123,12 @@ func (g *gateway) inspectAdmission(ctx context.Context, op *call, policies []gua
 	// check live grants, resources and policies again before reserving.
 	ctx, cancel := context.WithDeadline(ctx, op.deadline)
 	defer cancel()
-	return g.guardWork.run(ctx, func() {
+	var prepared *guard.PreparedRequest
+	var prepareErr error
+	return g.guardWork.run(ctx, func() error {
+		prepared, prepareErr = guard.PrepareRequest(ctx, policies...)
+		return ctx.Err()
+	}, func() {
 		if op.inspection == nil {
 			digest := sha256.New()
 			body := op.original.Body
@@ -136,11 +141,14 @@ func (g *gateway) inspectAdmission(ctx context.Context, op *call, policies []gua
 			}
 			copy(op.guardBodyDigest[:], digest.Sum(nil))
 		}
-		inspect := g.inspectRequest
-		if inspect == nil {
-			inspect = guardRequest
+		var body []byte
+		var events []guard.Event
+		err := prepareErr
+		if err == nil && g.inspectRequest != nil {
+			body, events, err = g.inspectRequest(ctx, op.original, prepared)
+		} else if err == nil {
+			body, events, err = prepared.Inspect(ctx, op.original.Body, op.original.AudioOutput)
 		}
-		body, events, err := inspect(ctx, op.original, policies)
 		op.inspection = &requestInspection{key: op.guardKey(policies), body: body, events: events, err: err}
 	})
 }

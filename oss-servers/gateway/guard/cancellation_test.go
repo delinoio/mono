@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -24,7 +25,7 @@ func TestRedactStopsMatchingOnCancellation(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	g, err := compile([]Policy{{Rules: []Rule{{ID: "block", Pattern: "private", Action: Block}}}})
+	g, err := compilePolicies(ctx, []Policy{{Rules: []Rule{{ID: "block", Pattern: "private", Action: Block}}}}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,15 +46,29 @@ func TestRedactStopsMatchingOnCancellation(t *testing.T) {
 type cancelAfterChecks struct {
 	context.Context
 	cancel    context.CancelFunc
-	remaining int
+	remaining int32
 }
 
 func (c *cancelAfterChecks) Err() error {
-	c.remaining--
-	if c.remaining == 0 {
+	if atomic.AddInt32(&c.remaining, -1) == 0 {
 		c.cancel()
 	}
 	return c.Context.Err()
+}
+
+func TestRequestContextStopsPreparingCancelledRules(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stop := &cancelAfterChecks{Context: ctx, cancel: cancel, remaining: 2}
+	policy := Policy{Rules: []Rule{
+		{ID: "first", Pattern: "fixture", Action: Mask},
+		{ID: "next", Pattern: "[", Action: Block},
+	}}
+	body, events, err := RequestContext(stop, []byte(`{"content":"fixture"}`), policy)
+	if !errors.Is(err, context.Canceled) || body != nil || len(events) != 0 {
+		t.Fatalf("cancelled preparation returned body %q, events %v, error %v", body, events, err)
+	}
 }
 
 func TestRedactCancelsDuringRegexp(t *testing.T) {
@@ -63,7 +78,7 @@ func TestRedactCancelsDuringRegexp(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			g, err := compile([]Policy{{Rules: []Rule{{ID: "test", Pattern: `[ab]+z`, Action: action}}}})
+			g, err := compilePolicies(ctx, []Policy{{Rules: []Rule{{ID: "test", Pattern: `[ab]+z`, Action: action}}}}, true)
 			if err != nil {
 				t.Fatal(err)
 			}

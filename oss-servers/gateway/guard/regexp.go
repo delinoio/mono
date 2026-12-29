@@ -12,22 +12,16 @@ import (
 const maxMaskMatches = 65536
 
 func (p *pattern) matches(ctx context.Context, text string) (bool, error) {
-	if ctx.Done() == nil {
+	if p.search == nil {
 		return p.re.MatchString(text), nil
-	}
-	if err := p.prepareSearch(); err != nil {
-		return false, err
 	}
 	_, found, err := p.search.find(ctx, text, 0, true)
 	return found, err
 }
 
 func (p *pattern) maskMatches(ctx context.Context, text string) ([][]int, error) {
-	if ctx.Done() == nil {
+	if p.search == nil {
 		return p.re.FindAllStringIndex(text, maxMaskMatches+1), nil
-	}
-	if err := p.prepareSearch(); err != nil {
-		return nil, err
 	}
 	var matches [][]int
 	for pos, previousEnd := 0, -1; pos <= len(text) && len(matches) <= maxMaskMatches; {
@@ -55,26 +49,42 @@ func (p *pattern) maskMatches(ctx context.Context, text string) ([][]int, error)
 	return matches, nil
 }
 
-func (p *pattern) prepareSearch() error {
-	if p.search != nil {
-		return nil
+func compileRegexpSearch(ctx context.Context, expression string) (*regexpSearch, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	expr, err := syntax.Parse(p.Pattern, syntax.Perl)
+	expr, err := syntax.Parse(expression, syntax.Perl)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	program, err := syntax.Compile(expr.Simplify())
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	simple := expr.Simplify()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	program, err := syntax.Compile(simple)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	prefix, _ := p.re.LiteralPrefix()
-	p.search = &regexpSearch{
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	prefix, _ := program.Prefix()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	absolute := program.StartCond()&syntax.EmptyBeginText != 0
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return &regexpSearch{
 		program:  program,
 		prefix:   prefix,
-		absolute: program.StartCond()&syntax.EmptyBeginText != 0,
+		absolute: absolute,
 		seen:     make([]uint64, len(program.Inst)),
-	}
-	return nil
+	}, ctx.Err()
 }
 
 type regexpThread struct {

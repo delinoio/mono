@@ -88,8 +88,19 @@ type inspector struct {
 }
 
 func compile(policies []Policy) (*inspector, error) {
-	g := &inspector{ctx: context.Background(), policies: policies}
+	return compilePolicies(context.Background(), policies, false)
+}
+
+func compilePolicies(ctx context.Context, policies []Policy, cancellable bool) (*inspector, error) {
+	g := &inspector{ctx: ctx, policies: policies}
+	var searches map[string]*regexpSearch
+	if cancellable {
+		searches = make(map[string]*regexpSearch)
+	}
 	for _, p := range policies {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if len(p.Rules) > 128 {
 			return nil, schema.New(ErrInvalid, "/Rules", "A policy can have at most 128 rules.", "")
 		}
@@ -99,6 +110,9 @@ func compile(policies []Policy) (*inspector, error) {
 			items []string
 		}{{"AllowNames", p.AllowNames}, {"DenyNames", p.DenyNames}, {"AllowTypes", p.AllowTypes}, {"DenyTypes", p.DenyTypes}} {
 			for i, v := range list.items {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
 				if !identifier.MatchString(v) {
 					return nil, schema.New(ErrInvalid, schema.Path(list.name, i), invalidIdentifier, "")
 				}
@@ -106,6 +120,9 @@ func compile(policies []Policy) (*inspector, error) {
 		}
 		seen := make(map[string]bool)
 		for i, r := range p.Rules {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			path := schema.Path("Rules", i)
 			switch {
 			case !identifier.MatchString(r.ID):
@@ -118,11 +135,29 @@ func compile(policies []Policy) (*inspector, error) {
 				return nil, schema.New(ErrInvalid, path+"/Pattern", "The pattern can have at most 4096 bytes.", "")
 			}
 			seen[r.ID] = true
-			re, err := regexp.Compile(r.Pattern)
-			if err != nil || re.MatchString("") {
+			compiled := pattern{Rule: r}
+			var matchesEmpty bool
+			var err error
+			if cancellable {
+				compiled.search = searches[r.Pattern]
+				if compiled.search == nil {
+					compiled.search, err = compileRegexpSearch(ctx, r.Pattern)
+					if err == nil {
+						_, matchesEmpty, err = compiled.search.find(ctx, "", 0, true)
+					}
+					searches[r.Pattern] = compiled.search
+				}
+			} else {
+				compiled.re, err = regexp.Compile(r.Pattern)
+				matchesEmpty = err == nil && compiled.re.MatchString("")
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if err != nil || matchesEmpty {
 				return nil, schema.New(ErrInvalid, path+"/Pattern", "The pattern must be a Go (RE2) regular expression that does not match empty text.", "RE2 has no lookaround or backreferences.")
 			}
-			g.rules = append(g.rules, pattern{Rule: r, re: re})
+			g.rules = append(g.rules, compiled)
 		}
 	}
 	return g, nil
@@ -427,20 +462,36 @@ func Request(body []byte, policies ...Policy) ([]byte, []Event, error) {
 // RequestContext inspects a request and checks ctx during decoding and rule
 // matching. A cancelled inspection releases no body or events.
 func RequestContext(ctx context.Context, body []byte, policies ...Policy) ([]byte, []Event, error) {
-	return payload(ctx, body, requestPayload, policies)
+	if ctx.Done() == nil {
+		return payload(body, requestPayload, policies)
+	}
+	prepared, err := PrepareRequest(ctx, policies...)
+	if err != nil {
+		return nil, nil, err
+	}
+	return prepared.Inspect(ctx, body, false)
 }
 
 // payload filters one JSON document. Provider output can carry audio that no
 // rule reads.
-func payload(ctx context.Context, body []byte, kind payloadKind, policies []Policy) ([]byte, []Event, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, nil, err
-	}
+func payload(body []byte, kind payloadKind, policies []Policy) ([]byte, []Event, error) {
 	g, err := compile(policies)
 	if err != nil {
 		return nil, nil, err
 	}
+	return g.payload(context.Background(), body, kind, false)
+}
+
+func (g *inspector) payload(ctx context.Context, body []byte, kind payloadKind, audioOutput bool) ([]byte, []Event, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	g.ctx = ctx
+	if audioOutput {
+		if err := g.audio(); err != nil {
+			return nil, g.events, err
+		}
+	}
 	if len(body) == 0 || (!g.inspectTools && len(g.rules) == 0) {
 		return body, nil, nil
 	}
@@ -503,13 +554,13 @@ func Response(body []byte, policies ...Policy) ([]byte, []Event, error) {
 		}
 		return s.Finish()
 	}
-	return payload(context.Background(), body, responsePayload, policies)
+	return payload(body, responsePayload, policies)
 }
 
 // ResponseInputItems filters a JSON page from the Responses input-items
 // operation, whose top-level data array contains tool call items.
 func ResponseInputItems(body []byte, policies ...Policy) ([]byte, []Event, error) {
-	return payload(context.Background(), body, inputItemsPayload, policies)
+	return payload(body, inputItemsPayload, policies)
 }
 
 // Reject duplicate keys before filtering. Consumers that interpret the first

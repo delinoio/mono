@@ -25,7 +25,7 @@ func TestCancellableRegexpMatchesStandardLibrary(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			p := pattern{Rule: Rule{Pattern: expr}, re: regexp.MustCompile(expr)}
+			p := prepareRegexpTest(t, ctx, expr)
 			for _, text := range inputs {
 				assertRegexpAgreement(t, ctx, &p, text)
 			}
@@ -37,9 +37,9 @@ func TestCancellableRegexpKeepsCrossRangeMatchesAndDensityLimit(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	p := pattern{Rule: Rule{Pattern: `🌱b`}, re: regexp.MustCompile(`🌱b`)}
+	p := prepareRegexpTest(t, ctx, `🌱b`)
 	assertRegexpAgreement(t, ctx, &p, strings.Repeat("a", 4095)+"🌱b")
-	p = pattern{Rule: Rule{Pattern: `a`}, re: regexp.MustCompile(`a`)}
+	p = prepareRegexpTest(t, ctx, `a`)
 	assertRegexpAgreement(t, ctx, &p, strings.Repeat("a", maxMaskMatches+2))
 }
 
@@ -49,12 +49,21 @@ func TestCancellableRegexpStopsAfterAbsoluteStartMismatch(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		budget := &cancelAfterChecks{Context: ctx, cancel: cancel, remaining: 16}
-		p := pattern{Rule: Rule{Pattern: expr}, re: regexp.MustCompile(expr)}
+		p := prepareRegexpTest(t, ctx, expr)
 		found, err := p.matches(budget, strings.Repeat("a", 512<<10))
 		if found || err != nil {
 			t.Errorf("pattern %q should stop after it fails at the start, got match %t and error %v", expr, found, err)
 		}
 	}
+}
+
+func prepareRegexpTest(t *testing.T, ctx context.Context, expr string) pattern {
+	t.Helper()
+	search, err := compileRegexpSearch(ctx, expr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pattern{Rule: Rule{Pattern: expr}, re: regexp.MustCompile(expr), search: search}
 }
 
 func assertRegexpAgreement(t *testing.T, ctx context.Context, p *pattern, text string) {
