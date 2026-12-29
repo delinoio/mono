@@ -3,13 +3,18 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { run } from "@tauri-apps/cli";
+import {
+  requestedTarget,
+  tauriCommandIndex,
+} from "../delidev/tauri-arguments.mjs";
 import { buildThirdPartyLicenses } from "../delidev/third-party-licenses.mjs";
 
 let noticeDir;
 const args = process.argv.slice(2);
-const [command] = args;
+const commandIndex = tauriCommandIndex(args);
+const command = args[commandIndex];
 const mobile = command === "ios" || command === "android";
-const action = mobile ? args[1] : command;
+const action = mobile ? args[commandIndex + 1] : command;
 if (mobile && ["build", "dev", "open"].includes(action)) {
   for (const key of ["LINO_LOGTO_ENDPOINT", "LINO_LOGTO_APP_ID"]) {
     process.env[`TAURI_${key}`] = process.env[key] ?? "";
@@ -19,12 +24,7 @@ if (
   ["bundle", "build"].includes(action) &&
   !args.some((arg) => ["--help", "-h"].includes(arg))
 ) {
-  let target;
-  for (const [index, arg] of args.entries()) {
-    if (arg === "--") break;
-    if (arg === "--target" || arg === "-t") target = args[index + 1];
-    if (arg.startsWith("--target=")) target = arg.slice("--target=".length);
-  }
+  const target = requestedTarget(args);
   const config = buildThirdPartyLicenses(command, target, {
     crate: "lino",
     product: "Lino",
@@ -66,7 +66,12 @@ if (
       appimage: notices(""),
     };
   }
-  args.splice(mobile ? 2 : 1, 0, "--config", JSON.stringify(config));
+  args.splice(
+    commandIndex + (mobile ? 2 : 1),
+    0,
+    "--config",
+    JSON.stringify(config),
+  );
 }
 try {
   await run(args, "pnpm tauri");

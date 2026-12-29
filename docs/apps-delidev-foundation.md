@@ -102,6 +102,8 @@ Desktop bundles contain the [`byoa` command](cmds-byoa-foundation.md) as a Tauri
 
 The license generator also accepts an explicit app directory, crate and product name for [Lino Desktop](apps-lino-desktop.md). It selects the linked crates and writes notices separately for each app.
 
+The DeliDev and Lino Tauri wrappers select Rust notices from `--target <triple>`, `--target=<triple>`, `-t <triple>`, `-t<triple>`, `-t=<triple>` and `-dt <triple>`. They ignore target-like arguments after `--`, and a build without a target uses the host triple. Leading verbose options are allowed before the Tauri command.
+
 Every bundle contains the license texts of the code that the app consists of. The build generates these files as resources, next to the licenses of the [`byoa` sidecar](#byoa-sidecar):
 
 | Resource                              | Content                                                                                                                                    |
