@@ -92,14 +92,6 @@ func TestMacOSEnvCapabilityFailureCleanup(t *testing.T) {
 	}
 }
 
-// macOS guest resources of the test: the restore image minimum is 2 vCPUs
-// and 4 GiB; the disk is larger than the 64 GiB image to cover the growth.
-const (
-	macVCPUs   = 2
-	macMemMiB  = 4096
-	macDiskGiB = 72
-)
-
 func (e *env) createMacOS(snapshotID string, network ownsandv1.NetworkMode, memoryRestore bool) (*ownsandv1.SandboxStateEntry, error) {
 	e.t.Helper()
 	id, _ := uuidv7.NewString()
@@ -107,14 +99,14 @@ func (e *env) createMacOS(snapshotID string, network ownsandv1.NetworkMode, memo
 	cmd := &ownsandv1.CreateSandboxCommand{
 		SandboxId:            id,
 		Source:               &ownsandv1.CreateSandboxCommand_BaseImage{BaseImage: ownsandv1.BaseImage_BASE_IMAGE_MACOS},
-		Resources:            &ownsandv1.Resources{VcpuCount: macVCPUs, MemoryMib: macMemMiB, DiskGib: macDiskGiB},
+		Resources:            &ownsandv1.Resources{VcpuCount: e.macOSSizing.vcpus, MemoryMib: e.macOSSizing.memoryMiB, DiskGib: e.macOSSizing.diskGiB},
 		NetworkMode:          network,
 		GuestOs:              ownsandv1.GuestOs_GUEST_OS_MACOS,
 		IdleTtl:              durationpb.New(time.Hour),
 		MaxTtl:               durationpb.New(time.Hour),
 		CreateTime:           timestamppb.New(now),
 		MaxDeadline:          timestamppb.New(now.Add(time.Hour)),
-		Limits:               &ownsandv1.DeviceLimits{VcpuCount: 16, MemoryMib: 32768, DiskGib: 512, VcpuOvercommitPercent: 100},
+		Limits:               &ownsandv1.DeviceLimits{VcpuCount: macOSFixtureVCPULimit, MemoryMib: macOSFixtureMemoryMiBLimit, DiskGib: macOSFixtureDiskGiBLimit, VcpuOvercommitPercent: 100},
 		MemoryRestoreAllowed: memoryRestore,
 	}
 	if snapshotID != "" {
@@ -144,7 +136,22 @@ func (e *env) waitOutput(sandboxID, want string, timeout time.Duration, cmd ...s
 // newMacOSEnv starts a runtime, a sandbox manager and an operation
 // dispatcher on the macOS image directory.
 func newMacOSEnv(t *testing.T, image string) (*env, vmruntime.Runtime) {
-	return newMacOSEnvWithRuntime(t, image, vzrt.New)
+	t.Helper()
+	meta, err := images.ReadMetadata(image)
+	if err != nil {
+		t.Fatalf("read macOS base image metadata: %v", err)
+	}
+	disk, err := images.MacOSStorage(image)
+	if err != nil {
+		t.Fatalf("inspect macOS base image storage: %v", err)
+	}
+	sizing, err := sizeMacOSFixture(disk.Size(), meta.MinimumCPUCount, meta.MinimumMemoryMiB)
+	if err != nil {
+		t.Fatalf("size macOS lifecycle fixture: %v", err)
+	}
+	e, r := newMacOSEnvWithRuntime(t, image, vzrt.New)
+	e.macOSSizing = sizing
+	return e, r
 }
 
 func newMacOSEnvWithRuntime(t *testing.T, image string, newRuntime func(vzrt.Options) (vmruntime.Runtime, error)) (*env, vmruntime.Runtime) {
@@ -229,10 +236,9 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 	if !execSucceeded(ex) || !strings.Contains(out, "macOS\nDarwin arm64\n0\n") {
 		t.Fatalf("exec output %q exited %q", out, ex)
 	}
-	// The guest helper grows the APFS container to the 72 GiB disk after
-	// the boot; the container size is in bytes.
+	// The guest helper must grow the APFS container beyond the source disk.
 	if err := e.waitOutput(sb.GetSandboxId(), "grown", 3*time.Minute, "/bin/sh", "-c",
-		"s=$(diskutil info -plist / | plutil -extract APFSContainerSize raw -); [ \"$s\" -gt "+strconv.FormatInt(70<<30, 10)+" ] && echo grown $s || echo small $s"); err != nil {
+		"s=$(diskutil info -plist / | plutil -extract APFSContainerSize raw -); [ \"$s\" -gt "+strconv.FormatInt(e.macOSSizing.originalDiskBytes, 10)+" ] && echo grown $s || echo small $s"); err != nil {
 		t.Fatalf("APFS container did not grow: %v", err)
 	}
 	// A NONE sandbox has no virtio network device, which would carry the
@@ -322,7 +328,7 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 	spec := vmruntime.Spec{
 		SandboxID:   id,
 		Dir:         filepath.Join(t.TempDir(), id),
-		Resources:   &ownsandv1.Resources{VcpuCount: macVCPUs, MemoryMib: macMemMiB, DiskGib: macDiskGiB},
+		Resources:   &ownsandv1.Resources{VcpuCount: e.macOSSizing.vcpus, MemoryMib: e.macOSSizing.memoryMiB, DiskGib: e.macOSSizing.diskGiB},
 		NetworkMode: ownsandv1.NetworkMode_NETWORK_MODE_NONE,
 		GuestOS:     ownsandv1.GuestOs_GUEST_OS_MACOS,
 		BaseImage:   ownsandv1.BaseImage_BASE_IMAGE_MACOS,
@@ -332,8 +338,8 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 		cpu    int32
 		memory int64
 	}{
-		{name: "CPU", cpu: macVCPUs + 1, memory: macMemMiB},
-		{name: "memory", cpu: macVCPUs, memory: macMemMiB + 1},
+		{name: "CPU", cpu: e.macOSSizing.vcpus + 1, memory: e.macOSSizing.memoryMiB},
+		{name: "memory", cpu: e.macOSSizing.vcpus, memory: e.macOSSizing.memoryMiB + 1},
 	} {
 		meta := original
 		meta.MinimumCPUCount, meta.MinimumMemoryMiB = tc.cpu, tc.memory
@@ -347,7 +353,7 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 	t.Log("base image create rejected below each recorded minimum")
 
 	replacement := original
-	replacement.MinimumCPUCount, replacement.MinimumMemoryMiB = macVCPUs+1, macMemMiB+1
+	replacement.MinimumCPUCount, replacement.MinimumMemoryMiB = e.macOSSizing.vcpus+1, e.macOSSizing.memoryMiB+1
 	if err := images.WriteMetadata(image, replacement); err != nil {
 		t.Fatal(err)
 	}
