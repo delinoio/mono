@@ -109,6 +109,36 @@ func TestLoadAgentRejectsNull(t *testing.T) {
 	}
 }
 
+func TestLoadSandboxesSkipsRecordDeletedAfterListing(t *testing.T) {
+	requireTrustedProcess(t)
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a", "b"} {
+		if err := s.SaveSandbox(id, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var loaded []string
+	// ReadDir returns entries sorted by name, so b is already listed when a
+	// is decoded. Delete b before the scan opens it.
+	err = s.LoadSandboxes(func(data []byte) error {
+		var id string
+		if err := json.Unmarshal(data, &id); err != nil {
+			return err
+		}
+		loaded = append(loaded, id)
+		if id == "a" {
+			return s.DeleteSandbox("b")
+		}
+		return nil
+	})
+	if err != nil || !reflect.DeepEqual(loaded, []string{"a"}) {
+		t.Fatalf("LoadSandboxes loaded %v, err = %v; want [a] and no error", loaded, err)
+	}
+}
+
 func TestSandboxAndSnapshotRecords(t *testing.T) {
 	requireTrustedProcess(t)
 	s, err := Open(t.TempDir())
