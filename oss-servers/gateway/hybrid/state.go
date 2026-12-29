@@ -45,6 +45,34 @@ type Revision struct {
 	Expires        time.Time
 }
 
+// Rejection is a fixed diagnostic code that is safe to log.
+type Rejection string
+
+const (
+	installationMismatch Rejection = "installation_mismatch"
+	expiredRevision      Rejection = "expired"
+	invalidVersion       Rejection = "version"
+	missingConfiguration Rejection = "missing_configuration"
+	digestMismatch       Rejection = "digest"
+	clockSkew            Rejection = "clock_skew"
+	missingInstaller     Rejection = "missing_installer"
+)
+
+func (r Revision) rejection(installationID string, now time.Time) Rejection {
+	switch {
+	case r.InstallationID == "" || (installationID != "" && r.InstallationID != installationID):
+		return installationMismatch
+	case r.Version == 0:
+		return invalidVersion
+	case !now.Before(r.Expires):
+		return expiredRevision
+	case len(r.Configuration) == 0:
+		return missingConfiguration
+	default:
+		return ""
+	}
+}
+
 func (s *State) Allowed(now time.Time) bool {
 	return s.Version != 0 && !now.Before(s.LastSync) && now.Before(s.Expires)
 }
@@ -58,17 +86,34 @@ func (s *State) Failed(now time.Time) {
 // validate the document before replacing local policy, with no partial writes
 // on error. Renewing a lease cannot change the contents of a version.
 func (s *State) Apply(r Revision, now time.Time, install func([]byte) error) error {
+	_, err := s.ApplyWithReason(r, now, install)
+	return err
+}
+
+// ApplyWithReason also returns a safe code for envelope rejection. The
+// installer can report its own diagnostic if it refuses the document.
+func (s *State) ApplyWithReason(r Revision, now time.Time, install func([]byte) error) (Rejection, error) {
 	digest := sha256.Sum256(r.Configuration)
-	if r.Version == 0 || r.Version < s.Version || (r.Version == s.Version && s.Digest != digest) ||
-		r.InstallationID == "" || (s.InstallationID != "" && r.InstallationID != s.InstallationID) ||
-		len(r.Configuration) == 0 || now.Before(s.LastSync) || !now.Before(r.Expires) ||
-		install == nil {
+	reason := r.rejection(s.InstallationID, now)
+	if reason == "" {
+		switch {
+		case r.Version < s.Version:
+			reason = invalidVersion
+		case r.Version == s.Version && s.Digest != digest:
+			reason = digestMismatch
+		case now.Before(s.LastSync):
+			reason = clockSkew
+		case install == nil:
+			reason = missingInstaller
+		}
+	}
+	if reason != "" {
 		s.Failed(now)
-		return ErrRevision
+		return reason, ErrRevision
 	}
 	if err := install(r.Configuration); err != nil {
 		s.Failed(now)
-		return ErrRevision
+		return "", ErrRevision
 	}
 	s.InstallationID = r.InstallationID
 	s.Version = r.Version
@@ -76,7 +121,7 @@ func (s *State) Apply(r Revision, now time.Time, install func([]byte) error) err
 	s.LastSync = now
 	s.Expires = r.Expires
 	s.SyncFailed = false
-	return nil
+	return "", nil
 }
 
 type Usage struct {

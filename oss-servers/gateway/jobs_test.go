@@ -84,7 +84,8 @@ func TestHybridPolicyAtomicity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return applyPolicy(&s, hybrid.Revision{InstallationID: "i", Configuration: b, Version: v, Expires: now.Add(time.Minute)}, now)
+		_, err = applyPolicy(&s, hybrid.Revision{InstallationID: "i", Configuration: b, Version: v, Expires: now.Add(time.Minute)}, now)
+		return err
 	}
 	for range 2 {
 		if err := apply(1); err != nil {
