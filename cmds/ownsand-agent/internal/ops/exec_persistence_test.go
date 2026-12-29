@@ -140,6 +140,41 @@ func TestDetachedExecReportsAcceptanceAfterSave(t *testing.T) {
 	}
 }
 
+func TestPendingAttachUsesSandboxStateAfterSave(t *testing.T) {
+	e := newEnv(t)
+	blocked, openGate, _ := blockNextExecSave(t, e.d)
+	ctx, cancel := context.WithTimeout(t.Context(), waitBound)
+	defer cancel()
+	req := e.execReq("/bin/true")
+	execDone, original := startExecRecordRequest(ctx, e, req)
+	waitForExecRecordSignal(t, ctx, blocked, "pending exec save")
+
+	attachCtx := &recordWaitContext{Context: ctx, waiting: make(chan struct{})}
+	attachDone, response := startExecRecordRequest(attachCtx, e, &ownsandv1.AttachExecRequest{
+		OrganizationId: orgID, SandboxId: e.sandbox, ExecId: req.GetExecId(),
+	})
+	waitForExecRecordSignal(t, ctx, attachCtx.waiting, "attach waiting for the save")
+	if _, err := e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: e.sandbox}); err != nil {
+		t.Fatal(err)
+	}
+	openGate()
+	select {
+	case out := <-attachDone:
+		if out.Error != nil || out.Finished || last(response.frames).GetExecEvent().GetPaused() == nil {
+			t.Fatalf("attach after the save of a paused exec: %+v %v", out, response.frames)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("attach stayed open after the exec record was saved for a paused sandbox")
+	}
+	if _, err := e.m.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: e.sandbox}); err != nil {
+		t.Fatal(err)
+	}
+	if out := waitForExecRecordOutcome(t, ctx, execDone); !out.Finished {
+		t.Fatalf("exec did not finish after resume: %+v", out)
+	}
+	requireCleanExit(t, original.frames)
+}
+
 func TestExecSaveFailureSharesResultAndReleasesReservedSlot(t *testing.T) {
 	e := newEnvWith(t, envOptions{maxHeldExecs: 1})
 	kept := e.execReq("/bin/true")

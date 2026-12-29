@@ -323,8 +323,7 @@ func (h *handler) attach(ctx context.Context, req *ownsandv1.AttachExecRequest) 
 	}, req.GetExecId()); err != nil {
 		return Outcome{}, err
 	}
-	state, err := h.checkState(true)
-	if err != nil {
+	if _, err := h.checkState(true); err != nil {
 		return Outcome{}, err
 	}
 	d := h.d
@@ -341,12 +340,12 @@ func (h *handler) attach(ctx context.Context, req *ownsandv1.AttachExecRequest) 
 	if err := h.checkGrantDigest(op.digest); err != nil {
 		return Outcome{}, err
 	}
-	return h.awaitExecRecord(ctx, op, req.GetStdoutOffset(), req.GetStderrOffset(), state == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	return h.awaitExecRecord(ctx, op, req.GetStdoutOffset(), req.GetStderrOffset(), true)
 }
 
 // awaitExecRecord lets observers detach while a save is pending. Prefer a
 // completed save so an already recorded exec still reports acceptance.
-func (h *handler) awaitExecRecord(ctx context.Context, op *execOp, stdoutOff, stderrOff int64, paused bool) (Outcome, error) {
+func (h *handler) awaitExecRecord(ctx context.Context, op *execOp, stdoutOff, stderrOff int64, attachRequest bool) (Outcome, error) {
 	select {
 	case <-op.recorded:
 	default:
@@ -356,14 +355,20 @@ func (h *handler) awaitExecRecord(ctx context.Context, op *execOp, stdoutOff, st
 		case <-op.recorded:
 		}
 	}
-	return h.streamExec(ctx, op, stdoutOff, stderrOff, paused)
+	return h.streamExec(ctx, op, stdoutOff, stderrOff, attachRequest)
 }
 
 // streamExec reports the save result, then sends events from the offsets.
-// It reports Paused if the sandbox is paused and the exec has not ended.
-func (h *handler) streamExec(ctx context.Context, op *execOp, stdoutOff, stderrOff int64, paused bool) (Outcome, error) {
+// Attach requests read the pause state after the save so they can report
+// Paused if the sandbox paused while the request was waiting.
+func (h *handler) streamExec(ctx context.Context, op *execOp, stdoutOff, stderrOff int64, attachRequest bool) (Outcome, error) {
 	if op.recordErr != nil {
 		return Outcome{}, fail(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "agent could not record the exec")
+	}
+	paused := false
+	if attachRequest {
+		state, _ := h.d.sb.State(op.sandboxID)
+		paused = state == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
 	}
 	h.accepted()
 	c := op.log.Cursor(stdoutOff, stderrOff)
