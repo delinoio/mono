@@ -56,8 +56,9 @@ func TestMain(m *testing.M) {
 			_, _ = io.Copy(io.Discard, os.Stdin)
 		},
 		// An agent that never reads its input.
-		"deaf":  func([]string) { time.Sleep(time.Hour) },
-		"child": func([]string) { time.Sleep(time.Hour) },
+		"deaf":             func([]string) { time.Sleep(time.Hour) },
+		"child":            func([]string) { time.Sleep(time.Hour) },
+		"stuck initialize": stuckInitialize,
 		"rpc": func([]string) {
 			stream := byoatest.NewStream()
 			fmt.Println("a notice that is not JSON")
