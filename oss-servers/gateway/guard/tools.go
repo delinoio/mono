@@ -17,16 +17,18 @@ func text(obj map[string]any, field string) string {
 // tool checks one tool against every policy. Aliases are further spellings of
 // the same name and type, so that a policy entry in any spelling applies.
 func (g *inspector) tool(name, kind string, aliases ...string) error {
-	return g.checkTool(append([]string{name}, aliases...), append([]string{kind}, aliases...), nil)
+	names := append([]string{name}, aliases...)
+	return g.checkTool(names, append([]string{kind}, aliases...), names, nil)
 }
 
 // checkTool takes the canonical name and type first. A provider can also
 // normalize policy entries that differ from the spellings in the payload.
-func (g *inspector) checkTool(names, kinds []string, canonical func(string) string) error {
+// Content rules inspect only the supplied content names.
+func (g *inspector) checkTool(names, kinds, contentNames []string, canonical func(string) string) error {
 	if !identifier.MatchString(names[0]) || !identifier.MatchString(kinds[0]) {
 		return ErrPayload
 	}
-	for _, spelling := range names {
+	for _, spelling := range contentNames {
 		if _, err := g.filter(spelling, true); err != nil {
 			return err
 		}
@@ -95,15 +97,10 @@ func anthropicToolIdentity(spelling string) string {
 }
 
 func (g *inspector) anthropicTool(identity, name string) error {
-	if name != "" && name != identity {
-		if !identifier.MatchString(name) {
-			return ErrPayload
-		}
-		if _, err := g.filter(name, true); err != nil {
-			return err
-		}
+	if !identifier.MatchString(name) {
+		return ErrPayload
 	}
-	return g.checkTool([]string{identity}, []string{identity}, anthropicToolIdentity)
+	return g.checkTool([]string{identity}, []string{identity}, []string{name}, anthropicToolIdentity)
 }
 
 func (g *inspector) definition(obj map[string]any) error {
@@ -133,14 +130,14 @@ func (g *inspector) definition(obj map[string]any) error {
 		}
 		return nil
 	}
+	if name == "" && kind != "function" && kind != "custom" {
+		name = kind
+	}
 	if match := anthropicToolVersion.FindStringSubmatch(kind); match != nil {
 		return g.anthropicTool(match[1], name)
 	}
 	if kind == "tool_search_tool_regex" || kind == "tool_search_tool_bm25" {
 		return g.anthropicTool(kind, name)
-	}
-	if name == "" && kind != "function" && kind != "custom" {
-		name = kind
 	}
 	return g.tool(name, kind)
 }

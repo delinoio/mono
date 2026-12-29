@@ -82,3 +82,40 @@ func TestAnthropicBuiltinAliasesPreserveOtherToolIdentities(t *testing.T) {
 		}
 	}
 }
+
+func TestAnthropicBuiltinContentRulesReadReceivedFields(t *testing.T) {
+	for _, tc := range []struct {
+		label, payload string
+		identity, raw  string
+		filter         func([]byte, ...Policy) ([]byte, []Event, error)
+	}{
+		{"unnamed definition", `{"tools": [{"type":"web_fetch_20250910"}]}`, "web_fetch", "web_fetch_20250910", Request},
+		{"server call", `{"content": [{"type":"server_tool_use","name":"bash_code_execution","input":{}}]}`, "code_execution", "bash_code_execution", Response},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			body := []byte(tc.payload)
+			policy := Policy{
+				AllowNames: []string{tc.identity}, AllowTypes: []string{tc.identity},
+				Rules: []Rule{{ID: "content.identifier", Pattern: "^" + tc.identity + "$", Action: Block}},
+			}
+			out, events, err := tc.filter(body, policy)
+			if err != nil || len(events) != 0 || !bytes.Equal(out, body) {
+				t.Errorf("canonical spelling absent from payload = %s, %v, %v", out, events, err)
+			}
+
+			out, events, err = tc.filter(body, policy, Policy{DenyTypes: []string{tc.identity}})
+			want := Event{Rule: "tool.deny_type", Tool: tc.identity, Outcome: "blocked"}
+			if err != ErrBlocked || out != nil || len(events) != 1 || events[0] != want {
+				t.Errorf("canonical tool type denied = %s, %v, %v; want %v", out, events, err, want)
+			}
+
+			policy.Rules[0].Pattern = "^" + tc.raw + "$"
+			policy.Rules[0].Action = Mask
+			out, events, err = tc.filter(body, policy)
+			want = Event{Rule: "content.identifier", Outcome: "blocked"}
+			if err != ErrBlocked || out != nil || len(events) != 1 || events[0] != want {
+				t.Errorf("received identifier protected from masking = %s, %v, %v; want %v", out, events, err, want)
+			}
+		})
+	}
+}
