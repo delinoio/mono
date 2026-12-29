@@ -302,7 +302,7 @@ func TestRunClosesConnectionsOnAcceptError(t *testing.T) {
 // signal that overlaps a terminal accept error keeps the grace for the open
 // requests, and that Run still returns the accept error.
 func TestRunDrainsOnAcceptErrorWithCanceledContext(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the forced case replaces the package-level variable
+	// Not parallel: both cases replace the package-level variable
 	// shutdownGrace that other tests read.
 	for _, forced := range []bool{false, true} {
 		name := "within_grace"
@@ -312,6 +312,11 @@ func TestRunDrainsOnAcceptErrorWithCanceledContext(t *testing.T) { //nolint:para
 		t.Run(name, func(t *testing.T) {
 			if forced {
 				setShutdownGrace(t, 250*time.Millisecond)
+			} else {
+				// The held write publishes inside the grace. A slow disk can
+				// need longer than the production grace of 5 seconds, so the
+				// grace here is longer than the deadline of the stream.
+				setShutdownGrace(t, 30*time.Second)
 			}
 			var listener *failingListener
 			rig := startShutdownRigWith(t, func(l net.Listener) net.Listener {
@@ -594,7 +599,9 @@ func holdWriteRename(t *testing.T, rig *shutdownRig) *writeRenameGate {
 
 func openWriteStream(t *testing.T, rig *shutdownRig) (*stream, context.Context) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// The deadline only stops a hung test. It covers the whole write, which
+	// syncs files, and a slow CI disk has needed more than 5 seconds.
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
 	return &stream{t: t, s: rig.client.Serve(ctx)}, ctx
 }
