@@ -313,6 +313,10 @@ func (t *Transfer) Import(ctx context.Context, snapshotID string, parts []*ownsa
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return localFSError(err)
 	}
+	return t.importArchive(ctx, snapshotID, contentDir, tmp, fsutil.ReadTarContext)
+}
+
+func (t *Transfer) importArchive(ctx context.Context, snapshotID, contentDir string, archive io.Reader, extract func(context.Context, io.Reader, string) error) error {
 	staging := contentDir + ".importing"
 	if err := fsutil.RemoveAll(staging); err != nil {
 		return fmt.Errorf("snapxfer: remove stale import staging: %w", localFSError(err))
@@ -328,8 +332,8 @@ func (t *Transfer) Import(ctx context.Context, snapshotID string, parts []*ownsa
 	if err := fsutil.MkdirAllWithOwnerAccess(staging, 0o700); err != nil {
 		return localFSError(err)
 	}
-	if err := fsutil.ReadTarContext(ctx, tmp, staging); err != nil {
-		if isFilesystemError(err) {
+	if err := extract(ctx, archive, staging); err != nil {
+		if errors.Is(err, fsutil.ErrTarRootPanic) || isFilesystemError(err) {
 			err = localFSError(err)
 		}
 		return fmt.Errorf("snapxfer: extract snapshot: %w", err)

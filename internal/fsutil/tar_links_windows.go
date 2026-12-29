@@ -9,7 +9,9 @@ import (
 	"syscall"
 )
 
-func repairTarDirectoryLink(root *os.Root, name string) error {
+func repairTarDirectoryLink(root *os.Root, name string) (err error) {
+	defer recoverTarRootPanic(&err)
+
 	// Lstat must inspect the link itself even if its header ended in a slash.
 	name = strings.TrimRight(name, `/\`)
 	info, err := root.Lstat(name)
