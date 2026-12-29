@@ -2393,7 +2393,14 @@ type faultySandboxes struct {
 }
 
 func (f *faultySandboxes) Guest(id string) (*guestclient.Client, bool) {
-	real, ok := f.Manager.Guest(id)
+	return f.wrapGuest(f.Manager.Guest(id))
+}
+
+func (f *faultySandboxes) GuestForExecStart(id string, markStarted func()) (*guestclient.Client, bool) {
+	return f.wrapGuest(f.Manager.GuestForExecStart(id, markStarted))
+}
+
+func (f *faultySandboxes) wrapGuest(real *guestclient.Client, ok bool) (*guestclient.Client, bool) {
 	if !ok {
 		return nil, false
 	}

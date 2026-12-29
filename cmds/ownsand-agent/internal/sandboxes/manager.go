@@ -480,12 +480,19 @@ func (m *Manager) State(id string) (ownsandv1.SandboxState, bool) {
 func (m *Manager) WithRunning(id string, fn func()) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	sb, ok := m.sandboxes[id]
-	if !ok || sb.ending || sb.vm == nil || sb.savingState || sb.snapshotPausedVM != nil || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+	if m.runningSandboxLocked(id) == nil {
 		return false
 	}
 	fn()
 	return true
+}
+
+func (m *Manager) runningSandboxLocked(id string) *sandbox {
+	sb := m.sandboxes[id]
+	if sb == nil || sb.ending || sb.vm == nil || sb.savingState || sb.snapshotPausedVM != nil || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		return nil
+	}
+	return sb
 }
 
 // Guest returns the guest helper client of a sandbox with a VM.
@@ -499,9 +506,32 @@ func (m *Manager) Guest(id string) (*guestclient.Client, bool) {
 	return sb.guest, true
 }
 
+// GuestForExecStart checks deadlines and returns the guest for a start request.
+// On the first attempt, markStarted records the start in the exec tracker and
+// the manager renews the idle deadline, both under the same lock as Tick.
+// Retries pass a nil markStarted and still check whether they can start.
+func (m *Manager) GuestForExecStart(id string, markStarted func()) (*guestclient.Client, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sb := m.runningSandboxLocked(id)
+	if m.closed || m.removing || sb == nil || sb.guest == nil || vmExited(sb.vm) {
+		return nil, false
+	}
+	now := m.now()
+	if deadlinePassed(sb.rec.MaxDeadline, now) ||
+		(deadlinePassed(sb.rec.IdleDeadline, now) && (m.execs == nil || !m.execs.HasRunningExec(id))) {
+		return nil, false
+	}
+	if markStarted != nil {
+		markStarted()
+		sb.rec.IdleDeadline = now.Add(sb.rec.IdleTTL)
+		sb.idleDirty = true
+	}
+	return sb.guest, true
+}
+
 // Touch moves the idle deadline of a running sandbox with a VM to now plus
-// its idle TTL. Exec start, exec end and resume use it. A VM that signaled its
-// exit no longer renews the deadline.
+// its idle TTL. A VM that signaled its exit no longer renews the deadline.
 func (m *Manager) Touch(id string) {
 	m.touch(id, false)
 }

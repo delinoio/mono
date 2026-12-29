@@ -14,6 +14,7 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
 	"github.com/delinoio/mono/cmds/ownsand-guest/execlog"
 	"github.com/delinoio/mono/go/ownsand/datapath"
 	"github.com/delinoio/mono/go/ownsand/relaybinding"
@@ -231,7 +232,6 @@ func (h *handler) exec(ctx context.Context, req *ownsandv1.ExecRequest) (Outcome
 			defer d.wg.Done()
 			defer op.cancel()
 			d.logger.Info("exec accepted", "exec_id", req.GetExecId(), "sandbox_id", req.GetSandboxId())
-			d.sb.Touch(req.GetSandboxId())
 			d.forwardExec(op.ctx, op, req)
 		}()
 	} else {
@@ -441,7 +441,7 @@ func (h *handler) streamExec(ctx context.Context, op *execOp, stdoutOff, stderrO
 // for every repeated request inside the window.
 func (d *Dispatcher) forwardExec(ctx context.Context, op *execOp, req *ownsandv1.ExecRequest) {
 	logger := d.logger.With("exec_id", req.GetExecId(), "sandbox_id", op.sandboxID)
-	firstAttempt := d.now()
+	var firstAttempt time.Time
 	for attempt := 0; ; attempt++ {
 		if op.log.Final() != nil || ctx.Err() != nil {
 			return
@@ -452,7 +452,21 @@ func (d *Dispatcher) forwardExec(ctx context.Context, op *execOp, req *ownsandv1
 				return
 			case <-time.After(time.Second):
 			}
-			if !op.guestRegistered.Load() && d.now().Sub(firstAttempt) >= execStartRetryWindow {
+		}
+		registered := op.guestRegistered.Load()
+		var guest *guestclient.Client
+		var ok bool
+		if registered {
+			guest, ok = d.sb.Guest(op.sandboxID)
+		} else {
+			var markStarted func()
+			if firstAttempt.IsZero() {
+				markStarted = func() { op.forwarding.Store(true) }
+			}
+			guest, ok = d.sb.GuestForExecStart(op.sandboxID, markStarted)
+			if ok && firstAttempt.IsZero() {
+				firstAttempt = d.now()
+			} else if ok && d.now().Sub(firstAttempt) >= execStartRetryWindow {
 				logger.Warn("guest never showed the exec; ending it instead of sending the start request after the helper may have forgotten it", "attempt", attempt, "window", execStartRetryWindow)
 				d.sb.Touch(op.sandboxID)
 				op.log.Finish(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Failed{Failed: &ownsandv1.ExecFailed{
@@ -462,11 +476,9 @@ func (d *Dispatcher) forwardExec(ctx context.Context, op *execOp, req *ownsandv1
 				return
 			}
 		}
-		guest, ok := d.sb.Guest(op.sandboxID)
 		if !ok {
 			continue
 		}
-		registered := op.guestRegistered.Load()
 		var first *ownsandv1.DataFrame
 		if !registered {
 			first = datapath.MustNewFrame(guestStreamID, op.sandboxID, req)

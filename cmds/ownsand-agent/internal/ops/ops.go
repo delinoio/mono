@@ -63,6 +63,10 @@ type Sandboxes interface {
 	State(sandboxID string) (ownsandv1.SandboxState, bool)
 	// Guest returns the guest helper client of a running or paused sandbox.
 	Guest(sandboxID string) (*guestclient.Client, bool)
+	// GuestForExecStart authorizes a guest start against the current sandbox
+	// state and deadlines. On the first attempt it calls markStarted and
+	// renews the idle deadline together under the sandbox manager's lock.
+	GuestForExecStart(sandboxID string, markStarted func()) (*guestclient.Client, bool)
 	// Touch records sandbox activity, which restarts the idle clock.
 	Touch(sandboxID string)
 	// TouchFile records file operation activity. Unlike Touch, it does not
@@ -134,6 +138,9 @@ type execOp struct {
 	// evictedAt is set under d.mu while a save has reserved this ended
 	// exec's slot. Its result stays available until that save succeeds.
 	evictedAt time.Time
+	// forwarding is set when the sandbox manager allows the first guest
+	// start attempt. An exec waiting to save or to start cannot renew idle TTL.
+	forwarding atomic.Bool
 	// guestRegistered is set when a guest stream delivered an exec event of
 	// this exec, which shows that the guest helper registered it. Until then
 	// the forwarding sends the start request again after a failed attempt.
@@ -456,13 +463,13 @@ func (d *Dispatcher) Close() {
 	d.wg.Wait()
 }
 
-// HasRunningExec reports whether an exec of the sandbox has not ended; a
-// running exec keeps the sandbox active.
+// HasRunningExec reports whether a guest start was authorized for an exec
+// that has not ended. Such an exec keeps the sandbox active.
 func (d *Dispatcher) HasRunningExec(sandboxID string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, e := range d.execs {
-		if e.sandboxID == sandboxID && e.log.Final() == nil {
+		if e.sandboxID == sandboxID && e.forwarding.Load() && e.log.Final() == nil {
 			return true
 		}
 	}

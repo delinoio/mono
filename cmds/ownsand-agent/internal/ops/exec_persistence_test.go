@@ -175,6 +175,102 @@ func TestPendingAttachUsesSandboxStateAfterSave(t *testing.T) {
 	requireCleanExit(t, original.frames)
 }
 
+func TestPendingExecDoesNotRenewIdleTTL(t *testing.T) {
+	base := time.Now()
+	mgrClock := &clock{frozen: base}
+	e := newEnvWith(t, envOptions{createTime: base, idleTTL: time.Minute, managerNow: mgrClock.Now})
+	blocked, openGate, _ := blockNextExecSave(t, e.d)
+	ctx, cancel := context.WithTimeout(t.Context(), waitBound)
+	defer cancel()
+	marker := filepath.Join(t.TempDir(), "starts")
+	req := e.execReq("/bin/sh", "-c", `printf x >> "$1"`, "exec", marker)
+	done, response := startExecRecordRequest(ctx, e, req)
+	waitForExecRecordSignal(t, ctx, blocked, "pending exec save")
+	deadline := e.m.StateEntry(e.sandbox).GetIdleDeadline().AsTime()
+
+	mgrClock.Advance(2 * time.Minute)
+	e.m.Tick(ctx, false)
+	if e.d.HasRunningExec(e.sandbox) {
+		t.Error("pending exec counted as running during the save")
+	}
+	if entry := e.m.StateEntry(e.sandbox); entry.GetIdleDeadline().AsTime().After(deadline) {
+		t.Fatalf("tick moved the idle deadline to %v while the save was blocked", entry.GetIdleDeadline().AsTime())
+	}
+	if !waitUntil(waitBound, func() bool {
+		return e.m.StateEntry(e.sandbox).GetState() == ownsandv1.SandboxState_SANDBOX_STATE_DELETED
+	}) {
+		t.Fatal("idle expiry did not finish while the save was blocked")
+	}
+
+	openGate()
+	if out := waitForExecRecordOutcome(t, ctx, done); !out.Finished {
+		t.Fatalf("exec of an expired sandbox: %+v", out)
+	}
+	if ended := last(response.frames).GetExecEvent().GetSandboxEnded(); ended.GetReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
+		t.Fatalf("want idle expiry result, got %v", response.frames)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("command started after idle expiry: %v", err)
+	}
+}
+
+func TestExecSavedAfterDeadlineCannotStartBeforeTick(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		idle    time.Duration
+		advance time.Duration
+		reason  ownsandv1.SandboxEndReason
+	}{
+		{"idle", time.Minute, time.Minute, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED},
+		{"maximum", time.Hour, time.Hour, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := time.Now()
+			mgrClock := &clock{frozen: base}
+			var guests *execSaveGuestObserver
+			e := newEnvWith(t, envOptions{
+				createTime: base, idleTTL: tc.idle, managerNow: mgrClock.Now,
+				wrap: func(m *sandboxes.Manager) ops.Sandboxes {
+					guests = &execSaveGuestObserver{Manager: m}
+					return guests
+				},
+			})
+			blocked, openGate, _ := blockNextExecSave(t, e.d)
+			ctx, cancel := context.WithTimeout(t.Context(), waitBound)
+			defer cancel()
+			req := e.execReq("/bin/true")
+			done, response := startExecRecordRequest(ctx, e, req)
+			waitForExecRecordSignal(t, ctx, blocked, "pending exec save")
+			if tc.reason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED {
+				// Keep the idle deadline ahead of the maximum deadline.
+				mgrClock.Advance(time.Minute)
+				e.m.Touch(e.sandbox)
+				mgrClock.Advance(tc.advance - time.Minute)
+			} else {
+				mgrClock.Advance(tc.advance)
+			}
+			openGate()
+			if !waitUntil(waitBound, func() bool { return guests.calls.Load() > 0 }) {
+				t.Fatal("forwarding did not check the guest after the save")
+			}
+			if got := guests.granted.Load(); got != 0 {
+				t.Fatalf("guest lookups granted after expiry = %d, want 0", got)
+			}
+			if e.d.HasRunningExec(e.sandbox) {
+				t.Fatal("an exec denied at the deadline counts as running")
+			}
+
+			e.m.Tick(ctx, false)
+			if out := waitForExecRecordOutcome(t, ctx, done); !out.Finished {
+				t.Fatalf("exec of an expired sandbox: %+v", out)
+			}
+			if ended := last(response.frames).GetExecEvent().GetSandboxEnded(); ended.GetReason() != tc.reason {
+				t.Fatalf("want %v, got %v", tc.reason, response.frames)
+			}
+		})
+	}
+}
+
 func TestExecSaveFailureSharesResultAndReleasesReservedSlot(t *testing.T) {
 	e := newEnvWith(t, envOptions{maxHeldExecs: 1})
 	kept := e.execReq("/bin/true")
@@ -377,12 +473,24 @@ func TestSandboxEndWhileExecRecordIsPending(t *testing.T) {
 
 type execSaveGuestObserver struct {
 	*sandboxes.Manager
-	calls atomic.Int32
+	calls   atomic.Int32
+	granted atomic.Int32
 }
 
 func (s *execSaveGuestObserver) Guest(id string) (*guestclient.Client, bool) {
+	return s.observeGuest(s.Manager.Guest(id))
+}
+
+func (s *execSaveGuestObserver) GuestForExecStart(id string, markStarted func()) (*guestclient.Client, bool) {
+	return s.observeGuest(s.Manager.GuestForExecStart(id, markStarted))
+}
+
+func (s *execSaveGuestObserver) observeGuest(guest *guestclient.Client, ok bool) (*guestclient.Client, bool) {
+	if ok {
+		s.granted.Add(1)
+	}
 	s.calls.Add(1)
-	return s.Manager.Guest(id)
+	return guest, ok
 }
 
 func newExecSaveEnv(t *testing.T) (*env, *execSaveGuestObserver) {
