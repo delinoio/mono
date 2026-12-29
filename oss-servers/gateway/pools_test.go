@@ -899,16 +899,20 @@ func TestSessionKeepsAHigherTierBehindALimit(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		limits  ledger.Limits
+		direct  bool
 		running bool
 		later   time.Duration
 		returns bool
 	}{
-		"no limit":    {limits: ledger.Limits{}, returns: true},
-		"budget":      {limits: ledger.Limits{Budget: 1}},
-		"RPM":         {limits: ledger.Limits{RPM: 1}, running: true},
-		"next minute": {limits: ledger.Limits{RPM: 1}, running: true, later: time.Minute, returns: true},
-		"full slots":  {limits: ledger.Limits{Concurrency: 1}, running: true},
-		"free slot":   {limits: ledger.Limits{Concurrency: 1}, returns: true},
+		"no limit":           {returns: true},
+		"budget":             {limits: ledger.Limits{Budget: 1}},
+		"RPM":                {limits: ledger.Limits{RPM: 1}, running: true},
+		"next minute":        {limits: ledger.Limits{RPM: 1}, running: true, later: time.Minute, returns: true},
+		"full slots":         {limits: ledger.Limits{Concurrency: 1}, running: true},
+		"free slot":          {limits: ledger.Limits{Concurrency: 1}, returns: true},
+		"direct route":       {direct: true, returns: true},
+		"direct with budget": {direct: true, limits: ledger.Limits{Budget: 1}},
+		"direct full slots":  {direct: true, limits: ledger.Limits{Concurrency: 1}, running: true},
 	} {
 		p := newPeople(t)
 		p.must(p.alice, "provider.set", provider{Name: "plan", BaseURL: planBase, RequiresKey: true, Operations: []string{chatOp}, Limits: tc.limits})
@@ -916,7 +920,12 @@ func TestSessionKeepsAHigherTierBehindALimit(t *testing.T) {
 		p.paid(p.alice, "paid-1")
 		p.paid(p.alice, "paid-2")
 		p.must(p.alice, "pool.set", pool{Name: "mine", Strategy: ordered, Members: []poolMember{{Key: "a"}, {Key: "paid-1", Tier: 1}, {Key: "paid-2", Tier: 1}}, Models: map[string][]string{"m": {"m", "vendor/m"}}})
-		p.alias(route{Pool: "mine", Model: "m"})
+		pooled := route{Pool: "mine", Model: "m"}
+		if tc.direct {
+			p.alias(route{Provider: "plan", Key: "a", Model: "m"}, pooled)
+		} else {
+			p.alias(pooled)
+		}
 		key := p.issue(p.alice, "")
 		admit := func(session string) string {
 			t.Helper()
@@ -949,6 +958,50 @@ func TestSessionKeepsAHigherTierBehindALimit(t *testing.T) {
 		if got := admit("s"); got != want {
 			t.Errorf("%s: the session moved to %s, want %s", name, got, want)
 		}
+	}
+}
+
+func TestSessionReleasesHigherTiersAcrossSharedPools(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	p.must(p.alice, "provider.set", provider{Name: "plan", BaseURL: planBase, RequiresKey: true, Operations: []string{chatOp}, Limits: ledger.Limits{Budget: 1000}})
+	p.account(p.alice, "a")
+	models := map[string][]string{"m": {"m", "vendor/m"}}
+	p.paid(p.alice, "paid-1")
+	p.paid(p.alice, "paid-2")
+	p.must(p.alice, "pool.set", pool{Name: "first", Strategy: ordered, Members: []poolMember{{Key: "a"}, {Key: "paid-1", Tier: 1}}, Models: models})
+	p.must(p.alice, "pool.set", pool{Name: "second", Strategy: ordered, Members: []poolMember{{Key: "a"}, {Key: "paid-2", Tier: 1}}, Models: models})
+	key := p.issue(p.alice, "").Token
+	first, second := route{Pool: "first", Model: "m"}, route{Pool: "second", Model: "m"}
+	direct := route{Provider: "plan", Key: "a", Model: "m"}
+	// A cheaper direct route can replace the shared account from both pools.
+	expensive := metering.Price{InputUSD: "1", OutputUSD: "1"}
+	expensiveFirst, expensiveSecond := first, second
+	expensiveFirst.Price, expensiveSecond.Price = expensive, expensive
+	for _, tc := range []struct {
+		name   string
+		routes []route
+		want   []string
+	}{
+		{"shared pool account", []route{first, second}, []string{"a", "paid-1", "paid-2"}},
+		{"direct route replaces pool account", []route{expensiveFirst, expensiveSecond, direct}, []string{"paid-1", "paid-2", "a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p.alias(tc.routes...)
+			for _, paid := range []string{"paid-1", "paid-2"} {
+				session := tc.name + "/" + paid
+				headers := http.Header{"X-Delino-Gateway-Session": {session}}
+				d, err := p.planToken(key, chatOp, headers)
+				if err != nil || !slices.Equal(names(d), tc.want) {
+					t.Fatalf("without affinity: %v, routes %v, want %v", err, names(d), tc.want)
+				}
+				p.s.Routing.Success(d.Request, d.Plan.Routes[slices.Index(names(d), paid)], p.now)
+				d, err = p.planToken(key, chatOp, headers)
+				if err != nil || d.Plan.Affinity || !slices.Equal(names(d), tc.want) {
+					t.Errorf("session on %s: %v, affinity %v, routes %v, want %v", paid, err, d.Plan.Affinity, names(d), tc.want)
+				}
+			}
+		})
 	}
 }
 

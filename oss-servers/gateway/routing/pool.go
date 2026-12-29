@@ -20,6 +20,17 @@ type Pooled struct {
 	Order int `json:"-"`
 }
 
+type poolMembership struct{ slot, tier int }
+
+// IncludePoolMemberships lets this candidate serve the pool tiers of a
+// duplicate route. The retained route keeps its own position in the alias.
+func (c *Candidate) IncludePoolMemberships(other Candidate) {
+	if other.Pool != "" {
+		c.mergedPoolMemberships = append(c.mergedPoolMemberships, poolMembership{slot: other.Slot, tier: other.Tier})
+	}
+	c.mergedPoolMemberships = append(c.mergedPoolMemberships, other.mergedPoolMemberships...)
+}
+
 // home is the scope of the shared state of a credential. A key that works at
 // two endpoints of one vendor has one quota and one cooldown.
 func (c Candidate) home() string { return cmp.Or(c.Home, c.Provider) }
@@ -48,9 +59,20 @@ func (p Pooled) compare(other Pooled) int {
 // the first one that a lower tier can take ends the affinity.
 func releaseHigherTiers(options []rank) {
 	lowest := map[int]int{}
+	include := func(slot, tier int) {
+		if current, seen := lowest[slot]; !seen || tier < current {
+			lowest[slot] = tier
+		}
+	}
 	for _, o := range options {
-		if tier, seen := lowest[o.c.Slot]; o.c.Pool != "" && !o.c.Refused && (!seen || o.c.Tier < tier) {
-			lowest[o.c.Slot] = o.c.Tier
+		if o.c.Refused {
+			continue
+		}
+		if o.c.Pool != "" {
+			include(o.c.Slot, o.c.Tier)
+		}
+		for _, membership := range o.c.mergedPoolMemberships {
+			include(membership.slot, membership.tier)
 		}
 	}
 	for i, o := range options {
