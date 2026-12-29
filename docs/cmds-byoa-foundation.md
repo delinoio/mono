@@ -112,7 +112,7 @@ The ACP driver and [SandCrew bridge](cmds-sandcrew-bridge-foundation.md) use the
 
 ## Security
 
-- The arguments of `serve` are the policy. `serve` resolves symbolic links in each `--allow-dir` path. It resolves the requested working directory only when the [protocol's directory checks](protos-byoa-contract.md#runs) permit it. The resolved working directory must be in a resolved permitted tree. `serve` gives the resolved path to the agent.
+- The arguments of `serve` are the policy. `serve` resolves symbolic links in each `--allow-dir` path. It resolves the requested working directory only when the [protocol's directory checks](protos-byoa-contract.md#runs) permit it. The resolved working directory must be in a resolved permitted tree. On Windows, `serve` checks the final paths reported by the filesystem so that it follows junctions and compares the names of resolved path components exactly. The agent receives the resolved working directory. On Windows, when the final path has a drive letter, the agent receives that final path. When the final path is a network share, the agent receives the path from symbolic link resolution, which preserves a mapped drive letter.
 - A session ID and a model name must match a fixed character set and cannot start with `-`, because they become arguments of an agent. A session ID has at most 1 KiB, the limit of a [reported session ID](protos-byoa-contract.md#framing), so `start_run.session_id` and `run --session` accept each ID that `byoa` reports with these characters. A model name has at most 256 characters.
 - The stderr of an agent is discarded, because it can hold prompts and paths.
 - Error messages never hold text from an agent.
