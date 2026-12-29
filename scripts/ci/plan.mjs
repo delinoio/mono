@@ -101,8 +101,10 @@ const fixtureTestInputs = new Map([
   [".github/workflows/ci-rust.yml", [plannerTest]],
   // The schemas that the SandFlow worker compiles.
   ["servers/sandflow-api/worker/build.rs", [plannerTest]],
-  // The modules that the Gateway dependency test imports.
+  // The modules that the Gateway dependency test imports, directly and through
+  // the repository rules.
   ["oss-servers/gateway/packaging/dependencies.test.mjs", [plannerTest]],
+  ["scripts/ci/repository-rules.mjs", [plannerTest]],
   [
     "apps/delidev/src-tauri/tauri.conf.json",
     [
