@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -162,8 +163,8 @@ func parse(args []string) (options, error) {
 func main() {
 	o, err := parse(os.Args[1:])
 	ctx := context.Background()
+	var stop context.CancelFunc
 	if len(o.args) > 0 && slices.Contains([]string{"serve", "account", "mcp"}, o.args[0]) {
-		var stop context.CancelFunc
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
 	}
@@ -194,6 +195,18 @@ func main() {
 			fmt.Fprint(os.Stderr, "\x1b[31mError\x1b[0m ")
 		}
 		slog.New(handler).Error(message, attrs...)
+		var interrupted *login.RefreshInterrupted
+		if errors.As(err, &interrupted) {
+			if stop != nil {
+				stop()
+			}
+			sig := interrupted.Signal
+			if self, err := os.FindProcess(os.Getpid()); err == nil && !signal.Ignored(sig) && self.Signal(sig) == nil {
+				// The kernel can deliver a self-signal after Signal returns.
+				// Bound the wait in case the signal cannot terminate this process.
+				time.Sleep(time.Second)
+			}
+		}
 		os.Exit(1)
 	}
 }

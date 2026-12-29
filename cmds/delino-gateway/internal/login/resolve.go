@@ -31,6 +31,16 @@ const (
 
 var errCloudSignIn = errors.New("the saved Cloud login cannot be renewed. Run delino-gateway cloud login --save")
 
+// RefreshInterrupted reports the signal received while finishing a refresh.
+// The CLI can restore signal termination after it reports the cancellation.
+type RefreshInterrupted struct {
+	Signal os.Signal
+}
+
+func (e *RefreshInterrupted) Error() string { return context.Canceled.Error() }
+
+func (e *RefreshInterrupted) Unwrap() error { return context.Canceled }
+
 // Source tells where the token of a connection comes from.
 type Source string
 
@@ -227,8 +237,8 @@ func (s *Store) refresh(ctx context.Context, l Login) (updated record, resolved 
 	defer func() {
 		signal.Stop(interrupt)
 		select {
-		case <-interrupt:
-			updated, resolved, refreshErr = record{}, savedSecret{}, context.Canceled
+		case sig := <-interrupt:
+			updated, resolved, refreshErr = record{}, savedSecret{}, &RefreshInterrupted{Signal: sig}
 		default:
 		}
 	}()
