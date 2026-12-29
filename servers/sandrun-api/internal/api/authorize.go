@@ -197,16 +197,23 @@ func (s *Service) AllowOwnSandLinkValidation(ctx context.Context, userID string)
 // its result. An ended membership gets not_found. A role that the matrix does
 // not allow gets permission_denied. Both denials roll back the transaction.
 func (s *Service) RecheckMembershipLocked(ctx context.Context, tx pgx.Tx, c Caller, action authz.Action) error {
-	var role int16
+	_, err := s.RecheckMembershipRoleLocked(ctx, tx, c, action)
+	return err
+}
+
+// RecheckMembershipRoleLocked performs the same check and returns the locked
+// local role for authorization decisions that also depend on the target.
+func (s *Service) RecheckMembershipRoleLocked(ctx context.Context, tx pgx.Tx, c Caller, action authz.Action) (sandrunv1.Role, error) {
+	var role sandrunv1.Role
 	err := tx.QueryRow(ctx, "SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2 AND membership_id=$3 FOR SHARE", c.OrganizationID, c.UserID, c.MembershipID).Scan(&role)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound("organization")
+		return sandrunv1.Role_ROLE_UNSPECIFIED, ErrNotFound("organization")
 	}
 	if err != nil {
-		return err
+		return sandrunv1.Role_ROLE_UNSPECIFIED, err
 	}
-	if !authz.RoleAllowed(sandrunv1.Role(role), action) {
-		return ErrPermission("the caller's role does not allow this action")
+	if !authz.RoleAllowed(role, action) {
+		return sandrunv1.Role_ROLE_UNSPECIFIED, ErrPermission("the caller's role does not allow this action")
 	}
-	return nil
+	return role, nil
 }

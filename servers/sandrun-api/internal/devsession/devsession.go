@@ -586,12 +586,19 @@ func (h *Handler) DeleteDevSession(ctx context.Context, req *connect.Request[san
 			if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
 				return err
 			}
+			role, err := s.RecheckMembershipRoleLocked(ctx, tx, c, authz.ActionDeleteDevSession)
+			if err != nil {
+				return err
+			}
 			sess, err := h.load(ctx, tx, c, req.Msg.GetDevSessionId())
 			if err != nil {
 				return err
 			}
 			sessionID = sess.req.ID
-			if !authz.CanDeleteDevSession(c.Role, c.UserID, sess.req.OwnerUserID) {
+			// In shared mode the Accounts grant can limit the caller to a
+			// member even when the locked projection stores an admin role.
+			if !authz.CanDeleteDevSession(role, c.UserID, sess.req.OwnerUserID) ||
+				(s.Directory != nil && !authz.CanDeleteDevSession(c.Role, c.UserID, sess.req.OwnerUserID)) {
 				return api.ErrPermission("a member can delete only their own dev sessions")
 			}
 			cur, runnerLocked, err := h.lockSessionForEnd(ctx, tx, c.OrganizationID, sessionID)

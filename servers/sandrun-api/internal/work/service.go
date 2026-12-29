@@ -388,6 +388,9 @@ func (h *Handler) CancelRequest(ctx context.Context, req *connect.Request[sandru
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
 			return err
 		}
+		if err := s.RecheckMembershipLocked(ctx, tx, c, authz.ActionCancelRequest); err != nil {
+			return err
+		}
 		if err := h.requireDirectRequest(ctx, tx, id); err != nil {
 			return err
 		}
@@ -509,6 +512,9 @@ func (h *Handler) DeleteRunner(ctx context.Context, req *connect.Request[sandrun
 			return err
 		}
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
+			return err
+		}
+		if err := s.RecheckMembershipLocked(ctx, tx, c, authz.ActionDeleteRunner); err != nil {
 			return err
 		}
 		if cur, err = e.GetRunner(ctx, tx, c.OrganizationID, id); err != nil {
