@@ -448,12 +448,15 @@ type Removal struct {
 	Revoked bool
 	// RefreshBlocked means the saved refresh token's destination could not be verified.
 	RefreshBlocked bool
+	// CleanupOnly means there was only an abandoned write to clean up.
+	CleanupOnly bool
 	// KeychainCleanupFailed means deletion of an abandoned write was unconfirmed.
 	KeychainCleanupFailed bool
 }
 
-// Remove revokes a saved login and then deletes it. An empty URL selects the
-// default server. The lock stays held, so no refresh can restore the login.
+// Remove revokes and deletes a saved login and cleans up abandoned writes. An
+// empty URL selects the default server. The lock stays held, so no refresh can
+// restore the login.
 func (s *Store) Remove(ctx context.Context, kind Kind, url string, revoke func(context.Context, Login, Secret) error) (Removal, error) {
 	if _, err := os.Stat(s.Path()); errors.Is(err, os.ErrNotExist) && !s.replacing(err) {
 		return Removal{}, ErrNotSaved
@@ -469,7 +472,12 @@ func (s *Store) Remove(ctx context.Context, kind Kind, url string, revoke func(c
 	}
 	r, err := x.find(kind, url)
 	if err != nil {
-		return Removal{}, err
+		target := x.loginTarget(kind, url)
+		if len(x.PendingKeychainWrites[target.key()]) == 0 {
+			return Removal{}, err
+		}
+		removed := Removal{Login: target, CleanupOnly: true, KeychainCleanupFailed: x.removePendingKeychainWrites(target)}
+		return removed, s.write(x)
 	}
 	removed := Removal{Login: r.Login}
 	if secret, err := r.secret(); err == nil {
@@ -483,17 +491,23 @@ func (s *Store) Remove(ctx context.Context, kind Kind, url string, revoke func(c
 	if r.secretStorage() == Keychain && deleteKeychain(r.account()) != nil {
 		return removed, errors.New("cannot delete the login from the OS keychain. Unlock it and try again")
 	}
-	key := r.key()
-	removed.KeychainCleanupFailed = len(r.cleanupAbandonedKeychain(x.PendingKeychainWrites[key])) != 0
-	delete(x.PendingKeychainWrites, key)
-	delete(x.Logins, key)
+	removed.KeychainCleanupFailed = x.removePendingKeychainWrites(r.Login)
+	delete(x.Logins, r.key())
 	if x.Default == r.URL && kind == Installation {
 		x.Default = ""
 	}
 	return removed, s.write(x)
 }
 
-func (x index) find(kind Kind, url string) (record, error) {
+// removePendingKeychainWrites reports whether any deletion is unconfirmed.
+func (x index) removePendingKeychainWrites(l Login) bool {
+	key := l.key()
+	remaining := l.cleanupAbandonedKeychain(x.PendingKeychainWrites[key])
+	delete(x.PendingKeychainWrites, key)
+	return len(remaining) != 0
+}
+
+func (x index) loginTarget(kind Kind, url string) Login {
 	if url == "" {
 		url = CloudURL
 		if kind == Installation {
@@ -504,6 +518,11 @@ func (x index) find(kind Kind, url string) (record, error) {
 	if kind == Cloud {
 		want.Resource = CloudResource
 	}
+	return want
+}
+
+func (x index) find(kind Kind, url string) (record, error) {
+	want := x.loginTarget(kind, url)
 	r, ok := x.Logins[want.key()]
 	// The key selects the login. Never trust a different server in its value.
 	if !ok || r.key() != want.key() {

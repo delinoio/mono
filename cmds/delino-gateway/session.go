@@ -240,7 +240,7 @@ func (o options) logout(ctx context.Context, out, notice io.Writer) error {
 			return err
 		}
 	}
-	if !removed.Revoked {
+	if !removed.CleanupOnly && !removed.Revoked {
 		text := "The server did not confirm the revocation. The login may stay valid until it expires."
 		switch {
 		case removed.RefreshBlocked:

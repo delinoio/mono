@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -259,6 +260,58 @@ func TestLogoutWarnsWhenAbandonedKeychainCleanupFails(t *testing.T) {
 				t.Fatal("the saved login survived logout")
 			}
 		})
+	}
+}
+
+func TestLogoutWithURLCleansUpPendingOnlyKeychainWrite(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"XDG_CONFIG_HOME", "AppData", "HOME"} {
+		t.Setenv(name, dir)
+	}
+	keyring.MockInit()
+	var requests atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	t.Cleanup(s.Close)
+	store, err := login.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(store.Path()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	installationKey := "installation|" + s.URL + "|"
+	cloudKey := "cloud|" + s.URL + "|" + login.CloudResource
+	// A failed first save leaves the pending generation without a login record.
+	const generation = "dummy-generation"
+	index := fmt.Sprintf(`{"Version":1,"Logins":{},"PendingKeychainWrites":{%q:[%q],%q:[%q]}}`, installationKey, generation, cloudKey, generation)
+	if err := os.WriteFile(store.Path(), []byte(index), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	account := installationKey + "|" + generation
+	if err := keyring.Set("delino-gateway", account, `{"Token":"dgsa_private-pending"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := invoke(t, "", "logout"); !errors.Is(err, login.ErrNotSaved) {
+		t.Fatalf("logout without a default login: %v", err)
+	}
+	if _, notice, err := invoke(t, "", "logout", "--url", s.URL, "--json"); err != nil || notice != "" {
+		t.Fatalf("logout with a pending write gave %q, %v", notice, err)
+	}
+	if _, err := keyring.Get("delino-gateway", account); !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatalf("keychain kept the pending installation write: %v", err)
+	}
+	if _, _, err := invoke(t, "", "logout", "--url", s.URL); !errors.Is(err, login.ErrNotSaved) {
+		t.Fatalf("logout after cleanup: %v", err)
+	}
+	// The Cloud write for the same URL remains separate. Its entry has yet to appear.
+	if _, notice, err := invoke(t, "", "cloud", "logout", "--url", s.URL); err != nil || !strings.Contains(notice, "could not confirm that every previous write was deleted") {
+		t.Fatalf("cloud logout with an unconfirmed write gave %q, %v", notice, err)
+	}
+	if requests.Load() != 0 {
+		t.Fatal("logout contacted the server for a pending-only write")
 	}
 }
 
