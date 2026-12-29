@@ -5507,6 +5507,66 @@ describe("peer-to-peer data path", () => {
           });
         }
 
+        test.each([
+          { cancel: true, outcome: "rejects an aborted read" },
+          { cancel: false, outcome: "drains queued chunks for a live read" },
+        ])("session end $outcome", async ({ cancel }) => {
+          const offsets: bigint[] = [];
+          const { h, rtc } = p2pSetup((frame, peer) => {
+            if (frame.payload.case !== "fileReadRequest") return;
+            const { offset } = frame.payload.value;
+            offsets.push(offset);
+            if (offset === 0n) {
+              readEvent(peer, frame.streamId, {
+                case: "chunk",
+                value: { offset: 0n, data: Uint8Array.of(1) },
+              });
+              readEvent(peer, frame.streamId, {
+                case: "chunk",
+                value: { offset: 1n, data: Uint8Array.of(2) },
+              });
+            } else {
+              readEvent(peer, frame.streamId, {
+                case: "end",
+                value: { sizeBytes: 2n },
+              });
+            }
+          });
+          const controller = new AbortController();
+          const iterator = h.client
+            .sandbox(SANDBOX)
+            .readFile("/file", { signal: controller.signal })
+            [Symbol.asyncIterator]();
+          await expect(h.clock.run(iterator.next())).resolves.toEqual({
+            done: false,
+            value: Uint8Array.of(1),
+          });
+
+          // The second chunk arrives while the iterator is suspended.
+          await h.clock.settle();
+          rtc.peers[0]!.endSession(SessionEndReason.EXPIRED);
+          await h.clock.settle();
+          expect(rtc.closedConnections).toBe(1);
+
+          if (cancel) {
+            const reason = new Error("caller cancelled");
+            controller.abort(reason);
+            await expect(h.clock.run(iterator.next())).rejects.toBe(reason);
+          } else {
+            await expect(h.clock.run(iterator.next())).resolves.toEqual({
+              done: false,
+              value: Uint8Array.of(2),
+            });
+            expect(offsets).toEqual([0n]);
+          }
+          await expect(h.clock.run(iterator.next())).resolves.toEqual({
+            done: true,
+            value: cancel ? undefined : 2n,
+          });
+          expect(offsets).toEqual(cancel ? [0n] : [0n, 2n]);
+          expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+        });
+
         for (const close of ["close", "delete"] as const) {
           for (const queueChunk of [false, true]) {
             test(`read rejects a queued ${queueChunk ? "chunk" : "end"} after ${close}`, async () => {
