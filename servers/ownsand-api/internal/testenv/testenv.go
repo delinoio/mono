@@ -151,7 +151,14 @@ type Option func(*app.Options)
 // no test database is configured.
 func New(t testing.TB, opts ...Option) *Env {
 	t.Helper()
-	return newEnv(t, nil, false, opts...)
+	return newEnv(t, dbtest.New(t), nil, false, opts...)
+}
+
+// NewWithDatabase starts a control plane on a migrated database that the
+// caller opened. The caller owns the database cleanup.
+func NewWithDatabase(t testing.TB, database *db.DB, opts ...Option) *Env {
+	t.Helper()
+	return newEnv(t, database, nil, false, opts...)
 }
 
 // NewWithClock starts a control plane with a clock supplied by the caller.
@@ -159,7 +166,7 @@ func New(t testing.TB, opts ...Option) *Env {
 // A nil clock selects a new clock.
 func NewWithClock(t testing.TB, clock *Clock, opts ...Option) *Env {
 	t.Helper()
-	return newEnv(t, clock, false, opts...)
+	return newEnv(t, dbtest.New(t), clock, false, opts...)
 }
 
 // NewWithoutPeriodicRevocationSweep starts a control plane whose background
@@ -167,16 +174,15 @@ func NewWithClock(t testing.TB, clock *Clock, opts ...Option) *Env {
 // Deferred enqueues retry only on explicit sweeps.
 func NewWithoutPeriodicRevocationSweep(t testing.TB, opts ...Option) *Env {
 	t.Helper()
-	return newEnv(t, nil, true, opts...)
+	return newEnv(t, dbtest.New(t), nil, true, opts...)
 }
 
 type withoutPeriodicRevocationSweep struct{ api.DataPathHooks }
 
 func (withoutPeriodicRevocationSweep) SweepExpired(context.Context) {}
 
-func newEnv(t testing.TB, clock *Clock, skipPeriodicRevocationSweep bool, opts ...Option) *Env {
+func newEnv(t testing.TB, database *db.DB, clock *Clock, skipPeriodicRevocationSweep bool, opts ...Option) *Env {
 	t.Helper()
-	database := dbtest.New(t)
 	if clock == nil {
 		clock = NewClock()
 	}
