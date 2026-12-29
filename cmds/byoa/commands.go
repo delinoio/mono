@@ -440,6 +440,11 @@ func (p *printer) toolCall(call *byoav1.ToolCall) {
 	switch call.GetStatus() {
 	case byoav1.ToolCallStatus_TOOL_CALL_STATUS_IN_PROGRESS:
 		state = "started"
+	case byoav1.ToolCallStatus_TOOL_CALL_STATUS_COMPLETED:
+		if call.GetWorkingDirectory() == "" && !call.GetWorkingDirectoryOutsideRun() {
+			return
+		}
+		state = "completed"
 	case byoav1.ToolCallStatus_TOOL_CALL_STATUS_FAILED:
 		state = "failed"
 	default:
@@ -477,6 +482,8 @@ func (p *printer) toolCall(call *byoav1.ToolCall) {
 	}
 	if state == "failed" {
 		text += " (failed)"
+	} else if state == "completed" {
+		text += " (completed)"
 	}
 	p.note(text)
 }

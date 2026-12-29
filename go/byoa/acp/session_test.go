@@ -95,6 +95,15 @@ func TestExecuteWorkingDirectory(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	for _, invalid := range []string{"file" + string(filepath.Separator) + "..", "file" + string(filepath.Separator) + "."} {
+		call = callSession.merge(toolUpdate{
+			ID: invalid, Kind: "execute",
+			RawInput: json.RawMessage(`{"cwd":` + mustJSON(t, invalid) + `}`),
+		})
+		if !call.GetWorkingDirectoryOutsideRun() {
+			t.Errorf("file intermediate %q was accepted inside the run", invalid)
+		}
+	}
 	call = callSession.merge(toolUpdate{
 		ID: "file", Kind: "execute",
 		RawInput: json.RawMessage(`{"cwd":` + mustJSON(t, file) + `}`),
@@ -154,6 +163,25 @@ func TestWindowsUNCDetectionAcceptsMixedSeparators(t *testing.T) {
 		if !isUNCPath(path) {
 			t.Errorf("did not recognize UNC path %q", path)
 		}
+	}
+}
+
+func TestWindowsRootedPathsAreNotRunRelative(t *testing.T) {
+	if filepath.Separator != '\\' {
+		t.Skip("Windows path semantics")
+	}
+	for _, path := range []string{`\outside`, `/outside`} {
+		if !isWindowsCurrentDriveRootedPath(path) {
+			t.Errorf("did not recognize drive-rooted path %q", path)
+		}
+		got, outside := resolveToolDirectory(`C:\run`, path)
+		if !outside || got != filepath.Clean(path) {
+			t.Errorf("rooted path %q = %q outside=%v", path, got, outside)
+		}
+	}
+	got, outside := resolveToolDirectory(`\\server\share\run`, `child`)
+	if !outside || got != `\\server\share\run\child` {
+		t.Errorf("UNC base child = %q outside=%v", got, outside)
 	}
 }
 

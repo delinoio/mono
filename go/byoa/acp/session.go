@@ -225,6 +225,9 @@ func resolveToolDirectory(runDirectory, value string) (string, bool) {
 	if isUNCPath(value) {
 		return value, true
 	}
+	if isWindowsCurrentDriveRootedPath(value) {
+		return filepath.Clean(value), true
+	}
 	path := value
 	if !filepath.IsAbs(path) {
 		path = strings.TrimRight(runDirectory, string(filepath.Separator)) + string(filepath.Separator) + path
@@ -266,6 +269,11 @@ func isWindowsSeparator(char byte) bool {
 	return char == '\\' || char == '/'
 }
 
+func isWindowsCurrentDriveRootedPath(path string) bool {
+	return filepath.Separator == '\\' && filepath.VolumeName(path) == "" &&
+		len(path) > 0 && isWindowsSeparator(path[0])
+}
+
 func setWorkingDirectory(call *byoav1.ToolCall, path string, outside bool) {
 	call.WorkingDirectoryOutsideRun = outside
 	if len(path) <= 4096 && utf8.ValidString(path) {
@@ -301,7 +309,13 @@ func resolveSymlinksBeforeDotDot(path string) (string, error) {
 			if err != nil {
 				return filepath.Clean(filepath.Join(current, filepath.Join(parts[index:]...))), err
 			}
+			if isWindowsReparsePoint(info) {
+				return filepath.Clean(filepath.Join(current, filepath.Join(parts[index:]...))), os.ErrInvalid
+			}
 			if info.Mode()&os.ModeSymlink == 0 {
+				if index+1 < len(parts) && !info.IsDir() {
+					return filepath.Clean(filepath.Join(current, filepath.Join(parts[index:]...))), os.ErrInvalid
+				}
 				current = candidate
 				continue
 			}
