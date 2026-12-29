@@ -213,6 +213,9 @@ func New(opts Options) (*App, error) {
 
 		AllowTestRuntimePlacement: opts.AllowTestRuntimePlacement,
 	}
+	if opts.DB != nil {
+		svc.InitSandboxOrdering()
+	}
 	control := api.NewControl(svc)
 	control.ExportVerifyTicks = opts.ExportVerifyTicks
 	l := &lease.Lease{DB: opts.DB, InstanceID: opts.InstanceID, Logger: opts.Logger,

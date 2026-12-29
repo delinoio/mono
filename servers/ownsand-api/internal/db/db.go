@@ -44,9 +44,9 @@ var migrationFiles embed.FS
 // that another goose user of the same database cannot block ownsand-api.
 const migrationLockID int64 = 0x6f776e73616e64 // "ownsand"
 
-// The health check period errors are fixed messages, because the parsed
-// duration and the URL that carried it must not reach the logs.
+// These errors omit the connection string and parsed values.
 var (
+	errInvalidDatabaseURL             = errors.New("parse database url: invalid connection string")
 	errInvalidHealthCheckPeriod       = errors.New("DATABASE_URL pool_health_check_period must be greater than zero")
 	errInvalidDirectHealthCheckPeriod = errors.New("DIRECT_DATABASE_URL pool_health_check_period must be greater than zero")
 )
@@ -74,6 +74,10 @@ type DB struct {
 // agent result reconciliation use the pool.
 const minimumPoolConns = 2
 
+// Six shared connections leave three ordering slots. One is reserved for
+// billing, so both caller slots remain available to distinct organizations.
+const minimumDefaultSharedPoolConns = 6
+
 // agentUpdatePoolMaxConns lets two evaluations make progress independently
 // while bounding the extra connections on the request endpoint.
 const agentUpdatePoolMaxConns = 2
@@ -89,7 +93,7 @@ func Open(ctx context.Context, url string) (*DB, error) {
 // directURL is not empty, it opens a second pool on directURL for the work
 // that needs a stable PostgreSQL server session, and url can point to a
 // transaction pooler such as PgBouncer. An empty directURL uses the pool of
-// url for that work too.
+// url for that work too and defaults to at least six connections.
 //
 // A pool_health_check_period in either URL that is zero or negative is
 // rejected before any pool opens, because pgxpool panics in a background
@@ -98,12 +102,22 @@ func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		// The parser error can contain secrets from the connection string.
-		return nil, errors.New("parse database url: invalid connection string")
+		return nil, errInvalidDatabaseURL
 	}
 	var directCfg *pgxpool.Config
 	if directURL != "" {
 		if directCfg, err = pgxpool.ParseConfig(directURL); err != nil {
 			return nil, errors.New("parse direct database url: invalid connection string")
+		}
+	} else if cfg.MaxConns < minimumDefaultSharedPoolConns {
+		// pgxpool consumes pool_max_conns. Use the same pgx parser to
+		// recover whether it was explicit, including in a service file.
+		connCfg, err := pgx.ParseConfig(url)
+		if err != nil {
+			return nil, errInvalidDatabaseURL
+		}
+		if _, explicit := connCfg.RuntimeParams["pool_max_conns"]; !explicit {
+			cfg.MaxConns = minimumDefaultSharedPoolConns
 		}
 	}
 	return openWithPoolConfigs(ctx, cfg, directCfg)

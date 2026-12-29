@@ -242,6 +242,19 @@ func (s *Service) initOrderSlots() {
 	s.orderSlots.init(sandboxOrderSlotLimit(s.DB.SessionPool().Config().MaxConns, s.DB.SeparateSession()))
 }
 
+// InitSandboxOrdering sets up the instance's ordering slots at startup and
+// warns if the configured pool leaves only one caller slot.
+func (s *Service) InitSandboxOrdering() {
+	s.initOrderSlots()
+	if callerSlots := cap(s.orderSlots.callers); callerSlots < 2 {
+		s.Logger.Warn("sandbox_order_organization_isolation_unavailable",
+			slog.String("detail", "The session pool has too few caller slots for isolation of pauses between organizations"),
+			slog.Int("caller_slots", callerSlots),
+			slog.Int("session_pool_max_conns", int(s.DB.SessionPool().Config().MaxConns)),
+			slog.Bool("separate_session_pool", s.DB.SeparateSession()))
+	}
+}
+
 // withSandboxOrderFor takes the lock with pg_try_advisory_lock in a loop. A
 // failed attempt returns its slot and connection before the wait, so a
 // request that waits for a busy sandbox holds no capacity. orgID is empty for
