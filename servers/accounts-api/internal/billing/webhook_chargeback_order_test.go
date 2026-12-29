@@ -204,33 +204,96 @@ func TestCappedRefundDoesNotUseCreditRestoredAfterExpiry(t *testing.T) {
 
 func TestCappedRefundsApplyOldestFirstAfterChargebackShortfalls(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		purchaseLast bool
+		reversalLast bool
+	}{
+		{"purchase first", false, true},
+		{"all adjustments pending", true, false},
+		{"reversal after the pending refunds are drained", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			acct := f.account()
+			wantResult := webhookApplied
+			if tc.purchaseLast {
+				wantResult = webhookPending
+			} else {
+				f.buyRecorded(acct, "txn_buy", 10000)
+			}
+			f.wantResult(f.adjust("dispute_a", polar.AdjustmentChargeback, "approved", "txn_buy", 10000), wantResult)
+			f.clock.Advance(time.Second)
+			f.wantResult(f.adjust("dispute_b", polar.AdjustmentChargeback, "approved", "txn_buy", 6000), wantResult)
+			f.clock.Advance(time.Second)
+			f.wantResult(f.adjust("adj_z_older", polar.AdjustmentRefund, "approved", "txn_buy", 3000), wantResult)
+			f.clock.Advance(time.Second)
+			f.wantResult(f.adjust("adj_a_newer", polar.AdjustmentRefund, "approved", "txn_buy", 3000), wantResult)
+			f.clock.Advance(time.Second)
+			if !tc.reversalLast {
+				f.wantResult(f.adjust("dispute_a", polar.AdjustmentChargebackReverse, "approved", "txn_buy", 10000), webhookPending)
+			}
+			if tc.purchaseLast {
+				f.buyRecorded(acct, "txn_buy", 10000)
+			}
+			if tc.reversalLast {
+				f.clock.Advance(time.Second)
+				f.wantResult(f.adjust("dispute_a", polar.AdjustmentChargebackReverse, "approved", "txn_buy", 10000), webhookApplied)
+			}
+			for _, adj := range []struct {
+				id     string
+				amount int64
+			}{
+				{"dispute_b", 60 * usd},
+				{"adj_z_older", 30 * usd},
+				{"adj_a_newer", 10 * usd},
+			} {
+				var amount int64
+				if err := f.db.Pool.QueryRow(ctx(), `SELECT amount_usd_micros FROM credit_refunds WHERE paddle_adjustment_id = $1`, adj.id).Scan(&amount); err != nil {
+					t.Fatal(err)
+				}
+				if amount != adj.amount {
+					t.Errorf("%s amount %d, want %d", adj.id, amount, adj.amount)
+				}
+			}
+			if balance, refunded, pending := f.balance(acct), f.grantRefunded("txn_buy"), f.pendingCount(); balance != 0 || refunded != 100*usd || pending != 0 {
+				t.Fatalf("balance %d, grant refunded %d, pending %d, want 0, %d, and 0", balance, refunded, pending, 100*usd)
+			}
+			f.checkInvariant(acct)
+		})
+	}
+}
+
+func TestPendingCappedRefundAndReversalRollBackTogether(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
-	f.buyRecorded(acct, "txn_buy", 10000)
-	f.wantResult(f.adjust("dispute_a", polar.AdjustmentChargeback, "approved", "txn_buy", 10000), webhookApplied)
-	f.wantResult(f.adjust("dispute_b", polar.AdjustmentChargeback, "approved", "txn_buy", 6000), webhookApplied)
-	f.wantResult(f.adjust("adj_older", polar.AdjustmentRefund, "approved", "txn_buy", 3000), webhookApplied)
+	f.wantResult(f.adjust("adj_cb", polar.AdjustmentChargeback, "approved", "txn_buy", 10000), webhookPending)
 	f.clock.Advance(time.Second)
-	f.wantResult(f.adjust("adj_newer", polar.AdjustmentRefund, "approved", "txn_buy", 3000), webhookApplied)
-	f.wantResult(f.adjust("dispute_a", polar.AdjustmentChargebackReverse, "approved", "txn_buy", 10000), webhookApplied)
-	for _, adj := range []struct {
-		id     string
-		amount int64
-	}{
-		{"dispute_b", 60 * usd},
-		{"adj_older", 30 * usd},
-		{"adj_newer", 10 * usd},
-	} {
-		var amount int64
-		if err := f.db.Pool.QueryRow(ctx(), `SELECT amount_usd_micros FROM credit_refunds WHERE paddle_adjustment_id = $1`, adj.id).Scan(&amount); err != nil {
-			t.Fatal(err)
-		}
-		if amount != adj.amount {
-			t.Errorf("%s amount %d, want %d", adj.id, amount, adj.amount)
-		}
+	f.wantResult(f.adjust("adj_refund", polar.AdjustmentRefund, "approved", "txn_buy", 5000), webhookPending)
+	f.wantResult(f.adjust("adj_cb", polar.AdjustmentChargebackReverse, "approved", "txn_buy", 10000), webhookPending)
+	if _, err := f.db.Pool.Exec(ctx(), `ALTER TABLE credit_refunds ADD CONSTRAINT fixture_reject_refund_amount
+		CHECK (paddle_adjustment_id <> 'adj_refund' OR amount_usd_micros = 0)`); err != nil {
+		t.Fatal(err)
 	}
-	if balance, refunded := f.balance(acct), f.grantRefunded("txn_buy"); balance != 0 || refunded != 100*usd {
-		t.Fatalf("balance %d, grant refunded %d, want 0 and %d", balance, refunded, 100*usd)
+	data := f.recorded(acct, purchase("txn_buy", acct, LedgerManualTopUp, 10000))
+	body := polartest.Event("evt_buy", polar.EventOrderPaid, f.clock.Now(), data)
+	signature := polartest.SignatureHeaders(whSecret, f.clock.Now(), body)
+	if code := f.deliver(body, signature); code != http.StatusInternalServerError {
+		t.Fatalf("purchase status %d, want %d", code, http.StatusInternalServerError)
+	}
+	if f.balance(acct) != 0 || len(f.ledger(acct)) != 0 || f.pendingCount() != 3 || f.refundCount() != 0 || f.reversalCount() != 0 {
+		t.Fatal("the rejected refund left partial changes from the purchase webhook")
+	}
+	if _, err := f.db.Pool.Exec(ctx(), `ALTER TABLE credit_refunds DROP CONSTRAINT fixture_reject_refund_amount`); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.deliver(body, signature); code != http.StatusOK {
+		t.Fatalf("purchase retry status %d, want %d", code, http.StatusOK)
+	}
+	if balance, pending := f.balance(acct), f.pendingCount(); balance != 50*usd || pending != 0 {
+		t.Fatalf("purchase retry balance %d and pending %d, want %d and 0", balance, pending, 50*usd)
 	}
 	f.checkInvariant(acct)
 }
