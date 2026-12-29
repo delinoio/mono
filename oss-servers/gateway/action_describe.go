@@ -9,10 +9,12 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/delinoio/mono/oss-servers/gateway/config"
 	"github.com/delinoio/mono/oss-servers/gateway/hybrid"
+	"github.com/delinoio/mono/oss-servers/gateway/monitor"
 	"github.com/delinoio/mono/oss-servers/gateway/schema"
 )
 
@@ -50,6 +52,42 @@ func (d actionDoc) schema() map[string]any {
 		document["contentSchema"] = inputNotes.JSON(schema.Object{Type: reflect.TypeOf(d.Document)})
 	}
 	return out
+}
+
+func checkActionInput(action string, raw json.RawMessage, cause error) error {
+	located := inputNotes.Check(raw, actionDocs[action].object(), cause)
+	if action != "monitor.configure" || located == nil {
+		return located
+	}
+	var problem *schema.Error
+	if !errors.As(located, &problem) || !strings.HasPrefix(problem.Message, "This value must be one of:") {
+		return located
+	}
+	parts := strings.Split(problem.Field, "/")
+	if len(parts) != 4 || parts[1] != "Rules" || parts[3] != "Metric" {
+		return located
+	}
+	index, err := strconv.Atoi(parts[2])
+	if err != nil {
+		return located
+	}
+	var input struct {
+		Rules []struct{ Kind monitor.Kind }
+	}
+	if json.Unmarshal(raw, &input) != nil || index >= len(input.Rules) {
+		return schema.New(cause, problem.Field, "This metric is not valid for this rule kind.", "")
+	}
+	switch kind := input.Rules[index].Kind; kind {
+	case monitor.Anomaly:
+		return schema.New(cause, problem.Field, "The metric of an anomaly rule must be requests, tokens, cost or error_rate.", "")
+	case monitor.PoolCapacity:
+		return schema.New(cause, problem.Field, "The metric of a pool rule must be unavailable or depletion.", "")
+	default:
+		if !slices.Contains(kind.EnumValues(), string(kind)) {
+			return schema.New(cause, problem.Field, "This metric is not valid for this rule kind.", "")
+		}
+		return located
+	}
 }
 
 func (g *gateway) describe(raw json.RawMessage) (any, error) {
@@ -140,7 +178,7 @@ func explain(action string, raw json.RawMessage, err error) error {
 	}
 	var problem *schema.Error
 	if !errors.As(err, &problem) {
-		located := inputNotes.Check(raw, actionDocs[action].object(), err)
+		located := checkActionInput(action, raw, err)
 		switch {
 		case located != nil:
 		case refused:

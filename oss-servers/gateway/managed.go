@@ -329,7 +329,7 @@ func (c externalCaller) denial(action, ws string, raw json.RawMessage) error {
 			return schema.New(errDenied, "/Publish", "This deployment has no public status page.", "Omit Publish. Call status.get to see the status of the workspace.")
 		}
 	}
-	if err := inputNotes.Check(raw, actionDocs[action].object(), errDenied); err != nil {
+	if err := checkActionInput(action, raw, errDenied); err != nil {
 		return err
 	}
 	switch action {
