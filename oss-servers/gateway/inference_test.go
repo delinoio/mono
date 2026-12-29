@@ -427,6 +427,7 @@ func TestGuardResponseFraming(t *testing.T) {
 		{name: "streaming request, JSON body, mask", stream: true, policy: mask, step: native.Step{Body: jsonText}, status: 200, absent: "secret-output", present: `"choices"`},
 		{name: "streaming request, JSON body, denied tool", stream: true, policy: deny, step: native.Step{Body: jsonTool}, status: 403},
 		{name: "plain request, JSON body, mask", policy: mask, step: native.Step{Body: jsonText}, status: 200, absent: "secret-output", present: `"choices"`},
+		{name: "unrelated JSON data list", policy: deny, step: native.Step{Body: `{"object":"list","data":[{"type":"function_call","name":"erase"}]}`}, status: 200, present: `"data"`},
 		{name: "plain request, event stream, fragmented denied tool", policy: deny, step: native.Step{Chunks: sseTool}, status: 403},
 		{name: "streaming request, event stream, fragmented denied tool", stream: true, policy: deny, step: native.Step{Chunks: sseTool}, status: 403},
 	} {
@@ -446,7 +447,7 @@ func TestGuardResponseFraming(t *testing.T) {
 			}
 			step := tc.step
 			target := native.Target{Mock: &step}
-			guardResponse(&target, "request", q.Stream, []guard.Policy{tc.policy}, func(b []byte, _ []guard.Event, err error) ([]byte, error) { return b, err })
+			guardResponse(&target, "request", q, []guard.Policy{tc.policy}, func(b []byte, _ []guard.Event, err error) ([]byte, error) { return b, err })
 			w := httptest.NewRecorder()
 			res := native.Dispatch(t.Context(), w, r, q, target)
 			if res.Status != tc.status {
@@ -458,7 +459,7 @@ func TestGuardResponseFraming(t *testing.T) {
 				}
 				return
 			}
-			if body := w.Body.String(); strings.Contains(body, tc.absent) || !strings.Contains(body, tc.present) {
+			if body := w.Body.String(); tc.absent != "" && strings.Contains(body, tc.absent) || !strings.Contains(body, tc.present) {
 				t.Fatalf("unfiltered body %q", body)
 			}
 		})

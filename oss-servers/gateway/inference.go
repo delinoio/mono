@@ -231,7 +231,7 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 	if d.target.SessionHeader != "" {
 		d.target.Session = g.upstreamSession(d, op)
 	}
-	guardResponse(&d.target, op.id, d.request.Stream, d.decision.Guards, filter)
+	guardResponse(&d.target, op.id, d.request, d.decision.Guards, filter)
 	return native.Dispatch(ctx, w, r, d.request, d.target)
 }
 
@@ -241,7 +241,14 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 // JSON body as event metadata, and per-event checks miss tool names that are
 // split across deltas. The request stream flag only applies when no framing
 // is reported, as for WebSocket messages.
-func guardResponse(t *native.Target, id string, stream bool, policies []guard.Policy, filter func([]byte, []guard.Event, error) ([]byte, error)) {
+func guardResponse(t *native.Target, id string, request native.Request, policies []guard.Policy, filter func([]byte, []guard.Event, error) ([]byte, error)) {
+	if request.Method == http.MethodGet && request.Operation == "/v1/responses/{id}/input_items" {
+		t.Filter = func(b []byte) ([]byte, error) {
+			return filter(guard.ResponseInputItems(b, policies...))
+		}
+		return
+	}
+	stream := request.Stream
 	s := guard.NewStream(policies...)
 	events := stream
 	t.Framed = func(f native.Framing) {

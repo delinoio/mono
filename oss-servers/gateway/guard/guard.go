@@ -80,6 +80,7 @@ type inspector struct {
 	policies     []Policy
 	rules        []pattern
 	inspectTools bool
+	inputItems   bool
 	events       []Event
 }
 
@@ -314,13 +315,21 @@ func escapedRune(escape string) rune {
 	return rune(n)
 }
 
+type payloadKind uint8
+
+const (
+	requestPayload payloadKind = iota
+	responsePayload
+	inputItemsPayload
+)
+
 func Request(body []byte, policies ...Policy) ([]byte, []Event, error) {
-	return payload(body, false, policies)
+	return payload(body, requestPayload, policies)
 }
 
-// payload filters one JSON document. Set response for provider output, which
-// can carry audio that no rule reads.
-func payload(body []byte, response bool, policies []Policy) ([]byte, []Event, error) {
+// payload filters one JSON document. Provider output can carry audio that no
+// rule reads.
+func payload(body []byte, kind payloadKind, policies []Policy) ([]byte, []Event, error) {
 	g, err := compile(policies)
 	if err != nil {
 		return nil, nil, err
@@ -332,7 +341,14 @@ func payload(body []byte, response bool, policies []Policy) ([]byte, []Event, er
 	if err != nil {
 		return nil, nil, err
 	}
-	if response && carriesAudio(obj) {
+	if kind == inputItemsPayload && g.inspectTools {
+		page, _ := obj.(map[string]any)
+		if _, ok := page["data"].([]any); !ok {
+			return nil, nil, ErrPayload
+		}
+		g.inputItems = true
+	}
+	if kind != requestPayload && carriesAudio(obj) {
 		if err := g.audio(); err != nil {
 			return nil, g.events, err
 		}
@@ -366,7 +382,13 @@ func Response(body []byte, policies ...Policy) ([]byte, []Event, error) {
 		}
 		return s.Finish()
 	}
-	return payload(body, true, policies)
+	return payload(body, responsePayload, policies)
+}
+
+// ResponseInputItems filters a JSON page from the Responses input-items
+// operation, whose top-level data array contains tool call items.
+func ResponseInputItems(body []byte, policies ...Policy) ([]byte, []Event, error) {
+	return payload(body, inputItemsPayload, policies)
 }
 
 // Reject duplicate keys before filtering. Consumers that interpret the first
@@ -474,7 +496,8 @@ func (g *inspector) walkValue(v any, parent, envelope string, inspectTools, appl
 				obj[k] = value
 			} else {
 				inspectApplication := application || (len(g.rules) > 0 && applicationField(parent, envelope, k))
-				if err := g.walkValue(child, envelope, k, inspectTools && toolEnvelope(obj, k), inspectApplication); err != nil {
+				inputItemList := g.inputItems && parent == "" && envelope == "" && k == "data"
+				if err := g.walkValue(child, envelope, k, inspectTools && (toolEnvelope(obj, k) || inputItemList), inspectApplication); err != nil {
 					return err
 				}
 			}
