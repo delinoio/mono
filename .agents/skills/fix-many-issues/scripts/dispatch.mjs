@@ -192,6 +192,27 @@ function measuredBudget(sample, now) {
   };
 }
 
+// Rotate one machine's readings so callers never rewrite the snapshot by hand.
+// Two readings replace the stored ones. A single reading joins the latest one.
+async function refreshSamples(machines, id, source) {
+  const host = machines.find((m) => m.id === id);
+  check(host, "Unknown machine in snapshot");
+  let readings;
+  if (source === undefined) readings = [await probe(), await probe()];
+  else readings = [read(source === "-" ? 0 : source)].flat();
+  check(
+    readings.length === 1 || readings.length === 2,
+    "Expected one or two machine probes",
+  );
+  for (const reading of readings) measuredBudget(reading, Date.now());
+  const samples = [...(host.samples ?? []), ...readings].slice(-3);
+  check(
+    samples.every(({ at }, i) => i === 0 || samples[i - 1].at < at),
+    "Expected a newer machine probe",
+  );
+  host.samples = samples.slice(-2);
+}
+
 function capacity(jobs, machines) {
   const now = Date.now();
   const seen = new Set();
@@ -1315,7 +1336,7 @@ function read(file) {
 }
 
 export async function main(args) {
-  const [command, run, input] = args;
+  const [command, run, input, machineId, probeInput] = args;
   if (command === "probe" && args.length === 1) return probe();
   if (command === "start" && args.length === 1) {
     const dir = mkdtempSync(join(tmpdir(), "fix-many-issues-"));
@@ -1323,7 +1344,7 @@ export async function main(args) {
     return dir;
   }
   const usage =
-    "Expected probe, start, (status|stats|dashboard|budget|stop) RUN or pr RUN URL or (limits|intake|capacity|report|plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
+    "Expected probe, start, (status|stats|dashboard|budget|stop) RUN or pr RUN URL or sample RUN SNAPSHOT MACHINE [PROBE] or (limits|intake|capacity|report|plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
   check(run, usage);
   const file = join(run, "jobs.json");
   const controls = join(run, "limits.json");
@@ -1346,6 +1367,17 @@ export async function main(args) {
   }
   if (command === "capacity" && args.length === 3)
     return capacity(read(file), read(input === "-" ? 0 : input).machines);
+  if (command === "sample" && (args.length === 4 || args.length === 5)) {
+    const snapshot = read(input);
+    await refreshSamples(snapshot.machines, machineId, probeInput);
+    const jobs = read(file);
+    const budgets = capacity(jobs, snapshot.machines);
+    const intake = issueIntake(jobs, snapshot, loadLimits(), budgets);
+    // Write only after every check passed, so a bad reading changes nothing.
+    writeFileSync(input + ".new", JSON.stringify(snapshot));
+    renameSync(input + ".new", input);
+    return { machine: budgets.find((m) => m.id === machineId), intake };
+  }
   if (command === "pr" && args.length === 3) {
     const { job, pr } = findPr(read(file), input);
     return {

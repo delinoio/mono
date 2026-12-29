@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { main } from "./dispatch.mjs";
@@ -1126,6 +1126,70 @@ test("sustained measurements expand placement, new probes reduce it, and a reuse
   host.samples = [sample(999500), sample(999900, { idleFraction: 0 })];
   assert.equal((await send("next", snapshot)).launch.length, 0);
   assert.equal(Object.keys(await status()).length, 4);
+});
+
+test("sample rotates one machine's readings and returns its capacity and intake", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000000 });
+  const { dir, send, status } = await setup(t);
+  const file = join(dir, "snapshot.json");
+  const reading = join(dir, "reading.json");
+  const other = machine("b", 2, { samples: [sample(1)] });
+  const snapshot = {
+    maxStarts: 3,
+    candidates: [issue("one")],
+    machines: [machine("a", 8, { samples: [sample(998000)] }), other],
+  };
+  writeFileSync(file, JSON.stringify(snapshot));
+  const load = () => JSON.parse(readFileSync(file, "utf8"));
+  const refresh = (data, id = "a") => {
+    writeFileSync(reading, JSON.stringify(data));
+    return main(["sample", dir, file, id, reading]);
+  };
+
+  const joined = await refresh(sample(999000, { freeGiB: 8 }));
+  assert.deepEqual(
+    load().machines[0].samples.map(({ at }) => at),
+    [998000, 999000],
+  );
+  assert.deepEqual(load().machines[1], other);
+  assert.deepEqual(load().candidates, snapshot.candidates);
+  assert.deepEqual(joined.machine, (await send("capacity", load()))[0]);
+  assert.deepEqual(joined.intake, await send("intake", load()));
+  assert.equal(joined.machine.available.memoryGiB, 8);
+
+  await refresh([sample(999500), sample(999900)]);
+  assert.deepEqual(
+    load().machines[0].samples.map(({ at }) => at),
+    [999500, 999900],
+  );
+
+  const before = readFileSync(file, "utf8");
+  await assert.rejects(refresh(sample(999900)), /newer machine probe/);
+  await assert.rejects(refresh(sample(999800)), /newer machine probe/);
+  await assert.rejects(
+    refresh([sample(999000), sample(999100)]),
+    /newer machine probe/,
+  );
+  await assert.rejects(refresh(sample(1000001)), /Invalid machine probe/);
+  await assert.rejects(refresh([]), /one or two/);
+  await assert.rejects(refresh(sample(999950), "c"), /Unknown machine/);
+  assert.equal(readFileSync(file, "utf8"), before);
+  assert.deepEqual(await status(), {});
+});
+
+test("sample measures the local machine twice when no reading is supplied", async (t) => {
+  const { dir } = await setup(t);
+  const file = join(dir, "snapshot.json");
+  writeFileSync(
+    file,
+    JSON.stringify({ maxStarts: 1, machines: [machine("a", 1)] }),
+  );
+  const { machine: host, intake } = await main(["sample", dir, file, "a"]);
+  const [first, second] = JSON.parse(readFileSync(file, "utf8")).machines[0]
+    .samples;
+  assert.ok(first.at < second.at);
+  assert.equal(host.load.at, second.at);
+  assert.equal(intake.free, host.available.slots);
 });
 
 test("review reservations, resource ceilings and idle reasons cover all eligible machines", async (t) => {
