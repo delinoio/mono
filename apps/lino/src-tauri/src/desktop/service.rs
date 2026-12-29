@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One local command per authenticated socket connection.
 use std::{
+    fs::{self, File, TryLockError},
     io,
     time::{Duration, Instant},
 };
@@ -120,9 +121,40 @@ struct Pending {
 }
 
 fn pending() -> Result<Option<Pending>> {
-    platform::pending()?
-        .map(|data| serde_json::from_slice(&Zeroizing::new(data)).map_err(|_| UNAVAILABLE))
-        .transpose()
+    match platform::pending()? {
+        Some(data) => serde_json::from_slice(&Zeroizing::new(data)).map_err(|_| UNAVAILABLE),
+        None => Ok(None),
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn enrollment_lock_dir() -> Option<std::path::PathBuf> {
+    dirs::data_local_dir().map(|dir| dir.join("io.delino.lino"))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+use fixture::enrollment_lock_dir;
+
+fn try_enrollment_lock() -> io::Result<Option<File>> {
+    let dir = enrollment_lock_dir().ok_or(io::ErrorKind::NotFound)?;
+    fs::create_dir_all(&dir)?;
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("ownsand-enrollment.lock"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+fn enrollment_lock() -> Result<File> {
+    try_enrollment_lock()
+        .map_err(|_| UNAVAILABLE)?
+        .ok_or(UNAVAILABLE)
 }
 
 #[derive(Serialize)]
@@ -173,7 +205,7 @@ async fn request(action: Action, organization_id: &str, token: &str) -> Result<S
     .map_err(|_| UNAVAILABLE)?
 }
 
-pub async fn status() -> Result<Status> {
+async fn read_status() -> Result<Status> {
     match request(Action::Status, "", "").await {
         Err("missing") => {
             let installed = platform::installed();
@@ -185,6 +217,36 @@ pub async fn status() -> Result<Status> {
             })
         }
         other => other,
+    }
+}
+
+pub async fn status() -> Result<Status> {
+    let status = read_status().await?;
+    if !status.device_id.is_empty() && clean_up_enrolled_status().await.is_err() {
+        tracing::warn!("enrollment_cleanup_failed");
+    }
+    Ok(status)
+}
+
+async fn clean_up_enrolled_status() -> Result<()> {
+    let Some(_lock) = try_enrollment_lock().map_err(|_| UNAVAILABLE)? else {
+        return Ok(());
+    };
+    if platform::pending()?.map(Zeroizing::new).is_none() {
+        return Ok(());
+    }
+    // An older reply can arrive after repair and a new enrollment attempt.
+    // Confirm the current device while holding the lock used by credential
+    // writers.
+    if !read_status().await?.device_id.is_empty() {
+        platform::forget()?;
+    }
+    Ok(())
+}
+
+fn forget_enrollment() {
+    if platform::forget().is_err() {
+        tracing::warn!("enrollment_cleanup_failed");
     }
 }
 
@@ -242,50 +304,66 @@ impl Review {
 pub struct Management {
     review: Mutex<Option<Review>>,
     mutation: Mutex<()>,
-    enrollment_generation: Mutex<u64>,
 }
 
-async fn enroll(state: &Management, org: &str, offered: Option<String>) -> Result<Status> {
-    let enrollment = {
-        let mut generation = state.enrollment_generation.lock().await;
-        *generation = generation.wrapping_add(1);
-        if let Some(existing) = pending()? {
-            if existing.organization_id != org {
-                return Err(CONFLICT);
-            }
-            existing
-        } else {
-            let token = offered.filter(|v| !v.is_empty()).ok_or("missing_token")?;
-            let new = Pending {
-                organization_id: org.into(),
-                token: Zeroizing::new(token),
-            };
-            platform::save(&Zeroizing::new(
-                serde_json::to_vec(&new).map_err(|_| INVALID)?,
-            ))?;
-            new
+async fn enroll(org: &str, offered: Option<String>) -> Result<Status> {
+    let _lock = enrollment_lock()?;
+    let current = read_status().await?;
+    if !current.device_id.is_empty() {
+        forget_enrollment();
+    }
+    current.check(org)?;
+    if !current.device_id.is_empty() {
+        return Ok(current);
+    }
+    if !current.installed || current.needs_repair || !current.supported {
+        return Err(UNAVAILABLE);
+    }
+
+    let enrollment = if let Some(existing) = pending()? {
+        if existing.organization_id != org {
+            return Err(CONFLICT);
         }
+        existing
+    } else {
+        let token = offered.filter(|v| !v.is_empty()).ok_or("missing_token")?;
+        let new = Pending {
+            organization_id: org.into(),
+            token: Zeroizing::new(token),
+        };
+        platform::save(&Zeroizing::new(
+            serde_json::to_vec(&new).map_err(|_| INVALID)?,
+        ))?;
+        new
     };
     let result = request(Action::Enroll, org, &enrollment.token).await;
     if matches!(result, Err("enrollment_token_invalid")) {
-        platform::forget();
+        forget_enrollment();
         return Err("enrollment_token_invalid");
     }
     if let Ok(s) = &result {
         if s.organization_id != org || s.device_id.is_empty() {
             return Err("enrollment_failed");
         }
-        platform::forget();
+        forget_enrollment();
     }
     result
 }
 
 pub(super) async fn remove_agent() -> Result<()> {
+    let _lock = enrollment_lock()?;
     installer::run(true).await?;
     if platform::installed() {
         return Err("install_canceled");
     }
-    platform::forget();
+    if platform::forget().is_err() {
+        tracing::warn!("enrollment_cleanup_failed");
+        // Clear the secret and its organization even if the store can only
+        // overwrite the entry.
+        if platform::save(b"null").is_err() {
+            tracing::warn!("enrollment_clear_failed");
+        }
+    }
     Ok(())
 }
 
@@ -297,16 +375,8 @@ pub(super) async fn manage(
     confirmation: Option<String>,
 ) -> Result<Status> {
     if action == Action::Status {
-        let generation = *state.enrollment_generation.lock().await;
         let mut s = status().await?;
-        if !s.device_id.is_empty() {
-            // A delayed status reply can describe the previous registration
-            // after a new attempt starts.
-            let current_generation = state.enrollment_generation.lock().await;
-            if *current_generation == generation {
-                platform::forget();
-            }
-        } else if s.installed && !s.needs_repair {
+        if s.device_id.is_empty() && s.installed && !s.needs_repair {
             match pending() {
                 Ok(Some(entry)) => {
                     s.check(&entry.organization_id)?;
@@ -319,13 +389,13 @@ pub(super) async fn manage(
         return Ok(s);
     }
     let _guard = state.mutation.try_lock().map_err(|_| UNAVAILABLE)?;
-    let current = status().await?;
-    if action == Action::Enroll && !current.device_id.is_empty() {
-        platform::forget();
+    if action == Action::Enroll {
+        return enroll(org, token).await;
     }
+    let current = read_status().await?;
     current.check(org)?;
     match action {
-        Action::Status => unreachable!(),
+        Action::Status | Action::Enroll => unreachable!(),
         Action::Install | Action::Repair => {
             if current.installed && !current.needs_repair {
                 return Ok(current);
@@ -338,7 +408,7 @@ pub(super) async fn manage(
             }
             installer::run(false).await?;
             for _ in 0..30 {
-                if let Ok(next) = status().await
+                if let Ok(next) = read_status().await
                     && next.installed
                     && !next.needs_repair
                 {
@@ -348,15 +418,6 @@ pub(super) async fn manage(
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
             Err("install_canceled")
-        }
-        Action::Enroll => {
-            if !current.device_id.is_empty() {
-                return Ok(current);
-            }
-            if !current.installed || current.needs_repair || !current.supported {
-                return Err(UNAVAILABLE);
-            }
-            enroll(state, org, token).await
         }
         Action::Pause | Action::Resume | Action::Image => request(action, org, "").await,
         Action::Impact | Action::Uninstall => {
@@ -375,7 +436,7 @@ pub(super) async fn manage(
             let review = state.review.lock().await.take().ok_or(CHANGED)?;
             review.verify(confirmation.as_deref().ok_or(CHANGED)?, &impact)?;
             remove_agent().await?;
-            status().await
+            read_status().await
         }
     }
 }

@@ -48,11 +48,11 @@ pub fn save(data: &[u8]) -> Result<(), &'static str> {
     set_generic_password(SERVICE, ACCOUNT, data).map_err(|_| "permission_denied")
 }
 
-pub fn forget() {
-    if let Err(error) = delete_generic_password(SERVICE, ACCOUNT)
-        && error.code() != -25300
-    {
-        tracing::warn!("enrollment_cleanup_failed");
+pub fn forget() -> Result<(), &'static str> {
+    match delete_generic_password(SERVICE, ACCOUNT) {
+        Ok(()) => Ok(()),
+        Err(error) if error.code() == -25300 => Ok(()), // errSecItemNotFound
+        Err(_) => Err("permission_denied"),
     }
 }
 

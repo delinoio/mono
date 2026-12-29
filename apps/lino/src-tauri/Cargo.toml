@@ -58,6 +58,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
+dirs = "6"
 tempfile = "3"
 rfd = { version = "0.16", default-features = false }
 ring = "0.17"

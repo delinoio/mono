@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::{cell::RefCell, collections::VecDeque, future, io};
+use std::{cell::RefCell, collections::VecDeque, future, io, path::PathBuf};
 
 use serde_json::{Value, json};
 use tokio::{
@@ -7,7 +7,7 @@ use tokio::{
     sync::oneshot,
 };
 
-use super::{Action, Management, Result, manage, remove_agent};
+use super::{Action, Management, Result, manage, remove_agent, status};
 
 const UNENROLLED: &str = r#"{"version":"0.3.4","supported":true}"#;
 const ENROLLED: &str =
@@ -28,6 +28,7 @@ struct Fixture {
     delete_fails: bool,
     still_installed: bool,
     unexpected_request: bool,
+    lock_dir: Option<tempfile::TempDir>,
 }
 
 thread_local! {
@@ -53,7 +54,10 @@ fn stored() -> Option<Vec<u8>> {
 }
 
 fn test(body: impl Future<Output = ()>) {
-    FIXTURE.set(Fixture::default());
+    FIXTURE.set(Fixture {
+        lock_dir: Some(tempfile::tempdir().unwrap()),
+        ..Default::default()
+    });
     tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .start_paused(true)
@@ -64,6 +68,11 @@ fn test(body: impl Future<Output = ()>) {
         assert!(f.exchanges.is_empty());
         assert!(!f.unexpected_request);
     });
+    FIXTURE.set(Fixture::default());
+}
+
+pub(super) fn enrollment_lock_dir() -> Option<PathBuf> {
+    FIXTURE.with_borrow(|f| f.lock_dir.as_ref().map(|dir| dir.path().to_owned()))
 }
 
 pub(super) mod platform {
@@ -81,12 +90,14 @@ pub(super) mod platform {
         Ok(())
     }
 
-    pub fn forget() {
+    pub fn forget() -> Result<()> {
         FIXTURE.with_borrow_mut(|f| {
-            if !f.delete_fails {
-                f.credential = None;
+            if f.delete_fails {
+                return Err("permission_denied");
             }
-        });
+            f.credential = None;
+            Ok(())
+        })
     }
 
     pub fn installed() -> bool {
@@ -155,6 +166,7 @@ fn status_clears_the_token_after_a_lost_reply_and_repair_starts_without_it() {
         time_out_enrollment(&state).await;
 
         expect_status(ENROLLED);
+        expect_status(ENROLLED);
         let enrolled = manage(&state, Action::Status, "", None, None)
             .await
             .unwrap();
@@ -166,6 +178,37 @@ fn status_clears_the_token_after_a_lost_reply_and_repair_starts_without_it() {
             .await
             .unwrap();
         assert!(repaired.pending_organization_id.is_empty());
+    });
+}
+
+#[test]
+fn tray_status_clears_the_token_after_a_lost_reply() {
+    test(async {
+        time_out_enrollment(&Management::default()).await;
+
+        expect_status(ENROLLED);
+        expect_status(ENROLLED);
+        let enrolled = status().await.unwrap();
+        assert_eq!(enrolled.device_id, "d");
+        assert!(stored().is_none());
+    });
+}
+
+#[test]
+fn tray_status_stays_available_while_another_instance_holds_the_lock() {
+    test(async {
+        let credential = time_out_enrollment(&Management::default()).await;
+        let other_instance = super::enrollment_lock().unwrap();
+
+        expect_status(ENROLLED);
+        assert_eq!(status().await.unwrap().device_id, "d");
+        assert_eq!(stored().as_deref(), Some(credential.as_slice()));
+
+        drop(other_instance);
+        expect_status(ENROLLED);
+        expect_status(ENROLLED);
+        assert_eq!(status().await.unwrap().device_id, "d");
+        assert!(stored().is_none());
     });
 }
 
@@ -235,6 +278,7 @@ fn credential_delete_failure_preserves_status_and_cleanup_retries() {
         FIXTURE.with_borrow_mut(|f| f.delete_fails = true);
 
         expect_status(ENROLLED);
+        expect_status(ENROLLED);
         let enrolled = manage(&state, Action::Status, "", None, None)
             .await
             .unwrap();
@@ -242,6 +286,7 @@ fn credential_delete_failure_preserves_status_and_cleanup_retries() {
         assert_eq!(stored().as_deref(), Some(credential.as_slice()));
 
         FIXTURE.with_borrow_mut(|f| f.delete_fails = false);
+        expect_status(ENROLLED);
         expect_status(ENROLLED);
         assert!(manage(&state, Action::Status, "", None, None).await.is_ok());
         assert!(stored().is_none());
@@ -263,22 +308,34 @@ fn confirmed_removal_clears_the_token_and_canceled_removal_keeps_it() {
 }
 
 #[test]
-fn delayed_status_for_the_previous_device_preserves_the_new_token() {
-    use std::sync::Arc;
-
+fn temporary_delete_failure_after_removal_does_not_leave_a_pending_organization() {
     test(async {
-        let state = Arc::new(Management::default());
+        time_out_enrollment(&Management::default()).await;
+        FIXTURE.with_borrow_mut(|f| f.delete_fails = true);
+        assert_eq!(remove_agent().await, Ok(()));
+        assert_eq!(stored().as_deref(), Some(b"null".as_slice()));
+
+        FIXTURE.with_borrow_mut(|f| f.delete_fails = false);
+        expect_status(UNENROLLED);
+        let repaired = manage(&Management::default(), Action::Status, "", None, None)
+            .await
+            .unwrap();
+        assert!(repaired.pending_organization_id.is_empty());
+    });
+}
+
+#[test]
+fn delayed_status_from_another_instance_preserves_the_new_token() {
+    test(async {
         let (status_started, status_received) = oneshot::channel();
         let (release_status, hold_status) = oneshot::channel();
         expect_status(ENROLLED);
         FIXTURE.with_borrow_mut(|f| {
             f.exchanges.back_mut().unwrap().pause = Some((status_started, hold_status));
         });
-        let status_state = Arc::clone(&state);
-        let old_status =
-            tokio::spawn(
-                async move { manage(&status_state, Action::Status, "", None, None).await },
-            );
+        let old_status = tokio::spawn(async move {
+            manage(&Management::default(), Action::Status, "", None, None).await
+        });
         status_received.await.unwrap();
 
         expect_status(UNENROLLED);
@@ -287,11 +344,19 @@ fn delayed_status_for_the_previous_device_preserves_the_new_token() {
             Some(r#"{"error":"enrollment_failed"}"#),
         );
         assert!(matches!(
-            manage(&state, Action::Enroll, "two", Some(TOKEN.into()), None).await,
+            manage(
+                &Management::default(),
+                Action::Enroll,
+                "two",
+                Some(TOKEN.into()),
+                None
+            )
+            .await,
             Err("enrollment_failed")
         ));
         let credential = stored().unwrap();
 
+        expect_status(UNENROLLED);
         release_status.send(()).unwrap();
         assert_eq!(old_status.await.unwrap().unwrap().device_id, "d");
         assert_eq!(stored().as_deref(), Some(credential.as_slice()));

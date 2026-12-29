@@ -155,13 +155,14 @@ pub fn save(data: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
-pub fn forget() {
+pub fn forget() -> Result<(), &'static str> {
     // SAFETY: TARGET is a static nul-terminated credential name.
     unsafe {
         if CredDeleteW(TARGET, CRED_TYPE_GENERIC, 0) == 0 && GetLastError() != ERROR_NOT_FOUND {
-            tracing::warn!("enrollment_cleanup_failed")
+            return Err("permission_denied");
         }
     }
+    Ok(())
 }
 
 pub fn install(path: &Path, remove: bool) -> io::Result<bool> {
