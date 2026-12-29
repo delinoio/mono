@@ -28,8 +28,12 @@ func (s organizations) ListOrganizations(ctx context.Context, r *connect.Request
 	if err != nil {
 		return nil, err
 	}
+	c := from(ctx)
+	if err := s.Limits.RPC(c.procedure, c.user, ""); err != nil {
+		return nil, err
+	}
 	if s.Directory != nil {
-		grants, next, err := s.Directory.Client.List(ctx, from(ctx).user, int32(size), r.Msg.PageToken)
+		grants, next, err := s.Directory.Client.List(ctx, c.user, int32(size), r.Msg.PageToken)
 		if connect.CodeOf(err) == connect.CodeInvalidArgument {
 			return nil, invalidf("invalid page_token")
 		}
@@ -42,7 +46,7 @@ func (s organizations) ListOrganizations(ctx context.Context, r *connect.Request
 		}
 		return connect.NewResponse(out), nil
 	}
-	res, err := s.SandRun.ListOrganizations(ctx, from(ctx).user, &sandrunv1.ListOrganizationsRequest{PageSize: int32(size), PageToken: r.Msg.PageToken})
+	res, err := s.SandRun.ListOrganizations(ctx, c.user, &sandrunv1.ListOrganizationsRequest{PageSize: int32(size), PageToken: r.Msg.PageToken})
 	if err != nil {
 		if sandrun.Code(err) == connect.CodeInvalidArgument {
 			return nil, invalidf("invalid page_token")
