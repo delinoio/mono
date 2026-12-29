@@ -76,6 +76,51 @@ func TestBackgroundResponseUsageAliases(t *testing.T) {
 	}
 }
 
+func TestBackgroundResponseOutputAliases(t *testing.T) {
+	const detail = `"output_tokens_details":{"reasoning_tokens":4}`
+	price := Price{InputUSD: "1", OutputUSD: "2", ReasoningUSD: "3"}
+	for _, tc := range []struct {
+		name, fields      string
+		output, reasoning int64
+		valid             bool
+	}{
+		{"inclusive output with reasoning detail", `"output_tokens":11,` + detail, 11, 4, true},
+		{"inclusive output with thoughts alias", `"output_tokens":11,"thoughtsTokenCount":4`, 11, 4, true},
+		{"equal reasoning aliases", `"output_tokens":11,"thoughtsTokenCount":4,` + detail, 11, 4, true},
+		{"equal inclusive totals with both detail objects", `"output_tokens":11,"completion_tokens":11,"completion_tokens_details":{"reasoning_tokens":4},"thoughtsTokenCount":4,` + detail, 11, 4, true},
+		{"equal candidate alias repeats the total", `"output_tokens":11,"candidatesTokenCount":11,"thoughtsTokenCount":4,` + detail, 11, 4, true},
+		{"distinct candidate count fits the total", `"output_tokens":11,"candidatesTokenCount":7,"thoughtsTokenCount":4`, 11, 4, true},
+		{"native candidate and thought counts add", `"candidatesTokenCount":7,"thoughtsTokenCount":4`, 11, 4, true},
+		{"native split with duplicate reasoning", `"candidatesTokenCount":7,"thoughtsTokenCount":4,` + detail, 11, 4, true},
+		{"native split with no candidate tokens", `"candidatesTokenCount":0,"thoughtsTokenCount":4`, 4, 4, true},
+		{"explicit zero thoughts", `"completion_tokens":11,"thoughtsTokenCount":0`, 11, 0, true},
+		{"conflicting output totals", `"output_tokens":11,"completion_tokens":7,` + detail, 0, 0, false},
+		{"conflicting reasoning counts", `"output_tokens":11,"thoughtsTokenCount":5,` + detail, 0, 0, false},
+		{"candidate count contradicts the total", `"output_tokens":11,"candidatesTokenCount":8,"thoughtsTokenCount":4`, 0, 0, false},
+		{"candidate count has no reported remainder", `"output_tokens":11,"candidatesTokenCount":7`, 0, 0, false},
+		{"candidate count with only an inclusive reasoning detail", `"candidatesTokenCount":7,` + detail, 0, 0, false},
+		{"reasoning exceeds the inclusive output", `"completion_tokens":3,"thoughtsTokenCount":4`, 0, 0, false},
+		{"null thoughts is ambiguous", `"output_tokens":11,"thoughtsTokenCount":null,` + detail, 0, 0, false},
+		{"split output overflows", `"candidatesTokenCount":9223372036854775807,"thoughtsTokenCount":1`, 0, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"usage":{"input_tokens":7,` + tc.fields + `}}`)
+			usage, ok := ParseResponseReport(body)
+			if ok != tc.valid || ok && (usage.Output != tc.output || usage.Reasoning != tc.reasoning ||
+				!CoversResponseUsage(body, usage, Usage{}, price, false, false)) {
+				t.Errorf("usage=%+v, parsed=%t; want output=%d, reasoning=%d, valid=%t", usage, ok, tc.output, tc.reasoning, tc.valid)
+			}
+		})
+	}
+	t.Run("Gemini usage metadata", func(t *testing.T) {
+		body := []byte(`{"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":7,"thoughtsTokenCount":4,"totalTokenCount":18}}`)
+		usage, ok := ParseResponseReport(body)
+		if !ok || usage.Output != 11 || usage.Reasoning != 4 || !CoversResponseUsage(body, usage, Usage{}, price, false, false) {
+			t.Errorf("Gemini usage=%+v, parsed=%t", usage, ok)
+		}
+	})
+}
+
 func TestBackgroundResponseChargeWithIncompleteCounts(t *testing.T) {
 	for _, test := range []struct {
 		cost string

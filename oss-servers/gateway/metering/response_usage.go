@@ -38,15 +38,12 @@ func verifiedResponseUsage(body []byte) object {
 func CoversResponseUsage(body []byte, usage, estimate Usage, schedule Price, shortCacheWrite, longCacheWrite bool) bool {
 	data := verifiedResponseUsage(body)
 	input := responseCount(data["prompt_tokens"], data["input_tokens"], data["promptTokenCount"])
-	output := responseCount(data["completion_tokens"], data["output_tokens"], data["candidatesTokenCount"])
+	output, reasoningTokens := responseOutputCounts(data)
 	total := responseCount(data["total_tokens"], data["totalTokenCount"])
-	if input.inconsistent || output.inconsistent || !total.agreesWith(usage.Tokens()) {
+	if input.inconsistent || !output.agreesWith(usage.Output) || !total.agreesWith(usage.Tokens()) {
 		return false
 	}
-	outputDetails := data.nested("output_tokens_details")
-	completionDetails := data.nested("completion_tokens_details")
 	cache := responseCacheCounts(data)
-	reasoningTokens := responseCount(outputDetails["reasoning_tokens"], completionDetails["reasoning_tokens"], data["thoughtsTokenCount"])
 	images := responseCount(data["images"], data["image_count"])
 	if !cache.reads.agreesWith(usage.Cached) || !cache.writes.agreesWith(usage.CacheWrite) ||
 		!cache.short.agreesWith(usage.CacheWrite5m) || !cache.long.agreesWith(usage.CacheWrite1h) ||
@@ -101,6 +98,40 @@ func CoversResponseUsage(body []byte, usage, estimate Usage, schedule Price, sho
 		}
 	}
 	return true
+}
+
+func responseOutputCounts(data object) (output, reasoning responseQuantity) {
+	output = responseCount(data["completion_tokens"], data["output_tokens"])
+	candidates := responseCount(data["candidatesTokenCount"])
+	thoughts := data["thoughtsTokenCount"]
+	reasoning = responseCount(data.nested("output_tokens_details")["reasoning_tokens"],
+		data.nested("completion_tokens_details")["reasoning_tokens"], thoughts)
+	if output.inconsistent || candidates.inconsistent || reasoning.inconsistent {
+		output.inconsistent = true
+		return output, reasoning
+	}
+	if output.present {
+		// Reasoning is already in an inclusive total. Compatible reports can
+		// repeat that total as candidates or report candidates separately.
+		if candidates.present && output.count != candidates.count {
+			output.inconsistent = !reasoning.present || output.count-candidates.count != reasoning.count
+		}
+		return output, reasoning
+	}
+	if !candidates.present {
+		return candidates, reasoning
+	}
+	if thoughts == nil {
+		// An inclusive reasoning detail alone does not say whether the
+		// candidate count already includes it.
+		candidates.inconsistent = reasoning.count > 0
+	} else if reasoning.count > math.MaxInt64-candidates.count {
+		candidates.inconsistent = true
+	} else {
+		// Native Gemini candidate counts exclude separately reported thoughts.
+		candidates.count += reasoning.count
+	}
+	return candidates, reasoning
 }
 
 func (p Price) separateCacheIsFree(reads, writes, long bool) bool {

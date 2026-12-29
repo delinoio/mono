@@ -14,43 +14,72 @@ import (
 	"time"
 )
 
-func TestBackgroundResponseCacheEvidence(t *testing.T) {
+func TestBackgroundResponseUsageEvidence(t *testing.T) {
 	t.Parallel()
+	const reasoningRates = `"InputUSD":"0.000001","OutputUSD":"0.000002","ReasoningUSD":"0.000003"`
+	const inclusiveReasoning = `{"input_tokens":7,"output_tokens":11,"output_tokens_details":{"reasoning_tokens":4}}`
 	for _, test := range []struct {
-		name, rates, input, partial, complete string
-		cost                                  int64
+		name, rates, input, first, complete string
+		cost, output, reasoning             int64
+		waitsForComplete, incomplete        bool
 	}{
 		{
 			name:     "requested short writes priced in actual tier",
 			rates:    `"InputUSD":"0.000001","OutputUSD":"0.000002","CacheWriteUSD":"0","Tiers":[{"AboveInput":3,"InputUSD":"0.000002"}]`,
 			input:    `[{"role":"user","content":[{"type":"input_text","text":"job","cache_control":{"type":"ephemeral"}}]}]`,
-			partial:  `{"input_tokens":7,"output_tokens":14,"total_tokens":21}`,
+			first:    `{"input_tokens":7,"output_tokens":14,"total_tokens":21}`,
 			complete: `{"input_tokens":1,"output_tokens":14,"cache_read_input_tokens":0,"cache_creation_input_tokens":6,"total_tokens":21}`,
-			cost:     45,
+			cost:     45, output: 14, waitsForComplete: true,
 		},
 		{
 			name:     "separate reads can coexist with separate writes",
 			rates:    `"InputUSD":"0.000002","OutputUSD":"0.000002","CacheWriteUSD":"0.000004"`,
-			input:    `"job"`,
-			partial:  `{"input_tokens":0,"output_tokens":14,"cache_read_input_tokens":7}`,
+			first:    `{"input_tokens":0,"output_tokens":14,"cache_read_input_tokens":7}`,
 			complete: `{"input_tokens":0,"output_tokens":14,"cache_read_input_tokens":7,"cache_creation_input_tokens":6}`,
-			cost:     66,
+			cost:     66, output: 14, waitsForComplete: true,
 		},
 		{
 			name:     "missing separate writes can change tier",
 			rates:    `"InputUSD":"0","OutputUSD":"0.000002","CacheWriteUSD":"0","Tiers":[{"AboveInput":8,"InputUSD":"0.000002","CacheWriteUSD":"0.000002"}]`,
-			input:    `"job"`,
-			partial:  `{"input_tokens":0,"output_tokens":14,"cache_read_input_tokens":7}`,
+			first:    `{"input_tokens":0,"output_tokens":14,"cache_read_input_tokens":7}`,
 			complete: `{"input_tokens":0,"output_tokens":14,"cache_read_input_tokens":7,"cache_creation_input_tokens":6}`,
-			cost:     54,
+			cost:     54, output: 14, waitsForComplete: true,
 		},
 		{
 			name:     "missing output is billable in a reachable tier",
 			rates:    `"InputUSD":"0","OutputUSD":"0","CacheWriteUSD":"0","Tiers":[{"AboveInput":8,"OutputUSD":"0.000003"}]`,
-			input:    `"job"`,
-			partial:  `{"input_tokens":0,"cache_read_input_tokens":7}`,
+			first:    `{"input_tokens":0,"cache_read_input_tokens":7}`,
 			complete: `{"input_tokens":0,"output_tokens":14,"cache_read_input_tokens":7,"cache_creation_input_tokens":6}`,
-			cost:     42,
+			cost:     42, output: 14, waitsForComplete: true,
+		},
+		{
+			name: "reasoning inclusive control", rates: reasoningRates, first: inclusiveReasoning, complete: inclusiveReasoning,
+			cost: 33, output: 11, reasoning: 4,
+		},
+		{
+			name: "reasoning equal aliases", rates: reasoningRates,
+			first:    `{"input_tokens":7,"output_tokens":11,"output_tokens_details":{"reasoning_tokens":4},"thoughtsTokenCount":4}`,
+			complete: inclusiveReasoning, cost: 33, output: 11, reasoning: 4,
+		},
+		{
+			name: "reasoning separate candidates and thoughts", rates: reasoningRates,
+			first:    `{"promptTokenCount":7,"candidatesTokenCount":7,"thoughtsTokenCount":4,"totalTokenCount":18}`,
+			complete: inclusiveReasoning, cost: 33, output: 11, reasoning: 4,
+		},
+		{
+			name: "reasoning distinct aliases and inclusive total", rates: reasoningRates,
+			first:    `{"input_tokens":7,"completion_tokens":11,"completion_tokens_details":{"reasoning_tokens":4},"candidatesTokenCount":7,"thoughtsTokenCount":4}`,
+			complete: inclusiveReasoning, cost: 33, output: 11, reasoning: 4,
+		},
+		{
+			name: "reasoning conflicting aliases", rates: reasoningRates,
+			first:    `{"input_tokens":7,"output_tokens":11,"output_tokens_details":{"reasoning_tokens":4},"thoughtsTokenCount":5}`,
+			complete: inclusiveReasoning, cost: 33, output: 11, reasoning: 4, waitsForComplete: true,
+		},
+		{
+			name: "reasoning conflicting aliases with reported spend", rates: reasoningRates,
+			first:    `{"input_tokens":7,"output_tokens":11,"output_tokens_details":{"reasoning_tokens":4},"thoughtsTokenCount":5,"cost":"0.000037"}`,
+			complete: inclusiveReasoning, cost: 37, incomplete: true,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -63,7 +92,7 @@ func TestBackgroundResponseCacheEvidence(t *testing.T) {
 				case "/v1/responses":
 					io.WriteString(w, `{"id":"resp_job","status":"queued"}`)
 				case "/v1/responses/resp_job":
-					counts := test.partial
+					counts := test.first
 					if complete.Load() {
 						counts = test.complete
 					}
@@ -100,34 +129,41 @@ func TestBackgroundResponseCacheEvidence(t *testing.T) {
 				}
 				return w
 			}
-			w := call(http.MethodPost, "/v1/responses", `{"background":true,"input":`+test.input+`}`)
+			input := test.input
+			if input == "" {
+				input = `"job"`
+			}
+			w := call(http.MethodPost, "/v1/responses", `{"background":true,"input":`+input+`}`)
 			request := w.Header().Get("X-Request-ID")
 			var result struct{ ID string }
 			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.ID == "" {
 				t.Fatalf("missing proxy ID: %s", w.Body)
 			}
 			path := "/v1/responses/" + result.ID
-			call(http.MethodGet, path, "")
-			if err := g.db.View(t.Context(), func(s *state) error {
-				if !s.Requests[request].Unsettled || !s.Ledger.Active[request].Uncertain || len(s.Usage.Records[owner.Workspace]) != 0 {
-					t.Errorf("a partial report charged %d micro-USD before the complete report", s.Requests[request].MicroUSD)
+			checkSettlement := func(waiting bool) {
+				t.Helper()
+				if err := g.db.View(t.Context(), func(s *state) error {
+					records := s.Usage.Records[owner.Workspace]
+					rec := records[request]
+					if waiting {
+						if !s.Requests[request].Unsettled || !s.Ledger.Active[request].Uncertain || len(records) != 0 {
+							t.Errorf("want the original hold and no debit, got %d micro-USD and %d records", rec.MicroUSD, len(records))
+						}
+					} else if s.Requests[request].Unsettled || len(records) != 1 || rec.MicroUSD != test.cost ||
+						rec.Usage.Output != test.output || rec.Usage.Reasoning != test.reasoning || rec.Usage.Incomplete != test.incomplete {
+						t.Errorf("want one settlement for %d micro-USD with %d output and %d reasoning tokens (incomplete=%t), got %d micro-USD and %d records with %+v", test.cost, test.output, test.reasoning, test.incomplete, rec.MicroUSD, len(records), rec.Usage)
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
 				}
-				return nil
-			}); err != nil {
-				t.Fatal(err)
 			}
+			call(http.MethodGet, path, "")
+			checkSettlement(test.waitsForComplete)
 			complete.Store(true)
 			call(http.MethodGet, path, "")
 			call(http.MethodGet, path, "")
-			if err := g.db.View(t.Context(), func(s *state) error {
-				records := s.Usage.Records[owner.Workspace]
-				if s.Requests[request].Unsettled || len(records) != 1 || records[request].MicroUSD != test.cost {
-					t.Errorf("want one settlement for %d micro-USD, got %+v", test.cost, records)
-				}
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
+			checkSettlement(false)
 		})
 	}
 }

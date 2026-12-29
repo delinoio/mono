@@ -114,33 +114,41 @@ func parseUsage(data object, backgroundResponse bool) (Usage, bool) {
 	if inputDetails == nil {
 		inputDetails = data.nested("prompt_tokens_details")
 	}
-	outputDetails := data.nested("output_tokens_details")
-	if outputDetails == nil {
-		outputDetails = data.nested("completion_tokens_details")
-	}
 	u.Cached = count(inputDetails, "cached_tokens")
 	// OpenAI and OpenRouter itemize cache writes inside the input tokens. Bound
 	// the count for compatible servers that report it outside, so that one
 	// unusual detail does not discard the usage and its reported charge.
 	u.CacheWrite = min(count(inputDetails, "cache_write_tokens", "cache_creation_input_tokens"), max(0, u.Input-u.Cached))
-	u.Reasoning = count(outputDetails, "reasoning_tokens")
 	if data["cachedContentTokenCount"] != nil {
 		u.Cached = count(data, "cachedContentTokenCount")
 	}
-	// Google itemizes thoughts outside the candidate count. Anthropic
-	// itemizes cache reads and writes outside regular input tokens.
-	if data["thoughtsTokenCount"] != nil {
-		u.Reasoning = count(data, "thoughtsTokenCount")
-		if u.Reasoning > math.MaxInt64-u.Output {
+	if backgroundResponse {
+		output, reasoning := responseOutputCounts(data)
+		if output.inconsistent {
 			return Usage{}, false
 		}
-		u.Output += u.Reasoning
+		u.Output, u.Reasoning = output.count, reasoning.count
+	} else {
+		outputDetails := data.nested("output_tokens_details")
+		if outputDetails == nil {
+			outputDetails = data.nested("completion_tokens_details")
+		}
+		u.Reasoning = count(outputDetails, "reasoning_tokens")
+		// Google itemizes thoughts outside the candidate count.
+		if data["thoughtsTokenCount"] != nil {
+			u.Reasoning = count(data, "thoughtsTokenCount")
+			if u.Reasoning > math.MaxInt64-u.Output {
+				return Usage{}, false
+			}
+			u.Output += u.Reasoning
+		}
 	}
 	if backgroundResponse {
 		if !normalizeResponseCache(data, &u) {
 			return Usage{}, false
 		}
 	} else if data["cache_read_input_tokens"] != nil || data["cache_creation_input_tokens"] != nil {
+		// Anthropic itemizes cache reads and writes outside regular input.
 		u.Cached = count(data, "cache_read_input_tokens")
 		created := count(data, "cache_creation_input_tokens")
 		if math.MaxInt64-u.Cached-u.Input < created {
