@@ -346,6 +346,12 @@ export async function runWriteFile(
           code: Code.Internal,
         });
       }
+      if (request.finish === undefined && response.finished) {
+        throw new DataPathError(
+          "the agent reported a non-final chunk as finished",
+          { code: Code.Internal },
+        );
+      }
       offset += BigInt(chunk.data.length);
       first = false;
       if (request.finish !== undefined) {

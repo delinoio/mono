@@ -902,6 +902,20 @@ describe("file write", () => {
     },
   );
 
+  test("rejects a finished acknowledgement for a non-final relay write chunk", async () => {
+    const h = setup();
+    h.api.unary(RelayService, "WriteFile", acknowledge);
+    const data = new Uint8Array(MAX_FILE_CHUNK_SIZE + 1);
+    const error = await h.clock
+      .run(h.client.sandbox(SANDBOX).writeFile("/out", data))
+      .catch((failure: unknown) => failure);
+
+    expect(error).toBeInstanceOf(DataPathError);
+    expect(error).toMatchObject({ code: Code.Internal });
+    expect(h.api.callsOf("WriteFile")).toHaveLength(1);
+    expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
+  });
+
   test("uploads reused fragments that cross the chunk boundary in order", async () => {
     const h = setup();
     h.api.unary(RelayService, "WriteFile", (req) => ({
