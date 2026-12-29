@@ -224,8 +224,9 @@ func (e *geminiStreamEvidence) finalUsage(requestedCandidates int32) *metering.U
 		return nil
 	}
 	if e.blocked {
-		// Prompt-level blocks finish the request without any candidates.
-		if len(e.progress) == 0 {
+		// A prompt block can account for prompt and thought tokens, but
+		// candidate output contradicts completion without candidates.
+		if len(e.progress) == 0 && e.summary.Output == e.summary.Reasoning {
 			return e.summary
 		}
 		return nil

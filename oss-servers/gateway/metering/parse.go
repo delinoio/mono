@@ -75,7 +75,11 @@ type GeminiUsageEvidence struct {
 	modalities                                        map[string]map[string]int64
 }
 
-const geminiCandidateTokenDetails = "candidatesTokensDetails"
+const (
+	geminiCacheTokenDetails     = "cacheTokensDetails"
+	geminiPromptTokenDetails    = "promptTokensDetails"
+	geminiCandidateTokenDetails = "candidatesTokensDetails"
+)
 
 // Observe reads one usageMetadata object and returns usage only when it can
 // account for the observed stream. Earlier reports are lower bounds, never
@@ -87,10 +91,10 @@ func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usag
 		return nil
 	}
 	if data.Normalize(
-		"promptTokenCount", "promptTokensDetails",
+		"promptTokenCount", geminiPromptTokenDetails,
 		"toolUsePromptTokenCount", "toolUsePromptTokensDetails",
 		"candidatesTokenCount", geminiCandidateTokenDetails,
-		"thoughtsTokenCount", "cachedContentTokenCount", "cacheTokensDetails", "totalTokenCount",
+		"thoughtsTokenCount", "cachedContentTokenCount", geminiCacheTokenDetails, "totalTokenCount",
 	) != nil {
 		e.invalidCounts = true
 		return nil
@@ -98,14 +102,10 @@ func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usag
 	consistent := true
 	count := func(name, details string, lowerBound *int64) int64 {
 		var decoded geminijson.Int32
-		if raw := data[name]; raw != nil {
-			if bytes.Equal(raw, []byte("null")) {
-				consistent = false
-			} else if json.Unmarshal(raw, &decoded) != nil || decoded < 0 {
-				// A later summary cannot establish a bound for a malformed count.
-				e.invalidCounts = true
-				decoded = 0
-			}
+		if raw := data[name]; raw != nil && (json.Unmarshal(raw, &decoded) != nil || decoded < 0) {
+			// A later summary cannot establish a bound for a malformed count.
+			e.invalidCounts = true
+			decoded = 0
 		}
 		n := int64(decoded)
 		if lowerBound != nil {
@@ -119,11 +119,12 @@ func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usag
 		}
 		return n
 	}
-	prompt := count("promptTokenCount", "promptTokensDetails", &e.prompt)
+	// Read cached detail first so this frame's prompt breakdown can verify it.
+	cached := count("cachedContentTokenCount", geminiCacheTokenDetails, &e.cached)
+	prompt := count("promptTokenCount", geminiPromptTokenDetails, &e.prompt)
 	tool := count("toolUsePromptTokenCount", "toolUsePromptTokensDetails", &e.tool)
 	candidates := count("candidatesTokenCount", geminiCandidateTokenDetails, &e.candidates)
 	thoughts := count("thoughtsTokenCount", "", &e.thoughts)
-	cached := count("cachedContentTokenCount", "cacheTokensDetails", &e.cached)
 	total := count("totalTokenCount", "", nil)
 	previousTotal := e.total
 	e.total = max(e.total, total)
@@ -132,7 +133,8 @@ func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usag
 	// count or a total that can corroborate an omitted zero candidate count.
 	if !consistent || e.invalidCounts || data["promptTokenCount"] == nil ||
 		hasCandidates && data["candidatesTokenCount"] == nil && data["totalTokenCount"] == nil ||
-		cached > prompt || tool > math.MaxInt64-prompt || thoughts > math.MaxInt64-candidates {
+		cached > prompt || !geminiModalitiesFit(prompt, e.modalities[geminiPromptTokenDetails], e.modalities[geminiCacheTokenDetails]) ||
+		tool > math.MaxInt64-prompt || thoughts > math.MaxInt64-candidates {
 		return nil
 	}
 	u := Usage{Input: prompt + tool, Output: candidates + thoughts, Cached: cached, Reasoning: thoughts}
@@ -147,20 +149,27 @@ func (e *GeminiUsageEvidence) Observe(metadata []byte, hasCandidates bool) *Usag
 // CoversCandidateModalities checks the combined lower bound for distinct
 // modalities. Each content observation can overlap with its provider count.
 func (e *GeminiUsageEvidence) CoversCandidateModalities(total, text, images int64) bool {
-	for modality, tokens := range e.modalities[geminiCandidateTokenDetails] {
-		switch modality {
-		case "TEXT":
-			text = max(text, tokens)
-		case "IMAGE":
-			images = max(images, tokens)
-		default:
-			if tokens > total {
-				return false
-			}
-			total -= tokens
+	return geminiModalitiesFit(total, e.modalities[geminiCandidateTokenDetails], map[string]int64{"TEXT": text, "IMAGE": images})
+}
+
+// geminiModalitiesFit adds disjoint modality bounds. Reports of the same
+// modality can overlap, so only the larger of those bounds counts.
+func geminiModalitiesFit(remaining int64, first, second map[string]int64) bool {
+	for modality, tokens := range first {
+		remaining -= max(tokens, second[modality])
+		if remaining < 0 {
+			return false
 		}
 	}
-	return text <= total && images <= total-text
+	for modality, tokens := range second {
+		if _, covered := first[modality]; !covered {
+			remaining -= tokens
+			if remaining < 0 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 type geminiModalityCount struct {
@@ -204,8 +213,12 @@ func (e *GeminiUsageEvidence) observeModalities(field string, raw json.RawMessag
 		e.modalities[field] = floor
 	}
 	compatible := true
+	var cachedSubset map[string]int64
+	if field == geminiPromptTokenDetails {
+		cachedSubset = e.modalities[geminiCacheTokenDetails]
+	}
 	for modality, tokens := range current {
-		compatible = compatible && tokens >= floor[modality]
+		compatible = compatible && tokens >= max(floor[modality], cachedSubset[modality])
 		floor[modality] = max(tokens, floor[modality])
 	}
 	var identified int64

@@ -3,6 +3,7 @@
 package geminijson
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -11,23 +12,47 @@ import (
 // Object retains raw values so usage checks can distinguish an omitted field.
 type Object map[string]json.RawMessage
 
-// Normalize accepts the original protobuf spellings of the selected JSON
-// fields. After decoding into a map, their relative order is unknown, so a
-// second spelling is ambiguous. Identical JSON keys use encoding/json's
-// last-value behavior.
+// Normalize stores selected fields at their canonical JSON names and removes
+// unset values.
 func (o Object) Normalize(fields ...string) error {
 	for _, field := range fields {
 		original := protoFieldName(field)
-		if original == field || o[original] == nil {
-			continue
+		raw, err := o.lookup(field, original)
+		if err != nil {
+			return err
 		}
-		if o[field] != nil {
-			return fmt.Errorf("duplicate Gemini field %q", field)
+		if original != field {
+			delete(o, original)
 		}
-		o[field] = o[original]
-		delete(o, original)
+		if raw == nil {
+			delete(o, field)
+		} else {
+			o[field] = raw
+		}
 	}
 	return nil
+}
+
+// Lookup accepts either ProtoJSON field spelling and treats a single null as
+// unset. After decoding into a map, the relative order of the two spellings is
+// unknown, so their joint presence is ambiguous even if one is null. Identical
+// JSON keys use encoding/json's last-value behavior.
+func (o Object) Lookup(field string) (json.RawMessage, error) {
+	return o.lookup(field, protoFieldName(field))
+}
+
+func (o Object) lookup(field, original string) (json.RawMessage, error) {
+	raw := o[field]
+	if alias := o[original]; original != field && alias != nil {
+		if raw != nil {
+			return nil, fmt.Errorf("duplicate Gemini field %q", field)
+		}
+		raw = alias
+	}
+	if bytes.Equal(raw, []byte("null")) {
+		return nil, nil
+	}
+	return raw, nil
 }
 
 // UnmarshalObject decodes selected fields, using their lowerCamelCase JSON names
@@ -38,10 +63,11 @@ func UnmarshalObject(raw []byte, fields map[string]any) error {
 		return err
 	}
 	for name, destination := range fields {
-		if err := object.Normalize(name); err != nil {
+		value, err := object.Lookup(name)
+		if err != nil {
 			return err
 		}
-		if value := object[name]; value != nil {
+		if value != nil {
 			if err := json.Unmarshal(value, destination); err != nil {
 				return err
 			}

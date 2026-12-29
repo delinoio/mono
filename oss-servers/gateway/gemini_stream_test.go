@@ -59,6 +59,8 @@ func TestGeminiStreamMetering(t *testing.T) {
 		input, output                  int64
 		candidates                     int
 		candidateCountJSON             string
+		requestSettingsJSON            string
+		reportedCharge                 int64
 		deliveryFailure                string
 		deliveredPrefix                string
 		idempotencyKey                 string
@@ -96,6 +98,7 @@ func TestGeminiStreamMetering(t *testing.T) {
 		{name: "decimal unspecified enum", body: `[{"candidates":[{"finishReason":0.0}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, output: -1},
 		{name: "usage after block", body: `[{"promptFeedback":{"blockReason":"SAFETY"}},{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":0}}]`, output: 0},
 		{name: "SSE", query: "?alt=sse", contentType: "text/event-stream", body: "data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":5}}\n\n", output: 5},
+		{name: "ordinary SSE reported cost", query: "?alt=sse", contentType: "text/event-stream", body: "data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":5,\"cost\":0.000017}}\n\n", output: 5, reportedCharge: 17},
 		{name: "no usage", body: `[{"candidates":[{"finishReason":"STOP"}]}]`, output: -1},
 		{name: "usage before final output", body: `[{"candidates":[{"content":{"parts":[{"text":"part"}]}}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2}},{"candidates":[{"content":{"parts":[{"text":"more"}]},"finishReason":"STOP"}]}]`, output: -1},
 		{name: "usage after final output", body: `[{"candidates":[{"finishReason":"STOP"}]},{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, output: 8},
@@ -133,6 +136,7 @@ func TestGeminiStreamMetering(t *testing.T) {
 	// prevents the client from seeing the terminal frame.
 	for _, tc := range []struct {
 		name, first, last string
+		requestSettings   string
 		input, output     int64
 	}{
 		{
@@ -293,16 +297,136 @@ func TestGeminiStreamMetering(t *testing.T) {
 			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2,"candidatesTokensDetails":[{"modality":"TEXT","tokenCount":1},{"modality":"IMAGE","tokenCount":1}]}}`,
 			output: 2,
 		},
+		{
+			name:   "completion null camel usage keeps the summary",
+			first:  `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			last:   `{"usageMetadata":null}`,
+			output: 8,
+		},
+		{
+			name:   "completion null snake usage keeps the summary",
+			first:  `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			last:   `{"usage_metadata":null}`,
+			output: 8,
+		},
+		{
+			name:   "completion null camel block reason keeps the summary",
+			first:  `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			last:   `{"promptFeedback":{"blockReason":null}}`,
+			output: 8,
+		},
+		{
+			name:   "completion null snake block reason keeps the summary",
+			first:  `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			last:   `{"prompt_feedback":{"block_reason":null}}`,
+			output: 8,
+		},
+		{
+			name:   "completion optional null counts are unset",
+			first:  `{"candidates":[{"content":{"parts":[{"text":"first"}]}}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8,"cached_content_token_count":null,"totalTokenCount":null}}`,
+			output: 8,
+		},
+		{
+			name:   "completion required null prompt count stays unknown",
+			first:  `{"candidates":[{"content":{"parts":[{"text":"first"}]}}]}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"prompt_token_count":null,"candidatesTokenCount":8}}`,
+			output: -1,
+		},
+		{
+			name:   "completion null usage alias still conflicts",
+			first:  `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			last:   `{"usageMetadata":null,"usage_metadata":{"promptTokenCount":3,"candidatesTokenCount":1}}`,
+			output: -1,
+		},
+		{
+			name:            "completion null candidate count alias still conflicts",
+			requestSettings: `"generationConfig":{"candidateCount":null,"candidate_count":1}`,
+			first:           `{"candidates":[{"content":{"parts":[{"text":"first"}]}}]}`,
+			last:            `{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			output:          -1,
+		},
+		{
+			name:            "completion two null candidate count aliases conflict",
+			requestSettings: `"generation_config":{"candidateCount":null,"candidate_count":null}`,
+			first:           `{"candidates":[{"content":{"parts":[{"text":"first"}]}}]}`,
+			last:            `{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			output:          -1,
+		},
+		{
+			name:            "completion null generation config alias still conflicts",
+			requestSettings: `"generationConfig":{"candidateCount":1},"generation_config":null`,
+			first:           `{"candidates":[{"content":{"parts":[{"text":"first"}]}}]}`,
+			last:            `{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			output:          -1,
+		},
+		{
+			name:            "completion single null candidate count keeps default",
+			requestSettings: `"generation_config":{"candidate_count":null}`,
+			first:           `{"candidates":[{"content":{"parts":[{"text":"first"}]}}]}`,
+			last:            `{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			output:          8,
+		},
+		{
+			name:            "completion single null generation config keeps default",
+			requestSettings: `"generation_config":null`,
+			first:           `{"candidates":[{"content":{"parts":[{"text":"first"}]}}]}`,
+			last:            `{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}`,
+			output:          8,
+		},
+		{
+			name:   "completion prompt block conflicts with candidate output",
+			first:  `{"prompt_feedback":{"block_reason":"SAFETY"}}`,
+			last:   `{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8,"totalTokenCount":11}}`,
+			output: -1,
+		},
+		{
+			name:   "completion prompt block can report prompt and thought tokens",
+			first:  `{"promptFeedback":{"blockReason":"SAFETY"}}`,
+			last:   `{"usage_metadata":{"prompt_token_count":3,"candidates_token_count":0,"thoughts_token_count":4,"total_token_count":7}}`,
+			output: 4,
+		},
+		{
+			name:   "completion disjoint prompt and cache modalities exceed aggregate",
+			first:  `{"usage_metadata":{"cache_tokens_details":[{"modality":"IMAGE","token_count":4}]}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":6,"cachedContentTokenCount":4,"promptTokensDetails":[{"modality":"TEXT","tokenCount":6}],"candidatesTokenCount":8}}`,
+			output: -1,
+		},
+		{
+			name:   "completion disjoint prompt and cache modalities fit aggregate",
+			first:  `{"usage_metadata":{"cache_tokens_details":[{"modality":"IMAGE","token_count":4}]}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"cachedContentTokenCount":4,"promptTokensDetails":[{"modality":"TEXT","tokenCount":6}],"candidatesTokenCount":8}}`,
+			input:  10,
+			output: 8,
+		},
+		{
+			name:   "completion prompt modality cannot be smaller than its cached subset",
+			first:  `{"usage_metadata":{"cache_tokens_details":[{"modality":"IMAGE","token_count":4}]}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"cachedContentTokenCount":4,"promptTokensDetails":[{"modality":"TEXT","tokenCount":6},{"modality":"IMAGE","tokenCount":2}],"candidatesTokenCount":8}}`,
+			output: -1,
+		},
+		{
+			name:   "completion overlapping prompt and cache modalities are included once",
+			first:  `{"usageMetadata":{"cacheTokensDetails":[{"modality":"IMAGE","tokenCount":4}]}}`,
+			last:   `{"candidates":[{"finishReason":"STOP"},{"index":1,"finishReason":"STOP"}],"usage_metadata":{"prompt_token_count":10,"cached_content_token_count":4,"prompt_tokens_details":[{"modality":"TEXT","token_count":6},{"modality":"IMAGE","token_count":4}],"candidates_token_count":8}}`,
+			input:  10,
+			output: 8,
+		},
 	} {
 		firstEvent := "data: " + tc.first + "\n\n"
 		lastEvent := "data: " + tc.last + "\n\n"
+		candidateCount := `"2.0"`
+		if tc.requestSettings != "" {
+			candidateCount = ""
+		}
 		tests = append(tests, fixture{
 			name: "strict usage JSON " + tc.name, body: "[" + tc.first + "," + tc.last + "]",
-			candidateCountJSON: `"2.0"`, input: tc.input, output: tc.output,
+			candidateCountJSON: candidateCount, requestSettingsJSON: tc.requestSettings, input: tc.input, output: tc.output,
 		}, fixture{
 			name: "strict usage SSE " + tc.name, query: "?alt=sse", contentType: "text/event-stream",
 			body: firstEvent + lastEvent, deliveredPrefix: firstEvent, deliveryFailure: "uncertain",
-			candidateCountJSON: `"2.0"`, input: tc.input, output: tc.output, idempotencyKey: "strict-usage-" + tc.name,
+			candidateCountJSON: candidateCount, requestSettingsJSON: tc.requestSettings,
+			input: tc.input, output: tc.output, idempotencyKey: "strict-usage-" + tc.name,
 		})
 	}
 	var upstreamCalls atomic.Int64
@@ -323,9 +447,12 @@ func TestGeminiStreamMetering(t *testing.T) {
 		if r.URL.Path != wantPath || r.URL.Query().Encode() != wantQuery {
 			t.Errorf("upstream URL = %s, want resolved model and query %q", r.URL, wantQuery)
 		}
-		if tc.candidateCountJSON != "" {
+		if tc.candidateCountJSON != "" || tc.requestSettingsJSON != "" {
 			body, err := io.ReadAll(r.Body)
-			want := `"candidateCount":` + tc.candidateCountJSON
+			want := tc.requestSettingsJSON
+			if want == "" {
+				want = `"candidateCount":` + tc.candidateCountJSON
+			}
 			if err != nil || !strings.Contains(string(body), want) {
 				t.Errorf("upstream candidate count = %s, %v, want %s", body, err, want)
 			}
@@ -363,7 +490,11 @@ func TestGeminiStreamMetering(t *testing.T) {
 		} else if tc.candidateCountJSON != "" {
 			config += `,"candidateCount":` + tc.candidateCountJSON
 		}
-		r := httptest.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(`{"contents":[{"parts":[{"text":"hello"}]}],"generationConfig":{`+config+`}}`))
+		settings := tc.requestSettingsJSON
+		if settings == "" {
+			settings = `"generationConfig":{` + config + "}"
+		}
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(`{"contents":[{"parts":[{"text":"hello"}]}],`+settings+"}"))
 		r.Header.Set("X-Goog-Api-Key", token)
 		if tc.idempotencyKey != "" {
 			r.Header.Set("Idempotency-Key", tc.idempotencyKey)
@@ -439,8 +570,12 @@ func TestGeminiStreamMetering(t *testing.T) {
 					if input == 0 {
 						input = 3
 					}
-					if usage.Basis != metering.RateCard || usage.Usage.Input != input || usage.Usage.Output != tc.output || usage.MicroUSD != input+2*tc.output {
-						t.Fatalf("usage = %+v, want %d input and %d output tokens", usage, input, tc.output)
+					basis, charge := metering.RateCard, input+2*tc.output
+					if tc.reportedCharge != 0 {
+						basis, charge = metering.Reported, tc.reportedCharge
+					}
+					if usage.Basis != basis || usage.Usage.Input != input || usage.Usage.Output != tc.output || usage.MicroUSD != charge {
+						t.Fatalf("usage = %+v, want %d input and %d output tokens, basis %q and charge %d", usage, input, tc.output, basis, charge)
 					}
 					tokens += usage.Usage.Tokens()
 				}

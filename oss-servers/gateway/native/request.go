@@ -449,6 +449,13 @@ func (q *Request) inspect() error {
 	if raw, ok := fields["generateContentRequest"]; ok && json.Unmarshal(raw, &nested) != nil {
 		return ErrInvalid
 	}
+	verifyGeminiCandidates := strings.HasSuffix(q.Operation, ":streamGenerateContent")
+	if verifyGeminiCandidates {
+		if _, err := geminijson.Object(fields).Lookup("generationConfig"); err != nil {
+			q.geminiCandidates = -1
+			verifyGeminiCandidates = false
+		}
+	}
 	q.AudioOutput = present(fields["audio"]) || !silentModalities(fields["modalities"])
 	for _, settings := range []map[string]json.RawMessage{fields, nested} {
 		for _, name := range []string{"generationConfig", "generation_config"} {
@@ -467,16 +474,18 @@ func (q *Request) inspect() error {
 						}
 					}
 				}
-				if strings.HasSuffix(q.Operation, ":streamGenerateContent") {
-					for _, name := range []string{"candidateCount", "candidate_count"} {
-						if raw := conf[name]; present(raw) {
-							var count geminijson.Int32
-							if q.geminiCandidates != 0 || json.Unmarshal(raw, &count) != nil || count <= 0 {
-								q.geminiCandidates = -1
-							} else {
-								q.geminiCandidates = int32(count)
-							}
-						}
+				if verifyGeminiCandidates {
+					candidateCount, err := geminijson.Object(conf).Lookup("candidateCount")
+					var count geminijson.Int32
+					switch {
+					case err != nil:
+						q.geminiCandidates = -1
+					case candidateCount == nil:
+						// An omitted or null value uses the provider default.
+					case json.Unmarshal(candidateCount, &count) != nil || count <= 0:
+						q.geminiCandidates = -1
+					default:
+						q.geminiCandidates = int32(count)
 					}
 				}
 			}
