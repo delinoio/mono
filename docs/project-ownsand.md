@@ -29,6 +29,7 @@ The project has one hosted server deployable (the control plane on the shared VP
 ## Domain Contract Documents
 
 - [servers-ownsand-api-foundation.md](servers-ownsand-api-foundation.md): control plane, relay and STUN.
+- [R2 clean-up](servers-ownsand-r2-cleanup.md)
 - [cmds-ownsand-agent-foundation.md](cmds-ownsand-agent-foundation.md): device agent, guest helper, isolation, networking and agent updates.
 - [Local device management](cmds-ownsand-local-management.md)
 - [Independent service installers](cmds-ownsand-packaging.md)

@@ -90,6 +90,7 @@
 
 - [Project index](project-ownsand.md)
 - [Control plane foundation](servers-ownsand-api-foundation.md)
+- [R2 clean-up](servers-ownsand-r2-cleanup.md)
 - [Device agent and guest helper foundation](cmds-ownsand-agent-foundation.md)
 - [Local device management](cmds-ownsand-local-management.md)
 - [Independent service installers](cmds-ownsand-packaging.md)
