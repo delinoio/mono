@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -24,10 +25,130 @@ import (
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/keys"
 	"github.com/delinoio/mono/oss-servers/gateway/native"
+	"github.com/delinoio/mono/oss-servers/gateway/privacy"
 	"github.com/delinoio/mono/oss-servers/gateway/resources"
 	"github.com/delinoio/mono/oss-servers/gateway/store"
 	"github.com/jackc/pgx/v5"
 )
+
+func TestResponseCacheAfterWorkspaceChange(t *testing.T) {
+	t.Parallel()
+	const alias = `{"Name":"coding","Routes":[{"Provider":"loop","Model":"model-actual","Key":"cred","Context":2048,"Version":"v1","InputUSD":"0.000001","OutputUSD":"0.000001"}]}`
+	for _, tc := range []struct {
+		name, action, input string
+		wantResults         int
+	}{
+		{name: "invalidate", action: "cache.invalidate", input: `{}`},
+		{name: "alias change", action: "alias.set", input: strings.Replace(alias, `"Version":"v1"`, `"Version":"v2"`, 1)},
+		{name: "unchanged", wantResults: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installation := newID()
+			g, owner, token := operationTestInstallation(t, installation)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			replica, err := store.Open[state](ctx, os.Getenv("DELINO_GATEWAY_TEST_DATABASE_URL"), installation, g.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(replica.Close)
+
+			const body = `{"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2}}`
+			var requests atomic.Int32
+			entered, release := make(chan struct{}), make(chan struct{})
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if requests.Add(1) == 1 {
+					close(entered)
+					<-release
+				}
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, body)
+			}))
+			defer up.Close()
+			if err := g.db.Update(ctx, func(s *state) error {
+				cfg := &s.space(owner.Workspace).Config
+				cfg.StoreResults, cfg.CacheSeconds = true, 60
+				now := time.Now()
+				for _, setup := range []struct{ action, input string }{
+					{"provider.set", `{"Name":"loop","RequiresKey":true,"BaseURL":"` + up.URL + `"}`},
+					{"credential.set", `{"Name":"cred","Provider":"loop","Secret":"provider-test"}`},
+					{"alias.set", alias},
+				} {
+					if _, err := g.configure(s, owner.Actor, owner.Workspace, setup.action, []byte(setup.input), now); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			send := func(idempotencyKey string) *httptest.ResponseRecorder {
+				r := httptest.NewRequestWithContext(ctx, http.MethodPost, chatEndpoint, strings.NewReader(`{"model":"coding","messages":[{"role":"user","content":"hello"}]}`))
+				r.Header.Set("Authorization", "Bearer "+token)
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set("Idempotency-Key", idempotencyKey)
+				w := httptest.NewRecorder()
+				g.handler(http.NotFoundHandler()).ServeHTTP(w, r)
+				return w
+			}
+			var response *httptest.ResponseRecorder
+			finished := make(chan struct{})
+			go func() {
+				defer close(finished)
+				response = send("first")
+			}()
+			defer func() { <-finished }()
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			select {
+			case <-entered:
+			case <-finished:
+				t.Fatalf("response before reaching provider: %d %s", response.Code, response.Body)
+			case <-ctx.Done():
+				t.Fatal("request did not reach provider", ctx.Err())
+			}
+			if tc.action != "" {
+				if err := replica.Update(ctx, func(s *state) error {
+					_, err := g.configure(s, owner.Actor, owner.Workspace, tc.action, []byte(tc.input), time.Now())
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			unblock()
+			<-finished
+			if response.Code != http.StatusOK || response.Body.String() != body {
+				t.Fatalf("client response: %d %s", response.Code, response.Body)
+			}
+			id := response.Header().Get("X-Request-ID")
+			if err := replica.View(ctx, func(s *state) error {
+				if len(s.Privacy.Results) != tc.wantResults || len(s.Privacy.Cache) != tc.wantResults {
+					t.Errorf("stored %d results and %d cache entries, want %d of each", len(s.Privacy.Results), len(s.Privacy.Cache), tc.wantResults)
+				}
+				if len(s.Privacy.Claims) != 1 {
+					t.Errorf("stored %d idempotency claims, want one", len(s.Privacy.Claims))
+				}
+				for _, claim := range s.Privacy.Claims {
+					if claim.ID != id || claim.Status != privacy.Unavailable || claim.Expires.IsZero() {
+						t.Errorf("idempotency claim did not complete: %s %s %v", claim.ID, claim.Status, claim.Expires)
+					}
+				}
+				if tr := s.Requests[id]; tr == nil || tr.Status != "completed" || len(s.Ledger.Active) != 0 {
+					t.Error("request did not settle")
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.action == "" {
+				if w := send(""); w.Code != http.StatusOK || w.Body.String() != body || w.Header().Get("X-Delino-Gateway-Cache") != "hit" || requests.Load() != 1 {
+					t.Fatalf("expected cache hit: %d %s, %d provider requests", w.Code, w.Body, requests.Load())
+				}
+			}
+		})
+	}
+}
 
 func TestQueuePollDelay(t *testing.T) {
 	t.Parallel()
