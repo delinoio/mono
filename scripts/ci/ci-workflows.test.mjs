@@ -16,8 +16,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { ComparisonEvent } from "./comparison.mjs";
+import { DeployTarget } from "./deploy-plan.mjs";
 import { emptyTreeSha } from "./empty-comparison.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
+import { readWorkspacePackages } from "./workspace-packages.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -1370,6 +1372,54 @@ test("server packages have no check that CI skips", () => {
     );
     assert.match(scripts["test:launcher"], /^node --test /, manifest);
   }
+});
+
+function assertServerBuildOutputs(repoRoot, workflow) {
+  const build = workflowJobs(workflow).get("build-servers");
+  assert.ok(build, "Deploy workflow has no build-servers job");
+  const outputs = build.match(/^ {4}outputs:\n((?: {6}.*\n)*)/mu)?.[1] ?? "";
+  const outputLines = outputs.split("\n");
+  for (const { dir, manifest } of readWorkspacePackages(repoRoot)) {
+    if (![DeployTarget.VPS, DeployTarget.Fly].includes(manifest.deploy?.target))
+      continue;
+    const image = manifest.name.replace(/^@servers\//u, "");
+    assert.ok(
+      outputLines.includes(
+        `      ${image}: \${{ matrix.server.imageName == '${image}' && steps.server-artifact.outputs.artifact-id || '' }}`,
+      ),
+      `${dir}/package.json requires a build-servers artifact output for ${image}`,
+    );
+  }
+}
+
+test("the deploy workflow declares an artifact ID output for every server", () => {
+  const workflow = readFileSync(
+    join(root, ".github/workflows/deploy.yml"),
+    "utf8",
+  );
+  assertServerBuildOutputs(root, workflow);
+});
+
+test("a server package without a build artifact output fails the workflow check", (t) => {
+  const repoRoot = mkdtempSync(join(tmpdir(), "server-artifact-outputs-"));
+  t.after(() => rmSync(repoRoot, { recursive: true, force: true }));
+  const dir = join(repoRoot, "servers", "fixture-api");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "package.json"),
+    JSON.stringify({
+      name: "@servers/fixture-api",
+      deploy: { target: DeployTarget.VPS },
+    }),
+  );
+  const workflow = readFileSync(
+    join(root, ".github/workflows/deploy.yml"),
+    "utf8",
+  );
+  assert.throws(
+    () => assertServerBuildOutputs(repoRoot, workflow),
+    /servers\/fixture-api\/package\.json requires a build-servers artifact output for fixture-api/u,
+  );
 });
 
 // Read-only text check: the license job installs what the check reads.
