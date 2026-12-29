@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -24,6 +25,22 @@ type Profiles struct {
 	sessions      rpc.DevSessionServiceClient
 }
 
+type profileLookupStep string
+
+const (
+	profileToken profileLookupStep = "token"
+	profileOrgs  profileLookupStep = "list_organizations"
+	profileList  profileLookupStep = "list_dev_session_profiles"
+)
+
+func logProfileLookupFailure(ctx context.Context, step profileLookupStep, err error) {
+	logger, ok := ctx.Value(requestLoggerKey{}).(*slog.Logger)
+	if !ok {
+		logger = slog.Default()
+	}
+	logger.WarnContext(ctx, "sandflow_list_runner_profiles_failed", "step", string(step), "code", connect.CodeOf(err).String())
+}
+
 func NewProfiles(origin string, tokens TokenSource) *Profiles {
 	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &Profiles{tokens: tokens, organizations: rpc.NewOrganizationServiceClient(client, origin), sessions: rpc.NewDevSessionServiceClient(client, origin)}
@@ -40,6 +57,7 @@ func (s *Service) ListRunnerProfiles(ctx context.Context, r *connect.Request[v1.
 	unavailable := rpcError(connect.CodeUnavailable, "could not list SandRun profiles")
 	token, err := s.Profiles.tokens.Token(ctx)
 	if err != nil {
+		logProfileLookupFailure(ctx, profileToken, err)
 		return nil, unavailable
 	}
 	authorize := func(header http.Header) {
@@ -52,6 +70,7 @@ func (s *Service) ListRunnerProfiles(ctx context.Context, r *connect.Request[v1.
 		authorize(req.Header())
 		res, err := s.Profiles.organizations.ListOrganizations(ctx, req)
 		if err != nil {
+			logProfileLookupFailure(ctx, profileOrgs, err)
 			return nil, unavailable
 		}
 		for _, o := range res.Msg.Organizations {
@@ -63,6 +82,7 @@ func (s *Service) ListRunnerProfiles(ctx context.Context, r *connect.Request[v1.
 		authorize(req.Header())
 		res, err := s.Profiles.sessions.ListDevSessionProfiles(ctx, req)
 		if err != nil {
+			logProfileLookupFailure(ctx, profileList, err)
 			return nil, unavailable
 		}
 		for _, p := range res.Msg.Profiles {

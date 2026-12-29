@@ -8,6 +8,7 @@ package logtojwt
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -54,6 +55,13 @@ func (e *InvalidTokenError) Error() string { return "invalid access token: " + s
 
 // Unwrap returns the cause of a failed key lookup when available.
 func (e *InvalidTokenError) Unwrap() error { return e.cause }
+
+// KeySetLoadFailed reports whether validation failed to load the key set.
+// A missing key or a caller that stopped waiting is a different failure.
+func (e *InvalidTokenError) KeySetLoadFailed(ctx context.Context) bool {
+	return e.Reason == RejectUnknownKey && e.cause != nil &&
+		!errors.Is(e.cause, errUnknownKeyID) && !errors.Is(e.cause, ctx.Err())
+}
 
 func invalid(reason RejectReason) error { return &InvalidTokenError{Reason: reason} }
 
