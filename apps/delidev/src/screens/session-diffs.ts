@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { TranscriptEvent } from "@delino/sandcrew-protos/v1/session_pb";
+import type { ToolCallContent } from "@delino/sandcrew-protos/v1/bridge_pb";
 
 export interface DiffSummary {
   path: string;
@@ -61,14 +62,18 @@ export function countDiffLines(
 }
 
 export function summarizeDiffs(events: TranscriptEvent[]): DiffSummary[] {
-  const byPath = new Map<string, { added: number; removed: number }>();
+  const contentByToolCall = new Map<string, ToolCallContent[]>();
   for (const { event } of events) {
-    if (event.case !== "toolCall" && event.case !== "toolCallUpdate") continue;
-    const content =
-      event.case === "toolCall"
-        ? event.value.content
-        : event.value.content?.items;
-    for (const item of content ?? []) {
+    if (event.case === "toolCall") {
+      contentByToolCall.set(event.value.toolCallId, event.value.content);
+    } else if (event.case === "toolCallUpdate" && event.value.content) {
+      contentByToolCall.set(event.value.toolCallId, event.value.content.items);
+    }
+  }
+
+  const byPath = new Map<string, { added: number; removed: number }>();
+  for (const content of contentByToolCall.values()) {
+    for (const item of content) {
       if (item.content.case !== "diff") continue;
       const diff = item.content.value;
       const current = byPath.get(diff.path) ?? { added: 0, removed: 0 };
