@@ -431,6 +431,43 @@ func TestSequenceGap(t *testing.T) {
 	}
 }
 
+func TestRepeatedEventLogFailureDiagnosticsBackOff(t *testing.T) {
+	e := newEnv(t).setup()
+	s, m := e.idleSession(e.manual())
+	const minBackoff = 100 * time.Millisecond
+	e.options.Timing.BackoffMin, e.options.Timing.BackoffMax = minBackoff, 800*time.Millisecond
+	times := e.attachTimes()
+	e.stop()
+	e.start()
+	e.eventually("the initial attach", func() bool { return len(times()) == 1 })
+
+	for range 50 {
+		diagnostic := &pb.BridgeEvent{
+			Sequence:     1 << 40,
+			LogEndOffset: 1 << 40,
+			Event: &pb.BridgeEvent_BridgeError{BridgeError: &pb.BridgeError{
+				Kind: pb.BridgeErrorKind_BRIDGE_ERROR_KIND_EVENT_LOG_WRITE_FAILED,
+			}},
+		}
+		m.g.Stdout(m.x, sandrunfake.Encode(diagnostic))
+	}
+
+	e.eventually("the repeated diagnostic recoveries", func() bool { return len(times()) >= 4 })
+	got := times()
+	if gap := got[2].Sub(got[1]); gap < minBackoff*4/5 {
+		t.Fatalf("second diagnostic recovery was not throttled: %s", gap)
+	}
+	if gap := got[3].Sub(got[2]); gap < minBackoff*8/5 {
+		t.Fatalf("third diagnostic recovery did not increase its backoff: %s", gap)
+	}
+	if len(got) > 4 {
+		t.Fatalf("50 stdout diagnostics caused too many quick attaches: %d", len(got))
+	}
+	if e.sequence(s.SessionId) == 0 {
+		t.Fatal("the session lost its stored events")
+	}
+}
+
 func TestProtocolVersions(t *testing.T) {
 	e := newEnv(t).setup()
 	c := e.manual()

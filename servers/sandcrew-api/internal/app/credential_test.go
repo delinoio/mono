@@ -264,6 +264,57 @@ func TestCredentialRefresh(t *testing.T) {
 	}
 }
 
+func TestRepeatedCredentialRefreshDiagnosticsAreThrottled(t *testing.T) {
+	e := newEnv(t).setup()
+	e.options.Timing.BackoffMin, e.options.Timing.BackoffMax = 40*time.Millisecond, 160*time.Millisecond
+	c := e.manual()
+	e.setCodex(alice, token("initial"))
+	s := e.create(alice, "hi", codexSession)
+	m := e.next(c)
+	boot(m.g, m.x)
+	e.eventually("the bridge start", func() bool { return e.sequence(s.SessionId) == 6 })
+
+	e.stop()
+	e.start()
+	last := m.emit(says("collector attached"))
+	e.eventually("the collector attach", func() bool { return e.sequence(s.SessionId) == int(last.Sequence) })
+
+	var mu sync.Mutex
+	var readTimes []time.Time
+	e.fake.Before("ReadDevSessionFile", func(context.Context, sandrunfake.Call) error {
+		mu.Lock()
+		defer mu.Unlock()
+		readTimes = append(readTimes, time.Now())
+		return nil
+	})
+	for i := range 50 {
+		value := token(fmt.Sprintf("refresh-%02d", i))
+		m.g.SetFile(authFile, []byte(value))
+		m.reportRefresh()
+	}
+	final := token("refresh-49")
+	e.eventually("all credential refresh diagnostics", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(readTimes) == 50
+	})
+	if got := e.credential(alice).value; got != final {
+		t.Fatalf("final credential is %q, want %q", got, final)
+	}
+
+	mu.Lock()
+	got := slices.Clone(readTimes)
+	mu.Unlock()
+	if len(got) != 50 {
+		t.Fatalf("credential file read %d times, want 50", len(got))
+	}
+	for i := 1; i < len(got); i++ {
+		if gap := got[i].Sub(got[i-1]); gap < 36*time.Millisecond {
+			t.Fatalf("credential reads %d and %d were only %s apart", i, i+1, gap)
+		}
+	}
+}
+
 // The last refresh comes directly before the exit, whose end deletes the
 // sandbox with the file.
 func TestRefreshBeforeExit(t *testing.T) {
