@@ -83,8 +83,13 @@ type keychainPayload struct {
 
 type savedSecret struct {
 	Secret
-	refreshBlocked    bool
-	spentRefreshToken string // Populated only after a failed write of this rotation.
+	refreshBlocked bool
+	unsavedFrom    *refreshSource // Populated only after a failed write of this rotation.
+}
+
+type refreshSource struct {
+	login  Login
+	secret Secret
 }
 
 type record struct {

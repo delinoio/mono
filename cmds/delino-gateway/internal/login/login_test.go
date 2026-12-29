@@ -326,6 +326,7 @@ type issuer struct {
 	current     int
 	refreshes   int
 	revoked     bool
+	keepRefresh bool
 	delay       time.Duration
 	beforeReply func()
 }
@@ -335,12 +336,16 @@ func newIssuer(t *testing.T) *issuer {
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		refresh := fmt.Sprintf("refresh-%d", f.current)
+		if f.keepRefresh {
+			refresh = "refresh-0"
+		}
 		if r.URL.Path == "/oidc/token/revocation" {
-			f.revoked = r.FormValue("token") == fmt.Sprintf("refresh-%d", f.current) && r.FormValue("client_id") == "native"
+			f.revoked = r.FormValue("token") == refresh && r.FormValue("client_id") == "native"
 			return
 		}
 		time.Sleep(f.delay)
-		if f.revoked || r.FormValue("refresh_token") != fmt.Sprintf("refresh-%d", f.current) || r.FormValue("resource") != CloudResource {
+		if f.revoked || r.FormValue("refresh_token") != refresh || r.FormValue("resource") != CloudResource {
 			f.revoked = true
 			w.WriteHeader(http.StatusBadRequest)
 			io.WriteString(w, `{"error":"invalid_grant"}`)
@@ -350,6 +355,10 @@ func newIssuer(t *testing.T) *issuer {
 		f.refreshes++
 		if f.beforeReply != nil {
 			f.beforeReply()
+		}
+		if f.keepRefresh {
+			fmt.Fprintf(w, `{"access_token":"access-%d","expires_in":30}`, f.current)
+			return
 		}
 		fmt.Fprintf(w, `{"access_token":"access-%d","refresh_token":"refresh-%d","expires_in":3600}`, f.current, f.current)
 	}))
@@ -487,14 +496,12 @@ func TestCanceledCallerKeepsRotatedToken(t *testing.T) {
 	}
 }
 
-func TestRefreshWriteFailureReturnsAccessToken(t *testing.T) {
-	s := setup(t, File)
-	f := newIssuer(t)
-	l, secret := f.login()
-	save(t, s, l, secret)
+// failRefreshWrite temporarily blocks the index replacement after the refresh
+// has loaded the saved login under lock.
+func failRefreshWrite(t *testing.T, s *Store, f *issuer) func() {
+	t.Helper()
 	f.mu.Lock()
 	f.beforeReply = func() {
-		// Block the replacement after the refresh reads the index under lock.
 		if err := os.Rename(s.Path(), s.Path()+".old"); err != nil {
 			t.Error(err)
 			return
@@ -504,6 +511,25 @@ func TestRefreshWriteFailureReturnsAccessToken(t *testing.T) {
 		}
 	}
 	f.mu.Unlock()
+	return func() {
+		f.mu.Lock()
+		f.beforeReply = nil
+		f.mu.Unlock()
+		if err := os.Remove(s.Path()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(s.Path()+".old", s.Path()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRefreshWriteFailureReturnsAccessToken(t *testing.T) {
+	s := setup(t, File)
+	f := newIssuer(t)
+	l, secret := f.login()
+	save(t, s, l, secret)
+	restore := failRefreshWrite(t, s, f)
 	var logs bytes.Buffer
 	previousLogger := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
@@ -518,12 +544,7 @@ func TestRefreshWriteFailureReturnsAccessToken(t *testing.T) {
 		strings.Contains(warning, "access-") || strings.Contains(warning, "refresh-") {
 		t.Fatal("expected a sign-in warning without credentials")
 	}
-	if err := os.Remove(s.Path()); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(s.Path()+".old", s.Path()); err != nil {
-		t.Fatal(err)
-	}
+	restore()
 	key := l.key()
 	unsaved := resolver.unsaved[key]
 	unsaved.ExpiresAt = time.Now().Add(-time.Second)
@@ -540,6 +561,62 @@ func TestRefreshWriteFailureReturnsAccessToken(t *testing.T) {
 	defer f.mu.Unlock()
 	if f.refreshes != 1 || f.revoked {
 		t.Fatal("the resolver replayed the refresh token")
+	}
+}
+
+func TestResolverAdoptsSavedAccessWithUnchangedRefreshToken(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		expired bool
+	}{{"valid cache", false}, {"expired cache", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := setup(t, File)
+			f := newIssuer(t)
+			f.mu.Lock()
+			f.keepRefresh = true
+			f.mu.Unlock()
+			l, original := f.login()
+			save(t, s, l, original)
+			restore := failRefreshWrite(t, s, f)
+			var first, second Resolver
+			request := Request{Kind: Cloud}
+			if c, err := first.Resolve(t.Context(), request); err != nil || c.Token != "access-1" || c.Renews {
+				t.Fatalf("expected the unsaved access token: %v", err)
+			}
+			restore()
+			if c, err := first.Resolve(t.Context(), request); err != nil || c.Token != "access-1" || c.Renews {
+				t.Fatalf("expected reuse while the saved login is unchanged: %v", err)
+			}
+			// An access token that is already expired is no evidence of renewal.
+			ambiguous := Secret{Token: "unknown-access", RefreshToken: original.RefreshToken, ExpiresAt: time.Now().Add(-time.Minute)}
+			save(t, s, l, ambiguous)
+			if c, err := first.Resolve(t.Context(), request); !errors.Is(err, errCloudSignIn) || c.Token != "" {
+				t.Error("ambiguous saved credentials should require sign-in")
+			}
+			save(t, s, l, original)
+			if c, err := second.Resolve(t.Context(), request); err != nil || c.Token != "access-2" || !c.Renews {
+				t.Fatalf("the second resolver did not save a fresh access token: %v", err)
+			}
+			if tc.expired {
+				cached := first.unsaved[l.key()]
+				cached.ExpiresAt = time.Now().Add(-time.Second)
+				first.unsaved[l.key()] = cached
+			}
+			if _, stored, err := s.refresh(t.Context(), l, first.unsaved[l.key()]); err != nil || stored.Token != "access-2" || stored.RefreshToken != original.RefreshToken {
+				t.Errorf("expected the locked refresh to adopt the saved access token: %v", err)
+			}
+			if c, err := first.Resolve(t.Context(), request); err != nil || c.Token != "access-2" || !c.Renews {
+				t.Errorf("expected the first resolver to adopt the saved access token: %v", err)
+			}
+			if _, exists := first.unsaved[l.key()]; exists {
+				t.Error("the resolver retained an obsolete cached refresh")
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.refreshes != 2 || f.revoked {
+				t.Fatal("the new saved login prompted an extra refresh")
+			}
+		})
 	}
 }
 

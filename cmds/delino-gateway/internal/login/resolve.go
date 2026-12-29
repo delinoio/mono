@@ -173,28 +173,35 @@ func (resolver *Resolver) load(ctx context.Context, c *Connection, kind Kind, ad
 	}
 	key := r.Login.key()
 	unsaved := resolver.unsaved[key]
-	if err == nil && unsaved.replaces(secret) {
-		secret = unsaved
-	} else if err != nil || secret.refreshDue(time.Now()) {
+	var resolved bool
+	if err == nil {
+		if secret, resolved, err = unsaved.selectSecret(r.Login, secret, time.Now()); err != nil {
+			return err
+		}
+	}
+	if !resolved && (err != nil || secret.refreshDue(time.Now())) {
 		// A concurrent writer can replace the index or keychain entry.
 		// Check the current credential again under the lock before refreshing.
 		if r, secret, err = s.refresh(ctx, r.Login, unsaved); err != nil {
 			return err
 		}
 	}
-	if secret.spentRefreshToken != "" {
+	if secret.unsavedFrom != nil {
 		if resolver.unsaved == nil {
 			resolver.unsaved = make(map[string]savedSecret)
 		}
 		resolver.unsaved[key] = secret
 	}
 	if !time.Now().Before(secret.ExpiresAt) {
-		if secret.refreshBlocked || secret.spentRefreshToken != "" {
+		if secret.refreshBlocked || secret.unsavedFrom != nil {
 			return errCloudSignIn
 		}
 		if !secret.ExpiresAt.IsZero() {
 			return errors.New("the saved login expired. Sign in again with --save")
 		}
+	}
+	if secret.unsavedFrom == nil && !secret.refreshBlocked {
+		delete(resolver.unsaved, key)
 	}
 	c.URL, c.Token, c.Source = r.URL, secret.Token, Saved
 	c.Account, c.AccountID = r.Account, r.AccountID
@@ -214,9 +221,22 @@ func (s savedSecret) refreshDue(now time.Time) bool {
 	return s.RefreshToken != "" && !now.Before(s.ExpiresAt.Add(-refreshMargin))
 }
 
-// replaces reports whether this rotation spent the refresh token in the store.
-func (s savedSecret) replaces(stored savedSecret) bool {
-	return s.spentRefreshToken != "" && !stored.refreshBlocked && s.spentRefreshToken == stored.RefreshToken
+// selectSecret distinguishes the store left by a failed write from credentials
+// subsequently saved with the same refresh token. It reports whether either
+// case resolved the lookup without another exchange.
+func (s savedSecret) selectSecret(l Login, stored savedSecret, now time.Time) (savedSecret, bool, error) {
+	previous := s.unsavedFrom
+	if previous == nil || stored.refreshBlocked || previous.secret.RefreshToken != stored.RefreshToken {
+		return stored, false, nil
+	}
+	if stored.Token != "" && stored.ExpiresAt.After(now) &&
+		(stored.Token != previous.secret.Token || stored.ExpiresAt.After(previous.secret.ExpiresAt)) {
+		return stored, true, nil
+	}
+	if previous.login != l || stored.Token != previous.secret.Token || !stored.ExpiresAt.Equal(previous.secret.ExpiresAt) {
+		return savedSecret{}, false, errCloudSignIn
+	}
+	return s, true, nil
 }
 
 // ValidateCloudLogto checks that the Logto tenant and application are set and
@@ -257,13 +277,11 @@ func (s *Store) refresh(ctx context.Context, l Login, unsaved savedSecret) (upda
 	if err != nil {
 		return r, secret, err
 	}
-	// Compare under the lock so a new saved grant can replace the unsaved
-	// rotation, and the token that this command already spent stays unused.
-	if unsaved.replaces(secret) {
-		return r, unsaved, nil
-	}
-	if !secret.refreshDue(time.Now()) || secret.refreshBlocked {
-		return r, secret, nil
+	// Recheck under the lock before sending a refresh token.
+	now := time.Now()
+	secret, resolvedLookup, err := unsaved.selectSecret(r.Login, secret, now)
+	if err != nil || resolvedLookup || !secret.refreshDue(now) || secret.refreshBlocked {
+		return r, secret, err
 	}
 	// Finish saving any rotation even for commands that normally exit on a
 	// signal. Stop listening before checking for an interrupt so no later
@@ -289,14 +307,14 @@ func (s *Store) refresh(ctx context.Context, l Login, unsaved savedSecret) (upda
 		}
 		return record{}, savedSecret{}, errors.New("cannot refresh the saved Cloud login. Check the connection to the sign-in service and try again")
 	}
-	sent := secret.RefreshToken
-	secret.Secret = CloudSecret(token, sent)
+	previous := secret.Secret
+	secret.Secret = CloudSecret(token, previous.RefreshToken)
 	previousStorage := r.secretStorage()
 	storage, err := s.put(x, r.Login, secret.Secret, previousStorage)
 	if err != nil {
 		slog.Warn("could not save the refreshed Cloud login. Run delino-gateway cloud login --save to renew it", "path", s.Path())
 		secret.RefreshToken = ""
-		secret.spentRefreshToken = sent
+		secret.unsavedFrom = &refreshSource{login: r.Login, secret: previous}
 	} else if storage != previousStorage {
 		slog.Warn("the OS keychain refused the refreshed login. It is now in a file that only your user can read", "path", s.Path())
 	}
