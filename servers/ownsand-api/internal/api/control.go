@@ -17,6 +17,7 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/objectstore"
 )
 
 // Control runs the lease holder's background work: the control event
@@ -816,12 +817,13 @@ func (c *Control) RunCleanupOnce(ctx context.Context) {
 		if err == nil {
 			deleteCtx, cancel := context.WithDeadline(ctx, job.deleteDeadline)
 			deleted, deleteErr := s.Objects.DeletePrefix(deleteCtx, job.prefix)
+			sweepTimedOut := deleteCtx.Err() == context.DeadlineExceeded && errors.Is(deleteErr, context.DeadlineExceeded)
 			cancel()
 			if ctx.Err() != nil {
 				return
 			}
 
-			partial = deleted > 0 && errors.Is(deleteErr, context.DeadlineExceeded)
+			partial = deleted > 0 && (sweepTimedOut || errors.Is(deleteErr, objectstore.ErrSweepBudget))
 			var completed bool
 			completed, err = c.settleCleanupJob(ctx, job, deleteErr, partial)
 			if err == nil && completed {
@@ -849,6 +851,7 @@ type cleanupJob struct {
 	firstDone      bool
 	finalAfter     time.Time
 	attempts       int
+	dueAt          time.Time
 	claimedUntil   time.Time
 	startedAt      time.Time
 	deleteDeadline time.Time
@@ -862,9 +865,9 @@ func (c *Control) claimCleanupJob(ctx context.Context, skippedJobIDs []string) (
 		// cannot extend R2 requests past the claim's expiration.
 		job.deleteDeadline = time.Now().Add(cleanupDeleteTimeout)
 		job.startedAt = s.now()
-		err := tx.QueryRow(ctx, `SELECT job_id::text, prefix, first_sweep_done, final_sweep_after, attempts FROM r2_cleanup_jobs
+		err := tx.QueryRow(ctx, `SELECT job_id::text, prefix, first_sweep_done, final_sweep_after, attempts, next_attempt_time FROM r2_cleanup_jobs
 			WHERE next_attempt_time <= $1 AND NOT (job_id::text = ANY($2::text[])) ORDER BY next_attempt_time LIMIT 1 FOR UPDATE SKIP LOCKED`, job.startedAt, skippedJobIDs).
-			Scan(&job.id, &job.prefix, &job.firstDone, &job.finalAfter, &job.attempts)
+			Scan(&job.id, &job.prefix, &job.firstDone, &job.finalAfter, &job.attempts, &job.dueAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -882,34 +885,36 @@ func (c *Control) settleCleanupJob(ctx context.Context, job cleanupJob, deleteEr
 	s := c.S
 	var completed bool
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		now := s.now()
 		// Match the claim timestamp in every write. An expired claim can be
 		// replaced while the previous worker is still trying to settle it.
-		switch {
-		case partial:
-			_, err := tx.Exec(ctx, "UPDATE r2_cleanup_jobs SET next_attempt_time = $3 WHERE job_id = $1 AND next_attempt_time = $2",
-				job.id, job.claimedUntil, now)
-			return err
-		case deleteErr != nil:
-			attempts := job.attempts + 1
-			backoff := min(time.Duration(1<<min(attempts, 12))*time.Second, cleanupBackoffMax)
-			s.Logger.Warn("r2_cleanup_failed", slog.String("job_id", job.id), slog.Int("attempts", attempts), slog.Any("error", deleteErr))
-			_, err := tx.Exec(ctx, "UPDATE r2_cleanup_jobs SET attempts = $3, next_attempt_time = $4 WHERE job_id = $1 AND next_attempt_time = $2",
-				job.id, job.claimedUntil, attempts, now.Add(backoff))
-			return err
-		case job.firstDone && !job.startedAt.Before(job.finalAfter):
+		if deleteErr == nil && job.firstDone && !job.startedAt.Before(job.finalAfter) {
 			tag, err := tx.Exec(ctx, "DELETE FROM r2_cleanup_jobs WHERE job_id = $1 AND next_attempt_time = $2", job.id, job.claimedUntil)
 			completed = tag.RowsAffected() != 0
 			return err
-		default:
-			next := job.finalAfter
-			if next.Before(now) {
-				next = now
-			}
-			_, err := tx.Exec(ctx, "UPDATE r2_cleanup_jobs SET first_sweep_done = true, attempts = 0, next_attempt_time = $3 WHERE job_id = $1 AND next_attempt_time = $2",
-				job.id, job.claimedUntil, next)
-			return err
 		}
+
+		next := s.now()
+		switch {
+		case deleteErr == nil:
+			job.firstDone = true
+			job.attempts = 0
+			if next.Before(job.finalAfter) {
+				next = job.finalAfter
+			}
+		case !partial:
+			job.attempts++
+			backoff := min(time.Duration(1<<min(job.attempts, 12))*time.Second, cleanupBackoffMax)
+			s.Logger.Warn("r2_cleanup_failed", slog.String("job_id", job.id), slog.Int("attempts", job.attempts), slog.Any("error", deleteErr))
+			next = next.Add(backoff)
+		}
+		// A reclaim reads the expired claim timestamp as its due time. Advance
+		// that value at Postgres precision so a stale worker cannot match it again.
+		if earliest := job.dueAt.Add(time.Microsecond); next.Before(earliest) {
+			next = earliest
+		}
+		_, err := tx.Exec(ctx, `UPDATE r2_cleanup_jobs SET first_sweep_done = $3, attempts = $4, next_attempt_time = $5
+			WHERE job_id = $1 AND next_attempt_time = $2`, job.id, job.claimedUntil, job.firstDone, job.attempts, next)
+		return err
 	})
 	return completed, err
 }

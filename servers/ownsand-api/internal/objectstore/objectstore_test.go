@@ -293,6 +293,45 @@ func TestDeletePrefixReportsProgressOnDeadline(t *testing.T) {
 	}
 }
 
+func TestDeletePrefixMakesProgressWhenListingExceedsSweepBudget(t *testing.T) {
+	const firstPage = `<ListBucketResult><Contents><Key>p/1</Key><Size>1</Size></Contents>` +
+		`<IsTruncated>true</IsTruncated><NextContinuationToken>next</NextContinuationToken></ListBucketResult>`
+	const remainingPage = `<ListBucketResult><Contents><Key>p/2</Key><Size>1</Size></Contents></ListBucketResult>`
+	var deletes []string
+	transport := deleteFixtureTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodDelete {
+			deletes = append(deletes, req.URL.Path)
+			return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
+		}
+		if req.URL.Query().Get("continuation-token") == "next" {
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		}
+		page := firstPage
+		if len(deletes) != 0 {
+			page = remainingPage
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(page))}, nil
+	})
+	r := &R2{Endpoint: "https://r2.example", Bucket: "bucket", AccessKeyID: "k", SecretAccessKey: "s",
+		Client: &http.Client{Transport: transport}}
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	deleted, err := r.DeletePrefix(ctx, "p/")
+	cancel()
+	if deleted != 1 || !errors.Is(err, ErrSweepBudget) {
+		t.Errorf("first sweep = (%d, %v), want 1 confirmed deletion and a budget error", deleted, err)
+	}
+	ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if deleted, err := r.DeletePrefix(ctx, "p/"); deleted != 1 || err != nil {
+		t.Errorf("second sweep = (%d, %v), want (1, nil)", deleted, err)
+	}
+	if want := []string{"/bucket/p/1", "/bucket/p/2"}; !slices.Equal(deletes, want) {
+		t.Errorf("DELETE requests = %q, want %q", deletes, want)
+	}
+}
+
 // TestDeletePrefixDoesNotFollowRedirects serves a redirect for DeleteObject
 // without deleting the object and answers the redirect target with success.
 // Only a direct response to the signed DELETE may count as a deletion:

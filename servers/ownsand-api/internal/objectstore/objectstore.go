@@ -31,6 +31,10 @@ type Object struct {
 	Size int64
 }
 
+// ErrSweepBudget indicates that DeletePrefix used its listing budget and
+// could delete objects from complete pages only.
+var ErrSweepBudget = fmt.Errorf("objectstore: sweep listing budget exhausted: %w", context.DeadlineExceeded)
+
 // Store issues signed URLs, lists prefixes and deletes them.
 type Store interface {
 	// PresignPut returns a signed upload URL of key that expires after ttl.
@@ -42,7 +46,7 @@ type Store interface {
 	// the store cannot deliver the complete listing.
 	ListPrefix(ctx context.Context, prefix string) ([]Object, error)
 	// DeletePrefix deletes objects whose keys start with prefix. It returns
-	// the number of confirmed deletions before the first error, if any.
+	// the number of confirmed deletions and reports incomplete sweeps as errors.
 	DeletePrefix(ctx context.Context, prefix string) (int, error)
 }
 
@@ -309,6 +313,16 @@ func decodeListResult(body []byte) (listResult, error) {
 // continuation tokens) and implements Store. An invalid page fails the entire
 // listing, and so does a context that ends while the final page is processed.
 func (r *R2) ListPrefix(ctx context.Context, prefix string) ([]Object, error) {
+	objects, err := r.listPrefix(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+	return objects, nil
+}
+
+// listPrefix can also return complete pages read before a request or listing
+// context expired. DeletePrefix uses them only when its listing budget ends.
+func (r *R2) listPrefix(ctx context.Context, prefix string) ([]Object, error) {
 	var objects []Object
 	seenTokens := make(map[string]struct{})
 	token := ""
@@ -324,14 +338,14 @@ func (r *R2) ListPrefix(ctx context.Context, prefix string) ([]Object, error) {
 		u.RawQuery = q.Encode()
 		resp, err := r.do(ctx, http.MethodGet, u)
 		if err != nil {
-			return nil, err
+			return objects, err
 		}
 		// Read one byte more than the limit so an oversized page is detected
 		// instead of being silently truncated.
 		body, err := io.ReadAll(io.LimitReader(resp.Body, maxListBodyBytes+1))
 		_ = resp.Body.Close()
 		if err != nil {
-			return nil, err
+			return objects, err
 		}
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("objectstore: list status %d", resp.StatusCode)
@@ -350,6 +364,7 @@ func (r *R2) ListPrefix(ctx context.Context, prefix string) ([]Object, error) {
 				return nil, fmt.Errorf("objectstore: invalid IsTruncated %q", *list.IsTruncated)
 			}
 		}
+		withPage := objects
 		for _, obj := range list.Contents {
 			if obj.Key == "" {
 				return nil, errors.New("objectstore: listed object has an empty Key")
@@ -369,37 +384,47 @@ func (r *R2) ListPrefix(ctx context.Context, prefix string) ([]Object, error) {
 			if size < 0 {
 				return nil, errors.New("objectstore: listed object has a negative Size")
 			}
-			objects = append(objects, Object{Key: obj.Key, Size: size})
+			withPage = append(withPage, Object{Key: obj.Key, Size: size})
 		}
-		if !truncated {
-			if list.NextContinuationToken != "" {
-				return nil, errors.New("objectstore: continuation token on a list page without IsTruncated=true")
-			}
-			// The request only observes ctx during network I/O. Report a
-			// cancellation or deadline that ended during the local processing
-			// of the final page instead of a success, and discard every page.
-			if err := ctx.Err(); err != nil {
-				return nil, fmt.Errorf("objectstore: list canceled before the final page was applied: %w", err)
-			}
-			return objects, nil
+		next := list.NextContinuationToken
+		if !truncated && next != "" {
+			return nil, errors.New("objectstore: continuation token on a list page without IsTruncated=true")
 		}
-		if list.NextContinuationToken == "" {
+		if truncated && next == "" {
 			return nil, errors.New("objectstore: truncated list without a continuation token")
 		}
-		if _, seen := seenTokens[list.NextContinuationToken]; seen {
+		if _, seen := seenTokens[next]; seen {
 			return nil, errors.New("objectstore: repeated list continuation token")
 		}
-		seenTokens[list.NextContinuationToken] = struct{}{}
-		token = list.NextContinuationToken
+		// A deadline can expire during local processing after the request
+		// finishes. Include the page only after applying all its checks.
+		if err := ctx.Err(); err != nil {
+			return objects, fmt.Errorf("objectstore: list canceled before the page was applied: %w", err)
+		}
+		objects = withPage
+		if !truncated {
+			return objects, nil
+		}
+		seenTokens[next] = struct{}{}
+		token = next
 	}
 }
 
-// DeletePrefix lists the objects under prefix with ListPrefix and deletes
-// them one by one. It counts every confirmed deletion, including 404.
+// DeletePrefix deletes listed objects one by one. It counts every confirmed
+// deletion, including 404, and requires a complete listing for success.
 func (r *R2) DeletePrefix(ctx context.Context, prefix string) (int, error) {
-	objects, err := r.ListPrefix(ctx, prefix)
-	if err != nil {
-		return 0, err
+	listCtx := ctx
+	cancel := func() {}
+	if deadline, ok := ctx.Deadline(); ok {
+		// Reserve time for deletes so a listing with many pages cannot
+		// repeatedly use the whole sweep budget without removing any objects.
+		listCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
+	}
+	objects, listErr := r.listPrefix(listCtx, prefix)
+	listBudgetEnded := errors.Is(listErr, context.DeadlineExceeded) && listCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil
+	cancel()
+	if listErr != nil && !listBudgetEnded {
+		return 0, listErr
 	}
 	for deleted, obj := range objects {
 		if err := ctx.Err(); err != nil {
@@ -417,6 +442,9 @@ func (r *R2) DeletePrefix(ctx context.Context, prefix string) (int, error) {
 		if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNotFound {
 			return deleted, fmt.Errorf("objectstore: delete status %d", resp.StatusCode)
 		}
+	}
+	if listBudgetEnded {
+		return len(objects), ErrSweepBudget
 	}
 	return len(objects), nil
 }

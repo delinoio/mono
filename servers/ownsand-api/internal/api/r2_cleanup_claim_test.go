@@ -3,11 +3,13 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -139,7 +141,7 @@ func TestR2CleanupContinuesPartialSweepsInLaterPasses(t *testing.T) {
 		case 1:
 			return 0, context.DeadlineExceeded
 		case 2, 4:
-			return 1, fmt.Errorf("fixture delete: %w", context.DeadlineExceeded)
+			return 1, fmt.Errorf("fixture delete: %w", objectstore.ErrSweepBudget)
 		default:
 			return 1, nil
 		}
@@ -150,12 +152,14 @@ func TestR2CleanupContinuesPartialSweepsInLaterPasses(t *testing.T) {
 	assertCleanupSchedule(t, worker, 1, false, clock.Now().Add(2*time.Second))
 	clock.Advance(2 * time.Second)
 	worker.RunCleanupOnce(ctx)
-	assertCleanupSchedule(t, worker, 1, false, clock.Now())
+	assertCleanupSchedule(t, worker, 1, false, clock.Now().Add(time.Microsecond))
+	clock.Advance(time.Microsecond)
 	worker.RunCleanupOnce(ctx)
 	assertCleanupSchedule(t, worker, 0, true, finalAfter)
 	clock.Advance(finalAfter.Sub(clock.Now()))
 	worker.RunCleanupOnce(ctx)
-	assertCleanupSchedule(t, worker, 0, true, clock.Now())
+	assertCleanupSchedule(t, worker, 0, true, clock.Now().Add(time.Microsecond))
+	clock.Advance(time.Microsecond)
 	worker.RunCleanupOnce(ctx)
 	var retained bool
 	if err := worker.S.DB.Pool.QueryRow(ctx, "SELECT true FROM r2_cleanup_jobs WHERE job_id = $1", cleanupFixtureID).Scan(&retained); !errors.Is(err, pgx.ErrNoRows) || calls != 5 {
@@ -165,6 +169,16 @@ func TestR2CleanupContinuesPartialSweepsInLaterPasses(t *testing.T) {
 
 func TestR2CleanupOldClaimCannotDeleteJobAfterReclaim(t *testing.T) {
 	t.Parallel()
+	t.Run("failed reclaim", func(t *testing.T) {
+		testR2CleanupOldClaim(t, 0, context.DeadlineExceeded, 1, 2*time.Second)
+	})
+	t.Run("partial reclaim at the old expiration", func(t *testing.T) {
+		testR2CleanupOldClaim(t, 1, objectstore.ErrSweepBudget, 0, time.Microsecond)
+	})
+}
+
+func testR2CleanupOldClaim(t *testing.T, deleted int, reclaimErr error, wantAttempts int, retryDelay time.Duration) {
+	t.Helper()
 	started := make(chan struct{})
 	release := make(chan struct{})
 	calls := 0
@@ -179,7 +193,7 @@ func TestR2CleanupOldClaimCannotDeleteJobAfterReclaim(t *testing.T) {
 				return 0, ctx.Err()
 			}
 		}
-		return 0, context.DeadlineExceeded
+		return deleted, reclaimErr
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -212,5 +226,22 @@ func TestR2CleanupOldClaimCannotDeleteJobAfterReclaim(t *testing.T) {
 	}
 	close(release)
 	<-done
-	assertCleanupSchedule(t, worker, 1, true, clock.Now().Add(2*time.Second))
+	assertCleanupSchedule(t, worker, wantAttempts, true, clock.Now().Add(retryDelay))
+}
+
+func TestR2CleanupBacksOffAfterRequestTimeoutWithProgress(t *testing.T) {
+	t.Parallel()
+	worker, clock := newCleanupFixture(t, func(ctx context.Context, _ string) (int, error) {
+		if ctx.Err() != nil {
+			t.Fatalf("sweep context ended before the fixture request timed out: %v", ctx.Err())
+		}
+		return 1, fmt.Errorf("fixture HTTP timeout: %w", context.DeadlineExceeded)
+	})
+	var logs bytes.Buffer
+	worker.S.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	worker.RunCleanupOnce(t.Context())
+	assertCleanupSchedule(t, worker, 1, false, clock.Now().Add(2*time.Second))
+	if !strings.Contains(logs.String(), `"msg":"r2_cleanup_failed"`) {
+		t.Fatal("cleanup did not log the request timeout")
+	}
 }
