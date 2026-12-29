@@ -360,7 +360,7 @@ unpack_static_sites() {
 deploy_static_sites() {
   require_targets SITES "${SITES:-}" name version project output
   echo "## Static sites" >> "$summary"
-  local name version project output result id rows
+  local name version project output result id rows health_status
   local sites_root="${SITES_ROOT:-.}"
   rows="$(plan_rows SITES "$SITES" '.[] | [.name, .version, .project, .output] | @tsv')" || exit 1
   while IFS=$'\t' read -r -u 3 name version project output; do
@@ -370,8 +370,19 @@ deploy_static_sites() {
       echo "::error::$output of $name was not built; run build-static-sites first."
       exit 1
     fi
-    check_plan
+    if [[ "$project" == "console" ]]; then
+      if ! health_status="$(curl \
+        --fail --silent --show-error \
+        --connect-timeout 5 --max-time 10 \
+        --write-out '%{http_code}' --output /dev/null \
+        https://sandcrew.api.delino.io/healthz)" ||
+        [[ ! "$health_status" =~ ^2[0-9]{2}$ ]]; then
+        echo "::error::SandCrew control plane health check failed; refusing to deploy the Console."
+        exit 1
+      fi
+    fi
     result="$RUNNER_TEMP/wrangler-$project.ndjson"
+    check_plan
     WRANGLER_OUTPUT_FILE_PATH="$result" pnpm exec wrangler pages deploy "$output" \
       --project-name "$project" --branch main --commit-hash "$SHA" \
       --commit-message "$name@$version" < /dev/null
