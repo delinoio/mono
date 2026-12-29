@@ -5209,6 +5209,36 @@ func TestLinkFailureScan(t *testing.T) {
 	}
 }
 
+func TestLinkFailureScanHandlesPaddedSentPath(t *testing.T) {
+	t.Parallel()
+	link := localSymlink("sent/link", "target")
+	var scan linkFailureScan
+	scan.expect(guestScanPaths{links: []localFile{link}})
+	scan.write(paddedLinkFailureLine(link.rel))
+	if !slices.Equal(scan.paths, []string{link.rel}) || scan.lost {
+		t.Fatalf("padded sent marker = %q, lost %v", scan.paths, scan.lost)
+	}
+}
+
+func BenchmarkLinkFailureScanPaddedDuplicatePath(b *testing.B) {
+	link := localSymlink("sent/link", "target")
+	line := paddedLinkFailureLine(link.rel)
+	var scan linkFailureScan
+	scan.expect(guestScanPaths{links: []localFile{link}})
+	b.ReportAllocs()
+	b.SetBytes(int64(len(line)))
+	b.ResetTimer()
+	for range b.N {
+		scan.write(line)
+	}
+}
+
+func paddedLinkFailureLine(path string) []byte {
+	line := []byte(linkFailedPrefix + path)
+	line = append(line, bytes.Repeat([]byte{'\r'}, guestOutputLimit-len(line))...)
+	return append(line, '\n')
+}
+
 // TestRunGuestReadsEveryLinkFailure checks that the link failures after
 // the captured start of stdout are not lost.
 func TestRunGuestReadsEveryLinkFailure(t *testing.T) { //nolint:paralleltest // Not parallel: replaces a guest script.
@@ -5246,7 +5276,7 @@ func TestRunGuestRetainsOnlySentMarkerPathsOnce(t *testing.T) { //nolint:paralle
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(r.linkFailures, []string{`sent\link`}) || !slices.Equal(r.skippedPaths, []string{"old/file"}) || r.outputLost {
+	if !slices.Equal(r.linkFailures, []string{"sent/link"}) || !slices.Equal(r.skippedPaths, []string{"old/file"}) || r.outputLost {
 		t.Fatalf("retained markers: links %q skipped %q lost %v", r.linkFailures, r.skippedPaths, r.outputLost)
 	}
 }
