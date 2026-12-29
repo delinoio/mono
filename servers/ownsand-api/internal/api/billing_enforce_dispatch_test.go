@@ -101,10 +101,15 @@ func TestBillingEnforcementReselectsRecoveryAfterPauseCompletes(t *testing.T) {
 
 	setOrgPhase(t, silent.env, silent.org, billing.PhaseAllowed)
 	setOrgPhase(t, silent.env, org, billing.PhaseAllowed)
+	otherResume := holdResume(agent, otherID)
 	enforcer.Kick()
 	// The other resume proves that the dispatcher processed the recovery
 	// selection while the first pause still held its ordering lock.
-	waitState(t, org.OwnerClient, org.ID, otherID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	awaitBillingResume(t, otherResume)
+	unexpected := make(chan string, 1)
+	watchBillingResumes(agent, unexpected)
+	rejectResume(otherResume)
+	waitLog(t, silent.env, `"msg":"billing_sandbox_resume_failed"`)
 	if got := resumeCommands(silent.agent, id); got != 0 {
 		t.Fatalf("sent %d resumes before the pause result", got)
 	}
@@ -112,5 +117,101 @@ func TestBillingEnforcementReselectsRecoveryAfterPauseCompletes(t *testing.T) {
 	waitState(t, silent.org.OwnerClient, silent.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 	if pauses, resumes := pauseCommands(silent.agent, id), resumeCommands(silent.agent, id); pauses != 1 || resumes != 1 {
 		t.Fatalf("sandbox got %d pauses and %d resumes, want one each", pauses, resumes)
+	}
+	assertNoBillingRetry(t, unexpected)
+}
+
+func TestBillingEnforcementResumeRejectionsWaitForAnotherPass(t *testing.T) {
+	t.Parallel()
+	f := newMarkerFixtureWith(t, func(o *app.Options) {
+		o.Timing.CommandWait = 30 * time.Second
+	})
+	ids := []string{f.create(t), f.create(t)}
+	f.suspendAll(t, ids...)
+	probeOrg := linkedOrg(t, f.env, f.fake, "bob", billingAccountB)
+	dev, agent := setupAgent(t, f.env, probeOrg, nil)
+	probe := &markerFixture{env: f.env, org: probeOrg, dev: dev, agent: agent}
+	probeID := probe.create(t)
+
+	resumes := make(chan *ownsandv1.AgentCommand, len(ids))
+	f.agent.SetOnCommand(func(a *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+		if cmd.GetResumeSandbox() == nil {
+			return a.DefaultAnswer(cmd)
+		}
+		resumes <- cmd
+		return nil
+	})
+	enforcer := api.NewBillingEnforcer(f.env.App.Service, time.Hour)
+	startFixtureLockWorker(t, "billing enforcement worker", func(ctx context.Context) struct{} {
+		enforcer.Run(ctx)
+		return struct{}{}
+	})
+	setOrgPhase(t, f.env, f.org, billing.PhaseAllowed)
+	enforcer.Kick()
+	// Hold both results until a later pass has seen both resume markers.
+	holds := make(map[string]*resumeHold, len(ids))
+	for range ids {
+		select {
+		case cmd := <-resumes:
+			id := cmd.GetResumeSandbox().GetSandboxId()
+			holds[id] = &resumeHold{agent: f.agent, held: cmd}
+		case <-time.After(fixtureLockTimeout):
+			t.Fatal("the first pass did not send both resumes")
+		}
+	}
+	setOrgPhase(t, f.env, probeOrg, billing.PhaseSuspended)
+	enforcer.Kick()
+	waitState(t, probeOrg.OwnerClient, probeOrg.ID, probeID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+
+	unexpected := make(chan string, len(ids))
+	watchBillingResumes(f.agent, unexpected)
+	for _, id := range ids {
+		hold := holds[id]
+		if hold == nil {
+			t.Fatalf("the first pass did not send a resume for sandbox %s", id)
+		}
+		rejectResume(hold)
+	}
+	testenv.Eventually(t, "both resumes are rejected", func() bool {
+		return countLogs(f.env, `"msg":"billing_sandbox_resume_failed"`) == len(ids)
+	})
+	assertNoBillingRetry(t, unexpected)
+
+	enforcer.Kick()
+	for _, id := range ids {
+		waitState(t, f.org.OwnerClient, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+		if got := resumeCommands(f.agent, id); got != 2 {
+			t.Fatalf("sandbox %s got %d resumes, want one rejected attempt and one retry after the kick", id, got)
+		}
+	}
+}
+
+func awaitBillingResume(t *testing.T, hold *resumeHold) {
+	t.Helper()
+	select {
+	case <-hold.received:
+	case <-time.After(fixtureLockTimeout):
+		t.Fatal("the billing resume did not reach the agent")
+	}
+}
+
+func watchBillingResumes(agent *testenv.FakeAgent, observed chan<- string) {
+	agent.SetOnCommand(func(a *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+		if resume := cmd.GetResumeSandbox(); resume != nil {
+			select {
+			case observed <- resume.GetSandboxId():
+			default:
+			}
+		}
+		return a.DefaultAnswer(cmd)
+	})
+}
+
+func assertNoBillingRetry(t *testing.T, observed <-chan string) {
+	t.Helper()
+	select {
+	case id := <-observed:
+		t.Fatalf("retried resume of sandbox %s without a new pass", id)
+	case <-time.After(time.Second):
 	}
 }

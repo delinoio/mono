@@ -19,23 +19,24 @@ import (
 func TestBillingEnforcementRolloverCancelsActiveAndDropsQueuedPauses(t *testing.T) {
 	t.Parallel()
 	ticks := make(chan time.Time, 1)
-	f := newLateFixture(t, withTwoBillingOrderSlots(t), func(o *app.Options) {
+	f := newMarkerFixtureWith(t, withTwoBillingOrderSlots(t), func(o *app.Options) {
 		o.LeaseRenewTicks = ticks
-		o.Timing.CommandWait = 30 * time.Second
 	})
 	ids := []string{f.create(t), f.create(t)}
 	slices.Sort(ids)
 	active, queued := ids[0], ids[1]
 	setOrgPhase(t, f.env, f.org, billing.PhaseSuspended)
+	lock := holdFixtureLock(t, f.env.DB.Pool, "SELECT 1 FROM sandboxes WHERE sandbox_id = $1 FOR UPDATE", active)
+	defer rollbackFixtureLock(t, lock)
 	enforcer := api.NewBillingEnforcer(f.env.App.Service, time.Hour)
 	startFixtureLockWorker(t, "billing enforcement worker", func(ctx context.Context) struct{} {
 		enforcer.Run(ctx)
 		return struct{}{}
 	})
 	enforcer.Kick()
-	f.waitPauses(t, 1)
-	if pauseCommands(f.agent, active) != 1 || pausedByBilling(t, f.env, queued) {
-		t.Fatal("the first sandbox must be waiting for its pause result and the second must still be queued")
+	waitForBlockedFixtureQuery(t, f.env, "%sandboxes%FOR NO KEY UPDATE%", lock.Conn().PgConn().PID())
+	if pausedByBilling(t, f.env, queued) {
+		t.Fatal("the second sandbox must still be queued behind the blocked pause")
 	}
 
 	var original, current *lease.Period
@@ -47,9 +48,8 @@ func TestBillingEnforcementRolloverCancelsActiveAndDropsQueuedPauses(t *testing.
 	if original == nil || current == nil || current == original {
 		t.Fatal("the same process did not acquire a new lease period")
 	}
-	f.agent.Close()
-	f.agent.SetOnCommand(nil)
-	f.agent.Connect()
+	// Hold the row until the old job returns. Closing its agent channel
+	// cannot interrupt a database query that is still waiting for the row.
 	barrier := startFixtureLockWorker(t, "old billing command", func(context.Context) struct{} {
 		enforcer.WaitForBillingCommandsForTest()
 		return struct{}{}
@@ -57,21 +57,23 @@ func TestBillingEnforcementRolloverCancelsActiveAndDropsQueuedPauses(t *testing.
 	select {
 	case <-barrier:
 	case <-time.After(fixtureLockTimeout):
-		t.Fatal("lease loss did not cancel the active pause before its command timeout")
+		t.Fatal("lease loss did not cancel the active pause while its row was locked")
 	}
-	if pauseCommands(f.agent, active) != 1 || pauseCommands(f.agent, queued) != 0 || pausedByBilling(t, f.env, queued) {
-		t.Fatal("old work ran on the new lease before a fresh selection")
+	for _, id := range ids {
+		if pauseCommands(f.agent, id) != 0 || pausedByBilling(t, f.env, id) {
+			t.Fatalf("old work ran for sandbox %s on the new lease before a fresh selection", id)
+		}
 	}
 
+	finishFixtureLock(t, "roll back", lock.Rollback)
+	f.agent.Close()
+	f.agent.Connect()
 	enforcer.Kick()
 	for _, id := range ids {
 		waitState(t, f.org.OwnerClient, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
-		if !pausedByBilling(t, f.env, id) {
-			t.Fatalf("fresh pause did not mark sandbox %s", id)
+		if !pausedByBilling(t, f.env, id) || pauseCommands(f.agent, id) != 1 {
+			t.Fatalf("the fresh pass did not mark sandbox %s and send exactly one pause", id)
 		}
-	}
-	if activePauses, queuedPauses := pauseCommands(f.agent, active), pauseCommands(f.agent, queued); activePauses != 2 || queuedPauses != 1 {
-		t.Fatalf("active sandbox got %d pauses and queued sandbox got %d, want 2 and 1", activePauses, queuedPauses)
 	}
 }
 

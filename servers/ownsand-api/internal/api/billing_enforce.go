@@ -94,11 +94,11 @@ func (e *BillingEnforcer) Run(ctx context.Context) {
 			endPeriod()
 		}
 	}
-	selectAndDispatch := func() {
+	selectAndDispatch := func(sandboxID string) {
 		if period == nil {
 			return
 		}
-		work, err := e.selectBillingWork(periodCtx, period, nil)
+		work, err := e.selectBillingWork(periodCtx, period, sandboxID, nil)
 		if err == nil {
 			d.enqueue(work)
 		}
@@ -116,7 +116,7 @@ func (e *BillingEnforcer) Run(ctx context.Context) {
 			continue
 		case work := <-d.done:
 			if reselect := d.complete(work); reselect != nil && reselect == period {
-				selectAndDispatch()
+				selectAndDispatch(work.sandbox)
 			} else {
 				dispatch()
 			}
@@ -134,7 +134,7 @@ func (e *BillingEnforcer) Run(ctx context.Context) {
 				lost = periodCtx.Done()
 			}
 		}
-		selectAndDispatch()
+		selectAndDispatch("")
 	}
 }
 
@@ -164,10 +164,11 @@ type billingTarget struct {
 	orgID, sandboxID, deviceID string
 	state                      ownsandv1.SandboxState
 	deletePending              bool
-	fencePending               bool
+	callerPausePending         bool
+	billingResumePending       bool
 }
 
-func (e *BillingEnforcer) selectBillingWork(ctx context.Context, period *lease.Period, observeTargets func(pause, resume []billingTarget)) ([]billingWork, error) {
+func (e *BillingEnforcer) selectBillingWork(ctx context.Context, period *lease.Period, sandboxID string, observeTargets func(pause, resume []billingTarget)) ([]billingWork, error) {
 	s := e.s
 	if s.Billing == nil {
 		return nil, nil
@@ -177,11 +178,8 @@ func (e *BillingEnforcer) selectBillingWork(ctx context.Context, period *lease.P
 	}
 	now := s.now()
 	suspendedSince := now.Add(-billing.SuspendAfter)
-	pause, err := e.targets(ctx, `SELECT s.organization_id::text, s.sandbox_id::text, s.device_id::text, s.agent_state, s.delete_pending, false
-		FROM sandboxes s JOIN organization_billing b ON b.organization_id = s.organization_id
-		WHERE s.agent_state = $1 AND NOT s.delete_pending AND s.caller_pause_command_id IS NULL
-		AND `+pausingPhaseSQL("$2")+`
-		ORDER BY s.organization_id, s.sandbox_id`,
+	pause, err := e.targets(ctx, sandboxID, `s.agent_state = $1 AND NOT s.delete_pending AND s.caller_pause_command_id IS NULL
+		AND `+pausingPhaseSQL("$2"),
 		int16(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING), suspendedSince)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -192,10 +190,8 @@ func (e *BillingEnforcer) selectBillingWork(ctx context.Context, period *lease.P
 	if err := s.checkBillingPeriod(ctx, period); err != nil {
 		return nil, err
 	}
-	resume, err := e.targets(ctx, `SELECT s.organization_id::text, s.sandbox_id::text, s.device_id::text, s.agent_state, s.delete_pending, (s.billing_resume_command_id IS NOT NULL OR s.caller_pause_command_id IS NOT NULL)
-		FROM sandboxes s JOIN organization_billing b ON b.organization_id = s.organization_id
-		WHERE s.billing_resume_command_id IS NOT NULL OR s.caller_pause_command_id IS NOT NULL OR (s.paused_by_billing AND `+allowedPhaseSQL+`)
-		ORDER BY s.organization_id, s.sandbox_id`)
+	resume, err := e.targets(ctx, sandboxID, `s.billing_resume_command_id IS NOT NULL OR s.caller_pause_command_id IS NOT NULL
+		OR (s.paused_by_billing AND `+allowedPhaseSQL+")")
 	if err != nil {
 		if ctx.Err() == nil {
 			s.Logger.WarnContext(ctx, "billing_enforcement_failed", slog.Any("error", err))
@@ -208,6 +204,9 @@ func (e *BillingEnforcer) selectBillingWork(ctx context.Context, period *lease.P
 	work := make([]billingWork, 0, len(pause)+len(resume))
 	pauses := make(map[string]int, len(pause))
 	for _, target := range pause {
+		// The resume selection owns the pending resume marker. It does not
+		// change whether the pause target needs work.
+		target.billingResumePending = false
 		pauses[target.sandboxID] = len(work)
 		work = append(work, billingWork{
 			org: target.orgID, sandbox: target.sandboxID,
@@ -237,15 +236,23 @@ func (e *BillingEnforcer) selectBillingWork(ctx context.Context, period *lease.P
 	return work, nil
 }
 
-func (e *BillingEnforcer) targets(ctx context.Context, sql string, args ...any) ([]billingTarget, error) {
-	rows, err := e.s.DB.Pool.Query(ctx, sql, args...)
+func (e *BillingEnforcer) targets(ctx context.Context, sandboxID, condition string, args ...any) ([]billingTarget, error) {
+	query := `SELECT s.organization_id::text, s.sandbox_id::text, s.device_id::text, s.agent_state, s.delete_pending,
+			s.caller_pause_command_id IS NOT NULL, s.billing_resume_command_id IS NOT NULL
+		FROM sandboxes s JOIN organization_billing b ON b.organization_id = s.organization_id
+		WHERE (` + condition + `)`
+	if sandboxID != "" {
+		args = append(args, sandboxID)
+		query += fmt.Sprintf(" AND s.sandbox_id = $%d", len(args))
+	}
+	rows, err := e.s.DB.Pool.Query(ctx, query+" ORDER BY s.organization_id, s.sandbox_id", args...)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (billingTarget, error) {
 		var t billingTarget
 		var state int16
-		if err := row.Scan(&t.orgID, &t.sandboxID, &t.deviceID, &state, &t.deletePending, &t.fencePending); err != nil {
+		if err := row.Scan(&t.orgID, &t.sandboxID, &t.deviceID, &state, &t.deletePending, &t.callerPausePending, &t.billingResumePending); err != nil {
 			return billingTarget{}, err
 		}
 		t.state = ownsandv1.SandboxState(state)
@@ -429,7 +436,8 @@ func (e *BillingEnforcer) resume(ctx context.Context, period *lease.Period, t bi
 	if s.checkBillingPeriod(ctx, period) != nil {
 		return
 	}
-	if !t.fencePending && t.state != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+	fencePending := t.callerPausePending || t.billingResumePending
+	if !fencePending && t.state != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 		if isTerminal(t.state) {
 			e.unmarkEnded(ctx, period, t)
 		}
@@ -437,7 +445,7 @@ func (e *BillingEnforcer) resume(ctx context.Context, period *lease.Period, t bi
 		// sent earlier can still complete.
 		return
 	}
-	if !t.fencePending && t.deletePending {
+	if !fencePending && t.deletePending {
 		// A pending delete ends the sandbox; keep the mark until then.
 		return
 	}

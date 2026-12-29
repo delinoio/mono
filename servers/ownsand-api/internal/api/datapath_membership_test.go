@@ -393,7 +393,7 @@ func blockedSandboxReads(t *testing.T, ctx context.Context, holder pgx.Tx) (look
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	const billingSuspensionSelect = "SELECT s.organization_id::text, s.sandbox_id::text, s.device_id::text, s.agent_state, s.delete_pending, false\n\t\tFROM sandboxes s JOIN organization_billing"
+	const suspensionFilter = "s.agent_state = $1 AND NOT s.delete_pending AND s.caller_pause_command_id IS NULL"
 	for rows.Next() {
 		var pid int32
 		var statement string
@@ -403,7 +403,7 @@ func blockedSandboxReads(t *testing.T, ctx context.Context, holder pgx.Tx) (look
 		switch {
 		case statement == api.SandboxPointLookupForTest:
 			lookupPIDs = append(lookupPIDs, pid)
-		case strings.HasPrefix(statement, billingSuspensionSelect):
+		case strings.Contains(statement, "FROM sandboxes s JOIN organization_billing") && strings.Contains(statement, suspensionFilter):
 			billingPIDs = append(billingPIDs, pid)
 		}
 	}

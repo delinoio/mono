@@ -25,6 +25,17 @@ type billingSelection struct {
 	pause, resume billingTarget
 }
 
+func (s billingSelection) changedFrom(previous billingSelection) bool {
+	// The pending resume can write its own marker after selection. The
+	// marker's appearance alone must not request another attempt if that
+	// resume fails. A marker that was present at selection can still clear
+	// while a job is pending, making the sandbox eligible for a new resume.
+	if !previous.resume.billingResumePending {
+		s.resume.billingResumePending = false
+	}
+	return s != previous
+}
+
 type pendingBillingWork struct {
 	selection billingSelection
 	reselect  *lease.Period
@@ -61,7 +72,7 @@ func (d *billingDispatcher) enqueue(work []billingWork) {
 		if pending, ok := d.pending[w.sandbox]; ok {
 			// A changed target needs a fresh selection after the current
 			// job returns. The queued or running job can change its state.
-			if pending.selection != w.selection {
+			if w.selection.changedFrom(pending.selection) {
 				pending.reselect = w.selection.period
 				d.pending[w.sandbox] = pending
 			}

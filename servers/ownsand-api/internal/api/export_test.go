@@ -136,7 +136,7 @@ func (e *BillingEnforcer) Pass(ctx context.Context) error {
 }
 
 func (e *BillingEnforcer) pass(ctx context.Context, period *lease.Period, observe func(pause, resume []billingTarget)) error {
-	work, err := e.selectBillingWork(ctx, period, observe)
+	work, err := e.selectBillingWork(ctx, period, "", observe)
 	if err != nil {
 		return err
 	}
