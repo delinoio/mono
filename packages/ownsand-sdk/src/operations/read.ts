@@ -15,7 +15,12 @@ import type { OperationContext } from "../relay/context.ts";
 import { GrantKeeper, RelayCallKind } from "../relay/grant.ts";
 import { RecoveryWindow } from "../relay/recovery.ts";
 import { watchedRelayStream } from "../relay/stream.ts";
-import { isExpiredRead, isNotFound, recoverOrThrow } from "./common.ts";
+import {
+  checkedChunkEnd,
+  isExpiredRead,
+  isNotFound,
+  recoverOrThrow,
+} from "./common.ts";
 
 /** A relay stream that ended with OK before `accepted`: not a rotation. */
 class UnacceptedStreamEnd extends OwnSandError {
@@ -130,13 +135,13 @@ export async function* runReadFile(
             break;
           case "chunk": {
             const { offset, data } = e.value;
+            const end = checkedChunkEnd(offset, data.length, "file read");
             if (offset > next) {
               throw new DataPathError(
                 "file chunk skips bytes that were not delivered",
                 { code: Code.DataLoss },
               );
             }
-            const end = offset + BigInt(data.length);
             if (end > next) {
               const fresh = data.subarray(Number(next - offset));
               next = end;

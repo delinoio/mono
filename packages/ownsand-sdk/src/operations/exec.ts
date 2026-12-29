@@ -32,6 +32,7 @@ import { RecoveryWindow } from "../relay/recovery.ts";
 import { type ConsumerHold, watchedRelayStream } from "../relay/stream.ts";
 import { uuidV7TimestampMs } from "../uuidv7.ts";
 import {
+  checkedChunkEnd,
   isFailedPrecondition,
   isNotFound,
   RecoveryDeadlineError,
@@ -309,6 +310,7 @@ export async function* runExec(
             const isStdout = e.case === "stdout";
             const next = isStdout ? stdoutNext : stderrNext;
             const { offset, data } = e.value;
+            const end = checkedChunkEnd(offset, data.length, "exec output");
             if (offset > next) {
               // Output between the delivered offset and this chunk is gone;
               // report it instead of presenting the output as complete.
@@ -321,7 +323,6 @@ export async function* runExec(
               signal?.throwIfAborted();
               peerClose?.throwIfAborted();
             }
-            const end = offset + BigInt(data.length);
             const from = offset > next ? offset : next;
             if (end <= from) {
               break;
@@ -412,6 +413,10 @@ export async function* runExec(
 
     signal?.throwIfAborted();
     peerClose?.throwIfAborted();
+    if (failure instanceof DataPathError && failure.code === Code.DataLoss) {
+      // An invalid chunk ends the exec before transport recovery can run.
+      throw failure;
+    }
     if (failure instanceof SessionEndedError) {
       if (session !== undefined) selector.sessionEnded(session);
       mode = Mode.Attach;
