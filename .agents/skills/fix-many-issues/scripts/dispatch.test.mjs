@@ -22,7 +22,7 @@ function issue(id, priority = 3, overrides = {}) {
 function machine(id, slots, overrides = {}) {
   return {
     id,
-    profiles: ["sol", "sonnet", "neon"],
+    profiles: ["luna", "haiku", "helium"],
     slots,
     cpu: slots,
     memoryGiB: slots * 2,
@@ -465,11 +465,11 @@ test("balance providers across hosts and refills while honoring shared start lim
   const { plan, record } = await setup(t);
   const hosts = [machine("a", 4), machine("b", 4)];
   const [first] = (await plan(hosts, [issue("a")])).launch;
-  assert.equal(first.profile, "sol");
+  assert.equal(first.profile, "luna");
   const more = await plan(hosts, [issue("b"), issue("c"), issue("d")]);
   assert.deepEqual(
     more.launch.map((j) => j.profile),
-    ["sonnet", "neon", "sol"],
+    ["haiku", "helium", "luna"],
   );
   const limited = await plan(hosts, [issue("e"), issue("f")], 2, 2, {
     codex: 0,
@@ -478,28 +478,28 @@ test("balance providers across hosts and refills while honoring shared start lim
   });
   assert.deepEqual(
     limited.launch.map((j) => j.profile),
-    ["sonnet"],
+    ["haiku"],
   );
   assert.deepEqual(limited.deferred, ["issue:f"]);
   await record(first, "released", { note: "No claim" });
-  assert.equal((await plan(hosts, [issue("g")])).launch[0].profile, "neon");
+  assert.equal((await plan(hosts, [issue("g")])).launch[0].profile, "helium");
 });
 
-test("high risk prefers Astra even under load and never uses a weaker worker", async (t) => {
+test("high risk prefers Sol even under load and never uses a weaker worker", async (t) => {
   const { plan } = await setup(t);
   const hosts = [
-    machine("a", 4, { profiles: ["sol", "opus-xhigh"] }),
-    machine("b", 2, { profiles: ["astra-xhigh"] }),
+    machine("a", 4, { profiles: ["luna", "opus"] }),
+    machine("b", 2, { profiles: ["sol"] }),
   ];
   const ci = { kind: "ci", cause: "protection", ...cost, tier: "high-risk" };
   const risky = (id) => issue(id, 1, { tier: "high-risk" });
   const { launch } = await plan(hosts, [risky("a"), risky("b"), ci]);
   assert.deepEqual(
     launch.map((j) => j.profile),
-    ["astra-xhigh", "astra-xhigh", "opus-xhigh"],
+    ["sol", "sol", "opus"],
   );
   const ordinary = [
-    machine("c", 2, { profiles: ["astra", "opus", "hydrogen"] }),
+    machine("c", 2, { profiles: ["terra", "haiku", "hydrogen"] }),
   ];
   const result = await plan(ordinary, [
     risky("c"),
@@ -513,10 +513,7 @@ test("a continuation stays pinned and a transfer uses the destination's eligible
   const { plan, record } = await setup(t);
   const host = (id, profile) => machine(id, 1, { profiles: [profile] });
   const [job] = (
-    await plan(
-      [host("a", "astra-xhigh")],
-      [issue("a", 4, { tier: "high-risk" })],
-    )
+    await plan([host("a", "sol")], [issue("a", 4, { tier: "high-risk" })])
   ).launch;
   const running = await record(job, "running", {
     taskId: "task",
@@ -527,7 +524,7 @@ test("a continuation stays pinned and a transfer uses the destination's eligible
     prs: [{ url: "pr", head: "sha" }],
   });
   const ready = await record(waiting, "ready", { note: "Reviews" });
-  assert.deepEqual((await plan([host("a", "opus-xhigh")], [])).launch, []);
+  assert.deepEqual((await plan([host("a", "opus")], [])).launch, []);
   const parked = await record(ready, "parked", {
     note: "Exit confirmed",
     stopped: true,
@@ -538,9 +535,9 @@ test("a continuation stays pinned and a transfer uses the destination's eligible
     revision: "sha",
     recoverable: true,
   });
-  assert.deepEqual((await plan([host("b", "sol")], [])).launch, []);
-  const [replacement] = (await plan([host("b", "opus-xhigh")], [])).launch;
-  assert.equal(replacement.profile, "opus-xhigh");
+  assert.deepEqual((await plan([host("b", "luna")], [])).launch, []);
+  const [replacement] = (await plan([host("b", "opus")], [])).launch;
+  assert.equal(replacement.profile, "opus");
   assert.equal(replacement.tier, "high-risk");
 });
 
@@ -560,7 +557,7 @@ test("reject invalid routing inputs before reserving work", async (t) => {
 
 test("a worker's higher risk assessment survives release and stale shortlist data", async (t) => {
   const { plan, record } = await setup(t);
-  const hosts = [machine("a", 2, { profiles: ["hydrogen", "astra-xhigh"] })];
+  const hosts = [machine("a", 2, { profiles: ["hydrogen", "sol"] })];
   const candidates = [issue("a", 1, { tier: "simple" })];
   const [first] = (await plan(hosts, candidates)).launch;
   const running = await record(first, "running", {
@@ -574,15 +571,13 @@ test("a worker's higher risk assessment survives release and stale shortlist dat
   await record(released, "retry", { note: "Qualified worker available" });
   const [next] = (await plan(hosts, candidates)).launch;
   assert.equal(next.tier, "high-risk");
-  assert.equal(next.profile, "astra-xhigh");
+  assert.equal(next.profile, "sol");
   assert.equal(next.threadId, undefined);
 });
 
 test("leave a limited provider start for a repair that requires it", async (t) => {
   const { plan } = await setup(t);
-  const hosts = [
-    machine("a", 2, { profiles: ["sol", "sonnet", "astra-xhigh"] }),
-  ];
+  const hosts = [machine("a", 2, { profiles: ["luna", "haiku", "sol"] })];
   const { launch } = await plan(
     hosts,
     [issue("urgent", 1), issue("sensitive", 2, { tier: "high-risk" })],
@@ -592,6 +587,80 @@ test("leave a limited provider start for a repair that requires it", async (t) =
   );
   assert.deepEqual(
     launch.map((j) => j.profile),
-    ["sonnet", "astra-xhigh"],
+    ["haiku", "sol"],
   );
+});
+
+test("only use the selected tier's models even when other providers are idle", async (t) => {
+  const { plan } = await setup(t);
+  const tiers = {
+    simple: ["hydrogen", "haiku", "luna"],
+    standard: ["luna", "haiku", "helium"],
+    advanced: ["luna", "sonnet", "helium"],
+    complex: ["terra", "sonnet", "carbon"],
+    exceptional: ["astra", "opus", "neon"],
+    "high-risk": ["sol", "opus", "neon"],
+  };
+  const profiles = new Set([
+    ...Object.values(tiers).flat(),
+    "astra-xhigh",
+    "opus-xhigh",
+  ]);
+  for (const [tier, allowed] of Object.entries(tiers)) {
+    for (const profile of profiles) {
+      const { launch } = await plan(
+        [machine(profile, 10, { profiles: [profile] })],
+        [issue(tier + "-" + profile, 1, { tier })],
+      );
+      assert.deepEqual(
+        launch.map((j) => j.profile),
+        allowed.includes(profile) ? [profile] : [],
+        tier + " with " + profile,
+      );
+    }
+  }
+});
+
+test("reported retries alone never upgrade the worker on a PR wake", async (t) => {
+  const { plan, record } = await setup(t);
+  const hosts = [machine("a", 1, { profiles: ["luna", "sol", "astra"] })];
+  const [first] = (await plan(hosts, [issue("one")])).launch;
+  const running = await record(first, "running", {
+    taskId: "task",
+    threadId: "thread",
+  });
+  const waiting = await record(running, "waiting", {
+    retries: 3,
+    note: "Checks rerun",
+    prs: [{ url: "pr", head: "sha" }],
+  });
+  await record(waiting, "ready", { note: "CI failure" });
+  const [resume] = (await plan(hosts, [])).launch;
+  assert.equal(resume.threadId, "thread");
+  assert.equal(resume.tier, "standard");
+  assert.equal(resume.profile, "luna");
+});
+
+test("an existing XHigh thread can resume without offering XHigh for new work", async (t) => {
+  const { dir, plan } = await setup(t);
+  const job = {
+    ...cost,
+    key: "issue:old",
+    owner: "a",
+    state: "ready",
+    version: 4,
+    tier: "high-risk",
+    profile: "astra-xhigh",
+    threadId: "original",
+    taskId: "previous",
+  };
+  writeFileSync(join(dir, "jobs.json"), JSON.stringify({ [job.key]: job }));
+  const { launch, deferred } = await plan(
+    [machine("a", 2, { profiles: ["astra-xhigh"] })],
+    [issue("new", 1, { tier: "high-risk" })],
+  );
+  assert.equal(launch.length, 1);
+  assert.equal(launch[0].threadId, "original");
+  assert.equal(launch[0].profile, job.profile);
+  assert.deepEqual(deferred, ["issue:new"]);
 });

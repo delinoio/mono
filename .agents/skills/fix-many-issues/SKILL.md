@@ -10,7 +10,7 @@ Start only when a human explicitly requests Fix Many Issues, including `$fix-man
 
 Maximize verified fixes merged into main. Use every capable machine, including the coordinator's, while keeping CI and review queues moving. One coordinator selects work. Each worker owns one issue or one main CI repair on its assigned machine through verification, publication, repairs and merge.
 
-Follow [model selection](references/models.md) for each issue, main CI repair and review. Balance ordinary work across Codex, Claude and Gemini. For high-risk work prioritize the strongest eligible profile and require independent review.
+Configure new coordinators with GPT-6.2 Sol High or Claude Sonnet 5.6 High. Follow [model selection](references/models.md) for each issue, main CI repair and review. Balance ordinary work across Luna, Haiku and Helium. Prioritize quality and independent review for high-risk work. Never upgrade a model based on retry counts.
 
 ## Start or resume
 

@@ -2,7 +2,7 @@
 
 Work only on the assigned issue or [main CI repair](main-ci.md). Keep implementation, validation, PR changes, repairs and final verification on the assigned environment. Only the coordinator can [transfer a stopped assignment](dispatch.md#transfer-a-stopped-assignment). A replacement verifies the supplied checkpoint and resumes the existing claim and branch. Do not dispatch additional issues. Confirm repository identity, platform, tools, authorized bot access and the required checks before claiming work. Report missing access without switching accounts.
 
-[Reassess the assigned model](models.md#reassess-after-discovery) after reading the evidence, before claiming an issue or editing for a main CI repair. Report newly discovered risks and repeated failures to the coordinator.
+[Reassess the assigned model](models.md#reassess-after-discovery) after reading the evidence, before claiming an issue or editing for a main CI repair. Report newly discovered risks and concrete blockers to the coordinator. Keep retry counts separate from the risk assessment.
 
 ## Claim a Linear issue
 

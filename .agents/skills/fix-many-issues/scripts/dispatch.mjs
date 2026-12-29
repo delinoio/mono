@@ -24,21 +24,28 @@ import { isWorkspaceCli } from "../../../../scripts/ci/workspace-node.mjs";
 const resources = ["cpu", "memoryGiB", "diskGiB"];
 const providers = {
   hydrogen: "gemini",
+  helium: "gemini",
+  carbon: "gemini",
   neon: "gemini",
+  luna: "codex",
+  terra: "codex",
   sol: "codex",
   astra: "codex",
-  "astra-xhigh": "codex",
+  haiku: "claude",
   sonnet: "claude",
   opus: "claude",
+  // Retain these for pinned continuations until older runs have finished.
+  "astra-xhigh": "codex",
   "opus-xhigh": "claude",
 };
 // Ordered from lowest to highest so a stale summary cannot undo an escalation.
 const profilesByTier = {
-  simple: ["hydrogen", "sonnet", "sol", "neon", "astra", "opus"],
-  standard: ["sol", "sonnet", "neon", "astra", "opus"],
-  advanced: ["astra", "opus", "neon"],
-  complex: ["astra-xhigh", "opus-xhigh"],
-  "high-risk": ["astra-xhigh", "opus-xhigh"],
+  simple: ["hydrogen", "haiku", "luna"],
+  standard: ["luna", "haiku", "helium"],
+  advanced: ["luna", "sonnet", "helium"],
+  complex: ["terra", "sonnet", "carbon"],
+  exceptional: ["astra", "opus", "neon"],
+  "high-risk": ["sol", "opus", "neon"],
 };
 
 function higherTier(current, proposed) {

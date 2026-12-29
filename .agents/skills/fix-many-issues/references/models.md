@@ -1,6 +1,6 @@
 # Model selection
 
-Use GPT-6.3 Astra High with Priority for the coordinator when configuring a new run. The invoking thread controls its own model. Keep the current coordinator on resume.
+For a new coordinator, configure the invoking thread or automation with GPT-6.2 Sol High (`sol`) or Claude Sonnet 5.6 High (`sonnet`). Either is suitable. Prefer the provider with more available capacity when both are authorized. Use standard speed. The dispatcher selects workers only. Keep the current coordinator on resume.
 
 ## Classify each candidate
 
@@ -17,11 +17,14 @@ First apply the [high-risk criteria](worker.md#independent-review). A credible r
 
 | Score | `tier` | Eligible profiles in tie order |
 | --- | --- | --- |
-| 0–1 | `simple` | hydrogen, sonnet, sol, neon, astra, opus |
-| 2–3 | `standard` | sol, sonnet, neon, astra, opus |
-| 4–5 | `advanced` | astra, opus, neon |
-| 6–8 | `complex` | astra-xhigh, opus-xhigh |
-| Risk override | `high-risk` | astra-xhigh first, then opus-xhigh |
+| 0–1 | `simple` | hydrogen, haiku, luna |
+| 2–3 | `standard` | luna, haiku, helium |
+| 4–5 | `advanced` | luna, sonnet, helium |
+| 6–7 | `complex` | terra, sonnet, carbon |
+| 8 | `exceptional` | astra, opus, neon |
+| Risk override | `high-risk` | sol first, then opus, then neon |
+
+Only use `exceptional` when evidence supports 2 points on all four dimensions. Risk takes precedence even at 8 points. If no listed profile fits, defer the job and keep other work moving. Spare capacity on a more expensive model never expands the eligible set.
 
 ## Resolve profiles before planning
 
@@ -29,27 +32,34 @@ Check `orchestrator_capabilities` for each environment. Search by model ID if th
 
 | Profile | Budget group | Model ID | Option |
 | --- | --- | --- | --- |
-| hydrogen | gemini | `gemini-4-hydrogen` | `thought_level: medium` |
+| hydrogen | gemini | `gemini-4-hydrogen` | `thought_level: high` |
+| helium | gemini | `gemini-helium` | `thought_level: high` |
+| carbon | gemini | `gemini-4-carbon` | `thought_level: high` |
 | neon | gemini | `gemini-4-neon` | `thought_level: high` |
+| luna | codex | `gpt-6-luna` | `reasoningEffort: high` |
+| terra | codex | `gpt-6.1-terra` | `reasoningEffort: high` |
 | sol | codex | `gpt-6.2-sol` | `reasoningEffort: high` |
 | astra | codex | `gpt-6.3-astra` | `reasoningEffort: high` |
-| astra-xhigh | codex | `gpt-6.3-astra` | `reasoningEffort: xhigh` |
+| haiku | claude | `claude-haiku-5-5` | `effort: high` |
 | sonnet | claude | `claude-sonnet-5-6` | `effort: high` |
 | opus | claude | `claude-opus-5-6` | `effort: high` |
-| opus-xhigh | claude | `claude-opus-5-6` | `effort: xhigh` |
 
-For each fresh worker or reviewer, set `target.providerInstanceId`, `target.model` and `target.options` explicitly alongside the placement fields. For Codex workers use `serviceTier: default` when supported to avoid inheriting coordinator Priority. If a selected target becomes unavailable, report it and reconcile the launch before replanning. Never silently substitute another model or lower effort.
+For each fresh worker or reviewer, set `target.providerInstanceId`, `target.model` and `target.options` explicitly alongside the placement fields. For Codex use `serviceTier: default` when supported. If a selected target becomes unavailable, report it and reconcile the launch before replanning. Never silently substitute another model or lower effort.
+
+Resume existing threads with their original settings. Include legacy `astra-xhigh` or `opus-xhigh` in machine profiles only for verified existing threads with those settings. They are ineligible for fresh assignments.
 
 ## Balance throughput and protect high-risk work
 
-For ordinary tasks the planner favors machines with spare capacity after accounting for host-specific work. When possible it saves limited provider starts for jobs that require that provider or prefer it for high risk. It then favors the provider with fewer active workers across the run, fewer total starts and finally the earlier profile in the table. For high-risk work it prefers Astra XHigh even under load. If neither XHigh profile fits, defer that job and continue other eligible work.
+For ordinary tasks the planner favors machines with spare capacity after accounting for host-specific work. When possible it saves limited provider starts for jobs that require that provider or prefer it for high risk. It then favors the provider with fewer active workers across the run, fewer total starts and finally the earlier profile in the table. For high-risk work the planner follows the listed preference order even under load.
 
 Use optional snapshot `maxProviderStarts` for known remaining starts across machines this round, for example `{"codex": 2, "claude": 1, "gemini": 0}`. Deduct reviewer starts and earlier launches including resumes before replanning. Omit unknown limits. Catalog availability and launch counts do not measure token quota. Remove exhausted profiles until capacity returns.
 
-For independent high-risk review prefer Opus High for a Codex implementation and Astra High for a Claude implementation. Use XHigh for disputed findings. Prefer a different provider, allowing a fresh uninvolved reviewer on the same provider at that effort if necessary. If none is available, keep the PR waiting. Record the reviewer profile with the reviewed head.
+For independent high-risk review and rechecks, choose from the high-risk profiles. Prefer a different provider from the implementer, using a fresh uninvolved reviewer on the same provider if necessary. If none is available, keep the PR waiting. Record the reviewer profile with the reviewed head.
 
 ## Reassess after discovery
 
 Before claiming or editing, the worker checks the full evidence against the tier. Keep the original assignment if the work is easier. If the evidence raises the tier beyond the assigned profile, return the revised tier and reason without claiming or editing. After confirming termination and no outstanding work, the coordinator records `released` with the higher `tier`, then `retry` when a qualified worker is available. Use the revised tier in the next snapshot. The planner retains the higher assessment across refills.
 
-After a claim, preserve ownership and the original thread. If high risk emerges on a lower profile or two attempts fail on the same underlying defect, pause implementation and report the evidence. After confirming the worker stopped, the coordinator records `parked` with the raised `tier` when applicable. Obtain a fresh read-only XHigh assessment, preferably from the other provider, before resuming the owner with the findings through `ready`. Keep the assignment parked if no qualified assessment is available. This assessment does not replace independent review of the final head. CI queues, missing access and transient infrastructure failures follow [stall recovery](dispatch.md#diagnose-stalled-work).
+After a claim, preserve ownership and the original thread. If new evidence reveals high risk, pause implementation and report the evidence. After confirming the worker stopped, the coordinator records `parked` with the raised `tier` and obtains an independent read-only assessment using a high-risk profile. Resume through `ready` with the findings. This assessment does not replace independent review of the final head.
+
+Retry counts are for reporting only. A failed check, review finding or interrupted task never triggers a model change or extra reviewer by itself. If blocked, report the failing step, attempted fixes and missing prerequisite. The coordinator evaluates that evidence and follows [stall recovery](dispatch.md#diagnose-stalled-work).
