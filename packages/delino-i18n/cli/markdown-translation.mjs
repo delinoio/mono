@@ -67,6 +67,12 @@ function scanReferenceDefinitions(
     const prefix = definitionPrefixAt(text, offset);
     const definition = prefix && readReferenceDefinition(text, prefix);
     if (!definition) continue;
+    // A destination cannot cross the paragraph boundary into raw HTML. The
+    // block scanner already separates these ranges, so keep both views aligned.
+    if (
+      rawHtml.some(({ start, end }) => start < definition.end && offset < end)
+    )
+      continue;
     if (
       continuations.has(prefix.index) &&
       !(
