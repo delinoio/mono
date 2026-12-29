@@ -63,7 +63,7 @@ func TestFileReadKeepsDestinationGroup(t *testing.T) {
 	if err := os.Chown(real, -1, gid); err != nil {
 		t.Fatalf("set destination group: %v", err)
 	}
-	if err := os.Chmod(real, 0o640); err != nil {
+	if err := os.Chmod(real, 0o664); err != nil {
 		t.Fatalf("set destination mode: %v", err)
 	}
 	link := filepath.Join(dir, "link")
@@ -75,7 +75,7 @@ func TestFileReadKeepsDestinationGroup(t *testing.T) {
 	r.f.files["/tmp/x"] = []byte("downloaded contents")
 	// The first download goes through the link, the second to the path itself.
 	for _, to := range []string{link, real} {
-		if err := os.WriteFile(real, []byte("previous contents"), 0o640); err != nil {
+		if err := os.WriteFile(real, []byte("previous contents"), 0o664); err != nil {
 			t.Fatal(err)
 		}
 		if res := r.run("file", "read", "--to", to, r.f.sb, "/tmp/x"); res.code != 0 {
@@ -88,8 +88,8 @@ func TestFileReadKeepsDestinationGroup(t *testing.T) {
 		if got := fileGID(t, info); got != gid {
 			t.Errorf("--to %s: destination group = %d, want %d", to, got, gid)
 		}
-		if got := info.Mode().Perm(); got != 0o640 {
-			t.Errorf("--to %s: destination mode = %04o, want 0640", to, got)
+		if got := info.Mode().Perm(); got != 0o664 {
+			t.Errorf("--to %s: destination mode = %04o, want 0664", to, got)
 		}
 		if data, err := os.ReadFile(real); err != nil || string(data) != "downloaded contents" {
 			t.Errorf("--to %s: destination contents = %q, %v", to, data, err)
