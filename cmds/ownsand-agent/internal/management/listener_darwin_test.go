@@ -5,11 +5,15 @@ package management
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -48,6 +52,122 @@ func TestLocalSocketRequiresGrantedKernelPeer(t *testing.T) {
 	defer peer.Close()
 	if !authorized(peer, strconv.Itoa(os.Geteuid())) || authorized(peer, strconv.Itoa(os.Geteuid()+1)) {
 		t.Fatal("peer identity mismatch")
+	}
+}
+
+type scriptedListener struct {
+	net.Listener
+	mu      sync.Mutex
+	errors  []error
+	accepts chan struct{}
+}
+
+func (l *scriptedListener) Accept() (net.Conn, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.accepts != nil {
+		select {
+		case l.accepts <- struct{}{}:
+		default:
+		}
+	}
+	if len(l.errors) > 0 {
+		err := l.errors[0]
+		l.errors = l.errors[1:]
+		if err != nil {
+			return nil, err
+		}
+	}
+	if l.Listener == nil {
+		return nil, syscall.EMFILE
+	}
+	return l.Listener.Accept()
+}
+
+func TestServeRetriesTemporaryAcceptError(t *testing.T) {
+	dir, err := os.MkdirTemp("", "ipc-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	base, err := listenUnix(filepath.Join(dir, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer base.Close()
+	listener := &scriptedListener{Listener: base, errors: []error{syscall.EMFILE}}
+	s := fixture(t, io.Discard)
+	s.owner = strconv.Itoa(os.Geteuid())
+	s.listener = listener
+	s.failed = make(chan error, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	s.cancel = cancel
+	defer cancel()
+	s.workers.Go(func() { s.serve(ctx) })
+
+	client, err := net.DialTimeout("unix", base.Addr().String(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewEncoder(client).Encode(request{Action: status}); err != nil {
+		t.Fatal(err)
+	}
+	var got response
+	if err := json.NewDecoder(client).Decode(&got); err != nil || got.Error != "" {
+		t.Fatalf("status after EMFILE: response=%+v error=%v", got, err)
+	}
+	select {
+	case err := <-s.failed:
+		t.Fatalf("temporary accept error reported as service failure: %v", err)
+	default:
+	}
+	cancel()
+	base.Close()
+	s.workers.Wait()
+}
+
+func TestServeStopsOnClosedListener(t *testing.T) {
+	listener := &scriptedListener{errors: []error{net.ErrClosed}, accepts: make(chan struct{}, 1)}
+	s := &Service{logger: slog.New(slog.NewTextHandler(io.Discard, nil)), listener: listener, failed: make(chan error, 1)}
+	s.serve(t.Context())
+	select {
+	case <-listener.accepts:
+	default:
+		t.Fatal("listener was not accepted")
+	}
+	select {
+	case err := <-s.failed:
+		if !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("closed listener failure: %v", err)
+		}
+	default:
+		t.Fatal("unexpectedly closed listener was not reported")
+	}
+}
+
+func TestServeCancellationStopsAcceptRetry(t *testing.T) {
+	listener := &scriptedListener{accepts: make(chan struct{}, 1)}
+	s := &Service{logger: slog.New(slog.NewTextHandler(io.Discard, nil)), listener: listener, failed: make(chan error, 1)}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		s.serve(ctx)
+		close(done)
+	}()
+	select {
+	case <-listener.accepts:
+	case <-time.After(time.Second):
+		t.Fatal("serve did not attempt Accept")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(250 * time.Millisecond):
+		t.Fatal("serve did not stop promptly after cancellation")
 	}
 }
 
