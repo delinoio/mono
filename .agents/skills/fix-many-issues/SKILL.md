@@ -1,0 +1,31 @@
+---
+name: fix-many-issues
+description: Work through Linear AI Todo issues by priority across T3 Code environments and repair main CI in separate PRs. Only a human or a T3 Code automation configured by a human may explicitly start this workflow.
+disable-model-invocation: true
+---
+
+# Fix Many Issues
+
+Start only when a human explicitly requests Fix Many Issues, including `$fix-many-issues` or `/fix-many-issues` in a T3 Code automation they configured. Editing, testing or discussing the skill does not launch it. A delegated assignment never starts a new queue.
+
+Maximize completed fixes. Keep every capable machine busy, including the coordinator's. One coordinator selects work. Each worker owns one issue or one main CI repair on its assigned machine through verification, publication, repairs and merge.
+
+## Start or resume
+
+1. Follow [dispatch and recovery](references/dispatch.md) to start a private run or reopen the same run after interruption. Keep the run path in this thread. Only the coordinator writes the local ledger. Reconcile unfinished launches before allocating more work.
+2. Call `orchestrator_capabilities` before delegating. Include the current environment and use `t3_environment_links` to discover reachable writable environments. Respect the requested pool. Otherwise use all linked environments with this repository. Match repository identity through `t3_project_list` on each remote and use that environment's project ID. Skip ambiguous targets.
+3. Probe the environments in parallel. Check platform, architecture, native tools, access and available resources on each machine. Size the first dispatch from observed capacity, including the coordinator's machine. Recheck on changes in availability. Outside T3 use local isolated workers where available.
+
+## Keep the queue moving
+
+Run these steps on startup, worker results and PR notifications. Do all immediately available work before yielding.
+
+1. **Reconcile.** Apply results to their assignment and version. Link every claimed issue and published PR in T3. A worker waiting on CI or review releases its execution capacity immediately. Route a wake back to its original environment and thread through the planner. Never poll running children.
+2. **Check main.** Use [main CI triage](references/main-ci.md) at startup, after merges, when a PR may have inherited a failure and before finishing. Do this even with no Linear work. Include confirmed repairs as separate assignments.
+3. **Read Linear.** Resolve the exact `AI` team in `delinoio` and its `issueStates` using `listteams` or `retrieveentities`. Use team-specific IDs for `Todo`, `Taken`, `Done` and `Canceled`. Both `Todo` and `Taken` can be unstarted. Query `listissues` with the team's `all` facet, active records, `includeSubTeams: false` and exact `Todo` ID. Page with `skip` while `page.hasMore`. Refresh from the beginning when the queue changes. Never treat an incomplete scan as empty.
+4. **Prepare candidates.** Read requirements, evidence, dependencies and linked work. Exclude competing work, blocked dependencies and tasks needing an unresolved human decision. Record reasons and reconsider when circumstances change. Identify required native capabilities and likely build costs. Defer overlapping fixes until the first lands, then recheck the others on current main. Listing an issue leaves it in `Todo`.
+5. **Plan and launch.** Run the [dispatcher](references/dispatch.md) for every available slot. It schedules ready follow-ups, confirmed main repairs and then issues by priority across all pages. Send each new assignment asynchronously with `delegate_task`, `isolation: "worktree"` and the resolved remote `target.environmentId` and `target.projectId` where applicable. Use a separate task and worktree per issue even on the same machine. Resume existing assignments with `t3_thread_send`. Do not wait for a whole batch to finish.
+6. **Hand off.** Children receive only their brief. Include the repository, authorized scope, assignment key and version, issue ID and URL or CI evidence, platform and validation requirements, and [worker procedure](references/worker.md). Pass the applicable steps inline if missing on that checkout. Never send credentials. Record returned task and thread IDs immediately.
+7. **Yield.** Follow T3's `next` instruction. The coordinator owns PR watches. After refilling capacity call `watch_pull_request` with `until: "merged"` for each newly waiting PR. On wake check the current head and state before routing work. Keep existing watches across wakes and remove them at completion or handoff.
+
+Finish when a fresh full scan and main CI check leave no runnable assignments or active work that can progress, or at the human's stopping condition. Report totals and linked outcomes for merged fixes, already fixed issues, cancellations, main CI repairs, pending verification and blockers. Identify missing platforms, partial scans and uncertain writes. Preserve outstanding work for recovery.

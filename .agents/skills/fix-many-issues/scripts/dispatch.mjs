@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: Apache-2.0
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  statfsSync,
+  writeFileSync,
+} from "node:fs";
+import {
+  arch,
+  availableParallelism,
+  cpus,
+  freemem,
+  platform,
+  tmpdir,
+  totalmem,
+} from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { isWorkspaceCli } from "../../../../scripts/ci/workspace-node.mjs";
+
+const resources = ["cpu", "memoryGiB", "diskGiB"];
+const transitions = {
+  launching: ["running", "blocked", "released"],
+  running: ["waiting", "blocked", "released", "done"],
+  waiting: ["ready", "blocked", "done"],
+  blocked: ["ready", "released", "done", "running"],
+  released: ["retry"],
+};
+
+function check(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function text(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function cpuTimes() {
+  const times = cpus().map((cpu) => cpu.times);
+  return {
+    idle: times.reduce((n, t) => n + t.idle, 0),
+    total: times.flatMap(Object.values).reduce((a, b) => a + b, 0),
+  };
+}
+
+async function probe() {
+  const before = cpuTimes();
+  await delay(500);
+  const after = cpuTimes();
+  const elapsed = after.total - before.total;
+  const disk = statfsSync(".");
+  const gib = (bytes) => Math.floor(bytes / 2 ** 20) / 1024;
+  return {
+    platform: platform(),
+    arch: arch(),
+    cpu: availableParallelism(),
+    idleFraction: elapsed > 0 ? (after.idle - before.idle) / elapsed : null,
+    totalGiB: gib(totalmem()),
+    freeGiB: gib(freemem()),
+    diskGiB: gib(disk.bavail * disk.bsize),
+  };
+}
+
+function validateBudget(item, machine) {
+  check(
+    resources.every(
+      (k) => Number.isFinite(item[k]) && (machine ? item[k] >= 0 : item[k] > 0),
+    ),
+    "Expected CPU, memoryGiB and diskGiB budgets",
+  );
+  check(
+    Array.isArray(item.tags) && item.tags.every(text),
+    "Expected capability tags",
+  );
+  if (machine)
+    check(
+      text(item.id) && Number.isSafeInteger(item.slots) && item.slots >= 0,
+      "Expected environment ID and slot count",
+    );
+}
+
+function charge(machine, job, computing, count = 1) {
+  machine.diskGiB -= count * job.diskGiB;
+  if (computing) {
+    machine.cpu -= count * job.cpu;
+    machine.memoryGiB -= count * job.memoryGiB;
+    machine.slots -= count;
+  }
+}
+
+function fits(machine, job) {
+  return (
+    machine.slots > 0 &&
+    resources.every((k) => machine[k] >= job[k]) &&
+    job.tags.every((tag) => machine.tags.includes(tag))
+  );
+}
+
+function candidate(row) {
+  const { tags, cpu, memoryGiB, diskGiB } = row;
+  const cost = { tags, cpu, memoryGiB, diskGiB };
+  validateBudget(cost, false);
+  if (row.kind === "ci") {
+    check(text(row.cause), "Missing confirmed main CI cause");
+    return { ...cost, key: "ci:" + row.cause, rank: 0, time: 0 };
+  }
+  check(row.kind === "issue" && text(row.id), "Expected issue ID");
+  check(
+    Number.isInteger(row.priority) && row.priority >= 0 && row.priority <= 4,
+    "Invalid priority",
+  );
+  const time = Date.parse(row.createdAt);
+  check(Number.isFinite(time), "Invalid creation time");
+  return { ...cost, key: "issue:" + row.id, rank: row.priority || 5, time };
+}
+
+function plan(jobs, input) {
+  const { machines, candidates, maxStarts } = input;
+  check(
+    Number.isSafeInteger(maxStarts) && maxStarts >= 0,
+    "Expected available agent slots",
+  );
+  const pool = new Map();
+  for (const m of machines) {
+    validateBudget(m, true);
+    check(!pool.has(m.id), "Duplicate environment");
+    pool.set(m.id, { ...m });
+  }
+  const queue = new Map();
+  for (const job of Object.values(jobs)) {
+    if (["done", "released", "retry"].includes(job.state)) continue;
+    const machine = pool.get(job.owner);
+    if (machine)
+      charge(machine, job, !["waiting", "ready"].includes(job.state));
+    // A repair reuses the worktree already charged above.
+    if (job.state === "ready")
+      queue.set(job.key, { ...job, diskGiB: 0, rank: -1, time: 0 });
+  }
+  for (const row of candidates) {
+    if (row.kind === "issue" && (row.team !== "AI" || row.state !== "Todo"))
+      continue;
+    const job = candidate(row);
+    if (jobs[job.key] && jobs[job.key].state !== "retry") continue;
+    queue.set(job.key, job);
+  }
+
+  const ordered = [...queue.values()].sort(
+    (a, b) => a.rank - b.rank || a.time - b.time || a.key.localeCompare(b.key),
+  );
+  const eligible = (job) =>
+    [...pool.values()].filter(
+      (m) => (!job.owner || m.id === job.owner) && fits(m, job),
+    );
+
+  // Leave room for work that can run only on one machine when placing portable work.
+  const demand = new Map();
+  for (const job of ordered) {
+    const choices = eligible(job);
+    if (choices.length === 1) {
+      const m = choices[0];
+      job.only = m.id;
+      if (!demand.has(m.id))
+        demand.set(m.id, { slots: 0, cpu: 0, memoryGiB: 0, diskGiB: 0 });
+      charge(demand.get(m.id), job, true, -1);
+    }
+  }
+  const launch = [];
+  const deferred = [];
+  for (const job of ordered) {
+    if (launch.length >= maxStarts) break;
+    if (job.only) charge(demand.get(job.only), job, true);
+    const room = (m) => {
+      const spare = (key) => m[key] - (demand.get(m.id)?.[key] ?? 0);
+      return Math.min(
+        spare("slots"),
+        ...resources
+          .filter((k) => job[k] > 0)
+          .map((k) => Math.floor(spare(k) / job[k])),
+      );
+    };
+    const [machine] = eligible(job).sort((a, b) => room(b) - room(a));
+    if (!machine) {
+      deferred.push(job.key);
+      continue;
+    }
+    charge(machine, job, true);
+    const previous = jobs[job.key];
+    const entry = {
+      key: job.key,
+      owner: machine.id,
+      tags: job.tags,
+      cpu: job.cpu,
+      memoryGiB: job.memoryGiB,
+      diskGiB: job.diskGiB,
+      ...(job.owner ? previous : {}),
+      version: (previous?.version ?? 0) + 1,
+      state: "launching",
+    };
+    jobs[job.key] = entry;
+    launch.push(entry);
+  }
+  return { launch, deferred, remaining: ordered.length - launch.length };
+}
+
+function record(jobs, event) {
+  const { key, version, state, note } = event;
+  const job = jobs[key];
+  check(
+    Object.hasOwn(jobs, key) && job.version === version,
+    "Unknown or stale assignment",
+  );
+  check(transitions[job.state]?.includes(state), "Invalid transition");
+  if (state === "running") {
+    check(text(event.taskId) && text(event.threadId), "Missing task or thread");
+    check(
+      job.state !== "launching" || job.taskId !== event.taskId,
+      "Expected a new task for this launch",
+    );
+    check(
+      !job.threadId || job.threadId === event.threadId,
+      "Wrong worker thread",
+    );
+    job.taskId = event.taskId;
+    job.threadId = event.threadId;
+  } else {
+    check(!job.taskId || event.taskId === job.taskId, "Wrong task");
+    check(text(note), "Supply evidence or reason");
+    job.note = note;
+  }
+  if (state === "ready") check(job.threadId, "No worker thread to resume");
+  if (event.prs !== undefined) {
+    check(
+      Array.isArray(event.prs) &&
+        event.prs.length &&
+        event.prs.every((pr) => text(pr.url) && text(pr.head)),
+      "Missing PR URL or head",
+    );
+    job.prs = event.prs.map(({ url, head }) => ({ url, head }));
+  }
+  if (state === "waiting") check(event.prs, "Supply current PRs");
+  job.state = state;
+  job.version++;
+  return job;
+}
+
+function read(file) {
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+
+export async function main(args) {
+  const [command, run, input] = args;
+  if (command === "probe" && args.length === 1) return probe();
+  if (command === "start" && args.length === 1) {
+    const dir = mkdtempSync(join(tmpdir(), "fix-many-issues-"));
+    writeFileSync(join(dir, "jobs.json"), "{}");
+    return dir;
+  }
+  const usage =
+    "Expected probe, start, status RUN, plan RUN INPUT or record RUN EVENT";
+  check(run, usage);
+  const file = join(run, "jobs.json");
+  if (command === "status" && args.length === 2) return read(file);
+  check(["record", "plan"].includes(command) && args.length === 3, usage);
+  const lock = join(run, "writing");
+  mkdirSync(lock);
+  try {
+    const jobs = read(file);
+    const result =
+      command === "plan" ? plan(jobs, read(input)) : record(jobs, read(input));
+    writeFileSync(file + ".new", JSON.stringify(jobs));
+    renameSync(file + ".new", file);
+    return result;
+  } finally {
+    rmdirSync(lock);
+  }
+}
+
+if (isWorkspaceCli(import.meta)) {
+  try {
+    const result = await main(process.argv.slice(2));
+    console.log(typeof result === "string" ? result : JSON.stringify(result));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}
