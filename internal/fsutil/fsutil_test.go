@@ -20,13 +20,14 @@ import (
 func TestCopyTreeAndTarRoundTrip(t *testing.T) {
 	requireSymlinks(t)
 	src := t.TempDir()
+	name := strings.Repeat("f", 110) // A long name requires a PAX header.
 	if err := os.MkdirAll(filepath.Join(src, "a", "b"), 0o755); err != nil {
 		t.Fatalf("create fixture directory: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(src, "a", "b", "f"), []byte("hello"), 0o640); err != nil {
+	if err := os.WriteFile(filepath.Join(src, "a", "b", name), []byte("hello"), 0o640); err != nil {
 		t.Fatalf("write fixture file: %v", err)
 	}
-	if err := os.Symlink("b/f", filepath.Join(src, "a", "link")); err != nil {
+	if err := os.Symlink(filepath.Join("b", name), filepath.Join(src, "a", "link")); err != nil {
 		t.Fatalf("create symlink: %v", err)
 	}
 	dst := filepath.Join(t.TempDir(), "copy")
@@ -51,7 +52,7 @@ func TestCopyTreeAndTarRoundTrip(t *testing.T) {
 	if err := ReadTarContext(context.Background(), &buf, out); err != nil {
 		t.Fatal(err)
 	}
-	b, err = os.ReadFile(filepath.Join(out, "a", "b", "f"))
+	b, err = os.ReadFile(filepath.Join(out, "a", "link"))
 	if err != nil {
 		t.Fatalf("read extracted file: %v", err)
 	}
