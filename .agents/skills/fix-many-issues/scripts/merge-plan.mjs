@@ -17,7 +17,7 @@ function assess(pr, allowAutoMerge) {
     autoMergeEnabled: typeof pr.autoMergeEnabled === "boolean",
     mergePending: typeof pr.mergePending === "boolean",
     ci: statuses.includes(pr.ci),
-    codex: statuses.includes(pr.codex),
+    codex: statuses.includes(pr.codex) || pr.codex === "quota",
     codspeed: statuses.includes(pr.codspeed) || pr.codspeed === "review",
     highRisk: typeof pr.highRisk === "boolean",
     independent:
@@ -27,8 +27,18 @@ function assess(pr, allowAutoMerge) {
     mergeability: ["clean", "pending", "conflict"].includes(pr.mergeability),
   };
   const missing = Object.keys(fields).filter((key) => !fields[key]);
+  if (
+    pr.codex === "quota" &&
+    fields.head &&
+    fields.headBranch &&
+    fields.baseBranch &&
+    fields.isDraft &&
+    fields.autoMergeEnabled &&
+    fields.mergePending &&
+    fields.highRisk
+  )
+    return ["wait", "quota", ...missing];
   if (missing.length) return ["error", ...missing];
-
   const checks = ["ci", "codex", "codspeed", "independent", "mergeability"];
   const failures = checks.filter((key) =>
     ["failed", "conflict"].includes(pr[key]),
@@ -83,6 +93,7 @@ export function planMerge({ stack, layers, authorizedBase = "main" }) {
         verdict = "hold";
         reasons = [blocked ? "lower layer" : "base"];
       }
+      if (verdict === "wait" && pr.codex === "quota") repairing = true;
       if (verdict === "repair") {
         if (repairing) verdict = "repair_deferred";
         repairing = true;

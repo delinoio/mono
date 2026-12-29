@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { main } from "./dispatch.mjs";
@@ -1128,6 +1128,70 @@ test("sustained measurements expand placement, new probes reduce it, and a reuse
   assert.equal(Object.keys(await status()).length, 4);
 });
 
+test("sample rotates one machine's readings and returns its capacity and intake", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000000 });
+  const { dir, send, status } = await setup(t);
+  const file = join(dir, "snapshot.json");
+  const reading = join(dir, "reading.json");
+  const other = machine("b", 2, { samples: [sample(1)] });
+  const snapshot = {
+    maxStarts: 3,
+    candidates: [issue("one")],
+    machines: [machine("a", 8, { samples: [sample(998000)] }), other],
+  };
+  writeFileSync(file, JSON.stringify(snapshot));
+  const load = () => JSON.parse(readFileSync(file, "utf8"));
+  const refresh = (data, id = "a") => {
+    writeFileSync(reading, JSON.stringify(data));
+    return main(["sample", dir, file, id, reading]);
+  };
+
+  const joined = await refresh(sample(999000, { freeGiB: 8 }));
+  assert.deepEqual(
+    load().machines[0].samples.map(({ at }) => at),
+    [998000, 999000],
+  );
+  assert.deepEqual(load().machines[1], other);
+  assert.deepEqual(load().candidates, snapshot.candidates);
+  assert.deepEqual(joined.machine, (await send("capacity", load()))[0]);
+  assert.deepEqual(joined.intake, await send("intake", load()));
+  assert.equal(joined.machine.available.memoryGiB, 8);
+
+  await refresh([sample(999500), sample(999900)]);
+  assert.deepEqual(
+    load().machines[0].samples.map(({ at }) => at),
+    [999500, 999900],
+  );
+
+  const before = readFileSync(file, "utf8");
+  await assert.rejects(refresh(sample(999900)), /newer machine probe/);
+  await assert.rejects(refresh(sample(999800)), /newer machine probe/);
+  await assert.rejects(
+    refresh([sample(999000), sample(999100)]),
+    /newer machine probe/,
+  );
+  await assert.rejects(refresh(sample(1000001)), /Invalid machine probe/);
+  await assert.rejects(refresh([]), /one or two/);
+  await assert.rejects(refresh(sample(999950), "c"), /Unknown machine/);
+  assert.equal(readFileSync(file, "utf8"), before);
+  assert.deepEqual(await status(), {});
+});
+
+test("sample measures the local machine twice when no reading is supplied", async (t) => {
+  const { dir } = await setup(t);
+  const file = join(dir, "snapshot.json");
+  writeFileSync(
+    file,
+    JSON.stringify({ maxStarts: 1, machines: [machine("a", 1)] }),
+  );
+  const { machine: host, intake } = await main(["sample", dir, file, "a"]);
+  const [first, second] = JSON.parse(readFileSync(file, "utf8")).machines[0]
+    .samples;
+  assert.ok(first.at < second.at);
+  assert.equal(host.load.at, second.at);
+  assert.equal(intake.free, host.available.slots);
+});
+
 test("review reservations, resource ceilings and idle reasons cover all eligible machines", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1000000 });
   const { send } = await setup(t);
@@ -1377,4 +1441,419 @@ test("a legacy merged job lacking per-PR data reports missing coverage", async (
   const { merged, untrackedMerges } = await main(["dashboard", dir]);
   assert.equal(merged, 1);
   assert.equal(untrackedMerges, 1);
+});
+
+test("intake limits persist across refills and never count cached input twice", async (t) => {
+  const { dir, send } = await setup(t);
+  const snapshot = {
+    machines: [machine("linux", 8)],
+    candidates: [issue("A"), issue("B")],
+    maxStarts: 8,
+  };
+  const usage = {
+    input: 479010532,
+    cached: 468312807,
+    output: 1416144,
+    usd: 166.76,
+    partial: true,
+  };
+  const budget = await send("limits", { maxActiveIssues: 1, usage });
+  assert.equal(budget.tokens, 480426676);
+  assert.equal((await send("next", snapshot)).launch.length, 1);
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  await send("limits", { maxActiveIssues: 6, maxUsd: 300 });
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  await send("limits", { usage: { ...usage, partial: false }, maxUsd: 150 });
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  await send("limits", { maxUsd: 300, reviewQuota: true });
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  await send("limits", { reviewQuota: false });
+  assert.equal((await send("next", snapshot)).launch.length, 1);
+  await assert.rejects(
+    send("limits", { usage: { ...usage, cached: usage.input + 1 } }),
+  );
+  await main(["stop", dir]);
+  await assert.rejects(send("plan", snapshot), /stopped/);
+  await assert.rejects(send("next", snapshot), /stopped/);
+  assert.equal((await main(["budget", dir])).stopped, true);
+});
+
+test("only acknowledged repairs consume each independent PR's allowance", async (t) => {
+  const { send, record, plan, dir } = await setup(t);
+  const machines = [machine("linux", 2)];
+  const [first] = (await plan(machines, [issue("A")])).launch;
+  let running = await record(first, "running", {
+    taskId: "initial",
+    threadId: "worker",
+  });
+  const key = first.key;
+  const repairUrls = ["pr1", "pr2"];
+  const rounds = async (url) =>
+    (await main(["pr", dir, url])).repairRounds ?? 0;
+  await send("limits", { maxActiveIssues: 1 });
+  for (let i = 0; i <= 10; i++) {
+    const prs = repairUrls.map((url) => ({ url, head: "sha" + i }));
+    let { version } = await record(running, "waiting", { note: "review", prs });
+    for (const pr of prs)
+      ({ version } = await send("observe", {
+        key,
+        version,
+        ...pr,
+        state: "open",
+        independent: "failed",
+      }));
+    const wake = { key, version, prs, repairUrls, note: "fix regressions" };
+    if (i >= 2) {
+      if (i === 2) await assert.rejects(send("wake", wake), /Reassess/);
+      wake.reassessment =
+        "Reproduced both remaining regressions, fixes fit budget";
+    }
+    if (i === 10) {
+      await assert.rejects(send("wake", wake), /Repair limit/);
+      break;
+    }
+    if (i === 0) {
+      const ready = await send("wake", wake);
+      const waiting = await send("observe", {
+        key,
+        version: ready.version,
+        ...prs[0],
+        ci: "pending",
+      });
+      assert.equal((await main(["status", dir]))[key].state, "waiting");
+      assert.equal((await main(["status", dir]))[key].note, wake.note);
+      wake.version = waiting.version;
+      assert.equal(await rounds("pr1"), 0);
+      await assert.rejects(
+        send("wake", { ...wake, repairUrls: ["pr1", "pr1"] }),
+        /repair URLs/,
+      );
+    }
+    await send("wake", wake);
+    const { launch } = await send("next", {
+      machines,
+      candidates: [issue("B")],
+      maxStarts: 2,
+    });
+    assert.deepEqual(
+      launch.map((x) => x.key),
+      [key],
+    );
+    assert.deepEqual(launch[0].repairUrls, repairUrls);
+    assert.equal(await rounds("pr1"), i);
+    const result = { taskId: "task" + i, threadId: "worker" };
+    let versionToAck = launch[0].version;
+    if (i === 0 || i === 1) {
+      const blocked = await record(
+        { ...launch[0], taskId: running.taskId },
+        "blocked",
+        { note: "delivery uncertain" },
+      );
+      if (i === 1) {
+        running = await record(blocked, "running", result);
+        assert.equal(await rounds("pr1"), i + 1);
+        continue;
+      }
+      await record(blocked, "ready", { note: "delivery failed" });
+      const retry = await send("next", {
+        machines,
+        candidates: [],
+        maxStarts: 1,
+      });
+      assert.deepEqual(retry.launch[0].repairUrls, repairUrls);
+      versionToAck = retry.launch[0].version;
+    }
+    const ack = await send("ack", { key, version: versionToAck, result });
+    running = { ...ack, taskId: result.taskId };
+    for (const url of repairUrls) assert.equal(await rounds(url), i + 1);
+  }
+  const current = (await main(["status", dir]))[key];
+  assert.equal(current.reassessments.pr1.round, 10);
+  const parked = await record(current, "parked", {
+    stopped: true,
+    note: "transfer",
+  });
+  await assert.rejects(
+    record(parked, "transfer", {
+      note: "verified",
+      destination: "b",
+      revision: "sha10",
+      recoverable: true,
+      repairUrls,
+    }),
+    /Repair limit/,
+  );
+  await record(parked, "transfer", {
+    note: "verified",
+    destination: "b",
+    revision: "sha10",
+    recoverable: true,
+  });
+  await plan([machine("b", 1)], []);
+  assert.equal(await rounds("pr2"), 10);
+});
+
+test("quota blocks a repair and identifies the wait and idle cause", async (t) => {
+  const { send, record, plan, dir } = await setup(t);
+  const [first] = (await plan([machine("a", 1)], [issue("A")])).launch;
+  const running = await record(first, "running", {
+    taskId: "task",
+    threadId: "owner",
+  });
+  const prs = [{ url: "pr", head: "sha" }];
+  const waiting = await record(running, "waiting", { note: "checks", prs });
+  const { key, version } = await send("observe", {
+    key: first.key,
+    version: waiting.version,
+    ...prs[0],
+    state: "open",
+    codex: "quota",
+  });
+  await assert.rejects(
+    send("wake", { key, version, prs, repairUrls: ["pr"], note: "retry" }),
+    /quota/,
+  );
+  assert.equal((await main(["dashboard", dir])).waits.reviewQuota, 1);
+  await send("observe", { key, version, ...prs[0], state: "closed" });
+  assert.equal((await main(["dashboard", dir])).waits.reviewQuota, undefined);
+  await send("limits", { reviewQuota: true });
+  assert.equal(
+    (await plan([machine("a", 2)], [issue("B")])).idle[0].reason,
+    "reviewQuota",
+  );
+});
+
+test("parked assignments retain disk but free intake, including after recovery", async (t) => {
+  const { send, plan, record, dir } = await setup(t);
+  const hosts = [machine("a", 3)];
+  await send("limits", { maxActiveIssues: 1 });
+  const [first] = (await plan(hosts, [issue("A")])).launch;
+  await record(first, "parked", {
+    stopped: true,
+    note: "Awaiting a product decision",
+  });
+  const budget = await main(["budget", dir]);
+  assert.equal(budget.activeIssues, 0);
+  assert.deepEqual(budget.parked, { count: 1, diskGiB: 3 });
+  const launch = (
+    await plan(hosts, [issue("B"), { kind: "ci", cause: "test", ...cost }])
+  ).launch;
+  assert.equal(launch.length, 2);
+  assert.equal((await main(["budget", dir])).activeIssues, 1);
+  assert.equal(
+    (await main(["dashboard", dir])).machines[0].reserved.diskGiB,
+    9,
+  );
+});
+
+test("finished PR sets free intake only until their worker resumes", async (t) => {
+  const { send, plan, record, dir } = await setup(t);
+  const hosts = [machine("a", 2)];
+  const [first] = (await plan(hosts, [issue("A")])).launch;
+  const running = await record(first, "running", {
+    taskId: "task",
+    threadId: "owner",
+  });
+  const prs = [{ url: "pr", head: "head" }];
+  const { key, version } = await record(running, "waiting", {
+    note: "checks",
+    prs,
+  });
+  const held = await send("hold", {
+    key,
+    version,
+    ...prs[0],
+    reason: "defer",
+    until: "human",
+  });
+  const active = async () => (await main(["budget", dir])).activeIssues;
+  assert.equal(await active(), 0);
+  let state = await send("resume", {
+    key,
+    version: held.version,
+    ...prs[0],
+    note: "approved",
+  });
+  assert.equal(await active(), 1);
+  for (const value of ["closed", "merged"]) {
+    state = await send("observe", {
+      key,
+      version: state.version,
+      ...prs[0],
+      state: value,
+    });
+    assert.equal(await active(), 0);
+  }
+  await send("wake", { key, version: state.version, prs, note: "verify" });
+  await send("limits", { maxActiveIssues: 1 });
+  const { launch } = await plan(hosts, [issue("B")]);
+  assert.equal(launch.length, 1);
+  await record(launch[0], "running", { taskId: "verify", threadId: "owner" });
+  assert.equal(await active(), 1);
+});
+
+test("stop fences both delayed wake and resume", async (t) => {
+  const { dir, send } = await setup(t);
+  await main(["stop", dir]);
+  for (const action of ["wake", "resume"])
+    await assert.rejects(send(action, {}), /Run stopped/);
+});
+
+test("a transferred repair is sent and counted on its destination", async (t) => {
+  const { send, dir, record, plan } = await setup(t);
+  const [job] = (await plan([machine("a", 1)], [issue("A")])).launch;
+  const running = await record(job, "running", {
+    taskId: "source",
+    threadId: "source",
+  });
+  const pr = { url: "pr", head: "sha" };
+  const parked = await record(running, "parked", {
+    note: "offline",
+    stopped: true,
+    prs: [pr],
+  });
+  const { key, version } = await send("observe", {
+    key: job.key,
+    version: parked.version,
+    ...pr,
+    state: "open",
+    ci: "failed",
+  });
+  await record({ ...parked, version }, "transfer", {
+    note: "confirmed",
+    revision: "sha",
+    destination: "b",
+    recoverable: true,
+    repairUrls: ["pr"],
+  });
+  const { launch } = await send("next", {
+    machines: [machine("b", 1)],
+    candidates: [],
+    maxStarts: 1,
+  });
+  assert.deepEqual(launch[0].repairUrls, ["pr"]);
+  await send("ack", {
+    key,
+    version: launch[0].version,
+    result: { taskId: "dest", childThreadId: "dest" },
+  });
+  assert.equal((await main(["pr", dir, "pr"])).repairRounds, 1);
+});
+
+test("publish new cost evidence once even when the queue has not moved", async (t) => {
+  const { send } = await setup(t);
+  const snapshot = { machines: [machine("a", 1)] };
+  await send("report", snapshot);
+  const usage = {
+    input: 1000,
+    output: 50,
+    cached: 900,
+    partial: false,
+    usd: 0.12,
+  };
+  await send("limits", { usage });
+  const report = await send("report", snapshot);
+  assert.deepEqual(report.budget.usage, usage);
+  await send("limits", { usage });
+  assert.deepEqual(await send("report", snapshot), { changed: false });
+});
+
+test("intake follows slots and distinct CI and review waits across refills", async (t) => {
+  const { dir, send, record, plan } = await setup(t);
+  const hosts = [machine("a", 8, { diskGiB: 100 })];
+  const initial = await plan(
+    hosts,
+    Array.from({ length: 8 }, (_, i) => issue("old" + i)),
+  );
+  assert.equal(initial.launch.length, 8);
+  for (const [i, job] of initial.launch.entries()) {
+    const running = await record(job, "running", {
+      taskId: "task" + i,
+      threadId: "worker" + i,
+    });
+    const pr = { url: "pr" + i, head: "sha" };
+    const waiting = await record(running, "waiting", {
+      note: "pending",
+      prs: [pr],
+    });
+    await send("observe", {
+      key: job.key,
+      version: waiting.version,
+      ...pr,
+      state: "open",
+      ci: i < 5 ? "pending" : "passed",
+      independent: i >= 3 ? "pending" : "passed",
+    });
+  }
+  const machines = [machine("a", 5, { diskGiB: 100 })];
+  const candidates = Array.from({ length: 8 }, (_, i) => issue("new" + i));
+  const snapshot = { machines, candidates, maxStarts: 8 };
+  const input = join(dir, "intake.json");
+  writeFileSync(input, JSON.stringify(snapshot));
+  const result = await main(["intake", dir, input]);
+  assert.equal(result.backlog, 8);
+  assert.equal(result.newIssues, 2);
+  assert.equal((await send("next", snapshot)).launch.length, 2);
+  assert.equal((await send("next", snapshot)).launch.length, 0);
+  assert.equal((await main(["intake", dir, input])).newIssues, 0);
+  assert.equal((await plan(hosts, candidates, 8, 1)).launch.length, 1);
+});
+
+test("existing work resumes above the optional intake threshold", async (t) => {
+  const { send, plan, record, dir } = await setup(t);
+  const hosts = [machine("a", 3)];
+  await send("limits", { maxActiveIssues: 1 });
+  const [a] = (await plan(hosts, [issue("A")])).launch;
+  const owner = await record(a, "running", {
+    threadId: "worker",
+    taskId: "task",
+  });
+  const parked = await record(owner, "parked", {
+    note: "waiting for input",
+    stopped: true,
+  });
+  assert.equal((await plan(hosts, [issue("B")])).launch.length, 1);
+  await send("wake", { key: a.key, version: parked.version, note: "answered" });
+  assert.deepEqual(
+    (await plan(hosts, [issue("C")])).launch.map((job) => job.key),
+    [a.key],
+  );
+  assert.equal((await main(["budget", dir])).activeIssues, 2);
+});
+
+test("pr reads multiple URLs in one call while keeping single-URL object output", async (t) => {
+  const { dir, plan, record } = await setup(t);
+  const [a, b] = (await plan([machine("a", 2)], [issue("A"), issue("B")]))
+    .launch;
+  const runA = await record(a, "running", { taskId: "tA", threadId: "wA" });
+  const runB = await record(b, "running", { taskId: "tB", threadId: "wB" });
+  await record(runA, "waiting", {
+    note: "ci",
+    prs: [{ url: "https://github.com/delinoio/mono/pull/1", head: "sha1" }],
+  });
+  await record(runB, "waiting", {
+    note: "ci",
+    prs: [{ url: "https://github.com/delinoio/mono/pull/2", head: "sha2" }],
+  });
+  const single = await main([
+    "pr",
+    dir,
+    "https://github.com/delinoio/mono/pull/1",
+  ]);
+  assert.equal(Array.isArray(single), false);
+  assert.equal(single.key, "issue:A");
+  const many = await main([
+    "pr",
+    dir,
+    "https://github.com/delinoio/mono/pull/1",
+    "https://github.com/delinoio/mono/pull/2",
+  ]);
+  assert.equal(Array.isArray(many), true);
+  assert.deepEqual(
+    many.map((item) => [item.key, item.head]),
+    [
+      ["issue:A", "sha1"],
+      ["issue:B", "sha2"],
+    ],
+  );
 });

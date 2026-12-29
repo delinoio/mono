@@ -8,6 +8,8 @@ The [Fix Many Issues skill](../.agents/skills/fix-many-issues/SKILL.md) uses Sol
 
 The [dispatcher](../.agents/skills/fix-many-issues/references/dispatch.md) reserves launches before returning them. The coordinator records acknowledgements, completed tasks and wakes against an assignment version. Each completion uses the delivered report once and verifies the task identity and terminal state before releasing capacity. The dashboard shows ledger reservations and bottlenecks. Detailed records remain available for recovery.
 
+The dispatcher adjusts new issue intake to free slots and the CI and review backlog. Resumed work takes priority even above an optional intake threshold. Parked work reserves disk separately. The dispatcher persists explicit limits across refills and reports cumulative usage separately from live machine capacity. A confirmed connector quota failure pauses intake and blocks merge without triggering a code repair. The coordinator reassesses scope and cost after two repairs per URL. A human stop prevents further launches even after late events.
+
 The coordinator verifies new machines as they connect. Placement respects per-machine resource ceilings, separate reviewer reservations and recent CPU, memory and disk samples. Sustained headroom permits additional work. Pressure limits new starts. The planner reports idle machines and their constraints.
 
 At dispatch and completion milestones or when capacity or blockers change, the coordinator reports recent and cumulative throughput, measured PR duration, machine activity and load, and the leading wait with its next action. Repeated routine updates are suppressed. Missing measurements remain unknown.
