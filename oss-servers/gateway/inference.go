@@ -237,10 +237,10 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 
 // guardResponse selects the guard mode from the framing that the provider
 // actually returns. A provider can answer a streaming request with one JSON
-// body, or a plain request with server-sent events. The stream guard reads a
-// JSON body as event metadata, and per-event checks miss tool names that are
-// split across deltas. The request stream flag only applies when no framing
-// is reported, as for WebSocket messages.
+// body, or a plain request with server-sent events. Inspect a JSON body as a
+// single document, and buffer event streams to check tool names split across
+// deltas. The request stream flag only applies when no framing is reported,
+// as for WebSocket messages.
 func guardResponse(t *native.Target, id string, request native.Request, policies []guard.Policy, filter func([]byte, []guard.Event, error) ([]byte, error)) {
 	if request.Method == http.MethodGet && request.Operation == "/v1/responses/{id}/input_items" {
 		t.Filter = func(b []byte) ([]byte, error) {

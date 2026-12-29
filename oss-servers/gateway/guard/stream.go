@@ -68,8 +68,10 @@ func (s *Stream) Finish() ([]byte, []Event, error) {
 }
 
 type frame struct {
-	meta []string
-	data any
+	meta         []string
+	data         any
+	hasData      bool
+	unknownField bool
 }
 
 func parseFrame(raw string) (frame, error) {
@@ -79,10 +81,17 @@ func parseFrame(raw string) (frame, error) {
 		key, value, _ := strings.Cut(line, ":")
 		if key == "data" {
 			parts = append(parts, strings.TrimPrefix(value, " "))
-		} else {
-			f.meta = append(f.meta, line)
+			continue
+		}
+		f.meta = append(f.meta, line)
+		switch key {
+		case "", "event", "id", "retry":
+			// An empty key is a blank line or a comment.
+		default:
+			f.unknownField = true
 		}
 	}
+	f.hasData = len(parts) > 0
 	payload := strings.TrimSpace(strings.Join(parts, "\n"))
 	if payload == "" || payload == "[DONE]" {
 		return f, nil
@@ -103,6 +112,7 @@ func (g *inspector) stream(raw []byte) ([]byte, error) {
 		return nil, ErrPayload
 	}
 	var frames []frame
+	var hasData, hasUnknownField bool
 	parts := fragments{
 		fields: make(map[string][]field),
 		chat:   make(map[string]*chatToolCalls),
@@ -112,6 +122,8 @@ func (g *inspector) stream(raw []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		hasData = hasData || f.hasData
+		hasUnknownField = hasUnknownField || f.unknownField
 		for _, line := range f.meta {
 			if _, err := g.filter(line, true); err != nil {
 				return nil, err
@@ -130,6 +142,9 @@ func (g *inspector) stream(raw []byte) ([]byte, error) {
 		} else if f.data != nil {
 			return nil, ErrPayload
 		}
+	}
+	if !hasData && hasUnknownField {
+		return nil, ErrPayload
 	}
 	restore, err := parts.check(g)
 	if err != nil {

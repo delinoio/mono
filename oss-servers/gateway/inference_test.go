@@ -586,3 +586,29 @@ func TestGuardResponseFraming(t *testing.T) {
 		})
 	}
 }
+
+func TestGuardRejectsJSONLabeledAsEventStream(t *testing.T) {
+	t.Parallel()
+	const path = "/v1beta/models/code:generateContent"
+	const raw = `{"contents":[]}`
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "{\n  \"candidates\": []\n}\n\n")
+	}))
+	t.Cleanup(upstream.Close)
+
+	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(raw))
+	r.Header.Set("Content-Type", "application/json")
+	q, err := native.Parse(r, []byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := native.Target{BaseURL: upstream.URL, Client: upstream.Client()}
+	policies := []guard.Policy{{DenyNames: []string{"test_tool"}}}
+	guardResponse(&target, "request", q, policies, func(b []byte, _ []guard.Event, err error) ([]byte, error) { return b, err })
+	w := httptest.NewRecorder()
+	res := native.Dispatch(t.Context(), w, r, q, target)
+	if res.Status != http.StatusForbidden || res.Code != "policy_denied" || res.Committed || w.Body.Len() != 0 {
+		t.Fatalf("status %d, code %q, committed %t, body %q", res.Status, res.Code, res.Committed, w.Body)
+	}
+}
