@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -551,6 +552,69 @@ func TestRemoveRetriesSilentlyRefusedKeychainDeletion(t *testing.T) {
 				t.Fatalf("confirmed deletion left a pending write: %v", err)
 			}
 		})
+	}
+}
+
+func TestRemoveKeepsConfirmedCleanupOnPartialTimeout(t *testing.T) {
+	s := setup(t, File)
+	l := Login{Kind: Installation, URL: server}
+	save(t, s, l, Secret{Token: "dgsa_dummy-file"})
+	x, err := s.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const first, second = "dummy-first", "dummy-second"
+	x.setPendingKeychainWrites(l.key(), []string{first, second})
+	if err := s.write(x); err != nil {
+		t.Fatal(err)
+	}
+	for _, generation := range []string{first, second} {
+		if err := keyring.Set(program, l.accountFor(generation), `{"Token":"dgsa_dummy-pending"}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	oldWait := keychainWait
+	keychainWait = 100 * time.Millisecond
+	secondStarted := make(chan struct{})
+	releaseSecond := make(chan struct{})
+	keychainDelete = func(service, account string) error {
+		if account == l.accountFor(second) {
+			close(secondStarted)
+			<-releaseSecond
+			return errors.New("unavailable")
+		}
+		return keyring.Delete(service, account)
+	}
+	t.Cleanup(func() {
+		close(releaseSecond)
+		keychainWait, keychainDelete = oldWait, keyring.Delete
+	})
+	revoke := func(context.Context, Login, Secret) error { return nil }
+	removed, err := s.Remove(t.Context(), Installation, server, revoke)
+	if err != nil || !removed.KeychainCleanupFailed {
+		t.Fatalf("logout after a partial timeout returned %+v, %v", removed, err)
+	}
+	select {
+	case <-secondStarted:
+	default:
+		t.Fatal("the second deletion never started")
+	}
+	x, err = s.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := x.PendingKeychainWrites[l.key()]; !slices.Equal(got, []string{second}) {
+		t.Errorf("pending generations after timeout = %v, want only %s", got, second)
+	}
+
+	keychainWait, keychainDelete = oldWait, keyring.Delete
+	removed, err = s.Remove(t.Context(), Installation, server, revoke)
+	if err != nil || !removed.CleanupOnly || removed.KeychainCleanupFailed {
+		t.Fatalf("retry after the keychain recovered returned %+v, %v", removed, err)
+	}
+	if _, err := s.Remove(t.Context(), Installation, server, revoke); !errors.Is(err, ErrNotSaved) {
+		t.Fatalf("confirmed deletions left pending generations: %v", err)
 	}
 }
 

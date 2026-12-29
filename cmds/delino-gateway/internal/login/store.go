@@ -320,31 +320,26 @@ func deleteKeychain(account string, deadline time.Time) error {
 // The whole batch shares a deadline so a locked keychain cannot delay saving
 // or signing out for one timeout per abandoned write.
 func (l Login) cleanupAbandonedKeychain(pending []string, deadline time.Time) []string {
-	if len(pending) == 0 {
-		return nil
-	}
 	remove, get := keychainDelete, keychainGet
-	remaining, err := withKeychain(deadline, func() ([]string, error) {
-		var remaining []string
-		for i, generation := range pending {
-			if !time.Now().Before(deadline) {
-				return append(remaining, pending[i:]...), nil
+	var remaining []string
+	for i, generation := range pending {
+		account := l.accountFor(generation)
+		confirmed, err := withKeychain(deadline, func() (bool, error) {
+			if remove(program, account) != nil || !time.Now().Before(deadline) {
+				return false, nil
 			}
-			account := l.accountFor(generation)
-			if remove(program, account) == nil && time.Now().Before(deadline) {
-				// go-keyring v0.2.8 reports success for a dismissed Secret Service
-				// delete prompt. Verify absence until the backend reports dismissal.
-				if _, err := get(program, account); errors.Is(err, keyring.ErrNotFound) {
-					continue
-				}
-			}
+			// go-keyring v0.2.8 reports success for a dismissed Secret Service
+			// delete prompt. Verify absence until the backend reports dismissal.
+			_, err := get(program, account)
+			return errors.Is(err, keyring.ErrNotFound), nil
+		}, nil)
+		if err != nil {
+			return append(remaining, pending[i:]...)
+		}
+		if !confirmed {
 			// An entry that was absent before deletion may still appear later.
 			remaining = append(remaining, generation)
 		}
-		return remaining, nil
-	}, nil)
-	if err != nil {
-		return pending
 	}
 	return remaining
 }
