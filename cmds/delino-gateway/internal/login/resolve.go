@@ -9,7 +9,9 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/delinoio/mono/internal/logto"
@@ -28,6 +30,16 @@ const (
 )
 
 var errCloudSignIn = errors.New("the saved Cloud login cannot be renewed. Run delino-gateway cloud login --save")
+
+// RefreshInterrupted reports the signal received while finishing a refresh.
+// The CLI can restore signal termination after it reports the cancellation.
+type RefreshInterrupted struct {
+	Signal os.Signal
+}
+
+func (e *RefreshInterrupted) Error() string { return context.Canceled.Error() }
+
+func (e *RefreshInterrupted) Unwrap() error { return context.Canceled }
 
 // Source tells where the token of a connection comes from.
 type Source string
@@ -58,6 +70,12 @@ type Connection struct {
 	Renews             bool
 }
 
+// Resolver keeps unsaved rotations in memory for one command. Use its zero
+// value and serialize calls that share it.
+type Resolver struct {
+	unsaved map[string]savedSecret
+}
+
 // BaseURL validates a server address and returns its canonical form. A saved
 // login matches only this exact form.
 func BaseURL(raw string) (string, error) {
@@ -78,7 +96,8 @@ func BaseURL(raw string) (string, error) {
 // DefaultInstallationURL selects an installation address without reading or
 // refreshing a saved credential. A caller that needs a token still uses Resolve.
 func DefaultInstallationURL(ctx context.Context) (string, error) {
-	c, err := resolveConnection(ctx, Request{Kind: Installation}, true)
+	var resolver Resolver
+	c, err := resolver.resolveConnection(ctx, Request{Kind: Installation}, true)
 	return c.URL, err
 }
 
@@ -87,10 +106,16 @@ func DefaultInstallationURL(ctx context.Context) (string, error) {
 // environment never uses a saved server or workspace. A saved token goes only
 // to the server that it was saved for. An expired Cloud token is refreshed.
 func Resolve(ctx context.Context, q Request) (Connection, error) {
-	return resolveConnection(ctx, q, false)
+	var resolver Resolver
+	return resolver.Resolve(ctx, q)
 }
 
-func resolveConnection(ctx context.Context, q Request, addressOnly bool) (Connection, error) {
+// Resolve selects a connection and keeps any unsaved rotation for later calls.
+func (resolver *Resolver) Resolve(ctx context.Context, q Request) (Connection, error) {
+	return resolver.resolveConnection(ctx, q, false)
+}
+
+func (resolver *Resolver) resolveConnection(ctx context.Context, q Request, addressOnly bool) (Connection, error) {
 	c := Connection{Kind: q.Kind, URL: q.URL, Workspace: q.Workspace, Source: None}
 	fallback := CloudURL
 	if q.Kind == Cloud {
@@ -113,7 +138,7 @@ func resolveConnection(ctx context.Context, q Request, addressOnly bool) (Connec
 	}
 	if c.Token != "" {
 		c.Source = Environment
-	} else if err := c.load(ctx, q.Kind, addressOnly); err != nil {
+	} else if err := resolver.load(ctx, &c, q.Kind, addressOnly); err != nil {
 		return Connection{}, err
 	}
 	if c.URL == "" {
@@ -122,7 +147,7 @@ func resolveConnection(ctx context.Context, q Request, addressOnly bool) (Connec
 	return c, nil
 }
 
-func (c *Connection) load(ctx context.Context, kind Kind, addressOnly bool) error {
+func (resolver *Resolver) load(ctx context.Context, c *Connection, kind Kind, addressOnly bool) error {
 	s, err := Open()
 	if errors.Is(err, errNoDirectory) {
 		return nil
@@ -146,20 +171,37 @@ func (c *Connection) load(ctx context.Context, kind Kind, addressOnly bool) erro
 	if err != nil && !errors.Is(err, errKeychainMissing) {
 		return err
 	}
-	// This read holds no lock. Another process can replace the keychain entry
-	// between the index and the secret, so look again under the lock.
-	if err != nil || secret.refreshDue(time.Now()) {
-		if r, secret, err = s.refresh(ctx, r.Login); err != nil {
+	key := r.Login.key()
+	unsaved := resolver.unsaved[key]
+	var resolved bool
+	if err == nil {
+		if secret, resolved, err = unsaved.selectSecret(r.Login, secret, time.Now()); err != nil {
 			return err
 		}
 	}
+	if !resolved && (err != nil || secret.refreshDue(time.Now())) {
+		// A concurrent writer can replace the index or keychain entry.
+		// Check the current credential again under the lock before refreshing.
+		if r, secret, err = s.refresh(ctx, r.Login, unsaved); err != nil {
+			return err
+		}
+	}
+	if secret.unsavedFrom != nil {
+		if resolver.unsaved == nil {
+			resolver.unsaved = make(map[string]savedSecret)
+		}
+		resolver.unsaved[key] = secret
+	}
 	if !time.Now().Before(secret.ExpiresAt) {
-		if secret.refreshBlocked {
+		if secret.refreshBlocked || secret.unsavedFrom != nil {
 			return errCloudSignIn
 		}
 		if !secret.ExpiresAt.IsZero() {
 			return errors.New("the saved login expired. Sign in again with --save")
 		}
+	}
+	if secret.unsavedFrom == nil && !secret.refreshBlocked {
+		delete(resolver.unsaved, key)
 	}
 	c.URL, c.Token, c.Source = r.URL, secret.Token, Saved
 	c.Account, c.AccountID = r.Account, r.AccountID
@@ -177,6 +219,24 @@ func (s savedSecret) refreshDue(now time.Time) bool {
 		return !now.Before(s.ExpiresAt)
 	}
 	return s.RefreshToken != "" && !now.Before(s.ExpiresAt.Add(-refreshMargin))
+}
+
+// selectSecret distinguishes the store left by a failed write from credentials
+// subsequently saved with the same refresh token. It reports whether either
+// case resolved the lookup without another exchange.
+func (s savedSecret) selectSecret(l Login, stored savedSecret, now time.Time) (savedSecret, bool, error) {
+	previous := s.unsavedFrom
+	if previous == nil || stored.refreshBlocked || previous.secret.RefreshToken != stored.RefreshToken {
+		return stored, false, nil
+	}
+	if stored.Token != "" && stored.ExpiresAt.After(now) &&
+		(stored.Token != previous.secret.Token || stored.ExpiresAt.After(previous.secret.ExpiresAt)) {
+		return stored, true, nil
+	}
+	if previous.login != l || stored.Token != previous.secret.Token || !stored.ExpiresAt.Equal(previous.secret.ExpiresAt) {
+		return savedSecret{}, false, errCloudSignIn
+	}
+	return s, true, nil
 }
 
 // ValidateCloudLogto checks that the Logto tenant and application are set and
@@ -199,7 +259,7 @@ func (l Login) logto() logto.Config {
 // revoke the whole grant when a spent one returns. The lock therefore covers
 // the reload, the exchange and the write, so exactly one process spends each
 // refresh token and all others adopt its result.
-func (s *Store) refresh(ctx context.Context, l Login) (record, savedSecret, error) {
+func (s *Store) refresh(ctx context.Context, l Login, unsaved savedSecret) (updated record, resolved savedSecret, refreshErr error) {
 	unlock, err := s.lock(ctx)
 	if err != nil {
 		return record{}, savedSecret{}, err
@@ -214,10 +274,29 @@ func (s *Store) refresh(ctx context.Context, l Login) (record, savedSecret, erro
 		return record{}, savedSecret{}, errors.New("the saved login was removed. Sign in again with --save")
 	}
 	secret, err := r.secret()
-	if err != nil || secret.refreshBlocked || !secret.refreshDue(time.Now()) {
+	if err != nil {
 		return r, secret, err
 	}
-	// A canceled caller must not lose the only copy of the rotated token.
+	// Recheck under the lock before sending a refresh token.
+	now := time.Now()
+	secret, resolvedLookup, err := unsaved.selectSecret(r.Login, secret, now)
+	if err != nil || resolvedLookup || !secret.refreshDue(now) || secret.refreshBlocked {
+		return r, secret, err
+	}
+	// Finish saving any rotation even for commands that normally exit on a
+	// signal. Stop listening before checking for an interrupt so no later
+	// signal can enter this channel after the check.
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM)
+	defer func() {
+		signal.Stop(interrupt)
+		select {
+		case sig := <-interrupt:
+			updated, resolved, refreshErr = record{}, savedSecret{}, &RefreshInterrupted{Signal: sig}
+		default:
+		}
+	}()
+	// The request also outlives cancellation of the caller's context.
 	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTimeout)
 	defer cancel()
 	token, err := r.logto().Refresh(call, secret.RefreshToken)
@@ -228,13 +307,15 @@ func (s *Store) refresh(ctx context.Context, l Login) (record, savedSecret, erro
 		}
 		return record{}, savedSecret{}, errors.New("cannot refresh the saved Cloud login. Check the connection to the sign-in service and try again")
 	}
-	secret.Secret = CloudSecret(token, secret.RefreshToken)
+	previous := secret.Secret
+	secret.Secret = CloudSecret(token, previous.RefreshToken)
 	previousStorage := r.secretStorage()
 	storage, err := s.put(x, r.Login, secret.Secret, previousStorage)
 	if err != nil {
-		return record{}, savedSecret{}, err
-	}
-	if storage != previousStorage {
+		slog.Warn("could not save the refreshed Cloud login. Run delino-gateway cloud login --save to renew it", "path", s.Path())
+		secret.RefreshToken = ""
+		secret.unsavedFrom = &refreshSource{login: r.Login, secret: previous}
+	} else if storage != previousStorage {
 		slog.Warn("the OS keychain refused the refreshed login. It is now in a file that only your user can read", "path", s.Path())
 	}
 	return r, secret, nil

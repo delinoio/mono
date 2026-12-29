@@ -247,7 +247,7 @@ func parseAccount(args []string) (accountOptions, error) {
 
 const ownStatement = "state that the account is your own and that the provider's terms allow you to use it through a gateway. Read the provider's policy, then repeat the command with --own-account"
 
-func (o options) account(ctx context.Context, in io.Reader, out, notice io.Writer) error {
+func (o options) account(ctx context.Context, in io.Reader, out, notice io.Writer) (commandErr error) {
 	if len(o.args) == 1 || o.args[1] == "help" {
 		_, err := io.WriteString(out, accountHelp)
 		return err
@@ -257,6 +257,13 @@ func (o options) account(ctx context.Context, in io.Reader, out, notice io.Write
 		return err
 	}
 	m := o.manager(args.cloud)
+	defer func() {
+		// Account results can convert an interrupted refresh into a structured
+		// failure. Restore the signal for the command after reporting the results.
+		if interrupted := m.interruptedRefresh(); interrupted != nil {
+			commandErr = interrupted
+		}
+	}()
 	connection, err := m.connection(ctx)
 	if err != nil {
 		return err

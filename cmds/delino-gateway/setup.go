@@ -437,7 +437,7 @@ func (o options) setup(ctx context.Context, in io.Reader, out io.Writer) error {
 	if args.revert {
 		result, err = undoSetup(spec, files, args.dryRun)
 	} else {
-		result, err = o.runSetup(ctx, in, spec, files, args)
+		result, err = o.runSetup(ctx, in, spec, files, args, login.Resolve)
 	}
 	if err != nil {
 		return err
@@ -450,7 +450,9 @@ func (o options) setup(ctx context.Context, in io.Reader, out io.Writer) error {
 	return err
 }
 
-func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, files setupFiles, args setupOptions) (setupResult, error) {
+type loginResolver func(context.Context, login.Request) (login.Connection, error)
+
+func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, files setupFiles, args setupOptions, resolve loginResolver) (setupResult, error) {
 	var result setupResult
 	base, err := o.setupServer(ctx, args)
 	if err != nil {
@@ -500,7 +502,7 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 	if workspace == "" && !args.cloud {
 		workspace = os.Getenv("DELINO_GATEWAY_WORKSPACE")
 	}
-	key, err := setupKey(ctx, in, args, base, workspace, previous)
+	key, err := setupKey(ctx, in, args, base, workspace, previous, resolve)
 	if err != nil {
 		return result, err
 	}
@@ -734,7 +736,7 @@ type setupCredential struct {
 }
 
 // setupKey leaves the value empty when the stored key stays in use.
-func setupKey(ctx context.Context, in io.Reader, args setupOptions, base, workspace string, stored *setupState) (setupCredential, error) {
+func setupKey(ctx context.Context, in io.Reader, args setupOptions, base, workspace string, stored *setupState, resolve loginResolver) (setupCredential, error) {
 	if args.issueKey {
 		if stored != nil && stored.KeyID != "" {
 			if workspace != "" && stored.Workspace != "" && workspace != stored.Workspace {
@@ -747,7 +749,7 @@ func setupKey(ctx context.Context, in io.Reader, args setupOptions, base, worksp
 		if args.cloud {
 			request.Kind = login.Cloud
 		}
-		connection, err := login.Resolve(ctx, request)
+		connection, err := resolve(ctx, request)
 		if err != nil {
 			return setupCredential{}, err
 		}
