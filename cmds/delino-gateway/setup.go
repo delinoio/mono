@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -324,6 +325,49 @@ func newEditor(format configFormat, data []byte) (*editor, error) {
 	return &editor{format, data, want}, err
 }
 
+// equalConfigValues keeps the decoded TOML tree comparison strict while
+// treating two NaN values as equal. Other configuration formats retain their
+// existing reflect.DeepEqual behavior.
+func equalConfigValues(format configFormat, a, b any) bool {
+	if _, ok := format.(tomlConfig); ok {
+		return equalTOMLValues(a, b)
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+func equalTOMLValues(a, b any) bool {
+	switch av := a.(type) {
+	case float64:
+		bv, ok := b.(float64)
+		return ok && (av == bv || math.IsNaN(av) && math.IsNaN(bv))
+	case map[string]any:
+		bv, ok := b.(map[string]any)
+		if !ok || (av == nil) != (bv == nil) || len(av) != len(bv) {
+			return false
+		}
+		for key, value := range av {
+			other, ok := bv[key]
+			if !ok || !equalTOMLValues(value, other) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		bv, ok := b.([]any)
+		if !ok || (av == nil) != (bv == nil) || len(av) != len(bv) {
+			return false
+		}
+		for i, value := range av {
+			if !equalTOMLValues(value, bv[i]) {
+				return false
+			}
+		}
+		return true
+	default:
+		return reflect.DeepEqual(a, b)
+	}
+}
+
 func (e *editor) equal(path []string, raw string, other *string) bool {
 	if other == nil {
 		return false
@@ -351,7 +395,7 @@ func (e *editor) apply(path []string, raw *string) error {
 
 func (e *editor) finish() error {
 	got, err := e.format.decode(e.data)
-	if err != nil || !reflect.DeepEqual(got, e.want) {
+	if err != nil || !equalConfigValues(e.format, got, e.want) {
 		return errors.New("could not edit the file without changing other settings. Nothing was written")
 	}
 	return nil
@@ -847,7 +891,7 @@ func undoSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, err
 			// The backup also has the previous formatting. The settings do
 			// not depend on it.
 			if backup, err := os.ReadFile(files.backup); err == nil {
-				if settings, err := spec.format.decode(backup); err == nil && reflect.DeepEqual(settings, edit.want) {
+				if settings, err := spec.format.decode(backup); err == nil && equalConfigValues(spec.format, settings, edit.want) {
 					restored = backup
 				}
 			}
