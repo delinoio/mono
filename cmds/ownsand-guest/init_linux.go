@@ -31,6 +31,13 @@ func isInitChild() bool {
 	return os.Getenv(envInitChild) != ""
 }
 
+func defaultLinuxGuestHome(home string) string {
+	if home == "" || home == "/" {
+		return "/root"
+	}
+	return home
+}
+
 // runInit is the init process of the Linux base image: it mounts the
 // kernel file systems, grows the root file system to its disk, brings up
 // the loopback interface, writes /etc/resolv.conf from the kernel's IP
@@ -69,9 +76,7 @@ func runInit(args []string) int {
 	if os.Getenv("PATH") == "" {
 		os.Setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
 	}
-	if os.Getenv("HOME") == "" {
-		os.Setenv("HOME", "/root")
-	}
+	os.Setenv("HOME", defaultLinuxGuestHome(os.Getenv("HOME")))
 	superviseHelper(func() (*os.Process, error) {
 		cmd := initChildCommand(args)
 		if err := cmd.Start(); err != nil {
