@@ -47,10 +47,11 @@ func reapGuestOrphans(ctx context.Context, helper int) {
 		return
 	}
 	for _, p := range procs {
-		if p.ppid == os.Getpid() && p.pid != helper {
+		if p.pid != helper && (p.ppid == os.Getpid() || p.unreadable) {
 			// wait4 only reaps our children, and cannot reap the helper
-			// before the session proof has finished.
-			_, _ = unix.Wait4(p.pid, nil, unix.WNOHANG, nil)
+			// before the session proof has finished. It can also reap
+			// children whose stat is unreadable on a hidepid=1 mount.
+			_, _ = unix.Wait4(p.pid, nil, unix.WNOHANG|unix.WALL, nil)
 		}
 	}
 }
@@ -70,22 +71,7 @@ func (c guestCleanup) killAdoptedSession(ctx context.Context, session, keeper in
 		if err != nil {
 			return nil, err
 		}
-		var children []int
-		for _, p := range procs {
-			if p.unreadable {
-				return nil, errNeedSessionInventory
-			}
-			if p.ppid == os.Getpid() {
-				children = append(children, p.pid)
-			}
-		}
-		if !slices.Contains(children, session) {
-			// The held helper must remain a direct child until this proof
-			// completes. Otherwise this is not the expected inventory.
-			return nil, errNeedSessionInventory
-		}
-		slices.Sort(children)
-		return children, nil
+		return supervisorChildPIDs(procs, os.Getpid(), session, isSupervisorChild)
 	}
 	return scanSupervisorChildren(ctx, list, func(pid int) (bool, error) {
 		if pid == keeper && checkReservationEndpoint(c.reservationWriter) == nil {
@@ -94,6 +80,48 @@ func (c guestCleanup) killAdoptedSession(ctx context.Context, session, keeper in
 		}
 		return killAdoptedChild(session, pid)
 	})
+}
+
+func supervisorChildPIDs(procs []process, supervisor, helper int, unreadableChild func(int) (bool, error)) ([]int, error) {
+	var children []int
+	for _, p := range procs {
+		owned := p.ppid == supervisor
+		if p.unreadable {
+			var err error
+			owned, err = unreadableChild(p.pid)
+			if err != nil {
+				return nil, fmt.Errorf("check whether unreadable PID %d is a supervisor child: %w", p.pid, err)
+			}
+		}
+		if owned {
+			children = append(children, p.pid)
+		}
+	}
+	if !slices.Contains(children, helper) {
+		// The held helper must remain a direct child until this proof
+		// completes. Otherwise this is not the expected inventory.
+		return nil, errNeedSessionInventory
+	}
+	slices.Sort(children)
+	return children, nil
+}
+
+// A validated hidepid=1 inventory still lists every PID. A nonblocking wait
+// succeeds for our children even when their status has not changed yet.
+// WNOWAIT leaves exited children in both cleanup inventories.
+func isSupervisorChild(pid int) (bool, error) {
+	for {
+		var info unix.Siginfo
+		err := unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT|unix.WALL, nil)
+		switch {
+		case err == nil:
+			return true, nil
+		case errors.Is(err, unix.ECHILD):
+			return false, nil
+		case !errors.Is(err, unix.EINTR):
+			return false, err
+		}
+	}
 }
 
 // The subreaper does not reap any child until this check completes. A child
