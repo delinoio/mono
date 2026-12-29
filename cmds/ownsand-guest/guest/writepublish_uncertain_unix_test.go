@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+	"google.golang.org/protobuf/proto"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -58,6 +59,18 @@ func failPublicationRename(t *testing.T, n int, cause error, effect renameEffect
 	return &calls
 }
 
+func failPublicationDestinationLookup(t *testing.T, target string, cause error) {
+	t.Helper()
+	orig := statWriteLink
+	t.Cleanup(func() { statWriteLink = orig })
+	statWriteLink = func(dir int, name string, info *unix.Stat_t, flags int) error {
+		if name == target {
+			return cause
+		}
+		return orig(dir, name, info, flags)
+	}
+}
+
 // replaceFile publishes content at path the way another writer does, without
 // changing the inode that path named before.
 func replaceFile(t *testing.T, path, content string) {
@@ -86,9 +99,10 @@ func TestWriteNeverRepublishesAfterUncertainRename(t *testing.T) { //nolint:para
 	// Not parallel: every publication of this package goes through
 	// renamePublication.
 	for _, tc := range []struct {
-		name   string
-		cause  error
-		effect renameEffect
+		name      string
+		cause     error
+		effect    renameEffect
+		lookupErr error
 		// published reports whether the failed rename reached the destination.
 		published bool
 	}{
@@ -96,6 +110,8 @@ func TestWriteNeverRepublishesAfterUncertainRename(t *testing.T) { //nolint:para
 		{name: "applied rename reports EPERM", cause: syscall.EPERM, effect: renameApplied, published: true},
 		{name: "applied rename reports EIO", cause: syscall.EIO, effect: renameApplied, published: true},
 		{name: "destination names the staged file", cause: syscall.EPERM, effect: renameAppliedLinkCached, published: true},
+		{name: "destination lookup reports EIO", cause: syscall.EPERM, effect: renameNotApplied, lookupErr: syscall.EIO},
+		{name: "destination lookup reports ESTALE after publication", cause: syscall.EPERM, effect: renameAppliedLinkCached, lookupErr: syscall.ESTALE, published: true},
 		{name: "no reply EIO", cause: syscall.EIO, effect: renameNotApplied},
 		{name: "no reply ETIMEDOUT", cause: syscall.ETIMEDOUT, effect: renameNotApplied},
 	} {
@@ -105,9 +121,16 @@ func TestWriteNeverRepublishesAfterUncertainRename(t *testing.T) { //nolint:para
 			if _, err := f.m.apply(f.chunk); err != nil {
 				t.Fatalf("first chunk: %v", err)
 			}
+			reservation := f.entry(t).reservation.Dir
+			if tc.lookupErr != nil {
+				failPublicationDestinationLookup(t, filepath.Base(f.target), tc.lookupErr)
+			}
 
 			_, err := f.m.apply(f.finish)
 			wantOpError(t, err, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write completion is unknown")
+			if *renames != 1 {
+				t.Fatalf("publication renames after first finish = %d, want 1", *renames)
+			}
 			if tc.published {
 				assertRegularFile(t, f.target, "hello")
 			} else if exists(t, f.target) {
@@ -125,6 +148,9 @@ func TestWriteNeverRepublishesAfterUncertainRename(t *testing.T) { //nolint:para
 			f.m.sweep(f.clock.Now())
 			if exists(t, tempPath(f.target, f.id)) {
 				t.Fatal("staging file left after the sweep")
+			}
+			if exists(t, reservation) {
+				t.Fatal("private reservation left after the sweep")
 			}
 			assertNoWriteRecords(t, f.m)
 			_, err = f.m.apply(f.finish)
@@ -158,25 +184,40 @@ func TestWriteNeverRepublishesAfterUncertainRename(t *testing.T) { //nolint:para
 func TestWriteRetriesAfterRenameThatDidNotPublish(t *testing.T) { //nolint:paralleltest // Replaces renamePublication.
 	// Not parallel: every publication of this package goes through
 	// renamePublication.
-	f := newReopenFixture(t, 0o600)
-	renames := failPublicationRename(t, 1, syscall.EACCES, renameNotApplied)
-	if _, err := f.m.apply(f.chunk); err != nil {
-		t.Fatalf("first chunk: %v", err)
-	}
+	for _, tc := range []struct {
+		name        string
+		destination string
+	}{
+		{name: "destination absent"},
+		{name: "destination names another file", destination: "other"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReopenFixture(t, 0o600)
+			if tc.destination != "" {
+				replaceFile(t, f.target, tc.destination)
+			}
+			renames := failPublicationRename(t, 1, syscall.EACCES, renameNotApplied)
+			if _, err := f.m.apply(f.chunk); err != nil {
+				t.Fatalf("first chunk: %v", err)
+			}
 
-	_, err := f.m.apply(f.finish)
-	wantOpError(t, err, ownsandv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED, "write: permission denied")
-	for range 2 {
-		resp, err := f.m.apply(f.finish)
-		if err != nil || !resp.GetFinished() || resp.GetSizeBytes() != 5 {
-			t.Fatalf("finish after the failed rename: %v %v", resp, err)
-		}
-	}
-	if *renames != 2 {
-		t.Fatalf("publication renames = %d, want 2", *renames)
-	}
-	assertRegularFile(t, f.target, "hello")
-	if exists(t, tempPath(f.target, f.id)) {
-		t.Fatal("staging file left after the finish")
+			_, err := f.m.apply(f.finish)
+			wantOpError(t, err, ownsandv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED, "write: permission denied")
+			receipt, err := f.m.apply(f.finish)
+			if err != nil || !receipt.GetFinished() || receipt.GetSizeBytes() != 5 {
+				t.Fatalf("finish after the failed rename: %v %v", receipt, err)
+			}
+			repeat, err := f.m.apply(f.finish)
+			if err != nil || !proto.Equal(repeat, receipt) {
+				t.Fatalf("repeated finish = %v, %v, want %v", repeat, err, receipt)
+			}
+			if *renames != 2 {
+				t.Fatalf("publication renames = %d, want 2", *renames)
+			}
+			assertRegularFile(t, f.target, "hello")
+			if exists(t, tempPath(f.target, f.id)) {
+				t.Fatal("staging file left after the finish")
+			}
+		})
 	}
 }

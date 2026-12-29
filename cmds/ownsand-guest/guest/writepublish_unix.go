@@ -16,6 +16,9 @@ import (
 // Tests replace it to report an error for a rename that took effect.
 var renamePublication = unix.Renameat
 
+// statWriteLink lets tests simulate lookup failures after a publication rename.
+var statWriteLink = unix.Fstatat
+
 func publishWriteFile(e *writeEntry, identity fileIdentity) error {
 	if e.reservation == nil {
 		return errUnverifiedStaging
@@ -103,10 +106,10 @@ func classifyRenameError(err error, private, parent int, target string, identity
 	// EIO and ETIMEDOUT can mean that no reply arrived. A client can then
 	// answer the lookups below from its cache, so they prove nothing.
 	lost := errors.Is(err, unix.EIO) || errors.Is(err, unix.ETIMEDOUT)
-	// The rename did not happen only if the publication link is still there
-	// and the destination does not name the staged file.
+	// Retry only when the publication link still names the staged file and the
+	// destination lookup confirms its absence or a different file.
 	if !lost && verifyWriteLink(private, writePublishName, identity) == nil &&
-		verifyWriteLink(parent, target, identity) != nil {
+		errors.Is(verifyWriteLink(parent, target, identity), errUnverifiedStaging) {
 		return err
 	}
 	return fmt.Errorf("%w: %w", errPublicationUncertain, err)
@@ -114,7 +117,7 @@ func classifyRenameError(err error, private, parent int, target string, identity
 
 func verifyWriteLink(dir int, name string, identity fileIdentity) error {
 	var info unix.Stat_t
-	if err := unix.Fstatat(dir, name, &info, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	if err := statWriteLink(dir, name, &info, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return stagingLookupError(err)
 	}
 	if info.Mode&unix.S_IFMT != unix.S_IFREG || !matchesWriteIdentity(&info, identity) {
