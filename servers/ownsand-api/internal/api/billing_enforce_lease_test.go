@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,6 +15,65 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
+
+func TestBillingEnforcementRolloverCancelsActiveAndDropsQueuedPauses(t *testing.T) {
+	t.Parallel()
+	ticks := make(chan time.Time, 1)
+	f := newLateFixture(t, withTwoBillingOrderSlots(t), func(o *app.Options) {
+		o.LeaseRenewTicks = ticks
+		o.Timing.CommandWait = 30 * time.Second
+	})
+	ids := []string{f.create(t), f.create(t)}
+	slices.Sort(ids)
+	active, queued := ids[0], ids[1]
+	setOrgPhase(t, f.env, f.org, billing.PhaseSuspended)
+	enforcer := api.NewBillingEnforcer(f.env.App.Service, time.Hour)
+	startFixtureLockWorker(t, "billing enforcement worker", func(ctx context.Context) struct{} {
+		enforcer.Run(ctx)
+		return struct{}{}
+	})
+	enforcer.Kick()
+	f.waitPauses(t, 1)
+	if pauseCommands(f.agent, active) != 1 || pausedByBilling(t, f.env, queued) {
+		t.Fatal("the first sandbox must be waiting for its pause result and the second must still be queued")
+	}
+
+	var original, current *lease.Period
+	f.env.App.Lease.WhileHeld(func(p *lease.Period) { original = p })
+	f.env.App.Lease.Release()
+	ticks <- time.Now()
+	f.env.WaitForLease()
+	f.env.App.Lease.WhileHeld(func(p *lease.Period) { current = p })
+	if original == nil || current == nil || current == original {
+		t.Fatal("the same process did not acquire a new lease period")
+	}
+	f.agent.Close()
+	f.agent.SetOnCommand(nil)
+	f.agent.Connect()
+	barrier := startFixtureLockWorker(t, "old billing command", func(context.Context) struct{} {
+		enforcer.WaitForBillingCommandsForTest()
+		return struct{}{}
+	})
+	select {
+	case <-barrier:
+	case <-time.After(fixtureLockTimeout):
+		t.Fatal("lease loss did not cancel the active pause before its command timeout")
+	}
+	if pauseCommands(f.agent, active) != 1 || pauseCommands(f.agent, queued) != 0 || pausedByBilling(t, f.env, queued) {
+		t.Fatal("old work ran on the new lease before a fresh selection")
+	}
+
+	enforcer.Kick()
+	for _, id := range ids {
+		waitState(t, f.org.OwnerClient, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+		if !pausedByBilling(t, f.env, id) {
+			t.Fatalf("fresh pause did not mark sandbox %s", id)
+		}
+	}
+	if activePauses, queuedPauses := pauseCommands(f.agent, active), pauseCommands(f.agent, queued); activePauses != 2 || queuedPauses != 1 {
+		t.Fatalf("active sandbox got %d pauses and queued sandbox got %d, want 2 and 1", activePauses, queuedPauses)
+	}
+}
 
 func TestBillingEnforcementDropsQueuedPauseAfterLeaseReacquisition(t *testing.T) {
 	t.Parallel()

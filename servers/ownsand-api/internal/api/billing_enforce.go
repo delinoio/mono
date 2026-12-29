@@ -94,6 +94,16 @@ func (e *BillingEnforcer) Run(ctx context.Context) {
 			endPeriod()
 		}
 	}
+	selectAndDispatch := func() {
+		if period == nil {
+			return
+		}
+		work, err := e.selectBillingWork(periodCtx, period, nil)
+		if err == nil {
+			d.enqueue(work)
+		}
+		dispatch()
+	}
 
 	t := time.NewTicker(e.interval)
 	defer t.Stop()
@@ -105,8 +115,11 @@ func (e *BillingEnforcer) Run(ctx context.Context) {
 			endPeriod()
 			continue
 		case work := <-d.done:
-			d.complete(work)
-			dispatch()
+			if reselect := d.complete(work); reselect != nil && reselect == period {
+				selectAndDispatch()
+			} else {
+				dispatch()
+			}
 			continue
 		case <-t.C:
 		case <-e.kick:
@@ -121,13 +134,7 @@ func (e *BillingEnforcer) Run(ctx context.Context) {
 				lost = periodCtx.Done()
 			}
 		}
-		if period != nil {
-			work, err := e.selectBillingWork(periodCtx, period, nil)
-			if err == nil {
-				d.enqueue(work)
-			}
-			dispatch()
-		}
+		selectAndDispatch()
 	}
 }
 
@@ -202,7 +209,11 @@ func (e *BillingEnforcer) selectBillingWork(ctx context.Context, period *lease.P
 	pauses := make(map[string]int, len(pause))
 	for _, target := range pause {
 		pauses[target.sandboxID] = len(work)
-		work = append(work, billingWork{org: target.orgID, sandbox: target.sandboxID, run: func() { e.pause(ctx, period, target) }})
+		work = append(work, billingWork{
+			org: target.orgID, sandbox: target.sandboxID,
+			selection: billingSelection{period: period, pause: target},
+			run:       func() { e.pause(ctx, period, target) },
+		})
 	}
 	for _, target := range resume {
 		if i, ok := pauses[target.sandboxID]; ok {
@@ -210,13 +221,18 @@ func (e *BillingEnforcer) selectBillingWork(ctx context.Context, period *lease.P
 			// a pause. Run both checks in one job so deduplication does not
 			// suppress the fence. Each step still rechecks the current state.
 			pause := work[i].run
+			work[i].selection.resume = target
 			work[i].run = func() {
 				e.resume(ctx, period, target)
 				pause()
 			}
 			continue
 		}
-		work = append(work, billingWork{org: target.orgID, sandbox: target.sandboxID, run: func() { e.resume(ctx, period, target) }})
+		work = append(work, billingWork{
+			org: target.orgID, sandbox: target.sandboxID,
+			selection: billingSelection{period: period, resume: target},
+			run:       func() { e.resume(ctx, period, target) },
+		})
 	}
 	return work, nil
 }

@@ -7,12 +7,27 @@ import (
 	"context"
 	"slices"
 	"sync"
+
+	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 )
 
 // billingWork contains the work for one sandbox and captures its lease period.
 type billingWork struct {
 	org, sandbox string
+	selection    billingSelection
 	run          func()
+}
+
+// billingSelection describes the work a pass saw for a sandbox. A zero
+// target means that the pass did not select that action.
+type billingSelection struct {
+	period        *lease.Period
+	pause, resume billingTarget
+}
+
+type pendingBillingWork struct {
+	selection billingSelection
+	reselect  *lease.Period
 }
 
 // billingDispatcher is owned by the enforcement loop. Command goroutines only
@@ -22,7 +37,7 @@ type billingDispatcher struct {
 	perOrg   int
 	orgs     list.List
 	queues   map[string][]billingWork
-	pending  map[string]struct{}
+	pending  map[string]pendingBillingWork
 	inflight map[string]int
 	total    int
 	done     chan billingWork
@@ -33,7 +48,7 @@ func newBillingDispatcher(parallel, perOrg int, commands *sync.WaitGroup) *billi
 	return &billingDispatcher{
 		perOrg:   perOrg,
 		queues:   make(map[string][]billingWork),
-		pending:  make(map[string]struct{}),
+		pending:  make(map[string]pendingBillingWork),
 		inflight: make(map[string]int),
 		done:     make(chan billingWork, parallel),
 		commands: commands,
@@ -43,10 +58,16 @@ func newBillingDispatcher(parallel, perOrg int, commands *sync.WaitGroup) *billi
 func (d *billingDispatcher) enqueue(work []billingWork) {
 	var added []string
 	for _, w := range work {
-		if _, ok := d.pending[w.sandbox]; ok {
+		if pending, ok := d.pending[w.sandbox]; ok {
+			// A changed target needs a fresh selection after the current
+			// job returns. The queued or running job can change its state.
+			if pending.selection != w.selection {
+				pending.reselect = w.selection.period
+				d.pending[w.sandbox] = pending
+			}
 			continue
 		}
-		d.pending[w.sandbox] = struct{}{}
+		d.pending[w.sandbox] = pendingBillingWork{selection: w.selection}
 		if len(d.queues[w.org]) == 0 {
 			added = append(added, w.org)
 		}
@@ -95,13 +116,15 @@ func (d *billingDispatcher) dispatch(ctx context.Context, admit func() error) er
 	return ctx.Err()
 }
 
-func (d *billingDispatcher) complete(w billingWork) {
+func (d *billingDispatcher) complete(w billingWork) *lease.Period {
+	reselect := d.pending[w.sandbox].reselect
 	delete(d.pending, w.sandbox)
 	d.inflight[w.org]--
 	if d.inflight[w.org] == 0 {
 		delete(d.inflight, w.org)
 	}
 	d.total--
+	return reselect
 }
 
 func (d *billingDispatcher) dropQueued() {
