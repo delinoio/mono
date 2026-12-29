@@ -35,6 +35,8 @@ Use the Logto client credentials grant for each target resource with its own sco
 
 Use structured logs with attempt ID, operation and status. Log transient failures with a fixed error code. Omit command arguments, prompts, transcripts, output, memory, raw upstream errors and credentials.
 
+Log failed Logto token fetches according to the [authentication logging contract](repository-auth-contract.md#logging).
+
 ## Build and Test
 
 Run `cargo test --locked -p sandflow-worker`. Build the worker and run `go test -count=1 ./servers/sandflow-api/internal/api` with `SANDFLOW_TEST_DATABASE_URL` and `SANDFLOW_TEST_WORKER` set as described in the [service contract](servers-sandflow-api-foundation.md). The tests exercise the public RPC boundary, delegated identity, continuation after interruption, terminal outcomes and cleanup. Release validation requires a linked SandRun organization, an eligible guest image, a SandCrew credential and the configured machine scopes.

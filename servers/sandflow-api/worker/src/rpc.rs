@@ -361,7 +361,46 @@ async fn rejected(response: Response) -> Error {
     }
 }
 
+enum TokenFailure {
+    Request,
+    Timeout,
+    Transport,
+    Status(u16),
+    Decode,
+    InvalidGrant,
+}
+
+impl TokenFailure {
+    fn from_http_error(error: Error) -> Self {
+        match error {
+            Error::Invalid => Self::Request,
+            Error::Timeout => Self::Timeout,
+            Error::Limit => Self::Decode,
+            _ => Self::Transport,
+        }
+    }
+}
+
 impl Service {
+    fn log_token_failure(&self, failure: TokenFailure, error: Error) -> Error {
+        let (kind, status) = match failure {
+            TokenFailure::Request => ("request", None),
+            TokenFailure::Timeout => ("timeout", None),
+            TokenFailure::Transport => ("transport", None),
+            TokenFailure::Status(status) => ("status", Some(status)),
+            TokenFailure::Decode => ("decode", None),
+            TokenFailure::InvalidGrant => ("invalid_grant", None),
+        };
+        tracing::warn!(
+            resource = self.resource,
+            scope = self.scope,
+            kind,
+            status,
+            "logto_machine_token_failed"
+        );
+        error
+    }
+
     async fn token(&self) -> RpcResult<String> {
         #[derive(Deserialize)]
         struct Grant {
@@ -376,6 +415,9 @@ impl Service {
         {
             return Ok(token.clone());
         }
+        let http_failure =
+            |error| self.log_token_failure(TokenFailure::from_http_error(error), error);
+        let invalid_grant = || self.log_token_failure(TokenFailure::InvalidGrant, Error::Invalid);
         let response = self
             .http
             .post(self.token_url.clone())
@@ -388,20 +430,22 @@ impl Service {
             ])
             .send()
             .await
-            .map_err(transport)?;
-        if response.status() != 200 {
-            return Err(Error::Rejected);
+            .map_err(|error| http_failure(transport(error)))?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            return Err(self.log_token_failure(TokenFailure::Status(status), Error::Rejected));
         }
-        let grant: Grant =
-            serde_json::from_slice(&body(response, 1 << 20).await?).map_err(|_| Error::Invalid)?;
+        let data = body(response, 1 << 20).await.map_err(http_failure)?;
+        let grant: Grant = serde_json::from_slice(&data)
+            .map_err(|_| self.log_token_failure(TokenFailure::Decode, Error::Invalid))?;
         let expiry = now
             .checked_add(Duration::from_secs(grant.expires_in))
-            .ok_or(Error::Invalid)?;
+            .ok_or_else(invalid_grant)?;
         if grant.access_token.trim().is_empty()
             || !grant.token_type.eq_ignore_ascii_case("bearer")
             || expiry <= Instant::now()
         {
-            return Err(Error::Invalid);
+            return Err(invalid_grant());
         }
         if let Some(refresh) = expiry.checked_sub(Duration::from_secs(60)) {
             *cache = Some((refresh, grant.access_token.clone()));
@@ -576,6 +620,10 @@ impl Stream {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/machine_token.rs"]
+mod machine_token_tests;
 
 #[cfg(test)]
 mod tests {
