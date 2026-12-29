@@ -6,6 +6,7 @@ package assistant
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +19,8 @@ var (
 	ErrInvalid  = errors.New("invalid assistant request")
 	ErrNotFound = errors.New("assistant item not found")
 	ErrConflict = errors.New("assistant state changed")
+	ErrBusy     = fmt.Errorf("assistant request queue is full: %w", ErrConflict)
+	ErrState    = fmt.Errorf("action is disallowed in the current task state: %w", ErrConflict)
 )
 
 const (
@@ -241,9 +244,6 @@ func (s *State) SendMessage(requestID, text string, memoryIDs []string) (Message
 			return m, nil
 		}
 	}
-	if len(s.Turns) >= maxTurns {
-		return Message{}, ErrConflict
-	}
 	now := time.Now().UTC()
 	m := Message{ID: requestID, Role: "user", Text: text, MemoryIDs: memoryIDs, CreatedAt: now}
 	if err := s.queue(turn{Operation: plan, RequestedAt: now, Text: text, MemoryIDs: m.MemoryIDs, Next: now}); err != nil {
@@ -255,7 +255,7 @@ func (s *State) SendMessage(requestID, text string, memoryIDs []string) (Message
 
 func (s *State) queue(t turn) error {
 	if len(s.Turns) >= maxTurns {
-		return ErrConflict
+		return ErrBusy
 	}
 	id, err := uuidv7.NewString()
 	if err != nil {
@@ -327,14 +327,14 @@ func (s *State) change(id, action, condition string, now time.Time) (Task, error
 		return *t, nil
 	}
 	if t.Status != active && t.Status != paused {
-		return Task{}, ErrConflict
+		return Task{}, ErrState
 	}
 	switch action {
 	case "pause":
 		t.Status = paused
 	case "resume":
 		if t.Status != paused {
-			return Task{}, ErrConflict
+			return Task{}, ErrState
 		}
 		t.Status = active
 		if t.NextCheck.Before(now) {

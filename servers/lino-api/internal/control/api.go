@@ -155,6 +155,10 @@ func mapErrors(next connect.UnaryFunc) connect.UnaryFunc {
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid request"))
 		case errors.Is(err, assistant.ErrNotFound), errors.Is(err, memory.ErrNotFound):
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("item not found"))
+		case errors.Is(err, assistant.ErrBusy):
+			return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("assistant request queue is full"))
+		case errors.Is(err, assistant.ErrState):
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("action is disallowed in the current task state"))
 		case errors.Is(err, assistant.ErrConflict), errors.Is(err, memory.ErrConflict):
 			return nil, connect.NewError(connect.CodeAlreadyExists, errors.New("request conflicts with current state"))
 		case errors.Is(err, context.Canceled):
