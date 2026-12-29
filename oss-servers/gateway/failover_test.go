@@ -73,7 +73,7 @@ func newAccountPool(t *testing.T, routes ...string) *accountPool {
 	t.Cleanup(up.Close)
 	var list []route
 	seen := map[string]bool{}
-	p.configure(t, "provider.set", map[string]any{"Name": "pool", "RequiresKey": true, "BaseURL": up.URL, "Operations": []string{"/v1/chat/completions", "/v1/responses"}})
+	p.configure(t, "provider.set", map[string]any{"Name": "pool", "RequiresKey": true, "BaseURL": up.URL, "Operations": []string{"/v1/chat/completions", "/v1/responses", "/v1/responses/input_tokens"}})
 	for i, r := range routes {
 		key, model, _ := strings.Cut(r, ":")
 		if model == "" {
@@ -392,6 +392,22 @@ func TestFailoverKeepsAccountBinding(t *testing.T) {
 			t.Fatal(a, w.Code, attempts)
 		}
 		p.configure(t, "credential.set", map[string]any{"Name": "first", "Provider": "pool", "Secret": "secret-first"})
+	}
+}
+
+func TestResponsesRejectsUntypedItemReferencesBeforeDispatch(t *testing.T) {
+	t.Parallel()
+	p := newAccountPool(t, "first")
+	for _, path := range []string{"/v1/responses", "/v1/responses/input_tokens"} {
+		for _, body := range []string{
+			`{"model":"coding","input":[{"id":"msg_x"}]}`,
+			`{"model":"coding","input":[{"id":"msg_x","type":null}]}`,
+		} {
+			w, attempts := p.send(t, path, body)
+			if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"code":"resource_unavailable"`) || len(attempts) != 0 {
+				t.Errorf("%s %s: status %d, response %s, provider attempts %v", path, body, w.Code, w.Body, attempts)
+			}
+		}
 	}
 }
 
