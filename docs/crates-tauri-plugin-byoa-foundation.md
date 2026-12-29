@@ -41,7 +41,7 @@ tauri::Builder::default().plugin(tauri_plugin_byoa::init(|app| {
 - The plugin has the commands `connect`, `send` and `close`. The permission set `byoa:default` permits them.
 - While a connection is open, the plugin forwards output lines unchanged and in order. If `byoa` exits unexpectedly, the plugin forwards the remaining output lines it reads before reporting `UnexpectedExit` in the final `Closed` event.
 - The `close` command and the handlers for page load, window destruction and application exit request closure without waiting for output callbacks. Once a close request marks a connection as closing, no new line is admitted. A line admitted before the request can finish. The plugin continues to drain process output and sends one final `Closed` event with the reason `Closed` after any admitted line callback or channel send finishes.
-- Rust `Connections` admits each line immediately before invoking its callback. For the Tauri plugin, a task queued on the main thread checks for closure immediately before sending the line on the channel. A line already sent on the channel can still reach the webview after a close request.
+- Rust `Connections` admits each line immediately before invoking its callback. The Tauri plugin begins channel sends and handles close requests on the main event loop. The `close` command returns after the event loop marks the connection as closing. A line already sent on the channel can still reach the webview after a close request.
 - The plugin rejects a line sent through `send` if it contains a line feed or a carriage return, because it would become two messages.
 
 ### TypeScript

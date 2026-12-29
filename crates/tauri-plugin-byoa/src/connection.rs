@@ -94,7 +94,18 @@ impl State {
 #[derive(Default)]
 pub(crate) struct Delivery {
     closing: AtomicBool,
-    dispatched_line: Mutex<()>,
+    channel_send: Mutex<ChannelSend>,
+}
+
+pub(crate) type DispatchTask = Box<dyn FnOnce() + Send>;
+
+#[derive(Default)]
+enum ChannelSend {
+    #[default]
+    Idle,
+    Line {
+        terminal: Option<DispatchTask>,
+    },
 }
 
 impl Delivery {
@@ -105,8 +116,8 @@ impl Delivery {
         }
     }
 
-    fn lock_dispatched_line(&self) -> MutexGuard<'_, ()> {
-        self.dispatched_line
+    fn channel_send(&self) -> MutexGuard<'_, ChannelSend> {
+        self.channel_send
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
@@ -114,24 +125,38 @@ impl Delivery {
     pub(crate) fn dispatch(
         self: &Arc<Self>,
         event: Event,
-        schedule: impl FnOnce(Box<dyn FnOnce() + Send>),
+        schedule: impl FnOnce(DispatchTask),
         emit: impl FnOnce(Event) + Send + 'static,
     ) {
+        let delivery = Arc::clone(self);
         if matches!(event, Event::Closed { .. }) {
-            // After draining, the supervisor waits for any admitted channel
-            // send before it schedules the terminal event. Close calls never
-            // acquire this lock.
-            drop(self.lock_dispatched_line());
-            schedule(Box::new(move || emit(event)));
+            schedule(Box::new(move || {
+                let mut send = delivery.channel_send();
+                if let ChannelSend::Line { terminal } = &mut *send {
+                    // A channel interceptor can reenter the event loop while
+                    // a line is being sent. Defer the terminal event to it.
+                    *terminal = Some(Box::new(move || emit(event)));
+                    return;
+                }
+                drop(send);
+                emit(event);
+            }));
             return;
         }
-        let delivery = Arc::clone(self);
         let (finished, receipt) = mpsc::channel();
         schedule(Box::new(move || {
-            {
-                let _line = delivery.lock_dispatched_line();
-                // A queued Tauri task admits the line at the actual send.
-                delivery.emit(event, emit);
+            // This check and the channel call run on the same event loop as
+            // Tauri close requests. No lock is held during the channel call.
+            if !delivery.closing.load(Ordering::Acquire) {
+                *delivery.channel_send() = ChannelSend::Line { terminal: None };
+                emit(event);
+                let send = std::mem::take(&mut *delivery.channel_send());
+                if let ChannelSend::Line {
+                    terminal: Some(terminal),
+                } = send
+                {
+                    terminal();
+                }
             }
             let _ = finished.send(());
         }));
@@ -442,14 +467,69 @@ mod tests {
     }
 
     #[test]
-    fn terminal_dispatch_follows_an_admitted_channel_send() {
+    fn tauri_close_replies_after_the_event_loop_orders_it_with_the_channel_send() {
+        use std::{
+            future::Future,
+            pin::pin,
+            task::{Context, Waker},
+        };
+
+        let connections = Connections::default();
+        let delivery = register_delivery(&connections, 0, "main");
+        let plugin = crate::PluginConnections(connections);
+        let (queued, tasks) = mpsc::channel();
+        let (before_send, entering_send) = mpsc::channel();
+        let (close_queued, close_pending) = mpsc::channel();
+        let (sent, events) = mpsc::channel();
+
+        let close_queue = queued.clone();
+        let closer = thread::spawn(move || {
+            entering_send.recv_timeout(Duration::from_secs(5)).unwrap();
+            let mut close = pin!(plugin.close_on_main_thread("main".into(), 0, |task| {
+                close_queue.send(task).unwrap();
+                Ok(())
+            }));
+            let mut context = Context::from_waker(Waker::noop());
+            assert!(close.as_mut().poll(&mut context).is_pending());
+            close_queued.send(()).unwrap();
+            tauri::async_runtime::block_on(close).unwrap();
+        });
+        let worker = thread::spawn(move || {
+            delivery.dispatch(
+                Event::Line {
+                    line: "first".into(),
+                },
+                |task| queued.send(task).unwrap(),
+                move |event| {
+                    // Pause the fake send after the plugin has admitted it.
+                    before_send.send(()).unwrap();
+                    close_pending.recv_timeout(Duration::from_secs(5)).unwrap();
+                    sent.send(event).unwrap();
+                },
+            );
+        });
+        let line = tasks.recv_timeout(Duration::from_secs(5)).unwrap();
+        line();
+        let close = tasks.recv_timeout(Duration::from_secs(5)).unwrap();
+        close();
+        closer.join().unwrap();
+        worker.join().unwrap();
+        assert_eq!(
+            events.into_iter().collect::<Vec<_>>(),
+            [Event::Line {
+                line: "first".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn reentrant_terminal_dispatch_follows_an_admitted_channel_send() {
         let connections = Connections::default();
         let delivery = register_delivery(&connections, 0, "main");
         let (queued, tasks) = mpsc::channel();
+        let tasks = Arc::new(Mutex::new(tasks));
+        let nested_tasks = Arc::clone(&tasks);
         let (sent, events) = mpsc::channel();
-        let (entered, sending) = mpsc::channel();
-        let (release, resume) = mpsc::channel();
-        let (ending, terminal_pending) = mpsc::channel();
         let line = Event::Line {
             line: "line".into(),
         };
@@ -464,12 +544,17 @@ mod tests {
                 first,
                 |task| queued.send(task).unwrap(),
                 move |event| {
-                    entered.send(()).unwrap();
-                    resume.recv_timeout(Duration::from_secs(5)).unwrap();
+                    connections.close("main", 0);
+                    // Model an interceptor that runs a nested event loop.
+                    let finish = nested_tasks
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(5))
+                        .unwrap();
+                    finish();
                     sent_line.send(event).unwrap();
                 },
             );
-            ending.send(()).unwrap();
             delivery.dispatch(
                 terminal,
                 |task| queued.send(task).unwrap(),
@@ -477,20 +562,12 @@ mod tests {
             );
         });
 
-        let dispatcher = thread::spawn(tasks.recv_timeout(Duration::from_secs(5)).unwrap());
-        sending.recv_timeout(Duration::from_secs(5)).unwrap();
-        connections.close("main", 0);
-        terminal_pending
+        let task = tasks
+            .lock()
+            .unwrap()
             .recv_timeout(Duration::from_secs(5))
             .unwrap();
-        assert!(matches!(
-            tasks.recv_timeout(Duration::from_millis(100)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        ));
-        release.send(()).unwrap();
-        let finish = tasks.recv_timeout(Duration::from_secs(5)).unwrap();
-        finish();
-        dispatcher.join().unwrap();
+        task();
         supervisor.join().unwrap();
         assert_eq!(events.into_iter().collect::<Vec<_>>(), [line, closed]);
     }
@@ -538,12 +615,20 @@ mod tests {
         });
 
         let line = tasks.recv_timeout(Duration::from_secs(5)).unwrap();
+        let plugin = crate::PluginConnections(connections);
+        let (queued_close, close_tasks) = mpsc::channel();
         let (finished, done) = mpsc::channel();
         let closer = thread::spawn(move || {
-            connections.close("queued", 1);
-            let _ = finished.send(());
+            let result = tauri::async_runtime::block_on(plugin.close_on_main_thread(
+                "queued".into(),
+                1,
+                |task| queued_close.send(task).map_err(|_| NotConnected),
+            ));
+            let _ = finished.send(result);
         });
-        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        let close = close_tasks.recv_timeout(Duration::from_secs(5)).unwrap();
+        close();
+        done.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         // The supervisor can move on while the dispatcher still holds the line
         // and the other callback is still in flight.
         let terminal = tasks.recv_timeout(Duration::from_secs(5)).unwrap();
