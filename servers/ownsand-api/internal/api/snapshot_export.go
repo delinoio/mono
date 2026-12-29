@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"connectrpc.com/connect"
@@ -618,17 +619,8 @@ func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Reques
 		if sn.pb.GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
 			return errPrecondition("only a ready snapshot can be exported")
 		}
-		if sn.exportTimedOut {
-			// Keep the expired attempt's channel fenced until it closes.
-			// An upload request on that channel may still be from the old
-			// command and carries only the snapshot ID.
-			if owner := h.Hub.Get(sn.exportOwnerDevice()); owner != nil && owner.ID == sn.exportChannelID {
-				expiredChannel = owner
-				return nil
-			}
-		}
-		conn, err = h.pickExportOwner(ctx, tx, sn)
-		if err != nil {
+		conn, expiredChannel, err = h.pickExportOwner(ctx, tx, sn)
+		if err != nil || expiredChannel != nil {
 			return err
 		}
 		// export_owner_command_id marks the owner as assigned for this attempt.
@@ -698,8 +690,8 @@ func (s *Service) sendClaimedExport(ctx context.Context, conn *hub.Conn, orgID, 
 	return err
 }
 
-// pickExportOwner returns the live agent channel that runs a new export
-// attempt of sn, whose row the caller holds with FOR UPDATE. The original
+// pickExportOwner selects a live agent channel for a new export attempt of
+// sn, whose row the caller holds with FOR UPDATE. The original
 // device runs it while it has a live channel. Otherwise an imported copy
 // does: the first device (in ID order) that holds a copy row and has a live
 // channel. The original is gone after DeviceService.RemoveDevice detached an
@@ -708,35 +700,58 @@ func (s *Service) sendClaimedExport(ctx context.Context, conn *hub.Conn, orgID, 
 // only for a device that registered a successful import or reported the
 // snapshot, and the device removal and the state reports delete it, so a
 // copy device is eligible while the row exists and its channel is live. The
-// call locks no device row, which keeps the rule that device locks come
-// before snapshot locks.
-func (h SnapshotHandler) pickExportOwner(ctx context.Context, tx pgx.Tx, sn *snapshotRow) (*hub.Conn, error) {
+// call skips channels with a timed-out attempt for sn because upload URL
+// requests carry only the snapshot ID. When every live holder is fenced, it
+// returns the first such channel to reconnect after releasing the row lock.
+// It takes no device row lock.
+func (h SnapshotHandler) pickExportOwner(ctx context.Context, tx pgx.Tx, sn *snapshotRow) (owner, reconnect *hub.Conn, err error) {
+	rows, err := tx.Query(ctx, "SELECT channel_id::text FROM snapshot_export_expired_channels WHERE snapshot_id = $1", sn.pb.GetSnapshotId())
+	if err != nil {
+		return nil, nil, err
+	}
+	fenced, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, nil, err
+	}
+	eligible := func(deviceID string) *hub.Conn {
+		conn := h.Hub.Live(deviceID)
+		if conn != nil && slices.Contains(fenced, conn.ID) {
+			if reconnect == nil {
+				reconnect = conn
+			}
+			return nil
+		}
+		return conn
+	}
 	original := sn.pb.GetDeviceId()
 	if original != "" {
-		if conn := h.Hub.Live(original); conn != nil {
-			return conn, nil
+		if conn := eligible(original); conn != nil {
+			return conn, nil, nil
 		}
 	}
-	rows, err := tx.Query(ctx, "SELECT device_id::text FROM snapshot_copies WHERE snapshot_id = $1 ORDER BY device_id", sn.pb.GetSnapshotId())
+	rows, err = tx.Query(ctx, "SELECT device_id::text FROM snapshot_copies WHERE snapshot_id = $1 ORDER BY device_id", sn.pb.GetSnapshotId())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	copies, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, id := range copies {
 		if id == original {
 			continue
 		}
-		if conn := h.Hub.Live(id); conn != nil {
-			return conn, nil
+		if conn := eligible(id); conn != nil {
+			return conn, nil, nil
 		}
 	}
-	if original == "" && len(copies) == 0 {
-		return nil, errPrecondition("no device holds the snapshot")
+	if reconnect != nil {
+		return nil, reconnect, nil
 	}
-	return nil, errUnavailable("no device that holds the snapshot has a live agent channel")
+	if original == "" && len(copies) == 0 {
+		return nil, nil, errPrecondition("no device holds the snapshot")
+	}
+	return nil, nil, errUnavailable("no device that holds the snapshot has a live agent channel")
 }
 
 // recordUploadExpiryTx records expiry as the latest expiry of the upload URLs

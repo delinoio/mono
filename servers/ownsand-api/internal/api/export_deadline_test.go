@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -213,5 +214,134 @@ func TestExportAttemptDeadlineRollsBackAfterDatabaseLeaseExpiry(t *testing.T) {
 	}
 	if got := env.App.Service.PendingCommands(); got != 1 {
 		t.Fatalf("pending commands after rolled-back expiry = %d, want the original command", got)
+	}
+}
+
+func TestExportAttemptDeadlineKeepsCopyChannelWhileOriginalCanRetry(t *testing.T) {
+	t.Parallel()
+	f := newCopyExportFixtureWith(t, true)
+	f.agentA.Close()
+	holdExports(f.agentB)
+	c := f.org.OwnerClient
+	exportSnapshotRPC(t, c, f.org.ID, f.snapID)
+	waitExportCommands(t, f.agentB, 1)
+	f.run(7 * 24 * time.Hour)
+	waitExportState(t, c, f.org.ID, f.snapID, ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED)
+
+	// B still serves a separate export, which must survive A taking over.
+	request := createReq(f.org.ID)
+	request.Placement = &ownsandv1.Placement{DeviceId: &f.devB.ID}
+	created, err := c.Sandbox.CreateSandbox(t.Context(), connect.NewRequest(request))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sandboxID := created.Msg.GetSandbox().GetSandboxId()
+	waitState(t, c, f.org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	otherSnapshot := plainSnapshot(t, f.org, sandboxID)
+	exportSnapshotRPC(t, c, f.org.ID, otherSnapshot)
+	waitExportCommands(t, f.agentB, 2)
+
+	holdExports(f.agentA)
+	reconnect(f.agentA)
+	if got := exportSnapshotRPC(t, c, f.org.ID, f.snapID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
+		t.Fatalf("retry on original A = %s, want EXPORTING", got)
+	}
+	aCommand := waitExportCommands(t, f.agentA, 2)[1] // A also made the first export during setup.
+	requestUploadURLs(f.agentB, f.snapID, "expired-copy-channel")
+	requireDenied(t, waitGrant(f.agentB, "expired-copy-channel"))
+	requestUploadURLs(f.agentB, otherSnapshot, "unrelated-export")
+	if grant := waitGrant(f.agentB, "unrelated-export"); grant.GetError() != nil || len(grant.GetPartUrls()) != 2 {
+		t.Fatalf("unrelated export on B lost its upload grants: %v", grant)
+	}
+
+	sendExportResult(f.agentA, aCommand, nil) // An invalid manifest ends A's attempt.
+	waitExportState(t, c, f.org.ID, f.snapID, ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED)
+	f.agentA.Close()
+	if got := connect.CodeOf(exportErr(t, f)); got != connect.CodeUnavailable {
+		t.Fatalf("retry when only the expired channel holds a copy = %s, want unavailable", got)
+	}
+	select {
+	case <-f.agentB.Closed():
+	case <-time.After(channelPollTimeout):
+		t.Fatal("retry did not request a new channel from B")
+	}
+	if got := exportCommandIDs(f.agentB); len(got) != 2 {
+		t.Fatalf("B's expired channel received another export command: %v", got)
+	}
+	reconnect(f.agentB)
+	if got := exportSnapshotRPC(t, c, f.org.ID, f.snapID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
+		t.Fatalf("retry on B's new channel = %s, want EXPORTING", got)
+	}
+	waitExportCommands(t, f.agentB, 3)
+}
+
+func TestExportAttemptDeadlineRetriesReadbackAfterLostCommitReply(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		rollback bool
+	}{
+		{name: "committed"},
+		{name: "rolled back", rollback: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const timeout = time.Minute
+			fault := newTransactionCommitFault(t, false, tc.rollback, func(query string) bool {
+				return query == "UPDATE snapshots SET export_state = $2 WHERE snapshot_id = $1"
+			})
+			var readDropped atomic.Bool
+			fault.dropBind = func(query string) bool {
+				return fault.triggered.Load() && strings.HasPrefix(query, "SELECT EXISTS (SELECT 1 FROM snapshots WHERE snapshot_id = $1 AND organization_id = $2") &&
+					(strings.Contains(query, "export_timed_out)") || strings.Contains(query, "snapshot_export_expired_channels")) && readDropped.CompareAndSwap(false, true)
+			}
+			fault.release()
+			env := testenv.New(t, func(o *app.Options) {
+				o.Timing.ExportAttemptTimeout = timeout
+				fault.install(t, o)
+			})
+			first := env.NewOrg("first")
+			snapshotID, _ := exportingSnapshot(t, env, first)
+			env.Clock.Advance(timeout / 2)
+			second := env.NewOrg("second")
+			otherID, otherAgent := exportingSnapshot(t, env, second)
+			otherCommand := waitExportCommands(t, otherAgent, 1)[0]
+			env.Clock.Advance(timeout / 2)
+
+			env.App.Control.RunExportVerifyOnce(t.Context())
+			if tc.rollback {
+				fault.wantOutcome(t, "ROLLBACK")
+			} else {
+				fault.wantOutcome(t, "COMMIT")
+			}
+			if !readDropped.Load() {
+				t.Fatal("the first readback did not encounter the connection failure")
+			}
+			if got := env.App.Service.PendingCommands(); got != 2 {
+				t.Fatalf("first pass left %d pending commands, want 2 until readback succeeds", got)
+			}
+			// If PostgreSQL rolled back, the original command is still active.
+			// Move before its deadline so the next pass only rechecks the outcome.
+			env.Clock.StepWall(-time.Second)
+			env.App.Control.RunExportVerifyOnce(t.Context())
+			wantPending := 1
+			wantState := ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED
+			if tc.rollback {
+				wantPending = 2
+				wantState = ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING
+			}
+			if got := env.App.Service.PendingCommands(); got != wantPending {
+				t.Errorf("second pass left %d pending commands, want %d", got, wantPending)
+			}
+			if got := snapshotExportState(t, first.OwnerClient, first.ID, snapshotID); got != wantState {
+				t.Fatalf("first export state = %s, want %s", got, wantState)
+			}
+			if got := snapshotExportState(t, second.OwnerClient, second.ID, otherID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
+				t.Fatalf("unrelated export state = %s, want EXPORTING", got)
+			}
+			// A result on the unrelated command must still find its record.
+			sendExportResult(otherAgent, otherCommand, nil)
+			waitExportState(t, second.OwnerClient, second.ID, otherID, ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED)
+		})
 	}
 }

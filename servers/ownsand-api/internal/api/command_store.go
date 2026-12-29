@@ -19,6 +19,8 @@ const DefaultCommandGrace = 2 * time.Minute
 // pendingCommand is the record of a sent command that has no result yet.
 type pendingCommand struct {
 	info commandInfo
+	// An ambiguous expiry commit requires a readback on a later verifier pass.
+	exportExpiryUnconfirmed bool
 	// closedAt is when the channel that carried the command closed, or the
 	// zero time while that channel is open. The record expires
 	// DefaultCommandGrace (Timing.CommandGrace) after closedAt. Every time
@@ -78,15 +80,48 @@ func (c *commandStore) remove(id string) {
 	c.mu.Unlock()
 }
 
-// removeExpiredExport forgets the export whose deadline failure committed.
+// removeExpiredExport forgets the command for the specified inactive export.
 // A missing record may already have been consumed by the result handler.
-func (c *commandStore) removeExpiredExport(id, orgID, snapshotID, channelID string) {
+func (c *commandStore) removeExpiredExport(id, orgID, snapshotID, channelID string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	p, ok := c.m[id]
-	if ok && p.info.kind == cmdExportSnapshot && p.info.orgID == orgID && p.info.snapshotID == snapshotID && p.info.channelID == channelID {
-		delete(c.m, id)
+	if !ok || !p.matchesExport(orgID, snapshotID, channelID) {
+		return false
 	}
+	delete(c.m, id)
+	return true
+}
+
+func (p pendingCommand) matchesExport(orgID, snapshotID, channelID string) bool {
+	return p.info.kind == cmdExportSnapshot && p.info.orgID == orgID && p.info.snapshotID == snapshotID && p.info.channelID == channelID
+}
+
+func (c *commandStore) deferExportExpiry(id, orgID, snapshotID, channelID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, ok := c.m[id]
+	if ok && p.matchesExport(orgID, snapshotID, channelID) {
+		p.exportExpiryUnconfirmed = true
+		c.m[id] = p
+	}
+}
+
+type unconfirmedExportExpiry struct {
+	commandID string
+	info      commandInfo
+}
+
+func (c *commandStore) unconfirmedExportExpiries() []unconfirmedExportExpiry {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var outstanding []unconfirmedExportExpiry
+	for id, p := range c.m {
+		if p.exportExpiryUnconfirmed {
+			outstanding = append(outstanding, unconfirmedExportExpiry{commandID: id, info: p.info})
+		}
+	}
+	return outstanding
 }
 
 // releaseDelete frees only the active delete that belongs to id.

@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 )
@@ -83,8 +84,11 @@ func (s *Service) expireExportAttemptChunk(ctx context.Context, period *lease.Pe
 				}
 				continue
 			}
-			if _, err := tx.Exec(ctx, `UPDATE snapshots SET export_timed_out = true WHERE snapshot_id = $1`, a.snapshotID); err != nil {
-				return err
+			if a.channelID != "" {
+				if _, err := tx.Exec(ctx, `INSERT INTO snapshot_export_expired_channels (snapshot_id, channel_id, command_id)
+					VALUES ($1, $2, NULLIF($3, '')::uuid) ON CONFLICT (snapshot_id, channel_id) DO NOTHING`, a.snapshotID, a.channelID, a.commandID); err != nil {
+					return err
+				}
 			}
 			outcome, err := s.failExportTx(ctx, tx, a.orgID, a.snapshotID, a.commandID, exportAttemptDeadlineExceeded)
 			if err != nil {
@@ -110,18 +114,36 @@ func (s *Service) expireExportAttemptChunk(ctx context.Context, period *lease.Pe
 	}
 	for _, a := range failed {
 		if err != nil {
-			// A lost COMMIT reply can hide a successful expiry. Confirm the
-			// exact attempt on the committed row before removing its command.
-			var committed bool
-			readErr := s.DB.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM snapshots WHERE snapshot_id = $1 AND organization_id = $2
-				AND COALESCE(export_command_id::text, '') = $3 AND COALESCE(export_channel_id::text, '') = $4 AND export_timed_out)`,
-				a.snapshotID, a.orgID, a.commandID, a.channelID).Scan(&committed)
-			if readErr != nil || !committed {
-				continue
-			}
+			s.commands.deferExportExpiry(a.commandID, a.orgID, a.snapshotID, a.channelID)
+			continue
 		}
 		s.commands.removeExpiredExport(a.commandID, a.orgID, a.snapshotID, a.channelID)
 		a.outcome.log(ctx, s.Logger)
 	}
 	return handled, err
+}
+
+// reconcileExportExpiries retries readback of ambiguous expiry commits. The
+// marker stays on the pending command if the database cannot be reached or
+// the attempt is still active. Neither a replacement claim nor deletion of
+// the snapshot can make an inactive command current again.
+func (s *Service) reconcileExportExpiries(ctx context.Context) error {
+	for _, a := range s.commands.unconfirmedExportExpiries() {
+		var active, expired bool
+		err := s.DB.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM snapshots WHERE snapshot_id = $1 AND organization_id = $2
+			AND export_command_id = $3 AND export_channel_id = $4 AND export_state = $5),
+			EXISTS (SELECT 1 FROM snapshot_export_expired_channels WHERE snapshot_id = $1 AND channel_id = $4 AND command_id = $3)`,
+			a.info.snapshotID, a.info.orgID, a.commandID, a.info.channelID,
+			int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING)).Scan(&active, &expired)
+		if err != nil {
+			return err
+		}
+		if active {
+			continue
+		}
+		if s.commands.removeExpiredExport(a.commandID, a.info.orgID, a.info.snapshotID, a.info.channelID) && expired {
+			snapshotExportOutcome{snapshotID: a.info.snapshotID, commandID: a.commandID, reason: exportAttemptDeadlineExceeded}.log(ctx, s.Logger)
+		}
+	}
+	return nil
 }

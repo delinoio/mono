@@ -147,6 +147,9 @@ func (c *Control) RunExportVerifyOnce(parent context.Context) {
 		}
 		s.Logger.Warn("export_attempt_expiry_scan_failed", slog.Any("error", err))
 	}
+	if err := s.reconcileExportExpiries(ctx); err != nil && ctx.Err() == nil {
+		s.Logger.Warn("export_attempt_expiry_scan_failed", slog.String("phase", "command_readback"), slog.Any("error", err))
+	}
 	if s.Objects == nil {
 		c.noExportVerifyStore.Do(func() {
 			s.Logger.Warn("export_verification_retry", slog.String("reason", "r2_not_configured"))
