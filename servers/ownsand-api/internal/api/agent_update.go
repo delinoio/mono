@@ -12,6 +12,7 @@ import (
 
 	"github.com/delinoio/mono/internal/semver"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 )
 
@@ -60,10 +61,10 @@ type updateDecision struct {
 // running version, so a default that was rolled back never downgrades a
 // healthy device. HOLD withdraws queued updates. FOLLOW_DEFAULT does so
 // when it has no eligible target and the device may still hold an update.
-func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDecision, error) {
+func (s *Service) updateTarget(ctx context.Context, queries db.Querier, deviceID string) (updateDecision, error) {
 	var orgID, running, offerID string
 	var hostOS, arch, updateState int16
-	err := s.DB.Pool.QueryRow(ctx, `SELECT organization_id::text, agent_version, host_os, arch, update_state, COALESCE(update_offer_id::text, '')
+	err := queries.QueryRow(ctx, `SELECT organization_id::text, agent_version, host_os, arch, update_state, COALESCE(update_offer_id::text, '')
 		FROM devices WHERE device_id = $1 AND state <> $2`, deviceID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED)).
 		Scan(&orgID, &running, &hostOS, &arch, &updateState, &offerID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -72,7 +73,7 @@ func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDeci
 	if err != nil {
 		return updateDecision{}, err
 	}
-	policy, err := s.loadPolicy(ctx, s.DB.Pool, orgID)
+	policy, err := s.loadPolicy(ctx, queries, orgID)
 	if err != nil {
 		return updateDecision{}, err
 	}
@@ -81,7 +82,7 @@ func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDeci
 	// recovery cannot select the old default after a new revocation.
 	var def string
 	var runningRevoked, pinnedRevoked bool
-	err = s.DB.Pool.QueryRow(ctx, `SELECT
+	err = queries.QueryRow(ctx, `SELECT
 		COALESCE((SELECT version FROM agent_releases WHERE host_os = $1 AND arch = $2 AND is_default), ''),
 		EXISTS (SELECT 1 FROM agent_releases WHERE host_os = $1 AND arch = $2 AND version = $3 AND revoked),
 		EXISTS (SELECT 1 FROM agent_releases WHERE host_os = $1 AND arch = $2 AND version = $4 AND revoked)`,
@@ -186,7 +187,8 @@ func (s *Service) evaluateUpdate(ctx context.Context, conn *hub.Conn, reasons hu
 }
 
 func (s *Service) applyUpdateDecision(ctx context.Context, conn *hub.Conn) error {
-	d, err := s.updateTarget(ctx, conn.DeviceID)
+	pool := s.DB.AgentUpdatePool()
+	d, err := s.updateTarget(ctx, pool, conn.DeviceID)
 	if errors.Is(err, errDeviceRemoved) {
 		return nil
 	}
@@ -206,7 +208,7 @@ func (s *Service) applyUpdateDecision(ctx context.Context, conn *hub.Conn) error
 		return err
 	}
 	var running string
-	err = s.DB.Pool.QueryRow(ctx, "SELECT agent_version FROM devices WHERE device_id = $1 AND state <> $2",
+	err = pool.QueryRow(ctx, "SELECT agent_version FROM devices WHERE device_id = $1 AND state <> $2",
 		conn.DeviceID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED)).Scan(&running)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -228,7 +230,7 @@ func (s *Service) applyUpdateDecision(ctx context.Context, conn *hub.Conn) error
 	// Persist the offer before sending it. The agent can receive the
 	// command and reconnect before sending any heartbeat about the update.
 	offerID := newID()
-	tag, err := s.DB.Pool.Exec(ctx, "UPDATE devices SET update_offer_id = $2 WHERE device_id = $1 AND state <> $3",
+	tag, err := pool.Exec(ctx, "UPDATE devices SET update_offer_id = $2 WHERE device_id = $1 AND state <> $3",
 		conn.DeviceID, offerID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED))
 	if err != nil || tag.RowsAffected() == 0 {
 		return err

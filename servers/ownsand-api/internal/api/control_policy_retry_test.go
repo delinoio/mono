@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/internal/dbtesturl"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
@@ -67,14 +68,17 @@ func (*agentPolicyLookupTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.Tr
 
 func withAgentPolicyLookupTracer(t *testing.T, tracer *agentPolicyLookupTracer) testenv.Option {
 	return func(o *app.Options) {
-		cfg := o.DB.Pool.Config()
+		cfg, err := pgxpool.ParseConfig(o.DB.Pool.Config().ConnString())
+		if err != nil {
+			t.Fatal("parse fixture database config")
+		}
 		cfg.ConnConfig.Tracer = tracer
-		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		database, err := db.OpenWithPoolConfig(t.Context(), cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(pool.Close)
-		o.DB = &db.DB{Pool: pool}
+		t.Cleanup(database.Close)
+		o.DB = database
 	}
 }
 
@@ -140,6 +144,100 @@ func TestAgentChannelReceivesDuringUpdateEvaluation(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("the closed or replaced channel did not cancel the policy lookup")
 			}
+		})
+	}
+}
+
+func TestAgentUpdateQueriesLeaveRequestPoolAvailable(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := testenv.NewWithoutPeriodicRevocationSweep(t, func(o *app.Options) {
+		// Use the smallest supported request pool on the application's normal
+		// database path. The fixture uses its original pool to observe it.
+		url := dbtesturl.AppendParams(o.DB.Pool.Config().ConnString(), "pool_max_conns=2")
+		database, err := db.Open(ctx, url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(database.Close)
+		o.DB = database
+	})
+	org, agent, sandboxID := runningSandbox(t, env)
+	_, second := setupAgent(t, env, org, nil)
+	_, third := setupAgent(t, env, org, nil)
+	conn := env.App.Service.Hub.Live(agent.Device.ID)
+	agent.Heartbeat(1)
+	waitHeartbeatAck(agent, 1)
+
+	// Block the policy read while allowing writes to devices and control
+	// events. The lock holder and observer use fixture connections.
+	policyLock := holdFixtureLock(t, env.DB.Pool, "LOCK TABLE agent_version_policies IN ACCESS EXCLUSIVE MODE")
+	if err := env.DB.InTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "INSERT INTO agent_releases (version, host_os, arch, is_default) VALUES ('1.1.0', 1, 1, true)"); err != nil {
+			return err
+		}
+		return events.Write(ctx, tx, events.Event{Kind: events.KindAgentReleasesChanged})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const blockedLookups = `SELECT count(*) FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock'
+		AND query LIKE 'SELECT mode, pinned_version,% FROM agent_version_policies WHERE organization_id%'`
+	waitForFixtureLockCount(t, env, 2, "reading agent update policy", blockedLookups)
+
+	env.Clock.Advance(time.Second)
+	now := env.Clock.Now()
+	agent.Heartbeat(2)
+	eventuallyChannel(t, "heartbeat persisted while both policy reads waited", func(ctx context.Context) (bool, error) {
+		var stored time.Time
+		err := env.DB.Pool.QueryRow(ctx, "SELECT last_seen_time FROM devices WHERE device_id = $1", agent.Device.ID).Scan(&stored)
+		return stored.Equal(now), err
+	})
+	waitHeartbeatAck(agent, 2)
+
+	// Keep a request connection checked out, as a sandbox ordering lock does
+	// without a separate session pool. Grant authorization and delivery of a
+	// later revocation must still be able to use the other connection.
+	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	held, err := env.App.Service.DB.Pool.Acquire(requestCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+	client := env.Clients(org.APIKey)
+	grant, err := client.DataPath.AuthorizeRelay(requestCtx, connect.NewRequest(relayAuthorization(t, org.ID, sandboxID, newExec(org.ID, sandboxID))))
+	if err != nil {
+		t.Fatalf("authorize relay while policy queries wait: %v", err)
+	}
+	if _, err := org.OwnerClient.APIKey.RevokeApiKey(requestCtx, connect.NewRequest(&ownsandv1.RevokeApiKeyRequest{
+		OrganizationId: org.ID, ApiKeyId: org.APIKeyID,
+	})); err != nil {
+		t.Fatal(err)
+	}
+	agent.WaitFor("grant revocation before the policy lock is released", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetSessionRevocation().GetRelayGrantId() == grant.Msg.GetGrantId()
+	})
+	last, err := events.LatestID(ctx, env.DB.Pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testenv.Eventually(t, "control cursor reached the revocation", func() bool {
+		cursor, ok := env.App.Control.ProcessedCursor()
+		return ok && cursor == last
+	})
+	if env.App.Service.Hub.Live(agent.Device.ID) != conn {
+		t.Fatal("the original channel closed while policy queries waited")
+	}
+	var waiting int
+	if err := env.DB.Pool.QueryRow(ctx, blockedLookups).Scan(&waiting); err != nil || waiting != 2 {
+		t.Fatalf("blocked policy reads = %d, want 2 while three channels need evaluation: %v", waiting, err)
+	}
+
+	finishFixtureLock(t, "release policy table lock", policyLock.Rollback)
+	for _, stream := range []*testenv.FakeAgent{agent, second, third} {
+		stream.WaitFor("update after releasing policy table lock", func(e *ownsandv1.AgentEnvelope) bool {
+			return e.GetCommand().GetUpdateAgent().GetTargetVersion() == "1.1.0"
 		})
 	}
 }

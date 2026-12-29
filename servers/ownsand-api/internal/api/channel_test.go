@@ -1376,9 +1376,14 @@ func TestAgentUpdateTargetOrdering(t *testing.T) {
 					t.Fatalf("update = %v, want target %q recovery %t", up, c.wantTarget, c.wantRecovery)
 				}
 			}
-			// The channel handles envelopes in order, so the acknowledgement
-			// of a heartbeat that follows the capability and state reports
-			// shows that their update evaluation finished.
+			conn := env.App.Service.Hub.Live(dev.ID)
+			if conn == nil {
+				t.Fatal("the agent channel did not reconcile")
+			}
+			testenv.Eventually(t, "the channel completed its update evaluation", func() bool {
+				return api.InitialAgentUpdateEvaluatedForTest(conn)
+			})
+			// The writer sends a queued update before this acknowledgement.
 			agent.Heartbeat(1)
 			agent.WaitFor("heartbeat ack", func(e *ownsandv1.AgentEnvelope) bool { return e.GetHeartbeatAck().GetSequence() == 1 })
 			var updates []*ownsandv1.UpdateAgentCommand
