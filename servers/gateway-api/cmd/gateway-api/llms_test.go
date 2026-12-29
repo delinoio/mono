@@ -3,16 +3,28 @@
 package main
 
 import (
+	"bytes"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/delinoio/mono/oss-servers/gateway"
 )
 
 func TestLLMsTextNeedsNoSignIn(t *testing.T) {
-	res := httptest.NewRecorder()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/llms.txt", nil)
 	// Without a database and a validator, the route must not touch them.
-	(&server{}).handler().ServeHTTP(res, httptest.NewRequest("GET", "https://gateway.api.delino.io/llms.txt", nil))
-	if res.Code != 200 || !strings.Contains(res.Body.String(), "delino-gateway mcp") || res.Header().Get("X-Content-Type-Options") != "nosniff" {
-		t.Fatal(res.Code, res.Body)
+	(&server{}).handler().ServeHTTP(w, r)
+	res := w.Result()
+	defer res.Body.Close()
+	want := httptest.NewRecorder()
+	gateway.LLMsText(want, r)
+	if res.StatusCode != http.StatusOK || !strings.Contains(w.Body.String(), "delino-gateway mcp") || !bytes.Equal(w.Body.Bytes(), want.Body.Bytes()) || res.Header.Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Fatalf("unexpected llms.txt response %d, headers %v, body %q", res.StatusCode, res.Header, w.Body)
+	}
+	if res.Header.Get("Content-Security-Policy") != "sandbox" || res.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("llms.txt returned headers %v", res.Header)
 	}
 }

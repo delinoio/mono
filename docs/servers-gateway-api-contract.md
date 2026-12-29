@@ -66,6 +66,8 @@ Configure `DATABASE_URL`, base64 `MASTER_KEY` and HTTPS `LOGTO_ISSUER` (tenant o
 
 Browsers can call the Connect services only from the origins in `CORS_ORIGINS`. The default is the console origin `https://console.delino.io`. The development listener also allows `https://console.delino.localhost` and `http://127.0.0.1:14100`. A comma-separated list replaces the default. Write each HTTP or HTTPS origin exactly as a browser sends it. The server stops at startup on any other form. A preflight from another origin gets 403. Responses expose `X-Request-ID`, allow no cookies and carry `Vary: Origin`. Inference paths return no CORS headers. An allowed origin grants no access without a valid token.
 
+All hosted API responses carry `Content-Security-Policy: sandbox`, including inference, resource downloads, management, CORS preflights and errors. The policy restricts documents that a browser loads from the API origin. API clients receive the native response media types and bodies.
+
 ## Logging
 
 Use shared telemetry for structured logs, runtime metrics and error reports. Enable OTLP, GlitchTip and Pyroscope with the [standard server settings](repository-defaults.md). Log request IDs and fixed outcomes. Never record headers, bodies, provider responses or secret values.

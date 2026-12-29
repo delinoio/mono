@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -256,6 +257,9 @@ func TestAuthenticationFailureDetails(t *testing.T) {
 			if !errors.As(err, &rpc) || rpc.Code() != tc.code {
 				t.Fatalf("%s %s returned %v", tc.name, call, err)
 			}
+			if got := rpc.Meta().Get("Content-Security-Policy"); got != "sandbox" {
+				t.Errorf("%s %s Content-Security-Policy = %q, want sandbox", tc.name, call, got)
+			}
 			id := rpc.Meta().Get("X-Request-ID")
 			if id == "" || len(rpc.Details()) != 1 {
 				t.Fatalf("%s %s lacks request ID or detail: %v", tc.name, call, err)
@@ -341,6 +345,9 @@ func TestHostedInference(t *testing.T) {
 		if err != nil {
 			return "", err
 		}
+		if got := res.Header().Get("Content-Security-Policy"); got != "sandbox" {
+			t.Errorf("%s Content-Security-Policy = %q, want sandbox", action, got)
+		}
 		return res.Msg.ResultJson, nil
 	}
 	results := make(chan string, 2)
@@ -408,8 +415,27 @@ func TestHostedInference(t *testing.T) {
 		}
 		return result
 	}
-	manage("provider.set", `{"Name":"demo","Mock":true}`)
-	manage("alias.set", `{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v1","Context":8192,"Free":true}]}`)
+	const videoBytes = "\x00\x01fixture\r\n"
+	const settings = `DefaultAlias: coding
+Providers:
+  demo:
+    Name: demo
+    Mock: true
+    Steps:
+      - {}
+      - Body: '{"id":"video-fixture","status":"completed"}'
+      - ContentType: application/octet-stream
+        Body: "\u0000\u0001fixture\r\n"
+Aliases:
+  coding:
+    Name: coding
+    Routes: [{Provider: demo, Model: demo-v1, Context: 8192, Free: true}]
+`
+	var preview struct{ Confirmation string }
+	if err := json.Unmarshal([]byte(manage("config.preview", fmt.Sprintf(`{"YAML":%q}`, settings))), &preview); err != nil || preview.Confirmation == "" {
+		t.Fatalf("missing settings confirmation: %v", err)
+	}
+	manage("config.apply", fmt.Sprintf(`{"YAML":%q,"Confirmation":%q}`, settings, preview.Confirmation))
 	var issued struct{ Token, KeyID string }
 	if json.Unmarshal([]byte(manage("key.issue", "{}")), &issued) != nil || issued.Token == "" {
 		t.Fatal("key issue failed")
@@ -417,25 +443,41 @@ func TestHostedInference(t *testing.T) {
 	if _, err := call(0, issued.Token, ws, "key.list", "{}"); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatal("inference token authorized management")
 	}
-	infer := func(want int) {
+	send := func(method, path, input string, status int, contentType string) string {
 		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, "POST", replicas[1].URL+"/v1/chat/completions", strings.NewReader(`{"model":"coding","messages":[{"role":"user","content":"hello"}]}`))
+		req, err := http.NewRequestWithContext(ctx, method, replicas[1].URL+path, strings.NewReader(input))
 		if err != nil {
 			t.Fatal(err)
 		}
 		req.Header.Set("Authorization", "Bearer "+issued.Token)
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "https://console.example")
 		resp, err := replicas[1].Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer resp.Body.Close()
-		body, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode != want || want == 200 && !strings.Contains(string(body), "Mock") {
-			t.Fatalf("unexpected inference response %d: %s", resp.StatusCode, body)
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != status {
+			t.Fatalf("%s %s returned %d: %s, %v", method, path, resp.StatusCode, body, err)
 		}
+		if resp.Header.Get("Content-Type") != contentType || resp.Header.Get("Content-Security-Policy") != "sandbox" || resp.Header.Get("Access-Control-Allow-Origin") != "" {
+			t.Errorf("%s %s returned headers %v", method, path, resp.Header)
+		}
+		return string(body)
 	}
-	infer(200)
+	const chat = `{"model":"coding","messages":[{"role":"user","content":"hello"}]}`
+	if body := send(http.MethodPost, "/v1/chat/completions", chat, http.StatusOK, "application/json"); !strings.Contains(body, "Mock") {
+		t.Fatalf("unexpected mock response %s", body)
+	}
+	var video struct{ ID string }
+	created := send(http.MethodPost, "/api/v1/videos", `{"model":"coding","prompt":"clip"}`, http.StatusOK, "application/json")
+	if err := json.Unmarshal([]byte(created), &video); err != nil || video.ID == "" {
+		t.Fatalf("missing video ID in %s: %v", created, err)
+	}
+	if body := send(http.MethodGet, "/api/v1/videos/"+video.ID+"/content", "", http.StatusOK, "application/octet-stream"); body != videoBytes {
+		t.Errorf("video download returned bytes %q, want %q", body, videoBytes)
+	}
 	manage("key.revoke", `{"KeyID":"`+issued.KeyID+`"}`)
-	infer(401)
+	send(http.MethodPost, "/v1/chat/completions", chat, http.StatusUnauthorized, "application/json")
 }
