@@ -10,6 +10,7 @@ import {
   FrameCodecError,
   FrameDecoder,
   MAX_FILE_CHUNK_SIZE,
+  MAX_FRAME_SIZE,
 } from "./codec.ts";
 import { ActivityRegistry } from "./connection.ts";
 import { readFileBinding, requestDigest, writeFileBinding } from "./digest.ts";
@@ -2257,6 +2258,57 @@ describe("peer-to-peer data path", () => {
     });
   });
 
+  test.each(["readFile", "writeFile"] as const)(
+    "rejects an oversized peer %s request without retrying or closing the session",
+    async (operation) => {
+      const { h, rtc } = p2pSetup(
+        (frame, peer) => {
+          if (frame.payload.case !== "fileReadRequest") return;
+          peer.send({
+            streamId: frame.streamId,
+            sandboxId: SANDBOX,
+            kind: DataFrameKind.FILE_READ_EVENT,
+            payload: {
+              case: "fileReadEvent",
+              value: { event: { case: "end", value: { sizeBytes: 0n } } },
+            },
+          });
+        },
+        { gatherMs: 0, openDelayMs: 0 },
+      );
+      const sandbox = h.client.sandbox(SANDBOX);
+      const start = h.clock.now();
+      const request =
+        operation === "readFile"
+          ? sandbox
+              .readFile(`/private/${"x".repeat(MAX_FRAME_SIZE)}`)
+              [Symbol.asyncIterator]()
+              .next()
+          : sandbox.writeFile(
+              `/private/${"x".repeat(MAX_FRAME_SIZE - MAX_FILE_CHUNK_SIZE)}`,
+              new Uint8Array(MAX_FILE_CHUNK_SIZE),
+            );
+      await expect(h.clock.run<unknown>(request)).rejects.toMatchObject({
+        name: "ConnectError",
+        code: Code.InvalidArgument,
+        rawMessage: expect.not.stringContaining("/private/"),
+      });
+      expect(h.clock.now()).toBe(start);
+      expect(rtc.channels).toHaveLength(1);
+      expect(rtc.channels[0]?.sendAttempts).toBe(0);
+      expect(rtc.frames).toHaveLength(0);
+
+      expect(await h.clock.run(sandbox.readFileBytes("/a"))).toHaveLength(0);
+      expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
+      expect(rtc.connections).toHaveLength(1);
+      expect(rtc.closedConnections).toBe(0);
+      expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+      expect(h.api.callsOf("ReadFile")).toHaveLength(0);
+      expect(h.api.callsOf("WriteFile")).toHaveLength(0);
+    },
+  );
+
   test("reads and writes files over the data channel", async () => {
     const { h } = p2pSetup((frame, peer) => {
       if (frame.payload.case === "fileReadRequest") {
@@ -2305,8 +2357,10 @@ describe("peer-to-peer data path", () => {
     });
     const sandbox = h.client.sandbox(SANDBOX);
     expect(text(await h.clock.run(sandbox.readFileBytes("/a")))).toBe("hi");
-    const written = await h.clock.run(sandbox.writeFile("/b", "hello"));
-    expect(written.sizeBytes).toBe(5n);
+    const written = await h.clock.run(
+      sandbox.writeFile("/b", new Uint8Array(MAX_FILE_CHUNK_SIZE)),
+    );
+    expect(written.sizeBytes).toBe(BigInt(MAX_FILE_CHUNK_SIZE));
     expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
   });
 
