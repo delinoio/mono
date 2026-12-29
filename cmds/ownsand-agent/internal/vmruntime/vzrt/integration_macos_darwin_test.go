@@ -280,8 +280,8 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Two macOS guests run now; the manager rejects a third.
-	if entry, err := e.createMacOS("", ownsandv1.NetworkMode_NETWORK_MODE_NONE, false); err == nil {
-		t.Fatalf("third macOS guest started: %v", entry)
+	if entry, err := e.createMacOS("", ownsandv1.NetworkMode_NETWORK_MODE_NONE, false); !isMacOSGuestLimitError(entry, err) {
+		t.Fatalf("third macOS guest create = entry %v, error %v; want RESOURCE_EXHAUSTED %q", entry, err, macOSGuestLimitMessage)
 	}
 	for _, id := range []string{sb.GetSandboxId(), cold.GetSandboxId()} {
 		deleteSandbox(id)

@@ -124,6 +124,28 @@ func TestCreateLimits(t *testing.T) {
 	}
 }
 
+func TestCreateRejectsThirdMacOSGuest(t *testing.T) {
+	e := newEnv(t)
+	for range 2 {
+		cmd := e.createCmd(1, time.Hour, time.Hour)
+		cmd.GuestOs = ownsandv1.GuestOs_GUEST_OS_MACOS
+		if entry, err := e.m.Create(context.Background(), cmd); err != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+			t.Fatalf("create macOS guest: entry %v, error %v, want RUNNING", entry, err)
+		}
+	}
+	cmd := e.createCmd(1, time.Hour, time.Hour)
+	cmd.GuestOs = ownsandv1.GuestOs_GUEST_OS_MACOS
+	starts := e.rt.startCount()
+	entry, err := e.m.Create(context.Background(), cmd)
+	var commandErr *CommandError
+	if entry != nil || !errors.As(err, &commandErr) || commandErr.Code != ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED || commandErr.Message != "two macOS guests are already running" {
+		t.Fatalf("third macOS guest create = entry %v, error %v; want RESOURCE_EXHAUSTED %q", entry, err, "two macOS guests are already running")
+	}
+	if got := e.rt.startCount(); got != starts {
+		t.Fatalf("runtime creates = %d, want %d", got, starts)
+	}
+}
+
 func TestCreateMemoryLimits(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
