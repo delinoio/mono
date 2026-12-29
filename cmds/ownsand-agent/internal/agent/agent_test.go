@@ -3913,6 +3913,7 @@ func TestSnapshotImportFailureClassifiesLocalErrors(t *testing.T) {
 		{"out of space", fmt.Errorf("download part 1: %w", &snapxfer.LocalError{Err: &os.PathError{Op: "write", Path: "/tmp/a.tar", Err: syscall.ENOSPC}}), ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED},
 		{"quota", &snapxfer.LocalError{Err: syscall.EDQUOT}, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED},
 		{"other local", &snapxfer.LocalError{Err: &os.PathError{Op: "open", Path: "/tmp/a.tar", Err: syscall.EACCES}}, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL},
+		{"root panic", &snapxfer.LocalError{Err: fsutil.ErrTarRootPanic}, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL},
 		{"hash mismatch", errors.New("download part 1: part 1 does not match its size and SHA-256"), ownsandv1.ErrorCode_ERROR_CODE_DATA_LOSS},
 		{"http status", errors.New("download returned HTTP 403 for " + signed), ownsandv1.ErrorCode_ERROR_CODE_DATA_LOSS},
 	}

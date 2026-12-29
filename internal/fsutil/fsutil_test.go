@@ -549,41 +549,46 @@ func TestRecoverStatReturnsPanicAsError(t *testing.T) {
 		_ = parts[1] // index out of range, like os.doInRoot on Windows
 		return nil, nil
 	})
-	if !errors.Is(err, errRootStatPanic) {
-		t.Fatalf("panic not returned as errRootStatPanic: %v", err)
+	if !errors.Is(err, ErrTarRootPanic) {
+		t.Fatalf("panic not returned as ErrTarRootPanic: %v", err)
 	}
 	if !strings.Contains(err.Error(), "index out of range") {
 		t.Fatalf("error lost the panic value: %v", err)
 	}
 }
 
-func TestRecoverTarRootPanic(t *testing.T) {
-	run := func(operation func() error) (err error) {
-		defer recoverTarRootPanic(&err)
-		return operation()
+func TestReadTarStopsOnRootLinkPanic(t *testing.T) {
+	archive := buildTar(t, []tarEntry{
+		{hdr: tar.Header{Name: "first", Typeflag: tar.TypeReg, Mode: 0o600}, data: "contents"},
+		{hdr: tar.Header{Name: "link", Typeflag: tar.TypeSymlink, Linkname: "first"}},
+		{hdr: tar.Header{Name: "later", Typeflag: tar.TypeReg, Mode: 0o600}},
+	})
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer root.Close()
 
-	t.Run("panic", func(t *testing.T) {
-		err := run(func() error { panic("test filesystem panic") })
-		if !errors.Is(err, errTarRootPanic) {
-			t.Fatalf("panic not returned as errTarRootPanic: %v", err)
+	const detail = "simulated filesystem panic"
+	err = readTarIntoRoot(t.Context(), archive, root, func(target, name string) error {
+		if target != "first" || name != "link" {
+			t.Fatalf("Symlink(%q, %q), want Symlink(first, link)", target, name)
 		}
-		if !strings.Contains(err.Error(), "test filesystem panic") {
-			t.Fatalf("error lost the panic value: %v", err)
+		if runtime.GOOS == "windows" {
+			panic(detail)
 		}
+		// Other platforms receive the same error from the simulated operation.
+		return fmt.Errorf("%w: %s", ErrTarRootPanic, detail)
 	})
-
-	t.Run("operation error", func(t *testing.T) {
-		if err := run(func() error { return fs.ErrPermission }); err != fs.ErrPermission {
-			t.Fatalf("error changed: %v", err)
-		}
-	})
-
-	t.Run("success", func(t *testing.T) {
-		if err := run(func() error { return nil }); err != nil {
-			t.Fatalf("successful operation returned an error: %v", err)
-		}
-	})
+	if !errors.Is(err, ErrTarRootPanic) || !strings.Contains(err.Error(), detail) {
+		t.Fatalf("readTarIntoRoot error = %v, want ErrTarRootPanic with detail", err)
+	}
+	if data, err := root.ReadFile("first"); err != nil || string(data) != "contents" {
+		t.Fatalf("first entry = %q, %v", data, err)
+	}
+	if _, err := root.Stat("later"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("later entry should be absent: %v", err)
+	}
 }
 
 func TestRecoverStatKeepsStatResult(t *testing.T) {

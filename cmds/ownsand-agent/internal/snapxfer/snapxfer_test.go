@@ -211,6 +211,40 @@ func requireMode(t *testing.T, path string, want os.FileMode) {
 	}
 }
 
+func TestImportArchiveClassifiesExtractionFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		err   error
+		local bool
+	}{
+		{name: "root panic", err: fsutil.ErrTarRootPanic, local: true},
+		{name: "invalid header", err: tar.ErrHeader},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := filepath.Join(t.TempDir(), "content")
+			tr := &Transfer{Logger: quietLogger()}
+			err := tr.importArchive(t.Context(), "snap", dst, strings.NewReader(""), func(_ context.Context, _ io.Reader, staging string) error {
+				if err := os.WriteFile(filepath.Join(staging, "partial"), []byte("contents"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return tc.err
+			})
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("import error = %v, want %v", err, tc.err)
+			}
+			var local *LocalError
+			if got := errors.As(err, &local); got != tc.local {
+				t.Errorf("local filesystem error = %v, want %v (error: %v)", got, tc.local, err)
+			}
+			for _, path := range []string{dst, dst + ".importing"} {
+				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s should be absent after failed extraction: %v", path, err)
+				}
+			}
+		})
+	}
+}
+
 func TestImportRejectsSparsePAXMetadata(t *testing.T) {
 	var archive bytes.Buffer
 	tw := tar.NewWriter(&archive)

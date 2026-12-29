@@ -544,6 +544,10 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 		return err
 	}
 	defer root.Close()
+	return readTarIntoRoot(ctx, r, root, root.Symlink)
+}
+
+func readTarIntoRoot(ctx context.Context, r io.Reader, root *os.Root, symlink func(target, name string) error) error {
 	tr := tar.NewReader(ctxReader{ctx: ctx, r: r})
 	// links holds the names of the symbolic links that the archive created.
 	// A later entry can turn a path component of an earlier link into
@@ -633,7 +637,7 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 			// os.Symlink converts the separators, and Root.Symlink does too
 			// from Go 1.27. FromSlash changes nothing on Linux and macOS.
 			// Remove the conversion when go.mod requires Go 1.27 or later.
-			if err := createTarLink(root, filepath.FromSlash(hdr.Linkname), name); err != nil {
+			if err := createTarLink(symlink, filepath.FromSlash(hdr.Linkname), name); err != nil {
 				return err
 			}
 			links = append(links, name)
@@ -691,14 +695,16 @@ func openTarFile(root *os.Root, name string, mode fs.FileMode) (_ *os.File, err 
 	return root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 }
 
-func createTarLink(root *os.Root, target, name string) (err error) {
+func createTarLink(symlink func(target, name string) error, target, name string) (err error) {
 	if runtime.GOOS == "windows" {
 		defer recoverTarRootPanic(&err)
 	}
-	return root.Symlink(target, name)
+	return symlink(target, name)
 }
 
-var errTarRootPanic = errors.New("os.Root panicked during tar extraction")
+// ErrTarRootPanic marks a recovered panic in an os.Root operation while
+// processing a tar archive.
+var ErrTarRootPanic = errors.New("os.Root panicked while processing a tar archive")
 
 // Workaround: the Windows os.Root path walker can panic while resolving
 // an archive link (see recoverStat). Root.Symlink also uses that walker to
@@ -708,7 +714,7 @@ var errTarRootPanic = errors.New("os.Root panicked during tar extraction")
 // Go version with the corrected Windows os.Root path walk.
 func recoverTarRootPanic(err *error) {
 	if r := recover(); r != nil {
-		*err = fmt.Errorf("%w: %v", errTarRootPanic, r)
+		*err = fmt.Errorf("%w: %v", ErrTarRootPanic, r)
 	}
 }
 
@@ -899,19 +905,15 @@ func resolveTarLink(root *os.Root, name string) (fs.FileInfo, error) {
 		return info, nil
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
 		return nil, nil
-	case errors.Is(err, errRootStatPanic):
+	case errors.Is(err, ErrTarRootPanic):
 		return nil, fmt.Errorf("fsutil: tar symbolic link %q cannot be confirmed inside the target directory: %w", name, err)
 	default:
 		return nil, fmt.Errorf("fsutil: tar symbolic link %q resolves outside the target directory: %w", name, err)
 	}
 }
 
-// errRootStatPanic marks a panic of os.Root.Stat that recoverStat turned
-// into an error.
-var errRootStatPanic = errors.New("os.Root.Stat panicked")
-
 // recoverStat calls stat, which is os.Root.Stat on one link, and returns a
-// panic of it as an error that wraps errRootStatPanic.
+// panic of it as an error that wraps ErrTarRootPanic.
 //
 // Workaround: on Windows, os.Root resolves a symbolic link with
 // rootCleanPath, which cleans the prefix, the link target and the rest of
@@ -928,11 +930,7 @@ var errRootStatPanic = errors.New("os.Root.Stat panicked")
 // doInRoot source in Go 1.26.1 through 1.26.12 and in Go 1.27.4 compares
 // len(newparts) < i without the equal case.
 func recoverStat(stat func() (fs.FileInfo, error)) (_ fs.FileInfo, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("%w: %v", errRootStatPanic, r)
-		}
-	}()
+	defer recoverTarRootPanic(&err)
 	return stat()
 }
 
