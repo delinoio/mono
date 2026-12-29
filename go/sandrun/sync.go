@@ -167,7 +167,14 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		return nil, err
 	}
 
-	// Check UTF-8 before comparing names or reading the guest manifest.
+	// Use the same guest path comparison for local selection and for
+	// carrying over previous manifest entries below skipped roots.
+	if len(local.skipped) > 0 {
+		isSkipped := skippedMatcher(local.skipped, syncPathKey(osys))
+		local.files = slices.DeleteFunc(local.files, func(f localFile) bool { return isSkipped(f.rel) })
+	}
+
+	// Check UTF-8 before collision checks or reading the guest manifest.
 	paths := make([]string, 0, len(local.files))
 	var invalidUTF8 [][]string
 	for _, f := range local.files {

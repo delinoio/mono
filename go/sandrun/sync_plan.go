@@ -199,8 +199,11 @@ func stalePending(local *localList, old manifest, pending map[string]struct{}, o
 	}
 	skipped := make([]string, 0, len(local.skipped))
 	for _, d := range local.skipped {
-		occupied[key(d)] = true
 		skipped = append(skipped, key(d))
+		// A skipped root can be the only local entry below its parents.
+		for dir := d; dir != "."; dir = path.Dir(dir) {
+			occupied[key(dir)] = true
+		}
 	}
 	var stale []string
 	for rel := range pending {

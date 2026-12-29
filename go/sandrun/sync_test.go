@@ -5632,6 +5632,77 @@ func TestSyncDeletesTrackedPathsBelowSymlinkToNestedWorktree(t *testing.T) {
 	}
 }
 
+func TestSyncOmitsLocalFilesBelowCaseAliasedSkippedRoot(t *testing.T) { //nolint:paralleltest // Not parallel: configures a fake PowerShell command on POSIX.
+	for _, tc := range []struct {
+		name     string
+		osys     sandrunv1.GuestOs
+		wantFile bool
+	}{
+		{name: "Linux", osys: sandrunv1.GuestOs_GUEST_OS_LINUX, wantFile: true},
+		{name: "macOS", osys: sandrunv1.GuestOs_GUEST_OS_MACOS},
+		{name: "Windows", osys: sandrunv1.GuestOs_GUEST_OS_WINDOWS},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.osys != sandrunv1.GuestOs_GUEST_OS_WINDOWS {
+				needPOSIX(t)
+			} else if runtime.GOOS != "windows" {
+				// The fake guest starts local processes. On POSIX, stand in
+				// for the Windows commands on an empty workspace.
+				bin := t.TempDir()
+				script := `#!/bin/sh
+set -eu
+if [ -n "${SANDRUN_SYNC_FORCE-}" ]; then
+    mkdir "$SANDRUN_SYNC_LOCK"
+elif [ -n "${SANDRUN_SYNC_INSPECT_LIST-}" ] && [ -n "${SANDRUN_SYNC_INSPECT_WORKSPACE-}" ]; then
+    awk '{print "absent"}' "$SANDRUN_SYNC_INSPECT_LIST" > "$SANDRUN_SYNC_INSPECT_RESULT"
+elif [ -n "${SANDRUN_SYNC_WORKSPACE-}" ]; then
+    tar -xf "$SANDRUN_SYNC_ARCHIVE" -C "$SANDRUN_SYNC_WORKSPACE"
+else
+    rm -f "$SANDRUN_SYNC_ARCHIVE" "$SANDRUN_SYNC_CREATED_RECORD" "$SANDRUN_SYNC_INSPECT_LIST" "$SANDRUN_SYNC_INSPECT_RESULT"
+    rmdir "$SANDRUN_SYNC_LOCK"
+fi
+`
+				if err := os.WriteFile(filepath.Join(bin, "powershell.exe"), []byte(script), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			}
+
+			const aliased = "sub/a.txt"
+			const sibling = "sub-other/b.txt"
+			dir := newRepo(t, map[string]string{aliased: "local", sibling: "sibling"}, nil, "")
+			git(t, dir, "update-index", "--add", "--cacheinfo", "160000,0123456789012345678901234567890123456789,Sub")
+			c, srv, org := newTestClient(t, "")
+			ds := newSession(t, c, srv, org, tc.osys)
+
+			res, err := c.Sync(t.Context(), SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantPaths := []string{sibling}
+			if tc.wantFile {
+				wantPaths = append(wantPaths, aliased)
+			}
+			if res.Uploaded != len(wantPaths) || res.Deleted != 0 || res.Skipped != 1 || len(res.Warnings) != 0 || !slices.Equal(res.Submodules, []string{"Sub"}) {
+				t.Errorf("sync = %+v, want %d uploads and skipped Sub", res, len(wantPaths))
+			}
+			if got := slices.Sorted(maps.Keys(guestManifest(t, ds).Files)); !slices.Equal(got, wantPaths) {
+				t.Errorf("manifest paths = %q, want %q", got, wantPaths)
+			}
+			if got := readGuest(t, ds, sibling); got != "sibling" {
+				t.Errorf("%s = %q, want sibling", sibling, got)
+			}
+			if tc.wantFile {
+				if got := readGuest(t, ds, aliased); got != "local" {
+					t.Errorf("%s = %q, want local", aliased, got)
+				}
+			} else if _, err := os.Lstat(filepath.Join(ds.GetWorkspacePath(), filepath.FromSlash(aliased))); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("guest lookup of %s = %v, want absent", aliased, err)
+			}
+		})
+	}
+}
+
 func TestPlanSyncBoundaryOfSkippedDirectory(t *testing.T) {
 	t.Parallel()
 	entry := manifestEntry{Mode: modeFile, Size: 1}

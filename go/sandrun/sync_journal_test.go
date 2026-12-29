@@ -104,7 +104,7 @@ func TestStalePendingCaseAliases(t *testing.T) {
 	file := manifestEntry{Mode: modeFile}
 	local := &localList{
 		files:   []localFile{{rel: "Local/Keep.txt", entry: file}},
-		skipped: []string{"Module"},
+		skipped: []string{"Module", "Parent/Nested"},
 	}
 	old := manifest{Files: map[string]manifestEntry{"Readme.txt": file}}
 	pending := map[string]struct{}{}
@@ -114,6 +114,7 @@ func TestStalePendingCaseAliases(t *testing.T) {
 		"LOCAL/keep.txt",    // a selected local file spelled Local/Keep.txt
 		"module",            // a skipped directory spelled Module
 		"MODULE/inner",      // below the skipped directory
+		"parent",            // a local directory containing only a skipped root
 		"unrelated/Gone.md", // absent under every spelling
 	} {
 		pending[rel] = struct{}{}
@@ -125,7 +126,7 @@ func TestStalePendingCaseAliases(t *testing.T) {
 	}{
 		{"macOS", sandrunv1.GuestOs_GUEST_OS_MACOS, []string{"unrelated/Gone.md"}},
 		{"Windows", sandrunv1.GuestOs_GUEST_OS_WINDOWS, []string{"unrelated/Gone.md"}},
-		{"Linux", sandrunv1.GuestOs_GUEST_OS_LINUX, []string{"LOCAL/keep.txt", "MODULE/inner", "local", "module", "readme.txt", "unrelated/Gone.md"}},
+		{"Linux", sandrunv1.GuestOs_GUEST_OS_LINUX, []string{"LOCAL/keep.txt", "MODULE/inner", "local", "module", "parent", "readme.txt", "unrelated/Gone.md"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := stalePending(local, old, pending, tc.osys); !slices.Equal(got, tc.want) {
