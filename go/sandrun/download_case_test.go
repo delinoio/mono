@@ -19,6 +19,20 @@ import (
 	"connectrpc.com/connect"
 )
 
+// replacePath reserves dest, moves staged to it and releases the
+// reservation. It lets a test run one publication without a download.
+func replacePath(ctx context.Context, staged, dest string, rename func(string, string) error) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	reservation, err := reserveDownloadDestination(ctx, dest)
+	if err != nil {
+		return "", err
+	}
+	defer reservation.release()
+	return replacePathReserved(ctx, staged, dest, rename)
+}
+
 func TestDownloadDestinationCaseCollision(t *testing.T) {
 	t.Parallel()
 	const first, second = "Report.txt", "report.txt"

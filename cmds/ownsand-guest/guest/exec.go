@@ -328,10 +328,6 @@ const (
 	pathExtEnvKey = "PATHEXT"
 )
 
-func startFailure(err error) *ownsandv1.ExecEvent {
-	return startFailureIn(err, "")
-}
-
 // startFailureIn maps a start error of a command that runs in dir. An existing
 // program whose interpreter is missing is not a missing program, and the
 // message names no path.

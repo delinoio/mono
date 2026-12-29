@@ -730,21 +730,6 @@ func isPathBelow(outer, inner string) bool {
 	return strings.HasPrefix(inner, strings.TrimRight(outer, string(filepath.Separator))+string(filepath.Separator))
 }
 
-// replacePath reserves dest, moves staged to it and releases the
-// reservation. A caller that already holds the reservation of the destination
-// uses replacePathReserved.
-func replacePath(ctx context.Context, staged, dest string, rename func(string, string) error) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	reservation, err := reserveDownloadDestination(ctx, dest)
-	if err != nil {
-		return "", err
-	}
-	defer reservation.release()
-	return replacePathReserved(ctx, staged, dest, rename)
-}
-
 // replacePathReserved moves staged to dest while the caller holds the
 // reservation of dest. It keeps the previous destination in a
 // short, separate backup path so that staging cleanup cannot delete it.
