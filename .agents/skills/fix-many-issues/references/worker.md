@@ -4,7 +4,7 @@ Work only on the assigned issue or [main CI repair](main-ci.md). Keep implementa
 
 ## Claim a Linear issue
 
-1. On a new assignment, read the issue, recent activity, dependencies and linked PRs immediately before starting. Verify the exact team `AI` and `Todo` state IDs. Skip competing work. Preserve the assignee and unrelated fields.
+1. On a new assignment, verify the exact `AI` team and `Todo` state IDs. Read the full assigned issue, acceptance criteria, evidence, relevant comments, recent activity, dependencies and linked PRs before claiming. Check for competing work, overlap, unresolved decisions and platform or resource mismatches. If ineligible, leave it untouched and report the reason and condition for reconsideration so the coordinator can refill the slot. Do not browse for a replacement. Preserve the assignee and unrelated fields.
 2. Use `updateissue` to change only the state to `Taken`. Confirm the write and read back the transition **before implementation**. Link the issue with `link_issue`. If the response is uncertain or ownership changes, check `queryissueactivity` against this attempt. Seeing `Taken` alone cannot identify the claimant. Stop on unresolved races without reverting another writer's change.
 3. On a continuation verify the original assignment, worktree, branch, PR revisions and Linear activity. Resume without claiming again. Preserve workflow transitions made by the integration or a human.
 

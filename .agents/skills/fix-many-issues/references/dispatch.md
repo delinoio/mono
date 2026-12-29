@@ -22,6 +22,17 @@ Run `node .agents/skills/fix-many-issues/scripts/dispatch.mjs probe` in each env
 
 Give each machine a total budget for this run after allowing for other workloads. The planner subtracts this run's existing assignments. When updating budgets from free resources, add back resources already charged to this run to avoid counting them twice. Allow for retained worktrees after completion. After [cleanup](worker.md#clean-up-build-outputs), re-probe free disk before increasing the budget. For external merges or unavailable workers, record deferred cleanup and continue accounting for retained outputs. Increase concurrency when headroom persists. Stagger competing builds or simulator sessions under pressure while overlapping lighter work. Preserve the original machine for follow-ups unless a [verified transfer](#transfer-a-stopped-assignment) is necessary.
 
+## Bounded discovery
+
+1. Resolve the exact `AI` team in `delinoio` and its `Todo`, `Taken`, `Done` and `Canceled` IDs once per run. Refresh on mismatch. Both `Todo` and `Taken` can be unstarted. Listing leaves issues in `Todo`.
+2. Reuse unassigned summaries first. For N open issue slots, set `limit` to `min(2 * N, 20)`. Keep each page small even when the backlog is large.
+   - With `list_issues`, use `team: "AI"`, `includeSubTeams: false`, `includeArchived: false`, the exact `Todo` ID as `state`, and one `priority` at a time in order 1, 2, 3, 4, 0. Advance past empty priorities. Request only `id`, `title`, `url`, `priority`, `createdAt`, `labels`, `teamId` and `status`. Use the returned cursor within the same filter.
+   - For `listissues`, use the team's `all` facet, active records, exact team and state, `includeSubTeams: false` and `skip` while `page.hasMore`.
+   - Where filters or field selection are unavailable, enforce the same scope locally, project results to the summary fields before displaying them and rank only the fetched rows.
+3. Check the ledger and summaries for duplicates, competing work, known blockers and overlap with active fixes. Infer platform and build costs from titles and labels. Defer conflicting work until the first fix lands. Keep only one small page of spare summaries in memory. Do not fetch descriptions, history, comments, dependencies, linked PRs or source files during discovery.
+4. Plan after each useful page and launch immediately. Stop fetching when slots fill. Read at most two nonempty pages per refill across all priorities. Do not reset the budget by replanning. Start another refill only when capacity opens or eligibility changes. Unrelated PR notifications do not trigger a new search. Revisit deferred IDs when their blocker changes.
+5. Keep the priority, pagination position, spare IDs and brief deferral reasons in the private run directory. Resume on the next refill without replaying earlier pages. Treat offsets as hints when claims move rows. Deduplicate by ID and refresh higher priorities on a new pass or a known priority change. Mark interrupted, shifted or capped searches partial. Never report an empty queue from a partial search.
+
 ## Plan
 
 Write `snapshot.json` in the run directory. Populate the following fields with current observations. Keep issue content and credentials out of the ledger.
