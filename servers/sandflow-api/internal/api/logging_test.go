@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	jose "github.com/go-jose/go-jose/v4"
@@ -135,38 +137,96 @@ func TestAuthKeySetFailureLogging(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureRPCLogs(t)
+			var fetches atomic.Int32
 			keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				fetches.Add(1)
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(`{"keys":[]}`))
 			}))
 			defer keys.Close()
-			_, key, err := ed25519.GenerateKey(nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.EdDSA, Key: key}, (&jose.SignerOptions{}).WithType("at+jwt"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			token, err := jwt.Signed(signer).Claims(jwt.Claims{Subject: "dummy-unvalidated-subject"}).Serialize()
-			if err != nil {
-				t.Fatal(err)
-			}
-			validator := logtojwt.NewValidator(logtojwt.Config{Audience: Audience, JWKSURL: keys.URL})
+			token := signedLoggingToken(t)
+			now := time.Now()
+			validator := logtojwt.NewValidator(logtojwt.Config{Audience: Audience, JWKSURL: keys.URL, Now: func() time.Time { return now }})
 			server := httptest.NewServer((&Service{}).Handler(validator))
 			defer server.Close()
 			c := rpc.NewWorkflowServiceClient(server.Client(), server.URL)
-			r := request(&v1.ListWorkflowsRequest{})
-			r.Header().Set("Authorization", "Bearer "+token)
-			if _, err := c.ListWorkflows(t.Context(), r); connect.CodeOf(err) != connect.CodeUnauthenticated {
-				t.Fatalf("unexpected response: %v", err)
+			for range 2 {
+				r := request(&v1.ListWorkflowsRequest{})
+				r.Header().Set("Authorization", "Bearer "+token)
+				if _, err := c.ListWorkflows(t.Context(), r); connect.CodeOf(err) != connect.CodeUnauthenticated {
+					t.Fatalf("unexpected response: %v", err)
+				}
+				assertRPCLog(t, findRPCLog(t, logs, "sandflow_auth_rejected"), map[string]any{"reason": tc.reason, "user_id": nil})
+				if strings.Contains(logs.String(), token) || strings.Contains(logs.String(), "dummy-unvalidated-subject") {
+					t.Fatal("logged unvalidated credential data")
+				}
+				logs.Reset()
 			}
-			assertRPCLog(t, findRPCLog(t, logs, "sandflow_auth_rejected"), map[string]any{"reason": tc.reason, "user_id": nil})
-			if strings.Contains(logs.String(), token) || strings.Contains(logs.String(), "dummy-unvalidated-subject") {
-				t.Fatal("logged unvalidated credential data")
+			if count := fetches.Load(); count != 1 {
+				t.Errorf("JWKS fetches = %d, want 1", count)
 			}
 		})
 	}
+}
+
+func TestAuthKeySetWaitCancellationLogging(t *testing.T) {
+	logs := captureRPCLogs(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer keys.Close()
+	defer close(release)
+	// The fetch continues after the request ends. Discard its own logs so the
+	// request log assertions can run while the fetch is still blocked.
+	validator := logtojwt.NewValidator(logtojwt.Config{Audience: Audience, JWKSURL: keys.URL, Logger: slog.New(slog.DiscardHandler)})
+	handler := (&Service{}).Handler(validator)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	token := signedLoggingToken(t)
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost, rpc.WorkflowServiceListWorkflowsProcedure, strings.NewReader(`{}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "Bearer "+token)
+	response := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handler.ServeHTTP(response, r)
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("JWKS fetch did not start")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("request did not return after cancellation")
+	}
+	if response.Code != http.StatusUnauthorized || !strings.Contains(response.Body.String(), "invalid user access token") {
+		t.Fatalf("unexpected response: %d %s", response.Code, response.Body)
+	}
+	assertRPCLog(t, findRPCLog(t, logs, "sandflow_auth_rejected"), map[string]any{"reason": "jwks_wait_interrupted", "user_id": nil})
+}
+
+func signedLoggingToken(t *testing.T) string {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.EdDSA, Key: key}, (&jose.SignerOptions{}).WithType("at+jwt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := jwt.Signed(signer).Claims(jwt.Claims{Subject: "dummy-unvalidated-subject"}).Serialize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
 }
 
 func TestInternalDatabaseErrorLogging(t *testing.T) {

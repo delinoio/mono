@@ -359,13 +359,14 @@ func TestAlreadyCanceledCallerUsesOnlyCachedKeys(t *testing.T) {
 func TestCooldownAfterFailedOrEmptyRefresh(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name   string
-		status int
-		body   string
+		name        string
+		status      int
+		body        string
+		cooldownErr error
 	}{
-		{"HTTP error", http.StatusInternalServerError, ""},
-		{"empty set", http.StatusOK, `{"keys":[]}`},
-		{"malformed JSON", http.StatusOK, `{invalid}`},
+		{"HTTP error", http.StatusInternalServerError, "", errKeySetUnavailable},
+		{"empty set", http.StatusOK, `{"keys":[]}`, errUnknownKeyID},
+		{"malformed JSON", http.StatusOK, `{invalid}`, errKeySetUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			key := newEdKey(t, "key")
@@ -377,10 +378,15 @@ func TestCooldownAfterFailedOrEmptyRefresh(t *testing.T) {
 			assertReason(t, waitFor(t, validateAsync(v, t.Context(), raw)), RejectUnknownKey, nil)
 			f.serveKeys(t, key.Public())
 			f.advance(59 * time.Second)
-			assertReason(t, waitFor(t, validateAsync(v, t.Context(), raw)), RejectUnknownKey, errUnknownKeyID)
+			assertReason(t, waitFor(t, validateAsync(v, t.Context(), raw)), RejectUnknownKey, tc.cooldownErr)
+			if result := waitFor(t, v.refresh(t.Context())); !errors.Is(result.Err, tc.cooldownErr) {
+				t.Fatalf("refresh during cooldown = %v, want %v", result.Err, tc.cooldownErr)
+			}
 			assertRequests(t, f, 1)
 			f.advance(time.Second)
 			validateOK(t, v, t.Context(), raw)
+			unknown := signToken(t, jose.EdDSA, newEdKey(t, "unknown"), "at+jwt", testClaims(f.now))
+			assertReason(t, waitFor(t, validateAsync(v, t.Context(), unknown)), RejectUnknownKey, errUnknownKeyID)
 			assertRequests(t, f, 2)
 		})
 	}
@@ -478,7 +484,7 @@ func TestHungEndpointBlocksOnlyUncachedKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertReason(t, waitFor(t, result), RejectUnknownKey, context.DeadlineExceeded)
-		assertReason(t, waitFor(t, validateAsync(v, t.Context(), uncached)), RejectUnknownKey, errUnknownKeyID)
+		assertReason(t, waitFor(t, validateAsync(v, t.Context(), uncached)), RejectUnknownKey, errKeySetUnavailable)
 		assertRequests(t, f, 2)
 	})
 }
@@ -515,7 +521,7 @@ func TestJWKSFile(t *testing.T) {
 	if err := os.WriteFile(path, encodeKeys(t, key.Public()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	assertReason(t, waitFor(t, validateAsync(v, t.Context(), raw)), RejectUnknownKey, errUnknownKeyID)
+	assertReason(t, waitFor(t, validateAsync(v, t.Context(), raw)), RejectUnknownKey, errKeySetUnavailable)
 	f.advance(minRefresh)
 	validateOK(t, v, t.Context(), raw)
 	assertRequests(t, f, 0)
@@ -599,7 +605,7 @@ func TestJWKSResponseSizeCap(t *testing.T) {
 			}
 			// The cooldown still applies after the rejected response.
 			f.serveKeys(t, unknown.Public())
-			assertReason(t, waitFor(t, validateAsync(v, t.Context(), miss)), RejectUnknownKey, errUnknownKeyID)
+			assertReason(t, waitFor(t, validateAsync(v, t.Context(), miss)), RejectUnknownKey, errKeySetUnavailable)
 			assertRequests(t, f, 2)
 		})
 	}
@@ -725,7 +731,7 @@ func TestJWKSFetchFailureKeepsCacheAndCooldown(t *testing.T) {
 	unknown := signToken(t, jose.EdDSA, newEdKey(t, "unknown"), "at+jwt", testClaims(f.now))
 	assertReason(t, waitFor(t, validateAsync(v, t.Context(), unknown)), RejectUnknownKey, nil)
 	validateOK(t, v, t.Context(), raw)
-	assertReason(t, waitFor(t, validateAsync(v, t.Context(), unknown)), RejectUnknownKey, errUnknownKeyID)
+	assertReason(t, waitFor(t, validateAsync(v, t.Context(), unknown)), RejectUnknownKey, errKeySetUnavailable)
 	assertRequests(t, f, 2)
 	if !strings.Contains(logs.String(), `"kind":"status"`) || !strings.Contains(logs.String(), `"status":500`) {
 		t.Fatalf("log = %s, want status classification with status 500", &logs)

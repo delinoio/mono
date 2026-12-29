@@ -56,11 +56,10 @@ func (e *InvalidTokenError) Error() string { return "invalid access token: " + s
 // Unwrap returns the cause of a failed key lookup when available.
 func (e *InvalidTokenError) Unwrap() error { return e.cause }
 
-// KeySetLoadFailed reports whether validation failed to load the key set.
-// A missing key or a caller that stopped waiting is a different failure.
-func (e *InvalidTokenError) KeySetLoadFailed(ctx context.Context) bool {
-	return e.Reason == RejectUnknownKey && e.cause != nil &&
-		!errors.Is(e.cause, errUnknownKeyID) && !errors.Is(e.cause, ctx.Err())
+// KeySetLoadFailed reports a load failure, including during its retry cooldown.
+func (e *InvalidTokenError) KeySetLoadFailed() bool {
+	var loadErr *keySetLoadError
+	return errors.As(e.cause, &loadErr)
 }
 
 func invalid(reason RejectReason) error { return &InvalidTokenError{Reason: reason} }
@@ -108,11 +107,12 @@ type Validator struct {
 	cfg Config
 
 	// mu guards the key set and refresh state. Loads run outside the lock.
-	mu          sync.Mutex
-	keys        jose.JSONWebKeySet
-	fetchedAt   time.Time
-	attemptedAt time.Time
-	fetching    bool
+	mu             sync.Mutex
+	keys           jose.JSONWebKeySet
+	fetchedAt      time.Time
+	attemptedAt    time.Time
+	fetching       bool
+	lastLoadFailed bool
 
 	refreshes singleflight.Group
 

@@ -34,6 +34,7 @@ const (
 	rejectMachineToken     logtojwt.RejectReason = "machine_token"
 	rejectMissingScope     logtojwt.RejectReason = "missing_scope"
 	rejectJWKSUnavailable  logtojwt.RejectReason = "jwks_unavailable"
+	rejectJWKSWaitEnded    logtojwt.RejectReason = "jwks_wait_interrupted"
 )
 
 var sqlstatePattern = regexp.MustCompile(`^[A-Z0-9]{5}$`)
@@ -58,8 +59,11 @@ type validator interface {
 func validationRejectReason(ctx context.Context, err error) logtojwt.RejectReason {
 	var invalidToken *logtojwt.InvalidTokenError
 	if errors.As(err, &invalidToken) && invalidToken != nil {
-		if invalidToken.KeySetLoadFailed(ctx) {
+		if invalidToken.KeySetLoadFailed() {
 			return rejectJWKSUnavailable
+		}
+		if ctxErr := ctx.Err(); invalidToken.Reason == logtojwt.RejectUnknownKey && ctxErr != nil && errors.Is(invalidToken, ctxErr) {
+			return rejectJWKSWaitEnded
 		}
 		switch invalidToken.Reason {
 		case logtojwt.RejectMalformed, logtojwt.RejectTokenType, logtojwt.RejectUnknownKey, logtojwt.RejectSignature, logtojwt.RejectClaims:
