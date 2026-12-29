@@ -71,6 +71,104 @@ func TestManifestCheckpointAndRevocationAgree(t *testing.T) {
 	}
 }
 
+func TestManifestReconcilesSavedRevocationOfPreviousVersion(t *testing.T) {
+	const previous, running, next = "0.9.0", "1.1.0", "1.2.0"
+	writeFailure := errors.New("could not write agent.json")
+	for _, tc := range []struct {
+		name           string
+		target         string
+		revoked        []string
+		wantErr        error
+		wantSequence   uint64
+		wantRevocation bool
+	}{
+		{name: "lifted", target: previous, wantSequence: 2},
+		{name: "still revoked", target: next, revoked: []string{"v0.9.0"}, wantSequence: 2, wantRevocation: true},
+		{name: "superseded", target: previous, wantErr: ErrSuperseded, wantSequence: 2, wantRevocation: true},
+		{name: "write failed", target: previous, wantErr: writeFailure, wantSequence: 1, wantRevocation: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := newRelease(t, nil)
+			latest := newRelease(t, func(m *Manifest, _ *[]byte) {
+				m.Sequence = 2
+				m.RevokedVersions = tc.revoked
+				m.Releases[0].Version = tc.target
+			})
+			u, _, _ := newUpdater(t, original, previous, &atomic.Bool{}, original.pub, latest.pub)
+			if err := update(u, running, true); err != nil {
+				t.Fatal(err)
+			}
+			if installed, err := u.TryInstall(); !installed || err != nil {
+				t.Fatalf("install recovery: %t, %v", installed, err)
+			}
+			st := u.opts.Store
+			wantRecord := store.RunningRevocation{Version: previous, TargetVersion: running}
+			if a := loadAgent(t, st); a.RunningRevocation == nil || *a.RunningRevocation != wantRecord {
+				t.Fatalf("saved revocation before restart: %+v", a.RunningRevocation)
+			}
+
+			opts := u.opts
+			opts.Running = running
+			opts.ManifestURL = latest.srv.URL + "/manifest.json"
+			opts.HTTP = latest.srv.Client()
+			u, err := New(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantErr == ErrSuperseded {
+				gate := newGateTransport(t, opts.HTTP.Transport)
+				gate.path = "/manifest.json"
+				u.opts.HTTP = &http.Client{Transport: gate}
+				done, _ := startUpdateWorker(t, u, &ownsandv1.UpdateAgentCommand{TargetVersion: tc.target}, u.NextOrder())
+				gate.awaitStartedOrEnd(t, done)
+				if err := u.WithdrawOrdered(u.NextOrder()); err != nil {
+					t.Fatalf("newer withdrawal: %v", err)
+				}
+				gate.open()
+				err = awaitDone(t, done)
+			} else {
+				if tc.wantErr == writeFailure {
+					t.Cleanup(st.SetAgentWriteHookForTest(func([]byte) error { return writeFailure }))
+				}
+				err = update(u, tc.target, false)
+			}
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("update: got %v, want %v", err, tc.wantErr)
+			}
+			if tc.wantErr != nil && latest.artifactRequests.Load() != 0 {
+				t.Fatal("update fetched an artifact after failing to accept the manifest")
+			}
+			a := loadAgent(t, st)
+			if a.ReleaseManifest == nil || a.ReleaseManifest.Sequence != tc.wantSequence {
+				t.Fatalf("checkpoint after update: %+v, want sequence %d", a.ReleaseManifest, tc.wantSequence)
+			}
+			if tc.wantRevocation {
+				if a.RunningRevocation == nil || *a.RunningRevocation != wantRecord {
+					t.Fatalf("saved revocation: %+v, want %+v", a.RunningRevocation, wantRecord)
+				}
+				return
+			}
+			if a.RunningRevocation != nil {
+				t.Errorf("saved revocation after it was lifted: %+v", a.RunningRevocation)
+			}
+			if installed, err := u.TryInstall(); !installed || err != nil {
+				t.Fatalf("install previously revoked version: %t, %v", installed, err)
+			}
+			opts.Running = previous
+			restarted, err := New(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireUpdateState(t, restarted, ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE, "")
+			release, err := restarted.BeginCreate()
+			if err != nil {
+				t.Fatalf("create after restarting on the previously revoked version: %v", err)
+			}
+			release()
+		})
+	}
+}
+
 // A command that a newer command superseded while it downloaded the manifest
 // still advances the checkpoint, but it cannot save a running-version decision
 // or close the create gate that the newer command left open.
