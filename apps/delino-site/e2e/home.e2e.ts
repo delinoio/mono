@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { rejects, throws } from "node:assert/strict";
+import { deepEqual, rejects, throws } from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect } from "e2e";
@@ -28,6 +28,45 @@ describe("home", () => {
     // The Rspress home hero renders its name as text, not as a heading, so
     // the logo image is the stable hero landmark.
     await expect(screen.getByRole("image", "Delino logo")).toBeVisible();
+  });
+
+  test("serves the Logto branding aliases as image assets", async ({
+    app,
+    browser,
+  }) => {
+    await app.open("/");
+
+    const responses = await browser.evaluate(async () =>
+      Promise.all(
+        ["/logo.png", "/favicon.ico"].map(async (path) => {
+          const response = await fetch(path);
+          const body = await response.arrayBuffer();
+          return {
+            path,
+            status: response.status,
+            contentType: response.headers.get("content-type"),
+            bodyBytes: body.byteLength,
+          };
+        }),
+      ),
+    );
+    deepEqual(
+      responses.map(({ path, status }) => [path, status]),
+      [
+        ["/logo.png", 200],
+        ["/favicon.ico", 200],
+      ],
+    );
+    const logo = responses.find(({ path }) => path === "/logo.png");
+    if (!logo?.contentType?.startsWith("image/")) {
+      throw new Error(
+        `/logo.png must have an image content type, got ${logo?.contentType}`,
+      );
+    }
+    const favicon = responses.find(({ path }) => path === "/favicon.ico");
+    if (!favicon || favicon.bodyBytes < 22) {
+      throw new Error("/favicon.ico must serve a nonempty ICO image");
+    }
   });
 
   test("links the hero actions to Lino and developer pages", async ({
