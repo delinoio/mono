@@ -371,6 +371,45 @@ func TestRunAction(t *testing.T) {
 	}
 }
 
+func TestRunActionInputFieldNames(t *testing.T) {
+	const action = "test.read"
+	for _, pair := range [][2]string{{"Label", "label"}, {"Size", "ſize"}} {
+		t.Run(pair[0]+"/"+pair[1], func(t *testing.T) {
+			gateway := &fakeGateway{answers: map[string]func(object) (any, error){}}
+			server := &Server{cfg: Config{Caller: gateway, Level: Read}}
+			_, _, err := server.runAction(t.Context(), nil, runInput{
+				Action: action,
+				Input:  object{pair[0]: "first", pair[1]: "second"},
+			})
+			if err == nil || !strings.Contains(err.Error(), `"`+pair[0]+`"`) || !strings.Contains(err.Error(), `"`+pair[1]+`"`) {
+				t.Errorf("expected an error naming both fields, got %v", err)
+			}
+			if len(gateway.calls) != 0 {
+				t.Errorf("gateway calls after invalid input: %q", gateway.calls)
+			}
+		})
+	}
+
+	t.Run("single spelling and nested keys", func(t *testing.T) {
+		gateway := &fakeGateway{answers: map[string]func(object) (any, error){}}
+		gateway.set("action.describe", actionInfo{Name: action, ReadOnly: true, Available: true})
+		gateway.set(action, object{})
+		server := &Server{cfg: Config{Caller: gateway, Level: Read}}
+		input := object{"lAbEl": "value", "Nested": object{"Key": "first", "key": "second"}}
+		_, result, err := server.runAction(t.Context(), nil, runInput{Action: action, Input: input})
+		if err != nil || result.Status != statusDone {
+			t.Fatalf("runAction returned %+v, %v", result, err)
+		}
+		want, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if calls := gateway.called(action); !slices.Equal(calls, []string{string(want)}) {
+			t.Errorf("gateway inputs %q, want [%s]", calls, want)
+		}
+	})
+}
+
 func TestApplyConfig(t *testing.T) {
 	f := start(t, Configure, nil, "", nil)
 	f.g.answers["config.preview"] = func(in object) (any, error) {

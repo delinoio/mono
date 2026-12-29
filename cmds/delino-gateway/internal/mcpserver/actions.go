@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -188,6 +190,14 @@ func secretInput(input map[string]any, fields []string) string {
 
 func (s *Server) runAction(ctx context.Context, req *mcp.CallToolRequest, in runInput) (*mcp.CallToolResult, gated[actionResult], error) {
 	var out gated[actionResult]
+	fields := slices.Sorted(maps.Keys(in.Input))
+	for i, field := range fields {
+		for _, other := range fields[:i] {
+			if strings.EqualFold(field, other) {
+				return nil, out, fmt.Errorf("input fields %q and %q match ignoring case", other, field)
+			}
+		}
+	}
 	if in.Input == nil {
 		in.Input = map[string]any{}
 	}
