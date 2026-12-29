@@ -1071,6 +1071,7 @@ func TestRunGitDisablesFsmonitor(t *testing.T) {
 	t.Parallel()
 	dir := newRepo(t, nil, nil, "")
 	git(t, dir, "config", "--local", "core.fsmonitor", "true")
+	git(t, dir, "config", "--local", "core.useBuiltinFSMonitor", "true")
 	opened, err := os.Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -1078,12 +1079,18 @@ func TestRunGitDisablesFsmonitor(t *testing.T) {
 	defer opened.Close()
 
 	// Query the effective setting without running a command that uses the monitor.
-	out, err := runGit(t.Context(), opened, dir, "config", "--type=bool", "--get", "core.fsmonitor")
-	if err != nil || strings.TrimSpace(string(out)) != "false" {
-		t.Fatalf("effective core.fsmonitor = %q, %v, want false", out, err)
+	out, err := runGit(t.Context(), opened, dir, "config", "--null", "--get", "core.fsmonitor")
+	if err != nil || string(out) != "\x00" {
+		t.Fatalf("effective core.fsmonitor = %q, %v, want an empty value", out, err)
 	}
-	if got := git(t, dir, "config", "--local", "--get", "core.fsmonitor"); strings.TrimSpace(got) != "true" {
-		t.Fatalf("stored core.fsmonitor = %q, want true", got)
+	out, err = runGit(t.Context(), opened, dir, "config", "--type=bool", "--get", "core.useBuiltinFSMonitor")
+	if err != nil || strings.TrimSpace(string(out)) != "false" {
+		t.Fatalf("effective core.useBuiltinFSMonitor = %q, %v, want false", out, err)
+	}
+	for _, key := range []string{"core.fsmonitor", "core.useBuiltinFSMonitor"} {
+		if got := git(t, dir, "config", "--local", "--get", key); strings.TrimSpace(got) != "true" {
+			t.Fatalf("stored %s = %q, want true", key, got)
+		}
 	}
 }
 
