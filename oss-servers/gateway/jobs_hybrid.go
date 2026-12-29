@@ -3,7 +3,9 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"reflect"
 	"time"
 
@@ -50,16 +52,28 @@ func applyPolicy(s *state, rev hybrid.Revision, now time.Time) error {
 			}
 			// The customer, not Cloud, determines which endpoints may receive
 			// local credentials. Cloud selects routes within this registry.
+			if len(cfg.Providers) == 0 && len(sp.Config.Providers) == 0 {
+				cfg.Providers = sp.Config.Providers
+			}
 			if !reflect.DeepEqual(cfg.Providers, sp.Config.Providers) {
 				return errInvalid
 			}
+			// Compare the stored representation. JSON omits empty optional
+			// collections and keeps the distinction between null and empty access lists.
+			before, err := json.Marshal(sp.Config)
+			if err != nil {
+				return err
+			}
+			after, err := json.Marshal(cfg)
+			if err != nil {
+				return err
+			}
+			if bytes.Equal(before, after) {
+				delete(changes, ws)
+			}
 		}
 		for ws, cfg := range changes {
-			sp := s.Spaces[ws]
-			if reflect.DeepEqual(sp.Config, *cfg) {
-				continue
-			}
-			s.commitSettings(ws, sp.Config, *cfg)
+			s.commitSettings(ws, s.Spaces[ws].Config, *cfg)
 		}
 		return nil
 	})
