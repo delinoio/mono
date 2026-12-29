@@ -112,6 +112,13 @@ func TestStartFailureSandboxStatusOverHTTP2(t *testing.T) {
 						case canceled <- struct{}{}:
 						default:
 						}
+						// A stalled endpoint sends no answer, so the deadline of the
+						// client ends the lookup after the whole remaining startup
+						// time. The request timeout has millisecond resolution, so
+						// this context can end just before that deadline. An answer
+						// then would leave less than a millisecond, which the frozen
+						// service clock of the test never uses up.
+						<-release
 						return nil, ctx.Err()
 					}
 					if tc.failureCause == "sandbox_not_found" {
