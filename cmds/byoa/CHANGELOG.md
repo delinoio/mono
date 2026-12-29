@@ -1,5 +1,17 @@
 # byoa
 
+## 0.2.6
+
+### Patch Changes
+
+- fb6e9fd: Codex approvals show the full command or the input being sent to an existing terminal. Pipelines and multiline scripts stay visible even when Codex supplies a shorter description.
+- 8185e7b: A run that asks for permission with OpenCode 1 now keeps the rules of your `OPENCODE_PERMISSION` value and adds the rules of `byoa`, which have priority. Before, `byoa` replaced your value. A value that is not a valid permission configuration now fails the run.
+- a1aa33c: `byoa run` no longer answers the first permission request with a line that you typed before the question.
+- 22edd25: The log events for the start and the end of an agent process now carry the version of the agent. The `version` value is empty when the version is unknown.
+- b4e6741: `byoa` now ignores a program in the current directory and continues to search the rest of `PATH`. Before, a relative or empty `PATH` entry with such a program hid all later entries, so `byoa` could report an installed agent as not installed or select another copy.
+- e0446af: Show tool inputs, notebook cell changes, and replace-all behavior in Claude Code permission requests. List the rules and directories that an always-allow choice grants for the run. Omit the choice when Claude Code suppresses it or the full label cannot fit.
+- fcd8d69: Read the current OpenCode version before starting each asking process so a launcher that switches versions gets the correct permission rules. Reject versions that cannot be identified or configured to ask.
+
 ## 0.2.5
 
 ### Patch Changes

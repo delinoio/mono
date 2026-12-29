@@ -1,5 +1,26 @@
 # delino-cli
 
+## 0.1.7
+
+### Patch Changes
+
+- 1fc9b9e: Exit with status 1 and report `short write` when standard output takes fewer bytes of a one-time secret than given without an error, in text mode.
+- 1fc9b9e: List every action that OwnSand rejects while an organization is suspended in the `billing status` note, instead of only exec and file operations.
+- f2dc2ed: Keep the sign-in and report an incomplete logout when `delino logout` cannot read the OS keychain or the credential file, and report an unconfirmed revocation only after a revocation request was sent.
+- c612230: Show each request once in `delino sandrun request list` when a request ends while the pages are read.
+- 90fa76d: Exit with status 0 when `delino sandrun mcp` abandons the only pending response because the client closed standard input and stopped reading standard output.
+- 90fa76d: Keep `delino sandrun mcp` responses whole when the client closes standard input and then reads standard output slowly. The server no longer cuts off a response that the client is still reading.
+- 4f26ffc: Measure each lone Hangul vowel or trailing jamo as one cell in the text tables of `delino ownsand`, so the columns after such a cell stay aligned.
+- 9eb67e6: Align `delino ownsand` text tables when a cell holds an emoji such as ▶️ that needs the emoji presentation selector to be drawn two cells wide.
+- a9896d5: `delino ownsand sandbox exec` now says on standard error that it is waiting when the sandbox is paused, and how to resume it.
+- 9eb67e6: Show the real defaults of the global flags in `delino ownsand` subcommand help, also when the flags are passed before the command.
+- a9896d5: `delino ownsand` now reports a rejected `--api-url` or `OWNSAND_API_URL` origin as a usage error even when you are not signed in.
+- 74d5d4d: Measure each lone Hangul vowel or trailing jamo as one cell in the text tables of `delino sandrun`, so the columns after such a cell stay aligned.
+- 1a5475c: A SandRun download of a Linux or macOS guest path that the guest user cannot look up, for example below a directory without search permission, now reports the permission failure instead of saying that the path does not exist.
+- 1e952f4: Remove guest Git configuration and hooks from SandRun downloads while preserving commit history and working files.
+- 1a5475c: A SandRun sync no longer treats a Linux or macOS guest file that it cannot look up as absent: it keeps the record of a file from an earlier failed sync, and fails before it would overwrite such a file with unrecorded content.
+- 9b15474: Sync no longer fails when a symbolic link to a nested Git repository or linked worktree replaces a tracked directory. It deletes the old files in the sandbox and syncs the link.
+
 ## 0.1.6
 
 ### Patch Changes

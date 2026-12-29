@@ -1,5 +1,81 @@
 # @apps/gateway
 
+## 0.4.7
+
+### Patch Changes
+
+- 9387c00: Prefill the Advanced Usage query with the displayed report's date range and provider so operators can refine its filters.
+- fd50dda: Label the routes of the Gateway alias form in the order the gateway tries them, and show the Priority and Key priority settings that decide that order, so that Edit no longer marks a different route as primary than the route chain does.
+- 49d605f: When a Gateway alias route switches to an account pool, hide validation messages for its provider-only fields so the form can report the current issue with the route.
+- 08f490e: Ask for confirmation in the Gateway alias form before binding an alias under the name of another existing alias, because that replaces the other alias.
+- 301420b: Reword the Korean placeholder for the workspace default policy, the Korean queue time limit label and the Korean Gateway description in Delino Console, and capitalize the French team count in the Gateway console.
+- f2da867: State and check the length of a new password as 12 to 1024 bytes in the console's invitation and password recovery forms, so that they accept every password that the Gateway accepts.
+- a502e64: Keep the provider and upstream model ID read-only when you edit a catalog model, and say that the form changes that model. Before, a changed ID added a second model without the context length that the form showed.
+- 7867c74: Show the saved retirement date when you edit a model, so that you can review or clear it.
+- 335da64: Offer request-specific settlement in Requests and Usage only when the gateway can reconcile the request.
+- aea1965: Refresh opened Budget alerts and Audit log tabs when Gateway Health data refreshes. Keep the current rows and the audit filter while loading, and show failures on the affected tab.
+- ab4da7f: Cancel a pending model comparison in the Gateway console when the operator leaves Models, so that its result no longer opens over another page.
+- b89ff73: Update model sync status as each provider responds, and distinguish lookup errors, failed syncs, and providers that have never synced.
+- c937aea: Show when Gateway Cloud is refreshing the installation list. Keep the last successful update time until the list arrives, and mark retained results stale when the refresh fails.
+- 1737f70: Keep a stored alias route feature that contains a comma when an edit leaves the Features field untouched, instead of splitting it into two features.
+- e98ad1a: Keep the selected workspace when a Gateway page reloads, and ask for a selection instead of switching workspaces when the selected one is no longer available.
+- 122f2e7: Keep Delino Gateway and any open form visible during a temporary management failure. Show the request ID and ask the user to check the current state before retrying.
+- 0e0ce20: Name the provider in the accessible names of the comparison checkbox, Edit and Inspect controls of each model on Models, so that the same model ID on two providers can be told apart.
+- 0df4b6f: Remove a selected model from the Models comparison when a catalog refresh no longer lists it, so the comparison does not fail on a model that no longer exists.
+- 82f4439: Count only the usable provider keys in the Overview setup checklist, so a key whose last verification failed no longer completes the Provider keys step.
+- f7bd1f5: Show a loading state on Overview while a setup or health request is pending, instead of reporting incomplete setup or no probe data.
+- 2b8f26d: Count configured workspace policies toward Gateway Overview setup readiness.
+- 347a575: Run each Gateway Overview setup check once per refresh and show loading until its latest result arrives.
+- 019a110: Keep the known setup status on Overview when a request fails, and show that the status was not refreshed or is unknown instead of reporting incomplete setup.
+- 7867c74: Leave past retirement dates out of the upcoming retirements count, warning and list on Models.
+- 6995b93: Clear the charge authorization in the Gateway Playground when the operator changes the model aliases, so that each new set of calls needs its own consent.
+- 694cf16: Keep the edits of the guided and advanced JSON policy editors when you switch modes, and apply both in Replace policy.
+- d1ca707: Show field-specific guidance for invalid policy JSON and reject empty entries in comma-separated model and provider lists before saving.
+- 694cf16: Show the text of the selected language for invalid JSON in Replace policy, not the English message of the browser.
+- e5db1ce: Show virtual key list failures on Policies, mark retained choices as potentially stale, and let users retry the list while keeping the policy visible.
+- 21c7c3f: Clear the "Replace the selected policy" confirmation of the Gateway policy form when the target key changes, so that a different policy needs its own confirmation.
+- a0a3543: Keep guard rule patterns out of the result dialogs of Look up by ID and Replace policy.
+- ab4456a: Reject unsafe numbers in Advanced JSON policy limits, including budget windows, before saving.
+- be9a91b: Clear earlier preset matches and their setup buttons after a failed search. Update the visible search error when the console language changes, keeping the original request ID without repeating the search.
+- 0e0ce20: Limit Models and Provider keys to a provider that is named `all` when the provider filter selects it, instead of showing every provider.
+- 7867c74: Reload the open Upcoming retirements list when Models refreshes.
+- f777c73: Read the policy of the selected virtual key again when Policies refreshes, so that the effective policy shows its current limits.
+- 3de8a85: Keep the request trace and its actions in sync with the filtered request log, and offer to reset filters when no requests match.
+- d59f073: Keep a request that you select in the Requests log while the list is still settling.
+- 881232a: Reset the Models filter to All providers when the selected provider leaves the catalog, and refresh Upcoming retirements without the removed provider filter.
+- fcad646: Show the end time of each session on the My sessions tab of the Access page.
+- a00a9ce: Clear Gateway shadow comparison results when the date range changes, including results from comparisons that finish after an edit.
+- 019a110: Show the token cap and the request cap separately, with their units, in the effective limits on Policies.
+- 75eb004: Show a blocking daily, weekly or monthly budget in the Budget tile of the Effective limits on Policies, instead of reporting an unlimited budget while a calendar cap applies.
+- 12d16f2: Show exact cache and tier price changes in Models reviews, including small rates that previously looked unchanged after rounding.
+- b148f9e: Remove the earlier routing decision from the Gateway simulator when its key, alias or input changes, or when a new submission is rejected, so that it never appears beside inputs it does not belong to.
+- e98ad1a: Show one navigation button for Gateway in the Console on compact screens, so that Escape returns focus to it.
+- b824595: Hide the earlier shadow comparison when a new comparison fails, for example after an invalid date range.
+- b824595: Move between page tabs with the arrow, Home and End keys, and leave the tab list with the Tab key.
+- 8483053: Keep the From and Until date fields on Usage apart on a desktop viewport, so that each date picker stays clickable.
+- b79918a: Validate incomplete or reversed Gateway Usage dates before loading the report. Apply corrected filters with Enter and clear either time bound by emptying its field.
+- 7d3fc61: Label missing Gateway Usage breakdown values before and after applying filters, and keep their totals separate from recorded values such as a customer named `unknown`.
+- 5b0b9c5: Keep Gateway Usage totals and records in sync when refreshing a filtered report. Mark unapplied filter edits and retry the submitted query on refresh after a failure.
+- e98ad1a: Name the team of each workspace in the workspace picker when names repeat, and in the Workspaces list on Access.
+- 5b25099: Keep the loading state of Budget alerts and Audit log until their own load settles.
+- 0fe1b95: Keep the Gateway operation dialog open while a change is pending so users can see the outcome and copy one-time tokens.
+- 5b25099: Keep the applied usage filter on the Records tab after a page refresh.
+- 5b25099: Show failed Budget alerts, Audit log and Provider presets loads as errors, not as empty results.
+- e8a98d8: Show ephemeral key issuance, limit changes and rotation actions in the virtual key inspector only while the selected key is an active primary key.
+- 60639a7: Keep Virtual keys and Overview in sync with key expiry, revoked versions and unavailable parent keys. Keep previous versions active and revocable during their rotation grace period.
+- Updated dependencies [97e732f]
+- Updated dependencies [e01e178]
+- Updated dependencies [74a9514]
+- Updated dependencies [ae92256]
+- Updated dependencies [f61d39e]
+- Updated dependencies [273cbba]
+- Updated dependencies [4d1c0fb]
+- Updated dependencies [84d497c]
+- Updated dependencies [4d81a5c]
+- Updated dependencies [ce14318]
+  - delino-ui@0.0.7
+  - delino-i18n@0.1.8
+
 ## 0.4.6
 
 ### Patch Changes

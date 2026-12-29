@@ -1,5 +1,58 @@
 # @apps/accounts
 
+## 0.2.12
+
+### Patch Changes
+
+- 61fb5a5: Keep supplementary Unicode characters whole in the avatar initials of the profile and the billing account members.
+- 60aea67: Open hosted subscription checkout in supported browsers that lack `URL.parse`.
+- 6218d56: Clear automatic top-up and new billing account name errors as soon as the values become valid.
+- 22e5a39: Show the "Account ID copied." toast only after the clipboard write succeeds.
+- cc4594f: Explain on the Danger zone page that team ownership blocks account deletion, instead of showing every check as ready.
+- 092c912: Discard an unsaved appearance preview when you leave the Preferences page, so the saved appearance shows again on other pages and after a reload.
+- f752d2f: Show instructions for sessions and connected accounts, instead of the security instructions, on those pages when account details cannot be loaded.
+- 3200ec4: Move the keyboard focus to the billing account heading after the account loads.
+- 0b2d8fb: Show which email address was submitted when an invitation send cannot be confirmed, so the user can identify the pending invitation to revoke even after editing the draft.
+- f871656: Keep the confirmed profile and preference values on screen when the read after a successful save fails.
+- 8c5dcb7: Show the user ID for roster members whose names differ only by whitespace, so their removal confirmations are distinguishable.
+- dab7506: Name the browser of a mobile session on the sessions page. Chrome, Edge, Firefox, Opera and Samsung Internet sessions no longer appear as Safari.
+- cc4594f: Give the linked organizations preview list on the billing account Overview page an accessible name.
+- 3200ec4: Show the selected item of the phone navigation strip after a page load or a deep link.
+- 00772c5: Keyboard focus on the profile page no longer stops on the invisible file input next to Upload photo.
+- 9afed86: Keep preference changes made while a save is pending instead of discarding them when the save succeeds.
+- f04ee49: Keep profile edits made while a save is pending instead of discarding them when the save succeeds.
+- 63aa386: Refresh the billing Overview's linked organization preview when returning from a newer full list, so unlinked organizations disappear and reactivated organizations show as Active.
+- 3200ec4: Read the billing account list again when the switcher is reopened after 30 seconds, so renamed accounts show their new names.
+- 5524ccd: A top-up retry no longer starts a second charge when it reaches Accounts after the replay window. **Retry top-up** now only returns the outcome of the first request, and says so when there is nothing left to retry. Use **Make another top-up** to buy credits again.
+- 6218d56: Find billing accounts whose accented names are typed with a different Unicode spelling.
+- 748af22: Show the security alert label once on the Preferences page, so it no longer overlaps the description and the disabled switch aligns with the other switches.
+- 84a40b8: Name the sidebar navigation landmark "Account sections" outside a loaded billing account instead of "Billing account sections".
+- cc4594f: Mark the current billing account in the account switcher, and show the account ID for accounts that share a name in the switcher and the billing account list.
+- 00772c5: Visible profile validation errors now change language together with the rest of the page.
+- 748af22: Wrap a long billing account name in the billing account breadcrumb instead of scrolling the page horizontally.
+- 748af22: Keep a long billing account name and its Open link inside the deletion checklist on the Danger zone page.
+- 2d4127a: Wrap linked organization status badges so the full localized suspension reason stays visible on narrow screens.
+- ff7b541: Keep keyboard focus in the billing account switcher when loading finishes, so you can select an account without reopening the menu.
+- 4f1de35: Let organization owners connect a billing account for CI jobs, workflow steps, hosted inference and SandFlow run history storage. Show the quantities in usage and ledger entries.
+- Updated dependencies [5524ccd]
+- Updated dependencies [97e732f]
+- Updated dependencies [e01e178]
+- Updated dependencies [02ed7ee]
+- Updated dependencies [3ba80e8]
+- Updated dependencies [74a9514]
+- Updated dependencies [ae92256]
+- Updated dependencies [f61d39e]
+- Updated dependencies [273cbba]
+- Updated dependencies [4d1c0fb]
+- Updated dependencies [84d497c]
+- Updated dependencies [4d81a5c]
+- Updated dependencies [ce14318]
+- Updated dependencies [4f1de35]
+  - @delino/accounts-protos@0.0.5
+  - delino-ui@0.0.7
+  - delino-i18n@0.1.8
+  - delino-auth@0.0.5
+
 ## 0.2.11
 
 ### Patch Changes

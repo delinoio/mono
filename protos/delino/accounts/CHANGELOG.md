@@ -1,5 +1,12 @@
 # @delino/accounts-protos
 
+## 0.0.5
+
+### Patch Changes
+
+- 5524ccd: A top-up retry no longer starts a second charge when it reaches Accounts after the replay window. **Retry top-up** now only returns the outcome of the first request, and says so when there is nothing left to retry. Use **Make another top-up** to buy credits again.
+- 4f1de35: Let organization owners connect a billing account for CI jobs, workflow steps, hosted inference and SandFlow run history storage. Show the quantities in usage and ledger entries.
+
 ## 0.0.4
 
 ### Patch Changes

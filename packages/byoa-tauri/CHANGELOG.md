@@ -1,5 +1,12 @@
 # @delino/byoa-tauri
 
+## 0.1.5
+
+### Patch Changes
+
+- 02d1859: A message that is still being sent when you call `close()` now fails with the reason `Closed` instead of `UnexpectedExit`.
+- @delino/byoa-protocol@0.1.5
+
 ## 0.1.4
 
 ### Patch Changes

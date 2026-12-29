@@ -1,5 +1,26 @@
 # ownsand-agent
 
+## 0.4.3
+
+### Patch Changes
+
+- eceefff: A restarted Linux or macOS guest helper now finds a renamed upload destination whose path has `..` after a symbolic link to another file system. Before, it dropped the upload record and left the temporary file and its reservation behind.
+- 2e10e4f: Return `aborted` for a create that the maximum lifetime ends while the sandbox is still starting, instead of a reply without an error.
+- 76a642f: Bound the gateway DNS work of each sandbox in the userspace network stack on macOS and Windows: limit the UDP queries in flight and the TCP connections, end a TCP connection 30 seconds after its admission, and end each host resolver lookup after 5 seconds.
+- e0c1f94: Set the guest clock after a snapshot of a running sandbox, so the guest clock no longer falls behind the host clock by the duration of the capture.
+- eeecc28: On Linux, flush the saved-state directory after removing the completion marker, before a restored guest can run. A host crash or power loss can no longer bring the marker back and restore old memory against a changed disk.
+- d268750: On Linux hosts, a sandbox no longer receives the network link of a deleted paused sandbox while its tap device still exists after a failed removal.
+- c495e95: Resuming a memory-state-paused sandbox of the `process` test runtime after an agent restart now keeps a recorded socket directory that the sandbox does not own, and logs a warning, instead of deleting it with its contents.
+- e40cff1: Record a lost sandbox as `DELETED` with its idle or maximum TTL end reason when saving its end failed and the deadline passed before the retry. Before, it stayed `FAILED` with `LOST_ON_DEVICE`.
+- f87d160: Reject a macOS disk of the requested size whose primary partition table header declares another usable range or backup location, instead of rewriting the table.
+- b6fb495: `ownsand-agent reset` now names the configured state directory in its confirmation when that directory does not exist and its path crosses a symbolic link.
+- 1ac5452: Limit Linux IPv4 forwarding enabled by the agent to sandbox traffic, existing forwarded interfaces and traffic switched within each bridge. Restore the host's earlier settings after the last sandbox detaches or during host cleanup. Forwarding enabled by earlier agent versions without an ownership marker is treated as host-owned until it is reset or the host reboots.
+- 0212b62: Send the exec start request again after a guest stream fails, until the guest shows the exec, so a stream that fails before delivery no longer ends the exec with `not_found`. The guest helper records each started exec on disk, so a replacement helper never starts the same exec again.
+- 192ffb6: A file write now treats two spellings of one `write_id` that differ only in hex case as the same write. A retry or a later chunk in the other case continues the write instead of failing with `not_found` or creating a second staging file.
+- 51bca2c: Check available disk space before packing a snapshot export and report local disk or quota exhaustion as `RESOURCE_EXHAUSTED`.
+- 3a99987: On macOS, `ownsand-guest` reports `permission_denied` when a write workspace has an ACL. Recovery retires affected records without removing entries from the rejected workspace and retries when ACL inspection itself fails.
+- de0ec48: Uploads on a Linux or macOS guest now succeed when an earlier helper left a private write workspace without owner access, for example after it started under `umask 0200`. The helper restores mode `0700` on its own owner-only workspace and keeps rejecting every other entry without a change.
+
 ## 0.4.2
 
 ### Patch Changes

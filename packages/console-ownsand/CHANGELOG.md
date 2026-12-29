@@ -1,5 +1,63 @@
 # @apps/ownsand
 
+## 0.3.8
+
+### Patch Changes
+
+- 11f7b6d: Clear a field error in the Create a sandbox dialog as soon as the corrected value satisfies the field's rules, without another submission.
+- 97e732f: Close the mobile navigation menu when you use browser Back or Forward, so that you can see and use the restored page.
+- e01e178: Keep the Console session and the open workspace when the translation of OwnSand, SandRun, SandCrew or Gateway Cloud fails to load. The product keeps its current language and shows a message with a retry action.
+- 1ecd5e5: Add no browser history entry when you select the page that SandRun or OwnSand already shows, so one press of Back returns to the previous page.
+- 02ed7ee: Reject an API or sign-in origin setting that has a control character in its authority, as the SandRun console already does. Before, a trailing control character could hide an empty port.
+- ae92256: Reject number field text with misplaced digit group separators, such as "1,2,3" or "12,5" in English, instead of reading it as 123 or 125. The field keeps the text and shows its error.
+- 85454a4: When the Create a sandbox dialog rejects a submission, move the focus to the first invalid field and scroll the dialog to it, so the error is visible on small screens.
+- f61d39e: Keep the language that you chose last. A product translation that finishes loading late no longer overwrites a newer language choice that you made in another tab.
+- ce621f0: The Create a sandbox dialog no longer rounds a fractional idle or maximum TTL. It keeps the typed value and asks for a whole number of minutes or hours when you submit.
+- 84d497c: Keep the mobile navigation menu closed after you widen the window to the desktop layout and return to the compact width. Before, the menu opened again and took focus.
+- 4d81a5c: Keep an integer draft that is too large to parse when no-break spaces separate its digit groups, so forms show their range error instead of using the previous value.
+- 0c3b161: Move the focus to the pinned version field when a save of the agent version policy has no version.
+- 0c3b161: Show the saved agent version policy, not an unsaved draft, when the caller loses permission to change it.
+- ac9bb15: Keep the organization Create API key dialog closed when a scope change brings you back to the organization scope, until you select Create API key again.
+- ac9bb15: Show the key ID for API keys whose names differ only by interior whitespace, so that you can tell their rows and Revoke buttons apart.
+- 17e67cb: Show the account ID next to billing accounts in the link dialog when their names look the same, also when they differ only in repeated spaces.
+- 07ac18c: Keep the billing association unknown and offer no link action when the billing status response has no billing data, instead of showing that no billing account is linked.
+- f08bdeb: Keep the unsaved agent version policy of the OwnSand console when you open another settings section and return.
+- f08bdeb: Bring the OwnSand billing section into view and focus it when you follow a billing link, including on small phone screens.
+- f08bdeb: Move the keyboard focus to the OwnSand Settings heading when browser Back or Forward closes a settings dialog.
+- 50c44e1: Select No network in the Create sandbox dialog for a Windows source and explain why, instead of sending Outbound access that the scheduler rejects.
+- a3d97a8: Disable Create in the sandbox dialog until the source picker has loaded, so that a quick click no longer creates a sandbox from the default Linux image without showing the source.
+- c5b3c92: Hide the billing phase badge when a terminal status error follows a loaded billing status.
+- b290ba2: Returning to the sandbox list now restores its search text and filters.
+- 921956e: OwnSand suspends an organization immediately when it removes another billing link less than 30 days after the last removal. The first unlink still gives a paying organization 72 hours to link a paying account, and an ownership transfer follows the same rule.
+- 3b50391: Show the vCPUs, memory, disk and network that restore a memory snapshot in the Create a sandbox dialog, and warn when the form settings would boot the snapshot cold without its memory state.
+- b290ba2: The sandbox list now says that a search is partial while not every sandbox is loaded, instead of saying that no sandbox matches.
+- 8506424: Start the Create an enrollment token dialog with the 1-hour lifetime, also after a canceled dialog had another one.
+- 527176d: Show the disk size that a snapshot or template needs in the create sandbox dialog and block a smaller disk before the request.
+- c5b3c92: Read the billing status again when Try again follows a usage response for a different billing account.
+- 4ae37c3: Show the device ID for devices that share a name: in the Devices list, on the device page and in the removal confirmation.
+- de1dd0f: Show a newly taken snapshot in the Snapshots list even when the first list read was still loading, instead of keeping the older empty result until a reload.
+- 8506424: Show the invitation revoke, enrollment token revoke and changed billing account toasts in the language that is active when the request completes.
+- c5b3c92: Underline the Accounts link in the billing guidance so it is not marked by color alone.
+- ac26e4d: When no device can run a new sandbox now, the Create a sandbox dialog says that no sandbox was created, shows the reason and keeps the form editable.
+- Updated dependencies [97e732f]
+- Updated dependencies [e01e178]
+- Updated dependencies [02ed7ee]
+- Updated dependencies [3ba80e8]
+- Updated dependencies [74a9514]
+- Updated dependencies [ae92256]
+- Updated dependencies [f61d39e]
+- Updated dependencies [273cbba]
+- Updated dependencies [4d1c0fb]
+- Updated dependencies [84d497c]
+- Updated dependencies [4d81a5c]
+- Updated dependencies [ce14318]
+- Updated dependencies [ac26e4d]
+- Updated dependencies [921956e]
+  - delino-ui@0.0.7
+  - delino-i18n@0.1.8
+  - delino-auth@0.0.5
+  - @delino/ownsand-protos@0.4.3
+
 ## 0.3.7
 
 ### Patch Changes

@@ -1,5 +1,88 @@
 # @apps/gateway-cloud
 
+## 0.3.8
+
+### Patch Changes
+
+- e01e178: Keep the Console session and the open workspace when the translation of OwnSand, SandRun, SandCrew or Gateway Cloud fails to load. The product keeps its current language and shows a message with a retry action.
+- 02ed7ee: Reject an API or sign-in origin setting that has a control character in its authority, as the SandRun console already does. Before, a trailing control character could hide an empty port.
+- fa95f0b: Show the year and UTC time on each Gateway Cloud installation usage row so repeated local hours and matching hours in different years are distinguishable.
+- 0be452d: Explain the 128 UTF-8 byte limit of a Gateway installation name in the registration dialog instead of failing with a generic error.
+- 3c66f44: Show the newest known Gateway installation report in Details during loading, after a failed refresh, and when a detail response contains an older report.
+- f1a428e: Keep large Gateway installation policies publishable as loaded when editor formatting would exceed the 2 MiB limit.
+- 8205e74: Disable editing and confirmation during Hybrid policy publication. Keep the draft available for editing and retry when publication fails or the policy service is unavailable.
+- 13a6037: Reload the installation policy whenever Publish policy opens and use the loaded revision for publication. Keep a rejected draft available in the current editor.
+- c937aea: Show when Gateway Cloud is refreshing the installation list. Keep the last successful update time until the list arrives, and mark retained results stale when the refresh fails.
+- f61d39e: Keep the language that you chose last. A product translation that finishes loading late no longer overwrites a newer language choice that you made in another tab.
+- 0fe1b95: Keep the Gateway operation dialog open while a change is pending so users can see the outcome and copy one-time tokens.
+- Updated dependencies [e01e178]
+- Updated dependencies [02ed7ee]
+- Updated dependencies [3ba80e8]
+- Updated dependencies [9387c00]
+- Updated dependencies [fd50dda]
+- Updated dependencies [49d605f]
+- Updated dependencies [08f490e]
+- Updated dependencies [301420b]
+- Updated dependencies [f2da867]
+- Updated dependencies [a502e64]
+- Updated dependencies [7867c74]
+- Updated dependencies [335da64]
+- Updated dependencies [aea1965]
+- Updated dependencies [ab4da7f]
+- Updated dependencies [b89ff73]
+- Updated dependencies [c937aea]
+- Updated dependencies [1737f70]
+- Updated dependencies [e98ad1a]
+- Updated dependencies [122f2e7]
+- Updated dependencies [0e0ce20]
+- Updated dependencies [0df4b6f]
+- Updated dependencies [82f4439]
+- Updated dependencies [f7bd1f5]
+- Updated dependencies [2b8f26d]
+- Updated dependencies [347a575]
+- Updated dependencies [019a110]
+- Updated dependencies [7867c74]
+- Updated dependencies [6995b93]
+- Updated dependencies [694cf16]
+- Updated dependencies [d1ca707]
+- Updated dependencies [694cf16]
+- Updated dependencies [e5db1ce]
+- Updated dependencies [21c7c3f]
+- Updated dependencies [a0a3543]
+- Updated dependencies [ab4456a]
+- Updated dependencies [be9a91b]
+- Updated dependencies [0e0ce20]
+- Updated dependencies [7867c74]
+- Updated dependencies [f777c73]
+- Updated dependencies [3de8a85]
+- Updated dependencies [d59f073]
+- Updated dependencies [881232a]
+- Updated dependencies [fcad646]
+- Updated dependencies [a00a9ce]
+- Updated dependencies [019a110]
+- Updated dependencies [75eb004]
+- Updated dependencies [12d16f2]
+- Updated dependencies [b148f9e]
+- Updated dependencies [e98ad1a]
+- Updated dependencies [b824595]
+- Updated dependencies [b824595]
+- Updated dependencies [8483053]
+- Updated dependencies [b79918a]
+- Updated dependencies [7d3fc61]
+- Updated dependencies [5b0b9c5]
+- Updated dependencies [e98ad1a]
+- Updated dependencies [f61d39e]
+- Updated dependencies [4d1c0fb]
+- Updated dependencies [5b25099]
+- Updated dependencies [0fe1b95]
+- Updated dependencies [5b25099]
+- Updated dependencies [5b25099]
+- Updated dependencies [e8a98d8]
+- Updated dependencies [60639a7]
+  - delino-i18n@0.1.8
+  - delino-auth@0.0.5
+  - @apps/gateway@0.4.7
+
 ## 0.3.7
 
 ### Patch Changes

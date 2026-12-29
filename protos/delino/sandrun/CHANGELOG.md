@@ -1,5 +1,11 @@
 # @delino/sandrun-protos
 
+## 0.2.3
+
+### Patch Changes
+
+- 268535e: Correct the runner profile queue wait documentation to require a positive duration of at most 24 hours in whole milliseconds.
+
 ## 0.2.2
 
 ### Patch Changes

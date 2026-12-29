@@ -1,5 +1,22 @@
 # @apps/delino-site
 
+## 0.2.10
+
+### Patch Changes
+
+- 71ee2d6: Say that Lino tasks run on a device of the organization, that the Lino apps have no public download yet and that the Linux app has no computer setup.
+- a931691: State on the privacy page that Delino hosts Lino data and that your selected model vendor processes Lino turns.
+- bb8b460: Say on the home page that Delino stores what you save in Lino, reword internal terms on the privacy page, and keep the product name Delino Console in Chinese.
+- 2639702: Follow the link of a home page feature card when the click is at the center of the hovered card.
+- Updated dependencies [97e732f]
+- Updated dependencies [74a9514]
+- Updated dependencies [ae92256]
+- Updated dependencies [273cbba]
+- Updated dependencies [84d497c]
+- Updated dependencies [4d81a5c]
+- Updated dependencies [ce14318]
+  - delino-ui@0.0.7
+
 ## 0.2.9
 
 ### Patch Changes

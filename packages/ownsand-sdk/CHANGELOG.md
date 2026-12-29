@@ -1,5 +1,15 @@
 # ownsand-sdk
 
+## 0.1.7
+
+### Patch Changes
+
+- e126aa9: Keep waiting for a stable sandbox state after transient status and transport errors.
+- cf4fcfe: Errors of the TypeScript SDK no longer carry the API key or access token in `ConnectError.metadata` when a server or proxy echoes it in a response header or trailer.
+- Updated dependencies [ac26e4d]
+- Updated dependencies [921956e]
+  - @delino/ownsand-protos@0.4.3
+
 ## 0.1.6
 
 ### Patch Changes

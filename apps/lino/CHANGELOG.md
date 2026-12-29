@@ -1,5 +1,41 @@
 # @apps/lino
 
+## 0.1.11
+
+### Patch Changes
+
+- 8082fae: Build an Android App Bundle for each Lino release and support signing and uploading it to the Google Play internal testing track when enabled.
+- a632d19: Run Lino on Linux with desktop notifications and a native save dialog. Use Chat, Memories, Tasks and Briefing without setting up a computer.
+  The AppImage build now checks the licenses for the binaries of each app separately.
+- 71ee2d6: Use the product name and the polite form of address in the iPhone share sheet text in Korean, Spanish and German, and correct the computer setup text in several languages.
+- 850f54e: Explain when Lino is receiving too many requests and how to retry while keeping pending drafts.
+- 40e83a6: Restore the computer setup screen automatically when a background status check succeeds after a temporary failure.
+- 729337b: Update the Rust crate `zbus` in Lino for Linux from 6.8.0 to 6.9.0 (RUSTSEC-2026-0724).
+- c735beb: Sign in to DeliDev and Lino in your browser without a device code. The browser returns the result to the app.
+- c01ee82: Update the Rust crate `zbus` in DeliDev and Lino for Linux from 5.19.0 to 5.19.1 (RUSTSEC-2026-0724).
+- 8ceb6db: Include the WebView2 Rust bindings' MIT license in Windows packages.
+- Updated dependencies [97e732f]
+- Updated dependencies [e01e178]
+- Updated dependencies [74a9514]
+- Updated dependencies [ae92256]
+- Updated dependencies [f61d39e]
+- Updated dependencies [273cbba]
+- Updated dependencies [4d1c0fb]
+- Updated dependencies [84d497c]
+- Updated dependencies [4d81a5c]
+- Updated dependencies [369c1ae]
+- Updated dependencies [ce14318]
+- Updated dependencies [ac26e4d]
+- Updated dependencies [921956e]
+- Updated dependencies [4e149ff]
+- Updated dependencies [268535e]
+  - delino-ui@0.0.7
+  - delino-i18n@0.1.8
+  - @delino/lino-protos@0.0.2
+  - @delino/ownsand-protos@0.4.3
+  - @delino/sandcrew-protos@0.0.5
+  - @delino/sandrun-protos@0.2.3
+
 ## 0.1.10
 
 ### Patch Changes

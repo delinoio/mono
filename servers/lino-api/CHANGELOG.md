@@ -1,5 +1,13 @@
 # @servers/lino-api
 
+## 0.0.6
+
+### Patch Changes
+
+- 850f54e: Explain when Lino is receiving too many requests and how to retry while keeping pending drafts.
+- 369c1ae: Limit how quickly each signed-in user can make Lino requests and how many large uploads and downloads can run at once. The API returns a typed rate-limit error when a request exceeds a limit.
+- 917c9ee: Keep a saved link searchable by its decoded title when another part of the link has a malformed or non-UTF-8 percent escape.
+
 ## 0.0.5
 
 ### Patch Changes

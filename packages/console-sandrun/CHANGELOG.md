@@ -1,5 +1,66 @@
 # @apps/sandrun
 
+## 0.4.4
+
+### Patch Changes
+
+- 97e732f: Close the mobile navigation menu when you use browser Back or Forward, so that you can see and use the restored page.
+- e01e178: Keep the Console session and the open workspace when the translation of OwnSand, SandRun, SandCrew or Gateway Cloud fails to load. The product keeps its current language and shows a message with a retry action.
+- 1ecd5e5: Add no browser history entry when you select the page that SandRun or OwnSand already shows, so one press of Back returns to the previous page.
+- ae92256: Reject number field text with misplaced digit group separators, such as "1,2,3" or "12,5" in English, instead of reading it as 123 or 125. The field keeps the text and shows its error.
+- f61d39e: Keep the language that you chose last. A product translation that finishes loading late no longer overwrites a newer language choice that you made in another tab.
+- 84d497c: Keep the mobile navigation menu closed after you widen the window to the desktop layout and return to the compact width. Before, the menu opened again and took focus.
+- 4382c28: Keep the updated runner profile in the list when the refresh after a save fails, so the Edit dialog does not reopen with the old values.
+- 3a721e9: Remove unused SandCrew and SandRun style rules that changed the spacing of filters, actions and labels on pages of other products.
+- 02d2657: Drop a personal API key from the Active filter and show it as expired when its expiry time passes while the page is open.
+- 02d2657: Show the key ID for personal API keys whose names differ only by whitespace.
+- ce5be06: Show the calling service next to the actor in SandRun Audit events when a service acted for the user, so a delegated action no longer looks like a direct user action.
+- 1713937: Show the full target ID with a Copy button on SandRun audit events, so reading or copying it needs no hover.
+- 33bac5f: Disable destructive confirmations while the browser is offline, so a dismissed cancellation never runs when the network returns.
+- 2947150: Keep the Pause and Resume buttons of a dev session disabled while their request is pending, also after you leave the Dev sessions page and return, so that the console does not send a second request.
+- 2947150: Read the dev session and request lists again after a successful pause, resume, delete or similar write when their first read was still loading, so that Requests shows the state after the write and not the state before it.
+- 8718a62: Exclude paused sessions and sessions waiting to resume from the running request count on SandRun Overview.
+- ee5fbd8: Use the Spanish word for device pool in the SandRun overview description.
+- 3f35f45: Keep keyboard focus in the Runner profiles page after you delete a profile. Focus moves to the page heading when the deleted profile's button leaves the page.
+- 68a9fdb: Honor Integrations category links in SandRun and let users switch between All, Device pool, and GitHub.
+- 6eafd7e: Keep the Requests cancel confirmation disabled after it is reopened while the first cancellation is still in flight, so a duplicate request cannot be sent.
+- 92e7900: Restore the Requests, Runners and Runner profiles filters on browser Back.
+- ff7d111: Format and validate the SandRun per-user dev session limit in the selected language, including when the language changes while Settings stays open.
+- ddaea0c: Reset the cached Requests, Runners and Dev Sessions lists when the live Overview changes, so that opening one of them no longer shows Cancel or Delete for work that has ended.
+- a55334e: Show runner profile changes in the audit events as soon as you return to them.
+- a55334e: Show the current runner profile name in the delete confirmation after the list refreshes.
+- 9f522d8: Reject runner profile durations that are not numbers instead of creating dev sessions without a maximum lifetime, and read a decimal comma as a decimal separator in languages that use it.
+- 92e7900: Remove the duplicate runner profile name error as soon as the name changes.
+- 3ef5fae: Move to the first invalid field when a runner profile cannot be saved, so the error is visible on small screens.
+- 3ef5fae: Remove the lifetime error of a GitHub job when a new runner profile switches to a dev session.
+- ee5fbd8: Use the Brazilian Portuguese word for secret in the SandRun invitation messages.
+- ae92984: Expose the CLI & MCP quick start's expanded state and controlled content to assistive technology on the SandRun Dev sessions page.
+- ddaea0c: Show a canceled request as canceled and hide its Cancel button right after the cancellation succeeds, even when the next Requests refresh fails.
+- b738630: Reset the expiry of the SandRun create API key form to its 90-day default when the form closes.
+- ddaea0c: Show a deleted runner as deleting and hide its Delete button right after the deletion succeeds, even when the next Runners refresh fails.
+- 6a8c6ef: Refresh the runner group list and clear the selection when the server rejects a runner group change because the group no longer exists.
+- 6a8c6ef: Keep an untouched runner group picker on the installation's current group after a refresh, so Save does not overwrite another administrator's change.
+- 6a8c6ef: Name the current GitHub organization login in the Unlink confirmation after a list refresh reports a rename.
+- 2531dcd: Ask for a whole number when the warm count in a runner profile has a fraction, and show the allowed range for integers outside it.
+- Updated dependencies [97e732f]
+- Updated dependencies [e01e178]
+- Updated dependencies [02ed7ee]
+- Updated dependencies [3ba80e8]
+- Updated dependencies [74a9514]
+- Updated dependencies [ae92256]
+- Updated dependencies [f61d39e]
+- Updated dependencies [273cbba]
+- Updated dependencies [4d1c0fb]
+- Updated dependencies [84d497c]
+- Updated dependencies [4d81a5c]
+- Updated dependencies [ce14318]
+- Updated dependencies [268535e]
+  - delino-ui@0.0.7
+  - delino-i18n@0.1.8
+  - delino-auth@0.0.5
+  - @delino/sandrun-protos@0.2.3
+  - sandrun-sdk@0.2.2
+
 ## 0.4.3
 
 ### Patch Changes

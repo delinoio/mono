@@ -1,5 +1,66 @@
 # @apps/delino-docs
 
+## 0.5.9
+
+### Patch Changes
+
+- f38b8f8: Update the BYOA guides for `byoa` 0.2.5.
+- bb8b460: Update the Accounts and billing guides: the debt limit for deleting a billing account, a top-up retry that is refused, and where the language and sign-out controls are on a narrow screen.
+- bb8b460: Describe in the BYOA guides how releases after `byoa` 0.2.5 handle `OPENCODE_PERMISSION` for OpenCode 1, the error for an invalid value, the exit code for an unknown agent name and the agent versions in the log.
+- bb8b460: Describe installing Delino Console on the home screen and where you land after sign-in, keep the product name Delino Console in every language, and reword internal terms.
+- 71ee2d6: Update the DeliDev guides for browser sign-in, the Inbox, local agents, Compute, Environments, Workflows, Workspace Admin and Account & Billing.
+- 28b2fb5: Use the French word for vendor in the BYOA distribution guide and match the linked heading.
+- 28b2fb5: Use one French term for the enrollment token on the OwnSand security page.
+- 28b2fb5: Use the French word for runner on the SandRun organization page.
+- d3e4947: Correct Gateway troubleshooting for inference requests without a model or a default alias.
+- 28b2fb5: Name the account tier in the Japanese Gateway guide as the console does.
+- 28b2fb5: Write the Japanese BYOA release and Gateway production checklists in the polite form.
+- 71ee2d6: Update the Lino guides for browser sign-in and the Linux app, and quote the labels that the app shows in each language.
+- 8f6a407: Correct the credential statement of the billing status command on the non-payment guide page in every locale.
+- 1ecb0bd: Say in the OwnSand guides that `sandbox exec` and the Go SDK wait for a paused sandbox to resume, instead of saying that commands fail.
+- 1ecb0bd: Quote the OwnSand and SandRun console labels in the translated guides exactly as the console shows them.
+- 1ecb0bd: Use one term for each concept in the Korean, Japanese and Chinese OwnSand and SandRun guides.
+- 28b2fb5: Name the OwnSand device pool consistently in the Portuguese SandRun guide.
+- 28b2fb5: Say in the Portuguese guide that Apple notarized the macOS files, not that it authenticated them.
+- 28b2fb5: Use the Portuguese word for runner on the SandRun organization page.
+- 3463a8d: Correct the SandCrew and SandFlow guides: quote the labels that the localized consoles show, say that an empty memory document cannot be saved, and use consistent wording in the translations.
+- fec3d6b: Show the required flags in the image update command of the SandRun image guide in every locale.
+- 2aa30f2: Quote the base image source option of the SandRun runner-images guide as the Simplified Chinese console shows it.
+- 8cd935f: Document the SandRun CLI settings file path on Linux, macOS, and Windows, including when `DELINO_CONFIG_DIR` is set.
+- d546b01: State that Gateway Cloud hosted inference needs a billing account in the getting started guide.
+- 301420b: Update the Delino Gateway guides for the recovery of unhealthy models: since version 0.7.2, the Gateway tries such a model again after a cooldown, also without health probes. The guides also list the related `rate_limit` answer, and that a failed connection to a provider returns `upstream_failure`.
+- 301420b: Add missing details to the Delino Gateway guides: the `PUBLIC_ORIGIN` setting for video links, how `--key-limit`, `--key-expiration` and an interrupted `--batch` account connection behave, and the 128-byte limit for Hybrid installation names.
+- b7d2a99: Restore large workspace archives. `backup.restore` now accepts a request of up to 64 MiB, `backup.create` refuses an archive that a restore cannot accept, and size refusals name the limit.
+- f2da867: State the length of a new Gateway password as 12 to 1024 bytes on the access and quickstart guide pages.
+- b33cfa6: Document the managed video link fields and accepted gateway origins for `PUBLIC_ORIGIN` in every language.
+- 3ffbb6a: Document Node.js 24.8.0 or later as the requirement for building Delino Gateway from source.
+- 90c5795: Explain how route settings and the operation's output limit determine Gateway usage estimates in all guide languages.
+- 850f54e: Explain when Lino is receiving too many requests and how to retry while keeping pending drafts.
+- 0c053ae: Say in the OwnSand CLI guide that `sandbox exec --output json` writes one JSON object per line, not a single object.
+- 683ac1b: Charge the first 24 hours of snapshot storage when an export completes, including exports deleted between storage samples.
+- 921956e: OwnSand suspends an organization immediately when it removes another billing link less than 30 days after the last removal. The first unlink still gives a paying organization 72 hours to link a paying account, and an ownership transfer follows the same rule.
+- 0c053ae: Add the **Restore failed** (`restore-failed`) end reason to the OwnSand sandbox guide.
+- eafab5e: State pnpm 10.34.10 in the Gateway installation guide.
+- b295884: Quote the message that the invite dialog shows after an unconfirmed send in the Delino Accounts billing troubleshooting guide, in all eight languages.
+- 2639702: Follow the link of a home page feature card when the click is at the center of the hovered card.
+- 5ddec56: Guide SandCrew users to add a personal Codex sign-in file and let organization managers delete legacy files or replace them with an API key.
+- 1e952f4: Remove guest Git configuration and hooks from SandRun downloads while preserving commit history and working files.
+- 081e248: Accept either `sha256sum` or `shasum` in the SandRun runner image test example.
+- 1c03ac0: Match the Japanese SandRun API key replacement guide to the console's revoke button label.
+- 0c053ae: Correct the SandRun CLI guide: in JSON output, `session exec` and `session attach` exit with `255` after a `stream_error` or lost output.
+- f2a0dad: Clarify the canceled and expired request states in the Spanish, French, Brazilian Portuguese, and Simplified Chinese SandRun GitHub Actions guides.
+- 0c053ae: Say in the SandRun profiles guide which OwnSand rejections stop warm runner starts and that other start failures are retried.
+- f28e799: Explain how to link a billing account and estimate CI, workflow, archived history and hosted model request charges.
+- 87e9eb7: State in the Delino credit guide that the low-balance email is sent only while automatic top-up is off, in all eight languages.
+- Updated dependencies [97e732f]
+- Updated dependencies [74a9514]
+- Updated dependencies [ae92256]
+- Updated dependencies [273cbba]
+- Updated dependencies [84d497c]
+- Updated dependencies [4d81a5c]
+- Updated dependencies [ce14318]
+  - delino-ui@0.0.7
+
 ## 0.5.8
 
 ### Patch Changes

@@ -1,5 +1,21 @@
 # @servers/sandrun-api
 
+## 0.5.6
+
+### Patch Changes
+
+- e7850bf: Organization deletion no longer fails with an internal error when the database default isolation level is `REPEATABLE READ` and another change commits to the organization or a runner while the deletion waits for it.
+- 5a0b8a6: Keep the surplus trim of a GitHub job completion when an instance from before migration 00020 writes it over a rename-cleanup-only check.
+- 01fa9df: Rate-limit delegated calls per verified service client and acting user so one user cannot spend another user's budget.
+- 1df2c53: Write the warnings of a failed or refused lease renewal during the shutdown drain in the background, so a blocked log sink cannot hold the lease worker past its shutdown deadline or delay the public HTTP drain.
+- ea3a4c6: Keep the OwnSand link active when a dev session file transfer returns an authentication error.
+- 50637a9: Charge 5 credits once per GitHub Actions job on a SandRun runner in a shared organization.
+- 0b13455: Log `runner_program_exit_settled` when a program whose reserved start is still pending exits after its runner was deleted.
+- b72cd1a: Reject configured endpoint URLs with an empty explicit port at startup. Remove the trailing colon or supply a numeric port before upgrading.
+- f54d393: `SANDRUN_SECRET_KEYS` no longer accepts a key with a line break inside it. A deployed value that has such a line break now stops the server at startup, so remove the line break before you upgrade.
+- 4557307: Export one OpenTelemetry server span for each HTTP request over OTLP/HTTP when
+  `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set.
+
 ## 0.5.5
 
 ### Patch Changes

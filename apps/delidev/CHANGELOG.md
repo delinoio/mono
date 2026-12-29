@@ -1,5 +1,54 @@
 # @apps/delidev
 
+## 0.4.0
+
+### Minor Changes
+
+- 7861fa8: DeliDev no longer includes the AI Gateway workspace or its access controls. Use Delino Console to manage Gateway and replace any bookmarks to `#/gateway`.
+
+### Patch Changes
+
+- 7a75f7f: Keep recording the log of `byoa` after it writes a line that is not valid UTF-8. Before, DeliDev stopped at that line and lost all later log lines of the connection.
+- 9607392: Start the `byoa` command from a `bin` directory only when DeliDev on Linux runs from a `share/DeliDev` directory, as the Debian and RPM packages install it. Before, an app in another directory without its own `delidev-byoa` could start an unrelated file with that name, for example `/bin/delidev-byoa`. It now reports that the command is missing.
+- 5f011cd: Keep error message text out of DeliDev stack frames in error reports.
+- 71ee2d6: Say that DeliDev creates an invitation ID and does not email invitations, describe everything that the Inbox collects, use sentence case in English labels and use one term for each concept in the translations.
+- 60df580: Start DeliDev on Linux when the launcher passes an `argv[0]` that is not valid UTF-8, for example the path of a symbolic link with such a name. Before, the app stopped before it opened a window.
+- b4b8038: Label read-only sessions as read-only instead of "Auto-approve" in the chat header and the context inspector.
+- 20c2d82: Use a new Stop request ID for each turn so a lost response cannot prevent stopping a later turn.
+- a632d19: Run Lino on Linux with desktop notifications and a native save dialog. Use Chat, Memories, Tasks and Briefing without setting up a computer.
+  The AppImage build now checks the licenses for the binaries of each app separately.
+- c735beb: Sign in to DeliDev and Lino in your browser without a device code. The browser returns the result to the app.
+- 8a1c6a5: Update the Android Gradle plugin of the Android build.
+- c01ee82: Update the Rust crate `zbus` in DeliDev and Lino for Linux from 5.19.0 to 5.19.1 (RUSTSEC-2026-0724).
+- 8ceb6db: Include the WebView2 Rust bindings' MIT license in Windows packages.
+- Updated dependencies [5524ccd]
+- Updated dependencies [3ed46a9]
+- Updated dependencies [df096ae]
+- Updated dependencies [2b4711b]
+- Updated dependencies [df096ae]
+- Updated dependencies [600681b]
+- Updated dependencies [02d1859]
+- Updated dependencies [97e732f]
+- Updated dependencies [74a9514]
+- Updated dependencies [ae92256]
+- Updated dependencies [273cbba]
+- Updated dependencies [84d497c]
+- Updated dependencies [4d81a5c]
+- Updated dependencies [ce14318]
+- Updated dependencies [ac26e4d]
+- Updated dependencies [921956e]
+- Updated dependencies [4e149ff]
+- Updated dependencies [268535e]
+- Updated dependencies [4f1de35]
+  - @delino/accounts-protos@0.0.5
+  - @delino/byoa-react@0.1.5
+  - @delino/byoa-tauri@0.1.5
+  - delino-ui@0.0.7
+  - @delino/ownsand-protos@0.4.3
+  - @delino/sandcrew-protos@0.0.5
+  - @delino/sandrun-protos@0.2.3
+  - @delino/byoa-protocol@0.1.5
+
 ## 0.3.8
 
 ### Patch Changes

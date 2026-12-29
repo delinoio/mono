@@ -1,5 +1,17 @@
 # delino-ui
 
+## 0.0.7
+
+### Patch Changes
+
+- 97e732f: Close the mobile navigation menu when you use browser Back or Forward, so that you can see and use the restored page.
+- 74a9514: Show the Delino mark for product names such as "constructor" and "**proto**" instead of returning an inherited object member.
+- ae92256: Reject number field text with misplaced digit group separators, such as "1,2,3" or "12,5" in English, instead of reading it as 123 or 125. The field keeps the text and shows its error.
+- 273cbba: Keep the `aria-describedby` that you set on `DrawerContent` after the drawer description binds in the browser. The sheet names your elements first and then the description.
+- 84d497c: Keep the mobile navigation menu closed after you widen the window to the desktop layout and return to the compact width. Before, the menu opened again and took focus.
+- 4d81a5c: Keep an integer draft that is too large to parse when no-break spaces separate its digit groups, so forms show their range error instead of using the previous value.
+- ce14318: Use the active Console language for the compact navigation drawer’s close button in OwnSand, SandRun, SandCrew and SandFlow.
+
 ## 0.0.6
 
 ### Patch Changes

@@ -1,5 +1,38 @@
 # @servers/gateway-api
 
+## 0.7.7
+
+### Patch Changes
+
+- 14275c7: Apply content rules to assembled answer and reasoning text in chat streams with list-form deltas, including streams that switch to plain text deltas.
+- d50ae7b: Back off queued inference admission checks to reduce shared database writes while capacity is full.
+- 529985b: Check each input of an embeddings `input` array against the route's context window instead of the total token count, so a batch of individually valid inputs is no longer refused with `context_limit`. The whole batch is still billed and counted against the token quota.
+- 20b3dd8: Count the content and title of a single Gemini `embedContent` request in its input estimate, so that admission and settlement no longer treat it as free.
+- 713b7f2: Check streamed chat tool calls independently when providers omit call indexes. Reject conflicting call IDs on the same index when a tool policy is active.
+- 335da64: Offer request-specific settlement in Requests and Usage only when the gateway can reconcile the request.
+- 3f7cee3: Fall back to another route when a Realtime upstream refuses the connection or does not resolve, and record the attempt as failed instead of uncertain.
+- b6207c2: Fall back after upstream TLS handshake or proxy connection failures detected before an HTTP request or Realtime handshake obtains a connection.
+- 2ac49fc: Reject case-equivalent YAML mapping keys during configuration preview and apply and recognize Unicode case variants of credential field names. Preserve accepted key spellings and existing revision rollback behavior.
+- 91f519c: Apply content rules to object keys and non-string literals in metadata, schemas, and Gemini function results. Block and record matches that cannot be safely masked.
+- 57e34ea: Charge 0.1 credit per successful hosted inference request in a shared organization. Keep provider costs separate.
+- 20af836: Keep a managed resource accessible when its provider returns 404 or 410 for a subresource.
+- 3fa2dcb: Keep the block from a vendor usage report until its reset when a later request or health probe is refused. Before, a short refusal could replace the block and Delino Gateway used the exhausted account again.
+- d8b8ca5: Reconfiguring monitoring keeps the alert state of unchanged rules. Reordering rules or editing other rules or status publications no longer generates duplicate recorded alerts or webhook events.
+- b7d2a99: Restore large workspace archives. `backup.restore` now accepts a request of up to 64 MiB, `backup.create` refuses an archive that a restore cannot accept, and size refusals name the limit.
+- 229d3e6: State the 512 limit of setting names and model IDs in bytes in the rejection messages, which is the unit that the Gateway checks and the guide documents.
+- 17124ba: Keep the provider reservation for a normally closed Realtime session on a priced route until its charge is reconciled. Release the reservation when the client WebSocket upgrade is rejected before any frames are relayed.
+- 2202aa8: A usage record that `usage.reconcile` rebuilds after a crash now keeps the customer, tags and route price of the request, so customer and tag usage queries include it and a free route still requires a charge of 0. Requests that an earlier version dispatched stay without these facts.
+- 25b9cd0: Return a Responses API result that names the container which the provider created, such as a `code_interpreter_call` item or a `container_file_citation` annotation, instead of declining it as `resource_unavailable`.
+- 3f7cee3: Report a streamed response retrieval that ends without a terminal event as uncertain instead of successful.
+- bdbf546: Record provider-reported usage for a stored response or video job once, including when it first appears on a later read. File reads and video downloads no longer contribute usage or spend.
+- bbc3f25: Keep batches readable after their provider processing deadline so that a later status or list read can settle reported usage, including usage from expired batches. Configured resource access limits and file expiry still apply.
+- eaaa354: Measure the body once when planning an inference request across multiple routes. Apply each route's own token estimation settings and rates to the measured input.
+- b16b012: Order `reset_soonest` pool accounts only by the reset of a window with a known allowance.
+- 4785480: Refuse a batch input line whose body spells a field that the gateway reads in another letter case, such as `Messages` or `MAX_TOKENS`, so that the batch reservation does not miss its input or output limit.
+- 38ebbf8: Reserve the cache writes of a batch input line at the rate of the lifetime that the line asks for, so that the hold of a batch with 1-hour or 5-minute writes is not below the estimates of its lines. A file that was uploaded earlier reserves its input as 1-hour writes.
+- e18df4c: Reset synchronized model facts and sync status when a provider is removed or changes its base URL. Retain manually entered model values and discard in-flight sync results from the previous configuration.
+- d78dff4: Skip extra settlement writes when a finished batch reports too little information to settle.
+
 ## 0.7.6
 
 ### Patch Changes

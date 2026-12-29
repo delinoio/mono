@@ -1,5 +1,16 @@
 # @delino/byoa-react
 
+## 0.1.5
+
+### Patch Changes
+
+- 3ed46a9: Close agent details when the agent's state changes so a logout confirmation stays closed after signing in again.
+- df096ae: The copy controls no longer throw in a page without the Clipboard API, for example in an insecure context. The text stays visible, so the user can select it.
+- 2b4711b: Show file paths relative to the working directory in tool titles and permission requests when the working directory is the POSIX root (`/`).
+- df096ae: `RunView` now shows the path and the accessible label of each diff relative to the working directory, in tool calls and permission requests.
+- 600681b: `Run.Output` now accepts the `render` prop in its TypeScript type, like the other unstyled components.
+- @delino/byoa-protocol@0.1.5
+
 ## 0.1.4
 
 ### Patch Changes
