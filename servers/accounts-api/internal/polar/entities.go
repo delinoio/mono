@@ -175,10 +175,24 @@ type Customer struct {
 // Refund is the part of a refund that accounts-api reads
 // (https://polar.sh/docs/features/refunds). Amount excludes the tax.
 type Refund struct {
-	ID      string       `json:"id"`
-	Status  RefundStatus `json:"status"`
-	Amount  int64        `json:"amount"`
-	OrderID string       `json:"order_id"`
+	ID         string       `json:"id"`
+	Status     RefundStatus `json:"status"`
+	Amount     int64        `json:"amount"`
+	OrderID    string       `json:"order_id"`
+	CreatedAt  time.Time    `json:"created_at"`
+	ModifiedAt *time.Time   `json:"modified_at"`
+}
+
+// UpdatedAt is the provider time of the refund state, or the webhook time
+// when the payload omits both entity timestamps.
+func (r Refund) UpdatedAt(eventTime time.Time) time.Time {
+	if r.ModifiedAt != nil && !r.ModifiedAt.IsZero() {
+		return *r.ModifiedAt
+	}
+	if !r.CreatedAt.IsZero() {
+		return r.CreatedAt
+	}
+	return eventTime
 }
 
 // RefundStatus is the status of a refund.

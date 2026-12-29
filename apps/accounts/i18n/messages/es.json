@@ -72,6 +72,7 @@
   "ledgerKind.expiry": "Crédito caducado",
   "ledgerKind.refund": "Reembolso",
   "ledgerKind.chargebackReversal": "Reversión de contracargo",
+  "ledgerKind.refundReversal": "Reversión de reembolso",
   "service.unknown": "Servicio desconocido",
   "meter.unknown": "Medidor desconocido",
   "meter.relayEgress": "Tráfico saliente del relé",

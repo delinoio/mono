@@ -243,7 +243,7 @@ func TestQueueExpiryNoticesKeepsConsumedGrantEligibleForRestoredCredit(t *testin
 		if err != nil {
 			return err
 		}
-		_, err = f.s.restoreCredit(ctx(), tx, observations, a, grantID, "txn_restore", 4*usd, f.clock.Now())
+		_, err = f.s.restoreCredit(ctx(), tx, observations, a, grantID, "txn_restore", LedgerChargebackReversal, 4*usd, f.clock.Now())
 		return err
 	})
 	if err != nil {
@@ -283,7 +283,7 @@ func (f *fixture) restoreGrantCredit(acct, grantID string, amount int64) {
 		if err != nil {
 			return err
 		}
-		_, err = f.s.restoreCredit(ctx(), tx, observations, a, grantID, "txn_restore", amount, f.s.timestamp())
+		_, err = f.s.restoreCredit(ctx(), tx, observations, a, grantID, "txn_restore", LedgerChargebackReversal, amount, f.s.timestamp())
 		return err
 	})
 	if err != nil {

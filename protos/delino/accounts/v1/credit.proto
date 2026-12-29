@@ -76,14 +76,15 @@ enum LedgerEntryKind {
   // billing account is deleted. Negative amount.
   LEDGER_ENTRY_KIND_EXPIRY = 5;
   // Removal of credit after an approved refund or an approved chargeback in
-  // Polar. Negative amount; the balance can become negative. An approved
-  // reversal of a chargeback that restores credit is not a REFUND entry; it
-  // is CHARGEBACK_REVERSAL.
+  // Polar. Negative amount; the balance can become negative.
   LEDGER_ENTRY_KIND_REFUND = 6;
   // Restoration of credit that an earlier chargeback removed, after Polar
   // decided the dispute for the seller (a `chargeback_reverse` adjustment).
   // Positive amount; it first pays off debt.
   LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL = 7;
+  // Restoration of credit that an earlier refund removed, after Polar marks
+  // the refund failed or canceled. Positive amount; it first pays off debt.
+  LEDGER_ENTRY_KIND_REFUND_REVERSAL = 8;
 }
 
 // CreditService reads and manages the balance, the subscription, top-ups,
@@ -181,12 +182,11 @@ message LedgerEntry {
   // Balance after this entry. Negative while the billing account has debt.
   int64 balance_after_usd_micros = 5;
   google.protobuf.Timestamp create_time = 6;
-  // Polar order of a purchase or a refund. For CHARGEBACK_REVERSAL,
-  // the original purchase transaction whose chargeback was reversed. Empty
-  // for USAGE and EXPIRY.
+  // Polar order of a purchase, refund, or reversal of a refund or chargeback.
+  // Empty for USAGE and EXPIRY.
   string paddle_transaction_id = 7;
   // Credit grant that a purchase entry created, that an EXPIRY or REFUND
-  // entry reduced, or that a CHARGEBACK_REVERSAL entry restored credit to.
+  // entry reduced, or that a reversal entry restored credit to.
   // Empty for USAGE.
   string credit_grant_id = 8;
   // USAGE only: stable lowercase identifier of the reporting service, for

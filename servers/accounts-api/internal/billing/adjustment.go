@@ -29,19 +29,6 @@ func lockPurchase(ctx context.Context, tx pgx.Tx, transactionID string) error {
 	return err
 }
 
-// onRefund applies a refund when it succeeded.
-func (s *Service) onRefund(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev polar.Event, now time.Time) (eventOutcome, error) {
-	var refund polar.Refund
-	if err := json.Unmarshal(ev.Data, &refund); err != nil || refund.ID == "" {
-		return eventOutcome{Result: webhookInvalidPayload}, nil
-	}
-	adj, ok := refund.Adjustment()
-	if !ok {
-		return eventOutcome{TransactionID: refund.OrderID, Result: webhookIgnored}, nil
-	}
-	return s.onAdjustment(ctx, tx, observations, ev, adj, now)
-}
-
 // onDispute applies a dispute: an open or lost dispute is a chargeback, and a
 // won one restores it. It also records whether the dispute is open. Open
 // disputes of recorded purchases stop new charges of the billing account.
@@ -68,7 +55,7 @@ func (s *Service) onDispute(ctx context.Context, tx pgx.Tx, observations *TxObse
 			return eventOutcome{}, fmt.Errorf("record dispute: %w", err)
 		}
 	}
-	return s.onAdjustment(ctx, tx, observations, ev, adj, now)
+	return s.onLockedAdjustment(ctx, tx, observations, ev, adj, now)
 }
 
 // hasOpenDispute reports whether a purchase matched to the billing account
@@ -84,7 +71,7 @@ func hasOpenDispute(ctx context.Context, q db.Querier, accountID string) (bool, 
 	return open, nil
 }
 
-// onAdjustment removes credit for a refund or chargeback of a purchase, or
+// onLockedAdjustment removes credit for a refund or chargeback of a purchase, or
 // restores it for a won dispute. Each adjustment applies once, although Polar
 // sends several events for one refund or dispute. The amount excludes the tax
 // and is at most the credit of the purchase that is not refunded yet; the
@@ -93,8 +80,9 @@ func hasOpenDispute(ctx context.Context, q db.Querier, accountID string) (bool, 
 // the webhook that creates the grant applies it. The removal first expires the
 // credit that is due when the purchase and account locks are held, so a grant
 // that expired while the adjustment waited for them is not consumed: its
-// expiry is an EXPIRY entry before the REFUND entry.
-func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev polar.Event, adj polar.Adjustment, now time.Time) (eventOutcome, error) {
+// expiry is an EXPIRY entry before the REFUND entry. The caller holds the
+// purchase lock when the adjustment names a purchase.
+func (s *Service) onLockedAdjustment(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev polar.Event, adj polar.Adjustment, now time.Time) (eventOutcome, error) {
 	out := eventOutcome{TransactionID: adj.OrderID}
 	reversal := adj.Action == polar.AdjustmentChargebackReverse
 	if adj.AmountCents < 0 {
@@ -110,9 +98,6 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 			slog.String("provider_event_id", ev.ID), slog.String("provider_adjustment_id", adj.ID))
 		out.Result = webhookUnmatched
 		return out, nil
-	}
-	if err := lockPurchase(ctx, tx, adj.OrderID); err != nil {
-		return out, err
 	}
 	pendingAdj := pendingAdjustment{ID: adj.ID, TransactionID: adj.OrderID, Action: adj.Action, Amount: amount, CreateTime: now}
 	var grantID, accountID string
@@ -378,7 +363,7 @@ func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *Tx
 	amount := min(consumed, outstanding, refunded)
 	var entryID *string
 	if amount > 0 {
-		id, err := s.restoreCredit(ctx, tx, observations, acct, grantID, adj.TransactionID, amount, now)
+		id, err := s.restoreCredit(ctx, tx, observations, acct, grantID, adj.TransactionID, LedgerChargebackReversal, amount, now)
 		if err != nil {
 			return reversalDuplicate, err
 		}
@@ -519,7 +504,7 @@ type pendingAdjustment struct {
 // adjustment ID that credit_refunds already has, so a repeated delivery or a
 // second notification of the same adjustment removes nothing. The caller
 // holds the purchase lock and the lock of acct, and owns tx. It reports
-// whether it applied the adjustment; false means credit_refunds had it.
+// whether it applied the adjustment.
 func (s *Service) applyAdjustment(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID string, adj pendingAdjustment, fromPending bool, now time.Time) (bool, error) {
 	var original, refunded int64
 	if err := tx.QueryRow(ctx, `SELECT original_usd_micros, refunded_usd_micros FROM credit_grants
@@ -527,8 +512,12 @@ func (s *Service) applyAdjustment(ctx context.Context, tx pgx.Tx, observations *
 		return false, err
 	}
 	var done bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM credit_refunds WHERE paddle_adjustment_id = $1)`,
-		adj.ID).Scan(&done); err != nil {
+	// A previous release running during rollout can queue a stale success
+	// after a refund became unsuccessful. Draining that row only clears it.
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM credit_refunds WHERE paddle_adjustment_id = $1)
+		OR ($2 = 'refund' AND EXISTS (SELECT 1 FROM polar_refund_states
+			WHERE refund_id = $1 AND (NOT succeeded OR order_id <> $3)))`,
+		adj.ID, adj.Action, adj.TransactionID).Scan(&done); err != nil {
 		return false, err
 	}
 	if done {

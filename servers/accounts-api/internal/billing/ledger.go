@@ -390,14 +390,14 @@ func (s *Service) removeCredit(ctx context.Context, tx pgx.Tx, observations *TxO
 }
 
 // restoreCredit restores amount of credit that a chargeback or refund of
-// grantID removed, with a CHARGEBACK_REVERSAL entry. The restored amount pays
+// grantID removed, with a reversal ledger entry of the given kind. It pays
 // off debt first and the rest becomes remaining credit of the grant, which
 // keeps its expiry. Credit that is due expires in the same transaction, like
 // the credit of a new grant that is already due: the grant's own expiry is an
-// EXPIRY entry after the CHARGEBACK_REVERSAL entry. The caller holds the
+// EXPIRY entry after the reversal entry. The caller holds the
 // purchase lock and the lock of acct, and passes the clock that it read after
 // both locks.
-func (s *Service) restoreCredit(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, amount int64, now time.Time) (string, error) {
+func (s *Service) restoreCredit(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, kind LedgerKind, amount int64, now time.Time) (string, error) {
 	// The balance before the inline expiry is the baseline of the low-balance
 	// check, as for a new grant.
 	before := acct.Balance
@@ -406,7 +406,7 @@ func (s *Service) restoreCredit(ctx context.Context, tx pgx.Tx, observations *Tx
 	}
 	_, kept := payoff(acct.Balance, amount)
 	id, err := writeEntry(ctx, tx, acct, entry{
-		Kind: LedgerChargebackReversal, Amount: amount, ProviderTransactionID: transactionID, CreditGrantID: grantID,
+		Kind: kind, Amount: amount, ProviderTransactionID: transactionID, CreditGrantID: grantID,
 	}, now)
 	if err != nil {
 		return "", err

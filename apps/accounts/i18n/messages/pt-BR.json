@@ -72,6 +72,7 @@
   "ledgerKind.expiry": "Crédito expirado",
   "ledgerKind.refund": "Reembolso",
   "ledgerKind.chargebackReversal": "Reversão de chargeback",
+  "ledgerKind.refundReversal": "Reversão de reembolso",
   "service.unknown": "Serviço desconhecido",
   "meter.unknown": "Medidor desconhecido",
   "meter.relayEgress": "Tráfego de saída do relay",

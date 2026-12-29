@@ -61,6 +61,7 @@ export const labels = {
     [LedgerEntryKind.EXPIRY]: "ledgerKind.expiry",
     [LedgerEntryKind.REFUND]: "ledgerKind.refund",
     [LedgerEntryKind.CHARGEBACK_REVERSAL]: "ledgerKind.chargebackReversal",
+    [LedgerEntryKind.REFUND_REVERSAL]: "ledgerKind.refundReversal",
   } as const satisfies Record<LedgerEntryKind, MessageKey>),
   meter: withUnknown({
     [Meter.SANDRUN_CI_JOB]: "meter.job",

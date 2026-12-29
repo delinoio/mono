@@ -120,14 +120,15 @@ const (
 	// billing account is deleted. Negative amount.
 	LedgerEntryKind_LEDGER_ENTRY_KIND_EXPIRY LedgerEntryKind = 5
 	// Removal of credit after an approved refund or an approved chargeback in
-	// Polar. Negative amount; the balance can become negative. An approved
-	// reversal of a chargeback that restores credit is not a REFUND entry; it
-	// is CHARGEBACK_REVERSAL.
+	// Polar. Negative amount; the balance can become negative.
 	LedgerEntryKind_LEDGER_ENTRY_KIND_REFUND LedgerEntryKind = 6
 	// Restoration of credit that an earlier chargeback removed, after Polar
 	// decided the dispute for the seller (a `chargeback_reverse` adjustment).
 	// Positive amount; it first pays off debt.
 	LedgerEntryKind_LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL LedgerEntryKind = 7
+	// Restoration of credit that an earlier refund removed, after Polar marks
+	// the refund failed or canceled. Positive amount; it first pays off debt.
+	LedgerEntryKind_LEDGER_ENTRY_KIND_REFUND_REVERSAL LedgerEntryKind = 8
 )
 
 // Enum value maps for LedgerEntryKind.
@@ -141,6 +142,7 @@ var (
 		5: "LEDGER_ENTRY_KIND_EXPIRY",
 		6: "LEDGER_ENTRY_KIND_REFUND",
 		7: "LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL",
+		8: "LEDGER_ENTRY_KIND_REFUND_REVERSAL",
 	}
 	LedgerEntryKind_value = map[string]int32{
 		"LEDGER_ENTRY_KIND_UNSPECIFIED":         0,
@@ -151,6 +153,7 @@ var (
 		"LEDGER_ENTRY_KIND_EXPIRY":              5,
 		"LEDGER_ENTRY_KIND_REFUND":              6,
 		"LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL": 7,
+		"LEDGER_ENTRY_KIND_REFUND_REVERSAL":     8,
 	}
 )
 
@@ -245,12 +248,11 @@ type LedgerEntry struct {
 	// Balance after this entry. Negative while the billing account has debt.
 	BalanceAfterUsdMicros int64                  `protobuf:"varint,5,opt,name=balance_after_usd_micros,json=balanceAfterUsdMicros,proto3" json:"balance_after_usd_micros,omitempty"`
 	CreateTime            *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
-	// Polar order of a purchase or a refund. For CHARGEBACK_REVERSAL,
-	// the original purchase transaction whose chargeback was reversed. Empty
-	// for USAGE and EXPIRY.
+	// Polar order of a purchase, refund, or reversal of a refund or chargeback.
+	// Empty for USAGE and EXPIRY.
 	PaddleTransactionId string `protobuf:"bytes,7,opt,name=paddle_transaction_id,json=paddleTransactionId,proto3" json:"paddle_transaction_id,omitempty"`
 	// Credit grant that a purchase entry created, that an EXPIRY or REFUND
-	// entry reduced, or that a CHARGEBACK_REVERSAL entry restored credit to.
+	// entry reduced, or that a reversal entry restored credit to.
 	// Empty for USAGE.
 	CreditGrantId string `protobuf:"bytes,8,opt,name=credit_grant_id,json=creditGrantId,proto3" json:"credit_grant_id,omitempty"`
 	// USAGE only: stable lowercase identifier of the reporting service, for
@@ -2283,7 +2285,7 @@ const file_delino_accounts_v1_credit_proto_rawDesc = "" +
 	"\x1bSUBSCRIPTION_STATUS_PENDING\x10\x02\x12\x1e\n" +
 	"\x1aSUBSCRIPTION_STATUS_ACTIVE\x10\x03\x12 \n" +
 	"\x1cSUBSCRIPTION_STATUS_PAST_DUE\x10\x04\x12 \n" +
-	"\x1cSUBSCRIPTION_STATUS_CANCELED\x10\x05*\xab\x02\n" +
+	"\x1cSUBSCRIPTION_STATUS_CANCELED\x10\x05*\xd2\x02\n" +
 	"\x0fLedgerEntryKind\x12!\n" +
 	"\x1dLEDGER_ENTRY_KIND_UNSPECIFIED\x10\x00\x12)\n" +
 	"%LEDGER_ENTRY_KIND_SUBSCRIPTION_CREDIT\x10\x01\x12#\n" +
@@ -2292,7 +2294,8 @@ const file_delino_accounts_v1_credit_proto_rawDesc = "" +
 	"\x17LEDGER_ENTRY_KIND_USAGE\x10\x04\x12\x1c\n" +
 	"\x18LEDGER_ENTRY_KIND_EXPIRY\x10\x05\x12\x1c\n" +
 	"\x18LEDGER_ENTRY_KIND_REFUND\x10\x06\x12)\n" +
-	"%LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL\x10\a*~\n" +
+	"%LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL\x10\a\x12%\n" +
+	"!LEDGER_ENTRY_KIND_REFUND_REVERSAL\x10\b*~\n" +
 	"\x1aTopUpReplayRejectionReason\x12.\n" +
 	"*TOP_UP_REPLAY_REJECTION_REASON_UNSPECIFIED\x10\x00\x120\n" +
 	",TOP_UP_REPLAY_REJECTION_REASON_NOT_AVAILABLE\x10\x012\xb6\v\n" +

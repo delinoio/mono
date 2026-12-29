@@ -23,7 +23,10 @@ import {
   BillingAccountService,
   InvitationState,
 } from "@delino/accounts-protos/v1/billing_account_pb";
-import { SubscriptionStatus } from "@delino/accounts-protos/v1/credit_pb";
+import {
+  LedgerEntryKind,
+  SubscriptionStatus,
+} from "@delino/accounts-protos/v1/credit_pb";
 import { BillingStatus } from "@delino/accounts-protos/v1/usage_pb";
 import { createQueryClient } from "./api.ts";
 import { pendingInvitation } from "./invitation.ts";
@@ -1594,6 +1597,29 @@ describe("top-up", () => {
 });
 
 describe("usage", () => {
+  test("shows a refund reversal as restored credit in the ledger", async () => {
+    const api = createFakeApi();
+    api.accounts.get(ACCOUNT_ID)!.ledger.push({
+      ledgerEntryId: "0193a1b2-0000-7000-8000-0000000000f1",
+      billingAccountId: ACCOUNT_ID,
+      kind: LedgerEntryKind.REFUND_REVERSAL,
+      amountUsdMicros: 2_500_000n,
+      balanceAfterUsdMicros: 12_500_000n,
+      createTime: timestampFromDate(new Date("2026-05-10T12:00:00Z")),
+      paddleTransactionId: "order_refund_reversal",
+      creditGrantId: "0193a1b2-0000-7000-8000-000000000001",
+      service: "",
+      organizationId: "",
+      meter: "",
+      quantity: 0n,
+    });
+    await renderAccount(VIEWER, { api });
+    await openTab("Usage");
+    const ledger = await screen.findByRole("list", { name: "Ledger entries" });
+    expect(await within(ledger).findByText("Refund reversal")).toBeTruthy();
+    expect(within(ledger).getByText("+2,500 credits")).toBeTruthy();
+  });
+
   test("shows the monthly summary with sub-cent costs and the ledger", async () => {
     // Pin only the clock, at the first day of a UTC month that follows a
     // different year, so the component, the fake API and the assertions agree

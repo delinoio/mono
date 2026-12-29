@@ -76,6 +76,7 @@
   "ledgerKind.expiry": "Expired credit",
   "ledgerKind.refund": "Refund",
   "ledgerKind.chargebackReversal": "Chargeback reversal",
+  "ledgerKind.refundReversal": "Refund reversal",
   "service.unknown": "Unknown service",
   "products.slug": "Organization slug",
   "products.help": "Only the organization owner can link billing for SandRun, SandFlow and Gateway Cloud. Linking lets these services spend this account’s credits.",
