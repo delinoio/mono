@@ -14,16 +14,24 @@ func TestClientAddress(t *testing.T) {
 	for _, tt := range []struct {
 		name, app, peer string
 		values          []string
-		want            string
+		wantXFF         string
+		wantRemote      string
 	}{
-		{"outside Fly", "", proxy, []string{"192.0.2.7"}, chain},
-		{"IPv6 caller", "app", proxy, []string{"2001:db8::7"}, "2001:db8::7"},
-		{"mapped", "app", proxy, []string{"::ffff:192.0.2.7"}, "192.0.2.7"},
-		{"duplicate", "app", proxy, []string{"192.0.2.7", "192.0.2.8"}, ""},
-		{"missing", "app", proxy, nil, ""},
-		{"invalid", "app", proxy, []string{chain}, ""},
-		{"direct", "app", "192.0.2.1:80", []string{"192.0.2.7"}, ""},
-		{"private IPv6", "app", "[fd00::1]:80", []string{"192.0.2.7"}, ""},
+		{"outside Fly", "", proxy, []string{"192.0.2.7"}, chain, proxy},
+		{"IPv4 caller", "app", proxy, []string{"192.0.2.7"}, "192.0.2.7", "192.0.2.7:45678"},
+		{"IPv6 caller", "app", proxy, []string{"2001:db8::7"}, "2001:db8::7", "[2001:db8::7]:45678"},
+		{"mapped caller", "app", proxy, []string{"::ffff:192.0.2.7"}, "192.0.2.7", "192.0.2.7:45678"},
+		{"mapped proxy", "app", "[::ffff:172.19.1.2]:88", []string{"192.0.2.7"}, "192.0.2.7", "192.0.2.7:88"},
+		{"duplicate", "app", proxy, []string{"192.0.2.7", "192.0.2.8"}, "", proxy},
+		{"missing", "app", proxy, nil, "", proxy},
+		{"empty", "app", proxy, []string{""}, "", proxy},
+		{"list", "app", proxy, []string{chain}, "", proxy},
+		{"zone", "app", proxy, []string{"fe80::2%test"}, "", proxy},
+		{"address with port", "app", proxy, []string{"192.0.2.7:80"}, "", proxy},
+		{"direct", "app", "192.0.2.1:80", []string{"192.0.2.7"}, "", "192.0.2.1:80"},
+		{"loopback", "app", "127.0.0.1:80", []string{"192.0.2.7"}, "", "127.0.0.1:80"},
+		{"private IPv6", "app", "[fd00::1]:80", []string{"192.0.2.7"}, "", "[fd00::1]:80"},
+		{"peer without port", "app", "172.19.1.2", []string{"192.0.2.7"}, "", "172.19.1.2"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("FLY_APP_NAME", tt.app)
@@ -34,10 +42,18 @@ func TestClientAddress(t *testing.T) {
 				r.Header.Add("Fly-Client-IP", value)
 			}
 			Wrap(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-				if got := r.Header.Get("X-Forwarded-For"); got != tt.want {
-					t.Errorf("forwarded address = %q, want %q", got, tt.want)
+				if got := r.Header.Get("X-Forwarded-For"); got != tt.wantXFF {
+					t.Errorf("forwarded address = %q, want %q", got, tt.wantXFF)
+				}
+			})).ServeHTTP(httptest.NewRecorder(), r.Clone(r.Context()))
+			WrapRemoteAddr(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				if r.RemoteAddr != tt.wantRemote {
+					t.Errorf("RemoteAddr = %q, want %q", r.RemoteAddr, tt.wantRemote)
 				}
 			})).ServeHTTP(httptest.NewRecorder(), r)
+			if r.RemoteAddr != tt.peer {
+				t.Errorf("original RemoteAddr = %q, want %q", r.RemoteAddr, tt.peer)
+			}
 		})
 	}
 }
