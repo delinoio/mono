@@ -29,10 +29,11 @@ import {
   WINDOWS_NOTICE_TARGETS,
 } from "./notice-destinations.mjs";
 import { stopProcessGroup } from "./process-group.mjs";
+import { requestedTarget, tauriCommandIndex } from "./tauri-arguments.mjs";
 import { buildThirdPartyLicenses } from "./third-party-licenses.mjs";
 
 const args = process.argv.slice(2);
-const commandIndex = args.findIndex((arg) => !arg.startsWith("-"));
+const commandIndex = tauriCommandIndex(args);
 const command = args[commandIndex];
 // Root flags before the command word (for example `--help build`) are handled
 // by the stock CLI before it dispatches the subcommand.
@@ -59,15 +60,6 @@ function requestedBundles(options) {
     }
   }
   return formats;
-}
-
-function requestedTarget(options) {
-  for (const [index, option] of options.entries()) {
-    const target = /^(?:--target(?:=(.*))?|-[dv]*t(?:=?(.*))?)$/.exec(option);
-    if (target) {
-      return (target[1] ?? target[2]) || options[index + 1];
-    }
-  }
 }
 
 function requestedOutput(options) {

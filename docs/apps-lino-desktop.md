@@ -57,7 +57,7 @@ Use tracing events for RPC status, installation outcomes and local management fa
 
 ## Build and Test
 
-Run `cargo test --locked -p lino` and `cargo clippy --locked -p lino --all-targets -- -D warnings` on macOS and Windows. Run `pnpm --filter @apps/lino tauri build` on each native build host to package the UI and the host together. Validate a clean install, canceled elevation, reconnect after enrollment, a different organization, paused intake, window close and service removal on each supported OS before distribution. The packaging wrapper adds the Apache license, NOTICE and third-party notices from the [shared license generator](apps-delidev-foundation.md#third-party-licenses). The macOS build produces a DMG and Windows uses NSIS. Production packages need platform signing before distribution.
+Run `cargo test --locked -p lino` and `cargo clippy --locked -p lino --all-targets -- -D warnings` on macOS and Windows. Run `pnpm --filter @apps/lino tauri build` on each native build host to package the UI and the host together. Validate a clean install, canceled elevation, reconnect after enrollment, a different organization, paused intake, window close and service removal on each supported OS before distribution. The packaging wrapper adds the Apache license, NOTICE and third-party notices from the [shared license generator](apps-delidev-foundation.md#third-party-licenses). It selects target-specific Rust notices for all supported target option forms, including attached short options, and accepts leading verbose options before the Tauri command. The macOS build produces a DMG and Windows uses NSIS. Production packages need platform signing before distribution.
 
 ### Mobile builds
 

@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import { requestedTarget, tauriCommandIndex } from "./tauri-arguments.mjs";
 import {
   decodePng,
   encodeRgbaPng,
@@ -28,6 +29,24 @@ import {
   readPngHeader,
 } from "./mobile-icons.mjs";
 import { stopProcessGroup } from "./process-group.mjs";
+
+test("parses target options and finds commands after leading verbose flags", () => {
+  const triple = "x86_64-apple-darwin";
+  assert.equal(tauriCommandIndex(["-v", "build"]), 1);
+  assert.equal(tauriCommandIndex(["--verbose", "ios", "build"]), 1);
+  for (const args of [
+    ["build", "-t", triple],
+    ["build", `-t${triple}`],
+    ["build", `-t=${triple}`],
+    ["build", "-dt", triple],
+    ["build", `--target=${triple}`],
+    ["build", "--target", triple],
+  ]) {
+    assert.equal(requestedTarget(args), triple, args.join(" "));
+  }
+  assert.equal(requestedTarget(["build", "--", `-t${triple}`]), undefined);
+  assert.equal(requestedTarget(["build"]), undefined);
+});
 
 // `workspacePrefix` names the temporary workspace directory. `preloads` lists
 // files (relative to the fixture root) that the launched CLI loads with
@@ -54,6 +73,7 @@ function fixture(
     "mobile-icons.mjs",
     "notice-destinations.mjs",
     "process-group.mjs",
+    "tauri-arguments.mjs",
   ])
     copyFileSync(new URL(`./${file}`, import.meta.url), join(root, file));
   writeFileSync(
