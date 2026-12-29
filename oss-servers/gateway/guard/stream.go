@@ -157,6 +157,27 @@ func (g *inspector) stream(raw []byte) ([]byte, error) {
 	return []byte(strings.Join(events, "\n\n")), nil
 }
 
+// A Gemini stream without SSE puts its frames in a top-level JSON array.
+func (g *inspector) walkGeminiStreamArray(frames []any) error {
+	parts := fragments{fields: make(map[string][]field)}
+	for _, frame := range frames {
+		if obj, ok := frame.(map[string]any); ok {
+			if err := parts.addGemini(obj); err != nil {
+				return err
+			}
+		}
+	}
+	restore, err := parts.check(g)
+	if err != nil {
+		return err
+	}
+	if err := g.walk(frames); err != nil {
+		return err
+	}
+	restore()
+	return nil
+}
+
 type field struct {
 	obj map[string]any
 	key string
@@ -270,6 +291,10 @@ func (p fragments) add(obj map[string]any, inspectTools, inspectContent bool) er
 		}
 		p.collect("response/"+text(obj, "type")+"/"+output+"/"+content, obj, "delta")
 	}
+	return p.addGemini(obj)
+}
+
+func (p fragments) addGemini(obj map[string]any) error {
 	candidates, _ := obj["candidates"].([]any)
 	for i, v := range candidates {
 		choice, _ := v.(map[string]any)

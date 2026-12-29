@@ -355,6 +355,8 @@ func payload(body []byte, kind payloadKind, policies []Policy) ([]byte, []Event,
 	}
 	if value, ok := obj.(string); ok {
 		obj, err = g.filter(value, false)
+	} else if frames, ok := obj.([]any); ok && kind == responsePayload && len(g.rules) > 0 {
+		err = g.walkGeminiStreamArray(frames)
 	} else {
 		err = g.walk(obj)
 	}
@@ -367,8 +369,8 @@ func payload(body []byte, kind payloadKind, policies []Policy) ([]byte, []Event,
 	return body, g.events, err
 }
 
-// Response accepts one JSON payload or a complete event stream. Use NewStream
-// when the transport delivers individual SSE events.
+// Response accepts one JSON payload, a Gemini stream array or a complete
+// event stream. Use NewStream when the transport delivers individual SSE events.
 func Response(body []byte, policies ...Policy) ([]byte, []Event, error) {
 	b := bytes.TrimSpace(bytes.TrimPrefix(body, []byte("\uFEFF")))
 	switch field, _, _ := bytes.Cut(b, []byte(":")); string(field) {

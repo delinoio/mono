@@ -465,3 +465,33 @@ func TestGuardResponseFraming(t *testing.T) {
 		})
 	}
 }
+
+func TestGuardResponseGeminiStreamArray(t *testing.T) {
+	t.Parallel()
+	const body = `{"contents":[{"parts":[{"text":"hello"}]}]}`
+	r := httptest.NewRequest(http.MethodPost, "/v1beta/models/code:streamGenerateContent", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	request, err := native.Parse(r, []byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1beta/models/provider-model:streamGenerateContent" || r.URL.RawQuery != "" {
+			t.Errorf("unexpected upstream URL %s", r.URL)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `[{"candidates":[{"content":{"parts":[{"text":"restr"}]}}]},`+
+			`{"candidates":[{"content":{"parts":[{"text":"icted"}]},"finishReason":"STOP"}]}]`)
+	}))
+	t.Cleanup(provider.Close)
+	policy := guard.Policy{Rules: []guard.Rule{{ID: "secret", Pattern: "restricted", Action: guard.Block}}}
+	target := native.Target{BaseURL: provider.URL, Model: "provider-model", Client: provider.Client()}
+	guardResponse(&target, "request", request, []guard.Policy{policy}, func(body []byte, _ []guard.Event, err error) ([]byte, error) {
+		return body, err
+	})
+	w := httptest.NewRecorder()
+	res := native.Dispatch(t.Context(), w, r, request, target)
+	if res.Status != http.StatusForbidden || res.Code != "policy_denied" || res.Committed || w.Body.Len() != 0 {
+		t.Fatalf("status %d, code %q, committed %t, body %q", res.Status, res.Code, res.Committed, w.Body.String())
+	}
+}

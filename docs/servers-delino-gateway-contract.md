@@ -72,6 +72,8 @@ Do not forward client session headers. Send a conversation ID only to a provider
 
 A guard policy checks the fragments of a stream in assembled form. Group them by the numeric value of their protocol index, so that equal values in another spelling join one group. Fail the stream when an index is present and is not an integer from 0 to 2147483647.
 
+In a Gemini stream, check each candidate's assembled text in both JSON arrays and server-sent events. Preserve the response framing when masking and release responses without matches byte for byte.
+
 In a chat completion stream, apply content rules to each choice's assembled answer and reasoning separately. Join the text of list chunks and plain string deltas as one answer. Join the text inside thinking chunks with reasoning content deltas. Under a content policy, fail a stream with textual chunks whose type the gateway does not recognize. Preserve the provider's chunk structure when masking and release streams without matches byte for byte.
 
 In a chat completion stream, check each choice's tool calls independently. A tool call entry without an index starts a separate call when the choice has no previous call, when it supplies a non-empty ID that differs from the latest call's ID, or when continuing would join two entries from the same frame. Otherwise, continue the choice's latest call. With a tool policy active, fail the stream if the same tool call index in a choice has different non-empty IDs. Check each call's assembled name and arguments. Also apply name deny lists to the concatenation of the choice's indexless call names in call order, because some clients join those names. Apply allow lists to the individual calls.
