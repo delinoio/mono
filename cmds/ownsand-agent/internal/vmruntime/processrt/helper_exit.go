@@ -47,6 +47,8 @@ func (e helperExit) proven() bool { return e == helperExitVerified || e == helpe
 // its files in place until a later check confirms the exit.
 var errHelperExitUnconfirmed = errors.New("processrt: the guest supervisor ended but the guest helper exit is unconfirmed")
 
+var errSessionReservationLost = errors.New("guest session reservation lost")
+
 // identifiedProcess names one incarnation of a process. The operating system
 // reuses PIDs, so only the PID together with the start time that the process
 // table reports identifies the original helper. An empty start means that the

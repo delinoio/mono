@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"time"
@@ -23,25 +24,49 @@ func (guestCleanup) recoverSession(ctx context.Context, id identifiedProcess, ke
 	// The keeper stays in the original session for its lifetime. While its
 	// pidfd reports it alive, Linux cannot have reassigned the session ID.
 	check := func() error { return checkSessionReservation(keeperProcess) }
-	return scanGuestSession(ctx, sessionCandidates, processStarts, check, func(pid int) (bool, error) {
-		if pid == keeper {
+	return killLinuxSession(ctx, id.pid, check, func(pid int) bool { return pid == keeper })
+}
+
+// killReservedSession runs in the Linux supervisor. The original session ID
+// remains reserved until it reaps the helper, regardless of keeper liveness.
+func (c guestCleanup) killReservedSession(ctx context.Context, session, keeper int) error {
+	return killLinuxSession(ctx, session, func() error { return nil }, func(pid int) bool {
+		return pid == keeper && checkReservationEndpoint(c.reservationWriter) == nil
+	})
+}
+
+func killLinuxSession(ctx context.Context, session int, check func() error, skip func(int) bool) error {
+	// Keep the same validated procfs mount for the counter and every PID
+	// inventory. Recheck visibility after the scan, outside the interval
+	// where unrelated host forks would force another pass.
+	proc, err := openVisibleProc()
+	if err != nil {
+		return err
+	}
+	defer proc.Close()
+	list := func(ctx context.Context) ([]int, error) { return sessionCandidates(ctx, proc) }
+	starts := func() (uint64, error) { return processStarts(proc) }
+	err = scanGuestSession(ctx, list, starts, check, func(pid int) (bool, error) {
+		if skip(pid) {
 			return false, nil
 		}
-		return killSessionMember(id.pid, pid, check)
+		return killSessionMember(session, pid, check)
 	})
+	if err != nil {
+		return err
+	}
+	return checkProcVisibility(proc)
 }
 
 // Recovery needs only PID numbers. Reading every /proc stat file would
 // lengthen the interval in which an unrelated host fork forces a retry.
-func sessionCandidates(ctx context.Context) ([]int, error) {
+func sessionCandidates(ctx context.Context, proc *os.File) ([]int, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	proc, err := openVisibleProc()
-	if err != nil {
+	if _, err := proc.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
-	defer proc.Close()
 	names, err := proc.Readdirnames(-1)
 	if err != nil {
 		return nil, err
@@ -52,7 +77,7 @@ func sessionCandidates(ctx context.Context) ([]int, error) {
 			pids = append(pids, pid)
 		}
 	}
-	return pids, checkProcVisibility(proc)
+	return pids, nil
 }
 
 // scanGuestSession waits for a scan with no live members and no concurrent
@@ -113,8 +138,8 @@ func scanGuestSession(
 // Linux counts successful forks when it publishes the new task, before the
 // child can run. A host-wide count also covers children that have already
 // exited or that appear outside the part of /proc that has been scanned.
-func processStarts() (uint64, error) {
-	stat, err := os.ReadFile("/proc/stat")
+func processStarts(proc *os.File) (uint64, error) {
+	stat, err := readProcFile(proc, "stat")
 	if err != nil {
 		return 0, fmt.Errorf("read host process count: %w", err)
 	}

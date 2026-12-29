@@ -246,6 +246,9 @@ type helperProcess struct {
 	// reserved session and to the exact processes that are inspected.
 	checkWorkerScope func() error
 	signalWorkers    func(context.Context, func(context.Context) ([]process, error), []int, syscall.Signal) error
+	// shutdownSupervisor closes the Linux supervisor's private control pipe
+	// so it can clean up the helper it still owns after a keeper loss.
+	shutdownSupervisor func()
 	// signalLeader signals only the helper process and not its group. It is
 	// nil where a group-wide stop cannot block the helper; see signalHelper.
 	signalLeader func(syscall.Signal) error
@@ -970,6 +973,11 @@ func (r *Runtime) removeSandbox(v *vm) error {
 // killing the helper when the helper does not stop or it cannot kill the
 // workers.
 func (r *Runtime) stopHelper(ctx context.Context, v *vm) error {
+	shutdown := v.helper.shutdownSupervisor
+	if shutdown != nil && errors.Is(v.workerScope(), errSessionReservationLost) {
+		shutdown()
+		return v.waitForSupervisorCleanup()
+	}
 	// Stop the helper first so that it cannot start another worker while the
 	// process tree is enumerated, then kill the workers and the helper. A stop
 	// error must not keep the helper alive.
@@ -989,6 +997,10 @@ func (r *Runtime) stopHelper(ctx context.Context, v *vm) error {
 		return errHelperExitUnconfirmed
 	}
 	if err := r.killDescendants(context.WithoutCancel(ctx), v); err != nil {
+		if shutdown != nil && errors.Is(err, errSessionReservationLost) {
+			shutdown()
+			return v.waitForSupervisorCleanup()
+		}
 		r.logger.Error("process sandbox exec workers may keep running; delete can be retried", "sandbox_id", v.id, "error", err)
 		return err
 	}
@@ -998,6 +1010,10 @@ func (r *Runtime) stopHelper(ctx context.Context, v *vm) error {
 	// below it after the enumeration above, an orphaned worker that nothing
 	// kills.
 	_ = v.signalHelper(sigKill)
+	return v.waitForSupervisorCleanup()
+}
+
+func (v *vm) waitForSupervisorCleanup() error {
 	select {
 	case <-v.exited:
 		return nil

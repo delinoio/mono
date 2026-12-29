@@ -34,6 +34,11 @@ type workerTarget struct {
 	workerGroup
 }
 
+// The supervisor still owns its unreaped helper, which pins the session ID.
+func signalReservedSessionWorkers(ctx context.Context, procs []process, session int, groups []int) error {
+	return signalLinuxWorkerInventory(ctx, procs, groups, sigKill, session, func() error { return nil })
+}
+
 // signalLinuxWorkers binds a signal to each verified member's pidfd. The
 // keeper proves that an observed member of the helper session is still owned
 // even if the supervisor exits while the caller is processing the inventory.

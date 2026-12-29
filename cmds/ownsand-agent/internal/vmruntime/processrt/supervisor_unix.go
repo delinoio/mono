@@ -319,6 +319,7 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 
 	helper := helperProcess{pid: ready.PID, identity: identifiedProcess{pid: ready.PID, start: ready.Start}, signal: channel.signal}
 	if ready.KeeperPID > 0 {
+		helper.shutdownSupervisor = func() { _ = controlWrite.Close() }
 		helper.excludeProcess = func(p process) bool {
 			return p.pid == ready.KeeperPID && checkSessionReservation(ready.keeperProcess) == nil
 		}
@@ -380,7 +381,7 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 		defer cancel()
 		var workerErr error
 		if !exited {
-			workerErr = cleanup.killWorkers(ctx, cmd.Process.Pid)
+			workerErr = cleanup.killWorkers(ctx, cmd.Process.Pid, keeper > 0)
 			// SIGKILL also ends a paused helper. Keep the child PID reserved
 			// until all signals to its process group have finished.
 			_ = procgroup.Signal(cmd.Process, syscall.SIGKILL)
@@ -390,7 +391,12 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 		// so its PID, which names its session, cannot be reused.
 		sessionCtx, cancelSession := cleanup.sessionContext(ctx)
 		defer cancelSession()
-		sessionErr := cleanup.killSession(sessionCtx, cmd.Process.Pid)
+		var sessionErr error
+		if keeper > 0 {
+			sessionErr = cleanup.killReservedSession(sessionCtx, cmd.Process.Pid, keeper)
+		} else {
+			sessionErr = cleanup.killSession(sessionCtx, cmd.Process.Pid)
+		}
 		_ = cmd.Wait()
 		if err := errors.Join(workerErr, sessionErr); err != nil {
 			slog.Error("guest supervisor could not clean up exec workers", "helper_pid", cmd.Process.Pid, "helper_exited", exited, "error", err)
@@ -499,7 +505,7 @@ func defaultGuestCleanup() guestCleanup {
 // between the listing and its death. The caller bounds ctx with c.budget,
 // so the cleanup ends within that budget (plus the signals, which do not
 // block) and the caller always reaches the helper-group SIGKILL.
-func (c guestCleanup) killWorkers(ctx context.Context, pid int) error {
+func (c guestCleanup) killWorkers(ctx context.Context, pid int, reservedSession bool) error {
 	if runtime.GOOS == "linux" {
 		// A group-wide SIGSTOP can deadlock a helper that is inside a
 		// vfork-style clone (see vm.signalHelper). Stop the helper alone
@@ -530,7 +536,12 @@ func (c guestCleanup) killWorkers(ctx context.Context, pid int) error {
 		procs, listErr = c.list(ctx)
 		return procs, listErr
 	})
-	killErr := signalSandboxGroups(procs, pid, groups, sigKill)
+	var killErr error
+	if reservedSession {
+		killErr = signalReservedSessionWorkers(ctx, procs, pid, groups)
+	} else {
+		killErr = signalSandboxGroups(procs, pid, groups, sigKill)
+	}
 	if err != nil {
 		err = fmt.Errorf("list guest exec process groups: %w", err)
 	}
@@ -549,7 +560,8 @@ func (c guestCleanup) sessionContext(ctx context.Context) (context.Context, cont
 	return ctx, func() {}
 }
 
-// killSession kills every process that is still in the session of the helper:
+// killSession is the portable cleanup used without a Linux reservation. It
+// kills the processes still in the session of the helper:
 // the helper's group and the exec worker groups, whether or not the helper is
 // alive to be their ancestor. Call it only while the helper is not reaped.
 //

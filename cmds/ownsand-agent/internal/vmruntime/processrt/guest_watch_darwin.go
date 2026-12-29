@@ -32,6 +32,14 @@ func receiveSessionKeeper(*os.File) (*os.File, error) { return nil, errors.ErrUn
 
 func configureWorkerOwnership(*helperProcess, supervisorReply) {}
 
+func signalReservedSessionWorkers(context.Context, []process, int, []int) error {
+	return errors.ErrUnsupported
+}
+
+func (guestCleanup) killReservedSession(context.Context, int, int) error {
+	return errors.ErrUnsupported
+}
+
 func launchGuestWithReservation(cmd *exec.Cmd, _ *os.File) (int, error) {
 	return 0, cmd.Start()
 }

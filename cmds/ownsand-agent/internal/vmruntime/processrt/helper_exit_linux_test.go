@@ -115,6 +115,103 @@ func TestSignalLinuxWorkersRequiresKeeperAfterBindingTarget(t *testing.T) {
 	waitState(t, "process with recycled group ID", pid, "R", "S")
 }
 
+func TestScanGuestSessionKeepsCheckingSignaledMember(t *testing.T) {
+	t.Parallel()
+	const pid = 4242
+	checks := 0
+	err := scanGuestSession(t.Context(), func(context.Context) ([]int, error) {
+		return []int{pid}, nil
+	}, func() (uint64, error) {
+		return 10, nil
+	}, func() error { return nil }, func(gotPID int) (bool, error) {
+		if gotPID != pid {
+			t.Errorf("examined PID %d; want %d", gotPID, pid)
+		}
+		checks++
+		// A successful SIGKILL call only queues the signal. A member of the
+		// same group can still be running on the next pass.
+		return checks < 3, nil
+	})
+	if err != nil || checks != 3 {
+		t.Fatalf("session cleanup = %v after %d checks; want verified exit on the third check", err, checks)
+	}
+}
+
+func TestDeleteCleansSessionAfterKeeperExit(t *testing.T) {
+	for _, duringListing := range []bool{false, true} {
+		name := "before Delete"
+		if duringListing {
+			name = "during worker listing"
+		}
+		t.Run(name, func(t *testing.T) {
+			rt := newRuntime(t)
+			rt.logger = slog.New(slog.NewTextHandler(t.Output(), nil))
+			v := createSandbox(t, rt).(*vm)
+			shell, sleeper := startWorker(t, v)
+			bystander := exec.Command("sleep", "60")
+			bystander.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			if err := bystander.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_ = bystander.Process.Kill()
+				_ = bystander.Wait()
+			})
+			procs, err := listProcesses(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var keeper int
+			for _, p := range procs {
+				if v.helper.excludeProcess(p) {
+					keeper = p.pid
+					break
+				}
+			}
+			if keeper <= 1 {
+				t.Fatal("guest session keeper was not identified")
+			}
+			keeperProcess, err := os.FindProcess(keeper)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = keeperProcess.Release() })
+			for _, pid := range []int{shell, sleeper} {
+				worker, err := os.FindProcess(pid)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					_ = worker.Kill()
+					_ = worker.Release()
+				})
+			}
+			killKeeper := func() {
+				if err := keeperProcess.Kill(); err != nil {
+					t.Fatalf("kill keeper: %v", err)
+				}
+				waitState(t, "session keeper", keeper, "")
+			}
+			if duringListing {
+				v.listProcesses = func(ctx context.Context) ([]process, error) {
+					v.listProcesses = nil
+					killKeeper()
+					return listProcesses(ctx)
+				}
+			} else {
+				killKeeper()
+			}
+			if err := rt.Delete(t.Context(), v.SandboxID()); err != nil {
+				t.Fatalf("Delete after keeper exit: %v", err)
+			}
+			mustNotExist(t, v.dir)
+			waitState(t, "shell after Delete", shell, "")
+			waitState(t, "sleep after Delete", sleeper, "")
+			waitState(t, "unrelated process after Delete", bystander.Process.Pid, "R", "S")
+		})
+	}
+}
+
 func TestDeleteKillsExecWorkersAfterSupervisorKill(t *testing.T) {
 	rt := newRuntime(t)
 	rt.logger = slog.New(slog.NewTextHandler(t.Output(), nil))

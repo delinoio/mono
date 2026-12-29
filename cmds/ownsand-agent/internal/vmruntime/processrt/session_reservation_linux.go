@@ -54,8 +54,6 @@ func inheritedSessionReservation() (*os.File, *os.File) {
 	return reader, writer
 }
 
-var errSessionReservationLost = errors.New("guest session reservation lost")
-
 func checkSessionReservation(file *os.File) error {
 	return pollSessionReservation(file, unix.POLLIN)
 }
