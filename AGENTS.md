@@ -23,6 +23,7 @@ Checks enforce the repository rules that a program can decide. Before you finish
 
 ## Code
 
+- Investigate the cause of a failing check. Never weaken assertions, skip tests, suppress diagnostics, reduce coverage or relax CI requirements just to make checks pass. When a check is wrong, explain why and preserve coverage of the intended behavior. For bug fixes, verify a regression test fails before the fix and passes afterward when feasible.
 - Prefer enum types over strings.
 - Explain each workaround in a comment: why it exists, its scope and the condition for removing it.
 - Log enough structured events to debug failures (`log/slog` in Go, `tracing` in Rust). Never log secrets.
