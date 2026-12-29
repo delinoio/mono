@@ -141,7 +141,7 @@ func (m *manager) setUp(ctx context.Context, cloud bool, key mcpserver.ClientKey
 		return nil, err
 	}
 	o := options{flags: login.Request{URL: c.URL, Workspace: c.Workspace}}
-	result, err := o.runSetup(ctx, strings.NewReader(""), setupClients[args.client], files, args)
+	result, err := o.runSetup(ctx, strings.NewReader(""), setupClients[args.client], files, args, m.resolveLogin)
 	result.Client, result.DryRun = args.client, args.dryRun
 	return result, err
 }

@@ -35,13 +35,8 @@ func (o options) manager(cloud bool) *manager {
 func (m *manager) connection(ctx context.Context) (login.Connection, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// A tool already in the queue must not refresh again while MCP shuts down.
-	if m.refreshInterrupted != nil {
-		return login.Connection{}, m.refreshInterrupted
-	}
-	c, err := login.Resolve(ctx, m.request)
+	c, err := m.resolveLoginLocked(ctx, m.request)
 	if err != nil {
-		errors.As(err, &m.refreshInterrupted)
 		return c, err
 	}
 	if c.Token == "" {
@@ -59,6 +54,24 @@ func (m *manager) connection(ctx context.Context) (login.Connection, error) {
 		m.request.URL, m.request.Workspace, m.resolved = c.URL, c.Workspace, true
 	}
 	return c, nil
+}
+
+func (m *manager) resolveLogin(ctx context.Context, request login.Request) (login.Connection, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.resolveLoginLocked(ctx, request)
+}
+
+func (m *manager) resolveLoginLocked(ctx context.Context, request login.Request) (login.Connection, error) {
+	// A tool already in the queue must not refresh again while MCP shuts down.
+	if m.refreshInterrupted != nil {
+		return login.Connection{}, m.refreshInterrupted
+	}
+	c, err := login.Resolve(ctx, request)
+	if err != nil {
+		errors.As(err, &m.refreshInterrupted)
+	}
+	return c, err
 }
 
 func (m *manager) interruptedRefresh() *login.RefreshInterrupted {
