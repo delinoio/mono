@@ -11,6 +11,7 @@ import (
 	v1 "github.com/delinoio/mono/protos/delino/lino/v1"
 	"github.com/delinoio/mono/protos/delino/lino/v1/linov1connect"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
+	"github.com/delinoio/mono/servers/lino-api/internal/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -67,6 +68,7 @@ const (
 func logRPCFailure(ctx context.Context, procedure string, err error) {
 	pgErr, postgres := errors.AsType[*pgconn.PgError](err)
 	_, stateDecode := errors.AsType[stateDecodeError](err)
+	_, dbOperation := errors.AsType[db.OperationError](err)
 	_, dbConnection := errors.AsType[*pgconn.ConnectError](err)
 	_, dbScan := errors.AsType[pgx.ScanArgError](err)
 	class := rpcOther
@@ -75,7 +77,7 @@ func logRPCFailure(ctx context.Context, procedure string, err error) {
 		class = rpcDeadline
 	case stateDecode:
 		class = rpcStateDecode
-	case postgres, dbConnection, dbScan, errors.Is(err, pgx.ErrNoRows), errors.Is(err, pgx.ErrTxClosed), errors.Is(err, pgx.ErrTxCommitRollback):
+	case dbOperation, postgres, dbConnection, dbScan, errors.Is(err, pgx.ErrNoRows), errors.Is(err, pgx.ErrTxClosed), errors.Is(err, pgx.ErrTxCommitRollback):
 		class = rpcDatabase
 	}
 	attrs := []slog.Attr{slog.String("procedure", procedure), slog.String("class", string(class))}

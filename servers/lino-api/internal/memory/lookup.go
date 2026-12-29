@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/go/uuidv7"
+	"github.com/delinoio/mono/servers/lino-api/internal/db"
 )
 
 // Keep the original bytes out of all list and prompt queries. The two edge
@@ -45,7 +46,7 @@ func (s *Store) ContentSize(ctx context.Context, owner, id string) (int64, error
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrNotFound
 	}
-	return size, err
+	return size, db.WrapError(err)
 }
 
 func (s *Store) Get(ctx context.Context, owner, id string) (Evidence, []byte, error) {
@@ -57,7 +58,7 @@ func (s *Store) Get(ctx context.Context, owner, id string) (Evidence, []byte, er
 	err := item.scan(s.db.QueryRow(ctx, "SELECT "+fields+`,m.content FROM lino_memories m
 		WHERE m.owner_id=$1 AND m.memory_id=$2`, owner, id), &content)
 	if err != nil {
-		return Evidence{}, nil, err
+		return Evidence{}, nil, memoryScanError(err)
 	}
 	return item, content, nil
 }
@@ -88,7 +89,7 @@ func (s *Store) Exists(ctx context.Context, owner string, ids []string) (bool, e
 	}
 	var count int
 	err := s.db.QueryRow(ctx, countOwned, owner, ids).Scan(&count)
-	return count == len(ids), err
+	return count == len(ids), db.WrapError(err)
 }
 
 func (s *Store) ContextByIDs(ctx context.Context, owner string, ids []string) ([]Evidence, error) {
@@ -110,13 +111,21 @@ func (s *Store) ContextByIDs(ctx context.Context, owner string, ids []string) ([
 func (s *Store) query(ctx context.Context, sql string, args ...any) ([]Evidence, error) {
 	rows, err := s.db.Query(ctx, sql, args...)
 	if err != nil {
-		return nil, err
+		return nil, db.WrapError(err)
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Evidence, error) {
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Evidence, error) {
 		var m Evidence
 		err := m.scan(row, &m.Match)
 		return m, err
 	})
+	return items, memoryScanError(err)
+}
+
+func memoryScanError(err error) error {
+	if errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return db.WrapError(err)
 }
 
 // clues splits mixed-script words so a Latin project name followed by a

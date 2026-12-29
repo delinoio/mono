@@ -62,7 +62,7 @@ Structured logs record startup, shutdown, migration and worker failures. Rate-li
 
 Each authentication rejection records `auth_rejected` with the RPC procedure, API resource and a fixed rejection reason. Unknown paths use `unknown` for the procedure. The event includes the Logto user ID only when verification succeeds for a user token with a valid subject. Successful requests produce no authentication event.
 
-RPC failures record `lino_rpc_failed` with the procedure and one of `database`, `deadline`, `state_decode` or `other`. A PostgreSQL failure can also include its SQLSTATE code. Clients receive the existing Connect error codes and messages.
+Internal RPC failures and RPC deadlines record `lino_rpc_failed` with the procedure and one of `database`, `deadline`, `state_decode` or `other`. Invalid input and client cancellation return their Connect errors without this event. The `database` class includes failures reading a PostgreSQL connection. A PostgreSQL failure can also include its SQLSTATE code. Clients receive the existing Connect error codes and messages.
 
 ## Build and Test
 

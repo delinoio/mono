@@ -9,11 +9,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -22,6 +25,7 @@ import (
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/lino-api/internal/assistant"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type loggingValidator struct {
@@ -157,6 +161,7 @@ func TestRPCFailureLogging(t *testing.T) {
 		{name: "state decode", class: "state_decode", code: "internal", message: publicMessage, err: decodeErr},
 		{name: "deadline", class: "deadline", code: "deadline_exceeded", message: "context deadline exceeded", err: fmt.Errorf("fixture wait: %w", context.DeadlineExceeded)},
 		{name: "other", class: "other", code: "internal", message: publicMessage, err: errors.New("fixture secret")},
+		{name: "non-database read", class: "other", code: "internal", message: publicMessage, err: fmt.Errorf("fixture private file: %w", io.ErrUnexpectedEOF)},
 		{name: "cancellation", code: "canceled", message: "context canceled", err: context.Canceled},
 		{name: "invalid input", code: "invalid_argument", message: "invalid request", err: assistant.ErrInvalid},
 	} {
@@ -185,6 +190,65 @@ func TestRPCFailureLogging(t *testing.T) {
 				want["sqlstate"] = tc.sqlstate
 			}
 			assertLog(t, logs, want)
+		})
+	}
+}
+
+type interruptedDatabaseConn struct {
+	net.Conn
+	interrupt *atomic.Bool
+}
+
+func (c interruptedDatabaseConn) Read(b []byte) (int, error) {
+	if c.interrupt.Swap(false) {
+		return 0, fmt.Errorf("fixture private transport detail: %w", io.ErrUnexpectedEOF)
+	}
+	return c.Conn.Read(b)
+}
+
+func TestRPCDatabaseReadFailureLogging(t *testing.T) {
+	fixture := database(t)
+	cfg := fixture.Config()
+	cfg.MaxConns = 1
+	var interrupt atomic.Bool
+	cfg.ConnConfig.AfterNetConnect = func(_ context.Context, _ *pgconn.Config, conn net.Conn) (net.Conn, error) {
+		return interruptedDatabaseConn{Conn: conn, interrupt: &interrupt}, nil
+	}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	handler := Handler(pool, fakeIssuer{}, "")
+
+	for _, tc := range []struct{ procedure, body string }{
+		{linov1connect.LinoServiceGetHomeProcedure, `{}`},
+		{linov1connect.LinoServiceGetMemoryProcedure, fmt.Sprintf(`{"memoryId":%q}`, id(t))},
+		{linov1connect.LinoServiceUpdateSettingsProcedure, `{"settings":{}}`},
+	} {
+		t.Run(tc.procedure, func(t *testing.T) {
+			// Warm the pool before interrupting the next database response.
+			if err := pool.Ping(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			logs := captureLogs(t)
+			interrupt.Store(true)
+			r := httptest.NewRequest(http.MethodPost, tc.procedure, strings.NewReader(tc.body))
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Authorization", "Bearer fixture-user")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if interrupt.Load() {
+				t.Fatal("the RPC did not read a database response")
+			}
+			var body struct{ Code, Message string }
+			if err := json.Unmarshal(w.Body.Bytes(), &body); w.Code != http.StatusInternalServerError || err != nil ||
+				body.Code != "internal" || body.Message != "could not access your assistant" {
+				t.Fatalf("unexpected Connect response: %d %s", w.Code, w.Body)
+			}
+			assertLog(t, logs, map[string]string{
+				"level": "ERROR", "msg": "lino_rpc_failed", "procedure": tc.procedure, "class": "database",
+			})
 		})
 	}
 }
