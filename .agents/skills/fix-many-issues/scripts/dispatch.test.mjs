@@ -874,6 +874,30 @@ test("PR observations return only changes and preserve unrelated PRs and wait me
   );
 });
 
+test("pending CodSpeed analysis counts as CI and a push clears its result", async (t) => {
+  const { send, waiting, prs, lookup } = await waitingForReviews(t);
+  const { key, version } = waiting;
+  const observed = await send("observe", {
+    key,
+    version,
+    ...prs[0],
+    ci: "passed",
+    codspeed: "pending",
+  });
+  assert.equal((await lookup("first")).codspeed, "pending");
+  await send("observe", {
+    key,
+    version: observed.version,
+    ...prs[1],
+    ci: "passed",
+  });
+  const report = await send("report", { machines: [machine("a", 4)] });
+  assert.equal(report.waits.ci, 1);
+  const pr = await lookup("first");
+  await send("observe", { key, version: pr.version, url: pr.url, head: "new" });
+  assert.equal((await lookup("first")).codspeed, undefined);
+});
+
 test("a push discards review evidence and merge priority, including for a stacked wake", async (t) => {
   const { send, lookup, waiting, prs, status } = await waitingForReviews(t);
   const { key, version } = waiting;
@@ -1115,7 +1139,7 @@ test("review reservations, resource ceilings and idle reasons cover all eligible
   const machines = [
     host,
     machine("b", 2, { samples: [sample(1)] }),
-    machine("c", 2, { idleReason: "Missing bot" }),
+    machine("c", 2, { idleReason: "Missing toolchain" }),
     machine("d", 3, {
       samples: [sample(999000), sample(999500, { diskGiB: 1 })],
     }),
@@ -1129,7 +1153,7 @@ test("review reservations, resource ceilings and idle reasons cover all eligible
   assert.equal(before[0].reviews, 1);
   assert.equal(before[0].available.cpu, 2);
   assert.equal(before[1].idleReason, "stale probe");
-  assert.equal(before[2].idleReason, "Missing bot");
+  assert.equal(before[2].idleReason, "Missing toolchain");
   const { launch, idle } = await send("next", snapshot);
   assert.deepEqual(
     launch.map((job) => job.owner),
