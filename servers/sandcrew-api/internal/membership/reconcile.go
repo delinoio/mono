@@ -36,6 +36,7 @@ type Reconciler struct {
 // organization credentials name.
 const pairs = `SELECT organization_id,owner_user_id AS user_id FROM sessions
  UNION SELECT organization_id,owner_user_id FROM session_creation_intents
+ UNION SELECT organization_id,owner_user_id FROM delegated_cancellations
  UNION SELECT organization_id,owner_user_id FROM vendor_credentials WHERE owner_user_id IS NOT NULL
  UNION SELECT organization_id,owner_user_id FROM session_secrets
  UNION SELECT organization_id,updated_by FROM organization_settings
@@ -142,7 +143,7 @@ func (r *Reconciler) deleteUser(ctx context.Context, p pair) error {
 	if err != nil {
 		return err
 	}
-	var intents, credentials, secrets int64
+	var intents, cancellations, credentials, secrets int64
 	err = r.DB.InTx(ctx, func(tx pgx.Tx) error {
 		// An ended membership does not show that SandRun deleted the dev session
 		// of an attempted creation whose reply was lost. Retire the intents so no
@@ -160,8 +161,9 @@ func (r *Reconciler) deleteUser(ctx context.Context, p pair) error {
 			return err
 		}
 		for sql, count := range map[string]*int64{
-			"DELETE FROM vendor_credentials WHERE organization_id=$1 AND owner_user_id=$2": &credentials,
-			"DELETE FROM session_secrets WHERE organization_id=$1 AND owner_user_id=$2":    &secrets,
+			"DELETE FROM delegated_cancellations WHERE organization_id=$1 AND owner_user_id=$2": &cancellations,
+			"DELETE FROM vendor_credentials WHERE organization_id=$1 AND owner_user_id=$2":      &credentials,
+			"DELETE FROM session_secrets WHERE organization_id=$1 AND owner_user_id=$2":         &secrets,
 		} {
 			tag, err := tx.Exec(ctx, sql, p.Org, p.User)
 			if err != nil {
@@ -174,9 +176,10 @@ func (r *Reconciler) deleteUser(ctx context.Context, p pair) error {
 	if err != nil {
 		return err
 	}
-	if int64(sessions)+intents+credentials+secrets > 0 {
+	if int64(sessions)+intents+cancellations+credentials+secrets > 0 {
 		r.Log.InfoContext(ctx, "membership_reconciled", "organization_id", p.Org, "user_id", p.User,
-			"sessions", sessions, "creation_intents", intents, "vendor_credentials", credentials, "session_secrets", secrets)
+			"sessions", sessions, "creation_intents", intents, "delegated_cancellations", cancellations,
+			"vendor_credentials", credentials, "session_secrets", secrets)
 	}
 	return nil
 }

@@ -3,13 +3,17 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"connectrpc.com/connect"
 
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db/dbtest"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun/sandrunfake"
 )
 
 func (e *env) delegate(client, scope string) api4 {
@@ -201,6 +205,69 @@ func TestDelegatedCancellationByRequest(t *testing.T) {
 	}
 	if len(e.fake.Calls("CreateDevSession")) != 1 {
 		t.Fatal("duplicate allocation")
+	}
+}
+
+func TestReconcileDelegatedCancellations(t *testing.T) {
+	e := newEnv(t).setup()
+	ctx := t.Context()
+	lino := e.delegate("lino", auth.ReadOnlyScope)
+	otherOrg := dbtest.ID(t)
+	e.fake.SetMember(otherOrg, carol, sandrunv1.Role_ROLE_MEMBER)
+	req := e.creation("temporary task")
+	req.PermissionMode = pb.PermissionMode_PERMISSION_MODE_READ_ONLY
+	cancel := func(org, user, requestID string) {
+		t.Helper()
+		del := &pb.DeleteSessionRequest{OrganizationId: org, ClientRequestId: requestID}
+		if _, err := lino.DeleteSession(ctx, actingFor(user, del)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancel(e.org, carol, req.ClientRequestId)
+	cancel(e.org, carol, dbtest.ID(t))
+	cancel(e.org, bob, req.ClientRequestId)
+	cancel(otherOrg, carol, req.ClientRequestId)
+
+	a, err := New(ctx, e.config, e.db, e.options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.fake.SetMember(e.org, carol, sandrunv1.Role_ROLE_UNSPECIFIED)
+	e.fake.Before("GetOrganization", func(_ context.Context, c sandrunfake.Call) error {
+		if c.Org == e.org && c.User == carol {
+			return connect.NewError(connect.CodeUnavailable, errors.New("down"))
+		}
+		return nil
+	})
+	if err := a.runner.Reconciler.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.count("delegated_cancellations"); got != 4 {
+		t.Fatalf("cancellations after unavailable lookup = %d, want 4", got)
+	}
+
+	e.fake.Before("GetOrganization", nil)
+	if err := a.runner.Reconciler.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	count := func(org, user string) int {
+		return scalar[int](e, `SELECT count(*) FROM delegated_cancellations WHERE organization_id=$1 AND owner_user_id=$2`, org, user)
+	}
+	if got := count(e.org, carol); got != 0 {
+		t.Fatalf("former member's cancellations = %d, want 0", got)
+	}
+	if count(e.org, bob) != 1 || count(otherOrg, carol) != 1 {
+		t.Fatal("reconciliation removed a current member's cancellation")
+	}
+	records := e.logs.records("membership_reconciled")
+	if len(records) != 1 || records[0]["organization_id"] != e.org || records[0]["user_id"] != carol || records[0]["delegated_cancellations"] != float64(2) {
+		t.Fatalf("unexpected reconciliation records: %v", records)
+	}
+	if _, err := lino.CreateSession(ctx, actingFor(bob, req)); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("late create for a current member: %v", err)
+	}
+	if e.count("sessions") != 0 || len(e.fake.Calls("CreateDevSession")) != 0 {
+		t.Fatal("late create started work")
 	}
 }
 

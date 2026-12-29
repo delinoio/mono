@@ -99,6 +99,16 @@ func TestDirectoryMembership(t *testing.T) {
 	if _, err := database.Pool.Exec(ctx, `INSERT INTO organization_settings(organization_id,updated_by) VALUES ($1,'user')`, org); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := database.Pool.Exec(ctx, `INSERT INTO delegated_cancellations(organization_id,owner_user_id,delegate_client_id,client_request_id) VALUES ($1,'user','delegate',$2)`, org, dbtest.ID(t)); err != nil {
+		t.Fatal(err)
+	}
+	checkCancellation := func(want bool) {
+		t.Helper()
+		var present bool
+		if err := database.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM delegated_cancellations WHERE organization_id=$1 AND owner_user_id='user')`, org).Scan(&present); err != nil || present != want {
+			t.Fatalf("delegated cancellation present=%t, want %t, err=%v", present, want, err)
+		}
+	}
 	reconcile := func(cleanups int32, settings bool) {
 		t.Helper()
 		if err := reconciler.Run(ctx); err != nil {
@@ -112,10 +122,12 @@ func TestDirectoryMembership(t *testing.T) {
 	upstream.granted.Store(false)
 	check("", member, Member, ErrNotMember)
 	reconcile(0, true)
+	checkCancellation(true)
 	upstream.granted.Store(true)
 	upstream.member.Store(dbtest.ID(t))
 	check("", "", Member, ErrNotMember)
 	reconcile(1, true)
+	checkCancellation(false)
 	check("", "", Member, nil)
 	check("", member, Member, ErrNotMember)
 	upstream.deleted.Store(true)
