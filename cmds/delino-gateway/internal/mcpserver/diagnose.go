@@ -69,41 +69,57 @@ type finding struct {
 // reasons explains the codes of simulate and request.get. An unknown code stays
 // visible as it is.
 var reasons = map[string]string{
-	"account_owner_denied":      "The virtual key belongs to a different person than the account. Use a key of the account's owner.",
-	"account_owner_unavailable": "The owner lost access to the workspace, or their password was reset. The owner must confirm the account again.",
-	"key_holder_denied":         "Another person received the token of this virtual key. The owner must rotate the key.",
-	"pool_owner_denied":         "The virtual key belongs to a different person than the pool.",
-	"pool_without_accounts":     "The pool is empty. Connect an account.",
-	"model_not_offered":         "The provider does not list the model. Check list_models, or map the model name in Models of the pool.",
-	"cooldown":                  "The account is in a cooldown after the provider refused a request.",
-	"throttled":                 "The provider limited the request rate. The gateway tries again by itself.",
-	"unauthorized":              "The provider refused the key. The account needs a new key.",
-	"exhausted":                 "The plan or the credit of the account is used up until the next reset.",
-	"key_unavailable":           "The key is blocked because the provider refused a request.",
-	"quota_exhausted":           "The rate limit of the provider is used up for now.",
-	"credential_unavailable":    "The gateway cannot read the key of the provider.",
-	"credential_grant_denied":   "The credential is restricted to other users or virtual keys.",
-	"account_mismatch":          "The route needs a different upstream account.",
-	"provider_unavailable":      "The provider is missing or its connection is not usable.",
-	"provider_unhealthy":        "The gateway avoids this provider model after repeated failures.",
-	"provider_denied":           "The policy does not permit this provider.",
-	"model_denied":              "The policy does not permit this model.",
-	"region_denied":             "The policy does not permit the region of this route.",
-	"retention_denied":          "The policy does not permit the data retention of this route.",
-	"local_only":                "The alias permits only self-hosted providers.",
-	"ip_denied":                 "The policy does not permit the address of the client.",
-	"context_limit":             "The request is larger than the context of the model.",
-	"stale_model":               "The model is no longer in the index of the provider. Run model.sync.",
-	"retired_model":             "The provider retired the model. Change the route.",
-	"unknown_price":             "The model has no price. Set it with model.set.",
-	"price_unknown":             "The model has no price. Set it with model.set.",
-	"no_eligible_route":         "No route of the alias can serve the request.",
-	"budget_exhausted":          "A budget or limit of the key or the workspace is used up.",
-	"guard_denied":              "A content rule blocked the request.",
-	"policy_denied":             "A content rule blocked the answer.",
-	"rate_limit":                "A rate limit refused the request.",
-	"timeout":                   "The provider did not answer in time.",
-	"upstream_failure":          "The provider failed.",
+	ledger.ErrUnknownPrice.Error(): "The model has no price. Set it with model.set.",
+	ledger.ErrVerification.Error(): "The gateway could not verify or reserve the budget. Check the ledger and try again.",
+	ledger.ErrBudget.Error():       "A budget is exhausted. Check the applicable key, account or workspace budget.",
+	ledger.ErrLimit.Error():        "A request or token allowance is exhausted. Check the applicable limits.",
+	ledger.ErrRate.Error():         "A request rate limit is reached. Wait for the limit to reset.",
+	ledger.ErrCapacity.Error():     "No execution slot is available. Retry when capacity is free.",
+	ledger.ErrPriority.Error():     "The requested queue priority is not granted. Use a granted priority.",
+	ledger.ErrQueued.Error():       "The request is waiting for capacity.",
+	ledger.ErrFull.Error():         "The queue is full. Retry when a queue slot is available.",
+	"account_owner_denied":         "The virtual key belongs to a different person than the account. Use a key of the account's owner.",
+	"account_owner_unavailable":    "The owner lost access to the workspace, or their password was reset. The owner must confirm the account again.",
+	"key_holder_denied":            "Another person received the token of this virtual key. The owner must rotate the key.",
+	"pool_owner_denied":            "The virtual key belongs to a different person than the pool.",
+	"pool_without_accounts":        "The pool is empty. Connect an account.",
+	"model_not_offered":            "The provider does not list the model. Check list_models, or map the model name in Models of the pool.",
+	"cooldown":                     "The account is in a cooldown after the provider refused a request.",
+	"throttled":                    "The provider limited the request rate. The gateway tries again by itself.",
+	"unauthorized":                 "The provider refused the key. The account needs a new key.",
+	"exhausted":                    "The plan or the credit of the account is used up until the next reset.",
+	"key_unavailable":              "The key is blocked because the provider refused a request.",
+	"quota_exhausted":              "The rate limit of the provider is used up for now.",
+	"credential_unavailable":       "The gateway cannot read the key of the provider.",
+	"credential_grant_denied":      "The credential is restricted to other users or virtual keys.",
+	"account_mismatch":             "The route needs a different upstream account.",
+	"provider_unavailable":         "The provider is missing or its connection is not usable.",
+	"provider_unhealthy":           "The gateway avoids this provider model after repeated failures.",
+	"provider_denied":              "The policy does not permit this provider.",
+	"model_denied":                 "The policy does not permit this model.",
+	"region_denied":                "The policy does not permit the region of this route.",
+	"retention_denied":             "The policy does not permit the data retention of this route.",
+	"local_only":                   "The alias permits only self-hosted providers.",
+	"ip_denied":                    "The policy does not permit the address of the client.",
+	"context_limit":                "The request is larger than the context of the model.",
+	"stale_model":                  "The model is no longer in the index of the provider. Run model.sync.",
+	"retired_model":                "The provider retired the model. Change the route.",
+	"unknown_price":                "The model has no price. Set it with model.set.",
+	"price_unknown":                "The model has no price. Set it with model.set.",
+	"no_eligible_route":            "No route of the alias can serve the request.",
+	"budget_exhausted":             "A budget or limit of the key or the workspace is used up.",
+	"guard_denied":                 "A content rule blocked the request.",
+	"policy_denied":                "A content rule blocked the answer.",
+	"rate_limit":                   "A rate limit refused the request.",
+	"timeout":                      "The provider did not answer in time.",
+	"upstream_failure":             "The provider failed.",
+}
+
+func denialSeverity(denial string) severity {
+	if denial == ledger.ErrQueued.Error() {
+		return notice
+	}
+	return severe
 }
 
 func explain(code string) string {
@@ -467,7 +483,7 @@ func (s *Server) diagnoseRequest(ctx context.Context, d *diagnosis, id string) e
 		if len(plan.Routes) > 0 && plan.Denial == "" {
 			d.add(finding{Severity: notice, Code: findDenial, Subject: alias, Text: fmt.Sprintf("Routes that can serve this alias with the same key now: %d. The first is %s with the account %s. A denial of the request can come from its size, its features, the client address or a limit.", len(plan.Routes), plan.Routes[0].Provider, cmp.Or(plan.Routes[0].Key, "none"))})
 		} else if plan.Denial != "" {
-			d.add(finding{Severity: severe, Code: findDenial, Subject: alias, Text: explain(plan.Denial)})
+			d.add(finding{Severity: denialSeverity(plan.Denial), Code: findDenial, Subject: alias, Text: explain(plan.Denial)})
 		}
 		for i, denied := range plan.Denied {
 			if i == 10 {

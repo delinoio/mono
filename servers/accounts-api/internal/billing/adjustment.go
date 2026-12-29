@@ -114,13 +114,12 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 	if err := lockPurchase(ctx, tx, adj.OrderID); err != nil {
 		return out, err
 	}
+	pendingAdj := pendingAdjustment{ID: adj.ID, TransactionID: adj.OrderID, Action: adj.Action, Amount: amount, CreateTime: now}
 	var grantID, accountID string
 	err = tx.QueryRow(ctx, `SELECT credit_grant_id::text, billing_account_id::text FROM credit_grants
 		WHERE paddle_transaction_id = $1`, adj.OrderID).Scan(&grantID, &accountID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		if err := s.storePendingAdjustment(ctx, tx, observations, ev.ID, pendingAdjustment{
-			ID: adj.ID, TransactionID: adj.OrderID, Action: adj.Action, Amount: amount,
-		}, now); err != nil {
+		if err := s.storePendingAdjustment(ctx, tx, observations, ev.ID, pendingAdj); err != nil {
 			return out, err
 		}
 		out.Result = webhookPending
@@ -144,6 +143,7 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 	// the locks. The reading of applyEvent stays the time of the event record
 	// and of a pending row.
 	now = s.timestamp()
+	pendingAdj.CreateTime = now
 	// A purchase can hold pending adjustments although its grant exists: the
 	// previous release created the grant during a rollout and did not drain
 	// them, and the worker has not reconciled them yet. Apply them before the
@@ -170,7 +170,6 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 		}
 		drained = !stored
 	}
-	pendingAdj := pendingAdjustment{ID: adj.ID, TransactionID: adj.OrderID, Action: adj.Action, Amount: amount}
 	if reversal {
 		outcome, err := s.applyReversal(ctx, tx, observations, acct, grantID, pendingAdj, false, now)
 		if err != nil {
@@ -182,7 +181,7 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 		case reversalDeferred:
 			// The grant has no chargeback to reverse yet; the chargeback
 			// that it reverses can still arrive.
-			if err := s.storePendingAdjustment(ctx, tx, observations, ev.ID, pendingAdj, now); err != nil {
+			if err := s.storePendingAdjustment(ctx, tx, observations, ev.ID, pendingAdj); err != nil {
 				return out, err
 			}
 			out.Result = webhookPending
@@ -209,7 +208,7 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 // its purchase has no credit grant, or a reversal finds no chargeback to reverse.
 // The adjustment ID keeps the row unique, so a repeated delivery stores one
 // row.
-func (s *Service) storePendingAdjustment(ctx context.Context, tx pgx.Tx, observations *TxObservations, eventID string, adj pendingAdjustment, now time.Time) error {
+func (s *Service) storePendingAdjustment(ctx context.Context, tx pgx.Tx, observations *TxObservations, eventID string, adj pendingAdjustment) error {
 	var tag pgconn.CommandTag
 	var err error
 	if adj.Action == polar.AdjustmentChargebackReverse {
@@ -221,11 +220,11 @@ func (s *Service) storePendingAdjustment(ctx context.Context, tx pgx.Tx, observa
 				amount_usd_micros, create_time)
 			SELECT $1, $2, $3, $4
 			WHERE NOT EXISTS (SELECT 1 FROM pending_credit_adjustments WHERE paddle_adjustment_id = $1)
-			ON CONFLICT (paddle_adjustment_id) DO NOTHING`, adj.ID, adj.TransactionID, adj.Amount, now)
+			ON CONFLICT (paddle_adjustment_id) DO NOTHING`, adj.ID, adj.TransactionID, adj.Amount, adj.CreateTime)
 	} else {
 		tag, err = tx.Exec(ctx, `INSERT INTO pending_credit_adjustments (paddle_adjustment_id, paddle_transaction_id,
 				action, amount_usd_micros, create_time) VALUES ($1, $2, $3, $4, $5)
-			ON CONFLICT (paddle_adjustment_id) DO NOTHING`, adj.ID, adj.TransactionID, adj.Action, adj.Amount, now)
+			ON CONFLICT (paddle_adjustment_id) DO NOTHING`, adj.ID, adj.TransactionID, adj.Action, adj.Amount, adj.CreateTime)
 	}
 	if err != nil {
 		return err
@@ -331,9 +330,9 @@ func ownChargebackRequest(ctx context.Context, tx pgx.Tx, grantID, reversalID st
 // amount it restores the credit that chargebacks removed and it cancels the
 // rest, which a chargeback could not remove because the cap of the grant
 // held it back. A refund of the purchase is not chargeback credit, so a
-// reversal never restores it. Afterwards, the shortfall of a later chargeback
-// that the restored credit now allows is removed (see
-// reapplyChargebackShortfalls).
+// reversal never restores it. Restored credit lets adjustments that reached
+// the cap remove more credit, with chargebacks before refunds (see
+// reapplyAdjustmentShortfalls).
 //
 // It records the adjustment ID in credit_reversals, so a repeated delivery
 // restores nothing. It restores nothing and records nothing while the grant
@@ -343,8 +342,9 @@ func ownChargebackRequest(ctx context.Context, tx pgx.Tx, grantID, reversalID st
 // the clock read after both locks.
 func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID string, adj pendingAdjustment, fromPending bool, now time.Time) (reversalOutcome, error) {
 	var refunded int64
-	if err := tx.QueryRow(ctx, `SELECT refunded_usd_micros FROM credit_grants
-		WHERE credit_grant_id = $1 FOR UPDATE`, grantID).Scan(&refunded); err != nil {
+	var expireTime time.Time
+	if err := tx.QueryRow(ctx, `SELECT refunded_usd_micros, expire_time FROM credit_grants
+		WHERE credit_grant_id = $1 FOR UPDATE`, grantID).Scan(&refunded, &expireTime); err != nil {
 		return reversalDuplicate, err
 	}
 	var done bool
@@ -406,25 +406,22 @@ func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *Tx
 	observations.pending = append(observations.pending, func() {
 		s.logger.LogAttrs(ctx, slog.LevelInfo, "billing_credit_restored", attrs...)
 	})
-	if err := s.reapplyChargebackShortfalls(ctx, tx, observations, acct, grantID, adj.TransactionID, fromPending, now); err != nil {
+	// A reversal of an expired grant leaves no usable credit for a capped
+	// refund. Reapplying it would debit other grants or create debt after
+	// restoreCredit already expired the restored credit of this grant.
+	canReapplyRefunds := amount > 0 && expireTime.After(now)
+	if err := s.reapplyAdjustmentShortfalls(ctx, tx, observations, acct, grantID, adj.TransactionID, canReapplyRefunds, fromPending, now); err != nil {
 		return reversalDuplicate, err
 	}
 	return reversalApplied, nil
 }
 
-// reapplyChargebackShortfalls removes the credit that earlier chargebacks of
-// the grant asked for and that the cap of the grant held back, as far as the
-// credit that a reversal restored allows. Without it, a chargeback that
-// arrives while the grant has already lost its credit to an earlier chargeback
-// would record zero removed credit for good, and the reversal of the earlier
-// chargeback would then leave the grant whole, although the later chargeback
-// stands. The budget is the shortfall that no reversal cancelled, and at most
-// the credit that the grant still has, so a refund keeps the credit it removed
-// and the chargebacks that a reversal reversed stay reversed: the final state
-// is the one that the chronological order gives. The shortfalls apply oldest
-// first and add to the amount of their credit_refunds rows. The caller holds
-// the purchase lock, the grant row lock and the lock of acct.
-func (s *Service) reapplyChargebackShortfalls(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, fromPending bool, now time.Time) error {
+// reapplyAdjustmentShortfalls gives chargebacks the first claim on the credit
+// that the grant can lose again, within the chargeback shortfall that no
+// reversal cancelled. When the reversal restores credit to an unexpired
+// grant, refunds can use the rest of the cap without using chargeback exposure.
+// The caller holds the purchase lock, the grant row lock and the lock of acct.
+func (s *Service) reapplyAdjustmentShortfalls(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, canReapplyRefunds, fromPending bool, now time.Time) error {
 	var original, refunded int64
 	if err := tx.QueryRow(ctx, `SELECT original_usd_micros, refunded_usd_micros FROM credit_grants
 		WHERE credit_grant_id = $1 FOR UPDATE`, grantID).Scan(&original, &refunded); err != nil {
@@ -434,31 +431,44 @@ func (s *Service) reapplyChargebackShortfalls(ctx context.Context, tx pgx.Tx, ob
 	if err != nil {
 		return err
 	}
-	budget := min(exposure-outstanding, original-refunded)
+	available := original - refunded
+	removed, err := s.reapplyShortfalls(ctx, tx, observations, acct, grantID, transactionID, polar.AdjustmentChargeback, min(exposure-outstanding, available), fromPending, now)
+	if err != nil || !canReapplyRefunds {
+		return err
+	}
+	_, err = s.reapplyShortfalls(ctx, tx, observations, acct, grantID, transactionID, polar.AdjustmentRefund, available-removed, fromPending, now)
+	return err
+}
+
+// reapplyShortfalls removes credit for capped adjustments of one action,
+// oldest first. It returns how much credit it removed from the budget.
+func (s *Service) reapplyShortfalls(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, action polar.AdjustmentAction, budget int64, fromPending bool, now time.Time) (int64, error) {
 	if budget <= 0 {
-		return nil
+		return 0, nil
 	}
 	type shortfall struct {
 		AdjustmentID string
 		Amount       int64
+		Requested    int64
 	}
-	rows, err := tx.Query(ctx, `SELECT paddle_adjustment_id, requested_usd_micros - amount_usd_micros FROM credit_refunds
-		WHERE credit_grant_id = $1 AND action = 'chargeback' AND requested_usd_micros > amount_usd_micros
-		ORDER BY create_time, paddle_adjustment_id FOR UPDATE`, grantID)
+	rows, err := tx.Query(ctx, `SELECT paddle_adjustment_id, requested_usd_micros - amount_usd_micros, requested_usd_micros FROM credit_refunds
+		WHERE credit_grant_id = $1 AND action = $2 AND requested_usd_micros > amount_usd_micros
+		ORDER BY create_time, paddle_adjustment_id FOR UPDATE`, grantID, action)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	shortfalls, err := pgx.CollectRows(rows, pgx.RowToStructByPos[shortfall])
 	if err != nil {
-		return err
+		return 0, err
 	}
+	var removed int64
 	for _, sf := range shortfalls {
-		if budget <= 0 {
+		if removed == budget {
 			break
 		}
-		entryID, take, err := s.removeCredit(ctx, tx, observations, acct, grantID, transactionID, min(budget, sf.Amount), now)
+		entryID, take, err := s.removeCredit(ctx, tx, observations, acct, grantID, transactionID, min(budget-removed, sf.Amount), now)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if take == 0 {
 			// The grant of a metadata match has no credit left to remove.
@@ -467,20 +477,21 @@ func (s *Service) reapplyChargebackShortfalls(ctx context.Context, tx pgx.Tx, ob
 		if _, err := tx.Exec(ctx, `UPDATE credit_refunds SET amount_usd_micros = amount_usd_micros + $2,
 				ledger_entry_id = COALESCE(ledger_entry_id, $3) WHERE paddle_adjustment_id = $1`,
 			sf.AdjustmentID, take, entryID); err != nil {
-			return err
+			return 0, err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE credit_grants SET refunded_usd_micros = refunded_usd_micros + $2
 			WHERE credit_grant_id = $1`, grantID, take); err != nil {
-			return err
+			return 0, err
 		}
-		budget -= take
+		removed += take
 		attrs := []slog.Attr{
 			slog.String("billing_account_id", acct.ID),
 			slog.String("credit_grant_id", grantID),
 			slog.String("provider_transaction_id", transactionID),
 			slog.String("provider_adjustment_id", sf.AdjustmentID),
-			slog.String("action", string(polar.AdjustmentChargeback)),
+			slog.String("action", string(action)),
 			slog.Int64("amount_usd_micros", take),
+			slog.Int64("requested_usd_micros", sf.Requested),
 			slog.Bool("from_pending", fromPending),
 			slog.Bool("shortfall_reapplied", true),
 			slog.Int64("balance_after_usd_micros", acct.Balance),
@@ -489,16 +500,17 @@ func (s *Service) reapplyChargebackShortfalls(ctx context.Context, tx pgx.Tx, ob
 			s.logger.LogAttrs(ctx, slog.LevelInfo, "billing_credit_refunded", attrs...)
 		})
 	}
-	return nil
+	return removed, nil
 }
 
-// pendingAdjustment is an adjustment of a purchase: the adjustment ID, the
-// order of the purchase, the action and the tax-exclusive amount.
+// pendingAdjustment is an adjustment of a purchase. CreateTime records its
+// position in the pending queue or the accounting time for a live adjustment.
 type pendingAdjustment struct {
 	ID            string
 	TransactionID string
 	Action        polar.AdjustmentAction
 	Amount        int64
+	CreateTime    time.Time
 }
 
 // applyAdjustment removes the credit of one adjustment from the
@@ -535,11 +547,13 @@ func (s *Service) applyAdjustment(ctx context.Context, tx pgx.Tx, observations *
 		}
 	}
 	// The row keeps the action and the requested amount: a chargeback
-	// reversal restores only chargeback credit, and a chargeback that the cap
-	// held back stays eligible until a reversal frees the credit.
+	// reversal restores only chargeback credit. The amount held back by the
+	// cap stays eligible to apply when a reversal frees credit.
+	// Keep the pending row's time so adjustments applied in the same
+	// transaction retain their order. The ledger still uses accounting time.
 	if _, err := tx.Exec(ctx, `INSERT INTO credit_refunds (paddle_adjustment_id, credit_grant_id, amount_usd_micros,
 			ledger_entry_id, create_time, action, requested_usd_micros) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		adj.ID, grantID, amount, entryID, now, adj.Action, adj.Amount); err != nil {
+		adj.ID, grantID, amount, entryID, adj.CreateTime, adj.Action, adj.Amount); err != nil {
 		return false, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE credit_grants SET refunded_usd_micros = refunded_usd_micros + $2
@@ -621,7 +635,7 @@ func pendingAdjustmentStored(ctx context.Context, tx pgx.Tx, adjustmentID string
 // stored, from pending_credit_adjustments rows with the action
 // `chargeback_reverse`; a reversal with a row in both tables appears once.
 func pendingAdjustmentsOf(ctx context.Context, tx pgx.Tx, transactionID string) ([]pendingAdjustment, error) {
-	rows, err := tx.Query(ctx, `SELECT paddle_adjustment_id, paddle_transaction_id, action, amount_usd_micros
+	rows, err := tx.Query(ctx, `SELECT paddle_adjustment_id, paddle_transaction_id, action, amount_usd_micros, create_time
 		FROM pending_credit_adjustments WHERE paddle_transaction_id = $1 AND action <> 'chargeback_reverse'
 		ORDER BY create_time, paddle_adjustment_id FOR UPDATE`, transactionID)
 	if err != nil {
@@ -631,13 +645,9 @@ func pendingAdjustmentsOf(ctx context.Context, tx pgx.Tx, transactionID string) 
 	if err != nil {
 		return nil, err
 	}
-	type pendingReversal struct {
-		pendingAdjustment
-		CreateTime time.Time
-	}
 	// Each table is read with its own row lock; the purchase lock that the
 	// caller holds already serializes every writer of these rows.
-	var found []pendingReversal
+	var found []pendingAdjustment
 	for _, query := range []string{
 		`SELECT paddle_adjustment_id, paddle_transaction_id, 'chargeback_reverse', amount_usd_micros, create_time
 			FROM pending_credit_reversals WHERE paddle_transaction_id = $1 FOR UPDATE`,
@@ -648,11 +658,7 @@ func pendingAdjustmentsOf(ctx context.Context, tx pgx.Tx, transactionID string) 
 		if err != nil {
 			return nil, err
 		}
-		part, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (pendingReversal, error) {
-			var r pendingReversal
-			err := row.Scan(&r.ID, &r.TransactionID, &r.Action, &r.Amount, &r.CreateTime)
-			return r, err
-		})
+		part, err := pgx.CollectRows(rows, pgx.RowToStructByPos[pendingAdjustment])
 		if err != nil {
 			return nil, err
 		}
@@ -670,7 +676,7 @@ func pendingAdjustmentsOf(ctx context.Context, tx pgx.Tx, transactionID string) 
 			continue
 		}
 		seen[r.ID] = true
-		pending = append(pending, r.pendingAdjustment)
+		pending = append(pending, r)
 	}
 	return pending, nil
 }

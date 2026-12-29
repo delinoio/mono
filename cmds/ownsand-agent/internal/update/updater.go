@@ -818,12 +818,12 @@ const (
 var errManifestAlreadyAccepted = errors.New("update: release manifest checkpoint already matches")
 
 // acceptManifest persists the verified manifest checkpoint and, while the
-// command is still current, the running-version decision for that manifest in
-// one Store.UpdateAgent write inside one u.mu critical section. A crash or a
-// competing command therefore cannot leave a checkpoint without its decision.
+// command is still current, reconciles the saved revocation with that manifest
+// in one Store.UpdateAgent write under u.mu.
 // A superseded command still advances the checkpoint, but it returns
 // ErrSuperseded without touching the saved decision or the in-memory state.
-func (u *Updater) acceptManifest(checkpoint store.ManifestCheckpoint, order uint64, target string, runningRevoked bool) error {
+func (u *Updater) acceptManifest(checkpoint store.ManifestCheckpoint, order uint64, target string, isRevoked func(string) bool) error {
+	runningRevoked := isRevoked(u.opts.Running)
 	var acceptedSequence uint64
 	var reason manifestRejectReason
 	var writeCheckpoint bool
@@ -859,14 +859,14 @@ func (u *Updater) acceptManifest(checkpoint store.ManifestCheckpoint, order uint
 			writeCheckpoint = true
 		}
 		changed := writeCheckpoint
-		if current && (runningRevoked || u.revokedRunning) {
+		if current {
 			if runningRevoked {
 				want := store.RunningRevocation{Version: u.opts.Running, TargetVersion: target}
 				if st.RunningRevocation == nil || *st.RunningRevocation != want {
 					st.RunningRevocation = &want
 					changed = true
 				}
-			} else if revocationApplies(st.RunningRevocation, u.opts.Running) {
+			} else if saved := st.RunningRevocation; saved != nil && !isRevoked(saved.Version) {
 				st.RunningRevocation = nil
 				changed = true
 			}
@@ -937,8 +937,7 @@ func (u *Updater) download(ctx context.Context, target string, order uint64) (ve
 	}
 	digest := sha256.Sum256(manifest)
 	checkpoint := store.ManifestCheckpoint{Sequence: m.Sequence, SHA256: hex.EncodeToString(digest[:])}
-	runningRevoked := m.Revoked(u.opts.Running)
-	if err := u.acceptManifest(checkpoint, order, target, runningRevoked); err != nil {
+	if err := u.acceptManifest(checkpoint, order, target, m.Revoked); err != nil {
 		return verifiedDownload{}, err
 	}
 	if m.Revoked(target) {

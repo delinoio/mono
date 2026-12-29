@@ -6,10 +6,28 @@ package processrt
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"syscall"
 	"testing"
 )
+
+func TestKillDescendantsDiscardsGroupsWhenSupervisorExitsDuringListing(t *testing.T) {
+	host := useHostModel(t)
+	host.startWorkers()
+	v := &vm{helper: helperProcess{pid: modelHelper}, exited: make(chan struct{}), completed: make(chan struct{})}
+	v.listProcesses = func(ctx context.Context) ([]process, error) {
+		// The listing now shows a different sandbox with the recycled IDs.
+		v.settle(helperExitUnconfirmed, nil)
+		return host.list(ctx)
+	}
+	if err := (&Runtime{}).killDescendants(t.Context(), v); !errors.Is(err, errHelperExitUnconfirmed) {
+		t.Errorf("killDescendants = %v; want unconfirmed exit", err)
+	}
+	if len(host.signaled) != 0 {
+		t.Errorf("signaled recycled groups %v", host.signaled)
+	}
+}
 
 // hostModel is a synthetic process table. It backs the listing, the group and
 // session lookups and the signals, so that no real process is signaled.

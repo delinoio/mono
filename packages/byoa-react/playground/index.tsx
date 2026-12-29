@@ -112,6 +112,8 @@ async function exampleRun(id: string, prompt: string, byoa: FakeByoa) {
         kind: ToolKind.EXECUTE,
         command: "pnpm test src/date.test.ts",
       },
+      reason:
+        "Requested access: write /data/test cache\n\nRun the date parser tests.",
       options: [
         {
           optionId: "once",

@@ -302,7 +302,7 @@ func (l *Lease) Wait(ctx context.Context) error {
 // the call) stays no later than the expire_time that the database wrote.
 func (l *Lease) TryAcquire(ctx context.Context) (bool, error) {
 	var holder string
-	err := pgx.BeginFunc(ctx, l.DB.Pool, func(tx pgx.Tx) error {
+	err := l.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := lockLeaseName(ctx, tx); err != nil {
 			return err
 		}
@@ -347,8 +347,10 @@ func (l *Lease) ConfirmHolder(ctx context.Context) (bool, error) {
 // until its transaction ends, so a release that runs while an acquisition is
 // still settling on the server (the client may have returned after a
 // cancellation or a socket deadline) waits for the acquisition to commit or
-// roll back and then deletes the row it wrote. The lock key is derived from
-// the lease name only; the delete stays scoped to the holder.
+// roll back and then deletes the row it wrote. Both operations use Read
+// Committed so the statement after the lock sees rows committed during the
+// wait. The lock key is derived from the lease name only; the delete stays
+// scoped to the holder.
 func lockLeaseName(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", "ownsand-api/instance_leases/"+Name)
 	return err
@@ -603,7 +605,7 @@ func (l *Lease) Release() {
 	// ordered after an acquisition that the client has abandoned but the
 	// database has not yet settled; otherwise that acquisition could insert
 	// the row after the delete and block the replacement until the TTL ends.
-	err := pgx.BeginFunc(ctx, l.DB.Pool, func(tx pgx.Tx) error {
+	err := l.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := lockLeaseName(ctx, tx); err != nil {
 			return err
 		}

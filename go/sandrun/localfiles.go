@@ -300,6 +300,8 @@ func selectLocalFiles(ctx context.Context, root *os.Root, dir *os.File, osys san
 // (a linked worktree or a submodule checkout).
 type nestedWorktrees struct {
 	root *os.Root
+	// beforeGitFileOpen is a test seam for replacing a gitfile after Lstat.
+	beforeGitFileOpen func(string)
 	// tops memoizes the outermost nested worktree root of a directory, or ""
 	// when the directory is not inside one.
 	tops map[string]string
@@ -308,7 +310,11 @@ type nestedWorktrees struct {
 }
 
 func newNestedWorktrees(root *os.Root) *nestedWorktrees {
-	return &nestedWorktrees{root: root, tops: map[string]string{}, reported: map[string]bool{}}
+	return &nestedWorktrees{
+		root:     root,
+		tops:     map[string]string{},
+		reported: map[string]bool{},
+	}
 }
 
 // topRoot returns the outermost nested worktree root that is dir or one of its
@@ -349,11 +355,18 @@ func (n *nestedWorktrees) isRoot(dir string) bool {
 	if !info.Mode().IsRegular() {
 		return false
 	}
-	f, err := n.root.Open(name)
+	if n.beforeGitFileOpen != nil {
+		n.beforeGitFileOpen(name)
+	}
+	f, err := n.root.OpenFile(name, syncFileOpenFlags, 0)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() {
+		return false
+	}
 	var head [len("gitdir:")]byte
 	if _, err := io.ReadFull(f, head[:]); err != nil {
 		return false

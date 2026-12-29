@@ -15,9 +15,24 @@ import (
 // membership table, not from token scopes.
 const RequiredScope = "ownsand:use"
 
-// ErrInvalidToken is returned for every token that fails validation. The
-// caller turns it into unauthenticated without the detail.
+// ErrInvalidToken matches every token rejection.
 var ErrInvalidToken = errors.New("invalid access token")
+
+type RejectReason = logtojwt.RejectReason
+
+const (
+	rejectTokenKind    RejectReason = "token_kind"
+	rejectMissingScope RejectReason = "missing_scope"
+)
+
+// InvalidTokenError carries a fixed reason for service logs.
+type InvalidTokenError struct {
+	reason RejectReason
+}
+
+func (e *InvalidTokenError) Error() string        { return ErrInvalidToken.Error() }
+func (e *InvalidTokenError) Unwrap() error        { return ErrInvalidToken }
+func (e *InvalidTokenError) Reason() RejectReason { return e.reason }
 
 type LogtoConfig = logtojwt.Config
 
@@ -38,15 +53,15 @@ func NewLogtoValidator(cfg LogtoConfig) *LogtoValidator {
 // fetch while the caller's context is still live (its own 10-second timeout)
 // is an ordinary rejection.
 func (v *LogtoValidator) Validate(ctx context.Context, raw string) (string, error) {
-	token, err := v.validator.Validate(ctx, raw)
+	token, err := v.validate(ctx, raw)
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
-			return "", ctxErr
-		}
-		return "", ErrInvalidToken
+		return "", err
 	}
-	if token.MachineToMachine() || !token.HasScope(RequiredScope) {
-		return "", ErrInvalidToken
+	if token.MachineToMachine() {
+		return "", &InvalidTokenError{reason: rejectTokenKind}
+	}
+	if !token.HasScope(RequiredScope) {
+		return "", &InvalidTokenError{reason: rejectMissingScope}
 	}
 	return token.Subject, nil
 }
@@ -54,15 +69,30 @@ func (v *LogtoValidator) Validate(ctx context.Context, raw string) (string, erro
 // ValidateManaged accepts only the configured machine on the OwnSand audience.
 // It reports the caller's own context error as Validate does.
 func (v *LogtoValidator) ValidateManaged(ctx context.Context, raw, client string) error {
-	token, err := v.validator.Validate(ctx, raw)
+	token, err := v.validate(ctx, raw)
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
-			return ctxErr
-		}
-		return ErrInvalidToken
+		return err
 	}
-	if !token.MachineToMachine() || client == "" || token.ClientID != client || !token.HasScope(productaccess.ManagedScope) {
-		return ErrInvalidToken
+	if !token.MachineToMachine() || client == "" || token.ClientID != client {
+		return &InvalidTokenError{reason: rejectTokenKind}
+	}
+	if !token.HasScope(productaccess.ManagedScope) {
+		return &InvalidTokenError{reason: rejectMissingScope}
 	}
 	return nil
+}
+
+func (v *LogtoValidator) validate(ctx context.Context, raw string) (logtojwt.Token, error) {
+	token, err := v.validator.Validate(ctx, raw)
+	if err == nil {
+		return token, nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+		return logtojwt.Token{}, ctxErr
+	}
+	var invalid *logtojwt.InvalidTokenError
+	if errors.As(err, &invalid) {
+		return logtojwt.Token{}, &InvalidTokenError{reason: invalid.Reason}
+	}
+	return logtojwt.Token{}, ErrInvalidToken
 }

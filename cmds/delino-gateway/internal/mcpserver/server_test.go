@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
+	"github.com/delinoio/mono/oss-servers/gateway/ledger"
 	"github.com/delinoio/mono/oss-servers/gateway/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -899,6 +900,52 @@ func TestDiagnose(t *testing.T) {
 	f.g.mu.Unlock()
 	if _, failed := f.call("diagnose_gateway", object{"request_id": "r"}); !failed {
 		t.Error("hid an error")
+	}
+}
+
+func TestDiagnoseLedgerDenials(t *testing.T) {
+	tests := []struct {
+		name     string
+		denial   string
+		severity severity
+		want     string
+	}{
+		{"budget", ledger.ErrBudget.Error(), severe, "budget is exhausted"},
+		{"limit", ledger.ErrLimit.Error(), severe, "allowance is exhausted"},
+		{"rate", ledger.ErrRate.Error(), severe, "rate limit is reached"},
+		{"capacity", ledger.ErrCapacity.Error(), severe, "execution slot is available"},
+		{"full queue", ledger.ErrFull.Error(), severe, "queue is full"},
+		{"price", ledger.ErrUnknownPrice.Error(), severe, "model has no price"},
+		{"verification", ledger.ErrVerification.Error(), severe, "could not verify or reserve the budget"},
+		{"priority", ledger.ErrPriority.Error(), severe, "priority is not granted"},
+		{"queued", ledger.ErrQueued.Error(), notice, "waiting for capacity"},
+		{"route code", "no_eligible_route", severe, "No route of the alias can serve the request."},
+		{"guard code", "guard_denied", severe, "A content rule blocked the request."},
+	}
+	f := start(t, Read, nil, "", nil)
+	f.g.set("request.get", object{"ID": "r", "Key": "k", "Status": "pending"})
+	var d diagnosis
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f.g.set("simulate", object{"Denial": tc.denial})
+			f.decode("diagnose_gateway", object{"request_id": "r"}, &d)
+			if len(d.Findings) != 2 {
+				t.Fatalf("got %d findings: %+v", len(d.Findings), d.Findings)
+			}
+			var got finding
+			for _, item := range d.Findings {
+				if item.Code == findDenial {
+					got = item
+					break
+				}
+			}
+			if got.Severity != tc.severity || !strings.Contains(got.Text, tc.want) || strings.Contains(got.Text, "Code ") {
+				t.Errorf("got %+v, want severity %q and explanation containing %q", got, tc.severity, tc.want)
+			}
+			if d.Healthy != (tc.severity != severe) {
+				t.Errorf("healthy = %t for severity %q", d.Healthy, tc.severity)
+			}
+		})
 	}
 }
 

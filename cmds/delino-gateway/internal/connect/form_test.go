@@ -338,10 +338,25 @@ func TestSecretNeverPrints(t *testing.T) {
 			t.Error(text)
 		}
 	}
-	for _, bad := range []string{"", " ", "a b", "a\nb", "a\x00b", "\xff", "dgsa_token", strings.Repeat("x", maxKey+1)} {
-		if _, err := NewSecret(bad); err == nil || strings.Contains(err.Error(), "dgsa_token") {
+	for _, bad := range []string{"", " ", "a b", "a\nb", "a\x00b", "\xff", strings.Repeat("x", maxKey+1)} {
+		if _, err := NewSecret(bad); err == nil {
 			t.Errorf("accepted %q: %v", bad, err)
 		}
+	}
+}
+
+func TestNewSecretRejectsGatewayCredentials(t *testing.T) {
+	const want = "this is a Delino Gateway credential, not a provider key"
+	for _, prefix := range []string{"dgv_", "dge_", "dgs_", "dgsa_", "dgh_", "dgi_", "dgr_"} {
+		t.Run(prefix, func(t *testing.T) {
+			key, err := NewSecret(" " + prefix + "dummy\n")
+			if err == nil || err.Error() != want || !key.Empty() {
+				t.Fatal("expected an empty key and the fixed credential error")
+			}
+		})
+	}
+	if key, err := NewSecret("sk-example"); err != nil || key.value != "sk-example" {
+		t.Fatal("expected the provider key to be accepted")
 	}
 }
 

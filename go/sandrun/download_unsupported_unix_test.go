@@ -46,7 +46,7 @@ func TestDownloadDistinguishesUnsupportedTypeFromMissingPath(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			probe, err := c.runGuest(t.Context(), ds, opProbe, map[string]string{
 				guestEnvPath: filepath.Join(ws, tc.guestPath), guestEnvDLArchive: filepath.Join(t.TempDir(), "probe.tar"),
-			})
+			}, guestScanPaths{})
 			if err != nil {
 				t.Fatal(err)
 			}
