@@ -104,6 +104,7 @@ End:
 
 - `byoa` stops a process that was idle for 5 minutes. The agent stores its sessions, so a later run can continue them with `session_id` in a new process.
 - To stop a process, `byoa` closes its stdin. If the process does not exit in 5 seconds, `byoa` kills it. When a process ends for any reason, `byoa` also ends the processes that remain in its process group, except on Windows.
+- When initialization fails or is cancelled, `byoa` waits for the failed process to exit before reporting the failure, starting a replacement or completing shutdown.
 - When a process ends unexpectedly or `byoa` stops it after a failed cancellation, each other active run and login of that process ends with `ERROR_CODE_AGENT_FAILED`. A cancelled run still ends with `ERROR_CODE_CANCELLED`. `byoa` never repeats a run, because the agent could have changed files already. The next request starts a new process.
 
 ### Errors

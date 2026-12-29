@@ -43,6 +43,8 @@ type pooled[C Pooled] struct {
 }
 
 // NewPool returns a pool that starts its process on the first use.
+// If start fails after spawning a process, it must stop it and wait for it to
+// exit before returning. The pool holds its lock until start returns.
 func NewPool[C Pooled](program *Program, start func(ctx context.Context, executable Executable) (C, error)) *Pool[C] {
 	return &Pool[C]{require: program.Require, start: start, idle: IdleTimeout, turn: make(chan struct{}, 1)}
 }

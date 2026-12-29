@@ -157,7 +157,7 @@ func (d *Driver) start(askEnvironment func(string) ([]string, error)) func(conte
 			ClientInfo:      &wire.Implementation{Name: "byoa", Title: "BYOA by Delino", Version: agent.Version},
 		}
 		if err := c.Call(ctx, wire.MethodInitialize, params, &c.initialized); err != nil {
-			go c.Stop(agent.StopStartFailed)
+			c.Stop(agent.StopStartFailed)
 			return nil, agent.Failure("initialize", err)
 		}
 		return c, nil

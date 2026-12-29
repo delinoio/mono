@@ -84,11 +84,11 @@ func (d *Driver) start(ctx context.Context, executable agent.Executable) (*clien
 		"capabilities": map[string]bool{"experimentalApi": false, "requestAttestation": false},
 	}
 	if err := c.Call(ctx, "initialize", params, nil); err != nil {
-		go c.Stop(agent.StopStartFailed)
+		c.Stop(agent.StopStartFailed)
 		return nil, agent.Failure("initialize", err)
 	}
 	if err := c.Notify("initialized", nil); err != nil {
-		go c.Stop(agent.StopStartFailed)
+		c.Stop(agent.StopStartFailed)
 		return nil, agent.StartFailed(d.program)
 	}
 	return c, nil
