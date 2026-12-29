@@ -310,6 +310,14 @@ func (s *stateRewriter) list(g Grant, q Request, account string, data map[string
 	return nil
 }
 
+func (s *stateRewriter) responseItem(g Grant, q Request, account string, data map[string]any, now time.Time, final bool) error {
+	if id := data["id"]; final && q.CreatesDeferredResponse() && (id == nil || id == "") {
+		// The create can report usage without granting a handle.
+		return s.references(g, q, account, data, now)
+	}
+	return s.item(g, q, account, data, now)
+}
+
 func (s *stateRewriter) rewrite(g Grant, q Request, account string, body []byte, now time.Time) ([]byte, error) {
 	data, err := decode(body)
 	if err != nil {
@@ -338,12 +346,7 @@ func (s *stateRewriter) rewrite(g Grant, q Request, account string, body []byte,
 			final = !hasStatus || status == string(responseIncomplete)
 		}
 		if ok {
-			if id := obj["id"]; final && q.CreatesDeferredResponse() && (id == nil || id == "") {
-				// The create can report usage without granting a handle.
-				err = s.references(g, q, account, obj, now)
-			} else {
-				err = s.item(g, q, account, obj, now)
-			}
+			err = s.responseItem(g, q, account, obj, now, final)
 			delete(data, "response")
 		}
 		if err == nil {
@@ -355,12 +358,12 @@ func (s *stateRewriter) rewrite(g Grant, q Request, account string, body []byte,
 			final = false
 		}
 	default:
-		err = s.item(g, q, account, data, now)
 		status, _ := data["status"].(string)
 		switch responseStatus(status) {
 		case responseCompleted, responseIncomplete, responseCancelled, responseFailed:
 			final = true
 		}
+		err = s.responseItem(g, q, account, data, now, final)
 	}
 	if err != nil {
 		return nil, err

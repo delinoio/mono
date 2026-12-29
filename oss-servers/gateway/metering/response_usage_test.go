@@ -122,6 +122,7 @@ func TestBackgroundResponseCacheLifetimeCoverage(t *testing.T) {
 	const writes = tokens + `"cache_creation_input_tokens":6`
 	standard := Price{InputUSD: "1", OutputUSD: "2", CacheWriteUSD: "1"}
 	equal := Price{InputUSD: "1", OutputUSD: "2", CacheWriteUSD: "2"}
+	tiered := Price{InputUSD: "1", OutputUSD: "2", CacheWriteUSD: "0", Tiers: []PriceTier{{AboveInput: 3, InputUSD: "2"}}}
 	for _, tc := range []struct {
 		name, counts  string
 		price         Price
@@ -136,6 +137,9 @@ func TestBackgroundResponseCacheLifetimeCoverage(t *testing.T) {
 		{"explicit long count", writes + `,"cache_creation":{"ephemeral_1h_input_tokens":6}`, standard, true, true},
 		{"explicit zero long count", writes + `,"cache_creation":{"ephemeral_1h_input_tokens":0}`, standard, true, true},
 		{"reported input selects differing tier rates", writes, Price{InputUSD: "1", OutputUSD: "2", CacheWriteUSD: "2", Tiers: []PriceTier{{AboveInput: 6, InputUSD: "2", CacheWriteUSD: "2"}}}, true, false},
+		{"actual tier needs the missing write count", `"input_tokens":7,"output_tokens":14`, tiered, true, false},
+		{"actual tier accepts explicit zero writes", `"input_tokens":7,"output_tokens":14,"input_tokens_details":{"cache_write_tokens":0}`, tiered, true, true},
+		{"actual tier has the default write rate", `"input_tokens":7,"output_tokens":14`, tiered, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := []byte(`{"usage":{` + tc.counts + `}}`)

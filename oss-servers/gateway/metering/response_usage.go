@@ -55,19 +55,29 @@ func CoversResponseUsage(body []byte, usage, estimate Usage, price Price, longCa
 		!reasoningTokens.agreesWith(usage.Reasoning) || !images.agreesWith(usage.Images) {
 		return false
 	}
+	longCacheWrite = longCacheWrite || estimate.CacheWrite1h > 0
+	needsWriteCount := ratesDiffer(write, price.InputUSD) ||
+		(estimate.CacheWrite5m > 0 || longCacheWrite) && price.cacheWriteRateDiffersFromInput(fiveMinutes) ||
+		longCacheWrite && price.cacheWriteRateDiffersFromInput(oneHour)
 	if usage.Input > usage.CacheWrite && !cache.reads.present && ratesDiffer(cached, price.InputUSD) ||
-		usage.Input > usage.Cached && !cache.writes.present && (ratesDiffer(write, price.InputUSD) || estimate.CacheWrite5m > 0 || estimate.CacheWrite1h > 0) ||
+		usage.Input > usage.Cached && !cache.writes.present && needsWriteCount ||
 		usage.Output > 0 && !reasoningTokens.present && ratesDiffer(reasoning, price.OutputUSD) {
 		return false
 	}
 	if usage.CacheWrite > 0 && !cache.short.present && !cache.long.present &&
-		(longCacheWrite || estimate.CacheWrite1h > 0) && !price.sameCacheWriteLifetimeRates() {
+		longCacheWrite && !price.sameCacheWriteLifetimeRates() {
 		return false
 	}
 
 	return (images.present || estimate.Images == 0 || !rateMayCharge(price.ImageUSD)) &&
 		(data["audio_ms"] != nil || estimate.AudioMS == 0 || !rateMayCharge(price.AudioSecondUSD)) &&
 		(data["video_ms"] != nil || estimate.VideoMS == 0 || !rateMayCharge(price.VideoSecondUSD))
+}
+
+func (p Price) cacheWriteRateDiffersFromInput(lifetime cacheLifetime) bool {
+	write, knownWrite := p.writeRate(lifetime)
+	input, knownInput := amount(p.InputUSD)
+	return !knownWrite || !knownInput || write.Cmp(input) != 0
 }
 
 // If the request could use long writes and the report omits the split, the

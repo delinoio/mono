@@ -273,13 +273,15 @@ func TestBackgroundResponseTerminalID(t *testing.T) {
 		{"wrong type", `"id":1,`, false, ErrInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var s State
-			q := prepare(t, &s, alice, "POST", "/v1/responses", `{"background":true,"stream":true}`)
-			frame := "data: {\"type\":\"response.completed\",\"response\":{" + tc.id + `"status":"completed","usage":{"cost":"0.000037"}}}` + "\n\n"
-			out, err := s.Response(alice, &q, "provider", []byte(frame), now)
-			if err != tc.wantErr || (q.ResponseID() != "") != tc.handle || (len(s.Records) != 0) != tc.handle ||
-				err == nil && (len(q.FinalResponseReports()) != 1 || bytes.Contains(out, []byte("resp_vendor"))) {
-				t.Errorf("response=%s, handle=%q, records=%d, reports=%d, error=%v", out, q.ResponseID(), len(s.Records), len(q.FinalResponseReports()), err)
+			body := "{" + tc.id + `"status":"completed","usage":{"cost":"0.000037"}}`
+			for _, response := range []string{body, "data: {\"type\":\"response.completed\",\"response\":" + body + "}\n\n"} {
+				var s State
+				q := prepare(t, &s, alice, "POST", "/v1/responses", `{"background":true}`)
+				out, err := s.Response(alice, &q, "provider", []byte(response), now)
+				if err != tc.wantErr || (q.ResponseID() != "") != tc.handle || (len(s.Records) != 0) != tc.handle ||
+					err == nil && (len(q.FinalResponseReports()) != 1 || bytes.Contains(out, []byte("resp_vendor"))) {
+					t.Errorf("response=%s, handle=%q, records=%d, reports=%d, error=%v", out, q.ResponseID(), len(s.Records), len(q.FinalResponseReports()), err)
+				}
 			}
 		})
 	}

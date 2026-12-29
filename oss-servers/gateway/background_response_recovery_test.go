@@ -27,6 +27,7 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 		"conflicting cache lifetimes", "equivalent included cache writes",
 		"handleless partial stream", "handleless complete stream", "handleless explicit cost stream", "ordinary handleless stream",
 		"handleless nested stream", "handleless empty ID stream", "handleless ambiguous cache lifetime stream", "ambiguous cache lifetime retrieval",
+		"handleless JSON without ID", "handleless JSON with empty ID", "tiered cache retrieval omits writes",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
@@ -67,6 +68,10 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 					case "handleless explicit cost stream":
 						w.Header().Set("Content-Type", "text/event-stream")
 						io.WriteString(w, `data: {"type":"response.completed","usage":{"input_tokens":7,"cost":"0.000037"}}`+"\n\n")
+					case "handleless JSON without ID":
+						io.WriteString(w, `{"status":"completed","usage":{"cost":"0.000037"}}`)
+					case "handleless JSON with empty ID":
+						io.WriteString(w, `{"id":"","status":"completed","usage":{"cost":"0.000037"}}`)
 					case "interrupted stream", "completed stream", "lost after stream report", "provisional stream usage", "stream report omits media", "reports during active stream", "overlapping incomplete report":
 						w.Header().Set("Content-Type", "text/event-stream")
 						io.WriteString(w, `data: {"type":"response.created","response":`+queued+`}`+"\n\n")
@@ -89,6 +94,14 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 						io.WriteString(w, queued)
 					}
 				case "/v1/responses/resp_job":
+					if scenario == "tiered cache retrieval omits writes" {
+						if finalReport.Load() {
+							io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":1,"output_tokens":14,"cache_creation_input_tokens":6,"cache_creation":{"ephemeral_1h_input_tokens":6},"total_tokens":21}}`)
+						} else {
+							io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":7,"output_tokens":14,"total_tokens":21}}`)
+						}
+						return
+					}
 					if scenario == "ambiguous cache lifetime retrieval" {
 						if finalReport.Load() {
 							io.WriteString(w, `{"id":"resp_job","status":"completed","usage":{"input_tokens":1,"output_tokens":11,"cache_creation_input_tokens":6,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":6},"total_tokens":18}}`)
@@ -196,6 +209,8 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 					detail = `,"CacheWriteUSD":"0.000004"`
 				case "conflicting cache lifetimes", "handleless empty ID stream", "handleless ambiguous cache lifetime stream", "ambiguous cache lifetime retrieval":
 					detail = `,"CacheWriteUSD":"0.000001"`
+				case "tiered cache retrieval omits writes":
+					detail = `,"CacheWriteUSD":"0","Tiers":[{"AboveInput":3,"InputUSD":"0.000002"}]`
 				}
 				_, err := g.configure(s, owner.Actor, owner.Workspace, "alias.set", []byte(fmt.Sprintf(`{"Name":"default","Routes":[{"Provider":"loop","Model":"fixture","Context":100000,"Features":["streaming","images"],"InputUSD":%q,"OutputUSD":"0.000002","ImageUSD":"0.000100"%s}]}`, price, detail)), time.Now())
 				return err
@@ -261,12 +276,12 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 			switch scenario {
 			case "handleless ambiguous cache lifetime stream", "handleless empty ID stream":
 				createBody = `{"background":true,"stream":true,` + longCacheInput + `}`
-			case "ambiguous cache lifetime retrieval":
+			case "ambiguous cache lifetime retrieval", "tiered cache retrieval omits writes":
 				createBody = `{"background":true,` + longCacheInput + `}`
 			}
 			create := httptest.NewRecorder()
 			writer := http.ResponseWriter(create)
-			if scenario == "handleless nested stream" {
+			if scenario == "handleless nested stream" || scenario == "handleless JSON without ID" {
 				writer = &onResponseFlush{ResponseRecorder: create, after: func() {
 					update(func(s *state) error { return g.sweep(s, time.Now().Add(5*time.Minute)) })
 				}}
@@ -330,8 +345,14 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 			var path string
 			if !strings.Contains(scenario, "handleless") {
 				path = responsePath(create)
-			} else if create.Code != http.StatusOK || !strings.Contains(create.Body.String(), `"response.completed"`) {
-				t.Fatalf("unexpected streamed response %d: %s", create.Code, create.Body)
+			} else {
+				terminal := `"response.completed"`
+				if strings.HasPrefix(scenario, "handleless JSON") {
+					terminal = `"status":"completed"`
+				}
+				if create.Code != http.StatusOK || !strings.Contains(create.Body.String(), terminal) {
+					t.Fatalf("unexpected handleless response %d: %s", create.Code, create.Body)
+				}
 			}
 			reconcile := func(s *state, requestID string) error {
 				_, err := g.reconcile(s, owner.Workspace, json.RawMessage(fmt.Sprintf(`{"ID":%q,"ChargeUSD":"0.000029","Input":7,"Output":11}`, requestID)), time.Now())
@@ -354,18 +375,21 @@ func TestBackgroundResponseRecovery(t *testing.T) {
 					if err := reconcile(s, id); !errors.Is(err, errDenied) {
 						t.Errorf("second reconciliation: %v", err)
 					}
-					return alias(s, "0.000003")
+					return nil
 				})
-			case "handleless explicit cost stream", "handleless empty ID stream":
+			case "handleless explicit cost stream", "handleless empty ID stream", "handleless JSON without ID", "handleless JSON with empty ID":
 				want = 37
-			case "ambiguous cache lifetime retrieval":
+			case "ambiguous cache lifetime retrieval", "tiered cache retrieval omits writes":
 				want = 35
+				if scenario == "tiered cache retrieval omits writes" {
+					want = 54
+				}
 				call(http.MethodGet, path, "", "", http.StatusOK)
 				update(func(s *state) error {
 					if !s.Requests[id].Unsettled || len(s.Usage.Records[owner.Workspace]) != 0 {
 						t.Error("a cache report without a lifetime settled the create")
 					}
-					return nil
+					return alias(s, "0.000003")
 				})
 				finalReport.Store(true)
 				call(http.MethodGet, path, "", "", http.StatusOK)
