@@ -49,6 +49,7 @@ func TestGeminiStreamMetering(t *testing.T) {
 	const finalEvent = "data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":8}}\n\n"
 	const provisionalEvent = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"part\"}]}}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":2}}\n\n"
 	const twoCandidatesEvent = "data: {\"candidates\":[{\"index\":0,\"content\":{\"parts\":[{\"text\":\"first\"}]}},{\"index\":1,\"content\":{\"parts\":[{\"text\":\"second\"}]}}]}\n\n"
+	const twoCandidatesFinished = "data: {\"candidates\":[{\"index\":0,\"finishReason\":\"STOP\"},{\"index\":1,\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":8}}\n\n"
 	const cumulative = `[
   {"candidates":[{"content":{"parts":[{"text":"part"}]}}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2}},
   {"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":50000}}
@@ -57,6 +58,7 @@ func TestGeminiStreamMetering(t *testing.T) {
 		name, query, contentType, body string
 		input, output                  int64
 		candidates                     int
+		candidateCountJSON             string
 		deliveryFailure                string
 		deliveredPrefix                string
 		idempotencyKey                 string
@@ -75,7 +77,23 @@ func TestGeminiStreamMetering(t *testing.T) {
 		{name: "SSE flush with unfinished candidate", query: "?alt=sse", contentType: "text/event-stream", body: twoCandidatesEvent + finalEvent, deliveredPrefix: twoCandidatesEvent, candidates: 2, output: -1, deliveryFailure: "uncertain"},
 		{name: "SSE flush with unspecified finish", query: "?alt=sse", contentType: "text/event-stream", body: firstEvent + "data: {\"candidates\":[{\"finishReason\":\"FINISH_REASON_UNSPECIFIED\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":8}}\n\n", deliveredPrefix: firstEvent, output: -1, deliveryFailure: "uncertain"},
 		{name: "SSE flush with numeric finish", query: "?alt=sse", contentType: "text/event-stream", body: firstEvent + "data: {\"candidates\":[{\"finishReason\":1}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":8}}\n\n", deliveredPrefix: firstEvent, output: 8, deliveryFailure: "uncertain"},
+		{name: "SSE flush with exponent finish", query: "?alt=sse", contentType: "text/event-stream", body: firstEvent + "data: {\"candidates\":[{\"finishReason\":1e0}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":8}}\n\n", deliveredPrefix: firstEvent, output: 8, deliveryFailure: "uncertain"},
+		{name: "SSE flush with exponent candidate count", query: "?alt=sse", contentType: "text/event-stream", body: twoCandidatesEvent + twoCandidatesFinished, deliveredPrefix: twoCandidatesEvent, candidateCountJSON: "2e0", output: 8, deliveryFailure: "uncertain"},
+		{name: "SSE flush with quoted candidate count", query: "?alt=sse", contentType: "text/event-stream", body: twoCandidatesEvent + twoCandidatesFinished, deliveredPrefix: twoCandidatesEvent, candidateCountJSON: `"2"`, output: 8, deliveryFailure: "uncertain", idempotencyKey: "protojson-sse-flush"},
+		{name: "SSE flush with fractional candidate count", query: "?alt=sse", contentType: "text/event-stream", body: twoCandidatesEvent + twoCandidatesFinished, deliveredPrefix: twoCandidatesEvent, candidateCountJSON: "2.0000000000000000001", output: -1, deliveryFailure: "uncertain"},
+		{name: "SSE flush with overflowing candidate count", query: "?alt=sse", contentType: "text/event-stream", body: twoCandidatesEvent + twoCandidatesFinished, deliveredPrefix: twoCandidatesEvent, candidateCountJSON: "2147483648", output: -1, deliveryFailure: "uncertain"},
+		{name: "SSE flush with nonnumeric candidate count", query: "?alt=sse", contentType: "text/event-stream", body: twoCandidatesEvent + twoCandidatesFinished, deliveredPrefix: twoCandidatesEvent, candidateCountJSON: `"two"`, output: -1, deliveryFailure: "uncertain"},
+		{name: "SSE flush with quoted count and unfinished candidate", query: "?alt=sse", contentType: "text/event-stream", body: twoCandidatesEvent + finalEvent, deliveredPrefix: twoCandidatesEvent, candidateCountJSON: `"2e0"`, output: -1, deliveryFailure: "uncertain"},
 		{name: "numeric enum", query: "?$alt=json%3Benum-encoding%3Dint", body: `[{"candidates":[{"finishReason":1}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, output: 8},
+		{name: "decimal enum", query: "?$alt=json%3Benum-encoding%3Dint", body: `[{"candidates":[{"finishReason":1.0}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, output: 8},
+		{name: "decimal numeric block", body: `[{"promptFeedback":{"blockReason":1.0},"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":0}}]`, output: 0},
+		{name: "exponent candidate index", body: `[{"candidates":[{"index":0,"finishReason":"STOP"},{"index":"1e0","finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, candidates: 2, output: 8},
+		{name: "unknown numeric enum", body: `[{"candidates":[{"finishReason":99}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, output: -1},
+		{name: "unknown named enum", body: `[{"candidates":[{"finishReason":"FUTURE_REASON"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, output: -1},
+		{name: "malformed enum string", body: `[{"candidates":[{"finishReason":"1.5"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, output: -1},
+		{name: "fractional enum", body: `[{"candidates":[{"finishReason":1.0000000000000000001}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, output: -1},
+		{name: "overflowing enum", body: `[{"candidates":[{"finishReason":2147483648}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, output: -1},
+		{name: "decimal unspecified enum", body: `[{"candidates":[{"finishReason":0.0}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, output: -1},
 		{name: "usage after block", body: `[{"promptFeedback":{"blockReason":"SAFETY"}},{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":0}}]`, output: 0},
 		{name: "SSE", query: "?alt=sse", contentType: "text/event-stream", body: "data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":5}}\n\n", output: 5},
 		{name: "no usage", body: `[{"candidates":[{"finishReason":"STOP"}]}]`, output: -1},
@@ -129,6 +147,13 @@ func TestGeminiStreamMetering(t *testing.T) {
 		if r.URL.Path != wantPath || r.URL.Query().Encode() != wantQuery {
 			t.Errorf("upstream URL = %s, want resolved model and query %q", r.URL, wantQuery)
 		}
+		if tc.candidateCountJSON != "" {
+			body, err := io.ReadAll(r.Body)
+			want := `"candidateCount":` + tc.candidateCountJSON
+			if err != nil || !strings.Contains(string(body), want) {
+				t.Errorf("upstream candidate count = %s, %v, want %s", body, err, want)
+			}
+		}
 		ct := tc.contentType
 		if ct == "" {
 			ct = "application/json"
@@ -159,6 +184,8 @@ func TestGeminiStreamMetering(t *testing.T) {
 		config := `"maxOutputTokens":10`
 		if tc.candidates > 0 {
 			config += fmt.Sprintf(`,"candidateCount":%d`, tc.candidates)
+		} else if tc.candidateCountJSON != "" {
+			config += `,"candidateCount":` + tc.candidateCountJSON
 		}
 		r := httptest.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(`{"contents":[{"parts":[{"text":"hello"}]}],"generationConfig":{`+config+`}}`))
 		r.Header.Set("X-Goog-Api-Key", token)

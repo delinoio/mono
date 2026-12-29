@@ -6,14 +6,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"slices"
 
 	"github.com/delinoio/mono/oss-servers/gateway/metering"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 type geminiStreamFrame struct {
 	streamError
 	Candidates []struct {
-		Index        int32           `json:"index"`
+		Index        geminiInt32     `json:"index"`
 		FinishReason json.RawMessage `json:"finishReason"`
 		TokenCount   int64           `json:"tokenCount"`
 		Content      struct {
@@ -63,15 +66,73 @@ type geminiStreamEvidence struct {
 	hasThoughts bool
 }
 
-func geminiReasonSet(raw json.RawMessage, unspecified string) bool {
+// geminiInt32 uses ProtoJSON's exact integer parser for decimal and exponent
+// notation, including quoted numbers in integer fields.
+type geminiInt32 int32
+
+func (n *geminiInt32) UnmarshalJSON(raw []byte) error {
+	if bytes.Equal(raw, []byte("null")) {
+		*n = 0
+		return nil
+	}
+	var value wrapperspb.Int32Value
+	if err := protojson.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	*n = geminiInt32(value.Value)
+	return nil
+}
+
+type geminiTerminalReasons struct {
+	numbered  []string
+	namedOnly []string
+}
+
+// Numeric enum values follow the Gemini v1 and v1beta protobuf definitions.
+// The REST reference also documents terminal labels without numeric values.
+var geminiFinishReasons = geminiTerminalReasons{
+	numbered: []string{
+		1:  "STOP",
+		2:  "MAX_TOKENS",
+		3:  "SAFETY",
+		4:  "RECITATION",
+		5:  "OTHER",
+		6:  "LANGUAGE",
+		7:  "BLOCKLIST",
+		8:  "PROHIBITED_CONTENT",
+		9:  "SPII",
+		10: "MALFORMED_FUNCTION_CALL",
+		11: "IMAGE_SAFETY",
+		12: "UNEXPECTED_TOOL_CALL",
+		13: "TOO_MANY_TOOL_CALLS",
+		14: "IMAGE_PROHIBITED_CONTENT",
+		15: "IMAGE_OTHER",
+		16: "NO_IMAGE",
+		17: "IMAGE_RECITATION",
+	},
+	namedOnly: []string{"MISSING_THOUGHT_SIGNATURE", "MALFORMED_RESPONSE", "ESCALATION", "PUP_LIMITED_DISABLED"},
+}
+
+var geminiBlockReasons = geminiTerminalReasons{
+	numbered: []string{
+		1: "SAFETY",
+		2: "OTHER",
+		3: "BLOCKLIST",
+		4: "PROHIBITED_CONTENT",
+		5: "IMAGE_SAFETY",
+	},
+}
+
+func (reasons geminiTerminalReasons) contains(raw json.RawMessage) bool {
+	if !present(raw) {
+		return false
+	}
 	var label string
 	if json.Unmarshal(raw, &label) == nil {
-		return label != "" && label != unspecified
+		return label != "" && (slices.Contains(reasons.numbered, label) || slices.Contains(reasons.namedOnly, label))
 	}
-	// Google REST clients can request enum values as integers. Zero is
-	// unspecified for both finish and block reasons.
-	var code int32
-	return json.Unmarshal(raw, &code) == nil && code > 0
+	var code geminiInt32
+	return json.Unmarshal(raw, &code) == nil && code > 0 && int(code) < len(reasons.numbered) && reasons.numbered[code] != ""
 }
 
 func geminiJSONStreamUsage(body []byte, requestedCandidates int32) *metering.Usage {
@@ -104,18 +165,19 @@ func (e *geminiStreamEvidence) observe(frame *geminiStreamFrame) bool {
 		// Require a summary on or after the last generation frame.
 		e.summary = nil
 	}
-	e.blocked = e.blocked || geminiReasonSet(frame.Feedback.BlockReason, "BLOCK_REASON_UNSPECIFIED")
+	e.blocked = e.blocked || geminiBlockReasons.contains(frame.Feedback.BlockReason)
 	if e.progress == nil && len(frame.Candidates) > 0 {
 		e.progress = make(map[int32]geminiCandidateProgress)
 	}
 	for _, candidate := range frame.Candidates {
-		prior := e.progress[candidate.Index]
-		if candidate.Index < 0 || candidate.TokenCount < 0 || prior.frame == e.frameNumber {
+		index := int32(candidate.Index)
+		prior := e.progress[index]
+		if index < 0 || candidate.TokenCount < 0 || prior.frame == e.frameNumber {
 			return false
 		}
-		e.progress[candidate.Index] = geminiCandidateProgress{
+		e.progress[index] = geminiCandidateProgress{
 			frame: e.frameNumber, tokens: max(prior.tokens, candidate.TokenCount),
-			finished: geminiReasonSet(candidate.FinishReason, "FINISH_REASON_UNSPECIFIED"),
+			finished: geminiFinishReasons.contains(candidate.FinishReason),
 		}
 		for _, part := range candidate.Content.Parts {
 			e.hasOutput = e.hasOutput || !part.Thought && part.hasContent()

@@ -468,9 +468,12 @@ func (q *Request) inspect() error {
 				}
 				if strings.HasSuffix(q.Operation, ":streamGenerateContent") {
 					for _, name := range []string{"candidateCount", "candidate_count"} {
-						if raw := conf[name]; raw != nil {
-							if q.geminiCandidates != 0 || json.Unmarshal(raw, &q.geminiCandidates) != nil || q.geminiCandidates <= 0 {
+						if raw := conf[name]; present(raw) {
+							var count geminiInt32
+							if q.geminiCandidates != 0 || json.Unmarshal(raw, &count) != nil || count <= 0 {
 								q.geminiCandidates = -1
+							} else {
+								q.geminiCandidates = int32(count)
 							}
 						}
 					}
