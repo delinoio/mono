@@ -177,16 +177,30 @@ func (s *Service) applySandboxEntry(ctx context.Context, tx pgx.Tx, deviceID str
 	}
 	if order > 0 {
 		res.applied = true
+		restorePath := e.GetRestorePath()
+		if restorePath != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_UNSPECIFIED &&
+			!validAgentEnum(int32(restorePath), ownsandv1.SandboxRestorePath_name) {
+			s.Logger.WarnContext(ctx, "agent_report_field_rejected", slog.String("device_id", deviceID),
+				slog.String("field", "restore_path"), slog.String("reason", "undefined_enum"))
+			restorePath = ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_UNSPECIFIED
+		}
+		endReason := e.GetEndReason()
+		if endReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED &&
+			!validAgentEnum(int32(endReason), ownsandv1.SandboxEndReason_name) {
+			s.Logger.WarnContext(ctx, "agent_report_field_rejected", slog.String("device_id", deviceID),
+				slog.String("field", "end_reason"), slog.String("reason", "undefined_enum"))
+			endReason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED
+		}
 		var idle, idleRemainder any
 		if deadline := e.GetIdleDeadline(); deadline != nil {
 			idle, idleRemainder = db.SplitTimestamp(deadline.AsTime())
 		}
 		var restore any
-		if e.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_UNSPECIFIED {
-			restore = int16(e.GetRestorePath())
+		if restorePath != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_UNSPECIFIED {
+			restore = int16(restorePath)
 		}
 		if isTerminal(e.GetState()) {
-			reason := e.GetEndReason()
+			reason := endReason
 			if reason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
 				switch {
 				case r.DeletePending:

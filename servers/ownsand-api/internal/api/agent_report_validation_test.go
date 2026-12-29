@@ -191,3 +191,74 @@ func TestHeartbeatRejectsInvalidFields(t *testing.T) {
 	send(upToDate, "", upToDate, "", time.Time{})
 	assertAgentReportWarnings(t, env.Logs.String()[logMark:], dev.ID, nil)
 }
+
+func TestSandboxUpdateRejectsUndefinedEndReasonAndRestorePath(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		state     ownsandv1.SandboxState
+		endReason int32
+		restore   int32
+	}{
+		{name: "undefined end reason", state: ownsandv1.SandboxState_SANDBOX_STATE_DELETED, endReason: 99},
+		{name: "wrapping end reason", state: ownsandv1.SandboxState_SANDBOX_STATE_DELETED, endReason: 65537},
+		{name: "undefined restore path", state: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, restore: 99},
+		{name: "defined end reason", state: ownsandv1.SandboxState_SANDBOX_STATE_DELETED, endReason: int32(ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, _, _, agent, id := setupDeleteRetry(t)
+			if tc.name == "undefined restore path" {
+				if _, err := env.DB.Pool.Exec(t.Context(), "UPDATE sandboxes SET restore_path = $2 WHERE sandbox_id = $1", id,
+					int16(ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			entry := agent.SetSandbox(id, tc.state, ownsandv1.SandboxEndReason(tc.endReason))
+			entry.RestorePath = ownsandv1.SandboxRestorePath(tc.restore)
+			logMark := len(env.Logs.String())
+			agent.SendUpdate(entry)
+			agent.WaitFor("sandbox update acknowledgement", func(e *ownsandv1.AgentEnvelope) bool {
+				return e.GetStateAck().GetSandboxUpdate().GetSandboxId() == id
+			})
+
+			var state, endReason int16
+			var restorePath *int16
+			if err := env.DB.Pool.QueryRow(t.Context(), "SELECT agent_state, COALESCE(end_reason, 0), restore_path FROM sandboxes WHERE sandbox_id = $1", id).
+				Scan(&state, &endReason, &restorePath); err != nil {
+				t.Fatal(err)
+			}
+			if ownsandv1.SandboxState(state) != tc.state {
+				t.Fatalf("stored state = %v, want %v", ownsandv1.SandboxState(state), tc.state)
+			}
+			wantReason := tc.endReason
+			if tc.name == "undefined end reason" || tc.name == "wrapping end reason" {
+				wantReason = int32(ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER)
+			}
+			if int32(endReason) != wantReason {
+				t.Fatalf("stored end reason = %d, want %d", endReason, wantReason)
+			}
+			if tc.name == "undefined end reason" || tc.name == "wrapping end reason" || tc.name == "defined end reason" {
+				var auditReason int16
+				if err := env.DB.Pool.QueryRow(t.Context(), "SELECT end_reason FROM audit_events WHERE target_id = $1 AND end_reason IS NOT NULL", id).Scan(&auditReason); err != nil {
+					t.Fatal(err)
+				}
+				if auditReason != endReason {
+					t.Fatalf("audit end reason = %d, want %d", auditReason, endReason)
+				}
+			}
+			if tc.name == "undefined restore path" {
+				if restorePath == nil || *restorePath != int16(ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE) {
+					t.Fatalf("stored restore path = %v, want MEMORY_STATE", restorePath)
+				}
+			}
+			wantWarnings := map[string]string(nil)
+			if tc.name == "undefined end reason" || tc.name == "wrapping end reason" {
+				wantWarnings = map[string]string{"end_reason": "undefined_enum"}
+			} else if tc.name == "undefined restore path" {
+				wantWarnings = map[string]string{"restore_path": "undefined_enum"}
+			}
+			assertAgentReportWarnings(t, env.Logs.String()[logMark:], agent.Device.ID, wantWarnings)
+		})
+	}
+}
