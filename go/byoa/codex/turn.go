@@ -14,13 +14,17 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// turn converts the messages of one active turn. The read loop calls it, so
-// its fields need no lock, except withdraw.
+// turn converts the messages of one active turn. The read loop owns the
+// event state. The client lock guards agentTurnID, and mu guards withdraw.
 type turn struct {
-	client    *client
-	sink      agent.Sink
-	threadID  string
-	completed chan turnResult
+	client   *client
+	sink     agent.Sink
+	threadID string
+	runID    uint64
+	resumed  bool
+	// agentTurnID identifies the owning Codex turn.
+	agentTurnID string
+	completed   chan turnResult
 
 	// streamed has the text IDs that arrived in parts.
 	streamed map[string]struct{}

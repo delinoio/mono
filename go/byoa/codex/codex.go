@@ -51,15 +51,17 @@ type client struct {
 	mu sync.Mutex
 	// turns has the active turn of each thread.
 	turns map[string]*turn
-	// parents maps the thread of a subagent to the thread that started it.
-	parents map[string]string
-	// started has the threads that a run of this process opened. A thread stays
-	// here after its run ended, so that the driver can tell a subagent of an
-	// ended run from a subagent of an earlier process.
-	started map[string]struct{}
+	// subagents records ownership even after the originating run ends.
+	subagents map[string]subagentOwner
+	nextRunID uint64
 	// logins has the results by login ID. The result can arrive before the
 	// driver waits for it.
 	logins map[string]chan loginCompleted
+}
+
+type subagentOwner struct {
+	threadID string
+	runID    uint64
 }
 
 func (d *Driver) start(ctx context.Context, executable agent.Executable) (*client, error) {
@@ -72,7 +74,7 @@ func (d *Driver) start(ctx context.Context, executable agent.Executable) (*clien
 	if err != nil {
 		return nil, agent.StartFailed(d.program)
 	}
-	c := &client{log: d.log, turns: map[string]*turn{}, parents: map[string]string{}, started: map[string]struct{}{}, logins: map[string]chan loginCompleted{}}
+	c := &client{log: d.log, turns: map[string]*turn{}, subagents: map[string]subagentOwner{}, logins: map[string]chan loginCompleted{}}
 	ready := make(chan struct{})
 	c.Conn = agent.NewConn(process, "", func(message agent.Incoming) {
 		<-ready
@@ -250,16 +252,25 @@ func (c *client) handle(message agent.Incoming) {
 	}
 	var target struct {
 		ThreadID string `json:"threadId"`
-		Thread   struct {
+		TurnID   string `json:"turnId"`
+		Turn     struct {
+			ID string `json:"id"`
+		} `json:"turn"`
+		Item struct {
+			Type      string   `json:"type"`
+			Tool      string   `json:"tool"`
+			Sender    string   `json:"senderThreadId"`
+			Receivers []string `json:"receiverThreadIds"`
+		} `json:"item"`
+		Thread struct {
 			ID       string `json:"id"`
 			ParentID string `json:"parentThreadId"`
 		} `json:"thread"`
 	}
-	_ = json.Unmarshal(message.Params, &target)
-	if message.Method == "thread/started" && target.Thread.ParentID != "" {
-		c.mu.Lock()
-		c.parents[target.Thread.ID] = target.Thread.ParentID
-		c.mu.Unlock()
+	if json.Unmarshal(message.Params, &target) != nil {
+		if message.ID != nil {
+			c.ReplyError(message.ID, agent.RPCInvalidParams, "invalid params")
+		}
 		return
 	}
 	if message.ID != nil {
@@ -273,41 +284,62 @@ func (c *client) handle(message agent.Incoming) {
 		}
 		return
 	}
+	itemEvent := message.Method == "item/started" || message.Method == "item/completed"
+	if message.Method == "turn/started" {
+		c.mu.Lock()
+		if t := c.turns[target.ThreadID]; t != nil && t.agentTurnID == "" {
+			t.agentTurnID = target.Turn.ID
+		}
+		c.mu.Unlock()
+	} else if message.Method == "thread/started" && target.Thread.ParentID != "" {
+		c.recordSubagents(target.Thread.ParentID, "", []string{target.Thread.ID})
+	} else if itemEvent && target.Item.Type == "collabAgentToolCall" &&
+		target.Item.Tool == "spawnAgent" && target.TurnID != "" && target.Item.Sender == target.ThreadID {
+		// Codex can report a child in the spawn item without a thread/started
+		// notification. Other collaboration tools do not establish ownership.
+		c.recordSubagents(target.ThreadID, target.TurnID, target.Item.Receivers)
+	}
 	// The parent run needs subagent item notifications for file change
 	// approvals and resolution notifications to withdraw those approvals.
-	withParents := message.Method == "serverRequest/resolved" || message.Method == "item/started" || message.Method == "item/completed"
-	if t := c.turnOf(target.ThreadID, withParents); t != nil {
+	if t := c.turnOf(target.ThreadID, itemEvent || message.Method == "serverRequest/resolved"); t != nil {
 		t.notification(target.ThreadID, message)
 	}
 }
 
-func (c *client) turnOf(threadID string, withParents bool) *turn {
+func (c *client) recordSubagents(parentID, parentTurnID string, children []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if t := c.turns[threadID]; t != nil || !withParents {
+	parent := c.turnOfLocked(parentID, true)
+	if parent == nil {
+		return
+	}
+	// A thread announcement alone cannot identify the run of a resumed thread.
+	if parentTurnID == "" && parent.resumed {
+		return
+	}
+	if parentID == parent.threadID && parentTurnID != "" && parentTurnID != parent.agentTurnID {
+		return
+	}
+	for _, child := range children {
+		_, recorded := c.subagents[child]
+		if child != "" && !recorded && c.turns[child] == nil {
+			c.subagents[child] = subagentOwner{threadID: parent.threadID, runID: parent.runID}
+		}
+	}
+}
+
+func (c *client) turnOf(threadID string, withSubagents bool) *turn {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.turnOfLocked(threadID, withSubagents)
+}
+
+func (c *client) turnOfLocked(threadID string, withSubagents bool) *turn {
+	if t := c.turns[threadID]; t != nil || !withSubagents {
 		return t
 	}
-	if _, ended := c.started[threadID]; ended {
-		// The run of this thread ended. Another run must not get its requests.
-		return nil
-	}
-	for range 32 {
-		parent, found := c.parents[threadID]
-		if !found {
-			break
-		}
-		if t := c.turns[parent]; t != nil {
-			return t
-		}
-		if _, ended := c.started[parent]; ended {
-			return nil
-		}
-		threadID = parent
-	}
-	// A subagent of an earlier process is unknown here. Its request can belong
-	// only to the active turn, when there is just one.
-	if len(c.turns) == 1 {
-		for _, t := range c.turns {
+	if owner, known := c.subagents[threadID]; known {
+		if t := c.turns[owner.threadID]; t != nil && t.runID == owner.runID {
 			return t
 		}
 	}
@@ -322,22 +354,35 @@ func (d *Driver) Run(ctx context.Context, request agent.RunRequest, sink agent.S
 	}
 	defer release()
 	policy := policyOf(request.AutoApprove)
+	c.mu.Lock()
+	_, knownSubagent := c.subagents[request.SessionID]
+	c.mu.Unlock()
+	if knownSubagent {
+		return 0, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "codex subagent threads belong to their originating run")
+	}
 	threadID, model, err := c.open(ctx, request, policy)
 	if err != nil {
 		return 0, err
 	}
-	defer c.unsubscribe(ctx, threadID)
 	sink.Started(threadID, model)
 
 	t := newTurn(c, sink, threadID)
 	c.mu.Lock()
+	if _, knownSubagent := c.subagents[threadID]; knownSubagent {
+		c.mu.Unlock()
+		return 0, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "codex subagent threads belong to their originating run")
+	}
+	c.nextRunID++
+	t.runID = c.nextRunID
+	t.resumed = request.SessionID != ""
 	c.turns[threadID] = t
-	c.started[threadID] = struct{}{}
 	c.mu.Unlock()
+	defer c.unsubscribe(ctx, threadID)
 	defer func() {
 		c.mu.Lock()
-		// Keep the subagents of the thread, because a later turn can use them.
-		delete(c.turns, threadID)
+		if c.turns[threadID] == t {
+			delete(c.turns, threadID)
+		}
 		c.mu.Unlock()
 	}()
 
