@@ -134,6 +134,7 @@ impl Session<'_> {
 
     async fn stream(
         &self,
+        deadline: Instant,
         x: &State,
         command: Vec<String>,
         script: bool,
@@ -142,6 +143,7 @@ impl Session<'_> {
         let mut stream = if x.attach {
             self.client
                 .stream(
+                    deadline,
                     self.owner,
                     "AttachDevSessionExec",
                     AttachDevSessionExecRequest {
@@ -156,6 +158,7 @@ impl Session<'_> {
         } else {
             self.client
                 .stream(
+                    deadline,
                     self.owner,
                     "ExecDevSession",
                     ExecDevSessionRequest {
@@ -266,9 +269,10 @@ impl Session<'_> {
             return Ok(false);
         }
         let previous = out.stdout.len() + out.stderr.len();
+        let stream_deadline = deadline.min(now + Duration::from_secs(5));
         let result = timeout_at(
-            deadline.min(now + Duration::from_secs(5)),
-            self.stream(x, command, script, &mut out),
+            stream_deadline,
+            self.stream(stream_deadline, x, command, script, &mut out),
         )
         .await;
         if let Ok(Err(error @ Error::Wire(Code::ResourceExhausted))) = result {
@@ -302,7 +306,10 @@ impl Session<'_> {
             }
             other => {
                 x.interruptions = 0;
-                other.unwrap_or(Err(Error::Interrupted))
+                match other {
+                    Err(_) | Ok(Err(Error::DeadlineExpired)) => Err(Error::Interrupted),
+                    Ok(result) => result,
+                }
             }
         };
         if matches!(result, Err(Error::Interrupted))

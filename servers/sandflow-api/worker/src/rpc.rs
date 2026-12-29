@@ -40,6 +40,7 @@ pub enum Error {
     Wire(Code),
     Transport,
     Timeout,
+    DeadlineExpired,
     GatewayUnavailable,
     Interrupted,
     Invalid,
@@ -258,6 +259,7 @@ impl Clients {
         user: &str,
         organization: &str,
         membership: Option<uuid::Uuid>,
+        turn_deadline: Instant,
     ) -> Call<()> {
         let (directory, member) = match (&self.directory, membership) {
             (None, None) => return Ok(()),
@@ -270,9 +272,15 @@ impl Clients {
             product: accounts::Product::Sandflow.into(),
             delegating_client_id: String::new(),
         };
-        let grant: accounts::CheckProductAccessResponse = tokio::time::timeout(
-            Duration::from_secs(8),
-            directory.call("", "CheckProductAccess", request),
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let grant: accounts::CheckProductAccessResponse = timeout_at(
+            deadline,
+            directory.call(
+                deadline.min(turn_deadline),
+                "",
+                "CheckProductAccess",
+                request,
+            ),
         )
         .await
         .map_err(|_| FAILED)?
@@ -287,9 +295,11 @@ impl Clients {
         }
         let billing = self.billing.as_ref().ok_or(FAILED)?;
         let service = accounts::ServiceId::Sandflow as i32;
-        let account: accounts::GetOrganizationBillingResponse = tokio::time::timeout(
-            Duration::from_secs(8),
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let account: accounts::GetOrganizationBillingResponse = timeout_at(
+            deadline,
             billing.call(
+                deadline.min(turn_deadline),
                 "",
                 "GetOrganizationBilling",
                 accounts::GetOrganizationBillingRequest {
@@ -361,21 +371,99 @@ async fn rejected(response: Response) -> Error {
     }
 }
 
+enum TokenFailure {
+    Request,
+    Timeout,
+    Transport,
+    Status(u16),
+    Decode,
+    InvalidGrant,
+}
+
+impl TokenFailure {
+    fn from_http_error(error: Error) -> Self {
+        match error {
+            Error::Invalid => Self::Request,
+            Error::Timeout => Self::Timeout,
+            Error::Limit => Self::Decode,
+            _ => Self::Transport,
+        }
+    }
+}
+
+struct TokenFetch<'a> {
+    service: &'a Service,
+    deadline: Instant,
+    finished: bool,
+}
+
+impl Drop for TokenFetch<'_> {
+    fn drop(&mut self) {
+        // A caller can drop this fetch when its own budget expires, before
+        // reqwest is able to return the token request's timeout.
+        if !self.finished && Instant::now() >= self.deadline {
+            self.service
+                .log_token_failure(TokenFailure::Timeout, Error::Timeout);
+        }
+    }
+}
+
 impl Service {
-    async fn token(&self) -> RpcResult<String> {
+    fn log_token_failure(&self, failure: TokenFailure, error: Error) -> Error {
+        let (kind, status) = match failure {
+            TokenFailure::Request => ("request", None),
+            TokenFailure::Timeout => ("timeout", None),
+            TokenFailure::Transport => ("transport", None),
+            TokenFailure::Status(status) => ("status", Some(status)),
+            TokenFailure::Decode => ("decode", None),
+            TokenFailure::InvalidGrant => ("invalid_grant", None),
+        };
+        tracing::warn!(
+            resource = self.resource,
+            scope = self.scope,
+            kind,
+            status,
+            "logto_machine_token_failed"
+        );
+        error
+    }
+
+    async fn token(&self, deadline: Instant) -> RpcResult<String> {
+        let mut cache = self.cache.lock().await;
+        let now = Instant::now();
+        // The caller can poll this future once more before polling its timer.
+        if now >= deadline {
+            return Err(Error::DeadlineExpired);
+        }
+        if let Some((refresh, token)) = &*cache
+            && *refresh > now
+        {
+            return Ok(token.clone());
+        }
+        let mut fetch = TokenFetch {
+            service: self,
+            deadline,
+            finished: false,
+        };
+        let result = self.fetch_token(now).await;
+        fetch.finished = true;
+        let (token, expiry) = result?;
+        if let Some(refresh) = expiry.checked_sub(Duration::from_secs(60)) {
+            *cache = Some((refresh, token.clone()));
+        }
+        Ok(token)
+    }
+
+    async fn fetch_token(&self, now: Instant) -> RpcResult<(String, Instant)> {
         #[derive(Deserialize)]
         struct Grant {
             access_token: String,
             token_type: String,
             expires_in: u64,
         }
-        let mut cache = self.cache.lock().await;
-        let now = Instant::now();
-        if let Some((refresh, token)) = &*cache
-            && *refresh > now
-        {
-            return Ok(token.clone());
-        }
+        let http_failure =
+            |error| self.log_token_failure(TokenFailure::from_http_error(error), error);
+        let invalid_grant = || self.log_token_failure(TokenFailure::InvalidGrant, Error::Invalid);
         let response = self
             .http
             .post(self.token_url.clone())
@@ -388,25 +476,24 @@ impl Service {
             ])
             .send()
             .await
-            .map_err(transport)?;
-        if response.status() != 200 {
-            return Err(Error::Rejected);
+            .map_err(|error| http_failure(transport(error)))?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            return Err(self.log_token_failure(TokenFailure::Status(status), Error::Rejected));
         }
-        let grant: Grant =
-            serde_json::from_slice(&body(response, 1 << 20).await?).map_err(|_| Error::Invalid)?;
+        let data = body(response, 1 << 20).await.map_err(http_failure)?;
+        let grant: Grant = serde_json::from_slice(&data)
+            .map_err(|_| self.log_token_failure(TokenFailure::Decode, Error::Invalid))?;
         let expiry = now
             .checked_add(Duration::from_secs(grant.expires_in))
-            .ok_or(Error::Invalid)?;
+            .ok_or_else(invalid_grant)?;
         if grant.access_token.trim().is_empty()
             || !grant.token_type.eq_ignore_ascii_case("bearer")
             || expiry <= Instant::now()
         {
-            return Err(Error::Invalid);
+            return Err(invalid_grant());
         }
-        if let Some(refresh) = expiry.checked_sub(Duration::from_secs(60)) {
-            *cache = Some((refresh, grant.access_token.clone()));
-        }
-        Ok(grant.access_token)
+        Ok((grant.access_token, expiry))
     }
 
     async fn send(
@@ -415,13 +502,14 @@ impl Service {
         method: &str,
         data: Vec<u8>,
         stream: bool,
+        deadline: Instant,
     ) -> RpcResult<Response> {
         let media = if stream {
             "application/connect+proto"
         } else {
             "application/proto"
         };
-        let token = self.token().await.map_err(|error| {
+        let token = self.token(deadline).await.map_err(|error| {
             if stream && matches!(error, Error::Transport | Error::Timeout) {
                 // The stream has not been sent. Keep a grant failure distinct
                 // from an interruption after an exec might have been admitted.
@@ -454,14 +542,15 @@ impl Service {
         Ok(response)
     }
 
-    pub async fn call<T: Message + Default>(
+    async fn call<T: Message + Default>(
         &self,
+        deadline: Instant,
         owner: &str,
         method: &str,
         request: impl Message,
     ) -> RpcResult<T> {
         let response = self
-            .send(owner, method, request.encode_to_vec(), false)
+            .send(owner, method, request.encode_to_vec(), false, deadline)
             .await?;
         T::decode(body(response, LIMIT).await?.as_slice()).map_err(|_| Error::Invalid)
     }
@@ -478,9 +567,10 @@ impl Service {
         if Instant::now() >= deadline {
             return Err(Error::Timeout);
         }
-        timeout_at(deadline, self.call(owner, method, request))
-            .await
-            .map_err(|_| Error::Timeout)?
+        match timeout_at(deadline, self.call(deadline, owner, method, request)).await {
+            Err(_) | Ok(Err(Error::DeadlineExpired)) => Err(Error::Timeout),
+            Ok(result) => result,
+        }
     }
 
     pub async fn poll<T: Message + Default>(
@@ -507,6 +597,7 @@ impl Service {
 
     pub async fn stream(
         &self,
+        deadline: Instant,
         owner: &str,
         method: &str,
         request: impl Message,
@@ -520,7 +611,7 @@ impl Service {
         let mut data = vec![0];
         data.extend_from_slice(&(size as u32).to_be_bytes());
         request.encode(&mut data).map_err(|_| Error::Invalid)?;
-        let response = self.send(owner, method, data, true).await?;
+        let response = self.send(owner, method, data, true, deadline).await?;
         Ok(Stream {
             response,
             data: BytesMut::new(),
@@ -576,6 +667,10 @@ impl Stream {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/machine_token.rs"]
+mod machine_token_tests;
 
 #[cfg(test)]
 mod tests {

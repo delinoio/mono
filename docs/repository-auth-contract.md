@@ -99,6 +99,8 @@ A project may accept a credential other than a Logto access token only when its 
 
 Log authentication results with structured fields such as the Logto user ID, the API resource and the rejection reason. Never log access tokens, refresh tokens, ID tokens, authorization codes or application secrets.
 
+The shared Go machine token client and the SandFlow worker emit one `logto_machine_token_failed` warning for each failed Logto client credentials fetch. Each warning records the configured API `resource`, `scope` and failure `kind`: `request`, `timeout`, `transport`, `status`, `decode` or `invalid_grant`. The warning includes the HTTP `status` only for a status failure. Omit the token endpoint, client ID, credentials, response body and raw errors. Successful fetches and cache hits emit no warning. Callers that share a fetch share its warning.
+
 ## References
 
 - [Logto documentation](https://docs.logto.io/)

@@ -4,6 +4,7 @@ use chrono::{Duration, Utc};
 use prost::Message;
 use sandflow_worker::{Definition, Execution, Mode, Run, Status, Time};
 use sqlx::{PgPool, Postgres, Transaction};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::{Result, flow, rpc};
@@ -47,7 +48,11 @@ async fn memory(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<(i64, St
     .unwrap_or_default())
 }
 
-pub async fn trigger(pool: &PgPool, clients: &rpc::Clients) -> Result<bool> {
+pub async fn trigger(
+    pool: &PgPool,
+    clients: &rpc::Clients,
+    turn_deadline: Instant,
+) -> Result<bool> {
     type Timer = (Uuid, Vec<u8>, Time, String, Option<Uuid>);
     let row: Option<Timer> = sqlx::query_as(
         "SELECT workflow_id,definition,next_trigger,owner_id,membership_id FROM workflows WHERE \
@@ -61,7 +66,13 @@ pub async fn trigger(pool: &PgPool, clients: &rpc::Clients) -> Result<bool> {
         return Ok(false);
     };
     let w = flow::Workflow::decode(raw.as_slice())?;
-    if let Err(error) = clients.authorize(&owner, &w.organization_id, member).await {
+    if let Err(error) = clients
+        .authorize(&owner, &w.organization_id, member, turn_deadline)
+        .await
+    {
+        if Instant::now() >= turn_deadline {
+            return Err(error.into());
+        }
         sqlx::query(
             "UPDATE workflows SET next_trigger=now()+interval '1 minute' WHERE workflow_id=$1 AND \
              next_trigger=$2 AND definition=$3",

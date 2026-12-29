@@ -26,6 +26,9 @@ func workerEvent(line []byte) bool {
 	}
 	message, _ := event.Fields["message"].(string)
 	switch message {
+	case "logto_machine_token_failed":
+		workerTokenFailure(event.Fields)
+		return false
 	case "sandflow_worker_started", "sandflow_worker_failed", "sandflow_worker_stopped", "sandflow_attempt_failed", "sandflow_attempt_pending", "sandflow_session_cleanup_failed", "sandflow_run_advanced":
 	default:
 		return false
@@ -45,6 +48,34 @@ func workerEvent(line []byte) bool {
 	}
 	slog.Log(context.Background(), level, message, args...)
 	return message == "sandflow_worker_started"
+}
+
+func workerTokenFailure(fields map[string]any) {
+	resource, _ := fields["resource"].(string)
+	scope, _ := fields["scope"].(string)
+	// Only the worker's registered grant targets may cross the log bridge.
+	switch [2]string{resource, scope} {
+	case [2]string{"https://accounts.api.delino.io", "accounts:product-access"},
+		[2]string{"https://accounts.api.delino.io", "accounts:report-usage"},
+		[2]string{"https://sandcrew.api.delino.io", "sandcrew:act-for-user"},
+		[2]string{"https://sandrun.api.delino.io", "sandrun:act-for-user"}:
+	default:
+		return
+	}
+	kind, _ := fields["kind"].(string)
+	attrs := []slog.Attr{slog.String("resource", resource), slog.String("scope", scope), slog.String("kind", kind)}
+	switch kind {
+	case "request", "timeout", "transport", "decode", "invalid_grant":
+	case "status":
+		status, ok := fields["status"].(float64)
+		if !ok || status < 100 || status > 999 || status != float64(int(status)) {
+			return
+		}
+		attrs = append(attrs, slog.Int("status", int(status)))
+	default:
+		return
+	}
+	slog.LogAttrs(context.Background(), slog.LevelWarn, "logto_machine_token_failed", attrs...)
 }
 
 // The API must not advertise readiness before the worker connects to Postgres.

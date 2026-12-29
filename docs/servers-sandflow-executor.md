@@ -35,6 +35,8 @@ Use the Logto client credentials grant for each target resource with its own sco
 
 Use structured logs with attempt ID, operation and status. Log transient failures with a fixed error code. Omit command arguments, prompts, transcripts, output, memory, raw upstream errors and credentials.
 
+Log failed Logto token fetches according to the [authentication logging contract](repository-auth-contract.md#logging). The API log bridge forwards the warning with the registered resource and scope, failure kind, and HTTP status when applicable. Record one token timeout warning if a call or its enclosing worker turn reaches its deadline during a token fetch. This includes the five-second sandbox stream poll. A caller whose deadline expires while waiting for access to the token cache leaves without starting a fetch or emitting a token warning. A deadline after the token fetch completes also emits no token warning.
+
 ## Build and Test
 
 Run `cargo test --locked -p sandflow-worker`. Build the worker and run `go test -count=1 ./servers/sandflow-api/internal/api` with `SANDFLOW_TEST_DATABASE_URL` and `SANDFLOW_TEST_WORKER` set as described in the [service contract](servers-sandflow-api-foundation.md). The tests exercise the public RPC boundary, delegated identity, continuation after interruption, terminal outcomes and cleanup. Release validation requires a linked SandRun organization, an eligible guest image, a SandCrew credential and the configured machine scopes.
