@@ -171,8 +171,8 @@ func TestStorage(t *testing.T) {
 	if got := save(t, file, l, Secret{Token: token}); got != File || !contains(s) {
 		t.Fatalf("stored in %s", got)
 	}
-	if _, err := keyring.Get(program, old); !errors.Is(err, keyring.ErrNotFound) {
-		t.Fatal("the keychain kept a replaced login")
+	if _, err := keyring.Get(program, old); err != nil {
+		t.Fatalf("file save changed the previous keychain entry: %v", err)
 	}
 	if runtime.GOOS != "windows" {
 		for path, want := range map[string]os.FileMode{s.Path(): 0o600, s.dir: 0o700} {
@@ -191,6 +191,93 @@ func TestStorage(t *testing.T) {
 	}
 }
 
+func TestFileStorageLeavesKeychainCleanupForLogout(t *testing.T) {
+	s := setup(t, Keychain)
+	l := Login{Kind: Installation, URL: server}
+	save(t, s, l, Secret{Token: "dgsa_dummy-keychain"})
+	previous := keychainAccount(t, s, l)
+	x, err := s.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const generation = "dummy-abandoned"
+	abandoned := l.accountFor(generation)
+	if err := keyring.Set(program, abandoned, `{"Token":"dgsa_dummy-abandoned"}`); err != nil {
+		t.Fatal(err)
+	}
+	x.PendingKeychainWrites = map[string][]string{l.key(): {generation}}
+	if err := s.write(x); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv(StorageVariable, string(File))
+	file, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keychainGet = func(_, _ string) (string, error) {
+		t.Error("file save read the keychain")
+		return "", keyring.ErrNotFound
+	}
+	keychainSet = func(_, _, _ string) error {
+		t.Error("file save wrote to the keychain")
+		return errors.New("unavailable")
+	}
+	keychainDelete = func(_, _ string) error {
+		t.Error("file save deleted from the keychain")
+		return errors.New("unavailable")
+	}
+	t.Cleanup(func() { keychainGet, keychainSet, keychainDelete = keyring.Get, keyring.Set, keyring.Delete })
+	if got := save(t, file, l, Secret{Token: "dgsa_dummy-file"}); got != File {
+		t.Fatalf("stored in %s", got)
+	}
+	keychainGet, keychainSet, keychainDelete = keyring.Get, keyring.Set, keyring.Delete
+	removed, err := file.Remove(t.Context(), Installation, server, func(context.Context, Login, Secret) error { return nil })
+	if err != nil || removed.KeychainCleanupFailed {
+		t.Fatalf("logout after file save returned %+v, %v", removed, err)
+	}
+	for _, account := range []string{previous, abandoned} {
+		if _, err := keyring.Get(program, account); !errors.Is(err, keyring.ErrNotFound) {
+			t.Fatalf("logout kept an old keychain entry: %v", err)
+		}
+	}
+}
+
+func TestSaveDoesNotStartCleanupAfterKeychainDeadline(t *testing.T) {
+	s := setup(t, Keychain)
+	l := Login{Kind: Installation, URL: server}
+	save(t, s, l, Secret{Token: "dgsa_dummy-existing"})
+	oldWait := keychainWait
+	keychainWait = 40 * time.Millisecond
+	t.Cleanup(func() { keychainWait = oldWait })
+	finishWrite := make(chan struct{})
+	finishDelete := make(chan struct{})
+	deleteStarted := make(chan struct{}, 3)
+	defer close(finishWrite)
+	defer close(finishDelete)
+	keychainSet = func(_, _, _ string) error {
+		<-finishWrite
+		return errors.New("write refused")
+	}
+	keychainDelete = func(_, _ string) error {
+		deleteStarted <- struct{}{}
+		<-finishDelete
+		return keyring.ErrNotFound
+	}
+	t.Cleanup(func() { keychainSet, keychainDelete = keyring.Set, keyring.Delete })
+	if got := save(t, s, l, Secret{Token: "dgsa_dummy-fallback"}); got != File {
+		t.Fatalf("stored in %s", got)
+	}
+	select {
+	case <-deleteStarted:
+		t.Fatal("save started another keychain call after the write timed out")
+	default:
+	}
+	if c := resolve(t, Request{}); c.Token != "dgsa_dummy-fallback" {
+		t.Fatal("the file fallback did not save the login")
+	}
+}
+
 func TestStuckKeychain(t *testing.T) {
 	setup(t, "")
 	old := keychainWait
@@ -198,7 +285,7 @@ func TestStuckKeychain(t *testing.T) {
 	t.Cleanup(func() { keychainWait = old })
 	block := make(chan struct{})
 	t.Cleanup(func() { close(block) })
-	if _, err := withKeychain(func() (string, error) { <-block; return "late", nil }, nil); !errors.Is(err, errKeychainBusy) {
+	if _, err := withKeychain(time.Now().Add(keychainWait), func() (string, error) { <-block; return "late", nil }, nil); !errors.Is(err, errKeychainBusy) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -220,6 +307,9 @@ func TestLateKeychainCallsLeaveNewLogin(t *testing.T) {
 	save(t, s, l, Secret{Token: "old"})
 	late := keychainAccount(t, s, l)
 	save(t, s, l, Secret{Token: "new"})
+	if _, err := keyring.Get(program, late); !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatalf("keychain save kept the previous entry: %v", err)
+	}
 	if err := keyring.Set(program, late, `{"Token":"old"}`); err != nil {
 		t.Fatal(err)
 	}
@@ -657,7 +747,7 @@ func TestCloudLoginWithUnverifiedDestination(t *testing.T) {
 				t.Helper()
 				payload.ExpiresAt = expiresAt
 				if r.Storage == Keychain || r.Secret == nil {
-					if err := setKeychain(r.account(), payload); err != nil {
+					if err := setKeychain(r.account(), payload, time.Now().Add(keychainWait)); err != nil {
 						t.Fatal(err)
 					}
 				}

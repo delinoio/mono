@@ -259,8 +259,15 @@ var (
 	keychainDelete = keyring.Delete
 )
 
-// If the caller stops waiting, late runs after call returns.
-func withKeychain[T any](call func() (T, error), late func()) (T, error) {
+// If the deadline passes while waiting, late runs after call returns.
+func withKeychain[T any](deadline time.Time, call func() (T, error), late func()) (T, error) {
+	var zero T
+	wait := time.Until(deadline)
+	if wait <= 0 {
+		return zero, errKeychainBusy
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
 	type result struct {
 		value T
 		err   error
@@ -280,20 +287,19 @@ func withKeychain[T any](call func() (T, error), late func()) (T, error) {
 	select {
 	case r := <-done:
 		return r.value, r.err
-	case <-time.After(keychainWait):
+	case <-timer.C:
 		close(abandoned)
-		var zero T
 		return zero, errKeychainBusy
 	}
 }
 
-func setKeychain(account string, payload keychainPayload) error {
+func setKeychain(account string, payload keychainPayload, deadline time.Time) error {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
 	set, remove := keychainSet, keychainDelete
-	_, err = withKeychain(
+	_, err = withKeychain(deadline,
 		func() (struct{}, error) { return struct{}{}, set(program, account, string(raw)) },
 		// A late write can store the secret even when it returns an error.
 		func() { _ = remove(program, account) },
@@ -301,9 +307,9 @@ func setKeychain(account string, payload keychainPayload) error {
 	return err
 }
 
-func deleteKeychain(account string) error {
+func deleteKeychain(account string, deadline time.Time) error {
 	remove := keychainDelete
-	_, err := withKeychain(func() (struct{}, error) { return struct{}{}, remove(program, account) }, nil)
+	_, err := withKeychain(deadline, func() (struct{}, error) { return struct{}{}, remove(program, account) }, nil)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil
 	}
@@ -313,16 +319,19 @@ func deleteKeychain(account string) error {
 // cleanupAbandonedKeychain returns the generations that still need cleanup.
 // The whole batch shares a deadline so a locked keychain cannot delay saving
 // or signing out for one timeout per abandoned write.
-func (l Login) cleanupAbandonedKeychain(pending []string) []string {
+func (l Login) cleanupAbandonedKeychain(pending []string, deadline time.Time) []string {
 	if len(pending) == 0 {
 		return nil
 	}
 	remove, get := keychainDelete, keychainGet
-	remaining, err := withKeychain(func() ([]string, error) {
+	remaining, err := withKeychain(deadline, func() ([]string, error) {
 		var remaining []string
-		for _, generation := range pending {
+		for i, generation := range pending {
+			if !time.Now().Before(deadline) {
+				return append(remaining, pending[i:]...), nil
+			}
 			account := l.accountFor(generation)
-			if remove(program, account) == nil {
+			if remove(program, account) == nil && time.Now().Before(deadline) {
 				// go-keyring v0.2.8 reports success for a dismissed Secret Service
 				// delete prompt. Verify absence until the backend reports dismissal.
 				if _, err := get(program, account); errors.Is(err, keyring.ErrNotFound) {
@@ -351,7 +360,7 @@ func (r record) secret() (savedSecret, error) {
 	if r.secretStorage() == File {
 		return r.checkSecret(*r.Secret, true), nil
 	}
-	raw, err := withKeychain(func() (string, error) { return keychainGet(program, r.account()) }, nil)
+	raw, err := withKeychain(time.Now().Add(keychainWait), func() (string, error) { return keychainGet(program, r.account()) }, nil)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return savedSecret{}, errKeychainMissing
 	}
@@ -380,28 +389,29 @@ func (s *Store) put(x index, l Login, secret Secret, storage Storage) (Storage, 
 	previous, exists := x.Logins[key]
 	pending := x.PendingKeychainWrites[key]
 	r := record{Login: l, Storage: storage}
+	var deadline time.Time
+	var attempted string
 	if storage == Keychain {
-		r.Generation = rand.Text()
+		attempted = rand.Text()
+		r.Generation = attempted
 		// Record the attempt before the keychain can store the secret. If the
 		// final index write fails, the old login and this name remain on disk.
-		if x.PendingKeychainWrites == nil {
-			x.PendingKeychainWrites = make(map[string][]string)
-		}
-		x.PendingKeychainWrites[key] = append(pending, r.Generation)
+		x.setPendingKeychainWrites(key, append(pending, attempted))
 		if err := s.write(x); err != nil {
 			return "", err
 		}
+		deadline = time.Now().Add(keychainWait)
 		payload := keychainPayload{Secret: secret, LogtoEndpoint: l.LogtoEndpoint, LogtoAppID: l.LogtoAppID}
-		if setKeychain(r.account(), payload) != nil {
+		if setKeychain(r.account(), payload, deadline) != nil {
 			pending = x.PendingKeychainWrites[key]
 			r.Storage, r.Generation = File, ""
 		}
 	}
-	if remaining := l.cleanupAbandonedKeychain(pending); len(remaining) == 0 {
-		delete(x.PendingKeychainWrites, key)
-	} else {
-		x.PendingKeychainWrites[key] = remaining
+	if exists && previous.secretStorage() == Keychain {
+		// The previous entry can be deleted once the new login is published.
+		pending = append(pending, previous.Generation)
 	}
+	x.setPendingKeychainWrites(key, pending)
 	if r.Storage == File {
 		r.Secret = &secret
 	}
@@ -410,15 +420,18 @@ func (s *Store) put(x index, l Login, secret Secret, storage Storage) (Storage, 
 		x.Default = l.URL
 	}
 	if err := s.write(x); err != nil {
-		if r.Storage == Keychain {
-			_ = deleteKeychain(r.account())
+		if attempted != "" {
+			_ = deleteKeychain(l.accountFor(attempted), deadline)
 		}
 		return "", err
 	}
-	if exists && previous.secretStorage() == Keychain {
-		// The old keychain entry is unreachable now. It must not outlive the
-		// login, but a locked keychain cannot stop the new one.
-		_ = deleteKeychain(previous.account())
+	if storage == Keychain {
+		remaining := l.cleanupAbandonedKeychain(pending, deadline)
+		if len(remaining) < len(pending) {
+			x.setPendingKeychainWrites(key, remaining)
+			// A failed update leaves the saved login and the retry names intact.
+			_ = s.write(x)
+		}
 	}
 	return r.Storage, nil
 }
@@ -494,7 +507,7 @@ func (s *Store) Remove(ctx context.Context, kind Kind, url string, revoke func(c
 			cancel()
 		}
 	}
-	if r.secretStorage() == Keychain && deleteKeychain(r.account()) != nil {
+	if r.secretStorage() == Keychain && deleteKeychain(r.account(), time.Now().Add(keychainWait)) != nil {
 		return removed, errors.New("cannot delete the login from the OS keychain. Unlock it and try again")
 	}
 	removed.KeychainCleanupFailed = x.cleanupPendingKeychainWrites(r.Login)
@@ -506,15 +519,22 @@ func (s *Store) Remove(ctx context.Context, kind Kind, url string, revoke func(c
 }
 
 // cleanupPendingKeychainWrites keeps any unconfirmed entries for a later retry.
-func (x index) cleanupPendingKeychainWrites(l Login) bool {
+func (x *index) cleanupPendingKeychainWrites(l Login) bool {
 	key := l.key()
-	remaining := l.cleanupAbandonedKeychain(x.PendingKeychainWrites[key])
-	if len(remaining) != 0 {
-		x.PendingKeychainWrites[key] = remaining
-		return true
+	remaining := l.cleanupAbandonedKeychain(x.PendingKeychainWrites[key], time.Now().Add(keychainWait))
+	x.setPendingKeychainWrites(key, remaining)
+	return len(remaining) != 0
+}
+
+func (x *index) setPendingKeychainWrites(key string, pending []string) {
+	if len(pending) == 0 {
+		delete(x.PendingKeychainWrites, key)
+		return
 	}
-	delete(x.PendingKeychainWrites, key)
-	return false
+	if x.PendingKeychainWrites == nil {
+		x.PendingKeychainWrites = make(map[string][]string)
+	}
+	x.PendingKeychainWrites[key] = pending
 }
 
 func (x index) loginTarget(kind Kind, url string) Login {
