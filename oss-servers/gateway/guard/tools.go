@@ -58,10 +58,14 @@ func (g *inspector) checkTool(names, kinds, contentNames []string, canonical fun
 	return nil
 }
 
-// geminiTool checks a built-in tool that Gemini names by a field. Gemini reads
-// protobuf JSON, which accepts the lowerCamelCase name and the original
-// snake_case name of a field. Both are one tool, reported in lowerCamelCase.
 func (g *inspector) geminiTool(field string) error {
+	names := geminiToolSpellings(field)
+	return g.checkTool(names, names, names, nil)
+}
+
+// Gemini accepts the lowerCamelCase and original snake_case spelling of a
+// field. Both spellings name one tool, reported in lowerCamelCase.
+func geminiToolSpellings(field string) []string {
 	var camel, snake strings.Builder
 	upper := false
 	for _, r := range field {
@@ -79,8 +83,41 @@ func (g *inspector) geminiTool(field string) error {
 		}
 		snake.WriteRune(unicode.ToLower(r))
 	}
-	name := camel.String()
-	return g.tool(name, name, snake.String())
+	return []string{camel.String(), snake.String()}
+}
+
+func (g *inspector) geminiToolCall(value any) error {
+	call, ok := value.(map[string]any)
+	if !ok {
+		return ErrPayload
+	}
+	toolType, hasCamel := call["toolType"]
+	snakeType, hasSnake := call["tool_type"]
+	if hasCamel && hasSnake {
+		return ErrPayload
+	}
+	if hasSnake {
+		toolType = snakeType
+	}
+	kind, _ := toolType.(string)
+	var field string
+	switch kind {
+	case "GOOGLE_SEARCH_WEB", "GOOGLE_SEARCH_IMAGE":
+		field = "googleSearch"
+	case "URL_CONTEXT":
+		field = "urlContext"
+	case "GOOGLE_MAPS":
+		field = "googleMaps"
+	case "FILE_SEARCH":
+		field = "fileSearch"
+	case "MEDIA_PROCESSING":
+		field = "mediaProcessing"
+	default:
+		return ErrPayload
+	}
+	names := geminiToolSpellings(field)
+	// The wire enum identifies the tool when a client replays this part.
+	return g.checkTool(names, names, []string{kind}, nil)
 }
 
 var anthropicToolVersion = regexp.MustCompile(`^(web_search|web_fetch|code_execution|tool_search_tool_regex|tool_search_tool_bm25)_[0-9]{8}$`)
@@ -255,6 +292,10 @@ func (g *inspector) checkTools(obj map[string]any) error {
 				}
 			}
 			if err := g.definition(tool); err != nil {
+				return err
+			}
+		case "toolCall", "tool_call":
+			if err := g.geminiToolCall(value); err != nil {
 				return err
 			}
 		case "executableCode", "executable_code":
