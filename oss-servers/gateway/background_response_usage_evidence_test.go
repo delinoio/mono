@@ -18,11 +18,31 @@ func TestBackgroundResponseUsageEvidence(t *testing.T) {
 	t.Parallel()
 	const reasoningRates = `"InputUSD":"0.000001","OutputUSD":"0.000002","ReasoningUSD":"0.000003"`
 	const inclusiveReasoning = `{"input_tokens":7,"output_tokens":11,"output_tokens_details":{"reasoning_tokens":4}}`
+	const audioRates = `"InputUSD":"0.000001","OutputUSD":"0.000002","AudioSecondUSD":"0.01"`
+	const audioInput = `[{"role":"user","content":[` + unmeasurableWAVInput + `]}]`
 	for _, test := range []struct {
 		name, rates, input, first, complete string
 		cost, output, reasoning             int64
 		waitsForComplete, incomplete        bool
+		allowUnknownPrice                   bool
 	}{
+		{
+			name: "unmeasurable WAV waits for audio usage", rates: audioRates, input: audioInput,
+			first:    `{"input_tokens":1,"output_tokens":2}`,
+			complete: `{"input_tokens":1,"output_tokens":2,"audio_ms":2}`,
+			cost:     25, output: 2, waitsForComplete: true, allowUnknownPrice: true,
+		},
+		{
+			name: "unmeasurable WAV accepts explicit zero", rates: audioRates, input: audioInput,
+			first:    `{"input_tokens":1,"output_tokens":2,"audio_ms":0}`,
+			complete: `{"input_tokens":1,"output_tokens":2,"audio_ms":0}`,
+			cost:     5, output: 2, allowUnknownPrice: true,
+		},
+		{
+			name: "unmeasurable WAV accepts provider cost", rates: audioRates, input: audioInput,
+			first: `{"cost":0.000004}`, complete: `{"cost":0.000004}`,
+			cost: 4, allowUnknownPrice: true,
+		},
 		{
 			name:     "requested short writes priced in actual tier",
 			rates:    `"InputUSD":"0.000001","OutputUSD":"0.000002","CacheWriteUSD":"0","Tiers":[{"AboveInput":3,"InputUSD":"0.000002"}]`,
@@ -112,6 +132,7 @@ func TestBackgroundResponseUsageEvidence(t *testing.T) {
 				alias := `{"Name":"default","Routes":[{"Provider":"loop","Model":"fixture","Context":100000,` + test.rates + `}]}`
 				_, err := g.configure(s, owner.Actor, owner.Workspace, "alias.set", []byte(alias), now)
 				s.space(owner.Workspace).Config.DefaultAlias = "default"
+				s.space(owner.Workspace).Config.AllowUnknownPrice = test.allowUnknownPrice
 				return err
 			}); err != nil {
 				t.Fatal(err)

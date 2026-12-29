@@ -54,12 +54,27 @@ func usageFields(root object) object {
 // Parse reads a native usage summary, including the final summary in a
 // Responses stream. It deliberately never infers usage from response text.
 func Parse(body []byte) (Usage, bool) {
+	return parseUsage(usageSummary(body), false)
+}
+
+// ParseForSettlement keeps a report incomplete when it omits billable audio
+// that the original request could not measure. A provider charge is sufficient.
+func ParseForSettlement(body []byte, estimate Usage, price Price) (Usage, bool) {
+	data := usageSummary(body)
+	u, ok := parseUsage(data, false)
+	if ok && estimate.AudioUnmeasured && u.ChargeUSD == "" && missingPricedAudio(data, price) {
+		u.Incomplete = true
+	}
+	return u, ok
+}
+
+func usageSummary(body []byte) object {
 	root := usageObject(body)
 	// Anthropic starts with provisional counts. Only a merged summary
 	// can account for subsequent cumulative output deltas.
 	var event string
 	if json.Unmarshal(root["type"], &event) == nil && event == "message_start" {
-		return Usage{}, false
+		return nil
 	}
 	if nested := root.nested("message"); nested != nil {
 		root = nested
@@ -68,9 +83,9 @@ func Parse(body []byte) (Usage, bool) {
 	// A delta from Anthropic reports cumulative output but omits input. It
 	// cannot represent an entire request without the earlier start event.
 	if bytes.Equal(root["type"], []byte(`"message_delta"`)) && data["input_tokens"] == nil {
-		return Usage{}, false
+		return nil
 	}
-	return parseUsage(data, false)
+	return data
 }
 
 func parseUsage(data object, backgroundResponse bool) (Usage, bool) {

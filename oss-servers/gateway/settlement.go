@@ -107,7 +107,7 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	// report still holds its reservation for reconciliation by request ID.
 	unattributedResponse := responseID == id && billable && !price.Free
 	if billable && batch == "" && usageMode != resources.UsageNone {
-		u, parsed = metering.Parse(result.Body)
+		u, parsed = metering.ParseForSettlement(result.Body, quote.Usage, price)
 		if !uncertain {
 			switch {
 			case deferred:
@@ -217,7 +217,9 @@ func requestUsage(s *state, t *trace, a keys.Access, c routing.Candidate, attrib
 func withEstimatedMedia(u, estimate metering.Usage) metering.Usage {
 	if u.ChargeUSD == "" {
 		u.Images = max(u.Images, estimate.Images)
-		u.AudioMS = max(u.AudioMS, estimate.AudioMS)
+		if !estimate.AudioUnmeasured {
+			u.AudioMS = max(u.AudioMS, estimate.AudioMS)
+		}
 		u.VideoMS = max(u.VideoMS, estimate.VideoMS)
 	}
 	return u

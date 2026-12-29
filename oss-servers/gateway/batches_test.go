@@ -536,6 +536,32 @@ func TestBatchMediaUsage(t *testing.T) {
 	}
 }
 
+func TestBatchUnmeasurableWAV(t *testing.T) {
+	t.Parallel()
+	f := newBatchFixture(t)
+	if err := f.g.db.Update(t.Context(), func(s *state) error {
+		cfg := &s.space(f.ws).Config
+		cfg.AllowUnknownPrice = true
+		cfg.Aliases["default"].Routes[0].Price.AudioSecondUSD = "0.01"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const line = `{"url":"/v1/chat/completions","body":{"model":"granted-model","messages":[{"role":"user","content":[` + unmeasurableWAVInput + `]}],"max_tokens":100}}` + "\n"
+	batch := f.id(f.create(f.id(f.upload(line))))
+	const report = `"status":"completed","request_counts":{"total":1,"completed":1},"usage":{"input_tokens":1,"output_tokens":2`
+	f.vendor.set("batch_up1", report+`}`)
+	f.id(f.send("GET", "/v1/batches/"+batch, "", nil))
+	if records := f.records(); len(records) != 0 {
+		t.Fatal("settled without audio usage", records)
+	}
+	f.vendor.set("batch_up1", report+`,"audio_ms":2}`)
+	f.id(f.send("GET", "/v1/batches/"+batch, "", nil))
+	if records := f.records(); len(records) != 1 || records[0].MicroUSD != 25 || records[0].Usage.AudioMS != 2 {
+		t.Fatal("want one settlement with reported audio usage", records)
+	}
+}
+
 func TestBatchUnsettleableReportDoesNotWrite(t *testing.T) {
 	t.Parallel()
 	name := newID()

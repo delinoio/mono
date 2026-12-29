@@ -374,6 +374,51 @@ func TestSettlementMediaAndManagedRetention(t *testing.T) {
 	}
 }
 
+// Eight synthetic PCM frames followed by an empty data chunk.
+const unmeasurableWAVInput = `{"type":"input_audio","input_audio":{"format":"wav","data":"UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgGRhdGEAAAAA"}}`
+
+func TestSettlementUnmeasurableWAV(t *testing.T) {
+	t.Parallel()
+	const tokens = `"input_tokens":1,"output_tokens":2`
+	const measurableWAV = `{"type":"input_audio","input_audio":{"format":"wav","data":"UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA=="}}`
+	for _, test := range []struct {
+		name, rate, counts string
+		cost               int64
+		basis              metering.Basis
+		mixed              bool
+	}{
+		{"missing audio", "0.01", tokens, 0, metering.Unknown, false},
+		{"explicit zero", "0.01", tokens + `,"audio_ms":0`, 5, metering.RateCard, false},
+		{"explicit zero with a measured clip", "0.01", tokens + `,"audio_ms":0`, 5, metering.RateCard, true},
+		{"reported duration", "0.01", tokens + `,"audio_ms":2`, 25, metering.RateCard, false},
+		{"reported cost", "0.01", `"cost":0.000004`, 4, metering.Reported, false},
+		{"zero audio rate", "0", tokens, 5, metering.RateCard, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newSettlement(t)
+			f.p.AudioSecondUSD = test.rate
+			input := unmeasurableWAVInput
+			var measured int64
+			if test.mixed {
+				input += "," + measurableWAV
+				measured = 1
+			}
+			f.quote = metering.Estimate([]byte(`{"messages":[{"role":"user","content":[`+input+`]}]}`), 2, f.p)
+			if f.quote.Known || !f.quote.Incomplete || f.quote.AudioMS != measured {
+				t.Fatalf("want an incomplete quote, got %+v", f.quote)
+			}
+			if err := f.finish(native.Result{Status: http.StatusOK, Body: []byte(`{"usage":{` + test.counts + `}}`)}); err != nil {
+				t.Fatal(err)
+			}
+			rec := f.s.Usage.Records["ws"]["request"]
+			if rec.Basis != test.basis || rec.MicroUSD != test.cost ||
+				f.s.Ledger.Active["request"].Uncertain != (test.basis == metering.Unknown) {
+				t.Fatalf("want %s usage and %d micro-USD, got %+v", test.basis, test.cost, rec)
+			}
+		})
+	}
+}
+
 func TestBudgetMonitoringWithoutLedgerThresholds(t *testing.T) {
 	t.Parallel()
 	f := newSettlement(t)

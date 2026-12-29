@@ -122,6 +122,8 @@ type Usage struct {
 	Images, AudioMS, VideoMS   int64
 	ChargeUSD                  string
 	Incomplete                 bool
+	// AudioUnmeasured means AudioMS omits at least one inline WAV input.
+	AudioUnmeasured bool `json:",omitempty"`
 }
 
 func (u Usage) valid() bool {

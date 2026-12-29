@@ -37,6 +37,9 @@ func verifiedResponseUsage(body []byte) object {
 // An explicit provider charge is authoritative and needs no rate-card coverage.
 func CoversResponseUsage(body []byte, usage, estimate Usage, schedule Price, shortCacheWrite, longCacheWrite bool) bool {
 	data := verifiedResponseUsage(body)
+	if (estimate.AudioMS > 0 || estimate.AudioUnmeasured) && missingPricedAudio(data, schedule) {
+		return false
+	}
 	input := responseCount(data["prompt_tokens"], data["input_tokens"], data["promptTokenCount"])
 	output, reasoningTokens := responseOutputCounts(data)
 	total := responseCount(data["total_tokens"], data["totalTokenCount"])
@@ -75,7 +78,6 @@ func CoversResponseUsage(body []byte, usage, estimate Usage, schedule Price, sho
 			usage.Output > 0 && !reasoningTokens.present && ratesDiffer(reasoning, rates.OutputUSD) ||
 			usage.CacheWrite > 0 && !cache.short.present && !cache.long.present && longCacheWrite && !rates.sameCacheWriteLifetimeRates() ||
 			!images.present && estimate.Images > 0 && rateMayCharge(rates.ImageUSD) ||
-			data["audio_ms"] == nil && estimate.AudioMS > 0 && rateMayCharge(rates.AudioSecondUSD) ||
 			data["video_ms"] == nil && estimate.VideoMS > 0 && rateMayCharge(rates.VideoSecondUSD))
 	}
 	current := schedule.At(usage.Input)

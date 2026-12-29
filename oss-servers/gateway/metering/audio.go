@@ -9,6 +9,10 @@ import (
 	"strings"
 )
 
+func missingPricedAudio(data object, price Price) bool {
+	return data["audio_ms"] == nil && !price.Free && rateMayCharge(price.AudioSecondUSD)
+}
+
 // wavDuration reads inline PCM without retaining decoded samples. Do not
 // estimate time from compressed byte counts or follow external URLs.
 func wavDuration(part map[string]any) (int64, bool) {

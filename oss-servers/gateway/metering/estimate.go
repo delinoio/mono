@@ -143,6 +143,7 @@ func (s inputSize) tokens(width int64) int64 {
 type Measurement struct {
 	inputSize
 	tools, images, audioMS int64
+	audioUnmeasured        bool
 	complete               bool
 	status                 measurementStatus
 	lifetime               cacheLifetime
@@ -196,6 +197,7 @@ func Measure(body []byte) (m Measurement) {
 					m.audioMS += ms
 				} else {
 					m.complete = false
+					m.audioUnmeasured = m.audioUnmeasured || audio["format"] == "wav"
 				}
 				return
 			case "audio", "video", "input_video", "file", "input_file", "document":
@@ -375,6 +377,7 @@ func (m Measurement) quote(maxOutput int64, p Price) Quote {
 	}
 	q := Quote{Usage: Usage{
 		Output: min(maxOutput, expected), Images: m.images, AudioMS: m.audioMS, Incomplete: !m.complete,
+		AudioUnmeasured: m.audioUnmeasured,
 	}}
 	for _, item := range []struct {
 		name string

@@ -172,7 +172,7 @@ func (report batchReport) settlement(s *state, ws string) (batchSettlementAction
 	if t := s.Requests[rec.ID]; t == nil || !t.Unsettled || !hold.Uncertain {
 		return batchUnchanged, metering.Record{}
 	}
-	usage, reported := metering.Parse(report.body)
+	usage, reported := metering.ParseForSettlement(report.body, rec.Usage, rec.Price)
 	if !reported {
 		// A batch that ran no request has no charge.
 		if report.Counts != nil && report.Counts.Completed != nil && *report.Counts.Completed == 0 {
@@ -195,7 +195,7 @@ func (report batchReport) settlement(s *state, ws string) (batchSettlementAction
 		if !images && ranAll {
 			usage.Images = rec.Usage.Images
 		}
-		if !audio && ranAll {
+		if !audio && ranAll && !rec.Usage.AudioUnmeasured {
 			usage.AudioMS = rec.Usage.AudioMS
 		}
 	}

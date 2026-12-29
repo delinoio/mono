@@ -17,6 +17,7 @@ type Batch struct {
 	// InputSizes sums the input of all lines.
 	InputSizes
 	Images, AudioMS int64
+	AudioUnmeasured bool `json:",omitempty"`
 	// Incomplete is set when a line has input that cannot be measured.
 	Incomplete bool
 	// MaxOutput sums the output limits of all lines.
@@ -100,6 +101,7 @@ func (b *Batch) Add(body []byte, maxOutput int64) error {
 		b.FiveMinutes = b.FiveMinutes.plus(line)
 	}
 	b.Incomplete = b.Incomplete || !m.complete
+	b.AudioUnmeasured = b.AudioUnmeasured || m.audioUnmeasured
 	// Keep the context dimensions that an estimate with default width uses.
 	context := m.contextSize(defaultBytesPerToken)
 	b.ContextText = max(b.ContextText, context.text)
@@ -142,7 +144,7 @@ func (b Batch) Quote(p Price) Quote {
 	q := Quote{Usage: Usage{
 		// No line produces more than its limit or than the expected output.
 		Output: b.MaxOutput,
-		Images: b.Images, AudioMS: b.AudioMS, Incomplete: b.Incomplete,
+		Images: b.Images, AudioMS: b.AudioMS, Incomplete: b.Incomplete, AudioUnmeasured: b.AudioUnmeasured,
 	}}
 	for _, count := range lifetimes {
 		q.Input += count
