@@ -43,7 +43,7 @@ func TestErrnoMappingOnUnix(t *testing.T) {
 	}
 	for _, tc := range cases {
 		err := fmt.Errorf("fork/exec: %w", &os.PathError{Op: "fork/exec", Path: "/p", Err: tc.errno})
-		if got := startFailure(err).GetFailed().GetReason(); got != tc.reason {
+		if got := startFailureIn(err, "").GetFailed().GetReason(); got != tc.reason {
 			t.Fatalf("%v: got %v, want %v", tc.errno, got, tc.reason)
 		}
 	}

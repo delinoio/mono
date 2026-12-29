@@ -2,7 +2,21 @@
 
 package billing
 
-import "time"
+import (
+	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
+)
+
+// ApplyRemoteTx applies one remote status in tx for a test. It returns the
+// change and whether a newer status was applied.
+func ApplyRemoteTx(ctx context.Context, tx pgx.Tx, r *accountsv1.OrganizationBillingStatus, source string, now time.Time) (Change, bool, error) {
+	change, _, err := applyRemoteTx(ctx, tx, r, source, now)
+	return change, change.OrganizationID != "", err
+}
 
 // TestReportTimer is the idle timer of the reporter as a test controls it.
 type TestReportTimer interface {

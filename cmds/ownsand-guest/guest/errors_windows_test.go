@@ -61,7 +61,7 @@ func TestStartFailureMapsWindowsErrors(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			err := fmt.Errorf("fork/exec: %w", &os.PathError{Op: "fork/exec", Path: `C:\p.exe`, Err: tc.errno})
-			if got := startFailure(err).GetFailed().GetReason(); got != tc.reason {
+			if got := startFailureIn(err, "").GetFailed().GetReason(); got != tc.reason {
 				t.Fatalf("got %v, want %v", got, tc.reason)
 			}
 		})
@@ -82,7 +82,7 @@ func TestStartFailureForTextFileNamedExe(t *testing.T) {
 	if err == nil {
 		t.Fatal("starting a text file succeeded")
 	}
-	if got := startFailure(err).GetFailed().GetReason(); got != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_PERMISSION_DENIED {
+	if got := startFailureIn(err, "").GetFailed().GetReason(); got != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_PERMISSION_DENIED {
 		t.Fatalf("start error %v mapped to %v", err, got)
 	}
 }

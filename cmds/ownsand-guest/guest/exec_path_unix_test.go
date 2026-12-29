@@ -126,7 +126,7 @@ func TestNewCommandResolvesBareNameWithRequestPath(t *testing.T) {
 	if !errors.Is(cmd.Err, exec.ErrNotFound) || cmd.Path != "mytool" {
 		t.Fatalf("path %q, err %v", cmd.Path, cmd.Err)
 	}
-	if got := startFailure(cmd.Err).GetFailed().GetReason(); got != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_PROGRAM_NOT_FOUND {
+	if got := startFailureIn(cmd.Err, "").GetFailed().GetReason(); got != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_PROGRAM_NOT_FOUND {
 		t.Fatalf("reason %v", got)
 	}
 }

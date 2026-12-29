@@ -345,20 +345,13 @@ func remoteOrganization(r *accountsv1.OrganizationBillingStatus) (string, bool) 
 	return strings.ToLower(r.GetOrganizationId()), true
 }
 
-// ApplyRemoteTx applies a Delino Accounts status of a linked organization
+// applyRemoteTx applies a Delino Accounts status of a linked organization
 // in tx. A status of another billing account than the known link (for
 // example one that arrives after an unlink), of an unknown organization or
 // with a sequence below the applied one is ignored. A replay refreshes the
 // sync time and can fill a missing remote block start for the same interval.
-// It returns the change and whether a newer status was applied.
-func ApplyRemoteTx(ctx context.Context, tx pgx.Tx, r *accountsv1.OrganizationBillingStatus, source string, now time.Time) (Change, bool, error) {
-	change, _, err := applyRemoteTx(ctx, tx, r, source, now)
-	return change, change.OrganizationID != "", err
-}
-
-// applyRemoteTx applies a status to a matching cached link. An equal
-// sequence refreshes the sync time and can fill a missing remote block
-// start. The deferred result tells the poll that a matching first link can
+// The returned change names the organization only when a newer status was
+// applied. The deferred result tells the poll that a matching first link can
 // still complete.
 func applyRemoteTx(ctx context.Context, tx pgx.Tx, r *accountsv1.OrganizationBillingStatus, source string, now time.Time) (Change, bool, error) {
 	orgID, ok := remoteOrganization(r)
