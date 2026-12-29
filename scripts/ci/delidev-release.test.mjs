@@ -5,10 +5,12 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import {
   cpSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -72,6 +74,7 @@ test("an unknown command or a wrong number of directories fails", async () => {
     [],
     ["toString"],
     ["stage", "macos"],
+    ["sign-updates", "desktop", "release"],
     ["check-play", "x"],
   ])
     await assert.rejects(main(args, { env: {} }), /usage:/);
@@ -419,6 +422,22 @@ test("the Google Play check changes nothing and never shows the key", async () =
 
 const updateFiles = releaseAssets("1.2.3").filter(({ updater }) => updater);
 
+function desktopFixtures(directory) {
+  const macos = join(directory, "macos");
+  const windows = join(directory, "windows");
+  const linux = join(directory, "linux");
+  const file = (dir, suffix) =>
+    write(join(dir, `DeliDev_1.2.3_${suffix}`), `content of ${suffix}`);
+  for (const arch of ["arm64", "x64"]) {
+    file(macos, `macos-${arch}.dmg`);
+    file(macos, `macos-${arch}.app.tar.gz`);
+  }
+  file(windows, "windows-x64-setup.exe");
+  for (const extension of ["AppImage", "deb", "rpm"])
+    file(linux, `linux-x64.${extension}`);
+  return { macos, windows, linux };
+}
+
 test("every updater platform has one release asset", () => {
   assert.deepEqual(updateFiles.map(({ updater }) => updater).sort(), [
     "darwin-aarch64",
@@ -436,12 +455,87 @@ test("every updater platform has one release asset", () => {
   });
 });
 
+test(
+  "all desktop artifacts must pass validation before signing",
+  unixOnly,
+  async (t) => {
+    const rpm = "DeliDev_1.2.3_linux-x64.rpm";
+    const cases = [
+      [
+        "missing Linux package",
+        ({ linux }) => rmSync(join(linux, rpm)),
+        /linux artifact is missing/,
+      ],
+      [
+        "Linux package in the Windows artifact",
+        ({ linux, windows }) =>
+          renameSync(join(linux, rpm), join(windows, rpm)),
+        /windows artifact has unexpected/,
+      ],
+      [
+        "extra file",
+        ({ linux }) => write(join(linux, "extra")),
+        /linux artifact has unexpected/,
+      ],
+      [
+        "directory in place of a package",
+        ({ linux }) => {
+          rmSync(join(linux, rpm));
+          write(join(linux, rpm, "nested"));
+        },
+        /must be a regular file with no links/,
+      ],
+      [
+        "symbolic link in place of a package",
+        ({ linux, directory }) => {
+          rmSync(join(linux, rpm));
+          symlinkSync(write(join(directory, rpm)), join(linux, rpm));
+        },
+        /must be a regular file with no links/,
+      ],
+      [
+        "hard-linked package",
+        ({ linux, directory }) =>
+          linkSync(join(linux, rpm), join(directory, rpm)),
+        /must be a regular file with no links/,
+      ],
+      [
+        "linked platform directory",
+        ({ linux }) => {
+          renameSync(linux, `${linux}-target`);
+          symlinkSync(`${linux}-target`, linux, "dir");
+        },
+        /linux artifact must be a directory/,
+      ],
+    ];
+    for (const [name, change, expected] of cases) {
+      await t.test(name, (t) => {
+        const directory = scratch(t);
+        const { macos, windows, linux } = desktopFixtures(directory);
+        const out = join(directory, "out");
+        change({ directory, macos, windows, linux });
+        assert.throws(
+          () =>
+            signUpdates(macos, windows, linux, out, {
+              env: { VERSION: "1.2.3" },
+              root: directory,
+              runner: () =>
+                assert.fail("started signing before validating every artifact"),
+            }),
+          expected,
+        );
+        assert.equal(existsSync(out), false);
+      });
+    }
+  },
+);
+
 // The release job signs with the pinned Tauri CLI, and the updater of the app
 // checks the result, so use the real CLI here.
 test("the Tauri CLI signs the updates for the public key of the app", (t) => {
   const directory = scratch(t);
   const project = join(directory, "project");
-  const input = join(directory, "in");
+  const { macos, windows, linux } = desktopFixtures(directory);
   const out = join(directory, "out");
   const tauri = (args, options) =>
     execFileSync(
@@ -465,8 +559,6 @@ test("the Tauri CLI signs the updates for the public key of the app", (t) => {
   config(pubkey);
   for (const name of ["LICENSE-APACHE", "NOTICE"])
     cpSync(join(root, name), join(project, name));
-  for (const { name } of releaseAssets("1.2.3"))
-    write(join(input, name), `content of ${name}`);
   const env = {
     VERSION: "1.2.3",
     REPOSITORY: repository,
@@ -481,7 +573,7 @@ test("the Tauri CLI signs the updates for the public key of the app", (t) => {
     );
     tauri(args.slice(4), { env: options.env });
   };
-  signUpdates(input, out, { env, root: project, runner });
+  signUpdates(macos, windows, linux, out, { env, root: project, runner });
 
   const manifest = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"));
   const [{ name, updater }] = updateFiles;
@@ -515,7 +607,8 @@ test("the Tauri CLI signs the updates for the public key of the app", (t) => {
   tauri(["signer", "generate", "--ci", "-f", "-w", keyFile, "-p", "password"]);
   config(readFileSync(`${keyFile}.pub`, "utf8"));
   assert.throws(
-    () => signUpdates(input, out, { env, root: project, runner }),
+    () =>
+      signUpdates(macos, windows, linux, out, { env, root: project, runner }),
     /does not accept the signature/,
   );
   config("");
@@ -653,6 +746,27 @@ const uploadJobs = [
   "upload-delidev-testflight",
   "upload-delidev-play",
 ];
+
+test("desktop update signing receives each producer's artifact in its own directory", () => {
+  const job = workflowJob(deployWorkflow, "sign-delidev-updates");
+  const downloads = [
+    ...job.matchAll(
+      /artifact-ids: \$\{\{ (.*?) \}\}\n +path: \$\{\{ runner\.temp \}\}(.*)/g,
+    ),
+  ];
+  assert.deepEqual(
+    downloads.map(([, id, path]) => [id, path]),
+    [
+      ["needs.sign-delidev-macos.outputs.artifact_id", "/desktop/macos"],
+      ["needs.build-delidev.outputs.windows-artifact", "/desktop/windows"],
+      ["needs.build-delidev.outputs.linux-artifact", "/desktop/linux"],
+    ],
+  );
+  assert.match(
+    job,
+    /delidev-release\.mjs sign-updates\s+"\$RUNNER_TEMP\/desktop\/macos"\s+"\$RUNNER_TEMP\/desktop\/windows"\s+"\$RUNNER_TEMP\/desktop\/linux"\s+"\$RUNNER_TEMP\/release"/,
+  );
+});
 
 test("the builds have no secrets, and the jobs with secrets build nothing", () => {
   const builds = readFileSync(

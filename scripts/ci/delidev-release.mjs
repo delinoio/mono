@@ -10,8 +10,9 @@
 //                                 images and the update archives
 //   sign-ios <in> <out>           export the signed IPA and validate it
 //   sign-android <in> <out>       sign the app bundle with the upload key
-//   sign-updates <in> <out>       sign the update packages, write the update
-//                                 manifest and assemble the release assets
+//   sign-updates <macos> <windows> <linux> <out>
+//                                 validate and sign the desktop packages,
+//                                 write the update manifest and release assets
 //   check-play                    check the access to the Google Play app
 //   publish <in>                  create the GitHub Release, then upload the
 //                                 update manifest
@@ -35,6 +36,7 @@ import {
   appendFileSync,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -80,19 +82,20 @@ const macArchitectures = {
 // `updater` is the platform key of the Tauri update manifest for a package
 // that the installed app downloads.
 export function releaseAssets(version) {
-  const asset = (suffix, updater) => ({
-    name: `${PRODUCT}_${version}_${suffix}`,
+  const asset = (platform, suffix, updater) => ({
+    name: `${PRODUCT}_${version}_${platform}-${suffix}`,
+    platform,
     updater,
   });
   return [
     ...Object.entries(macArchitectures).flatMap(([arch, { updater }]) => [
-      asset(`macos-${arch}.dmg`),
-      asset(`macos-${arch}.app.tar.gz`, updater),
+      asset(Platform.MacOs, `${arch}.dmg`),
+      asset(Platform.MacOs, `${arch}.app.tar.gz`, updater),
     ]),
-    asset("windows-x64-setup.exe", "windows-x86_64"),
-    asset("linux-x64.AppImage", "linux-x86_64"),
-    asset("linux-x64.deb"),
-    asset("linux-x64.rpm"),
+    asset(Platform.Windows, "x64-setup.exe", "windows-x86_64"),
+    asset(Platform.Linux, "x64.AppImage", "linux-x86_64"),
+    asset(Platform.Linux, "x64.deb"),
+    asset(Platform.Linux, "x64.rpm"),
   ];
 }
 
@@ -968,8 +971,49 @@ export function updateManifest(version, repository, signatures, date) {
 const digest = (file) =>
   createHash("sha256").update(readFileSync(file)).digest("hex");
 
-export function signUpdates(input, out, { env, root, runner = run }) {
+function validateUpdateArtifact(platform, directory, expected) {
+  if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory())
+    fail(`${platform} artifact must be a directory`);
+  const entries = readdirSync(directory);
+  const unexpected = entries.filter((name) => !expected.includes(name));
+  if (unexpected.length > 0)
+    fail(
+      `${platform} artifact has unexpected entries: ${JSON.stringify(unexpected)}`,
+    );
+  for (const name of expected) {
+    if (!entries.includes(name))
+      fail(`${platform} artifact is missing ${name}`);
+    const entry = lstatSync(join(directory, name));
+    if (!entry.isFile() || entry.nlink !== 1)
+      fail(
+        `${platform} artifact entry ${name} must be a regular file with no links`,
+      );
+  }
+}
+
+export function signUpdates(
+  macos,
+  windows,
+  linux,
+  out,
+  { env, root, runner = run },
+) {
   const version = requireVersion(env);
+  const inputs = {
+    [Platform.MacOs]: macos,
+    [Platform.Windows]: windows,
+    [Platform.Linux]: linux,
+  };
+  const files = releaseAssets(version);
+  for (const [platform, directory] of Object.entries(inputs))
+    validateUpdateArtifact(
+      platform,
+      directory,
+      files
+        .filter((asset) => asset.platform === platform)
+        .map(({ name }) => name),
+    );
+
   const { pubkey } = readPublicKey(root);
   const [key, password, repository] = requireSecrets(
     env,
@@ -980,9 +1024,9 @@ export function signUpdates(input, out, { env, root, runner = run }) {
   const assets = join(out, "assets");
   mkdirSync(assets, { recursive: true });
   const signatures = {};
-  for (const { name, updater } of releaseAssets(version)) {
+  for (const { name, platform, updater } of files) {
     const file = join(assets, name);
-    copyFileSync(requireFile(input, name), file);
+    copyFileSync(join(inputs[platform], name), file);
     if (!updater) continue;
     // prettier-ignore
     runner("pnpm", ["--filter", PACKAGE, "exec", "tauri", "signer", "sign", "--app-version", version, file], {
@@ -1163,7 +1207,7 @@ export async function main(
       (d) => signAndroid(...d.map((p) => resolve(p)), context),
     ],
     "sign-updates": [
-      2,
+      4,
       (d) => signUpdates(...d.map((p) => resolve(p)), context),
     ],
     "check-play": [0, () => checkPlay(context)],
