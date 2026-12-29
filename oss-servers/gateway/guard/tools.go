@@ -116,7 +116,8 @@ func (g *inspector) geminiToolCall(value any) error {
 		return ErrPayload
 	}
 	names := geminiToolSpellings(field)
-	return g.checkTool(names, names, nil, nil)
+	// The wire enum identifies the tool when a client replays this part.
+	return g.checkTool(names, names, []string{kind}, nil)
 }
 
 var anthropicToolVersion = regexp.MustCompile(`^(web_search|web_fetch|code_execution|tool_search_tool_regex|tool_search_tool_bm25)_[0-9]{8}$`)

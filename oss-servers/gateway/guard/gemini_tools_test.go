@@ -4,6 +4,7 @@ package guard
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -146,5 +147,57 @@ func TestGeminiServerToolResponse(t *testing.T) {
 	out, events, err := Request(body, Policy{DenyTypes: []string{"urlContext"}})
 	if err != nil || !bytes.Equal(out, body) || len(events) != 0 {
 		t.Fatalf("got %q, %v, %v", out, events, err)
+	}
+}
+
+func TestGeminiServerToolTypeContentPolicy(t *testing.T) {
+	for _, fields := range []struct {
+		call, kind, allowed string
+	}{
+		{"toolCall", "toolType", "urlContext"},
+		{"tool_call", "tool_type", "url_context"},
+	} {
+		t.Run(fields.call, func(t *testing.T) {
+			part := `{"` + fields.call + `":{"` + fields.kind + `":"URL_CONTEXT","args":{"` + fields.kind + `":"private"}}}`
+			unary := `{"candidates":[{"content":{"role":"model","parts":[` + part + `]},"finishReason":"STOP"}]}`
+			toolPolicy := Policy{AllowTypes: []string{fields.allowed}}
+			maskType := Policy{Rules: []Rule{{ID: "enum", Pattern: "^URL_CONTEXT$", Action: Mask}}}
+			maskArgs := Policy{Rules: []Rule{{ID: "private", Pattern: "^private$", Action: Mask}}}
+			for _, response := range []struct{ name, body string }{
+				{"unary", unary},
+				{"stream", "data: " + unary + "\n\n"},
+			} {
+				t.Run(response.name, func(t *testing.T) {
+					body := []byte(response.body)
+					out, events, err := Response(body, toolPolicy, maskType)
+					want := []Event{{Rule: "enum", Outcome: "blocked"}}
+					if !errors.Is(err, ErrBlocked) || out != nil || !slices.Equal(events, want) {
+						t.Errorf("mask on response type: got %q, %v, %v", out, events, err)
+					}
+
+					out, events, err = Response(body, toolPolicy, maskArgs)
+					want = []Event{{Rule: "private", Outcome: "masked"}}
+					if err != nil || !slices.Equal(events, want) || bytes.Contains(out, []byte(`"private"`)) || !bytes.Contains(out, []byte(`"[REDACTED]"`)) {
+						t.Fatalf("mask on argument: got %q, %v, %v", out, events, err)
+					}
+					var responsePayload struct {
+						Candidates []struct{ Content json.RawMessage }
+					}
+					if err := json.Unmarshal(bytes.TrimPrefix(out, []byte("data: ")), &responsePayload); err != nil || len(responsePayload.Candidates) != 1 {
+						t.Fatalf("decode released response %q: %v", out, err)
+					}
+					replay := []byte(`{"contents":[` + string(responsePayload.Candidates[0].Content) + `]}`)
+					out, events, err = Request(replay, toolPolicy, maskArgs)
+					if err != nil || !bytes.Equal(out, replay) || len(events) != 0 {
+						t.Fatalf("replay masked arguments: got %q, %v, %v", out, events, err)
+					}
+					out, events, err = Request(replay, toolPolicy, maskType)
+					want = []Event{{Rule: "enum", Outcome: "blocked"}}
+					if !errors.Is(err, ErrBlocked) || out != nil || !slices.Equal(events, want) {
+						t.Errorf("mask on replayed type: got %q, %v, %v", out, events, err)
+					}
+				})
+			}
+		})
 	}
 }
