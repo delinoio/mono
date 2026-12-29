@@ -83,7 +83,8 @@ type keychainPayload struct {
 
 type savedSecret struct {
 	Secret
-	refreshBlocked bool
+	refreshBlocked    bool
+	spentRefreshToken string // Populated only after a failed write of this rotation.
 }
 
 type record struct {

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +28,106 @@ import (
 	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 	"google.golang.org/protobuf/proto"
 )
+
+func TestAccountListingAfterRefreshWriteFailure(t *testing.T) {
+	for _, name := range []string{"cli", "mcp"} {
+		t.Run(name, func(t *testing.T) {
+			config := t.TempDir()
+			t.Setenv("HOME", config)
+			t.Setenv("XDG_CONFIG_HOME", config)
+			t.Setenv("AppData", config)
+			t.Setenv(login.StorageVariable, string(login.File))
+			store, err := login.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var refreshes, actions atomic.Int32
+			backup := store.Path() + ".old"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/oidc/token" {
+					if refreshes.Add(1) != 1 || r.FormValue("refresh_token") != "refresh-before" {
+						t.Error("the command retried the spent refresh token")
+						w.WriteHeader(http.StatusBadRequest)
+						io.WriteString(w, `{"error":"invalid_grant"}`)
+						return
+					}
+					// Temporarily obstruct the index replacement without changing the saved grant.
+					if err := os.Rename(store.Path(), backup); err != nil {
+						t.Error(err)
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
+					if err := os.Mkdir(store.Path(), 0o700); err != nil {
+						t.Error(err)
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
+					io.WriteString(w, `{"access_token":"access-after","refresh_token":"refresh-after","expires_in":3600}`)
+					return
+				}
+				var request struct{ Action string }
+				if r.URL.Path != executePath || r.Header.Get("Authorization") != "Bearer access-after" || json.NewDecoder(r.Body).Decode(&request) != nil {
+					t.Error("the command did not use the new access token for a management call")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				actions.Add(1)
+				result := `[]`
+				switch request.Action {
+				case "identity.list":
+					// Restore the obsolete index before the next lookup in the same operation.
+					if err := os.Remove(store.Path()); err != nil {
+						t.Error(err)
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
+					if err := os.Rename(backup, store.Path()); err != nil {
+						t.Error(err)
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
+					result = `{"Workspaces":[{"ID":"fixture"}]}`
+				case "account.usage":
+					result = `{"Accounts":[]}`
+				case "model.list", "alias.list", "provider.list":
+				default:
+					t.Error("unexpected management action during account listing")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				json.NewEncoder(w).Encode(map[string]string{"resultJson": result})
+			}))
+			t.Cleanup(server.Close)
+			saved := login.Login{Kind: login.Cloud, URL: server.URL, Resource: cloudResource, LogtoEndpoint: server.URL, LogtoAppID: "fixture"}
+			if _, err := store.Save(t.Context(), saved, login.Secret{Token: "access-before", RefreshToken: "refresh-before", ExpiresAt: time.Now().Add(-time.Minute)}); err != nil {
+				t.Fatal(err)
+			}
+			var logs string
+			if name == "cli" {
+				var warning lockedBuffer
+				previous := slog.Default()
+				slog.SetDefault(slog.New(slog.NewTextHandler(&warning, nil)))
+				defer slog.SetDefault(previous)
+				out, err := command(t, "", nil, "account", "list", "--cloud", "--url", server.URL, "--json")
+				if err != nil || out != "[]\n" {
+					t.Fatalf("account list did not complete: %v", err)
+				}
+				logs = warning.String()
+			} else {
+				p := startMCP(t, nil, "--cloud", "--no-browser", "--url", server.URL)
+				var out struct{ Accounts []json.RawMessage }
+				p.call("list_accounts", nil, &out)
+				logs = p.stderr.String()
+			}
+			if refreshes.Load() != 1 || actions.Load() != 5 {
+				t.Fatalf("expected one refresh and five management calls, got %d and %d", refreshes.Load(), actions.Load())
+			}
+			if strings.Count(logs, "cloud login --save") != 1 || strings.Contains(logs, "access-") || strings.Contains(logs, "refresh-") {
+				t.Error("expected one sign-in warning without credentials")
+			}
+		})
+	}
+}
 
 func TestParseAccount(t *testing.T) {
 	good := []string{"connect", "opencode-go", "--name", "go-1", "--pool", "plans"}

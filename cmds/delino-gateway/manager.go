@@ -20,6 +20,7 @@ type manager struct {
 	mu                 sync.Mutex
 	request            login.Request
 	resolved           bool
+	login              login.Resolver
 	refreshInterrupted *login.RefreshInterrupted
 }
 
@@ -67,7 +68,7 @@ func (m *manager) resolveLoginLocked(ctx context.Context, request login.Request)
 	if m.refreshInterrupted != nil {
 		return login.Connection{}, m.refreshInterrupted
 	}
-	c, err := login.Resolve(ctx, request)
+	c, err := m.login.Resolve(ctx, request)
 	if err != nil {
 		errors.As(err, &m.refreshInterrupted)
 	}

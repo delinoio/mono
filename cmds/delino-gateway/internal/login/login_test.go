@@ -508,13 +508,38 @@ func TestRefreshWriteFailureReturnsAccessToken(t *testing.T) {
 	previousLogger := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previousLogger) })
-	c, err := Resolve(t.Context(), Request{Kind: Cloud})
+	var resolver Resolver
+	request := Request{Kind: Cloud}
+	c, err := resolver.Resolve(t.Context(), request)
 	if err != nil || c.Token != "access-1" || c.Renews {
 		t.Fatalf("Resolve should return an access token usable for this command: %v", err)
 	}
 	if warning := logs.String(); !strings.Contains(warning, "level=WARN") || !strings.Contains(warning, "cloud login --save") ||
 		strings.Contains(warning, "access-") || strings.Contains(warning, "refresh-") {
 		t.Fatal("expected a sign-in warning without credentials")
+	}
+	if err := os.Remove(s.Path()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(s.Path()+".old", s.Path()); err != nil {
+		t.Fatal(err)
+	}
+	key := l.key()
+	unsaved := resolver.unsaved[key]
+	unsaved.ExpiresAt = time.Now().Add(-time.Second)
+	resolver.unsaved[key] = unsaved
+	if c, err := resolver.Resolve(t.Context(), request); !errors.Is(err, errCloudSignIn) || c.Token != "" {
+		t.Fatalf("an expired unsaved rotation should require a new sign-in: %v", err)
+	}
+	secret = Secret{Token: "new-sign-in", RefreshToken: "new-grant", ExpiresAt: time.Now().Add(time.Hour)}
+	save(t, s, l, secret)
+	if c, err := resolver.Resolve(t.Context(), request); err != nil || c.Token != secret.Token || !c.Renews {
+		t.Fatalf("expected the resolver to use a replacement grant: %v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.refreshes != 1 || f.revoked {
+		t.Fatal("the resolver replayed the refresh token")
 	}
 }
 
