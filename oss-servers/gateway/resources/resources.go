@@ -307,10 +307,9 @@ func walkRefsIn(v any, parent string, containerFile func(string) (string, error)
 	return nil
 }
 
-// authorizeResponses rejects the Responses API references to a provider
-// conversation or container. The gateway records neither object, so no grant
-// can cover one. Only client requests are checked, not walkRefs, because
-// provider responses echo both fields.
+// authorizeResponses rejects client references to provider state that has no
+// gateway grant. Provider results can also carry these IDs, so this check
+// belongs in request validation.
 func authorizeResponses(data map[string]any) error {
 	switch conversation := data["conversation"].(type) {
 	case string:
@@ -328,6 +327,12 @@ func authorizeResponses(data map[string]any) error {
 	input, _ := data["input"].([]any)
 	for _, raw := range input {
 		if item, ok := raw.(map[string]any); ok {
+			// An item reference can omit its type or set it to null. An
+			// inline message supplies both its role and its content.
+			_, hasID := item["id"]
+			if hasID && item["type"] == nil && (item["role"] == nil || item["content"] == nil) {
+				return ErrUnavailable
+			}
 			declarations = append(declarations, item["tools"])
 		}
 	}

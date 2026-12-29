@@ -505,6 +505,39 @@ func TestUnsupportedReferences(t *testing.T) {
 	}
 }
 
+func TestResponsesInputItemReferences(t *testing.T) {
+	var s State
+	for _, path := range []string{"/v1/responses", "/v1/responses/input_tokens"} {
+		t.Run(path, func(t *testing.T) {
+			for _, test := range []struct {
+				name string
+				body string
+				want error
+			}{
+				{"typed reference", `{"input":[{"type":"item_reference","id":"msg_x"}]}`, ErrUnavailable},
+				{"missing type", `{"input":[{"id":"msg_x"}]}`, ErrUnavailable},
+				{"null type", `{"input":[{"id":"msg_x","type":null}]}`, ErrUnavailable},
+				{"role without content", `{"input":[{"id":"msg_x","role":"user"}]}`, ErrUnavailable},
+				{"content without role", `{"input":[{"id":"msg_x","content":"hi"}]}`, ErrUnavailable},
+				{"untyped message", `{"input":[{"role":"user","content":"hi"}]}`, nil},
+				{"inline message with ID", `{"input":[{"id":"msg_x","role":"user","content":"hi"}]}`, nil},
+				{"typed replay", `{"input":[{"type":"message","id":"msg_x","role":"assistant","content":[{"type":"output_text","text":"hi","annotations":[]}]}]}`, nil},
+				{"metadata", `{"metadata":{"input":[{"id":"msg_x"}]}}`, nil},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					q, err := s.Prepare(alice, http.MethodPost, path, "", []byte(test.body), now)
+					if err != test.want {
+						t.Fatalf("Prepare error = %v, want %v", err, test.want)
+					}
+					if test.want == nil && string(q.Body) != test.body {
+						t.Fatalf("Prepare changed the body to %s", q.Body)
+					}
+				})
+			}
+		})
+	}
+}
+
 // A conversation or container ID grants provider state that the gateway has no
 // record of, so a request cannot name one.
 func TestUnmappedResponsesConversationAndContainer(t *testing.T) {

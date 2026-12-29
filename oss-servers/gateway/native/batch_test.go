@@ -59,6 +59,8 @@ func TestBatchInputReferences(t *testing.T) {
 		{"file list", `"tools":[{"type":"code_interpreter","container":{"type":"auto","file_ids":["sample"]}}]`},
 		{"malformed reference", `"file_ids":false`},
 		{"item reference", `"input":[{"type":"item_reference","id":"sample"}]`},
+		{"item reference without type", `"input":[{"id":"sample"}]`},
+		{"item reference with null type", `"input":[{"type":null,"id":"sample"}]`},
 		{"vector store", `"tools":[{"type":"file_search","vector_store_ids":["sample"]}]`},
 		{"stored prompt", `"prompt":{"id":"sample"}`},
 		{"conversation string", `"conversation":"sample"`},
