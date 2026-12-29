@@ -459,7 +459,16 @@ function record(jobs, event) {
         event.prs.every((pr) => text(pr.url) && text(pr.head)),
       "Missing PR URL or head",
     );
-    job.prs = event.prs.map(({ url, head }) => ({ url, head }));
+    check(
+      new Set(event.prs.map((pr) => pr.url)).size === event.prs.length,
+      "Duplicate PR",
+    );
+    job.prs = event.prs.map(({ url, head }) => {
+      const previous = job.prs?.find(
+        (pr) => pr.url === url && pr.head === head,
+      );
+      return previous ?? { url, head };
+    });
   }
   if (state === "waiting") check(event.prs, "Supply current PRs");
   delete job.mergeReady;
@@ -607,11 +616,86 @@ function next(jobs, snapshot) {
       profile: job.profile,
       threadId: job.threadId,
       handoff: job.handoff,
-      prs: job.prs,
+      prs: job.prs?.map(({ url, head }) => ({ url, head })),
       note: job.note,
     })),
     remaining,
   };
+}
+
+function findPr(jobs, url) {
+  const matches = [];
+  for (const job of Object.values(jobs)) {
+    if (finished(job)) continue;
+    for (const pr of job.prs ?? [])
+      if (pr.url === url) matches.push({ job, pr });
+  }
+  check(matches.length === 1, "Unknown or ambiguous PR");
+  return matches[0];
+}
+
+// These observations guide scheduling only. A merge always requires fresh evidence.
+const verdicts = ["unknown", "pending", "passed", "failed"];
+const signals = {
+  state: ["unknown", "open", "closed", "merged"],
+  ci: verdicts,
+  codex: [...verdicts, "not-required"],
+  independent: [...verdicts, "not-required"],
+  mergeability: ["unknown", "clean", "conflict"],
+};
+
+function observe(jobs, input) {
+  const { key, version, url, head } = input;
+  const job = assignment(jobs, key, version);
+  check(
+    ["waiting", "ready", "parked"].includes(job.state),
+    "Expected a waiting or ready assignment or a parked worker",
+  );
+  const { job: owner, pr } = findPr(jobs, url);
+  check(owner === job && text(head), "Wrong assignment or missing head");
+  const changed = [];
+  if (head !== pr.head) {
+    pr.head = head;
+    delete pr.signals;
+    changed.push("head");
+  }
+  const values = pr.signals ?? {};
+  for (const [name, options] of Object.entries(signals)) {
+    if (!Object.hasOwn(input, name)) continue;
+    check(options.includes(input[name]), "Invalid PR " + name);
+    if (values[name] === input[name]) continue;
+    values[name] = input[name];
+    changed.push(name);
+  }
+  if (input.unresolved !== undefined) {
+    const ids = input.unresolved;
+    check(
+      ids === null || (Array.isArray(ids) && ids.every(text)),
+      "Expected unresolved thread IDs or null",
+    );
+    const sorted = ids === null ? null : [...new Set(ids)].sort();
+    if (JSON.stringify(sorted) !== JSON.stringify(values.unresolved)) {
+      values.unresolved = sorted;
+      changed.push("unresolved");
+    }
+  }
+  if (changed.length) {
+    if (Object.keys(values).length) pr.signals = values;
+    delete job.mergeReady;
+    // An observation invalidates older writes without restarting the wait timer.
+    job.version++;
+  }
+  return { key, version: job.version, changed };
+}
+
+function sameHeads(current, reported) {
+  if (!Array.isArray(reported) || current.length !== reported.length)
+    return false;
+  const heads = new Map(reported.map(({ url, head }) => [url, head]));
+  return (
+    heads.size === current.length &&
+    current.every((pr) => heads.get(pr.url) === pr.head)
+  );
 }
 
 function applyEvent(jobs, command, event) {
@@ -626,6 +710,8 @@ function applyEvent(jobs, command, event) {
       event.taskId === undefined || event.taskId === job.taskId,
       "Wrong task",
     );
+    if (job.prs)
+      check(sameHeads(job.prs, event.prs), "Supply all current PR heads");
     record(jobs, { ...event, state: "ready", taskId: job.taskId });
   } else {
     check(text(result?.taskId), "Missing T3 task ID");
@@ -681,16 +767,28 @@ export async function main(args) {
     return dir;
   }
   const usage =
-    "Expected probe, start, (status|stats|dashboard) RUN or (plan|next|record|ack|complete|wake) RUN INPUT";
+    "Expected probe, start, (status|stats|dashboard) RUN or pr RUN URL or (plan|next|record|ack|complete|wake|observe) RUN INPUT";
   check(run, usage);
   const file = join(run, "jobs.json");
   if (command === "stats" && args.length === 2) return stats(read(file));
   if (command === "dashboard" && args.length === 2)
     return dashboard(read(file));
   if (command === "status" && args.length === 2) return read(file);
+  if (command === "pr" && args.length === 3) {
+    const { job, pr } = findPr(read(file), input);
+    return {
+      key: job.key,
+      version: job.version,
+      assignment: job.state,
+      url: pr.url,
+      head: pr.head,
+      ...pr.signals,
+    };
+  }
   check(
-    ["record", "plan", "next", "ack", "complete", "wake"].includes(command) &&
-      args.length === 3,
+    ["record", "plan", "next", "ack", "complete", "wake", "observe"].includes(
+      command,
+    ) && args.length === 3,
     usage,
   );
   const lock = join(run, "writing");
@@ -702,6 +800,7 @@ export async function main(args) {
     if (command === "plan") result = plan(jobs, data);
     else if (command === "next") result = next(jobs, data);
     else if (command === "record") result = record(jobs, data);
+    else if (command === "observe") result = observe(jobs, data);
     else result = applyEvent(jobs, command, data);
     writeFileSync(file + ".new", JSON.stringify(jobs));
     renameSync(file + ".new", file);

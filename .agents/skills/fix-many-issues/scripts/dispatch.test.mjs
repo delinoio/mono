@@ -794,3 +794,160 @@ test("a launch response cannot acknowledge two assignments", async (t) => {
   );
   assert.deepEqual((await status())[second.key], second);
 });
+
+async function waitingForReviews(t) {
+  const run = await setup(t);
+  const [job] = (await run.plan([machine("a", 1)], [issue("one")])).launch;
+  const running = await run.record(job, "running", {
+    taskId: "task",
+    threadId: "thread",
+  });
+  const prs = [
+    { url: "first", head: "sha" },
+    { url: "second", head: "other" },
+  ];
+  const waiting = await run.record(running, "waiting", {
+    prs,
+    note: "CI pending",
+    bottleneck: "ci",
+  });
+  const lookup = (url) => main(["pr", run.dir, url]);
+  return { ...run, lookup, prs, waiting };
+}
+
+test("PR observations return only changes and preserve unrelated PRs and wait metrics", async (t) => {
+  const { send, lookup, waiting, prs, stats, status } =
+    await waitingForReviews(t);
+  const { key, version } = waiting;
+  const observation = {
+    key,
+    version,
+    ...prs[0],
+    ci: "pending",
+    codex: "passed",
+    independent: "passed",
+    unresolved: ["y", "x"],
+    mergeability: "clean",
+    state: "open",
+  };
+  const first = await send("observe", observation);
+  assert.ok(first.changed.includes("ci"));
+  const repeat = await send("observe", {
+    ...observation,
+    version: first.version,
+    unresolved: ["x", "y"],
+  });
+  assert.deepEqual(repeat.changed, []);
+  assert.equal(repeat.version, first.version);
+  const update = await send("observe", {
+    key,
+    version: first.version,
+    ...prs[0],
+    ci: "passed",
+  });
+  assert.deepEqual(update.changed, ["ci"]);
+  assert.equal((await lookup("first")).codex, "passed");
+  assert.equal((await lookup("first")).ci, "passed");
+  assert.equal((await lookup("second")).ci, undefined);
+  assert.equal((await stats()).machines[0].bottlenecks.ci.count, 1);
+  assert.deepEqual((await status())[key].timeline, waiting.timeline);
+  await assert.rejects(send("observe", observation), /stale/);
+  await assert.rejects(lookup("unrelated"), /Unknown/);
+  await assert.rejects(
+    send("observe", {
+      key,
+      version: update.version,
+      url: "unrelated",
+      head: "new",
+      ci: "passed",
+    }),
+    /Unknown/,
+  );
+  await assert.rejects(
+    send("observe", {
+      key,
+      version: update.version,
+      ...prs[0],
+      independent: "approved-maybe",
+    }),
+    /independent/,
+  );
+});
+
+test("a push discards review evidence and merge priority, including for a stacked wake", async (t) => {
+  const { send, lookup, waiting, prs, status } = await waitingForReviews(t);
+  const { key, version } = waiting;
+  const observed = await send("observe", {
+    key,
+    version,
+    ...prs[0],
+    ci: "passed",
+    codex: "passed",
+    independent: "passed",
+    unresolved: [],
+  });
+  const wake = {
+    key,
+    version: observed.version,
+    prs,
+    note: "Verified both heads",
+    mergeReady: true,
+  };
+  await assert.rejects(send("wake", { ...wake, prs: [prs[0]] }), /heads/);
+  await assert.rejects(
+    send("wake", { ...wake, prs: [prs[0], prs[0]] }),
+    /heads/,
+  );
+  const ready = await send("wake", wake);
+  assert.equal((await lookup("first")).independent, "passed");
+  assert.equal((await status())[key].mergeReady, true);
+  const changed = await send("observe", {
+    key,
+    version: ready.version,
+    url: "first",
+    head: "new",
+    ci: "pending",
+  });
+  assert.ok(changed.changed.includes("head"));
+  const pr = await lookup("first");
+  assert.equal(pr.head, "new");
+  assert.equal(pr.codex, undefined);
+  assert.equal(pr.independent, undefined);
+  assert.equal(pr.unresolved, undefined);
+  assert.equal((await status())[key].mergeReady, undefined);
+  assert.equal((await lookup("second")).head, "other");
+});
+
+test("observations cannot alter a live assignment or acknowledge a stale wake", async (t) => {
+  const { send, lookup, waiting, prs, plan, status } =
+    await waitingForReviews(t);
+  const { key, version } = waiting;
+  const push = await send("observe", {
+    key,
+    version,
+    url: "second",
+    head: "new",
+  });
+  await assert.rejects(
+    send("wake", { key, version: push.version, prs, note: "late event" }),
+    /heads/,
+  );
+  await send("wake", {
+    key,
+    version: push.version,
+    prs: [prs[0], { url: "second", head: "new" }],
+    note: "repair",
+  });
+  const [launch] = (await plan([machine("a", 1)], [])).launch;
+  await assert.rejects(
+    send("observe", {
+      key,
+      version: launch.version,
+      ...prs[0],
+      state: "merged",
+    }),
+    /waiting or ready/,
+  );
+  assert.equal((await lookup("first")).version, launch.version);
+  assert.equal((await status())[key].state, "launching");
+});
