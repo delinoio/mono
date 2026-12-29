@@ -177,6 +177,7 @@ function markdownLinkNodes(
   let htmlIndex = 0;
   let segment = 0;
   let segmentIndex = 0;
+  let inlineSegment = -1;
   for (let match; (match = tokens.exec(text));) {
     while (rawHtml[htmlIndex]?.end <= match.index) htmlIndex++;
     if (rawHtml[htmlIndex]?.start <= match.index) {
@@ -198,6 +199,16 @@ function markdownLinkNodes(
     if (current !== segment) {
       segment = current;
       openers = [];
+      inlineSegment = -1;
+    }
+    while (segments[segmentIndex]?.end <= match.index) segmentIndex++;
+    const currentInlineSegment =
+      inBlock && segments[segmentIndex]?.start <= match.index
+        ? segmentIndex
+        : -1;
+    if (currentInlineSegment !== inlineSegment) {
+      inlineSegment = currentInlineSegment;
+      openers = [];
     }
     const [token] = match;
     if (token === "<") {
@@ -206,10 +217,9 @@ function markdownLinkNodes(
       // Like a link label, a tag never spans two Markdown blocks, and in a
       // table an unescaped `|` ends the cell before inline syntax is read, so
       // a tag never spans two cells either.
-      while (segments[segmentIndex]?.end < match.index) segmentIndex++;
       const limit =
-        segments[segmentIndex]?.start <= match.index
-          ? segments[segmentIndex].end
+        currentInlineSegment >= 0
+          ? segments[currentInlineSegment].end
           : blocks[blockIndex]?.end;
       if (tag && inBlock && htmlTag.lastIndex <= limit)
         tokens.lastIndex = htmlTag.lastIndex;
@@ -232,7 +242,11 @@ function markdownLinkNodes(
         scanInlineLinkDestination(text, tokens.lastIndex + 1, prefixes);
       // Like a link label, a destination and title never span two Markdown
       // blocks: after `## [a](`, the next line is another block.
-      if (link && (!inBlock || link.close < blocks[blockIndex].end)) {
+      const linkLimit =
+        currentInlineSegment >= 0
+          ? segments[currentInlineSegment].end
+          : blocks[blockIndex]?.end;
+      if (link && (!inBlock || link.close < linkLimit)) {
         tokens.lastIndex = link.close + 1;
         nodes.push({
           type: "inline",
