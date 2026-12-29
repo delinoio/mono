@@ -37,7 +37,7 @@ func sessionCandidates(ctx context.Context) ([]int, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	proc, err := os.Open("/proc")
+	proc, err := openVisibleProc()
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +52,7 @@ func sessionCandidates(ctx context.Context) ([]int, error) {
 			pids = append(pids, pid)
 		}
 	}
-	return pids, nil
+	return pids, checkProcVisibility(proc)
 }
 
 // scanGuestSession waits for a scan with no live members and no concurrent

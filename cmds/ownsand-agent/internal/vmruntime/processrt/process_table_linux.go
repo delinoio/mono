@@ -13,7 +13,16 @@ import (
 )
 
 func listProcesses(ctx context.Context) ([]process, error) {
-	return listProcProcesses(ctx, "/proc")
+	proc, err := openVisibleProc()
+	if err != nil {
+		return nil, err
+	}
+	defer proc.Close()
+	procs, err := readProcProcesses(ctx, proc)
+	if err != nil {
+		return nil, err
+	}
+	return procs, checkProcVisibility(proc)
 }
 
 func workerStopped(ctx context.Context, pid int) (bool, error) {
@@ -26,10 +35,15 @@ func probeProcess(ctx context.Context, pid int) (processProbe, error) {
 	if err := ctx.Err(); err != nil {
 		return processProbe{}, err
 	}
-	if _, err := os.Stat("/proc/self/stat"); err != nil {
-		return processProbe{}, errProcUnavailable
+	proc, err := openVisibleProc()
+	if err != nil {
+		return processProbe{}, err
 	}
-	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	defer proc.Close()
+	data, err := readProcFile(proc, strconv.Itoa(pid)+"/stat")
+	if visibilityErr := checkProcVisibility(proc); visibilityErr != nil {
+		return processProbe{}, visibilityErr
+	}
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 		return processProbe{}, nil
 	}
@@ -55,10 +69,19 @@ func parseProcProbe(data []byte) (processProbe, error) {
 }
 
 func listProcProcesses(ctx context.Context, procDir string) ([]process, error) {
+	proc, err := os.Open(procDir)
+	if err != nil {
+		return nil, fmt.Errorf("open process directory: %w", err)
+	}
+	defer proc.Close()
+	return readProcProcesses(ctx, proc)
+}
+
+func readProcProcesses(ctx context.Context, proc *os.File) ([]process, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(procDir)
+	entries, err := proc.ReadDir(-1)
 	if err != nil {
 		return nil, fmt.Errorf("list process directory: %w", err)
 	}
@@ -71,7 +94,7 @@ func listProcProcesses(ctx context.Context, procDir string) ([]process, error) {
 		if err != nil || pid <= 0 || !entry.IsDir() {
 			continue
 		}
-		data, err := os.ReadFile(procDir + "/" + entry.Name() + "/stat")
+		data, err := readProcFile(proc, entry.Name()+"/stat")
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 			// The process exited between the directory listing and the read.
 			continue

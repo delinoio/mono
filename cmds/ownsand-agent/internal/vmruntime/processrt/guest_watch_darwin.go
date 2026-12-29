@@ -30,6 +30,8 @@ func checkReservationEndpoint(*os.File) error { return errors.ErrUnsupported }
 
 func receiveSessionKeeper(*os.File) (*os.File, error) { return nil, errors.ErrUnsupported }
 
+func configureWorkerOwnership(*helperProcess, supervisorReply) {}
+
 func launchGuestWithReservation(cmd *exec.Cmd, _ *os.File) (int, error) {
 	return 0, cmd.Start()
 }

@@ -89,6 +89,17 @@ func TestVerifyHelperExitWithoutIdentity(t *testing.T) {
 	}
 }
 
+func TestVerifyHelperExitWithMissingStartIsUnconfirmed(t *testing.T) {
+	t.Parallel()
+	check := helperExitCheck{kill: func(context.Context, int) error {
+		t.Error("cleanup signaled a PID without a reported identity")
+		return nil
+	}}
+	if got := verifyHelperExit(t.Context(), identifiedProcess{pid: 4242}, check); got != helperExitUnconfirmed {
+		t.Errorf("verdict = %v; want unconfirmed when the reported PID has no start time", got)
+	}
+}
+
 func TestProbeProcessIdentifiesAProcessIncarnation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

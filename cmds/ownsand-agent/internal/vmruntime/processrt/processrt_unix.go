@@ -419,16 +419,16 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 	if len(groups) == 0 && v.helper.pid == 0 {
 		return process{}, nil
 	}
-	list := v.listProcesses
-	if list == nil {
-		list = listProcesses
-	}
+	list := v.workerProcessList()
 	observe := workerStopped
 	if v.observeWorkerStopped != nil {
 		observe = v.observeWorkerStopped
 	}
 	procs, err := list(ctx)
 	if err != nil {
+		return process{}, err
+	}
+	if err := v.workerScope(); err != nil {
 		return process{}, err
 	}
 	if err := v.trackDescendants(ctx, procs, groups); err != nil {
@@ -485,8 +485,16 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 			if err != nil || !stillOwned {
 				return p, err
 			}
-			if err := signalGroupID(p.pgid, sigStop); err != nil {
-				return p, fmt.Errorf("stop exec worker group %d again: %w", p.pgid, err)
+			var signalErr error
+			if v.helper.signalWorkers == nil {
+				if signalErr = v.workerScope(); signalErr == nil {
+					signalErr = signalGroupID(p.pgid, sigStop)
+				}
+			} else {
+				signalErr = v.signalWorkerGroups(ctx, []int{p.pgid}, sigStop)
+			}
+			if signalErr != nil {
+				return p, fmt.Errorf("stop exec worker group %d again: %w", p.pgid, signalErr)
 			}
 			return p, nil
 		}
@@ -497,6 +505,9 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 	// stop. Check for members that did not appear in the confirmed set.
 	procs, err = list(ctx)
 	if err != nil {
+		return process{}, err
+	}
+	if err := v.workerScope(); err != nil {
 		return process{}, err
 	}
 	if err := v.trackDescendants(ctx, procs, groups); err != nil {

@@ -242,6 +242,10 @@ type helperProcess struct {
 	// excludeProcess identifies the Linux session keeper, which reserves the
 	// session identity until lifecycle cleanup completes.
 	excludeProcess func(process) bool
+	// checkWorkerScope and signalWorkers bind Linux worker signals to the
+	// reserved session and to the exact processes that are inspected.
+	checkWorkerScope func() error
+	signalWorkers    func(context.Context, func(context.Context) ([]process, error), []int, syscall.Signal) error
 	// signalLeader signals only the helper process and not its group. It is
 	// nil where a group-wide stop cannot block the helper; see signalHelper.
 	signalLeader func(syscall.Signal) error
@@ -626,7 +630,6 @@ func (r *Runtime) startSandbox(ctx context.Context, v *vm) error {
 		)
 	}
 	v.helper = helper
-	v.excludeSupervisorProcess()
 	r.mu.Lock()
 	r.vms[v.id] = v
 	r.mu.Unlock()
@@ -840,7 +843,7 @@ func (r *Runtime) Delete(ctx context.Context, sandboxID string) error {
 // stopSandbox ends the helper of v and the exec workers below it. See Delete.
 func (r *Runtime) stopSandbox(ctx context.Context, v *vm) error {
 	if !v.hasExited() && !v.exitUnconfirmed() {
-		if err := r.stopHelper(ctx, v); err != nil && !v.exitUnconfirmed() {
+		if err := r.stopHelper(ctx, v); err != nil && !v.hasExited() && !v.exitUnconfirmed() {
 			return err
 		}
 	}

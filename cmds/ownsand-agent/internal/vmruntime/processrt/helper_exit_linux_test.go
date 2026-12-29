@@ -89,6 +89,32 @@ func TestKillSessionMemberIgnoresReusedLeaderPID(t *testing.T) {
 	}
 }
 
+func TestSignalLinuxWorkersRequiresKeeperAfterBindingTarget(t *testing.T) {
+	t.Parallel()
+	bystander := exec.Command("sleep", "60")
+	bystander.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := bystander.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = bystander.Process.Kill()
+		_ = bystander.Wait()
+	})
+	pid := bystander.Process.Pid
+	checks := 0
+	err := signalLinuxWorkerInventory(t.Context(), []process{{pid: pid, pgid: pid}}, []int{pid}, sigKill, pid, func() error {
+		checks++
+		if checks == 1 {
+			return nil
+		}
+		return errSessionReservationLost
+	})
+	if !errors.Is(err, errSessionReservationLost) {
+		t.Fatalf("signal returned %v after the keeper exited", err)
+	}
+	waitState(t, "process with recycled group ID", pid, "R", "S")
+}
+
 func TestDeleteKillsExecWorkersAfterSupervisorKill(t *testing.T) {
 	rt := newRuntime(t)
 	rt.logger = slog.New(slog.NewTextHandler(t.Output(), nil))

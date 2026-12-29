@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
-	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -51,6 +50,9 @@ func init() {
 	cleanup := defaultGuestCleanup()
 	cleanup.reservation, cleanup.reservationWriter = inheritedSessionReservation()
 	if err := superviseGuest(os.Args[2:], control, replies, cleanup); err != nil {
+		if errors.Is(err, errGuestSessionIncomplete) {
+			os.Exit(2)
+		}
 		_ = json.NewEncoder(replies).Encode(supervisorReply{Error: err.Error()})
 		os.Exit(1)
 	}
@@ -83,13 +85,13 @@ func supervisorCleanedUp(state *os.ProcessState) bool {
 }
 
 // verifyHelperExit decides the verdict after a supervisor that did not clean
-// up. A known identity is verified in the process table (see
-// confirmHelperExit). Without one, only the kernel backstop on Linux shows
-// that the helper ended; macOS proves nothing and keeps the verdict
-// unconfirmed.
+// up. A known identity is verified in the process table. A reported PID
+// without its start time leaves cleanup unconfirmed. Linux's parent-death
+// signal is sufficient only for startup abandoned before any PID was
+// reported, when the agent has not sent the helper any execs.
 func verifyHelperExit(ctx context.Context, id identifiedProcess, check helperExitCheck) helperExit {
 	if !id.known() {
-		if supervisorDeathKillsHelper {
+		if id.pid == 0 && supervisorDeathKillsHelper {
 			return helperExitVerified
 		}
 		return helperExitUnconfirmed
@@ -304,12 +306,23 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 		}
 		return helperProcess{}, end, fmt.Errorf("guest supervisor startup: %s", ready.Error)
 	}
+	if supervisorDeathKillsHelper {
+		if ready.Start == "" {
+			controlWrite.Close()
+			return helperProcess{}, settled(), errors.New("guest supervisor did not report the helper start time")
+		}
+		if err := checkSessionReservation(ready.keeperProcess); err != nil {
+			controlWrite.Close()
+			return helperProcess{}, settled(), fmt.Errorf("guest supervisor did not establish a session reservation: %w", err)
+		}
+	}
 
 	helper := helperProcess{pid: ready.PID, identity: identifiedProcess{pid: ready.PID, start: ready.Start}, signal: channel.signal}
 	if ready.KeeperPID > 0 {
 		helper.excludeProcess = func(p process) bool {
 			return p.pid == ready.KeeperPID && checkSessionReservation(ready.keeperProcess) == nil
 		}
+		configureWorkerOwnership(&helper, ready)
 	}
 	if runtime.GOOS == "linux" {
 		// A Linux pause stops the helper alone before its group; see
@@ -340,7 +353,9 @@ type guestWatch interface {
 	close()
 }
 
-func superviseGuest(args []string, control, replies *os.File, cleanup guestCleanup) error {
+var errGuestSessionIncomplete = errors.New("guest session cleanup is incomplete")
+
+func superviseGuest(args []string, control, replies *os.File, cleanup guestCleanup) (result error) {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	// The helper leads a session of its own, and so also a process group of
@@ -379,6 +394,12 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 		_ = cmd.Wait()
 		if err := errors.Join(workerErr, sessionErr); err != nil {
 			slog.Error("guest supervisor could not clean up exec workers", "helper_pid", cmd.Process.Pid, "helper_exited", exited, "error", err)
+		}
+		if keeper > 0 && sessionErr != nil {
+			// A Linux supervisor exit is proof only when its session
+			// inventory and signals succeeded. The agent still holds the
+			// keeper and can retry without relying on this exit status.
+			result = errors.Join(result, errGuestSessionIncomplete, sessionErr)
 		}
 	}()
 
@@ -467,22 +488,6 @@ type guestCleanup struct {
 	// start reads the start time of the helper (processStart). A nil start
 	// reports no start time.
 	start func(ctx context.Context, pid int) (string, error)
-}
-
-func filterProcesses(list func(context.Context) ([]process, error), exclude func(process) bool) func(context.Context) ([]process, error) {
-	if list == nil {
-		list = listProcesses
-	}
-	return func(ctx context.Context) ([]process, error) {
-		procs, err := list(ctx)
-		return slices.DeleteFunc(slices.Clone(procs), exclude), err
-	}
-}
-
-func (v *vm) excludeSupervisorProcess() {
-	if v.helper.excludeProcess != nil {
-		v.listProcesses = filterProcesses(v.listProcesses, v.helper.excludeProcess)
-	}
 }
 
 func defaultGuestCleanup() guestCleanup {
