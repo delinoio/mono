@@ -87,21 +87,31 @@ func (w *Worker) Tick(ctx context.Context, owner string) error {
 	c, err := w.client(ctx, owner)
 	if err != nil {
 		slog.WarnContext(ctx, "lino_credential_unavailable")
-		return w.Update(ctx, owner, func(s *State, _ Documents) error {
+		var blockedTurnID string
+		saveErr := w.Update(ctx, owner, func(s *State, _ Documents) error {
 			for _, v := range ready {
 				if current := s.find(v.ID); current != nil {
 					if err := s.blocked(now, current, "Model access is temporarily unavailable.", now.Add(retryInterval)); err != nil {
 						return &turnFailure{id: v.ID, cause: err}
+					}
+					if len(ready) == 1 {
+						blockedTurnID = v.ID
 					}
 				}
 			}
 			for i := range s.Cleanup {
 				if !s.Cleanup[i].Next.After(now) {
 					s.Cleanup[i].Next = now.Add(retryInterval)
+					// This write also reschedules session cleanup.
+					blockedTurnID = ""
 				}
 			}
 			return nil
 		})
+		if saveErr != nil && blockedTurnID != "" {
+			return &turnFailure{id: blockedTurnID, cause: saveErr}
+		}
+		return saveErr
 	}
 	var group sync.WaitGroup
 	failures := make(chan error, len(ready)+len(cleanupQueue))

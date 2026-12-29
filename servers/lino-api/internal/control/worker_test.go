@@ -30,13 +30,15 @@ func TestWorkerFailureLogs(t *testing.T) {
 	const owner = "synthetic-private-owner"
 	const prompt = "synthetic-private-prompt"
 	for _, test := range []struct {
-		name, stage, message, level, class string
-		reservation                        bool
-		multipleTurns                      bool
+		name, stage, message, level, class, fault string
+		multipleTurns, withCleanup                bool
 	}{
 		{name: "claim", stage: "claim", message: "lino_claim_failed", level: "ERROR", class: "database"},
-		{name: "single reservation", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", reservation: true},
-		{name: "multiple reservations", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", reservation: true, multipleTurns: true},
+		{name: "single reservation", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "reserve"},
+		{name: "multiple reservations", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "reserve", multipleTurns: true},
+		{name: "single blocked turn", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "block"},
+		{name: "multiple blocked turns", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "block", multipleTurns: true},
+		{name: "blocked turn and cleanup", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "block", withCleanup: true},
 		{name: "turn transition", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database"},
 		{name: "invalid turn ID", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database"},
 		{name: "release", stage: "release", message: "lino_release_failed", level: "ERROR", class: "database"},
@@ -64,6 +66,11 @@ func TestWorkerFailureLogs(t *testing.T) {
 					}
 					// A recall can run alongside the first turn. Two plans cannot.
 					state.Turns[1].Operation = "recall"
+				} else if test.withCleanup {
+					queued := fmt.Sprintf(`{"Cleanup":[{"OrganizationID":%q,"RequestID":%q,"Next":"2000-01-01T00:00:00Z"}]}`, state.Execution.OrganizationID, id(t))
+					if err := json.Unmarshal([]byte(queued), &state); err != nil {
+						t.Fatal(err)
+					}
 				} else {
 					turnID = state.Turns[0].ID
 				}
@@ -86,6 +93,7 @@ BEGIN
   IF (CASE TG_ARGV[0]
     WHEN 'claim' THEN OLD.lease_id IS NULL AND NEW.lease_id IS NOT NULL
     WHEN 'reserve' THEN NEW.state <> OLD.state
+    WHEN 'block' THEN convert_from(NEW.state,'UTF8')::jsonb #>> '{Turns,0,LastProblem}' <> ''
     WHEN 'tick' THEN NEW.state <> OLD.state AND convert_from(NEW.state,'UTF8')::jsonb #>> '{Turns,0,Prompt}' <> ''
     WHEN 'release' THEN OLD.lease_id IS NOT NULL AND NEW.lease_id IS NULL
   END) THEN
@@ -97,9 +105,9 @@ END;
 $$`); err != nil {
 					t.Fatal(err)
 				}
-				fault := test.stage
-				if test.reservation {
-					fault = "reserve"
+				fault := test.fault
+				if fault == "" {
+					fault = test.stage
 				}
 				// The fault name comes from the fixture literals above.
 				if _, err := pool.Exec(ctx, `CREATE TRIGGER synthetic_worker_failure BEFORE UPDATE ON assistants
@@ -113,9 +121,21 @@ FOR EACH ROW EXECUTE FUNCTION synthetic_worker_failure('`+fault+`')`); err != ni
 			slog.SetDefault(slog.New(slog.NewJSONHandler(records, nil)))
 			defer slog.SetDefault(previous)
 			done := make(chan struct{})
+			rollbackState, savedWake := payload, due
 			go func() {
 				defer close(done)
-				Run(ctx, pool, "", func(context.Context) (string, error) { return "synthetic-token", nil })
+				Run(ctx, pool, "", func(work context.Context) (string, error) {
+					if test.fault == "block" {
+						err := pool.QueryRow(work, `SELECT state,next_wake FROM assistants WHERE owner_id=$1`, owner).
+							Scan(&rollbackState, &savedWake)
+						if err != nil {
+							t.Error(err)
+							return "", err
+						}
+						return "", errors.New("synthetic-private-credential-error")
+					}
+					return "synthetic-token", nil
+				})
 			}()
 			defer func() {
 				cancel()
@@ -145,16 +165,26 @@ FOR EACH ROW EXECUTE FUNCTION synthetic_worker_failure('`+fault+`')`); err != ni
 				return
 			}
 
-			var got map[string]string
-			select {
-			case record := <-records:
-				if err := json.Unmarshal(record, &got); err != nil {
-					t.Fatal(err)
+			readLog := func() map[string]string {
+				t.Helper()
+				var fields map[string]string
+				select {
+				case record := <-records:
+					if err := json.Unmarshal(record, &fields); err != nil {
+						t.Fatal(err)
+					}
+				case <-ctx.Done():
+					t.Fatalf("no worker failure record: %v", ctx.Err())
 				}
-			case <-ctx.Done():
-				t.Fatalf("no worker failure record: %v", ctx.Err())
+				delete(fields, "time")
+				return fields
 			}
-			delete(got, "time")
+			if test.fault == "block" {
+				if got := readLog(); !maps.Equal(got, map[string]string{"msg": "lino_credential_unavailable", "level": "WARN"}) {
+					t.Errorf("unexpected credential failure log = %v", got)
+				}
+			}
+			got := readLog()
 			want := map[string]string{"msg": test.message, "level": test.level, "stage": test.stage, "error_class": test.class}
 			if test.stage != "claim" {
 				if !uuidv7.Valid(got["lease_id"]) {
@@ -171,17 +201,25 @@ FOR EACH ROW EXECUTE FUNCTION synthetic_worker_failure('`+fault+`')`); err != ni
 			if !maps.Equal(got, want) {
 				t.Errorf("failure log = %v, want %v", got, want)
 			}
-			if test.reservation {
+			if test.fault == "reserve" || test.fault == "block" {
 				cancel()
 				<-done
-				var rolledBack, released, delayed bool
+				var rolledBack, released bool
+				var nextWake time.Time
 				if err := pool.QueryRow(t.Context(), `SELECT state=$2, lease_id IS NULL AND lease_until IS NULL,
-  next_wake >= $3::timestamptz + interval '5 seconds' FROM assistants WHERE owner_id=$1`, owner, payload, due).
-					Scan(&rolledBack, &released, &delayed); err != nil {
+					next_wake FROM assistants WHERE owner_id=$1`, owner, rollbackState).
+					Scan(&rolledBack, &released, &nextWake); err != nil {
 					t.Fatal(err)
 				}
-				if !rolledBack || !released || !delayed {
-					t.Errorf("reservation failure: rolled back=%t, lease released=%t, retry delayed=%t", rolledBack, released, delayed)
+				if !rolledBack || !released {
+					t.Errorf("state rolled back=%t, lease released=%t", rolledBack, released)
+				}
+				if test.fault == "reserve" || test.withCleanup {
+					if nextWake.Before(savedWake.Add(5 * time.Second)) {
+						t.Error("overdue retry was not delayed")
+					}
+				} else if !nextWake.Equal(savedWake) {
+					t.Error("release changed the wake time of the reserved turns")
 				}
 			}
 		})
