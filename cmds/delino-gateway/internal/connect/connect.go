@@ -319,12 +319,33 @@ func (k *Connector) Find(ctx context.Context, name string) (Existing, error) {
 
 // RemovalImpact describes what removing an account will change in the workspace.
 type RemovalImpact struct {
-	Providers, Pools                 []string
-	Mine                             bool
-	DeletedAliases, SurvivingAliases []string
-	ClearedDefault, ClearedShadow    string
-	AliasesUnavailable               bool
-	AliasSettingsUnavailable         bool
+	Providers, Pools              []string
+	Mine                          bool
+	Aliases                       []AliasRemoval
+	ClearedDefault, ClearedShadow string
+	AliasesUnavailable            bool
+	AliasSettingsUnavailable      bool
+}
+
+// AliasRemoval records which direct routes and pool memberships an alias loses.
+type AliasRemoval struct {
+	Name         string
+	Deleted      bool
+	DirectRoutes []json.RawMessage
+	Pools        []string
+}
+
+type removalRoute struct {
+	aliasRoute
+	raw json.RawMessage
+}
+
+func (r *removalRoute) UnmarshalJSON(data []byte) error {
+	if err := json.Unmarshal(data, &r.aliasRoute); err != nil {
+		return err
+	}
+	// Keep the whole route for approval, including settings that the preview summarizes.
+	return r.raw.UnmarshalJSON(data)
 }
 
 // InspectRemoval reads the facts needed to approve removal of a visible account.
@@ -339,32 +360,34 @@ func (k *Connector) InspectRemoval(ctx context.Context, name string) (RemovalImp
 	}
 	row := rows[i]
 	out := RemovalImpact{Providers: row.Providers, Pools: row.Pools, Mine: row.Details != nil}
-	aliases, err := k.listAliases(ctx)
+	aliases, err := listAliases[removalRoute](ctx, k.Caller)
 	if err != nil || aliases == nil {
 		out.AliasesUnavailable = true
 		return out, nil
 	}
+	var deleted []string
 	for _, alias := range aliases {
-		left := len(alias.Routes)
-		losesPoolMember := false
+		impact := AliasRemoval{Name: alias.Name}
 		for _, route := range alias.Routes {
 			if route.Key == name {
-				left--
-			} else if route.Pool != "" && slices.Contains(out.Pools, route.Pool) {
-				losesPoolMember = true
+				impact.DirectRoutes = append(impact.DirectRoutes, route.raw)
+			} else if route.Pool != "" && slices.Contains(out.Pools, route.Pool) && !slices.Contains(impact.Pools, route.Pool) {
+				impact.Pools = append(impact.Pools, route.Pool)
 			}
 		}
-		// Revocation strips direct routes. A pool route stays even if the pool is empty.
-		switch {
-		case len(alias.Routes) > 0 && left == 0:
-			out.DeletedAliases = append(out.DeletedAliases, alias.Name)
-		case left < len(alias.Routes) || losesPoolMember:
-			out.SurvivingAliases = append(out.SurvivingAliases, alias.Name)
+		if len(impact.DirectRoutes) == 0 && len(impact.Pools) == 0 {
+			continue
 		}
+		// Revocation strips direct routes. A pool route stays even if the pool is empty.
+		impact.Deleted = len(impact.DirectRoutes) == len(alias.Routes)
+		if impact.Deleted {
+			deleted = append(deleted, alias.Name)
+		}
+		slices.Sort(impact.Pools)
+		out.Aliases = append(out.Aliases, impact)
 	}
-	slices.Sort(out.DeletedAliases)
-	slices.Sort(out.SurvivingAliases)
-	if len(out.DeletedAliases) == 0 {
+	slices.SortFunc(out.Aliases, func(a, b AliasRemoval) int { return strings.Compare(a.Name, b.Name) })
+	if len(deleted) == 0 {
 		return out, nil
 	}
 	var settings *struct{ DefaultAlias, ShadowAlias string }
@@ -372,10 +395,10 @@ func (k *Connector) InspectRemoval(ctx context.Context, name string) (RemovalImp
 		out.AliasSettingsUnavailable = true
 		return out, nil
 	}
-	if slices.Contains(out.DeletedAliases, settings.DefaultAlias) {
+	if slices.Contains(deleted, settings.DefaultAlias) {
 		out.ClearedDefault = settings.DefaultAlias
 	}
-	if slices.Contains(out.DeletedAliases, settings.ShadowAlias) {
+	if slices.Contains(deleted, settings.ShadowAlias) {
 		out.ClearedShadow = settings.ShadowAlias
 	}
 	return out, nil

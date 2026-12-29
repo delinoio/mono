@@ -82,14 +82,14 @@ type workspace struct {
 
 type aliasRoute struct{ Key, Pool, Provider string }
 
-type aliasRow struct {
+type aliasRow[Route any] struct {
 	Name   string
-	Routes []aliasRoute
+	Routes []Route
 }
 
-func (k *Connector) listAliases(ctx context.Context) ([]aliasRow, error) {
-	var aliases []aliasRow
-	err := k.Caller.Call(ctx, "alias.list", struct{}{}, &aliases)
+func listAliases[Route any](ctx context.Context, caller Caller) ([]aliasRow[Route], error) {
+	var aliases []aliasRow[Route]
+	err := caller.Call(ctx, "alias.list", struct{}{}, &aliases)
 	return aliases, err
 }
 
@@ -110,7 +110,7 @@ func (k *Connector) load(ctx context.Context) (workspace, error) {
 	if w.knowsModels, err = optional(k.Caller.Call(ctx, "model.list", struct{}{}, &w.models)); err != nil {
 		return w, err
 	}
-	aliases, err := k.listAliases(ctx)
+	aliases, err := listAliases[aliasRoute](ctx, k.Caller)
 	if w.knowsAliases, err = optional(err); err != nil {
 		return w, err
 	}

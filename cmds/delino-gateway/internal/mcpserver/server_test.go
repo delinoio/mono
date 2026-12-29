@@ -227,7 +227,7 @@ func TestApprovalByDialog(t *testing.T) {
 				t.Fatalf("%s %+v: %+v", protocol, tc.answer, g)
 			}
 		}
-		if len(f.asked) != 4 || !strings.Contains(f.asked[0], "Aliases that stay configured but lose a route or pool member: coding") {
+		if len(f.asked) != 4 || !strings.Contains(f.asked[0], "Aliases that stay configured but lose a route or pool member: coding (pool membership in plans)") {
 			t.Fatalf("%q", f.asked)
 		}
 	}
@@ -313,7 +313,7 @@ func TestRemoveAccountAliasPreview(t *testing.T) {
 	}
 
 	const deleted = "Aliases that will be deleted: coding, shadow"
-	const surviving = "Aliases that stay configured but lose a route or pool member: team"
+	const surviving = "Aliases that stay configured but lose a route or pool member: team (1 direct route and pool membership in plans)"
 	const clearsDefault = "The default alias will be cleared: coding"
 	const clearsShadow = "The shadow alias will be cleared: shadow"
 	g := preview("", statusConfirm, deleted, surviving, clearsDefault, clearsShadow)
@@ -322,7 +322,7 @@ func TestRemoveAccountAliasPreview(t *testing.T) {
 	coding["Routes"] = []object{{"Key": "go-1"}, {"Key": "go-2"}}
 	f.g.set("alias.list", []object{team, shadow, unrelated, coding})
 	const shadowOnly = "Aliases that will be deleted: shadow"
-	const twoSurvivors = "Aliases that stay configured but lose a route or pool member: coding, team"
+	const twoSurvivors = "Aliases that stay configured but lose a route or pool member: coding (1 direct route), team (1 direct route and pool membership in plans)"
 	g = preview(g.Confirmation, statusChanged, shadowOnly, twoSurvivors, clearsShadow)
 
 	// Moving the shadow setting changes the approval even with identical routes.
@@ -339,6 +339,47 @@ func TestRemoveAccountAliasPreview(t *testing.T) {
 
 	f.g.set("alias.list", []object{unrelated})
 	preview(g.Confirmation, statusChanged)
+}
+
+func TestRemoveAccountRejectsChangedDirectRoutes(t *testing.T) {
+	f := start(t, Manage, nil, "", nil)
+	f.g.set("credential.revoke", true)
+	coding := func(routes ...object) object { return object{"Name": "coding", "Routes": routes} }
+	pool := object{"Pool": "plans", "Model": "pool-model"}
+	team := object{"Name": "team", "Routes": []object{pool}}
+	f.g.set("alias.list", []object{team, coding(pool)})
+
+	var g gate
+	f.decode("remove_account", object{"name": "go-1"}, &g)
+	if g.Status != statusConfirm || g.Confirmation == "" {
+		t.Fatalf("expected a confirmation, got %+v", g)
+	}
+	expectedChange := func() {
+		t.Helper()
+		f.decode("remove_account", object{"name": "go-1", "confirmation": g.Confirmation}, &g)
+		if calls := f.g.called("credential.revoke"); g.Status != statusChanged || g.Confirmation == "" || len(calls) != 0 {
+			t.Fatalf("expected a new confirmation without revocation, got %+v and calls %q", g, calls)
+		}
+	}
+
+	f.g.set("alias.list", []object{team, coding(pool, object{"Key": "go-1", "Model": "first"})})
+	expectedChange()
+	const newDetails = "Aliases that stay configured but lose a route or pool member: coding (1 direct route and pool membership in plans), team (pool membership in plans)"
+	if g.Preview == nil || !slices.Contains(g.Preview.Details, newDetails) {
+		t.Fatalf("expected %q, got %+v", newDetails, g.Preview)
+	}
+
+	// A different direct route would be deleted even though the count stays the same.
+	changed := coding(pool, object{"Key": "go-1", "Model": "second"})
+	f.g.set("alias.list", []object{team, changed})
+	expectedChange()
+
+	// The gateway can return the same aliases in a different order.
+	f.g.set("alias.list", []object{changed, team})
+	f.decode("remove_account", object{"name": "go-1", "confirmation": g.Confirmation}, &g)
+	if calls := f.g.called("credential.revoke"); g.Status != statusDone || len(calls) != 1 {
+		t.Fatalf("expected revocation with unchanged impact, got %+v and calls %q", g, calls)
+	}
 }
 
 // A person must see everything that they approve.

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -363,28 +364,7 @@ func (s *Server) registerAccountsManage() {
 			if err != nil {
 				return nil, gated[removedAccount]{}, err
 			}
-			p := preview{Summary: "Remove the account " + in.Name + " from the gateway?", Details: []string{"Its key is deleted from the gateway.", "Pools: " + cmp.Or(strings.Join(impact.Pools, ", "), "none")}}
-			if len(impact.DeletedAliases) > 0 {
-				p.Details = append(p.Details, "Aliases that will be deleted: "+strings.Join(impact.DeletedAliases, ", "))
-			}
-			if len(impact.SurvivingAliases) > 0 {
-				p.Details = append(p.Details, "Aliases that stay configured but lose a route or pool member: "+strings.Join(impact.SurvivingAliases, ", "))
-			}
-			if impact.ClearedDefault != "" {
-				p.Details = append(p.Details, "The default alias will be cleared: "+impact.ClearedDefault)
-			}
-			if impact.ClearedShadow != "" {
-				p.Details = append(p.Details, "The shadow alias will be cleared: "+impact.ClearedShadow)
-			}
-			if impact.AliasesUnavailable {
-				p.Details = append(p.Details, "Could not check the effects on aliases or the default and shadow settings.")
-			}
-			if impact.AliasSettingsUnavailable {
-				p.Details = append(p.Details, "Could not check whether the default or shadow alias will be cleared.")
-			}
-			if !impact.Mine {
-				p.Details = append(p.Details, "This account belongs to another person.")
-			}
+			p := removalPreview(in.Name, impact)
 			confirmation := in.Confirmation
 			in.Confirmation = ""
 			res, out, ok, err := approve[removedAccount](ctx, s, req, in, impact, confirmation, p)
@@ -397,6 +377,54 @@ func (s *Server) registerAccountsManage() {
 			out.Status, out.Result = statusDone, &removedAccount{in.Name, "The key is still valid at the provider. Ask the person to delete it there."}
 			return nil, out, nil
 		})
+}
+
+func removalPreview(name string, impact connect.RemovalImpact) preview {
+	p := preview{
+		Summary: "Remove the account " + name + " from the gateway?",
+		Details: []string{"Its key is deleted from the gateway.", "Pools: " + cmp.Or(strings.Join(impact.Pools, ", "), "none")},
+	}
+	var deleted, surviving []string
+	for _, alias := range impact.Aliases {
+		if alias.Deleted {
+			deleted = append(deleted, alias.Name)
+			continue
+		}
+		var losses []string
+		switch count := len(alias.DirectRoutes); count {
+		case 0:
+		case 1:
+			losses = append(losses, "1 direct route")
+		default:
+			losses = append(losses, strconv.Itoa(count)+" direct routes")
+		}
+		if len(alias.Pools) > 0 {
+			losses = append(losses, "pool membership in "+strings.Join(alias.Pools, ", "))
+		}
+		surviving = append(surviving, alias.Name+" ("+strings.Join(losses, " and ")+")")
+	}
+	if len(deleted) > 0 {
+		p.Details = append(p.Details, "Aliases that will be deleted: "+strings.Join(deleted, ", "))
+	}
+	if len(surviving) > 0 {
+		p.Details = append(p.Details, "Aliases that stay configured but lose a route or pool member: "+strings.Join(surviving, ", "))
+	}
+	if impact.ClearedDefault != "" {
+		p.Details = append(p.Details, "The default alias will be cleared: "+impact.ClearedDefault)
+	}
+	if impact.ClearedShadow != "" {
+		p.Details = append(p.Details, "The shadow alias will be cleared: "+impact.ClearedShadow)
+	}
+	if impact.AliasesUnavailable {
+		p.Details = append(p.Details, "Could not check the effects on aliases or the default and shadow settings.")
+	}
+	if impact.AliasSettingsUnavailable {
+		p.Details = append(p.Details, "Could not check whether the default or shadow alias will be cleared.")
+	}
+	if !impact.Mine {
+		p.Details = append(p.Details, "This account belongs to another person.")
+	}
+	return p
 }
 
 func (s *Server) await(ctx context.Context, id string, wait time.Duration) (connection, error) {
