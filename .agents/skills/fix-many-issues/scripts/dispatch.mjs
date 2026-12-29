@@ -1335,6 +1335,20 @@ function read(file) {
   return JSON.parse(readFileSync(file, "utf8"));
 }
 
+function prStatus(jobs, url) {
+  const { job, pr } = findPr(jobs, url);
+  return {
+    key: job.key,
+    version: job.version,
+    assignment: job.state,
+    ...(job.repairs?.[pr.url] && { repairRounds: job.repairs[pr.url] }),
+    url: pr.url,
+    head: pr.head,
+    hold: pr.hold,
+    ...pr.signals,
+  };
+}
+
 export async function main(args) {
   const [command, run, input, machineId, probeInput] = args;
   if (command === "probe" && args.length === 1) return probe();
@@ -1344,7 +1358,7 @@ export async function main(args) {
     return dir;
   }
   const usage =
-    "Expected probe, start, (status|stats|dashboard|budget|stop) RUN or pr RUN URL or sample RUN SNAPSHOT MACHINE [PROBE] or (limits|intake|capacity|report|plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
+    "Expected probe, start, (status|stats|dashboard|budget|stop) RUN or pr RUN URL... or sample RUN SNAPSHOT MACHINE [PROBE] or (limits|intake|capacity|report|plan|next|record|ack|complete|wake|observe|hold|resume) RUN INPUT";
   check(run, usage);
   const file = join(run, "jobs.json");
   const controls = join(run, "limits.json");
@@ -1378,18 +1392,11 @@ export async function main(args) {
     renameSync(input + ".new", input);
     return { machine: budgets.find((m) => m.id === machineId), intake };
   }
-  if (command === "pr" && args.length === 3) {
-    const { job, pr } = findPr(read(file), input);
-    return {
-      key: job.key,
-      version: job.version,
-      assignment: job.state,
-      ...(job.repairs?.[pr.url] && { repairRounds: job.repairs[pr.url] }),
-      url: pr.url,
-      head: pr.head,
-      hold: pr.hold,
-      ...pr.signals,
-    };
+  if (command === "pr" && args.length >= 3) {
+    const jobs = read(file);
+    return args.length === 3
+      ? prStatus(jobs, input)
+      : args.slice(2).map((url) => prStatus(jobs, url));
   }
   check(
     ([

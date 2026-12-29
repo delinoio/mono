@@ -1820,3 +1820,40 @@ test("existing work resumes above the optional intake threshold", async (t) => {
   );
   assert.equal((await main(["budget", dir])).activeIssues, 2);
 });
+
+test("pr reads multiple URLs in one call while keeping single-URL object output", async (t) => {
+  const { dir, plan, record } = await setup(t);
+  const [a, b] = (await plan([machine("a", 2)], [issue("A"), issue("B")]))
+    .launch;
+  const runA = await record(a, "running", { taskId: "tA", threadId: "wA" });
+  const runB = await record(b, "running", { taskId: "tB", threadId: "wB" });
+  await record(runA, "waiting", {
+    note: "ci",
+    prs: [{ url: "https://github.com/delinoio/mono/pull/1", head: "sha1" }],
+  });
+  await record(runB, "waiting", {
+    note: "ci",
+    prs: [{ url: "https://github.com/delinoio/mono/pull/2", head: "sha2" }],
+  });
+  const single = await main([
+    "pr",
+    dir,
+    "https://github.com/delinoio/mono/pull/1",
+  ]);
+  assert.equal(Array.isArray(single), false);
+  assert.equal(single.key, "issue:A");
+  const many = await main([
+    "pr",
+    dir,
+    "https://github.com/delinoio/mono/pull/1",
+    "https://github.com/delinoio/mono/pull/2",
+  ]);
+  assert.equal(Array.isArray(many), true);
+  assert.deepEqual(
+    many.map((item) => [item.key, item.head]),
+    [
+      ["issue:A", "sha1"],
+      ["issue:B", "sha2"],
+    ],
+  );
+});
