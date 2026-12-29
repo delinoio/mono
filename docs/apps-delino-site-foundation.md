@@ -79,6 +79,8 @@ The site follows the Rspress rules of the [localization contract](repository-loc
 
 Every language uses the 96 px Delino logo for the favicon and navbar and the 512 px logo for the home page hero and Apple touch icon. The site serves both PNGs from its own origin.
 
+The root paths `/logo.png` and `/favicon.ico` are compatibility aliases for the 96 px logo. The first serves the PNG directly; the second is an ICO container with the same PNG image. Keep both aliases because the shared Logto sign-in experience uses those paths. The `_headers` file sets both paths to image content types for Cloudflare Pages, and the production build check verifies the headers, alias bytes and ICO header.
+
 ### Brand colors
 
 The Rspress theme variables `--rp-c-brand`, `--rp-c-brand-dark`, `--rp-c-brand-darker`, `--rp-c-brand-light`, `--rp-c-brand-lighter` and `--rp-c-brand-tint` are set in `theme/index.css`. The site does not share tokens with `delino-ui`; both Rspress apps keep the same brand variables and contrast rules in `theme/index.css`. The keyboard focus outline for the navigation buttons (hamburger and appearance toggle) lives in the separate `theme/nav-focus.css` in this site, which `theme/index.tsx` imports after `theme/index.css`; Delino Docs keeps its focus rule in its `theme/index.css`.
