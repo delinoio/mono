@@ -304,6 +304,69 @@ func TestAccountUsage(t *testing.T) {
 	}
 }
 
+func TestAccountUsagePoolPrivacy(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	p.role(p.bob, identity.Admin)
+	p.account(p.alice, "alice-active")
+	p.account(p.bob, "bob-active")
+	p.account(p.bob, "bob-blocked")
+	p.must(p.alice, "pool.set", pool{Name: "alice", Members: members("alice-active")})
+	p.must(p.bob, "pool.set", pool{Name: "bob", Members: members("bob-active", "bob-blocked")})
+
+	observed := p.now.Truncate(time.Second)
+	aliceReset := observed.Add(4 * time.Hour)
+	bobReset := observed.Add(3 * time.Hour)
+	p.edit("alice-active", func(c *credential) {
+		c.Usage.Reports = []plans.Reading{reading(plans.FiveHour, 80, aliceReset, observed)}
+	})
+	p.edit("bob-active", func(c *credential) {
+		c.Usage.Reports = []plans.Reading{reading(plans.FiveHour, 80, bobReset, observed)}
+	})
+	recovery := observed.Add(5 * time.Hour)
+	blocked := p.s.space(p.ws).Credentials["bob-blocked"]
+	p.s.Routing.ApplyReport(blocked.candidate(p.ws), recovery, p.now, p.now)
+
+	wantPools := []struct {
+		name, owner     string
+		total           int
+		reset, depleted time.Time
+	}{
+		{"alice", p.alice, 1, aliceReset, observed.Add(15 * time.Minute)},
+		{"bob", p.bob, 2, bobReset, observed.Add(30 * time.Minute)},
+	}
+	for _, viewer := range []string{p.alice, p.bob} {
+		overview := p.overview(viewer)
+		if len(overview.Pools) != 2 || len(overview.Accounts) != 3 {
+			t.Fatalf("unexpected overview: %+v", overview)
+		}
+		for i, want := range wantPools {
+			row := overview.Pools[i]
+			if row.Name != want.name || row.Owner != want.owner || row.Strategy != resetSoonest ||
+				row.Available != 1 || row.Total != want.total {
+				t.Errorf("unexpected pool for viewer %s: %+v", viewer, row)
+			}
+			if want.owner == viewer {
+				if row.NextReset == nil || !row.NextReset.Equal(want.reset) ||
+					row.DepletedAt == nil || !row.DepletedAt.Equal(want.depleted) {
+					t.Errorf("owner of %s should see reset %s and depletion %s: %+v", want.name, want.reset, want.depleted, row)
+				}
+			} else if row.NextReset != nil || row.DepletedAt != nil {
+				t.Errorf("viewer %s can see private timing for pool %s: %+v", viewer, want.name, row)
+			}
+		}
+		for _, row := range overview.Accounts[:2] {
+			if row.Status != accountActive || row.Until != nil {
+				t.Errorf("unexpected active account for viewer %s: %+v", viewer, row)
+			}
+		}
+		if row := overview.Accounts[2]; row.Key != "bob-blocked" || row.Status != accountWaiting ||
+			row.Until == nil || !row.Until.Equal(recovery) {
+			t.Errorf("unexpected blocked account for viewer %s: %+v", viewer, row)
+		}
+	}
+}
+
 func TestAccountStatuses(t *testing.T) {
 	t.Parallel()
 	p := newPeople(t)
