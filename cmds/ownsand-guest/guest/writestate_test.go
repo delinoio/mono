@@ -1975,3 +1975,13 @@ func assertTargetContent(t *testing.T, path, want string) {
 		t.Fatalf("%s = %q, want %q", path, got, want)
 	}
 }
+
+// readWriteRecord reads and decodes the record at path, as record recovery does
+// in two steps.
+func readWriteRecord(path string) (writeRecord, error) {
+	data, err := readWriteRecordFile(path)
+	if err != nil {
+		return writeRecord{}, err
+	}
+	return decodeWriteRecord(data)
+}

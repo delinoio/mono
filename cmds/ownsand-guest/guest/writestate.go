@@ -467,14 +467,6 @@ func recordLoadError(err error) string {
 	return sanitizedError(err)
 }
 
-func readWriteRecord(path string) (writeRecord, error) {
-	data, err := readWriteRecordFile(path)
-	if err != nil {
-		return writeRecord{}, err
-	}
-	return decodeWriteRecord(data)
-}
-
 func decodeWriteRecord(data []byte) (writeRecord, error) {
 	var rec writeRecord
 	if err := json.Unmarshal(data, &rec); err != nil {

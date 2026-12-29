@@ -97,14 +97,6 @@ func (e *Engine) runExpiry(ctx context.Context) {
 	}
 }
 
-// expireAll expires the overdue QUEUED requests of every organization that has
-// one and returns when that work ended.
-func (e *Engine) expireAll(ctx context.Context) {
-	var wg sync.WaitGroup
-	e.startExpiry(ctx, &wg)
-	wg.Wait()
-}
-
 // startExpiry starts the expiry of every organization with an overdue QUEUED
 // request in its own goroutine, tracked by wg. A failure in one organization
 // does not stop the others. An organization whose earlier round still runs, or
