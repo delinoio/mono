@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/go/uuidv7"
+	"github.com/delinoio/mono/servers/lino-api/internal/db"
 )
 
 // Update atomically replaces the title, user note and all incident links.
@@ -22,21 +23,21 @@ func (s *Store) Update(ctx context.Context, owner, id, title, text string, relat
 			inference=CASE WHEN user_note=$4 THEN inference ELSE '' END,
 			updated_at=statement_timestamp() WHERE owner_id=$1 AND memory_id=$2`, owner, id, title, text)
 		if err != nil {
-			return err
+			return db.WrapError(err)
 		}
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM lino_memory_links WHERE owner_id=$1 AND (first_id=$2 OR second_id=$2)`, owner, id)
 		if err != nil {
-			return err
+			return db.WrapError(err)
 		}
 		if len(relatedIDs) != 0 {
 			if err := link(ctx, tx, owner, id, relatedIDs); err != nil {
 				return err
 			}
 		}
-		return item.scan(tx.QueryRow(ctx, selectOne, owner, id))
+		return memoryScanError(item.scan(tx.QueryRow(ctx, selectOne, owner, id)))
 	})
 	if err != nil {
 		return Evidence{}, err
@@ -47,7 +48,7 @@ func (s *Store) Update(ctx context.Context, owner, id, title, text string, relat
 func link(ctx context.Context, tx pgx.Tx, owner, id string, relatedIDs []string) error {
 	var count int
 	if err := tx.QueryRow(ctx, countOwned, owner, relatedIDs).Scan(&count); err != nil {
-		return err
+		return db.WrapError(err)
 	}
 	if count != len(relatedIDs) {
 		return ErrNotFound
@@ -61,7 +62,7 @@ func link(ctx context.Context, tx pgx.Tx, owner, id string, relatedIDs []string)
 		WHERE (SELECT count(*) FROM lino_memory_links l WHERE l.owner_id=$1
 			AND (l.first_id=other OR l.second_id=other)) < $4`, owner, id, relatedIDs, maxLinks)
 	if err != nil {
-		return err
+		return db.WrapError(err)
 	}
 	if tag.RowsAffected() != int64(len(relatedIDs)) {
 		return ErrInvalid

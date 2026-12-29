@@ -16,12 +16,25 @@ import (
 
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/servers/lino-api/internal/assistant"
+	"github.com/delinoio/mono/servers/lino-api/internal/db"
 	"github.com/delinoio/mono/servers/lino-api/internal/memory"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type store struct{ pool *pgxpool.Pool }
+
+type stateDecodeError struct{ error }
+
+func (e stateDecodeError) Unwrap() error { return e.error }
+
+func decodeState(payload []byte) (assistant.State, error) {
+	var state assistant.State
+	if err := json.Unmarshal(payload, &state); err != nil {
+		return state, stateDecodeError{err}
+	}
+	return state, nil
+}
 
 func (s store) read(ctx context.Context, owner string) (assistant.State, error) {
 	var payload []byte
@@ -30,11 +43,9 @@ func (s store) read(ctx context.Context, owner string) (assistant.State, error) 
 		return assistant.NewState(), nil
 	}
 	if err != nil {
-		return assistant.State{}, err
+		return assistant.State{}, db.WrapError(err)
 	}
-	var state assistant.State
-	err = json.Unmarshal(payload, &state)
-	return state, err
+	return decodeState(payload)
 }
 
 func (s store) update(ctx context.Context, owner string, fn func(*assistant.State) error) error {
@@ -44,7 +55,10 @@ func (s store) update(ctx context.Context, owner string, fn func(*assistant.Stat
 // change locks a single owner's state only for the transition. Network actions
 // run between transitions. A worker with an expired lease cannot commit results.
 func (s store) change(ctx context.Context, owner string, fn func(pgx.Tx, *assistant.State) error) error {
-	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	begin := func(ctx context.Context) (pgx.Tx, error) {
+		return s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	}
+	return db.RunTx(ctx, begin, func(tx pgx.Tx) error {
 		lease, _ := ctx.Value(leaseKey{}).(string)
 		if lease == "" {
 			initial, err := json.Marshal(assistant.NewState())
@@ -53,17 +67,17 @@ func (s store) change(ctx context.Context, owner string, fn func(pgx.Tx, *assist
 			}
 			_, err = tx.Exec(ctx, `INSERT INTO assistants (owner_id,state) VALUES ($1,$2) ON CONFLICT DO NOTHING`, owner, initial)
 			if err != nil {
-				return err
+				return db.WrapError(err)
 			}
 		}
 		var payload []byte
 		err := tx.QueryRow(ctx, `SELECT state FROM assistants WHERE owner_id=$1
    AND ($2::text='' OR (lease_id::text=$2 AND lease_until>clock_timestamp())) FOR UPDATE`, owner, lease).Scan(&payload)
 		if err != nil {
-			return err
+			return db.WrapError(err)
 		}
-		var state assistant.State
-		if err = json.Unmarshal(payload, &state); err != nil {
+		state, err := decodeState(payload)
+		if err != nil {
 			return err
 		}
 		if err = fn(tx, &state); err != nil {
@@ -78,7 +92,7 @@ func (s store) change(ctx context.Context, owner string, fn func(pgx.Tx, *assist
 			wake = &next
 		}
 		_, err = tx.Exec(ctx, `UPDATE assistants SET state=$2,next_wake=$3 WHERE owner_id=$1`, owner, updated, wake)
-		return err
+		return db.WrapError(err)
 	})
 }
 
@@ -117,7 +131,7 @@ func (s store) send(ctx context.Context, owner, requestID, text string, ids []st
 			return nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
-			return err
+			return db.WrapError(err)
 		}
 		ok, err := memory.InTx(tx).Exists(ctx, owner, ids)
 		if err != nil {
@@ -134,7 +148,7 @@ func (s store) send(ctx context.Context, owner, requestID, text string, ids []st
 		// time the caller would get again after a lost reply.
 		message.CreatedAt = message.CreatedAt.Truncate(time.Microsecond)
 		_, err = tx.Exec(ctx, `INSERT INTO message_receipts(owner_id,request_id,fingerprint,created_at) VALUES ($1,$2,$3,$4)`, owner, requestID, digest[:], message.CreatedAt)
-		return err
+		return db.WrapError(err)
 	})
 	return message, err
 }

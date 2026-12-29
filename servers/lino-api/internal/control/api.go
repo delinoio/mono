@@ -5,7 +5,6 @@ package control
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -105,30 +104,40 @@ func handler(pool *pgxpool.Pool, v validator, shareAppID string, now func() time
 func authenticate(ctx context.Context, v validator, h http.Header, shareAppID, procedure string) (principal, error) {
 	invalid := connect.NewError(connect.CodeUnauthenticated, errors.New("a Lino user token is required"))
 	forbidden := connect.NewError(connect.CodePermissionDenied, errors.New("this credential cannot use Lino"))
+	reject := func(reason logtojwt.RejectReason, userID string, response *connect.Error) (principal, error) {
+		logAuthRejection(ctx, procedure, reason, userID)
+		return principal{}, response
+	}
 	scheme, raw, ok := strings.Cut(h.Get("Authorization"), " ")
 	if len(h.Values("Authorization")) != 1 || !ok || !strings.EqualFold(scheme, "Bearer") || raw == "" {
-		return principal{}, invalid
+		return reject(rejectMissingToken, "", invalid)
 	}
 	t, err := v.Validate(ctx, raw)
-	if err != nil || t.Subject == "" || len(t.Subject) > 512 || strings.ContainsAny(t.Subject, "\r\n\x00") || strings.TrimSpace(t.Subject) != t.Subject {
-		return principal{}, invalid
+	if err != nil {
+		return reject(tokenRejectionReason(err), "", invalid)
 	}
-	if t.MachineToMachine() || len(h.Values("Delino-Acting-User")) > 0 {
-		return principal{}, forbidden
+	if t.Subject == "" || len(t.Subject) > 512 || strings.ContainsAny(t.Subject, "\r\n\x00") || strings.TrimSpace(t.Subject) != t.Subject {
+		return reject(rejectInvalidSubject, "", invalid)
+	}
+	if t.MachineToMachine() {
+		return reject(rejectMachineToken, "", forbidden)
+	}
+	if len(h.Values("Delino-Acting-User")) > 0 {
+		return reject(rejectActingUserHeader, t.Subject, forbidden)
 	}
 	if t.HasScope("lino:share") || (shareAppID != "" && t.ClientID == shareAppID) {
 		// The public capture app has no desktop access, even if a role also
 		// grants the broader scope. New procedures remain denied by default.
 		if shareAppID == "" || t.ClientID != shareAppID || !t.HasScope("lino:share") {
-			return principal{}, forbidden
+			return reject(rejectShareRestriction, t.Subject, forbidden)
 		}
 		if procedure != linov1connect.LinoServiceGetHomeProcedure && procedure != linov1connect.LinoServiceSaveMemoryProcedure {
-			return principal{}, forbidden
+			return reject(rejectShareRestriction, t.Subject, forbidden)
 		}
 		return principal{subject: t.Subject, shareOnly: true}, nil
 	}
 	if !t.HasScope("lino:use") {
-		return principal{}, forbidden
+		return reject(rejectMissingScope, t.Subject, forbidden)
 	}
 	return principal{subject: t.Subject}, nil
 }
@@ -151,9 +160,10 @@ func mapErrors(next connect.UnaryFunc) connect.UnaryFunc {
 		case errors.Is(err, context.Canceled):
 			return nil, connect.NewError(connect.CodeCanceled, context.Canceled)
 		case errors.Is(err, context.DeadlineExceeded):
+			logRPCFailure(ctx, r.Spec().Procedure, err)
 			return nil, connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded)
 		default:
-			slog.ErrorContext(ctx, "lino_rpc_failed", "procedure", r.Spec().Procedure, "class", "internal")
+			logRPCFailure(ctx, r.Spec().Procedure, err)
 			return nil, connect.NewError(connect.CodeInternal, errors.New("could not access your assistant"))
 		}
 	}

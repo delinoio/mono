@@ -70,7 +70,7 @@ func run(ctx context.Context, dev bool) error {
 	if _, err = pool.Exec(startup, "SELECT 1 FROM assistants, message_receipts, lino_memory_receipts WHERE false"); err != nil {
 		return errors.New("database schema unavailable")
 	}
-	validator := logtojwt.NewValidator(logtojwt.Config{Issuer: c.issuer, JWKSURL: c.jwks, Audience: resource})
+	validator := logtojwt.NewValidator(logtojwt.Config{Issuer: c.issuer, JWKSURL: c.jwks, Audience: control.APIResource})
 	tokens := logtomachine.New(c.tokenEndpoint, c.clientID, c.clientSecret, sandCrew, "sandcrew:act-for-user-read-only")
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)

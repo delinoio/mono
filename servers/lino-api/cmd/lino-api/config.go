@@ -15,10 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const (
-	resource = "https://lino.api.delino.io"
-	sandCrew = "https://sandcrew.api.delino.io"
-)
+const sandCrew = "https://sandcrew.api.delino.io"
 
 type config struct {
 	addr, database                     string

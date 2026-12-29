@@ -35,7 +35,7 @@ The API supplies the verified Logto subject for every operation. No request body
 
 ## Logging
 
-The API logs failures by operation and error class. Logs must exclude the query, subject's personal material, attachment bytes, file names, URL, request ID and database error details.
+The API logs failures by operation and error class. PostgreSQL SQLSTATE codes are part of the error classification. Logs must exclude the query, subject's personal material, attachment bytes, file names, URL, request ID and database messages and details.
 
 ## Build and Test
 

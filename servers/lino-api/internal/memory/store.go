@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/go/uuidv7"
+	"github.com/delinoio/mono/servers/lino-api/internal/db"
 )
 
 const (
@@ -195,14 +196,16 @@ func (s *Store) write(ctx context.Context, owner string, fn func(pgx.Tx) error) 
 	underLock := func(tx pgx.Tx) error {
 		const namespace = 0x6c6d656d // lmem
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1,hashtext($2))", namespace, owner); err != nil {
-			return err
+			return db.WrapError(err)
 		}
 		return fn(tx)
 	}
 	if pool, ok := s.db.(*pgxpool.Pool); ok {
-		return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, underLock)
+		return db.RunTx(ctx, func(ctx context.Context) (pgx.Tx, error) {
+			return pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+		}, underLock)
 	}
-	return pgx.BeginFunc(ctx, s.db, underLock)
+	return db.RunTx(ctx, s.db.Begin, underLock)
 }
 
 func (s *Store) Save(ctx context.Context, owner string, in Input) (Evidence, error) {
@@ -259,13 +262,13 @@ func (s *Store) save(ctx context.Context, owner string, in Input, generated bool
 				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 				owner, id, generated, in.Title, in.Text, note, in.URL, in.Name, in.MIME, in.Content, excerpt, in.ExtractedText, linkText)
 			if err != nil {
-				return err
+				return db.WrapError(err)
 			}
 			_, err = tx.Exec(ctx, `INSERT INTO lino_memory_receipts
 				(owner_id,generated,request_digest,memory_id,payload_digest) VALUES ($1,$2,$3,$4,$5)`,
 				owner, generated, request[:], id, payload)
 			if err != nil {
-				return err
+				return db.WrapError(err)
 			}
 			if len(in.RelatedIDs) > 0 {
 				if err := link(ctx, tx, owner, id, in.RelatedIDs); err != nil {
@@ -273,9 +276,9 @@ func (s *Store) save(ctx context.Context, owner string, in Input, generated bool
 				}
 			}
 		default:
-			return err
+			return db.WrapError(err)
 		}
-		return item.scan(tx.QueryRow(ctx, selectOne, owner, id))
+		return memoryScanError(item.scan(tx.QueryRow(ctx, selectOne, owner, id)))
 	})
 	if err != nil {
 		return Evidence{}, err
@@ -295,7 +298,7 @@ func (s *Store) Annotate(ctx context.Context, owner, id, inference string) error
 		if err == nil && tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
-		return err
+		return db.WrapError(err)
 	})
 }
 
@@ -309,12 +312,12 @@ func (s *Store) Delete(ctx context.Context, owner, id string) error {
 		_, err := tx.Exec(ctx, `UPDATE lino_memory_receipts SET memory_id=NULL,payload_digest=NULL
 			WHERE owner_id=$1 AND memory_id=$2`, owner, id)
 		if err != nil {
-			return err
+			return db.WrapError(err)
 		}
 		tag, err := tx.Exec(ctx, "DELETE FROM lino_memories WHERE owner_id=$1 AND memory_id=$2", owner, id)
 		if err == nil && tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
-		return err
+		return db.WrapError(err)
 	})
 }
