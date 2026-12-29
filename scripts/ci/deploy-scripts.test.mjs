@@ -2955,43 +2955,20 @@ function workflowStepRunScript(workflow, job, name) {
   return script;
 }
 
-const jobsEndpoint =
-  "repos/owner/repo/actions/runs/42/jobs?filter=all&per_page=100";
 const artifactsEndpoint =
   "repos/owner/repo/actions/runs/42/artifacts?per_page=100";
 const artifactSelector = join(root, "scripts/ci/select-deploy-artifacts.sh");
 
-function artifactPages(field, entries, count = entries.length) {
-  // Put the first entry on a separate page. Some required jobs and artifacts
-  // are available only on the second page.
+function artifactPages(entries, count) {
+  // Some required artifacts are available only on the second page.
   const pages =
     entries.length > 1 ? [entries.slice(0, 1), entries.slice(1)] : [entries];
   return [
     {
       args: ["--paginate", "--slurp"],
-      body: pages.map((rows) => ({ total_count: count, [field]: rows })),
+      body: pages.map((rows) => ({ total_count: count, artifacts: rows })),
     },
   ];
-}
-
-function buildJob(name, attempt, conclusion = "success", execution = attempt) {
-  // The execution fields identify the run of the job. A failed-jobs rerun
-  // lists a copy of each job that it did not run again under the new
-  // attempt, with the execution fields of the original job.
-  return {
-    name: `Build server ${name}`,
-    run_attempt: attempt,
-    status: "completed",
-    conclusion,
-    started_at: `2026-01-01T00:0${execution}:00Z`,
-    completed_at: `2026-01-01T00:0${execution}:30Z`,
-    runner_id: 1000 + execution,
-  };
-}
-
-// The copy of a build job that a failed-jobs rerun lists under `attempt`.
-function copiedBuildJob(name, attempt, original = 1) {
-  return buildJob(name, attempt, "success", original);
 }
 
 function buildArtifact(
@@ -3013,21 +2990,18 @@ function selectArtifacts(
   t,
   target,
   {
-    jobs = [],
     artifacts,
+    artifactCount = artifacts.length,
     attempt = 2,
     plan = 20,
     siteId = "",
     hasSites = Boolean(siteId),
-    jobCount = jobs.length,
+    serverIds = { "accounts-api": "101", "ownsand-api": "102" },
   },
 ) {
   const dir = scratch(t);
   const bin = stubGh(dir, {
-    ...(target === "servers" && {
-      [jobsEndpoint]: artifactPages("jobs", jobs, jobCount),
-    }),
-    [artifactsEndpoint]: artifactPages("artifacts", artifacts),
+    [artifactsEndpoint]: artifactPages(artifacts, artifactCount),
   });
   const output = join(dir, "output");
   writeFileSync(output, "");
@@ -3041,6 +3015,7 @@ function selectArtifacts(
       GITHUB_RUN_ID: "42",
       GITHUB_RUN_ATTEMPT: String(attempt),
       GITHUB_OUTPUT: output,
+      SERVER_ARTIFACT_IDS: JSON.stringify(serverIds),
       SERVERS: JSON.stringify([
         { name: "@servers/accounts-api", imageName: "accounts-api" },
         { name: "@servers/ownsand-api", imageName: "ownsand-api" },
@@ -3061,8 +3036,14 @@ test(
       buildArtifact(102, "ownsand-api"),
       buildArtifact(103, "static-sites"),
     ];
-    const oldJobs = [buildJob("accounts-api", 1), buildJob("ownsand-api", 1)];
     for (const scenario of [
+      {
+        title: "first attempt uses outputs from both builds",
+        attempt: 1,
+        builds: [],
+        servers: "101,102",
+        siteId: 103,
+      },
       {
         title: "full rerun replaces the plan and all builds",
         plan: 30,
@@ -3071,51 +3052,28 @@ test(
           buildArtifact(202, "ownsand-api", { attempt: 2, plan: 30 }),
           buildArtifact(203, "static-sites", { attempt: 2, plan: 30 }),
         ],
-        jobs: [buildJob("accounts-api", 2), buildJob("ownsand-api", 2)],
+        serverIds: { "accounts-api": "201", "ownsand-api": "202" },
         servers: "201,202",
         siteId: 203,
       },
       {
         title: "downstream-only rerun reuses both servers and the site",
         builds: [],
-        jobs: [],
         servers: "101,102",
         siteId: 103,
       },
       {
-        title: "failed-jobs rerun reuses the builds behind the listed copies",
-        builds: [],
-        jobs: [
-          copiedBuildJob("accounts-api", 2),
-          copiedBuildJob("ownsand-api", 2),
-        ],
-        servers: "101,102",
-        siteId: 103,
-      },
-      {
-        title: "mixed retry combines a rebuilt server and an unchanged sibling",
+        title: "failed-jobs rerun combines outputs from different attempts",
         builds: [buildArtifact(201, "accounts-api", { attempt: 2 })],
-        jobs: [buildJob("accounts-api", 2)],
+        serverIds: { "accounts-api": "201", "ownsand-api": "102" },
         servers: "201,102",
         siteId: 103,
       },
       {
-        title: "mixed failed-jobs rerun combines a rebuild and a copy",
-        builds: [buildArtifact(201, "accounts-api", { attempt: 2 })],
-        jobs: [buildJob("accounts-api", 2), copiedBuildJob("ownsand-api", 2)],
-        servers: "201,102",
-        siteId: 103,
-      },
-      {
-        title: "a second failed-jobs rerun follows copies to the first build",
+        title: "a later rerun accepts two earlier producer IDs",
         attempt: 3,
         builds: [buildArtifact(201, "accounts-api", { attempt: 2 })],
-        jobs: [
-          buildJob("accounts-api", 2),
-          copiedBuildJob("ownsand-api", 2),
-          copiedBuildJob("accounts-api", 3, 2),
-          copiedBuildJob("ownsand-api", 3),
-        ],
+        serverIds: { "accounts-api": "201", "ownsand-api": "102" },
         servers: "201,102",
         siteId: 103,
       },
@@ -3124,7 +3082,7 @@ test(
         const data = {
           plan: scenario.plan,
           attempt: scenario.attempt,
-          jobs: [...oldJobs, ...scenario.jobs],
+          serverIds: scenario.serverIds,
           artifacts: [...oldArtifacts, ...scenario.builds],
           siteId: scenario.siteId,
         };
@@ -3148,13 +3106,18 @@ test(
     const accounts = buildArtifact(101, "accounts-api");
     const ownsand = buildArtifact(102, "ownsand-api");
     const sites = buildArtifact(103, "static-sites");
-    const jobs = [buildJob("accounts-api", 1), buildJob("ownsand-api", 1)];
     for (const [label, target, data, error] of [
+      [
+        "same-name replacement of a producer artifact",
+        "servers",
+        { artifacts: [{ ...accounts, id: 201 }, ownsand] },
+        /server artifact for accounts-api with ID 101, found 0/,
+      ],
       [
         "missing",
         "servers",
         { artifacts: [ownsand] },
-        /artifact named server-20-1-accounts-api, found 0/,
+        /server artifact for accounts-api with ID 101, found 0/,
       ],
       [
         "wrong plan",
@@ -3162,64 +3125,63 @@ test(
         {
           artifacts: [
             ownsand,
-            buildArtifact(201, "accounts-api", { plan: 30 }),
+            buildArtifact(101, "accounts-api", { plan: 30 }),
           ],
         },
-        /artifact named server-20-1-accounts-api, found 0/,
+        /Server artifact 101 for accounts-api does not belong to plan 20/,
+      ],
+      [
+        "wrong server",
+        "servers",
+        { artifacts: [buildArtifact(101, "lino-api"), ownsand] },
+        /Server artifact 101 for accounts-api .* invalid name or attempt/,
+      ],
+      [
+        "future attempt",
+        "servers",
+        {
+          artifacts: [
+            buildArtifact(101, "accounts-api", { attempt: 3 }),
+            ownsand,
+          ],
+        },
+        /Server artifact 101 for accounts-api .* invalid name or attempt/,
       ],
       [
         "expired",
         "servers",
         { artifacts: [ownsand, { ...accounts, expired: true }] },
-        /Unusable artifact server-20-1-accounts-api/,
+        /Unusable server artifact 101 for accounts-api/,
       ],
       [
         "ambiguous",
         "servers",
-        { artifacts: [ownsand, accounts, { ...accounts, id: 201 }] },
-        /artifact named server-20-1-accounts-api, found 2/,
+        { artifacts: [ownsand, accounts, accounts] },
+        /server artifact for accounts-api with ID 101, found 2/,
       ],
       [
-        "ambiguous producer",
+        "missing producer output",
         "servers",
-        { jobs: [...jobs, buildJob("accounts-api", 1)] },
-        /latest build job for accounts-api, found 2/,
+        { serverIds: { "ownsand-api": "102" } },
+        /No valid build artifact ID for accounts-api/,
       ],
       [
-        "incomplete jobs pagination",
+        "empty producer output",
         "servers",
-        { jobCount: 3 },
-        /Incomplete jobs list/,
+        { serverIds: { "accounts-api": "", "ownsand-api": "102" } },
+        /No valid build artifact ID for accounts-api/,
       ],
       [
-        "failed producer after upload",
+        "malformed producer output",
         "servers",
-        {
-          jobs: [...jobs, buildJob("accounts-api", 2, "failure")],
-          artifacts: [
-            accounts,
-            ownsand,
-            buildArtifact(201, "accounts-api", { attempt: 2 }),
-          ],
-        },
-        /Latest build of accounts-api did not succeed/,
+        { serverIds: { "accounts-api": "101,102", "ownsand-api": "102" } },
+        /No valid build artifact ID for accounts-api/,
       ],
       [
-        "copied build missing the original upload",
+        "incomplete artifact pagination",
         "servers",
-        {
-          jobs: [...jobs, copiedBuildJob("accounts-api", 2)],
-          artifacts: [ownsand, sites],
-        },
-        /artifact named server-20-1-accounts-api, found 0/,
-      ],
-      [
-        "rebuilt server missing an upload",
-        "servers",
-        {
-          jobs: [...jobs, buildJob("accounts-api", 2)],
-        },
-        /artifact named server-20-2-accounts-api, found 0/,
+        { artifactCount: 4 },
+        /Incomplete artifacts list/,
       ],
       [
         "expired site before server deployment",
@@ -3254,7 +3216,6 @@ test(
     ]) {
       await t.test(label, (t) => {
         const result = selectArtifacts(t, target, {
-          jobs,
           artifacts: [accounts, ownsand, sites],
           ...data,
         });
@@ -3295,8 +3256,9 @@ test("deploy.yml connects immutable build artifacts to each consumer", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
   const builds = deployJob(workflow, "build-servers");
   assert.ok(builds.includes("NAME: ${{ matrix.server.name }}"));
-  assert.ok(
-    builds.includes("name: Build server ${{ matrix.server.imageName }}"),
+  assert.match(
+    builds,
+    /id: server-artifact\n +uses: actions\/upload-artifact@/,
   );
   assert.ok(
     builds.includes(
@@ -3315,6 +3277,11 @@ test("deploy.yml connects immutable build artifacts to each consumer", () => {
     ),
   );
   assert.match(sites, /id: site-artifact\n +uses: actions\/upload-artifact@/);
+  assert.ok(
+    deployJob(workflow, "deploy-servers").includes(
+      "SERVER_ARTIFACT_IDS: ${{ toJSON(needs.build-servers.outputs) }}",
+    ),
+  );
   for (const target of ["servers", "static-sites"]) {
     const deploy = deployJob(workflow, `deploy-${target}`);
     assert.ok(
