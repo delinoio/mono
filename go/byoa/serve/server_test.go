@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -108,12 +109,17 @@ type client struct {
 
 func connect(t *testing.T, policy Policy) *client {
 	t.Helper()
+	return connectWithLog(t, policy, slog.New(slog.DiscardHandler))
+}
+
+func connectWithLog(t *testing.T, policy Policy, log *slog.Logger) *client {
+	t.Helper()
 	inputReader, inputWriter := io.Pipe()
 	outputReader, outputWriter := io.Pipe()
 	c := &client{t: t, input: inputWriter, output: bufio.NewReader(outputReader), ended: make(chan error, 1), driver: &driver{}}
 	go func() {
 		err := Serve(context.Background(), Options{
-			Drivers: []agent.Driver{c.driver}, Policy: policy, Log: slog.New(slog.DiscardHandler), Input: inputReader, Output: outputWriter,
+			Drivers: []agent.Driver{c.driver}, Policy: policy, Log: log, Input: inputReader, Output: outputWriter,
 		})
 		_ = outputWriter.Close()
 		c.ended <- err
@@ -266,6 +272,100 @@ func TestLoginExcludesSecondLogin(t *testing.T) {
 	c.send(`{"id":"4","logout":{"agent":"AGENT_CODEX"}}`)
 	if got := c.receive(); got.GetLogout().GetStatus().GetVersion() != "1.0.0" {
 		t.Fatalf("logout = %v", got)
+	}
+}
+
+type finalLogGate struct {
+	slog.Handler
+	entered  chan struct{}
+	released chan struct{}
+	paused   atomic.Bool
+	started  atomic.Int32
+}
+
+func (*finalLogGate) Enabled(context.Context, slog.Level) bool { return true }
+
+func (g *finalLogGate) Handle(_ context.Context, record slog.Record) error {
+	var id string
+	record.Attrs(func(attr slog.Attr) bool {
+		if attr.Key == "request_id" {
+			id = attr.Value.String()
+		}
+		return true
+	})
+	if id != "1" {
+		return nil
+	}
+	switch record.Message {
+	case "request_started":
+		g.started.Add(1)
+	case "request_completed", "request_failed":
+		if g.paused.CompareAndSwap(false, true) {
+			close(g.entered)
+			<-g.released
+		}
+	}
+	return nil
+}
+
+func TestRequestIDReservedUntilFinalMessage(t *testing.T) {
+	const list = `{"id":"1","listAgents":{}}`
+	for _, tc := range []struct {
+		name     string
+		useLogin bool
+	}{{"response", false}, {"error", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				gate := &finalLogGate{Handler: slog.DiscardHandler, entered: make(chan struct{}), released: make(chan struct{})}
+				c := connectWithLog(t, Policy{}, slog.New(gate))
+				release := sync.OnceFunc(func() { close(gate.released) })
+				t.Cleanup(release)
+				c.hello()
+				expectList := func(id string) {
+					t.Helper()
+					if got := c.receive(); got.GetRequestId() != id || got.GetListAgents() == nil {
+						t.Errorf("list agents for %q: %v", id, got)
+					}
+				}
+				if tc.useLogin {
+					c.send(`{"id":"1","login":{"agent":"AGENT_CODEX"}}`)
+					if got := c.receive(); got.GetRequestId() != "1" || got.GetLoginProgress() == nil {
+						t.Fatalf("login progress = %v", got)
+					}
+					c.send(`{"id":"2","listAgents":{}}`)
+					expectList("2")
+					c.send(`{"id":"stop","cancel":{"targetId":"1"}}`)
+					if got := c.receive(); got.GetRequestId() != "stop" || got.GetCancel() == nil {
+						t.Fatalf("cancel = %v", got)
+					}
+				} else {
+					c.send(list)
+				}
+				<-gate.entered
+				c.send(list)
+				c.expectError("", invalidRequest)
+				c.send(`{"id":"cancel","cancel":{"targetId":"1"}}`, `{"id":"answer","answerPermission":{"runId":"1"}}`)
+				c.expectError("cancel", notFound)
+				c.expectError("answer", notFound)
+				c.send(`{"id":"3","listAgents":{}}`)
+				expectList("3")
+				if got := gate.started.Load(); got != 1 {
+					t.Errorf("requests started with ID 1 = %d, want 1", got)
+				}
+				release()
+				if tc.useLogin {
+					c.expectError("1", cancelled)
+				} else {
+					expectList("1")
+				}
+				c.send(list)
+				expectList("1")
+				_ = c.input.Close()
+				if line, err := c.output.ReadBytes('\n'); err != io.EOF || len(line) != 0 {
+					t.Errorf("after the final message: %q, %v", line, err)
+				}
+			})
+		})
 	}
 }
 
