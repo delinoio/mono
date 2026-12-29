@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+	"unicode/utf8"
 
 	"github.com/delinoio/mono/servers/sandflow-api/internal/sje"
 )
@@ -52,42 +53,201 @@ const managerProtocol = `You are the read-only manager of one SandFlow workflow.
 Return exactly one JSON object, without code fences. To finish, return {"done":true,"output":...} and optionally "memory" containing a complete nonempty replacement Markdown document for future runs (64 KiB maximum). Otherwise return {"done":false,"steps":[{"kind":"agent","name":"Investigate","payload":{"prompt":"..."}}]}. Available kinds and payloads are agent {"prompt":"..."}, command {"command":["program","arg"]}, approval {"prompt":"..."}, event {"event":"..."}, sleep {"ms":1000}. All steps in a batch run independently. Use another turn for dependent steps. Optional "retries" is an integer 0 to 10, default 0. Only enable retries on an explicit request. A batch with commands or agents may require owner approval. Never claim work completed without evidence.
 `
 
+type managerEvidence struct {
+	Kind          Kind            `json:"kind"`
+	Name          string          `json:"name"`
+	Value         json.RawMessage `json:"result"`
+	Manual        bool            `json:"owner_supplied,omitempty"`
+	NameTruncated bool            `json:"name_truncated,omitempty"`
+}
+
 // Bound the evidence in a manager prompt. The complete results remain
 // available in the step history, including when only a preview fits.
 func (r *Run) prompt() string {
-	type evidence struct {
-		Kind   Kind            `json:"kind"`
-		Name   string          `json:"name"`
-		Value  json.RawMessage `json:"result"`
-		Manual bool            `json:"owner_supplied,omitempty"`
-	}
-	var latest []evidence
+	var latest []managerEvidence
 	size := 0
+	all := make([]managerEvidence, 0, len(r.Steps))
+	latestBatch := make([]managerEvidence, 0, len(r.Steps))
+	seenBatch := false
 	for i := len(r.Steps) - 2; i >= 0; i-- {
 		s := &r.Steps[i]
 		if s.Kind == KindManager {
+			if !seenBatch {
+				seenBatch = true
+			}
 			if r.ManagerSessionID != "" {
 				break
 			}
 			continue
 		}
 		result := s.Result
+		fullItem := managerEvidence{s.Kind, s.Name, result, s.latest().Manual, false}
 		if len(result) > 16<<10 {
 			result, _ = json.Marshal(map[string]string{"preview": string(result[:16<<10]), "note": "Result truncated."})
 		}
-		size += len(result) + len(s.Name)
-		if size > 128<<10 {
-			break
+		item := managerEvidence{s.Kind, s.Name, result, s.latest().Manual, false}
+		all = append(all, fullItem)
+		if !seenBatch {
+			latestBatch = append(latestBatch, fullItem)
 		}
-		latest = append(latest, evidence{s.Kind, s.Name, result, s.latest().Manual})
+		size += len(result) + len(s.Name)
+		if size <= 128<<10 {
+			latest = append(latest, item)
+		}
 	}
 	data := map[string]any{"latest_results_newest_first": latest}
+	if len(latest) < len(all) || evidenceBudgetSize(latest) > 128<<10 {
+		// Preserve the old prompt exactly until its byte budget would hide a
+		// result from the latest batch. In the overflow case, reserve an equal
+		// preview share for every latest result before including older evidence.
+		perResult := 4
+		base := make([]managerEvidence, 0, len(latestBatch))
+		for _, item := range latestBatch {
+			item.Value = json.RawMessage(`null`)
+			base = append(base, item)
+		}
+		minimumPreview, _ := json.Marshal(map[string]string{"preview": "", "note": "Result truncated."})
+		if len(base) > 0 {
+			fitEvidenceNames(base, (128<<10)-(len(minimumPreview)-len(`null`))*len(base))
+		}
+		if len(latestBatch) > 0 && evidenceBudgetSize(base) <= 128<<10 {
+			perResult += ((128 << 10) - evidenceBudgetSize(base)) / len(latestBatch)
+			if perResult > 16<<10 {
+				perResult = 16 << 10
+			}
+		}
+		latest = latest[:0]
+		for i, item := range base {
+			preview, ok := boundedResult(latestBatch[i].Value, perResult)
+			if !ok {
+				preview = json.RawMessage(`null`)
+			}
+			item.Value = preview
+			latest = append(latest, item)
+		}
+		omittedEarlier := 0
+		if r.ManagerSessionID == "" {
+			older := all[len(latestBatch):]
+			included := 0
+			for _, item := range older {
+				base := append(append([]managerEvidence(nil), latest...), item)
+				base[len(base)-1].Value = json.RawMessage(`null`)
+				baseSize := evidenceBudgetSize(base)
+				if baseSize > 128<<10 {
+					break
+				}
+				limit := 4 + (128<<10 - baseSize)
+				if limit > 16<<10 {
+					limit = 16 << 10
+				}
+				preview, ok := boundedResult(item.Value, limit)
+				if !ok {
+					break
+				}
+				item.Value = preview
+				candidate := append(append([]managerEvidence(nil), latest...), item)
+				if evidenceBudgetSize(candidate) > 128<<10 {
+					break
+				}
+				latest = candidate
+				included++
+			}
+			omittedEarlier = len(older) - included
+		}
+		data["latest_results_newest_first"] = latest
+		if omittedEarlier > 0 {
+			data["omitted_earlier_results"] = omittedEarlier
+		}
+	}
 	if r.ManagerSessionID == "" {
 		data["goal"], data["constraints"] = r.Definition.Source, r.Definition.Constraints
 		data["workflow_memory"], data["input"] = r.Memory, r.Input
 	}
 	context, _ := json.Marshal(data)
 	return managerProtocol + string(context)
+}
+
+func evidenceBudgetSize(items []managerEvidence) int {
+	encoded, _ := json.Marshal(map[string]any{"latest_results_newest_first": items})
+	return len(encoded)
+}
+
+func fitEvidenceNames(items []managerEvidence, budget int) {
+	if evidenceBudgetSize(items) <= budget {
+		return
+	}
+	base := append([]managerEvidence(nil), items...)
+	for i := range base {
+		base[i].Name = ""
+		base[i].NameTruncated = true
+	}
+	baseSize := evidenceBudgetSize(base)
+	limit := 2
+	if len(items) > 0 && baseSize <= budget {
+		limit += (budget - baseSize) / len(items)
+	}
+	for i := range items {
+		items[i].Name, items[i].NameTruncated = boundedName(items[i].Name, limit)
+	}
+}
+
+func boundedName(name string, limit int) (string, bool) {
+	encoded, _ := json.Marshal(name)
+	if len(encoded) <= limit {
+		return name, false
+	}
+	const marker = "…"
+	best := ""
+	encoded, _ = json.Marshal(marker)
+	if len(encoded) <= limit {
+		best = marker
+	}
+	for end := 0; end < len(name); {
+		_, width := utf8.DecodeRuneInString(name[end:])
+		if width == 0 {
+			break
+		}
+		end += width
+		candidate := name[:end] + marker
+		encoded, _ := json.Marshal(candidate)
+		if len(encoded) > limit {
+			break
+		}
+		best = candidate
+	}
+	return best, true
+}
+
+func boundedResult(result json.RawMessage, limit int) (json.RawMessage, bool) {
+	if len(result) == 0 {
+		result = json.RawMessage(`null`)
+	}
+	encoded, err := json.Marshal(result)
+	if err == nil && len(encoded) <= limit {
+		return result, true
+	}
+	if limit < len(`{"preview":"","note":"Result truncated."}`) {
+		return nil, false
+	}
+	end := len(result)
+	if end > limit {
+		end = limit
+	}
+	for end > 0 {
+		for end > 0 && end < len(result) && !utf8.RuneStart(result[end]) {
+			end--
+		}
+		preview, err := json.Marshal(map[string]string{"preview": string(result[:end]), "note": "Result truncated."})
+		if err == nil && len(preview) <= limit {
+			return preview, true
+		}
+		if err == nil {
+			end -= len(preview) - limit
+		} else {
+			end--
+		}
+	}
+	return nil, false
 }
 
 // A controller may only propose steps. It cannot set the owner, credentials,

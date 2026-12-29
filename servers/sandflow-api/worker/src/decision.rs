@@ -22,6 +22,77 @@ pub(crate) struct Operation {
     pub parent: usize,
 }
 
+#[derive(Clone, Serialize)]
+struct ManagerEvidence {
+    kind: Kind,
+    name: String,
+    result: Json,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    owner_supplied: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    name_truncated: bool,
+}
+
+fn prompt_json_string(value: &Json) -> String {
+    value
+        .get()
+        .replace('&', "\\u0026")
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+
+pub(crate) fn prompt_json_size(value: &Json) -> usize {
+    prompt_json_string(value).len()
+}
+
+fn evidence_budget_size(items: &[ManagerEvidence]) -> usize {
+    prompt_json_size(&encode(json!({"latest_results_newest_first": items})))
+}
+
+fn bounded_name(name: &str, limit: usize) -> (String, bool) {
+    if prompt_json_size(&encode(name)) <= limit {
+        return (name.into(), false);
+    }
+    let marker = "…";
+    let mut best = if prompt_json_size(&encode(marker)) <= limit {
+        marker.to_owned()
+    } else {
+        String::new()
+    };
+    for (end, ch) in name.char_indices() {
+        let candidate = format!("{}{}", &name[..end + ch.len_utf8()], marker);
+        if prompt_json_size(&encode(&candidate)) > limit {
+            break;
+        }
+        best = candidate;
+    }
+    (best, true)
+}
+
+fn fit_evidence_names(items: &mut [ManagerEvidence], budget: usize) {
+    if evidence_budget_size(items) <= budget {
+        return;
+    }
+    let mut base = items.to_vec();
+    for item in &mut base {
+        item.name.clear();
+        item.name_truncated = true;
+    }
+    let base_size = evidence_budget_size(&base);
+    let limit = if !items.is_empty() && base_size <= budget {
+        2 + (budget - base_size) / items.len()
+    } else {
+        2
+    };
+    for item in items {
+        let (name, truncated) = bounded_name(&item.name, limit);
+        item.name = name;
+        item.name_truncated = truncated;
+    }
+}
+
 fn text(s: &str) -> bool {
     !s.trim().is_empty() && !s.contains('\0')
 }
@@ -213,45 +284,115 @@ impl Run {
     }
 
     pub fn prompt(&self) -> String {
-        #[derive(Serialize)]
-        struct Evidence<'a> {
-            kind: Kind,
-            name: &'a str,
-            result: Json,
-            #[serde(skip_serializing_if = "std::ops::Not::not")]
-            owner_supplied: bool,
-        }
         let mut latest = vec![];
         let mut size = 0;
+        let mut all = vec![];
+        let mut latest_batch = vec![];
+        let mut seen_batch = false;
         for s in self.steps.iter().rev().skip(1) {
             if s.kind == Kind::Manager {
+                seen_batch = true;
                 if !self.manager_session_id.is_empty() {
                     break;
                 }
                 continue;
             }
-            let mut result = s.result.clone().unwrap_or_else(|| encode(()));
-            if result.get().len() > 16384 {
-                result = encode(
-                    json!({"preview":String::from_utf8_lossy(&result.get().as_bytes()[..16384]),"note":"Result truncated."}),
-                );
-            }
-            size += result.get().len() + s.name.len();
-            if size > 128 << 10 {
-                break;
-            }
-            latest.push(Evidence {
+            let result = s.result.clone().unwrap_or_else(|| encode(()));
+            let full_item = ManagerEvidence {
                 kind: s.kind,
-                name: &s.name,
-                result,
+                name: s.name.clone(),
+                result: result.clone(),
                 owner_supplied: s.latest().manual,
-            });
+                name_truncated: false,
+            };
+            let mut legacy_result = result.clone();
+            if legacy_result.get().len() > 16384 {
+                legacy_result = encode(json!({
+                    "preview": String::from_utf8_lossy(&legacy_result.get().as_bytes()[..16384]),
+                    "note": "Result truncated."
+                }));
+            }
+            let item = ManagerEvidence {
+                kind: s.kind,
+                name: s.name.clone(),
+                result: legacy_result.clone(),
+                owner_supplied: s.latest().manual,
+                name_truncated: false,
+            };
+            all.push(full_item.clone());
+            if !seen_batch {
+                latest_batch.push(full_item);
+            }
+            size += legacy_result.get().len() + s.name.len();
+            if size <= 128 << 10 {
+                latest.push(item);
+            }
         }
         let mut data = std::collections::BTreeMap::new();
-        data.insert(
-            "latest_results_newest_first",
-            encode((!latest.is_empty()).then_some(latest)),
-        );
+        if latest.len() < all.len() || evidence_budget_size(&latest) > 128 << 10 {
+            let mut base = latest_batch.clone();
+            for item in &mut base {
+                item.result = encode(());
+            }
+            let minimum_preview = prompt_json_size(&encode(json!({
+                "preview": "",
+                "note": "Result truncated."
+            })));
+            if !base.is_empty() {
+                let name_budget = (128 << 10) - (minimum_preview - 4) * base.len();
+                fit_evidence_names(&mut base, name_budget);
+            }
+            let base_size = evidence_budget_size(&base);
+            let mut per_result = 4usize;
+            if !latest_batch.is_empty() && base_size <= 128 << 10 {
+                per_result += ((128 << 10) - base_size) / latest_batch.len();
+            }
+            per_result = per_result.min(16 << 10);
+            latest.clear();
+            for (mut item, original) in base.into_iter().zip(latest_batch.iter()) {
+                item.result =
+                    bounded_result(&original.result, per_result).unwrap_or_else(|| encode(()));
+                latest.push(item);
+            }
+            let mut omitted_earlier = 0;
+            if self.manager_session_id.is_empty() {
+                let older = &all[latest_batch.len()..];
+                let mut included = 0;
+                for mut item in older.iter().cloned() {
+                    let result = item.result.clone();
+                    let mut base = latest.clone();
+                    item.result = encode(());
+                    item.name_truncated = false;
+                    base.push(item.clone());
+                    let base_size = evidence_budget_size(&base);
+                    if base_size > 128 << 10 {
+                        break;
+                    }
+                    let limit = (4 + (128 << 10) - base_size).min(16 << 10);
+                    let Some(result) = bounded_result(&result, limit) else {
+                        break;
+                    };
+                    item.result = result;
+                    let mut candidate = latest.clone();
+                    candidate.push(item);
+                    if evidence_budget_size(&candidate) > 128 << 10 {
+                        break;
+                    }
+                    latest = candidate;
+                    included += 1;
+                }
+                omitted_earlier = older.len() - included;
+            }
+            data.insert("latest_results_newest_first", encode(latest));
+            if omitted_earlier > 0 {
+                data.insert("omitted_earlier_results", encode(omitted_earlier));
+            }
+        } else {
+            data.insert(
+                "latest_results_newest_first",
+                encode((!latest.is_empty()).then_some(latest)),
+            );
+        }
         if self.manager_session_id.is_empty() {
             data.insert("goal", encode(&self.definition.source));
             data.insert("constraints", encode(&self.definition.constraints));
@@ -259,13 +400,37 @@ impl Run {
             data.insert("input", self.input.clone());
         }
         // SandCrew matches prompts byte for byte, including Go HTML escaping.
-        let context = encode(data)
-            .get()
-            .replace('&', "\\u0026")
-            .replace('<', "\\u003c")
-            .replace('>', "\\u003e")
-            .replace('\u{2028}', "\\u2028")
-            .replace('\u{2029}', "\\u2029");
+        let context = prompt_json_string(&encode(data));
         format!("{}{context}", include_str!("manager.txt"))
     }
+}
+
+fn bounded_result(result: &Json, limit: usize) -> Option<Json> {
+    if prompt_json_size(result) <= limit {
+        return Some(result.clone());
+    }
+    if limit
+        < encode(json!({"preview":"","note":"Result truncated."}))
+            .get()
+            .len()
+    {
+        return None;
+    }
+    let raw = result.get();
+    let mut end = raw.len().min(limit);
+    while end > 0 {
+        while !raw.is_char_boundary(end) {
+            end -= 1;
+        }
+        let preview = encode(json!({
+            "preview": &raw[..end],
+            "note": "Result truncated."
+        }));
+        let size = prompt_json_size(&preview);
+        if size <= limit {
+            return Some(preview);
+        }
+        end = end.saturating_sub(size - limit).saturating_sub(1);
+    }
+    None
 }
