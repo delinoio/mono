@@ -191,3 +191,18 @@ test("review quota cannot authorize a repair or keep auto-merge enabled", () => 
   assert.equal(result.disableAutoMerge, true);
   assert.equal(single({ codex: "failed" }).verdict, "repair");
 });
+
+test("quota waits survive partial checks and defer dependent repairs", () => {
+  for (const ci of ["failed", "passed"]) {
+    const [lower, upper] = stack(
+      { codex: "quota", ci, codspeed: "unknown", autoMergeEnabled: true },
+      { independent: "failed" },
+    );
+    assert.equal(lower.verdict, "wait");
+    assert.deepEqual(lower.reasons, ["quota", "codspeed"]);
+    assert.equal(lower.disableAutoMerge, true);
+    assert.equal(upper.verdict, "repair_deferred");
+  }
+  assert.equal(single({ codex: "quota", head: "bad" }).verdict, "error");
+  assert.equal(single({ codex: "quota", baseBranch: "other" }).verdict, "hold");
+});
