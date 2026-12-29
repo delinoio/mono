@@ -923,6 +923,10 @@ test("CI workflow runs each Rust check in its own job", () => {
     assert.match(job, /Swatinem\/rust-cache@[0-9a-f]{40}/);
     assert.match(job, /CEF_PATH=\$HOME\/\.cache\/cef/);
     assert.match(job, /^ {10}cache-directories: ~\/\.cache\/cef$/m);
+    assert.match(
+      job,
+      /^ {10}save-if: \$\{\{ github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' \}\}$/mu,
+    );
   }
   // The repeated Rust tests restore the cache of the test job and never save.
   const flakyJob = jobs.get("flaky-test");
