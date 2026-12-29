@@ -52,11 +52,11 @@ func procState(t *testing.T, pid int) byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, _, _, ok := parseProcStat(data)
+	stat, ok := parseProcStat(data)
 	if !ok {
 		t.Fatalf("unparsable /proc stat %q", data)
 	}
-	return state
+	return stat.state
 }
 
 func TestLinuxObserveKeepsTheLeaderAndMatchesTheReapedStatus(t *testing.T) {
@@ -214,7 +214,7 @@ func aliveIn(pid int, state byte, pgrp int) procEntry {
 // startedIn is aliveIn for a process that started at the given time. Two
 // entries with one PID and different start times are different processes.
 func startedIn(pid int, state byte, pgrp int, start uint64) procEntry {
-	return procEntry{pgid: pgrp, stat: statRecord(pid, state, pgrp, start)}
+	return procEntry{pgid: pgrp, stat: statRecord(pid, state, pgrp, 1, start)}
 }
 
 // ended is a process that ends before the read of its group.
@@ -273,9 +273,9 @@ func (p *scriptedProc) scans() int {
 
 // statRecord builds a /proc stat record of a process in process group pgrp,
 // up to the start time (field 22).
-func statRecord(pid int, state byte, pgrp int, start uint64) string {
+func statRecord(pid int, state byte, pgrp, threads int, start uint64) string {
 	return strconv.Itoa(pid) + " (tool) " + string(state) + " 1 " + strconv.Itoa(pgrp) +
-		strings.Repeat(" 0", 16) + " " + strconv.FormatUint(start, 10)
+		strings.Repeat(" 0", 14) + " " + strconv.Itoa(threads) + " 0 " + strconv.FormatUint(start, 10)
 }
 
 const fakeLeader = 4000
@@ -385,6 +385,19 @@ func TestLinuxOthersAliveEmptyAndZombieOnlyGroupsFinishQuickly(t *testing.T) {
 				t.Fatalf("scans = %d, want %d", got, tc.scans)
 			}
 		})
+	}
+}
+
+func TestLinuxOthersAliveCountsWorkersAfterTheMainThreadExits(t *testing.T) {
+	t.Parallel()
+	const pid = 4100
+	proc := &scriptedProc{passes: func(int) map[string]procEntry {
+		return table(map[int]procEntry{
+			pid: {pgid: fakeLeader, stat: statRecord(pid, 'Z', fakeLeader, 2, 100)},
+		})
+	}}
+	if !fakeBackendOf(proc).othersAlive() {
+		t.Fatal("othersAlive() = false while the zombie main thread still has a worker")
 	}
 }
 
@@ -517,13 +530,14 @@ func TestLinuxOthersAliveReadsAReusedProcessIDAgain(t *testing.T) {
 	}
 }
 
-func TestLinuxParseProcStatReadsTheStartTime(t *testing.T) {
+func TestLinuxParseProcStatReadsTheThreadCountAndStartTime(t *testing.T) {
 	t.Parallel()
 	// The command name holds spaces and parentheses.
-	record := "4100 (a) b (c) S 1 4000 4000 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 987654 2654208 160 0"
-	state, pgrp, start, ok := parseProcStat([]byte(record))
-	if !ok || state != 'S' || pgrp != 4000 || start != 987654 {
-		t.Fatalf("parseProcStat() = %q, %d, %d, %t", state, pgrp, start, ok)
+	record := "4100 (a) b (c) S 1 4000 4000 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 3 0 987654 2654208 160 0"
+	stat, ok := parseProcStat([]byte(record))
+	want := procStat{state: 'S', pgrp: 4000, threads: 3, start: 987654}
+	if !ok || stat != want {
+		t.Fatalf("parseProcStat() = %+v, %t, want %+v", stat, ok, want)
 	}
 }
 
