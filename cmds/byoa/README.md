@@ -30,6 +30,8 @@ byoa run --agent claude-code "Explain this repository"
 
 `byoa run` and `byoa serve` hide persistent Codex approval options by default. `--allow-codex-persistent-rules` lets a user select an option that permanently approves a command prefix across Codex sessions and projects, including commands with extra arguments.
 
+Applications that start `byoa serve` can pass `--deny-codex-persistent-rules` to require a compatible executable and keep these options off. An older executable exits before serving requests.
+
 `byoa run` prints the session ID. Continue the conversation with `--session <ID>` in the same directory.
 
 ## Use it in an application

@@ -56,7 +56,7 @@ npm install @delino/byoa-tauri @delino/byoa-react
 
 **警告：** 允许使用的目录并不是沙箱。它仅限制可以在哪些位置启动运行。智能体可以访问用户有权访问的所有文件。
 
-如需使用 `allow_codex_persistent_rules()`，请随应用发布支持 `--allow-codex-persistent-rules` 的 `byoa` 版本。
+请为所有 Tauri 连接随应用发布支持 Codex 永久规则策略的 `byoa` 版本。插件默认传递 `--deny-codex-persistent-rules`。调用 `allow_codex_persistent_rules()` 后，插件会传递 `--allow-codex-persistent-rules`。旧版可执行文件会在处理请求前退出。
 
 ### 让用户选择目录
 

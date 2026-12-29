@@ -13,6 +13,7 @@ byoa serve --stdio --allow-dir /home/user/project
 - `--allow-dir` allows runs in a directory and its subdirectories. The path must be absolute, and the directory must exist. Repeat the flag for more directories. Without it, no run can start.
 - `--allow-auto-approve` allows runs with automatic approval.
 - `--allow-codex-persistent-rules` lets users approve command prefixes permanently for all Codex sessions and projects, including commands with extra arguments. The flag is off by default.
+- `--deny-codex-persistent-rules` keeps persistent Codex approvals off and requires a compatible executable. Use it to reject older executables before they serve requests.
 - `--agent-path <agent>=<path>` selects the executable of an agent.
 
 These arguments are the policy. No message can change them. Never let untrusted code select them.

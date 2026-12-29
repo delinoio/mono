@@ -13,6 +13,7 @@ byoa serve --stdio --allow-dir /home/user/project
 - `--allow-dir` erlaubt Ausführungen in einem Verzeichnis und seinen Unterverzeichnissen. Der Pfad muss absolut sein und das Verzeichnis muss existieren. Geben Sie das Flag für weitere Verzeichnisse mehrfach an. Ohne dieses Flag kann keine Ausführung starten.
 - `--allow-auto-approve` erlaubt Ausführungen mit automatischer Genehmigung.
 - `--allow-codex-persistent-rules` erlaubt es Benutzern, Befehlspräfixe für alle Codex-Sitzungen und -Projekte dauerhaft zu genehmigen. Das gilt auch für Befehle mit zusätzlichen Argumenten. Diese Option ist standardmäßig deaktiviert.
+- `--deny-codex-persistent-rules` lässt dauerhafte Codex-Genehmigungen deaktiviert und setzt eine kompatible ausführbare Datei voraus. Verwenden Sie diese Option, damit ältere ausführbare Dateien vor der Verarbeitung von Anfragen beendet werden.
 - `--agent-path <agent>=<path>` legt die ausführbare Datei eines Agenten fest.
 
 Diese Argumente legen die Richtlinie fest. Keine Nachricht kann sie ändern. Lassen Sie diese Argumente niemals von nicht vertrauenswürdigem Code festlegen.

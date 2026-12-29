@@ -89,6 +89,9 @@ Ofrece el [protocolo](/es/guide/byoa/protocol) a una aplicación a través de st
 | `--allow-dir <directory>`        | Ninguno. No se puede iniciar ninguna ejecución. | Permite ejecuciones en este directorio y sus subdirectorios. La ruta debe ser absoluta. Repita la opción para indicar más directorios. |
 | `--allow-auto-approve`           | Desactivada                                     | Permite ejecuciones en las que el agente actúa sin pedir permiso.                                                                      |
 | `--allow-codex-persistent-rules` | Desactivada                                     | Permite a los usuarios autorizar prefijos de comandos de Codex de forma permanente.                                                    |
+| `--deny-codex-persistent-rules`  | Desactivada                                     | Mantiene desactivadas las autorizaciones permanentes de Codex y exige un ejecutable compatible con la opción.                          |
+
+Un ejecutable anterior rechaza cualquiera de las dos opciones antes de atender solicitudes. Al configurar la política de la aplicación, elija una de las dos opciones. Si pasa ambas, el comando devuelve un error de uso.
 
 ## byoa version
 

@@ -92,6 +92,17 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
+func TestServeRequiresAnUnambiguousPersistentCodexRulesPolicy(t *testing.T) {
+	const deny = "--deny-codex-persistent-rules"
+	if code, _, stderr := runApp(t, "", "serve", "--stdio", deny); code != exitOK {
+		t.Fatalf("explicit deny: code %d, stderr %q", code, stderr)
+	}
+	code, stdout, stderr := runApp(t, "", "serve", "--stdio", deny, "--allow-codex-persistent-rules")
+	if code != exitUsage || stdout != "" || !strings.Contains(stderr, "cannot be used together") {
+		t.Fatalf("conflicting policy: code %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
 func TestUnknownAgentIsAUsageError(t *testing.T) {
 	for _, arguments := range [][]string{
 		{"run", "--agent", "bogus", "prompt"}, {"login", "bogus"}, {"logout", "bogus"},

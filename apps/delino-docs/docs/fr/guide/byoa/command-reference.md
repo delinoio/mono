@@ -89,6 +89,9 @@ Met le [protocole](/fr/guide/byoa/protocol) à la disposition d’une applicatio
 | `--allow-dir <directory>`        | Aucune. Aucune exécution ne peut démarrer. | Autorise les exécutions dans ce répertoire et ses sous-répertoires. Le chemin doit être absolu. Répétez l’option pour ajouter d’autres répertoires. |
 | `--allow-auto-approve`           | Désactivée                                 | Autorise les exécutions sans demande d’autorisation.                                                                                                |
 | `--allow-codex-persistent-rules` | Désactivée                                 | Permet aux utilisateurs d’autoriser définitivement des préfixes de commandes Codex.                                                                 |
+| `--deny-codex-persistent-rules`  | Désactivée                                 | Maintient les autorisations permanentes de Codex désactivées et exige un exécutable qui prend en charge cette option.                               |
+
+Un ancien exécutable rejette chacune des deux options avant de traiter des requêtes. Lorsque vous définissez la politique de l’application hôte, choisissez une seule option. Si vous indiquez les deux, la commande renvoie une erreur d’utilisation.
 
 ## byoa version
 

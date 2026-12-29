@@ -56,7 +56,7 @@ npm install @delino/byoa-tauri @delino/byoa-react
 
 **警告:** 許可されたディレクトリはサンドボックスではありません。制限されるのは実行を開始できる場所だけです。エージェントは、ユーザーがアクセスできるすべてのファイルにアクセスできます。
 
-`allow_codex_persistent_rules()` を使うには、`--allow-codex-persistent-rules` に対応する `byoa` のリリースを同梱してください。
+すべての Tauri 接続で、Codex の永続ルールのポリシーに対応する `byoa` のリリースを同梱してください。プラグインは既定で `--deny-codex-persistent-rules` を渡します。`allow_codex_persistent_rules()` を呼び出すと `--allow-codex-persistent-rules` を渡します。古い実行ファイルはリクエストを処理する前に終了します。
 
 ### ユーザーにディレクトリを選択させる
 

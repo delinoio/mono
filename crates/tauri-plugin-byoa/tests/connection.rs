@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-use tauri_plugin_byoa::{CloseReason, Connections, Event, NotConnected, Owner, Policy};
+use tauri_plugin_byoa::{Agent, CloseReason, Connections, Event, NotConnected, Owner, Policy};
 use tracing::{
     Metadata, Subscriber,
     field::{Field, Visit},
@@ -34,11 +34,24 @@ fn main() {
     separates_owners();
     does_not_start_for_an_ended_webview();
     reports_a_missing_command();
+    closes_before_a_legacy_command_can_serve();
     forwards_the_log_past_invalid_utf8();
-    println!("test result: ok. 6 passed");
+    println!("test result: ok. 7 passed");
 }
 
 fn fake_byoa(arguments: &[String]) -> ! {
+    // The legacy fixture recognizes the old flags and exits on a new one,
+    // as byoa did before it could enforce the Codex rule policy.
+    if arguments.iter().any(|arg| arg == "codex=legacy-byoa")
+        && arguments.iter().any(|arg| {
+            matches!(
+                arg.as_str(),
+                "--allow-codex-persistent-rules" | "--deny-codex-persistent-rules"
+            )
+        })
+    {
+        process::exit(2);
+    }
     let mut stdout = io::stdout();
     writeln!(stdout, "{}", arguments.join(" ")).unwrap();
     for line in io::stdin().lock().lines() {
@@ -75,7 +88,10 @@ fn connect(connections: &Connections, webview: &str) -> (u32, Receiver<Event>) {
             let _ = sender.send(event);
         })
         .unwrap();
-    assert_eq!(next(&receiver), line("serve --stdio"));
+    assert_eq!(
+        next(&receiver),
+        line("serve --stdio --deny-codex-persistent-rules")
+    );
     (id, receiver)
 }
 
@@ -167,6 +183,32 @@ fn reports_a_missing_command() {
     let policy = Policy::new().command_path(PathBuf::from("/missing/byoa"));
     let result = Connections::default().connect(owner("main"), || policy, |_| {});
     assert_eq!(result, Err(CloseReason::CommandNotFound));
+}
+
+fn closes_before_a_legacy_command_can_serve() {
+    let connections = Connections::default();
+    for policy in [
+        policy().agent_path(Agent::Codex, "legacy-byoa"),
+        policy()
+            .agent_path(Agent::Codex, "legacy-byoa")
+            .allow_codex_persistent_rules(),
+    ] {
+        let (sender, events) = mpsc::channel();
+        let id = connections
+            .connect(
+                owner("main"),
+                || policy,
+                move |event| {
+                    let _ = sender.send(event);
+                },
+            )
+            .unwrap();
+        assert_eq!(next(&events), closed(CloseReason::UnexpectedExit));
+        assert_eq!(
+            connections.send("main", id, "late".into()),
+            Err(NotConnected)
+        );
+    }
 }
 
 /// Sends the message of each `tracing` event to a channel.

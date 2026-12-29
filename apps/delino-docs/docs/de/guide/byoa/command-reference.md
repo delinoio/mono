@@ -89,6 +89,9 @@ Stellt einer Anwendung das [Protokoll](/de/guide/byoa/protocol) über stdin und 
 | `--allow-dir <directory>`        | Keiner. Es kann keine Ausführung starten. | Erlaubt Ausführungen in diesem Verzeichnis und seinen Unterverzeichnissen. Der Pfad muss absolut sein. Wiederholen Sie die Option für weitere Verzeichnisse. |
 | `--allow-auto-approve`           | Aus                                       | Erlaubt Ausführungen, bei denen der Agent ohne Rückfrage handelt.                                                                                            |
 | `--allow-codex-persistent-rules` | Deaktiviert                               | Erlaubt es Benutzern, Codex-Befehlspräfixe dauerhaft zu genehmigen.                                                                                          |
+| `--deny-codex-persistent-rules`  | Deaktiviert                               | Lässt dauerhafte Codex-Genehmigungen deaktiviert und setzt eine ausführbare Datei voraus, die diese Option unterstützt.                                      |
+
+Eine ältere ausführbare Datei weist beide Optionen jeweils vor der Verarbeitung von Anfragen zurück. Wählen Sie eine der beiden Optionen, wenn Sie die Richtlinie der Hostanwendung festlegen. Wenn Sie beide angeben, meldet der Befehl einen Bedienungsfehler.
 
 ## byoa version
 

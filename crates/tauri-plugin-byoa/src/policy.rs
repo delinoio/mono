@@ -86,16 +86,22 @@ impl Policy {
     }
 
     pub(crate) fn arguments(&self) -> Vec<OsString> {
-        let mut arguments: Vec<OsString> = vec!["serve".into(), "--stdio".into()];
+        // Legacy executables reject either flag before serving a request.
+        // Keep the deny flag even though compatible executables deny by
+        // default.
+        let codex_rules = if self.codex_persistent_rules {
+            "--allow-codex-persistent-rules"
+        } else {
+            "--deny-codex-persistent-rules"
+        };
+        let mut arguments: Vec<OsString> =
+            vec!["serve".into(), "--stdio".into(), codex_rules.into()];
         for directory in &self.directories {
             arguments.push("--allow-dir".into());
             arguments.push(directory.into());
         }
         if self.auto_approve {
             arguments.push("--allow-auto-approve".into());
-        }
-        if self.codex_persistent_rules {
-            arguments.push("--allow-codex-persistent-rules".into());
         }
         for (agent, path) in &self.agents {
             let mut value = OsString::from(agent.name());
@@ -114,7 +120,10 @@ mod tests {
 
     #[test]
     fn arguments_hold_the_policy() {
-        assert_eq!(Policy::new().arguments(), ["serve", "--stdio"]);
+        assert_eq!(
+            Policy::new().arguments(),
+            ["serve", "--stdio", "--deny-codex-persistent-rules"]
+        );
         let policy = Policy::new()
             .allow_directory("/work")
             .allow_directory("/other dir")
@@ -125,6 +134,7 @@ mod tests {
             [
                 "serve",
                 "--stdio",
+                "--deny-codex-persistent-rules",
                 "--allow-dir",
                 "/work",
                 "--allow-dir",

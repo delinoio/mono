@@ -56,7 +56,7 @@ npm install @delino/byoa-tauri @delino/byoa-react
 
 **Warnung:** Ein zugelassenes Verzeichnis ist keine Sandbox. Es schränkt nur ein, wo eine Ausführung starten kann. Der Agent kann auf alle Dateien zugreifen, auf die der Benutzer Zugriff hat.
 
-Wenn Sie `allow_codex_persistent_rules()` verwenden, liefern Sie eine Version von `byoa` mit, die `--allow-codex-persistent-rules` unterstützt.
+Liefern Sie für jede Tauri-Verbindung eine Version von `byoa` mit, die die Richtlinie für dauerhafte Codex-Regeln unterstützt. Das Plugin übergibt standardmäßig `--deny-codex-persistent-rules`. Wenn Sie `allow_codex_persistent_rules()` aufrufen, übergibt es `--allow-codex-persistent-rules`. Eine ältere ausführbare Datei wird beendet, bevor sie Anfragen verarbeitet.
 
 ### Den Benutzer das Verzeichnis auswählen lassen
 

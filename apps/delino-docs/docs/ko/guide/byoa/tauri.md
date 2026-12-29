@@ -56,7 +56,7 @@ npm install @delino/byoa-tauri @delino/byoa-react
 
 **경고:** 허용된 디렉터리는 샌드박스가 아닙니다. 실행을 시작할 수 있는 위치만 제한합니다. 에이전트는 사용자가 접근할 수 있는 모든 파일에 접근할 수 있습니다.
 
-`allow_codex_persistent_rules()`를 사용하려면 `--allow-codex-persistent-rules`를 지원하는 `byoa` 릴리스를 함께 배포하세요.
+모든 Tauri 연결에서 Codex 영구 규칙 정책을 지원하는 `byoa` 릴리스를 함께 배포하세요. 플러그인은 기본적으로 `--deny-codex-persistent-rules`를 전달하고, `allow_codex_persistent_rules()`를 호출하면 `--allow-codex-persistent-rules`를 전달합니다. 이전 실행 파일은 요청을 처리하기 전에 종료됩니다.
 
 ### 사용자가 디렉터리를 선택하도록 설정
 

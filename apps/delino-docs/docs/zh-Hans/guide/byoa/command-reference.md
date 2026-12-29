@@ -89,6 +89,9 @@ byoa serve --stdio [flags]
 | `--allow-dir <directory>`        | 无。无法启动任何运行。 | 允许在此目录及其子目录中运行。路径必须是绝对路径。可重复使用此选项指定多个目录。 |
 | `--allow-auto-approve`           | 关闭                   | 允许启动无需询问即可执行操作的运行。                                             |
 | `--allow-codex-persistent-rules` | 关闭                   | 允许用户永久批准 Codex 命令前缀。                                                |
+| `--deny-codex-persistent-rules`  | 关闭                   | 保持 Codex 永久批准关闭，并要求可执行文件支持此标志。                            |
+
+旧版可执行文件会在处理请求前拒绝任一标志。设置宿主策略时，请选择这两个标志之一。同时传递两个标志会导致用法错误。
 
 ## byoa version
 

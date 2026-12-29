@@ -187,6 +187,7 @@ func (a *app) serve(ctx context.Context, arguments []string) error {
 	set.Var(&allowed, "allow-dir", "permit runs in this `directory` and its subdirectories; can be repeated")
 	autoApprove := set.Bool("allow-auto-approve", false, "permit runs that act without asking")
 	persistentRules := set.Bool("allow-codex-persistent-rules", false, "offer approvals that save rules for all Codex sessions and projects")
+	denyPersistentRules := set.Bool("deny-codex-persistent-rules", false, "require support for blocking persistent Codex approvals and keep them disabled")
 	a.logLevel = slog.LevelInfo
 	// The help shows the default of this command, not the one of the others.
 	set.Lookup("log-level").DefValue = a.logLevel.String()
@@ -196,6 +197,9 @@ func (a *app) serve(ctx context.Context, arguments []string) error {
 	}
 	if len(positional) > 0 || !*stdio {
 		return a.usageError(set, "serve needs --stdio and takes no argument")
+	}
+	if *persistentRules && *denyPersistentRules {
+		return a.usageError(set, "--allow-codex-persistent-rules and --deny-codex-persistent-rules cannot be used together")
 	}
 	policy, err := serve.NewPolicy(allowed, *autoApprove)
 	if err != nil {

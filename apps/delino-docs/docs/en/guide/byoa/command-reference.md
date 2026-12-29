@@ -89,6 +89,9 @@ Serves the [protocol](/guide/byoa/protocol) to an application on stdin and stdou
 | `--allow-dir <directory>`        | None. No run can start. | Allows runs in this directory and its subdirectories. The path must be absolute. Repeat the flag for more directories. |
 | `--allow-auto-approve`           | Off                     | Allows runs that act without asking.                                                                                   |
 | `--allow-codex-persistent-rules` | Off                     | Lets users approve Codex command prefixes permanently.                                                                 |
+| `--deny-codex-persistent-rules`  | Off                     | Keeps persistent Codex approvals off and requires an executable that supports the flag.                                |
+
+An older executable rejects either flag before serving requests. Choose one of the two flags when setting the host policy. Passing both produces a usage error.
 
 ## byoa version
 

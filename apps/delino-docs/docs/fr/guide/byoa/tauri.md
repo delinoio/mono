@@ -56,7 +56,7 @@ npm install @delino/byoa-tauri @delino/byoa-react
 
 **Avertissement :** Un répertoire autorisé n’est pas un bac à sable. Il limite uniquement les emplacements où une exécution peut démarrer. L’agent peut accéder à tous les fichiers auxquels l’utilisateur a accès.
 
-Pour utiliser `allow_codex_persistent_rules()`, distribuez une version de `byoa` qui prend en charge `--allow-codex-persistent-rules`.
+Distribuez une version de `byoa` qui prend en charge la politique des règles permanentes de Codex pour chaque connexion Tauri. Le plugin transmet `--deny-codex-persistent-rules` par défaut. Lorsque vous appelez `allow_codex_persistent_rules()`, il transmet `--allow-codex-persistent-rules`. Un ancien exécutable s’arrête avant de traiter les requêtes.
 
 ### Laisser l’utilisateur sélectionner le répertoire
 

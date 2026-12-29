@@ -26,6 +26,7 @@ test("BYOA docs show the current protocol version and execute directory warning"
 
 test("BYOA docs show how to opt in to persistent Codex rules on the host", async () => {
   const flag = "`--allow-codex-persistent-rules`";
+  const denyFlag = "`--deny-codex-persistent-rules`";
   for (const language of languages) {
     const guide = new URL(`./docs/${language}/guide/byoa/`, import.meta.url);
     const commands = await readFile(
@@ -40,13 +41,23 @@ test("BYOA docs show how to opt in to persistent Codex rules on the host", async
         ?.split("\n")
         .find((line) => line.startsWith(`| ${flag}`));
       assert.ok(flagRow, `${language} byoa ${command} flag`);
+      if (command === "serve") {
+        assert.ok(
+          section?.split("\n").some((line) => line.startsWith(`| ${denyFlag}`)),
+          `${language} byoa serve compatibility flag`,
+        );
+      }
     }
     const protocol = await readFile(new URL("protocol.md", guide), "utf8");
-    assert.ok(protocol.includes(flag), `${language} protocol host policy`);
+    assert.ok(
+      protocol.includes(flag) && protocol.includes(denyFlag),
+      `${language} protocol host policy`,
+    );
     const tauri = await readFile(new URL("tauri.md", guide), "utf8");
     assert.ok(
       tauri.includes("`allow_codex_persistent_rules()`") &&
-        tauri.includes(flag),
+        tauri.includes(flag) &&
+        tauri.includes(denyFlag),
       `${language} Tauri policy and command flag`,
     );
   }

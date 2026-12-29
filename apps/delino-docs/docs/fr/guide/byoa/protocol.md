@@ -13,6 +13,7 @@ byoa serve --stdio --allow-dir /home/user/project
 - `--allow-dir` autorise les exécutions dans un répertoire et ses sous-répertoires. Le chemin doit être absolu et le répertoire doit exister. Répétez l’option pour autoriser d’autres répertoires. Sans cette option, aucune exécution ne peut démarrer.
 - `--allow-auto-approve` autorise les exécutions avec approbation automatique.
 - `--allow-codex-persistent-rules` permet aux utilisateurs d’autoriser définitivement des préfixes de commandes pour toutes les sessions et tous les projets Codex, y compris les commandes avec des arguments supplémentaires. Cette option est désactivée par défaut.
+- `--deny-codex-persistent-rules` maintient les autorisations permanentes de Codex désactivées et exige un exécutable compatible. Utilisez cette option pour qu’un ancien exécutable s’arrête avant de traiter les requêtes.
 - `--agent-path <agent>=<path>` sélectionne l’exécutable d’un agent.
 
 Ces arguments définissent la politique. Aucun message ne peut les modifier. Ne laissez jamais du code non fiable les choisir.

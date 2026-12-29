@@ -56,7 +56,7 @@ npm install @delino/byoa-tauri @delino/byoa-react
 
 **Advertencia:** Un directorio permitido no es un sandbox. Solo limita dónde puede iniciarse una ejecución. El agente puede acceder a todos los archivos a los que tenga acceso el usuario.
 
-Para usar `allow_codex_persistent_rules()`, distribuya una versión de `byoa` compatible con `--allow-codex-persistent-rules`.
+Distribuya una versión de `byoa` compatible con la política de reglas permanentes de Codex para todas las conexiones Tauri. El complemento pasa `--deny-codex-persistent-rules` de forma predeterminada. Tras llamar a `allow_codex_persistent_rules()`, pasa `--allow-codex-persistent-rules`. Un ejecutable anterior termina antes de atender solicitudes.
 
 ### Permitir que el usuario seleccione el directorio
 
