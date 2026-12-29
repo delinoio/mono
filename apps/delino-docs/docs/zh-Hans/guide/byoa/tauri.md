@@ -27,12 +27,12 @@ Rust 插件 `tauri-plugin-byoa` 为窗口启动 `byoa` 命令，并在该命令�
 tauri = "=3.0.0-alpha.7"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.2.5" }
+tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.2.6" }
 ```
 
 - 首次构建会下载完整的 `delinoio/mono` 仓库，但 Cargo 只编译该插件及其依赖项。
 - `Cargo.lock` 会记录确切的提交。请将此文件提交到版本库。
-- 如需使用提交而非标签，请将 `tag` 替换为 `rev = "d0e27b22ae1bf41aaf4fff47a8b324acea88f1df"`。这是 `byoa@0.2.5` 对应的提交。
+- 如需使用提交而非标签，请将 `tag` 替换为 `rev = "768da4eb3ddd978bdd4bb7fbdc9cc5e330fa6ddd"`。这是 `byoa@0.2.6` 对应的提交。
 - 该 crate 的版本为 `0.0.0`。您使用的发行版由标签标明。
 
 为 Web 内容安装 npm 包：

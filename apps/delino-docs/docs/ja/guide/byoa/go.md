@@ -13,10 +13,10 @@ Go プログラムからは、`byoa` コマンドを使わずにエージェン�
 
 ## インストール
 
-このモジュールには Go で使用できるバージョンタグがありません。リリースのコミットを使用してください。以下は `byoa@0.2.5` のコミットです。
+このモジュールには Go で使用できるバージョンタグがありません。リリースのコミットを使用してください。以下は `byoa@0.2.6` のコミットです。
 
 ```sh
-go get github.com/delinoio/mono/go/byoa/claude@d0e27b22ae1bf41aaf4fff47a8b324acea88f1df
+go get github.com/delinoio/mono/go/byoa/claude@768da4eb3ddd978bdd4bb7fbdc9cc5e330fa6ddd
 ```
 
 Go 1.26.1 以降が必要です。以降のコミットでパッケージが予告なく変更される可能性があるため、更新する前に変更内容を確認してください。
