@@ -52,7 +52,7 @@ func TestWriteRecoveryRecordHandleBlocksPromotionAndCleanup(t *testing.T) {
 		}
 		_, errd := h2.write(req)
 		if errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND ||
-			errd.GetMessage() != "write was lost when the helper restarted" {
+			errd.GetMessage() != "write was lost in a helper restart" {
 			t.Fatalf("recovered write response: %v", errd)
 		}
 

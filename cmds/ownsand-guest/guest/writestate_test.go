@@ -640,7 +640,7 @@ func restartWithFailedRecordPromotion(t *testing.T, h *harness, canonical, temp 
 
 func assertWriteLostAfterRestart(t *testing.T, h *harness, chunk *ownsandv1.WriteFileRequest) {
 	t.Helper()
-	assertWriteNotFound(t, h, chunk, "write was lost when the helper restarted")
+	assertWriteNotFound(t, h, chunk, "write was lost in a helper restart")
 }
 
 func assertWriteNotFound(t *testing.T, h *harness, chunk *ownsandv1.WriteFileRequest, message string) {
