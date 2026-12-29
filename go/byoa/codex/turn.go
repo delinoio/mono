@@ -26,16 +26,17 @@ type turn struct {
 	streamed map[string]struct{}
 	// calls has the last state of each tool call.
 	calls map[string]*byoav1.ToolCall
-	// subagentEdits holds pending file changes for approvals.
-	subagentEdits map[threadItem]*byoav1.ToolCall
+	// fileEdits holds pending file changes for approvals.
+	fileEdits map[fileChangeID]*byoav1.ToolCall
 
 	mu sync.Mutex
 	// withdraw closes the open permission requests by JSON-RPC ID.
 	withdraw map[string]func()
 }
 
-type threadItem struct {
+type fileChangeID struct {
 	threadID string
+	turnID   string
 	itemID   string
 }
 
@@ -70,7 +71,7 @@ func newTurn(c *client, sink agent.Sink, threadID string) *turn {
 	return &turn{
 		client: c, sink: sink, threadID: threadID, completed: make(chan turnResult, 16),
 		streamed: map[string]struct{}{}, calls: map[string]*byoav1.ToolCall{},
-		subagentEdits: map[threadItem]*byoav1.ToolCall{}, withdraw: map[string]func(){},
+		fileEdits: map[fileChangeID]*byoav1.ToolCall{}, withdraw: map[string]func(){},
 	}
 }
 
@@ -131,10 +132,11 @@ func (t *turn) notification(threadID string, message agent.Incoming) {
 		}
 	case "item/started", "item/completed":
 		var params struct {
-			Item item `json:"item"`
+			TurnID string `json:"turnId"`
+			Item   item   `json:"item"`
 		}
 		if json.Unmarshal(message.Params, &params) == nil {
-			t.item(threadID, params.Item, message.Method == "item/completed")
+			t.item(threadID, params.TurnID, params.Item, message.Method == "item/completed")
 		}
 	case "serverRequest/resolved":
 		var params struct {
@@ -163,18 +165,14 @@ func (t *turn) notification(threadID string, message agent.Incoming) {
 	}
 }
 
-func (t *turn) item(threadID string, value item, completed bool) {
-	if threadID != t.threadID {
-		if value.Type == "fileChange" {
-			key := threadItem{threadID, value.ID}
-			if completed {
-				delete(t.subagentEdits, key)
-			} else {
-				call := toolCall(value)
-				call.Status = byoav1.ToolCallStatus_TOOL_CALL_STATUS_IN_PROGRESS
-				t.subagentEdits[key] = call
-			}
-		}
+func (t *turn) item(threadID, turnID string, value item, completed bool) {
+	inRun := threadID == t.threadID
+	fileChange := value.Type == "fileChange"
+	key := fileChangeID{threadID, turnID, value.ID}
+	if fileChange && completed {
+		delete(t.fileEdits, key)
+	}
+	if !inRun && (!fileChange || completed) {
 		return
 	}
 	switch value.Type {
@@ -201,9 +199,13 @@ func (t *turn) item(threadID string, value item, completed bool) {
 		if value.Status == "failed" || value.Status == "declined" {
 			call.Status = byoav1.ToolCallStatus_TOOL_CALL_STATUS_FAILED
 		}
+	} else if fileChange && threadID != "" && turnID != "" && value.ID != "" {
+		t.fileEdits[key] = call
 	}
-	t.calls[value.ID] = call
-	t.sink.ToolCall(call)
+	if inRun {
+		t.calls[value.ID] = call
+		t.sink.ToolCall(call)
+	}
 }
 
 // toolCall converts an item, or returns nil for an item that is not a tool
@@ -311,6 +313,7 @@ const (
 // request answers a request of Codex or forwards it to the user.
 func (t *turn) request(threadID string, message agent.Incoming) {
 	var params struct {
+		TurnID             string            `json:"turnId"`
 		ItemID             string            `json:"itemId"`
 		Reason             string            `json:"reason"`
 		Command            string            `json:"command"`
@@ -324,12 +327,7 @@ func (t *turn) request(threadID string, message agent.Incoming) {
 	}
 	known := t.calls[params.ItemID]
 	if message.Method == "item/fileChange/requestApproval" {
-		if threadID != t.threadID {
-			known = t.subagentEdits[threadItem{threadID, params.ItemID}]
-		}
-		if known.GetKind() != byoav1.ToolKind_TOOL_KIND_EDIT {
-			known = nil
-		}
+		known = t.fileEdits[fileChangeID{threadID, params.TurnID, params.ItemID}]
 	}
 	call := &byoav1.ToolCall{ToolCallId: params.ItemID, Kind: byoav1.ToolKind_TOOL_KIND_OTHER}
 	if known != nil {

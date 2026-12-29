@@ -168,25 +168,35 @@ func appServer(arguments []string) {
 				stream.Write(message{"id": 94, "method": "item/commandExecution/requestApproval", "params": message{
 					"threadId": "orphan", "itemId": "c", "command": "rm a", "availableDecisions": []any{"accept", "cancel"},
 				}})
-			case "approve parent edit", "approve child edit", "approve child edit without item":
+			case "approve parent edit", "approve parent edit in later turn",
+				"approve child edit", "approve child edit without item", "approve child edit in later turn":
 				notify("thread/started", message{"thread": message{"id": "child", "parentThreadId": "thread"}})
-				item("item/started", message{"type": "fileChange", "id": "f", "changes": []message{
+				parentItemTurn := "turn"
+				if prompt == "approve parent edit in later turn" {
+					parentItemTurn = "previous-turn"
+				}
+				parentEdit := message{"type": "fileChange", "id": "f", "changes": []message{
 					{"path": "/parent", "kind": message{"type": "update"}, "diff": parentFileDiff},
-				}})
+				}}
+				notify("item/started", message{"threadId": "thread", "turnId": parentItemTurn, "item": parentEdit})
 				childEdit := message{"type": "fileChange", "id": "f", "changes": []message{
 					{"path": "/child", "kind": message{"type": "update"}, "diff": childFileDiff},
 				}}
-				if prompt != "approve child edit without item" {
-					notify("item/started", message{"threadId": "child", "turnId": "child-turn", "item": childEdit})
-				}
 				threadID, turnID := "child", "child-turn"
-				if prompt == "approve parent edit" {
+				switch prompt {
+				case "approve parent edit", "approve parent edit in later turn":
 					threadID, turnID = "thread", "turn"
+					notify("item/started", message{"threadId": "child", "turnId": "child-turn", "item": childEdit})
+				case "approve child edit":
+					notify("item/started", message{"threadId": "child", "turnId": "child-turn", "item": childEdit})
+				case "approve child edit in later turn":
+					notify("item/started", message{"threadId": "child", "turnId": "child-previous-turn", "item": childEdit})
+					notify("turn/completed", message{"threadId": "child", "turn": message{"id": "child-previous-turn", "status": "interrupted"}})
 				}
 				stream.Write(message{"id": 95, "method": "item/fileChange/requestApproval", "params": message{
 					"threadId": threadID, "turnId": turnID, "itemId": "f",
 				}})
-				if prompt != "approve child edit without item" {
+				if prompt == "approve child edit" {
 					notify("item/completed", message{"threadId": "child", "turnId": "child-turn", "item": childEdit})
 				}
 			case "withdraw":
@@ -382,15 +392,18 @@ func TestRunCommandApprovalShowsRequestedCommand(t *testing.T) {
 	}
 }
 
-func TestRunFileChangeApprovalShowsOnlyTheRequestingThreadsChanges(t *testing.T) {
+func TestRunFileChangeApprovalMatchesThreadAndTurn(t *testing.T) {
 	const options = " [accept:ALLOW_ONCE:Allow once] [acceptForSession:ALLOW_ALWAYS:Always allow in this session] [decline:REJECT_ONCE:Reject]"
+	const missing = `f EDIT UNSPECIFIED "Edit files (byoa cannot show the changes)"`
 	parentEdit := fmt.Sprintf(`f EDIT IN_PROGRESS "/parent" paths=/parent diff=%q`, parentFileDiff)
 	for _, test := range []struct {
 		prompt, permission string
 	}{
 		{"approve parent edit", parentEdit},
+		{"approve parent edit in later turn", missing},
 		{"approve child edit", fmt.Sprintf(`f EDIT IN_PROGRESS "/child" paths=/child diff=%q`, childFileDiff)},
-		{"approve child edit without item", `f EDIT UNSPECIFIED "Edit files (byoa cannot show the changes)"`},
+		{"approve child edit without item", missing},
+		{"approve child edit in later turn", missing},
 	} {
 		t.Run(test.prompt, func(t *testing.T) {
 			result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: test.prompt}, func(string) string { return "accept" })
