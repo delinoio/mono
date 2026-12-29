@@ -393,7 +393,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	strictDeletes, replacedFiles, aliasReplacements := splitSyncDeletions(removals, changed, osys)
 	prunes, aliasPrunes := pruneDirs(removals, changed, osys)
-	strictDeletes, abandoned, abandonedDirs := splitAbandonedReplacements(strictDeletes, plan.stale, osys)
+	strictDeletes, abandoned, abandonedDirs := splitAbandonedReplacements(strictDeletes, plan.stale, local.skipped, pending, osys)
 	replacedFiles = append(replacedFiles, abandoned...)
 	prunes = deepestFirst(append(prunes, abandonedDirs...))
 	for _, list := range []struct {
