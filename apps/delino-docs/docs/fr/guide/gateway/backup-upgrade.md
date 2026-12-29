@@ -27,7 +27,7 @@ Une sauvegarde de la base de données reflète un état passé. Elle ne tient pa
 
 ## Archiver un espace de travail {#archive}
 
-Vous devez disposer de l’autorisation `manage_keys`. Le mot de passe doit comporter entre 12 et 1 024 octets. Sans ce mot de passe, il est impossible d’ouvrir l’archive.
+Vous devez disposer des deux autorisations `view` et `manage_keys`. Le mot de passe doit comporter entre 12 et 1 024 octets. Sans ce mot de passe, il est impossible d’ouvrir l’archive.
 
 Dans la console, ouvrez **Configuration**, sélectionnez **Créer une sauvegarde** et saisissez un mot de passe. Copiez la valeur de `Archive`.
 

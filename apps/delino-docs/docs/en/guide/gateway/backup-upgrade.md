@@ -27,7 +27,7 @@ A database backup is a snapshot of the past. It does not know which keys you rev
 
 ## Archive a workspace {#archive}
 
-You need the `manage_keys` permission. The password must be 12 to 1024 bytes long. The archive cannot be opened without it.
+You need both `view` and `manage_keys` permissions. The password must be 12 to 1024 bytes long. The archive cannot be opened without it.
 
 In the console, open **Configuration**, select **Create backup** and enter a password. Copy the value of `Archive`.
 

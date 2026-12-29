@@ -183,7 +183,7 @@ Mit `--json` zeigt die Beschreibung auch, welche Felder ein Secret enthalten und
 | `config.rollback`      | `manage` und `manage_keys` | `Version`, `Confirmation`                                                                                            |
 | `config.import`        | `manage`                   | `YAML`                                                                                                               |
 | `cache.invalidate`     | `manage`                   | Keine                                                                                                                |
-| `backup.create`        | `manage_keys`              | `Password`                                                                                                           |
+| `backup.create`        | `view` und `manage_keys`   | `Password`                                                                                                           |
 | `backup.restore`       | `manage` und `manage_keys` | `Password`, `Archive`, `Confirmation`, `SourceWorkspace`, `GrantMappings`                                            |
 
 ### Virtuelle Schlüssel und Läufe

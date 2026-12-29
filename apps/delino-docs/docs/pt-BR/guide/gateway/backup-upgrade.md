@@ -27,7 +27,7 @@ Um backup do banco de dados reflete o estado em um momento do passado. Ele não 
 
 ## Arquivar um espaço de trabalho {#archive}
 
-Você precisa da permissão `manage_keys`. A senha deve ter de 12 a 1024 bytes. Não é possível abrir o arquivo sem ela.
+Você precisa das permissões `view` e `manage_keys`. A senha deve ter de 12 a 1024 bytes. Não é possível abrir o arquivo sem ela.
 
 No console, abra **Configuração**, selecione **Criar backup** e insira uma senha. Copie o valor de `Archive`.
 

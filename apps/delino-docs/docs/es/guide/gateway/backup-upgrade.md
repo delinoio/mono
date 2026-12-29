@@ -27,7 +27,7 @@ Una copia de seguridad de la base de datos refleja el estado en un momento del p
 
 ## Archivar un espacio de trabajo {#archive}
 
-Necesita el permiso `manage_keys`. La contraseña debe tener entre 12 y 1024 bytes. Sin ella, no se puede abrir el archivo.
+Necesita los permisos `view` y `manage_keys`. La contraseña debe tener entre 12 y 1024 bytes. Sin ella, no se puede abrir el archivo.
 
 En la consola, abra **Configuración**, seleccione **Crear copia de seguridad** e introduzca una contraseña. Copie el valor de `Archive`.
 
