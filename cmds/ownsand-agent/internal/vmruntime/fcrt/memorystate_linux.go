@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/netpolicy"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
@@ -243,13 +245,7 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 		return nil, err
 	}
 	if err := r.loadMemoryState(ctx, v, stateDir, link); err != nil {
-		err = fmt.Errorf("fcrt: restore the memory state of sandbox %s: %w", v.id, err)
-		if serr := r.stop(v); serr != nil {
-			r.logger.Error("failed restore left a firecracker process running", "sandbox_id", v.id, "error", serr)
-			return nil, errors.Join(err, serr)
-		}
-		r.release(v)
-		return nil, err
+		return nil, r.finishFailedMemoryRestore(v, stateDir, err)
 	}
 	if outbound {
 		if err := os.Remove(filepath.Join(v.dir, linkFile)); err != nil {
@@ -262,6 +258,24 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 	}
 	r.logger.Info("microVM restored from its memory state", "sandbox_id", v.id, "bytes", size, "total_ms", time.Since(start).Milliseconds())
 	return v, nil
+}
+
+func (r *Runtime) finishFailedMemoryRestore(v *vm, stateDir string, loadErr error) error {
+	err := fmt.Errorf("fcrt: restore the memory state of sandbox %s: %w", v.id, loadErr)
+	if serr := r.stop(v); serr != nil {
+		r.logger.Error("failed restore left a firecracker process running", "sandbox_id", v.id, "error", serr)
+		return errors.Join(err, serr)
+	}
+	r.release(v)
+	var stageErr *snapshotStageError
+	if errors.As(loadErr, &stageErr) && stageErr.sourceReadFailed() {
+		// Jail staging precedes marker invalidation and guest start. Retry
+		// only after the process stopped and the state check finds no damage.
+		if _, checkErr := r.CheckSavedState(stateDir); checkErr == nil || errors.Is(checkErr, vmruntime.ErrUnreadableSavedState) {
+			return fmt.Errorf("%w: %w", vmruntime.ErrUnreadableSavedState, err)
+		}
+	}
+	return err
 }
 
 // loadMemoryState starts the process of v, loads the state in stateDir, which
@@ -281,7 +295,7 @@ func (r *Runtime) loadMemoryState(ctx context.Context, v *vm, stateDir string, l
 			return fmt.Errorf("the sandbox got network link %d in place of its link %d", got.Index, link)
 		}
 	}
-	if err := v.loadSnapshot(ctx, v.api.withTimeout(savedStateTimeout(v.memMiB)), stateDir, true); err != nil {
+	if err := v.loadSnapshot(ctx, v.api.withTimeout(savedStateTimeout(v.memMiB)), stateDir, true, v.stageReadOnly); err != nil {
 		return err
 	}
 	if err := r.waitGuest(ctx, v); err != nil {
@@ -302,7 +316,7 @@ func (r *Runtime) loadMemoryState(ctx context.Context, v *vm, stateDir string, l
 	return nil
 }
 
-func (v *vm) loadSnapshot(ctx context.Context, api *apiClient, dir string, invalidate bool) error {
+func (v *vm) loadSnapshot(ctx context.Context, api *apiClient, dir string, invalidate bool, stage func(context.Context, string, string, os.FileMode) error) error {
 	base, err := filepath.Abs(dir)
 	if err != nil {
 		return err
@@ -310,8 +324,9 @@ func (v *vm) loadSnapshot(ctx context.Context, api *apiClient, dir string, inval
 	if v.uid != 0 {
 		for _, name := range []string{snapState, snapMemory} {
 			defer os.Remove(filepath.Join(v.dir, jailDir, name))
-			if err := v.stageReadOnly(ctx, filepath.Join(base, name), name, 0o444); err != nil {
-				return fmt.Errorf("fcrt: stage jail restore: %w", err)
+			source := filepath.Join(base, name)
+			if err := stage(ctx, source, name, 0o444); err != nil {
+				return &snapshotStageError{source: source, cause: err}
 			}
 		}
 		base = ""
@@ -331,6 +346,20 @@ func (v *vm) loadSnapshot(ctx context.Context, api *apiClient, dir string, inval
 		VsockOverride: &vsockOverride{UDSPath: v.socketName(vsockSocket)},
 		ClockRealtime: true,
 	})
+}
+
+type snapshotStageError struct {
+	source string
+	cause  error
+}
+
+func (e *snapshotStageError) Error() string { return "fcrt: stage jail restore: " + e.cause.Error() }
+func (e *snapshotStageError) Unwrap() error { return e.cause }
+
+func (e *snapshotStageError) sourceReadFailed() bool {
+	var pathErr *os.PathError
+	return errors.As(e.cause, &pathErr) && pathErr.Path == e.source &&
+		(errors.Is(pathErr, os.ErrPermission) || errors.Is(pathErr, unix.EIO))
 }
 
 func (v *vm) captureSnapshot(ctx context.Context, api *apiClient, dir string) error {

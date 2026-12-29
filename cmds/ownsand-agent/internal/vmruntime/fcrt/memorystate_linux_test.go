@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"golang.org/x/sys/unix"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/netpolicy"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
@@ -386,6 +387,74 @@ func TestMemoryStateRestoreFailureNeverBootsCold(t *testing.T) {
 	f.fault("")
 	if _, err := r.RestoreFromMemoryState(context.Background(), f.spec, f.stateDir); !errors.Is(err, vmruntime.ErrIncompleteSavedState) {
 		t.Fatalf("second restore = %v", err)
+	}
+}
+
+func TestMemoryStateRestoreJailCopyFailure(t *testing.T) {
+	for _, name := range []string{"source read", "destination write", "source shrank", "marker removed", "unconfirmed stop"} {
+		t.Run(name, func(t *testing.T) {
+			f := newStateFixture(t)
+			r := f.runtime()
+			if _, err := r.PauseToMemoryState(t.Context(), f.create(r), f.stateDir); err != nil {
+				t.Fatal(err)
+			}
+			dir, err := os.Open(f.spec.Dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dir.Close()
+			v := &vm{id: f.spec.SandboxID, dir: f.spec.Dir, dirFile: dir}
+			if err := r.register(v); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.startProcess(t.Context(), v); err != nil {
+				t.Fatal(err)
+			}
+			// Use the fake process without a chroot and inject the failure at
+			// the jail staging boundary before it receives a snapshot load.
+			v.uid = firstJailID
+			source := filepath.Join(f.stateDir, snapMemory)
+			var copyErr error = &os.PathError{Op: "read", Path: source, Err: unix.EIO}
+			wantRetry := name == "source read"
+			switch name {
+			case "destination write":
+				copyErr = &os.PathError{Op: "write", Path: filepath.Join(v.dir, jailDir, snapMemory), Err: unix.EIO}
+			case "source shrank":
+				copyErr = errDiskShrank
+			case "unconfirmed stop":
+				signal, timeout := r.signalGroup, r.stopTimeout
+				r.signalGroup = func(int) error { return unix.EPERM }
+				r.stopTimeout = time.Millisecond
+				t.Cleanup(func() { r.signalGroup, r.stopTimeout = signal, timeout })
+			}
+			loadErr := v.loadSnapshot(t.Context(), v.api, f.stateDir, true, func(_ context.Context, path, _ string, _ os.FileMode) error {
+				if path == source {
+					if name == "marker removed" {
+						if err := vmruntime.InvalidateSavedState(f.stateDir); err != nil {
+							t.Fatal(err)
+						}
+					}
+					return copyErr
+				}
+				return nil
+			})
+			err = r.finishFailedMemoryRestore(v, f.stateDir, loadErr)
+			if errors.Is(err, vmruntime.ErrUnreadableSavedState) != wantRetry || !errors.Is(err, copyErr) {
+				t.Fatalf("restore = %v, want staged error %v, retryable = %v", err, copyErr, wantRetry)
+			}
+			if f.count("PUT /snapshot/load") != 0 || v.hasExited() == (name == "unconfirmed stop") {
+				t.Fatalf("failed staging sent %d loads, process exited = %v", f.count("PUT /snapshot/load"), v.hasExited())
+			}
+			f.requireComplete(r, name != "marker removed")
+			if _, err := os.Stat(filepath.Join(f.spec.Dir, diskFile)); err != nil {
+				t.Fatal(err)
+			}
+			if wantRetry {
+				if _, err := r.RestoreFromMemoryState(t.Context(), f.spec, f.stateDir); err != nil {
+					t.Fatalf("retry after source failure = %v", err)
+				}
+			}
+		})
 	}
 }
 

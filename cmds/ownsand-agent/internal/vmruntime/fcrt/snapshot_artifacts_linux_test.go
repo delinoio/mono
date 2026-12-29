@@ -65,7 +65,7 @@ func TestJailedSnapshotRoundTrip(t *testing.T) {
 	if err := machine.captureSnapshot(t.Context(), api, dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := machine.loadSnapshot(t.Context(), api, dir, false); err != nil {
+	if err := machine.loadSnapshot(t.Context(), api, dir, false, machine.stageReadOnly); err != nil {
 		t.Fatal(err)
 	}
 	for name := range contents {

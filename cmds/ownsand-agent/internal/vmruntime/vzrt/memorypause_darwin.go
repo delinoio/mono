@@ -297,11 +297,17 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 			return nil, errors.Join(err, fmt.Errorf("%w: %w", ErrVMMayRun, serr))
 		}
 		r.release(v)
-		// A load failure happens before the completion marker is removed and
-		// before the guest can write to the disk. After confirmed cleanup, the
-		// caller can retry a load that failed to access the saved state.
-		if loadErr != nil && isSavedMemoryReadError(loadErr) {
-			return nil, fmt.Errorf("%w: %w", vmruntime.ErrUnreadableSavedState, err)
+		if loadErr != nil {
+			// Virtualization.framework can return the same load error code for
+			// inaccessible and corrupt state. Check file access again after the
+			// stop, before treating an ambiguous load error as retryable.
+			_, checkErr := r.CheckSavedState(stateDir)
+			if errors.Is(checkErr, vmruntime.ErrUnreadableSavedState) {
+				return nil, errors.Join(err, checkErr)
+			}
+			if checkErr == nil && isSavedMemoryReadError(loadErr) {
+				return nil, fmt.Errorf("%w: %w", vmruntime.ErrUnreadableSavedState, err)
+			}
 		}
 		return nil, err
 	}

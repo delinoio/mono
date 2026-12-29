@@ -276,6 +276,53 @@ func TestMemoryStateRestoreKeepsStateAfterLoadAccessError(t *testing.T) {
 	}
 }
 
+func TestMemoryStateRestoreChecksAccessAfterAmbiguousLoadError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the test needs file permissions to restrict the runtime")
+	}
+	r, v, spec, dir, calls := newStateTestRuntime(t, ownsandv1.GuestOs_GUEST_OS_MACOS, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
+	if _, err := r.PauseToMemoryState(t.Context(), v, dir); err != nil {
+		t.Fatal(err)
+	}
+	load := r.stateOps.load
+	statePath := filepath.Join(dir, snapState)
+	if err := os.WriteFile(statePath, []byte("xxxxx"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	corrupt := &vz.NSError{Domain: "VZErrorDomain", Code: 12, LocalizedDescription: "invalid argument"}
+	r.stateOps.load = func(*vm, vmruntime.Spec, []byte, string) error { return corrupt }
+	if _, err := r.RestoreFromMemoryState(t.Context(), spec, dir); !errors.Is(err, corrupt) || errors.Is(err, vmruntime.ErrUnreadableSavedState) {
+		t.Fatalf("corrupt but readable state = %v, want a terminal restore error", err)
+	}
+	requireSavedState(t, r, dir, true)
+	if err := os.WriteFile(statePath, []byte("state"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	denied := &vz.NSError{Domain: "VZErrorDomain", Code: 12, LocalizedDescription: "cannot be opened"}
+	r.stateOps.load = func(_ *vm, _ vmruntime.Spec, _ []byte, path string) error {
+		// Revoke access in the native load call, after preflight succeeded.
+		if err := os.Chmod(path, 0); err != nil {
+			t.Fatal(err)
+		}
+		return denied
+	}
+	if _, err := r.RestoreFromMemoryState(t.Context(), spec, dir); !errors.Is(err, denied) || !errors.Is(err, vmruntime.ErrUnreadableSavedState) || !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("lost file access = %v, want a retryable restore error", err)
+	}
+	if calls.starts != 0 || len(r.vms) != 0 {
+		t.Fatalf("failed loads started %d guests and left %d VMs", calls.starts, len(r.vms))
+	}
+	if err := os.Chmod(statePath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requireSavedState(t, r, dir, true)
+	r.stateOps.load = load
+	if _, err := r.RestoreFromMemoryState(t.Context(), spec, dir); err != nil {
+		t.Fatalf("retry after restoring access = %v", err)
+	}
+}
+
 func TestMemoryStateRestoreCannotRetryWhenStopIsUnconfirmed(t *testing.T) {
 	r, v, spec, dir, calls := newStateTestRuntime(t, ownsandv1.GuestOs_GUEST_OS_MACOS, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	if _, err := r.PauseToMemoryState(t.Context(), v, dir); err != nil {
