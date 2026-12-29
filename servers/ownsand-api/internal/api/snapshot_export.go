@@ -283,9 +283,9 @@ const (
 // request context, because a canceled request is a common cause of the send
 // failure, and retries after a transient database error (see
 // isTransientDBError) with the jittered exponential backoff of the export result
-// application until Timing.ExportFailTimeout ends. No clean-up job is
-// recorded because the agent never received the command, so no upload URL
-// exists for the attempt.
+// application until Timing.ExportFailTimeout ends. If the update changes the
+// row, the same transaction records a clean-up job for the attempt's prefix.
+// The owner channel can obtain upload URLs before it receives the command.
 //
 // A permanent error or the end of the budget leaves the row EXPORTING and
 // owned by conn, which neither a repeat ExportSnapshot nor the owner's state
@@ -301,7 +301,7 @@ func (s *Service) failUnsentExport(ctx context.Context, conn *hub.Conn, orgID, s
 	defer cancel()
 	b := backoff.Backoff{Min: s.exportApplyRetryBackoff(), Max: exportApplyRetryBackoffMax}
 	for attempt := 1; ; attempt++ {
-		applied, err := s.releaseUnsentExport(dbCtx, orgID, snapshotID, commandID, reason)
+		applied, err := s.releaseUnsentExport(dbCtx, orgID, snapshotID, commandID)
 		if err == nil {
 			s.Logger.WarnContext(dbCtx, "export_failed", slog.String("snapshot_id", snapshotID), slog.String("command_id", commandID), slog.String("channel_id", conn.ID),
 				slog.String("reason", string(reason)), cause, slog.Bool("applied", applied), slog.Int("attempts", attempt))
@@ -326,23 +326,13 @@ func (s *Service) failUnsentExport(ctx context.Context, conn *hub.Conn, orgID, s
 	}
 }
 
-func (s *Service) releaseUnsentExport(ctx context.Context, orgID, snapshotID, commandID string, reason unsentExportReason) (bool, error) {
+func (s *Service) releaseUnsentExport(ctx context.Context, orgID, snapshotID, commandID string) (bool, error) {
 	var applied bool
-	mark := func(q db.Querier) error {
-		// The export fail fault fixture matches this query's predicate.
-		tag, err := q.Exec(ctx, "UPDATE snapshots SET export_state = $3 WHERE snapshot_id = $1 AND export_command_id = $2 AND export_state = $4",
-			snapshotID, commandID, int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED), int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING))
-		applied = tag.RowsAffected() > 0
-		return err
-	}
-	if reason == exportSendFailed {
-		err := mark(s.DB.Pool)
-		return applied, err
-	}
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		// Lock by identity first. An attempt predicate in the locking
 		// statement could miss the old row version without waiting for
-		// the original claim transaction to settle.
+		// the original claim transaction to settle. The lock also waits for
+		// any signer to record its upload URL expiries before cleanup.
 		var exists int
 		err := tx.QueryRow(ctx, "SELECT 1 FROM snapshots WHERE organization_id = $1 AND snapshot_id = $2 FOR UPDATE", orgID, snapshotID).Scan(&exists)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -351,9 +341,16 @@ func (s *Service) releaseUnsentExport(ctx context.Context, orgID, snapshotID, co
 		if err != nil {
 			return err
 		}
-		return mark(tx)
+		// The export fail fault fixture matches this query's predicate.
+		tag, err := tx.Exec(ctx, "UPDATE snapshots SET export_state = $3 WHERE snapshot_id = $1 AND export_command_id = $2 AND export_state = $4",
+			snapshotID, commandID, int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED), int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING))
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		applied = true
+		return s.startCleanupJobTx(ctx, tx, orgID, exportedPartsPrefix(orgID, snapshotID, commandID), snapshotID)
 	})
-	return applied, err
+	return applied && err == nil, err
 }
 
 // failExportTx sets the EXPORTING snapshot snapshotID to EXPORT_FAILED and

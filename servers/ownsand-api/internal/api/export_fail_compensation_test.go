@@ -168,6 +168,11 @@ func TestExportFailUpdateRetriesTransientError(t *testing.T) {
 	if ids := exportCommandIDs(agent); len(ids) != 0 {
 		t.Fatalf("export commands before the retry = %v", ids)
 	}
+	command, _ := exportColumns(t, env, snapID)
+	prefix := "organizations/" + org.ID + "/snapshots/" + snapID + "/attempts/" + command + "/"
+	if jobs := cleanupJobs(t, env); len(jobs) != 1 || jobs[prefix].IsZero() {
+		t.Fatalf("cleanup jobs = %v, want one job for %s", jobs, prefix)
+	}
 
 	// The channel is still open: the agent reads again and the retry runs.
 	agent.ResumeReads()
@@ -192,8 +197,10 @@ func TestExportFailUpdateUnresolvedClosesChannel(t *testing.T) {
 		code         string
 		budget       time.Duration
 		moreThanOnce bool
+		cleanupError bool
 	}{
 		{name: "permanent error", code: "23514", budget: 10 * time.Second},
+		{name: "cleanup insert fails", budget: 10 * time.Second, cleanupError: true},
 		// The budget must leave room for a second update on a loaded host. An
 		// attempt that starts after the budget ends never reaches the database.
 		{name: "budget ends", code: "40001", budget: 2 * time.Second, moreThanOnce: true},
@@ -201,7 +208,14 @@ func TestExportFailUpdateUnresolvedClosesChannel(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t, exportFailTiming(tc.budget, 20*time.Millisecond))
 			fault := newExportFailFault(t, env)
-			fault.on(tc.code, 1<<30)
+			if tc.cleanupError {
+				// Reject the job insert after the guarded update reached the row.
+				if _, err := env.DB.Pool.Exec(t.Context(), "ALTER TABLE r2_cleanup_jobs ADD CONSTRAINT reject_job CHECK (false)"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				fault.on(tc.code, 1<<30)
+			}
 			org, snapID, agent, conn := prepareSaturatedExport(t, env)
 			c := org.OwnerClient
 
@@ -242,6 +256,11 @@ func TestExportFailUpdateUnresolvedClosesChannel(t *testing.T) {
 				t.Fatalf("the direct path recorded a clean-up job: %v", jobs)
 			}
 			fault.off()
+			if tc.cleanupError {
+				if _, err := env.DB.Pool.Exec(t.Context(), "ALTER TABLE r2_cleanup_jobs DROP CONSTRAINT reject_job"); err != nil {
+					t.Fatal(err)
+				}
+			}
 
 			// The replacement channel's state report fails the abandoned
 			// attempt, and a retry sends exactly one command.

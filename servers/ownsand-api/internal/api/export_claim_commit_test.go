@@ -25,6 +25,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/objectstore"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
@@ -560,8 +561,16 @@ func TestExportClaimCommitRecovery(t *testing.T) {
 			if expires {
 				budget = 2 * time.Second
 			}
+			gate := &gateStore{}
 			env := testenv.New(t, exportFailTiming(budget, 20*time.Millisecond),
-				func(o *app.Options) { fault.install(t, o) })
+				func(o *app.Options) {
+					fault.install(t, o)
+					if name == "committed" {
+						// Keep the signer's expiry ahead of the cleanup clock.
+						gate.Memory = objectstore.NewMemory(func() time.Time { return o.Now().Add(time.Minute) })
+						o.Objects = gate
+					}
+				})
 			org := env.NewOrg("alice")
 			ctx := t.Context()
 			c := org.OwnerClient
@@ -610,6 +619,20 @@ func TestExportClaimCommitRecovery(t *testing.T) {
 			stay := original
 			retryAgent := agent
 			switch name {
+			case "committed":
+				// An owner can request URLs as soon as the claim commits,
+				// while the API still waits for the COMMIT reply.
+				gate.arm()
+				defer gate.open()
+				requestUploadURLs(agent, snap, "before-claim-recovery")
+				gate.waitEntered(t)
+				fault.release()
+				waitForLockWaiterCount(t, env, 1)
+				gate.open()
+				grant := waitGrant(agent, "before-claim-recovery")
+				if grant.GetError() != nil || len(grant.GetPartUrls()) != 2 {
+					t.Fatalf("upload URL grant before recovery: code=%v, parts=%d", grant.GetError().GetCode(), len(grant.GetPartUrls()))
+				}
 			case "deleted":
 				if _, err := c.Snapshot.DeleteSnapshot(ctx, connect.NewRequest(&ownsandv1.DeleteSnapshotRequest{OrganizationId: org.ID, SnapshotId: snap})); err != nil {
 					t.Fatal(err)
@@ -694,6 +717,35 @@ func TestExportClaimCommitRecovery(t *testing.T) {
 				fault.wantOutcome(t, "COMMIT")
 				originalCommand, _ = exportColumns(t, env, snap)
 			}
+			prefix := "organizations/" + org.ID + "/snapshots/" + snap + "/"
+			wantJob := prefix + "attempts/" + originalCommand + "/"
+			switch {
+			case name == "deleted":
+				wantJob = prefix
+			case fault.rollback:
+				wantJob = ""
+			}
+			var jobCount int
+			if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM r2_cleanup_jobs").Scan(&jobCount); err != nil {
+				t.Fatal(err)
+			}
+			jobs := cleanupJobs(t, env)
+			if wantJob == "" {
+				if jobCount != 0 {
+					t.Fatalf("a rolled back claim left cleanup jobs: %v", jobs)
+				}
+			} else if jobCount != 1 || jobs[wantJob].IsZero() {
+				t.Fatalf("cleanup jobs = %v (%d rows), want one job for %s", jobs, jobCount, wantJob)
+			}
+			if name == "committed" {
+				requestUploadURLs(agent, snap, "after-claim-recovery")
+				grant := waitGrant(agent, "after-claim-recovery")
+				if code := grant.GetError().GetCode(); code != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION || len(grant.GetPartUrls()) != 0 {
+					t.Fatalf("upload URL grant after recovery: code=%v, parts=%d", code, len(grant.GetPartUrls()))
+				}
+				assertSweepCoversURLs(t, env, gate, wantJob)
+				assertCleanupKeepsJobUntil(t, env, gate, wantJob)
+			}
 			wantState := failed
 			switch name {
 			case "deleted":
@@ -736,11 +788,6 @@ func TestExportClaimCommitRecovery(t *testing.T) {
 			}
 			if ids := exportCommandIDs(retryAgent); len(ids) != 0 {
 				t.Fatalf("retry channel already received export commands: %v", ids)
-			}
-			if name == "committed" || name == "rolled back" || confirmed || name == "still committing" {
-				if jobs := cleanupJobs(t, env); len(jobs) != 0 {
-					t.Fatalf("the unsent attempt has clean-up jobs: %v", jobs)
-				}
 			}
 			if got := exportSnapshotRPC(t, c, org.ID, snap); got != exporting {
 				t.Fatalf("retry state = %s, want EXPORTING", got)
