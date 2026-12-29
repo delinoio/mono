@@ -9,6 +9,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/lockfile"
 )
 
 // EnrollmentLockFile coordinates enrollment, image builds and destructive
@@ -25,13 +27,6 @@ var ErrEnrollmentBusy = errors.New("store: the enrollment lock is busy for this 
 
 // ErrRemovalPending reports that an authenticated removal notice blocks a build.
 var ErrRemovalPending = errors.New("store: device removal is pending for this state directory")
-
-type enrollmentLockAccess uint8
-
-const (
-	enrollmentExclusive enrollmentLockAccess = iota
-	enrollmentShared
-)
 
 type enrollmentLockBusyObserverKey struct{}
 
@@ -51,7 +46,7 @@ func WithEnrollmentLockBusyObserver(ctx context.Context, observe func()) context
 // be accepted, it returns ErrEnrollmentBusy together with the context error.
 // Different state directories use different locks and never wait for each other.
 func (s *Store) LockEnrollment(ctx context.Context) (unlock func(), err error) {
-	return acquireEnrollmentLock(ctx, s.dir, enrollmentExclusive)
+	return acquireEnrollmentLock(ctx, s.dir, lockfile.Exclusive)
 }
 
 // LockImageBuild admits a builder before it creates the store layout. It tries
@@ -64,7 +59,7 @@ func (s *Store) LockImageBuild(ctx context.Context) (unlock func(), err error) {
 	if err := PrepareDir(s.dir); err != nil {
 		return nil, fmt.Errorf("store: prepare state directory for image build: %w", err)
 	}
-	unlock, err = acquireEnrollmentLock(ctx, s.dir, enrollmentShared)
+	unlock, err = acquireEnrollmentLock(ctx, s.dir, lockfile.Shared)
 	if err != nil {
 		return nil, err
 	}
@@ -79,14 +74,14 @@ func (s *Store) LockImageBuild(ctx context.Context) (unlock func(), err error) {
 	return unlock, nil
 }
 
-func acquireEnrollmentLock(ctx context.Context, dir string, mode enrollmentLockAccess) (unlock func(), err error) {
-	return acquireEnrollmentLockWith(ctx, dir, mode, openEnrollmentLock, tryLockFile)
+func acquireEnrollmentLock(ctx context.Context, dir string, mode lockfile.Mode) (unlock func(), err error) {
+	return acquireEnrollmentLockWith(ctx, dir, mode, openEnrollmentLock, lockfile.TryLock)
 }
 
 // acquireEnrollmentLockWith takes the lock through the given open and try-lock
 // operations. Tests pass fakes to end the context while an operation runs;
 // production code passes the platform operations.
-func acquireEnrollmentLockWith(ctx context.Context, dir string, mode enrollmentLockAccess, open func(string) (*os.File, error), tryLock func(*os.File, enrollmentLockAccess) (bool, error)) (unlock func(), err error) {
+func acquireEnrollmentLockWith(ctx context.Context, dir string, mode lockfile.Mode, open func(string) (*os.File, error), tryLock func(*os.File, lockfile.Mode) (bool, error)) (unlock func(), err error) {
 	if err := enrollmentWaitError(ctx); err != nil {
 		return nil, err
 	}
@@ -103,13 +98,13 @@ func acquireEnrollmentLockWith(ctx context.Context, dir string, mode enrollmentL
 		once.Do(func() {
 			// Closing the file releases the lock too; the explicit unlock
 			// keeps the release independent of when the descriptor closes.
-			_ = unlockFile(f)
+			_ = lockfile.Unlock(f)
 			_ = f.Close()
 		})
 	}, nil
 }
 
-func waitEnrollmentLock(ctx context.Context, f *os.File, mode enrollmentLockAccess, tryLock func(*os.File, enrollmentLockAccess) (bool, error)) error {
+func waitEnrollmentLock(ctx context.Context, f *os.File, mode lockfile.Mode, tryLock func(*os.File, lockfile.Mode) (bool, error)) error {
 	observeBusy, _ := ctx.Value(enrollmentLockBusyObserverKey{}).(func())
 	for {
 		if err := enrollmentWaitError(ctx); err != nil {
@@ -121,7 +116,7 @@ func waitEnrollmentLock(ctx context.Context, f *os.File, mode enrollmentLockAcce
 		}
 		if ok {
 			if err := enrollmentWaitError(ctx); err != nil {
-				_ = unlockFile(f)
+				_ = lockfile.Unlock(f)
 				return err
 			}
 			return nil
@@ -130,7 +125,7 @@ func waitEnrollmentLock(ctx context.Context, f *os.File, mode enrollmentLockAcce
 			observeBusy()
 			observeBusy = nil
 		}
-		if mode == enrollmentShared {
+		if mode == lockfile.Shared {
 			return ErrEnrollmentBusy
 		}
 		timer := time.NewTimer(enrollmentLockPoll)

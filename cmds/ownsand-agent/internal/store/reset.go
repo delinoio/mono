@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/lockfile"
 )
 
 const resetEnrollmentLockWait = 45 * time.Second
@@ -188,7 +190,7 @@ func resetDirContext(ctx context.Context, dir string, beforeWipe func() error) e
 	}
 	defer closeRoot()
 
-	unlock, err := lockStateDirForReset(ctx, dir, enrollmentExclusive)
+	unlock, err := lockStateDirForReset(ctx, dir, lockfile.Exclusive)
 	if err != nil {
 		return err
 	}

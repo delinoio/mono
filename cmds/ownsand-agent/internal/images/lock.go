@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/lockfile"
 )
 
 // ErrLocked reports that another handle, in this or another process, holds
@@ -22,13 +24,6 @@ var ErrLocked = errors.New("images: the image destination is locked")
 type Lock struct {
 	f *os.File
 }
-
-type lockMode int
-
-const (
-	exclusiveLock lockMode = iota
-	sharedLock
-)
 
 func publicationLockPath(dir string) string { return dir + ".publication.lock" }
 
@@ -45,7 +40,7 @@ func trySharedPublication(dir string) (*Lock, error) {
 	if err := checkPublicationGate(gate); err != nil {
 		return nil, err
 	}
-	publication, err := tryLock(publicationLockPath(dir), sharedLock)
+	publication, err := tryLock(publicationLockPath(dir), lockfile.Shared)
 	if err != nil {
 		return nil, err
 	}
@@ -72,14 +67,14 @@ func checkPublicationGate(gate *os.File) error {
 	}
 	// A nonempty gate can survive a crash. The lock proves no writer is
 	// using it before we clear the stale marker on the same file.
-	if err := acquireFileLock(gate, exclusiveLock); err != nil {
+	if err := acquireFileLock(gate, lockfile.Exclusive); err != nil {
 		return err
 	}
-	return errors.Join(gate.Truncate(0), unlockFile(gate))
+	return errors.Join(gate.Truncate(0), lockfile.Unlock(gate))
 }
 
-func markPublicationPending(dir string, acquire func(string, lockMode) (*Lock, error)) (*Lock, error) {
-	gate, err := acquire(publicationGateLockPath(dir), exclusiveLock)
+func markPublicationPending(dir string, acquire func(string, lockfile.Mode) (*Lock, error)) (*Lock, error) {
+	gate, err := acquire(publicationGateLockPath(dir), lockfile.Exclusive)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +103,7 @@ func LockPath(dir string) string { return dir + ".build.lock" }
 // image build holds this lock through staging, installation and cleanup.
 // Recovery takes it before making changes.
 func TryLock(dir string) (*Lock, error) {
-	return tryLock(LockPath(dir), exclusiveLock)
+	return tryLock(LockPath(dir), lockfile.Exclusive)
 }
 
 func openLockPath(path string) (*os.File, error) {
@@ -122,7 +117,7 @@ func openLockPath(path string) (*os.File, error) {
 	return f, nil
 }
 
-func tryLock(path string, mode lockMode) (*Lock, error) {
+func tryLock(path string, mode lockfile.Mode) (*Lock, error) {
 	f, err := openLockPath(path)
 	if err != nil {
 		return nil, err
@@ -134,8 +129,8 @@ func tryLock(path string, mode lockMode) (*Lock, error) {
 	return &Lock{f: f}, nil
 }
 
-func acquireFileLock(f *os.File, mode lockMode) error {
-	ok, err := tryLockFile(f, mode)
+func acquireFileLock(f *os.File, mode lockfile.Mode) error {
+	ok, err := lockfile.TryLock(f, mode)
 	if err != nil {
 		return fmt.Errorf("lock %s: %w", f.Name(), err)
 	}
@@ -149,12 +144,12 @@ func acquireFileLock(f *os.File, mode lockMode) error {
 // removing it would let a waiting process lock an unlinked file while a third
 // process creates and locks a new one.
 func (l *Lock) Release() error {
-	unlockErr := unlockFile(l.f)
+	unlockErr := lockfile.Unlock(l.f)
 	closeErr := l.f.Close()
 	return errors.Join(unlockErr, closeErr)
 }
 
-func waitLock(ctx context.Context, path string, mode lockMode) (*Lock, error) {
+func waitLock(ctx context.Context, path string, mode lockfile.Mode) (*Lock, error) {
 	return waitForLock(ctx, func() (*Lock, error) { return tryLock(path, mode) })
 }
 
