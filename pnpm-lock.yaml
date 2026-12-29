@@ -24,7 +24,7 @@ patchedDependencies:
     hash: d0f63f59d3ff40d2584702ab9ca3faef7d561819b9cb133a86559b325e7ea57c
     path: patches/@ui-sdk__core@0.1.0-beta.2.patch
   '@ui-sdk/react@0.1.0-beta.2':
-    hash: 025aec7e55f23c0da5454fa632d74be64f3c2f538fe67b929275eb331443a35f
+    hash: 35f45fa7031ec10ebeeb8046c4515c29ea4fda64f0993aeb59936e47e706fa9c
     path: patches/@ui-sdk__react@0.1.0-beta.2.patch
 
 importers:
@@ -1084,7 +1084,7 @@ importers:
         version: 0.1.0-beta.2(patch_hash=d0f63f59d3ff40d2584702ab9ca3faef7d561819b9cb133a86559b325e7ea57c)
       '@ui-sdk/react':
         specifier: 0.1.0-beta.2
-        version: 0.1.0-beta.2(patch_hash=025aec7e55f23c0da5454fa632d74be64f3c2f538fe67b929275eb331443a35f)(@types/react@19.3.4)(@ui-sdk/core@0.1.0-beta.2(patch_hash=d0f63f59d3ff40d2584702ab9ca3faef7d561819b9cb133a86559b325e7ea57c))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 0.1.0-beta.2(patch_hash=35f45fa7031ec10ebeeb8046c4515c29ea4fda64f0993aeb59936e47e706fa9c)(@types/react@19.3.4)(@ui-sdk/core@0.1.0-beta.2(patch_hash=d0f63f59d3ff40d2584702ab9ca3faef7d561819b9cb133a86559b325e7ea57c))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     devDependencies:
       '@rstest/core':
         specifier: 0.12.6
@@ -6056,7 +6056,7 @@ snapshots:
 
   '@ui-sdk/core@0.1.0-beta.2(patch_hash=d0f63f59d3ff40d2584702ab9ca3faef7d561819b9cb133a86559b325e7ea57c)': {}
 
-  '@ui-sdk/react@0.1.0-beta.2(patch_hash=025aec7e55f23c0da5454fa632d74be64f3c2f538fe67b929275eb331443a35f)(@types/react@19.3.4)(@ui-sdk/core@0.1.0-beta.2(patch_hash=d0f63f59d3ff40d2584702ab9ca3faef7d561819b9cb133a86559b325e7ea57c))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@ui-sdk/react@0.1.0-beta.2(patch_hash=35f45fa7031ec10ebeeb8046c4515c29ea4fda64f0993aeb59936e47e706fa9c)(@types/react@19.3.4)(@ui-sdk/core@0.1.0-beta.2(patch_hash=d0f63f59d3ff40d2584702ab9ca3faef7d561819b9cb133a86559b325e7ea57c))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@ui-sdk/core': 0.1.0-beta.2(patch_hash=d0f63f59d3ff40d2584702ab9ca3faef7d561819b9cb133a86559b325e7ea57c)
       react: 19.3.1

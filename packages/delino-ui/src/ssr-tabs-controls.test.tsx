@@ -21,6 +21,35 @@ enum PanelSetup {
   PanelKeepMounted = "panel-keep-mounted",
 }
 
+type FindablePanelOptions = {
+  rootFindable?: boolean;
+  panelFindable?: boolean;
+  panelKeepMounted?: boolean;
+};
+
+function FindableFixture({
+  rootFindable,
+  panelFindable,
+  panelKeepMounted,
+}: FindablePanelOptions) {
+  return (
+    <Tabs defaultValue="a" hiddenUntilFound={rootFindable}>
+      <TabsList aria-label="Findable fixture">
+        <TabsTab value="a">A</TabsTab>
+        <TabsTab value="b">B</TabsTab>
+      </TabsList>
+      <TabsPanel value="a">A details</TabsPanel>
+      <TabsPanel
+        value="b"
+        keepMounted={panelKeepMounted}
+        hiddenUntilFound={panelFindable}
+      >
+        B details
+      </TabsPanel>
+    </Tabs>
+  );
+}
+
 function Fixture({ setup }: { setup: PanelSetup }) {
   return (
     <Tabs
@@ -126,6 +155,80 @@ describe.each(SETUPS)("Tabs server markup with %s", (setup, present) => {
     try {
       expect(hydrated.reported).toEqual([]);
       expect(readLinks(container)).toEqual(before);
+    } finally {
+      await hydrated.unmount();
+    }
+  });
+});
+
+describe("findable Tabs panel server markup", () => {
+  test.each([
+    ["the root option", { rootFindable: true }, "until-found"],
+    ["the panel option", { panelFindable: true }, "until-found"],
+    ["keepMounted alone", { panelKeepMounted: true }, ""],
+    [
+      "a panel opt-out",
+      { rootFindable: true, panelFindable: false, panelKeepMounted: true },
+      "",
+    ],
+  ] as const)(
+    "preserves %s through hydration",
+    async (_name, options, expectedHidden) => {
+      const tree = <FindableFixture {...options} />;
+      const container = serverRender(tree);
+      const panel = container.querySelector('[role="tabpanel"]:last-of-type');
+      expect(panel).not.toBeNull();
+      expect(panel?.getAttribute("hidden")).toBe(expectedHidden);
+      expect(
+        container
+          .querySelectorAll('[role="tabpanel"]')[0]
+          ?.hasAttribute("hidden"),
+      ).toBeFalsy();
+
+      const hydrated = await hydrate(container, tree);
+      try {
+        expect(hydrated.reported).toEqual([]);
+        expect(container.querySelector('[role="tabpanel"]:last-of-type')).toBe(
+          panel,
+        );
+        expect(panel?.getAttribute("hidden")).toBe(expectedHidden);
+      } finally {
+        await hydrated.unmount();
+      }
+    },
+  );
+
+  test("leaves the default inactive panel unmounted", () => {
+    const container = serverRender(<FindableFixture />);
+    expect(container.querySelectorAll('[role="tabpanel"]')).toHaveLength(1);
+    expect(container.textContent).not.toContain("B details");
+  });
+
+  test("selects a panel revealed by beforematch", async () => {
+    const tree = <FindableFixture rootFindable />;
+    const container = serverRender(tree);
+    const panelB = container.querySelector('[role="tabpanel"]:last-of-type');
+    const panelA = container.querySelector('[role="tabpanel"]');
+    const hydrated = await hydrate(container, tree);
+    try {
+      expect(hydrated.reported).toEqual([]);
+      await act(async () => {
+        fireEvent(panelB!, new Event("beforematch", { bubbles: true }));
+      });
+      await waitFor(() => {
+        expect(
+          container
+            .querySelector('[role="tab"]:last-of-type')
+            ?.getAttribute("aria-selected"),
+        ).toBe("true");
+        expect(panelB?.hasAttribute("hidden")).toBe(false);
+      });
+      expect(container.querySelector('[role="tabpanel"]:last-of-type')).toBe(
+        panelB,
+      );
+      await waitFor(() => {
+        expect(panelA?.getAttribute("hidden")).toBe("until-found");
+      });
     } finally {
       await hydrated.unmount();
     }
