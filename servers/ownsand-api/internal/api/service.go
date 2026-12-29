@@ -260,6 +260,9 @@ type Timing struct {
 	// the first R2 listing of its attempt prefix (the signed URL lifetime, 15
 	// minutes); zero means the default.
 	ExportVerifyDelay time.Duration
+	// ExportAttemptTimeout is how long a snapshot export can remain in
+	// EXPORTING before the verifier fails it (7 days by default).
+	ExportAttemptTimeout time.Duration
 	// ImportWait bounds a snapshot import before the create.
 	ImportWait time.Duration
 	// CommandGrace is how long the server keeps the record of a command

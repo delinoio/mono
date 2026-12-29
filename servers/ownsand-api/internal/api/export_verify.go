@@ -125,12 +125,10 @@ func (c *Control) RunSnapshotRetentionOnce(parent context.Context) {
 	}
 }
 
-// RunExportVerifyOnce makes one verifier pass during the current lease period
-// over EXPORTED snapshots that are not verified yet. The pass schedules rows
+// RunExportVerifyOnce expires unfinished attempts and verifies completed
+// exports during the current lease period. The pass schedules EXPORTED rows
 // without export_verify_after for the end of the upload URL lifetime and skips
-// listing them. A listing error, a listing that reports one key with different
-// sizes, or an apply error leaves the export unverified so a later pass can
-// retry it.
+// listing them. Listing or apply errors leave the export unverified for retry.
 func (c *Control) RunExportVerifyOnce(parent context.Context) {
 	s := c.S
 	if s.Lease == nil {
@@ -143,6 +141,12 @@ func (c *Control) RunExportVerifyOnce(parent context.Context) {
 	}
 	ctx, cancel := period.ContextUntilLoss(parent)
 	defer cancel()
+	if err := s.expireExportAttempts(ctx, period); err != nil {
+		if ctx.Err() != nil || errors.Is(err, errExportVerifyLeaseEnded) {
+			return
+		}
+		s.Logger.Warn("export_attempt_expiry_scan_failed", slog.Any("error", err))
+	}
 	if s.Objects == nil {
 		c.noExportVerifyStore.Do(func() {
 			s.Logger.Warn("export_verification_retry", slog.String("reason", "r2_not_configured"))

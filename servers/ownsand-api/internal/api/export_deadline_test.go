@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package api_test
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
+)
+
+func TestExportAttemptDeadlineOnLiveChannel(t *testing.T) {
+	t.Parallel()
+	env, gate := signingRaceEnv(t)
+	org := env.NewOrg("alice")
+	snapshotID, agent := exportingSnapshot(t, env, org)
+	first, channel := exportColumns(t, env, snapshotID)
+	prefix := attemptPrefixOf(org.ID, snapshotID, first)
+
+	env.Clock.Advance(7*24*time.Hour - time.Second)
+	env.App.Control.RunExportVerifyOnce(t.Context())
+	if got := snapshotExportState(t, org.OwnerClient, org.ID, snapshotID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
+		t.Fatalf("export state before deadline = %s, want EXPORTING", got)
+	}
+
+	gate.arm()
+	defer gate.open()
+	requestUploadURLs(agent, snapshotID, "signing-at-deadline")
+	gate.waitEntered(t)
+	env.Clock.Advance(time.Second)
+	env.App.Control.RunExportVerifyOnce(t.Context())
+	if jobs := cleanupJobs(t, env); len(jobs) != 0 {
+		t.Fatalf("cleanup jobs while the signer holds the snapshot row = %v", jobs)
+	}
+	env.Clock.Advance(time.Minute)
+	gate.open()
+	grant := waitGrant(agent, "signing-at-deadline")
+	if grant.GetError() != nil || len(grant.GetPartUrls()) != 2 {
+		t.Fatalf("grant for the in-flight request = %v", grant)
+	}
+	gate.PutObject(prefix+"1", []byte("part of the expired export"))
+
+	// Give the expiry recorded by the signer precedence over the worker's
+	// calculation of the final sweep, even after a backward wall clock step.
+	env.Clock.StepWall(-time.Minute)
+	env.App.Control.RunExportVerifyOnce(t.Context())
+	env.App.Control.RunExportVerifyOnce(t.Context())
+	if got := snapshotExportState(t, org.OwnerClient, org.ID, snapshotID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED {
+		t.Fatalf("export state after deadline = %s, want EXPORT_FAILED", got)
+	}
+	waitExportFailureLog(t, env, snapshotID, first, "attempt_deadline_exceeded")
+	jobs := cleanupJobs(t, env)
+	if expiry, _ := gate.latestExpiry(); len(jobs) != 1 || jobs[prefix].Before(expiry) {
+		t.Fatalf("cleanup jobs = %v, want one job for %s with final sweep at or after %s", jobs, prefix, expiry)
+	}
+
+	requestUploadURLs(agent, snapshotID, "expired-attempt")
+	denied := waitGrant(agent, "expired-attempt")
+	if denied.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION || len(denied.GetPartUrls()) != 0 {
+		t.Fatalf("grant after expiry = %v, want FAILED_PRECONDITION without URLs", denied)
+	}
+	sendExportResult(agent, first, partsFor(grant))
+	testenv.Eventually(t, "stale export result logged", func() bool {
+		return slices.ContainsFunc(snapshotExportLogs(env, snapshotID, "export_result_stale"), func(record exportLog) bool {
+			return record.CommandID == first
+		})
+	})
+	if got := len(manifestHashes(t, env, snapshotID)); got != 0 {
+		t.Fatalf("late result stored %d parts", got)
+	}
+
+	answerExports(agent)
+	if got := exportSnapshotRPC(t, org.OwnerClient, org.ID, snapshotID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
+		t.Fatalf("retry state = %s, want EXPORTING", got)
+	}
+	second := waitExportCommands(t, agent, 2)[1]
+	if second == first {
+		t.Fatal("retry reused the expired command ID")
+	}
+	waitExportState(t, org.OwnerClient, org.ID, snapshotID, ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED)
+	if command, retryChannel := exportColumns(t, env, snapshotID); command != second || retryChannel != channel || channel == "" {
+		t.Fatalf("completed retry has command %q and channel %q, want %q and %q", command, retryChannel, second, channel)
+	}
+	assertCleanupKeepsJobUntil(t, env, gate, prefix)
+	env.App.Control.RunExportVerifyOnce(t.Context())
+	var verified bool
+	if err := env.DB.Pool.QueryRow(t.Context(), `SELECT export_verified FROM snapshots WHERE snapshot_id = $1`, snapshotID).Scan(&verified); err != nil || !verified {
+		t.Fatalf("retry verified = %v, query error = %v", verified, err)
+	}
+}
+
+func TestExportAttemptDeadlineStartsLegacyAttemptClockOnFirstSight(t *testing.T) {
+	t.Parallel()
+	const timeout = 2 * time.Minute
+	env := testenv.New(t, func(o *app.Options) { o.Timing.ExportAttemptTimeout = timeout })
+	org := env.NewOrg("alice")
+	snapshotID, _ := exportingSnapshot(t, env, org)
+	_, channel := exportColumns(t, env, snapshotID)
+	startedAt := func() *time.Time {
+		t.Helper()
+		var started *time.Time
+		if err := env.DB.Pool.QueryRow(t.Context(), `SELECT export_started_at FROM snapshots WHERE snapshot_id = $1`, snapshotID).Scan(&started); err != nil {
+			t.Fatal(err)
+		}
+		return started
+	}
+	if started := startedAt(); started == nil || !started.Equal(env.Clock.Now()) {
+		t.Fatalf("claim timestamp = %v, want %v", started, env.Clock.Now())
+	}
+
+	// An older writer replaces the claim without writing export_started_at.
+	// The worker must not apply the first attempt's elapsed time to it.
+	env.Clock.Advance(timeout)
+	const legacyCommand = "018f0000-0000-7000-8000-000000000039"
+	claimLegacyExport(t, env.DB, snapshotID, legacyCommand, channel)
+	if started := startedAt(); started != nil {
+		t.Fatalf("legacy claim inherited a timestamp: %v", started)
+	}
+	env.Clock.Advance(time.Hour)
+	firstSight := env.Clock.Now()
+	env.App.Control.RunExportVerifyOnce(t.Context())
+	env.Clock.Advance(timeout - time.Second)
+	env.App.Control.RunExportVerifyOnce(t.Context())
+	if started := startedAt(); started == nil || !started.Equal(firstSight) {
+		t.Fatalf("legacy claim timestamp = %v, want first sight at %v", started, firstSight)
+	}
+	if got := snapshotExportState(t, org.OwnerClient, org.ID, snapshotID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
+		t.Fatalf("legacy export state before its deadline = %s, want EXPORTING", got)
+	}
+	env.Clock.Advance(time.Second)
+	env.App.Control.RunExportVerifyOnce(t.Context())
+	if got := snapshotExportState(t, org.OwnerClient, org.ID, snapshotID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED {
+		t.Fatalf("legacy export state at its deadline = %s, want EXPORT_FAILED", got)
+	}
+	prefix := attemptPrefixOf(org.ID, snapshotID, legacyCommand)
+	if jobs := cleanupJobs(t, env); len(jobs) != 1 || jobs[prefix].IsZero() {
+		t.Fatalf("cleanup jobs = %v, want one job for %s", jobs, prefix)
+	}
+}
+
+func TestExportAttemptDeadlineRollsBackAfterDatabaseLeaseExpiry(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t, func(o *app.Options) {
+		o.Timing.ExportAttemptTimeout = time.Minute
+		o.LeaseRenewTicks = make(chan time.Time)
+	})
+	org := env.NewOrg("alice")
+	snapshotID, _ := exportingSnapshot(t, env, org)
+	env.Clock.Advance(time.Minute)
+	// The worker's local lease stays held, but the database lease expires
+	// before its transaction acquires the shared lease row lock.
+	if _, err := env.DB.Pool.Exec(t.Context(), `UPDATE instance_leases SET expire_time = clock_timestamp() WHERE lease_name = $1`, lease.Name); err != nil {
+		t.Fatal(err)
+	}
+	env.App.Control.RunExportVerifyOnce(t.Context())
+	if !env.App.Lease.Held() {
+		t.Fatal("local lease ended before the database guard could be exercised")
+	}
+	if got := snapshotExportState(t, org.OwnerClient, org.ID, snapshotID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
+		t.Fatalf("export state after lease expiry = %s, want EXPORTING", got)
+	}
+	if jobs := cleanupJobs(t, env); len(jobs) != 0 {
+		t.Fatalf("the rolled-back expiry queued cleanup: %v", jobs)
+	}
+	if logs := snapshotExportLogs(env, snapshotID, "export_failed"); len(logs) != 0 {
+		t.Fatalf("the rolled-back expiry logged a terminal outcome: %v", logs)
+	}
+}
