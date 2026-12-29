@@ -78,7 +78,7 @@ struct Stored {
 }
 
 /// Something that the user did in the app.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(
     tag = "name",
     rename_all = "kebab-case",
@@ -210,6 +210,8 @@ struct Inner {
     withdrawn: Mutex<Withdrawn>,
     /// The reports of this process. Each defect is sent one time.
     reported: Mutex<HashSet<Report>>,
+    /// Usage events this process has started sending.
+    recorded: Mutex<HashSet<UsageEvent>>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -241,6 +243,7 @@ impl Telemetry {
             destinations,
             withdrawn: Mutex::default(),
             reported: Mutex::default(),
+            recorded: Mutex::default(),
         }))
     }
 
@@ -330,6 +333,9 @@ impl Telemetry {
         let Ok(url) = endpoint.directory(&["i", "v0", "e"]) else {
             return;
         };
+        if self.0.http.is_none() || !lock(&self.0.recorded).insert(event) {
+            return;
+        }
         let body = usage_body(event, id, token, &AppInfo::current(), now());
         self.send(url, endpoint.allow_http, Body::Json(body)).await;
     }
@@ -563,6 +569,9 @@ mod tests {
         analytics: Some(false),
         error_reports: Some(false),
     };
+
+    #[path = "usage_events.rs"]
+    mod usage_events;
 
     #[test]
     fn sends_nothing_before_an_answer_or_after_a_refusal() {
