@@ -58,6 +58,9 @@ func geminiJSONStreamUsage(body []byte) *metering.Usage {
 		}
 		if len(frame.Candidates) > 0 || frame.Feedback.BlockReason != nil {
 			complete = frame.terminal()
+			// A generation frame can add billable work. Require a summary
+			// on the terminal frame or in a later usage-only frame.
+			summary = nil
 		}
 		if frame.Usage != nil {
 			// Summaries are cumulative. A final usage-only frame may follow

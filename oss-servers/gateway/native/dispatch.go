@@ -86,8 +86,8 @@ type Result struct {
 	First  time.Duration
 	Body   []byte
 	Header http.Header
-	// GeminiJSONUsage is the final usage from a completed Gemini JSON stream.
-	// Body still carries the relayed payload for response retention.
+	// GeminiJSONUsage confirms a complete, policy-approved upstream Gemini
+	// JSON stream, even if downstream delivery fails.
 	GeminiJSONUsage *metering.Usage
 }
 
@@ -329,8 +329,9 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		}
 		reset(0)
 		res.First = elapsed()
+		var geminiUsage *metering.Usage
 		if t.Mock == nil && strings.HasSuffix(q.Operation, ":streamGenerateContent") {
-			res.GeminiJSONUsage = geminiJSONStreamUsage(body)
+			geminiUsage = geminiJSONStreamUsage(body)
 		}
 		if t.Filter != nil {
 			body, err = t.Filter(body)
@@ -348,6 +349,7 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 			return blocked()
 		}
 		res.Body = body
+		res.GeminiJSONUsage = geminiUsage
 		if send(body) != nil {
 			return interrupted()
 		}

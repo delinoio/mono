@@ -67,7 +67,10 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	}
 	t.Provider, t.Model, t.Estimated, t.Maximum = c.Provider, c.Model, quote.Expected, quote.Maximum
 	t.Status = "completed"
-	failed := result.Code != "" || result.Uncertain || result.Status >= 300
+	// A write failure can interrupt delivery after Gemini has finished the
+	// upstream work and supplied verifiable usage. The attempt still records
+	// the delivery failure, and settlement records the completed generation.
+	failed := result.GeminiJSONUsage == nil && (result.Code != "" || result.Uncertain || result.Status >= 300)
 	if failed {
 		t.Status = "failed"
 		s.Resources.Unavailable(resource, c.ResourceAccount(), result.Status)
@@ -82,7 +85,7 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	}
 	// A response withheld by a guardrail may already have incurred a charge.
 	// Keep the hold until the operator verifies the outcome.
-	uncertain := result.Uncertain || failed && (result.Committed && !result.ClientRejected || result.Code == "policy_denied")
+	uncertain := failed && (result.Uncertain || result.Committed && !result.ClientRejected || result.Code == "policy_denied")
 	if uncertain {
 		t.Status = "uncertain"
 		t.Unsettled = true
@@ -195,7 +198,7 @@ func providerOutcome(result native.Result) routing.Outcome {
 	case result.Code == "dispatch_unavailable":
 		// Preparation failed locally before contacting the provider.
 		return ""
-	case result.Code == "" && !result.Uncertain && result.Status < 300:
+	case result.GeminiJSONUsage != nil || result.Code == "" && !result.Uncertain && result.Status < 300:
 		return routing.Success
 	case result.Code == "policy_denied" || result.Cause == native.CauseModelDenied:
 		// A local policy or the plan refused this request, not the credential.

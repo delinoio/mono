@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,16 @@ import (
 	"github.com/delinoio/mono/oss-servers/gateway/metering"
 )
 
+type geminiDisconnectedWriter struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+}
+
+func (w geminiDisconnectedWriter) Write([]byte) (int, error) {
+	w.cancel()
+	return 0, io.ErrClosedPipe
+}
+
 func TestGeminiStreamMetering(t *testing.T) {
 	t.Parallel()
 	g, owner, token := operationTestDB(t)
@@ -25,15 +36,23 @@ func TestGeminiStreamMetering(t *testing.T) {
 ]`
 	type fixture struct {
 		name, query, contentType, body string
-		output                         int64
+		input, output                  int64
+		disconnect                     bool
 	}
 	tests := []fixture{
 		{name: "default JSON", body: cumulative, output: 50000},
 		{name: "explicit JSON", query: "?alt=json", body: cumulative, output: 50000},
+		{name: "downstream disconnect", body: cumulative, output: 50000, disconnect: true},
 		{name: "numeric enum", query: "?$alt=json%3Benum-encoding%3Dint", body: `[{"candidates":[{"finishReason":1}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, output: 8},
 		{name: "usage after block", body: `[{"promptFeedback":{"blockReason":"SAFETY"}},{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":0}}]`, output: 0},
 		{name: "SSE", query: "?alt=sse", contentType: "text/event-stream", body: "data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":5}}\n\n", output: 5},
 		{name: "no usage", body: `[{"candidates":[{"finishReason":"STOP"}]}]`, output: -1},
+		{name: "usage before final output", body: `[{"candidates":[{"content":{"parts":[{"text":"part"}]}}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2}},{"candidates":[{"content":{"parts":[{"text":"more"}]},"finishReason":"STOP"}]}]`, output: -1},
+		{name: "usage after final output", body: `[{"candidates":[{"finishReason":"STOP"}]},{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":8}}]`, output: 8},
+		{name: "tool usage", body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"toolUsePromptTokenCount":1000,"candidatesTokenCount":5,"totalTokenCount":1008}}]`, input: 1003, output: 5},
+		{name: "cached input and thoughts", body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"cachedContentTokenCount":2,"candidatesTokenCount":5,"thoughtsTokenCount":4,"totalTokenCount":12}}]`, output: 9},
+		{name: "inconsistent usage total", body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2,"totalTokenCount":50003}}]`, output: -1},
+		{name: "overflowing tool usage", body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"toolUsePromptTokenCount":9223372036854775807,"candidatesTokenCount":2}}]`, output: -1},
 		{name: "no finish reason", body: `[{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":5}}]`, output: -1},
 		{name: "unspecified finish", body: `[{"candidates":[{"finishReason":0}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":5}}]`, output: -1},
 		{name: "error element", body: `[{"error":{"code":500}},{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":5}}]`, output: -1},
@@ -77,11 +96,17 @@ func TestGeminiStreamMetering(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := g.handler(http.NotFoundHandler())
-	send := func(target string) *httptest.ResponseRecorder {
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, target, strings.NewReader(`{"contents":[{"parts":[{"text":"hello"}]}],"generationConfig":{"maxOutputTokens":10}}`))
+	send := func(target string, disconnect bool) *httptest.ResponseRecorder {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(`{"contents":[{"parts":[{"text":"hello"}]}],"generationConfig":{"maxOutputTokens":10}}`))
 		r.Header.Set("X-Goog-Api-Key", token)
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
+		var writer http.ResponseWriter = w
+		if disconnect {
+			writer = geminiDisconnectedWriter{w, cancel}
+		}
+		h.ServeHTTP(writer, r)
 		return w
 	}
 	var total, tokens, reserved, pendingTokens int64
@@ -90,9 +115,13 @@ func TestGeminiStreamMetering(t *testing.T) {
 			response.Store(&tc)
 			t.Cleanup(func() { response.Store(nil) })
 			before := upstreamCalls.Load()
-			w := send(path + tc.query)
-			if w.Code != http.StatusOK || w.Body.String() != tc.body {
-				t.Fatalf("response = %d %q, want 200 %q", w.Code, w.Body.String(), tc.body)
+			w := send(path+tc.query, tc.disconnect)
+			wantBody := tc.body
+			if tc.disconnect {
+				wantBody = ""
+			}
+			if w.Code != http.StatusOK || w.Body.String() != wantBody {
+				t.Fatalf("response = %d %q, want 200 %q", w.Code, w.Body.String(), wantBody)
 			}
 			if got := upstreamCalls.Load() - before; got != 1 {
 				t.Fatalf("upstream calls = %d, want 1", got)
@@ -107,6 +136,9 @@ func TestGeminiStreamMetering(t *testing.T) {
 				if tr == nil || !recorded || tr.Unsettled != unknown || active != unknown {
 					t.Fatalf("trace = %+v, usage = %+v, hold = %+v, want unsettled %v", tr, usage, hold, unknown)
 				}
+				if tc.disconnect && (tr.Status != "completed" || len(tr.Attempts) != 1 || tr.Attempts[0].Code != "cancelled") {
+					t.Fatalf("request = %+v, want completed provider work and one cancelled delivery", tr)
+				}
 				if unknown {
 					if !hold.Uncertain || hold.Candidate.Cost <= 0 || hold.Candidate.Tokens <= 0 || usage.Basis != metering.Unknown || usage.MicroUSD != 0 {
 						t.Fatalf("hold = %+v, usage = %+v", hold, usage)
@@ -114,8 +146,12 @@ func TestGeminiStreamMetering(t *testing.T) {
 					reserved += hold.Candidate.Cost
 					pendingTokens += hold.Candidate.Tokens
 				} else {
-					if usage.Basis != metering.RateCard || usage.Usage.Input != 3 || usage.Usage.Output != tc.output || usage.MicroUSD != 3+2*tc.output {
-						t.Fatalf("usage = %+v, want 3 input and %d output tokens", usage, tc.output)
+					input := tc.input
+					if input == 0 {
+						input = 3
+					}
+					if usage.Basis != metering.RateCard || usage.Usage.Input != input || usage.Usage.Output != tc.output || usage.MicroUSD != input+2*tc.output {
+						t.Fatalf("usage = %+v, want %d input and %d output tokens", usage, input, tc.output)
 					}
 					tokens += usage.Usage.Tokens()
 				}
@@ -133,7 +169,7 @@ func TestGeminiStreamMetering(t *testing.T) {
 	t.Run("reject unsupported formats", func(t *testing.T) {
 		before := upstreamCalls.Load()
 		for _, target := range []string{path + "?alt=proto", path + "?$alt=proto", path + "?alt=media", "/v1beta/models/code:generateContent?alt=proto"} {
-			w := send(target)
+			w := send(target, false)
 			if w.Code != http.StatusBadRequest || w.Header().Get("X-Delino-Gateway-Code") != "invalid_request" {
 				t.Errorf("%s: got %d %s, want invalid_request", target, w.Code, w.Body.String())
 			}

@@ -70,7 +70,35 @@ func ParseGeminiUsage(metadata []byte) (Usage, bool) {
 	if json.Unmarshal(metadata, &data) != nil {
 		return Usage{}, false
 	}
-	return parseUsage(data)
+	var found, invalid bool
+	count := func(name string) int64 {
+		raw, ok := data[name]
+		if !ok {
+			return 0
+		}
+		found = true
+		var n int64
+		if bytes.Equal(raw, []byte("null")) || json.Unmarshal(raw, &n) != nil || n < 0 {
+			invalid = true
+		}
+		return n
+	}
+	prompt, tool := count("promptTokenCount"), count("toolUsePromptTokenCount")
+	candidates, thoughts := count("candidatesTokenCount"), count("thoughtsTokenCount")
+	if !found {
+		return Usage{}, false
+	}
+	cached, total := count("cachedContentTokenCount"), count("totalTokenCount")
+	if invalid || cached > prompt || tool > math.MaxInt64-prompt || thoughts > math.MaxInt64-candidates {
+		return Usage{}, false
+	}
+	// Tool-use prompts are additional input, and thoughts are additional
+	// output. Cached tokens are already included in the prompt count.
+	u := Usage{Input: prompt + tool, Output: candidates + thoughts, Cached: cached, Reasoning: thoughts}
+	if !u.valid() || data["totalTokenCount"] != nil && total != u.Tokens() {
+		return Usage{}, false
+	}
+	return u, true
 }
 
 func parseUsage(data object) (Usage, bool) {
