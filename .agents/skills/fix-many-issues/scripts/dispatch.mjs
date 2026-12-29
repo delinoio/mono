@@ -291,11 +291,20 @@ function budget(jobs, limits) {
     reviewQuota = false,
     stopped = false,
   } = limits;
+  const parked = { count: 0, diskGiB: 0 };
+  for (const job of Object.values(jobs)) {
+    if (job.state === "parked") {
+      parked.count++;
+      parked.diskGiB += job.diskGiB;
+    }
+  }
   const activeIssues = Object.values(jobs).filter(
     (job) =>
       job.key.startsWith("issue:") &&
       !finished(job) &&
-      (!job.prs?.length ||
+      job.state !== "parked" &&
+      (job.state !== "waiting" ||
+        !job.prs?.length ||
         activePrs(job).some(
           (pr) => !["merged", "closed"].includes(pr.signals?.state),
         )),
@@ -312,6 +321,7 @@ function budget(jobs, limits) {
   return {
     ...limits,
     activeIssues,
+    parked,
     tokens: usage ? usage.input + usage.output : null,
     reasons,
   };

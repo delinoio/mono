@@ -1451,3 +1451,79 @@ test("reassess repeated repairs across heads and leave capacity for existing wor
     assert.equal((await main(["pr", dir, url])).repairRounds, i + 1);
   }
 });
+
+test("parked assignments retain disk but free intake, including after recovery", async (t) => {
+  const { send, plan, record, dir } = await setup(t);
+  const hosts = [machine("a", 3)];
+  await send("limits", { maxActiveIssues: 1 });
+  const [first] = (await plan(hosts, [issue("A")])).launch;
+  await record(first, "parked", {
+    stopped: true,
+    note: "Awaiting a product decision",
+  });
+  const budget = await main(["budget", dir]);
+  assert.equal(budget.activeIssues, 0);
+  assert.deepEqual(budget.parked, { count: 1, diskGiB: 3 });
+  const launch = (
+    await plan(hosts, [issue("B"), { kind: "ci", cause: "test", ...cost }])
+  ).launch;
+  assert.equal(launch.length, 2);
+  assert.equal((await main(["budget", dir])).activeIssues, 1);
+  assert.equal(
+    (await main(["dashboard", dir])).machines[0].reserved.diskGiB,
+    9,
+  );
+});
+
+test("finished PR sets free intake only until their worker resumes", async (t) => {
+  const { send, plan, record, dir } = await setup(t);
+  const hosts = [machine("a", 2)];
+  const [first] = (await plan(hosts, [issue("A")])).launch;
+  const running = await record(first, "running", {
+    taskId: "task",
+    threadId: "owner",
+  });
+  const prs = [{ url: "pr", head: "head" }];
+  const { key, version } = await record(running, "waiting", {
+    note: "checks",
+    prs,
+  });
+  const held = await send("hold", {
+    key,
+    version,
+    ...prs[0],
+    reason: "defer",
+    until: "human",
+  });
+  const active = async () => (await main(["budget", dir])).activeIssues;
+  assert.equal(await active(), 0);
+  let state = await send("resume", {
+    key,
+    version: held.version,
+    ...prs[0],
+    note: "approved",
+  });
+  assert.equal(await active(), 1);
+  for (const value of ["closed", "merged"]) {
+    state = await send("observe", {
+      key,
+      version: state.version,
+      ...prs[0],
+      state: value,
+    });
+    assert.equal(await active(), 0);
+  }
+  await send("wake", { key, version: state.version, prs, note: "verify" });
+  await send("limits", { maxActiveIssues: 1 });
+  const { launch } = await plan(hosts, [issue("B")]);
+  assert.equal(launch.length, 1);
+  await record(launch[0], "running", { taskId: "verify", threadId: "owner" });
+  assert.equal(await active(), 1);
+});
+
+test("stop fences both delayed wake and resume", async (t) => {
+  const { dir, send } = await setup(t);
+  await main(["stop", dir]);
+  for (const action of ["wake", "resume"])
+    await assert.rejects(send(action, {}), /Run stopped/);
+});
