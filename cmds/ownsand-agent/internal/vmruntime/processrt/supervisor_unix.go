@@ -49,6 +49,7 @@ func init() {
 	unix.CloseOnExec(replyFD)
 	cleanup := defaultGuestCleanup()
 	cleanup.reservation, cleanup.reservationWriter = inheritedSessionReservation()
+	initializeSupervisorCleanup(&cleanup)
 	if err := superviseGuest(os.Args[2:], control, replies, cleanup); err != nil {
 		if errors.Is(err, errGuestSessionIncomplete) {
 			os.Exit(2)
@@ -151,6 +152,16 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 		replyRead.Close()
 		return helperProcess{}, neverStartedEnd(), err
 	}
+	lifecycleSupervisor, lifecycleAgent, err := newSupervisorLifecycle()
+	if err != nil {
+		controlWrite.Close()
+		replyRead.Close()
+		if sessionRead != nil {
+			sessionRead.Close()
+			sessionWrite.Close()
+		}
+		return helperProcess{}, neverStartedEnd(), err
+	}
 
 	supervisor := exec.Command(self, append([]string{supervisorArg}, cmd.Args...)...)
 	supervisor.Dir, supervisor.Env = cmd.Dir, cmd.Env
@@ -166,6 +177,9 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 	if sessionRead != nil {
 		supervisor.ExtraFiles = append(supervisor.ExtraFiles, sessionRead, sessionWrite)
 	}
+	if lifecycleSupervisor != nil {
+		supervisor.ExtraFiles = append(supervisor.ExtraFiles, lifecycleSupervisor)
+	}
 	// Keep the supervisor out of both the agent's and helper's process
 	// groups. It must survive their signals long enough to reap the helper.
 	procgroup.Set(supervisor)
@@ -177,6 +191,10 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 			sessionRead.Close()
 			sessionWrite.Close()
 		}
+		if lifecycleSupervisor != nil {
+			lifecycleSupervisor.Close()
+			lifecycleAgent.Close()
+		}
 		return helperProcess{}, neverStartedEnd(), err
 	}
 	// The agent retains only the control writer and reply reader. EOF on
@@ -185,6 +203,15 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 	replyWrite.Close()
 	if sessionRead != nil {
 		sessionRead.Close()
+	}
+	if lifecycleSupervisor != nil {
+		lifecycleSupervisor.Close()
+	}
+	cleaning := func() bool { return supervisorCleanupStarted(lifecycleAgent) }
+	killUnresponsive := func() {
+		if !cleaning() {
+			_ = supervisor.Process.Kill()
+		}
 	}
 	// Keep the supervisor's first reply even when startup was abandoned. The
 	// lock orders descriptor receipt and closure if startup readback races
@@ -203,12 +230,15 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 		// way the runtime learns how the supervisor ended and what that proves
 		// about the helper; a killed supervisor leaves the helper's exit to be
 		// verified by its identity.
-		go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, func() { _ = supervisor.Process.Kill() }, supervisorExited, supervisorReapGrace)
+		go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, killUnresponsive, supervisorExited, supervisorReapGrace)
 	})
 	wait := func() {
 		_ = supervisor.Wait()
 		controlWrite.Close()
 		channel.closeReplies(replyRead, startupRead, supervisorWaitDelay)
+		if lifecycleAgent != nil {
+			lifecycleAgent.Close()
+		}
 		close(supervisorExited)
 	}
 	// verdict is the proof that the original helper exited, for the reaped
@@ -263,9 +293,15 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 	// settled returns the end of a start that failed after the supervisor
 	// started and is already over, for the caller to decide at once.
 	settled := func() helperEnd {
-		ready := make(chan helperExit, 1)
-		ready <- <-done
-		return helperEnd{done: ready, reconfirm: end.reconfirm}
+		select {
+		case verdict := <-done:
+			ready := make(chan helperExit, 1)
+			ready <- verdict
+			return helperEnd{done: ready, reconfirm: end.reconfirm}
+		case <-time.After(stopTimeout):
+			// Linux may still own the helper while verification is retried.
+			return end
+		}
 	}
 
 	ready, err := awaitSupervisorReply(ctx, supervisorStartTimeout, func() (supervisorReply, error) {
@@ -292,7 +328,7 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 			// supervisor kill the helper, and SIGKILL covers a stuck one.
 			// The exit of the supervisor ends the blocked decode. The caller
 			// keeps the sandbox until end.done shows proof.
-			go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, func() { _ = supervisor.Process.Kill() }, supervisorExited, supervisorReapGrace)
+			go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, killUnresponsive, supervisorExited, supervisorReapGrace)
 			return helperProcess{}, end, err
 		}
 		controlWrite.Close()
@@ -319,6 +355,7 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 
 	helper := helperProcess{pid: ready.PID, identity: identifiedProcess{pid: ready.PID, start: ready.Start}, signal: channel.signal}
 	if ready.KeeperPID > 0 {
+		helper.supervisorCleaning = cleaning
 		helper.shutdownSupervisor = func() { _ = controlWrite.Close() }
 		helper.excludeProcess = func(p process) bool {
 			return p.pid == ready.KeeperPID && checkSessionReservation(ready.keeperProcess) == nil
@@ -356,6 +393,18 @@ type guestWatch interface {
 
 var errGuestSessionIncomplete = errors.New("guest session cleanup is incomplete")
 
+// Keep the unreaped helper across attempts. Reaping it on an incomplete
+// attempt would discard the session identity if the keeper also died.
+func retryGuestSessionCleanup(ctx context.Context, budget time.Duration, attempt func(context.Context) error, retry func() bool) error {
+	err := attempt(ctx)
+	for err != nil && retry() {
+		attemptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
+		err = attempt(attemptCtx)
+		cancel()
+	}
+	return err
+}
+
 func superviseGuest(args []string, control, replies *os.File, cleanup guestCleanup) (result error) {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
@@ -375,8 +424,11 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 			return p.pid == keeper && checkReservationEndpoint(reservationWriter) == nil
 		})
 	}
-	exited := false
+	var exited, reported bool
+	stopReaper := cleanup.startOrphanReaper(cmd.Process.Pid)
 	defer func() {
+		notifySupervisorCleanup(cleanup.lifecycle)
+		stopReaper()
 		ctx, cancel := context.WithTimeout(context.Background(), cleanup.budget)
 		defer cancel()
 		var workerErr error
@@ -393,11 +445,20 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 		defer cancelSession()
 		var sessionErr error
 		if keeper > 0 {
-			sessionErr = cleanup.killReservedSession(sessionCtx, cmd.Process.Pid, keeper)
+			var warned bool
+			sessionErr = retryGuestSessionCleanup(sessionCtx, cleanup.budget, func(ctx context.Context) error {
+				err := cleanup.killReservedSession(ctx, cmd.Process.Pid, keeper)
+				if err != nil && reported && !warned {
+					slog.Warn("guest session cleanup is unconfirmed", "helper_pid", cmd.Process.Pid, "error", err)
+					warned = true
+				}
+				return err
+			}, func() bool { return reported && waitSupervisorRetry(cleanup.lifecycle) })
 		} else {
 			sessionErr = cleanup.killSession(sessionCtx, cmd.Process.Pid)
 		}
 		_ = cmd.Wait()
+		cleanup.reapFinishedOrphans()
 		if err := errors.Join(workerErr, sessionErr); err != nil {
 			slog.Error("guest supervisor could not clean up exec workers", "helper_pid", cmd.Process.Pid, "helper_exited", exited, "error", err)
 		}
@@ -432,6 +493,7 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 	if err := encoder.Encode(reply); err != nil {
 		return nil // The agent closed its reply reader.
 	}
+	reported = reply.Start != ""
 
 	// One event loop owns all group signals and the wait. The watch reports
 	// the child's exit without reaping it, so no signal can hit a reused PID.
@@ -477,6 +539,9 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 // workers. Production uses defaultGuestCleanup; tests inject slow or failing
 // steps to check that the helper is killed whatever happens to the workers.
 type guestCleanup struct {
+	lifecycle         *os.File
+	childReaper       bool
+	childExits        <-chan os.Signal
 	reservation       *os.File
 	reservationWriter *os.File
 	// budget bounds the stop confirmations and the process listings together;

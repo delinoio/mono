@@ -249,6 +249,7 @@ type helperProcess struct {
 	// shutdownSupervisor closes the Linux supervisor's private control pipe
 	// so it can clean up the helper it still owns after a keeper loss.
 	shutdownSupervisor func()
+	supervisorCleaning func() bool
 	// signalLeader signals only the helper process and not its group. It is
 	// nil where a group-wide stop cannot block the helper; see signalHelper.
 	signalLeader func(syscall.Signal) error
@@ -409,6 +410,9 @@ func (v *vm) signalHelper(sig syscall.Signal) error {
 	if v.hasExited() {
 		return errHelperExited
 	}
+	if v.helper.supervisorCleaning != nil && v.helper.supervisorCleaning() {
+		return errHelperExited
+	}
 	if v.exitUnconfirmed() {
 		// The supervisor is gone, so nothing delivers the signal, and the
 		// helper PID may belong to another process.
@@ -466,7 +470,7 @@ func (v *vm) waitHelperStopped(ctx context.Context) error {
 	}
 	stopped, observeErr := pollProcessStopped(waitCtx, v.helper.pid, v.exited, observe)
 	if stopped {
-		if v.helper.signalLeader == nil || v.hasExited() {
+		if v.helper.signalLeader == nil || v.hasExited() || v.helper.supervisorCleaning != nil && v.helper.supervisorCleaning() {
 			return nil
 		}
 		// The helper is stopped, so no child can be mid-clone any more. Stop
@@ -974,6 +978,9 @@ func (r *Runtime) removeSandbox(v *vm) error {
 // workers.
 func (r *Runtime) stopHelper(ctx context.Context, v *vm) error {
 	shutdown := v.helper.shutdownSupervisor
+	if v.helper.supervisorCleaning != nil && v.helper.supervisorCleaning() {
+		return v.waitForSupervisorCleanup()
+	}
 	if shutdown != nil && errors.Is(v.workerScope(), errSessionReservationLost) {
 		shutdown()
 		return v.waitForSupervisorCleanup()
@@ -995,6 +1002,9 @@ func (r *Runtime) stopHelper(ctx context.Context, v *vm) error {
 		// The supervisor ended during the stop. The helper PID may belong to
 		// another process now, so do not enumerate or signal below it.
 		return errHelperExitUnconfirmed
+	}
+	if v.helper.supervisorCleaning != nil && v.helper.supervisorCleaning() {
+		return v.waitForSupervisorCleanup()
 	}
 	if err := r.killDescendants(context.WithoutCancel(ctx), v); err != nil {
 		if shutdown != nil && errors.Is(err, errSessionReservationLost) {

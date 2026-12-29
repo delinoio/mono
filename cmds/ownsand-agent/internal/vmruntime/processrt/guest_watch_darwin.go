@@ -22,6 +22,20 @@ func (c guestCleanup) recoverSession(ctx context.Context, id identifiedProcess, 
 
 func newSessionReservation() (*os.File, *os.File, error) { return nil, nil, nil }
 
+func newSupervisorLifecycle() (*os.File, *os.File, error) { return nil, nil, nil }
+
+func initializeSupervisorCleanup(*guestCleanup) {}
+
+func notifySupervisorCleanup(*os.File) {}
+
+func supervisorCleanupStarted(*os.File) bool { return false }
+
+func waitSupervisorRetry(*os.File) bool { return false }
+
+func (guestCleanup) startOrphanReaper(int) func() { return func() {} }
+
+func (guestCleanup) reapFinishedOrphans() {}
+
 func inheritedSessionReservation() (*os.File, *os.File) { return nil, nil }
 
 func checkSessionReservation(*os.File) error { return errors.ErrUnsupported }

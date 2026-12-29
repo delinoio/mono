@@ -30,6 +30,12 @@ func (guestCleanup) recoverSession(ctx context.Context, id identifiedProcess, ke
 // killReservedSession runs in the Linux supervisor. The original session ID
 // remains reserved until it reaps the helper, regardless of keeper liveness.
 func (c guestCleanup) killReservedSession(ctx context.Context, session, keeper int) error {
+	if c.childReaper {
+		err := c.killAdoptedSession(ctx, session, keeper)
+		if !errors.Is(err, errNeedSessionInventory) {
+			return err
+		}
+	}
 	return killLinuxSession(ctx, session, func() error { return nil }, func(pid int) bool {
 		return pid == keeper && checkReservationEndpoint(c.reservationWriter) == nil
 	})
