@@ -8,7 +8,7 @@ import {
 } from "@delino/sandcrew-protos/v1/common_pb";
 import { OrganizationService } from "@delino/sandcrew-protos/v1/organization_pb";
 import { SessionService } from "@delino/sandcrew-protos/v1/session_pb";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { EmptyState } from "delino-ui/empty-state";
@@ -55,23 +55,31 @@ export function Sessions({
   const [filter, setFilter] = useState<SessionFilter>(SessionFilter.All);
   const allowedDirs = useAllowedDirs();
 
-  const sessions = useQuery({
+  const sessions = useInfiniteQuery({
     queryKey: ["sessions", organizationId, false],
     refetchInterval: 10000,
-    queryFn: ({ signal }) =>
-      pages(signal, async (pageToken) => {
-        const { sessions: items, nextPageToken } = await service.listSessions(
-          {
-            organizationId,
-            pageToken,
-            owner: { case: "ownedByCaller", value: true },
-            states: [],
-          },
-          { signal },
-        );
-        return { items, nextPageToken };
-      }),
+    initialPageParam: "",
+    queryFn: async ({ pageParam, signal }) => {
+      const { sessions: items, nextPageToken } = await service.listSessions(
+        {
+          organizationId,
+          pageToken: pageParam,
+          pageSize: 200,
+          owner: { case: "ownedByCaller", value: true },
+          states: [],
+        },
+        { signal },
+      );
+      return { items, nextPageToken };
+    },
+    getNextPageParam: (page) => page.nextPageToken || undefined,
   });
+
+  const sessionItems = useMemo(
+    () => sessions.data?.pages.flatMap((page) => page.items) ?? [],
+    [sessions.data],
+  );
+  const partialSessions = sessions.hasNextPage || sessions.isFetchNextPageError;
 
   const formatNumber = useMemo(
     () => new Intl.NumberFormat(lang).format,
@@ -83,7 +91,7 @@ export function Sessions({
     let needsInput = 0;
     let paused = 0;
     let ended = 0;
-    for (const s of sessions.data ?? []) {
+    for (const s of sessionItems) {
       if (s.state === SessionState.WAITING_FOR_INPUT) needsInput++;
       else if (
         s.state === SessionState.PAUSED ||
@@ -94,10 +102,10 @@ export function Sessions({
       else active++;
     }
     return { active, needsInput, paused, ended };
-  }, [sessions.data]);
+  }, [sessionItems]);
 
   const filteredSessions = useMemo(() => {
-    const list = sessions.data ?? [];
+    const list = sessionItems;
     if (filter === SessionFilter.Local) return [];
     if (filter === SessionFilter.NeedsInput) {
       return list.filter(
@@ -108,7 +116,7 @@ export function Sessions({
       );
     }
     return list;
-  }, [sessions.data, filter]);
+  }, [sessionItems, filter]);
 
   const showLocalSection =
     workspace.isDesktop &&
@@ -138,7 +146,7 @@ export function Sessions({
             isDesktop={workspace.isDesktop}
             needsInputCount={summary.needsInput}
           />
-          {sessions.isError ? (
+          {sessions.isError && !sessions.data ? (
             <Failure error={sessions.error} retry={sessions.refetch} />
           ) : !sessions.data ? (
             <LoadingList rows={4} />
@@ -191,6 +199,23 @@ export function Sessions({
               ) : null}
             </ul>
           )}
+          {sessions.isFetchNextPageError ? (
+            <Failure
+              error={sessions.error}
+              retry={() => void sessions.fetchNextPage()}
+            />
+          ) : null}
+          {sessions.hasNextPage ? (
+            <Button
+              variant={ButtonVariant.Secondary}
+              disabled={sessions.isFetchingNextPage}
+              onClick={() => void sessions.fetchNextPage()}
+            >
+              {sessions.isFetchingNextPage
+                ? t("common.loading")
+                : t("common.loadMore")}
+            </Button>
+          ) : null}
         </aside>
         <Chat
           key={`${organizationId}:${selectedSessionId}`}
@@ -243,33 +268,33 @@ export function Sessions({
         needsInputCount={summary.needsInput}
       />
 
-      {sessions.isError ? (
+      {sessions.isError && !sessions.data ? (
         <Failure error={sessions.error} retry={sessions.refetch} />
       ) : !sessions.data ? (
         <LoadingList rows={4} />
       ) : (
         <>
-          {sessions.data.length > 0 ? (
+          {sessionItems.length > 0 ? (
             <StatGrid className="kpi-grid">
               <StatCard
                 label={t("sessions.kpi.active")}
-                value={formatNumber(summary.active)}
+                value={`${formatNumber(summary.active)}${partialSessions ? "+" : ""}`}
                 tone={summary.active > 0 ? StatTone.Success : StatTone.Default}
               />
               <StatCard
                 label={t("sessions.kpi.needsInput")}
-                value={formatNumber(summary.needsInput)}
+                value={`${formatNumber(summary.needsInput)}${partialSessions ? "+" : ""}`}
                 tone={
                   summary.needsInput > 0 ? StatTone.Warning : StatTone.Default
                 }
               />
               <StatCard
                 label={t("sessions.kpi.paused")}
-                value={formatNumber(summary.paused)}
+                value={`${formatNumber(summary.paused)}${partialSessions ? "+" : ""}`}
               />
               <StatCard
                 label={t("sessions.kpi.ended")}
-                value={formatNumber(summary.ended)}
+                value={`${formatNumber(summary.ended)}${partialSessions ? "+" : ""}`}
               />
             </StatGrid>
           ) : null}
@@ -316,6 +341,24 @@ export function Sessions({
                 </Button>
               }
             />
+          ) : null}
+
+          {sessions.isFetchNextPageError ? (
+            <Failure
+              error={sessions.error}
+              retry={() => void sessions.fetchNextPage()}
+            />
+          ) : null}
+          {sessions.hasNextPage ? (
+            <Button
+              variant={ButtonVariant.Secondary}
+              disabled={sessions.isFetchingNextPage}
+              onClick={() => void sessions.fetchNextPage()}
+            >
+              {sessions.isFetchingNextPage
+                ? t("common.loading")
+                : t("common.loadMore")}
+            </Button>
           ) : null}
 
           {showLocalSection ? (

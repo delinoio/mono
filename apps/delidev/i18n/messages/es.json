@@ -499,5 +499,6 @@
   "sessions.openLocalAgents": "Abrir agentes locales",
   "sessions.vendor": "Proveedor del agente",
   "admin.retentionUnlimited": "Conservar las sesiones en pausa indefinidamente",
-  "common.refresh": "Actualizar"
+  "common.refresh": "Actualizar",
+  "common.loadMore": "Cargar más"
 }

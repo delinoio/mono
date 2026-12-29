@@ -499,5 +499,6 @@
   "sessions.openLocalAgents": "로컬 에이전트 열기",
   "sessions.vendor": "에이전트 공급업체",
   "admin.retentionUnlimited": "일시 중지된 세션 무기한 보관",
-  "common.refresh": "새로고침"
+  "common.refresh": "새로고침",
+  "common.loadMore": "더 보기"
 }

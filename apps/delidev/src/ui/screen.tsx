@@ -646,7 +646,7 @@ export function SectionCard({
   children,
 }: {
   title: string;
-  count?: number;
+  count?: number | string;
   action?: ReactNode;
   children: ReactNode;
 }) {
