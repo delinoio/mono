@@ -15,8 +15,13 @@ import (
 // Policy is what the host application permits. No protocol message can change
 // it.
 type Policy struct {
-	directories []string
+	directories []permittedDirectory
 	autoApprove bool
+}
+
+type permittedDirectory struct {
+	configured string
+	resolved   string
 }
 
 // NewPolicy resolves the permitted directories. Without a directory, no run
@@ -28,7 +33,7 @@ func NewPolicy(directories []string, autoApprove bool) (Policy, error) {
 		if err != nil {
 			return Policy{}, fmt.Errorf("permitted directory: %w", err)
 		}
-		policy.directories = append(policy.directories, resolved)
+		policy.directories = append(policy.directories, permittedDirectory{configured: directory, resolved: resolved})
 	}
 	return policy, nil
 }
@@ -66,15 +71,11 @@ func (p Policy) request(message *byoav1.StartRunRequest) (agent.RunRequest, erro
 	if request.Model != "" && !agent.ValidIdentifier(request.Model) {
 		return invalid("the model name is malformed")
 	}
-	directory, err := resolveDirectory(message.GetWorkingDirectory())
+	directory, err := p.requestDirectory(message.GetWorkingDirectory(), resolveDirectory)
 	if err != nil {
-		return invalid("working directory: %s", err.Error())
+		return agent.RunRequest{}, err
 	}
 	request.Directory = directory
-	if !p.allows(directory) {
-		return agent.RunRequest{}, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_DIRECTORY_NOT_ALLOWED,
-			"the host application does not permit this working directory")
-	}
 	switch message.GetPermissionMode() {
 	case byoav1.PermissionMode_PERMISSION_MODE_ASK:
 	case byoav1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE:
@@ -89,12 +90,43 @@ func (p Policy) request(message *byoav1.StartRunRequest) (agent.RunRequest, erro
 	return request, nil
 }
 
-func (p Policy) allows(directory string) bool {
+func (p Policy) requestDirectory(path string, resolve func(string) (string, error)) (string, error) {
+	if !filepath.IsAbs(path) {
+		return "", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "working directory: the path is not absolute")
+	}
+	if len(p.directories) != 0 && p.allowsVolume(path) {
+		resolved, err := resolve(path)
+		for _, permitted := range p.directories {
+			if err == nil {
+				// Use the resolved tree to authorize a run, including through an alias.
+				if containsDirectory(permitted.resolved, resolved) {
+					return resolved, nil
+				}
+			} else if containsDirectory(permitted.configured, path) || containsDirectory(permitted.resolved, path) {
+				return "", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "working directory: %s", err.Error())
+			}
+		}
+	}
+	return "", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_DIRECTORY_NOT_ALLOWED,
+		"the host application does not permit this working directory")
+}
+
+func (p Policy) allowsVolume(path string) bool {
+	volume := filepath.VolumeName(path)
+	// Only Windows returns volumes. UNC and device volumes start with a backslash.
+	if !strings.HasPrefix(volume, `\`) {
+		return true
+	}
 	for _, permitted := range p.directories {
-		relative, err := filepath.Rel(permitted, directory)
-		if err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		if strings.EqualFold(volume, filepath.VolumeName(permitted.configured)) ||
+			strings.EqualFold(volume, filepath.VolumeName(permitted.resolved)) {
 			return true
 		}
 	}
 	return false
+}
+
+func containsDirectory(base, directory string) bool {
+	relative, err := filepath.Rel(base, directory)
+	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }

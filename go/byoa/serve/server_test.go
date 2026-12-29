@@ -470,6 +470,79 @@ func TestNoPermittedDirectoryPermitsNoRun(t *testing.T) {
 	c := connect(t, Policy{}).hello()
 	c.send(startRun("r", t.TempDir(), "ASK", "x", ""))
 	c.expectError("r", byoav1.ErrorCode_ERROR_CODE_DIRECTORY_NOT_ALLOWED)
+	c.send(startRun("r", "relative", "ASK", "x", ""))
+	c.expectError("r", invalidRequest)
+}
+
+func TestEmptyPolicySkipsDirectoryResolution(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing")
+	_, err := (Policy{}).requestDirectory(path, func(string) (string, error) {
+		t.Fatal("empty policy called the resolver")
+		return "", nil
+	})
+	if got := agent.ProtoError(err).GetCode(); got != byoav1.ErrorCode_ERROR_CODE_DIRECTORY_NOT_ALLOWED {
+		t.Errorf("got %v, want DIRECTORY_NOT_ALLOWED", got)
+	}
+}
+
+func TestRunPolicyReturnsSameErrorForPathsOutsidePolicy(t *testing.T) {
+	root := t.TempDir()
+	permitted := filepath.Join(root, "work")
+	if err := os.Mkdir(permitted, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := NewPolicy([]string{permitted}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, policy := range map[string]Policy{"empty": {}, "one directory": policy} {
+		t.Run(name, func(t *testing.T) {
+			c := connect(t, policy).hello()
+			c.send(startRun("r", root, "ASK", "x", ""))
+			denied := c.receive()
+			if got := denied.GetError().GetCode(); got != byoav1.ErrorCode_ERROR_CODE_DIRECTORY_NOT_ALLOWED {
+				t.Fatalf("directory: got %v, want DIRECTORY_NOT_ALLOWED", got)
+			}
+			for _, path := range []string{file, filepath.Join(root, "missing")} {
+				c.send(startRun("r", path, "ASK", "x", ""))
+				if got := c.receive(); !proto.Equal(got, denied) {
+					t.Errorf("%s: got %v, want %v", filepath.Base(path), got, denied)
+				}
+			}
+		})
+	}
+}
+
+func TestRunPolicyAcceptsSymlinkAlias(t *testing.T) {
+	permitted := t.TempDir()
+	root := t.TempDir()
+	configured := filepath.Join(root, "configured")
+	alias := filepath.Join(root, "alias")
+	for _, link := range []string{configured, alias} {
+		if err := os.Symlink(permitted, link); err != nil {
+			t.Skip("symbolic links are not available")
+		}
+	}
+	policy, err := NewPolicy([]string{configured}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := connect(t, policy).hello()
+	for _, path := range []string{permitted, configured} {
+		c.send(startRun("r", filepath.Join(path, "missing"), "ASK", "x", ""))
+		c.expectError("r", invalidRequest)
+	}
+	c.send(startRun("r", alias, "ASK", "x", ""))
+	if got := c.receive().GetRunEvent(); got.GetStarted() == nil {
+		t.Fatalf("event = %v, want run start", got)
+	}
+	if got := c.receive().GetRun().GetOutcome(); got != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+		t.Fatalf("outcome = %v, want completed", got)
+	}
 }
 
 func TestRunAnswerAndSessions(t *testing.T) {

@@ -73,7 +73,9 @@ Protocol Buffers `proto3`. The generation tools and their versions are the same 
 - With `PERMISSION_MODE_ASK`, the agent decides which actions need a permission request. Each agent runs some actions without a request, for example reading a file or an action that an allow rule in the configuration of the user permits. `byoa` does not add a request for them.
 - With `PERMISSION_MODE_ASK`, each `permission_request` waits for one `answer_permission`. `permission_resolved` follows after an answer and also when the request closes for another reason. An answer to a closed request, or with an unknown option, gives `ERROR_CODE_NOT_FOUND`.
 - `PERMISSION_MODE_UNSPECIFIED` in `start_run` gives `ERROR_CODE_INVALID_REQUEST`, so that an unknown mode never approves an action.
-- `working_directory` must be an absolute path of an existing directory. `byoa` resolves symbolic links before it compares the path with the permitted directories.
+- `working_directory` must be an absolute path of an existing directory. A relative path gives `ERROR_CODE_INVALID_REQUEST`.
+- With no permitted directories, `byoa` returns `ERROR_CODE_DIRECTORY_NOT_ALLOWED` for an absolute working directory before accessing the filesystem. On Windows, it also returns that error before accessing a requested UNC or device path if its volume matches neither the configured nor the resolved volume of any permitted directory.
+- `byoa` resolves symbolic links before it checks whether the working directory is in a permitted tree. A symbolic link outside a permitted tree can start a run if it resolves to a directory inside. When resolution fails or the path is a file, `byoa` returns `ERROR_CODE_INVALID_REQUEST` with details only if the cleaned path is equal to or under a configured or resolved permitted directory by path components. All other directory policy denials give `ERROR_CODE_DIRECTORY_NOT_ALLOWED`.
 
 ### Agent processes
 
