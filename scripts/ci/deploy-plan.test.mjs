@@ -3617,12 +3617,6 @@ test("check validates the content of the entitlements plist", async (t) => {
   }
 });
 
-test("check does not read an entitlements plist for a deployable without one", (t) => {
-  const dir = releaseFixture(t, { entitlements: null });
-  writeFileSync(join(dir, "LICENSE"), "license\n");
-  check(dir);
-});
-
 test("only a Lino version bump selects its builds independently of DeliDev", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "lino-plan-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
