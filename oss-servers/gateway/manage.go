@@ -559,7 +559,7 @@ func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw jso
 	case "usage.reconcile":
 		return g.reconcile(s, ws, raw, now)
 	case "estimate", "simulate":
-		return g.simulate(s, ws, action, raw, now)
+		return g.simulate(s, actor, ws, action, raw, now)
 	case "backup.create", "backup.restore":
 		return restoreSettings(s, actor, ws, action, raw, prepared.archive, now)
 	case "provider.set", "provider.delete", "alias.set", "alias.delete", "policy.set", "config.apply", "config.rollback",

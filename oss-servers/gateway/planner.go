@@ -537,7 +537,7 @@ type simulateInput struct {
 	Path                                                         string
 }
 
-func (g *gateway) simulate(s *state, ws, action string, raw json.RawMessage, now time.Time) (any, error) {
+func (g *gateway) simulate(s *state, actor, ws, action string, raw json.RawMessage, now time.Time) (any, error) {
 	var in simulateInput
 	if action != "estimate" && action != "simulate" {
 		return nil, errInvalid
@@ -577,6 +577,22 @@ func (g *gateway) simulate(s *state, ws, action string, raw json.RawMessage, now
 	}
 	d, err := plan(s, a, q, r.Header, in.IP, newID(), "", nil, now)
 	result := routePreview{Plan: d.Plan, Quotes: d.Quotes, Prices: d.Prices, Selected: -1, Choices: d.Choices}
+	// The key's owner determines routing. The caller's person determines
+	// whether the preview can show the pool's plan windows.
+	person := s.Identity.Person(actor)
+	for _, c := range result.Choices {
+		if c.owner == person {
+			continue
+		}
+		for i := range c.Accounts {
+			a := &c.Accounts[i]
+			a.ResetsAt, a.Spent = nil, false
+			switch a.Reason {
+			case chosenReset, chosenSpent:
+				a.Reason = ""
+			}
+		}
+	}
 	if errors.Is(err, routing.ErrNoRoute) {
 		result.Denial = "no_eligible_route"
 		return result, nil
