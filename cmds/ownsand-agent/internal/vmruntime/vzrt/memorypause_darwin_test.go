@@ -14,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Code-Hex/vz/v3"
+	"golang.org/x/sys/unix"
+
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -230,12 +233,12 @@ func TestMemoryStateRestoreFailures(t *testing.T) {
 	}
 	// A load that fails before the guest runs keeps the state.
 	calls.loadErr = errors.New("incompatible state")
-	if _, err := r.RestoreFromMemoryState(t.Context(), spec, dir); !errors.Is(err, calls.loadErr) || calls.starts != 0 {
+	if _, err := r.RestoreFromMemoryState(t.Context(), spec, dir); !errors.Is(err, calls.loadErr) || errors.Is(err, vmruntime.ErrUnreadableSavedState) || calls.starts != 0 {
 		t.Fatalf("failed load = %v, starts = %d", err, calls.starts)
 	}
 	requireSavedState(t, r, dir, true)
-	calls.loadErr, calls.startErr = nil, errors.New("the guest did not answer")
-	if _, err := r.RestoreFromMemoryState(t.Context(), spec, dir); !errors.Is(err, calls.startErr) {
+	calls.loadErr, calls.startErr = nil, unix.EACCES
+	if _, err := r.RestoreFromMemoryState(t.Context(), spec, dir); !errors.Is(err, calls.startErr) || errors.Is(err, vmruntime.ErrUnreadableSavedState) {
 		t.Fatalf("failed start = %v", err)
 	}
 	requireSavedState(t, r, dir, false)
@@ -245,6 +248,49 @@ func TestMemoryStateRestoreFailures(t *testing.T) {
 	if len(r.vms) != 0 {
 		t.Fatal("a failed restore left a tracked VM")
 	}
+}
+
+func TestMemoryStateRestoreKeepsStateAfterLoadAccessError(t *testing.T) {
+	r, v, spec, dir, calls := newStateTestRuntime(t, ownsandv1.GuestOs_GUEST_OS_MACOS, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
+	if _, err := r.PauseToMemoryState(t.Context(), v, dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, loadErr := range []error{
+		unix.EACCES,
+		&vz.NSError{Domain: "NSCocoaErrorDomain", Code: 257},
+		&vz.NSError{Domain: "NSPOSIXErrorDomain", Code: int(unix.EIO)},
+	} {
+		calls.loadErr = loadErr
+		_, err := r.RestoreFromMemoryState(t.Context(), spec, dir)
+		if !errors.Is(err, vmruntime.ErrUnreadableSavedState) || !errors.Is(err, loadErr) {
+			t.Fatalf("restore = %v, want an unreadable state wrapping %v", err, loadErr)
+		}
+		if calls.starts != 0 || len(r.vms) != 0 {
+			t.Fatalf("failed load started %d guests and left %d VMs", calls.starts, len(r.vms))
+		}
+		requireSavedState(t, r, dir, true)
+	}
+	calls.loadErr = nil
+	if _, err := r.RestoreFromMemoryState(t.Context(), spec, dir); err != nil {
+		t.Fatalf("retry after the load errors = %v", err)
+	}
+}
+
+func TestMemoryStateRestoreCannotRetryWhenStopIsUnconfirmed(t *testing.T) {
+	r, v, spec, dir, calls := newStateTestRuntime(t, ownsandv1.GuestOs_GUEST_OS_MACOS, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
+	if _, err := r.PauseToMemoryState(t.Context(), v, dir); err != nil {
+		t.Fatal(err)
+	}
+	calls.loadErr = unix.EACCES
+	calls.stopErr = errors.New("stop unconfirmed")
+	_, err := r.RestoreFromMemoryState(t.Context(), spec, dir)
+	if !errors.Is(err, ErrVMMayRun) || !errors.Is(err, calls.stopErr) || errors.Is(err, vmruntime.ErrUnreadableSavedState) {
+		t.Fatalf("restore = %v, want the unconfirmed stop error", err)
+	}
+	if calls.starts != 0 || len(r.vms) != 1 {
+		t.Fatalf("failed load started %d guests and left %d VMs", calls.starts, len(r.vms))
+	}
+	requireSavedState(t, r, dir, true)
 }
 
 func TestMemoryStatePauseIsOptional(t *testing.T) {

@@ -73,12 +73,16 @@ func readSavedState(dir string) (savedState, int64, error) {
 	if s.StateFile != filepath.Base(s.StateFile) || filepath.Ext(s.StateFile) != savedStateFileExt || s.SizeBytes <= 0 {
 		return incomplete(errors.New("the record is damaged"))
 	}
-	st, err := vmruntime.StatSavedStateFile(filepath.Join(dir, s.StateFile))
+	path := filepath.Join(dir, s.StateFile)
+	st, err := vmruntime.StatSavedStateFile(path)
 	if err != nil {
 		return savedState{}, 0, err
 	}
 	if st.Size() < s.SizeBytes {
 		return incomplete(fmt.Errorf("the state file has %d of %d bytes", st.Size(), s.SizeBytes))
+	}
+	if err := vmruntime.CheckSavedStateFileReadable(path); err != nil {
+		return savedState{}, 0, err
 	}
 	return s, st.Size(), nil
 }

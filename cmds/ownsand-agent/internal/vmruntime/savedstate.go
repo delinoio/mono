@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -174,16 +175,33 @@ func ReadSavedState(dir string) (SavedState, int64, error) {
 		if f.Name != filepath.Base(f.Name) || f.Name == "." || f.Name == ".." {
 			return incomplete(errors.New("the record is damaged"))
 		}
-		st, err := StatSavedStateFile(filepath.Join(dir, f.Name))
+		path := filepath.Join(dir, f.Name)
+		st, err := StatSavedStateFile(path)
 		if err != nil {
 			return SavedState{}, 0, err
 		}
 		if st.Size() != f.SizeBytes {
 			return incomplete(fmt.Errorf("the state file %s has %d of %d bytes", f.Name, st.Size(), f.SizeBytes))
 		}
+		if err := CheckSavedStateFileReadable(path); err != nil {
+			return SavedState{}, 0, err
+		}
 		total += f.SizeBytes
 	}
 	return s, total, nil
+}
+
+// CheckSavedStateFileReadable checks that a regular saved state file can be
+// opened for reading without reading the memory payload.
+func CheckSavedStateFileReadable(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return savedStateAccessError(err)
+	}
+	if err := f.Close(); err != nil {
+		return savedStateAccessError(err)
+	}
+	return nil
 }
 
 // StatSavedStateFile checks that path is a regular saved state file.
@@ -211,7 +229,7 @@ func ReadSavedStateFile(path string) ([]byte, error) {
 }
 
 func savedStateAccessError(err error) error {
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return fmt.Errorf("%w: %w", ErrIncompleteSavedState, err)
 	}
 	return fmt.Errorf("%w: %w", ErrUnreadableSavedState, err)

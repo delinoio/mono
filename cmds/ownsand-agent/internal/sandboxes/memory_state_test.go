@@ -385,6 +385,13 @@ func TestRestartEndsPausedSandboxWithoutCompleteState(t *testing.T) {
 	for name, damage := range map[string]func(e *env, id string) error{
 		"missing":    func(e *env, id string) error { return os.RemoveAll(e.memoryStateDir(id)) },
 		"incomplete": func(e *env, id string) error { return vmruntime.InvalidateSavedState(e.memoryStateDir(id)) },
+		"state directory replaced by file": func(e *env, id string) error {
+			dir := e.memoryStateDir(id)
+			if err := os.RemoveAll(dir); err != nil {
+				return err
+			}
+			return os.WriteFile(dir, []byte("damaged"), 0o600)
+		},
 		"truncated": func(e *env, id string) error {
 			return os.Truncate(filepath.Join(e.memoryStateDir(id), "memory"), 1)
 		},
@@ -403,16 +410,25 @@ func TestRestartEndsPausedSandboxWithoutCompleteState(t *testing.T) {
 }
 
 func TestUnreadableSavedPauseSurvivesRestartAndResume(t *testing.T) {
+	for _, name := range []string{"state.json", "memory"} {
+		t.Run(name, func(t *testing.T) {
+			testUnreadableSavedPause(t, name)
+		})
+	}
+}
+
+func testUnreadableSavedPause(t *testing.T, name string) {
+	t.Helper()
 	e, rt := newSavingEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.mustPause(id)
 	before := e.m.StateEntry(id)
 	dir := e.memoryStateDir(id)
-	marker := filepath.Join(dir, "state.json")
-	if err := os.Chmod(marker, 0); err != nil {
+	stateFile := filepath.Join(dir, name)
+	if err := os.Chmod(stateFile, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.ReadFile(marker); err == nil {
+	if _, err := os.ReadFile(stateFile); err == nil {
 		t.Skip("the test process can read a mode 0000 file")
 	} else if !errors.Is(err, fs.ErrPermission) {
 		t.Fatal(err)
@@ -426,7 +442,7 @@ func TestUnreadableSavedPauseSurvivesRestartAndResume(t *testing.T) {
 		if rt.deleteCalls != 0 || !rt.hasFiles(id) {
 			t.Fatal("the paused sandbox's runtime files were deleted")
 		}
-		for _, path := range []string{marker, filepath.Join(dir, "memory")} {
+		for _, path := range []string{filepath.Join(dir, "state.json"), filepath.Join(dir, "memory")} {
 			if _, err := os.Stat(path); err != nil {
 				t.Fatal(err)
 			}
@@ -437,16 +453,16 @@ func TestUnreadableSavedPauseSurvivesRestartAndResume(t *testing.T) {
 	_, err := e.resumeCmd(id)
 	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
 	assertKept()
-	if err := os.Chmod(marker, 0o600); err != nil {
+	if err := os.Chmod(stateFile, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// An interruption can leave the marker unreadable when the manager checks
+	// An interruption can leave a state file unreadable when the manager checks
 	// whether the runtime used the state.
 	rt.restoreKeepsState = true
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	rt.onRestore = func(ctx context.Context) error {
-		if err := os.Chmod(marker, 0); err != nil {
+		if err := os.Chmod(stateFile, 0); err != nil {
 			t.Fatal(err)
 		}
 		cancel()
@@ -455,7 +471,7 @@ func TestUnreadableSavedPauseSurvivesRestartAndResume(t *testing.T) {
 	_, err = e.m.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
 	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_ABORTED)
 	assertKept()
-	if err := os.Chmod(marker, 0o600); err != nil {
+	if err := os.Chmod(stateFile, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	rt.onRestore = nil

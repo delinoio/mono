@@ -8,12 +8,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Code-Hex/vz/v3"
 	"golang.org/x/sys/unix"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
@@ -282,13 +284,25 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 	r.mu.Lock()
 	r.vms[v.id] = v
 	r.mu.Unlock()
-	if err := r.loadMemoryState(ctx, v, spec, machineID, stateDir); err != nil {
+	ops := r.memoryOps()
+	loadErr := ops.load(v, spec, machineID, filepath.Join(stateDir, snapState))
+	err = loadErr
+	if err == nil {
+		err = r.startRestoredMemoryState(ctx, v, stateDir, ops)
+	}
+	if err != nil {
 		err = fmt.Errorf("vzrt: restore the memory state of sandbox %s: %w", v.id, err)
-		if serr := r.memoryOps().stop(v); serr != nil {
+		if serr := ops.stop(v); serr != nil {
 			r.logger.Error("failed restore keeps the VM because its stop is not confirmed", "sandbox_id", v.id, "error", serr)
 			return nil, errors.Join(err, fmt.Errorf("%w: %w", ErrVMMayRun, serr))
 		}
 		r.release(v)
+		// A load failure happens before the completion marker is removed and
+		// before the guest can write to the disk. After confirmed cleanup, the
+		// caller can retry a load that failed to access the saved state.
+		if loadErr != nil && isSavedMemoryReadError(loadErr) {
+			return nil, fmt.Errorf("%w: %w", vmruntime.ErrUnreadableSavedState, err)
+		}
 		return nil, err
 	}
 	if err := os.RemoveAll(stateDir); err != nil {
@@ -299,11 +313,26 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 	return v, nil
 }
 
-func (r *Runtime) loadMemoryState(ctx context.Context, v *vm, spec vmruntime.Spec, machineID []byte, stateDir string) error {
-	ops := r.memoryOps()
-	if err := ops.load(v, spec, machineID, filepath.Join(stateDir, snapState)); err != nil {
-		return err
+func isSavedMemoryReadError(err error) bool {
+	if errors.Is(err, fs.ErrPermission) || errors.Is(err, unix.EIO) {
+		return true
 	}
+	var native *vz.NSError
+	if !errors.As(err, &native) {
+		return false
+	}
+	switch native.Domain {
+	case "NSCocoaErrorDomain":
+		const nsFileReadNoPermissionError = 257 // NSFileReadNoPermissionError in FoundationErrors.h.
+		return native.Code == nsFileReadNoPermissionError
+	case "NSPOSIXErrorDomain":
+		code := unix.Errno(native.Code)
+		return errors.Is(code, fs.ErrPermission) || code == unix.EIO
+	}
+	return false
+}
+
+func (r *Runtime) startRestoredMemoryState(ctx context.Context, v *vm, stateDir string, ops memoryStateOps) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
