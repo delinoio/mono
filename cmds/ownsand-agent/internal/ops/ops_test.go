@@ -196,20 +196,52 @@ func salt() []byte {
 type sink struct {
 	mu     sync.Mutex
 	frames []*ownsandv1.DataFrame
+	// onFrame, if set, sees each frame when the dispatcher sends it.
+	onFrame func(*ownsandv1.DataFrame)
 }
 
 func (s *sink) Send(_ context.Context, f *ownsandv1.DataFrame) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.frames = append(s.frames, proto.Clone(f).(*ownsandv1.DataFrame))
+	if s.onFrame != nil {
+		s.onFrame(f)
+	}
 	return nil
+}
+
+// startedSink returns a sink and a function that waits until the dispatcher
+// sent the Started event of an exec that is not paused, and reports whether it
+// did. The agent sends that event only after it received it from the guest
+// helper, and only from then on a lost stream makes it attach: before, it
+// sends the start request again.
+func startedSink() (s *sink, wait func() bool) {
+	seen := make(chan struct{})
+	markSeen := sync.OnceFunc(func() { close(seen) })
+	s = &sink{onFrame: func(f *ownsandv1.DataFrame) {
+		if f.GetExecEvent().GetStarted() != nil {
+			markSeen()
+		}
+	}}
+	return s, func() bool {
+		select {
+		case <-seen:
+			return true
+		case <-time.After(cutDeadline):
+			return false
+		}
+	}
 }
 
 func (e *env) handle(payload proto.Message, grant *ops.GrantCheck) (ops.Outcome, []*ownsandv1.DataFrame, bool) {
 	e.t.Helper()
+	return e.handleWith(&sink{}, payload, grant)
+}
+
+func (e *env) handleWith(s *sink, payload proto.Message, grant *ops.GrantCheck) (ops.Outcome, []*ownsandv1.DataFrame, bool) {
+	e.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	s := &sink{}
 	accepted := false
 	out := e.d.Handle(ctx, ops.Request{
 		Frame:      datapath.MustNewFrame(7, e.sandbox, payload),
@@ -2729,13 +2761,18 @@ func TestExecAttachesAfterTheStartWasDelivered(t *testing.T) {
 		}}
 	}})
 	count := filepath.Join(t.TempDir(), "run count")
+	s, guestShown := startedSink()
 	gate, waitCut := cutFirstAfterStart(t, count, func() *cutConn {
+		if !guestShown() {
+			t.Error("the agent received no Started event from the guest")
+			return nil
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		return first
 	})
 	req := e.execReq("/bin/sh", "-c", gatedCommand+`echo before; sleep 2; echo after`, "sh", count, gate)
-	out, frames, _ := e.handle(req, nil)
+	out, frames, _ := e.handleWith(s, req, nil)
 	waitCut()
 	if !out.Finished {
 		t.Fatalf("outcome %+v", out)
@@ -2794,13 +2831,18 @@ func TestExecDoesNotRestartWhenTheHelperHasNoRecord(t *testing.T) {
 		}}
 	}})
 	count := filepath.Join(t.TempDir(), "run count")
+	s, guestShown := startedSink()
 	gate, waitCut := cutFirstAfterStart(t, count, func() *cutConn {
+		if !guestShown() {
+			t.Error("the agent received no Started event from the guest")
+			return nil
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		return first
 	})
 	req := e.execReq("/bin/sh", "-c", gatedCommand+`sleep 5`, "sh", count, gate)
-	out, frames, _ := e.handle(req, nil)
+	out, frames, _ := e.handleWith(s, req, nil)
 	waitCut()
 	if !out.Finished {
 		t.Fatalf("outcome %+v", out)
