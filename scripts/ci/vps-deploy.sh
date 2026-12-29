@@ -396,9 +396,9 @@ main() {
     done <<< "$sandrun_probe_list"
   fi
   local previous_serving="the previous container keeps serving"
-  # Use the same inventory for the OwnSand preflight and UDP recovery.
+  # Use the running inventory for compatibility checks and UDP recovery.
   local -a running=()
-  if (( ${#publish[@]} > 0 )) || [[ "$service" == ownsand-api ]]; then
+  if (( ${#publish[@]} > 0 )) || [[ "$service" == ownsand-api || "$service" == sandflow-api ]]; then
     local running_ids running_id
     running_ids="$(docker ps --quiet --filter "label=io.delino.service=$service")" ||
       fail "could not list the running containers of $service; no replacement was started."
@@ -410,6 +410,8 @@ main() {
   fi
   if [[ "$service" == ownsand-api ]]; then
     ownsand_unlink_preflight "$state" "$image" "${running[@]}"
+  elif [[ "$service" == sandflow-api ]]; then
+    sandflow_schedule_preflight "$image" "${running[@]}"
   fi
   # The replacement takes no `--network-alias "$service"`. The running
   # container keeps that alias (and the route still names it), and Docker DNS
@@ -909,6 +911,25 @@ ownsand_unlink_preflight() {
       2) fail "could not inspect OwnSand fallback container $id; no replacement was started." ;;
       *) fail "OwnSand fallback container $id ($reference) has no verified nullable pending unlink support; no replacement was started." ;;
     esac
+  done
+}
+
+# The bundled worker schedules before the proxy route switches. An older
+# scheduler ignores unfinished runs even when it shares the workflow lock.
+sandflow_schedule_preflight() {
+  local target="$1"
+  shift
+  local label='{{index .Config.Labels "io.delino.sandflow.schedule-overlap"}}'
+  local capability id image_id
+  capability="$(docker image inspect --format "$label" "$target")" &&
+    [[ "$capability" == skip-unfinished-v1 ]] ||
+    fail "SandFlow target $target has no verified schedule overlap protection; no replacement was started."
+  for id in "$@"; do
+    image_id="$(docker inspect --format '{{.Image}}' "$id")" &&
+      [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]] &&
+      capability="$(docker image inspect --format "$label" "$image_id")" &&
+      [[ "$capability" == skip-unfinished-v1 ]] ||
+      fail "SandFlow container $id has no verified schedule overlap protection. Quiesce legacy schedulers before deployment; no replacement was started."
   done
 }
 

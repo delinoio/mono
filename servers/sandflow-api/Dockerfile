@@ -6,6 +6,7 @@
 # also stages `THIRD-PARTY-LICENSES.txt` (scripts/ci/server-notices.sh), the
 # license files of the third-party Go modules that the binary links.
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+LABEL io.delino.sandflow.schedule-overlap=skip-unfinished-v1
 COPY dist/sandflow-api /usr/local/bin/sandflow-api
 COPY dist/sandflow-worker /usr/local/bin/sandflow-worker
 COPY dist/LICENSES.txt dist/STANDARD-LIBRARY.html /usr/share/licenses/sandflow-api/rust/

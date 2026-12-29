@@ -414,13 +414,15 @@ case "$1" in
       *State.Status*)
         if [[ -n "\${STUB_STATUS_ADVANCE_CS:-}" ]]; then advance-clock "$STUB_STATUS_ADVANCE_CS"; fi
         echo "\${STUB_STATUS:-running}" ;;
-      *Config.Image*)
+      *Config.Image*|'{{.Image}}')
         [[ " \${STUB_INSPECT_IMAGE_FAIL:-} " != *" \$4 "* ]] || exit 1
         image="${olderImage}"
         for pair in \${STUB_OLD_IMAGES:-}; do
           [[ "\${pair%%=*}" != "\$4" ]] || image="\${pair#*=}"
         done
-        if [[ "$3" == *'{{.Image}}'* ]]; then
+        if [[ "$3" == '{{.Image}}' ]]; then
+          echo "\${image##*@}"
+        elif [[ "$3" == *'{{.Image}}'* ]]; then
           echo "$image \${image##*@}"
         else
           echo "$image"
@@ -579,6 +581,7 @@ case "$1" in
         elif [[ " \${STUB_UNLABELLED_IMAGES:-} " != *" $5 "* ]]; then
           case "$4" in
             *ownsand.pending-unlinks*) echo nullable-account-v1 ;;
+            *sandflow.schedule-overlap*) echo skip-unfinished-v1 ;;
             *sandrun.cursor-start*)
               [[ " \${STUB_NO_CURSOR_START_IMAGES:-} " == *" $5 "* ]] || echo reservation-v1 ;;
             *sandrun.surplus-claims*)
@@ -1710,6 +1713,89 @@ const ownsandRoute =
   "api.example.com {\n  reverse_proxy ownsand-api-old:8080\n}\n";
 const ownsandCurrent = "state/ownsand-api.current";
 const ownsandSite = "caddy/sites/ownsand-api.caddy";
+
+test(
+  "SandFlow deploy and rollback require schedule overlap protection",
+  { skip: skipVps },
+  async (t) => {
+    const route =
+      "api.example.com {\n  reverse_proxy sandflow-api-old:8080\n}\n";
+    const legacyId = olderImage.split("@")[1];
+    const cases = [
+      {
+        name: "rejects an old rollback target",
+        target: olderImage,
+        unlabelled: olderImage,
+        error: /SandFlow target .* no verified schedule overlap protection/,
+      },
+      {
+        name: "rejects a running legacy scheduler",
+        unlabelled: legacyId,
+        error: /SandFlow container old1 .* Quiesce legacy schedulers/,
+      },
+      {
+        name: "rejects an unreadable running image",
+        inspectFail: "old1",
+        error:
+          /SandFlow container old1 .* no verified schedule overlap protection/,
+      },
+      {
+        name: "allows the first replacement once the legacy scheduler stops",
+        unlabelled: legacyId,
+        running: " ",
+      },
+      { name: "allows two compatible schedulers to overlap during deployment" },
+    ];
+    for (const {
+      name,
+      target = vpsImage,
+      unlabelled = "",
+      inspectFail = "",
+      error,
+      running = "old1",
+    } of cases) {
+      await t.test(name, (t) => {
+        const result = runVps(
+          t,
+          ["sandflow-api", target, "8080", "api.example.com", "h2c", "none"],
+          {
+            old: ["old1"],
+            route,
+            state: `${olderImage}\n`,
+            env: {
+              STUB_RUNNING_IDS: running,
+              STUB_UNLABELLED_IMAGES: unlabelled,
+              STUB_INSPECT_IMAGE_FAIL: inspectFail,
+            },
+          },
+        );
+        if (error) {
+          assert.equal(result.status, 1, result.stdout);
+          assert.match(result.stderr, error);
+          assert.equal(result.read("caddy/sites/sandflow-api.caddy"), route);
+          assert.equal(
+            result.read("state/sandflow-api.current"),
+            `${olderImage}\n`,
+          );
+          assert.ok(
+            result.calls.every((call) =>
+              /^docker (pull|ps|inspect|image inspect|network inspect) /.test(
+                call,
+              ),
+            ),
+            result.calls.join("\n"),
+          );
+        } else {
+          assert.equal(result.status, 0, result.stderr);
+          assert.equal(
+            result.read("state/sandflow-api.current"),
+            `${vpsImage}\n`,
+          );
+        }
+      });
+    }
+  },
+);
 
 test(
   "OwnSand refuses an unverified rollback target or automatic fallback before changing serving state",

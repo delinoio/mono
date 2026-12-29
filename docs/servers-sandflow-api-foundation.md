@@ -8,9 +8,17 @@
 
 The Go service runs behind Caddy on the shared VPS at `https://sandflow.api.delino.io`. It serves Connect RPC, HTTP/1.1 and h2c on `ADDR` (development default `127.0.0.1:8095`), `GET /healthz` and optional Prometheus metrics on a separate `METRICS_ADDR`. The image listens on port 8080 with the deployment settings. Use Infisical folder `/servers/sandflow-api`.
 
-By default the API starts the sibling `sandflow-worker` executable after migrations and waits for its PostgreSQL connection before serving traffic. An unexpected worker exit stops the API. Use `-worker <path>` to select the executable. To scale the processes separately, start the API with `-api-only`, then start one or more Rust workers with the same database and execution settings. Workers have no inbound listener. Each runs one scheduler and four execution loops. A turn has a 50-second deadline within a one-minute lease. An interrupted worker leaves the lease for recovery. Old and new replicas can share the queue.
+By default the API starts the sibling `sandflow-worker` executable after migrations and waits for its PostgreSQL connection before serving traffic. An unexpected worker exit stops the API. Use `-worker <path>` to select the executable. To scale the processes separately, start the API with `-api-only`, then start one or more Rust workers with the same database and execution settings. Workers have no inbound listener. Each runs one scheduler and four execution loops. A turn has a 50-second deadline within a one-minute lease. An interrupted worker leaves the lease for recovery.
 
 Set `DATABASE_URL`, `LOGTO_ISSUER`, `LOGTO_TOKEN_ENDPOINT`, `LOGTO_M2M_CLIENT_ID` and `LOGTO_M2M_CLIENT_SECRET`. The issuer's `/jwks` path supplies signing keys. `LOGTO_JWKS_URL` overrides it. `CORS_ORIGINS` lists comma-separated browser origins and defaults to `https://console.delino.io`. `SANDRUN_API_URL` and `SANDCREW_API_URL` default to the public service origins. Use the standard telemetry settings. The server applies embedded goose migrations at startup.
+
+### Schedule overlap rollout
+
+Before enabling schedule overlap protection on an existing database, pause concurrent deployments and disable any process manager that could restart an older worker during the transition. Stop every worker that can start scheduled runs without checking for unfinished runs, including workers supervised by bundled API containers and workers deployed separately. Confirm those processes have exited before starting any new workers against the database. An older scheduler can obtain the workflow lock and start an overlapping run even when the new scheduler has already started.
+
+For the [bundled VPS deployment](repository-workflow-contract.md#sandflow-schedule-overlap-compatibility), schedule a maintenance window for the first rollout. Stop the incompatible containers and leave their metadata in place for the route switch. The API is unavailable from that stop until Caddy routes traffic to the replacement. For separate processes, run the new API's migrations before starting the new workers. An older API that supports the database and archive format can continue serving with `-api-only`. Execution loops recover interrupted turns after their leases expire.
+
+Keep all schedulers on a version with overlap protection after the rollout. Use a compatible bundled image for rollback. Rolling the API back to an older compatible reader requires separate `-api-only` processes and workers with overlap protection. Starting a bundled legacy image or a legacy standalone worker restores its old scheduling behavior and forfeits the guarantee.
 
 ### Run archive configuration
 
