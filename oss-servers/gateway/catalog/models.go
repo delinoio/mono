@@ -19,8 +19,11 @@ type Update struct {
 	ID, InputUSD, OutputUSD string
 	Context                 int64
 	Features                []string
-	RetiresAt               *time.Time
-	Replacement             string
+	// FeaturesPartial means the provider index reported only image support,
+	// without the parameter list that describes the rest of its features.
+	FeaturesPartial bool `json:",omitempty"`
+	RetiresAt       *time.Time
+	Replacement     string
 	// CachedUSD is the cache-read rate and CacheWriteUSD the cache-write rate.
 	// metering.Price documents the price of those tokens without them.
 	CachedUSD     string               `json:",omitempty"`

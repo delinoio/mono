@@ -105,6 +105,45 @@ func TestReferencePrecedence(t *testing.T) {
 	}
 }
 
+func TestPartialProviderImageFeaturesPreserveReferenceFeatures(t *testing.T) {
+	want := []string{"streaming", "tools", "structured_outputs", "reasoning", "images"}
+	for _, providerFirst := range []bool{false, true} {
+		var s State
+		attach(&s, referenceOf(day, "vendor", Update{ID: "m", Features: want}), Metered)
+		if providerFirst {
+			if err := s.Sync("w", "p", []Update{{ID: "m", Features: []string{"images"}, FeaturesPartial: true}}, day); err != nil {
+				t.Fatal(err)
+			}
+			if !s.Adopt("w", "p", "m") {
+				t.Fatal("model.dev features were not adopted")
+			}
+		} else {
+			if !s.Adopt("w", "p", "m") {
+				t.Fatal("model.dev features were not adopted")
+			}
+			if err := s.Sync("w", "p", []Update{{ID: "m", Features: []string{"images"}, FeaturesPartial: true}}, day); err != nil {
+				t.Fatal(err)
+			}
+		}
+		reload(t, &s)
+		m, ok := s.Lookup("w", "p", "m")
+		if !ok || !slices.Equal(m.Features, want) || m.Fields["Features"].Source != Provider || !m.FeaturesPartial {
+			t.Fatalf("providerFirst=%t model=%+v", providerFirst, m)
+		}
+	}
+	var s State
+	attach(&s, referenceOf(day, "vendor", Update{ID: "m", Features: want}), Metered)
+	if !s.Adopt("w", "p", "m") {
+		t.Fatal("model.dev features were not adopted")
+	}
+	if err := s.Sync("w", "p", []Update{{ID: "m"}}, day.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := s.Lookup("w", "p", "m"); !slices.Equal(m.Features, want) {
+		t.Fatalf("an index row without feature data changed reference features: %+v", m)
+	}
+}
+
 func TestIndexWithdrawsReferenceModels(t *testing.T) {
 	var s State
 	attach(&s, referenceOf(day, "vendor", Update{ID: "gone", InputUSD: "1"}, Update{ID: "manual", InputUSD: "1", Context: 10}), Metered)

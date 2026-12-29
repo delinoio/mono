@@ -26,7 +26,10 @@ var fields = []field{
 	{"CacheWriteUSD", func(u Update) bool { return u.CacheWriteUSD != "" }, func(d *Update, s Update) { d.CacheWriteUSD = s.CacheWriteUSD }},
 	{"Tiers", func(u Update) bool { return len(u.Tiers) > 0 }, func(d *Update, s Update) { d.Tiers = slices.Clone(s.Tiers) }},
 	{"Context", func(u Update) bool { return u.Context > 0 }, func(d *Update, s Update) { d.Context = s.Context }},
-	{"Features", func(u Update) bool { return u.Features != nil }, func(d *Update, s Update) { d.Features = slices.Clone(s.Features) }},
+	{"Features", func(u Update) bool { return u.Features != nil }, func(d *Update, s Update) {
+		d.Features = slices.Clone(s.Features)
+		d.FeaturesPartial = s.FeaturesPartial
+	}},
 	{"RetiresAt", func(u Update) bool { return u.RetiresAt != nil }, func(d *Update, s Update) { d.RetiresAt = s.RetiresAt }},
 	{"Deprecated", func(u Update) bool { return u.Deprecated }, func(d *Update, s Update) { d.Deprecated = s.Deprecated }},
 	{"Replacement", func(u Update) bool { return u.Replacement != "" }, func(d *Update, s Update) { d.Replacement = s.Replacement }},
@@ -106,6 +109,23 @@ var precedence = []Source{Manual, Provider, ModelsDev}
 // source. Otherwise a contract or zero rate that an operator supplied would
 // gain cache charges from the list price. See Rates.cover for the tiers.
 func (m Model) resolve(layers map[Source]Layer) Model {
+	// An image-only index row is an incomplete provider feature report. Keep
+	// the image capability it verifies while retaining other features from
+	// models.dev. Resolve this before source precedence so sync and adoption
+	// order produce the same effective list.
+	provider := layers[Provider]
+	modelsDev := layers[ModelsDev]
+	if provider.FeaturesPartial && provider.Features != nil {
+		features := slices.Clone(modelsDev.Features)
+		for _, feature := range provider.Features {
+			if !slices.Contains(features, feature) {
+				features = append(features, feature)
+			}
+		}
+		provider.Features = features
+		layers = maps.Clone(layers)
+		layers[Provider] = provider
+	}
 	next := m
 	next.Update, next.Fields, next.Hidden = Update{ID: m.ID}, map[string]Origin{}, nil
 	if id, ok := m.Fields["ID"]; ok {

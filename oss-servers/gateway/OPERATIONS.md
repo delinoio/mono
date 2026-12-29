@@ -547,6 +547,8 @@ The catalog combines three sources. For each field, a `manual` value wins over a
 - `provider`: The provider's own model index. The gateway reads it once a day and within seconds of a new credential, if the provider's `Operations` include `/v1/models`. Call `model.sync` to read it immediately.
 - `models.dev`: The public catalog at [models.dev](https://models.dev) adds prices, cache rates, tiers, context limits, features and the deprecation status. The gateway uses it only for a provider whose `BaseURL` matches a preset with a `ModelsDevID`. The provider's name has no effect.
 
+When an index row reports image input but omits `supported_parameters`, it reports the `images` feature only. The gateway keeps other `models.dev` features for that model and adds `images`. Rows with `supported_parameters` keep the provider's complete feature list. A route's own `Features` still decides that route's capabilities.
+
 `Fields` in `model.list` names the source and the refresh time of each value. `Hidden` shows the latest values of a source that a higher source or a pending review holds back.
 
 To return to the value of the next source, name the field in `Clear`. For example, `{"Provider":"primary","ID":"model","Clear":["InputUSD"]}` removes the manual input rate and restores the latest provider value immediately. A field without another source becomes unknown. Cache rates and tiers always come from the source of the input rate or from a higher one. A manual `InputUSD` therefore also replaces the provider's cache rates and the input side of its tiers. Any other manual rate also replaces the rate of the same kind in the tiers. Set these rates together. The price history keeps the last 100 changes of the rates in force.
