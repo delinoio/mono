@@ -373,16 +373,23 @@ func TestRunAction(t *testing.T) {
 
 func TestRunActionInputFieldNames(t *testing.T) {
 	const action = "test.read"
-	for _, pair := range [][2]string{{"Label", "label"}, {"Size", "ſize"}} {
-		t.Run(pair[0]+"/"+pair[1], func(t *testing.T) {
-			gateway := &fakeGateway{answers: map[string]func(object) (any, error){}}
+	for _, tc := range []struct {
+		name  string
+		input object
+		want  string
+	}{
+		{"ASCII", object{"Label": "first", "label": "second"}, `input fields "Label" and "label" match ignoring case`},
+		{"long s", object{"Size": "first", "ſize": "second"}, `input fields "Size" and "ſize" match ignoring case`},
+		{"Kelvin sign", object{"Key": "first", "Key": "second"}, `input fields "Key" and "Key" match ignoring case`},
+		{"final sigma", object{"ς": "first", "σ": "second"}, `input fields "ς" and "σ" match ignoring case`},
+		{"multiple conflicts", object{"Tag": 1, "tag": 2, "Label": 3, "label": 4}, `input fields "Label" and "label" match ignoring case`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gateway := &fakeGateway{}
 			server := &Server{cfg: Config{Caller: gateway, Level: Read}}
-			_, _, err := server.runAction(t.Context(), nil, runInput{
-				Action: action,
-				Input:  object{pair[0]: "first", pair[1]: "second"},
-			})
-			if err == nil || !strings.Contains(err.Error(), `"`+pair[0]+`"`) || !strings.Contains(err.Error(), `"`+pair[1]+`"`) {
-				t.Errorf("expected an error naming both fields, got %v", err)
+			_, _, err := server.runAction(t.Context(), nil, runInput{Action: action, Input: tc.input})
+			if err == nil || err.Error() != tc.want {
+				t.Errorf("expected %q, got %v", tc.want, err)
 			}
 			if len(gateway.calls) != 0 {
 				t.Errorf("gateway calls after invalid input: %q", gateway.calls)
@@ -395,7 +402,12 @@ func TestRunActionInputFieldNames(t *testing.T) {
 		gateway.set("action.describe", actionInfo{Name: action, ReadOnly: true, Available: true})
 		gateway.set(action, object{})
 		server := &Server{cfg: Config{Caller: gateway, Level: Read}}
-		input := object{"lAbEl": "value", "Nested": object{"Key": "first", "key": "second"}}
+		input := object{
+			"lAbEl":   "value",
+			"Straße":  "first",
+			"STRASSE": "second",
+			"Nested":  object{"Key": "first", "key": "second"},
+		}
 		_, result, err := server.runAction(t.Context(), nil, runInput{Action: action, Input: input})
 		if err != nil || result.Status != statusDone {
 			t.Fatalf("runAction returned %+v, %v", result, err)
