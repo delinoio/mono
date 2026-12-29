@@ -163,7 +163,7 @@ func WithRelayResponseController(next http.Handler) http.Handler {
 // request.
 func (p *DataPlane) RelayGate(authn *Authenticator, mode clientaddr.Mode) connect.RequestGateFunc {
 	logs := &logInterceptor{logger: p.S.Logger, now: p.S.Now, addressMode: mode}
-	auths := &authInterceptor{authn: authn}
+	auths := &authInterceptor{authn: authn, logger: p.S.Logger}
 	return func(ctx context.Context, spec connect.Spec, peer connect.Peer, header http.Header) (context.Context, error) {
 		start := p.S.Now()
 		ctx, info := logs.start(ctx, peer, header)
