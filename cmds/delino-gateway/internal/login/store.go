@@ -92,21 +92,22 @@ type record struct {
 	// Generation is a random part of the keychain account name. Each write
 	// uses a new one, so a call that the keychain finishes too late cannot
 	// change or delete a newer secret.
-	Generation string `json:",omitempty"`
-	// AbandonedGenerations identifies failed writes that may have stored a secret.
-	AbandonedGenerations []string `json:",omitempty"`
-	Secret               *Secret  `json:",omitempty"`
+	Generation string  `json:",omitempty"`
+	Secret     *Secret `json:",omitempty"`
 }
 
 func (r record) account() string { return r.accountFor(r.Generation) }
 
-func (r record) accountFor(generation string) string { return r.key() + "|" + generation }
+func (l Login) accountFor(generation string) string { return l.key() + "|" + generation }
 
 type index struct {
 	Version int
 	// Default is the installation that commands use without a URL.
 	Default string `json:",omitempty"`
 	Logins  map[string]record
+	// PendingKeychainWrites tracks uncommitted generations by login key, even
+	// when there is no saved login yet.
+	PendingKeychainWrites map[string][]string `json:",omitempty"`
 }
 
 const indexVersion = 1
@@ -312,29 +313,25 @@ func deleteKeychain(account string) error {
 // cleanupAbandonedKeychain returns the generations that still need cleanup.
 // The whole batch shares a deadline so a locked keychain cannot delay saving
 // or signing out for one timeout per abandoned write.
-func (r record) cleanupAbandonedKeychain() ([]string, error) {
-	if len(r.AbandonedGenerations) == 0 {
-		return nil, nil
+func (l Login) cleanupAbandonedKeychain(pending []string) []string {
+	if len(pending) == 0 {
+		return nil
 	}
 	remove := keychainDelete
 	remaining, err := withKeychain(func() ([]string, error) {
 		var remaining []string
-		var failed error
-		for _, generation := range r.AbandonedGenerations {
-			if err := remove(program, r.accountFor(generation)); err != nil {
+		for _, generation := range pending {
+			if remove(program, l.accountFor(generation)) != nil {
 				// An absent entry may still appear after the caller exits.
 				remaining = append(remaining, generation)
-				if !errors.Is(err, keyring.ErrNotFound) {
-					failed = err
-				}
 			}
 		}
-		return remaining, failed
+		return remaining, nil
 	}, nil)
-	if errors.Is(err, errKeychainBusy) {
-		return r.AbandonedGenerations, err
+	if err != nil {
+		return pending
 	}
-	return remaining, err
+	return remaining
 }
 
 func (r record) secretStorage() Storage {
@@ -375,20 +372,37 @@ func (r record) checkSecret(secret Secret, bindingMatches bool) savedSecret {
 func (s *Store) put(x index, l Login, secret Secret, storage Storage) (Storage, error) {
 	key := l.key()
 	previous, exists := x.Logins[key]
-	r := record{Login: l, Storage: storage, AbandonedGenerations: previous.AbandonedGenerations}
+	pending := x.PendingKeychainWrites[key]
+	r := record{Login: l, Storage: storage}
 	if storage == Keychain {
 		r.Generation = rand.Text()
+		// Record the attempt before the keychain can store the secret. If the
+		// final index write fails, the old login and this name remain on disk.
+		if x.PendingKeychainWrites == nil {
+			x.PendingKeychainWrites = make(map[string][]string)
+		}
+		x.PendingKeychainWrites[key] = append(pending, r.Generation)
+		if err := s.write(x); err != nil {
+			return "", err
+		}
 		payload := keychainPayload{Secret: secret, LogtoEndpoint: l.LogtoEndpoint, LogtoAppID: l.LogtoAppID}
 		if setKeychain(r.account(), payload) != nil {
-			r.AbandonedGenerations = append(r.AbandonedGenerations, r.Generation)
+			pending = x.PendingKeychainWrites[key]
 			r.Storage, r.Generation = File, ""
 		}
 	}
-	r.AbandonedGenerations, _ = r.cleanupAbandonedKeychain()
+	if remaining := l.cleanupAbandonedKeychain(pending); len(remaining) == 0 {
+		delete(x.PendingKeychainWrites, key)
+	} else {
+		x.PendingKeychainWrites[key] = remaining
+	}
 	if r.Storage == File {
 		r.Secret = &secret
 	}
 	x.Logins[key] = r
+	if l.Kind == Installation {
+		x.Default = l.URL
+	}
 	if err := s.write(x); err != nil {
 		if r.Storage == Keychain {
 			_ = deleteKeychain(r.account())
@@ -422,9 +436,6 @@ func (s *Store) Save(ctx context.Context, l Login, secret Secret) (Storage, erro
 	x, err := s.read()
 	if err != nil {
 		return "", err
-	}
-	if l.Kind == Installation {
-		x.Default = l.URL
 	}
 	return s.put(x, l, secret, s.storage)
 }
@@ -472,9 +483,10 @@ func (s *Store) Remove(ctx context.Context, kind Kind, url string, revoke func(c
 	if r.secretStorage() == Keychain && deleteKeychain(r.account()) != nil {
 		return removed, errors.New("cannot delete the login from the OS keychain. Unlock it and try again")
 	}
-	remaining, _ := r.cleanupAbandonedKeychain()
-	removed.KeychainCleanupFailed = len(remaining) != 0
-	delete(x.Logins, r.key())
+	key := r.key()
+	removed.KeychainCleanupFailed = len(r.cleanupAbandonedKeychain(x.PendingKeychainWrites[key])) != 0
+	delete(x.PendingKeychainWrites, key)
+	delete(x.Logins, key)
 	if x.Default == r.URL && kind == Installation {
 		x.Default = ""
 	}

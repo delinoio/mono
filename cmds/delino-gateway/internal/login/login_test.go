@@ -343,6 +343,76 @@ func TestAbandonedKeychainWriteIsRetried(t *testing.T) {
 	}
 }
 
+func TestAbandonedKeychainWriteSurvivesIndexFailure(t *testing.T) {
+	const child = "DELINO_GATEWAY_LOGIN_INDEX_FAILURE_TEST_CHILD"
+	if os.Getenv(child) != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAbandonedKeychainWriteSurvivesIndexFailure$")
+		cmd.Env = append(os.Environ(), child+"=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("index failure subprocess: %v\n%s", err, out)
+		}
+		return
+	}
+
+	s := setup(t, "")
+	l := Login{Kind: Installation, URL: server}
+	if got := save(t, s, l, Secret{Token: "dgsa_dummy-existing"}); got != Keychain {
+		t.Fatalf("stored in %s", got)
+	}
+	backup := s.Path() + ".backup"
+	var abandoned string
+	var fixtureErr error
+	keychainSet = func(service, account, payload string) error {
+		abandoned = account
+		fixtureErr = keyring.Set(service, account, payload)
+		if fixtureErr == nil {
+			fixtureErr = os.Rename(s.Path(), backup)
+		}
+		if fixtureErr == nil {
+			// A directory at the destination makes replacement fail even as root.
+			fixtureErr = os.Mkdir(s.Path(), 0o700)
+		}
+		return errors.New("write refused")
+	}
+	keychainDelete = func(service, account string) error {
+		if account == abandoned {
+			return errors.New("delete refused")
+		}
+		return keyring.Delete(service, account)
+	}
+	t.Cleanup(func() { keychainSet, keychainDelete = keyring.Set, keyring.Delete })
+	if storage, err := s.Save(t.Context(), l, Secret{Token: "dgsa_dummy-refused"}); err == nil || storage != "" {
+		t.Fatalf("failed index replacement reported storage %q, %v", storage, err)
+	}
+	if fixtureErr != nil {
+		t.Fatal(fixtureErr)
+	}
+	if err := os.Remove(s.Path()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(backup, s.Path()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keyring.Get(program, abandoned); err != nil {
+		t.Fatalf("the fixture did not leave a keychain entry: %v", err)
+	}
+	if c := resolve(t, Request{}); c.Token != "dgsa_dummy-existing" {
+		t.Fatal("failed index replacement changed the saved login")
+	}
+
+	keychainSet, keychainDelete = keyring.Set, keyring.Delete
+	s, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := save(t, s, l, Secret{Token: "dgsa_dummy-retry"}); got != Keychain {
+		t.Fatalf("stored in %s", got)
+	}
+	if _, err := keyring.Get(program, abandoned); !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatalf("the keychain kept the abandoned write after retry: %v", err)
+	}
+}
+
 // Another process can replace the entry between the index and the secret.
 func TestReadDuringReplacement(t *testing.T) {
 	s := setup(t, "")
