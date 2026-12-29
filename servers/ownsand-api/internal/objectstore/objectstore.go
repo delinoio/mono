@@ -41,8 +41,9 @@ type Store interface {
 	// size, in key order. It returns an error, never a partial list, when
 	// the store cannot deliver the complete listing.
 	ListPrefix(ctx context.Context, prefix string) ([]Object, error)
-	// DeletePrefix deletes every object whose key starts with prefix.
-	DeletePrefix(ctx context.Context, prefix string) error
+	// DeletePrefix deletes objects whose keys start with prefix. It returns
+	// the number of confirmed deletions before the first error, if any.
+	DeletePrefix(ctx context.Context, prefix string) (int, error)
 }
 
 // R2 is an S3 SigV4 client of one bucket. Signed URLs use path-style
@@ -394,27 +395,30 @@ func (r *R2) ListPrefix(ctx context.Context, prefix string) ([]Object, error) {
 }
 
 // DeletePrefix lists the objects under prefix with ListPrefix and deletes
-// them one by one. It returns the first error; the caller retries.
-func (r *R2) DeletePrefix(ctx context.Context, prefix string) error {
+// them one by one. It counts every confirmed deletion, including 404.
+func (r *R2) DeletePrefix(ctx context.Context, prefix string) (int, error) {
 	objects, err := r.ListPrefix(ctx, prefix)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	for _, obj := range objects {
+	for deleted, obj := range objects {
+		if err := ctx.Err(); err != nil {
+			return deleted, err
+		}
 		ou, err := r.objectURL(obj.Key)
 		if err != nil {
-			return err
+			return deleted, err
 		}
 		resp, err := r.do(ctx, http.MethodDelete, ou)
 		if err != nil {
-			return err
+			return deleted, err
 		}
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNotFound {
-			return fmt.Errorf("objectstore: delete status %d", resp.StatusCode)
+			return deleted, fmt.Errorf("objectstore: delete status %d", resp.StatusCode)
 		}
 	}
-	return nil
+	return len(objects), nil
 }
 
 // Memory is an in-memory Store for tests. Signed URLs have the form
@@ -460,24 +464,30 @@ func (m *Memory) PresignGet(key string, ttl time.Duration) (string, time.Time, e
 }
 
 // DeletePrefix implements Store.
-func (m *Memory) DeletePrefix(_ context.Context, prefix string) error {
+func (m *Memory) DeletePrefix(ctx context.Context, prefix string) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	if m.Fail != nil {
-		return m.Fail
+		return 0, m.Fail
 	}
 	m.Deleted = append(m.Deleted, prefix)
+	deleted := 0
 	for k := range m.Objects {
 		if strings.HasPrefix(k, prefix) {
 			delete(m.Objects, k)
+			deleted++
 		}
 	}
 	for k := range m.Sizes {
 		if strings.HasPrefix(k, prefix) {
 			delete(m.Sizes, k)
+			deleted++
 		}
 	}
-	return nil
+	return deleted, nil
 }
 
 // ListPrefix implements Store.

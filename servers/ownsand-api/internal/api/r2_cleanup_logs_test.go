@@ -88,6 +88,7 @@ func TestR2CleanupCompletionLogAfterCommit(t *testing.T) {
 			if _, err := env.DB.Pool.Exec(ctx, "DROP TRIGGER reject_cleanup_delete ON r2_cleanup_jobs"); err != nil {
 				t.Fatal(err)
 			}
+			env.Clock.Advance(10 * time.Minute)
 			env.App.Control.RunCleanupOnce(ctx)
 			if jobs := cleanupJobs(t, env); len(jobs) != 0 {
 				t.Fatalf("cleanup jobs after retry = %v, want none", jobs)
@@ -170,6 +171,7 @@ func TestR2CleanupFailedJobDoesNotBlockOtherJobs(t *testing.T) {
 	if _, err := env.DB.Pool.Exec(ctx, "DROP TRIGGER reject_cleanup_delete ON r2_cleanup_jobs"); err != nil {
 		t.Fatal(err)
 	}
+	env.Clock.Advance(10 * time.Minute)
 	env.App.Control.RunCleanupOnce(ctx)
 	if jobs := cleanupJobs(t, env); len(jobs) != 0 {
 		t.Fatalf("cleanup jobs after retry = %v, want none", jobs)

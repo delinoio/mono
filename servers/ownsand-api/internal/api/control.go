@@ -759,8 +759,11 @@ func (c *Control) sweepOfflineDevices(parent context.Context) {
 	}
 }
 
-// cleanupBackoffMax bounds the retry delay of a failed R2 deletion.
-const cleanupBackoffMax = time.Hour
+const (
+	cleanupBackoffMax    = time.Hour
+	cleanupClaimDuration = 10 * time.Minute
+	cleanupDeleteTimeout = 9 * time.Minute
+)
 
 // runCleanup runs the R2 clean-up jobs: the first sweep at once, the final
 // sweep after every signed upload URL for the prefix expired, retrying
@@ -801,73 +804,112 @@ func (c *Control) pruneUploadExpiries(ctx context.Context) {
 func (c *Control) RunCleanupOnce(ctx context.Context) {
 	s := c.S
 	c.pruneUploadExpiries(ctx)
-	// failedJobIDs holds jobs whose settlement transaction failed during this
-	// pass. They stay retryable in the database (the transaction rolled back),
-	// but the selection skips them so one persistently failing job cannot block
-	// the other due jobs. The next pass starts with an empty set and retries them.
-	// Non-nil so pgx sends an empty array; a nil slice becomes SQL NULL and the filter matches nothing.
-	failedJobIDs := []string{}
+	// Give other due jobs a turn after a partial sweep or a database failure.
+	// Use a non-nil slice so pgx sends an empty array instead of SQL NULL.
+	skippedJobIDs := []string{}
 	for {
-		done := true
-		var completedJobID, attemptedJobID string
-		err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
-			attemptedJobID = ""
-			var id, prefix string
-			var firstDone bool
-			var finalAfter time.Time
-			var attempts int
-			err := tx.QueryRow(ctx, `SELECT job_id::text, prefix, first_sweep_done, final_sweep_after, attempts FROM r2_cleanup_jobs
-				WHERE next_attempt_time <= $1 AND NOT (job_id::text = ANY($2::text[])) ORDER BY next_attempt_time LIMIT 1 FOR UPDATE SKIP LOCKED`, s.now(), failedJobIDs).
-				Scan(&id, &prefix, &firstDone, &finalAfter, &attempts)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			done = false
-			attemptedJobID = id
-			if err := s.Objects.DeletePrefix(ctx, prefix); err != nil {
-				attempts++
-				backoff := time.Duration(1<<min(attempts, 12)) * time.Second
-				if backoff > cleanupBackoffMax {
-					backoff = cleanupBackoffMax
-				}
-				s.Logger.Warn("r2_cleanup_failed", slog.String("job_id", id), slog.Int("attempts", attempts), slog.Any("error", err))
-				_, err := tx.Exec(ctx, "UPDATE r2_cleanup_jobs SET attempts = $2, next_attempt_time = $3 WHERE job_id = $1", id, attempts, s.now().Add(backoff))
-				return err
-			}
-			if firstDone && !s.now().Before(finalAfter) {
-				if _, err := tx.Exec(ctx, "DELETE FROM r2_cleanup_jobs WHERE job_id = $1", id); err != nil {
-					return err
-				}
-				completedJobID = id
-				return nil
-			}
-			next := finalAfter
-			if next.Before(s.now()) {
-				next = s.now()
-			}
-			_, err = tx.Exec(ctx, "UPDATE r2_cleanup_jobs SET first_sweep_done = true, attempts = 0, next_attempt_time = $2 WHERE job_id = $1", id, next)
-			return err
-		})
-		if err != nil {
-			if ctx.Err() == nil {
-				s.Logger.Warn("r2_cleanup_job_failed", slog.String("job_id", attemptedJobID), slog.Any("error", err))
-			}
-			if ctx.Err() != nil || attemptedJobID == "" {
-				// Shutting down, or the failure is not tied to one job (for
-				// example the selection query or the connection failed).
-				return
-			}
-			failedJobIDs = append(failedJobIDs, attemptedJobID)
-			continue
-		}
-		if completedJobID != "" {
-			s.Logger.Info("r2_cleanup_completed", slog.String("job_id", completedJobID))
-		}
-		if done {
+		job, err := c.claimCleanupJob(ctx, skippedJobIDs)
+		if err == nil && job.id == "" {
 			return
 		}
+		var partial bool
+		if err == nil {
+			deleteCtx, cancel := context.WithDeadline(ctx, job.deleteDeadline)
+			deleted, deleteErr := s.Objects.DeletePrefix(deleteCtx, job.prefix)
+			cancel()
+			if ctx.Err() != nil {
+				return
+			}
+
+			partial = deleted > 0 && errors.Is(deleteErr, context.DeadlineExceeded)
+			var completed bool
+			completed, err = c.settleCleanupJob(ctx, job, deleteErr, partial)
+			if err == nil && completed {
+				s.Logger.Info("r2_cleanup_completed", slog.String("job_id", job.id))
+			}
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			s.Logger.Warn("r2_cleanup_job_failed", slog.String("job_id", job.id), slog.Any("error", err))
+			if job.id == "" {
+				return
+			}
+		}
+		if partial || err != nil {
+			skippedJobIDs = append(skippedJobIDs, job.id)
+		}
 	}
+}
+
+type cleanupJob struct {
+	id             string
+	prefix         string
+	firstDone      bool
+	finalAfter     time.Time
+	attempts       int
+	claimedUntil   time.Time
+	startedAt      time.Time
+	deleteDeadline time.Time
+}
+
+func (c *Control) claimCleanupJob(ctx context.Context, skippedJobIDs []string) (cleanupJob, error) {
+	s := c.S
+	var job cleanupJob
+	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		// Start the deletion budget before writing the claim so a slow commit
+		// cannot extend R2 requests past the claim's expiration.
+		job.deleteDeadline = time.Now().Add(cleanupDeleteTimeout)
+		job.startedAt = s.now()
+		err := tx.QueryRow(ctx, `SELECT job_id::text, prefix, first_sweep_done, final_sweep_after, attempts FROM r2_cleanup_jobs
+			WHERE next_attempt_time <= $1 AND NOT (job_id::text = ANY($2::text[])) ORDER BY next_attempt_time LIMIT 1 FOR UPDATE SKIP LOCKED`, job.startedAt, skippedJobIDs).
+			Scan(&job.id, &job.prefix, &job.firstDone, &job.finalAfter, &job.attempts)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		// Read back the stored timestamp to match PostgreSQL's precision at settlement.
+		return tx.QueryRow(ctx, `UPDATE r2_cleanup_jobs SET next_attempt_time = $2 WHERE job_id = $1
+			RETURNING next_attempt_time`, job.id, job.startedAt.Add(cleanupClaimDuration)).Scan(&job.claimedUntil)
+	})
+	return job, err
+}
+
+func (c *Control) settleCleanupJob(ctx context.Context, job cleanupJob, deleteErr error, partial bool) (bool, error) {
+	s := c.S
+	var completed bool
+	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		now := s.now()
+		// Match the claim timestamp in every write. An expired claim can be
+		// replaced while the previous worker is still trying to settle it.
+		switch {
+		case partial:
+			_, err := tx.Exec(ctx, "UPDATE r2_cleanup_jobs SET next_attempt_time = $3 WHERE job_id = $1 AND next_attempt_time = $2",
+				job.id, job.claimedUntil, now)
+			return err
+		case deleteErr != nil:
+			attempts := job.attempts + 1
+			backoff := min(time.Duration(1<<min(attempts, 12))*time.Second, cleanupBackoffMax)
+			s.Logger.Warn("r2_cleanup_failed", slog.String("job_id", job.id), slog.Int("attempts", attempts), slog.Any("error", deleteErr))
+			_, err := tx.Exec(ctx, "UPDATE r2_cleanup_jobs SET attempts = $3, next_attempt_time = $4 WHERE job_id = $1 AND next_attempt_time = $2",
+				job.id, job.claimedUntil, attempts, now.Add(backoff))
+			return err
+		case job.firstDone && !job.startedAt.Before(job.finalAfter):
+			tag, err := tx.Exec(ctx, "DELETE FROM r2_cleanup_jobs WHERE job_id = $1 AND next_attempt_time = $2", job.id, job.claimedUntil)
+			completed = tag.RowsAffected() != 0
+			return err
+		default:
+			next := job.finalAfter
+			if next.Before(now) {
+				next = now
+			}
+			_, err := tx.Exec(ctx, "UPDATE r2_cleanup_jobs SET first_sweep_done = true, attempts = 0, next_attempt_time = $3 WHERE job_id = $1 AND next_attempt_time = $2",
+				job.id, job.claimedUntil, next)
+			return err
+		}
+	})
+	return completed, err
 }
