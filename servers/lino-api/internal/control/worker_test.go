@@ -31,13 +31,17 @@ func TestWorkerFailureLogs(t *testing.T) {
 	const prompt = "synthetic-private-prompt"
 	for _, test := range []struct {
 		name, stage, message, level, class, fault string
-		multipleTurns, withCleanup                bool
+		multipleTurns, withCleanup, cancelSecond  bool
 	}{
 		{name: "claim", stage: "claim", message: "lino_claim_failed", level: "ERROR", class: "database"},
 		{name: "single reservation", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "reserve"},
+		{name: "reservation without runtime", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "reserve"},
+		{name: "reservation without budget", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "reserve"},
 		{name: "multiple reservations", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "reserve", multipleTurns: true},
+		{name: "ready and budget blocked", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "reserve", multipleTurns: true},
 		{name: "single blocked turn", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "block"},
 		{name: "multiple blocked turns", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "block", multipleTurns: true},
+		{name: "blocked turn after cancellation", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "block", cancelSecond: true},
 		{name: "blocked turn and cleanup", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database", fault: "block", withCleanup: true},
 		{name: "turn transition", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database"},
 		{name: "invalid turn ID", stage: "tick", message: "lino_tick_failed", level: "WARN", class: "database"},
@@ -52,26 +56,38 @@ func TestWorkerFailureLogs(t *testing.T) {
 			state := assistant.NewState()
 			var turnID string
 			if test.stage == "tick" && test.class == "database" {
-				if err := state.Configure(state.Settings, assistant.Execution{OrganizationID: id(t), RunnerProfileID: id(t), Vendor: "CODEX"}); err != nil {
+				settings := state.Settings
+				execution := assistant.Execution{OrganizationID: id(t), RunnerProfileID: id(t), Vendor: "CODEX"}
+				switch test.name {
+				case "reservation without runtime":
+					execution = assistant.Execution{}
+				case "reservation without budget":
+					settings.DailyModelTurns = 0
+				case "ready and budget blocked":
+					settings.DailyModelTurns = 1
+				}
+				if err := state.Configure(settings, execution); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := state.SendMessage(id(t), prompt, nil); err != nil {
 					t.Fatal(err)
 				}
-				if test.name == "invalid turn ID" {
-					state.Turns[0].ID = prompt
-				} else if test.multipleTurns {
+				if test.multipleTurns || test.cancelSecond {
 					if _, err := state.SendMessage(id(t), prompt, nil); err != nil {
 						t.Fatal(err)
 					}
 					// A recall can run alongside the first turn. Two plans cannot.
 					state.Turns[1].Operation = "recall"
-				} else if test.withCleanup {
+				}
+				if test.withCleanup {
 					queued := fmt.Sprintf(`{"Cleanup":[{"OrganizationID":%q,"RequestID":%q,"Next":"2000-01-01T00:00:00Z"}]}`, state.Execution.OrganizationID, id(t))
 					if err := json.Unmarshal([]byte(queued), &state); err != nil {
 						t.Fatal(err)
 					}
-				} else {
+				}
+				if test.name == "invalid turn ID" {
+					state.Turns[0].ID = prompt
+				} else if !test.multipleTurns && !test.withCleanup {
 					turnID = state.Turns[0].ID
 				}
 			}
@@ -125,6 +141,19 @@ FOR EACH ROW EXECUTE FUNCTION synthetic_worker_failure('`+fault+`')`); err != ni
 			go func() {
 				defer close(done)
 				Run(ctx, pool, "", func(work context.Context) (string, error) {
+					if test.cancelSecond {
+						// Apply a concurrent cancellation after the reservation committed.
+						if err := (store{pool: pool}).update(ctx, owner, func(s *assistant.State) error {
+							if len(s.Turns) != 2 || s.ModelTurns != 2 {
+								return errors.New("expected two committed reservations")
+							}
+							s.Turns = s.Turns[:1]
+							return nil
+						}); err != nil {
+							t.Error(err)
+							return "", err
+						}
+					}
 					if test.fault == "block" {
 						err := pool.QueryRow(work, `SELECT state,next_wake FROM assistants WHERE owner_id=$1`, owner).
 							Scan(&rollbackState, &savedWake)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -44,6 +45,54 @@ func FailedTurnID(err error) string {
 	return ""
 }
 
+func singleChangedTurn(before, after []turn) string {
+	previous := make(map[string]int, len(before))
+	for i, t := range before {
+		previous[t.ID] = i
+	}
+	if len(previous) != len(before) {
+		return ""
+	}
+	var changedID string
+	changes := 0
+	for _, t := range after {
+		if i, exists := previous[t.ID]; !exists || !reflect.DeepEqual(before[i], t) {
+			changedID = t.ID
+			changes++
+		}
+		delete(previous, t.ID)
+	}
+	if changes+len(previous) != 1 {
+		return ""
+	}
+	for removedID := range previous {
+		return removedID
+	}
+	return changedID
+}
+
+// updateTickState associates a failed reservation or retry write with its only changed turn.
+func (w *Worker) updateTickState(ctx context.Context, owner string, fn func(*State, Documents) error) error {
+	var turnID string
+	err := w.Update(ctx, owner, func(s *State, docs Documents) error {
+		turnID = ""
+		// These transitions only add or remove turns and edit their scalar fields.
+		before := slices.Clone(s.Turns)
+		cleanupBefore := slices.Clone(s.Cleanup)
+		if err := fn(s, docs); err != nil {
+			return err
+		}
+		if slices.Equal(cleanupBefore, s.Cleanup) {
+			turnID = singleChangedTurn(before, s.Turns)
+		}
+		return nil
+	})
+	if err != nil && turnID != "" {
+		return &turnFailure{id: turnID, cause: err}
+	}
+	return err
+}
+
 func (w *Worker) now() time.Time {
 	if w.Now != nil {
 		return w.Now().UTC()
@@ -57,7 +106,7 @@ func (w *Worker) Tick(ctx context.Context, owner string) error {
 	now := w.now()
 	var ready []turn
 	var cleanupQueue []cleanup
-	if err := w.Update(ctx, owner, func(s *State, _ Documents) error {
+	if err := w.updateTickState(ctx, owner, func(s *State, _ Documents) error {
 		reserved, err := s.reserve(now)
 		if err != nil {
 			return err
@@ -73,11 +122,6 @@ func (w *Worker) Tick(ctx context.Context, owner string) error {
 		}
 		return nil
 	}); err != nil {
-		// A failed reservation write can identify the selected turn only
-		// when the update selected exactly one.
-		if len(ready) == 1 {
-			return &turnFailure{id: ready[0].ID, cause: err}
-		}
 		return err
 	}
 	if len(ready) == 0 && len(cleanupQueue) == 0 {
@@ -87,31 +131,21 @@ func (w *Worker) Tick(ctx context.Context, owner string) error {
 	c, err := w.client(ctx, owner)
 	if err != nil {
 		slog.WarnContext(ctx, "lino_credential_unavailable")
-		var blockedTurnID string
-		saveErr := w.Update(ctx, owner, func(s *State, _ Documents) error {
+		return w.updateTickState(ctx, owner, func(s *State, _ Documents) error {
 			for _, v := range ready {
 				if current := s.find(v.ID); current != nil {
 					if err := s.blocked(now, current, "Model access is temporarily unavailable.", now.Add(retryInterval)); err != nil {
 						return &turnFailure{id: v.ID, cause: err}
-					}
-					if len(ready) == 1 {
-						blockedTurnID = v.ID
 					}
 				}
 			}
 			for i := range s.Cleanup {
 				if !s.Cleanup[i].Next.After(now) {
 					s.Cleanup[i].Next = now.Add(retryInterval)
-					// This write also reschedules session cleanup.
-					blockedTurnID = ""
 				}
 			}
 			return nil
 		})
-		if saveErr != nil && blockedTurnID != "" {
-			return &turnFailure{id: blockedTurnID, cause: saveErr}
-		}
-		return saveErr
 	}
 	var group sync.WaitGroup
 	failures := make(chan error, len(ready)+len(cleanupQueue))

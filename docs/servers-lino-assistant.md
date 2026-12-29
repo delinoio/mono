@@ -32,7 +32,7 @@ The delegated client sends only the authenticated owner's subject and no session
 
 ## Logging
 
-Structured worker logs identify failures by stage, turn ID and error class. When a tick fails during a transition for a known turn, it supplies that turn's generated ID to the [Lino API worker log](servers-lino-api-foundation.md#logging). A failure to persist a reservation includes the turn ID if the reservation selected exactly one turn. After a credential failure, a write that only saves retry state for a single selected turn also includes the turn ID. Failures before a turn is known, such as a failure to decode stored owner state, omit the turn ID. Never log prompts, user IDs, memory contents, credentials, result bodies or error text from external calls.
+Structured worker logs identify failures by stage, turn ID and error class. When a tick fails during a transition for a known turn, it supplies that turn's generated ID to the [Lino API worker log](servers-lino-api-foundation.md#logging). A database failure while saving reservation or credential retry state includes a turn ID if the attempted write changes exactly one turn and leaves the session cleanup queue unchanged. Failures before a turn is known, such as a failure to decode stored owner state, omit the turn ID. Never log prompts, user IDs, memory contents, credentials, result bodies or error text from external calls.
 
 ## Build and Test
 
