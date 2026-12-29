@@ -99,6 +99,10 @@ func parseUsage(data object, backgroundResponse bool) (Usage, bool) {
 		AudioMS: count(data, "audio_ms"),
 		VideoMS: count(data, "video_ms"),
 	}
+	var toolUsePrompt int64
+	if !backgroundResponse {
+		toolUsePrompt = count(data, "toolUsePromptTokenCount")
+	}
 	if raw := data["cost"]; raw != nil && !bytes.Equal(raw, []byte("null")) {
 		var n json.Number
 		if json.Unmarshal(raw, &n) != nil || n == "" {
@@ -164,8 +168,11 @@ func parseUsage(data object, backgroundResponse bool) (Usage, bool) {
 			u.CacheWrite5m = created - u.CacheWrite1h
 		}
 	}
-	if invalid || !u.valid() {
+	// Gemini reports tool results as additional uncached input. Validate the
+	// cache breakdown against the original prompt before adding these tokens.
+	if invalid || !u.valid() || toolUsePrompt > math.MaxInt64-u.Tokens() {
 		return Usage{}, false
 	}
+	u.Input += toolUsePrompt
 	return u, true
 }

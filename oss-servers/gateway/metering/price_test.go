@@ -61,6 +61,28 @@ func TestNativeUsage(t *testing.T) {
 	}
 }
 
+func TestGeminiToolUsePromptTokens(t *testing.T) {
+	const summary = `{"usageMetadata":{"promptTokenCount":27,"candidatesTokenCount":45,"thoughtsTokenCount":31,"toolUsePromptTokenCount":10309,"totalTokenCount":10412}}`
+	want := Usage{Input: 10336, Output: 76, Reasoning: 31}
+	for _, body := range []string{summary, "data: " + summary} {
+		if got, ok := Parse([]byte(body)); !ok || got != want {
+			t.Errorf("Parse(%s) = %+v, %t, want %+v, true", body, got, ok, want)
+		}
+	}
+	for _, fields := range []string{
+		`"promptTokenCount":27,"toolUsePromptTokenCount":null`,
+		`"promptTokenCount":27,"toolUsePromptTokenCount":-1`,
+		`"promptTokenCount":27,"toolUsePromptTokenCount":9223372036854775808`,
+		`"promptTokenCount":9223372036854775807,"toolUsePromptTokenCount":1`,
+		`"promptTokenCount":9223372036854775806,"toolUsePromptTokenCount":1,"candidatesTokenCount":1`,
+		`"promptTokenCount":27,"toolUsePromptTokenCount":10309,"cachedContentTokenCount":28`,
+	} {
+		if _, ok := Parse([]byte(`{"usageMetadata":{` + fields + `}}`)); ok {
+			t.Errorf("accepted invalid usage %s", fields)
+		}
+	}
+}
+
 // Anthropic bills a cache write by its lifetime: 1.25 times the input price for
 // 5 minutes and 2 times for 1 hour.
 func TestAnthropicCacheWriteCost(t *testing.T) {

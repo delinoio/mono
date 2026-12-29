@@ -122,6 +122,43 @@ func TestSettlementGeminiEmbedContentEstimate(t *testing.T) {
 	}
 }
 
+func TestSettlementGeminiStreamToolUsePromptTokens(t *testing.T) {
+	t.Parallel()
+	f := newSettlement(t)
+	const path = "/v1beta/models/alias:streamGenerateContent"
+	f.retention.Path, f.retention.Idempotency = path, ""
+	f.p.Tiers = []metering.PriceTier{{AboveInput: 1000, InputUSD: "0.000003", CachedUSD: "0.000001"}}
+	const body = `{"contents":[{"parts":[{"text":"hello"}]}]}`
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path+"?alt=sse", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	q, err := native.Parse(r, []byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := native.Step{Chunks: []string{
+		`data: {"candidates":[{"content":{"parts":[{"text":"hello"}]}}],"usageMetadata":{"promptTokenCount":27}}` + "\n\n",
+		`data: {"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":27,"cachedContentTokenCount":7,"candidatesTokenCount":45,"thoughtsTokenCount":31,"toolUsePromptTokenCount":10309,"totalTokenCount":10412}}` + "\n\n",
+	}}
+	res := native.Dispatch(t.Context(), httptest.NewRecorder(), r, q, native.Target{Mock: &upstream, Model: f.c.Model})
+	if res.Status != http.StatusOK || res.Uncertain || !res.Committed {
+		t.Fatalf("stream did not complete: %+v", res)
+	}
+	if err := f.finish(res); err != nil {
+		t.Fatal(err)
+	}
+	const cost = 10329*3 + 7 + 76*2
+	want := metering.Usage{Input: 10336, Cached: 7, Output: 76, Reasoning: 31}
+	record := f.s.Usage.Records["ws"]["request"]
+	if record.Usage != want || record.MicroUSD != cost || record.Basis != metering.RateCard {
+		t.Fatalf("usage = %+v, want %+v at %d micro-USD", record, want, cost)
+	}
+	for _, account := range f.s.Ledger.Accounts {
+		if account.Used != cost || account.Tokens != want.Tokens() || account.Running != 0 || account.Reserved != 0 {
+			t.Fatalf("incorrect settled balance: %+v", account)
+		}
+	}
+}
+
 func TestManagementReconciliationEligibility(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
