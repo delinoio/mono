@@ -24,7 +24,7 @@
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { posix } from "node:path";
-import { parseArgs } from "node:util";
+import * as nodeUtil from "node:util";
 import { isChangesetFile } from "./deploy-plan.mjs";
 import {
   gatewaySourceDirs,
@@ -145,7 +145,7 @@ export function main(
   argv,
   { stdout = process.stdout, stderr = process.stderr } = {},
 ) {
-  const { values } = parseArgs({
+  const { values } = nodeUtil.parseArgs({
     args: argv,
     options: {
       base: { type: "string" },

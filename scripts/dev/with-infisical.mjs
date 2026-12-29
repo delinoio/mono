@@ -66,9 +66,8 @@ import { fileURLToPath } from "node:url";
 // Workaround: import the namespace instead of `parseArgs`. Node.js before
 // 18.3 lacks that export, and a missing named export fails at link time,
 // before workspace-node.mjs can print the unsupported-runtime diagnostic.
-// Applies to every `node:util` import in the workspace commands. Remove it
-// only when the guard runs ahead of all imports or the Node.js baseline
-// includes `parseArgs` for every runtime that can reach the guard.
+// Keep this namespace import while the guard promises diagnostics on older
+// runtimes; a named import would fail before that diagnostic can run.
 import * as nodeUtil from "node:util";
 import { isWorkspaceCli } from "../ci/workspace-node.mjs";
 

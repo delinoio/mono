@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { parseArgs } from "node:util";
+import * as nodeUtil from "node:util";
 import { resolve } from "node:path";
 import scenarios from "../../../apps/console/e2e/scenarios.json" with { type: "json" };
 import { isWorkspaceCli } from "../../ci/workspace-node.mjs";
@@ -216,7 +216,7 @@ export function parseBashArgs(args) {
       concurrency,
       "reasoning-effort": reasoningEffort,
     },
-  } = parseArgs({
+  } = nodeUtil.parseArgs({
     args,
     options: {
       app: { type: "string" },
