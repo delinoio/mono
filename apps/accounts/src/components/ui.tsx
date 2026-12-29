@@ -302,11 +302,18 @@ export function SignInUnavailableNotice() {
   const { storageUnavailable } = useAuth();
   const { t } = useI18n();
   return (
-    <p role="alert">
-      {storageUnavailable
-        ? t("auth.storageUnavailable")
-        : t("auth.notConfigured")}
-    </p>
+    <div>
+      <p role="alert">
+        {storageUnavailable
+          ? t("auth.storageUnavailable")
+          : t("auth.notConfigured")}
+      </p>
+      {storageUnavailable ? (
+        <Button onClick={() => window.location.reload()}>
+          {t("auth.reload")}
+        </Button>
+      ) : null}
+    </div>
   );
 }
 

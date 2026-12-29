@@ -15,6 +15,7 @@
   "auth.signInWithDelino": "Delinoでログイン",
   "auth.notConfigured": "このビルドではログインが設定されていません。",
   "auth.storageUnavailable": "ブラウザーがローカルストレージをブロックしているため、ログインできません。",
+  "auth.reload": "再読み込み",
   "auth.didNotStart": "ログイン処理が開始されませんでした。接続を確認して、もう一度お試しください。",
   "auth.callbackFailed": "ログインを完了できませんでした。もう一度ログインしてください。",
   "auth.signingIn": "ログイン中",

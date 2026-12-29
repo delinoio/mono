@@ -17,6 +17,7 @@ import {
   RefetchNotice,
   SignInButton,
   SignInFailureNotice,
+  SignInUnavailableNotice,
 } from "../components/ui.tsx";
 import { suiteAppUrls } from "../config.ts";
 import { formatDate, labels } from "../format.ts";
@@ -209,7 +210,9 @@ export function HomePage({ configured }: { configured: boolean }) {
             <h2 id="home-billing-title">{t("home.billing.title")}</h2>
             <p className="muted">{t("home.billing.description")}</p>
             <div className="actions">
-              {configured && !auth.storageUnavailable ? (
+              {auth.storageUnavailable ? (
+                <SignInUnavailableNotice />
+              ) : configured ? (
                 <>
                   <SignInButton />
                   <SignInFailureNotice />
