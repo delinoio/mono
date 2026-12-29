@@ -72,7 +72,7 @@ Do not forward client session headers. Send a conversation ID only to a provider
 
 A guard policy checks the fragments of a stream in assembled form. Group them by the numeric value of their protocol index, so that equal values in another spelling join one group. Fail the stream when an index is present and is not an integer from 0 to 2147483647.
 
-In a Gemini stream, check each candidate's assembled text in both JSON arrays and server-sent events. Preserve the response framing when masking and release responses without matches byte for byte.
+In a Gemini stream, assemble each candidate's answer and thought summary separately in both JSON arrays and server-sent events. Under a content policy, fail a stream if a text part has a non-null `thought` value that is not a boolean. Match content rules against the assembled text and the original text of each part. Apply masks to the original text and keep the masked answer and thought summary in their respective parts. Preserve the response framing when masking and release responses without matches byte for byte.
 
 In a chat completion stream, apply content rules to each choice's assembled answer and reasoning separately. Join the text of list chunks and plain string deltas as one answer. Join the text inside thinking chunks with reasoning content deltas. Under a content policy, fail a stream with textual chunks whose type the gateway does not recognize. Preserve the provider's chunk structure when masking and release streams without matches byte for byte.
 

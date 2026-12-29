@@ -4,6 +4,7 @@ package guard
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -67,5 +68,53 @@ func TestGeminiStreamArrayToolAndAudio(t *testing.T) {
 	got, events, err := Response([]byte(body), denied)
 	if string(got) != body || len(events) != 0 || err != nil {
 		t.Errorf("audio with tool-only policy: output %s, events %v, error %v", got, events, err)
+	}
+}
+
+func TestGeminiStreamContentRules(t *testing.T) {
+	const (
+		first  = `{"candidates":[{"content":{"parts":[{"text":"Consider ","thought":true},{"text":"Answer test@exa"}]}}]}`
+		last   = `{"candidates":[{"content":{"parts":[{"text":"carefully.","thought":true},{"text":"mple.test.","thought":false}]}}]}`
+		masked = `{"candidates":[{"content":{"parts":[{"text":"Consider ","thought":true},{"text":"Answer [REDACTED]."}]}}]}`
+		empty  = `{"candidates":[{"content":{"parts":[{"text":"carefully.","thought":true},{"text":"","thought":false}]}}]}`
+	)
+	for _, format := range []struct {
+		name   string
+		encode func(...string) string
+	}{
+		{"array", func(chunks ...string) string { return "[" + strings.Join(chunks, ",") + "]" }},
+		{"SSE", func(chunks ...string) string { return "data: " + strings.Join(chunks, "\n\ndata: ") + "\n\n" }},
+	} {
+		t.Run(format.name, func(t *testing.T) {
+			body := []byte(format.encode(first, last))
+			marker := Policy{Rules: []Rule{{ID: "marker", Pattern: `REDACTED`, Action: Block}}}
+			for _, policies := range [][]Policy{{email}, {email, marker}} {
+				got, events, err := Response(body, policies...)
+				if want := format.encode(masked, empty); string(got) != want || err != nil || !slices.Equal(events, []Event{{Rule: "email", Outcome: "masked"}}) {
+					t.Errorf("mask with %d policies: output %s, want %s, events %v, error %v", len(policies), got, want, events, err)
+				}
+			}
+			for _, pattern := range []string{`test@example\.test`, `^Answer test@exa$`, `Consider carefully\.`} {
+				deny := Policy{Rules: []Rule{{ID: "deny", Pattern: pattern, Action: Block}}}
+				got, events, err := Response(body, email, deny)
+				if got != nil || err != ErrBlocked || !slices.Contains(events, Event{Rule: "deny", Outcome: "blocked"}) {
+					t.Errorf("block %q: output %s, events %v, error %v", pattern, got, events, err)
+				}
+			}
+			maskFragment := Policy{Rules: []Rule{{ID: "suffix", Pattern: `^mple\.test\.$`, Action: Mask}}}
+			got, events, err := Response(body, email, maskFragment)
+			want := format.encode(strings.Replace(masked, "[REDACTED].", "[REDACTED]", 1), empty)
+			wantEvents := []Event{{Rule: "email", Outcome: "masked"}, {Rule: "suffix", Outcome: "masked"}}
+			if string(got) != want || err != nil || !slices.Equal(events, wantEvents) {
+				t.Errorf("mask assembled and fragment matches: output %s, want %s, events %v, error %v", got, want, events, err)
+			}
+			malformed := []byte(format.encode(strings.Replace(first, `"thought":true`, `"thought":"true"`, 1), last))
+			if got, _, err := Response(malformed, email); got != nil || err != ErrPayload {
+				t.Errorf("malformed thought flag: output %s, error %v", got, err)
+			}
+			if got, events, err := Response(malformed, denied); string(got) != string(malformed) || len(events) != 0 || err != nil {
+				t.Errorf("tool-only policy: output %s, events %v, error %v", got, events, err)
+			}
+		})
 	}
 }

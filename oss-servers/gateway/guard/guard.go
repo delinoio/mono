@@ -132,7 +132,11 @@ func (g *inspector) record(event Event) {
 }
 
 func (g *inspector) filter(text string, protected bool) (string, error) {
-	out, masked, err := g.redact(text, protected, slices.Values([]view{{text: text}}))
+	return g.filterViews(text, protected, slices.Values([]view{{text: text}}))
+}
+
+func (g *inspector) filterViews(text string, protected bool, views iter.Seq[view]) (string, error) {
+	out, masked, err := g.redact(text, protected, views)
 	if err != nil {
 		return "", err
 	}

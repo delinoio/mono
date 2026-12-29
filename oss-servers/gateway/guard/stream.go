@@ -5,6 +5,7 @@ package guard
 import (
 	"bytes"
 	"encoding/json"
+	"iter"
 	"math"
 	"slices"
 	"strconv"
@@ -162,7 +163,7 @@ func (g *inspector) walkGeminiStreamArray(frames []any) error {
 	parts := fragments{fields: make(map[string][]field)}
 	for _, frame := range frames {
 		if obj, ok := frame.(map[string]any); ok {
-			if err := parts.addGemini(obj); err != nil {
+			if err := parts.addGemini(obj, true); err != nil {
 				return err
 			}
 		}
@@ -291,10 +292,10 @@ func (p fragments) add(obj map[string]any, inspectTools, inspectContent bool) er
 		}
 		p.collect("response/"+text(obj, "type")+"/"+output+"/"+content, obj, "delta")
 	}
-	return p.addGemini(obj)
+	return p.addGemini(obj, inspectContent)
 }
 
-func (p fragments) addGemini(obj map[string]any) error {
+func (p fragments) addGemini(obj map[string]any, inspectContent bool) error {
 	candidates, _ := obj["candidates"].([]any)
 	for i, v := range candidates {
 		choice, _ := v.(map[string]any)
@@ -304,9 +305,23 @@ func (p fragments) addGemini(obj map[string]any) error {
 		if err != nil {
 			return err
 		}
+		if !inspectContent {
+			continue
+		}
 		for _, v := range parts {
 			part, _ := v.(map[string]any)
-			p.collect("gemini/"+n, part, "text")
+			if _, ok := part["text"].(string); !ok {
+				continue
+			}
+			thought, ok := part["thought"].(bool)
+			if !ok && part["thought"] != nil {
+				return ErrPayload
+			}
+			group := "gemini/" + n + "/answer"
+			if thought {
+				group = "gemini/" + n + "/thought"
+			}
+			p.fields[group] = append(p.fields[group], field{part, "text"})
 		}
 	}
 	return nil
@@ -443,12 +458,30 @@ func (p fragments) call(group string, fn map[string]any) {
 	p.collect(group+"/args", fn, "arguments")
 }
 
+// Match the assembled text and each original fragment so rules anchored to a
+// fragment still apply. All matches point into the same unmodified text.
+func fragmentViews(assembled string, fields []field) iter.Seq[view] {
+	return func(yield func(view) bool) {
+		if !yield(view{text: assembled}) || len(fields) == 1 {
+			return
+		}
+		offset := 0
+		for _, f := range fields {
+			fragment := text(f.obj, f.key)
+			if !yield(view{text: fragment, offset: offset}) {
+				return
+			}
+			offset += len(fragment)
+		}
+	}
+}
+
 // Check original fragments together, then let the ordinary object walker
 // inspect every field with fully assembled tool names. Restore each native
 // name delta before encoding. Move masked text to the first fragment so that
 // downstream concatenation yields the filtered string without splitting UTF-8.
 // Tool arguments, audio transcripts and chat answer and reasoning content are
-// checked only in assembled form.
+// checked only in assembled form. Gemini text also matches each original fragment.
 func (p fragments) check(g *inspector) (func(), error) {
 	var undo []func()
 	for group, fields := range p.fields {
@@ -478,9 +511,13 @@ func (p fragments) check(g *inspector) (func(), error) {
 		}
 		var value string
 		var err error
-		if isArguments(fields[0]) {
+		geminiContent := strings.HasPrefix(group, "gemini/")
+		switch {
+		case isArguments(fields[0]):
 			value, err = g.filterJSON(all.String())
-		} else {
+		case geminiContent:
+			value, err = g.filterViews(all.String(), false, fragmentViews(all.String(), fields))
+		default:
 			value, err = g.filter(all.String(), isName)
 		}
 		if err != nil {
@@ -514,10 +551,9 @@ func (p fragments) check(g *inspector) (func(), error) {
 		}
 		chatContent := strings.HasPrefix(group, "chat/") &&
 			(strings.HasSuffix(group, "/content") || strings.HasSuffix(group, "/reasoning_content"))
-		if isArguments(fields[0]) || isTranscript(fields[0]) || chatContent {
-			// A single fragment can parse as JSON or match a rule because of
-			// provider chunk boundaries. Hide fields that have already been
-			// filtered in assembled form and put them back before encoding.
+		if isArguments(fields[0]) || isTranscript(fields[0]) || chatContent || geminiContent {
+			// Hide fields already filtered above so the walker cannot match
+			// a fragment in isolation or read a marker inserted by a mask.
 			for _, f := range fields {
 				filtered := f.obj[f.key]
 				delete(f.obj, f.key)
