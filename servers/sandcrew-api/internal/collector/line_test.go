@@ -121,7 +121,7 @@ func TestParse(t *testing.T) {
 	}
 	// A later minor version keeps its position.
 	future := parse(line{data: []byte(`{"sequence":"4","futureEvent":{"a":1}}`)})
-	if future.bad || protojson.Unmarshal(future.encoded, stored) != nil || stored.GetUnknownUpdate().GetSessionUpdate() != unknownEvent {
+	if future.bad || protojson.Unmarshal(future.encoded, stored) != nil || stored.GetUnknownUpdate().GetSessionUpdate() != "sandcrew_unsupported_event" {
 		t.Fatal(future)
 	}
 	for _, bad := range []string{"", " ", "[]", "x", `{"sequence":"-1"}`, `{"sequence":"9223372036854775808"}`, good[:20], strings.TrimSpace(good) + "{}"} {

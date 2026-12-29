@@ -6,7 +6,6 @@ import (
 	"context"
 
 	"github.com/jackc/pgx/v5"
-	"google.golang.org/protobuf/encoding/protojson"
 
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db"
@@ -95,8 +94,8 @@ func (r *Reader) Read(ctx context.Context, session string, after uint64, limit i
 		if size >= PageBytes || len(events) >= limit {
 			return events, true, nil
 		}
-		e := new(pb.TranscriptEvent)
-		if protojson.Unmarshal(row.Event, e) != nil {
+		e, err := decodeLine(row.Event)
+		if err != nil || e.Sequence != row.Sequence {
 			return nil, false, errEvent
 		}
 		size += int64(len(row.Event))

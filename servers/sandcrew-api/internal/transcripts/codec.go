@@ -20,6 +20,9 @@ const (
 	maxChunk = FlushBytes + (4 << 20)
 )
 
+// UnsupportedEvent is the session update for an event case the server does not know.
+const UnsupportedEvent = "sandcrew_unsupported_event"
+
 func ObjectKey(org, session string, first, last uint64, upload string) string {
 	return fmt.Sprintf("transcripts/%s/%s/%020d-%020d-%s.jsonl", org, session, first, last, upload)
 }
@@ -45,14 +48,29 @@ func DecodeJSONL(data []byte) ([]*pb.TranscriptEvent, error) {
 	var events []*pb.TranscriptEvent
 	for len(data) > 0 {
 		line, rest, ok := bytes.Cut(data, []byte{'\n'})
-		e := new(pb.TranscriptEvent)
-		if !ok || protojson.Unmarshal(line, e) != nil || e.Sequence == 0 || e.GetEvent() == nil || len(events) > 0 && e.Sequence != events[len(events)-1].Sequence+1 {
+		if !ok {
+			return nil, errEvent
+		}
+		e, err := decodeLine(line)
+		if err != nil || len(events) > 0 && e.Sequence != events[len(events)-1].Sequence+1 {
 			return nil, errEvent
 		}
 		events = append(events, e)
 		data = rest
 	}
 	return events, nil
+}
+
+func decodeLine(line []byte) (*pb.TranscriptEvent, error) {
+	e := new(pb.TranscriptEvent)
+	decoder := protojson.UnmarshalOptions{DiscardUnknown: true}
+	if decoder.Unmarshal(line, e) != nil || e.Sequence == 0 {
+		return nil, errEvent
+	}
+	if e.GetEvent() == nil {
+		e.Event = &pb.TranscriptEvent_UnknownUpdate{UnknownUpdate: &pb.UnknownUpdate{SessionUpdate: UnsupportedEvent}}
+	}
+	return e, nil
 }
 
 func message(c *pb.ContentChunk) string {

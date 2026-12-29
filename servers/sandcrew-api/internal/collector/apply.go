@@ -19,14 +19,11 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/sessions"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/transcripts"
 )
 
 // supportedMajors are the bridge protocol major versions of this server.
 var supportedMajors = []uint32{1}
-
-// unknownEvent marks a stored position whose event a later minor version of
-// the protocol defines. The event content is ignored and the sequence stays.
-const unknownEvent = "sandcrew_unsupported_event"
 
 var errLong = errors.New("the stored event is over the line limit")
 
@@ -74,7 +71,7 @@ func transcriptEvent(ev *pb.BridgeEvent) *pb.TranscriptEvent {
 	case *pb.BridgeEvent_AgentReady:
 		t.Event = &pb.TranscriptEvent_AgentReady{AgentReady: v.AgentReady}
 	default:
-		t.Event = &pb.TranscriptEvent_UnknownUpdate{UnknownUpdate: &pb.UnknownUpdate{SessionUpdate: unknownEvent}}
+		t.Event = &pb.TranscriptEvent_UnknownUpdate{UnknownUpdate: &pb.UnknownUpdate{SessionUpdate: transcripts.UnsupportedEvent}}
 	}
 	return t
 }

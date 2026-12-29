@@ -8,10 +8,76 @@ import (
 	"testing"
 
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db/dbtest"
 )
+
+func TestReadAndFlushNewerTranscript(t *testing.T) {
+	d := dbtest.New(t)
+	ctx := t.Context()
+	_, id := dbtest.Session(t, d)
+	store := &memoryStore{objects: map[string][]byte{}}
+	lines := []string{
+		`{"sequence":"1","inputAccepted":{"inputId":"prompt","extraField":true}}`,
+		`{"sequence":"2","toolCall":{"title":"Inspect","status":"TOOL_CALL_STATUS_FUTURE"}}`,
+		`{"sequence":"3","time":"1970-01-01T00:00:01Z","futureEvent":{"value":"original"}}`,
+	}
+	for i, line := range lines {
+		if _, err := d.Pool.Exec(ctx, "INSERT INTO transcript_tail(session_id,sequence,event,size) VALUES ($1,$2,$3,$4)", id, i+1, []byte(line), len(line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []*pb.TranscriptEvent{
+		{Sequence: 1, Event: &pb.TranscriptEvent_InputAccepted{InputAccepted: &pb.InputAccepted{InputId: "prompt"}}},
+		{Sequence: 2, Event: &pb.TranscriptEvent_ToolCall{ToolCall: &pb.ToolCall{Title: "Inspect"}}},
+		{Sequence: 3, Time: &timestamppb.Timestamp{Seconds: 1}, Event: &pb.TranscriptEvent_UnknownUpdate{UnknownUpdate: &pb.UnknownUpdate{SessionUpdate: "sandcrew_unsupported_event"}}},
+	}
+	read := func(t *testing.T) {
+		t.Helper()
+		events, more, err := (&Reader{DB: d, Store: store}).Read(t.Context(), id, 0, 10)
+		if err != nil || more || len(events) != len(want) {
+			t.Fatalf("Read returned %d events, more=%t, err=%v; want %d events", len(events), more, err, len(want))
+		}
+		for i, e := range events {
+			if !proto.Equal(e, want[i]) {
+				t.Errorf("event %d = %v, want %v", i+1, e, want[i])
+			}
+		}
+	}
+	t.Run("tail", read)
+	if !t.Run("flush", func(t *testing.T) {
+		if more, err := (&ChunkUploader{DB: d, Store: store}).Flush(t.Context(), id); err != nil || more {
+			t.Fatalf("Flush returned more=%t, err=%v", more, err)
+		}
+		if len(store.objects) != 1 {
+			t.Fatalf("got %d chunk objects, want 1", len(store.objects))
+		}
+		for _, data := range store.objects {
+			if want := strings.Join(lines, "\n") + "\n"; string(data) != want {
+				t.Errorf("chunk = %q, want original lines %q", data, want)
+			}
+		}
+	}) {
+		return
+	}
+	t.Run("chunk", read)
+}
+
+func TestReadRejectsMismatchedTailSequence(t *testing.T) {
+	d := dbtest.New(t)
+	ctx := t.Context()
+	_, id := dbtest.Session(t, d)
+	line := []byte(`{"sequence":"2","inputAccepted":{}}`)
+	if _, err := d.Pool.Exec(ctx, "INSERT INTO transcript_tail(session_id,sequence,event,size) VALUES ($1,1,$2,$3)", id, line, len(line)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := (&Reader{DB: d}).Read(ctx, id, 0, 10); err != errEvent {
+		t.Fatalf("Read error = %v, want %v", err, errEvent)
+	}
+}
 
 func TestReadReportsStoredRemainder(t *testing.T) {
 	const large = 2 << 20
