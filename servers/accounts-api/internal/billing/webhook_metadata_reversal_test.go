@@ -117,6 +117,32 @@ func TestMetadataGrantReversalKeepsDebt(t *testing.T) {
 	f.checkInvariant(acct)
 }
 
+func TestMetadataGrantCappedRefundUsesOnlyRestoredRemainingCredit(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	f.buy(acct, "txn_meta", 1000)
+	f.clock.Advance(time.Hour)
+	f.buyRecorded(acct, "txn_own", 2000)
+	f.deduct(acct, 4*usd)
+
+	f.wantResult(f.adjust("adj_cb", polar.AdjustmentChargeback, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_refund", polar.AdjustmentRefund, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_cb", polar.AdjustmentChargebackReverse, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantLedger(acct,
+		wantEntry{LedgerManualTopUp, 10 * usd, 10 * usd},
+		wantEntry{LedgerManualTopUp, 20 * usd, 30 * usd},
+		wantEntry{LedgerUsage, -4 * usd, 26 * usd},
+		wantEntry{LedgerRefund, -6 * usd, 20 * usd},
+		wantEntry{LedgerChargebackReversal, 6 * usd, 26 * usd},
+		wantEntry{LedgerRefund, -6 * usd, 20 * usd},
+	)
+	if own, refunded := f.grantRemaining("txn_own"), f.grantRefunded("txn_meta"); own != 20*usd || refunded != 6*usd {
+		t.Fatalf("unrelated credit %d, grant refunded %d, want %d and %d", own, refunded, 20*usd, 6*usd)
+	}
+	f.checkInvariant(acct)
+}
+
 // A refund that arrives before its purchase has the same effect.
 func TestMetadataGrantPendingReversalRemovesOnlyRemainingCredit(t *testing.T) {
 	t.Parallel()
