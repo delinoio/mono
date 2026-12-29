@@ -35,6 +35,12 @@ Die Gemini-Methoden sind `generateContent`, `streamGenerateContent`, `countToken
 
 Das Gateway leitet die Anfrage in ihrem nativen Format weiter. Prüfen Sie in der Dokumentation des Anbieters, ob er die Operation unterstützt. Das Gateway kennt die Felder der obersten Ebene jedes Formats. Es lehnt unbekannte Felder, unbekannte Abfrageparameter und doppelte Felder mit dem Status 400 ab. Daher funktionieren ganz neue Funktionen eines Anbieters möglicherweise noch nicht. Bei den Anthropic-Operationen akzeptiert es den Abfrageparameter `beta=true`.
 
+## Dienststufen {#service-tiers}
+
+Bei `/v1/chat/completions`, `/v1/responses` und `/v1/messages` können Sie `service_tier` weglassen oder auf `null` setzen. Chat Completions und Responses akzeptieren auch `auto`, `default`, `flex` und `on_demand`. Messages akzeptiert auch `auto` und `standard_only`. Das Gateway leitet akzeptierte Werte unverändert weiter.
+
+Das Gateway kann für eine Dienststufe keinen eigenen Tarif anwenden. Bei anderen Werten wie `fast` und `priority` antwortet das Gateway mit HTTP 400 `invalid_request`, bevor die Anfrage den Anbieter erreicht. Deaktivieren Sie den Schnellmodus, wenn Ihr Client einen dieser Werte sendet. Wenn Sie dem Anbieter die Wahl der Dienststufe überlassen, prüfen Sie, ob die Standardstufe des Anbieterkontos zu den Tarifen der Route passt.
+
 ## Modell auswählen {#model}
 
 - Senden Sie den Alias im Feld `model`. Bei Gemini steht der Alias in der URL: `/v1beta/models/<alias>:generateContent`.

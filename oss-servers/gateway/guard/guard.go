@@ -81,6 +81,7 @@ type inspector struct {
 	rules        []pattern
 	inspectTools bool
 	inputItems   bool
+	isRequest    bool
 	events       []Event
 }
 
@@ -337,6 +338,7 @@ func payload(body []byte, kind payloadKind, policies []Policy) ([]byte, []Event,
 	if len(body) == 0 || (!g.inspectTools && len(g.rules) == 0) {
 		return body, nil, nil
 	}
+	g.isRequest = kind == requestPayload
 	obj, err := decode(body)
 	if err != nil {
 		return nil, nil, err
@@ -453,13 +455,13 @@ func readValue(d *json.Decoder, depth int) (any, error) {
 }
 
 func (g *inspector) walk(v any) error {
-	return g.walkValue(v, "", "", g.inspectTools, false)
+	return g.walkValue(v, "", "", g.inspectTools, false, g.isRequest)
 }
 
 // Tool checks follow protocol envelopes. Content rules also check keys and
 // literals inside application JSON. Arrays keep the field names of their
 // containing value so protocol lookups work in both objects and array items.
-func (g *inspector) walkValue(v any, parent, envelope string, inspectTools, application bool) error {
+func (g *inspector) walkValue(v any, parent, envelope string, inspectTools, application, requestRoot bool) error {
 	switch obj := v.(type) {
 	case map[string]any:
 		if inspectTools {
@@ -477,6 +479,9 @@ func (g *inspector) walkValue(v any, parent, envelope string, inspectTools, appl
 				// Redacting an identifier can change the action or resource being
 				// addressed. Block instead of rewriting those fields.
 				protected := k == "model" || k == "name" || k == "type" || k == "role" || k == "id" || strings.HasSuffix(k, "_id")
+				// Admission already validated the client's service tier against
+				// the route's pricing rules. Keep it intact through dispatch.
+				protected = protected || requestRoot && k == "service_tier"
 				var value string
 				var err error
 				if k == "arguments" || k == "partial_json" {
@@ -497,7 +502,7 @@ func (g *inspector) walkValue(v any, parent, envelope string, inspectTools, appl
 			} else {
 				inspectApplication := application || (len(g.rules) > 0 && applicationField(parent, envelope, k))
 				inputItemList := g.inputItems && parent == "" && envelope == "" && k == "data"
-				if err := g.walkValue(child, envelope, k, inspectTools && (toolEnvelope(obj, k) || inputItemList), inspectApplication); err != nil {
+				if err := g.walkValue(child, envelope, k, inspectTools && (toolEnvelope(obj, k) || inputItemList), inspectApplication, false); err != nil {
 					return err
 				}
 			}
@@ -510,7 +515,7 @@ func (g *inspector) walkValue(v any, parent, envelope string, inspectTools, appl
 					return err
 				}
 				obj[i] = value
-			} else if err := g.walkValue(child, parent, envelope, inspectTools, application); err != nil {
+			} else if err := g.walkValue(child, parent, envelope, inspectTools, application, false); err != nil {
 				return err
 			}
 		}

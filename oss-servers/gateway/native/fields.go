@@ -55,6 +55,9 @@ func (q Request) validateFields(fields map[string]json.RawMessage) error {
 	if err := allowedFields(fields, allowed); err != nil {
 		return err
 	}
+	if raw := fields["service_tier"]; present(raw) && !q.supportsServiceTier(raw) {
+		return ErrInvalid
+	}
 	if q.geminiBatchEmbed() {
 		return q.validateBatchEmbed(fields["requests"])
 	}
@@ -62,6 +65,22 @@ func (q Request) validateFields(fields map[string]json.RawMessage) error {
 		return q.validateGenerateContentRequest(fields, raw)
 	}
 	return nil
+}
+
+// Route rates cannot account for a client selecting a premium service tier.
+func (q Request) supportsServiceTier(raw json.RawMessage) bool {
+	var tier string
+	if json.Unmarshal(raw, &tier) != nil {
+		return false
+	}
+	switch q.Path {
+	case "/v1/chat/completions", "/v1/responses":
+		return tier == "auto" || tier == "default" || tier == "flex" || tier == "on_demand"
+	case "/v1/messages":
+		return tier == "auto" || tier == "standard_only"
+	default:
+		return false
+	}
 }
 
 func allowedFields(fields map[string]json.RawMessage, allowed string) error {

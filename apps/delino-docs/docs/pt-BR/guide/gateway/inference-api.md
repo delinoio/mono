@@ -35,6 +35,12 @@ Os métodos do Gemini são `generateContent`, `streamGenerateContent`, `countTok
 
 O gateway encaminha a solicitação em seu formato nativo. Consulte a documentação do provedor para verificar se ele oferece suporte à operação. O gateway reconhece os campos de nível superior de cada formato. Ele rejeita campos desconhecidos, parâmetros de consulta desconhecidos e campos duplicados com o status 400. Por isso, um recurso muito recente do provedor pode não funcionar. Nas operações da Anthropic, ele aceita o parâmetro de consulta `beta=true`.
 
+## Níveis de serviço {#service-tiers}
+
+Você pode omitir `service_tier` ou definir o valor como `null` em `/v1/chat/completions`, `/v1/responses` e `/v1/messages`. Chat Completions e Responses também aceitam `auto`, `default`, `flex` e `on_demand`. Messages também aceita `auto` e `standard_only`. O gateway encaminha os valores aceitos sem alterações.
+
+O gateway não pode aplicar uma tarifa específica para um nível de serviço. Outros valores, como `fast` e `priority`, resultam em HTTP 400 `invalid_request` antes que a solicitação chegue ao provedor. Desative o modo rápido se o seu cliente enviar um desses valores. Se você deixar o provedor escolher o nível de serviço, verifique se o nível padrão da conta do provedor corresponde às tarifas da rota.
+
 ## Selecionar o modelo {#model}
 
 - Envie o alias no campo `model`. No Gemini, o alias fica na URL: `/v1beta/models/<alias>:generateContent`.

@@ -35,6 +35,12 @@ Los métodos de Gemini son `generateContent`, `streamGenerateContent`, `countTok
 
 La puerta de enlace reenvía la solicitud en su formato nativo. Consulte la documentación del proveedor para comprobar que admite la operación. La puerta de enlace reconoce los campos de nivel superior de cada formato. Rechaza con el estado 400 los campos desconocidos, los parámetros de consulta desconocidos y los campos duplicados, por lo que es posible que una función muy reciente del proveedor no funcione. En las operaciones de Anthropic, acepta el parámetro de consulta `beta=true`.
 
+## Niveles de servicio {#service-tiers}
+
+Puede omitir `service_tier` o asignarle el valor `null` en `/v1/chat/completions`, `/v1/responses` y `/v1/messages`. Chat Completions y Responses también aceptan `auto`, `default`, `flex` y `on_demand`. Messages también acepta `auto` y `standard_only`. La puerta de enlace reenvía los valores aceptados sin modificarlos.
+
+La puerta de enlace no puede aplicar una tarifa específica para un nivel de servicio. Si envía otro valor, como `fast` o `priority`, la puerta de enlace responde con HTTP 400 `invalid_request` antes de que la solicitud llegue al proveedor. Desactive el modo rápido si su cliente envía alguno de esos valores. Si deja que el proveedor elija el nivel de servicio, compruebe que el nivel predeterminado de la cuenta del proveedor coincide con las tarifas de la ruta.
+
 ## Seleccionar el modelo {#model}
 
 - Envíe el alias en el campo `model`. En Gemini, el alias se incluye en la URL: `/v1beta/models/<alias>:generateContent`.

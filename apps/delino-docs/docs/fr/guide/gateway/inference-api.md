@@ -35,6 +35,12 @@ Les méthodes Gemini sont `generateContent`, `streamGenerateContent`, `countToke
 
 La passerelle transmet la requête dans son format natif. Consultez la documentation du fournisseur pour vérifier qu’il prend en charge l’opération. La passerelle connaît les champs de premier niveau de chaque format. Elle refuse les champs inconnus, les paramètres de requête inconnus et les champs en double avec le code d’état 400. Une fonctionnalité très récente du fournisseur peut donc ne pas fonctionner. Pour les opérations Anthropic, elle accepte le paramètre de requête `beta=true`.
 
+## Niveaux de service {#service-tiers}
+
+Vous pouvez omettre `service_tier` ou lui attribuer la valeur `null` sur `/v1/chat/completions`, `/v1/responses` et `/v1/messages`. Chat Completions et Responses acceptent aussi `auto`, `default`, `flex` et `on_demand`. Messages accepte aussi `auto` et `standard_only`. La passerelle transmet les valeurs acceptées sans les modifier.
+
+La passerelle ne peut pas appliquer un tarif distinct à un niveau de service. Pour toute autre valeur, comme `fast` ou `priority`, la passerelle renvoie l’erreur HTTP 400 `invalid_request` avant que la requête atteigne le fournisseur. Désactivez le mode rapide si votre client envoie l’une de ces valeurs. Si vous laissez le fournisseur choisir le niveau de service, vérifiez que le niveau par défaut du compte fournisseur correspond aux tarifs de la route.
+
 ## Sélectionner le modèle {#model}
 
 - Envoyez l’alias dans le champ `model`. Pour Gemini, l’alias figure dans l’URL : `/v1beta/models/<alias>:generateContent`.

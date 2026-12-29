@@ -35,6 +35,12 @@ Gemini 메서드는 `generateContent`, `streamGenerateContent`, `countTokens`, `
 
 게이트웨이는 요청을 네이티브 형식 그대로 전달합니다. 제공업체의 문서에서 해당 작업을 지원하는지 확인하세요. 게이트웨이는 각 형식의 최상위 필드를 인식합니다. 알 수 없는 필드, 알 수 없는 쿼리 매개변수 또는 중복 필드가 있으면 상태 코드 400으로 요청을 거부하므로, 제공업체가 최근에 출시한 기능은 작동하지 않을 수 있습니다. Anthropic 작업에서는 `beta=true` 쿼리 매개변수를 허용합니다.
 
+## 서비스 등급 {#service-tiers}
+
+`/v1/chat/completions`, `/v1/responses`, `/v1/messages`에서 `service_tier`를 생략하거나 `null`로 설정할 수 있습니다. Chat Completions와 Responses는 `auto`, `default`, `flex`, `on_demand`도 허용합니다. Messages는 `auto`와 `standard_only`도 허용합니다. 게이트웨이는 허용된 값을 그대로 전달합니다.
+
+게이트웨이는 서비스 등급별 요금을 적용할 수 없습니다. `fast`나 `priority` 등 다른 값을 보내면 요청이 제공업체에 도달하기 전에 HTTP 400 `invalid_request`가 반환됩니다. 클라이언트가 두 값 중 하나를 보내면 빠른 모드를 끄세요. 등급 선택을 제공업체에 맡길 때는 제공업체 계정의 기본 등급이 경로의 요금과 일치하는지 확인하세요.
+
 ## 모델 선택 {#model}
 
 - `model` 필드에 별칭을 보내세요. Gemini에서는 별칭이 URL에 들어갑니다. 예: `/v1beta/models/<alias>:generateContent`.
