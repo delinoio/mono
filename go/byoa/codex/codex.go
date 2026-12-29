@@ -254,13 +254,16 @@ func (c *client) handle(message agent.Incoming) {
 		ThreadID string `json:"threadId"`
 		TurnID   string `json:"turnId"`
 		Turn     struct {
-			ID string `json:"id"`
+			ID         string `json:"id"`
+			RootTurnID string `json:"rootTurnId"`
 		} `json:"turn"`
 		Item struct {
-			Type      string   `json:"type"`
-			Tool      string   `json:"tool"`
-			Sender    string   `json:"senderThreadId"`
-			Receivers []string `json:"receiverThreadIds"`
+			Type          string   `json:"type"`
+			Tool          string   `json:"tool"`
+			Sender        string   `json:"senderThreadId"`
+			Receivers     []string `json:"receiverThreadIds"`
+			Kind          string   `json:"kind"`
+			AgentThreadID string   `json:"agentThreadId"`
 		} `json:"item"`
 		Thread struct {
 			ID       string `json:"id"`
@@ -286,11 +289,7 @@ func (c *client) handle(message agent.Incoming) {
 	}
 	itemEvent := message.Method == "item/started" || message.Method == "item/completed"
 	if message.Method == "turn/started" {
-		c.mu.Lock()
-		if t := c.turns[target.ThreadID]; t != nil && t.agentTurnID == "" {
-			t.agentTurnID = target.Turn.ID
-		}
-		c.mu.Unlock()
+		c.recordTurnStart(target.ThreadID, target.Turn.ID, target.Turn.RootTurnID)
 	} else if message.Method == "thread/started" && target.Thread.ParentID != "" {
 		c.recordSubagents(target.Thread.ParentID, "", []string{target.Thread.ID})
 	} else if itemEvent && target.Item.Type == "collabAgentToolCall" &&
@@ -298,11 +297,42 @@ func (c *client) handle(message agent.Incoming) {
 		// Codex can report a child in the spawn item without a thread/started
 		// notification. Other collaboration tools do not establish ownership.
 		c.recordSubagents(target.ThreadID, target.TurnID, target.Item.Receivers)
+	} else if itemEvent && target.Item.Type == "subAgentActivity" &&
+		target.Item.Kind == "started" && target.TurnID != "" {
+		c.recordSubagents(target.ThreadID, target.TurnID, []string{target.Item.AgentThreadID})
 	}
 	// The parent run needs subagent item notifications for file change
 	// approvals and resolution notifications to withdraw those approvals.
 	if t := c.turnOf(target.ThreadID, itemEvent || message.Method == "serverRequest/resolved"); t != nil {
 		t.notification(target.ThreadID, message)
+	}
+}
+
+func (c *client) recordTurnStart(threadID, turnID, rootTurnID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if t := c.turns[threadID]; t != nil {
+		if t.agentTurnID == "" {
+			t.agentTurnID = turnID
+		}
+		return
+	}
+	if turnID == "" || rootTurnID == "" || rootTurnID == turnID {
+		return
+	}
+	// A child's turn can start before its parent's spawn result arrives.
+	// The root turn identifies the run even when the parent's thread resumed.
+	var parent *turn
+	for _, candidate := range c.turns {
+		if candidate.agentTurnID == rootTurnID {
+			if parent != nil {
+				return
+			}
+			parent = candidate
+		}
+	}
+	if parent != nil {
+		c.recordSubagentLocked(parent, threadID)
 	}
 }
 
@@ -321,10 +351,14 @@ func (c *client) recordSubagents(parentID, parentTurnID string, children []strin
 		return
 	}
 	for _, child := range children {
-		_, recorded := c.subagents[child]
-		if child != "" && !recorded && c.turns[child] == nil {
-			c.subagents[child] = subagentOwner{threadID: parent.threadID, runID: parent.runID}
-		}
+		c.recordSubagentLocked(parent, child)
+	}
+}
+
+func (c *client) recordSubagentLocked(parent *turn, child string) {
+	_, recorded := c.subagents[child]
+	if child != "" && !recorded && c.turns[child] == nil {
+		c.subagents[child] = subagentOwner{threadID: parent.threadID, runID: parent.runID}
 	}
 }
 

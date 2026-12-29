@@ -53,7 +53,7 @@ func appServer(arguments []string) {
 		switch request["method"] {
 		case nil:
 			switch request["id"] {
-			case float64(97), float64(98), float64(99):
+			case float64(97), float64(98), float64(99), float64(100):
 				threadID := "other"
 				if request["id"] != float64(98) {
 					threadID = "thread"
@@ -206,6 +206,37 @@ func appServer(arguments []string) {
 				}})
 				stream.Write(message{"id": requestID, "method": "item/fileChange/requestApproval", "params": message{
 					"threadId": "spawned-child", "turnId": "child-turn", "itemId": "f",
+				}})
+			case "early child edit", "stale child turn", "V2 child edit", "V2 child interaction", "stale V2 child spawn":
+				const child = "new-child"
+				switch prompt {
+				case "early child edit", "stale child turn":
+					// The child starts before the parent receives the spawn result.
+					notify("thread/started", message{"thread": message{"id": child, "parentThreadId": "thread"}})
+					rootTurnID := "turn"
+					if prompt == "stale child turn" {
+						rootTurnID = "previous-turn"
+					}
+					notify("turn/started", message{"threadId": child, "turn": message{"id": "child-turn", "rootTurnId": rootTurnID}})
+				default:
+					kind, turnID := "started", "turn"
+					switch prompt {
+					case "V2 child interaction":
+						kind = "interacted"
+					case "stale V2 child spawn":
+						turnID = "previous-turn"
+					}
+					notify("item/completed", message{"threadId": "thread", "turnId": turnID, "item": message{
+						"type": "subAgentActivity", "kind": kind, "agentThreadId": child, "id": "activity",
+					}})
+				}
+				notify("item/started", message{"threadId": child, "turnId": "child-turn", "item": message{
+					"type": "fileChange", "id": "f", "changes": []message{
+						{"path": "/child", "kind": message{"type": "update"}, "diff": childFileDiff},
+					},
+				}})
+				stream.Write(message{"id": 100, "method": "item/fileChange/requestApproval", "params": message{
+					"threadId": child, "turnId": "child-turn", "itemId": "f",
 				}})
 			case "late request":
 				stream.Write(message{"id": 94, "method": "item/commandExecution/requestApproval", "params": message{
@@ -563,6 +594,39 @@ func TestRunRejectsSpawnedChildApprovalAfterParentEnds(t *testing.T) {
 	}
 }
 
+func TestRunChildApprovalWithTurnLineageOrV2Spawn(t *testing.T) {
+	for _, test := range []struct {
+		prompt string
+		owned  bool
+	}{
+		{"early child edit", true},
+		{"V2 child edit", true},
+		{"stale child turn", false},
+		{"V2 child interaction", false},
+		{"stale V2 child spawn", false},
+	} {
+		t.Run(test.prompt, func(t *testing.T) {
+			d := newDriver(t)
+			first := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "work"}, nil)
+			if first.Err != nil || first.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+				t.Fatal(first.Outcome, first.Err)
+			}
+			result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: test.prompt, SessionID: "thread"}, func(string) string { return "accept" })
+			if result.Err != nil || result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+				t.Fatal(result.Outcome, result.Err)
+			}
+			if !test.owned {
+				result.Expect(t, "started thread default-model", `message answer "rejected: no run is active for this request"`)
+				return
+			}
+			const options = " [accept:ALLOW_ONCE:Allow once] [acceptForSession:ALLOW_ALWAYS:Always allow in this session] [decline:REJECT_ONCE:Reject]"
+			permission := fmt.Sprintf(`permission f EDIT IN_PROGRESS "/child" paths=/child diff=%q`, childFileDiff)
+			result.Expect(t, "started thread default-model", permission+options, "resolved accept",
+				fmt.Sprintf("message answer %q", `{"decision":"accept"}`))
+		})
+	}
+}
+
 func TestRunRejectsResumingASubagentAsAnIndependentRun(t *testing.T) {
 	d := newDriver(t)
 	start := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "spawn child and finish"}, nil)
@@ -582,6 +646,10 @@ func TestSubagentOwnershipRequiresAnActiveRun(t *testing.T) {
 	other := &turn{threadID: "b", runID: 2, agentTurnID: "turn-b"}
 	resumed := &turn{threadID: "a", runID: 3, agentTurnID: "turn-c", resumed: true}
 	c := &client{turns: map[string]*turn{"a": first, "b": other}, subagents: map[string]subagentOwner{}}
+	c.recordTurnStart("early-child", "early-child-turn", "turn-a")
+	if got := c.turnOf("early-child", true); got != first {
+		t.Fatalf("early child's active run = %p, want %p", got, first)
+	}
 	c.recordSubagents("a", "turn-a", []string{"child"})
 	c.recordSubagents("child", "child-turn", []string{"grandchild"})
 	c.recordSubagents("b", "turn-b", []string{"child", "child-of-b"})
@@ -600,15 +668,19 @@ func TestSubagentOwnershipRequiresAnActiveRun(t *testing.T) {
 	c.recordSubagents("a", "turn-a", []string{"late-spawn"})
 	c.recordSubagents("a", "", []string{"unscoped-spawn"})
 	c.recordSubagents("a", "turn-c", []string{"child", "new-spawn"})
+	c.recordTurnStart("early-child", "late-child-turn", "turn-c")
+	c.recordTurnStart("late-claimed-child", "late-child-turn", "turn-a")
 	for _, test := range []struct {
 		thread string
 		want   *turn
 	}{
 		{"child", nil},
+		{"early-child", nil},
 		{"grandchild", nil},
 		{"unrelated-child", nil},
 		{"late-spawn", nil},
 		{"unscoped-spawn", nil},
+		{"late-claimed-child", nil},
 		{"child-of-b", other},
 		{"new-spawn", resumed},
 	} {
