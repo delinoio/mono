@@ -97,7 +97,7 @@ The Gateway has its own store. The Go visibility rules keep `cmds/internal/creds
 
 ## Security
 
-Read secrets outside command arguments. The local page of `account connect` protects a provider key from other web sites, from other computers and from the agent that runs the command. It does not protect the key from other programs of the same user. Do not send inference credentials as management authority.
+Read secrets outside command arguments. The local key page protects a provider key from other web sites, from other computers and from the agent that runs the command. Other programs of the same user are outside this protection. On Linux, the key page for `account connect`, `account reconnect` and the MCP account tools accepts each request, including an OpenRouter callback, only over an established TCP connection with a client socket that belongs to the current user or root. The check supports IPv4, IPv6 and IPv4-mapped IPv6 client sockets. The socket must be visible in the command's network namespace. A browser outside that namespace, such as a Windows browser under WSL mirrored networking, can fail this check. The command treats a socket UID that matches the kernel's configured overflow UID as ambiguous unless the user namespace maps every valid UID. When the command cannot verify the socket owner, it refuses the request and prints the alternatives on standard error. Supply the key at the terminal prompt, on standard input (`--stdin`), or in `DELINO_GATEWAY_PROVIDER_KEY`. Do not send inference credentials as management authority.
 
 ## Logging
 

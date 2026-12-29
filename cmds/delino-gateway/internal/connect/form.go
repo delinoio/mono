@@ -72,12 +72,13 @@ func (e Entry) Reply(ok bool, text string) {
 }
 
 // Form serves one page on the loopback interface until one submission, the
-// timeout or Close. It accepts only requests that its own page can send:
+// timeout or Close. It checks requests before showing or accepting the page:
 //
 //   - The port is random, and the path has 256 random bits.
 //   - Host must be the exact address, so another domain name that resolves to
 //     this computer (DNS rebinding) gets no answer.
 //   - A submission needs the exact Origin and a token from the page.
+//   - On Linux the client socket must belong to the current user or root.
 type Form struct {
 	page      Page
 	listeners []net.Listener
@@ -89,6 +90,7 @@ type Form struct {
 	entries   chan Entry
 	failed    chan error
 	stopped   chan struct{}
+	allowPeer func(*http.Request) bool
 
 	mu         sync.Mutex
 	used       bool
@@ -108,7 +110,7 @@ func OpenForm(page Page, timeout time.Duration) (*Form, error) {
 	f := &Form{
 		page: page, listeners: []net.Listener{listener}, path: "/" + randomText(32), csrf: randomText(32), state: randomText(32),
 		entries: make(chan Entry, 1), failed: make(chan error, 1), stopped: make(chan struct{}),
-		authorized: page.Confirmed,
+		authorized: page.Confirmed, allowPeer: localFormPeerCheck(),
 	}
 	f.port = strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
 	if page.Authorization != nil {
@@ -132,8 +134,7 @@ func OpenForm(page Page, timeout time.Duration) (*Form, error) {
 	return f, nil
 }
 
-// URL is the address to open. It is not a secret, but only its reader can use
-// the page.
+// URL is the address to open to continue the connection.
 func (f *Form) URL() string {
 	if a := f.page.Authorization; a != nil && f.page.Confirmed {
 		return a.URL(f.callback(), f.state)
@@ -255,6 +256,10 @@ func (f *Form) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Host != host || !callback && !same(r.URL.Path, f.path) {
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if !f.allowPeer(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	switch {
