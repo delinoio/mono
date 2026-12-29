@@ -92,6 +92,7 @@ The ACP driver and [SandCrew bridge](cmds-sandcrew-bridge-foundation.md) use the
 - A closed connection admits no more messages. A request or notification that the writer has not admitted when the connection closes adds no bytes to the agent input and fails with `wire.ErrClosed`, unless the context of the caller already ended. A write that the writer admitted before the closure can still finish until the program closes the streams.
 - The connection assigns sequence numbers to incoming messages. The caller can order updates against the replies to `StartSession` and `SetConfigOption`.
 - `acp.Approval` uses the same `agent.Approval` choice as `Execution`. It reports separately whether the agent offered an allow option, so the caller can handle a request without one.
+- A `selected` permission outcome includes the option ID exactly as offered, including an empty string. A `cancelled` outcome has no `optionId`.
 
 ### Login
 
