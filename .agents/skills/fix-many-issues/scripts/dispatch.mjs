@@ -22,6 +22,38 @@ import { setTimeout as delay } from "node:timers/promises";
 import { isWorkspaceCli } from "../../../../scripts/ci/workspace-node.mjs";
 
 const resources = ["cpu", "memoryGiB", "diskGiB"];
+const providers = {
+  hydrogen: "gemini",
+  helium: "gemini",
+  carbon: "gemini",
+  neon: "gemini",
+  luna: "codex",
+  terra: "codex",
+  sol: "codex",
+  astra: "codex",
+  haiku: "claude",
+  sonnet: "claude",
+  opus: "claude",
+  // Retain these for pinned continuations until older runs have finished.
+  "astra-xhigh": "codex",
+  "opus-xhigh": "claude",
+};
+// Ordered from lowest to highest so a stale summary cannot undo an escalation.
+const profilesByTier = {
+  simple: ["hydrogen", "haiku", "luna"],
+  standard: ["luna", "haiku", "helium"],
+  advanced: ["luna", "sonnet", "helium"],
+  complex: ["terra", "sonnet", "carbon"],
+  exceptional: ["astra", "opus", "neon"],
+  "high-risk": ["sol", "opus", "neon"],
+};
+
+function higherTier(current, proposed) {
+  const tiers = Object.keys(profilesByTier);
+  check(tiers.includes(proposed), "Invalid model tier");
+  return tiers.indexOf(current) > tiers.indexOf(proposed) ? current : proposed;
+}
+
 const transitions = {
   launching: ["running", "blocked", "parked", "released"],
   running: ["waiting", "blocked", "parked", "released", "done"],
@@ -104,8 +136,8 @@ function fits(machine, job) {
 }
 
 function candidate(row) {
-  const { tags, cpu, memoryGiB, diskGiB } = row;
-  const cost = { tags, cpu, memoryGiB, diskGiB };
+  const { tags, cpu, memoryGiB, diskGiB, tier } = row;
+  const cost = { tags, cpu, memoryGiB, diskGiB, tier };
   validateBudget(cost, false);
   if (row.kind === "ci") {
     check(text(row.cause), "Missing confirmed main CI cause");
@@ -123,6 +155,27 @@ function candidate(row) {
 
 function plan(jobs, input) {
   const { machines, candidates, maxStarts, maxNewIssues = maxStarts } = input;
+  const { maxProviderStarts = {} } = input;
+  check(
+    maxProviderStarts &&
+      typeof maxProviderStarts === "object" &&
+      !Array.isArray(maxProviderStarts),
+    "Invalid provider limits",
+  );
+  const limits = new Map(Object.entries(maxProviderStarts));
+  for (const [provider, limit] of limits)
+    check(
+      Object.values(providers).includes(provider) &&
+        Number.isSafeInteger(limit) &&
+        limit >= 0,
+      "Invalid provider start limit",
+    );
+  const active = new Map();
+  const starts = new Map();
+  function count(map, profile) {
+    const provider = providers[profile];
+    if (provider) map.set(provider, (map.get(provider) ?? 0) + 1);
+  }
   check(
     Number.isSafeInteger(maxNewIssues) && maxNewIssues >= 0,
     "Expected a nonnegative new issue limit",
@@ -134,22 +187,32 @@ function plan(jobs, input) {
   const pool = new Map();
   for (const m of machines) {
     validateBudget(m, true);
+    check(
+      Array.isArray(m.profiles) &&
+        m.profiles.every((p) => text(p) && Object.hasOwn(providers, p)),
+      "Invalid machine model profiles",
+    );
     check(!pool.has(m.id), "Duplicate environment");
     pool.set(m.id, { ...m });
   }
   const queue = new Map();
   for (const job of Object.values(jobs)) {
+    for (const event of job.timeline ?? [])
+      if (event.state === "launching") count(starts, event.profile);
     if (["done", "released", "retry"].includes(job.state)) continue;
     const machine = pool.get(job.owner);
-    if (machine)
-      charge(
-        machine,
-        job,
-        ["launching", "running", "blocked"].includes(job.state),
-      );
+    const computing = ["launching", "running", "blocked"].includes(job.state);
+    if (computing) count(active, job.profile);
+    if (machine) charge(machine, job, computing);
     // Same-host continuations reuse disk. A transfer needs a second checkout.
     if (job.state === "transfer")
-      queue.set(job.key, { ...job, owner: job.destination, rank: -1, time: 0 });
+      queue.set(job.key, {
+        ...job,
+        tier: job.tier ?? "high-risk",
+        owner: job.destination,
+        rank: -1,
+        time: 0,
+      });
     if (job.state === "ready")
       queue.set(job.key, {
         ...job,
@@ -163,25 +226,57 @@ function plan(jobs, input) {
       continue;
     const job = candidate(row);
     if (jobs[job.key] && jobs[job.key].state !== "retry") continue;
+    job.tier = higherTier(
+      queue.get(job.key)?.tier ?? jobs[job.key]?.tier,
+      job.tier,
+    );
     queue.set(job.key, job);
   }
 
   const ordered = [...queue.values()].sort(
     (a, b) => a.rank - b.rank || a.time - b.time || a.key.localeCompare(b.key),
   );
-  const eligible = (job) =>
-    [...pool.values()].filter(
-      (m) => (!job.owner || m.id === job.owner) && fits(m, job),
-    );
+  function eligible(job) {
+    // A resumed thread keeps its original model, including pre-routing threads
+    // whose profile is unknown. Only a transfer starts a replacement worker.
+    const profiles =
+      job.state === "ready" ? [job.profile] : profilesByTier[job.tier];
+    const choices = [];
+    for (const machine of pool.values()) {
+      if ((job.owner && job.owner !== machine.id) || !fits(machine, job))
+        continue;
+      for (const [index, profile] of profiles.entries()) {
+        const provider = providers[profile];
+        if (profile && !machine.profiles.includes(profile)) continue;
+        if (limits.get(provider) === 0) continue;
+        choices.push({ machine, profile, provider, index });
+      }
+    }
+    return choices;
+  }
 
   const isNewIssue = (job) => !job.owner && job.key.startsWith("issue:");
   // Leave room for work that can run only on one machine when placing portable work.
   const demand = new Map();
+  const providerDemand = new Map();
   for (const job of ordered) {
     if (maxNewIssues === 0 && isNewIssue(job)) continue;
     const choices = eligible(job);
-    if (choices.length === 1) {
-      const m = choices[0];
+    if (!choices.length) continue;
+    // Protect scarce starts when an earlier job can use another provider.
+    const preferred = choices.reduce((a, b) =>
+      a.index <= b.index ? a : b,
+    ).provider;
+    if (
+      limits.has(preferred) &&
+      (job.tier === "high-risk" ||
+        choices.every((c) => c.provider === preferred))
+    ) {
+      job.reservedProvider = preferred;
+      providerDemand.set(preferred, (providerDemand.get(preferred) ?? 0) + 1);
+    }
+    if (choices.every((c) => c.machine === choices[0].machine)) {
+      const m = choices[0].machine;
       job.only = m.id;
       if (!demand.has(m.id))
         demand.set(m.id, { slots: 0, cpu: 0, memoryGiB: 0, diskGiB: 0 });
@@ -195,6 +290,13 @@ function plan(jobs, input) {
     if (launch.length >= maxStarts) break;
     if (isNewIssue(job) && newIssues >= maxNewIssues) break;
     if (job.only) charge(demand.get(job.only), job, true);
+    if (job.reservedProvider)
+      providerDemand.set(
+        job.reservedProvider,
+        providerDemand.get(job.reservedProvider) - 1,
+      );
+    const scarce = (provider) =>
+      (limits.get(provider) ?? Infinity) <= (providerDemand.get(provider) ?? 0);
     const room = (m) => {
       const spare = (key) => m[key] - (demand.get(m.id)?.[key] ?? 0);
       return Math.min(
@@ -204,17 +306,38 @@ function plan(jobs, input) {
           .map((k) => Math.floor(spare(k) / job[k])),
       );
     };
-    const [machine] = eligible(job).sort((a, b) => room(b) - room(a));
-    if (!machine) {
+    const [choice] = eligible(job).sort((a, b) => {
+      if (job.tier === "high-risk" && a.index !== b.index)
+        return a.index - b.index;
+      const left = room(a.machine),
+        right = room(b.machine);
+      const load = (map) =>
+        (map.get(a.provider) ?? 0) - (map.get(b.provider) ?? 0);
+      return (
+        Number(right > 0) - Number(left > 0) ||
+        Number(scarce(a.provider)) - Number(scarce(b.provider)) ||
+        load(active) ||
+        load(starts) ||
+        a.index - b.index ||
+        right - left
+      );
+    });
+    if (!choice) {
       deferred.push(job.key);
       continue;
     }
+    const { machine, profile, provider } = choice;
+    count(active, profile);
+    count(starts, profile);
+    if (limits.has(provider)) limits.set(provider, limits.get(provider) - 1);
     if (isNewIssue(job)) newIssues++;
     charge(machine, job, true);
     const previous = jobs[job.key];
     const entry = {
       key: job.key,
       owner: machine.id,
+      tier: job.tier,
+      profile,
       tags: job.tags,
       cpu: job.cpu,
       memoryGiB: job.memoryGiB,
@@ -255,6 +378,7 @@ function record(jobs, event) {
     "Unknown or stale assignment",
   );
   check(transitions[job.state]?.includes(state), "Invalid transition");
+  if (event.tier !== undefined) job.tier = higherTier(job.tier, event.tier);
   if (state === "running") {
     check(text(event.taskId) && text(event.threadId), "Missing task or thread");
     check(
@@ -364,6 +488,7 @@ function stamp(job, { retries = 0, bottleneck, outcome }) {
   const { owner, state, version } = job;
   job.timeline ??= [];
   const entry = { at: Date.now(), owner, state, version, retries };
+  if (state === "launching" && job.profile) entry.profile = job.profile;
   if (bottleneck) entry.bottleneck = bottleneck;
   if (state === "done") entry.outcome = outcome;
   job.timeline.push(entry);
