@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"strings"
@@ -96,21 +97,28 @@ func TestGuestFileFrameSize(t *testing.T) {
 	}
 }
 
-func TestGuestExecRetriesTransientReceiveErrors(t *testing.T) {
+func TestGuestExecReceiveLimitAndRetries(t *testing.T) {
 	t.Parallel()
 
+	limit := datapath.MaxFrameSize + (64 << 10)
+	sizeError := fmt.Errorf("message size %d is larger than configured max %d", limit+1, limit)
+	interruptedError := fmt.Errorf("message is larger than configured max %d - unable to determine message size: %w", limit, context.Canceled)
 	for _, test := range []struct {
-		name string
-		err  error
+		name     string
+		err      error
+		finished bool
 	}{
-		{"guest status", connect.NewWireError(connect.CodeResourceExhausted, errors.New("guest capacity exhausted"))},
-		{"transient transport limit", connect.NewError(connect.CodeResourceExhausted, errors.New("bandwidth exhausted"))},
-		{"transient unavailable", connect.NewError(connect.CodeUnavailable, errors.New("connection closed"))},
+		{"local read limit with interrupted read", connect.NewError(connect.CodeResourceExhausted, interruptedError), true},
+		{"guest status with size limit text", connect.NewWireError(connect.CodeResourceExhausted, sizeError), false},
+		{"guest status", connect.NewWireError(connect.CodeResourceExhausted, errors.New("guest capacity exhausted")), false},
+		{"transient transport limit", connect.NewError(connect.CodeResourceExhausted, errors.New("bandwidth exhausted")), false},
+		{"transient unavailable", connect.NewError(connect.CodeUnavailable, errors.New("connection closed")), false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			d := &Dispatcher{sb: guestResponseSandboxes{}, logger: slog.New(slog.DiscardHandler), now: time.Now}
+			var logs bytes.Buffer
+			d := &Dispatcher{sb: guestResponseSandboxes{}, logger: slog.New(slog.NewTextHandler(&logs, nil)), now: time.Now}
 			op := &execOp{sandboxID: "sandbox", log: execlog.New("exec-id", execlog.KeptOutputBytes)}
 			op.guestRegistered.Store(true)
 			stream := &execAttemptStream{
@@ -118,8 +126,29 @@ func TestGuestExecRetriesTransientReceiveErrors(t *testing.T) {
 				closeResponse: func() {},
 			}
 			done, err := d.runGuestExec(t.Context(), func(context.Context) guestStream { return stream }, nil, op)
-			if done || err != test.err || op.log.Final() != nil {
-				t.Fatalf("retryable attempt: done=%t err=%v final=%v", done, err, op.log.Final())
+			if !test.finished {
+				if done || err != test.err || op.log.Final() != nil {
+					t.Fatalf("retryable attempt: done=%t err=%v final=%v", done, err, op.log.Final())
+				}
+				return
+			}
+			if !done || err != nil {
+				t.Fatalf("receive limit: done=%t err=%v", done, err)
+			}
+			cursor := op.log.Cursor(0, 0)
+			if start, _ := cursor.TryNext(); start.GetStarted() == nil {
+				t.Fatal("replay lacks the start event")
+			}
+			final, _ := cursor.TryNext()
+			if got := final.GetFailed().GetMessage(); got != "guest helper response exceeds the receive size limit" {
+				t.Fatalf("replay failure message = %q", got)
+			}
+			if extra, changed := cursor.TryNext(); extra != nil || changed != nil {
+				t.Fatal("replay continued after the final event")
+			}
+			if got := logs.String(); !strings.Contains(got, "sandbox_id=sandbox") ||
+				!strings.Contains(got, "operation_id=exec-id") || strings.Contains(got, test.err.Error()) {
+				t.Errorf("receive limit log should contain IDs and omit the transport detail: %q", got)
 			}
 		})
 	}
