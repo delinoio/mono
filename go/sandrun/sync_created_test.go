@@ -3,6 +3,7 @@
 package sandrun
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -530,6 +532,21 @@ func TestCreatedRecordEncoding(t *testing.T) {
 	}
 	if got := record.size(); got != int64(len(record.encode())) {
 		t.Errorf("size = %d, encoded %d", got, len(record.encode()))
+	}
+}
+
+func TestParseCreatedRecordRejectsManySeparatorsWithoutAllocatingThem(t *testing.T) { //nolint:paralleltest // Not parallel: measures process-wide TotalAlloc.
+	body := bytes.Repeat([]byte{0}, 1<<20)
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := parseCreatedRecord(body, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, errInvalidCreatedRecord) {
+		t.Fatalf("parseCreatedRecord error = %v, want invalid record", err)
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated >= 1<<20 {
+		t.Fatalf("parseCreatedRecord allocated %d bytes for an invalid record with many separators, want less than 1 MiB", allocated)
 	}
 }
 
