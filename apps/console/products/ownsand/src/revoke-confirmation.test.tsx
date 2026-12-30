@@ -191,33 +191,34 @@ async function openTokenConfirmation(): Promise<EnrollmentTokenTarget> {
   return { queryClient, state, confirm, changeState };
 }
 
-describe.each([EnrollmentTokenState.USED, EnrollmentTokenState.EXPIRED])(
-  "an enrollment token whose loaded row changes to state %s",
-  (tokenState) => {
-    test("blocks a stale confirmation click before React renders", async () => {
-      const { state, confirm, changeState } = await openTokenConfirmation();
+describe.each([
+  EnrollmentTokenState.USED,
+  EnrollmentTokenState.EXPIRED,
+  EnrollmentTokenState.REVOKED,
+])("an enrollment token whose loaded row changes to state %s", (tokenState) => {
+  test("blocks a stale confirmation click before React renders", async () => {
+    const { state, confirm, changeState } = await openTokenConfirmation();
 
-      await act(async () => {
-        changeState(tokenState);
-        // React still shows the old confirmation when this click arrives.
-        expect(confirm.isConnected).toBe(true);
-        fireEvent.click(confirm);
-      });
-
-      expect(state.calls).toBe(0);
-      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await act(async () => {
+      changeState(tokenState);
+      // React still shows the old confirmation when this click arrives.
+      expect(confirm.isConnected).toBe(true);
+      fireEvent.click(confirm);
     });
 
-    test("closes the open confirmation without a click", async () => {
-      const { state, changeState } = await openTokenConfirmation();
+    expect(state.calls).toBe(0);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
 
-      await act(async () => changeState(tokenState));
+  test("closes the open confirmation without a click", async () => {
+    const { state, changeState } = await openTokenConfirmation();
 
-      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-      expect(state.calls).toBe(0);
-    });
-  },
-);
+    await act(async () => changeState(tokenState));
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(state.calls).toBe(0);
+  });
+});
 
 interface Flow {
   name: string;
