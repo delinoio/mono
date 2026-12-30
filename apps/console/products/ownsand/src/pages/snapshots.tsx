@@ -48,6 +48,7 @@ import { cancelUncachedList } from "../pagination.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 import {
   LIST_SURFACES,
+  cacheRulesOutSnapshotDeletion,
   cacheRulesOutTemplateSource,
   snapshotListOptions,
   templateListOptions,
@@ -214,9 +215,18 @@ export function SnapshotsPage() {
       setTemplateName("");
       setTemplateNameError(undefined);
     }
-    if (deletingSnapshot) setDeletingSnapshot(undefined);
   } else if (templateFrom && templateFrom.unavailable !== sourceUnavailable) {
     setTemplateFrom({ ...templateFrom, unavailable: sourceUnavailable });
+  }
+  if (
+    deletingSnapshot &&
+    (terminalSnapshotError ||
+      (snapshots.isComplete &&
+        !snapshots.rows.some(
+          ({ snapshotId }) => snapshotId === deletingSnapshot.snapshotId,
+        )))
+  ) {
+    setDeletingSnapshot(undefined);
   }
   if (deletingTemplate && isTerminalError(templates.boundary.error)) {
     setDeletingTemplate(undefined);
@@ -561,9 +571,22 @@ export function SnapshotsPage() {
         confirmLabel={t("snapshots.deleteDialog.confirm")}
         onClosed={openerRemovalFocus.closed}
         onConfirm={async (opening) => {
+          if (!deletingSnapshot) return false;
+          // A refresh can update the cache before React renders the new list.
+          if (
+            cacheRulesOutSnapshotDeletion(
+              queryClient,
+              transport,
+              organizationId,
+              deletingSnapshot.snapshotId,
+            )
+          ) {
+            setDeletingSnapshot(undefined);
+            return false;
+          }
           await deleteSnapshot.mutateAsync({
             organizationId,
-            snapshotId: deletingSnapshot!.snapshotId,
+            snapshotId: deletingSnapshot.snapshotId,
           });
           // A request of a dismissed opening leaves the focus where the SDK
           // returned it.
