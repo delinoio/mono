@@ -224,7 +224,7 @@ export function ShellFrame({
       : undefined;
 
   const newSessionTarget = activeOrg
-    ? hrefOf("sessions", activeOrg.organizationId, "new")
+    ? hrefOf("sessions", "new")
     : hrefOf("sessions");
 
   const renderOrgSwitcher = (options?: {
