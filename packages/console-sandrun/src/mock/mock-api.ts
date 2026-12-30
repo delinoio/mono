@@ -2224,7 +2224,6 @@ export function createMockTransport(
             case "guest_os":
               next.guestOs = input.guestOs;
               break;
-            case "source":
             case "base_image":
             case "ownsand_template_id":
               // Validate and apply the source paths together below.
@@ -2288,8 +2287,7 @@ export function createMockTransport(
             "invalid update_mask: source must select a named oneof member",
             Code.InvalidArgument,
           );
-        if (updateBaseImage || updateTemplate || paths.includes("source"))
-          next.source = input.source;
+        if (updateBaseImage || updateTemplate) next.source = input.source;
         next.source = validateProfile(next);
         if (
           org.profiles.some(

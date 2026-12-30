@@ -26,7 +26,7 @@ describe("runner profile source edits", () => {
     {
       title: "switches to a template",
       edit: "switch",
-      paths: ["source"],
+      paths: ["ownsand_template_id"],
       source: { case: "ownsandTemplateId", value: newTemplateId },
     },
     {
@@ -42,13 +42,13 @@ describe("runner profile source edits", () => {
     {
       title: "changes the saved template ID",
       edit: "replace",
-      paths: ["source"],
+      paths: ["ownsand_template_id"],
       source: { case: "ownsandTemplateId", value: newTemplateId },
     },
     {
       title: "changes the guest OS of a base image",
       edit: "guest-os",
-      paths: ["guest_os", "source"],
+      paths: ["guest_os", "base_image"],
       source: { case: "baseImage", value: GuestOs.MACOS },
     },
   ] as const) {
