@@ -481,6 +481,10 @@ func TestOTLPLogEndpointWhitespace(t *testing.T) {
 		logsEnv     string
 		genericLogs string
 		overrideLog string
+		// genericMetrics is the metrics path of a generic endpoint whose path
+		// is not the plain /ingest base. The metric exporter appends
+		// /v1/metrics to that path without cleaning it.
+		genericMetrics string
 	}{
 		{
 			name:        "clean generic",
@@ -488,9 +492,10 @@ func TestOTLPLogEndpointWhitespace(t *testing.T) {
 			genericLogs: "/ingest/v1/logs",
 		},
 		{
-			name:        "padded generic",
-			genericEnv:  padding + "{generic}/discard/%2E%2E/ingest//" + padding,
-			genericLogs: "/ingest/v1/logs",
+			name:           "padded generic",
+			genericEnv:     padding + "{generic}/discard/%2E%2E/ingest//" + padding,
+			genericLogs:    "/ingest/v1/logs",
+			genericMetrics: "/discard/../ingest//v1/metrics",
 		},
 		{
 			name:        "trailing padding",
@@ -574,7 +579,7 @@ func TestOTLPLogEndpointWhitespace(t *testing.T) {
 			t.Setenv("OTEL_EXPORTER_OTLP_LOGS_HEADERS", "X-Test-Endpoint=logs")
 			t.Setenv("OTEL_EXPORTER_OTLP_LOGS_COMPRESSION", "gzip")
 
-			const metricsPath = "/ingest/v1/metrics"
+			metricsPath := cmp.Or(tc.genericMetrics, "/ingest/v1/metrics")
 			generic := &otlpServer{metricsPath: metricsPath, logsPath: tc.genericLogs}
 			override := &otlpServer{logsPath: tc.overrideLog}
 			genericSrv := httptest.NewServer(generic)
