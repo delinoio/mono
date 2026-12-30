@@ -82,12 +82,6 @@ export function OrganizationsSection() {
         <ProductBilling key={billingAccountId} account={billingAccountId} />
       )}
       <section className="section" aria-label={t("organizations.title")}>
-        <div className="section-header">
-          <span className="muted" />
-          <a href={urls.ownsand} target="_blank" rel="noopener noreferrer">
-            {t("home.services.open", { service: "OwnSand" })} →
-          </a>
-        </div>
         <RefetchNotice error={orgs.refreshError} onRetry={orgs.refetch} />
         {orgs.isPending ? (
           <Loading label={t("organizations.loading")} />
@@ -156,9 +150,6 @@ export function OrganizationsSection() {
           </>
         )}
       </section>
-      <p className="pricing-callout muted">
-        {t("organizations.callout", { service: "OwnSand" })}
-      </p>
     </div>
   );
 }

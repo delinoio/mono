@@ -80,26 +80,47 @@ describe("organizations", () => {
     await expect(blocked).toBeVisible();
 
     await app.open(`/orgs/${organizationId}/settings?tab=billing`);
-    await screen.getByRole("button", "Link a billing account").tap();
-    const dialog = screen.getByRole("dialog", "Link a billing account");
-    await dialog.getByRole("radio", `${user.billingAccountName} · Owner`).tap();
-    await dialog.getByRole("button", "Link").tap();
-    await expect(dialog).toBeHidden();
-
+    const control = user.billingControl;
+    if (!control || !control.endsWith(`/${organizationId}`))
+      throw new Error("Missing billing control");
+    const update = async (method: "POST" | "DELETE") => {
+      const response = await fetch(control, { method });
+      if (!response.ok) throw new Error(`Accounts fixture: ${response.status}`);
+    };
+    await expect(
+      screen.getByRole("link", "Link a billing account"),
+    ).toBeVisible();
+    const linkResponse = await productRequest(
+      "ownsand",
+      user.accessToken,
+      "BillingService/LinkBillingAccount",
+      { organizationId },
+    );
+    expect(linkResponse.ok).toBe(false);
+    expect(await linkResponse.json()).toMatchObject({
+      code: "failed_precondition",
+    });
+    await update("POST");
     await app.open(`/orgs/${organizationId}/settings?tab=billing`);
     await expect(screen.getByRole("region", "Billing")).toContainText(
       user.billingAccountName,
     );
     await expect(blocked).toBeHidden();
 
-    await screen.getByRole("button", "Unlink billing account").tap();
-    const confirm = screen.getByRole("alertdialog");
     await expect(
-      confirm.getByRole("heading", `Unlink ${user.billingAccountName}?`),
-    ).toBeVisible();
-    await expect(confirm).toContainText("will be blocked immediately");
-    await confirm.getByRole("button", "Unlink billing account").tap();
-    await expect(confirm).toBeHidden();
+      screen.getByRole("button", "Unlink billing account"),
+    ).toBeHidden();
+    const unlinkResponse = await productRequest(
+      "ownsand",
+      user.accessToken,
+      "BillingService/UnlinkBillingAccount",
+      { organizationId },
+    );
+    expect(unlinkResponse.ok).toBe(false);
+    expect(await unlinkResponse.json()).toMatchObject({
+      code: "failed_precondition",
+    });
+    await update("DELETE");
     await app.open(`/orgs/${organizationId}/settings?tab=billing`);
 
     await expect(blocked).toBeVisible();
@@ -110,14 +131,7 @@ describe("organizations", () => {
       "enrolling devices (even with an existing enrollment token)",
     );
 
-    await screen.getByRole("button", "Link a billing account").tap();
-
-    await expect(
-      dialog.getByRole("radio", `${user.billingAccountName} · Owner`),
-    ).toBeFocused();
-    await browser.keyboard.press("Space");
-    await dialog.getByRole("button", "Link").tap();
-    await expect(dialog).toBeHidden();
+    await update("POST");
     await app.open(`/orgs/${organizationId}/settings?tab=billing`);
     await expect(screen.getByRole("region", "Billing")).toContainText(
       user.billingAccountName,

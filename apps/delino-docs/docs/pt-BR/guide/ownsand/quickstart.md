@@ -30,8 +30,7 @@ Execute a verificação como root. Se o comando não exibir nada, habilite a vir
 Uma nova organização fica bloqueada até que tenha uma conta de faturamento. Enquanto ela estiver bloqueada, você não poderá criar tokens de registro nem sandboxes.
 
 1. Prepare uma [conta de faturamento](/pt-BR/guide/accounts-billing) com uma assinatura ativa e saldo disponível.
-2. No console do OwnSand, abra **Configurações** e depois **Faturamento e uso**.
-3. Selecione **Vincular uma conta de faturamento**, escolha a conta e selecione **Vincular**.
+2. No Delino Accounts, abra **Organizações** na conta de faturamento. Digite o slug da organização e selecione **Vincular serviços**.
 
 A mensagem de bloqueio na parte superior do console desaparece.
 

@@ -51,7 +51,7 @@ Une organisation dispose d’une liste de membres commune à tous les produits. 
 Une organisation OwnSand doit disposer d’un compte de facturation dès sa création. Sans ce compte, OwnSand refuse tout nouvel appareil, bac à sable ou instantané. Pour configurer la facturation :
 
 1. Dans [Delino Accounts](https://accounts.delino.io), créez un compte de facturation et souscrivez à l’abonnement.
-2. Dans la console OwnSand, ouvrez **Paramètres**, puis **Facturation et utilisation**, et sélectionnez **Associer un compte de facturation**.
+2. Dans Delino Accounts, ouvrez **Organisations** dans le compte de facturation. Saisissez le slug de l’organisation et sélectionnez **Associer les services**.
 
 Consultez la page [Comptes et facturation](/fr/guide/accounts-billing#set-up-billing) pour connaître la procédure complète.
 

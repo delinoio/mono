@@ -24,7 +24,7 @@ Before automatic sign-in, run the [in-app browser script](packages-delino-ui-fou
 
 The console calls the [Gateway Cloud API](servers-gateway-api-contract.md) at its absolute origin. `PUBLIC_GATEWAY_API_ORIGIN` replaces the default `https://gateway.api.delino.io`. The API must allow the console origin in `CORS_ORIGINS`.
 
-On **Provider keys**, update each row and the active credential count when `Block.Until` passes while the page is open. The overview uses the same active credential count.
+On **Provider keys**, treat each credential's `Provider` and `Endpoints` as supported providers for search, filtering and provider counts. Update each row and the active credential count when `Block.Until` passes while the page is open. The overview uses the same active credential count.
 
 In the hosted **Provider presets** catalog, local loopback defaults are unavailable. Their endpoint must be replaced with a supported public HTTPS endpoint before registration.
 

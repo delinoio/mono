@@ -158,7 +158,6 @@ export function Computer({
     device,
     limits,
     organizations,
-    billingAccounts,
     organizationId,
     runnerOrganizationId,
     error,
@@ -350,20 +349,8 @@ export function Computer({
           {step === "billing" && (
             <div className="lino-stack">
               <p className="lino-muted">{t("setup.billingHelp")}</p>
-              <div className="lino-choice-list">
-                {billingAccounts.map((a) => (
-                  <Button
-                    key={a.id}
-                    type="button"
-                    variant={ButtonVariant.Secondary}
-                    onClick={() => setup.linkBilling(a.id)}
-                  >
-                    {t("setup.billing")} · {a.name}
-                  </Button>
-                ))}
-              </div>
               <External
-                url="https://accounts.delino.io"
+                url="https://accounts.delino.io/billing"
                 label={t("auth.account")}
                 button
               />

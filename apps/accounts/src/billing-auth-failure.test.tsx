@@ -396,6 +396,7 @@ describe("invitations", () => {
   const nonPending = "the invitation is not pending";
   const revoked = "Invitation revoked.";
   const retainedEmail = "invitee-0001@example.com";
+  const pendingEmail = "pending@example.com";
 
   async function revoke(failure: ConnectError) {
     const rendered = await renderAccount(OWNER, (api) => {
@@ -403,7 +404,11 @@ describe("invitations", () => {
     });
     await openTab("Members");
     const section = screen.getByRole("region", { name: "Invitations" });
-    await click(await within(section).findByRole("button", { name: "Revoke" }));
+    await click(
+      await within(section).findByRole("button", {
+        name: `Revoke ${pendingEmail}`,
+      }),
+    );
     return { ...rendered, section };
   }
 
@@ -428,7 +433,9 @@ describe("invitations", () => {
     }
     expectNoToast(nonPending);
     await click(
-      within(staleEmail.closest("li")!).getByRole("button", { name: "Revoke" }),
+      within(staleEmail.closest("li")!).getByRole("button", {
+        name: `Revoke ${pendingEmail}`,
+      }),
     );
 
     await expectToast(nonPending);
@@ -448,7 +455,9 @@ describe("invitations", () => {
       expect(screen.queryByText("pending@example.com")).toBeNull(),
     );
     expect(screen.getByText(retainedEmail)).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "Revoke" })).toHaveLength(1);
+    expect(
+      screen.getAllByRole("button", { name: `Revoke ${retainedEmail}` }),
+    ).toHaveLength(1);
   });
 
   test("a failed invitation refresh keeps the list and can be retried", async () => {
@@ -481,7 +490,9 @@ describe("invitations", () => {
     expect(
       screen.getByRole("list", { name: "Pending invitations" }),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Revoke" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: `Revoke ${pendingEmail}` }),
+    ).toBeTruthy();
     expect(signIns).toHaveLength(0);
     expect(calls(api, "RevokeInvitation")).toHaveLength(1);
     expect(calls(api, "ListInvitations")).toEqual([firstPage]);
@@ -503,7 +514,9 @@ describe("invitations", () => {
       await expectToast(feedback);
       expect(screen.queryByText(revoked)).toBeNull();
       expect(screen.queryByRole("button", SIGN_IN)).toBeNull();
-      expect(screen.getByRole("button", { name: "Revoke" })).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: `Revoke ${pendingEmail}` }),
+      ).toBeTruthy();
       expect(calls(api, "RevokeInvitation")).toHaveLength(1);
       expect(calls(api, "ListInvitations")).toEqual([firstPage]);
     });
@@ -518,7 +531,9 @@ describe("invitations", () => {
     expect(firstAttempts).toHaveLength(1);
     expect(calls(api, "ListInvitations")).toEqual([firstPage]);
 
-    await click(invitations.getByRole("button", { name: "Revoke" }));
+    await click(
+      invitations.getByRole("button", { name: `Revoke ${pendingEmail}` }),
+    );
 
     expect(calls(api, "RevokeInvitation")).toEqual([
       firstAttempts[0],

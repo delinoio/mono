@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/delinoio/mono/go/uuidv7"
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 )
@@ -25,7 +26,7 @@ const (
 // because the instance no longer holds the lease.
 var errLinkNotChecked = errors.New("billing link not checked after lease loss")
 
-// CheckLinkPresence checks one page of cached links. The next pass starts
+// CheckLinkPresence checks one page of links and directory organizations. The next pass starts
 // after the last checked ID, including when an individual check failed. A
 // check that lease loss ended before its lookup does not count.
 func (s *Statuses) CheckLinkPresence(ctx context.Context) error {
@@ -47,15 +48,18 @@ func (s *Statuses) CheckLinkPresence(ctx context.Context) error {
 	}
 
 	listCtx, cancel := context.WithTimeout(ctx, linkPresenceTimeout)
-	query := `SELECT organization_id::text FROM organization_billing
-		WHERE billing_account_id IS NOT NULL AND organization_id > $1 ORDER BY organization_id LIMIT $2`
+	// A directory organization can gain its first link in Accounts while
+	// no one is using OwnSand. Include it even when the cache has no payer.
+	const query = `SELECT b.organization_id::text FROM organization_billing b
+		LEFT JOIN directory_organizations d USING (organization_id)
+		WHERE (b.billing_account_id IS NOT NULL OR d.organization_id IS NOT NULL)
+		AND (b.organization_id > $1 OR ($3 AND b.organization_id = $1))
+		ORDER BY b.organization_id LIMIT $2`
 	after := s.presenceAfter
 	if after == "" {
-		query = `SELECT organization_id::text FROM organization_billing
-			WHERE billing_account_id IS NOT NULL AND organization_id >= $1 ORDER BY organization_id LIMIT $2`
 		after = firstOrganizationID
 	}
-	rows, err := s.db.Pool.Query(listCtx, query, after, linkPresenceBatchSize)
+	rows, err := s.db.Pool.Query(listCtx, query, after, linkPresenceBatchSize, s.presenceAfter == "")
 	if err != nil {
 		cancel()
 		return err
@@ -72,7 +76,7 @@ func (s *Statuses) CheckLinkPresence(ctx context.Context) error {
 		if _, held := s.ownership(); !held {
 			return nil
 		}
-		if err := s.checkOrganizationLink(ctx, orgID); err != nil {
+		if err := s.checkOrganizationLink(ctx, orgID, true); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -90,14 +94,26 @@ func (s *Statuses) CheckLinkPresence(ctx context.Context) error {
 	return nil
 }
 
-func (s *Statuses) checkOrganizationLink(ctx context.Context, orgID string) error {
+// RefreshDirectoryLink refreshes a projected organization on first use or
+// an explicit status read. A failed lookup leaves the normal stale limit in force.
+func (s *Statuses) RefreshDirectoryLink(ctx context.Context, orgID string) {
+	if s.client == nil {
+		return
+	}
+	if err := s.checkOrganizationLink(ctx, orgID, false); err != nil {
+		s.logger.WarnContext(ctx, "billing_link_refresh_failed", slog.String("organization_id", orgID), slog.Any("error", err))
+	}
+}
+
+func (s *Statuses) checkOrganizationLink(ctx context.Context, orgID string, background bool) error {
 	bounded, cancel := context.WithTimeout(ctx, linkPresenceTimeout)
 	defer cancel()
 	var change Change
 	leaseLost := false
 	err := s.db.InTx(bounded, func(tx pgx.Tx) error {
-		var locked int
-		err := tx.QueryRow(bounded, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR NO KEY UPDATE", orgID).Scan(&locked)
+		var shared bool
+		err := tx.QueryRow(bounded, `SELECT EXISTS(SELECT 1 FROM directory_organizations WHERE organization_id = $1)
+			FROM organizations WHERE organization_id = $1 FOR NO KEY UPDATE`, orgID).Scan(&shared)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -105,20 +121,47 @@ func (s *Statuses) checkOrganizationLink(ctx context.Context, orgID string) erro
 			return err
 		}
 		st, ok, err := LoadStatus(bounded, tx, orgID, false)
-		if err != nil || !ok || !st.Linked() {
+		if err != nil || !ok || (!shared && !st.Linked()) {
 			return err
 		}
-		if _, held := s.ownership(); !held {
+		if _, held := s.ownership(); background && !held {
 			leaseLost = true
 			return nil
 		}
-		_, err = s.client.GetOrganizationBilling(bounded, connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{
+		resp, err := s.client.GetOrganizationBilling(bounded, connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{
 			Service: ServiceID, OrganizationId: orgID,
 		}))
-		if connect.CodeOf(err) != connect.CodeNotFound {
+		now := s.now()
+		if connect.CodeOf(err) == connect.CodeNotFound {
+			_, _, change, err = UnlinkTx(bounded, tx, orgID, SourceUnlink, now)
 			return err
 		}
-		_, _, change, err = UnlinkTx(bounded, tx, orgID, SourceUnlink, s.now())
+		if err != nil || !shared {
+			return err
+		}
+		r := resp.Msg.GetStatus()
+		account := resp.Msg.GetBillingAccountId()
+		if id, valid := remoteOrganization(r); !valid || id != orgID || !uuidv7.Valid(account) || r.GetBillingAccountId() != account || r.GetSequence() <= 0 {
+			return errors.New("invalid directory billing link")
+		}
+		if _, valid := mergeRemote(st, r, now); !valid {
+			return errors.New("unknown directory billing status")
+		}
+		if st.BillingAccountID == account {
+			change, _, err = applyRemoteTx(bounded, tx, r, SourcePoll, now)
+			return err
+		}
+		// The owner can switch accounts between two scans. Never let an
+		// older snapshot replace a newer payer or revive a removed link.
+		if r.GetSequence() <= st.Sequence {
+			return nil
+		}
+		if st.Linked() {
+			if _, _, _, err := UnlinkTx(bounded, tx, orgID, SourceUnlink, now); err != nil {
+				return err
+			}
+		}
+		_, change, err = LinkTx(bounded, tx, orgID, account, r, now)
 		return err
 	})
 	if leaseLost {

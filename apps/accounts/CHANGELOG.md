@@ -1,5 +1,20 @@
 # @apps/accounts
 
+## 0.3.0
+
+### Minor Changes
+
+- 6b32813: Use only the saved language record that contains both the language and its generation. If your browser has only the older plain language setting, select your language again. Existing complete records still work.
+
+### Patch Changes
+
+- 6452308: Wait for all billing account pages before showing that a search has no matches.
+- 55983c5: Keep a saved Preferences update successful when its language catalog cannot load, and report the catalog failure separately.
+- Updated dependencies [6b32813]
+- Updated dependencies [832bdf5]
+  - delino-i18n@0.2.0
+  - @delino/accounts-protos@0.1.0
+
 ## 0.2.14
 
 ### Patch Changes

@@ -608,5 +608,6 @@
   "billing.credits.one": "{count} crédito",
   "billing.credits.other": "{count} créditos",
   "sandboxes.empty.partialTitle": "No hay coincidencias en los sandboxes cargados",
-  "sandboxes.search.partial": "La búsqueda es parcial. Solo incluye los sandboxes cargados hasta ahora."
+  "sandboxes.search.partial": "La búsqueda es parcial. Solo incluye los sandboxes cargados hasta ahora.",
+  "billing.organizationSlug": "Slug de la organización"
 }

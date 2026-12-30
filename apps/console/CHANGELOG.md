@@ -1,5 +1,29 @@
 # @apps/console
 
+## 0.3.0
+
+### Minor Changes
+
+- 6b32813: Use only the saved language record that contains both the language and its generation. If your browser has only the older plain language setting, select your language again. Existing complete records still work.
+
+### Patch Changes
+
+- 7611b3f: Open settings and switch products in the same organization without reloading Console or repeating the initial organization requests. Remove each product's styles when leaving it.
+- 52c7a56: Reuse cached Console scripts and styles when their content has not changed.
+- 832bdf5: Regenerate clients for the production v1 APIs. Use SandRun dev sessions and remove references to SandCrew's signed exit code and unused network eligibility value and the Accounts top-up payment URL. Use `ReplaceDeviceLimits`, the exact 64-bit vCPU counts and paged state reports in OwnSand. An empty `AgentEnvelope` can still open the channel, but it cannot interrupt a paged report. Remove checks for the optional TTL capability.
+- Updated dependencies [6b32813]
+- Updated dependencies [8851cc1]
+- Updated dependencies [7611b3f]
+- Updated dependencies [832bdf5]
+- Updated dependencies [55307f2]
+  - delino-i18n@0.2.0
+  - @console/gateway-cloud@0.4.0
+  - @console/ownsand@0.4.0
+  - @console/sandcrew@0.2.0
+  - @console/sandflow@0.2.0
+  - @console/sandrun@0.5.0
+  - @delino/accounts-protos@0.1.0
+
 ## 0.2.0
 
 ### Minor Changes

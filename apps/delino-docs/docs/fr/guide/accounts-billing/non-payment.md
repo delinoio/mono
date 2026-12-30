@@ -33,7 +33,7 @@ SandRun ne peut pas démarrer d’exécuteurs pendant ces phases. Les nouvelles 
 
 ## SandRun, SandFlow et Gateway Cloud {#shared-services}
 
-Ces services utilisent leur propre [association à un compte de facturation](/fr/guide/accounts-billing#set-up-billing). Tant que ce compte est bloqué ou suspendu, ou si aucun compte n’est associé, ils ne lancent aucun nouveau travail payant :
+Ces services partagent avec OwnSand la même [association à un compte de facturation](/fr/guide/accounts-billing#set-up-billing). Tant que ce compte est bloqué ou suspendu, ou si aucun compte n’est associé, ils ne lancent aucun nouveau travail payant :
 
 - SandRun n’enregistre aucun nouvel exécuteur GitHub Actions. Les exécuteurs déjà enregistrés peuvent encore accepter des tâches.
 - SandFlow refuse les nouvelles exécutions et diffère l’exécution.
@@ -80,7 +80,7 @@ OwnSand lève alors les restrictions et relance les bacs à sable qu’il avait 
 - Activez la [recharge automatique](/fr/guide/accounts-billing/credit#automatic-top-up) avec un plafond mensuel supérieur à votre consommation habituelle.
 - Si vous n’utilisez pas la recharge automatique, réglez le seuil de l’alerte de solde faible sur un montant correspondant à quelques jours de consommation.
 - Ajoutez une deuxième personne comme administrateur du compte de facturation afin que plusieurs personnes reçoivent les e-mails et puissent effectuer les paiements.
-- Avant de transférer la propriété d’une organisation, préparez un compte de facturation pour le nouveau propriétaire. Le transfert supprime l’association au compte de facturation.
+- Avant de transférer la propriété d’une organisation, préparez un compte de facturation pour le nouveau propriétaire. Dissociez le compte de facturation avant de transférer ou de supprimer une équipe.
 
 ## Étapes suivantes
 

@@ -54,6 +54,44 @@ function unlinkedTransport() {
   return { transport, linkRequests };
 }
 
+test.each([true, false])(
+  "shared billing uses Accounts when linked is %s",
+  async (linked) => {
+    const slug = linked ? "studio" : "018f0000-0000-7000-8000-00000000abcd";
+    const organizationPath = linked ? "/orgs/studio" : `/orgs/~${slug}`;
+    renderConsole(`${organizationPath}/ownsand/settings?tab=billing`, {
+      mount: { organizationPath, organizationId: MOCK_IDS.acme },
+      transport: linked ? createMockTransport() : unlinkedTransport().transport,
+    });
+    const section = within(
+      await screen.findByRole("region", { name: "Billing" }, WAIT),
+    );
+    expect(await section.findByText(slug, {}, WAIT)).toBeTruthy();
+    expect(
+      (
+        await section.findByRole("link", { name: /Manage billing/ })
+      ).getAttribute("href"),
+    ).toBe("https://accounts.delino.io/billing");
+    if (linked) {
+      expect(await section.findByRole("table", {}, WAIT)).toBeTruthy();
+    } else {
+      expect(
+        (
+          await section.findByRole(
+            "link",
+            { name: "Link a billing account" },
+            WAIT,
+          )
+        ).getAttribute("href"),
+      ).toBe("https://accounts.delino.io/billing");
+    }
+    expect(
+      section.queryByRole("button", { name: /link (a )?billing account/i }),
+    ).toBeNull();
+  },
+  TEST_SETUP_MS,
+);
+
 async function openLinkDialog() {
   const opener = await screen.findByRole(
     "button",

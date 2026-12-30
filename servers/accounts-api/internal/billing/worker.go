@@ -37,6 +37,7 @@ func (s *Service) tasks() []workerTask {
 		{"expire_grants", s.ExpireGrants},
 		{"reconcile_pending_adjustments", s.ReconcilePendingAdjustments},
 		{"suspend_due_organizations", func(ctx context.Context) error { return s.SuspendDue(ctx, SuspendFilter{}) }},
+		{"expire_pending_data_exports", s.expirePendingDataExports},
 		{"queue_expiry_notices", s.QueueExpiryNotices},
 		{deliverNotificationsTask, s.deliverWorkerNotifications},
 		{"refresh_status_metrics", s.RefreshStatusMetrics},

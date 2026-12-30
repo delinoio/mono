@@ -1,5 +1,21 @@
 # @apps/lino
 
+## 0.2.0
+
+### Minor Changes
+
+- 6b32813: Use only the saved language record that contains both the language and its generation. If your browser has only the older plain language setting, select your language again. Existing complete records still work.
+
+### Patch Changes
+
+- Updated dependencies [6b32813]
+- Updated dependencies [5046ae2]
+- Updated dependencies [832bdf5]
+  - delino-i18n@0.2.0
+  - @delino/ownsand-protos@0.5.0
+  - @delino/sandcrew-protos@0.1.0
+  - @delino/sandrun-protos@0.4.0
+
 ## 0.1.13
 
 ### Patch Changes

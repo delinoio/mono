@@ -79,7 +79,7 @@ function renderProfiles(transport: Transport) {
 async function openEdit(name: string) {
   const label = await screen.findByLabelText(`runs-on label of ${name}`);
   await click(
-    within(label.closest("li")!).getByRole("button", { name: "Edit" }),
+    within(label.closest("li")!).getByRole("button", { name: `Edit ${name}` }),
   );
 }
 

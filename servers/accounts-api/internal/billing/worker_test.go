@@ -19,6 +19,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 	"github.com/delinoio/mono/servers/accounts-api/internal/metrics"
 	"github.com/delinoio/mono/servers/internal/telemetry"
@@ -271,6 +273,79 @@ func TestRunOnceRefreshesMetricsWithDueNotifications(t *testing.T) {
 	slices.Sort(keys)
 	if len(keys) != 6 || len(slices.Compact(keys)) != 6 {
 		t.Fatalf("successful delivery keys = %v, want one per recipient and notice", keys)
+	}
+}
+
+func TestRunOnceContinuesAfterDataExportLockContention(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, lock, unlockedStatus string
+	}{
+		{
+			name:           "row lock",
+			lock:           `SELECT 1 FROM account_data_exports WHERE user_id = 'usr_locked' FOR UPDATE`,
+			unlockedStatus: "failed",
+		},
+		{
+			name:           "table lock",
+			lock:           `LOCK TABLE account_data_exports IN ACCESS EXCLUSIVE MODE`,
+			unlockedStatus: "pending",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			scrape, org := workerMetricsFixture(t, f)
+			setWorkerMetricStatus(t, f, org, StatusBlocked)
+			_, err := f.db.Pool.Exec(t.Context(), `INSERT INTO account_data_exports
+				(export_id, user_id, status, recipient_email, payload, create_time)
+				VALUES (gen_random_uuid(), 'usr_locked', 'pending', 'export@example.test', '{}', $1),
+				       (gen_random_uuid(), 'usr_unlocked', 'pending', 'export@example.test', '{}', $1)`,
+				f.clock.Now().Add(-26*time.Hour))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx, err := f.db.Pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(t.Context()) }()
+			if _, err := tx.Exec(t.Context(), tc.lock); err != nil {
+				t.Fatal(err)
+			}
+
+			passCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			f.s.RunOnce(passCtx)
+			passErr := passCtx.Err()
+			cancel()
+			if passErr != nil {
+				t.Errorf("worker consumed the pass deadline: %v", passErr)
+			}
+			wantLinkedOrganizationGauge(t, scrape, StatusBlocked)
+
+			const readExport = `SELECT status, recipient_email = '', payload = '' FROM account_data_exports WHERE user_id = $1`
+			assertExport := func(row pgx.Row, userID, wantStatus string) {
+				t.Helper()
+				var status string
+				var emailCleared, payloadCleared bool
+				if err := row.Scan(&status, &emailCleared, &payloadCleared); err != nil {
+					t.Fatalf("read data export for %s: %v", userID, err)
+				}
+				wantCleared := wantStatus == "failed"
+				if status != wantStatus || emailCleared != wantCleared || payloadCleared != wantCleared {
+					t.Errorf("export for %s = %s, email cleared %v, payload cleared %v, want %s with fields cleared %v",
+						userID, status, emailCleared, payloadCleared, wantStatus, wantCleared)
+				}
+			}
+			assertExport(tx.QueryRow(t.Context(), readExport, "usr_locked"), "usr_locked", "pending")
+			assertExport(tx.QueryRow(t.Context(), readExport, "usr_unlocked"), "usr_unlocked", tc.unlockedStatus)
+			if err := tx.Rollback(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			f.s.RunOnce(t.Context())
+			for _, userID := range []string{"usr_locked", "usr_unlocked"} {
+				assertExport(f.db.Pool.QueryRow(t.Context(), readExport, userID), userID, "failed")
+			}
+		})
 	}
 }
 

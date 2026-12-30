@@ -101,7 +101,9 @@ test("shows a saved invitation after an unconfirmed send and revokes it", async 
   await closeDialog();
   expect(within(pendingList()).getByText(EMAIL)).toBeTruthy();
 
-  await click(within(pendingList()).getByRole("button", { name: "Revoke" }));
+  await click(
+    within(pendingList()).getByRole("button", { name: `Revoke ${EMAIL}` }),
+  );
   expect(screen.getByText("No pending invitations")).toBeTruthy();
 
   // The revoked address can be invited again.
@@ -163,7 +165,9 @@ test("names the submitted address when the draft changes during an unconfirmed s
   await closeDialog();
   for (const address of [submitted, draft]) {
     const row = within(pendingList()).getByText(address).closest("li")!;
-    expect(within(row).getByRole("button", { name: "Revoke" })).toBeTruthy();
+    expect(
+      within(row).getByRole("button", { name: `Revoke ${address}` }),
+    ).toBeTruthy();
   }
 });
 

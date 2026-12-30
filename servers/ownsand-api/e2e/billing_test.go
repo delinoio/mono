@@ -263,8 +263,8 @@ func TestBillingBlockSuspendRecover(t *testing.T) {
 
 	unlink := func() *ownsandv1.OrganizationBilling {
 		t.Helper()
-		if _, err := billingSvc.UnlinkBillingAccount(ctx, connect.NewRequest(&ownsandv1.UnlinkBillingAccountRequest{OrganizationId: s.orgID})); err != nil {
-			t.Fatalf("UnlinkBillingAccount: %v", err)
+		if _, err := s.accounts.Client().UnlinkOrganization(ctx, connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{Service: accountsv1.ServiceId_SERVICE_ID_OWNSAND, OrganizationId: s.orgID})); err != nil {
+			t.Fatalf("unlink fixture: %v", err)
 		}
 		return status()
 	}

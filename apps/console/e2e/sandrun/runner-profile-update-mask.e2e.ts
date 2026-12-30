@@ -69,7 +69,7 @@ describe("runner profile source edits", () => {
         await screen
           .getByRole("listitem")
           .filter({ hasText: name + " ·" })
-          .getByRole("button", "Edit")
+          .getByRole("button", "Edit " + name)
           .tap();
         return screen.getByRole("dialog", "Edit " + name);
       };
@@ -148,7 +148,7 @@ describe("runner profile source edits", () => {
     await screen
       .getByRole("listitem")
       .filter({ hasText: "linux-build ·" })
-      .getByRole("button", "Edit")
+      .getByRole("button", "Edit linux-build")
       .tap();
     const dialog = screen.getByRole("dialog", "Edit linux-build");
 
@@ -190,7 +190,7 @@ describe("runner profile source edits", () => {
       ),
     ).toBeVisible();
     await app.screenshot("profile-legacy-windows-notice");
-    await row.getByRole("button", "Edit").tap();
+    await row.getByRole("button", "Edit windows-dev").tap();
     const dialog = screen.getByRole("dialog", "Edit windows-dev");
 
     await dialog.getByRole("button", "Save changes").tap();

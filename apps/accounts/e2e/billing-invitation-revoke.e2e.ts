@@ -197,7 +197,7 @@ describe("recovering from a stale billing invitation revoke", () => {
         await expect.poll(() => invitationRequests).toEqual(initialRequests);
 
         revokedElsewhere = true;
-        await staleRow.getByRole("button", "Revoke").click();
+        await staleRow.getByRole("button", `Revoke ${staleEmail}`).click();
         // The UI SDK copies a toast into a hidden live region
         // ([data-ui-sdk-announcer]) 100 ms after it shows it, and the e2e
         // engine counts that copy as on screen. Query the toast inside the
@@ -230,8 +230,10 @@ describe("recovering from a stale billing invitation revoke", () => {
           await expect(notice).toBeHidden();
         }
         await expect(staleRow).toBeHidden();
-        await expect(pendingRow.getByRole("button", "Revoke")).toBeVisible();
-        await expect(list.getByRole("button", "Revoke")).toHaveCount(1);
+        await expect(
+          pendingRow.getByRole("button", `Revoke ${pendingEmail}`),
+        ).toBeVisible();
+        await expect(list.getByRole("button", /^Revoke /)).toHaveCount(1);
         await expect(screen.getByText("Invitation revoked.")).toBeHidden();
         expect(revokeRequests).toEqual([revokeRequest]);
         expect(invitationRequests).toEqual([

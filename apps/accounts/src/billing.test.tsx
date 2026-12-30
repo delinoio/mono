@@ -1667,6 +1667,21 @@ describe("usage", () => {
 });
 
 describe("organizations", () => {
+  test("explains the shared payer before linking the organization", async () => {
+    await renderAccount();
+    await openTab("Organizations");
+    expect(
+      await screen.findByText(
+        /One link lets OwnSand, SandRun, SandFlow and Gateway Cloud/,
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("textbox", { name: "Organization slug" }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(/open its billing settings in OwnSand/),
+    ).toBeNull();
+  });
   test("shows organization IDs for linked organizations with duplicate names", async () => {
     const api = createFakeApi();
     const account = api.accounts.get(ACCOUNT_ID)!;
@@ -2423,7 +2438,9 @@ describe("members", () => {
     const { api } = await renderAccount();
     await openTab("Members");
     await screen.findByRole("list", { name: "Pending invitations" });
-    await click(screen.getByRole("button", { name: "Revoke" }));
+    await click(
+      screen.getByRole("button", { name: "Revoke pending@example.com" }),
+    );
     await settle(60);
     expect(calls(api, "RevokeInvitation")).toHaveLength(1);
     expect(await screen.findByText("No pending invitations")).toBeTruthy();
@@ -3669,7 +3686,7 @@ describe("paged lists", () => {
         "pending@example.com",
       ]);
       expect(
-        within(list).getAllByRole("button", { name: "Revoke" }),
+        within(list).getAllByRole("button", { name: /^Revoke / }),
       ).toHaveLength(201);
       expect(calls(api, "ListInvitations")).toEqual([
         expect.objectContaining({
@@ -3682,7 +3699,11 @@ describe("paged lists", () => {
         }),
       ]);
       const last = listItems(list)[200]!;
-      await click(within(last).getByRole("button", { name: "Revoke" }));
+      await click(
+        within(last).getByRole("button", {
+          name: "Revoke pending@example.com",
+        }),
+      );
       await settle(100);
       expect(calls(api, "RevokeInvitation")).toEqual([
         expect.objectContaining({

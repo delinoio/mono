@@ -77,6 +77,12 @@ export function useCredentialClock(rows: readonly Values[] = []) {
   return useRefreshAt(rows.map((row) => deadline(asRecord(row.Block).Until)));
 }
 
+function supportedProviders(row: Values): string[] {
+  return [row.Provider, ...asArray<unknown>(row.Endpoints)]
+    .map((provider) => String(provider ?? ""))
+    .filter(Boolean);
+}
+
 export function ProviderKeysPage({
   directory,
   permissions,
@@ -90,7 +96,7 @@ export function ProviderKeysPage({
   const canManageKeys = canOperate("credential.set", permissions);
 
   const providers = Array.from(
-    new Set(rows.map((r) => String(r.Provider ?? "")).filter(Boolean)),
+    new Set(rows.flatMap(supportedProviders)),
   ).sort();
   // A revoke can remove the last key of the selected provider. Without its
   // option, the select would show "All providers" while the table stays
@@ -110,11 +116,11 @@ export function ProviderKeysPage({
   const matches = rows.filter((row) => {
     if (
       providerFilter !== ALL_PROVIDERS &&
-      String(row.Provider ?? "") !== providerFilter
+      !supportedProviders(row).includes(providerFilter)
     )
       return false;
     if (!query) return true;
-    return `${row.Name ?? ""} ${row.Provider ?? ""} ${row.Account ?? ""} ${row.QuotaGroup ?? ""}`
+    return `${row.Name ?? ""} ${supportedProviders(row).join(" ")} ${row.Account ?? ""} ${row.QuotaGroup ?? ""}`
       .toLowerCase()
       .includes(query);
   });

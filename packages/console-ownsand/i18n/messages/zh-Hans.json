@@ -608,5 +608,6 @@
   "billing.credits.one": "{count} 点额度",
   "billing.credits.other": "{count} 点额度",
   "sandboxes.empty.partialTitle": "已加载的沙箱中没有匹配项",
-  "sandboxes.search.partial": "当前为部分搜索，仅涵盖目前已加载的沙箱。"
+  "sandboxes.search.partial": "当前为部分搜索，仅涵盖目前已加载的沙箱。",
+  "billing.organizationSlug": "组织标识符"
 }

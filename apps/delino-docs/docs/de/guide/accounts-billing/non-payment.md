@@ -33,7 +33,7 @@ SandRun kann in diesen Phasen keine Runner starten. Neue Anfragen bleiben in der
 
 ## SandRun, SandFlow und Gateway Cloud {#shared-services}
 
-Diese Dienste verwenden eine eigene [Verknüpfung mit einem Abrechnungskonto](/de/guide/accounts-billing#set-up-billing). Solange dieses Konto blockiert oder gesperrt ist oder kein Konto verknüpft ist, beginnen sie keine neue kostenpflichtige Arbeit:
+Diese Dienste verwenden mit OwnSand dieselbe [Verknüpfung mit einem Abrechnungskonto](/de/guide/accounts-billing#set-up-billing). Solange dieses Konto blockiert oder gesperrt ist oder kein Konto verknüpft ist, beginnen sie keine neue kostenpflichtige Arbeit:
 
 - SandRun registriert keine neuen GitHub-Actions-Runner. Bereits registrierte Runner können weiterhin Jobs annehmen.
 - SandFlow lehnt neue Ausführungen ab und schiebt die Ausführung auf.
@@ -80,7 +80,7 @@ OwnSand hebt dann die Einschränkungen auf und setzt die Sandboxes fort, die es 
 - Aktivieren Sie die [automatische Aufladung](/de/guide/accounts-billing/credit#automatic-top-up) mit einem monatlichen Limit, das über Ihrem üblichen Verbrauch liegt.
 - Wenn Sie die automatische Aufladung nicht nutzen, legen Sie als Schwellenwert für die Guthabenwarnung die Kosten für einige Nutzungstage fest.
 - Fügen Sie eine zweite Person als Administrator des Abrechnungskontos hinzu, damit mehr als eine Person die E-Mails erhält und Zahlungen vornehmen kann.
-- Bevor Sie die Inhaberschaft einer Organisation übertragen, bereiten Sie ein Abrechnungskonto für den neuen Inhaber vor. Bei der Übertragung wird die Verknüpfung aufgehoben.
+- Bevor Sie die Inhaberschaft einer Organisation übertragen, bereiten Sie ein Abrechnungskonto für den neuen Inhaber vor. Heben Sie die Verknüpfung mit dem Abrechnungskonto auf, bevor Sie ein Team übertragen oder löschen.
 
 ## Nächste Schritte
 
