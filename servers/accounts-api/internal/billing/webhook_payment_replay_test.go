@@ -146,3 +146,26 @@ func TestCustomDataGrantThenTrustedConfirmationActivates(t *testing.T) {
 		t.Fatalf("replay of the confirmation changed the subscription: %+v, want PAST_DUE", sub)
 	}
 }
+
+func TestTrustedRenewalAfterMetadataGrantRecoversOnce(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	periodEnd := f.clock.Now().AddDate(0, 1, 0).Truncate(time.Second)
+	const txnID = "txn_metadata_then_renewal"
+	payment := paddleTransactionForCheckout(txnID, "", acct, periodEnd)
+	if got := f.webhookResult(paddle.EventTransactionCompleted, payment); got != webhookApplied {
+		t.Fatalf("metadata payment = %q, want applied", got)
+	}
+	subID := f.activate(acct)
+	for _, want := range []SubscriptionStatus{SubscriptionActive, SubscriptionPastDue} {
+		f.pastDueAtPeriod(subID, periodEnd)
+		if got := f.webhookResult(paddle.EventTransactionCompleted, renewal(txnID, subID, periodEnd)); got != webhookApplied {
+			t.Fatalf("renewal result = %q, want applied", got)
+		}
+		if sub, _ := f.subscriptionState(acct); sub.Status != want {
+			t.Fatalf("subscription status = %s, want %s", sub.Status, want)
+		}
+		f.wantLedger(acct, wantEntry{LedgerSubscriptionCredit, 10 * usd, 10 * usd})
+	}
+}

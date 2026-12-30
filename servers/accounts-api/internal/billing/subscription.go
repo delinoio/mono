@@ -136,27 +136,26 @@ func storePendingSubscriptionCancellation(ctx context.Context, tx pgx.Tx, paddle
 	return err
 }
 
-// reconcileCheckoutCancellation consumes an early cancellation for a trusted
-// checkout binding and reports whether it takes precedence. A payment has no
-// subscription update time, so it cannot supersede a cancellation.
-func reconcileCheckoutCancellation(ctx context.Context, tx pgx.Tx, next *Subscription) (bool, error) {
+// consumePendingCancellation applies an early cancellation when it takes
+// precedence. A payment has no subscription update time, so it cannot
+// supersede a cancellation.
+func consumePendingCancellation(ctx context.Context, tx pgx.Tx, next *Subscription) error {
 	var canceledAt *time.Time
 	err := tx.QueryRow(ctx, `DELETE FROM pending_subscription_cancellations WHERE paddle_subscription_id = $1
 		RETURNING paddle_update_time`, next.PaddleSubscriptionID).Scan(&canceledAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return nil
 	}
 	if err != nil {
-		return false, err
+		return err
 	}
-	if !cancellationTakesPrecedence(canceledAt, next.PaddleUpdateTime) {
-		return false, nil
+	if cancellationTakesPrecedence(canceledAt, next.PaddleUpdateTime) {
+		next.Status = SubscriptionCanceled
+		next.CancelAtPeriodEnd = false
+		next.CurrentPeriodEnd = nil
+		next.PaddleUpdateTime = canceledAt
 	}
-	next.Status = SubscriptionCanceled
-	next.CancelAtPeriodEnd = false
-	next.CurrentPeriodEnd = nil
-	next.PaddleUpdateTime = canceledAt
-	return true, nil
+	return nil
 }
 
 // cancellationTakesPrecedence compares updates of the same subscription.
@@ -250,8 +249,8 @@ func (s *Service) applyPaddleSubscription(ctx context.Context, tx pgx.Tx, observ
 		t := entity.CurrentBillingPeriod.EndsAt.UTC()
 		next.CurrentPeriodEnd = &t
 	}
-	if completesCheckout {
-		if _, err := reconcileCheckoutCancellation(ctx, tx, &next); err != nil {
+	if current.PaddleSubscriptionID != entity.ID {
+		if err := consumePendingCancellation(ctx, tx, &next); err != nil {
 			return false, err
 		}
 	}
@@ -282,9 +281,8 @@ func (s *Service) applyPaddleSubscription(ctx context.Context, tx pgx.Tx, observ
 // activateFromPayment updates the subscription after a verified payment.
 // When the payment completes a checkout, an early cancellation takes
 // precedence over activation. While a checkout is open, only its payment
-// can update the subscription. grantExisted reports that the credit grant of
-// the transaction came from an earlier event.
-func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, eventID string, txn paddle.Transaction, grantExisted bool, now time.Time) error {
+// can update the subscription.
+func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, eventID string, txn paddle.Transaction, now time.Time) error {
 	if txn.SubscriptionID == "" {
 		return nil
 	}
@@ -344,30 +342,6 @@ func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, observatio
 			slog.Time("current_period_end", current.CurrentPeriodEnd.UTC()))
 		return nil
 	}
-	if grantExisted && current.PaddleSubscriptionID == txn.SubscriptionID && current.Status == SubscriptionPastDue &&
-		!paymentPeriodIsNewer(txn, current) {
-		// A repeated completion of a payment that was applied before the
-		// applied_subscription_payments table existed: its grant exists, but
-		// no marker row records the application. A grant alone is no proof of
-		// an application, because an untrusted custom-data payment adds a
-		// grant and no activation, but a payment of the subscription that
-		// shows no newer billing period cannot be told apart from a replay
-		// either. Recovering the standing on a replay would hide a later
-		// failed renewal, so the subscription webhooks keep owning the
-		// status and no marker is recorded. A payment of a newer billing
-		// period, a payment of another transaction and the payment of the
-		// open checkout (the status is then PENDING) still update the
-		// subscription.
-		// Remove this check when no pre-marker payment can be redelivered,
-		// that is, after the Paddle webhook retry window of the release that
-		// introduced the table has passed on every deployment.
-		s.logger.InfoContext(ctx, "billing_subscription_payment_ignored",
-			slog.String("billing_account_id", acct.ID),
-			slog.String("paddle_subscription_id", txn.SubscriptionID),
-			slog.String("paddle_transaction_id", txn.ID),
-			slog.String("reason", "legacy_payment_ambiguous"))
-		return nil
-	}
 	// The payment is about to update the subscription. Record that, so that
 	// a repeated completion of the same transaction in a new event does not
 	// update it again. A credit grant alone is no proof of an activation,
@@ -399,8 +373,8 @@ func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, observatio
 			next.CurrentPeriodEnd = &end
 		}
 	}
-	if current.Status == SubscriptionPending && current.CheckoutTransactionID == txn.ID {
-		if _, err := reconcileCheckoutCancellation(ctx, tx, &next); err != nil {
+	if current.PaddleSubscriptionID != txn.SubscriptionID {
+		if err := consumePendingCancellation(ctx, tx, &next); err != nil {
 			return err
 		}
 	}
@@ -420,16 +394,6 @@ func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, observatio
 		})
 	}
 	return nil
-}
-
-// paymentPeriodIsNewer reports whether the billing period of the payment ends
-// after the current period of the subscription, which a replay of an applied
-// payment never does.
-func paymentPeriodIsNewer(txn paddle.Transaction, current Subscription) bool {
-	if txn.BillingPeriod == nil {
-		return false
-	}
-	return current.CurrentPeriodEnd == nil || txn.BillingPeriod.EndsAt.After(*current.CurrentPeriodEnd)
 }
 
 // markSubscriptionPaymentApplied records that the payment of a transaction
