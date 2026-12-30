@@ -23,6 +23,6 @@ Puede instalar Delino Console desde el menú **Instalar** o **Añadir a pantalla
 
 ## Gestionar los miembros y la facturación
 
-Un administrador de la organización puede invitar y eliminar a miembros sin privilegios administrativos. El propietario también puede cambiar los roles, transferir la propiedad, cambiar el nombre del equipo o eliminarlo. Si es propietario de un equipo, transfiera la propiedad antes de abandonarlo. Consulte primero [cómo afecta esto a la facturación de OwnSand](/es/guide/ownsand/organizations).
+Un administrador de la organización puede invitar y eliminar a miembros sin privilegios administrativos. El propietario también puede cambiar los roles, transferir la propiedad, cambiar el nombre del equipo o eliminarlo. Si es propietario de un equipo, transfiera la propiedad antes de abandonarlo. Consulte primero [cómo afecta esto a la facturación de OwnSand](/es/guide/ownsand/organizations). Si SandRun, SandFlow y Gateway Cloud están vinculados a una cuenta de facturación, [desvincúlelos](/es/guide/accounts-billing#change-link) antes de transferir la propiedad o eliminar el equipo.
 
 Utilice [Delino Accounts](https://accounts.delino.io) para gestionar su cuenta personal y sus cuentas de facturación. Una invitación a un equipo no es una [invitación a una cuenta de facturación](/es/guide/accounts-billing/members). El mero hecho de abrir la configuración de facturación no basta para [vincular una cuenta de facturación](/es/guide/accounts-billing#set-up-billing).

@@ -31,6 +31,16 @@ OwnSand 组织需要关联一个订阅有效且余额高于 0 点额度 的结�
 
 在这两个阶段，SandRun 都无法启动运行器。新请求会留在队列中，待结算问题解决后开始执行，除非在此之前已达到最长排队等待时间。
 
+## SandRun、SandFlow 和 Gateway Cloud {#shared-services}
+
+这些服务使用各自的[结算账户关联](/zh-Hans/guide/accounts-billing#set-up-billing)。当该账户处于阻止或暂停状态，或者未关联任何账户时，这些服务不会启动新的付费工作：
+
+- SandRun 不再注册新的 GitHub Actions 运行器。已注册的运行器仍可接收作业。
+- SandFlow 拒绝新的运行，并推迟执行。
+- Gateway Cloud 拒绝新的托管模型请求。
+
+您仍然可以查看结果和历史记录、取消工作以及进行清理。
+
 ## 查看状态
 
 - **OwnSand 控制台：** 所有成员都能看到横幅，其中显示限制原因和暂停时间。

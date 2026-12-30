@@ -21,7 +21,7 @@ A billing account can pay for more than one organization, and each organization 
 | SandRun                     | 5 credits per CI job that starts on a SandRun runner. OwnSand charges separately.                                   |
 | SandCrew and SandFlow       | 1 credit per successful SandFlow command or agent step. OwnSand and model provider charges can also apply.          |
 | Gateway Cloud               | 0.1 credit per successful [model request](/guide/gateway/cloud). You pay providers directly.                        |
-| SandFlow run history        | 30 credits per GiB per month for completed and cancelled runs archived in R2.                                       |
+| SandFlow run history        | 30 credits per GiB per month for successful and cancelled runs archived in R2.                                      |
 | Delino Gateway, self-hosted | None. It does not need a billing account.                                                                           |
 
 [DeliDev](/guide/delidev) uses the services of the selected organization. [Lino computer setup](/guide/lino/computer) also uses OwnSand. Check the organization before starting work. You do not need a separate billing account for each app.
@@ -46,7 +46,7 @@ You need a Delino account. To link an organization, you must be the owner of the
 
 If the organization shows **This organization is blocked**, the billing account has no active subscription or no credit. See [When credit ends](/guide/accounts-billing/non-payment).
 
-## Change or remove the link
+## Change or remove the link {#change-link}
 
 For SandRun, SandFlow and Gateway Cloud, open **Organizations** in Delino Accounts. Enter the organization slug and select **Unlink services** before you transfer or delete a team. To change the payer, link the services from the new billing account.
 

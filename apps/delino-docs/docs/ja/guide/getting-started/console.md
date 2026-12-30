@@ -23,6 +23,6 @@
 
 ## メンバーと請求の管理
 
-組織の管理者は、一般メンバーを招待したり、削除したりできます。オーナーはさらに、ロールの変更、オーナー権限の譲渡、チーム名の変更、チームの削除も行えます。チームのオーナーの場合は、チームを脱退する前にオーナー権限を譲渡してください。事前に [OwnSand の請求への影響](/ja/guide/ownsand/organizations)を確認してください。
+組織の管理者は、一般メンバーを招待したり、削除したりできます。オーナーはさらに、ロールの変更、オーナー権限の譲渡、チーム名の変更、チームの削除も行えます。チームのオーナーの場合は、チームを脱退する前にオーナー権限を譲渡してください。事前に [OwnSand の請求への影響](/ja/guide/ownsand/organizations)を確認してください。SandRun、SandFlow、Gateway Cloud が請求先アカウントにリンクされている場合は、オーナー権限を譲渡するかチームを削除する前に[リンクを解除してください](/ja/guide/accounts-billing#change-link)。
 
 個人アカウントと請求先アカウントの管理には、[Delino Accounts](https://accounts.delino.io) を使用してください。チームへの招待は、[請求先アカウントへの招待](/ja/guide/accounts-billing/members)とは異なります。請求設定を開いただけでは、[請求先アカウントのリンク](/ja/guide/accounts-billing#set-up-billing)は行われません。

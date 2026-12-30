@@ -49,7 +49,7 @@ Auf dieser Seite finden Sie die Meldungen von Delino Accounts und die Abrechnung
 | `the caller's role in the billing account does not allow this action` | Ihre Rolle hat sich geändert oder erlaubt diese Aktion nicht.         | Wenden Sie sich an den Inhaber oder einen Administrator. Siehe [Rollen](/de/guide/accounts-billing/members#roles). |
 | `This item was not found, or you no longer have access to it.`        | Das Abrechnungskonto wurde gelöscht oder Sie sind kein Mitglied mehr. | Bitten Sie einen Inhaber oder Administrator um eine Einladung.                                                     |
 | `a billing account that owes $0.01 or more cannot be deleted`         | Das Abrechnungskonto hat Schulden.                                    | Laden Sie Guthaben auf, bis die Schulden weniger als 0,01 USD (10 Credits) betragen.                               |
-| `a billing account with linked organizations cannot be deleted`       | Eine Organisation ist noch verknüpft.                                 | Heben Sie in der OwnSand-Konsole die Verknüpfung jeder Organisation auf.                                           |
+| `a billing account with linked organizations cannot be deleted`       | Eine Organisation ist noch verknüpft.                                 | [Heben Sie die Verknüpfung jeder Organisation auf](/de/guide/accounts-billing#change-link).                        |
 | `a top-up payment is still awaiting confirmation`                     | Polar hat eine Aufladung noch nicht bestätigt.                        | Warten Sie auf die Bestätigung und versuchen Sie es erneut.                                                        |
 
 ## OwnSand-Organisationen

@@ -23,6 +23,6 @@ Sie können die Delino Console über das Browsermenü **Installieren** oder **Zu
 
 ## Mitgliedschaft und Abrechnung verwalten
 
-Ein Administrator der Organisation kann reguläre Mitglieder einladen und entfernen. Der Inhaber kann außerdem Rollen ändern, die Inhaberschaft übertragen, das Team umbenennen oder löschen. Wenn Sie Inhaber eines Teams sind, übertragen Sie die Inhaberschaft, bevor Sie das Team verlassen. Prüfen Sie zunächst die [Auswirkungen auf die OwnSand-Abrechnung](/de/guide/ownsand/organizations).
+Ein Administrator der Organisation kann reguläre Mitglieder einladen und entfernen. Der Inhaber kann außerdem Rollen ändern, die Inhaberschaft übertragen, das Team umbenennen oder löschen. Wenn Sie Inhaber eines Teams sind, übertragen Sie die Inhaberschaft, bevor Sie das Team verlassen. Prüfen Sie zunächst die [Auswirkungen auf die OwnSand-Abrechnung](/de/guide/ownsand/organizations). Wenn SandRun, SandFlow und Gateway Cloud mit einem Abrechnungskonto verknüpft sind, [heben Sie die Verknüpfung auf](/de/guide/accounts-billing#change-link), bevor Sie die Inhaberschaft übertragen oder das Team löschen.
 
 Verwenden Sie [Delino Accounts](https://accounts.delino.io) für Ihr persönliches Konto und Ihre Abrechnungskonten. Eine Einladung zu einem Team ist keine [Einladung zu einem Abrechnungskonto](/de/guide/accounts-billing/members). Durch das bloße Öffnen der Abrechnungseinstellungen wird noch kein [Abrechnungskonto verknüpft](/de/guide/accounts-billing#set-up-billing).

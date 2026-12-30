@@ -57,7 +57,7 @@ Use BYOA de Delino ("Bring Your Own Agent") cuando desarrolle una aplicación de
 
 Un equipo de trabajo dispone de un servidor Linux y dos Mac. Quiere usarlos para CI, agentes de programación y pruebas de una aplicación de escritorio.
 
-1. El propietario crea un equipo de trabajo en Delino Console, vincula una cuenta de facturación en OwnSand y añade los tres equipos informáticos con límites para cada uno.
+1. El propietario crea un equipo de trabajo en Delino Console, [vincula una cuenta de facturación](/es/guide/accounts-billing#set-up-billing) para OwnSand y SandRun, y añade los tres equipos informáticos con límites para cada uno.
 2. El propietario concede a un miembro del equipo acceso de administrador a SandRun. El administrador conecta GitHub en la misma organización.
 3. El administrador crea perfiles de ejecutor, por ejemplo, `linux-build` con prioridad alta y `mac-test` con una prioridad inferior.
 4. Un desarrollador envía un commit al repositorio. El flujo de trabajo usa la etiqueta `sandrun-linux-build`, por lo que SandRun crea un sandbox en el servidor Linux y ejecuta el trabajo en él.
@@ -65,7 +65,7 @@ Un equipo de trabajo dispone de un servidor Linux y dos Mac. Quiere usarlos para
 6. Los Mac están ocupados, por lo que las siguientes solicitudes esperan en la misma cola. SandRun inicia primero la solicitud con mayor prioridad.
 7. El equipo de trabajo también ejecuta Delino Gateway en su propio servidor. Los agentes de programación realizan llamadas a un único alias de modelo y el administrador establece un presupuesto para ellos. SandRun y OwnSand no necesitan la puerta de enlace, y la puerta de enlace tampoco los necesita.
 
-Al final del mes, la cuenta de facturación muestra el uso de OwnSand correspondiente a todo este trabajo. OwnSand no cobra por los dispositivos, los miembros ni el tiempo de ejecución de los sandboxes. Consulte [Precios y uso](/es/guide/accounts-billing/prices).
+Al final del mes, la cuenta de facturación muestra el uso de OwnSand correspondiente a todo este trabajo y los cargos de SandRun por los trabajos de CI. OwnSand no cobra por los dispositivos, los miembros ni el tiempo de ejecución de los sandboxes. Consulte [Precios y uso](/es/guide/accounts-billing/prices).
 
 ## Dónde se guardan sus datos
 

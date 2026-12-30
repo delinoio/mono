@@ -57,7 +57,7 @@ Utilisez BYOA by Delino (« Bring Your Own Agent ») si vous développez une app
 
 Une équipe dispose d’un serveur Linux et de deux Mac. Elle souhaite les utiliser pour l’intégration continue, les agents de programmation et les tests d’une application de bureau.
 
-1. Le propriétaire crée une équipe dans Delino Console, associe un compte de facturation dans OwnSand et ajoute les trois ordinateurs en définissant des limites pour chacun.
+1. Le propriétaire crée une équipe dans Delino Console, [associe un compte de facturation](/fr/guide/accounts-billing#set-up-billing) pour OwnSand et SandRun, puis ajoute les trois ordinateurs en définissant des limites pour chacun.
 2. Le propriétaire accorde à un membre de l’équipe un accès administrateur à SandRun. L’administrateur connecte GitHub dans la même organisation.
 3. L’administrateur crée des profils d’exécuteur, par exemple `linux-build` avec une priorité élevée et `mac-test` avec une priorité plus faible.
 4. Un développeur pousse un commit. Le workflow utilise l’étiquette `sandrun-linux-build` : SandRun crée donc un bac à sable sur le serveur Linux et y exécute le job.
@@ -65,7 +65,7 @@ Une équipe dispose d’un serveur Linux et de deux Mac. Elle souhaite les utili
 6. Les Mac sont occupés. Les demandes suivantes rejoignent donc la même file d’attente. SandRun traite en premier la demande dont la priorité est la plus élevée.
 7. L’équipe héberge également Delino Gateway sur son propre serveur. Les agents de programmation utilisent un même alias de modèle pour leurs appels et l’administrateur leur attribue un budget. SandRun et OwnSand n’ont pas besoin de la passerelle, et la passerelle n’a pas besoin d’eux.
 
-À la fin du mois, le compte de facturation indique la consommation d’OwnSand pour l’ensemble de ces travaux. OwnSand ne facture ni les appareils, ni les membres, ni la durée d’exécution des bacs à sable. Consultez la page [Tarifs et consommation](/fr/guide/accounts-billing/prices).
+À la fin du mois, le compte de facturation indique la consommation d’OwnSand pour l’ensemble de ces travaux, ainsi que les frais SandRun des tâches de CI. OwnSand ne facture ni les appareils, ni les membres, ni la durée d’exécution des bacs à sable. Consultez la page [Tarifs et consommation](/fr/guide/accounts-billing/prices).
 
 ## Où sont conservées vos données
 

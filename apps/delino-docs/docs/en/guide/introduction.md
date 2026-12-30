@@ -57,7 +57,7 @@ Use BYOA by Delino ("Bring Your Own Agent") when you develop a desktop applicati
 
 A team has a Linux server and two Macs. It wants to use them for CI, coding agents and testing a desktop app.
 
-1. The owner creates a team in Delino Console, links a billing account in OwnSand and adds the three computers with limits for each one.
+1. The owner creates a team in Delino Console, [links a billing account](/guide/accounts-billing#set-up-billing) for OwnSand and SandRun, and adds the three computers with limits for each one.
 2. The owner grants a team member admin access to SandRun. The admin connects GitHub in the same organization.
 3. The admin creates runner profiles, for example `linux-build` with a high priority and `mac-test` with a lower priority.
 4. A developer pushes a commit. The workflow uses the label `sandrun-linux-build`, so SandRun creates a sandbox on the Linux server and runs the job in it.
@@ -65,7 +65,7 @@ A team has a Linux server and two Macs. It wants to use them for CI, coding agen
 6. The Macs are busy, so the next requests wait in the same queue. SandRun starts the request with the highest priority first.
 7. The team also runs a Delino Gateway on its own server. The coding agents call one model alias, and the admin sets a budget for them. SandRun and OwnSand do not need the gateway, and the gateway does not need them.
 
-At the end of the month, the billing account shows the OwnSand usage for all this work. OwnSand does not charge for devices, members or sandbox running time. See [Prices and usage](/guide/accounts-billing/prices).
+At the end of the month, the billing account shows the OwnSand usage for all this work and the SandRun charges for CI jobs. OwnSand does not charge for devices, members or sandbox running time. See [Prices and usage](/guide/accounts-billing/prices).
 
 ## Where your data stays
 

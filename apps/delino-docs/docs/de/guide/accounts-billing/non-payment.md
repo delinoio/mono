@@ -31,6 +31,16 @@ Diese Tabelle zeigt, welche Aktionen in den einzelnen Phasen möglich sind:
 
 SandRun kann in diesen Phasen keine Runner starten. Neue Anfragen bleiben in der Warteschlange und starten, sobald Sie das Abrechnungsproblem behoben haben, sofern ihre maximale Wartezeit nicht vorher abläuft.
 
+## SandRun, SandFlow und Gateway Cloud {#shared-services}
+
+Diese Dienste verwenden eine eigene [Verknüpfung mit einem Abrechnungskonto](/de/guide/accounts-billing#set-up-billing). Solange dieses Konto blockiert oder gesperrt ist oder kein Konto verknüpft ist, beginnen sie keine neue kostenpflichtige Arbeit:
+
+- SandRun registriert keine neuen GitHub-Actions-Runner. Bereits registrierte Runner können weiterhin Jobs annehmen.
+- SandFlow lehnt neue Ausführungen ab und schiebt die Ausführung auf.
+- Gateway Cloud lehnt neue Anfragen an gehostete Modelle ab.
+
+Sie können weiterhin Ergebnisse und Verläufe lesen, Arbeiten abbrechen und aufräumen.
+
 ## Status prüfen
 
 - **OwnSand-Konsole:** Alle Mitglieder sehen ein Banner mit dem Grund und dem Zeitpunkt der Aussetzung.

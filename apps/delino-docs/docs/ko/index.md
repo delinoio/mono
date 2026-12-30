@@ -35,7 +35,7 @@ features:
     details: 하나의 데스크톱 앱에서 에이전트에 응답하고 실행 상태를 확인하고 샌드박스를 관리하세요.
     link: /ko/guide/delidev
   - title: Lino
-    details: Lino에 액세스할 수 있다면 컴퓨터에서 메모를 저장하고 기억을 검색하고 작업을 설정하세요.
+    details: Lino에 액세스할 수 있다면 메모를 저장하고 기억을 검색하고 컴퓨터에서 작업을 설정하세요.
     link: /ko/guide/lino
   - title: BYOA
     details: Tauri 애플리케이션에 코딩 에이전트를 추가하세요. 사용자는 자신의 계정으로 로그인하고 자신의 요금제로 에이전트를 실행합니다.
