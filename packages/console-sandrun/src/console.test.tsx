@@ -6242,7 +6242,7 @@ describe("runner profiles", () => {
     },
   );
 
-  test("rejects retired profile fields without creating a runner profile", async () => {
+  test("rejects the retired workload kind without creating a runner profile", async () => {
     const profiles = createClient(RunnerProfileService, createMockTransport());
     const org = { organizationId: MOCK_IDS.acme };
     const { profile } = await profiles.getRunnerProfile({
@@ -6250,17 +6250,16 @@ describe("runner profiles", () => {
       runnerProfileId: MOCK_IDS.linuxProfile,
     });
     const before = await profiles.listRunnerProfiles(org);
-    for (const fields of [
-      { workloadKind: WorkloadKind.AGENT_SESSION },
-      { agentIntegrationId: MOCK_IDS.linuxProfile },
-    ]) {
-      await expect(
-        profiles.createRunnerProfile({
-          ...org,
-          profile: { ...profile!, name: "retired", ...fields },
-        }),
-      ).rejects.toMatchObject({ code: Code.InvalidArgument });
-    }
+    await expect(
+      profiles.createRunnerProfile({
+        ...org,
+        profile: {
+          ...profile!,
+          name: "retired",
+          workloadKind: 2 as WorkloadKind,
+        },
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
     expect(await profiles.listRunnerProfiles(org)).toEqual(before);
   });
 

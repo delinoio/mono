@@ -19,14 +19,6 @@ const auditActionKeys: Partial<Record<AuditAction, MessageKey>> = {
     "enum.auditAction.gitHubInstallationUpdated",
   [AuditAction.GITHUB_INSTALLATION_UNLINKED]:
     "enum.auditAction.gitHubInstallationUnlinked",
-  [AuditAction.AGENT_INTEGRATION_CREATED]:
-    "enum.auditAction.agentIntegrationCreated",
-  [AuditAction.AGENT_INTEGRATION_UPDATED]:
-    "enum.auditAction.agentIntegrationUpdated",
-  [AuditAction.AGENT_INTEGRATION_CREDENTIALS_REPLACED]:
-    "enum.auditAction.agentIntegrationCredentialsReplaced",
-  [AuditAction.AGENT_INTEGRATION_DELETED]:
-    "enum.auditAction.agentIntegrationDeleted",
   [AuditAction.RUNNER_PROFILE_CREATED]: "enum.auditAction.runnerProfileCreated",
   [AuditAction.RUNNER_PROFILE_UPDATED]: "enum.auditAction.runnerProfileUpdated",
   [AuditAction.RUNNER_PROFILE_DELETED]: "enum.auditAction.runnerProfileDeleted",

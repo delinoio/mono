@@ -28,7 +28,6 @@
   "enum.credentialKind.claudeOauthToken": "Claude Code 令牌",
   "enum.credentialKind.codexAuthJson": "Codex auth.json",
   "enum.ineligibility.hasMaximumLifetime": "此配置设有最长运行时限",
-  "enum.ineligibility.networkNotOutbound": "网络模式并非仅允许出站连接",
   "enum.ineligibility.guestOsUnsupported": "SandCrew 尚不支持此来宾操作系统",
   "enum.toolKind.read": "读取",
   "enum.toolKind.edit": "编辑",

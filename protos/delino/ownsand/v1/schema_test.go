@@ -203,3 +203,25 @@ func TestMoneyFieldsAreInt64UsdMicros(t *testing.T) {
 		return true
 	})
 }
+
+func TestRemovedDeviceAndAgentFieldsStayReserved(t *testing.T) {
+	for _, field := range []struct {
+		message protoreflect.ProtoMessage
+		number  protoreflect.FieldNumber
+		name    protoreflect.Name
+	}{
+		{&ownsandv1.DeviceAllocation{}, 1, "vcpu_count"},
+		{&ownsandv1.Device{}, 11, "effective_vcpu_limit"},
+		{&ownsandv1.DeviceCapabilities{}, 10, "optional_max_ttl_supported"},
+		{&ownsandv1.AgentEnvelope{}, 4, "state_report"},
+	} {
+		d := field.message.ProtoReflect().Descriptor()
+		if !d.ReservedRanges().Has(field.number) || !d.ReservedNames().Has(field.name) {
+			t.Errorf("%s must reserve %s and tag %d", d.FullName(), field.name, field.number)
+		}
+	}
+	service := ownsandv1.File_delino_ownsand_v1_device_proto.Services().ByName("DeviceService")
+	if service == nil || service.Methods().ByName("ReplaceDeviceLimits") == nil || service.Methods().ByName("UpdateDeviceLimits") != nil {
+		t.Error("DeviceService must expose only ReplaceDeviceLimits for limit changes")
+	}
+}

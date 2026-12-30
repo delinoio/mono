@@ -44,8 +44,8 @@ func (e *invalidStateEpochError) Unwrap() error { return errInvalidf("%s", e.Err
 func (a *stateReportAssembly) receive(env *ownsandv1.AgentEnvelope, reconciled bool) (*ownsandv1.AgentEnvelope, error) {
 	wrapped, isPage := env.GetMessage().(*ownsandv1.AgentEnvelope_StateReportPage)
 	if !isPage {
-		if _, unpaged := env.GetMessage().(*ownsandv1.AgentEnvelope_StateReport); unpaged {
-			return nil, errInvalidf("state reports require state_report_page")
+		if env.GetMessage() == nil {
+			return nil, errInvalidf("missing agent envelope message")
 		}
 		if a.report != nil {
 			return nil, errInvalidf("state report pages must be consecutive")

@@ -38,8 +38,6 @@ type RunnerProfile struct {
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	// Cannot change after creation.
 	WorkloadKind WorkloadKind `protobuf:"varint,4,opt,name=workload_kind,json=workloadKind,proto3,enum=delino.sandrun.v1.WorkloadKind" json:"workload_kind,omitempty"`
-	// Retired. Must be absent on new profiles.
-	AgentIntegrationId string `protobuf:"bytes,5,opt,name=agent_integration_id,json=agentIntegrationId,proto3" json:"agent_integration_id,omitempty"`
 	// Required for DEV_SESSION, absent otherwise. An absolute guest path in the
 	// syntax of guest_os.
 	WorkspacePath string  `protobuf:"bytes,6,opt,name=workspace_path,json=workspacePath,proto3" json:"workspace_path,omitempty"`
@@ -143,13 +141,6 @@ func (x *RunnerProfile) GetWorkloadKind() WorkloadKind {
 		return x.WorkloadKind
 	}
 	return WorkloadKind_WORKLOAD_KIND_UNSPECIFIED
-}
-
-func (x *RunnerProfile) GetAgentIntegrationId() string {
-	if x != nil {
-		return x.AgentIntegrationId
-	}
-	return ""
 }
 
 func (x *RunnerProfile) GetWorkspacePath() string {
@@ -596,8 +587,7 @@ type UpdateRunnerProfileRequest struct {
 	OrganizationId  string                 `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
 	RunnerProfileId string                 `protobuf:"bytes,2,opt,name=runner_profile_id,json=runnerProfileId,proto3" json:"runner_profile_id,omitempty"`
 	Profile         *RunnerProfile         `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Paths of RunnerProfile to change. `workload_kind` and
-	// `agent_integration_id` are rejected with `invalid_argument`.
+	// Paths of RunnerProfile to change. `workload_kind` cannot change.
 	// Use `base_image` or `ownsand_template_id` to replace the source. If the
 	// mask names either member, the profile must select a member named in the
 	// mask. The oneof name `source` is not a field path.
@@ -803,13 +793,12 @@ var File_delino_sandrun_v1_runner_profile_proto protoreflect.FileDescriptor
 
 const file_delino_sandrun_v1_runner_profile_proto_rawDesc = "" +
 	"\n" +
-	"&delino/sandrun/v1/runner_profile.proto\x12\x11delino.sandrun.v1\x1a\x1edelino/sandrun/v1/common.proto\x1a\x1egoogle/protobuf/duration.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe6\a\n" +
+	"&delino/sandrun/v1/runner_profile.proto\x12\x11delino.sandrun.v1\x1a\x1edelino/sandrun/v1/common.proto\x1a\x1egoogle/protobuf/duration.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd0\a\n" +
 	"\rRunnerProfile\x12*\n" +
 	"\x11runner_profile_id\x18\x01 \x01(\tR\x0frunnerProfileId\x12'\n" +
 	"\x0forganization_id\x18\x02 \x01(\tR\x0eorganizationId\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12D\n" +
-	"\rworkload_kind\x18\x04 \x01(\x0e2\x1f.delino.sandrun.v1.WorkloadKindR\fworkloadKind\x120\n" +
-	"\x14agent_integration_id\x18\x05 \x01(\tR\x12agentIntegrationId\x12%\n" +
+	"\rworkload_kind\x18\x04 \x01(\x0e2\x1f.delino.sandrun.v1.WorkloadKindR\fworkloadKind\x12%\n" +
 	"\x0eworkspace_path\x18\x06 \x01(\tR\rworkspacePath\x125\n" +
 	"\bguest_os\x18\a \x01(\x0e2\x1a.delino.sandrun.v1.GuestOsR\aguestOs\x12;\n" +
 	"\n" +
@@ -829,7 +818,7 @@ const file_delino_sandrun_v1_runner_profile_proto_rawDesc = "" +
 	"createTime\x12;\n" +
 	"\vupdate_time\x18\x13 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"updateTimeB\b\n" +
-	"\x06source\"\x81\x01\n" +
+	"\x06sourceJ\x04\b\x05\x10\x06R\x14agent_integration_id\"\x81\x01\n" +
 	"\x1aCreateRunnerProfileRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12:\n" +
 	"\aprofile\x18\x02 \x01(\v2 .delino.sandrun.v1.RunnerProfileR\aprofile\"Y\n" +

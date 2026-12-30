@@ -117,3 +117,10 @@ func TestMeterStableIdentifiers(t *testing.T) {
 		}
 	}
 }
+
+func TestTopUpPaymentURLStaysReserved(t *testing.T) {
+	d := (&accountsv1.CreateTopUpResponse{}).ProtoReflect().Descriptor()
+	if !d.ReservedRanges().Has(1) || !d.ReservedNames().Has("payment_url") {
+		t.Error("CreateTopUpResponse must reserve payment_url and tag 1")
+	}
+}

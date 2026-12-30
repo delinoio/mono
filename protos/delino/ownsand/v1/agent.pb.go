@@ -789,7 +789,6 @@ type AgentEnvelope struct {
 	//	*AgentEnvelope_Heartbeat
 	//	*AgentEnvelope_HeartbeatAck
 	//	*AgentEnvelope_CapabilityReport
-	//	*AgentEnvelope_StateReport
 	//	*AgentEnvelope_SandboxUpdate
 	//	*AgentEnvelope_StateAck
 	//	*AgentEnvelope_Command
@@ -868,15 +867,6 @@ func (x *AgentEnvelope) GetCapabilityReport() *CapabilityReport {
 	if x != nil {
 		if x, ok := x.Message.(*AgentEnvelope_CapabilityReport); ok {
 			return x.CapabilityReport
-		}
-	}
-	return nil
-}
-
-func (x *AgentEnvelope) GetStateReport() *StateReport {
-	if x != nil {
-		if x, ok := x.Message.(*AgentEnvelope_StateReport); ok {
-			return x.StateReport
 		}
 	}
 	return nil
@@ -1027,11 +1017,6 @@ type AgentEnvelope_CapabilityReport struct {
 	CapabilityReport *CapabilityReport `protobuf:"bytes,3,opt,name=capability_report,json=capabilityReport,proto3,oneof"`
 }
 
-type AgentEnvelope_StateReport struct {
-	// Agent to control plane.
-	StateReport *StateReport `protobuf:"bytes,4,opt,name=state_report,json=stateReport,proto3,oneof"`
-}
-
 type AgentEnvelope_SandboxUpdate struct {
 	// Agent to control plane.
 	SandboxUpdate *SandboxUpdate `protobuf:"bytes,5,opt,name=sandbox_update,json=sandboxUpdate,proto3,oneof"`
@@ -1098,7 +1083,7 @@ type AgentEnvelope_RelayGrantRelease struct {
 }
 
 type AgentEnvelope_StateReportPage struct {
-	// Agent to control plane, when the channel advertises paging.
+	// Agent to control plane. Every report uses pages.
 	StateReportPage *StateReportPage `protobuf:"bytes,18,opt,name=state_report_page,json=stateReportPage,proto3,oneof"`
 }
 
@@ -1107,8 +1092,6 @@ func (*AgentEnvelope_Heartbeat) isAgentEnvelope_Message() {}
 func (*AgentEnvelope_HeartbeatAck) isAgentEnvelope_Message() {}
 
 func (*AgentEnvelope_CapabilityReport) isAgentEnvelope_Message() {}
-
-func (*AgentEnvelope_StateReport) isAgentEnvelope_Message() {}
 
 func (*AgentEnvelope_SandboxUpdate) isAgentEnvelope_Message() {}
 
@@ -1705,7 +1688,8 @@ func (x *StateReport) GetBuiltBaseImages() []BaseImage {
 	return nil
 }
 
-// One page of the initial state report. The first page carries the report
+// One page of a state report. Only the initial report can span multiple
+// pages. The first page carries the report
 // sequence, state epoch, sandboxes and built base images. Only snapshots
 // may appear in subsequent pages. Send the pages consecutively on one
 // channel. The control plane acknowledges the completed report once.
@@ -3547,7 +3531,7 @@ type AgentConfiguration struct {
 	// For example `stun:ownsand-relay.api.delino.io:3478`.
 	StunUrls []string      `protobuf:"bytes,1,rep,name=stun_urls,json=stunUrls,proto3" json:"stun_urls,omitempty"`
 	Limits   *DeviceLimits `protobuf:"bytes,2,opt,name=limits,proto3" json:"limits,omitempty"`
-	// When present, this channel accepts a paged initial state report.
+	// Required page limits for the agent state reports.
 	StateReportPaging *StateReportPaging `protobuf:"bytes,3,opt,name=state_report_paging,json=stateReportPaging,proto3" json:"state_report_paging,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
@@ -4457,13 +4441,12 @@ const file_delino_ownsand_v1_agent_proto_rawDesc = "" +
 	"\x0eChannelRequest\x12<\n" +
 	"\benvelope\x18\x01 \x01(\v2 .delino.ownsand.v1.AgentEnvelopeR\benvelope\"O\n" +
 	"\x0fChannelResponse\x12<\n" +
-	"\benvelope\x18\x01 \x01(\v2 .delino.ownsand.v1.AgentEnvelopeR\benvelope\"\xdf\n" +
+	"\benvelope\x18\x01 \x01(\v2 .delino.ownsand.v1.AgentEnvelopeR\benvelope\"\xae\n" +
 	"\n" +
 	"\rAgentEnvelope\x12<\n" +
 	"\theartbeat\x18\x01 \x01(\v2\x1c.delino.ownsand.v1.HeartbeatH\x00R\theartbeat\x12F\n" +
 	"\rheartbeat_ack\x18\x02 \x01(\v2\x1f.delino.ownsand.v1.HeartbeatAckH\x00R\fheartbeatAck\x12R\n" +
-	"\x11capability_report\x18\x03 \x01(\v2#.delino.ownsand.v1.CapabilityReportH\x00R\x10capabilityReport\x12C\n" +
-	"\fstate_report\x18\x04 \x01(\v2\x1e.delino.ownsand.v1.StateReportH\x00R\vstateReport\x12I\n" +
+	"\x11capability_report\x18\x03 \x01(\v2#.delino.ownsand.v1.CapabilityReportH\x00R\x10capabilityReport\x12I\n" +
 	"\x0esandbox_update\x18\x05 \x01(\v2 .delino.ownsand.v1.SandboxUpdateH\x00R\rsandboxUpdate\x12:\n" +
 	"\tstate_ack\x18\x06 \x01(\v2\x1b.delino.ownsand.v1.StateAckH\x00R\bstateAck\x12;\n" +
 	"\acommand\x18\a \x01(\v2\x1f.delino.ownsand.v1.AgentCommandH\x00R\acommand\x12N\n" +
@@ -4480,7 +4463,7 @@ const file_delino_ownsand_v1_agent_proto_rawDesc = "" +
 	"\x0frelay_grant_ack\x18\x10 \x01(\v2 .delino.ownsand.v1.RelayGrantAckH\x00R\rrelayGrantAck\x12V\n" +
 	"\x13relay_grant_release\x18\x11 \x01(\v2$.delino.ownsand.v1.RelayGrantReleaseH\x00R\x11relayGrantRelease\x12P\n" +
 	"\x11state_report_page\x18\x12 \x01(\v2\".delino.ownsand.v1.StateReportPageH\x00R\x0fstateReportPageB\t\n" +
-	"\amessage\"\xa3\x01\n" +
+	"\amessageJ\x04\b\x04\x10\x05R\fstate_report\"\xa3\x01\n" +
 	"\bHostLoad\x120\n" +
 	"\x12cpu_busy_per_mille\x18\x01 \x01(\rH\x00R\x0fcpuBusyPerMille\x88\x01\x01\x125\n" +
 	"\x14available_memory_mib\x18\x02 \x01(\x03H\x01R\x12availableMemoryMib\x88\x01\x01B\x15\n" +
@@ -4856,117 +4839,116 @@ var file_delino_ownsand_v1_agent_proto_depIdxs = []int32{
 	15,  // 10: delino.ownsand.v1.AgentEnvelope.heartbeat:type_name -> delino.ownsand.v1.Heartbeat
 	16,  // 11: delino.ownsand.v1.AgentEnvelope.heartbeat_ack:type_name -> delino.ownsand.v1.HeartbeatAck
 	17,  // 12: delino.ownsand.v1.AgentEnvelope.capability_report:type_name -> delino.ownsand.v1.CapabilityReport
-	20,  // 13: delino.ownsand.v1.AgentEnvelope.state_report:type_name -> delino.ownsand.v1.StateReport
-	23,  // 14: delino.ownsand.v1.AgentEnvelope.sandbox_update:type_name -> delino.ownsand.v1.SandboxUpdate
-	26,  // 15: delino.ownsand.v1.AgentEnvelope.state_ack:type_name -> delino.ownsand.v1.StateAck
-	27,  // 16: delino.ownsand.v1.AgentEnvelope.command:type_name -> delino.ownsand.v1.AgentCommand
-	47,  // 17: delino.ownsand.v1.AgentEnvelope.command_result:type_name -> delino.ownsand.v1.AgentCommandResult
-	48,  // 18: delino.ownsand.v1.AgentEnvelope.configuration:type_name -> delino.ownsand.v1.AgentConfiguration
-	51,  // 19: delino.ownsand.v1.AgentEnvelope.signaling:type_name -> delino.ownsand.v1.SignalingMessage
-	52,  // 20: delino.ownsand.v1.AgentEnvelope.session_revocation:type_name -> delino.ownsand.v1.SessionRevocation
-	53,  // 21: delino.ownsand.v1.AgentEnvelope.revocation_ack:type_name -> delino.ownsand.v1.RevocationAck
-	54,  // 22: delino.ownsand.v1.AgentEnvelope.signed_url_request:type_name -> delino.ownsand.v1.SignedUrlRequest
-	56,  // 23: delino.ownsand.v1.AgentEnvelope.signed_url_grant:type_name -> delino.ownsand.v1.SignedUrlGrant
-	57,  // 24: delino.ownsand.v1.AgentEnvelope.relay_grant:type_name -> delino.ownsand.v1.RelayGrant
-	58,  // 25: delino.ownsand.v1.AgentEnvelope.relay_grant_ack:type_name -> delino.ownsand.v1.RelayGrantAck
-	59,  // 26: delino.ownsand.v1.AgentEnvelope.relay_grant_release:type_name -> delino.ownsand.v1.RelayGrantRelease
-	21,  // 27: delino.ownsand.v1.AgentEnvelope.state_report_page:type_name -> delino.ownsand.v1.StateReportPage
-	64,  // 28: delino.ownsand.v1.Heartbeat.update_state:type_name -> delino.ownsand.v1.AgentUpdateState
-	14,  // 29: delino.ownsand.v1.Heartbeat.host_load:type_name -> delino.ownsand.v1.HostLoad
-	60,  // 30: delino.ownsand.v1.CapabilityReport.host_os:type_name -> delino.ownsand.v1.HostOs
-	61,  // 31: delino.ownsand.v1.CapabilityReport.arch:type_name -> delino.ownsand.v1.Arch
-	65,  // 32: delino.ownsand.v1.CapabilityReport.capabilities:type_name -> delino.ownsand.v1.DeviceCapabilities
-	14,  // 33: delino.ownsand.v1.CapabilityReport.host_load:type_name -> delino.ownsand.v1.HostLoad
-	66,  // 34: delino.ownsand.v1.SandboxStateEntry.state:type_name -> delino.ownsand.v1.SandboxState
-	67,  // 35: delino.ownsand.v1.SandboxStateEntry.end_reason:type_name -> delino.ownsand.v1.SandboxEndReason
-	62,  // 36: delino.ownsand.v1.SandboxStateEntry.idle_deadline:type_name -> google.protobuf.Timestamp
-	68,  // 37: delino.ownsand.v1.SandboxStateEntry.revision:type_name -> delino.ownsand.v1.SandboxRevision
-	69,  // 38: delino.ownsand.v1.SandboxStateEntry.restore_path:type_name -> delino.ownsand.v1.SandboxRestorePath
-	70,  // 39: delino.ownsand.v1.SnapshotStateEntry.state:type_name -> delino.ownsand.v1.SnapshotState
-	71,  // 40: delino.ownsand.v1.SnapshotStateEntry.guest_os:type_name -> delino.ownsand.v1.GuestOs
-	72,  // 41: delino.ownsand.v1.SnapshotStateEntry.resources:type_name -> delino.ownsand.v1.Resources
-	73,  // 42: delino.ownsand.v1.SnapshotStateEntry.network_mode:type_name -> delino.ownsand.v1.NetworkMode
-	18,  // 43: delino.ownsand.v1.StateReport.sandboxes:type_name -> delino.ownsand.v1.SandboxStateEntry
-	19,  // 44: delino.ownsand.v1.StateReport.snapshots:type_name -> delino.ownsand.v1.SnapshotStateEntry
-	74,  // 45: delino.ownsand.v1.StateReport.built_base_images:type_name -> delino.ownsand.v1.BaseImage
-	20,  // 46: delino.ownsand.v1.StateReportPage.report:type_name -> delino.ownsand.v1.StateReport
-	18,  // 47: delino.ownsand.v1.SandboxUpdate.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
-	25,  // 48: delino.ownsand.v1.StateReportAck.sandboxes:type_name -> delino.ownsand.v1.SandboxUpdateAck
-	68,  // 49: delino.ownsand.v1.SandboxUpdateAck.revision:type_name -> delino.ownsand.v1.SandboxRevision
-	24,  // 50: delino.ownsand.v1.StateAck.state_report:type_name -> delino.ownsand.v1.StateReportAck
-	25,  // 51: delino.ownsand.v1.StateAck.sandbox_update:type_name -> delino.ownsand.v1.SandboxUpdateAck
-	28,  // 52: delino.ownsand.v1.AgentCommand.create_sandbox:type_name -> delino.ownsand.v1.CreateSandboxCommand
-	29,  // 53: delino.ownsand.v1.AgentCommand.delete_sandbox:type_name -> delino.ownsand.v1.DeleteSandboxCommand
-	30,  // 54: delino.ownsand.v1.AgentCommand.pause_sandbox:type_name -> delino.ownsand.v1.PauseSandboxCommand
-	31,  // 55: delino.ownsand.v1.AgentCommand.resume_sandbox:type_name -> delino.ownsand.v1.ResumeSandboxCommand
-	33,  // 56: delino.ownsand.v1.AgentCommand.create_snapshot:type_name -> delino.ownsand.v1.CreateSnapshotCommand
-	35,  // 57: delino.ownsand.v1.AgentCommand.export_snapshot:type_name -> delino.ownsand.v1.ExportSnapshotCommand
-	36,  // 58: delino.ownsand.v1.AgentCommand.import_snapshot:type_name -> delino.ownsand.v1.ImportSnapshotCommand
-	38,  // 59: delino.ownsand.v1.AgentCommand.clean_up:type_name -> delino.ownsand.v1.CleanUpCommand
-	39,  // 60: delino.ownsand.v1.AgentCommand.update_agent:type_name -> delino.ownsand.v1.UpdateAgentCommand
-	37,  // 61: delino.ownsand.v1.AgentCommand.delete_snapshot:type_name -> delino.ownsand.v1.DeleteSnapshotCommand
-	40,  // 62: delino.ownsand.v1.AgentCommand.withdraw_agent_update:type_name -> delino.ownsand.v1.WithdrawAgentUpdateCommand
-	32,  // 63: delino.ownsand.v1.AgentCommand.fence_resume:type_name -> delino.ownsand.v1.FenceResumeCommand
-	74,  // 64: delino.ownsand.v1.CreateSandboxCommand.base_image:type_name -> delino.ownsand.v1.BaseImage
-	72,  // 65: delino.ownsand.v1.CreateSandboxCommand.resources:type_name -> delino.ownsand.v1.Resources
-	73,  // 66: delino.ownsand.v1.CreateSandboxCommand.network_mode:type_name -> delino.ownsand.v1.NetworkMode
-	71,  // 67: delino.ownsand.v1.CreateSandboxCommand.guest_os:type_name -> delino.ownsand.v1.GuestOs
-	63,  // 68: delino.ownsand.v1.CreateSandboxCommand.idle_ttl:type_name -> google.protobuf.Duration
-	63,  // 69: delino.ownsand.v1.CreateSandboxCommand.max_ttl:type_name -> google.protobuf.Duration
-	62,  // 70: delino.ownsand.v1.CreateSandboxCommand.create_time:type_name -> google.protobuf.Timestamp
-	62,  // 71: delino.ownsand.v1.CreateSandboxCommand.max_deadline:type_name -> google.protobuf.Timestamp
-	75,  // 72: delino.ownsand.v1.CreateSandboxCommand.limits:type_name -> delino.ownsand.v1.DeviceLimits
-	67,  // 73: delino.ownsand.v1.DeleteSandboxCommand.end_reason:type_name -> delino.ownsand.v1.SandboxEndReason
-	19,  // 74: delino.ownsand.v1.ImportSnapshotCommand.snapshot:type_name -> delino.ownsand.v1.SnapshotStateEntry
-	34,  // 75: delino.ownsand.v1.ImportSnapshotCommand.parts:type_name -> delino.ownsand.v1.SnapshotPart
-	18,  // 76: delino.ownsand.v1.CreateSandboxResult.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
-	18,  // 77: delino.ownsand.v1.SandboxCommandResult.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
-	19,  // 78: delino.ownsand.v1.CreateSnapshotResult.snapshot:type_name -> delino.ownsand.v1.SnapshotStateEntry
-	34,  // 79: delino.ownsand.v1.ExportSnapshotResult.parts:type_name -> delino.ownsand.v1.SnapshotPart
-	19,  // 80: delino.ownsand.v1.ImportSnapshotResult.snapshot:type_name -> delino.ownsand.v1.SnapshotStateEntry
-	18,  // 81: delino.ownsand.v1.FenceResumeResult.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
-	76,  // 82: delino.ownsand.v1.AgentCommandResult.error:type_name -> delino.ownsand.v1.ErrorDetail
-	41,  // 83: delino.ownsand.v1.AgentCommandResult.create_sandbox:type_name -> delino.ownsand.v1.CreateSandboxResult
-	42,  // 84: delino.ownsand.v1.AgentCommandResult.sandbox:type_name -> delino.ownsand.v1.SandboxCommandResult
-	43,  // 85: delino.ownsand.v1.AgentCommandResult.create_snapshot:type_name -> delino.ownsand.v1.CreateSnapshotResult
-	44,  // 86: delino.ownsand.v1.AgentCommandResult.export_snapshot:type_name -> delino.ownsand.v1.ExportSnapshotResult
-	45,  // 87: delino.ownsand.v1.AgentCommandResult.import_snapshot:type_name -> delino.ownsand.v1.ImportSnapshotResult
-	46,  // 88: delino.ownsand.v1.AgentCommandResult.fence_resume:type_name -> delino.ownsand.v1.FenceResumeResult
-	75,  // 89: delino.ownsand.v1.AgentConfiguration.limits:type_name -> delino.ownsand.v1.DeviceLimits
-	22,  // 90: delino.ownsand.v1.AgentConfiguration.state_report_paging:type_name -> delino.ownsand.v1.StateReportPaging
-	77,  // 91: delino.ownsand.v1.SignalingOffer.principal:type_name -> delino.ownsand.v1.Principal
-	62,  // 92: delino.ownsand.v1.SignalingOffer.expire_time:type_name -> google.protobuf.Timestamp
-	63,  // 93: delino.ownsand.v1.SignalingOffer.expires_in:type_name -> google.protobuf.Duration
-	76,  // 94: delino.ownsand.v1.SignalingAnswer.error:type_name -> delino.ownsand.v1.ErrorDetail
-	49,  // 95: delino.ownsand.v1.SignalingMessage.offer:type_name -> delino.ownsand.v1.SignalingOffer
-	50,  // 96: delino.ownsand.v1.SignalingMessage.answer:type_name -> delino.ownsand.v1.SignalingAnswer
-	0,   // 97: delino.ownsand.v1.SignedUrlRequest.operation:type_name -> delino.ownsand.v1.SignedUrlOperation
-	62,  // 98: delino.ownsand.v1.SignedPartUrl.expire_time:type_name -> google.protobuf.Timestamp
-	0,   // 99: delino.ownsand.v1.SignedUrlGrant.operation:type_name -> delino.ownsand.v1.SignedUrlOperation
-	55,  // 100: delino.ownsand.v1.SignedUrlGrant.part_urls:type_name -> delino.ownsand.v1.SignedPartUrl
-	76,  // 101: delino.ownsand.v1.SignedUrlGrant.error:type_name -> delino.ownsand.v1.ErrorDetail
-	78,  // 102: delino.ownsand.v1.RelayGrant.operation_kind:type_name -> delino.ownsand.v1.RelayOperationKind
-	77,  // 103: delino.ownsand.v1.RelayGrant.principal:type_name -> delino.ownsand.v1.Principal
-	62,  // 104: delino.ownsand.v1.RelayGrant.expire_time:type_name -> google.protobuf.Timestamp
-	62,  // 105: delino.ownsand.v1.RelayGrant.stream_deadline:type_name -> google.protobuf.Timestamp
-	63,  // 106: delino.ownsand.v1.RelayGrant.expires_in:type_name -> google.protobuf.Duration
-	63,  // 107: delino.ownsand.v1.RelayGrant.stream_deadline_in:type_name -> google.protobuf.Duration
-	79,  // 108: delino.ownsand.v1.RelayGrantAck.result:type_name -> delino.ownsand.v1.RelayGrantResult
-	1,   // 109: delino.ownsand.v1.AgentService.Enroll:input_type -> delino.ownsand.v1.EnrollRequest
-	3,   // 110: delino.ownsand.v1.AgentService.CreateChallenge:input_type -> delino.ownsand.v1.CreateChallengeRequest
-	5,   // 111: delino.ownsand.v1.AgentService.Authenticate:input_type -> delino.ownsand.v1.AuthenticateRequest
-	9,   // 112: delino.ownsand.v1.AgentService.ConfirmRemoval:input_type -> delino.ownsand.v1.ConfirmRemovalRequest
-	11,  // 113: delino.ownsand.v1.AgentService.Channel:input_type -> delino.ownsand.v1.ChannelRequest
-	2,   // 114: delino.ownsand.v1.AgentService.Enroll:output_type -> delino.ownsand.v1.EnrollResponse
-	4,   // 115: delino.ownsand.v1.AgentService.CreateChallenge:output_type -> delino.ownsand.v1.CreateChallengeResponse
-	8,   // 116: delino.ownsand.v1.AgentService.Authenticate:output_type -> delino.ownsand.v1.AuthenticateResponse
-	10,  // 117: delino.ownsand.v1.AgentService.ConfirmRemoval:output_type -> delino.ownsand.v1.ConfirmRemovalResponse
-	12,  // 118: delino.ownsand.v1.AgentService.Channel:output_type -> delino.ownsand.v1.ChannelResponse
-	114, // [114:119] is the sub-list for method output_type
-	109, // [109:114] is the sub-list for method input_type
-	109, // [109:109] is the sub-list for extension type_name
-	109, // [109:109] is the sub-list for extension extendee
-	0,   // [0:109] is the sub-list for field type_name
+	23,  // 13: delino.ownsand.v1.AgentEnvelope.sandbox_update:type_name -> delino.ownsand.v1.SandboxUpdate
+	26,  // 14: delino.ownsand.v1.AgentEnvelope.state_ack:type_name -> delino.ownsand.v1.StateAck
+	27,  // 15: delino.ownsand.v1.AgentEnvelope.command:type_name -> delino.ownsand.v1.AgentCommand
+	47,  // 16: delino.ownsand.v1.AgentEnvelope.command_result:type_name -> delino.ownsand.v1.AgentCommandResult
+	48,  // 17: delino.ownsand.v1.AgentEnvelope.configuration:type_name -> delino.ownsand.v1.AgentConfiguration
+	51,  // 18: delino.ownsand.v1.AgentEnvelope.signaling:type_name -> delino.ownsand.v1.SignalingMessage
+	52,  // 19: delino.ownsand.v1.AgentEnvelope.session_revocation:type_name -> delino.ownsand.v1.SessionRevocation
+	53,  // 20: delino.ownsand.v1.AgentEnvelope.revocation_ack:type_name -> delino.ownsand.v1.RevocationAck
+	54,  // 21: delino.ownsand.v1.AgentEnvelope.signed_url_request:type_name -> delino.ownsand.v1.SignedUrlRequest
+	56,  // 22: delino.ownsand.v1.AgentEnvelope.signed_url_grant:type_name -> delino.ownsand.v1.SignedUrlGrant
+	57,  // 23: delino.ownsand.v1.AgentEnvelope.relay_grant:type_name -> delino.ownsand.v1.RelayGrant
+	58,  // 24: delino.ownsand.v1.AgentEnvelope.relay_grant_ack:type_name -> delino.ownsand.v1.RelayGrantAck
+	59,  // 25: delino.ownsand.v1.AgentEnvelope.relay_grant_release:type_name -> delino.ownsand.v1.RelayGrantRelease
+	21,  // 26: delino.ownsand.v1.AgentEnvelope.state_report_page:type_name -> delino.ownsand.v1.StateReportPage
+	64,  // 27: delino.ownsand.v1.Heartbeat.update_state:type_name -> delino.ownsand.v1.AgentUpdateState
+	14,  // 28: delino.ownsand.v1.Heartbeat.host_load:type_name -> delino.ownsand.v1.HostLoad
+	60,  // 29: delino.ownsand.v1.CapabilityReport.host_os:type_name -> delino.ownsand.v1.HostOs
+	61,  // 30: delino.ownsand.v1.CapabilityReport.arch:type_name -> delino.ownsand.v1.Arch
+	65,  // 31: delino.ownsand.v1.CapabilityReport.capabilities:type_name -> delino.ownsand.v1.DeviceCapabilities
+	14,  // 32: delino.ownsand.v1.CapabilityReport.host_load:type_name -> delino.ownsand.v1.HostLoad
+	66,  // 33: delino.ownsand.v1.SandboxStateEntry.state:type_name -> delino.ownsand.v1.SandboxState
+	67,  // 34: delino.ownsand.v1.SandboxStateEntry.end_reason:type_name -> delino.ownsand.v1.SandboxEndReason
+	62,  // 35: delino.ownsand.v1.SandboxStateEntry.idle_deadline:type_name -> google.protobuf.Timestamp
+	68,  // 36: delino.ownsand.v1.SandboxStateEntry.revision:type_name -> delino.ownsand.v1.SandboxRevision
+	69,  // 37: delino.ownsand.v1.SandboxStateEntry.restore_path:type_name -> delino.ownsand.v1.SandboxRestorePath
+	70,  // 38: delino.ownsand.v1.SnapshotStateEntry.state:type_name -> delino.ownsand.v1.SnapshotState
+	71,  // 39: delino.ownsand.v1.SnapshotStateEntry.guest_os:type_name -> delino.ownsand.v1.GuestOs
+	72,  // 40: delino.ownsand.v1.SnapshotStateEntry.resources:type_name -> delino.ownsand.v1.Resources
+	73,  // 41: delino.ownsand.v1.SnapshotStateEntry.network_mode:type_name -> delino.ownsand.v1.NetworkMode
+	18,  // 42: delino.ownsand.v1.StateReport.sandboxes:type_name -> delino.ownsand.v1.SandboxStateEntry
+	19,  // 43: delino.ownsand.v1.StateReport.snapshots:type_name -> delino.ownsand.v1.SnapshotStateEntry
+	74,  // 44: delino.ownsand.v1.StateReport.built_base_images:type_name -> delino.ownsand.v1.BaseImage
+	20,  // 45: delino.ownsand.v1.StateReportPage.report:type_name -> delino.ownsand.v1.StateReport
+	18,  // 46: delino.ownsand.v1.SandboxUpdate.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
+	25,  // 47: delino.ownsand.v1.StateReportAck.sandboxes:type_name -> delino.ownsand.v1.SandboxUpdateAck
+	68,  // 48: delino.ownsand.v1.SandboxUpdateAck.revision:type_name -> delino.ownsand.v1.SandboxRevision
+	24,  // 49: delino.ownsand.v1.StateAck.state_report:type_name -> delino.ownsand.v1.StateReportAck
+	25,  // 50: delino.ownsand.v1.StateAck.sandbox_update:type_name -> delino.ownsand.v1.SandboxUpdateAck
+	28,  // 51: delino.ownsand.v1.AgentCommand.create_sandbox:type_name -> delino.ownsand.v1.CreateSandboxCommand
+	29,  // 52: delino.ownsand.v1.AgentCommand.delete_sandbox:type_name -> delino.ownsand.v1.DeleteSandboxCommand
+	30,  // 53: delino.ownsand.v1.AgentCommand.pause_sandbox:type_name -> delino.ownsand.v1.PauseSandboxCommand
+	31,  // 54: delino.ownsand.v1.AgentCommand.resume_sandbox:type_name -> delino.ownsand.v1.ResumeSandboxCommand
+	33,  // 55: delino.ownsand.v1.AgentCommand.create_snapshot:type_name -> delino.ownsand.v1.CreateSnapshotCommand
+	35,  // 56: delino.ownsand.v1.AgentCommand.export_snapshot:type_name -> delino.ownsand.v1.ExportSnapshotCommand
+	36,  // 57: delino.ownsand.v1.AgentCommand.import_snapshot:type_name -> delino.ownsand.v1.ImportSnapshotCommand
+	38,  // 58: delino.ownsand.v1.AgentCommand.clean_up:type_name -> delino.ownsand.v1.CleanUpCommand
+	39,  // 59: delino.ownsand.v1.AgentCommand.update_agent:type_name -> delino.ownsand.v1.UpdateAgentCommand
+	37,  // 60: delino.ownsand.v1.AgentCommand.delete_snapshot:type_name -> delino.ownsand.v1.DeleteSnapshotCommand
+	40,  // 61: delino.ownsand.v1.AgentCommand.withdraw_agent_update:type_name -> delino.ownsand.v1.WithdrawAgentUpdateCommand
+	32,  // 62: delino.ownsand.v1.AgentCommand.fence_resume:type_name -> delino.ownsand.v1.FenceResumeCommand
+	74,  // 63: delino.ownsand.v1.CreateSandboxCommand.base_image:type_name -> delino.ownsand.v1.BaseImage
+	72,  // 64: delino.ownsand.v1.CreateSandboxCommand.resources:type_name -> delino.ownsand.v1.Resources
+	73,  // 65: delino.ownsand.v1.CreateSandboxCommand.network_mode:type_name -> delino.ownsand.v1.NetworkMode
+	71,  // 66: delino.ownsand.v1.CreateSandboxCommand.guest_os:type_name -> delino.ownsand.v1.GuestOs
+	63,  // 67: delino.ownsand.v1.CreateSandboxCommand.idle_ttl:type_name -> google.protobuf.Duration
+	63,  // 68: delino.ownsand.v1.CreateSandboxCommand.max_ttl:type_name -> google.protobuf.Duration
+	62,  // 69: delino.ownsand.v1.CreateSandboxCommand.create_time:type_name -> google.protobuf.Timestamp
+	62,  // 70: delino.ownsand.v1.CreateSandboxCommand.max_deadline:type_name -> google.protobuf.Timestamp
+	75,  // 71: delino.ownsand.v1.CreateSandboxCommand.limits:type_name -> delino.ownsand.v1.DeviceLimits
+	67,  // 72: delino.ownsand.v1.DeleteSandboxCommand.end_reason:type_name -> delino.ownsand.v1.SandboxEndReason
+	19,  // 73: delino.ownsand.v1.ImportSnapshotCommand.snapshot:type_name -> delino.ownsand.v1.SnapshotStateEntry
+	34,  // 74: delino.ownsand.v1.ImportSnapshotCommand.parts:type_name -> delino.ownsand.v1.SnapshotPart
+	18,  // 75: delino.ownsand.v1.CreateSandboxResult.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
+	18,  // 76: delino.ownsand.v1.SandboxCommandResult.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
+	19,  // 77: delino.ownsand.v1.CreateSnapshotResult.snapshot:type_name -> delino.ownsand.v1.SnapshotStateEntry
+	34,  // 78: delino.ownsand.v1.ExportSnapshotResult.parts:type_name -> delino.ownsand.v1.SnapshotPart
+	19,  // 79: delino.ownsand.v1.ImportSnapshotResult.snapshot:type_name -> delino.ownsand.v1.SnapshotStateEntry
+	18,  // 80: delino.ownsand.v1.FenceResumeResult.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
+	76,  // 81: delino.ownsand.v1.AgentCommandResult.error:type_name -> delino.ownsand.v1.ErrorDetail
+	41,  // 82: delino.ownsand.v1.AgentCommandResult.create_sandbox:type_name -> delino.ownsand.v1.CreateSandboxResult
+	42,  // 83: delino.ownsand.v1.AgentCommandResult.sandbox:type_name -> delino.ownsand.v1.SandboxCommandResult
+	43,  // 84: delino.ownsand.v1.AgentCommandResult.create_snapshot:type_name -> delino.ownsand.v1.CreateSnapshotResult
+	44,  // 85: delino.ownsand.v1.AgentCommandResult.export_snapshot:type_name -> delino.ownsand.v1.ExportSnapshotResult
+	45,  // 86: delino.ownsand.v1.AgentCommandResult.import_snapshot:type_name -> delino.ownsand.v1.ImportSnapshotResult
+	46,  // 87: delino.ownsand.v1.AgentCommandResult.fence_resume:type_name -> delino.ownsand.v1.FenceResumeResult
+	75,  // 88: delino.ownsand.v1.AgentConfiguration.limits:type_name -> delino.ownsand.v1.DeviceLimits
+	22,  // 89: delino.ownsand.v1.AgentConfiguration.state_report_paging:type_name -> delino.ownsand.v1.StateReportPaging
+	77,  // 90: delino.ownsand.v1.SignalingOffer.principal:type_name -> delino.ownsand.v1.Principal
+	62,  // 91: delino.ownsand.v1.SignalingOffer.expire_time:type_name -> google.protobuf.Timestamp
+	63,  // 92: delino.ownsand.v1.SignalingOffer.expires_in:type_name -> google.protobuf.Duration
+	76,  // 93: delino.ownsand.v1.SignalingAnswer.error:type_name -> delino.ownsand.v1.ErrorDetail
+	49,  // 94: delino.ownsand.v1.SignalingMessage.offer:type_name -> delino.ownsand.v1.SignalingOffer
+	50,  // 95: delino.ownsand.v1.SignalingMessage.answer:type_name -> delino.ownsand.v1.SignalingAnswer
+	0,   // 96: delino.ownsand.v1.SignedUrlRequest.operation:type_name -> delino.ownsand.v1.SignedUrlOperation
+	62,  // 97: delino.ownsand.v1.SignedPartUrl.expire_time:type_name -> google.protobuf.Timestamp
+	0,   // 98: delino.ownsand.v1.SignedUrlGrant.operation:type_name -> delino.ownsand.v1.SignedUrlOperation
+	55,  // 99: delino.ownsand.v1.SignedUrlGrant.part_urls:type_name -> delino.ownsand.v1.SignedPartUrl
+	76,  // 100: delino.ownsand.v1.SignedUrlGrant.error:type_name -> delino.ownsand.v1.ErrorDetail
+	78,  // 101: delino.ownsand.v1.RelayGrant.operation_kind:type_name -> delino.ownsand.v1.RelayOperationKind
+	77,  // 102: delino.ownsand.v1.RelayGrant.principal:type_name -> delino.ownsand.v1.Principal
+	62,  // 103: delino.ownsand.v1.RelayGrant.expire_time:type_name -> google.protobuf.Timestamp
+	62,  // 104: delino.ownsand.v1.RelayGrant.stream_deadline:type_name -> google.protobuf.Timestamp
+	63,  // 105: delino.ownsand.v1.RelayGrant.expires_in:type_name -> google.protobuf.Duration
+	63,  // 106: delino.ownsand.v1.RelayGrant.stream_deadline_in:type_name -> google.protobuf.Duration
+	79,  // 107: delino.ownsand.v1.RelayGrantAck.result:type_name -> delino.ownsand.v1.RelayGrantResult
+	1,   // 108: delino.ownsand.v1.AgentService.Enroll:input_type -> delino.ownsand.v1.EnrollRequest
+	3,   // 109: delino.ownsand.v1.AgentService.CreateChallenge:input_type -> delino.ownsand.v1.CreateChallengeRequest
+	5,   // 110: delino.ownsand.v1.AgentService.Authenticate:input_type -> delino.ownsand.v1.AuthenticateRequest
+	9,   // 111: delino.ownsand.v1.AgentService.ConfirmRemoval:input_type -> delino.ownsand.v1.ConfirmRemovalRequest
+	11,  // 112: delino.ownsand.v1.AgentService.Channel:input_type -> delino.ownsand.v1.ChannelRequest
+	2,   // 113: delino.ownsand.v1.AgentService.Enroll:output_type -> delino.ownsand.v1.EnrollResponse
+	4,   // 114: delino.ownsand.v1.AgentService.CreateChallenge:output_type -> delino.ownsand.v1.CreateChallengeResponse
+	8,   // 115: delino.ownsand.v1.AgentService.Authenticate:output_type -> delino.ownsand.v1.AuthenticateResponse
+	10,  // 116: delino.ownsand.v1.AgentService.ConfirmRemoval:output_type -> delino.ownsand.v1.ConfirmRemovalResponse
+	12,  // 117: delino.ownsand.v1.AgentService.Channel:output_type -> delino.ownsand.v1.ChannelResponse
+	113, // [113:118] is the sub-list for method output_type
+	108, // [108:113] is the sub-list for method input_type
+	108, // [108:108] is the sub-list for extension type_name
+	108, // [108:108] is the sub-list for extension extendee
+	0,   // [0:108] is the sub-list for field type_name
 }
 
 func init() { file_delino_ownsand_v1_agent_proto_init() }
@@ -4984,7 +4966,6 @@ func file_delino_ownsand_v1_agent_proto_init() {
 		(*AgentEnvelope_Heartbeat)(nil),
 		(*AgentEnvelope_HeartbeatAck)(nil),
 		(*AgentEnvelope_CapabilityReport)(nil),
-		(*AgentEnvelope_StateReport)(nil),
 		(*AgentEnvelope_SandboxUpdate)(nil),
 		(*AgentEnvelope_StateAck)(nil),
 		(*AgentEnvelope_Command)(nil),

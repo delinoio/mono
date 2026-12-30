@@ -125,6 +125,8 @@ message ChannelResponse {
 
 // One message of the agent channel. The agent channel carries no DataFrame.
 message AgentEnvelope {
+  reserved 4;
+  reserved "state_report";
   oneof message {
     // Agent to control plane.
     Heartbeat heartbeat = 1;
@@ -132,8 +134,6 @@ message AgentEnvelope {
     HeartbeatAck heartbeat_ack = 2;
     // Agent to control plane.
     CapabilityReport capability_report = 3;
-    // Agent to control plane.
-    StateReport state_report = 4;
     // Agent to control plane.
     SandboxUpdate sandbox_update = 5;
     // Control plane to agent.
@@ -160,7 +160,7 @@ message AgentEnvelope {
     RelayGrantAck relay_grant_ack = 16;
     // Agent to control plane.
     RelayGrantRelease relay_grant_release = 17;
-    // Agent to control plane, when the channel advertises paging.
+    // Agent to control plane. Every report uses pages.
     StateReportPage state_report_page = 18;
   }
 }
@@ -242,7 +242,8 @@ message StateReport {
   repeated BaseImage built_base_images = 5;
 }
 
-// One page of the initial state report. The first page carries the report
+// One page of a state report. Only the initial report can span multiple
+// pages. The first page carries the report
 // sequence, state epoch, sandboxes and built base images. Only snapshots
 // may appear in subsequent pages. Send the pages consecutively on one
 // channel. The control plane acknowledges the completed report once.
@@ -461,7 +462,7 @@ message AgentConfiguration {
   // For example `stun:ownsand-relay.api.delino.io:3478`.
   repeated string stun_urls = 1;
   DeviceLimits limits = 2;
-  // When present, this channel accepts a paged initial state report.
+  // Required page limits for the agent state reports.
   StateReportPaging state_report_paging = 3;
 }
 

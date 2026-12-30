@@ -28,36 +28,32 @@ const (
 type AuditAction int32
 
 const (
-	AuditAction_AUDIT_ACTION_UNSPECIFIED                            AuditAction = 0
-	AuditAction_AUDIT_ACTION_ORGANIZATION_CREATED                   AuditAction = 1
-	AuditAction_AUDIT_ACTION_ORGANIZATION_DELETED                   AuditAction = 2
-	AuditAction_AUDIT_ACTION_OWNERSHIP_TRANSFERRED                  AuditAction = 3
-	AuditAction_AUDIT_ACTION_INVITATION_CREATED                     AuditAction = 4
-	AuditAction_AUDIT_ACTION_INVITATION_REVOKED                     AuditAction = 5
-	AuditAction_AUDIT_ACTION_MEMBER_JOINED                          AuditAction = 6
-	AuditAction_AUDIT_ACTION_MEMBER_ROLE_CHANGED                    AuditAction = 7
-	AuditAction_AUDIT_ACTION_MEMBER_REMOVED                         AuditAction = 8
-	AuditAction_AUDIT_ACTION_OWNSAND_LINK_SET                       AuditAction = 9
-	AuditAction_AUDIT_ACTION_OWNSAND_LINK_REMOVED                   AuditAction = 10
-	AuditAction_AUDIT_ACTION_GITHUB_INSTALLATION_LINKED             AuditAction = 11
-	AuditAction_AUDIT_ACTION_GITHUB_INSTALLATION_UPDATED            AuditAction = 12
-	AuditAction_AUDIT_ACTION_GITHUB_INSTALLATION_UNLINKED           AuditAction = 13
-	AuditAction_AUDIT_ACTION_AGENT_INTEGRATION_CREATED              AuditAction = 14
-	AuditAction_AUDIT_ACTION_AGENT_INTEGRATION_UPDATED              AuditAction = 15
-	AuditAction_AUDIT_ACTION_AGENT_INTEGRATION_CREDENTIALS_REPLACED AuditAction = 16
-	AuditAction_AUDIT_ACTION_AGENT_INTEGRATION_DELETED              AuditAction = 17
-	AuditAction_AUDIT_ACTION_RUNNER_PROFILE_CREATED                 AuditAction = 18
-	AuditAction_AUDIT_ACTION_RUNNER_PROFILE_UPDATED                 AuditAction = 19
-	AuditAction_AUDIT_ACTION_RUNNER_PROFILE_DELETED                 AuditAction = 20
-	AuditAction_AUDIT_ACTION_REQUEST_CANCELED                       AuditAction = 21
-	AuditAction_AUDIT_ACTION_RUNNER_DELETED                         AuditAction = 22
-	AuditAction_AUDIT_ACTION_ORGANIZATION_SETTINGS_CHANGED          AuditAction = 23
-	AuditAction_AUDIT_ACTION_API_KEY_CREATED                        AuditAction = 24
-	AuditAction_AUDIT_ACTION_API_KEY_REVOKED                        AuditAction = 25
-	AuditAction_AUDIT_ACTION_DEV_SESSION_CREATED                    AuditAction = 26
-	AuditAction_AUDIT_ACTION_DEV_SESSION_DELETED                    AuditAction = 27
-	AuditAction_AUDIT_ACTION_DEV_SESSION_PAUSED                     AuditAction = 28
-	AuditAction_AUDIT_ACTION_DEV_SESSION_RESUMED                    AuditAction = 29
+	AuditAction_AUDIT_ACTION_UNSPECIFIED                   AuditAction = 0
+	AuditAction_AUDIT_ACTION_ORGANIZATION_CREATED          AuditAction = 1
+	AuditAction_AUDIT_ACTION_ORGANIZATION_DELETED          AuditAction = 2
+	AuditAction_AUDIT_ACTION_OWNERSHIP_TRANSFERRED         AuditAction = 3
+	AuditAction_AUDIT_ACTION_INVITATION_CREATED            AuditAction = 4
+	AuditAction_AUDIT_ACTION_INVITATION_REVOKED            AuditAction = 5
+	AuditAction_AUDIT_ACTION_MEMBER_JOINED                 AuditAction = 6
+	AuditAction_AUDIT_ACTION_MEMBER_ROLE_CHANGED           AuditAction = 7
+	AuditAction_AUDIT_ACTION_MEMBER_REMOVED                AuditAction = 8
+	AuditAction_AUDIT_ACTION_OWNSAND_LINK_SET              AuditAction = 9
+	AuditAction_AUDIT_ACTION_OWNSAND_LINK_REMOVED          AuditAction = 10
+	AuditAction_AUDIT_ACTION_GITHUB_INSTALLATION_LINKED    AuditAction = 11
+	AuditAction_AUDIT_ACTION_GITHUB_INSTALLATION_UPDATED   AuditAction = 12
+	AuditAction_AUDIT_ACTION_GITHUB_INSTALLATION_UNLINKED  AuditAction = 13
+	AuditAction_AUDIT_ACTION_RUNNER_PROFILE_CREATED        AuditAction = 18
+	AuditAction_AUDIT_ACTION_RUNNER_PROFILE_UPDATED        AuditAction = 19
+	AuditAction_AUDIT_ACTION_RUNNER_PROFILE_DELETED        AuditAction = 20
+	AuditAction_AUDIT_ACTION_REQUEST_CANCELED              AuditAction = 21
+	AuditAction_AUDIT_ACTION_RUNNER_DELETED                AuditAction = 22
+	AuditAction_AUDIT_ACTION_ORGANIZATION_SETTINGS_CHANGED AuditAction = 23
+	AuditAction_AUDIT_ACTION_API_KEY_CREATED               AuditAction = 24
+	AuditAction_AUDIT_ACTION_API_KEY_REVOKED               AuditAction = 25
+	AuditAction_AUDIT_ACTION_DEV_SESSION_CREATED           AuditAction = 26
+	AuditAction_AUDIT_ACTION_DEV_SESSION_DELETED           AuditAction = 27
+	AuditAction_AUDIT_ACTION_DEV_SESSION_PAUSED            AuditAction = 28
+	AuditAction_AUDIT_ACTION_DEV_SESSION_RESUMED           AuditAction = 29
 )
 
 // Enum value maps for AuditAction.
@@ -77,10 +73,6 @@ var (
 		11: "AUDIT_ACTION_GITHUB_INSTALLATION_LINKED",
 		12: "AUDIT_ACTION_GITHUB_INSTALLATION_UPDATED",
 		13: "AUDIT_ACTION_GITHUB_INSTALLATION_UNLINKED",
-		14: "AUDIT_ACTION_AGENT_INTEGRATION_CREATED",
-		15: "AUDIT_ACTION_AGENT_INTEGRATION_UPDATED",
-		16: "AUDIT_ACTION_AGENT_INTEGRATION_CREDENTIALS_REPLACED",
-		17: "AUDIT_ACTION_AGENT_INTEGRATION_DELETED",
 		18: "AUDIT_ACTION_RUNNER_PROFILE_CREATED",
 		19: "AUDIT_ACTION_RUNNER_PROFILE_UPDATED",
 		20: "AUDIT_ACTION_RUNNER_PROFILE_DELETED",
@@ -95,36 +87,32 @@ var (
 		29: "AUDIT_ACTION_DEV_SESSION_RESUMED",
 	}
 	AuditAction_value = map[string]int32{
-		"AUDIT_ACTION_UNSPECIFIED":                            0,
-		"AUDIT_ACTION_ORGANIZATION_CREATED":                   1,
-		"AUDIT_ACTION_ORGANIZATION_DELETED":                   2,
-		"AUDIT_ACTION_OWNERSHIP_TRANSFERRED":                  3,
-		"AUDIT_ACTION_INVITATION_CREATED":                     4,
-		"AUDIT_ACTION_INVITATION_REVOKED":                     5,
-		"AUDIT_ACTION_MEMBER_JOINED":                          6,
-		"AUDIT_ACTION_MEMBER_ROLE_CHANGED":                    7,
-		"AUDIT_ACTION_MEMBER_REMOVED":                         8,
-		"AUDIT_ACTION_OWNSAND_LINK_SET":                       9,
-		"AUDIT_ACTION_OWNSAND_LINK_REMOVED":                   10,
-		"AUDIT_ACTION_GITHUB_INSTALLATION_LINKED":             11,
-		"AUDIT_ACTION_GITHUB_INSTALLATION_UPDATED":            12,
-		"AUDIT_ACTION_GITHUB_INSTALLATION_UNLINKED":           13,
-		"AUDIT_ACTION_AGENT_INTEGRATION_CREATED":              14,
-		"AUDIT_ACTION_AGENT_INTEGRATION_UPDATED":              15,
-		"AUDIT_ACTION_AGENT_INTEGRATION_CREDENTIALS_REPLACED": 16,
-		"AUDIT_ACTION_AGENT_INTEGRATION_DELETED":              17,
-		"AUDIT_ACTION_RUNNER_PROFILE_CREATED":                 18,
-		"AUDIT_ACTION_RUNNER_PROFILE_UPDATED":                 19,
-		"AUDIT_ACTION_RUNNER_PROFILE_DELETED":                 20,
-		"AUDIT_ACTION_REQUEST_CANCELED":                       21,
-		"AUDIT_ACTION_RUNNER_DELETED":                         22,
-		"AUDIT_ACTION_ORGANIZATION_SETTINGS_CHANGED":          23,
-		"AUDIT_ACTION_API_KEY_CREATED":                        24,
-		"AUDIT_ACTION_API_KEY_REVOKED":                        25,
-		"AUDIT_ACTION_DEV_SESSION_CREATED":                    26,
-		"AUDIT_ACTION_DEV_SESSION_DELETED":                    27,
-		"AUDIT_ACTION_DEV_SESSION_PAUSED":                     28,
-		"AUDIT_ACTION_DEV_SESSION_RESUMED":                    29,
+		"AUDIT_ACTION_UNSPECIFIED":                   0,
+		"AUDIT_ACTION_ORGANIZATION_CREATED":          1,
+		"AUDIT_ACTION_ORGANIZATION_DELETED":          2,
+		"AUDIT_ACTION_OWNERSHIP_TRANSFERRED":         3,
+		"AUDIT_ACTION_INVITATION_CREATED":            4,
+		"AUDIT_ACTION_INVITATION_REVOKED":            5,
+		"AUDIT_ACTION_MEMBER_JOINED":                 6,
+		"AUDIT_ACTION_MEMBER_ROLE_CHANGED":           7,
+		"AUDIT_ACTION_MEMBER_REMOVED":                8,
+		"AUDIT_ACTION_OWNSAND_LINK_SET":              9,
+		"AUDIT_ACTION_OWNSAND_LINK_REMOVED":          10,
+		"AUDIT_ACTION_GITHUB_INSTALLATION_LINKED":    11,
+		"AUDIT_ACTION_GITHUB_INSTALLATION_UPDATED":   12,
+		"AUDIT_ACTION_GITHUB_INSTALLATION_UNLINKED":  13,
+		"AUDIT_ACTION_RUNNER_PROFILE_CREATED":        18,
+		"AUDIT_ACTION_RUNNER_PROFILE_UPDATED":        19,
+		"AUDIT_ACTION_RUNNER_PROFILE_DELETED":        20,
+		"AUDIT_ACTION_REQUEST_CANCELED":              21,
+		"AUDIT_ACTION_RUNNER_DELETED":                22,
+		"AUDIT_ACTION_ORGANIZATION_SETTINGS_CHANGED": 23,
+		"AUDIT_ACTION_API_KEY_CREATED":               24,
+		"AUDIT_ACTION_API_KEY_REVOKED":               25,
+		"AUDIT_ACTION_DEV_SESSION_CREATED":           26,
+		"AUDIT_ACTION_DEV_SESSION_DELETED":           27,
+		"AUDIT_ACTION_DEV_SESSION_PAUSED":            28,
+		"AUDIT_ACTION_DEV_SESSION_RESUMED":           29,
 	}
 )
 
@@ -165,7 +153,6 @@ const (
 	AuditTargetKind_AUDIT_TARGET_KIND_INVITATION          AuditTargetKind = 3
 	AuditTargetKind_AUDIT_TARGET_KIND_OWNSAND_LINK        AuditTargetKind = 4
 	AuditTargetKind_AUDIT_TARGET_KIND_GITHUB_INSTALLATION AuditTargetKind = 5
-	AuditTargetKind_AUDIT_TARGET_KIND_AGENT_INTEGRATION   AuditTargetKind = 6
 	AuditTargetKind_AUDIT_TARGET_KIND_RUNNER_PROFILE      AuditTargetKind = 7
 	AuditTargetKind_AUDIT_TARGET_KIND_REQUEST             AuditTargetKind = 8
 	AuditTargetKind_AUDIT_TARGET_KIND_RUNNER              AuditTargetKind = 9
@@ -182,7 +169,6 @@ var (
 		3:  "AUDIT_TARGET_KIND_INVITATION",
 		4:  "AUDIT_TARGET_KIND_OWNSAND_LINK",
 		5:  "AUDIT_TARGET_KIND_GITHUB_INSTALLATION",
-		6:  "AUDIT_TARGET_KIND_AGENT_INTEGRATION",
 		7:  "AUDIT_TARGET_KIND_RUNNER_PROFILE",
 		8:  "AUDIT_TARGET_KIND_REQUEST",
 		9:  "AUDIT_TARGET_KIND_RUNNER",
@@ -196,7 +182,6 @@ var (
 		"AUDIT_TARGET_KIND_INVITATION":          3,
 		"AUDIT_TARGET_KIND_OWNSAND_LINK":        4,
 		"AUDIT_TARGET_KIND_GITHUB_INSTALLATION": 5,
-		"AUDIT_TARGET_KIND_AGENT_INTEGRATION":   6,
 		"AUDIT_TARGET_KIND_RUNNER_PROFILE":      7,
 		"AUDIT_TARGET_KIND_REQUEST":             8,
 		"AUDIT_TARGET_KIND_RUNNER":              9,
@@ -498,7 +483,7 @@ const file_delino_sandrun_v1_audit_proto_rawDesc = "" +
 	"page_token\x18\x03 \x01(\tR\tpageToken\"x\n" +
 	"\x17ListAuditEventsResponse\x125\n" +
 	"\x06events\x18\x01 \x03(\v2\x1d.delino.sandrun.v1.AuditEventR\x06events\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken*\xad\t\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken*\xa3\t\n" +
 	"\vAuditAction\x12\x1c\n" +
 	"\x18AUDIT_ACTION_UNSPECIFIED\x10\x00\x12%\n" +
 	"!AUDIT_ACTION_ORGANIZATION_CREATED\x10\x01\x12%\n" +
@@ -514,11 +499,7 @@ const file_delino_sandrun_v1_audit_proto_rawDesc = "" +
 	"\x12+\n" +
 	"'AUDIT_ACTION_GITHUB_INSTALLATION_LINKED\x10\v\x12,\n" +
 	"(AUDIT_ACTION_GITHUB_INSTALLATION_UPDATED\x10\f\x12-\n" +
-	")AUDIT_ACTION_GITHUB_INSTALLATION_UNLINKED\x10\r\x12*\n" +
-	"&AUDIT_ACTION_AGENT_INTEGRATION_CREATED\x10\x0e\x12*\n" +
-	"&AUDIT_ACTION_AGENT_INTEGRATION_UPDATED\x10\x0f\x127\n" +
-	"3AUDIT_ACTION_AGENT_INTEGRATION_CREDENTIALS_REPLACED\x10\x10\x12*\n" +
-	"&AUDIT_ACTION_AGENT_INTEGRATION_DELETED\x10\x11\x12'\n" +
+	")AUDIT_ACTION_GITHUB_INSTALLATION_UNLINKED\x10\r\x12'\n" +
 	"#AUDIT_ACTION_RUNNER_PROFILE_CREATED\x10\x12\x12'\n" +
 	"#AUDIT_ACTION_RUNNER_PROFILE_UPDATED\x10\x13\x12'\n" +
 	"#AUDIT_ACTION_RUNNER_PROFILE_DELETED\x10\x14\x12!\n" +
@@ -530,21 +511,20 @@ const file_delino_sandrun_v1_audit_proto_rawDesc = "" +
 	" AUDIT_ACTION_DEV_SESSION_CREATED\x10\x1a\x12$\n" +
 	" AUDIT_ACTION_DEV_SESSION_DELETED\x10\x1b\x12#\n" +
 	"\x1fAUDIT_ACTION_DEV_SESSION_PAUSED\x10\x1c\x12$\n" +
-	" AUDIT_ACTION_DEV_SESSION_RESUMED\x10\x1d*\xb9\x03\n" +
+	" AUDIT_ACTION_DEV_SESSION_RESUMED\x10\x1d\"\x04\b\x0e\x10\x11*&AUDIT_ACTION_AGENT_INTEGRATION_CREATED*&AUDIT_ACTION_AGENT_INTEGRATION_UPDATED*3AUDIT_ACTION_AGENT_INTEGRATION_CREDENTIALS_REPLACED*&AUDIT_ACTION_AGENT_INTEGRATION_DELETED*\xbb\x03\n" +
 	"\x0fAuditTargetKind\x12!\n" +
 	"\x1dAUDIT_TARGET_KIND_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eAUDIT_TARGET_KIND_ORGANIZATION\x10\x01\x12 \n" +
 	"\x1cAUDIT_TARGET_KIND_MEMBERSHIP\x10\x02\x12 \n" +
 	"\x1cAUDIT_TARGET_KIND_INVITATION\x10\x03\x12\"\n" +
 	"\x1eAUDIT_TARGET_KIND_OWNSAND_LINK\x10\x04\x12)\n" +
-	"%AUDIT_TARGET_KIND_GITHUB_INSTALLATION\x10\x05\x12'\n" +
-	"#AUDIT_TARGET_KIND_AGENT_INTEGRATION\x10\x06\x12$\n" +
+	"%AUDIT_TARGET_KIND_GITHUB_INSTALLATION\x10\x05\x12$\n" +
 	" AUDIT_TARGET_KIND_RUNNER_PROFILE\x10\a\x12\x1d\n" +
 	"\x19AUDIT_TARGET_KIND_REQUEST\x10\b\x12\x1c\n" +
 	"\x18AUDIT_TARGET_KIND_RUNNER\x10\t\x12\x1d\n" +
 	"\x19AUDIT_TARGET_KIND_API_KEY\x10\n" +
 	"\x12!\n" +
-	"\x1dAUDIT_TARGET_KIND_DEV_SESSION\x10\v2x\n" +
+	"\x1dAUDIT_TARGET_KIND_DEV_SESSION\x10\v\"\x04\b\x06\x10\x06*#AUDIT_TARGET_KIND_AGENT_INTEGRATION2x\n" +
 	"\fAuditService\x12h\n" +
 	"\x0fListAuditEvents\x12).delino.sandrun.v1.ListAuditEventsRequest\x1a*.delino.sandrun.v1.ListAuditEventsResponseB=Z;github.com/delinoio/mono/protos/delino/sandrun/v1;sandrunv1b\x06proto3"
 

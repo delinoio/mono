@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -23,6 +25,16 @@ func TestStateReportAssembly(t *testing.T) {
 
 	const epoch = "019ae714-8010-7000-8000-000000000001"
 	start := &ownsandv1.StateReport{StateEpoch: epoch, ReportSequence: 7}
+	// A sender that uses the removed field leaves the oneof empty.
+	body, err := proto.Marshal(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire := protowire.AppendBytes(protowire.AppendTag(nil, 4, protowire.BytesType), body)
+	unpaged := &ownsandv1.AgentEnvelope{}
+	if err := proto.Unmarshal(wire, unpaged); err != nil {
+		t.Fatal(err)
+	}
 	continuation := &ownsandv1.StateReport{Snapshots: []*ownsandv1.SnapshotStateEntry{{SnapshotId: epoch}}}
 	for _, tc := range []struct {
 		name       string
@@ -37,13 +49,9 @@ func TestStateReportAssembly(t *testing.T) {
 		{name: "interleaved heartbeat", first: reportPageEnvelope(0, false, start), last: &ownsandv1.AgentEnvelope{
 			Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{Sequence: 1}},
 		}, code: connect.CodeInvalidArgument},
-		{name: "interleaved legacy report", first: reportPageEnvelope(0, false, start), last: &ownsandv1.AgentEnvelope{
-			Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: start},
-		}, code: connect.CodeInvalidArgument},
+		{name: "interleaved legacy report", first: reportPageEnvelope(0, false, start), last: unpaged, code: connect.CodeInvalidArgument},
 		{name: "missing start on replacement channel", last: reportPageEnvelope(1, true, continuation), code: connect.CodeInvalidArgument},
-		{name: "unpaged report", last: &ownsandv1.AgentEnvelope{
-			Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: start},
-		}, code: connect.CodeInvalidArgument},
+		{name: "unpaged report", last: unpaged, code: connect.CodeInvalidArgument},
 		{name: "already reconciled", reconciled: true, last: reportPageEnvelope(0, false, start), code: connect.CodeInvalidArgument},
 		{name: "too many snapshots", last: reportPageEnvelope(0, true, &ownsandv1.StateReport{
 			StateEpoch: epoch, Snapshots: make([]*ownsandv1.SnapshotStateEntry, maxStateReportSnapshots+1),

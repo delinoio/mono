@@ -17,10 +17,6 @@ const knownActions = [
   AuditAction.GITHUB_INSTALLATION_LINKED,
   AuditAction.GITHUB_INSTALLATION_UPDATED,
   AuditAction.GITHUB_INSTALLATION_UNLINKED,
-  AuditAction.AGENT_INTEGRATION_CREATED,
-  AuditAction.AGENT_INTEGRATION_UPDATED,
-  AuditAction.AGENT_INTEGRATION_CREDENTIALS_REPLACED,
-  AuditAction.AGENT_INTEGRATION_DELETED,
   AuditAction.RUNNER_PROFILE_CREATED,
   AuditAction.RUNNER_PROFILE_UPDATED,
   AuditAction.RUNNER_PROFILE_DELETED,
@@ -39,8 +35,11 @@ describe("audit action labels", () => {
   test("maps every known action to a distinct catalog key", () => {
     const keys = knownActions.map(auditActionMessageKey);
 
-    expect(keys).toHaveLength(29);
-    expect(new Set(keys).size).toBe(29);
+    expect(keys).toHaveLength(
+      Object.keys(AuditAction).filter((k) => Number(k) > 0).length,
+    );
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(auditActionMessageKey(14 as AuditAction)).toBe("enum.unknown");
     expect(auditActionMessageKey(AuditAction.REQUEST_CANCELED)).toBe(
       "enum.auditAction.requestCanceled",
     );
