@@ -1653,6 +1653,38 @@ describe("usage", () => {
 });
 
 describe("organizations", () => {
+  test("shows organization IDs for linked organizations with duplicate names", async () => {
+    const api = createFakeApi();
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    const organization = account.linked[0]!;
+    account.linked = [
+      organization,
+      {
+        ...organization,
+        organizationId: "org-2",
+        status: { ...organization.status!, organizationId: "org-2" },
+      },
+    ];
+
+    await renderAccount(VIEWER, { api });
+    await openTab("Organizations");
+    const list = await screen.findByRole("list", {
+      name: "Linked organizations",
+    });
+    const rows = within(list).getAllByRole("listitem");
+
+    expect(rows).toHaveLength(2);
+    for (const [index, id] of ["org-1", "org-2"].entries()) {
+      expect(within(rows[index]!).getByText("Acme sandboxes")).toBeTruthy();
+      expect(within(rows[index]!).getByText(id)).toBeTruthy();
+      expect(
+        within(rows[index]!)
+          .getByRole("link", { name: /Open in OwnSand/ })
+          .getAttribute("href"),
+      ).toContain(`/orgs/${id}/ownsand/settings`);
+    }
+  });
+
   test.each([
     { change: "unlinked", remainsLinked: false },
     { change: "reactivated", remainsLinked: true },
