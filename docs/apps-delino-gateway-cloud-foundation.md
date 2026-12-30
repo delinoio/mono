@@ -44,6 +44,8 @@ On entry, [delino-auth](packages-delino-auth-foundation.md) starts Logto sign-in
 
 The console follows the [localization contract](repository-localization-contract.md#react-apps). One language state holds the catalogs of this app in `i18n/` and the [catalogs of the self-hosted console](apps-delino-gateway-contract.md#localization), so one menu translates the complete page. The keys of this app start with `cloud.`. In `./embed`, Console provides the language menu; in the standalone fixture, the menu is in the top bar and on the sign-in screen.
 
+Model retirement dates include the calendar year wherever they appear so deadlines in different years remain distinguishable.
+
 In `./embed`, a translation that fails to load keeps the workspace, the unsent input and the current language. A notice above the workspace names the language that could not be loaded and offers **Retry**. The failure never ends the session.
 
 ## Storage

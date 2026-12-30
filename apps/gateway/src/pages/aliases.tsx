@@ -6,7 +6,7 @@ import {
   formatCompactTokens,
   formatPerMillionUSD,
 } from "../format";
-import { attemptOrder } from "../alias-route-order";
+import { attemptOrder, candidateWeight } from "../alias-route-order";
 import { canOperate, execute, friendly, type Values } from "../operations";
 import { plural, t } from "../i18n";
 import { ResultContent } from "../result";
@@ -262,9 +262,10 @@ export function AliasesPage({
                         aria-label={t("aliases.routesFor", { name })}
                       >
                         {attemptOrder(routes).map((route, idx) => {
+                          const candidate = candidateWeight(route, routes);
                           const weight =
-                            typeof route.Weight === "number" && route.Weight > 0
-                              ? t("aliases.weight", { weight: route.Weight })
+                            candidate !== null
+                              ? t("aliases.weight", { weight: candidate })
                               : idx === 0
                                 ? t("common.n1Primary")
                                 : t("aliases.fallback", { number: idx + 1 });
@@ -310,7 +311,7 @@ export function AliasesPage({
                               <div className="route-step-box">
                                 <Badge
                                   tone={
-                                    idx === 0
+                                    candidate === null && idx === 0
                                       ? BadgeTone.Accent
                                       : BadgeTone.Neutral
                                   }

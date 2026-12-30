@@ -5,7 +5,7 @@ import {
   asRecord,
   BadgeTone,
   dateTimeInputValue,
-  formatDateShort,
+  formatDateShortWithYear,
   formatDateTime,
   formatNumber,
   formatPerMillionUSD,
@@ -477,7 +477,7 @@ export function ModelsPage({
                                     {retires && (
                                       <Badge tone={BadgeTone.Warning}>
                                         {t("models.retires", {
-                                          retiresAt: formatDateShort(
+                                          retiresAt: formatDateShortWithYear(
                                             row.RetiresAt,
                                           ),
                                         })}
@@ -634,7 +634,9 @@ export function ModelsPage({
                           </span>
                           <Badge tone={BadgeTone.Warning}>
                             {t("models.retires", {
-                              retiresAt: formatDateShort(model.RetiresAt),
+                              retiresAt: formatDateShortWithYear(
+                                model.RetiresAt,
+                              ),
                             })}
                           </Badge>
                         </div>

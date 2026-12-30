@@ -670,10 +670,12 @@ test("targets the member and product independently of organization role", async 
     },
   });
   const sandflowTrigger = await screen.findByRole("combobox", {
-    name: "SandFlow",
+    name: "user, SandFlow",
   });
   fireEvent.click(sandflowTrigger);
-  const listbox = await screen.findByRole("listbox", { name: "SandFlow" });
+  const listbox = await screen.findByRole("listbox", {
+    name: "user, SandFlow",
+  });
   fireEvent.click(
     within(listbox).getByRole("option", { name: messages.admin }),
   );
@@ -1179,13 +1181,15 @@ test("renders stacked member permission cards instead of a matrix table at <= 76
   });
 
   const ownSandSelect = await screen.findByRole("combobox", {
-    name: "OwnSand",
+    name: "bob, OwnSand",
   });
   expect(screen.queryByRole("table")).toBeNull();
   expect(screen.getByText(messages.roleOwnerDetail)).toBeTruthy();
 
   fireEvent.click(ownSandSelect);
-  const listbox = await screen.findByRole("listbox", { name: "OwnSand" });
+  const listbox = await screen.findByRole("listbox", {
+    name: "bob, OwnSand",
+  });
   fireEvent.click(
     within(listbox).getByRole("option", { name: messages.admin }),
   );
