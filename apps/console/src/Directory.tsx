@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createClient } from "@connectrpc/connect";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import {
   OrganizationKind,
@@ -402,6 +402,11 @@ export function Directory({
   // Standalone focused invitation acceptance flow (never reveals org name before acceptance).
   if (invitation) {
     const viewerUserId = personal.data?.membership?.userId;
+    // Accounts also uses FailedPrecondition when account deletion is in progress.
+    const needsEmailVerification =
+      change.error instanceof ConnectError &&
+      change.error.code === Code.FailedPrecondition &&
+      change.error.rawMessage === "verify your email before joining";
     return (
       <>
         <ToastRegion aria-label={t("notifications")} />
@@ -448,7 +453,11 @@ export function Directory({
                   role="alert"
                   className="console-invite-alert"
                 >
-                  {t("failed")}
+                  {t(
+                    needsEmailVerification
+                      ? "inviteVerifyPrimaryEmail"
+                      : "failed",
+                  )}
                 </Banner>
               ) : null}
               <Button

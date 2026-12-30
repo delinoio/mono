@@ -128,6 +128,7 @@
   "inviteDescription": "You have been invited to join an organization on Delino Console. Accept the invitation below to join it.",
   "signedInAs": "Signed in as",
   "inviteConsent": "If you accept, your account becomes a member of the organization. You can leave team organizations at any time from Settings.",
+  "inviteVerifyPrimaryEmail": "Verify your primary email address, then try accepting the invitation again.",
   "signInTitle": "Sign in to Delino Console",
   "signInSubtitle": "Access your organizations, OwnSand, SandRun, SandCrew, SandFlow, and Gateway Cloud in one place.",
   "sessionEnded": "Your session ended. Please sign in again to continue.",
