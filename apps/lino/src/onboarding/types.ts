@@ -86,8 +86,6 @@ export type SetupState = {
   step: SetupStep;
   busy: boolean;
   organizations: Choice[];
-  billingAccounts: Choice[];
-  billingLinked: boolean;
   organizationId: string;
   runnerOrganizationId: string;
   device?: DeviceStatus;
@@ -100,8 +98,6 @@ export const initialState: SetupState = {
   step: "idle",
   busy: false,
   organizations: [],
-  billingAccounts: [],
-  billingLinked: false,
   organizationId: "",
   runnerOrganizationId: "",
 };

@@ -180,8 +180,7 @@ var billingControlTargets = map[string]billingControlTarget{
 // billingControl serves the billing control endpoint of the TypeScript SDK
 // end-to-end test on loopback. `POST /billing/<status>` sets the status of
 // the suite's billing account in the fake Delino Accounts and applies it at
-// once with a repeated link of the user, as linkBilling does; the API key
-// of the TypeScript test cannot link. It answers 200 when the control plane
+// once with a status refresh. It answers 200 when the control plane
 // applied the billing phase of the status.
 func (s *stack) billingControl() *httptest.Server {
 	s.t.Helper()
@@ -202,9 +201,9 @@ func (s *stack) billingControl() *httptest.Server {
 			blockedSince = time.Now().Add(-target.blockedFor)
 		}
 		s.accounts.SetAccountStatus(s.billingAccountID, target.status, blockedSince)
-		resp, err := billingSvc.LinkBillingAccount(r.Context(), connect.NewRequest(&ownsandv1.LinkBillingAccountRequest{OrganizationId: s.orgID, BillingAccountId: s.billingAccountID}))
+		resp, err := billingSvc.GetBillingStatus(r.Context(), connect.NewRequest(&ownsandv1.GetBillingStatusRequest{OrganizationId: s.orgID}))
 		if err != nil {
-			http.Error(w, "LinkBillingAccount: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "GetBillingStatus: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		if got := resp.Msg.GetBilling().GetPhase(); got != target.phase {

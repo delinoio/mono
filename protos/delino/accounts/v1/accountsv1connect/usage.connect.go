@@ -118,6 +118,7 @@ type UsageServiceClient interface {
 	// no entry. Set after_sequence to 0 to start a paginated traversal of the
 	// service's current links.
 	ListBillingStatusChanges(context.Context, *connect.Request[v1.ListBillingStatusChangesRequest]) (*connect.Response[v1.ListBillingStatusChangesResponse], error)
+	// Only legacy OwnSand organizations outside the directory support this RPC.
 	// Link an organization of the service to a billing account on behalf of a
 	// user. The user must be the owner or an admin of the billing account
 	// (`permission_denied` otherwise); the calling service checks its own
@@ -136,6 +137,7 @@ type UsageServiceClient interface {
 	// suspended notice. An unchanged status keeps its sequence and queues no
 	// notice.
 	LinkOrganization(context.Context, *connect.Request[v1.LinkOrganizationRequest]) (*connect.Response[v1.LinkOrganizationResponse], error)
+	// Only legacy OwnSand organizations outside the directory support this RPC.
 	// Remove the link of an organization. Idempotent: an organization without
 	// a link succeeds and changes nothing. Usage of earlier windows stays
 	// attributed to the former billing account.
@@ -295,6 +297,7 @@ type UsageServiceHandler interface {
 	// no entry. Set after_sequence to 0 to start a paginated traversal of the
 	// service's current links.
 	ListBillingStatusChanges(context.Context, *connect.Request[v1.ListBillingStatusChangesRequest]) (*connect.Response[v1.ListBillingStatusChangesResponse], error)
+	// Only legacy OwnSand organizations outside the directory support this RPC.
 	// Link an organization of the service to a billing account on behalf of a
 	// user. The user must be the owner or an admin of the billing account
 	// (`permission_denied` otherwise); the calling service checks its own
@@ -313,6 +316,7 @@ type UsageServiceHandler interface {
 	// suspended notice. An unchanged status keeps its sequence and queues no
 	// notice.
 	LinkOrganization(context.Context, *connect.Request[v1.LinkOrganizationRequest]) (*connect.Response[v1.LinkOrganizationResponse], error)
+	// Only legacy OwnSand organizations outside the directory support this RPC.
 	// Remove the link of an organization. Idempotent: an organization without
 	// a link succeeds and changes nothing. Usage of earlier windows stays
 	// attributed to the former billing account.
@@ -421,6 +425,9 @@ func (UnimplementedUsageServiceHandler) GetOrganizationBilling(context.Context, 
 
 // BillingUsageServiceClient is a client for the delino.accounts.v1.BillingUsageService service.
 type BillingUsageServiceClient interface {
+	// Link OwnSand, SandRun, SandFlow and Gateway Cloud together or remove
+	// their links to this account. Account managers can unlink. Linking also
+	// requires ownership of the directory organization.
 	SetProductBilling(context.Context, *connect.Request[v1.SetProductBillingRequest]) (*connect.Response[v1.SetProductBillingResponse], error)
 	// List the organizations that are linked to the billing account now,
 	// ordered by link time.
@@ -487,6 +494,9 @@ func (c *billingUsageServiceClient) ListUsageSummary(ctx context.Context, req *c
 // BillingUsageServiceHandler is an implementation of the delino.accounts.v1.BillingUsageService
 // service.
 type BillingUsageServiceHandler interface {
+	// Link OwnSand, SandRun, SandFlow and Gateway Cloud together or remove
+	// their links to this account. Account managers can unlink. Linking also
+	// requires ownership of the directory organization.
 	SetProductBilling(context.Context, *connect.Request[v1.SetProductBillingRequest]) (*connect.Response[v1.SetProductBillingResponse], error)
 	// List the organizations that are linked to the billing account now,
 	// ordered by link time.

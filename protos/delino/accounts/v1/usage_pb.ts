@@ -300,7 +300,7 @@ export type LinkedOrganization = Message<"delino.accounts.v1.LinkedOrganization"
   status?: OrganizationBillingStatus | undefined;
 
   /**
-   * Directory slug for shared product links, empty for OwnSand.
+   * Directory slug for shared product links. Empty for legacy organizations.
    *
    * @generated from field: string organization_slug = 6;
    */
@@ -1225,6 +1225,7 @@ export const UsageService: GenService<{
     output: typeof ListBillingStatusChangesResponseSchema;
   },
   /**
+   * Only legacy OwnSand organizations outside the directory support this RPC.
    * Link an organization of the service to a billing account on behalf of a
    * user. The user must be the owner or an admin of the billing account
    * (`permission_denied` otherwise); the calling service checks its own
@@ -1251,6 +1252,7 @@ export const UsageService: GenService<{
     output: typeof LinkOrganizationResponseSchema;
   },
   /**
+   * Only legacy OwnSand organizations outside the directory support this RPC.
    * Remove the link of an organization. Idempotent: an organization without
    * a link succeeds and changes nothing. Usage of earlier windows stays
    * attributed to the former billing account.
@@ -1301,6 +1303,10 @@ export const UsageService: GenService<{
  */
 export const BillingUsageService: GenService<{
   /**
+   * Link OwnSand, SandRun, SandFlow and Gateway Cloud together or remove
+   * their links to this account. Account managers can unlink. Linking also
+   * requires ownership of the directory organization.
+   *
    * @generated from rpc delino.accounts.v1.BillingUsageService.SetProductBilling
    */
   setProductBilling: {

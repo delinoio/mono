@@ -98,6 +98,8 @@ func sharedGrant(ctx context.Context) productaccess.Grant {
 func (s *Service) prepareShared(ctx context.Context, req connect.AnyRequest) (context.Context, error) {
 	procedure := req.Spec().Procedure
 	switch procedure {
+	case rpc.BillingServiceLinkBillingAccountProcedure, rpc.BillingServiceUnlinkBillingAccountProcedure, rpc.BillingServiceListLinkableBillingAccountsProcedure:
+		return ctx, errPrecondition("manage organization billing in Delino Accounts")
 	case rpc.OrganizationServiceCreateOrganizationProcedure, rpc.OrganizationServiceDeleteOrganizationProcedure, rpc.OrganizationServiceTransferOwnershipProcedure:
 		return ctx, errPrecondition("manage organizations in Accounts")
 	}
@@ -124,8 +126,13 @@ func (s *Service) prepareShared(ctx context.Context, req connect.AnyRequest) (co
 	if err != nil {
 		return ctx, err
 	}
-	if err := s.syncGrant(ctx, p.ID, g); err != nil {
+	created, err := s.syncGrant(ctx, p.ID, g)
+	if err != nil {
 		return ctx, s.internal(ctx, "project organization", err)
+	}
+	// The status handler already refreshes after authorizing the caller.
+	if created && procedure != rpc.BillingServiceGetBillingStatusProcedure {
+		s.Billing.RefreshDirectoryLink(ctx, org)
 	}
 	return context.WithValue(ctx, grantKey{}, g), nil
 }

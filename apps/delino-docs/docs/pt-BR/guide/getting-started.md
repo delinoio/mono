@@ -51,7 +51,7 @@ Uma organização tem uma única lista de membros para todos os produtos. O OwnS
 Uma organização do OwnSand precisa de uma conta de faturamento desde o início. Sem essa conta, o OwnSand rejeita novos dispositivos, sandboxes e snapshots. Para configurar o faturamento:
 
 1. No [Delino Accounts](https://accounts.delino.io), crie uma conta de faturamento e inicie a assinatura.
-2. No console do OwnSand, abra **Configurações**, depois **Faturamento e uso** e selecione **Vincular uma conta de faturamento**.
+2. No Delino Accounts, abra **Organizações** na conta de faturamento. Digite o slug da organização e selecione **Vincular serviços**.
 
 Consulte [Contas e faturamento](/pt-BR/guide/accounts-billing#set-up-billing) para ver o procedimento completo.
 

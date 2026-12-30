@@ -20,7 +20,6 @@ export async function enroll(
   owner: {
     organizationId: string;
     accessToken: string;
-    billingAccountId: string;
   },
   reports: Set<string>,
   env: NodeJS.ProcessEnv,
@@ -44,10 +43,6 @@ export async function enroll(
     return response.json();
   }
   const { organizationId } = owner;
-  await rpc("BillingService/LinkBillingAccount", {
-    organizationId,
-    billingAccountId: owner.billingAccountId,
-  });
   const { enrollmentToken } = await rpc("DeviceService/CreateEnrollmentToken", {
     organizationId,
     ttl: "3600s",

@@ -152,6 +152,7 @@ service UsageService {
   // no entry. Set after_sequence to 0 to start a paginated traversal of the
   // service's current links.
   rpc ListBillingStatusChanges(ListBillingStatusChangesRequest) returns (ListBillingStatusChangesResponse);
+  // Only legacy OwnSand organizations outside the directory support this RPC.
   // Link an organization of the service to a billing account on behalf of a
   // user. The user must be the owner or an admin of the billing account
   // (`permission_denied` otherwise); the calling service checks its own
@@ -170,6 +171,7 @@ service UsageService {
   // suspended notice. An unchanged status keeps its sequence and queues no
   // notice.
   rpc LinkOrganization(LinkOrganizationRequest) returns (LinkOrganizationResponse);
+  // Only legacy OwnSand organizations outside the directory support this RPC.
   // Remove the link of an organization. Idempotent: an organization without
   // a link succeeds and changes nothing. Usage of earlier windows stays
   // attributed to the former billing account.
@@ -191,6 +193,9 @@ service UsageService {
 // `accounts:billing` and a membership in the named billing account; every
 // member may call it.
 service BillingUsageService {
+  // Link OwnSand, SandRun, SandFlow and Gateway Cloud together or remove
+  // their links to this account. Account managers can unlink. Linking also
+  // requires ownership of the directory organization.
   rpc SetProductBilling(SetProductBillingRequest) returns (SetProductBillingResponse);
   // List the organizations that are linked to the billing account now,
   // ordered by link time.
@@ -293,7 +298,7 @@ message LinkedOrganization {
   string organization_name = 3;
   google.protobuf.Timestamp link_time = 4;
   OrganizationBillingStatus status = 5;
-  // Directory slug for shared product links, empty for OwnSand.
+  // Directory slug for shared product links. Empty for legacy organizations.
   string organization_slug = 6;
 }
 

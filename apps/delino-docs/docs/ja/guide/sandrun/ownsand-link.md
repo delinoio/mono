@@ -6,7 +6,7 @@ SandRun は同じ組織の OwnSand デバイスを使用します。OwnSand の 
 
 オーナーはすべての製品の管理者です。組織の管理者を含むほかのメンバーには、オーナーが **設定** → **権限** で製品ごとにアクセス権を付与します。
 
-1. OwnSand でデバイスを追加し、請求アカウントを関連付けます。[OwnSand クイックスタート](/ja/guide/ownsand/quickstart)と[アカウントと請求](/ja/guide/accounts-billing)を参照してください。
+1. Delino Accounts で請求先アカウントをリンクし、OwnSand でデバイスを追加します。 [OwnSand クイックスタート](/ja/guide/ownsand/quickstart)と[アカウントと請求](/ja/guide/accounts-billing)を参照してください。
 2. **SandRun** → **概要**を開き、デバイスプールを確認します。
 
 ## SandRun によるデバイスの使用方法

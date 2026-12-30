@@ -6,7 +6,7 @@ SandRun 使用同一组织中的 OwnSand 设备。您无需向 SandRun 提供 Ow
 
 所有者拥有所有产品的管理权限。对于包括组织管理员在内的其他成员，所有者需在**设置** → **权限**中逐个授予产品访问权限。
 
-1. 在 OwnSand 中添加设备并关联结算账户。请参阅 [OwnSand 快速入门](/zh-Hans/guide/ownsand/quickstart)和[账户与计费](/zh-Hans/guide/accounts-billing)。
+1. 在 Delino Accounts 中关联结算账户，然后在 OwnSand 中添加设备。 请参阅 [OwnSand 快速入门](/zh-Hans/guide/ownsand/quickstart)和[账户与计费](/zh-Hans/guide/accounts-billing)。
 2. 打开 **SandRun** → **概览**，检查设备池。
 
 ## SandRun 如何使用设备

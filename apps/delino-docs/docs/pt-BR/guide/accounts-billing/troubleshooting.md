@@ -61,13 +61,11 @@ Se o faturamento não permitir uma ação, o OwnSand a rejeitará com uma destas
 | `The linked billing account has no active subscription or no balance.` | `billing blocked`                       | A assinatura não está ativa ou o saldo é de 0 créditos ou menos. | [Regularize a conta de faturamento](/pt-BR/guide/accounts-billing/non-payment#recover).                                                       |
 | `This organization is suspended`                                       | `billing suspended`                     | A organização ficou bloqueada por 3 dias.                        | [Regularize a conta de faturamento](/pt-BR/guide/accounts-billing/non-payment#recover). Em seguida, o OwnSand retoma os sandboxes que pausou. |
 
-Estas mensagens podem aparecer quando você vincula uma conta de faturamento no console:
+Ao vincular uma organização no Delino Accounts, verifique a mensagem a seguir.
 
-| Mensagem                                                     | Causa                                                         | Solução                                                                  |
-| ------------------------------------------------------------ | ------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `You are not an owner or admin of any billing account.`      | Você não tem nenhuma conta de faturamento que possa vincular. | Crie uma conta de faturamento ou solicite a função de **Administrador**. |
-| `the organization is linked to another billing account`      | Cada organização pode ter no máximo uma conta de faturamento. | Desvincule primeiro a conta de faturamento atual.                        |
-| `OwnSand is not available right now. Try again in a moment.` | O OwnSand não conseguiu confirmar a vinculação.               | Aguarde um minuto e vincule a mesma conta de faturamento novamente.      |
+| Mensagem                                                | Causa                                                         | Solução                                           |
+| ------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------- |
+| `the organization is linked to another billing account` | Cada organização pode ter no máximo uma conta de faturamento. | Desvincule primeiro a conta de faturamento atual. |
 
 Se não encontrar os dados de uso de uma organização, verifique o mês (UTC) e aguarde 10 minutos. O uso anterior à vinculação da conta de faturamento não aparece e não é cobrado.
 

@@ -1664,6 +1664,21 @@ describe("usage", () => {
 });
 
 describe("organizations", () => {
+  test("explains the shared payer before linking the organization", async () => {
+    await renderAccount();
+    await openTab("Organizations");
+    expect(
+      await screen.findByText(
+        /One link lets OwnSand, SandRun, SandFlow and Gateway Cloud/,
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("textbox", { name: "Organization slug" }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(/open its billing settings in OwnSand/),
+    ).toBeNull();
+  });
   test("shows organization IDs for linked organizations with duplicate names", async () => {
     const api = createFakeApi();
     const account = api.accounts.get(ACCOUNT_ID)!;

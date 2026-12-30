@@ -30,8 +30,7 @@ Führen Sie die Prüfung als Root aus. Wenn keine Ausgabe erscheint, aktivieren 
 Eine neue Organisation ist gesperrt, bis sie mit einem Abrechnungskonto verknüpft ist. Solange sie gesperrt ist, können Sie keine Registrierungstoken oder Sandboxes erstellen.
 
 1. Richten Sie ein [Abrechnungskonto](/de/guide/accounts-billing) mit einem aktiven Abonnement und Guthaben ein.
-2. Öffnen Sie in der OwnSand-Konsole **Einstellungen** und dann **Abrechnung & Nutzung**.
-3. Wählen Sie **Abrechnungskonto verknüpfen**, wählen Sie das Konto aus und klicken Sie auf **Verknüpfen**.
+2. Öffnen Sie in Delino Accounts im Abrechnungskonto den Bereich **Organisationen**. Geben Sie den Slug der Organisation ein und wählen Sie **Dienste verknüpfen**.
 
 Der Hinweis auf die Sperre oben in der Konsole verschwindet.
 

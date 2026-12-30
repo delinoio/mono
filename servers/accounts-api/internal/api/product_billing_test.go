@@ -40,12 +40,20 @@ func TestSharedProductLinks(t *testing.T) {
 	for range 2 {
 		wantCode(t, set(owner.ID, account, link), 0)
 	}
-	check(3)
+	check(4)
+	orgID := org.Msg.Organization.OrganizationId
+	_, err = env.Service().UnlinkOrganization(t.Context(), connect.NewRequest(&v1.UnlinkOrganizationRequest{Service: ownsand, OrganizationId: orgID}))
+	wantCode(t, err, connect.CodePermissionDenied)
+	check(4)
 	meter := v1.Meter_METER_SANDRUN_CI_JOB
 	service := env.Usage(env.Issuer.MachineToken(t, "sandrun-test", auth.ScopeReportUsage))
 	env.Clock.Advance(6 * time.Minute)
 	job := report(org.Msg.Organization.OrganizationId, meter, window(env.Clock.Now().Add(-5*time.Minute)), 1, 5000)
 	job.Service = v1.ServiceId_SERVICE_ID_SANDRUN
+	charge := reportUsage(t, env.Service(), report(orgID, meterClassA, job.WindowStart.AsTime(), 1, 1)).Results[0]
+	if charge.BillingAccountId != account || charge.Unattributed {
+		t.Fatalf("OwnSand usage: %v", charge)
+	}
 	for i := range 2 {
 		receipt := reportUsage(t, service, job).Results[0]
 		if receipt.BillingAccountId != account || receipt.Duplicate != (i == 1) {
@@ -78,9 +86,28 @@ func TestSharedProductLinks(t *testing.T) {
 		return err
 	}
 	wantCode(t, del(), connect.CodeFailedPrecondition)
+	// Reproduce an organization with only the original OwnSand link.
+	_, err = env.DB.Pool.Exec(t.Context(), `UPDATE organization_links SET unlink_time=$2
+		WHERE organization_id=$1 AND service<>'ownsand' AND unlink_time IS NULL`, orgID, env.Clock.Now())
+	wantCode(t, err, 0)
+	check(1)
+	wantCode(t, del(), connect.CodeFailedPrecondition)
+	// A conflict on the last service must roll back the first three links.
+	third := createAccount(t, owner, "Third").BillingAccountId
+	wantCode(t, set(owner.ID, third, link), connect.CodeAlreadyExists)
+	links, err := env.BillingUsage(owner.ID).ListLinkedOrganizations(t.Context(), connect.NewRequest(&v1.ListLinkedOrganizationsRequest{BillingAccountId: third}))
+	wantCode(t, err, 0)
+	if len(links.Msg.LinkedOrganizations) != 0 {
+		t.Fatalf("partial link after conflict: %v", links.Msg)
+	}
+	wantCode(t, set(owner.ID, account, link), 0)
+	check(4)
 	for range 2 {
 		wantCode(t, set(owner.ID, account, unlink), 0)
 	}
+	check(0)
+	_, err = env.Service().LinkOrganization(t.Context(), connect.NewRequest(&v1.LinkOrganizationRequest{Service: ownsand, OrganizationId: orgID, BillingAccountId: account, UserId: owner.ID, OrganizationName: "Studio"}))
+	wantCode(t, err, connect.CodePermissionDenied)
 	check(0)
 	wantCode(t, del(), 0)
 }
@@ -152,8 +179,13 @@ func TestPayerCanDiscoverUnlinkTarget(t *testing.T) {
 		return links.Msg.LinkedOrganizations
 	}
 	links := list()
-	if len(links) != 3 || links[0].OrganizationSlug != "studio" {
-		t.Fatalf("missing slug: %v", links)
+	if len(links) != 4 {
+		t.Fatalf("missing links: %v", links)
+	}
+	for _, entry := range links {
+		if entry.OrganizationSlug != "studio" {
+			t.Fatalf("missing slug: %v", entry)
+		}
 	}
 	_, err = client.SetProductBilling(ctx, connect.NewRequest(&v1.SetProductBillingRequest{
 		BillingAccountId: account, OrganizationSlug: links[0].OrganizationSlug, Action: v1.ProductBillingAction_PRODUCT_BILLING_ACTION_UNLINK,

@@ -246,6 +246,7 @@ function Routes({ config }: { config: ConsoleConfig }) {
     default:
       return (
         <OrgShell
+          mockBilling={config.authMode === AuthMode.Mock && !mount}
           organizationId={route.organizationId}
           key={route.organizationId}
         >

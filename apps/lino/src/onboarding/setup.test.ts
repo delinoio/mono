@@ -187,14 +187,6 @@ function fixture(
           phase: linked ? BillingPhase.ALLOWED : BillingPhase.BLOCKED,
         },
       }),
-      listLinkableBillingAccounts: () => ({
-        billingAccounts: [{ billingAccountId: "account", name: "Me" }],
-      }),
-      linkBillingAccount: ({ billingAccountId }) => {
-        events.push("bill-" + billingAccountId);
-        linked = true;
-        return { billing: { linked, phase: BillingPhase.ALLOWED } };
-      },
     });
     router.service(DeviceService, {
       createEnrollmentToken: () => {
@@ -319,6 +311,9 @@ function fixture(
     requests,
     events,
     localState,
+    linkInAccounts() {
+      linked = true;
+    },
     failNextStatus() {
       failStatus = true;
     },
@@ -367,18 +362,18 @@ describe("Lino computer setup", () => {
     expect(f.requests).toEqual([]);
     expect(f.events).toEqual([]);
   });
-  it("links a chosen account before provisioning, then tests and connects execution", async () => {
+  it("waits for the shared billing link before provisioning, then tests and connects execution", async () => {
     const f = fixture({ blocked: true, loseCreate: true });
     await f.actions.start("both");
     await f.actions.chooseOrganization("designated");
     expect(f.snapshot()).toMatchObject({
       step: "billing",
-      billingAccounts: [{ id: "account", name: "Me" }],
     });
     expect(f.requests.map((r) => r.action)).toEqual(["status", "status"]);
     await f.actions.refresh();
     expect(f.snapshot().step).toBe("billing");
-    await f.actions.linkBilling("account");
+    f.linkInAccounts();
+    await f.actions.retry();
     expect(f.snapshot()).toMatchObject({
       step: "ready",
       organizationId: "designated",
@@ -388,7 +383,6 @@ describe("Lino computer setup", () => {
       "list",
       "list",
       "list",
-      "bill-account",
       "issue",
       "replace",
       "test",

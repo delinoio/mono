@@ -913,14 +913,16 @@ func (s *stack) billingClient() ownsandv1connect.BillingServiceClient {
 	return ownsandv1connect.NewBillingServiceClient(http.DefaultClient, s.apiURL, connect.WithInterceptors(bearerToken(s.userToken)))
 }
 
-// linkBilling links the organization to the suite's billing account (again)
-// and returns the billing status from the response; a repeated link applies
-// the current status that the fake Delino Accounts returns.
+// linkBilling updates the Accounts fixture and reads the resulting OwnSand phase.
 func (s *stack) linkBilling(ctx context.Context) *ownsandv1.OrganizationBilling {
 	s.t.Helper()
-	resp, err := s.billingClient().LinkBillingAccount(ctx, connect.NewRequest(&ownsandv1.LinkBillingAccountRequest{OrganizationId: s.orgID, BillingAccountId: s.billingAccountID}))
+	_, err := s.accounts.Client().LinkOrganization(ctx, connect.NewRequest(&accountsv1.LinkOrganizationRequest{Service: accountsv1.ServiceId_SERVICE_ID_OWNSAND, OrganizationId: s.orgID, OrganizationName: "e2e", UserId: s.userSub, BillingAccountId: s.billingAccountID}))
 	if err != nil {
-		s.t.Fatalf("LinkBillingAccount: %v", err)
+		s.t.Fatalf("link fixture: %v", err)
+	}
+	resp, err := s.billingClient().GetBillingStatus(ctx, connect.NewRequest(&ownsandv1.GetBillingStatusRequest{OrganizationId: s.orgID}))
+	if err != nil {
+		s.t.Fatalf("GetBillingStatus: %v", err)
 	}
 	return resp.Msg.GetBilling()
 }

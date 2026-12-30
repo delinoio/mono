@@ -1203,7 +1203,6 @@ function makeSetup(
     },
     start: noop,
     chooseOrganization: noop,
-    linkBilling: noop,
     retry: noop,
     refresh: noop,
     pause: noop,

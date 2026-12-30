@@ -32,6 +32,7 @@ import {
 } from "./ui.tsx";
 
 interface OrgContextValue {
+  mockBilling: boolean;
   organizationId: string;
   name: string;
   role: Role;
@@ -423,9 +424,11 @@ export function TopBar({ organizationId }: { organizationId?: string }) {
 
 /** The layout of every organization page. */
 export function OrgShell({
+  mockBilling = false,
   organizationId,
   children,
 }: {
+  mockBilling?: boolean;
   organizationId: string;
   children: ReactNode;
 }) {
@@ -506,10 +509,14 @@ export function OrgShell({
     );
     body = (
       <OrgContext.Provider
-        value={{ organizationId, name: organization.name, role }}
+        value={{ organizationId, name: organization.name, role, mockBilling }}
       >
         {org.error ? <RefreshFailedNotice query={org} /> : null}
-        <BillingBanner organizationId={organizationId} role={role} />
+        <BillingBanner
+          mockBilling={mockBilling}
+          organizationId={organizationId}
+          role={role}
+        />
         {canOpenSection(role, current, !!mount) ? (
           children
         ) : (

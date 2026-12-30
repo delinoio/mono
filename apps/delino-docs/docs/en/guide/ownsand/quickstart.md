@@ -30,8 +30,7 @@ Run the check as root. If it prints nothing, enable virtualization in the machin
 A new organization is blocked until it has a billing account. While it is blocked, you cannot create enrollment tokens or sandboxes.
 
 1. Prepare a [billing account](/guide/accounts-billing) with an active subscription and credit.
-2. In the OwnSand console, open **Settings**, and then **Billing & Usage**.
-3. Select **Link a billing account**, choose the account, and select **Link**.
+2. In Delino Accounts, open **Organizations** in the billing account. Enter the organization slug and select **Link services**.
 
 The blocked message at the top of the console disappears.
 

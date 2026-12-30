@@ -44,11 +44,13 @@ function reasonText(billing: OrganizationBilling, text: Text): string {
  * (`watchBillingErrors` in `src/api.ts`).
  */
 export function BillingBanner({
+  mockBilling,
   organizationId,
   role,
 }: {
   organizationId: string;
   role: Role;
+  mockBilling: boolean;
 }) {
   const i18n = useI18n();
   const { t, lang } = i18n;
@@ -97,7 +99,8 @@ export function BillingBanner({
         </p>
       )}
       <p className="billing-banner-actions">
-        {billing.linked ? null : role === Role.OWNER ? (
+        {billing.linked ||
+        (!mockBilling && role === Role.OWNER) ? null : role === Role.OWNER ? (
           <Link
             to={`${routePath({ id: RouteId.Settings, organizationId })}?tab=billing`}
             revealId={BILLING_SECTION_TITLE_ID}
@@ -107,7 +110,11 @@ export function BillingBanner({
         ) : (
           <span>{t("billingBanner.ownerMustLink")}</span>
         )}
-        <a href={ACCOUNTS_URL} target="_blank" rel="noreferrer">
+        <a
+          href={mockBilling ? ACCOUNTS_URL : `${ACCOUNTS_URL}/billing`}
+          target="_blank"
+          rel="noreferrer"
+        >
           {t("billingBanner.manageBilling", { site: ACCOUNTS_HOST })}
         </a>
       </p>

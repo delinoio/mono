@@ -296,8 +296,8 @@ func pageCursor(after int64, statuses []*accountsv1.OrganizationBillingStatus) i
 // Poll reads the statuses after the stored cursor and checkpoints the
 // results it handles. A status for a first link that can still finalize
 // ends the pass.
-// Only a complete pass refreshes the sync time of every linked organization.
-// The feed omits closed links, which the presence scan checks separately.
+// A complete pass refreshes legacy links. The feed omits closed links,
+// so directory organizations need an individual confirmation.
 func (s *Statuses) Poll(ctx context.Context) error {
 	if s.client == nil {
 		return ErrReportingDisabled
@@ -373,7 +373,8 @@ func (s *Statuses) Poll(ctx context.Context) error {
 		}
 	}
 	if _, err := s.db.Pool.Exec(ctx, `UPDATE organization_billing SET status_sync_time = $1
-		WHERE billing_account_id IS NOT NULL AND (status_sync_time IS NULL OR status_sync_time < $1)`, start); err != nil {
+		WHERE billing_account_id IS NOT NULL AND (status_sync_time IS NULL OR status_sync_time < $1)
+		AND NOT EXISTS (SELECT 1 FROM directory_organizations d WHERE d.organization_id=organization_billing.organization_id)`, start); err != nil {
 		return err
 	}
 	if _, err := s.db.Pool.Exec(ctx, `UPDATE billing_status_cursor SET poll_time = $1

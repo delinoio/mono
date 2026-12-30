@@ -6,7 +6,7 @@ Sign in to [Delino Console](https://console.delino.io). Delino creates your pers
 
 The owner has admin access to every product. For everyone else, including organization admins, the owner grants access to each product under **Settings** → **Permissions**.
 
-1. Add a device and link a billing account in OwnSand. See the [OwnSand quickstart](/guide/ownsand/quickstart) and [Accounts and billing](/guide/accounts-billing).
+1. Link billing in Delino Accounts and add a device in OwnSand. See the [OwnSand quickstart](/guide/ownsand/quickstart) and [Accounts and billing](/guide/accounts-billing).
 2. Open **SandRun** → **Overview**, and check the device pool.
 
 ## How SandRun uses the devices

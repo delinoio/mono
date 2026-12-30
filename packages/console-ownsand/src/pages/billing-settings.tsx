@@ -55,6 +55,7 @@ import {
 } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
 import { distinctLabels } from "../revocation.ts";
+import { useRouter } from "../router.tsx";
 import { can, Permission } from "../roles.ts";
 import { enumText, type Text } from "../text.ts";
 import { useUtcMonthRollover } from "../usage-rollover.ts";
@@ -149,7 +150,8 @@ function hasUsableBillingStatus(
  * notice (admin) and does not call `GetBillingUsage`.
  */
 export function BillingSection() {
-  const { organizationId, role } = useOrg();
+  const { organizationId, role, mockBilling } = useOrg();
+  const { mount } = useRouter();
   const i18n = useI18n();
   const { t, rich } = i18n;
   // The unlink error toast follows an await, so it uses the language active then.
@@ -235,9 +237,11 @@ export function BillingSection() {
     name: string | undefined;
   }>();
   const owner = can(role, Permission.ManageBillingLink);
+  const localControls = owner && mockBilling;
   const statusUsable = hasUsableBillingStatus(status);
-  const linkOpen = owner && statusUsable && linking && linked !== true;
-  const unlinkOpen = owner && statusUsable && unlinkTarget !== undefined;
+  const linkOpen = localControls && statusUsable && linking && linked !== true;
+  const unlinkOpen =
+    localControls && statusUsable && unlinkTarget !== undefined;
   // The cache can report a terminal error before the dialog has rerendered.
   const canSubmit = () =>
     hasUsableBillingStatus(
@@ -268,9 +272,20 @@ export function BillingSection() {
       <div className="form">
         <p className="callout">{t("billing.unlinkedOwner")}</p>
         <div className="actions">
-          <Button onClick={() => setLinking(true)}>
-            {t("billingBanner.linkAccount")}
-          </Button>
+          {!mockBilling ? (
+            <a
+              className="inline-link"
+              href={`${ACCOUNTS_URL}/billing`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {t("billingBanner.linkAccount")}
+            </a>
+          ) : (
+            <Button onClick={() => setLinking(true)}>
+              {t("billingBanner.linkAccount")}
+            </Button>
+          )}
         </div>
       </div>
     ) : (
@@ -359,7 +374,7 @@ export function BillingSection() {
     body = (
       <div className="form">
         {usageBody}
-        {owner ? (
+        {localControls ? (
           <div className="actions">
             <Button
               variant={ButtonVariant.Secondary}
@@ -408,13 +423,22 @@ export function BillingSection() {
             </Badge>
           ) : null}
         </div>
-        <a href={ACCOUNTS_URL} target="_blank" rel="noreferrer">
+        <a
+          href={mockBilling ? ACCOUNTS_URL : `${ACCOUNTS_URL}/billing`}
+          target="_blank"
+          rel="noreferrer"
+        >
           {t("billingBanner.manageBilling", { site: ACCOUNTS_HOST })} →
         </a>
       </div>
       <p className="muted">
         {rich("billing.description", { site: <AccountsLink /> })}
       </p>
+      {mount && owner ? (
+        <p>
+          {t("billing.organizationSlug")} <code>{mount.slug}</code>
+        </p>
+      ) : null}
       {status.error && statusUsable ? (
         <RefreshFailedNotice query={status} />
       ) : null}
@@ -422,7 +446,7 @@ export function BillingSection() {
         <RefreshFailedNotice query={usage} />
       ) : null}
       {body}
-      {owner ? (
+      {localControls ? (
         <>
           <LinkBillingDialog
             open={linkOpen}

@@ -18,6 +18,7 @@ import (
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	pb "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/internal/productaccess"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts/accountstest"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
@@ -395,5 +396,80 @@ func TestSharedOwnSandManagedAccountsRefusal(t *testing.T) {
 		if testenv.Code(err) != c.want {
 			t.Fatalf("Accounts %v: %v, want %v", c.accounts, err, c.want)
 		}
+	}
+}
+
+func TestSharedOwnSandBilling(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := accountstest.New(t, nil)
+	env, d := sharedEnv(t, testenv.WithAccounts(f), func(o *app.Options) { o.ManualBillingLinkPresence = true; o.ManualBillingStatusPoll = true })
+	env.WaitForLease()
+	client := env.User("alice").Billing
+	const service = accounts.ServiceId_SERVICE_ID_OWNSAND
+	link := func(id string) {
+		t.Helper()
+		f.AddAccount(id, "Payer", map[string]accounts.BillingAccountRole{"alice": accounts.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
+		_, err := f.Client().LinkOrganization(ctx, connect.NewRequest(&accounts.LinkOrganizationRequest{Service: service, OrganizationId: d.org, BillingAccountId: id, UserId: "alice", OrganizationName: "Studio"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	unlink := func() {
+		t.Helper()
+		_, err := f.Client().UnlinkOrganization(ctx, connect.NewRequest(&accounts.UnlinkOrganizationRequest{Service: service, OrganizationId: d.org}))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(id string) {
+		t.Helper()
+		resp, err := client.GetBillingStatus(ctx, connect.NewRequest(&pb.GetBillingStatusRequest{OrganizationId: d.org}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.Msg.GetBillingAccountId() != id || resp.Msg.Billing.Linked != (id != "") || (resp.Msg.Billing.Phase == pb.BillingPhase_BILLING_PHASE_ALLOWED) != (id != "") {
+			t.Fatalf("want payer %q, got %v", id, resp.Msg)
+		}
+	}
+	first, second := newUUID(t), newUUID(t)
+	link(first)
+	check(first)
+	if err := env.App.Billing.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.Fail(accountstest.MethodGetOrganizationBilling, connect.NewError(connect.CodeUnavailable, errors.New("offline")))
+	check(first)
+	env.Clock.Advance(2 * time.Hour)
+	// An empty poll cannot confirm the link because the feed omits unlinks.
+	if err := env.App.Billing.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := client.GetBillingStatus(ctx, connect.NewRequest(&pb.GetBillingStatusRequest{OrganizationId: d.org}))
+	if err != nil || !stale.Msg.Billing.Linked || stale.Msg.Billing.Phase != pb.BillingPhase_BILLING_PHASE_BLOCKED {
+		t.Fatalf("expired approval: %v %v", stale, err)
+	}
+	f.Fail(accountstest.MethodGetOrganizationBilling, nil)
+	check(first)
+	_, err = client.UnlinkBillingAccount(ctx, connect.NewRequest(&pb.UnlinkBillingAccountRequest{OrganizationId: d.org}))
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("local unlink: %v", err)
+	}
+	unlink()
+	link(second)
+	check(second)
+	unlink()
+	check("")
+	_, err = client.LinkBillingAccount(ctx, connect.NewRequest(&pb.LinkBillingAccountRequest{OrganizationId: d.org, BillingAccountId: first}))
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("local link: %v", err)
+	}
+	link(first)
+	if err := env.App.Billing.CheckLinkPresence(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, err := env.App.Billing.Load(ctx, env.DB.Pool, d.org)
+	if err != nil || st.BillingAccountID != first {
+		t.Fatalf("background link: %+v %v", st, err)
 	}
 }

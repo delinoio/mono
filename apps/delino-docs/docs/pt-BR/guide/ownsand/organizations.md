@@ -18,7 +18,7 @@ O proprietário administra todos os produtos. As demais pessoas, inclusive os ad
 | Criar e revogar chaves de API da organização                     | Sim          | Sim           | Não    | Não          |
 | Criar e revogar suas próprias chaves de API pessoais             | Sim          | Sim           | Sim    | Não          |
 | Ver o saldo e o uso                                              | Sim          | Sim           | Não    | Não          |
-| Vincular e desvincular uma conta de faturamento                  | Sim          | Não           | Não    | Não          |
+| Vincular uma conta de faturamento                                | Sim          | Não           | Não    | Não          |
 | Transferir a propriedade, excluir a organização                  | Sim          | Não           | Não    | Não          |
 
 Os sandboxes, snapshots e modelos pertencem à organização, não à pessoa que os criou. Qualquer pessoa com acesso ao OwnSand, assim como qualquer chave de API, pode usá-los e excluí-los. A exceção são os sandboxes que o [SandRun](/pt-BR/guide/sandrun) cria para seus executores e sessões de desenvolvimento, aos quais só o SandRun tem acesso. Se os membros não puderem ver os sandboxes uns dos outros, use organizações separadas.
@@ -75,7 +75,7 @@ Não é possível restaurar uma chave revogada.
 
 Em **Configurações** → **Membros**, o proprietário pode transferir a equipe para outro membro. O antigo proprietário passa a ser administrador da organização. Verifique o acesso aos produtos após a transferência.
 
-**Aviso:** Transferir a propriedade desvincula a conta de faturamento. A organização fica bloqueada até que o novo proprietário vincule uma conta de faturamento. Se uma conta de faturamento for desvinculada antes de se completarem 30 dias desde a última desvinculação, a organização será suspensa imediatamente. Nos demais casos, uma organização com o faturamento em dia tem 72 horas antes da suspensão. Quando o OwnSand suspende a organização, ele pausa os sandboxes em execução e rejeita comandos e transferências de arquivos.
+**Aviso:** Desvincule a conta de faturamento antes de transferir ou excluir uma equipe. A organização fica bloqueada até que o novo proprietário vincule uma conta de faturamento. Se uma conta de faturamento for desvinculada antes de se completarem 30 dias desde a última desvinculação, a organização será suspensa imediatamente. Nos demais casos, uma organização com o faturamento em dia tem 72 horas antes da suspensão. Quando o OwnSand suspende a organização, ele pausa os sandboxes em execução e rejeita comandos e transferências de arquivos.
 
 ### Excluir a organização
 

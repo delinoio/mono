@@ -23,6 +23,6 @@ You can install Delino Console from your browser's **Install** or **Add to Home 
 
 ## Manage membership and billing
 
-An organization admin can invite and remove ordinary members. The owner can also change roles, transfer ownership, rename the team or delete it. If you own a team, transfer ownership before leaving. Check the [effect on OwnSand billing](/guide/ownsand/organizations) first. If SandRun, SandFlow and Gateway Cloud are linked to a billing account, [unlink them](/guide/accounts-billing#change-link) before you transfer ownership or delete the team.
+An organization admin can invite and remove ordinary members. The owner can also change roles, transfer ownership, rename the team or delete it. If you own a team, transfer ownership before leaving. Check the [effect on OwnSand billing](/guide/ownsand/organizations) first. If OwnSand, SandRun, SandFlow and Gateway Cloud are linked to a billing account, [unlink them](/guide/accounts-billing#change-link) before you transfer ownership or delete the team.
 
 Use [Delino Accounts](https://accounts.delino.io) for your personal account and billing accounts. A team invitation is not a [billing invitation](/guide/accounts-billing/members). Opening billing settings alone does not [link a billing account](/guide/accounts-billing#set-up-billing).

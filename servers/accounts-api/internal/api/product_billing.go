@@ -13,10 +13,10 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
 )
 
-var sharedServices = []string{"sandrun", "sandflow", "gateway"}
+var sharedServices = []string{"sandrun", "sandflow", "gateway", "ownsand"}
 
 // SetProductBilling changes the shared directory links in one transaction.
-// Legacy OwnSand organizations have their own authorization and link lifecycle.
+// An existing partial link is completed only with the owner’s consent.
 func (h *BillingUsageHandler) SetProductBilling(ctx context.Context, req *connect.Request[v1.SetProductBillingRequest]) (*connect.Response[v1.SetProductBillingResponse], error) {
 	user, err := callerUserID(ctx)
 	if err != nil {

@@ -6,7 +6,7 @@ Connectez-vous à [Delino Console](https://console.delino.io). Votre organisatio
 
 Le propriétaire administre tous les produits. Dans **Paramètres** → **Autorisations**, il accorde aux autres membres, y compris aux administrateurs de l’organisation, un accès par produit.
 
-1. Ajoutez un appareil et associez un compte de facturation dans OwnSand. Consultez le [démarrage rapide d’OwnSand](/fr/guide/ownsand/quickstart) et [Comptes et facturation](/fr/guide/accounts-billing).
+1. Associez le compte de facturation dans Delino Accounts et ajoutez un appareil dans OwnSand. Consultez le [démarrage rapide d’OwnSand](/fr/guide/ownsand/quickstart) et [Comptes et facturation](/fr/guide/accounts-billing).
 2. Ouvrez **SandRun** → **Vue d’ensemble** et vérifiez le parc d’appareils.
 
 ## Comment SandRun utilise les appareils

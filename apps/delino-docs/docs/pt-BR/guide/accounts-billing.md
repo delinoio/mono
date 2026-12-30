@@ -11,7 +11,7 @@ Você usa uma única conta Delino para todos os serviços hospedados da Delino e
 
 Uma conta de faturamento tem seus próprios membros e funções, independentes dos das organizações. Um membro da equipe só pode ver a conta de faturamento depois que você o convida para ela.
 
-Uma conta de faturamento pode pagar pelo uso de mais de uma organização, e cada organização pode ter uma conta pagadora para o OwnSand e outra para os demais serviços.
+Uma conta de faturamento pode pagar pelo uso de várias organizações. Cada organização vincula os quatro serviços a uma só conta.
 
 ## O que é cobrado
 
@@ -38,9 +38,11 @@ Você precisa de uma conta Delino. Para vincular uma organização, você deve s
 2. Selecione **Criar conta de faturamento**, insira um nome e selecione **Criar**. A página da nova conta de faturamento é aberta, e você é o proprietário da conta.
 3. Em **Visão geral**, selecione **Iniciar assinatura**. Conclua o pagamento na página de pagamento da Paddle.
 4. Aguarde até que o status da assinatura seja **Ativa**. A página é atualizada quando a Paddle confirma o pagamento. Os créditos aparecem em **Saldo**, às vezes pouco depois da mudança de status.
-5. Para o SandRun, o SandFlow e o Gateway Cloud, abra **Organizações** na conta de faturamento. Digite o slug da organização e selecione **Vincular serviços**. Isso vincula os três serviços de uma só vez. Para iniciar novas atividades pagas, é preciso ter uma assinatura ativa e créditos.
-6. Para o OwnSand, vincule a organização separadamente. No [console do OwnSand](https://console.delino.io/products/ownsand), abra a organização, depois **Configurações** e, em seguida, **Faturamento e uso**. Os links dos produtos abrem sua organização pessoal. Para trabalhar com uma equipe, primeiro selecione a organização da equipe no Delino Console e depois abra o produto por lá.
-7. Selecione **Vincular uma conta de faturamento**, escolha a conta de faturamento e selecione **Vincular**.
+5. Para o OwnSand, o SandRun, o SandFlow e o Gateway Cloud, abra **Organizações** na conta de faturamento. Digite o slug da organização e selecione **Vincular serviços**. Isso vincula os quatro serviços de uma só vez. Para iniciar novas atividades pagas, é preciso ter uma assinatura ativa e créditos.
+
+Se apenas alguns serviços estiverem vinculados, repita a etapa 5 para adicionar os demais. Se outra conta pagar por um serviço, peça primeiro ao proprietário ou administrador dessa conta que o desvincule.
+
+No [console do OwnSand](https://console.delino.io/products/ownsand), abra a organização, depois **Configurações** e, em seguida, **Faturamento e uso**. Os links dos produtos abrem sua organização pessoal. Para trabalhar com uma equipe, primeiro selecione a organização da equipe no Delino Console e depois abra o produto por lá.
 
 Agora, **Faturamento e uso** mostra o status **Ativa**, o nome da conta de faturamento e o saldo. No Delino Accounts, a organização aparece em **Organizações**.
 
@@ -48,17 +50,15 @@ Se a organização exibir a mensagem **Esta organização está bloqueada**, a c
 
 ## Alterar ou remover o vínculo {#change-link}
 
-Para o SandRun, o SandFlow e o Gateway Cloud, abra **Organizações** no Delino Accounts. Digite o slug da organização e selecione **Desvincular serviços** antes de transferir ou excluir uma equipe. Para alterar a conta pagadora, vincule os serviços a partir da nova conta de faturamento.
+Para o OwnSand, o SandRun, o SandFlow e o Gateway Cloud, abra **Organizações** no Delino Accounts. Digite o slug da organização e selecione **Desvincular serviços** antes de transferir ou excluir uma equipe. Para alterar a conta pagadora, vincule os serviços a partir da nova conta de faturamento.
 
-Para alterar a conta de faturamento do OwnSand:
+O proprietário ou um administrador da conta de faturamento pode desvincular a organização. Isso remove todos os vínculos dela com essa conta.
 
-1. No console do OwnSand, abra **Configurações** e depois **Faturamento e uso**.
-2. Selecione **Desvincular conta de faturamento** e confirme. O OwnSand bloqueia a organização imediatamente. Se uma conta de faturamento for desvinculada antes de se completarem 30 dias desde a última desvinculação, a organização será suspensa imediatamente. Nos demais casos, uma organização com o faturamento em dia tem 72 horas antes da suspensão.
-3. Selecione **Vincular uma conta de faturamento** e escolha a nova conta de faturamento. Se ela tiver uma assinatura ativa e créditos, o OwnSand remove o bloqueio.
+O OwnSand bloqueia a organização imediatamente. Se uma conta de faturamento for desvinculada antes de se completarem 30 dias desde a última desvinculação, a organização será suspensa imediatamente. Nos demais casos, uma organização com o faturamento em dia tem 72 horas antes da suspensão.
 
 O uso anterior à mudança permanece na conta de faturamento anterior.
 
-A transferência da propriedade da organização do OwnSand também remove o vínculo. O novo proprietário deve vincular uma conta de faturamento própria ou uma da qual seja administrador.
+O novo proprietário deve vincular uma conta de faturamento própria ou uma da qual seja administrador.
 
 ## Páginas desta seção
 
