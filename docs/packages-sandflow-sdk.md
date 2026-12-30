@@ -35,7 +35,7 @@ Calls made together before a suspension form a parallel batch. Wait for every ou
 The optional `parent` refers to a previous one-based invocation ordinal. `group` labels related steps.
 The default number of automatic retries is zero. Set `retries` to at most ten.
 A run can issue 1,024 operations in batches of up to 128. Names, group labels and event names are at most 256 UTF-8 bytes each.
-An operation payload can contain up to 256 KiB of JSON. Use nonnegative whole milliseconds for a sleep of up to 365 days.
+An operation payload can contain up to 256 KiB of JSON as emitted by the workflow. Use nonnegative whole milliseconds for a sleep of up to 365 days.
 The executor accepts up to 4 MiB of output per SJE invocation, including the replayed operations.
 A successful command returns `stdout`, `stderr` and `exitCode`. An agent returns `sessionId` and `text`.
 An approval returns a boolean. An event returns the owner's JSON value. A sleep returns `null`.
@@ -48,6 +48,7 @@ Wait for every operation in a replayed batch before resolving that batch's promi
 This preserves invocation order when separate branches reach their first operation after different numbers of microtasks.
 Never send a recorded operation for dispatch during replay.
 Validate the full prefix, including payloads and options, before accepting any new operation.
+For dispatch and replay, SandFlow replaces unpaired UTF-16 surrogates in operation names, group labels and payloads with `U+FFFD`.
 If the workflow changes a call, skips a recorded operation, fails or stops without progress, pause the controller for owner intervention.
 This replay contract requires deterministic code. It does not provide exactly-once effects in downstream services.
 
