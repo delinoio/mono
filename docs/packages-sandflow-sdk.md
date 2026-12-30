@@ -35,7 +35,7 @@ Calls made together before a suspension form a parallel batch. Wait for every ou
 The optional `parent` refers to a previous one-based invocation ordinal. `group` labels related steps.
 The default number of automatic retries is zero. Set `retries` to at most ten.
 A run can issue 1,024 operations in batches of up to 128. Names, group labels and event names are at most 256 UTF-8 bytes each.
-An operation payload can contain up to 256 KiB of JSON. Use nonnegative whole milliseconds for a sleep of up to 365 days.
+An operation payload can contain up to 256 KiB of JSON as emitted by the workflow. Use nonnegative whole milliseconds for a sleep of up to 365 days.
 The executor accepts up to 4 MiB of output per SJE invocation, including the replayed operations.
 A successful command returns `stdout`, `stderr` and `exitCode`. An agent returns `sessionId` and `text`.
 An approval returns a boolean. An event returns the owner's JSON value. A sleep returns `null`.

@@ -33,7 +33,7 @@ fn normalize_surrogates(json: &str) -> Cow<'_, str> {
     let mut offset = 0;
     for escape in std::iter::once(first).chain(unpaired) {
         normalized.push_str(&json[offset..escape.start()]);
-        normalized.push('\u{fffd}');
+        normalized.push_str(r"\ufffd");
         offset = escape.end();
     }
     normalized.push_str(&json[offset..]);
