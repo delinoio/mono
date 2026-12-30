@@ -107,7 +107,9 @@ test("a person compares and accepts a price change", async () => {
       name: "Accept new price of step-5 from opencode-go",
     }),
   );
-  await screen.findByText("The new price for step-5 is now in use.");
+  await screen.findByText(
+    "The new price for step-5 from opencode-go is now in use.",
+  );
   expect(calls.find((call) => call.action === "model.resolve")?.input).toEqual({
     Provider: "opencode-go",
     ID: "step-5",
@@ -122,17 +124,36 @@ test("a person compares and accepts a price change", async () => {
   );
 });
 
-test("the current price stays with Keep current", async () => {
-  const { calls, results } = openModels({ "model.review": [review] });
-  const keep = await screen.findByRole("button", {
-    name: "Keep current price of step-5 from opencode-go",
+test("Keep current identifies the provider when two reviews share a model ID", async () => {
+  const alpha = { ...review, Provider: "alpha" };
+  const beta = { ...review, Provider: "beta", Proposal: "p2" };
+  const { calls, results } = openModels({
+    "model.list": [
+      { Provider: alpha.Provider, ID: alpha.Model },
+      { Provider: beta.Provider, ID: beta.Model },
+    ],
+    "model.review": [alpha, beta],
   });
-  results["model.review"] = [];
+  const keep = await screen.findByRole("button", {
+    name: "Keep current price of step-5 from beta",
+  });
+  results["model.review"] = [alpha];
   fireEvent.click(keep);
-  await screen.findByText("step-5 keeps its current price.");
+  await screen.findByText("step-5 from beta keeps its current price.");
+  expect(calls.find((call) => call.action === "model.resolve")?.input).toEqual({
+    Provider: "beta",
+    ID: "step-5",
+    Proposal: "p2",
+    Decision: "keep",
+  });
   expect(
-    calls.find((call) => call.action === "model.resolve")?.input.Decision,
-  ).toBe("keep");
+    screen.queryByRole("button", {
+      name: "Keep current price of step-5 from beta",
+    }),
+  ).toBeNull();
+  screen.getByRole("button", {
+    name: "Keep current price of step-5 from alpha",
+  });
 });
 
 test("an outdated proposal is replaced and asks again", async () => {
@@ -238,7 +259,9 @@ test("other proposals cannot be decided while reviews reload", async () => {
   results["model.resolve"] = null;
   results["model.review"] = [];
   fireEvent.click(keepOther);
-  await screen.findByText("other-model keeps its current price.");
+  await screen.findByText(
+    "other-model from opencode-go keeps its current price.",
+  );
   expect(
     screen.queryByRole("button", { name: /^Accept.*other-model/ }),
   ).toBeNull();
