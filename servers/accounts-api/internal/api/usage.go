@@ -720,9 +720,25 @@ const (
 	maxSummaryYear = 9999
 )
 
-// summaryKeySeparator separates the service and organization ID from the
-// meter. Only a malformed stored meter can contain it.
+// The components of a usage summary key cannot contain a newline.
 const summaryKeySeparator = "\n"
+
+// A summary row and its continuation must identify the same service and meter.
+func summaryIDs(serviceKey, organizationID, meterKey string) (accountsv1.ServiceId, accountsv1.Meter, bool) {
+	service, ok := stableid.ServiceFromKey(serviceKey)
+	if !ok {
+		return 0, 0, false
+	}
+	if _, err := organizationIDField("organization_id", organizationID); err != nil {
+		return 0, 0, false
+	}
+	meter, ok := billing.MeterFromKey(meterKey)
+	if !ok {
+		return 0, 0, false
+	}
+	_, meterService, _ := billing.MeterKey(meter)
+	return service, meter, meterService == service
+}
 
 // ListUsageSummary summarizes the usage charged to the billing account in
 // one UTC calendar month by service, organization and meter.
@@ -754,26 +770,14 @@ func (h *BillingUsageHandler) ListUsageSummary(ctx context.Context, req *connect
 		return nil, err
 	}
 	var after *billing.SummaryKey
-	var checkStoredMeter bool
 	if tok.After != "" {
 		parts := strings.SplitN(tok.After, summaryKeySeparator, 3)
 		if len(parts) != 3 {
 			return nil, invalidArgument(invalidPosition)
 		}
-		service, ok := stableid.ServiceFromKey(parts[0])
-		if !ok {
+		if _, _, ok := summaryIDs(parts[0], parts[1], parts[2]); !ok {
 			return nil, invalidArgument(invalidPosition)
 		}
-		if _, err := organizationIDField("organization_id", parts[1]); err != nil {
-			return nil, invalidArgument(invalidPosition)
-		}
-		meter, known := billing.MeterFromKey(parts[2])
-		if known {
-			if _, meterService, _ := billing.MeterKey(meter); meterService != service {
-				return nil, invalidArgument(invalidPosition)
-			}
-		}
-		checkStoredMeter = !known
 		after = &billing.SummaryKey{Service: parts[0], OrganizationID: parts[1], Meter: parts[2]}
 	}
 	if err := h.member(ctx, accountID); err != nil {
@@ -781,17 +785,6 @@ func (h *BillingUsageHandler) ListUsageSummary(ctx context.Context, req *connect
 	}
 	from := time.Date(int(year), time.Month(month), 1, 0, 0, 0, 0, time.UTC)
 	to := from.AddDate(0, 1, 0)
-	if checkStoredMeter {
-		// A legacy row can supply a noncanonical meter in an issued token.
-		// Confirm the exact position within the authorized account and month.
-		found, err := billing.HasUsageSummaryPosition(ctx, h.db.Pool, accountID, from, to, *after)
-		if err != nil {
-			return nil, h.internal(ctx, "list_usage_summary", err)
-		}
-		if !found {
-			return nil, invalidArgument(invalidPosition)
-		}
-	}
 	// A month after the current one by the business clock has no rows, even if
 	// an instance with a later clock already stored usage for it. The check
 	// follows the token checks, so token validation does not depend on it.
@@ -810,8 +803,10 @@ func (h *BillingUsageHandler) ListUsageSummary(ctx context.Context, req *connect
 			After: strings.Join([]string{last.Service, last.OrganizationID, last.Meter}, summaryKeySeparator)})
 	}
 	for _, r := range rows {
-		service, _ := stableid.ServiceFromKey(r.Service)
-		meter, _ := billing.MeterFromKey(r.Meter)
+		service, meter, ok := summaryIDs(r.Service, r.OrganizationID, r.Meter)
+		if !ok {
+			return nil, h.internal(ctx, "list_usage_summary", errors.New("invalid stored usage summary key"))
+		}
 		resp.Rows = append(resp.Rows, &accountsv1.UsageSummaryRow{
 			Service: service, OrganizationId: r.OrganizationID, Meter: meter, Quantity: r.Quantity, AmountUsdMicros: r.Amount,
 		})

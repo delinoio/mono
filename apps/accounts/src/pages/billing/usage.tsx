@@ -93,17 +93,7 @@ function UsageSummary() {
       getNextPageParam: getNextUnusedPageParam,
     },
   );
-  // Distinct legacy meters can share the same exposed service, organization and meter.
-  const occurrences = new Map<string, number>();
-  const rows =
-    summary.data?.pages.flatMap((page) =>
-      page.rows.map((row) => {
-        const tuple = `${row.service}/${row.organizationId}/${row.meter}`;
-        const occurrence = occurrences.get(tuple) ?? 0;
-        occurrences.set(tuple, occurrence + 1);
-        return { row, key: `${tuple}/${occurrence}` };
-      }),
-    ) ?? [];
+  const rows = summary.data?.pages.flatMap((page) => page.rows) ?? [];
   const total = summary.data?.pages.at(-1)?.totalAmountUsdMicros;
   const i18n = useI18n();
   const { lang, t, rich } = i18n;
@@ -199,12 +189,14 @@ function UsageSummary() {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map(({ row, key }) => {
+                  {rows.map((row) => {
                     const resolvedName = orgNames.get(
                       row.organizationId.toLowerCase(),
                     );
                     return (
-                      <tr key={key}>
+                      <tr
+                        key={`${row.service}/${row.organizationId}/${row.meter}`}
+                      >
                         <td>
                           <Badge>{serviceName(row.service, i18n)}</Badge>
                         </td>
