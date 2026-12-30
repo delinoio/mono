@@ -2191,6 +2191,25 @@ describe("device limits", () => {
     expect(
       (screen.getByLabelText("Disk limit (GiB)") as HTMLInputElement).value,
     ).toBe("0");
+    const detailDisk = screen.getByText("80 of 0 GiB");
+    const detailDiskMeter =
+      detailDisk.parentElement?.querySelector(".meter-bar-fill");
+    expect(detailDiskMeter?.getAttribute("data-tone")).toBe("danger");
+    expect((detailDiskMeter as HTMLElement).style.width).toBe("100%");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("link", { name: "Devices" }));
+    });
+    const deviceRow = (
+      await screen.findByRole("link", {
+        name: "build-box-1",
+      })
+    ).closest("tr");
+    const listDisk = within(deviceRow as HTMLElement).getByText("80 of 0 GiB");
+    const listDiskMeter =
+      listDisk.parentElement?.querySelector(".meter-bar-fill");
+    expect(listDiskMeter?.getAttribute("data-tone")).toBe("danger");
+    expect((listDiskMeter as HTMLElement).style.width).toBe("100%");
   });
 
   /**
