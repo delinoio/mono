@@ -33,7 +33,7 @@ SandRun cannot start runners in these phases. New requests stay in the queue and
 
 ## SandRun, SandFlow and Gateway Cloud {#shared-services}
 
-These services use their own [link to a billing account](/guide/accounts-billing#set-up-billing). While that account is blocked or suspended, or when no account is linked, they start no new paid work:
+These services share the same [link to a billing account](/guide/accounts-billing#set-up-billing) as OwnSand. While that account is blocked or suspended, or when no account is linked, they start no new paid work:
 
 - SandRun registers no new GitHub Actions runners. Runners that are already registered can still accept jobs.
 - SandFlow rejects new runs and defers execution.
@@ -80,7 +80,7 @@ OwnSand then removes the limits and resumes the sandboxes that it paused for non
 - Turn on [automatic top-up](/guide/accounts-billing/credit#automatic-top-up) with a monthly cap that is higher than your usual usage.
 - If you do not use automatic top-up, set the low-balance alert to the cost of a few days of usage.
 - Add a second person as an admin of the billing account, so that more than one person gets the emails and can pay.
-- Before you transfer ownership of an organization, prepare a billing account for the new owner. The transfer removes the link.
+- Before you transfer ownership of an organization, prepare a billing account for the new owner. Unlink the billing account before you transfer or delete a team.
 
 ## Next steps
 

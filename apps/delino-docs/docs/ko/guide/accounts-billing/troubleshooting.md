@@ -61,13 +61,11 @@
 | `The linked billing account has no active subscription or no balance.` | `billing blocked`             | 구독이 활성 상태가 아니거나 잔액이 0크레딧 이하입니다. | [결제 계정을 복구하세요](/ko/guide/accounts-billing/non-payment#recover).                                                       |
 | `This organization is suspended`                                       | `billing suspended`           | 조직이 3일 동안 차단되었습니다.                        | [결제 계정을 복구하세요](/ko/guide/accounts-billing/non-payment#recover). 그러면 OwnSand가 일시 중지했던 샌드박스를 재개합니다. |
 
-콘솔에서 결제 계정을 연결할 때 다음 메시지가 표시될 수 있습니다.
+Delino Accounts에서 조직을 연결할 때 다음 메시지를 확인하세요.
 
-| 메시지                                                       | 원인                                                 | 해결 방법                                            |
-| ------------------------------------------------------------ | ---------------------------------------------------- | ---------------------------------------------------- |
-| `You are not an owner or admin of any billing account.`      | 연결할 수 있는 결제 계정이 없습니다.                 | 결제 계정을 만들거나 **관리자** 역할을 요청하세요.   |
-| `the organization is linked to another billing account`      | 조직 하나에는 결제 계정을 하나만 연결할 수 있습니다. | 먼저 현재 결제 계정의 연결을 해제하세요.             |
-| `OwnSand is not available right now. Try again in a moment.` | OwnSand가 연결 여부를 확인하지 못했습니다.           | 1분 정도 기다린 후 같은 결제 계정을 다시 연결하세요. |
+| 메시지                                                  | 원인                                                 | 해결 방법                                |
+| ------------------------------------------------------- | ---------------------------------------------------- | ---------------------------------------- |
+| `the organization is linked to another billing account` | 조직 하나에는 결제 계정을 하나만 연결할 수 있습니다. | 먼저 현재 결제 계정의 연결을 해제하세요. |
 
 조직의 사용량을 찾을 수 없으면 조회하는 달(UTC 기준)을 확인하고 10분 동안 기다리세요. 결제 계정을 연결하기 전의 사용량은 표시되지 않으며 요금도 부과되지 않습니다.
 

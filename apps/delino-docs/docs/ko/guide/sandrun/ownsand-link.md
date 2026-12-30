@@ -6,7 +6,7 @@ SandRun은 같은 조직의 OwnSand 기기를 사용합니다. SandRun에 OwnSan
 
 소유자는 모든 제품의 관리자입니다. 조직 관리자를 포함한 다른 멤버에게는 소유자가 **설정** → **권한**에서 제품별로 접근 권한을 부여합니다.
 
-1. OwnSand에서 기기를 추가하고 결제 계정을 연결합니다. [OwnSand 빠른 시작](/ko/guide/ownsand/quickstart)과 [계정 및 결제](/ko/guide/accounts-billing)를 참조하세요.
+1. Delino Accounts에서 결제 계정을 연결한 다음 OwnSand에서 기기를 추가하세요. [OwnSand 빠른 시작](/ko/guide/ownsand/quickstart)과 [계정 및 결제](/ko/guide/accounts-billing)를 참조하세요.
 2. **SandRun** → **개요**를 열고 기기 풀을 확인합니다.
 
 ## SandRun의 기기 사용 방식

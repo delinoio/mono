@@ -1,5 +1,12 @@
 # @apps/delino-docs
 
+## 0.5.12
+
+### Patch Changes
+
+- 4e7d68e: Update the BYOA guides for `byoa` 0.3.0.
+- 82a5c82: Remove organization creation, deletion, ownership transfer and membership management from OwnSand and SandRun. Use Delino Console to manage teams and invitations. Remove manual OwnSand link setup from SandRun scripts. SandRun uses the same organization without an OwnSand API key. The hosted APIs return `unimplemented` for retired RPCs.
+
 ## 0.5.11
 
 ### Patch Changes

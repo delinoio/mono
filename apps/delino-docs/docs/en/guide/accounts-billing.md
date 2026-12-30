@@ -11,7 +11,7 @@ You use one Delino account for all hosted Delino services, and you manage billin
 
 A billing account has its own members and roles, separate from those of organizations. A team member can see it only after you invite them to it.
 
-A billing account can pay for more than one organization, and each organization can have one payer for OwnSand and one for the other services.
+One billing account can pay for multiple organizations. Each organization links all four services to one account.
 
 ## What costs money
 
@@ -38,9 +38,11 @@ You need a Delino account. To link an organization, you must be the owner of the
 2. Select **Create billing account**, enter a name and select **Create**. The page of the new billing account opens, and you are its owner.
 3. In **Overview**, select **Start subscription**. Complete the payment in the Paddle checkout.
 4. Wait until the subscription shows **Active**. The page updates when Paddle confirms the payment. The credit appears in **Balance**, sometimes a short time after the status changes.
-5. For SandRun, SandFlow and Gateway Cloud, open **Organizations** in the billing account. Enter the organization slug and select **Link services**. This links all three services together. New paid work needs an active subscription and credit.
-6. For OwnSand, link the organization separately. In the [OwnSand console](https://console.delino.io/products/ownsand), open the organization, then **Settings**, and then **Billing & Usage**. Product links open your personal organization. To work with a team, select its organization in Delino Console first, then open the product there.
-7. Select **Link a billing account**, choose the billing account and select **Link**.
+5. For OwnSand, SandRun, SandFlow and Gateway Cloud, open **Organizations** in the billing account. Enter the organization slug and select **Link services**. This links all four services together. New paid work needs an active subscription and credit.
+
+If only some services are linked, repeat step 5 to add the others. If another account pays for a service, ask its owner or admin to unlink it first.
+
+In the [OwnSand console](https://console.delino.io/products/ownsand), open the organization, then **Settings**, and then **Billing & Usage**. Product links open your personal organization. To work with a team, select its organization in Delino Console first, then open the product there.
 
 **Billing & Usage** now shows the status **Active**, the name of the billing account and the balance. In Delino Accounts, the organization appears in **Organizations**.
 
@@ -48,17 +50,15 @@ If the organization shows **This organization is blocked**, the billing account 
 
 ## Change or remove the link {#change-link}
 
-For SandRun, SandFlow and Gateway Cloud, open **Organizations** in Delino Accounts. Enter the organization slug and select **Unlink services** before you transfer or delete a team. To change the payer, link the services from the new billing account.
+For OwnSand, SandRun, SandFlow and Gateway Cloud, open **Organizations** in Delino Accounts. Enter the organization slug and select **Unlink services** before you transfer or delete a team. To change the payer, link the services from the new billing account.
 
-To change the OwnSand billing account:
+A billing account owner or admin can unlink the organization. This removes all its links to that account.
 
-1. In the OwnSand console, open **Settings**, then **Billing & Usage**.
-2. Select **Unlink billing account** and confirm. OwnSand blocks the organization immediately. Removing another billing link less than 30 days after the last removal suspends the organization immediately. Otherwise, an organization in good standing has 72 hours before suspension.
-3. Select **Link a billing account** and choose the new billing account. If it has an active subscription and credit, OwnSand removes the block.
+OwnSand blocks the organization immediately. Removing another billing link less than 30 days after the last removal suspends the organization immediately. Otherwise, an organization in good standing has 72 hours before suspension.
 
 Usage from before the change stays on the previous billing account.
 
-Transferring ownership of the OwnSand organization also removes its link. The new owner must link a billing account of their own, or one where they are an admin.
+The new owner must link a billing account of their own, or one where they are an admin.
 
 ## Pages in this section
 

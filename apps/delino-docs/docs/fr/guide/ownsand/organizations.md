@@ -18,7 +18,7 @@ Le propriétaire administre tous les produits. Les autres personnes, y compris l
 | Créer et révoquer des clés API de l’organisation                                           | Oui          | Oui            | Non    | Non     |
 | Créer et révoquer ses propres clés API personnelles                                        | Oui          | Oui            | Oui    | Non     |
 | Consulter le solde et la consommation                                                      | Oui          | Oui            | Non    | Non     |
-| Associer et dissocier un compte de facturation                                             | Oui          | Non            | Non    | Non     |
+| Associer un compte de facturation                                                          | Oui          | Non            | Non    | Non     |
 | Transférer la propriété, supprimer l’organisation                                          | Oui          | Non            | Non    | Non     |
 
 Les bacs à sable, les instantanés et les modèles appartiennent à l’organisation, et non à la personne qui les a créés. Toute personne ayant accès à OwnSand, ainsi que toute clé API, peut les utiliser et les supprimer. Font exception les bacs à sable que [SandRun](/fr/guide/sandrun) crée pour ses exécuteurs et ses sessions de développement : seul SandRun peut y accéder. Si les membres ne doivent pas voir les bacs à sable des autres, utilisez des organisations distinctes.
@@ -75,7 +75,7 @@ Vous ne pouvez pas restaurer une clé révoquée.
 
 Sous **Paramètres** → **Membres**, le propriétaire peut transférer l’équipe à un autre membre. L’ancien propriétaire devient administrateur de l’organisation. Vérifiez les accès aux produits après le transfert.
 
-**Avertissement :** Le transfert de la propriété dissocie le compte de facturation. L’organisation reste bloquée jusqu’à ce que le nouveau propriétaire associe un compte de facturation. Si un compte de facturation est de nouveau dissocié moins de 30 jours après la dernière dissociation, l’organisation est immédiatement suspendue. Dans les autres cas, une organisation à jour de ses paiements dispose de 72 heures avant la suspension. Lorsqu’OwnSand suspend l’organisation, il met en pause les bacs à sable en cours d’exécution et refuse les commandes et les transferts de fichiers.
+**Avertissement :** Dissociez le compte de facturation avant de transférer ou de supprimer une équipe. L’organisation reste bloquée jusqu’à ce que le nouveau propriétaire associe un compte de facturation. Si un compte de facturation est de nouveau dissocié moins de 30 jours après la dernière dissociation, l’organisation est immédiatement suspendue. Dans les autres cas, une organisation à jour de ses paiements dispose de 72 heures avant la suspension. Lorsqu’OwnSand suspend l’organisation, il met en pause les bacs à sable en cours d’exécution et refuse les commandes et les transferts de fichiers.
 
 ### Supprimer l’organisation
 

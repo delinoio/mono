@@ -11,7 +11,7 @@ Sie verwenden ein einziges Delino-Konto für alle gehosteten Delino-Dienste und 
 
 Ein Abrechnungskonto hat eigene Mitglieder und Rollen, die von denen der Organisationen unabhängig sind. Ein Teammitglied kann das Abrechnungskonto erst sehen, nachdem Sie es dazu eingeladen haben.
 
-Ein Abrechnungskonto kann die Kosten für mehrere Organisationen übernehmen. Jede Organisation kann ein Abrechnungskonto für OwnSand und eines für die übrigen Dienste haben.
+Ein Abrechnungskonto kann die Kosten für mehrere Organisationen übernehmen. Jede Organisation verknüpft alle vier Dienste mit einem Konto.
 
 ## Wofür Kosten anfallen
 
@@ -38,9 +38,11 @@ Sie benötigen ein Delino-Konto. Um eine Organisation zu verknüpfen, müssen Si
 2. Wählen Sie **Abrechnungskonto erstellen**, geben Sie einen Namen ein und wählen Sie **Erstellen**. Die Seite des neuen Abrechnungskontos öffnet sich. Sie sind der Inhaber des Kontos.
 3. Wählen Sie unter **Übersicht** die Option **Abonnement starten**. Schließen Sie die Zahlung auf der Zahlungsseite von Paddle ab.
 4. Warten Sie, bis das Abonnement den Status **Aktiv** hat. Die Seite wird aktualisiert, sobald Paddle die Zahlung bestätigt. Das Guthaben erscheint unter **Kontostand**, manchmal erst kurz nach der Statusänderung.
-5. Öffnen Sie für SandRun, SandFlow und Gateway Cloud im Abrechnungskonto den Bereich **Organisationen**. Geben Sie den Slug der Organisation ein und wählen Sie **Dienste verknüpfen**. Dadurch werden alle drei Dienste zusammen verknüpft. Für neue kostenpflichtige Vorgänge sind ein aktives Abonnement und Guthaben erforderlich.
-6. Verknüpfen Sie die Organisation für OwnSand separat. Öffnen Sie in der [OwnSand-Konsole](https://console.delino.io/products/ownsand) die Organisation, dann **Einstellungen** und anschließend **Abrechnung und Nutzung**. Produktlinks öffnen Ihre persönliche Organisation. Um mit einem Team zu arbeiten, wählen Sie zuerst dessen Organisation in Delino Console aus und öffnen Sie das Produkt dann dort.
-7. Wählen Sie **Abrechnungskonto verknüpfen**, wählen Sie das Abrechnungskonto aus und dann **Verknüpfen**.
+5. Öffnen Sie für OwnSand, SandRun, SandFlow und Gateway Cloud im Abrechnungskonto den Bereich **Organisationen**. Geben Sie den Slug der Organisation ein und wählen Sie **Dienste verknüpfen**. Dadurch werden alle vier Dienste zusammen verknüpft. Für neue kostenpflichtige Vorgänge sind ein aktives Abonnement und Guthaben erforderlich.
+
+Falls nur einige Dienste verknüpft sind, wiederholen Sie Schritt 5 für die übrigen Dienste. Zahlt ein anderes Konto für einen Dienst, bitten Sie dessen Inhaber oder einen Administrator, die Verknüpfung zuerst aufzuheben.
+
+Öffnen Sie in der [OwnSand-Konsole](https://console.delino.io/products/ownsand) die Organisation, dann **Einstellungen** und anschließend **Abrechnung und Nutzung**. Produktlinks öffnen Ihre persönliche Organisation. Um mit einem Team zu arbeiten, wählen Sie zuerst dessen Organisation in Delino Console aus und öffnen Sie das Produkt dann dort.
 
 Unter **Abrechnung und Nutzung** sehen Sie jetzt den Status **Aktiv**, den Namen des Abrechnungskontos und den Kontostand. In Delino Accounts erscheint die Organisation unter **Organisationen**.
 
@@ -48,17 +50,15 @@ Wenn für die Organisation die Meldung **Diese Organisation ist gesperrt** angez
 
 ## Verknüpfung ändern oder entfernen {#change-link}
 
-Öffnen Sie für SandRun, SandFlow und Gateway Cloud den Bereich **Organisationen** in Delino Accounts. Geben Sie den Slug der Organisation ein und wählen Sie **Verknüpfung der Dienste aufheben**, bevor Sie ein Team übertragen oder löschen. Um das zahlende Abrechnungskonto zu wechseln, verknüpfen Sie die Dienste vom neuen Abrechnungskonto aus.
+Öffnen Sie für OwnSand, SandRun, SandFlow und Gateway Cloud den Bereich **Organisationen** in Delino Accounts. Geben Sie den Slug der Organisation ein und wählen Sie **Verknüpfung der Dienste aufheben**, bevor Sie ein Team übertragen oder löschen. Um das zahlende Abrechnungskonto zu wechseln, verknüpfen Sie die Dienste vom neuen Abrechnungskonto aus.
 
-So ändern Sie das Abrechnungskonto für OwnSand:
+Der Inhaber oder ein Administrator des Abrechnungskontos kann die Verknüpfung der Organisation aufheben. Dies entfernt alle ihre Verknüpfungen mit diesem Konto.
 
-1. Öffnen Sie in der OwnSand-Konsole **Einstellungen** und dann **Abrechnung und Nutzung**.
-2. Wählen Sie **Verknüpfung mit Abrechnungskonto aufheben** und bestätigen Sie den Vorgang. OwnSand sperrt die Organisation sofort. Wird die Verknüpfung mit einem Abrechnungskonto weniger als 30 Tage nach der letzten Aufhebung erneut aufgehoben, wird die Organisation sofort ausgesetzt. Andernfalls hat eine Organisation mit aktiver Abrechnung 72 Stunden Zeit, bevor sie ausgesetzt wird.
-3. Wählen Sie **Abrechnungskonto verknüpfen** und wählen Sie das neue Abrechnungskonto aus. Wenn es ein aktives Abonnement und Guthaben hat, hebt OwnSand die Sperre auf.
+OwnSand sperrt die Organisation sofort. Wird die Verknüpfung mit einem Abrechnungskonto weniger als 30 Tage nach der letzten Aufhebung erneut aufgehoben, wird die Organisation sofort ausgesetzt. Andernfalls hat eine Organisation mit aktiver Abrechnung 72 Stunden Zeit, bevor sie ausgesetzt wird.
 
 Die Nutzung vor dem Wechsel wird weiterhin über das bisherige Abrechnungskonto abgerechnet.
 
-Wenn Sie die Inhaberschaft der OwnSand-Organisation übertragen, wird die Verknüpfung ebenfalls aufgehoben. Der neue Inhaber muss ein eigenes Abrechnungskonto oder ein Abrechnungskonto verknüpfen, bei dem er Administrator ist.
+Der neue Inhaber muss ein eigenes Abrechnungskonto oder ein Abrechnungskonto verknüpfen, bei dem er Administrator ist.
 
 ## Seiten in diesem Abschnitt
 

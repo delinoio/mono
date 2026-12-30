@@ -165,7 +165,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 | `billing blocked`          | 구독이 활성 상태가 아니거나 잔액이 0 이하입니다                                                                           | 위와 동일합니다                                                                             |
 | `billing suspended`        | 위 원인 중 하나가 3일 동안 지속되었습니다. 또는 이전 연결 해제 후 30일이 지나기 전에 결제 계정 연결이 다시 해제되었습니다 | 추가로 OwnSand가 실행 중인 샌드박스를 일시 중지하고 명령과 파일 작업을 거부합니다           |
 
-이 문제를 해결하려면 **설정**의 **결제 및 사용량**에서 결제 계정을 연결하거나 [Delino Accounts](https://accounts.delino.io)에서 구독을 갱신하고 크레딧을 충전하세요. OwnSand는 약 1분 후에 변경 사항을 인식합니다. 그런 다음 일시 중지했던 샌드박스를 재개합니다. 단, 최대 TTL에 도달한 샌드박스는 재개하지 않습니다. 읽기와 삭제는 항상 가능합니다. 결제 문제가 해결되기 전에는 거부된 요청을 다시 시도하지 마세요.
+[Delino Accounts](https://accounts.delino.io)에서 조직에 결제 계정을 연결하거나 구독을 갱신하고 크레딧을 충전하세요. OwnSand는 약 1분 후에 변경 사항을 인식합니다. 그런 다음 일시 중지했던 샌드박스를 재개합니다. 단, 최대 TTL에 도달한 샌드박스는 재개하지 않습니다. 읽기와 삭제는 항상 가능합니다. 결제 문제가 해결되기 전에는 거부된 요청을 다시 시도하지 마세요.
 
 `delino ownsand billing status`로 현재 상태를 확인할 수 있습니다.
 

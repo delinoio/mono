@@ -165,7 +165,7 @@ Common causes:
 | `billing blocked`          | The subscription is not active, or the balance is 0 or less                                                       | The same effect                                                                                                |
 | `billing suspended`        | One of these causes lasted for 3 days, or a billing link was removed less than 30 days after the previous removal | OwnSand also pauses running sandboxes, and rejects commands and file operations                                |
 
-To fix this, link a billing account in **Settings**, **Billing & Usage**, or renew the subscription and top up the credit in [Delino Accounts](https://accounts.delino.io). OwnSand picks up the change after about a minute. It then resumes the sandboxes that it paused, unless they have reached their maximum TTL. Reads and deletions always work. Do not retry a rejected request until billing is fixed.
+In [Delino Accounts](https://accounts.delino.io), link the organization or renew the subscription and top up the credit. OwnSand picks up the change after about a minute. It then resumes the sandboxes that it paused, unless they have reached their maximum TTL. Reads and deletions always work. Do not retry a rejected request until billing is fixed.
 
 `delino ownsand billing status` shows the current state.
 

@@ -161,7 +161,7 @@ describe("form dialogs with a pending request", () => {
           const label = await screen.findByLabelText(
             "runs-on label of linux-build",
           );
-          await click(button(label.closest("li")!, "Edit"));
+          await click(button(label.closest("li")!, "Edit linux-build"));
         }
         return screen.findByRole("dialog", { name: form.title });
       };

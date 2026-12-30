@@ -61,13 +61,11 @@
 | `The linked billing account has no active subscription or no balance.` | `billing blocked`          | 订阅未生效，或余额小于或等于 0 点额度。 | [恢复结算账户](/zh-Hans/guide/accounts-billing/non-payment#recover)。                                             |
 | `This organization is suspended`                                       | `billing suspended`        | 组织已被封锁 3 天。                     | [恢复结算账户](/zh-Hans/guide/accounts-billing/non-payment#recover)。随后，OwnSand 会恢复运行之前由其暂停的沙箱。 |
 
-在控制台中关联结算账户时，可能会出现以下消息：
+在 Delino Accounts 中关联组织时，请查看以下消息。
 
-| 消息                                                         | 原因                               | 解决方法                                 |
-| ------------------------------------------------------------ | ---------------------------------- | ---------------------------------------- |
-| `You are not an owner or admin of any billing account.`      | 您没有可关联的结算账户。           | 创建结算账户，或申请**管理员**角色。     |
-| `the organization is linked to another billing account`      | 每个组织最多只能关联一个结算账户。 | 先解除当前结算账户的关联。               |
-| `OwnSand is not available right now. Try again in a moment.` | OwnSand 无法确认关联是否成功。     | 等待一分钟，然后重新关联同一个结算账户。 |
+| 消息                                                    | 原因                               | 解决方法                   |
+| ------------------------------------------------------- | ---------------------------------- | -------------------------- |
+| `the organization is linked to another billing account` | 每个组织最多只能关联一个结算账户。 | 先解除当前结算账户的关联。 |
 
 如果找不到某个组织的用量，请检查所选月份（UTC），并等待 10 分钟。关联结算账户之前产生的用量不会显示，您也无需为这些用量付费。
 

@@ -608,5 +608,6 @@
   "billing.credits.one": "{count} Credit",
   "billing.credits.other": "{count} Credits",
   "sandboxes.empty.partialTitle": "Keine Treffer in den geladenen Sandboxes",
-  "sandboxes.search.partial": "Die Suche ist unvollständig. Sie umfasst nur die bisher geladenen Sandboxes."
+  "sandboxes.search.partial": "Die Suche ist unvollständig. Sie umfasst nur die bisher geladenen Sandboxes.",
+  "billing.organizationSlug": "Organisations-Slug"
 }

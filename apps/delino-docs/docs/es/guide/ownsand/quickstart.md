@@ -30,8 +30,7 @@ Ejecute la comprobación como root. Si no aparece ningún mensaje, habilite la v
 Las organizaciones nuevas permanecen bloqueadas hasta que se les vincula una cuenta de facturación. Mientras la organización esté bloqueada, no podrá crear tokens de registro ni sandboxes.
 
 1. Prepare una [cuenta de facturación](/es/guide/accounts-billing) con una suscripción activa y crédito disponible.
-2. En la consola de OwnSand, abra **Configuración** y luego **Facturación y uso**.
-3. Seleccione **Vincular una cuenta de facturación**, elija la cuenta y seleccione **Vincular**.
+2. En Delino Accounts, abra **Organizaciones** en la cuenta de facturación. Introduzca el slug de la organización y seleccione **Vincular servicios**.
 
 El mensaje de bloqueo de la parte superior de la consola desaparecerá.
 

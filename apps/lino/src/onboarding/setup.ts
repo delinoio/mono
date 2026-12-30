@@ -224,36 +224,13 @@ export function createSetup(
     update({ step: "organization" });
   }
 
-  async function billing(org: Organization, accountId?: string) {
-    const { organizationId } = org;
-    const { billing: status } = accountId
-      ? await accounts.linkBillingAccount({
-          organizationId,
-          billingAccountId: accountId,
-        })
-      : await accounts.getBillingStatus({ organizationId });
+  async function billing(org: Organization) {
+    const { billing: status } = await accounts.getBillingStatus({
+      organizationId: org.organizationId,
+    });
     if (!status) throw "configuration";
-    update({ billingLinked: status.linked });
     if (status.linked && status.phase === BillingPhase.ALLOWED) return true;
-    const billingAccounts =
-      !status.linked && org.callerRole === Role.OWNER
-        ? await pages(async (pageToken) => {
-            const { billingAccounts, nextPageToken } =
-              await accounts.listLinkableBillingAccounts({
-                organizationId,
-                pageToken,
-                pageSize: 200,
-              });
-            return {
-              items: billingAccounts.map((a) => ({
-                id: a.billingAccountId,
-                name: a.name,
-              })),
-              nextPageToken,
-            };
-          })
-        : [];
-    update({ step: "billing", billingAccounts });
+    update({ step: "billing" });
     return false;
   }
 
@@ -288,7 +265,6 @@ export function createSetup(
   async function setup(
     mode: ComputerMode,
     choice?: string,
-    accountId?: string,
     limits = state.limits,
   ) {
     update({
@@ -296,8 +272,6 @@ export function createSetup(
       step: "checking",
       organizationId: "",
       runnerOrganizationId: "",
-      billingAccounts: [],
-      billingLinked: false,
       limits,
     });
     if (mode === "chat") {
@@ -326,7 +300,7 @@ export function createSetup(
       (await linkedPool(guarded, organizationId)) !== organizationId
     )
       throw "configuration";
-    if (!(await billing(org, accountId))) return;
+    if (!(await billing(org))) return;
 
     if (!current.installed || current.needsRepair) {
       update({ step: "installing" });
@@ -472,17 +446,8 @@ export function createSetup(
     },
     actions: {
       start: (mode: ComputerMode, limits?: Limits) =>
-        action(() => setup(mode, undefined, undefined, limits)),
+        action(() => setup(mode, undefined, limits)),
       chooseOrganization: (id: string) => action(() => setup(state.mode, id)),
-      linkBilling: (id: string) =>
-        action(async () => {
-          if (
-            state.step !== "billing" ||
-            !state.billingAccounts.some((a) => a.id === id)
-          )
-            throw "permission_denied";
-          await setup(state.mode, state.organizationId, id);
-        }),
       retry: () => action(() => setup(state.mode, state.organizationId)),
       refresh,
       pause: () => action(() => intake("pause")),

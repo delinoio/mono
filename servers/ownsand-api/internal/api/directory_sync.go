@@ -18,21 +18,21 @@ import (
 
 // syncGrant maintains local foreign keys and initializes billing. A stored
 // role never authorizes a request. Only changes take the organization lock.
-func (s *Service) syncGrant(ctx context.Context, user string, g productaccess.Grant) error {
+func (s *Service) syncGrant(ctx context.Context, user string, g productaccess.Grant) (bool, error) {
 	org := g.OrganizationID
 	var current bool
 	if err := s.DB.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM memberships m JOIN organizations o USING(organization_id)
 		WHERE organization_id=$1 AND user_id=$2 AND membership_id=$3 AND role=$4 AND name=$5)`, org, user, g.MembershipID, sharedRole(g), g.Name).Scan(&current); err != nil || current {
-		return err
+		return false, err
 	}
-	var change billing.Change
-	var pending bool
+	var created bool
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO organizations(organization_id,name,create_time) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, org, g.Name, g.Created)
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 1 {
+		created = tag.RowsAffected() == 1
+		if created {
 			if err := billing.InsertStatus(ctx, tx, org, s.now()); err != nil {
 				return err
 			}
@@ -54,8 +54,7 @@ func (s *Service) syncGrant(ctx context.Context, user string, g productaccess.Gr
 		if _, err := tx.Exec(ctx, `UPDATE organizations SET name=$2 WHERE organization_id=$1 AND name<>$2`, org, live.Name); err != nil {
 			return err
 		}
-		change, pending, err = s.demoteOwner(ctx, tx, org, user, g.MembershipID, g.Owner)
-		if err != nil {
+		if err := s.demoteOwner(ctx, tx, org, user, g.MembershipID, g.Owner); err != nil {
 			return err
 		}
 		if err := s.removeFormerMember(ctx, tx, org, user, g.MembershipID); err != nil {
@@ -67,19 +66,15 @@ func (s *Service) syncGrant(ctx context.Context, user string, g productaccess.Gr
 	})
 	if err == nil {
 		s.notify()
-		s.finishBillingUnlink(ctx, org, change, pending)
 	}
-	return err
+	return created, err
 }
 
 // A new owner or a live check of the former owner can reveal a transfer.
-func (s *Service) demoteOwner(ctx context.Context, tx pgx.Tx, org, user, member string, owner bool) (billing.Change, bool, error) {
-	tag, err := tx.Exec(ctx, `UPDATE memberships SET role=$3 WHERE organization_id=$1 AND role=$2
+func (s *Service) demoteOwner(ctx context.Context, tx pgx.Tx, org, user, member string, owner bool) error {
+	_, err := tx.Exec(ctx, `UPDATE memberships SET role=$3 WHERE organization_id=$1 AND role=$2
 		AND (($4 AND membership_id<>$5) OR (NOT $4 AND user_id=$6))`, org, pb.Role_ROLE_OWNER, pb.Role_ROLE_MEMBER, owner, member, user)
-	if err != nil || tag.RowsAffected() == 0 {
-		return billing.Change{}, false, err
-	}
-	return s.removeBillingLinkTx(ctx, tx, org, billing.SourceTransfer)
+	return err
 }
 
 func (s *Service) removeFormerMember(ctx context.Context, tx pgx.Tx, org, user, current string) error {
@@ -138,8 +133,6 @@ func (s *Service) reconcileMember(ctx context.Context) error {
 			return nil
 		}
 	}
-	var change billing.Change
-	var pending bool
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := lockOrganization(ctx, tx, org); err != nil {
 			return err
@@ -148,16 +141,13 @@ func (s *Service) reconcileMember(ctx context.Context) error {
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM memberships WHERE organization_id=$1 AND user_id=$2 AND membership_id=$3 AND role=$4)`, org, user, member, role).Scan(&same); err != nil || !same {
 			return err
 		}
-		var err error
-		change, pending, err = s.demoteOwner(ctx, tx, org, user, member, false)
-		if err != nil {
+		if err := s.demoteOwner(ctx, tx, org, user, member, false); err != nil {
 			return err
 		}
 		return s.removeFormerMember(ctx, tx, org, user, state.ID)
 	})
 	if err == nil {
 		s.notify()
-		s.finishBillingUnlink(ctx, org, change, pending)
 	}
 	return err
 }

@@ -779,7 +779,7 @@ type LinkedOrganization struct {
 	OrganizationName string                     `protobuf:"bytes,3,opt,name=organization_name,json=organizationName,proto3" json:"organization_name,omitempty"`
 	LinkTime         *timestamppb.Timestamp     `protobuf:"bytes,4,opt,name=link_time,json=linkTime,proto3" json:"link_time,omitempty"`
 	Status           *OrganizationBillingStatus `protobuf:"bytes,5,opt,name=status,proto3" json:"status,omitempty"`
-	// Directory slug for shared product links, empty for OwnSand.
+	// Directory slug for shared product links. Empty for legacy organizations.
 	OrganizationSlug string `protobuf:"bytes,6,opt,name=organization_slug,json=organizationSlug,proto3" json:"organization_slug,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache

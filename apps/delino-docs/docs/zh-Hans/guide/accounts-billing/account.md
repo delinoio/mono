@@ -66,7 +66,7 @@ Delino Console 和 Delino Accounts 的页面顶部都有**语言**菜单。在�
 
 - 转让或删除您拥有的每个结算账户。请参阅[成员和角色](/zh-Hans/guide/accounts-billing/members#transfer)。
 - 在 [Delino Console](https://console.delino.io) 的**设置** → **成员**中，转让或删除您拥有的每个团队组织。
-- 如果您的个人组织关联了 SandRun、SandFlow 和 Gateway Cloud，请取消关联。在结算账户中打开**组织**，输入个人组织的短标识符（slug），然后选择**取消关联服务**。如果您无法管理该结算账户，请让其所有者或管理员执行此操作。
+- 如果您的个人组织关联了 OwnSand、SandRun、SandFlow 和 Gateway Cloud，请取消关联。在结算账户中打开**组织**，输入个人组织的短标识符（slug），然后选择**取消关联服务**。如果您无法管理该结算账户，请让其所有者或管理员执行此操作。
 
 然后在**危险操作区**选择**删除账户**，输入 `DELETE` 并确认。
 

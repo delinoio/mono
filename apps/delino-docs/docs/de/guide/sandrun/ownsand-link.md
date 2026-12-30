@@ -6,7 +6,7 @@ Melden Sie sich bei [Delino Console](https://console.delino.io) an. Ihre persön
 
 Der Inhaber hat Administratorzugriff auf alle Produkte. Unter **Einstellungen** → **Berechtigungen** gewährt er allen anderen Mitgliedern, auch Administratoren der Organisation, Zugriff auf jedes einzelne Produkt.
 
-1. Fügen Sie in OwnSand ein Gerät hinzu und verknüpfen Sie ein Abrechnungskonto. Siehe den [OwnSand-Schnellstart](/de/guide/ownsand/quickstart) und [Konten und Abrechnung](/de/guide/accounts-billing).
+1. Verknüpfen Sie das Abrechnungskonto in Delino Accounts und fügen Sie in OwnSand ein Gerät hinzu. Siehe den [OwnSand-Schnellstart](/de/guide/ownsand/quickstart) und [Konten und Abrechnung](/de/guide/accounts-billing).
 2. Öffnen Sie **SandRun** → **Übersicht** und prüfen Sie den Gerätepool.
 
 ## So nutzt SandRun die Geräte

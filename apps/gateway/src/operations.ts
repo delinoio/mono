@@ -779,7 +779,7 @@ export function inputFor(op: Operation, form: FormData): Values {
         break;
       case "number": {
         const n = Number(value);
-        if (!Number.isSafeInteger(n) || n < 0)
+        if (!Number.isSafeInteger(n) || n < 0 || (key === "Context" && n === 0))
           throw Error(t("form.enterAWholeNumberFor", { label: t(label) }));
         data[key] = n;
         break;

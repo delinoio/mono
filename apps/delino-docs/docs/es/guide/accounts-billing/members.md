@@ -79,7 +79,7 @@ La persona se convierte en propietaria de inmediato y usted pasa a ser administr
 Solo el propietario puede eliminar una cuenta de facturación. Deben cumplirse todas estas condiciones:
 
 - La deuda de la cuenta es inferior a 0,01 USD (10 créditos).
-- No hay ninguna organización vinculada. En **Organizaciones**, introduzca el slug de cada organización y seleccione **Desvincular servicios**. Desvincule OwnSand por separado en la consola de OwnSand: abra **Configuración**, luego **Facturación y uso** y seleccione **Desvincular cuenta de facturación**. OwnSand bloquea las organizaciones que no tienen una cuenta de facturación.
+- No hay ninguna organización vinculada. En **Organizaciones**, introduzca el slug de cada organización y seleccione **Desvincular servicios**. OwnSand bloquea las organizaciones que no tienen una cuenta de facturación.
 - No hay ninguna recarga pendiente de confirmación del pago.
 
 Para eliminar la cuenta de facturación, abra **Configuración**, seleccione **Eliminar cuenta de facturación** y confirme la eliminación. Todos los miembros pierden el acceso y las invitaciones pendientes dejan de funcionar. Descargue las facturas que necesite antes de eliminar la cuenta de facturación, ya que sus páginas dejarán de estar disponibles.

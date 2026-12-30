@@ -66,7 +66,7 @@ Delino Console과 Delino Accounts에는 페이지 상단에 **언어** 메뉴가
 
 - 소유한 결제 계정을 모두 이전하거나 삭제합니다. [멤버 및 역할](/ko/guide/accounts-billing/members#transfer)을 참조하세요.
 - 소유한 팀 조직을 모두 [Delino Console](https://console.delino.io)의 **설정** → **멤버**에서 이전하거나 삭제합니다.
-- 개인 조직에 SandRun, SandFlow, Gateway Cloud를 연결했다면 연결을 해제합니다. 결제 계정에서 **조직**을 열고 개인 조직의 슬러그를 입력한 다음 **서비스 연결 해제**를 선택합니다. 해당 결제 계정을 관리할 수 없다면 계정 소유자나 관리자에게 연결 해제를 요청하세요.
+- 개인 조직에 OwnSand, SandRun, SandFlow, Gateway Cloud를 연결했다면 연결을 해제합니다. 결제 계정에서 **조직**을 열고 개인 조직의 슬러그를 입력한 다음 **서비스 연결 해제**를 선택합니다. 해당 결제 계정을 관리할 수 없다면 계정 소유자나 관리자에게 연결 해제를 요청하세요.
 
 그런 다음 **위험 영역**에서 **계정 삭제**를 선택하고 `DELETE`를 입력해 확인합니다.
 

@@ -105,7 +105,9 @@ const DIALOGS = [
         "runs-on label of linux-build",
       );
       await click(
-        within(label.closest("li")!).getByRole("button", { name: "Edit" }),
+        within(label.closest("li")!).getByRole("button", {
+          name: "Edit linux-build",
+        }),
       );
     },
   },

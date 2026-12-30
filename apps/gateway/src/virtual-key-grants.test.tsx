@@ -70,8 +70,16 @@ test("omitted, non-empty and revoked grant lists keep their display", () => {
     ]),
   ).toEqual({
     inherits: "All aliases",
-    "models-only": "fast",
-    many: "abc+1",
+    "models-only": "Models: fast",
+    many: "Models: aModels: bModels: c+1",
     gone: "—",
   });
+});
+
+test("model and provider grants with the same name keep their kinds distinct", () => {
+  expect(
+    grantCells([
+      { ID: "1", Name: "same-name", Models: ["foo"], Providers: ["foo"] },
+    ]),
+  ).toEqual({ "same-name": "Models: fooProviders: foo" });
 });

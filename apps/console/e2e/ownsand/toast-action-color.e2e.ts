@@ -2,10 +2,6 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-// IDs from src/mock/mock-api.ts: Acme is linked to a billing account, and its
-// mock sandbox 0193a000-0000-7000-8000-0000000000a1 is running, so "Take
-// snapshot" is offered.
-
 describe("billing toast action", () => {
   for (const colorScheme of ["light", "dark"] as const) {
     test(`renders white text on the accent background in ${colorScheme} mode`, async ({
@@ -15,26 +11,14 @@ describe("billing toast action", () => {
     }) => {
       await browser.emulateMedia({ colorScheme });
       await app.open("/");
-      // Unlink billing so that the organization is blocked and the next
-      // sandbox action fails with a billing reason.
-      await app.open("/orgs/acme/ownsand/settings?tab=billing");
-      await screen.getByRole("button", "Unlink billing account").tap();
-      const confirm = screen.getByRole("alertdialog");
-      await confirm.getByRole("button", "Unlink billing account").tap();
-      await expect(confirm).toBeHidden();
-
-      // Navigate inside the page, as in the routing test of console.e2e.ts:
-      // `app.open` reloads the page and resets the in-browser fake control
-      // plane, which would link the billing account again.
+      // Start with an unlinked organization and a running sandbox.
       await browser.evaluate(() => {
-        window.history.pushState(
-          null,
-          "",
-          "/orgs/acme/ownsand/sandboxes/0193a000-0000-7000-8000-0000000000a1",
-        );
-        window.dispatchEvent(new PopStateEvent("popstate"));
+        sessionStorage.setItem("ownsand-e2e-billing-status-seed", "blocked");
         return true;
       });
+      await app.open(
+        "/orgs/acme/ownsand/sandboxes/0193a000-0000-7000-8000-0000000000a1",
+      );
       await screen.getByRole("button", "Take snapshot").tap();
 
       const action = screen.getByRole("link", "Open billing");

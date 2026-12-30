@@ -51,7 +51,7 @@ Eine Organisation hat eine gemeinsame Mitgliederliste für alle Produkte. OwnSan
 Eine OwnSand-Organisation benötigt von Anfang an ein Abrechnungskonto. Ohne dieses Konto lehnt OwnSand neue Geräte, Sandboxen und Snapshots ab. So richten Sie die Abrechnung ein:
 
 1. Erstellen Sie in [Delino Accounts](https://accounts.delino.io) ein Abrechnungskonto und schließen Sie das Abonnement ab.
-2. Öffnen Sie in der OwnSand-Konsole **Einstellungen** und dann **Abrechnung und Nutzung**. Wählen Sie **Abrechnungskonto verknüpfen** aus.
+2. Öffnen Sie in Delino Accounts im Abrechnungskonto den Bereich **Organisationen**. Geben Sie den Slug der Organisation ein und wählen Sie **Dienste verknüpfen**.
 
 Die vollständige Anleitung finden Sie unter [Konten und Abrechnung](/de/guide/accounts-billing#set-up-billing).
 

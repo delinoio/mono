@@ -55,18 +55,18 @@ const (
 // BillingServiceClient is a client for the delino.ownsand.v1.BillingService service.
 type BillingServiceClient interface {
 	// Read the billing phase of the organization. Every member and API key of
-	// the organization may call it. It reads only the control plane's status
-	// cache.
+	// the organization may call it. For directory organizations the control
+	// plane refreshes the link and falls back to its cache on lookup failure.
 	GetBillingStatus(context.Context, *connect.Request[v1.GetBillingStatusRequest]) (*connect.Response[v1.GetBillingStatusResponse], error)
 	// Read the linked billing account, its balance and the usage and cost of
 	// the organization in the current UTC calendar month. Owner and admin
 	// only; API keys get `permission_denied`. An organization without a linked
 	// billing account fails with `failed_precondition`.
 	GetBillingUsage(context.Context, *connect.Request[v1.GetBillingUsageRequest]) (*connect.Response[v1.GetBillingUsageResponse], error)
-	// List the billing accounts in which the caller is owner or admin, for the
+	// Legacy organizations only. List the billing accounts in which the caller is owner or admin, for the
 	// link flow. Organization owner only; API keys get `permission_denied`.
 	ListLinkableBillingAccounts(context.Context, *connect.Request[v1.ListLinkableBillingAccountsRequest]) (*connect.Response[v1.ListLinkableBillingAccountsResponse], error)
-	// Link the organization to a billing account. The caller must be the
+	// Legacy organizations only. Link the organization to a billing account. The caller must be the
 	// organization owner and an owner or admin of the billing account
 	// (`permission_denied` otherwise); API keys get `permission_denied`. An
 	// unknown billing account, or one in which the caller has no membership,
@@ -74,7 +74,7 @@ type BillingServiceClient interface {
 	// billing account fails with `already_exists`; unlink it first. Linking to
 	// the linked billing account again changes nothing.
 	LinkBillingAccount(context.Context, *connect.Request[v1.LinkBillingAccountRequest]) (*connect.Response[v1.LinkBillingAccountResponse], error)
-	// Remove the organization's billing link. Only the organization owner
+	// Legacy organizations only. Remove the organization's billing link. Only the organization owner
 	// can unlink. API keys get `permission_denied`.
 	// If the request includes `expected_billing_account_id`, a missing local
 	// link or a link to a different account returns `failed_precondition`
@@ -170,18 +170,18 @@ func (c *billingServiceClient) UnlinkBillingAccount(ctx context.Context, req *co
 // BillingServiceHandler is an implementation of the delino.ownsand.v1.BillingService service.
 type BillingServiceHandler interface {
 	// Read the billing phase of the organization. Every member and API key of
-	// the organization may call it. It reads only the control plane's status
-	// cache.
+	// the organization may call it. For directory organizations the control
+	// plane refreshes the link and falls back to its cache on lookup failure.
 	GetBillingStatus(context.Context, *connect.Request[v1.GetBillingStatusRequest]) (*connect.Response[v1.GetBillingStatusResponse], error)
 	// Read the linked billing account, its balance and the usage and cost of
 	// the organization in the current UTC calendar month. Owner and admin
 	// only; API keys get `permission_denied`. An organization without a linked
 	// billing account fails with `failed_precondition`.
 	GetBillingUsage(context.Context, *connect.Request[v1.GetBillingUsageRequest]) (*connect.Response[v1.GetBillingUsageResponse], error)
-	// List the billing accounts in which the caller is owner or admin, for the
+	// Legacy organizations only. List the billing accounts in which the caller is owner or admin, for the
 	// link flow. Organization owner only; API keys get `permission_denied`.
 	ListLinkableBillingAccounts(context.Context, *connect.Request[v1.ListLinkableBillingAccountsRequest]) (*connect.Response[v1.ListLinkableBillingAccountsResponse], error)
-	// Link the organization to a billing account. The caller must be the
+	// Legacy organizations only. Link the organization to a billing account. The caller must be the
 	// organization owner and an owner or admin of the billing account
 	// (`permission_denied` otherwise); API keys get `permission_denied`. An
 	// unknown billing account, or one in which the caller has no membership,
@@ -189,7 +189,7 @@ type BillingServiceHandler interface {
 	// billing account fails with `already_exists`; unlink it first. Linking to
 	// the linked billing account again changes nothing.
 	LinkBillingAccount(context.Context, *connect.Request[v1.LinkBillingAccountRequest]) (*connect.Response[v1.LinkBillingAccountResponse], error)
-	// Remove the organization's billing link. Only the organization owner
+	// Legacy organizations only. Remove the organization's billing link. Only the organization owner
 	// can unlink. API keys get `permission_denied`.
 	// If the request includes `expected_billing_account_id`, a missing local
 	// link or a link to a different account returns `failed_precondition`
