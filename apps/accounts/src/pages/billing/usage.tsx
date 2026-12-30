@@ -74,6 +74,11 @@ function UsageSummary() {
       orgNames.set(org.organizationId.toLowerCase(), org.organizationName);
     }
   }
+  const orgNamesError =
+    linkedOrgs.error ?? linkedOrgs.refreshError ?? linkedOrgs.continuationError;
+  const retryOrgNames = linkedOrgs.continuationError
+    ? linkedOrgs.retryContinuation
+    : linkedOrgs.refetch;
   const summary = useInfiniteQuery(
     BillingUsageService.method.listUsageSummary,
     {
@@ -139,6 +144,13 @@ function UsageSummary() {
           </Button>
         </div>
       </div>
+      {orgNamesError ? (
+        <ErrorNotice
+          error={orgNamesError}
+          message={t("usage.organizationNamesUnavailable")}
+          onRetry={retryOrgNames}
+        />
+      ) : null}
       <InfiniteListNotice list={summary} />
       {summary.isPending ? (
         <Loading label={t("usage.loading")} />

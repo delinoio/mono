@@ -177,6 +177,7 @@
   "usage.caption": "Nutzung nach Dienst, Organisation und Messgröße",
   "usage.column.service": "Dienst",
   "usage.column.organization": "Organisation",
+  "usage.organizationNamesUnavailable": "Organisationsnamen konnten nicht geladen werden. Die Nutzung ist weiterhin über die Organisations-ID verfügbar.",
   "usage.column.meter": "Messgröße",
   "usage.column.quantity": "Menge",
   "usage.column.cost": "Kosten",
