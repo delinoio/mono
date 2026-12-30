@@ -579,6 +579,7 @@ function ProfileDialog({
         autoFocus
         maxLength={40}
         autoComplete="off"
+        required
       />
       <div className="field-row">
         <Select
@@ -657,6 +658,7 @@ function ProfileDialog({
             inputMode="decimal"
             step="any"
             defaultValue={String(initial[field] ?? "")}
+            required
             onChange={(event) =>
               set(field, parseProfileResourceDraft(event.currentTarget.value))
             }
@@ -674,6 +676,10 @@ function ProfileDialog({
             inputMode="decimal"
             autoComplete="off"
             defaultValue={formatDurationText(initial[field], lang)}
+            required={
+              field !== "maxTtlHours" ||
+              values.workloadKind !== WorkloadKind.DEV_SESSION
+            }
             onChange={(event) => {
               // Text that is no number is not an empty field, which has a
               // meaning for the maximum TTL of a dev session profile.

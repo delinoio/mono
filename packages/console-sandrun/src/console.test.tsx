@@ -6785,6 +6785,47 @@ describe("runner profiles", () => {
     expect(creates[0]?.profile?.workspacePath).toBe("/work");
   });
 
+  test("marks required profile fields for assistive technology", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`);
+    await click(
+      await screen.findByRole("button", { name: "Create runner profile" }),
+    );
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Create a runner profile" }),
+    );
+    for (const label of [
+      "Name",
+      "vCPUs",
+      "Memory (MiB)",
+      "Disk (GiB)",
+      "Idle TTL (minutes)",
+      "Maximum TTL (hours)",
+      "Maximum queue wait (minutes)",
+    ]) {
+      expect((dialog.getByLabelText(label) as HTMLInputElement).required).toBe(
+        true,
+      );
+    }
+
+    await click(dialog.getByRole("combobox", { name: "Workload kind" }));
+    await click(await screen.findByRole("option", { name: "Dev session" }));
+    expect(
+      (dialog.getByLabelText("Maximum TTL (hours)") as HTMLInputElement)
+        .required,
+    ).toBe(false);
+    expect(
+      (dialog.getByLabelText("Idle TTL (minutes)") as HTMLInputElement)
+        .required,
+    ).toBe(true);
+    expect(
+      (
+        dialog.getByLabelText(
+          "Maximum queue wait (minutes)",
+        ) as HTMLInputElement
+      ).required,
+    ).toBe(true);
+  });
+
   test.each(["entered", "legacy"] as const)(
     "replaces a %s reserved Windows workspace path while moving the profile off Windows",
     async (origin) => {
