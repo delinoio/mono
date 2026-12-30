@@ -115,7 +115,7 @@ Keep the navigation and forms in sync with every v1 management action. Offer Hyb
 
 On Requests, editing either date field in **Shadow comparison** clears the displayed comparison. If a comparison is in progress when a date changes, its reply is discarded. Select **Compare shadow traffic** to submit the edited range.
 
-On Requests, **Playground** clears the charge authorization when the operator changes the set of model aliases, including after switching tabs. Changing only the spacing, an empty entry or the order of the same aliases keeps it. **Compare models** needs a new authorization for the new set of calls.
+On Requests, **Playground** clears the charge authorization when the operator changes the set of model aliases, including after switching tabs. Changing only the spacing, an empty entry or the order of the same aliases keeps it. **Compare models** needs a new authorization for the new set of calls. **Estimate cost** opens with the current model aliases and input; it never copies the Playground virtual key token.
 
 When an operation can commit a change and refresh the workspace, disable **Close** and keep the operation dialog open on Escape while its request is pending. Show its result, including any one-time token, or its error, then let the operator close the dialog again. Refresh the workspace after a successful change. Reads, previews, Playground requests, configuration imports and backup creation can still be dismissed while pending. Dismissing a pending operation, leaving the page or ending the session cancels the pending console request.
 
