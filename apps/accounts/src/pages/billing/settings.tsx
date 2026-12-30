@@ -95,6 +95,7 @@ function SettingsForm({
 }) {
   const [error, setError] = useState<unknown>();
   const [pending, setPending] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const { t } = useI18n();
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -103,6 +104,13 @@ function SettingsForm({
     setError(undefined);
     try {
       await onSubmit();
+      const invalidField = formRef.current?.querySelector<HTMLElement>(
+        '[aria-invalid="true"]',
+      );
+      if (invalidField) {
+        invalidField.scrollIntoView?.({ block: "center" });
+        invalidField.focus({ preventScroll: true });
+      }
     } catch (e) {
       setError(e);
     } finally {
@@ -113,7 +121,13 @@ function SettingsForm({
     <section className="section" aria-labelledby={id}>
       <h2 id={id}>{title}</h2>
       {description ? <p className="muted">{description}</p> : null}
-      <form className="form" onSubmit={submit} noValidate aria-labelledby={id}>
+      <form
+        ref={formRef}
+        className="form"
+        onSubmit={submit}
+        noValidate
+        aria-labelledby={id}
+      >
         {children}
         {error !== undefined ? <ErrorNotice error={error} /> : null}
         {editable ? (
