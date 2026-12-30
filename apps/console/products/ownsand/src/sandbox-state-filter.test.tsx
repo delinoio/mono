@@ -10,6 +10,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { shortIdText } from "./components/ui.tsx";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
 import { TEST_SETUP_MS, renderConsole } from "./test-support.tsx";
 
@@ -68,6 +69,44 @@ const rowTexts = () =>
   [...document.querySelectorAll("tbody tr")].map((row) => row.textContent);
 
 describe("returning to the sandbox list", () => {
+  test("restores a label search and state filter after browser Back from a sandbox", async () => {
+    const list = `/orgs/${MOCK_IDS.acme}/sandboxes`;
+    const detail = `${list}/${MOCK_IDS.runningSandbox}`;
+    renderConsole(list);
+    await screen.findByText("Paused", {}, WAIT);
+
+    await chooseState("Running");
+    await screen.findByText("Running", { selector: "td *, td" }, WAIT);
+    await act(async () => {
+      fireEvent.input(searchBox(), { target: { value: "integration-tests" } });
+    });
+    const matchingRows = rowTexts();
+    expect(matchingRows).toHaveLength(1);
+    expect(matchingRows[0]).toContain(shortIdText(MOCK_IDS.runningSandbox));
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("link", {
+          name: shortIdText(MOCK_IDS.runningSandbox),
+        }),
+      );
+    });
+    await screen.findByRole("heading", { level: 1 });
+    expect(window.location.pathname).toBe(detail);
+
+    await act(async () => {
+      window.history.back();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await screen.findByRole("heading", { level: 1, name: "Sandboxes" }, WAIT);
+
+    expect(searchBox().value).toBe("integration-tests");
+    expect(
+      screen.getByRole("combobox", { name: "State" }).textContent,
+    ).toContain("Running");
+    await waitFor(() => expect(rowTexts()).toEqual(matchingRows), WAIT);
+  });
+
   for (const mount of [
     undefined,
     { organizationPath: "/orgs/acme", organizationId: MOCK_IDS.acme },
