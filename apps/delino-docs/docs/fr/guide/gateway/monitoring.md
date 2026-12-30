@@ -141,6 +141,8 @@ Consultez les alertes dans le champ `Alerts` de `monitor.get`. La passerelle con
 
 La réponse contient le libellé et les champs sélectionnés. N’utilisez pas de noms internes dans un libellé.
 
+Dans les versions ultérieures à la 0.7.4, le pourcentage `availability` de chaque jour est arrondi à l’inférieur à deux décimales.
+
 Dans les versions ultérieures à la 0.6.4, `monitor.configure` refuse un nouveau `Label` qu’un autre espace de travail publie déjà.
 
 ## Collecter les métriques et les traces {#metrics}

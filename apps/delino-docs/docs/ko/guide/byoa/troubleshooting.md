@@ -30,6 +30,7 @@
 
 - **허용된 디렉터리가 존재하지 않습니다.** 이 경우 `byoa serve`는 `permitted directory: the directory does not exist` 메시지를 표시하고 즉시 종료됩니다. 디렉터리를 만들거나 존재하는 디렉터리만 허용하세요.
 - **허용된 디렉터리의 경로가 절대 경로가 아닙니다.** `permitted directory: the path is not absolute` 메시지가 표시됩니다.
+- **Windows가 허용된 디렉터리의 경로에 대한 액세스를 거부합니다.** `byoa` 0.2.6보다 새 버전은 Windows가 알려 주는 최종 경로를 확인합니다. 네트워크 공유에서는 Windows 계정에 UNC 경로의 상위 폴더에 대한 목록 보기 및 읽기 권한이 필요할 수 있습니다. `permitted directory: Windows denied access while resolving the final directory path` 메시지가 표시됩니다. 이 권한을 받을 수 없으면 해당 디렉터리 자체를 공유하고 그 공유를 사용하세요.
 - **권한이 누락되었습니다.** 창의 기능 설정에 `byoa:default`를 추가하세요. 기능 설정에서 창의 레이블을 확인하세요.
 - **플러그인이 등록되지 않았습니다.** 빌더에 `tauri_plugin_byoa::init`을 추가하세요.
 - **실행 파일이 다른 플랫폼용입니다.** [빌드 대상에 맞는 파일](/ko/guide/byoa/distribution#files)을 확인하세요.
@@ -84,7 +85,7 @@ TypeScript에서 오류 코드는 `ErrorCode` 열거형의 값입니다. 프로�
 | `LOGIN_REQUIRED`           | 에이전트에 로그인하지 않았거나 로그인이 만료되었습니다.                                                                                                                                                                      | 다시 로그인하세요.                                                                                                          |
 | `LOGIN_FAILED`             | 공급업체가 로그인을 거부했거나 사용자가 제한 시간 내에 로그인을 완료하지 않았습니다.                                                                                                                                         | 다시 시도하세요. 다시 실패하면 에이전트 자체에서 로그인하여 메시지를 확인하세요.                                            |
 | `USAGE_LIMIT_REACHED`      | 요금제 또는 API 계정의 사용량을 모두 소진했습니다.                                                                                                                                                                           | `retryTime`이 설정되어 있으면 해당 시각까지 기다리거나 다른 에이전트를 사용하세요.                                          |
-| `DIRECTORY_NOT_ALLOWED`    | 정책에서 작업 디렉터리를 허용하지 않습니다. 심볼릭 링크가 다른 디렉터리를 가리킬 수 있습니다.                                                                                                                                | `allow_directory`로 디렉터리를 허용하고 새 연결을 여세요.                                                                   |
+| `DIRECTORY_NOT_ALLOWED`    | 정책에서 작업 디렉터리를 허용하지 않습니다. 심볼릭 링크가 다른 디렉터리를 가리킬 수 있습니다. `byoa` 0.2.6보다 새 버전에서는 허용된 디렉터리 밖의 존재하지 않는 디렉터리나 파일에도 이 코드가 반환됩니다.                    | `allow_directory`로 디렉터리를 허용하고 새 연결을 여세요.                                                                   |
 | `AUTO_APPROVE_NOT_ALLOWED` | 정책에서 자동 승인을 허용하지 않습니다.                                                                                                                                                                                      | 자동 승인 없이 실행을 시작하거나 `allow_auto_approve()`를 호출하세요.                                                       |
 | `AGENT_FAILED`             | 에이전트 프로세스에 오류가 발생했거나, 프로세스가 종료되었거나, `byoa`가 읽을 수 없는 데이터를 전송했습니다.                                                                                                                 | [에이전트 실행 실패](#agent-failed)를 참조하세요.                                                                           |
 

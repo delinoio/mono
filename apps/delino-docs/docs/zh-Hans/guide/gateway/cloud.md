@@ -5,13 +5,13 @@ Gateway Cloud 是 Delino Gateway 的托管预览版，提供两种模式：
 - **托管推理：** 由 Delino 运行网关。您的应用向 `https://gateway.api.delino.io` 发送请求，您提供自己的提供商密钥。
 - **Hybrid：** 由您自己的安装实例处理请求。您在 Gateway Cloud 中发布实例的策略，Gateway Cloud 接收实例的状态和总用量。
 
-您直接向模型提供商付费。Gateway Cloud 对每次成功的模型请求收取 0.1 个积分。请在发送请求前[关联结算账户](/zh-Hans/guide/accounts-billing#set-up-billing)。
+您直接向模型提供商付费。在托管推理中，Gateway Cloud 还会对每次成功的模型请求收取 0.1 个积分，因此请在向提供商发送请求前[关联结算账户](/zh-Hans/guide/accounts-billing#set-up-billing)。模拟请求和 Hybrid 不收费。
 
 您需要一个 [Delino 账号](/zh-Hans/guide/accounts-billing/account)。
 
 ## 使用 Web 控制台 {#console}
 
-1. 请登录 [Delino Console](https://console.delino.io)。系统会自动创建您的个人组织。打开 [Gateway Cloud](https://console.delino.io/products/gateway)，您会看到个人组织的**概览**页面。如需团队协作，请先在 Delino Console 中选择团队组织，再在该组织中打开 Gateway Cloud。然后，由 Gateway 管理员在**访问管理**中创建第一个团队和工作区。
+1. 请登录 [Delino Console](https://console.delino.io)。系统会自动创建您的个人组织。打开 [Gateway Cloud](https://console.delino.io/products/gateway)，您会看到个人组织的**概览**页面。如需团队协作，请先在 Delino Console 中选择团队组织，再在该组织中打开 Gateway Cloud。打开 Gateway Cloud 不会创建工作区，因此需要先由 Gateway 管理员在**访问管理**中创建团队和工作区。
 2. 添加提供商、提供商密钥和别名。各页面与您自己的安装实例的控制台相同，但不包含 [Gateway Cloud 不支持的功能](#differences)。
 3. 签发虚拟密钥。**概览** 页面会显示供各 SDK 使用的基础 URL。
 4. 要使用自己的多个订阅，请打开 **账号**。**模型** 会显示等待您决定的大幅价格变更。
@@ -46,6 +46,8 @@ Gateway Cloud 是 Delino Gateway 的托管预览版，提供两种模式：
    ```
 
 命令会[保存登录信息](/zh-Hans/guide/gateway/cli#saved-login)和您的第一个工作区，供后续 `cloud` 命令使用。命令行工具会自动续期访问令牌。要吊销并删除登录信息，请运行 `delino-gateway cloud logout`。
+
+对于早期版本保存在操作系统钥匙串中的登录信息，高于 0.7.4 的版本无法续期。升级后请重新运行 `delino-gateway cloud login --save`。
 
 如果只想在当前终端中保留令牌，请改用以下命令：
 
@@ -101,6 +103,7 @@ CLI 执行 `cloud` 命令时不使用 `DELINO_GATEWAY_WORKSPACE`、`DELINO_GATEW
 - 不支持以下功能：备份和恢复、智能体运行、定期轮换密钥、Webhook、公开状态、提供商对账单和 OIDC 登录。
 - 您可以使用 `config.preview`、`config.apply`、`config.history` 和 `config.rollback` 更改整个[工作区配置](/zh-Hans/guide/gateway/configuration)。其中的每个提供商必须是模拟提供商，或者使用已批准的源并要求使用密钥。`config.import` 会移除其他端点并发出警告。
 - `Health.ProbeInterval` 必须为 0 或至少一分钟。如果不启用探测，[不健康的模型](/zh-Hans/guide/gateway/routing#health)只能通过之后的请求恢复。
+- `CIDRs` [访问规则](/zh-Hans/guide/gateway/policies#access)比对客户端的 IP 地址。
 - 监控规则不能包含 `Destination`。使用 `monitor.get` 查看[已记录的告警](/zh-Hans/guide/gateway/monitoring#recorded-alerts)，使用 `status.get` 查看提供商的健康状态。
 
 请求详情保留 30 天。用量记录和审计条目保留 365 天。
@@ -215,7 +218,7 @@ delino-gateway cloud get "$installation" --json
 
 - 已发布的配置。
 - 状态：策略版本、上次同步时间、到期时间、服务状态、同步失败信息和暂存的报告数量。
-- 整个安装实例每小时的用量：请求数、输入 Token 数、输出 Token 数和费用。
+- 整个安装实例每小时的用量：请求数、输入 Token 数、输出 Token 数和费用。在高于 0.7.4 的版本中，安装实例在某个小时结束至少五分钟后才发送该小时的用量。
 
 Gateway Cloud 不会接收提示词、响应、提供商密钥、虚拟密钥，也不会接收单个密钥或客户的用量。
 

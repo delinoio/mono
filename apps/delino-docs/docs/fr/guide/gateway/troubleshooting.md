@@ -22,7 +22,7 @@ Deux outils répondent à la plupart des questions concernant les requêtes refu
 
 3. **Adresse d’écoute :** un autre processus utilise peut-être le port indiqué dans `ADDR`.
 4. **Durées de conservation :** `REQUEST_TTL`, `USAGE_TTL`, `AUDIT_TTL` et `IDEMPOTENCY_TTL` doivent avoir des valeurs positives, exprimées en `h`, `m` ou `s`. `30d` n’est pas valide.
-5. **Paramètres facultatifs :** supprimez `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `HYBRID`, `PUBLIC_ORIGIN`, `OPENAI_BILLING`, `STOP_ATTEMPTS` et les points de terminaison OTLP, puis rétablissez-les un par un. L’émetteur OIDC doit répondre au démarrage de la passerelle.
+5. **Paramètres facultatifs :** supprimez `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `HYBRID`, `PUBLIC_ORIGIN`, `OPENAI_BILLING`, `STOP_ATTEMPTS`, `TRUSTED_PROXY`, `MODELS_DEV_URL` et les points de terminaison OTLP, puis rétablissez-les un par un. L’émetteur OIDC doit répondre au démarrage de la passerelle.
 
 | Message                                                                                                  | Cause et solution                                                                                                                                |
 | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |

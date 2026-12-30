@@ -127,7 +127,7 @@ Get-WindowsImage -ImagePath D:\sources\install.wim
 
 Windows 샌드박스는 `LocalSystem` 계정으로 명령을 실행합니다. Windows 클라이언트 에디션 이미지로 만든 샌드박스에는 vCPU 2개 이상과 메모리 4096 MiB 이상이 필요합니다.
 
-**경고:** 이 버전에서는 Windows 샌드박스가 네트워크에 액세스할 수 없습니다. 항상 콘솔에서 **네트워크 없음**을 선택하거나 CLI에서 `--network none`을 사용하세요. OwnSand는 아웃바운드 액세스가 설정된 Windows 샌드박스를 거부합니다.
+**경고:** 이 버전에서는 Windows 샌드박스가 네트워크에 액세스할 수 없습니다. 콘솔의 **샌드박스 만들기** 양식은 Windows 기본 이미지와 Windows 스냅샷에 대해 **네트워크 없음**을 자동으로 선택합니다. Windows 샌드박스로 만든 템플릿을 사용할 때는 **네트워크 없음**을 직접 선택하세요. CLI에서는 `--network none`을 사용하세요. OwnSand는 아웃바운드 액세스가 설정된 Windows 샌드박스를 거부합니다.
 
 ## 서비스 {#service}
 

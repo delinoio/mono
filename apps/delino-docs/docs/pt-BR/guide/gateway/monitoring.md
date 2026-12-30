@@ -141,6 +141,8 @@ Consulte os alertas no campo `Alerts` de `monitor.get`. O gateway mantém os ale
 
 A resposta contém o rótulo e os campos selecionados. Não use nomes internos nos rótulos.
 
+Nas versões posteriores à 0.7.4, a porcentagem de `availability` de cada dia é arredondada para baixo em duas casas decimais.
+
 Nas versões posteriores à 0.6.4, `monitor.configure` rejeita um novo `Label` que outro espaço de trabalho já publica.
 
 ## Coletar métricas e rastreamentos {#metrics}

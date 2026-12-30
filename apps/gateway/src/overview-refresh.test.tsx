@@ -122,7 +122,7 @@ test("a failed first load shows an unknown setup status", async () => {
   expect(screen.getByText("0 / 6 ready · 1 unknown")).toBeTruthy();
   expect(screen.queryByText("Register model endpoints")).toBeNull();
   expect(screen.getByText("Health status unknown")).toBeTruthy();
-  expect(screen.queryByText("No probe data yet")).toBeNull();
+  expect(screen.queryByText("No health data yet")).toBeNull();
   expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual([
     setupAlert,
     "Could not load health status. Refresh to try again.",
@@ -384,9 +384,9 @@ test("a pending check is not shown as incomplete or empty", async () => {
   expect(screen.getAllByText("Loading status…")).toHaveLength(3);
   expect(screen.queryByText("Register model endpoints")).toBeNull();
   expect(screen.queryByText("/ 6 ready", { exact: false })).toBeNull();
-  expect(screen.queryByText("No probe data yet")).toBeNull();
+  expect(screen.queryByText("No health data yet")).toBeNull();
   expect(
-    screen.queryByText("Send traffic or configure monitoring probes"),
+    screen.queryByText("Health appears after requests to a real provider"),
   ).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
 

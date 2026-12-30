@@ -141,6 +141,8 @@ printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |
 
 응답에는 레이블과 선택한 필드가 포함됩니다. 레이블에 내부용 이름을 사용하지 마세요.
 
+0.7.4보다 높은 버전에서는 일별 `availability` 백분율을 소수점 둘째 자리까지 내림합니다.
+
 0.6.4보다 높은 버전에서는 다른 워크스페이스가 이미 게시한 `Label`을 새로 지정하면 `monitor.configure`가 거부합니다.
 
 ## 메트릭 및 트레이스 수집하기 {#metrics}

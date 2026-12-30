@@ -42,7 +42,7 @@ Configure o proxy com estas regras:
 - Não registre nos logs os corpos das mensagens, as strings de consulta nem os cabeçalhos `Authorization`, `X-Api-Key` e `X-Goog-Api-Key`.
 - Se precisar restringir as redes dos clientes, faça isso no proxy. As regras de IP para inferência usam o [endereço do proxy](/pt-BR/guide/gateway/policies#access).
 
-Para login com senha, aceitação de convites e recuperação de senha, o gateway conta as tentativas por e-mail ou tíquete e por IP do cliente. Por padrão, o gateway não conta tentativas por IP em conexões de loopback. Se o proxy acessa o gateway por uma conexão que não é de loopback, como um proxy no host de uma instalação do Docker Compose, defina `TRUSTED_PROXY=true`. Caso contrário, todos os usuários do proxy compartilham o limite de tentativas para o IP dele. Permita que apenas o proxy confiável acesse o endereço de escuta do gateway. Configure o proxy para que a última entrada de `X-Forwarded-For` seja o IP verificado do cliente.
+Nas versões posteriores à 0.7.4, para login com senha, aceitação de convites e recuperação de senha, o gateway conta as tentativas por e-mail ou tíquete e por IP do cliente. Por padrão, o gateway não conta tentativas por IP em conexões de loopback. Se o proxy acessa o gateway por uma conexão que não é de loopback, como um proxy no host de uma instalação do Docker Compose, defina `TRUSTED_PROXY=true`. Caso contrário, todos os usuários do proxy compartilham o limite de tentativas para o IP dele. Permita que apenas o proxy confiável acesse o endereço de escuta do gateway. Configure o proxy para que a última entrada de `X-Forwarded-For` seja o IP verificado do cliente.
 
 A API de gerenciamento e a API de inferência podem usar nomes de host ou redes diferentes. Por exemplo, publique os caminhos de inferência para suas aplicações e os demais caminhos apenas na rede do escritório.
 
@@ -85,7 +85,7 @@ Dê ao processo pelo menos 35 segundos antes que o gerenciador de serviços forc
 
 ## Execute mais de um processo {#replicas}
 
-Você pode executar vários processos do gateway com o mesmo banco de dados. Todos os processos compartilham os orçamentos, os limites de taxa de inferência, as sessões e a fila. Cada processo conta as tentativas relacionadas a senhas separadamente e zera os contadores ao reiniciar. Para cada e-mail ou tíquete e para cada IP de cliente, o processo aceita até dez tentativas no total, contando as falhas dos últimos 15 minutos e as tentativas em andamento. Quando o gateway recusa uma tentativa, ele retorna HTTP 429 com o cabeçalho `Retry-After`.
+Você pode executar vários processos do gateway com o mesmo banco de dados. Todos os processos compartilham os orçamentos, os limites de taxa de inferência, as sessões e a fila. Nas versões posteriores à 0.7.4, cada processo conta as tentativas relacionadas a senhas separadamente e zera os contadores ao reiniciar. Para cada e-mail ou tíquete e para cada IP de cliente, o processo aceita até dez tentativas no total, contando as falhas dos últimos 15 minutos e as tentativas em andamento. Quando o gateway recusa uma tentativa, ele retorna HTTP 429 com o cabeçalho `Retry-After`.
 
 - Use a mesma versão, os mesmos valores de `DATABASE_URL` e `MASTER_KEY` e as mesmas configurações em todos os processos. Os armazenamentos de segredos e os webhooks são configurados por processo, portanto, uma divergência causa erros em apenas algumas solicitações.
 - O balanceador de carga não precisa de afinidade de sessão.

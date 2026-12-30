@@ -5,13 +5,13 @@ Gateway Cloud est une version préliminaire hébergée de Delino Gateway. Deux m
 - **Inférence hébergée :** Delino exploite la passerelle. Vos applications envoient leurs requêtes à `https://gateway.api.delino.io` et vous fournissez vos propres clés de fournisseur.
 - **Hybrid :** votre propre installation traite les requêtes. Vous publiez sa politique dans Gateway Cloud, qui reçoit son état et ses données d’utilisation globales.
 
-Vous payez directement les fournisseurs de modèles. Gateway Cloud facture 0,1 crédit par requête de modèle réussie. [Associez un compte de facturation](/fr/guide/accounts-billing#set-up-billing) avant d’envoyer des requêtes.
+Vous payez directement les fournisseurs de modèles. Pour l’inférence hébergée, Gateway Cloud facture en plus 0,1 crédit par requête de modèle réussie. [Associez donc un compte de facturation](/fr/guide/accounts-billing#set-up-billing) avant d’envoyer des requêtes à un fournisseur. Les requêtes simulées et Hybrid ne sont pas facturés.
 
 Vous avez besoin d’un [compte Delino](/fr/guide/accounts-billing/account).
 
 ## Utiliser la console web {#console}
 
-1. Connectez-vous à [Delino Console](https://console.delino.io). Votre organisation personnelle est créée automatiquement. Ouvrez [Gateway Cloud](https://console.delino.io/products/gateway), qui affiche la **Vue d’ensemble** de votre organisation personnelle. Pour travailler en équipe, sélectionnez d’abord son organisation dans Delino Console, puis ouvrez Gateway Cloud depuis cette organisation. Un administrateur Gateway crée ensuite la première équipe et le premier espace de travail sous **Accès**.
+1. Connectez-vous à [Delino Console](https://console.delino.io). Votre organisation personnelle est créée automatiquement. Ouvrez [Gateway Cloud](https://console.delino.io/products/gateway), qui affiche la **Vue d’ensemble** de votre organisation personnelle. Pour travailler en équipe, sélectionnez d’abord son organisation dans Delino Console, puis ouvrez Gateway Cloud depuis cette organisation. L’ouverture de Gateway Cloud ne crée aucun espace de travail : un administrateur Gateway crée d’abord une équipe et un espace de travail sous **Accès**.
 2. Ajoutez un fournisseur, une clé de fournisseur et un alias. Les pages sont les mêmes que dans la console de votre propre installation, à l’exception des [fonctionnalités indisponibles dans Gateway Cloud](#differences).
 3. Créez une clé virtuelle. La page **Vue d’ensemble** affiche l’URL de base à utiliser avec les SDK.
 4. Pour utiliser plusieurs de vos propres abonnements, ouvrez **Comptes**. **Modèles** affiche les changements de tarif importants qui attendent votre décision.
@@ -46,6 +46,8 @@ Les sections suivantes décrivent les mêmes tâches en ligne de commande.
    ```
 
 La commande [enregistre vos informations de connexion](/fr/guide/gateway/cli#saved-login) ainsi que votre premier espace de travail pour les prochaines commandes `cloud`. Elle renouvelle automatiquement le jeton d’accès. Pour révoquer et supprimer les informations de connexion, exécutez `delino-gateway cloud logout`.
+
+Les versions ultérieures à la 0.7.4 ne peuvent pas renouveler une connexion qu’une version antérieure a enregistrée dans le trousseau du système d’exploitation. Après la mise à niveau, exécutez à nouveau `delino-gateway cloud login --save`.
 
 Pour conserver plutôt le jeton uniquement dans le terminal actuel, utilisez cette commande :
 
@@ -101,6 +103,7 @@ L’interface en ligne de commande n’utilise ni `DELINO_GATEWAY_WORKSPACE`, ni
 - Les fonctionnalités suivantes ne sont pas disponibles : sauvegarde et restauration, exécutions d’agents, rotation planifiée des clés, webhooks, page d’état publique, relevés des fournisseurs et connexion OIDC.
 - Vous pouvez modifier l’intégralité de la [configuration de l’espace de travail](/fr/guide/gateway/configuration) avec `config.preview`, `config.apply`, `config.history` et `config.rollback`. Chaque fournisseur de cette configuration doit être un fournisseur simulé ou utiliser une origine approuvée et exiger une clé. `config.import` supprime les autres points de terminaison et signale un avertissement.
 - La valeur de `Health.ProbeInterval` doit être égale à 0 ou correspondre à une durée d’au moins une minute. Sans sondes, un [modèle défaillant](/fr/guide/gateway/routing#health) ne se rétablit qu’à l’occasion d’une requête ultérieure.
+- Une [règle d’accès](/fr/guide/gateway/policies#access) `CIDRs` compare l’adresse IP de votre client.
 - Une règle de surveillance ne peut pas comporter de champ `Destination`. Consultez les [alertes enregistrées](/fr/guide/gateway/monitoring#recorded-alerts) avec `monitor.get` et l’état de santé des fournisseurs avec `status.get`.
 
 Les détails des requêtes sont conservés pendant 30 jours. Les relevés d’utilisation et les entrées du journal d’audit sont conservés pendant 365 jours.
@@ -215,7 +218,7 @@ Si l’envoi d’un rapport échoue plusieurs fois, l’installation le met en a
 
 - La configuration publiée.
 - L’état : version de la politique, dernière synchronisation, expiration, état du traitement des requêtes, échec de synchronisation et nombre de rapports en attente.
-- Les données d’utilisation horaires de l’ensemble de l’installation : requêtes, jetons d’entrée, jetons de sortie et coût.
+- Les données d’utilisation horaires de l’ensemble de l’installation : requêtes, jetons d’entrée, jetons de sortie et coût. Dans les versions ultérieures à la 0.7.4, l’installation envoie l’utilisation d’une heure au moins cinq minutes après la fin de cette heure.
 
 Gateway Cloud ne reçoit ni les prompts, ni les réponses, ni les clés de fournisseur, ni les clés virtuelles, ni les données d’utilisation par clé ou par client.
 

@@ -19,7 +19,14 @@ import {
 } from "delino-ui/alert-dialog";
 import { AppShell, AppSidebar, useAppShellNav } from "delino-ui/app-shell";
 import { Button, ButtonVariant } from "delino-ui/button";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { suiteLink } from "./config.ts";
 import { useI18n } from "./i18n.ts";
 import { MemoryPanel } from "./Memory.tsx";
@@ -346,10 +353,10 @@ function Editor({
     drafting?.();
     edit({ ...draft, ...change });
   };
-  function revert() {
+  const revert = useCallback(() => {
     edit(undefined);
     setAlternative(undefined);
-  }
+  }, []);
   const goal = draft.mode === Mode.GOAL;
   const nameTooLong =
     new TextEncoder().encode(draft.name).length > nameByteLimit;
@@ -433,14 +440,21 @@ function Editor({
   const stale = Boolean(
     edits && initial && edits.revision !== initial.revision,
   );
-  const conflicted = stale || save.error?.code === Code.Aborted;
-  // The conflict message names this loss. Leaving a conflicted editor drops its
-  // draft, so that the next visit starts from the stored workflow.
+  const conflicted =
+    !save.isPending && (stale || save.error?.code === Code.Aborted);
+  const { reset: resetSave } = save;
+  // A newer revision can arrive while a save is pending or as Edit closes.
+  // Discard the draft only after the warning has appeared in the visible editor.
+  const showedConflict = useRef(false);
   useEffect(() => {
-    if (visible || !conflicted) return;
-    revert();
-    save.reset();
-  }, [visible]);
+    if (visible) {
+      showedConflict.current = conflicted;
+    } else if (showedConflict.current) {
+      showedConflict.current = false;
+      revert();
+      resetSave();
+    }
+  }, [visible, conflicted, revert, resetSave]);
   // A small screen does not show the whole form. These effects run after the
   // message renders, so that it is in view together with its target.
   useEffect(() => {

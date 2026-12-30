@@ -147,6 +147,7 @@ Muestra los siguientes elementos:
 - El texto del agente y su razonamiento en una sección contraída titulada **Reasoning**.
 - Cada llamada a una herramienta con su estado, sus cambios y su salida. Las rutas dentro del directorio de trabajo son relativas.
 - Cada solicitud de permiso pendiente, con el comando o los archivos, los cambios, el motivo y las opciones que ofrece el agente. La solicitud desaparece cuando se responde.
+- En las versiones del paquete posteriores a la 0.1.5, el directorio de trabajo de un comando cuando `byoa` lo informa, con una advertencia si está fuera del directorio de la ejecución.
 - El estado de la ejecución, una explicación si la ejecución falla y el botón **Stop** mientras la ejecución está activa.
 
 **Advertencia:** El texto de un agente no es de confianza. Puede incluir contenido de archivos y páginas web. Si usa `renderMessage` con Markdown, no permita HTML sin procesar o sanee el resultado.

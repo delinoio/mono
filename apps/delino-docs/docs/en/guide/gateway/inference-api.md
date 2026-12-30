@@ -142,6 +142,8 @@ The provider stores these objects. The gateway replaces the provider IDs with it
 - A list shows only the virtual key's objects. An empty page can still have `"has_more": true`. In that case, continue with its `last_id`.
 - A request that names a vector store or a container of the provider is refused with status 404. A `code_interpreter` tool with the container `{"type": "auto"}` works. The `conversation` field is not supported, and a request that contains it gets status 400.
 - In versions later than 0.6.4, a batch input file must have the `batch` purpose, and every line must name the same provider model ID in `body.model`. Other files are refused with status 400. The virtual key must be allowed to use this model, and the model needs token prices. Upload a file again if you uploaded it with an earlier version.
+- In versions later than 0.7.4, a batch input upload is also refused if a request body refers to an object that the provider stores, such as a file or an earlier response. The error names the input line.
+- In versions later than 0.7.4, a background response (`"background": true`) on a route that is not free keeps its reservation until you retrieve or cancel it through the gateway and the provider reports its usage. The gateway does not check it on its own.
 - In versions later than 0.6.4, the gateway records the usage of a batch when you first read or list it through the gateway after it ends. It does not check in the background. Until then, the request is [unsettled](/guide/gateway/usage#settle) and keeps a reservation for the whole file.
 - The gateway cannot cancel a video at OpenRouter. `video.cancel` only records your request, and the provider can still charge you.
 

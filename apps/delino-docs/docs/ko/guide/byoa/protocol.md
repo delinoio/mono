@@ -2,7 +2,7 @@
 
 `byoa serve --stdio`는 표준 입력과 표준 출력을 통해 애플리케이션에 서비스를 제공합니다. Electron, 편집기 확장 프로그램 또는 다른 언어로 작성한 프로그램 등에서 Tauri를 사용하지 않는 경우 프로토콜을 직접 사용하세요.
 
-프로토콜 버전은 `1.1`입니다. 메시지의 패키지 이름은 `delino.byoa.v1`입니다. [메시지 정의](https://github.com/delinoio/mono/tree/byoa%400.2.6/protos/delino/byoa/v1)는 Protocol Buffers 파일로 작성되어 있습니다.
+프로토콜 버전은 `1.1`입니다. `byoa` 0.2.6 이하는 `1.0`을 사용합니다. 메시지의 패키지 이름은 `delino.byoa.v1`입니다. [메시지 정의](https://github.com/delinoio/mono/tree/byoa%400.2.6/protos/delino/byoa/v1)는 Protocol Buffers 파일로 작성되어 있습니다.
 
 ## 서버 시작
 
@@ -101,6 +101,8 @@ byoa serve --stdio --allow-dir /home/user/project
 | `permissionResolved` | 요청이 종료되었습니다. 응답 없이 종료된 경우 `optionId`가 생략됩니다.                                               |
 
 `toolCall`에는 `toolCallId`, `title`, `kind`, `status`, `command`, `paths`, `diffs` (`path` 및 `unifiedDiff`), `output` 및 `truncated`가 포함됩니다.
+
+프로토콜 `1.1`부터 종류가 `TOOL_KIND_EXECUTE`인 `toolCall`에는 `workingDirectory`와 `workingDirectoryOutsideRun`도 포함될 수 있습니다. Grok Build, Antigravity CLI, OpenCode 드라이버는 에이전트가 위치를 알려 주면 이 필드를 설정합니다. 디렉터리가 실행 디렉터리 밖에 있거나 `byoa`가 실제 경로를 확인할 수 없으면 `workingDirectoryOutsideRun`은 `true`입니다.
 
 - `kind`: `TOOL_KIND_READ`, `TOOL_KIND_EDIT`, `TOOL_KIND_SEARCH`, `TOOL_KIND_EXECUTE`, `TOOL_KIND_FETCH` 또는 `TOOL_KIND_OTHER`
 - `status`: `TOOL_CALL_STATUS_PENDING`, `TOOL_CALL_STATUS_IN_PROGRESS`, `TOOL_CALL_STATUS_COMPLETED` 또는 `TOOL_CALL_STATUS_FAILED`

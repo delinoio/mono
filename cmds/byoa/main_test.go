@@ -130,6 +130,13 @@ func TestHelpShowsTheDefaultLogLevelOfTheCommand(t *testing.T) {
 	}
 }
 
+func TestStatusHelpDescribesTheJSONOutput(t *testing.T) {
+	_, _, stderr := runApp(t, "", "status", "--help")
+	if !strings.Contains(stderr, "print the status of each agent as JSON") {
+		t.Errorf("stderr %q", stderr)
+	}
+}
+
 // The release build rejects an executable that prints anything else.
 func TestVersionPrintsOnlyTheVersion(t *testing.T) {
 	for _, argument := range []string{"version", "--version"} {

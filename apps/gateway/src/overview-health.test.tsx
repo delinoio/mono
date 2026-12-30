@@ -76,7 +76,7 @@ test.each([
   expect(badge.className).toBe(tone ? `badge badge-${tone}` : "badge");
 });
 
-test("shows no probe data for an empty status list", async () => {
-  const badge = await healthBadge([], /^No probe data yet$/);
+test("shows no health data for an empty status list", async () => {
+  const badge = await healthBadge([], /^No health data yet$/);
   expect(badge.className).toBe("badge");
 });

@@ -43,7 +43,7 @@ Other users of your computer who can list processes can see `--env` values. For 
 ### What a command can use
 
 - **User:** `root` in Linux and macOS sandboxes, and `LocalSystem` in Windows sandboxes.
-- **Environment:** In a Linux sandbox, `PATH` contains the usual system directories, and `HOME` is `/`. Use `--env HOME=/root` for programs that keep files in the home directory.
+- **Environment:** In a Linux sandbox, `PATH` contains the usual system directories, and `HOME` is `/root`. In an image whose guest helper is from agent version 0.4.3 or earlier, `HOME` is `/`. There, use `--env HOME=/root` for programs that keep files in the home directory.
 - **Input:** A command gets no standard input and no terminal. Programs that ask questions do not work. Use options that answer the questions automatically, such as `apt-get install -y`.
 - **Size:** The command, its environment variables and its working directory can take up at most 256 KiB in total. If a script is longer, write it to a file first.
 

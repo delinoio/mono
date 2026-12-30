@@ -5,13 +5,13 @@ Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 �
 - **호스팅 추론:** Delino가 게이트웨이를 운영합니다. 애플리케이션은 `https://gateway.api.delino.io`로 요청을 보내며, 제공업체 키는 직접 등록합니다.
 - **Hybrid:** 자체 설치 환경이 요청을 처리합니다. Gateway Cloud에 정책을 게시하면 Gateway Cloud가 상태와 총사용량을 받습니다.
 
-모델 제공업체에 요금을 직접 지불합니다. Gateway Cloud는 성공한 모델 요청당 0.1크레딧을 부과합니다. 요청을 보내기 전에 [결제 계정을 연결하세요](/ko/guide/accounts-billing#set-up-billing).
+모델 제공업체에 요금을 직접 지불합니다. 호스팅 추론에서는 Gateway Cloud도 성공한 모델 요청당 0.1크레딧을 부과합니다. 따라서 제공업체에 요청을 보내기 전에 [결제 계정을 연결하세요](/ko/guide/accounts-billing#set-up-billing). 모의 요청과 Hybrid에는 요금이 부과되지 않습니다.
 
 [Delino 계정](/ko/guide/accounts-billing/account)이 필요합니다.
 
 ## 웹 콘솔 사용 {#console}
 
-1. [Delino Console](https://console.delino.io)에 로그인하세요. 개인 조직이 자동으로 생성됩니다. [Gateway Cloud](https://console.delino.io/products/gateway)를 열면 개인 조직의 **개요**가 표시됩니다. 팀에서 작업하려면 Delino Console에서 팀 조직을 먼저 선택한 다음 그 조직에서 Gateway Cloud를 여세요. 그런 다음 Gateway 관리자가 **접근**에서 첫 팀과 워크스페이스를 만듭니다.
+1. [Delino Console](https://console.delino.io)에 로그인하세요. 개인 조직이 자동으로 생성됩니다. [Gateway Cloud](https://console.delino.io/products/gateway)를 열면 개인 조직의 **개요**가 표시됩니다. 팀에서 작업하려면 Delino Console에서 팀 조직을 먼저 선택한 다음 그 조직에서 Gateway Cloud를 여세요. Gateway Cloud를 열어도 워크스페이스는 생기지 않으므로, 먼저 Gateway 관리자가 **접근**에서 팀과 워크스페이스를 만듭니다.
 2. 제공업체, 제공업체 키, 별칭을 추가합니다. [Gateway Cloud에서 지원하지 않는 기능](#differences)을 제외하면 자체 설치 환경의 콘솔과 같은 페이지입니다.
 3. 가상 키를 발급합니다. **개요**에 SDK용 기본 URL이 표시됩니다.
 4. 본인 구독을 여러 개 사용하려면 **계정**을 엽니다. **모델**에는 결정을 기다리는 큰 가격 변경이 표시됩니다.
@@ -46,6 +46,8 @@ Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 �
    ```
 
 이 명령어는 이후 `cloud` 명령어에서 사용할 [로그인 정보를 저장](/ko/guide/gateway/cli#saved-login)하고 첫 번째 워크스페이스도 저장합니다. 액세스 토큰은 자동으로 갱신됩니다. 로그인 정보를 폐기하고 삭제하려면 `delino-gateway cloud logout`을 실행합니다.
+
+이전 버전이 운영체제 키체인에 저장한 로그인 정보는 0.7.4보다 높은 버전에서 갱신할 수 없습니다. 업그레이드한 다음 `delino-gateway cloud login --save`를 다시 실행하세요.
 
 대신 현재 터미널에서만 토큰을 보관하려면 다음 명령어를 사용합니다.
 
@@ -101,6 +103,7 @@ CLI는 `cloud` 명령어에 `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN`, 
 - 백업과 복원, 에이전트 실행, 예약된 키 교체, 웹훅, 공개 상태, 제공업체 명세서, OIDC 로그인 기능은 사용할 수 없습니다.
 - `config.preview`, `config.apply`, `config.history`, `config.rollback`으로 전체 [워크스페이스 구성](/ko/guide/gateway/configuration)을 변경할 수 있습니다. 구성의 각 제공업체는 모의 제공업체이거나, 승인된 출처를 사용하고 키를 요구해야 합니다. `config.import`는 그 외의 엔드포인트를 제거하고 경고를 표시합니다.
 - `Health.ProbeInterval`은 0이거나 1분 이상이어야 합니다. 프로브가 없으면 [비정상 상태의 모델](/ko/guide/gateway/routing#health)은 이후의 요청을 통해서만 복구됩니다.
+- `CIDRs` [접근 규칙](/ko/guide/gateway/policies#access)은 클라이언트의 IP 주소를 비교합니다.
 - 모니터링 규칙에 `Destination`을 지정할 수 없습니다. `monitor.get`으로 [기록된 알림](/ko/guide/gateway/monitoring#recorded-alerts)을 확인하고 `status.get`으로 제공업체의 상태를 확인합니다.
 
 요청 세부 정보는 30일 동안 보관됩니다. 사용량 기록과 감사 항목은 365일 동안 보관됩니다.
@@ -215,7 +218,7 @@ delino-gateway cloud get "$installation" --json
 
 - 게시된 구성.
 - 상태: 정책 버전, 마지막 동기화, 만료 시각, 요청 처리 가능 여부, 동기화 실패, 전송이 보류된 보고서 수.
-- 설치 환경 전체의 시간별 사용량: 요청 수, 입력 토큰 수, 출력 토큰 수, 비용.
+- 설치 환경 전체의 시간별 사용량: 요청 수, 입력 토큰 수, 출력 토큰 수, 비용. 0.7.4보다 높은 버전에서는 설치 환경이 해당 시간이 끝나고 5분 이상 지난 뒤에 그 시간의 사용량을 보냅니다.
 
 프롬프트, 응답, 제공업체 키, 가상 키, 개별 키나 고객의 사용량은 받지 않습니다.
 

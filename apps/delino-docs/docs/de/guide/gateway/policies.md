@@ -144,6 +144,7 @@ printf '%s\n' '{
 - `Pattern` ist ein regulärer Ausdruck in Go-Syntax mit einer Länge von bis zu 4096 Byte. Er darf nicht auf eine leere Zeichenfolge passen. Eine Richtlinie kann bis zu 128 Regeln enthalten.
 - `mask` ersetzt jeden Treffer durch `[REDACTED]`. `block` lehnt die Anfrage mit dem Status 403 ab.
 - `AllowNames` und `DenyNames` vergleichen den Namen eines Tools. `AllowTypes` und `DenyTypes` vergleichen seinen Typ, z. B. `function`. Beim Vergleich wird zwischen Groß- und Kleinschreibung unterschieden. Eine leere Zulassungsliste verbietet alle Tools.
+- In Versionen nach 0.7.4 gelten die Versionen und Schreibweisen eines integrierten Tools eines Anbieters als ein Tool. So passt `web_search` in einer Liste auch auf `web_search_20250305` von Anthropic und `web_search_preview` von OpenAI.
 - Die Regeln prüfen den Text jedes JSON-Felds. Ein Treffer in einem Feld wie `model`, `name` oder einem ID-Feld blockiert die Anfrage auch bei einer Regel mit der Aktion `mask`.
 
 Für eine Richtlinie mit Inhalts- oder Toolregeln gelten folgende Einschränkungen:

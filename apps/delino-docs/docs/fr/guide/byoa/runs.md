@@ -7,7 +7,7 @@ Une exécution correspond à un tour d’un agent : une invite, les événements
 Une exécution nécessite un agent, une invite et un répertoire de travail. Dans React, utilisez [`useRun`](/fr/guide/byoa/react-hooks#use-run). Dans un terminal, utilisez [`byoa run`](/fr/guide/byoa/command-line#run-a-prompt).
 
 - L’agent doit être installé, dans une version suffisamment récente, et connecté à son compte.
-- Dans une application, le répertoire de travail doit être indiqué par un chemin absolu situé dans un répertoire autorisé par la [politique](/fr/guide/byoa/tauri#set-the-policy). `byoa` résout les liens symboliques avant de comparer les chemins. Un lien situé dans un répertoire autorisé ne rend pas sa cible accessible pour autant.
+- Dans une application, le répertoire de travail doit être indiqué par un chemin absolu situé dans un répertoire autorisé par la [politique](/fr/guide/byoa/tauri#set-the-policy). `byoa` résout les liens symboliques avant de comparer les chemins. Un lien situé dans un répertoire autorisé ne rend pas sa cible accessible pour autant. Sous Windows, les versions de `byoa` postérieures à la 0.2.6 résolvent aussi les jonctions.
 - L’invite ne peut pas être vide.
 - Le modèle est facultatif. Si vous n’en indiquez pas, l’agent utilise son modèle par défaut. Les noms des modèles sont fournis par l’agent. Un nom inconnu entraîne l’erreur `INVALID_REQUEST`.
 
@@ -22,11 +22,11 @@ Une exécution utilise l’un des deux modes suivants :
 
 Une demande d’autorisation comporte les éléments suivants :
 
-| Élément       | Signification                                                               |
-| ------------- | --------------------------------------------------------------------------- |
-| Appel d’outil | Le type d’action, son titre, la commande, les chemins et les modifications. |
-| Motif         | La raison donnée par l’agent. Ce champ peut être vide.                      |
-| Options       | Les réponses possibles. Chaque option possède un ID, un libellé et un type. |
+| Élément       | Signification                                                                                                                                   |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Appel d’outil | Le type d’action, son titre, la commande, les chemins et les modifications. Pour une commande, il peut aussi contenir le répertoire de travail. |
+| Motif         | La raison donnée par l’agent. Ce champ peut être vide.                                                                                          |
+| Options       | Les réponses possibles. Chaque option possède un ID, un libellé et un type.                                                                     |
 
 L’agent détermine les options proposées pour chaque demande. Les types d’options sont les suivants :
 

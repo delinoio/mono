@@ -53,7 +53,7 @@ For a subscription, the cost is the value of the usage at list prices, not a cha
 
 ## Settle an uncertain request {#settle}
 
-A request is unsettled if the gateway does not know its final cost. Possible causes are a broken connection, a timeout after the request was sent, a cancelled stream, a blocked response or a gateway process that stopped. For these causes, the status is `uncertain`. In versions later than 0.6.4, a completed stream without token counts on a route that is not free, and a [batch](/guide/gateway/inference-api#resources) whose usage is not recorded yet, are also unsettled, although the request did not fail. An unsettled request keeps its reservation in all budgets.
+A request is unsettled if the gateway does not know its final cost. Possible causes are a broken connection, a timeout after the request was sent, a cancelled stream, a blocked response or a gateway process that stopped. For these causes, the status is `uncertain`. In versions later than 0.6.4, a completed stream without token counts on a route that is not free, and a [batch](/guide/gateway/inference-api#resources) whose usage is not recorded yet, are also unsettled, although the request did not fail. In versions later than 0.7.4, a [background response](/guide/gateway/inference-api#resources) on a route that is not free is also unsettled until a retrieval or cancellation reports its usage. An unsettled request keeps its reservation in all budgets.
 
 1. In the console, open **Requests** and select the **Unsettled** filter. With the CLI:
 

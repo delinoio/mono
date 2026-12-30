@@ -2,7 +2,7 @@
 
 `byoa serve --stdio` は、標準入力と標準出力を介してアプリケーションにサービスを提供します。Electron、エディターの拡張機能、他の言語で書かれたプログラムなど、Tauri を使用しない場合は、プロトコルを直接使用します。
 
-プロトコルのバージョンは `1.1` です。メッセージのパッケージ名は `delino.byoa.v1` です。[メッセージ定義](https://github.com/delinoio/mono/tree/byoa%400.2.6/protos/delino/byoa/v1)は Protocol Buffers ファイルです。
+プロトコルのバージョンは `1.1` です。`byoa` 0.2.6 以前は `1.0` を使います。メッセージのパッケージ名は `delino.byoa.v1` です。[メッセージ定義](https://github.com/delinoio/mono/tree/byoa%400.2.6/protos/delino/byoa/v1)は Protocol Buffers ファイルです。
 
 ## サーバーを起動する
 
@@ -101,6 +101,8 @@ byoa serve --stdio --allow-dir /home/user/project
 | `permissionResolved` | 権限リクエストは終了しました。回答なしで終了した場合、`optionId` は省略されます。                                    |
 
 `toolCall` には `toolCallId`、`title`、`kind`、`status`、`command`、`paths`、`diffs`（`path` と `unifiedDiff`）、`output`、`truncated` が含まれます。
+
+プロトコル `1.1` 以降では、種類が `TOOL_KIND_EXECUTE` の `toolCall` に `workingDirectory` と `workingDirectoryOutsideRun` が含まれることもあります。Grok Build、Antigravity CLI、OpenCode のドライバーは、エージェントが場所を報告するとこれらを設定します。ディレクトリが実行ディレクトリの外にある場合や `byoa` が解決できない場合、`workingDirectoryOutsideRun` は `true` です。
 
 - `kind`：`TOOL_KIND_READ`、`TOOL_KIND_EDIT`、`TOOL_KIND_SEARCH`、`TOOL_KIND_EXECUTE`、`TOOL_KIND_FETCH`、`TOOL_KIND_OTHER` のいずれか
 - `status`：`TOOL_CALL_STATUS_PENDING`、`TOOL_CALL_STATUS_IN_PROGRESS`、`TOOL_CALL_STATUS_COMPLETED`、`TOOL_CALL_STATUS_FAILED` のいずれか

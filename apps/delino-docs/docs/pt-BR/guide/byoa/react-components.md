@@ -147,6 +147,7 @@ O componente exibe os seguintes elementos:
 - O texto do agente e seu raciocínio em uma seção recolhida chamada **Reasoning**.
 - Cada chamada de ferramenta com seu status, suas alterações e sua saída. Os caminhos dentro do diretório de trabalho são relativos.
 - Cada solicitação de permissão pendente, com o comando ou os arquivos, as alterações, o motivo e as opções do agente. A solicitação desaparece após a resposta.
+- Nas versões do pacote posteriores à 0.1.5, o diretório de trabalho de um comando quando o `byoa` o informa, com um aviso se ele estiver fora do diretório da execução.
 - O status da execução, uma explicação em caso de falha e **Stop** enquanto a execução está ativa.
 
 **Aviso:** O texto de um agente não é confiável. Ele pode conter conteúdo de arquivos e páginas da Web. Se você usar `renderMessage` com Markdown, não permita HTML bruto ou faça a sanitização do resultado.

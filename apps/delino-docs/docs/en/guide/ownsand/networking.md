@@ -27,6 +27,7 @@ OwnSand blocks these destinations for each sandbox:
 - private and local networks, such as `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `127.0.0.0/8` and `169.254.0.0/16`,
 - multicast and reserved ranges, and the private and local ranges of IPv6,
 - each network that the device reaches directly or through a route that is not its default route. This includes the local network and the networks behind a VPN,
+- on a Linux device with an agent version after 0.4.3, each destination that an IPv4 routing rule (`ip rule`) names and sends to another routing table with its own default route,
 - all other sandboxes.
 
 The block also covers cloud metadata addresses such as `169.254.169.254`. If the device's routes change, OwnSand updates the rules. It checks the routes every 30 seconds.

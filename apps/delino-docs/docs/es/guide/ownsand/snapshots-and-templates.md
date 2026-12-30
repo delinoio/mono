@@ -88,7 +88,7 @@ Una instantánea nueva permanece en el dispositivo que la creó. Solo este dispo
 Antes de exportar, tenga en cuenta lo siguiente:
 
 - Una instantánea exportada solo se puede ejecutar en dispositivos con el mismo sistema operativo y la misma arquitectura que el dispositivo original. Una instantánea de macOS también necesita un Mac compatible con su modelo de hardware.
-- El tamaño de la exportación corresponde al tamaño total del disco, no solo a la parte utilizada. Una instantánea de un sandbox con un disco de 20 GiB ocupa al menos 20 GiB. Usted paga por el [almacenamiento](/es/guide/accounts-billing/prices) hasta que elimine la instantánea. Para las plantillas que vaya a exportar, use un disco pequeño.
+- El tamaño de la exportación corresponde al tamaño total del disco, no solo a la parte utilizada. Una instantánea de un sandbox con un disco de 20 GiB ocupa al menos 20 GiB. Usted paga por el [almacenamiento](/es/guide/accounts-billing/prices) hasta que elimine la instantánea, y como mínimo por 24 horas en cada exportación. Para las plantillas que vaya a exportar, use un disco pequeño.
 - El dispositivo necesita espacio libre en el disco para guardar una copia temporal durante la exportación o la descarga.
 - Una instantánea exportada se conserva cuando se elimina su dispositivo. Una instantánea local se pierde al eliminar su dispositivo.
 

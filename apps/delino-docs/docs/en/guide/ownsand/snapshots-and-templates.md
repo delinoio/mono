@@ -88,7 +88,7 @@ A new snapshot stays on the device that took it. Only this device can create san
 Before you export, consider these points:
 
 - An exported snapshot runs only on devices with the same operating system and architecture as the original device. A macOS snapshot also needs a Mac that supports its hardware model.
-- An export has the full size of the disk, not only the used part. A snapshot of a sandbox with a 20 GiB disk takes up at least 20 GiB. You pay for the [storage](/guide/accounts-billing/prices) until you delete the snapshot. For templates that you export, use a small disk.
+- An export has the full size of the disk, not only the used part. A snapshot of a sandbox with a 20 GiB disk takes up at least 20 GiB. You pay for the [storage](/guide/accounts-billing/prices) until you delete the snapshot, and for at least 24 hours for each export. For templates that you export, use a small disk.
 - The device needs free disk space for a temporary copy during an export or a download.
 - An exported snapshot is kept when its device is removed. A local snapshot is lost with its device.
 

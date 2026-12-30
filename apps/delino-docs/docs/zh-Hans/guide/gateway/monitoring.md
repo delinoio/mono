@@ -141,6 +141,8 @@ printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |
 
 响应中包含标签和所选字段。请勿在标签中使用内部名称。
 
+在高于 0.7.4 的版本中，每天的 `availability` 百分比向下舍入到两位小数。
+
 在高于 0.6.4 的版本中，如果新设置的 `Label` 已由另一个工作区发布，`monitor.configure` 会拒绝该请求。
 
 ## 收集指标和追踪数据 {#metrics}

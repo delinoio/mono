@@ -147,6 +147,7 @@ Le composant affiche les éléments suivants :
 - Le texte de l’agent et son raisonnement dans une section **Reasoning** repliée par défaut.
 - Chaque appel d’outil avec son état, ses modifications et sa sortie. Les chemins situés dans le répertoire de travail sont relatifs.
 - Chaque demande d’autorisation en attente, avec la commande ou les fichiers, les modifications, le motif et les options proposées par l’agent. La demande disparaît une fois la réponse donnée.
+- Dans les versions du paquet postérieures à la 0.1.5, le répertoire de travail d’une commande lorsque `byoa` le signale, avec un avertissement s’il est situé hors du répertoire d’exécution.
 - L’état de l’exécution, une explication en cas d’échec et le bouton **Stop** tant que l’exécution est en cours.
 
 **Avertissement :** Le texte d’un agent ne doit pas être considéré comme fiable. Il peut contenir des éléments provenant de fichiers et de pages web. Si vous utilisez `renderMessage` avec Markdown, interdisez le HTML brut ou assainissez le résultat.

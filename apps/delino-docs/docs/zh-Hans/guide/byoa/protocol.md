@@ -2,7 +2,7 @@
 
 `byoa serve --stdio` 通过标准输入和标准输出为应用程序提供服务。如果不使用 Tauri，例如在 Electron、编辑器扩展或用其他语言编写的程序中，可以直接使用此协议。
 
-协议版本为 `1.1`。消息的包名为 `delino.byoa.v1`。[消息定义](https://github.com/delinoio/mono/tree/byoa%400.2.6/protos/delino/byoa/v1)采用 Protocol Buffers 文件格式。
+协议版本为 `1.1`。`byoa` 0.2.6 及更早版本使用 `1.0`。消息的包名为 `delino.byoa.v1`。[消息定义](https://github.com/delinoio/mono/tree/byoa%400.2.6/protos/delino/byoa/v1)采用 Protocol Buffers 文件格式。
 
 ## 启动服务器
 
@@ -101,6 +101,8 @@ byoa serve --stdio --allow-dir /home/user/project
 | `permissionResolved` | 权限请求已关闭。如果关闭时未收到答复，则省略 `optionId`。                                                 |
 
 `toolCall` 包含 `toolCallId`、`title`、`kind`、`status`、`command`、`paths`、`diffs`（`path` 和 `unifiedDiff`）、`output` 和 `truncated`。
+
+从协议 `1.1` 起，类型为 `TOOL_KIND_EXECUTE` 的 `toolCall` 还可能包含 `workingDirectory` 和 `workingDirectoryOutsideRun`。当智能体报告位置时，Grok Build、Antigravity CLI 和 OpenCode 的驱动会设置这些字段。如果目录位于运行目录之外，或 `byoa` 无法解析该目录，`workingDirectoryOutsideRun` 为 `true`。
 
 - `kind`：`TOOL_KIND_READ`、`TOOL_KIND_EDIT`、`TOOL_KIND_SEARCH`、`TOOL_KIND_EXECUTE`、`TOOL_KIND_FETCH` 或 `TOOL_KIND_OTHER`
 - `status`：`TOOL_CALL_STATUS_PENDING`、`TOOL_CALL_STATUS_IN_PROGRESS`、`TOOL_CALL_STATUS_COMPLETED` 或 `TOOL_CALL_STATUS_FAILED`

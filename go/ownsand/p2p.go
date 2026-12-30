@@ -423,7 +423,7 @@ func (s *p2pSession) dispatch(f *ownsandv1.DataFrame) {
 // errStreamOverrun reports a stream whose consumer did not take its queued
 // frames within the stream queue timeout. It is a transport interruption:
 // the operation continues on a new stream from its delivered offsets.
-var errStreamOverrun = errors.New("ownsand: peer-to-peer stream consumer fell behind; the stream was failed")
+var errStreamOverrun = errors.New("ownsand: the peer-to-peer stream failed because its reader fell behind")
 
 // acquireSendTurn waits for the send turn. A request whose context is done
 // (or whose session ended) while it waits returns that error without a write,

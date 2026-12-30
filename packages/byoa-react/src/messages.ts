@@ -139,7 +139,7 @@ export const defaultMessages: Messages = {
       case ErrorCode.LOGIN_FAILED:
         return `${agent} did not complete the login. Try again.`;
       case ErrorCode.LOGIN_IN_PROGRESS:
-        return "Another window is already logging in. Complete that login first.";
+        return `A login or logout of ${agent} is already in progress. Complete or cancel it first.`;
       default:
         return `${agent} did not respond. Check again, then retry.`;
     }
