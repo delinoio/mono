@@ -9,9 +9,9 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, test } from "@e2e-dev/web";
 import registry from "../i18n/locales.json" with { type: "json" };
 import { checkClosestFile, expectedNotFoundLanguage } from "./closest-file-404";
-import { notFoundReferenceProblems } from "./not-found-references";
+import { notFoundReferenceProblems } from "../../../scripts/dev/rspress-e2e/not-found-references.ts";
 import { PRODUCTION_BUILD_TEST_TIMEOUT } from "./production-build-timeout";
-import { rspressBin } from "./rspress-bin";
+import { rspressBin } from "../../../scripts/dev/rspress-e2e/rspress-bin.ts";
 
 // Production origin: Rspress derives every absolute URL from `siteOrigin`.
 const siteOrigin = "https://docs.delino.io";
@@ -963,7 +963,7 @@ describe("production site", { parallel: false }, () => {
     outDir = await mkdtemp(join(tmpdir(), "delino-docs-artifacts-"));
     await run(
       process.execPath,
-      [rspressBin(), "build", "--config", configPath],
+      [rspressBin(appDirectory), "build", "--config", configPath],
       {
         cwd: appDirectory,
         env: { ...process.env, DELINO_DOCS_ARTIFACT_TEST_OUT_DIR: outDir },

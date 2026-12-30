@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "@e2e-dev/web";
 import registry from "../i18n/locales.json" with { type: "json" };
-import { notFoundReferenceProblems } from "./not-found-references";
+import { notFoundReferenceProblems } from "../../../scripts/dev/rspress-e2e/not-found-references.ts";
 
 const siteOrigin = "https://delino.io";
 const bundleDirectories = registry.locales.map(({ lang }) =>

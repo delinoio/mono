@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { rspressBin } from "./rspress-bin";
+import { rspressBin } from "../../../scripts/dev/rspress-e2e/rspress-bin.ts";
 
 // The fixed development port that `rspress.config.ts` declares.
 const FIXED_PORT = 13500;
@@ -105,12 +105,16 @@ const hostEnv = (): NodeJS.ProcessEnv => {
 // its listener open until the child has terminated and its output is drained.
 const runDevServer = (args: string[]): Promise<DevServerResult> =>
   new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [rspressBin(), "dev", ...args], {
-      cwd: APP_DIRECTORY,
-      env: hostEnv(),
-      shell: false,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const child = spawn(
+      process.execPath,
+      [rspressBin(APP_DIRECTORY), "dev", ...args],
+      {
+        cwd: APP_DIRECTORY,
+        env: hostEnv(),
+        shell: false,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
     let output = "";
     let timedOut = false;
     let childError: Error | undefined;

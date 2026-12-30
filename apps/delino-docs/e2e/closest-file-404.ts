@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Browser } from "@e2e-dev/web";
 import registry from "../i18n/locales.json" with { type: "json" };
-import { resolvePagesRequest } from "./pages-fallback";
+import { resolvePagesRequest } from "../../../scripts/dev/rspress-e2e/pages-fallback.ts";
 
 const appDirectory = fileURLToPath(new URL("..", import.meta.url));
 
