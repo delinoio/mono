@@ -160,12 +160,17 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 		return nil, h.internal(ctx, "request_data_export.email_render", err)
 	}
 
+	// The primary address can change while the transaction commits. Verify
+	// the committed recipient immediately before contacting the provider.
+	if err := h.verifyDataExportRecipient(ctx, userID, recipientEmail); err != nil {
+		h.releaseOrFailDataExport(ctx, exportID, attemptToken, !reused)
+		return nil, err
+	}
 	sendErr := h.email.Send(ctx, msg)
 	if errors.Is(sendErr, email.ErrAcceptanceUnknown) && ctx.Err() == nil {
 		// The first send can take long enough for the primary address to
 		// change. Replay the exact message only if the recipient still matches.
-		currentUser, err := h.dataExportUser(ctx, userID)
-		if err == nil && ctx.Err() == nil && emailKey(currentUser.PrimaryEmail) == emailKey(recipientEmail) {
+		if h.verifyDataExportRecipient(ctx, userID, recipientEmail) == nil {
 			replayErr := h.email.Send(ctx, msg)
 			// A rejected replay cannot rule out acceptance of the first send.
 			if replayErr == nil || errors.Is(replayErr, email.ErrIdempotencyPayloadConflict) {
@@ -220,6 +225,17 @@ func (h *AccountHandler) dataExportUser(ctx context.Context, userID string) (dir
 		return directory.User{}, unavailable("could not verify your email address; try again in a moment")
 	}
 	return user, nil
+}
+
+func (h *AccountHandler) verifyDataExportRecipient(ctx context.Context, userID, recipientEmail string) error {
+	user, err := h.dataExportUser(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if emailKey(user.PrimaryEmail) != emailKey(recipientEmail) {
+		return unavailable("your primary email address changed during the export request")
+	}
+	return ctx.Err()
 }
 
 func (h *AccountHandler) releaseOrFailDataExport(ctx context.Context, exportID, attemptToken string, markFailed bool) {

@@ -53,6 +53,88 @@ func TestAccountDataExportUsesPrimaryEmailAfterLockWait(t *testing.T) {
 	}
 }
 
+func TestAccountDataExportChecksPrimaryEmailAfterCommit(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		reused      bool
+		newAddress  string
+		wantStatus  string
+		wantCleared bool
+	}{
+		{name: "new export changes address", newAddress: exportTestNewEmail, wantStatus: "failed", wantCleared: true},
+		{name: "pending retry changes address", reused: true, newAddress: exportTestNewEmail, wantStatus: "pending"},
+		{name: "pending retry loses directory access", reused: true, wantStatus: "pending"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := testenv.New(t, testenv.WithMinPoolConns(2))
+			env.User(exportTestUserID, exportTestEmail, "Alex Kim")
+			client := env.AccountClient(env.Issuer.UserToken(t, exportTestUserID))
+			if tt.reused {
+				env.Email.SetErr(email.ErrAcceptanceUnknown)
+				_, err := client.RequestDataExport(t.Context(), connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+				assertCode(t, err, connect.CodeUnavailable)
+				env.Email.SetErr(nil)
+			}
+
+			// Defer the trigger until COMMIT so the export has already chosen a recipient.
+			for _, stmt := range []string{
+				`CREATE FUNCTION gate_data_export_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+					BEGIN PERFORM pg_advisory_xact_lock(hashtextextended('test: data export commit', 0)); RETURN NULL; END $$`,
+				`CREATE CONSTRAINT TRIGGER gate_data_export_commit AFTER INSERT OR UPDATE ON account_data_exports
+					DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.status = 'pending')
+					EXECUTE FUNCTION gate_data_export_commit()`,
+			} {
+				if _, err := env.DB.Pool.Exec(t.Context(), stmt); err != nil {
+					t.Fatalf("install export commit gate: %v", err)
+				}
+			}
+			err := raceLockWait(t, env, "data export commit gate", func(tx pgx.Tx) {
+				execTx(t, tx, `SELECT pg_advisory_xact_lock(hashtextextended('test: data export commit', 0))`)
+			}, func(_ pgx.Tx) {
+				if tt.newAddress == "" {
+					env.Directory.SetErr(errors.New("directory unavailable"))
+				} else {
+					env.Directory.Set(exportTestUserID, directory.User{PrimaryEmail: tt.newAddress})
+				}
+			}, func(ctx context.Context) error {
+				_, err := client.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+				return err
+			})
+			if sent := len(env.Email.Messages()); sent != 0 {
+				t.Fatalf("sent %d emails after recipient verification became invalid during commit", sent)
+			}
+			assertCode(t, err, connect.CodeUnavailable)
+
+			var status string
+			var released, cleared bool
+			if err := env.DB.Pool.QueryRow(t.Context(), `SELECT status, lease_until IS NULL AND attempt_token IS NULL,
+				recipient_email = '' AND payload = '' FROM account_data_exports WHERE user_id = $1`, exportTestUserID).
+				Scan(&status, &released, &cleared); err != nil {
+				t.Fatalf("read export after recipient verification failed: %v", err)
+			}
+			if status != tt.wantStatus || !released || cleared != tt.wantCleared {
+				t.Fatalf("export status = %q, lease released = %t, data cleared = %t. Want %q, true, %t",
+					status, released, cleared, tt.wantStatus, tt.wantCleared)
+			}
+
+			env.Directory.SetErr(nil)
+			if _, err := client.RequestDataExport(t.Context(), connect.NewRequest(&accountsv1.RequestDataExportRequest{})); err != nil {
+				t.Fatalf("request after recipient verification recovers: %v", err)
+			}
+			wantAddress := tt.newAddress
+			if wantAddress == "" {
+				wantAddress = exportTestEmail
+			}
+			msgs := env.Email.Messages()
+			if len(msgs) != 1 || msgs[0].To != wantAddress {
+				t.Fatal("expected one email to the current primary address after retry")
+			}
+		})
+	}
+}
+
 func TestAccountDataExportChecksPrimaryEmailBeforeProviderReplay(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
