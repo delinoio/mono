@@ -792,6 +792,34 @@ test("keeps the drafts of one workflow across views and never gives them to anot
   await screen.findByDisplayValue("Other notes");
 });
 
+test("keeps the selected historical run when switching views", async () => {
+  mount(<Workflows />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "First")] }),
+    listRuns: ({ pageToken }) =>
+      pageToken === "older"
+        ? { runs: [{ runId: "older", status: Status.SUCCEEDED }] }
+        : {
+            runs: [{ runId: "newest", status: Status.SUCCEEDED }],
+            nextPageToken: "older",
+          },
+    getRun: ({ runId }) => ({
+      run: {
+        runId,
+        status: Status.SUCCEEDED,
+        outputJson: JSON.stringify("result of " + runId),
+      },
+    }),
+  });
+  await screen.findByText("result of newest");
+  fireEvent.click(screen.getByRole("button", { name: messages.more }));
+  fireEvent.click(await screen.findByText("older"));
+  await screen.findByText("result of older");
+
+  tab(messages.edit);
+  tab(messages.runs);
+  expect(await screen.findByText("result of older")).toBeTruthy();
+});
+
 test("reads the memory again when the owner returns to an unchanged view", async () => {
   let memory = { revision: 1, markdown: "Before the run" };
   mount(<Workflows organizationId="studio" />, {
