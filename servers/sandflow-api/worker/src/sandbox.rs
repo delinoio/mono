@@ -10,7 +10,7 @@ use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
 use crate::{
-    rpc::{AttemptResult, Call, Code, Error, Retry, RpcResult, Service},
+    rpc::{AttemptResult, Call, Code, Error, RpcResult, Service},
     sand::*,
 };
 
@@ -399,8 +399,8 @@ pub async fn execute(
                     organization_id: org.clone(),
                     runner_profile_id: profile.clone(),
                     label: format!("SandFlow {}", a.id),
+                    client_request_id: a.id.clone(),
                 },
-                Retry::ResourceRejected,
             )
             .await?
             .dev_session
@@ -414,7 +414,6 @@ pub async fn execute(
                     organization_id: org.clone(),
                     dev_session_id: a.session_id.clone(),
                 },
-                Retry::Safe,
             )
             .await?
             .dev_session

@@ -11,10 +11,7 @@
 package requesttrace
 
 import (
-	"bufio"
 	"context"
-	"errors"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -28,6 +25,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 
 	"github.com/delinoio/mono/servers/internal/connectcode"
+	"github.com/delinoio/mono/servers/internal/statusrecorder"
 )
 
 const tracerName = "github.com/delinoio/mono/servers/internal/requesttrace"
@@ -61,7 +59,7 @@ func Handler(provider trace.TracerProvider, next http.Handler) http.Handler {
 		// http.ServeMux writes the matched pattern to the request that it
 		// receives, so keep the pointer that next gets.
 		r = r.WithContext(ctx)
-		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		recorder := statusrecorder.New(w)
 		returned := false
 		// The span ends in a defer so that a panicking handler has one too.
 		// The panic is not recovered: net/http keeps its own recovery.
@@ -79,19 +77,19 @@ func Handler(provider trace.TracerProvider, next http.Handler) http.Handler {
 }
 
 // finish records the outcome of the request on span.
-func finish(span trace.Span, recorder *statusRecorder, returned bool) {
-	status := recorder.status
-	if !returned && !recorder.wroteHeader {
+func finish(span trace.Span, recorder *statusrecorder.Recorder, returned bool) {
+	status := recorder.Status()
+	if !returned && !recorder.WroteHeader() {
 		status = http.StatusInternalServerError
 	}
 	// The status of a hijacked connection is not observable.
-	if !recorder.hijacked {
+	if !recorder.Hijacked() {
 		span.SetAttributes(semconv.HTTPResponseStatusCode(status))
 	}
 	switch {
 	case !returned:
 		span.SetAttributes(semconv.ErrorTypeKey.String(errorTypePanic))
-	case !recorder.hijacked && status >= http.StatusInternalServerError:
+	case !recorder.Hijacked() && status >= http.StatusInternalServerError:
 		span.SetAttributes(semconv.ErrorTypeKey.String(strconv.Itoa(status)))
 	default:
 		return
@@ -193,57 +191,3 @@ func recordCode(ctx context.Context, err error) {
 		span.SetStatus(codes.Error, "")
 	}
 }
-
-// statusRecorder records the response status. It keeps the flush and hijack
-// methods of the writer, and Unwrap gives http.ResponseController the rest.
-type statusRecorder struct {
-	http.ResponseWriter
-	status      int
-	wroteHeader bool
-	hijacked    bool
-}
-
-// maxCommitStatus is the highest status code that net/http accepts.
-const maxCommitStatus = 999
-
-func (r *statusRecorder) WriteHeader(status int) {
-	// net/http sends informational headers, except 101, without committing the
-	// final status, and it panics on a code outside 100 to 999.
-	if status >= http.StatusContinue && status <= maxCommitStatus &&
-		(status >= http.StatusOK || status == http.StatusSwitchingProtocols) {
-		r.commitStatus(status)
-	}
-	r.ResponseWriter.WriteHeader(status)
-}
-
-func (r *statusRecorder) Write(body []byte) (int, error) {
-	r.commitStatus(http.StatusOK)
-	return r.ResponseWriter.Write(body)
-}
-
-func (r *statusRecorder) commitStatus(status int) {
-	if !r.hijacked && !r.wroteHeader {
-		r.status = status
-		r.wroteHeader = true
-	}
-}
-
-func (r *statusRecorder) FlushError() error {
-	err := http.NewResponseController(r.ResponseWriter).Flush()
-	if !errors.Is(err, http.ErrNotSupported) {
-		r.commitStatus(http.StatusOK)
-	}
-	return err
-}
-
-func (r *statusRecorder) Flush() { _ = r.FlushError() }
-
-func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	conn, rw, err := http.NewResponseController(r.ResponseWriter).Hijack()
-	if err == nil {
-		r.hijacked = true
-	}
-	return conn, rw, err
-}
-
-func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }

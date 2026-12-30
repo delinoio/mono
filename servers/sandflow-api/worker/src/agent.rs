@@ -8,7 +8,7 @@ use tokio::time::Instant;
 use crate::{
     crew::*,
     flow,
-    rpc::{AttemptResult, Retry, Service},
+    rpc::{AttemptResult, Service},
 };
 
 #[derive(Default, Serialize, Deserialize)]
@@ -78,7 +78,6 @@ pub async fn execute(
                     organization_id: org.clone(),
                     session_id: id.clone(),
                 },
-                Retry::Safe,
             )
             .await?
             .session
@@ -99,7 +98,6 @@ pub async fn execute(
                     client_message_id: a.id.clone(),
                     text: prompt.clone(),
                 },
-                Retry::Safe,
             )
             .await?
             .session
@@ -124,7 +122,6 @@ pub async fn execute(
                     },
                     ..Default::default()
                 },
-                Retry::Safe,
             )
             .await?
             .session
@@ -157,7 +154,6 @@ pub async fn execute(
                     after_sequence: turn.cursor,
                     page_size: 100,
                 },
-                Retry::Safe,
             )
             .await?;
         use transcript_event::Event;

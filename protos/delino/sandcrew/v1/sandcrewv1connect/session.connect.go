@@ -53,6 +53,9 @@ const (
 	// SessionServiceSendMessageProcedure is the fully-qualified name of the SessionService's
 	// SendMessage RPC.
 	SessionServiceSendMessageProcedure = "/delino.sandcrew.v1.SessionService/SendMessage"
+	// SessionServicePauseSessionProcedure is the fully-qualified name of the SessionService's
+	// PauseSession RPC.
+	SessionServicePauseSessionProcedure = "/delino.sandcrew.v1.SessionService/PauseSession"
 	// SessionServiceResumeSessionProcedure is the fully-qualified name of the SessionService's
 	// ResumeSession RPC.
 	SessionServiceResumeSessionProcedure = "/delino.sandcrew.v1.SessionService/ResumeSession"
@@ -98,6 +101,8 @@ type SessionServiceClient interface {
 	DeleteSession(context.Context, *connect.Request[v1.DeleteSessionRequest]) (*connect.Response[v1.DeleteSessionResponse], error)
 	// Send a user message. Resumes a paused session.
 	SendMessage(context.Context, *connect.Request[v1.SendMessageRequest]) (*connect.Response[v1.SendMessageResponse], error)
+	// Pause a session that is waiting for input. Repeated calls are safe.
+	PauseSession(context.Context, *connect.Request[v1.PauseSessionRequest]) (*connect.Response[v1.PauseSessionResponse], error)
 	// Start the resume of a PAUSED session without new input.
 	ResumeSession(context.Context, *connect.Request[v1.ResumeSessionRequest]) (*connect.Response[v1.ResumeSessionResponse], error)
 	// Answer a pending permission request. Resumes a paused session.
@@ -181,6 +186,12 @@ func NewSessionServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(sessionServiceMethods.ByName("SendMessage")),
 			connect.WithClientOptions(opts...),
 		),
+		pauseSession: connect.NewClient[v1.PauseSessionRequest, v1.PauseSessionResponse](
+			httpClient,
+			baseURL+SessionServicePauseSessionProcedure,
+			connect.WithSchema(sessionServiceMethods.ByName("PauseSession")),
+			connect.WithClientOptions(opts...),
+		),
 		resumeSession: connect.NewClient[v1.ResumeSessionRequest, v1.ResumeSessionResponse](
 			httpClient,
 			baseURL+SessionServiceResumeSessionProcedure,
@@ -246,6 +257,7 @@ type sessionServiceClient struct {
 	listSessions                 *connect.Client[v1.ListSessionsRequest, v1.ListSessionsResponse]
 	deleteSession                *connect.Client[v1.DeleteSessionRequest, v1.DeleteSessionResponse]
 	sendMessage                  *connect.Client[v1.SendMessageRequest, v1.SendMessageResponse]
+	pauseSession                 *connect.Client[v1.PauseSessionRequest, v1.PauseSessionResponse]
 	resumeSession                *connect.Client[v1.ResumeSessionRequest, v1.ResumeSessionResponse]
 	answerPermission             *connect.Client[v1.AnswerPermissionRequest, v1.AnswerPermissionResponse]
 	cancelTurn                   *connect.Client[v1.CancelTurnRequest, v1.CancelTurnResponse]
@@ -286,6 +298,11 @@ func (c *sessionServiceClient) DeleteSession(ctx context.Context, req *connect.R
 // SendMessage calls delino.sandcrew.v1.SessionService.SendMessage.
 func (c *sessionServiceClient) SendMessage(ctx context.Context, req *connect.Request[v1.SendMessageRequest]) (*connect.Response[v1.SendMessageResponse], error) {
 	return c.sendMessage.CallUnary(ctx, req)
+}
+
+// PauseSession calls delino.sandcrew.v1.SessionService.PauseSession.
+func (c *sessionServiceClient) PauseSession(ctx context.Context, req *connect.Request[v1.PauseSessionRequest]) (*connect.Response[v1.PauseSessionResponse], error) {
+	return c.pauseSession.CallUnary(ctx, req)
 }
 
 // ResumeSession calls delino.sandcrew.v1.SessionService.ResumeSession.
@@ -349,6 +366,8 @@ type SessionServiceHandler interface {
 	DeleteSession(context.Context, *connect.Request[v1.DeleteSessionRequest]) (*connect.Response[v1.DeleteSessionResponse], error)
 	// Send a user message. Resumes a paused session.
 	SendMessage(context.Context, *connect.Request[v1.SendMessageRequest]) (*connect.Response[v1.SendMessageResponse], error)
+	// Pause a session that is waiting for input. Repeated calls are safe.
+	PauseSession(context.Context, *connect.Request[v1.PauseSessionRequest]) (*connect.Response[v1.PauseSessionResponse], error)
 	// Start the resume of a PAUSED session without new input.
 	ResumeSession(context.Context, *connect.Request[v1.ResumeSessionRequest]) (*connect.Response[v1.ResumeSessionResponse], error)
 	// Answer a pending permission request. Resumes a paused session.
@@ -428,6 +447,12 @@ func NewSessionServiceHandler(svc SessionServiceHandler, opts ...connect.Handler
 		connect.WithSchema(sessionServiceMethods.ByName("SendMessage")),
 		connect.WithHandlerOptions(opts...),
 	)
+	sessionServicePauseSessionHandler := connect.NewUnaryHandler(
+		SessionServicePauseSessionProcedure,
+		svc.PauseSession,
+		connect.WithSchema(sessionServiceMethods.ByName("PauseSession")),
+		connect.WithHandlerOptions(opts...),
+	)
 	sessionServiceResumeSessionHandler := connect.NewUnaryHandler(
 		SessionServiceResumeSessionProcedure,
 		svc.ResumeSession,
@@ -496,6 +521,8 @@ func NewSessionServiceHandler(svc SessionServiceHandler, opts ...connect.Handler
 			sessionServiceDeleteSessionHandler.ServeHTTP(w, r)
 		case SessionServiceSendMessageProcedure:
 			sessionServiceSendMessageHandler.ServeHTTP(w, r)
+		case SessionServicePauseSessionProcedure:
+			sessionServicePauseSessionHandler.ServeHTTP(w, r)
 		case SessionServiceResumeSessionProcedure:
 			sessionServiceResumeSessionHandler.ServeHTTP(w, r)
 		case SessionServiceAnswerPermissionProcedure:
@@ -545,6 +572,10 @@ func (UnimplementedSessionServiceHandler) DeleteSession(context.Context, *connec
 
 func (UnimplementedSessionServiceHandler) SendMessage(context.Context, *connect.Request[v1.SendMessageRequest]) (*connect.Response[v1.SendMessageResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.sandcrew.v1.SessionService.SendMessage is not implemented"))
+}
+
+func (UnimplementedSessionServiceHandler) PauseSession(context.Context, *connect.Request[v1.PauseSessionRequest]) (*connect.Response[v1.PauseSessionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.sandcrew.v1.SessionService.PauseSession is not implemented"))
 }
 
 func (UnimplementedSessionServiceHandler) ResumeSession(context.Context, *connect.Request[v1.ResumeSessionRequest]) (*connect.Response[v1.ResumeSessionResponse], error) {

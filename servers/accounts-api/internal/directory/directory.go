@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/delinoio/mono/servers/internal/weborigin"
 )
 
 // ErrUserNotFound is returned for a user ID that Logto does not know.
@@ -208,7 +210,7 @@ func sameOriginRedirect(endpoint string, logger *slog.Logger) func(*http.Request
 		if len(via) >= maxRedirects {
 			return fmt.Errorf("stopped after %d redirects", maxRedirects)
 		}
-		if origin == nil || !sameOrigin(origin, req.URL) {
+		if origin == nil || !weborigin.SameOrigin(origin, req.URL) {
 			status := 0
 			if req.Response != nil {
 				status = req.Response.StatusCode
@@ -218,29 +220,6 @@ func sameOriginRedirect(endpoint string, logger *slog.Logger) func(*http.Request
 		}
 		return nil
 	}
-}
-
-// sameOrigin reports whether a and b have the same scheme, host name and
-// effective port.
-func sameOrigin(a, b *url.URL) bool {
-	return strings.EqualFold(a.Scheme, b.Scheme) &&
-		strings.EqualFold(a.Hostname(), b.Hostname()) &&
-		effectivePort(a) == effectivePort(b)
-}
-
-// effectivePort returns the explicit port of u, or the default port of its
-// scheme.
-func effectivePort(u *url.URL) string {
-	if port := u.Port(); port != "" {
-		return port
-	}
-	switch strings.ToLower(u.Scheme) {
-	case "https":
-		return "443"
-	case "http":
-		return "80"
-	}
-	return ""
 }
 
 // maxTokenLifetimeSeconds is the largest expires_in value whose conversion to

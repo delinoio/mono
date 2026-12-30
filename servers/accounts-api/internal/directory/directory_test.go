@@ -1055,36 +1055,6 @@ func TestLogtoRejectsIncompleteJSONBodies(t *testing.T) {
 	}
 }
 
-func TestSameOrigin(t *testing.T) {
-	cases := []struct {
-		a, b string
-		want bool
-	}{
-		{"https://auth.example", "https://auth.example/api/users/u1", true},
-		{"https://auth.example", "https://AUTH.example:443/x", true},
-		{"http://auth.example", "http://auth.example:80/x", true},
-		{"https://auth.example:8443", "https://auth.example:8443/x", true},
-		{"https://auth.example", "http://auth.example", false},
-		{"https://auth.example", "https://sub.auth.example", false},
-		{"https://sub.auth.example", "https://auth.example", false},
-		{"https://auth.example", "https://auth.example:8443", false},
-		{"https://auth.example", "https://other.example", false},
-	}
-	for _, tc := range cases {
-		a, err := url.Parse(tc.a)
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, err := url.Parse(tc.b)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := directory.SameOrigin(a, b); got != tc.want {
-			t.Errorf("SameOrigin(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
-		}
-	}
-}
-
 // syncBuffer is a bytes.Buffer that log handlers can write from several
 // goroutines.
 type syncBuffer struct {

@@ -101,7 +101,7 @@ func TestDelegatedSessionOwnership(t *testing.T) {
 	}
 	req := e.creation("work")
 	req.SessionSecretIds = []string{dbtest.ID(t)}
-	if _, err := workflow.CreateSession(ctx, actingFor(carol, req)); connect.CodeOf(err) != connect.CodePermissionDenied {
+	if _, err := workflow.CreateSession(ctx, actingFor(carol, req)); connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Fatal(err)
 	}
 	for _, r := range e.logs.records("rpc") {
@@ -229,5 +229,96 @@ func TestCancelPendingDelegatedCreation(t *testing.T) {
 	}
 	if e.count("sessions") != 0 || len(e.fake.Calls("CreateDevSession")) != 1 {
 		t.Fatal("failed recovery")
+	}
+}
+
+func TestDelegatedPauseAndDelete(t *testing.T) {
+	e := newEnv(t).setup()
+	ctx := t.Context()
+	e.fake.Auto(true, false, false)
+	c := e.manual()
+	workflow := e.delegate("workflow", auth.DelegatedScope)
+	created, err := workflow.CreateSession(ctx, actingFor(alice, e.creation("work")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := created.Msg.Session
+	m := e.next(c)
+	boot(m.g, m.x)
+	m.emit(accepted(m.g.TakeInput(ctx).InputId), activity(working), turnEnded(), activity(idle))
+	e.reach(s.SessionId, waiting)
+	pause := &pb.PauseSessionRequest{OrganizationId: e.org, SessionId: s.SessionId}
+	del := &pb.DeleteSessionRequest{OrganizationId: e.org, SessionId: s.SessionId}
+	for _, tc := range []struct {
+		client   api4
+		user, id string
+	}{
+		{e.delegate("other", auth.DelegatedScope), alice, s.SessionId},
+		{workflow, carol, s.SessionId},
+		{workflow, alice, e.create(alice, "personal").SessionId},
+	} {
+		if _, err := tc.client.PauseSession(ctx, actingFor(tc.user, &pb.PauseSessionRequest{OrganizationId: e.org, SessionId: tc.id})); connect.CodeOf(err) != connect.CodeNotFound {
+			t.Fatal("foreign pause", err)
+		}
+		if _, err := tc.client.DeleteSession(ctx, actingFor(tc.user, &pb.DeleteSessionRequest{OrganizationId: e.org, SessionId: tc.id})); connect.CodeOf(err) != connect.CodeNotFound {
+			t.Fatal("foreign delete", err)
+		}
+	}
+	if _, err := workflow.PauseSession(ctx, actingFor(alice, pause)); err != nil {
+		t.Fatal(err)
+	}
+	e.eventually("pause", func() bool { return m.g.State() == devPausing })
+	if _, err := workflow.SendMessage(ctx, actingFor(alice, e.message(s, "queued"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workflow.PauseSession(ctx, actingFor(alice, pause)); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.fake.Calls("ResumeDevSession")) != 0 {
+		t.Fatal("early resume")
+	}
+	m.g.SetState(devPaused)
+	e.eventually("resume", func() bool { return len(e.fake.Calls("ResumeDevSession")) == 1 })
+	m.g.SetState(devRunning)
+	if got := m.g.TakeInput(ctx).GetPrompt().GetText(); got != "queued" {
+		t.Fatal(got)
+	}
+	if _, err := workflow.DeleteSession(ctx, actingFor(alice, del)); err != nil {
+		t.Fatal(err)
+	}
+	fails(t, connect.CodeNotFound, e.as(alice).GetSession, &pb.GetSessionRequest{OrganizationId: e.org, SessionId: s.SessionId})
+}
+
+func TestDelegatedSessionSecrets(t *testing.T) {
+	e := newEnv(t).setup()
+	ctx := t.Context()
+	workflow := e.delegate("workflow", auth.DelegatedScope)
+	lino := e.delegate("lino", auth.ReadOnlyScope)
+	req := e.creation("with secrets")
+	req.SessionSecretIds = e.execBytes(alice, 100000, (256<<10)+1)
+	req.PermissionMode = pb.PermissionMode_PERMISSION_MODE_READ_ONLY
+	if _, err := lino.CreateSession(ctx, actingFor(alice, req)); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatal(err)
+	}
+	if _, err := workflow.CreateSession(ctx, actingFor(alice, req)); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatal(err)
+	}
+	req.PermissionMode = pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE
+	if _, err := workflow.CreateSession(ctx, actingFor(alice, req)); connect.CodeOf(err) != connect.CodeInvalidArgument || e.metric("bridge_exec_too_large", "CREATE") != 1 {
+		t.Fatal("oversized exec", err)
+	}
+	req.SessionSecretIds = req.SessionSecretIds[:1]
+	if _, err := workflow.CreateSession(ctx, actingFor(carol, req)); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatal("foreign secret", err)
+	}
+	if len(e.fake.Calls("CreateDevSession")) != 0 {
+		t.Fatal("unexpected creation")
+	}
+	c := e.manual()
+	if _, err := workflow.CreateSession(ctx, actingFor(alice, req)); err != nil {
+		t.Fatal(err)
+	}
+	if e.next(c).x.Env["CANARY_NAME_0"] == "" {
+		t.Fatal("missing selected secret")
 	}
 }

@@ -197,14 +197,10 @@ func (c *caller) bind(claims logtojwt.Token, users []string) error {
 	c.user = users[0]
 	c.readOnly = claims.HasScope(auth.ReadOnlyScope)
 	switch c.procedure {
-	case rpc.SessionServiceCreateSessionProcedure, rpc.SessionServiceGetSessionProcedure, rpc.SessionServiceListSessionEventsProcedure:
+	case rpc.SessionServiceCreateSessionProcedure, rpc.SessionServiceGetSessionProcedure, rpc.SessionServiceListSessionEventsProcedure, rpc.SessionServiceDeleteSessionProcedure:
 		return nil
-	case rpc.SessionServiceSendMessageProcedure:
+	case rpc.SessionServiceSendMessageProcedure, rpc.SessionServicePauseSessionProcedure:
 		if !c.readOnly {
-			return nil
-		}
-	case rpc.SessionServiceDeleteSessionProcedure:
-		if c.readOnly {
 			return nil
 		}
 	}

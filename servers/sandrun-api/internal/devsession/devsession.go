@@ -325,6 +325,7 @@ func (h *Handler) CreateDevSession(ctx context.Context, req *connect.Request[san
 	s := h.svc
 	var out *session
 	var authorized api.Caller
+	var created bool
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		c, err := s.Authorize(ctx, tx, req.Msg.GetOrganizationId(), authz.ActionUseDevSessions)
 		if err != nil {
@@ -349,6 +350,30 @@ func (h *Handler) CreateDevSession(ctx context.Context, req *connect.Request[san
 				return api.ErrNotFound("organization")
 			}
 			return err
+		}
+		// The membership lock serializes retries with the first admission.
+		// Check before profile eligibility and quota, which can change after
+		// creation. Loading through the normal read path preserves actor scope.
+		var sourceKey string
+		if raw := req.Msg.GetClientRequestId(); raw != "" {
+			key, err := api.NormalizeID("client_request_id", raw)
+			if err != nil {
+				return err
+			}
+			// A UUID prefix has fixed length. The separator distinguishes these
+			// keys from the bare server UUIDs of unkeyed sessions.
+			sourceKey = key + ":" + c.UserID
+			var id string
+			err = tx.QueryRow(ctx, "SELECT request_id::text FROM requests WHERE organization_id=$1 AND source=$2 AND source_key=$3",
+				c.OrganizationID, int16(work.SourceDevSession), sourceKey).Scan(&id)
+			if err == nil {
+				authorized = c
+				out, err = h.replayCreation(ctx, tx, c, id, profileID, req.Msg.GetLabel())
+				return err
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
 		}
 		if err := profile.LockShare(ctx, tx, c.OrganizationID, profileID); err != nil {
 			return err
@@ -378,10 +403,15 @@ func (h *Handler) CreateDevSession(ctx context.Context, req *connect.Request[san
 				return connect.NewError(connect.CodeResourceExhausted, errors.New("the per-user dev session limit of the organization is reached"))
 			}
 		}
-		r, _, err := h.e.CreateRequest(ctx, tx, work.NewRequest{Profile: p, Source: work.SourceDevSession, OwnerUserID: c.UserID, Label: req.Msg.GetLabel()})
+		r, inserted, err := h.e.CreateRequest(ctx, tx, work.NewRequest{Profile: p, Source: work.SourceDevSession, SourceKey: sourceKey, OwnerUserID: c.UserID, Label: req.Msg.GetLabel()})
 		if err != nil {
 			return err
 		}
+		if !inserted {
+			out, err = h.replayCreation(ctx, tx, c, r.ID, profileID, req.Msg.GetLabel())
+			return err
+		}
+		created = true
 		if s.Fixture == nil {
 			if _, err := tx.Exec(ctx, `UPDATE requests SET session_client=$2,session_origin=$3,session_membership_id=$4 WHERE request_id=$1`, r.ID, c.Principal.ClientID, c.Principal.OriginClientID, c.MembershipID); err != nil {
 				return err
@@ -400,8 +430,24 @@ func (h *Handler) CreateDevSession(ctx context.Context, req *connect.Request[san
 	if err != nil {
 		return nil, s.Internal(ctx, "create dev session", err)
 	}
-	s.WorkChanged(authorized.OrganizationID)
+	if created {
+		s.WorkChanged(authorized.OrganizationID)
+	}
 	return connect.NewResponse(&sandrunv1.CreateDevSessionResponse{DevSession: out.proto()}), nil
+}
+
+func (h *Handler) replayCreation(ctx context.Context, tx pgx.Tx, c api.Caller, id, profileID, label string) (*session, error) {
+	existing, err := h.load(ctx, tx, c, id)
+	if err != nil {
+		return nil, err
+	}
+	if existing.req.OwnerUserID != c.UserID {
+		return nil, api.ErrNotFound("dev session")
+	}
+	if existing.req.ProfileID != profileID || existing.req.Label != label {
+		return nil, api.ErrInvalidf("client_request_id was used with a different runner profile or label")
+	}
+	return existing, nil
 }
 
 func (h *Handler) GetDevSession(ctx context.Context, req *connect.Request[sandrunv1.GetDevSessionRequest]) (*connect.Response[sandrunv1.GetDevSessionResponse], error) {

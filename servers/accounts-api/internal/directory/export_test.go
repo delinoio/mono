@@ -24,6 +24,3 @@ func (l *Logto) RefreshWaiters() int {
 func (l *Logto) SetBeforeRefreshWait(hook func(ctx context.Context, done <-chan struct{})) {
 	l.beforeRefreshWait = hook
 }
-
-// SameOrigin exposes the origin comparison of the default redirect policy.
-var SameOrigin = sameOrigin

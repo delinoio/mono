@@ -25,6 +25,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/login"
+	"github.com/delinoio/mono/internal/atomicfile"
 )
 
 type setupAction string
@@ -252,25 +253,7 @@ func (f setupFiles) snapshot() (func() error, error) {
 
 // replaceFile writes a complete file or changes nothing.
 func replaceFile(path string, data []byte, mode fs.FileMode) error {
-	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(temp.Name())
-	_, err = temp.Write(data)
-	if err == nil {
-		err = temp.Chmod(mode)
-	}
-	if err == nil {
-		err = temp.Sync()
-	}
-	if e := temp.Close(); err == nil {
-		err = e
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(temp.Name(), path)
+	return atomicfile.WriteFile(path, data, atomicfile.Options{Perm: mode, Sync: true})
 }
 
 func digest(data []byte) string {

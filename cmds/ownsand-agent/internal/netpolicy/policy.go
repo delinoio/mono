@@ -239,7 +239,7 @@ func sourceGuardRules(assignments []TapGateway) string {
 	return sb.String()
 }
 
-// Ruleset returns the nftables script that replaces the agent's table
+// ruleset returns the nftables script that replaces the agent's table
 // atomically. Guests reach only the internet: packets to blocked prefixes
 // are dropped in forward, packets to the host itself are dropped in input
 // except DNS from the guest address of each sandbox on its tap to that
@@ -260,10 +260,8 @@ func sourceGuardRules(assignments []TapGateway) string {
 // arrives on an interface other than a sandbox tap or the loopback
 // interface (for example a LAN peer that routes the guest subnet through the
 // host); the rule follows every accept and precedes the final tap drop.
-func Ruleset(v4, v6 []netip.Prefix, assignments []TapGateway) string {
-	return ruleset(v4, v6, assignments, "")
-}
-
+// forwardingGuard holds further forward chain rules, which follow all others,
+// or is empty.
 func ruleset(v4, v6 []netip.Prefix, assignments []TapGateway, forwardingGuard string) string {
 	tap := TapPrefix + "*"
 	return fmt.Sprintf(`table inet %[1]s

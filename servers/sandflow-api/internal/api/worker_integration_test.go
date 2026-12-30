@@ -769,7 +769,7 @@ func TestWorkerStopsOnPermanentPollErrors(t *testing.T) {
 	}{
 		{name: "permission denied", method: "GetSession", code: connect.CodePermissionDenied},
 		{name: "not found", method: "GetSession", code: connect.CodeNotFound},
-		{name: "ambiguous create", method: "CreateDevSession", code: connect.CodeUnavailable},
+		{name: "invalid create", method: "CreateDevSession", code: connect.CodeInvalidArgument},
 		{name: "oversized page", method: "ListSessionEvents", transcript: func(page *crew.ListSessionEventsResponse) {
 			page.Events[1].Event = &crew.TranscriptEvent_AgentMessageChunk{AgentMessageChunk: chunk(strings.Repeat("x", 8<<20))}
 		}},
@@ -795,5 +795,28 @@ func TestWorkerStopsOnPermanentPollErrors(t *testing.T) {
 				t.Fatalf("expected one terminal %s failure: %s %s", tc.method, flow.Status, flow.Error)
 			}
 		})
+	}
+}
+
+func TestWorkerRetriesAmbiguousDevSessionCreation(t *testing.T) {
+	t.Parallel()
+	faults := &workerFaults{
+		restartAfter: "CreateDevSession",
+		reject: func(method string, _ proto.Message, call int) error {
+			if method == "CreateDevSession" && call == 1 {
+				return connect.NewError(connect.CodeUnavailable, errors.New("lost response"))
+			}
+			return nil
+		},
+	}
+	flow := drive(t, &fixture{t: t, faults: faults, member: id(t)}, engine.ModeGoal, "Collect evidence")
+	faults.mu.Lock()
+	defer faults.mu.Unlock()
+	calls := faults.requests["CreateDevSession"]
+	if flow.Status != engine.StatusSucceeded || len(calls) != 2 || !proto.Equal(calls[0], calls[1]) {
+		t.Fatalf("ambiguous creation: %s, %d calls", flow.Status, len(calls))
+	}
+	if got := calls[0].(*run.CreateDevSessionRequest).ClientRequestId; got == "" || got != flow.Steps[2].Attempts[0].ID {
+		t.Fatalf("wrong creation key %q", got)
 	}
 }

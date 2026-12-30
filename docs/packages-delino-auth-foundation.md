@@ -30,6 +30,8 @@ An app's `getAccessToken` rejects with `TokenRefreshError` when a refresh failed
 
 `resolveOrigin` from `delino-auth/origin` validates a build-time origin setting of a console and returns the normalized origin. It trims surrounding whitespace and uses the given default for an unset or blank value. It accepts an HTTP or HTTPS origin written as `scheme://host[:port][/]`. It rejects credentials, a path, a query, a fragment, a backslash, another count of slashes after the scheme, an `@` or ASCII control character in the authority, and a colon with no port. An error names the setting and omits its value. [OwnSand](apps-ownsand-console-foundation.md), [SandRun](apps-sandrun-console-foundation.md), [SandCrew](apps-sandcrew-console-foundation.md) and [Gateway Cloud](apps-delino-gateway-cloud-foundation.md) use it. The module imports nothing, so the Rsbuild configuration of an app can load it.
 
+`secureOrigin` from `delino-auth/origin` validates an API or Logto origin that must use HTTPS outside a loopback address and returns the normalized origin. It accepts an origin written as `http://host[:port][/]` or `https://host[:port][/]` whose scheme is HTTPS or whose host is `127.0.0.1`, `localhost` or `[::1]`. It rejects surrounding whitespace, user information, a path, a query, a fragment, a backslash and another count of slashes after the scheme. Unlike `resolveOrigin`, it applies no default, accepts a colon with no port and does not name the setting in its error; a value that is not a URL fails with the error of the URL parser. The [Console](apps-console-foundation.md) and its [SandFlow](apps-sandflow-console.md) module use it.
+
 ## Storage
 
 For the automatic sign-in check, the tab's `sessionStorage` holds only a flag named `delino.sign-out-return`. The callback reader only reads the SDK's session record and writes nothing. The session read check reads the SDK's ID token key in `localStorage` and writes nothing. If the browser denies access, leave sign-in to the user. The marker never blocks sign-out.
@@ -44,7 +46,7 @@ The package emits no logs. Apps keep their existing error reporting and never lo
 
 ## Build and Test
 
-Run `pnpm exec turbo run typecheck test --filter=delino-auth`. Test session restoration, repeated renders, excluded routes, storage failures, sign-out returns, each stored sign-in session shape, a denied session read, each token refresh error shape, each outcome of the access token interceptor and each accepted and rejected origin form.
+Run `pnpm exec turbo run typecheck test --filter=delino-auth`. Test session restoration, repeated renders, excluded routes, storage failures, sign-out returns, each stored sign-in session shape, a denied session read, each token refresh error shape, each outcome of the access token interceptor and each accepted and rejected origin form of both origin checks.
 
 ## Dependencies and Integrations
 

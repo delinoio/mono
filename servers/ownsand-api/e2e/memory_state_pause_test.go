@@ -15,11 +15,14 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
-// memoryStateAgentEnv selects the default Linux guest runtime with the
+// memoryStateAgentEnv selects the requested Firecracker runtime or the default Linux guest runtime with the
 // memory-state pause switched on.
 func memoryStateAgentEnv(t *testing.T) (env []string, processRuntime bool) {
 	t.Helper()
 	requireE2E(t)
+	if runtime.GOOS == "linux" && os.Getenv("OWNSAND_FC_TEST_BINARY") != "" {
+		return append(firecrackerAgentEnv(t), "OWNSAND_AGENT_MEMORY_STATE_PAUSE=true"), false
+	}
 	kernel, rootfs := os.Getenv(envVZKernel), os.Getenv(envVZRootfs)
 	kind, reason := defaultLinuxGuestRuntime(runtime.GOOS, kernel, rootfs)
 	switch kind {
@@ -73,6 +76,9 @@ func TestMemoryStatePause(t *testing.T) {
 		t.Helper()
 		if r, err := sb.Resume(ctx); err != nil || r.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 			t.Fatalf("Resume = (%v, %v)", r.GetState(), err)
+		}
+		if info, err := sb.Get(ctx); err != nil || info.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE {
+			t.Fatalf("restore path after resume = %v, %v", info.GetRestorePath(), err)
 		}
 		allocation("after the resume", 1, 512, 1)
 	}
@@ -129,6 +135,27 @@ func TestMemoryStatePause(t *testing.T) {
 		t.Fatalf("sandbox after the agent restart = %v, %v", info, err)
 	}
 	allocation("after the agent restart", 0, 0, 2)
+	other, err := c.CreateSandbox(ctx, createParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if info, err := other.WaitStable(ctx); err != nil || info.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		t.Fatalf("second sandbox = %v, %v", info, err)
+	}
+	allocation("with a new sandbox", 1, 512, 3)
+	if p, err := other.Pause(ctx); err != nil || p.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+		t.Fatalf("second pause = %v, %v", p, err)
+	}
+	allocation("with both paused", 0, 0, 4)
+	if r, err := other.Resume(ctx); err != nil || r.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE {
+		t.Fatalf("second resume = %v, %v", r, err)
+	}
+	allocation("with one restored", 1, 512, 3)
+	if _, err := other.Delete(ctx); err != nil {
+		t.Fatal(err)
+	}
+	requireSandboxDeleted(ctx, t, c, other.ID())
 	resume()
 	if out, _, res := execCollect(ctx, t, sb, "/bin/cat", "kept.txt"); out != "kept\n" || exitCode(res) != 0 {
 		t.Fatalf("file after the agent restart = %q, %+v", out, res)
