@@ -102,9 +102,9 @@ const fixtureTestInputs = new Map([
   // The schemas that the SandFlow worker compiles.
   ["servers/sandflow-api/worker/build.rs", [plannerTest]],
   // The modules that the Gateway dependency test imports, directly and through
-  // the repository rules.
+  // the repository rules. The Node.js version guard test also runs the rules.
   ["oss-servers/gateway/packaging/dependencies.test.mjs", [plannerTest]],
-  ["scripts/ci/repository-rules.mjs", [plannerTest]],
+  ["scripts/ci/repository-rules.mjs", launcherTests],
   [
     "apps/delidev/src-tauri/tauri.conf.json",
     [
