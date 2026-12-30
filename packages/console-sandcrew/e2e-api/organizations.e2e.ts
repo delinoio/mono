@@ -112,7 +112,10 @@ describe("localized account navigation", () => {
       await app.open("/");
       await expect(screen.getByRole("link", /org Owner/)).toBeVisible();
       await browser.evaluate((language) => {
-        localStorage.setItem("delino.language", language);
+        localStorage.setItem(
+          "delino.language.selection",
+          JSON.stringify({ lang: language, generation: 1 }),
+        );
         return null;
       }, lang);
       await browser.setViewport({ width: 320, height: 720 });
@@ -214,7 +217,10 @@ describe("account navigation at intermediate widths", () => {
       await app.open("/");
       await expect(screen.getByRole("link", /org Owner/)).toBeVisible();
       await browser.evaluate((language) => {
-        localStorage.setItem("delino.language", language);
+        localStorage.setItem(
+          "delino.language.selection",
+          JSON.stringify({ lang: language, generation: 1 }),
+        );
         return null;
       }, lang);
       await app.open(`/orgs/${organizationId}/sessions`);

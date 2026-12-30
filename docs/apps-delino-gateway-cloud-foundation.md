@@ -50,7 +50,7 @@ In `./embed`, a translation that fails to load keeps the workspace, the unsent i
 
 ## Storage
 
-The Logto SDK keeps its session in the browser. The browser also keeps the selected language under the `localStorage` keys of the localization contract. The tab's `sessionStorage` holds the page route during sign-in. It never holds a record ID. The state of the history entry holds the ID of the selected workspace, as the [console contract](apps-delino-gateway-contract.md#storage) describes. Keep access tokens, virtual keys and installation credentials in memory only. Remove the console from the page before the browser puts it in the history cache.
+The Logto SDK keeps its session in the browser. The browser also keeps the selected language under the `localStorage` key of the localization contract. The tab's `sessionStorage` holds the page route during sign-in. It never holds a record ID. The state of the history entry holds the ID of the selected workspace, as the [console contract](apps-delino-gateway-contract.md#storage) describes. Keep access tokens, virtual keys and installation credentials in memory only. Remove the console from the page before the browser puts it in the history cache.
 
 ## Security
 

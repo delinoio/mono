@@ -40,7 +40,7 @@ export interface I18nOptions<M extends Messages> {
    * dynamically, so a page downloads only the selected language.
    */
   readonly load: (lang: string) => Promise<Messages>;
-  /** The `localStorage` key that keeps an explicit language selection. */
+  /** The prefix of the `<storageKey>.selection` record in `localStorage`. */
   readonly storageKey: string;
   /**
    * Optional persistence for consumers outside the page, including workers.
@@ -110,51 +110,25 @@ function recordKeyOf(storageKey: string): string {
   return `${storageKey}.selection`;
 }
 
-/**
- * The `localStorage` key of the generation that app versions before the
- * selection record kept next to the plain language. It is read only when no
- * valid selection record exists.
- */
-function legacyGenerationKeyOf(storageKey: string): string {
-  return `${storageKey}.generation`;
-}
-
 function isGeneration(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
-/**
- * Reads the stored selection in one pass. A valid selection record is
- * authoritative. Without one, the plain language under `storageKey` and the
- * numeric generation of an earlier app version still load; a missing or
- * invalid generation counts as `0`.
- */
 function readStoredSelection(storageKey: string): StoredSelection {
   try {
-    const storage = globalThis.localStorage;
-    if (!storage) return { lang: null, generation: 0 };
-    const raw = storage.getItem(recordKeyOf(storageKey));
-    if (raw !== null) {
-      try {
-        const record: unknown = JSON.parse(raw);
-        if (typeof record === "object" && record !== null) {
-          const { lang, generation } = record as Record<string, unknown>;
-          if (typeof lang === "string" && isGeneration(generation))
-            return { lang, generation };
-        }
-      } catch {
-        // An unreadable record counts as absent, and the legacy values apply.
+    const raw = globalThis.localStorage?.getItem(recordKeyOf(storageKey));
+    if (raw) {
+      const record: unknown = JSON.parse(raw);
+      if (typeof record === "object" && record !== null) {
+        const { lang, generation } = record as Record<string, unknown>;
+        if (typeof lang === "string" && isGeneration(generation))
+          return { lang, generation };
       }
     }
-    const lang = storage.getItem(storageKey);
-    if (lang === null) return { lang: null, generation: 0 };
-    const legacy = storage.getItem(legacyGenerationKeyOf(storageKey));
-    const generation = legacy === null ? 0 : Number(legacy);
-    return { lang, generation: isGeneration(generation) ? generation : 0 };
   } catch {
-    // Storage can be unavailable, for example in a private window.
-    return { lang: null, generation: 0 };
+    // Blocked storage and unreadable records both mean no selection.
   }
+  return { lang: null, generation: 0 };
 }
 
 /**
@@ -179,11 +153,10 @@ function storeSelection(
   lang: string,
   generation: number,
 ): boolean {
-  let storage: Storage | undefined;
   try {
     // Reading the `localStorage` property itself can throw a `SecurityError`
     // when the browser blocks persistent storage.
-    storage = globalThis.localStorage;
+    const storage = globalThis.localStorage;
     if (!storage) return false;
     // One write keeps the pair whole. When it fails, the previous record
     // stays as it was, and the selection still applies to this page.
@@ -191,17 +164,10 @@ function storeSelection(
       recordKeyOf(storageKey),
       JSON.stringify({ lang, generation }),
     );
+    return true;
   } catch {
     return false;
   }
-  try {
-    // A compatibility mirror for app versions that read only the plain
-    // language. The record stays authoritative if this write fails.
-    storage.setItem(storageKey, lang);
-  } catch {
-    // Not needed to keep the selection.
-  }
-  return true;
 }
 
 function applyDocumentLanguage(lang: string) {

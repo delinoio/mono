@@ -87,7 +87,10 @@ describe("runner profile duration fields", () => {
     // The browser stays in en-US, so only the console language is German. A
     // stored selection applies on the next load.
     await browser.evaluate(() => {
-      localStorage.setItem("delino.language", "de");
+      localStorage.setItem(
+        "delino.language.selection",
+        JSON.stringify({ lang: "de", generation: 1 }),
+      );
       return null;
     });
     await app.open("/acme/sandrun/profiles");

@@ -567,7 +567,10 @@ describe("dialog and drawer action rows", () => {
       await browser.addInitScript(
         ({ origin, language }) => {
           if (location.origin === origin) {
-            localStorage.setItem("delino.language", language);
+            localStorage.setItem(
+              "delino.language.selection",
+              JSON.stringify({ lang: language, generation: 1 }),
+            );
           }
         },
         { origin: new URL(app.baseUrl).origin, language: lang },
@@ -1494,7 +1497,10 @@ describe("subscription checkout launch", () => {
       await browser.addInitScript((origin) => {
         if (location.origin === origin) {
           Reflect.deleteProperty(URL, "parse");
-          localStorage.setItem("delino.language", "pt-BR");
+          localStorage.setItem(
+            "delino.language.selection",
+            JSON.stringify({ lang: "pt-BR", generation: 1 }),
+          );
         }
       }, new URL(app.baseUrl).origin);
       const checkoutAddress = `${FIRST_CHECKOUT}&theme=dark&locale=en`;

@@ -19,7 +19,7 @@ import {
 } from "./mock/mock-api.ts";
 import { TEST_SETUP_MS, renderConsole, settle } from "./test-support.tsx";
 
-const STORAGE_KEY = "delino.language";
+const RECORD_KEY = "delino.language.selection";
 const WAIT = { timeout: 10_000 };
 
 beforeEach(() => {
@@ -29,7 +29,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  window.localStorage.removeItem(STORAGE_KEY);
+  window.localStorage.removeItem(RECORD_KEY);
   document.documentElement.lang = "en";
 });
 

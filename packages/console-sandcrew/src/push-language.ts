@@ -4,9 +4,12 @@ import type { LanguageSelection } from "delino-i18n/react";
 const databaseName = "sandcrew-notifications";
 const storeName = "preferences";
 const languageKey = "language";
-// The generation of the stored language. A value that predates it, or a
-// missing one, counts as 0, so the first write after an upgrade applies.
 const generationKey = "languageGeneration";
+
+// Generation zero identifies the browser language on startup.
+function isGeneration(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
 
 // Without `select`, the access reads the stored language.
 function accessLanguage(
@@ -51,10 +54,10 @@ function accessLanguage(
             select === undefined ? "readonly" : "readwrite",
           );
           const store = transaction.objectStore(storeName);
-          let request: IDBRequest;
-          if (select === undefined) {
-            request = store.get(languageKey);
-          } else {
+          const generation = store.get(generationKey);
+          const language =
+            select === undefined ? store.get(languageKey) : undefined;
+          if (select !== undefined) {
             // Tabs open the database and finish their writes in any order.
             // The browser serializes this transaction against every other
             // writer. The language is selected inside it, so the last write
@@ -62,15 +65,10 @@ function accessLanguage(
             // generations. The check and both puts share the transaction,
             // so a write with an older generation never replaces a newer
             // language.
-            request = store.get(generationKey);
-            request.onsuccess = () => {
-              const stored: unknown = request.result;
-              const storedGeneration =
-                typeof stored === "number" && Number.isFinite(stored)
-                  ? stored
-                  : 0;
+            generation.onsuccess = () => {
+              const stored: unknown = generation.result;
               const selection = select();
-              if (selection.generation < storedGeneration) return;
+              if (isGeneration(stored) && selection.generation < stored) return;
               store.put(selection.lang, languageKey);
               store.put(selection.generation, generationKey);
             };
@@ -78,8 +76,10 @@ function accessLanguage(
           transaction.onabort = () => finish();
           transaction.oncomplete = () =>
             finish(
-              select === undefined && typeof request.result === "string"
-                ? request.result
+              language &&
+                isGeneration(generation.result) &&
+                typeof language.result === "string"
+                ? language.result
                 : undefined,
             );
         } catch {

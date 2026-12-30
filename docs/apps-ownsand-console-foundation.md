@@ -167,7 +167,7 @@ Before automatic sign-in, run the [in-app browser script](packages-delino-ui-fou
 
 The [shared sign-out flag](packages-delino-auth-foundation.md#storage) in `sessionStorage` prevents an immediate sign-in on return from Logto.
 
-Apart from the sign-out flag, the console stores nothing except the Logto SDK session state and the selected language (`localStorage` key `delino.language`) in the browser. It never stores API keys or enrollment tokens in browser storage. The only exception for invitation secrets is the short `sessionStorage` use during the sign-in redirect described above.
+Apart from the sign-out flag, the console stores nothing except the Logto SDK session state and the selected language (`localStorage` key `delino.language.selection`) in the browser. It never stores API keys or enrollment tokens in browser storage. The only exception for invitation secrets is the short `sessionStorage` use during the sign-in redirect described above.
 
 ## Security
 
