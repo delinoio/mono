@@ -736,12 +736,22 @@ export function Detail({
   );
 }
 
-/** Shortens a UUID for display; the full value stays in the title. */
+/** Shortens a UUID while keeping the full value available in a disclosure. */
 export function ShortId({ id }: { id: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const shortId = id.length > 13 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id;
   return (
-    <code className="id" title={id}>
-      {id.length > 13 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id}
-    </code>
+    <details
+      className="short-id"
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
+      <summary aria-label={id}>
+        <code className="id" title={id}>
+          {shortId}
+        </code>
+      </summary>
+      {expanded ? <code className="short-id-full">{id}</code> : null}
+    </details>
   );
 }
 

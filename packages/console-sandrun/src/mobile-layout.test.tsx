@@ -17,7 +17,7 @@ import {
 } from "@testing-library/react";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
-import { ListPagination } from "./components/ui.tsx";
+import { ListPagination, ShortId } from "./components/ui.tsx";
 import { AuthMode } from "./config.ts";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
 import { LogtoCallbackPage } from "./pages/callback.tsx";
@@ -31,6 +31,23 @@ const config = {
 };
 
 const queryClients = new Set<QueryClient>();
+
+test("short IDs reveal their full value through a focusable disclosure", () => {
+  const id = "0193b000-0000-7000-8000-0000000000b1";
+  render(<ShortId id={id} />);
+
+  const disclosure = screen.getByText("0193b000…00b1").closest("summary");
+  expect(disclosure).toBeTruthy();
+  expect(disclosure?.getAttribute("aria-label")).toBe(id);
+  disclosure?.focus();
+  expect(document.activeElement).toBe(disclosure);
+  expect(disclosure?.closest("details")?.open).toBe(false);
+  expect(screen.queryByText(id)).toBeNull();
+
+  fireEvent.click(disclosure!);
+  expect(disclosure?.closest("details")?.open).toBe(true);
+  expect(screen.getByText(id)).toBeTruthy();
+});
 
 afterEach(async () => {
   cleanup();
@@ -375,11 +392,13 @@ describe("mobile card layout for wide tables (<= 760px)", () => {
     const writeText = rstest
       .spyOn(window.navigator.clipboard, "writeText")
       .mockResolvedValue(undefined);
-    fireEvent.click(
-      target.getByRole("button", {
-        name: `Copy Dev session ${MOCK_IDS.queuedDev}`,
-      }),
-    );
+    const copyTarget = target.getByRole("button", {
+      name: `Copy Dev session ${MOCK_IDS.queuedDev}`,
+    });
+    copyTarget.focus();
+    expect(document.activeElement).toBe(copyTarget);
+    // A click on the mobile card covers the touch-operated copy control.
+    fireEvent.click(copyTarget);
     expect(writeText).toHaveBeenCalledWith(MOCK_IDS.queuedDev);
   });
 });

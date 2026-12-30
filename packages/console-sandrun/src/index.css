@@ -1108,6 +1108,19 @@ h2 {
   white-space: nowrap;
 }
 
+.short-id {
+  display: inline-block;
+  vertical-align: baseline;
+}
+
+.short-id summary {
+  cursor: pointer;
+}
+
+.short-id-full {
+  overflow-wrap: anywhere;
+}
+
 /* A full Logto client ID has no break points, so it wraps anywhere. */
 .client-id {
   overflow-wrap: anywhere;
