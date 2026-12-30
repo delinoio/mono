@@ -2,8 +2,8 @@
 import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect, type Screen, type TestFixtures } from "e2e";
 import {
+  expectUnregisteredProductMethod,
   newUser,
-  productError,
   signIn,
 } from "../../../scripts/dev/e2e-api/session.ts";
 
@@ -128,14 +128,11 @@ describe("organizations", () => {
   ]) {
     test(`requires Accounts for ${method}`, async () => {
       const user = await newUser();
-      expect(
-        await productError(
-          "sandrun",
-          user.accessToken,
-          `OrganizationService/${method}`,
-          {},
-        ),
-      ).toBe("failed_precondition");
+      await expectUnregisteredProductMethod(
+        "sandrun",
+        user.accessToken,
+        `OrganizationService/${method}`,
+      );
     });
   }
 });
@@ -199,14 +196,11 @@ describe("invitations", () => {
   ]) {
     test(`requires Accounts for ${method}`, async () => {
       const user = await newUser();
-      expect(
-        await productError(
-          "sandrun",
-          user.accessToken,
-          `MemberService/${method}`,
-          {},
-        ),
-      ).toBe("failed_precondition");
+      await expectUnregisteredProductMethod(
+        "sandrun",
+        user.accessToken,
+        `MemberService/${method}`,
+      );
     });
   }
 });
