@@ -174,7 +174,12 @@ function Routes({
       route.id !== RouteId.GitHubSetup,
   );
   if (signingIn) return <Loading label={t("signIn.signingIn")} />;
-  if (mount && !("organizationId" in route) && route.id !== RouteId.GitHubSetup)
+  if (
+    mount &&
+    !("organizationId" in route) &&
+    route.id !== RouteId.GitHubSetup &&
+    route.id !== RouteId.NotFound
+  )
     return <p role="alert">{t("notFound.title")}</p>;
   if (route.id === RouteId.Callback) {
     if (auth.storageUnavailable) return <SignIn configured={false} />;
@@ -204,6 +209,18 @@ function Routes({
     case RouteId.Organizations:
       return <OrganizationsPage />;
     case RouteId.NotFound:
+      if (mount !== undefined) {
+        return (
+          <OrgShell organizationId={mount.organizationId}>
+            <div className="content content-narrow">
+              <PageHeader title={t("notFound.title")} />
+              <Link to={`/orgs/${mount.organizationId}`}>
+                {t("overview.title")}
+              </Link>
+            </div>
+          </OrgShell>
+        );
+      }
       return (
         <>
           <TopBar />

@@ -185,6 +185,22 @@ function renderConsole(
   return { signIns };
 }
 
+test("a missing mounted product path keeps local navigation", async () => {
+  renderConsole("/acme/ownsand/not-here", {
+    mount: { slug: "acme", organizationId: MOCK_IDS.acme },
+  });
+
+  expect(
+    await screen.findByRole("heading", { name: "Page not found" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("main")).toBeTruthy();
+  expect(
+    within(screen.getByRole("main"))
+      .getByRole("link", { name: "Sandboxes" })
+      .getAttribute("href"),
+  ).toBe("/acme/ownsand");
+});
+
 async function settle(ms = 30) {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, ms));

@@ -286,6 +286,22 @@ test("the shared organization manages devices without a manual OwnSand key", asy
   expect(screen.queryByRole("link", { name: "Members" })).toBeNull();
 });
 
+test("a missing mounted product path keeps local navigation", async () => {
+  renderConsole("/acme/sandrun/none", {
+    mount: { slug: "acme", organizationId: MOCK_IDS.acme },
+  });
+
+  expect(
+    await screen.findByRole("heading", { name: "Page not found" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("main")).toBeTruthy();
+  expect(
+    within(screen.getByRole("main"))
+      .getByRole("link", { name: "Overview" })
+      .getAttribute("href"),
+  ).toBe("/acme/sandrun");
+});
+
 test("changing the embedded Integrations category replaces the history entry", async () => {
   const path = "/studio/sandrun/integrations";
   renderConsole(`${path}?tab=github&from=overview#details`, {
