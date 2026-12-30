@@ -16,6 +16,7 @@ import {
 } from "delino-ui/alert-dialog";
 import { Button, ButtonVariant } from "delino-ui/button";
 import {
+  Mode,
   WorkflowService,
   type ListMemoryResponse,
   type Memory,
@@ -70,9 +71,11 @@ function isSearchOf(key: readonly unknown[], workflowId: string): boolean {
 
 export function MemoryPanel({
   workflowId,
+  mode,
   visible = true,
 }: {
   workflowId: string;
+  mode: Mode;
   visible?: boolean;
 }) {
   const { t, lang } = useI18n();
@@ -170,7 +173,9 @@ export function MemoryPanel({
   const unrefreshed = save.isSuccess && current.isRefetchError;
   return (
     <div className="stack">
-      <small>{t("memoryHint")}</small>
+      <small>
+        {mode === Mode.TYPESCRIPT ? t("typescriptMemoryHint") : t("memoryHint")}
+      </small>
       {unrefreshed ? (
         <div className="row">
           <p role="alert">{t("savedNotRefreshed")}</p>
