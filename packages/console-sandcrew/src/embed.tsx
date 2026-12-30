@@ -18,7 +18,7 @@ import {
   RouterProvider,
   useRouter,
 } from "./router.tsx";
-import "./index.css";
+import styles from "./index.css?inline";
 
 type Props = Mount & {
   userId: string;
@@ -117,6 +117,7 @@ export default function SandCrew(props: Props) {
   }, [onReset]);
   return initial ? (
     <I18nProvider initial={initial}>
+      <style>{styles}</style>
       <AuthContextProvider
         value={{
           ...NOT_CONFIGURED,

@@ -274,11 +274,11 @@ test("mounts only the selected product with a single-row breadcrumb product swit
     {},
     {
       gateway: (organization) => <p>Gateway: {organization.organizationId}</p>,
-      sandflow: () => <p>Wrong module</p>,
+      sandflow: () => <p>Workflow library</p>,
     },
   );
   await screen.findByText("Gateway: shared");
-  expect(screen.queryByText("Wrong module")).toBeNull();
+  expect(screen.queryByText("Workflow library")).toBeNull();
   expect(screen.queryByText("Console")).toBeNull();
 
   // Single-row breadcrumb header includes both Organization and Product switchers.
@@ -294,7 +294,10 @@ test("mounts only the selected product with a single-row breadcrumb product swit
     name: "SandFlow",
   });
   fireEvent.click(sandflowItem);
-  expect(assign).toHaveBeenCalledWith("/orgs/studio/sandflow");
+  expect(window.location.pathname).toBe("/orgs/studio/sandflow");
+  expect(assign).not.toHaveBeenCalled();
+  expect(screen.getByText("Workflow library")).toBeTruthy();
+  expect(screen.queryByText("Gateway: shared")).toBeNull();
 });
 
 test("organization switcher switches organizations and opens the create dialog", async () => {
@@ -438,6 +441,13 @@ test("creates an organization from Members and opens its Members page", async ()
 });
 
 const dismissals: [string, (dialog: HTMLElement) => void][] = [
+  [
+    "history navigation",
+    () => {
+      window.history.pushState(null, "", "/orgs/studio/settings/billing");
+      fireEvent(window, new PopStateEvent("popstate"));
+    },
+  ],
   ["Escape", (dialog) => fireEvent.keyDown(dialog, { key: "Escape" })],
   [
     "an outside press",
@@ -1482,13 +1492,15 @@ test.each([
     };
 
     await reselect();
-    expect(assign).toHaveBeenCalledWith(`/orgs/studio/${path}`);
+    expect(window.location.pathname).toBe(`/orgs/studio/${path}`);
+    expect(assign).not.toHaveBeenCalled();
 
-    assign.mockClear();
+    using push = rs.spyOn(window.history, "pushState");
     for (const root of [`/orgs/studio/${path}`, `/orgs/studio/${path}/`]) {
       window.history.replaceState(null, "", root);
       await reselect();
     }
+    expect(push).not.toHaveBeenCalled();
     expect(assign).not.toHaveBeenCalled();
   },
 );
@@ -2055,4 +2067,70 @@ test("does not report a confirmed transfer as a stale confirmation while the dir
   releaseOrganizations();
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(screen.queryByText(messages.confirmationClosed)).toBeNull();
+});
+
+test("settings and the catalog share the signed-in directory across visits", async () => {
+  const ensure = rs.fn(() => ({ organization: personal }));
+  const list = rs.fn(() => ({ organizations: [personal, team] }));
+  const roster = rs.fn(() => ({ members: [owner] }));
+  mount("/orgs/studio/", {
+    ensurePersonalOrganization: ensure,
+    listOrganizations: list,
+    listOrganizationMembers: roster,
+  });
+  fireEvent.click(
+    await screen.findByRole("link", { name: messages.manageMembers }),
+  );
+  expect(window.location.pathname).toBe("/orgs/studio/settings/members");
+  await screen.findByLabelText(messages.email);
+  fireEvent.click(screen.getByRole("link", { name: messages.permissions }));
+  expect(
+    screen.getByRole("heading", { name: messages.permissions }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("link", { name: messages.billing }));
+  expect(screen.getByRole("heading", { name: messages.billing })).toBeTruthy();
+  fireEvent.click(screen.getByRole("link", { name: "Delino Console" }));
+  expect(screen.getByRole("heading", { name: team.name })).toBeTruthy();
+  expect(ensure).toHaveBeenCalledTimes(1);
+  expect(list).toHaveBeenCalledTimes(1);
+  expect(roster).toHaveBeenCalledTimes(1);
+});
+
+test("a directory refresh removes access after an in-document product switch", async () => {
+  let granted = true;
+  mount(
+    "/orgs/studio/",
+    {
+      listOrganizations: () => ({
+        organizations: granted ? [personal, team] : [personal],
+      }),
+    },
+    { sandrun: () => <p>Private runs</p> },
+  );
+  fireEvent.click(await screen.findByRole("link", { name: "Open SandRun" }));
+  expect(screen.getByText("Private runs")).toBeTruthy();
+  granted = false;
+  await act(() => client.invalidateQueries({ queryKey: ["directory"] }));
+  await screen.findByText(messages.missing);
+  expect(screen.queryByText("Private runs")).toBeNull();
+});
+
+test("a modified click keeps the current page and leaves navigation to the browser", async () => {
+  mount("/orgs/studio/");
+  const link = await screen.findByRole("link", { name: messages.billing });
+  using push = rs.spyOn(window.history, "pushState");
+  // Stop the simulated browser's default action after React handles the link.
+  let intercepted = true;
+  document.addEventListener(
+    "click",
+    (event) => {
+      intercepted = event.defaultPrevented;
+      event.preventDefault();
+    },
+    { once: true },
+  );
+  fireEvent.click(link, { metaKey: true });
+  expect(intercepted).toBe(false);
+  expect(push).not.toHaveBeenCalled();
+  expect(window.location.pathname).toBe("/orgs/studio/");
 });

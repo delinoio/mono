@@ -32,7 +32,7 @@ import {
 } from "react";
 import { errorMessage } from "./api.ts";
 import { type MessageKey, type Translate, useI18n } from "./i18n.tsx";
-import "./installations.css";
+import styles from "./installations.css?inline";
 
 /** One page of `GetInstallation` holds at most this many usage hours. */
 const USAGE_PAGE = 168;
@@ -152,6 +152,7 @@ export function InstallationsPage({
   const updated = data ? new Date(dataUpdatedAt) : undefined;
   return (
     <>
+      <style>{styles}</style>
       <div className="page-header">
         <div className="page-title-group">
           <h1 id="title" tabIndex={-1}>

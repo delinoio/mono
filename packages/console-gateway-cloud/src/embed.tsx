@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import "@apps/gateway/console.css";
+import gatewayStyles from "@apps/gateway/console.css?inline";
 import { setHost, Workspace } from "@apps/gateway/embed";
 import { useHostLanguage } from "delino-i18n/react";
 import { useEffect, useRef, useState } from "react";
@@ -7,7 +7,7 @@ import { HOSTED_ACTIONS } from "./actions.ts";
 import { ACCOUNTS_URL } from "./config.ts";
 import { LanguageProvider, loadInitialLanguage, useI18n } from "./i18n.tsx";
 import { InstallationsPage } from "./installations.tsx";
-import "./embed.css";
+import styles from "./embed.css?inline";
 
 type Props = {
   organizationId: string;
@@ -86,6 +86,8 @@ export default function GatewayCloud(props: Props) {
   }, [organizationId, origin]);
   return initial ? (
     <LanguageProvider initial={initial}>
+      <style>{gatewayStyles}</style>
+      <style>{styles}</style>
       <Pages {...props} />
     </LanguageProvider>
   ) : null;

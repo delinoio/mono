@@ -49,6 +49,7 @@ import {
   type ProductEntry,
 } from "./catalog.ts";
 import { type MessageKey, useI18n } from "./i18n.ts";
+import { followConsoleLink, navigateConsole } from "./navigation.ts";
 
 export const ACCOUNTS_ORIGIN = "https://accounts.delino.io";
 export const ACCOUNTS_BILLING_URL = `${ACCOUNTS_ORIGIN}/billing`;
@@ -601,6 +602,7 @@ export function ConsoleTopBar({
           >
             <a
               href={homeHref}
+              onClick={followConsoleLink}
               className="console-logo-link"
               aria-label="Delino Console"
             >
@@ -768,11 +770,11 @@ export function ConsoleTopBar({
                   onAction={(value) => {
                     const base = organizationPath(currentOrg.slug);
                     if (value === PRODUCT_OVERVIEW_VALUE) {
-                      window.location.assign(`${base}/`);
+                      navigateConsole(`${base}/`);
                       return;
                     }
                     if (value === PRODUCT_SETTINGS_VALUE) {
-                      window.location.assign(`${base}/settings/members`);
+                      navigateConsole(`${base}/settings/members`);
                       return;
                     }
                     const target = grantedProducts.find(
@@ -783,7 +785,7 @@ export function ConsoleTopBar({
                     // back there, so a missing page has a way out.
                     const root = `${base}/${target.path}`;
                     if (window.location.pathname.replace(/\/$/, "") !== root) {
-                      window.location.assign(root);
+                      navigateConsole(root);
                     }
                   }}
                 >
@@ -1009,6 +1011,7 @@ export function ConsoleSidebar({
         <li>
           <a
             href={`${base}/`}
+            onClick={followConsoleLink}
             aria-current={activeSection === "overview" ? "page" : undefined}
           >
             <NavIcon kind="overview" />
@@ -1027,6 +1030,7 @@ export function ConsoleSidebar({
               <li key={item.path}>
                 <a
                   href={`${base}/${item.path}`}
+                  onClick={followConsoleLink}
                   aria-current={
                     activeSection === item.path ? "page" : undefined
                   }
@@ -1050,6 +1054,7 @@ export function ConsoleSidebar({
           <li key={key}>
             <a
               href={`${base}/settings/${key}`}
+              onClick={followConsoleLink}
               aria-current={activeSection === key ? "page" : undefined}
             >
               <NavIcon kind={key} />
