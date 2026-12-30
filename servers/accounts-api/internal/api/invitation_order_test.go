@@ -5,7 +5,6 @@ package api_test
 import (
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -15,27 +14,6 @@ import (
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
-
-// checkInvitationPage verifies one ListInvitations response: the exact ordered
-// invitation IDs, the pending state and account of every row, and whether the
-// response carries a continuation token.
-func checkInvitationPage(page *accountsv1.ListInvitationsResponse, account string, wantIDs []string, wantToken bool) error {
-	rows := page.GetInvitations()
-	ids := make([]string, 0, len(rows))
-	for _, row := range rows {
-		if row.GetBillingAccountId() != account || row.GetState() != accountsv1.InvitationState_INVITATION_STATE_PENDING {
-			return fmt.Errorf("unexpected invitation: %v", row)
-		}
-		ids = append(ids, row.GetInvitationId())
-	}
-	if !slices.Equal(ids, wantIDs) {
-		return fmt.Errorf("invitations = %v, want %v", ids, wantIDs)
-	}
-	if hasToken := page.GetNextPageToken() != ""; hasToken != wantToken {
-		return fmt.Errorf("has next page token = %t, want %t", hasToken, wantToken)
-	}
-	return nil
-}
 
 func TestListInvitationsCreationTimePagination(t *testing.T) {
 	t.Parallel()
@@ -105,8 +83,9 @@ func TestListInvitationsCreationTimePagination(t *testing.T) {
 		return c
 	}
 
-	traverse := func(t *testing.T, p person, token string, size int32, legacy bool) []string {
+	traverse := func(t *testing.T, p person, size int32) []string {
 		t.Helper()
+		var token string
 		var ids []string
 		for range 4 {
 			page, err := list(p, account, token, size)
@@ -132,15 +111,9 @@ func TestListInvitationsCreationTimePagination(t *testing.T) {
 			if c.RPC != rpc || c.Scope != account || c.After != last.GetInvitationId() {
 				t.Fatalf("cursor = %+v, want a cursor for the last row %s", c, last.GetInvitationId())
 			}
-			if legacy {
-				if c.AfterTime != nil {
-					t.Fatal("legacy cursor contains a timestamp")
-				}
-			} else {
-				want := last.GetCreateTime().AsTime().UnixMicro()
-				if c.AfterTime == nil || *c.AfterTime != want {
-					t.Fatalf("cursor timestamp does not match the persisted timestamp %d", want)
-				}
+			want := last.GetCreateTime().AsTime().UnixMicro()
+			if c.AfterTime == nil || *c.AfterTime != want {
+				t.Fatalf("cursor timestamp does not match the persisted timestamp %d", want)
 			}
 		}
 		t.Fatal("traversal did not end")
@@ -150,11 +123,11 @@ func TestListInvitationsCreationTimePagination(t *testing.T) {
 	t.Run("fresh traversal", func(t *testing.T) {
 		want := []string{newest, tieHigh, tieLow}
 		for _, size := range []int32{0, 1, 2, 3, 200} {
-			if got := traverse(t, owner, "", size, false); !slices.Equal(got, want) {
+			if got := traverse(t, owner, size); !slices.Equal(got, want) {
 				t.Fatalf("size %d: invitations = %v, want %v", size, got, want)
 			}
 		}
-		if got := traverse(t, admin, "", 1, false); !slices.Equal(got, want) {
+		if got := traverse(t, admin, 1); !slices.Equal(got, want) {
 			t.Fatalf("admin invitations = %v, want %v", got, want)
 		}
 		full, err := list(owner, account, "", int32(len(want)))
@@ -169,46 +142,20 @@ func TestListInvitationsCreationTimePagination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy := base64.RawURLEncoding.EncodeToString(body)
-	t.Run("legacy traversal", func(t *testing.T) {
-		// Check each response on its own: a handler that ignores the page size and
-		// returns both rows at once must fail on the first response.
-		first, err := list(owner, account, legacy, 1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := checkInvitationPage(first, account, []string{tieLow}, true); err != nil {
-			t.Fatalf("first legacy page: %v", err)
-		}
-		c := decode(t, first.GetNextPageToken())
-		if c.RPC != rpc || c.Scope != account || c.After != tieLow {
-			t.Fatalf("cursor = %+v, want a cursor for the last row %s", c, tieLow)
-		}
-		if c.AfterTime != nil {
-			t.Fatal("legacy cursor contains a timestamp")
-		}
-		// Pass the continuation token back verbatim.
-		second, err := list(owner, account, first.GetNextPageToken(), 1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := checkInvitationPage(second, account, []string{newest}, false); err != nil {
-			t.Fatalf("second legacy page: %v", err)
-		}
-	})
+	_, err = list(owner, account, base64.RawURLEncoding.EncodeToString(body), 1)
+	wantCode(t, err, connect.CodeInvalidArgument)
 	t.Run("access and cursor scope", func(t *testing.T) {
 		first, err := list(owner, account, "", 1)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, token := range []string{legacy, first.GetNextPageToken()} {
-			_, err = list(owner, other, token, 1)
-			wantCode(t, err, connect.CodeInvalidArgument)
-			_, err = list(viewer, account, token, 1)
-			wantCode(t, err, connect.CodePermissionDenied)
-			_, err = list(outsider, account, token, 1)
-			wantCode(t, err, connect.CodeNotFound)
-		}
+		token := first.GetNextPageToken()
+		_, err = list(owner, other, token, 1)
+		wantCode(t, err, connect.CodeInvalidArgument)
+		_, err = list(viewer, account, token, 1)
+		wantCode(t, err, connect.CodePermissionDenied)
+		_, err = list(outsider, account, token, 1)
+		wantCode(t, err, connect.CodeNotFound)
 		wrongRPC := forgedPageToken(t, "ListMembers", account, tieHigh, older.UnixMicro())
 		_, err = list(owner, account, wrongRPC, 1)
 		wantCode(t, err, connect.CodeInvalidArgument)

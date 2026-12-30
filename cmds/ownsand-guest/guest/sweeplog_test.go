@@ -82,24 +82,31 @@ func TestReadSweepSuccessAndMissingLogNoWarning(t *testing.T) {
 func TestWriteSweepFailureLogsNoPath(t *testing.T) {
 	t.Parallel()
 	logger, buf := newBufferLogger()
-	m, err := newWriteManager("", time.Now, logger)
+	m, err := newWriteManager(t.TempDir(), time.Now, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tmp := filepath.Join(t.TempDir(), "secret-dir", "secret-target.tmp")
+	dir := filepath.Join(t.TempDir(), "secret-dir")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e := &writeEntry{id: "write-1"}
+	if err := m.initialize(e, filepath.Join(dir, "secret-target")); err != nil {
+		t.Fatal(err)
+	}
+	m.entries[e.id] = e
+	defer m.closeStagingFiles()
 	m.removeFile = func(path string) error {
 		return &fs.PathError{Op: "remove", Path: path, Err: errors.New("device busy")}
 	}
-	last := time.Now()
-	m.entries["write-1"] = &writeEntry{id: "write-1", tmp: tmp, lastChunk: last}
-	m.sweep(last.Add(m.retention))
+	m.sweep(e.lastChunk.Add(m.retention))
 
 	out := buf.String()
 	if !strings.Contains(out, "clean up write failed") || !strings.Contains(out, "write_id=write-1") ||
 		!strings.Contains(out, "device busy") {
 		t.Fatalf("missing warning: %q", out)
 	}
-	for _, secret := range []string{"secret-dir", "secret-target", tmp} {
+	for _, secret := range []string{"secret-dir", "secret-target", e.tmp} {
 		if strings.Contains(out, secret) {
 			t.Fatalf("log leaks %q: %q", secret, out)
 		}

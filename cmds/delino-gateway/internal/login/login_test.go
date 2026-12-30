@@ -412,7 +412,7 @@ func TestCloudLoginWithUnverifiedDestination(t *testing.T) {
 		name   string
 		change func(*record, *keychainPayload)
 	}{
-		{"legacy", func(_ *record, p *keychainPayload) { p.LogtoEndpoint, p.LogtoAppID = "", "" }},
+		{"missing binding", func(_ *record, p *keychainPayload) { p.LogtoEndpoint, p.LogtoAppID = "", "" }},
 		{"endpoint mismatch", func(_ *record, p *keychainPayload) { p.LogtoEndpoint += "/tenant" }},
 		{"app mismatch", func(r *record, _ *keychainPayload) { r.LogtoAppID = "different-app" }},
 		{"keychain lookup from file record", func(r *record, p *keychainPayload) {
@@ -450,8 +450,8 @@ func TestCloudLoginWithUnverifiedDestination(t *testing.T) {
 			}
 			write(secret.ExpiresAt)
 			q := Request{Kind: Cloud}
-			if c := resolve(t, q); c.Token != secret.Token || c.Renews {
-				t.Fatal("the current access token should work without renewal")
+			if c, err := Resolve(t.Context(), q); !errors.Is(err, errCloudSignIn) || c.Token != "" {
+				t.Fatalf("accepted an access token without a verified binding: %v", err)
 			}
 			write(time.Now().Add(-time.Second))
 			if c, err := Resolve(t.Context(), q); !errors.Is(err, errCloudSignIn) || c.Token != "" {

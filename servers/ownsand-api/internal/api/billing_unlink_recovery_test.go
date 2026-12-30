@@ -70,8 +70,6 @@ func TestBillingOwnerUnlinkRecovery(t *testing.T) {
 			// instance holds the lease, which can be after the lost-reply
 			// unlink below. It would then clear the cached link and the unlink
 			// intent before the staged scan checks that they survive it.
-			// WriteOwnerUnlinks stays at its default: the owner unlink path
-			// under test writes the intent.
 			f := newLinkAttemptFixture(t, "ivy", func(o *app.Options) {
 				o.ManualBillingLinkPresence = true
 			})
@@ -109,8 +107,7 @@ func TestBillingOwnerUnlinkRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// A compatibility worker can read and finish the intent with writes
-			// disabled, even after the original worker and request are gone.
+			// A restarted worker can finish the committed intent.
 			f.env.Clock.Advance(2 * time.Second)
 			restarted := f.restart()
 			var changes atomic.Int32
@@ -142,7 +139,6 @@ func TestBillingLinkPresenceSerializesRelink(t *testing.T) {
 	// the lease, which can be after the lost-reply unlink below. It would then
 	// clear the cached link before the staged scan and the Accounts gate.
 	f := newLinkAttemptFixture(t, "ivy", func(o *app.Options) {
-		o.WriteOwnerUnlinks = false
 		o.ManualBillingLinkPresence = true
 	})
 	if err := f.link(f.org.OwnerClient, billingAccountA); err != nil {
@@ -150,9 +146,9 @@ func TestBillingLinkPresenceSerializesRelink(t *testing.T) {
 	}
 	f.fake.FailReply(accountstest.MethodUnlinkOrganization, connect.NewError(connect.CodeUnavailable, errors.New("injected lost reply")))
 	if err := f.unlink(f.org.OwnerClient); connect.CodeOf(err) != connect.CodeUnavailable {
-		t.Fatalf("legacy unlink = %v", err)
+		t.Fatalf("owner unlink = %v", err)
 	}
-	f.wantOwnerUnlink(t, false)
+	f.wantOwnerUnlink(t, true)
 	f.wantRemoteLink(t, false)
 	f.wantLocalLink(t, true)
 	f.fake.AddAccount(billingAccountB, "Replacement", map[string]accountsv1.BillingAccountRole{"ivy": accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
@@ -180,6 +176,7 @@ func TestBillingLinkPresenceSerializesRelink(t *testing.T) {
 	if err := accountstest.WaitForWorkerResult(t, "billing relink", linked); err != nil {
 		t.Fatalf("billing relink: %v", err)
 	}
+	f.wantOwnerUnlink(t, false)
 	f.wantCachedBillingAccount(t, billingAccountB)
 	if id, _, _ := f.fake.Link(f.org.ID); id != billingAccountB {
 		t.Fatalf("remote replacement = %s", id)

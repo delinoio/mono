@@ -14,6 +14,7 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -3293,55 +3294,130 @@ test("deploy.yml connects immutable build artifacts to each consumer", () => {
     );
     assertPreflightPrecedesSelection(deploy, target);
     const consume = deploy.indexOf(
-      "artifact-ids: ${{ steps.build-artifacts.outputs.ids }}",
+      target === "servers"
+        ? "- name: Check that every server archive was downloaded"
+        : "artifact-ids: ${{ steps.build-artifacts.outputs.ids }}",
     );
     const mutate = deploy.indexOf(`scripts/ci/deploy-targets.sh ${target}`);
     assert.ok(consume > select && mutate > consume);
-    assert.match(
-      deploy,
-      /if: \$\{\{ steps\.build-artifacts\.outputs\.ids != '' \}\}\n +uses: actions\/download-artifact@/,
-    );
+    if (target === "static-sites") {
+      assert.match(
+        deploy,
+        /if: \$\{\{ steps\.build-artifacts\.outputs\.ids != '' \}\}\n +uses: actions\/download-artifact@/,
+      );
+    }
     assert.doesNotMatch(deploy, /pattern: server-|name: static-sites\n/);
   }
 });
 
 test(
-  "deploy.yml stops before registry login when a server download is partial",
+  "deploy.yml validates isolated server archives before registry login",
   { skip },
-  (t) => {
+  async (t) => {
     const workflow = readYamlFixture(".github/workflows/deploy.yml");
     const job = deployJob(workflow, "deploy-servers");
-    const check = job.indexOf(
-      "- name: Check that every server archive was downloaded",
-    );
+    const step = "Check that every server archive was downloaded";
+    const check = job.indexOf(`- name: ${step}`);
     const login = job.indexOf("- name: Log in to the registry");
     assert.ok(check > 0 && check < login);
-    const gate = job.slice(check, login).split("run: |\n")[1];
-    assert.ok(gate);
-    const dir = scratch(t);
-    const servers = join(dir, "servers");
-    mkdirSync(servers);
-    writeFileSync(join(servers, "accounts-api.tar.gz"), "fixture image");
-    const env = {
-      ...baseEnv,
-      RUNNER_TEMP: dir,
-      SERVERS: JSON.stringify([
-        { name: "@servers/accounts-api", imageName: "accounts-api" },
-        { name: "@servers/ownsand-api", imageName: "ownsand-api" },
-      ]),
-    };
-    const partial = spawnSync("bash", ["-eo", "pipefail", "-c", gate], {
-      encoding: "utf8",
-      env,
-    });
-    assert.equal(partial.status, 1);
-    assert.match(partial.stderr, /Missing server archive for ownsand-api/);
-    writeFileSync(join(servers, "ownsand-api.tar.gz"), "fixture image");
-    const complete = spawnSync("bash", ["-eo", "pipefail", "-c", gate], {
-      encoding: "utf8",
-      env,
-    });
-    assert.equal(complete.status, 0, complete.stderr);
+    const gate = workflowStepRunScript(workflow, "deploy-servers", step);
+    const accounts = "accounts-api";
+    const ownsand = "ownsand-api";
+    const archive = (dir, image) => join(dir, `${image}.tar.gz`);
+    function prepare(t, names) {
+      const dir = scratch(t);
+      const artifacts = join(dir, "server-artifacts");
+      const servers = join(dir, "servers");
+      for (const name of names) {
+        const download = join(artifacts, name);
+        mkdirSync(download, { recursive: true });
+        writeFileSync(archive(download, name), `fixture for ${name}`);
+      }
+      return { artifacts, dir, servers };
+    }
+    const run = (dir, names) =>
+      spawnSync("bash", ["-eo", "pipefail", "-c", gate], {
+        encoding: "utf8",
+        env: {
+          ...baseEnv,
+          RUNNER_TEMP: dir,
+          SERVERS: JSON.stringify(names.map((imageName) => ({ imageName }))),
+        },
+      });
+    for (const names of [[accounts], [accounts, ownsand]]) {
+      await t.test(
+        `stages exactly ${names.length} valid server archives`,
+        (t) => {
+          const { artifacts, dir, servers } = prepare(t, names);
+          const expected = names.map((name) =>
+            readFileSync(archive(join(artifacts, name), name)),
+          );
+          const result = run(dir, names);
+          assert.equal(result.status, 0, result.stderr);
+          assert.deepEqual(
+            readdirSync(servers).sort(),
+            names.map((name) => `${name}.tar.gz`),
+          );
+          for (const [index, name] of names.entries()) {
+            assert.deepEqual(
+              readFileSync(archive(servers, name)),
+              expected[index],
+            );
+            assert.deepEqual(readdirSync(join(artifacts, name)), []);
+          }
+        },
+      );
+    }
+    await t.test(
+      "rejects a partial download before moving any archive",
+      (t) => {
+        const { dir, servers } = prepare(t, [accounts]);
+        const result = run(dir, [accounts, ownsand]);
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, /Invalid server artifact for ownsand-api/u);
+        assert.ok(!existsSync(servers));
+      },
+    );
+    for (const [label, change] of [
+      [
+        "a foreign archive",
+        (download) =>
+          writeFileSync(archive(download, accounts), "extra fixture"),
+      ],
+      [
+        "a hidden entry",
+        (download) => writeFileSync(join(download, ".extra"), ""),
+      ],
+      [
+        "a symbolic link",
+        (download, source) => {
+          rmSync(archive(download, ownsand));
+          symlinkSync(source, archive(download, ownsand));
+        },
+      ],
+      [
+        "a hard link",
+        (download, source) => {
+          rmSync(archive(download, ownsand));
+          linkSync(source, archive(download, ownsand));
+        },
+      ],
+      [
+        "an empty archive",
+        (download) => writeFileSync(archive(download, ownsand), ""),
+      ],
+    ]) {
+      await t.test(`rejects ${label} before moving any archive`, (t) => {
+        const { artifacts, dir, servers } = prepare(t, [accounts, ownsand]);
+        const source = join(dir, "fixture");
+        writeFileSync(source, "fixture");
+        change(join(artifacts, ownsand), source);
+        const result = run(dir, [accounts, ownsand]);
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, /Invalid server artifact for ownsand-api/u);
+        assert.ok(!existsSync(servers));
+      });
+    }
   },
 );
 
@@ -3506,6 +3582,7 @@ test(
 const targets = join(root, "scripts/ci/deploy-targets.sh");
 
 const digest = `sha256:${"d".repeat(64)}`;
+const dockerPushSuccess = `printf '%s: digest: %s size: 4527\\n' "\${2##*:}" '${digest}'`;
 
 // The env file that the server env stub prints for the Infisical folder of a
 // server, and the digest that the deploy loop passes to vps-deploy.sh.
@@ -3554,6 +3631,7 @@ function runTargets(
     pnpmBody = "",
     curlBody = "printf 200",
     dockerBody = "",
+    dockerPushBody = dockerPushSuccess,
     flyBody,
     sshBody = "",
     serverEnvBody = 'printf "LOG_LEVEL=info\\nSERVICE_DIR=%s\\n" "$1"',
@@ -3587,8 +3665,20 @@ ${pnpmBody}`,
   shellStub(
     bin,
     "docker",
+    `if [[ "$1" == push ]]; then
+  ${dockerPushBody}
+else
+  ${
     dockerBody ||
-      `[[ "$1 $2" != "buildx imagetools" ]] || echo '{"digest":"${digest}"}'`,
+    `if [[ "$1 $2" == "buildx imagetools" ]]; then
+    if [[ "$4" == *@* ]]; then
+      echo '{"digest":"${digest}"}'
+    else
+      echo '{"digest":"sha256:${"f".repeat(64)}"}'
+    fi
+  fi`
+  }
+fi`,
   );
   shellStub(
     bin,
@@ -4393,6 +4483,7 @@ test(
       /fixture-token|LOG_LEVEL=info/,
     );
     assert.match(mixed.summary, /Fly app .*delino-accounts-api/);
+    const flyIndexDigest = `sha256:${"c".repeat(64)}`;
     const platformDigest = `sha256:${"b".repeat(64)}`;
     const amd64 = {
       platform: { os: "linux", architecture: "amd64" },
@@ -4406,10 +4497,28 @@ test(
       runTargets(t, "servers", {
         env,
         flyBody,
-        dockerBody: `[[ "$1 $2" != "buildx imagetools" ]] || echo '${JSON.stringify({ digest, manifests })}'`,
+        dockerPushBody: `if [[ "$2" == registry.fly.io/* ]]; then
+  printf '%s: digest: %s size: 4527\\n' "\${2##*:}" '${flyIndexDigest}'
+else
+  ${dockerPushSuccess}
+fi`,
+        dockerBody: `if [[ "$1 $2" == "buildx imagetools" ]]; then
+  case "$4" in
+    registry.fly.io/delino-accounts-api@${flyIndexDigest}) echo '${JSON.stringify({ digest: flyIndexDigest, manifests })}' ;;
+    *@${digest}) echo '{"digest":"${digest}"}' ;;
+    *) echo '{"digest":"sha256:${"f".repeat(64)}"}' ;;
+  esac
+fi`,
       });
     const indexed = withIndex([attestation, amd64]);
     assert.equal(indexed.status, 0, indexed.stdout + indexed.stderr);
+    assert.deepEqual(
+      indexed.calls.filter((line) => line.startsWith("docker buildx ")),
+      [
+        `docker buildx imagetools inspect registry.fly.io/delino-accounts-api@${flyIndexDigest} --format {{json .Manifest}}`,
+        `docker buildx imagetools inspect ghcr.io/delinoio/mono/ownsand-api@${digest} --format {{json .Manifest}}`,
+      ],
+    );
     assert.ok(
       indexed.calls.some((line) =>
         line.endsWith(`registry.fly.io/delino-accounts-api@${platformDigest}`),
@@ -4425,6 +4534,27 @@ test(
       assert.notEqual(invalid.status, 0);
       assert.match(invalid.stderr, /expected one linux\/amd64 manifest/);
       assert.ok(!invalid.calls.some((line) => /^(node|ssh) /.test(line)));
+    }
+    for (const registry of ["ghcr.io/", "registry.fly.io/"]) {
+      const invalid = runTargets(t, "servers", {
+        env,
+        flyBody,
+        dockerPushBody: `if [[ "$2" == ${registry}* ]]; then
+  echo 'Layer already exists'
+else
+  ${dockerPushSuccess}
+fi`,
+      });
+      assert.notEqual(invalid.status, 0);
+      assert.match(
+        invalid.stderr,
+        /did not report exactly one valid manifest digest/,
+      );
+      assert.ok(
+        !invalid.calls.some((call) =>
+          /^(docker buildx|guard|node|ssh) /.test(call),
+        ),
+      );
     }
     assert.equal(
       runTargets(t, "servers", {
@@ -4460,19 +4590,20 @@ test(
     const registry = "ghcr.io/delinoio/mono";
     const apiEnv = targetsEnvDigest("servers/api");
     const workerEnv = targetsEnvDigest("servers/worker");
+    assert.ok((result.stdout + result.stderr).includes(`digest: ${digest}`));
     assert.deepEqual(result.calls, [
       "serverenv /servers/api",
       `docker load --quiet --input ${result.dir}/servers/api.tar.gz`,
       `docker tag api:${sha} ${registry}/api:${sha}`,
-      `docker push --quiet ${registry}/api:${sha}`,
-      `docker buildx imagetools inspect ${registry}/api:${sha} --format {{json .Manifest}}`,
+      `docker push ${registry}/api:${sha}`,
+      `docker buildx imagetools inspect ${registry}/api@${digest} --format {{json .Manifest}}`,
       "guard ",
       `ssh -F ${result.dir}/ssh_config vps bash -s -- api ${registry}/api@${digest} 8080 api.example.com,api-relay.example.com h2c 3478 ${apiEnv}`,
       "serverenv /servers/worker",
       `docker load --quiet --input ${result.dir}/servers/worker.tar.gz`,
       `docker tag worker:${sha} ${registry}/worker-svc:${sha}`,
-      `docker push --quiet ${registry}/worker-svc:${sha}`,
-      `docker buildx imagetools inspect ${registry}/worker-svc:${sha} --format {{json .Manifest}}`,
+      `docker push ${registry}/worker-svc:${sha}`,
+      `docker buildx imagetools inspect ${registry}/worker-svc@${digest} --format {{json .Manifest}}`,
       "guard ",
       `ssh -F ${result.dir}/ssh_config vps bash -s -- worker-svc ${registry}/worker-svc@${digest} 9000 worker.example.com http1 none ${workerEnv}`,
     ]);
@@ -4508,7 +4639,7 @@ test(
 );
 
 test(
-  "targets retry only the manifest lookup when a pushed tag is not yet visible",
+  "targets retry only the manifest lookup when a pushed digest is not yet visible",
   { skip },
   (t) => {
     const result = runTargets(t, "servers", {
@@ -4524,9 +4655,9 @@ fi`,
     });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const ref = `ghcr.io/delinoio/mono/api:${"a".repeat(40)}`;
-    const inspect = `docker buildx imagetools inspect ${ref} --format {{json .Manifest}}`;
+    const inspect = `docker buildx imagetools inspect ghcr.io/delinoio/mono/api@${digest} --format {{json .Manifest}}`;
     assert.deepEqual(result.calls.slice(3, 8), [
-      `docker push --quiet ${ref}`,
+      `docker push ${ref}`,
       inspect,
       "sleep 2",
       inspect,
@@ -4540,7 +4671,7 @@ fi`,
 );
 
 test(
-  "targets stop before deployment when the pushed tag stays unavailable",
+  "targets stop before deployment when the pushed digest stays unavailable",
   { skip },
   (t) => {
     const result = runTargets(t, "servers", {
@@ -4554,9 +4685,9 @@ fi`,
     assert.match(result.stderr, /not found/);
     assert.match(result.stderr, /after 5 attempts/);
     const ref = `ghcr.io/delinoio/mono/api:${"a".repeat(40)}`;
-    const inspect = `docker buildx imagetools inspect ${ref} --format {{json .Manifest}}`;
+    const inspect = `docker buildx imagetools inspect ghcr.io/delinoio/mono/api@${digest} --format {{json .Manifest}}`;
     assert.deepEqual(result.calls.slice(3), [
-      `docker push --quiet ${ref}`,
+      `docker push ${ref}`,
       inspect,
       "sleep 2",
       inspect,
@@ -4572,16 +4703,39 @@ fi`,
 );
 
 test(
-  "targets stop when the registry returns no digest or the remote deploy fails",
+  "targets stop before inspection or deployment without one valid push digest",
   { skip },
   (t) => {
-    const noDigest = runTargets(t, "servers", {
-      dockerBody: '[[ "$1 $2" != "buildx imagetools" ]] || echo "{}"',
-    });
-    assert.equal(noDigest.status, 1);
-    assert.match(noDigest.stderr, /returned no digest/);
-    assert.ok(!noDigest.calls.some((call) => call.startsWith("sleep ")));
-    assert.ok(!noDigest.calls.some((call) => call.startsWith("ssh ")));
+    for (const dockerPushBody of [
+      "echo 'Layer already exists'",
+      `printf '%s: digest: sha256:abc size: 4527\\n' "\${2##*:}"`,
+      `${dockerPushSuccess}\n${dockerPushSuccess}`,
+      `${dockerPushSuccess}\nexit 17`,
+    ]) {
+      const result = runTargets(t, "servers", { dockerPushBody });
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /Docker push.*(?:digest|failed)/);
+      assert.ok(
+        !result.calls.some((call) => /^(docker buildx|guard|ssh) /.test(call)),
+      );
+    }
+  },
+);
+
+test(
+  "targets stop when the registry does not confirm the pushed digest or the remote deploy fails",
+  { skip },
+  (t) => {
+    for (const manifest of [{}, { digest: `sha256:${"f".repeat(64)}` }]) {
+      const mismatch = runTargets(t, "servers", {
+        dockerBody: `[[ "$1 $2" != "buildx imagetools" ]] || echo '${JSON.stringify(manifest)}'`,
+      });
+      assert.notEqual(mismatch.status, 0);
+      assert.match(mismatch.stderr, /expected the pushed manifest digest/);
+      assert.ok(
+        !mismatch.calls.some((call) => /^(sleep|guard|ssh) /.test(call)),
+      );
+    }
     const failed = runTargets(t, "servers", { sshBody: "exit 1" });
     assert.equal(failed.status, 1);
     assert.equal(
@@ -4744,7 +4898,7 @@ test(
     const failedDeploy = runTargets(t, "servers", {
       jqRows: 2,
       jqExit: 0,
-      dockerBody: '[[ "$1" != push ]] || exit 1',
+      dockerPushBody: "exit 1",
     });
     assert.equal(failedDeploy.status, 1);
     assert.ok(!failedDeploy.calls.some((call) => call.startsWith("ssh ")));

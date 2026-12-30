@@ -121,7 +121,7 @@ func (r *writeReservation) removeAcquisition() error {
 func (m *writeManager) validWriteWorkspace(rec writeRecord) bool {
 	r := rec.Reservation
 	if r == nil || r.Workspace == nil {
-		return true
+		return false
 	}
 	_, name := splitTarget(r.Dir)
 	parent, _ := splitTarget(rec.TmpPath)

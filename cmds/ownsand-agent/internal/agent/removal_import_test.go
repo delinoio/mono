@@ -45,7 +45,7 @@ func TestRemovalFencesInFlightSnapshotImport(t *testing.T) {
 		<-hookRelease
 	}
 	t.Cleanup(release)
-	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 	cmdID := h.sendCommand(staged)
 	waitClosed(t, entered, "the import before its publication")
 

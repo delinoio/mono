@@ -107,8 +107,7 @@ func (r *Runtime) PauseToMemoryState(ctx context.Context, m vmruntime.VM, stateD
 // For an OUTBOUND sandbox it also reserves the network link, whose addresses
 // the guest memory holds.
 func (r *Runtime) writeMemoryState(ctx context.Context, v *vm, stateDir string) error {
-	timeout := savedStateTimeout(v.memMiB)
-	if err := v.captureSnapshot(context.WithoutCancel(ctx), v.api.withTimeout(timeout), stateDir); err != nil {
+	if err := v.captureSnapshot(context.WithoutCancel(ctx), stateDir); err != nil {
 		return err
 	}
 	if v.network == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
@@ -281,7 +280,7 @@ func (r *Runtime) loadMemoryState(ctx context.Context, v *vm, stateDir string, l
 			return fmt.Errorf("the sandbox got network link %d in place of its link %d", got.Index, link)
 		}
 	}
-	if err := v.loadSnapshot(ctx, v.api.withTimeout(savedStateTimeout(v.memMiB)), stateDir, true); err != nil {
+	if err := v.loadSnapshot(ctx, stateDir, true); err != nil {
 		return err
 	}
 	if err := r.waitGuest(ctx, v); err != nil {
@@ -302,7 +301,7 @@ func (r *Runtime) loadMemoryState(ctx context.Context, v *vm, stateDir string, l
 	return nil
 }
 
-func (v *vm) loadSnapshot(ctx context.Context, api *apiClient, dir string, invalidate bool) error {
+func (v *vm) loadSnapshot(ctx context.Context, dir string, invalidate bool) error {
 	base, err := filepath.Abs(dir)
 	if err != nil {
 		return err
@@ -324,6 +323,7 @@ func (v *vm) loadSnapshot(ctx context.Context, api *apiClient, dir string, inval
 			return err
 		}
 	}
+	api := v.api.withTimeout(savedStateTimeout(v.memMiB))
 	return api.call(ctx, http.MethodPut, "/snapshot/load", snapshotLoad{
 		SnapshotPath:  filepath.Join(base, snapState),
 		MemBackend:    memBackend{BackendType: "File", BackendPath: filepath.Join(base, snapMemory)},
@@ -333,7 +333,7 @@ func (v *vm) loadSnapshot(ctx context.Context, api *apiClient, dir string, inval
 	})
 }
 
-func (v *vm) captureSnapshot(ctx context.Context, api *apiClient, dir string) error {
+func (v *vm) captureSnapshot(ctx context.Context, dir string) error {
 	base, err := filepath.Abs(dir)
 	if err != nil {
 		return err
@@ -353,6 +353,7 @@ func (v *vm) captureSnapshot(ctx context.Context, api *apiClient, dir string) er
 		}
 		base = ""
 	}
+	api := v.api.withTimeout(savedStateTimeout(v.memMiB))
 	if err := api.call(ctx, http.MethodPut, "/snapshot/create", snapshotCreate{
 		SnapshotType: "Full",
 		SnapshotPath: filepath.Join(base, snapState),

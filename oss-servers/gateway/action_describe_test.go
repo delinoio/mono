@@ -316,7 +316,7 @@ func TestDescribeAvailability(t *testing.T) {
 	// The published value and the boundary of the managed installation agree. A
 	// service account differs only in the identity actions, where the denial
 	// names the caller and not the deployment.
-	person, service := externalCaller{subject: "subject", approved: approved}, externalCaller{token: "service", approved: approved}
+	person, service := externalCaller{member: testMember("subject"), approved: approved}, externalCaller{member: testMember("subject"), token: "service", approved: approved}
 	personal := []string{"team.create", "workspace.create", "service.create", "service.revoke"}
 	for action := range commands {
 		input := actionDocs[action].Example
@@ -547,7 +547,7 @@ func TestManagedDenialExplainsDeployment(t *testing.T) {
 		{"provider.set", "w", `{"Name":1}`, "/Name", "Expected a string."},
 		{"secret-action", "w", "{}", "", "This action does not exist."},
 	} {
-		for _, c := range []externalCaller{{subject: "subject", approved: approved}, {token: "service", approved: approved}} {
+		for _, c := range []externalCaller{{member: testMember("subject"), approved: approved}, {member: testMember("subject"), token: "service", approved: approved}} {
 			raw := json.RawMessage(tc.input)
 			err := c.denial(tc.action, tc.ws, raw)
 			var e *schema.Error
@@ -580,7 +580,7 @@ func TestHostedMonitorFallbackMetricHintsMatchRuleKind(t *testing.T) {
 				call func() error
 			}{
 				{name: "denial", call: func() error {
-					return (externalCaller{subject: "subject"}).denial("monitor.configure", "w", raw)
+					return (externalCaller{member: testMember("subject")}).denial("monitor.configure", "w", raw)
 				}},
 				{name: "explain", call: func() error {
 					return explain("monitor.configure", raw, errDenied)
@@ -606,7 +606,7 @@ func TestHostedMonitorFallbackMetricHintsMatchRuleKind(t *testing.T) {
 	}
 	t.Run("unknown rule kind", func(t *testing.T) {
 		raw := json.RawMessage(`{"Rules":[{"Name":"r","Metric":"historical","Threshold":"50"}]}`)
-		err := (externalCaller{subject: "subject"}).denial("monitor.configure", "w", raw)
+		err := (externalCaller{member: testMember("subject")}).denial("monitor.configure", "w", raw)
 		var inputErr *schema.Error
 		if !errors.As(err, &inputErr) || inputErr.Field != "/Rules/0/Metric" {
 			t.Fatalf("unexpected metric fallback: %v", err)
@@ -622,7 +622,7 @@ func TestHostedMonitorFallbackMetricHintsMatchRuleKind(t *testing.T) {
 			call func() error
 		}{
 			{name: "denial", call: func() error {
-				return (externalCaller{subject: "subject"}).denial("monitor.configure", "w", raw)
+				return (externalCaller{member: testMember("subject")}).denial("monitor.configure", "w", raw)
 			}},
 			{name: "explain", call: func() error {
 				return explain("monitor.configure", raw, errDenied)

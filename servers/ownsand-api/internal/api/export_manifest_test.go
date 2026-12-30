@@ -152,16 +152,17 @@ func TestExportResultPartSizeBound(t *testing.T) {
 	const attemptSize = 10 << 20
 	const firstDaySeconds = int64(24 * time.Hour / time.Second)
 	for _, tc := range []struct {
-		name        string
-		size        int64
-		currentSize int64
-		legacy      bool
-		accepted    bool
+		name         string
+		size         int64
+		currentSize  int64
+		missingLimit bool
+		accepted     bool
 	}{
 		{name: "attempt limit after decrease", size: attemptSize, currentSize: 5 << 20, accepted: true},
 		{name: "over attempt limit after increase", size: attemptSize + 1, currentSize: 15 << 20},
-		{name: "legacy limit", size: config.MaxSnapshotPartSizeBytes, currentSize: attemptSize, legacy: true, accepted: true},
-		{name: "over legacy limit", size: config.MaxSnapshotPartSizeBytes + 1, currentSize: attemptSize, legacy: true},
+		{name: "missing limit", size: config.MaxSnapshotPartSizeBytes, currentSize: attemptSize, missingLimit: true},
+		{name: "empty part without limit", size: 0, currentSize: attemptSize, missingLimit: true},
+		{name: "over R2 limit without stored limit", size: config.MaxSnapshotPartSizeBytes + 1, currentSize: attemptSize, missingLimit: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -171,7 +172,7 @@ func TestExportResultPartSizeBound(t *testing.T) {
 			commandID := waitExportCommands(t, agent, 1)[0]
 
 			env.App.Service.SnapshotPartSizeBytes = tc.currentSize
-			if tc.legacy {
+			if tc.missingLimit {
 				if _, err := env.DB.Pool.Exec(ctx, "UPDATE snapshots SET export_part_size_bytes = 0 WHERE snapshot_id = $1", snapshotID); err != nil {
 					t.Fatal(err)
 				}

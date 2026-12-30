@@ -288,17 +288,46 @@ describe("fake list continuation", () => {
       expect(second.ids).toEqual(["org-1/OWNSAND_RELAY_EGRESS"]);
     });
 
-    test("rows that share a key continue one by one across pages", async () => {
+    test("rejects unknown meters and meters of a different service", async () => {
       const { account, readers } = setup();
-      // The second seeded row is the first one in key order.
-      account.usage.push({ ...account.usage[1]! });
-      const first = await readers.usage!("", 1);
-      expect(first.ids).toEqual(["org-1/OWNSAND_CLASS_A_RPC"]);
-      const second = await readers.usage!(first.token, 1);
-      expect(second.ids).toEqual(["org-1/OWNSAND_CLASS_A_RPC"]);
-      const third = await readers.usage!(second.token, 1);
-      expect(third.ids).toEqual(["org-1/OWNSAND_RELAY_EGRESS"]);
-      expect(third.token).toBe("");
+      for (const meter of [Meter.UNSPECIFIED, Meter.SANDRUN_CI_JOB]) {
+        account.usage[0]!.meter = meter;
+        const error = await rejection(readers.usage!("", 1));
+        expect(error.code).toBe(Code.Internal);
+      }
+    });
+
+    test("groups reports by meter before pagination", async () => {
+      const { api, account } = setup();
+      const usage = createClient(BillingUsageService, api.transport);
+      const report = { ...account.usage[1]! };
+      account.usage.push({ ...report });
+      const request = {
+        billingAccountId: ACCOUNT_ID,
+        year: 2026,
+        month: 11,
+        pageSize: 1,
+      };
+      const first = await usage.listUsageSummary(request);
+      expect(first.rows).toHaveLength(1);
+      expect(first.rows[0]).toMatchObject({
+        ...report,
+        quantity: 2n * report.quantity,
+        amountUsdMicros: 2n * report.amountUsdMicros,
+      });
+      expect(first.totalAmountUsdMicros).toBe(
+        2n * report.amountUsdMicros + account.usage[0]!.amountUsdMicros,
+      );
+      expect(first.nextPageToken).not.toBe("");
+      const second = await usage.listUsageSummary({
+        ...request,
+        pageToken: first.nextPageToken,
+      });
+      expect(second.rows).toHaveLength(1);
+      expect(second.rows[0]?.meter).toBe(Meter.OWNSAND_RELAY_EGRESS);
+      expect(second.totalAmountUsdMicros).toBe(first.totalAmountUsdMicros);
+      expect(second.nextPageToken).toBe("");
+      expect(account.usage[1]).toEqual(report);
     });
   });
 

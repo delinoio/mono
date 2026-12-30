@@ -135,9 +135,7 @@ func TestCreateSandboxWithoutMaxTTLValidation(t *testing.T) {
 	}
 }
 
-// TestCreateSandboxWithoutMaxTTLNeedsAgentSupport checks that an agent that
-// predates the optional max_ttl gets no create command that it would reject.
-func TestCreateSandboxWithoutMaxTTLNeedsAgentSupport(t *testing.T) {
+func TestCreateSandboxIgnoresOptionalMaxTTLFlag(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	org := env.NewOrg("alice")
@@ -152,20 +150,17 @@ func TestCreateSandboxWithoutMaxTTLNeedsAgentSupport(t *testing.T) {
 	agent.Capabilities.OptionalMaxTtlSupported = false
 	agent.Connect()
 
-	req := createReqWithoutMaxTTL(org.ID, time.Hour)
-	_, err := org.OwnerClient.Sandbox.CreateSandbox(t.Context(), connect.NewRequest(req))
-	if testenv.Code(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "max_ttl") {
-		t.Fatalf("create without max_ttl on an older agent: %v, want failed_precondition", err)
+	for _, req := range []*ownsandv1.CreateSandboxRequest{createReqWithoutMaxTTL(org.ID, time.Hour), createReq(org.ID)} {
+		created, err := org.OwnerClient.Sandbox.CreateSandbox(t.Context(), connect.NewRequest(req))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sb := created.Msg.GetSandbox()
+		if sb.GetDeviceId() != dev.ID || !proto.Equal(sb.GetMaxTtl(), req.GetMaxTtl()) {
+			t.Fatalf("unexpected placement or max_ttl: %v", sb)
+		}
+		waitState(t, org.OwnerClient, org.ID, sb.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 	}
-	list, err := org.OwnerClient.Sandbox.ListSandboxes(t.Context(), connect.NewRequest(&ownsandv1.ListSandboxesRequest{OrganizationId: org.ID, IncludeEnded: true}))
-	if err != nil || len(list.Msg.GetSandboxes()) != 0 || len(commandKinds(agent)) != 0 {
-		t.Fatalf("after the refused create: list %v %v, commands %v, want none", list, err, commandKinds(agent))
-	}
-	created, err := org.OwnerClient.Sandbox.CreateSandbox(t.Context(), connect.NewRequest(createReq(org.ID)))
-	if err != nil {
-		t.Fatalf("create with max_ttl on an older agent: %v", err)
-	}
-	waitState(t, org.OwnerClient, org.ID, created.Msg.GetSandbox().GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 }
 
 // TestSandboxWithoutMaxTTLKeepsMacOSLineage checks that a macOS sandbox

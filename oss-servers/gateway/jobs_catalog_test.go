@@ -675,7 +675,7 @@ func TestManagedInstallationHasReference(t *testing.T) {
 		t.Error(err)
 	}
 	for _, action := range []string{"model.review", "model.resolve"} {
-		if !(externalCaller{subject: "subject"}).permits(action, "w", []byte("{}")) {
+		if !(externalCaller{member: testMember("subject")}).permits(action, "w", []byte("{}")) {
 			t.Error("a hosted workspace cannot use", action)
 		}
 	}

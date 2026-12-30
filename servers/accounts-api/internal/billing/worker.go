@@ -21,6 +21,7 @@ const workerRunTimeout = 2 * time.Minute
 const (
 	notificationDeliveryBudget = 30 * time.Second
 	workerMetricsReserve       = 10 * time.Second
+	deliverNotificationsTask   = "deliver_notifications"
 )
 
 // workerTask is one background task.
@@ -39,7 +40,7 @@ func (s *Service) tasks() []workerTask {
 		{"reconcile_pending_adjustments", s.ReconcilePendingAdjustments},
 		{"suspend_due_organizations", func(ctx context.Context) error { return s.SuspendDue(ctx, SuspendFilter{}) }},
 		{"queue_expiry_notices", s.QueueExpiryNotices},
-		{"deliver_notifications", s.deliverWorkerNotifications},
+		{deliverNotificationsTask, s.deliverWorkerNotifications},
 		{"refresh_status_metrics", s.RefreshStatusMetrics},
 	}
 }
@@ -49,10 +50,16 @@ func (s *Service) tasks() []workerTask {
 // progress, followed by a separate write to finish or defer the notice.
 func (s *Service) deliverWorkerNotifications(ctx context.Context) error {
 	budget := s.notificationDeliveryBudget
-	if deadline, ok := ctx.Deadline(); ok {
+	deadline, hasDeadline := ctx.Deadline()
+	if hasDeadline {
 		budget = min(budget, time.Until(deadline)-2*notificationSettleTimeout-workerMetricsReserve)
 	}
 	if budget <= 0 {
+		if hasDeadline && ctx.Err() != context.Canceled {
+			s.logger.WarnContext(ctx, "billing_worker_task_skipped",
+				slog.String("task", deliverNotificationsTask),
+				slog.String("reason", "insufficient_pass_time"))
+		}
 		return nil
 	}
 	deliveryCtx, cancel := s.notificationDeliveryContext(ctx, budget)
@@ -60,22 +67,45 @@ func (s *Service) deliverWorkerNotifications(ctx context.Context) error {
 	return s.DeliverNotifications(deliveryCtx)
 }
 
-// RunOnce runs every background task once. A failed task is logged, and the
-// other tasks still run.
+// RunOnce runs the background tasks until the context ends or every task has
+// run once. It logs task failures and reports which work the deadline stops.
 func (s *Service) RunOnce(ctx context.Context) {
-	for _, task := range s.tasks() {
-		if ctx.Err() != nil {
+	tasks := s.tasks()
+	for i, task := range tasks {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if ctxErr == context.DeadlineExceeded {
+				s.logWorkerPassTimeout(ctx, "", tasks[i:])
+			}
 			return
 		}
 		if err := task.run(ctx); err != nil {
+			ctxErr := ctx.Err()
+			interrupted := ctxErr != nil && isContextErr(err)
 			var cancellations *subscriptionCancellationFailures
-			if isContextErr(err) && ctx.Err() != nil && !errors.As(err, &cancellations) {
+			if !interrupted || errors.As(err, &cancellations) {
+				s.logger.ErrorContext(ctx, "billing_worker_task_failed",
+					slog.String("task", task.name), slog.Any("error", err))
+			}
+			if interrupted {
+				if ctxErr == context.DeadlineExceeded {
+					s.logWorkerPassTimeout(ctx, task.name, tasks[i+1:])
+				}
 				return
 			}
-			s.logger.ErrorContext(ctx, "billing_worker_task_failed",
-				slog.String("task", task.name), slog.Any("error", err))
 		}
 	}
+}
+
+func (s *Service) logWorkerPassTimeout(ctx context.Context, interrupted string, skipped []workerTask) {
+	names := make([]string, len(skipped))
+	for i, task := range skipped {
+		names[i] = task.name
+	}
+	attrs := []slog.Attr{slog.Any("skipped_tasks", names)}
+	if interrupted != "" {
+		attrs = append(attrs, slog.String("interrupted_task", interrupted))
+	}
+	s.logger.LogAttrs(ctx, slog.LevelWarn, "billing_worker_pass_timed_out", attrs...)
 }
 
 // RunWorker runs the background tasks every interval, and the automatic
@@ -107,7 +137,7 @@ func (s *Service) RunWorker(ctx context.Context, interval time.Duration) {
 			run(s.RunOnce)
 		case <-s.wake:
 			run(func(ctx context.Context) {
-				if err := s.ProcessAutoTopUps(ctx); err != nil && !(isContextErr(err) && ctx.Err() != nil) {
+				if err := s.ProcessAutoTopUps(ctx); err != nil && !(isContextErr(err) && ctx.Err() == context.Canceled) {
 					s.logger.ErrorContext(ctx, "billing_worker_task_failed",
 						slog.String("task", "process_auto_top_ups"), slog.Any("error", err))
 				}

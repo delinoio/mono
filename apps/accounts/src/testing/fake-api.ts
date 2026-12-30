@@ -655,12 +655,6 @@ interface UsageCursor {
   /** The billing account ID and the UTC month, like the server's scope. */
   scope: string;
   key: UsageKey;
-  /**
-   * How many rows of `key` the pages before already returned. A fixture can
-   * hold rows that share a key, which the server would group into one row;
-   * the fake keeps them as separate rows in fixture order.
-   */
-  skip: number;
 }
 
 /** Compares two usage keys in UTF-8 byte order, component by component. */
@@ -672,19 +666,17 @@ function compareUsageKeys(left: UsageKey, right: UsageKey): number {
   );
 }
 
-/** The key of a usage summary row; an unknown service or meter is empty. */
 function usageKeyOf(row: Init<UsageSummaryRow>): UsageKey {
-  return [
-    USAGE_SERVICE_IDS.get(row.service ?? ServiceId.UNSPECIFIED) ?? "",
-    row.organizationId ?? "",
-    USAGE_METER_IDS.get(row.meter ?? Meter.UNSPECIFIED) ?? "",
-  ];
-}
-
-/** The decoded position of a `ListUsageSummary` cursor. */
-interface UsagePosition {
-  key: UsageKey;
-  skip: number;
+  const service = USAGE_SERVICE_IDS.get(row.service);
+  const meter = USAGE_METER_IDS.get(row.meter);
+  if (
+    !service ||
+    !meter?.startsWith(`${service}.`) ||
+    !/^[ -~]{1,128}$/.test(row.organizationId)
+  ) {
+    throw new ConnectError("invalid stored usage summary key", Code.Internal);
+  }
+  return [service, row.organizationId, meter];
 }
 
 /**
@@ -692,22 +684,22 @@ interface UsagePosition {
  * of the request. Any value that does not decode, and a token of another
  * RPC, billing account or month, is `InvalidArgument`.
  */
-function decodeUsageCursor(token: string, scope: string): UsagePosition {
+function decodeUsageCursor(token: string, scope: string): UsageKey {
   const cursor = decodeCursorObject(token);
-  const { key, skip } = cursor;
+  const { key } = cursor;
   if (
     cursor.method !== "ListUsageSummary" ||
     cursor.scope !== scope ||
     !Array.isArray(key) ||
     key.length !== 3 ||
     !key.every((part) => typeof part === "string") ||
-    typeof skip !== "number" ||
-    !Number.isInteger(skip) ||
-    skip < 0
+    !/^[ -~]{1,128}$/.test(key[1]) ||
+    !key[2].startsWith(`${key[0]}.`) ||
+    ![...USAGE_METER_IDS.values()].includes(key[2])
   ) {
     throw invalidPageToken();
   }
-  return { key: [key[0], key[1], key[2]], skip };
+  return [key[0], key[1], key[2]];
 }
 
 /**
@@ -717,11 +709,7 @@ function decodeUsageCursor(token: string, scope: string): UsagePosition {
  * after that key. A change to the rows between requests (a key added ahead
  * of the cursor, or a removal of an earlier row or of the cursor's own row)
  * therefore neither repeats nor skips a later row, and a new page size
- * continues at the next row. The server groups rows by key, so a key is
- * unique there. Fixture rows that share a key stay separate rows in fixture
- * order, and the token counts how many of them it already returned, so a
- * page boundary between them neither repeats nor skips one. The last page has
- * an empty token.
+ * continues at the next row. The last page has an empty token.
  */
 function paginateUsage(
   rows: readonly Init<UsageSummaryRow>[],
@@ -731,34 +719,19 @@ function paginateUsage(
   const size = pageSizeOf(req);
   const anchor =
     req.pageToken === "" ? undefined : decodeUsageCursor(req.pageToken, scope);
-  let rest = rows;
-  if (anchor !== undefined) {
-    const compared = rows.map((row) =>
-      compareUsageKeys(usageKeyOf(row), anchor.key),
-    );
-    const sameKey = rows.filter((_, index) => compared[index] === 0);
-    rest = [
-      ...sameKey.slice(anchor.skip),
-      ...rows.filter((_, index) => compared[index]! > 0),
-    ];
-  }
+  const rest =
+    anchor === undefined
+      ? rows
+      : rows.filter((row) => compareUsageKeys(usageKeyOf(row), anchor) > 0);
   const page = rest.slice(0, size);
   if (rest.length <= size) return { page, nextPageToken: "" };
   const last = usageKeyOf(page[page.length - 1]!);
-  const returnedBefore =
-    anchor !== undefined && compareUsageKeys(last, anchor.key) === 0
-      ? anchor.skip
-      : 0;
   return {
     page,
     nextPageToken: encodeCursor({
       method: "ListUsageSummary",
       scope,
       key: last,
-      skip:
-        returnedBefore +
-        page.filter((row) => compareUsageKeys(usageKeyOf(row), last) === 0)
-          .length,
     }),
   };
 }
@@ -1594,15 +1567,13 @@ export function createFakeApi({
         // Sort a copy: tests mutate the stored fixture rows in place.
         const rows =
           req.year === year && req.month === month
-            ? sortUsageSummaryRows(account.usage)
+            ? groupUsageSummaryRows(account.usage)
             : [];
         // The server sums the whole month and caps the total to fit int64.
-        const monthlyTotal = rows.reduce(
-          (sum, row) => sum + row.amountUsdMicros,
+        const totalAmountUsdMicros = rows.reduce(
+          (sum, row) => cappedSum(sum, row.amountUsdMicros),
           0n,
         );
-        const totalAmountUsdMicros =
-          monthlyTotal > MAX_INT64 ? MAX_INT64 : monthlyTotal;
         const { page, nextPageToken } = paginateUsage(
           rows,
           req,
@@ -1761,6 +1732,9 @@ export function addInvoices(account: FakeAccount, count: number) {
 
 const USAGE_SERVICE_IDS: ReadonlyMap<ServiceId, string> = new Map([
   [ServiceId.OWNSAND, "ownsand"],
+  [ServiceId.SANDRUN, "sandrun"],
+  [ServiceId.SANDFLOW, "sandflow"],
+  [ServiceId.GATEWAY, "gateway"],
 ]);
 
 const USAGE_METER_IDS: ReadonlyMap<Meter, string> = new Map([
@@ -1768,6 +1742,10 @@ const USAGE_METER_IDS: ReadonlyMap<Meter, string> = new Map([
   [Meter.OWNSAND_R2_STORAGE, "ownsand.r2_storage"],
   [Meter.OWNSAND_CLASS_A_RPC, "ownsand.class_a_rpc"],
   [Meter.OWNSAND_CLASS_B_RPC, "ownsand.class_b_rpc"],
+  [Meter.SANDRUN_CI_JOB, "sandrun.ci_job"],
+  [Meter.SANDFLOW_STEP, "sandflow.step"],
+  [Meter.SANDFLOW_R2_STORAGE, "sandflow.r2_storage"],
+  [Meter.GATEWAY_INFERENCE, "gateway.inference"],
 ]);
 
 const utf8Encoder = new TextEncoder();
@@ -1783,18 +1761,30 @@ function compareUtf8Bytes(left: string, right: string): number {
   return a.length - b.length;
 }
 
-/**
- * Orders usage rows like the production `ListUsageSummary`: by stable service
- * identifier, organization ID and stable meter identifier in byte order. It
- * returns a sorted copy, and the stable sort keeps rows with equal keys (for
- * example legacy rows without a meter) in fixture order.
- */
-function sortUsageSummaryRows(
+/** Group reports before pagination and keep the stored fixtures unchanged. */
+function groupUsageSummaryRows(
   rows: readonly Init<UsageSummaryRow>[],
 ): Init<UsageSummaryRow>[] {
-  return [...rows].sort((left, right) =>
+  const grouped: Init<UsageSummaryRow>[] = [];
+  const ordered = rows.toSorted((left, right) =>
     compareUsageKeys(usageKeyOf(left), usageKeyOf(right)),
   );
+  for (const row of ordered) {
+    const last = grouped.at(-1);
+    const key = usageKeyOf(row);
+    if (!last || compareUsageKeys(usageKeyOf(last), key) !== 0) {
+      grouped.push({ ...row });
+      continue;
+    }
+    last.quantity = cappedSum(last.quantity, row.quantity);
+    last.amountUsdMicros = cappedSum(last.amountUsdMicros, row.amountUsdMicros);
+  }
+  return grouped;
+}
+
+function cappedSum(a: bigint, b: bigint): bigint {
+  const sum = a + b;
+  return sum > MAX_INT64 ? MAX_INT64 : sum;
 }
 
 /**

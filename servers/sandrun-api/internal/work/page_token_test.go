@@ -35,9 +35,9 @@ func TestParseRequestPageTokenQueuePriority(t *testing.T) {
 			{name: "q1", token: pageTokenOf("q1:" + prio + "," + pageTokenTestTime + "," + pageTokenTestID), order: requestListOpen},
 			{name: "m1 open", token: pageTokenOf("m1:o," + prio + "," + pageTokenTestTime + "," + pageTokenTestID), order: requestListMixed},
 		} {
-			byOffset, _, boundary, err := parseRequestPageToken(tc.token, tc.order)
-			if err != nil || byOffset || boundary == nil || boundary.priority != int16(priority) {
-				t.Fatalf("%s token with priority %s: byOffset=%v boundary=%+v err=%v", tc.name, priority, byOffset, boundary, err)
+			offset, boundary, err := parseRequestPageToken(tc.token, tc.order)
+			if err != nil || offset != 0 || boundary == nil || boundary.priority != int16(priority) {
+				t.Fatalf("%s token with priority %s: offset=%d boundary=%+v err=%v", tc.name, priority, offset, boundary, err)
 			}
 		}
 	}
@@ -51,19 +51,23 @@ func TestParseRequestPageTokenQueuePriority(t *testing.T) {
 			{name: "q1", token: pageTokenOf("q1:" + prio + "," + pageTokenTestTime + "," + pageTokenTestID), order: requestListOpen},
 			{name: "m1 open", token: pageTokenOf("m1:o," + prio + "," + pageTokenTestTime + "," + pageTokenTestID), order: requestListMixed},
 		} {
-			if _, _, boundary, err := parseRequestPageToken(tc.token, tc.order); err == nil || boundary != nil {
+			if _, boundary, err := parseRequestPageToken(tc.token, tc.order); err == nil || boundary != nil {
 				t.Fatalf("%s token with priority %s: boundary=%+v err=%v, want an invalid page_token error", tc.name, prio, boundary, err)
 			}
 		}
 	}
 }
 
-func TestParseRequestPageTokenOffsetUnchanged(t *testing.T) {
+func TestRequestOffsetRequiresEndedFilter(t *testing.T) {
 	t.Parallel()
-	for _, order := range []requestListOrder{requestListOpen, requestListMixed, requestListEnded} {
-		byOffset, offset, boundary, err := parseRequestPageToken(pageTokenOf("o1:7"), order)
-		if err != nil || !byOffset || offset != 7 || boundary != nil {
-			t.Fatalf("offset token on order %d: byOffset=%v offset=%d boundary=%+v err=%v", order, byOffset, offset, boundary, err)
+	token := pageTokenOf("o1:7")
+	offset, boundary, err := parseRequestPageToken(token, requestListEnded)
+	if err != nil || offset != 7 || boundary != nil {
+		t.Fatalf("ended requests: offset=%d boundary=%+v err=%v", offset, boundary, err)
+	}
+	for _, order := range []requestListOrder{requestListOpen, requestListMixed} {
+		if _, _, err := parseRequestPageToken(token, order); err == nil {
+			t.Fatalf("order %d accepted an offset", order)
 		}
 	}
 }

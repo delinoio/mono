@@ -35,14 +35,6 @@ type markerRetry struct {
 	done chan struct{}
 }
 
-// markerUpdate is a queued change of one read_id marker.
-type markerUpdate struct {
-	remove bool
-	at     time.Time
-	// active records that a call for the read_id is open.
-	active bool
-}
-
 // readIDDirName is the directory next to the reads directory that keeps the
 // read_id markers. clearReadRoot never touches it.
 const readIDDirName = "read-ids"
@@ -59,82 +51,31 @@ func (m *readManager) readIDMarker(readID string) string {
 	return filepath.Join(m.idDir, hex.EncodeToString(sum[:]))
 }
 
-// Marker states. The first byte of a marker file records whether a call for
-// the read_id was open when the marker was last written, and the modification
-// time records when that was. A start reads neither (see inheritReadIDMarkers).
-// The helper still writes both, because an earlier helper version on the same
-// state directory decides from them which markers it removes.
-const (
-	markerStateActive byte = 'a'
-	markerStateIdle   byte = 'i'
-)
-
-func markerStateOf(active bool) byte {
-	if active {
-		return markerStateActive
-	}
-	return markerStateIdle
-}
-
-// writeReadIDMarker creates the marker (create) or updates it: it records the
-// state (active says that a call is open) and sets the modification time to at.
-// The state is one byte written in place without a truncate, so that a crash
-// never leaves a torn state, and an update never recreates a removed marker. A
-// marker that this call created gets mode 0600 regardless of the umask. It is
-// complete only when the create, the mode change, the state write, the close
-// and the time update all succeeded: on a failure after the
-// file exists, the call removes the file it created, so that no marker outlives
-// a preparation that published nothing (a retry of the read_id would otherwise
-// fail with aborted although no snapshot was ever served). A marker that
-// predates the call is never removed. A rollback whose removal fails is
-// recorded in m.pendingMarkers, so that the marker of an unpublished
-// preparation is not forgotten. It performs file system calls: never call it
-// with m.mu held.
-func (m *readManager) writeReadIDMarker(readID string, at time.Time, create, active bool) error {
-	if m.touchMarker != nil {
-		return m.touchMarker(m.readIDMarker(readID), at, create)
-	}
+// writeReadIDMarker publishes an empty file. Only its presence matters.
+// On failure roll back only the marker this call created. Failed removals
+// stay pending until a sweep or the next preparation retries them.
+func (m *readManager) writeReadIDMarker(readID string) error {
 	path := m.readIDMarker(readID)
-	chtimes := m.chtimesMarker
-	if chtimes == nil {
-		chtimes = os.Chtimes
+	if m.createMarker != nil {
+		return m.createMarker(path)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	repair := m.repairMarker
+	if repair == nil {
+		repair = repairPrivateFile
 	}
 	closeMarker := m.closeMarker
 	if closeMarker == nil {
 		closeMarker = (*os.File).Close
 	}
-	created := false
-	var f *os.File
-	var err error
-	if create {
-		// O_EXCL tells a file that this call creates from one that predates it.
-		created = true
-		f, err = os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if errors.Is(err, fs.ErrExist) {
-			created = false
-			f, err = os.OpenFile(path, os.O_WRONLY, 0o600)
-		}
-	} else {
-		f, err = os.OpenFile(path, os.O_WRONLY, 0o600)
-	}
-	if err != nil {
-		return err
-	}
-	if created {
-		// The umask applied to the create mode. Without owner write access the
-		// helper could not reopen the marker to record the end of the call.
-		err = repairPrivateFile(f)
-	}
-	if err == nil {
-		_, err = f.WriteAt([]byte{markerStateOf(active)}, 0)
-	}
+	err = repair(f)
 	if closeErr := closeMarker(f); err == nil {
 		err = closeErr
 	}
-	if err == nil {
-		err = chtimes(path, at, at)
-	}
-	if err != nil && created {
+	if err != nil {
 		// The cleanup is a new marker call: start none after close, because a
 		// replacement helper can own the state directory and the marker of this
 		// read_id. A stale marker only makes a retry fail with aborted until the
@@ -197,8 +138,7 @@ func (m *readManager) settleMarkerRemoval(readID string) error {
 		m.mu.Unlock()
 		return errReadsClosed()
 	}
-	u, queued := m.markerQueue[readID]
-	queued = queued && u.remove
+	_, queued := m.markerQueue[readID]
 	if queued {
 		delete(m.markerQueue, readID)
 	}
@@ -222,11 +162,8 @@ func (m *readManager) settleMarkerRemoval(readID string) error {
 }
 
 // removeMarkerNow removes the marker of an expired readID in the calling
-// goroutine, without a race against the marker worker: it takes over a queued
-// update, which expiry supersedes, and waits for a call of the worker that
-// already runs, so the removal never overlaps a time refresh of the same
-// marker (on Windows an open file cannot be deleted) and no refresh runs after
-// it (only end queues one, and an expired read has no entry). The removal is
+// goroutine. It takes over a queued removal and waits for any removal
+// that the worker already started for the same ID. The removal is
 // registered in m.wg under m.mu before the wait, so that close gives it the
 // read grace like any other marker call. After close it starts no call and
 // leaves the marker, also when close came while it waited for a busy marker: a
@@ -325,7 +262,7 @@ func (m *readManager) removeExpiredMarker(readID string) bool {
 // closed: after close no marker call starts, because a replacement helper can
 // own the state directory and the marker of this read_id. One retry runs per
 // read_id at a time. A caller that finds a retry that runs waits for it and
-// then decides again, so a retry never overlaps another removal, a refresh or
+// then decides again, so a retry never overlaps another removal or
 // the publication of a marker of the same read_id: a read of the read_id
 // publishes only after its settle (see settleMarkerRemoval) found no pending
 // marker. It performs file system calls: never call it with m.mu held.
@@ -380,7 +317,7 @@ func (m *readManager) retryPendingMarker(readID string) error {
 var errMarkerRetryClosed = errors.New("read manager closed")
 
 // runMarkerRetry waits for the marker call of the worker that runs for readID,
-// so that the removal never overlaps a refresh of the same marker, and then
+// so that two removals of the same marker never overlap. It then
 // removes the marker unless close came meanwhile.
 func (m *readManager) runMarkerRetry(readID string, busy chan struct{}) error {
 	if busy != nil {
@@ -396,20 +333,13 @@ func (m *readManager) runMarkerRetry(readID string, busy chan struct{}) error {
 	return m.deleteReadIDMarker(readID)
 }
 
-// queueMarkerLocked schedules a marker update for the marker worker, so that
-// no hot path (call end, expiry) waits for marker I/O. A removal is never
-// replaced by a later time refresh. The worker is counted in m.wg, and it
-// stops when the manager closes: after close no new marker call starts, so
-// only a call that was already submitted can outlive the state directory
-// handoff (see close). The caller holds m.mu.
-func (m *readManager) queueMarkerLocked(readID string, u markerUpdate) {
+// queueMarkerRemovalLocked lets admission expire an idle read without
+// waiting for marker I/O. The caller holds m.mu.
+func (m *readManager) queueMarkerRemovalLocked(readID string) {
 	if m.closed {
 		return
 	}
-	if prev, ok := m.markerQueue[readID]; ok && prev.remove && !u.remove {
-		return
-	}
-	m.markerQueue[readID] = u
+	m.markerQueue[readID] = struct{}{}
 	if m.markerWorker {
 		return
 	}
@@ -419,7 +349,7 @@ func (m *readManager) queueMarkerLocked(readID string, u markerUpdate) {
 	go m.runMarkerWorker()
 }
 
-// runMarkerWorker applies the queued marker updates one at a time.
+// runMarkerWorker applies the queued marker removals one at a time.
 func (m *readManager) runMarkerWorker() {
 	defer m.wg.Done()
 	for {
@@ -430,25 +360,14 @@ func (m *readManager) runMarkerWorker() {
 			return
 		}
 		var id string
-		var u markerUpdate
-		for id, u = range m.markerQueue {
+		for id = range m.markerQueue {
 			break
 		}
 		delete(m.markerQueue, id)
 		busy := make(chan struct{})
 		m.markerBusy[id] = busy
 		m.mu.Unlock()
-		if u.remove {
-			// A failed removal is recorded for the sweep to retry.
-			m.removeExpiredMarker(id)
-		} else {
-			// Best effort: a stale time only makes the marker expire earlier, and a
-			// stale state only makes a restart treat the read as completed. A
-			// marker that expiry already removed is not a failure.
-			if err := m.writeReadIDMarker(id, u.at, false, u.active); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				m.logger.Warn("update read marker failed", "read_id", id, "error", sanitizedError(err))
-			}
-		}
+		m.removeExpiredMarker(id)
 		m.mu.Lock()
 		delete(m.markerBusy, id)
 		m.mu.Unlock()
@@ -461,8 +380,7 @@ func (m *readManager) runMarkerWorker() {
 // them, whatever its state and modification time say. The device agent expires
 // a read on its own elapsed time, in a periodic sweep, so it can still resume a
 // read whose marker looks old here: the guest wall clock can be ahead of the
-// agent's elapsed time, an open call leaves the marker untouched, and the update
-// for a reopened read can still be queued when a helper stops. The files are not
+// agent's elapsed time, and an open call leaves the marker untouched. The files are not
 // read, so a read fault cannot make a marker look expired. The sweep removes a
 // marker after inheritedMarkerRetention (see dueInheritedLocked). A helper that
 // restarts again starts that time again.
