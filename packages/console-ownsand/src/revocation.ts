@@ -20,8 +20,9 @@ export interface LabeledRow {
 }
 
 /**
- * Give every row a final label that no other row shares. A row whose label
- * another row shares gets its ID in parentheses after the label. The
+ * Give every row a final label that no other row or reserved label shares. A
+ * row whose label another row or reserved label shares gets its ID in
+ * parentheses after the label. The
  * generated label can again equal the label of another row, for example a
  * member named `Alex (u1)` next to two members named `Alex`, so the check
  * repeats on the final labels until no label is shared. Rows with a unique
@@ -29,15 +30,20 @@ export interface LabeledRow {
  *
  * Each repeat appends a different ID to every row of a shared label, so the
  * rows of one shared label always separate. The repeat count is bounded by
- * the row count as a guard, because every repeat moves at least one row to a
- * longer label.
+ * the number of rows and reserved labels as a guard, because every repeat
+ * moves at least one row to a longer label.
  */
 export function distinctLabels(
   rows: readonly LabeledRow[],
+  reservedLabels: readonly string[] = [],
 ): Map<string, string> {
   let labels = rows.map(({ label }) => label);
-  for (let round = 0; round <= rows.length; round += 1) {
-    const shared = repeatedLabels(labels);
+  for (
+    let round = 0;
+    round <= rows.length + reservedLabels.length;
+    round += 1
+  ) {
+    const shared = repeatedLabels([...labels, ...reservedLabels]);
     if (shared.size === 0) break;
     labels = labels.map((label, index) =>
       shared.has(label) ? `${label} (${rows[index]!.id})` : label,
