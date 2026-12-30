@@ -48,6 +48,7 @@ Wait for every operation in a replayed batch before resolving that batch's promi
 This preserves invocation order when separate branches reach their first operation after different numbers of microtasks.
 Never send a recorded operation for dispatch during replay.
 Validate the full prefix, including payloads and options, before accepting any new operation.
+For dispatch and replay, SandFlow replaces unpaired UTF-16 surrogates in operation names, group labels and payloads with `U+FFFD`.
 If the workflow changes a call, skips a recorded operation, fails or stops without progress, pause the controller for owner intervention.
 This replay contract requires deterministic code. It does not provide exactly-once effects in downstream services.
 
