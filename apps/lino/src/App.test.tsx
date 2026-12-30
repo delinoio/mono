@@ -756,6 +756,62 @@ test("a failed memory read during save keeps edits and sends no update", async (
   expect(save.disabled).toBe(false);
 });
 
+test("a failed refresh after saving does not make confirmed memory edits dirty again", async () => {
+  let memory = {
+    memoryId: "y",
+    title: "Trip",
+    userNote: "Initial note",
+    relatedIds: ["a"],
+  };
+  let failedRefreshes = 0;
+  const updates: Call["message"][] = [];
+  mount((method, message) => {
+    if (method === "GetHome") return home;
+    if (method === "ListMemories") return { memories: [memory] };
+    if (method === "GetMemory" && updates.length === 1 && !failedRefreshes) {
+      failedRefreshes++;
+      throw { code: "unavailable" };
+    }
+    if (method === "UpdateMemory") {
+      updates.push(message);
+      memory = {
+        ...memory,
+        title: message.title as string,
+        userNote: message.text as string,
+        relatedIds: (message.relatedIds as string[] | undefined) ?? [],
+      };
+    }
+    return { memory };
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Memories" }));
+  fireEvent.click(await screen.findByText("Trip"));
+  fireEvent.input(await screen.findByLabelText("Title"), {
+    target: { value: "Saved title" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Unlink" }));
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+  fireEvent.click(save);
+  await waitFor(() => expect(failedRefreshes).toBe(1));
+
+  memory = { ...memory, title: "Other device title", relatedIds: ["a", "g"] };
+  fireEvent.input(screen.getByLabelText("Your note"), {
+    target: { value: "New note" },
+  });
+  await waitFor(() => expect(save.disabled).toBe(false));
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(updates).toEqual([
+      { memoryId: "y", title: "Saved title", text: "Initial note" },
+      {
+        memoryId: "y",
+        title: "Other device title",
+        text: "New note",
+        relatedIds: ["a", "g"],
+      },
+    ]),
+  );
+});
+
 test("Refresh replaces saved settings and keeps only unsaved fields on the next save", async () => {
   let settings: Call["message"] = home.settings;
   const saves: unknown[] = [];

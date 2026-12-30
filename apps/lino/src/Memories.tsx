@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
-import { useQuery } from "@connectrpc/connect-query";
+import {
+  createConnectQueryKey,
+  useQuery,
+  useTransport,
+} from "@connectrpc/connect-query";
 import { LinoService, type Memory } from "@delino/lino-protos/v1/lino_pb";
+import { useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Card } from "delino-ui/card";
@@ -257,6 +262,8 @@ function Detail({
   const action = useAction();
   const desktop = useDesktop();
   const client = useLino();
+  const cache = useQueryClient();
+  const transport = useTransport();
   const [previous, setPrevious] = useState(memory);
   const [title, setTitle] = useState(memory.title);
   const [note, setNote] = useState(memory.userNote);
@@ -362,7 +369,7 @@ function Detail({
               const { memory: fresh } = await client.getMemory({ memoryId });
               if (!fresh)
                 throw new ConnectError("Memory not found", Code.NotFound);
-              return client.updateMemory({
+              const { memory: saved } = await client.updateMemory({
                 memoryId,
                 title: title === memory.title ? fresh.title : title,
                 text: note === memory.userNote ? fresh.userNote : note,
@@ -372,6 +379,18 @@ function Detail({
                   fresh.relatedIds,
                 ),
               });
+              if (saved) {
+                const queryKey = createConnectQueryKey({
+                  schema: LinoService.method.getMemory,
+                  input: { memoryId },
+                  transport,
+                  cardinality: "finite",
+                });
+                cache.setQueryData(
+                  queryKey,
+                  (record) => record && { ...record, memory: saved },
+                );
+              }
             });
           }}
         >
