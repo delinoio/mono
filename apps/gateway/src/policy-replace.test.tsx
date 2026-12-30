@@ -64,6 +64,7 @@ async function openForm(stored: {
   workspace: Values;
   keys?: Values;
   replacementError?: Response;
+  failedReads?: Set<string>;
 }) {
   const sent: Values[] = [];
   const reads: string[] = [];
@@ -94,6 +95,9 @@ async function openForm(stored: {
     if (action === "policy.get") {
       const key = String(input.Key ?? "");
       reads.push(key);
+      if (stored.failedReads?.has(key)) {
+        return Response.json({ code: "permission_denied" }, { status: 403 });
+      }
       const direct = key ? (stored.keys?.[key] as Values | undefined) : {};
       if (!direct) {
         return Response.json({ code: "permission_denied" }, { status: 403 });
@@ -317,7 +321,8 @@ test("a policy that cannot be read cannot be replaced", async () => {
 });
 
 test("a failed target lookup keeps the workspace draft when returning", async () => {
-  const form = await openForm({ workspace: record(), keys: {} });
+  const failedReads = new Set<string>();
+  const form = await openForm({ workspace: record(), keys: {}, failedReads });
   form.type("Budget (micro-USD)", "128900");
 
   await form.enterKey("unknown");
@@ -325,10 +330,48 @@ test("a failed target lookup keeps the workspace draft when returning", async ()
     "Access denied",
   );
 
+  failedReads.add("");
+  await form.enterKey(" ");
+  expect((await form.dialog.findByRole("alert")).textContent).toContain(
+    "Access denied",
+  );
+  expect(form.dialog.queryByLabelText("Budget (micro-USD)")).toBeNull();
+  expect(
+    (
+      form.dialog.getByRole("button", {
+        name: "Replace policy",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  expect(form.sent).toEqual([]);
+
+  failedReads.delete("");
+  await form.enterKey("unknown");
   await form.enterKey(" ");
   await waitFor(() =>
     expect(form.field("Budget (micro-USD)").value).toBe("128900"),
   );
+  expect(form.sent).toEqual([]);
+});
+
+test("an unavailable target cannot switch an invalid retained draft to JSON", async () => {
+  const form = await openForm({ workspace: record(), keys: {} });
+  const models = "Allowed models, comma-separated (optional)";
+  form.type(models, "model-a,");
+
+  await form.enterKey("unknown");
+  await form.dialog.findByRole("alert");
+  const advanced = form.dialog.getByRole("button", { name: "Advanced JSON" });
+  expect((advanced as HTMLButtonElement).disabled).toBe(true);
+  form.mode("Advanced JSON");
+
+  await form.enterKey(" ");
+  await waitFor(() => expect(form.field(models).value).toBe("model-a,"));
+  expect(
+    form.dialog
+      .getByRole("button", { name: "Guided" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
   expect(form.sent).toEqual([]);
 });
 
