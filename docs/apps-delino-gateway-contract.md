@@ -108,6 +108,8 @@ On Usage, group the breakdown by the selected **Group by** dimension. Before **A
 
 An empty Usage breakdown with an applied date bound or provider says that no usage records match the applied filters. An empty breakdown without these filters shows the first-use guidance.
 
+Each timestamp in the Usage ledger includes the year and uses the browser's local time zone.
+
 The Request log inspector and Usage records offer settlement for a specific request only when the operator has the settlement grant and the gateway reports that request as eligible for reconciliation. The form starts with that request's ID. Usage also offers **Settle a request** to operators with the grant; this form starts with an empty request ID and the gateway checks eligibility on submission.
 
 Submit Usage filters with **Apply** or Enter from a filter input. An incomplete **From** or **Until** date and time keeps the current report and shows a localized error for that field. When both bounds are present, **Until** must be later than **From**. Clearing a date field removes that bound when the filters are applied. Submitting corrected filters clears the validation error.
