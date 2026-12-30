@@ -223,6 +223,7 @@ export function AliasRouteBuilder({
     setRoutes((current) => {
       const target = index + delta;
       if (target < 0 || target >= current.length) return current;
+      pendingFocusRouteId.current = current[index].id;
       const next = [...current];
       [next[index], next[target]] = [next[target], next[index]];
       return next;
