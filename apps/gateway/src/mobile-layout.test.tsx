@@ -332,6 +332,43 @@ test("standalone mode keeps topbar and opens grouped mobile drawer at <= 900px",
   );
 });
 
+test("browser Back closes the mobile drawer before showing the restored Usage tab", async () => {
+  mockMatchMedia(true);
+  window.history.replaceState(null, "", "#!/usage");
+  render(
+    <Workspace
+      session={{ ID: "local" }}
+      onReset={rs.fn()}
+      onSignOut={rs.fn()}
+    />,
+  );
+
+  await screen.findByRole("heading", { name: "Usage" });
+  fireEvent.click(screen.getByRole("tab", { name: /Usage records/ }));
+  expect(window.location.hash).toBe("#!/usage/records");
+
+  const topbar = screen.getByRole("banner");
+  fireEvent.click(
+    within(topbar).getByRole("button", { name: "Delino Gateway console" }),
+  );
+  const drawer = screen.getByRole("dialog", { name: "Workspace" });
+  const closeButton = within(drawer).getByRole("button", { name: "Close" });
+  expect(document.activeElement).toBe(closeButton);
+
+  act(() => {
+    window.history.replaceState(window.history.state, "", "#!/usage");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+
+  expect(window.location.hash).toBe("#!/usage");
+  expect(screen.queryByRole("dialog", { name: "Workspace" })).toBeNull();
+  expect(
+    screen
+      .getByRole("tab", { name: "Breakdown" })
+      .getAttribute("aria-selected"),
+  ).toBe("true");
+});
+
 test("widening the viewport from an open embedded drawer focuses the active desktop navigation item", async () => {
   const media = mockMatchMedia(true);
   setHost(makeHost({ organizationId: "org-1" }));
