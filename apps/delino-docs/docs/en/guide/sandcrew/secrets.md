@@ -11,7 +11,7 @@ Open **Settings** → **Your vendor credentials** in the right organization. Sel
 
 Your credential takes precedence over the organization's credential for that vendor. If you delete yours, new sessions use the shared one if it is usable. Owners and SandCrew admins can set one credential per vendor in **Organization settings**. Share a credential only if you trust every member who can use it.
 
-For OpenAI Codex, an organization can share an API key. You can use an `auth.json` sign-in file in **Your vendor credentials**. If your organization previously shared an `auth.json` file, add your own Codex credential before starting a new session. Owners and SandCrew admins can delete the old file in **Organization settings** or replace it with an API key. Already-started sessions keep the file they received.
+For OpenAI Codex, an organization can share an API key. You can use an `auth.json` sign-in file in **Your vendor credentials**.
 
 SandCrew does not show saved values again. Use **Replace** to change a value. Changing a vendor credential does not revoke the one a running session received. If it leaks, revoke it with the vendor and replace it before starting a new session.
 
