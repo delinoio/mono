@@ -344,6 +344,7 @@
   "account.profile.accountId": "Account ID",
   "account.profile.copyAccountId": "Copy account ID",
   "account.profile.accountIdCopied": "Account ID copied.",
+  "account.profile.accountIdCopyFailed": "Could not copy account ID. Copy it manually.",
   "account.profile.memberSince": "Member since",
   "account.profile.save": "Save changes",
   "account.profile.saved": "Profile saved.",

@@ -208,16 +208,18 @@ export function ProfileSection() {
 
   const onCopyAccountId = async () => {
     if (!userId) return;
-    // The Clipboard API is missing outside secure contexts. Optional chaining
-    // on the write would resolve to `undefined` and report a copy that never
-    // happened, so test for the API first.
-    const clipboard = navigator.clipboard as Clipboard | undefined;
-    if (clipboard === undefined) return;
     try {
+      // Clipboard access may be absent outside secure contexts or reject in a
+      // restricted browser context, so only a resolved write counts as success.
+      const clipboard = navigator.clipboard as Clipboard | undefined;
+      if (clipboard === undefined) {
+        toast.error(t("account.profile.accountIdCopyFailed"));
+        return;
+      }
       await clipboard.writeText(userId);
       toast.success(t("account.profile.accountIdCopied"));
     } catch {
-      // Clipboard writes may be rejected in restricted contexts.
+      toast.error(t("account.profile.accountIdCopyFailed"));
     }
   };
 

@@ -326,6 +326,7 @@
   "account.profile.accountId": "账户 ID",
   "account.profile.copyAccountId": "复制账户 ID",
   "account.profile.accountIdCopied": "账户 ID 已复制。",
+  "account.profile.accountIdCopyFailed": "无法复制账户 ID，请手动复制。",
   "account.profile.memberSince": "加入时间",
   "account.profile.save": "保存更改",
   "account.profile.saved": "个人资料已保存。",

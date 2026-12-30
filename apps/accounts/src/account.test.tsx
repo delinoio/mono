@@ -203,13 +203,16 @@ describe("account management pages", () => {
       });
     }
 
-    test("shows no success toast when the Clipboard API is unavailable", async () => {
+    test("asks the user to copy manually when the Clipboard API is unavailable", async () => {
       stubClipboard(undefined);
       await clickCopy();
       expect(screen.queryByText("Account ID copied.")).toBeNull();
+      expect(
+        await screen.findByText("Could not copy account ID. Copy it manually."),
+      ).toBeTruthy();
     });
 
-    test("shows no success toast when the write is rejected", async () => {
+    test("asks the user to copy manually when the write is rejected", async () => {
       const writeText = rs.fn(async () => {
         throw new DOMException("denied", "NotAllowedError");
       });
@@ -217,6 +220,9 @@ describe("account management pages", () => {
       await clickCopy();
       expect(writeText).toHaveBeenCalledTimes(1);
       expect(screen.queryByText("Account ID copied.")).toBeNull();
+      expect(
+        await screen.findByText("Could not copy account ID. Copy it manually."),
+      ).toBeTruthy();
     });
 
     test("shows the success toast only after the write settles", async () => {

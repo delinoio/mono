@@ -326,6 +326,7 @@
   "account.profile.accountId": "계정 ID",
   "account.profile.copyAccountId": "계정 ID 복사",
   "account.profile.accountIdCopied": "계정 ID를 복사했습니다.",
+  "account.profile.accountIdCopyFailed": "계정 ID를 복사하지 못했습니다. 직접 복사해 주세요.",
   "account.profile.memberSince": "가입일",
   "account.profile.save": "변경 사항 저장",
   "account.profile.saved": "프로필을 저장했습니다.",
