@@ -71,6 +71,37 @@ function selected(count: number) {
   expect(screen.getByText(`${count} selected`)).toBeTruthy();
 }
 
+test("the catalog displays positive token prices below the usual precision", async () => {
+  await openCatalog(
+    ["a", "b"],
+    ["small", "boundary"],
+    [
+      {
+        Provider: "a",
+        ID: "small",
+        InputUSD: "0.00000000002",
+        OutputUSD: "0.00000000004",
+      },
+      {
+        Provider: "b",
+        ID: "boundary",
+        InputUSD: "0.000000000000000000000001",
+        OutputUSD: "0",
+      },
+    ],
+  );
+
+  const small = within(screen.getByRole("row", { name: /small/ }));
+  expect(small.getByRole("cell", { name: "$0.00002" })).toBeTruthy();
+  expect(small.getByRole("cell", { name: "$0.00004" })).toBeTruthy();
+
+  const boundary = within(screen.getByRole("row", { name: /boundary/ }));
+  expect(
+    boundary.getByRole("cell", { name: "$0.000000000000000001" }),
+  ).toBeTruthy();
+  expect(boundary.getByRole("cell", { name: "$0.00" })).toBeTruthy();
+});
+
 test("the header checkbox keeps and compares hidden selections", async () => {
   const compared = await openCatalog();
   fireEvent.click(box("Select m1 from a for comparison"));

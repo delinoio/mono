@@ -28,7 +28,7 @@ import {
   virtualKeyStatus,
   VirtualKeyStatus,
 } from "../virtual-key-lifecycle";
-import { usableKeyCount } from "./provider-keys";
+import { usableKeyCount, useCredentialClock } from "./provider-keys";
 import type { PageContext } from "./types";
 
 interface ReadinessSummary {
@@ -136,6 +136,7 @@ export function OverviewPage({
   const current = readiness.workspace === workspace ? readiness : noReadiness;
   const { summary } = current;
   const keyTime = useVirtualKeyClock(summary.keys);
+  const credentialTime = useCredentialClock(summary.credentials);
   const outcomes =
     current.directory === directory ? current.outcomes : noReadiness.outcomes;
   const isPending = (check: keyof ReadinessSummary) =>
@@ -251,7 +252,7 @@ export function OverviewPage({
     if (page === "Provider keys" && summary.credentials) {
       // A key that failed its last attempt, cools down or needs to reconnect
       // is not active, as on Provider keys.
-      const active = usableKeyCount(summary.credentials, Date.now());
+      const active = usableKeyCount(summary.credentials, credentialTime);
       if (active > 0)
         return {
           done: true,

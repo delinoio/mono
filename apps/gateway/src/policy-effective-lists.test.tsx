@@ -112,6 +112,16 @@ test.each([
   },
 );
 
+test("long effective model IDs stay inside the policy model value", async () => {
+  const model = `model-${"x".repeat(128)}`;
+  await openPolicies([model], null);
+
+  const badge = screen.getByText(model, { selector: ".badge" });
+  expect(badge.parentElement?.classList.contains("policy-model-list")).toBe(
+    true,
+  );
+});
+
 test.each([
   {
     name: "only a token cap",

@@ -2424,6 +2424,7 @@ strong.value {
 .inspector-panel {
   position: sticky;
   top: 76px;
+  scroll-margin-top: 76px;
 }
 
 .row-clickable {
@@ -2554,6 +2555,12 @@ strong.value {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
+}
+
+.policy-model-list .badge {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .row-end {
