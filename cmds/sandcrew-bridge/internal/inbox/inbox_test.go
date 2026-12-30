@@ -193,7 +193,7 @@ func TestReadRejectsADirectory(t *testing.T) {
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Read(Item{InputID: "entry", Path: path}); !errors.Is(err, ErrNotRegular) {
+	if _, err := Read(Item{InputID: "entry", Path: path}, nil); !errors.Is(err, ErrNotRegular) {
 		t.Fatalf("Read() = %v, want ErrNotRegular", err)
 	}
 }

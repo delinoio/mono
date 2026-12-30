@@ -27,6 +27,7 @@ func (r *Keyring) ReencryptOldKeys(ctx context.Context, d *db.DB) (int, error) {
 		{VendorCredential, "vendor_credentials", "vendor_credential_id", "organization_id::text", "coalesce(owner_user_id,'')"},
 		{SessionSecret, "session_secrets", "session_secret_id", "organization_id::text", "owner_user_id"},
 		{PushSubscription, "push_subscriptions", "push_subscription_id", "''", "user_id"},
+		{BridgeControl, "bridge_control_keys", "exec_id", "''", "''"},
 	} {
 		// Identifiers and expressions are constants from the table above.
 		query := fmt.Sprintf(`SELECT %s::text,%s,%s,key_id,ciphertext FROM %s

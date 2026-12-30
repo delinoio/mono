@@ -4,6 +4,8 @@ package sessions
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
 	"strings"
 
@@ -83,6 +85,27 @@ func (c *credential) open(keys *secrets.Keyring, org string) error {
 	return err
 }
 
+func (s *Service) bridgeControlKey(ctx context.Context, cur *Session) (ed25519.PrivateKey, error) {
+	var sealed secrets.Sealed
+	if cur.BridgeExecID == nil {
+		return nil, errors.New("missing bridge exec ID")
+	}
+	execID := *cur.BridgeExecID
+	if err := s.DB.Pool.QueryRow(ctx, "SELECT key_id,ciphertext FROM bridge_control_keys WHERE session_id=$1 AND exec_id=$2", cur.ID, execID).
+		Scan(&sealed.KeyID, &sealed.Ciphertext); err != nil {
+		return nil, err
+	}
+	seed, err := s.Keys.Open(sealed, secrets.Binding{Kind: secrets.BridgeControl, EntityID: execID})
+	if err != nil {
+		return nil, err
+	}
+	defer clear(seed)
+	if len(seed) != ed25519.SeedSize {
+		return nil, errors.New("invalid bridge approval input signing seed")
+	}
+	return ed25519.NewKeyFromSeed(seed), nil
+}
+
 // selectCredential prefers the user's credential and reports a legacy
 // organization sign-in file from metadata before opening its value.
 func (s *Service) selectCredential(ctx context.Context, org, user string, vendor pb.AgentVendor) (*credential, error) {
@@ -130,11 +153,15 @@ func bridgeExec(guest pb.GuestOs, workspace, session string, c *credential, sele
 	if guest == pb.GuestOs_GUEST_OS_WINDOWS {
 		program += ".exe"
 	}
-	env := make(map[string]string, len(selected)+2)
+	env := make(map[string]string, len(selected)+4)
 	for _, v := range selected {
 		env[v.name] = v.value
 	}
 	env[envSession] = session
+	// Reserve the exact encoded sizes for the measurements at creation and
+	// before provisioning. Starter replaces both values for the actual exec.
+	env[pb.BridgeControlKeyEnv] = base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize))
+	env[pb.BridgeStartDigestEnv] = pb.BridgeStartDigest(nil)
 	if c.kind != pb.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON {
 		env[envCredential] = string(c.value)
 	}

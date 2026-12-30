@@ -265,10 +265,31 @@ func (s *Service) Deliver(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
-		if err := sandrun.WriteFile(ctx, s.SandRun, cur.Dev(), cur.statePath("inbox", input+".json"), encoded, 0o600); err != nil {
+		name := input + ".json"
+		if cur.Runtime.AuthenticatedInputs {
+			var message pb.BridgeInput
+			if err := protojson.Unmarshal(encoded, &message); err != nil {
+				return err
+			}
+			if message.RequiresControlSignature() {
+				key, err := s.bridgeControlKey(ctx, cur)
+				if err != nil {
+					return err
+				}
+				name = input + "." + pb.BridgeControlSignature(key, encoded) + ".json"
+				clear(key)
+			}
+		}
+		if err := sandrun.WriteFile(ctx, s.SandRun, cur.Dev(), cur.statePath("inbox", name), encoded, 0o600); err != nil {
 			return err
 		}
-		if _, err := s.DB.Pool.Exec(ctx, "UPDATE pending_inputs SET written_at=now() WHERE input_id=$1", input); err != nil {
+		// Serialize with exec replacement so a write for the previous exec
+		// cannot mark the new exec's delivery complete.
+		if _, err := s.DB.Pool.Exec(ctx, `WITH active_exec AS (
+  SELECT session_id FROM sessions WHERE session_id=$2 AND bridge_exec_id IS NOT DISTINCT FROM $3::uuid FOR UPDATE
+)
+UPDATE pending_inputs SET written_at=now() FROM active_exec
+WHERE pending_inputs.session_id=active_exec.session_id AND input_id=$1`, input, id, cur.BridgeExecID); err != nil {
 			return err
 		}
 	}

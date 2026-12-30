@@ -63,6 +63,10 @@ func (b *Bridge) processInbox() {
 			switch {
 			case err == nil:
 				b.apply(input)
+			case errors.Is(err, inbox.ErrUnauthenticated):
+				b.logger.Warn("ignoring unauthenticated inbox file", "input_id", id)
+				b.remove(item)
+				continue
 			case errors.Is(err, inbox.ErrMalformed):
 				b.logger.Warn("malformed input", "input_id", id, "error", err)
 				b.reject(id, sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_MALFORMED)
@@ -118,7 +122,7 @@ func (b *Bridge) recoverablePrompt(item inbox.Item) (*sandcrewv1.BridgeInput, er
 	input, err := b.cfg.ReadInput(item)
 	switch {
 	case err == nil:
-	case errors.Is(err, inbox.ErrMalformed), errors.Is(err, os.ErrNotExist):
+	case errors.Is(err, inbox.ErrMalformed), errors.Is(err, inbox.ErrUnauthenticated), errors.Is(err, os.ErrNotExist):
 		return nil, nil
 	default:
 		return nil, err
@@ -233,7 +237,7 @@ func (b *Bridge) apply(input *sandcrewv1.BridgeInput) {
 				return
 			}
 			if b.accept(id) {
-				b.applyPermissionMode(target.PermissionMode, true)
+				b.applyPermissionMode(target.PermissionMode, id)
 			}
 		default:
 			b.reject(id, malformed)

@@ -5,6 +5,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"os"
@@ -36,7 +38,7 @@ func TestUsageErrors(t *testing.T) {
 
 func TestVersion(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := run(context.Background(), []string{"version"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "protocol 1.2") {
+	if code := run(context.Background(), []string{"version"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "protocol 1.3") {
 		t.Fatalf("version: %d %q", code, stdout.String())
 	}
 	if stderr.Len() != 0 {
@@ -264,6 +266,10 @@ func TestRunStopsAgentWhateverStderrDoes(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			start := `{"sessionId":"0190f3c4-0000-7000-8000-000000000001","vendor":"AGENT_VENDOR_CLAUDE_CODE","credentialKind":"VENDOR_CREDENTIAL_KIND_CLAUDE_OAUTH_TOKEN"}`
+			public, _, err := ed25519.GenerateKey(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if err := os.WriteFile(filepath.Join(dir, bridge.StartFileName), []byte(start), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -281,7 +287,11 @@ func TestRunStopsAgentWhateverStderrDoes(t *testing.T) {
 			done := make(chan bridge.ExitCode, 1)
 			go func() {
 				done <- run(ctx, []string{"run", "--state-dir", dir}, io.Discard, stderr, func(config *bridge.Config) {
-					config.Environ = []string{"SANDCREW_VENDOR_CREDENTIAL=test-credential"}
+					config.Environ = []string{
+						"SANDCREW_VENDOR_CREDENTIAL=test-credential",
+						sandcrewv1.BridgeControlKeyEnv + "=" + base64.RawURLEncoding.EncodeToString(public),
+						sandcrewv1.BridgeStartDigestEnv + "=" + sandcrewv1.BridgeStartDigest([]byte(start)),
+					}
 					config.Install = func(context.Context, sandcrewv1.AgentVendor) (install.Result, error) {
 						return install.Result{}, nil
 					}

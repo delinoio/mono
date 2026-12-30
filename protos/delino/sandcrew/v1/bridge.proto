@@ -374,6 +374,8 @@ message ModeChanged {
   string current_mode_id = 1;
   repeated SessionMode available_modes = 2;
   PermissionMode permission_mode = 3;
+  // Set only when the bridge applied the accepted permission-mode input.
+  string permission_input_id = 4;
 }
 
 message SessionMode {

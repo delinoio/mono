@@ -19,6 +19,7 @@ const (
 	VendorCredential Kind = "vendor_credential"
 	SessionSecret    Kind = "session_secret"
 	PushSubscription Kind = "push_subscription"
+	BridgeControl    Kind = "bridge_control"
 )
 
 // Binding fields are Postgres text or UUIDs, which cannot contain NUL.

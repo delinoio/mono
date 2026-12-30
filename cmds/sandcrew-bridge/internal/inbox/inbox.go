@@ -6,6 +6,7 @@
 package inbox
 
 import (
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io"
@@ -43,14 +44,17 @@ const fileSuffix = ".json"
 // ErrMalformed marks content that was read and failed validation.
 var ErrMalformed = errors.New("malformed inbox file")
 
+// ErrUnauthenticated marks a control input without a valid signature.
+var ErrUnauthenticated = errors.New("unauthenticated inbox file")
+
 // ErrNotRegular marks an entry that was not a regular file when it was opened.
 var ErrNotRegular = errors.New("inbox entry is not a regular file")
 
 // Item is one inbox file.
 type Item struct {
-	// InputID is the file name without ".json".
-	InputID string
-	Path    string
+	InputID   string
+	Path      string
+	Signature string
 }
 
 // Inbox is the inbox directory.
@@ -189,7 +193,7 @@ func (i *Inbox) Ensure() error {
 
 // List returns the inbox files in input_id order (UUID v7 time order).
 // Entries that are not regular files and files whose names are not
-// `<uuid v7>.json` are ignored.
+// `<uuid v7>.json` or `<uuid v7>.<signature>.json` are ignored.
 func (i *Inbox) List() ([]Item, error) {
 	entries, err := os.ReadDir(i.dir)
 	if err != nil {
@@ -201,14 +205,17 @@ func (i *Inbox) List() ([]Item, error) {
 		if !entry.Type().IsRegular() || !strings.HasSuffix(name, fileSuffix) {
 			continue
 		}
-		id := strings.TrimSuffix(name, fileSuffix)
+		id, signature, signed := strings.Cut(strings.TrimSuffix(name, fileSuffix), ".")
+		if signed && signature == "" {
+			continue
+		}
 		parsed, err := uuidv7.Parse(id)
 		// The canonical text form keeps the lexical order equal to the
 		// time order.
 		if err != nil || parsed.String() != id {
 			continue
 		}
-		items = append(items, Item{InputID: id, Path: filepath.Join(i.dir, name)})
+		items = append(items, Item{InputID: id, Path: filepath.Join(i.dir, name), Signature: signature})
 	}
 	slices.SortFunc(items, func(a, b Item) int { return strings.Compare(a.InputID, b.InputID) })
 	return items, nil
@@ -221,7 +228,7 @@ func (i *Inbox) Item(inputID string) Item {
 
 // Read parses the file of item. Validation errors wrap ErrMalformed. An entry
 // that is not a regular file returns ErrNotRegular without a read.
-func Read(item Item) (*sandcrewv1.BridgeInput, error) {
+func Read(item Item, key ed25519.PublicKey) (*sandcrewv1.BridgeInput, error) {
 	f, err := openEntry(item.Path)
 	if err != nil {
 		return nil, err
@@ -239,6 +246,9 @@ func Read(item Item) (*sandcrewv1.BridgeInput, error) {
 	if err != nil {
 		return nil, err
 	}
+	if item.Signature != "" && (len(data) > MaxFileSize || !sandcrewv1.VerifyBridgeControlSignature(key, data, item.Signature)) {
+		return nil, ErrUnauthenticated
+	}
 	if len(data) > MaxFileSize {
 		return nil, fmt.Errorf("%w: file is larger than %d bytes", ErrMalformed, MaxFileSize)
 	}
@@ -248,6 +258,9 @@ func Read(item Item) (*sandcrewv1.BridgeInput, error) {
 	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(data, &input); err != nil {
 		// The parser error can contain text from the file.
 		return nil, fmt.Errorf("%w: invalid protobuf JSON", ErrMalformed)
+	}
+	if input.RequiresControlSignature() && item.Signature == "" {
+		return nil, ErrUnauthenticated
 	}
 	if input.GetInputId() != item.InputID {
 		return nil, fmt.Errorf("%w: input_id differs from the file name", ErrMalformed)

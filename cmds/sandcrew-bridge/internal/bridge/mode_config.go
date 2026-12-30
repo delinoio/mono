@@ -63,7 +63,7 @@ func (b *Bridge) setAgentMode(id string, emitMode bool) error {
 		if b.modeUpdateSequence == lastModeUpdate {
 			b.currentModeID = id
 			if emitMode {
-				b.emitModeChangedLocked()
+				b.emitModeChangedLocked("")
 			}
 		}
 		return nil
@@ -106,7 +106,7 @@ func (b *Bridge) requireReadOnly() error {
 		return errors.New("the agent did not enter the read-only mode")
 	}
 	b.readOnlyReady = true
-	b.emitModeChangedLocked()
+	b.emitModeChangedLocked("")
 	return nil
 }
 
@@ -128,8 +128,9 @@ func (b *Bridge) requireReadOnly() error {
 //
 // It reports a stop or a lost adapter, before it changes or publishes the
 // permission mode, when the vendor mode call ended that way (see
-// optionOutcome). keepOnReject is false only for the start configuration.
-func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnReject bool) optionOutcome {
+// optionOutcome). inputID is empty for the start configuration.
+func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, inputID string) optionOutcome {
+	atStart := inputID == ""
 	target := b.spec.AskModeID
 	if mode == sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE {
 		target = b.spec.AutoApproveModeID
@@ -137,10 +138,10 @@ func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnRejec
 	b.mu.Lock()
 	offered := target != "" && b.modeOfferedLocked(target)
 	switchMode := offered && b.currentModeID != target
-	if switchMode && !keepOnReject {
+	if switchMode && atStart {
 		// Publish the advertised mode, from a dedicated session mode or from
 		// the configuration option projection, before the startup switch.
-		b.emitModeChangedLocked()
+		b.emitModeChangedLocked("")
 	}
 	if switchMode && mode == sandcrewv1.PermissionMode_PERMISSION_MODE_ASK {
 		b.askPending = true
@@ -157,10 +158,10 @@ func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnRejec
 	}
 	if switchMode {
 		if err := b.setAgentMode(target, false); err != nil {
-			if outcome := b.optionChangeError(err, fmt.Sprintf("the agent rejected mode %q: %s", target, rpcSummary(err)), !keepOnReject); outcome != optionContinue {
+			if outcome := b.optionChangeError(err, fmt.Sprintf("the agent rejected mode %q: %s", target, rpcSummary(err)), atStart); outcome != optionContinue {
 				return outcome
 			}
-			if keepOnReject {
+			if !atStart {
 				return optionContinue
 			}
 		}
@@ -180,7 +181,7 @@ func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnRejec
 			}
 		}
 	}
-	b.emitModeChangedLocked()
+	b.emitModeChangedLocked(inputID)
 	return optionContinue
 }
 
@@ -288,7 +289,7 @@ func (b *Bridge) replaceConfigOptionsLocked(options []normalize.ConfigOption, se
 			previousModeID := b.currentModeID
 			b.replayPendingModeObservationsLocked()
 			if b.currentModeID != previousModeID && emitMode {
-				b.emitModeChangedLocked()
+				b.emitModeChangedLocked("")
 			}
 		}
 		return
@@ -327,7 +328,7 @@ func (b *Bridge) replaceConfigOptionsLocked(options []normalize.ConfigOption, se
 	}
 	b.emitConfigOptionsLocked()
 	if b.currentModeID != previousModeID && emitMode {
-		b.emitModeChangedLocked()
+		b.emitModeChangedLocked("")
 	}
 }
 

@@ -201,7 +201,7 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 			return failAgent(err.Error())
 		}
 	} else {
-		outcomes = append(outcomes, func() optionOutcome { return b.applyPermissionMode(permissionMode, false) })
+		outcomes = append(outcomes, func() optionOutcome { return b.applyPermissionMode(permissionMode, "") })
 	}
 	if modeID := b.start.GetModeId(); modeID != "" {
 		outcomes = append(outcomes, func() optionOutcome { return b.applyModeID(modeID, true) })
@@ -247,6 +247,12 @@ func (b *Bridge) readStart() (*sandcrewv1.BridgeStartConfig, error) {
 	data, err := os.ReadFile(filepath.Join(b.cfg.StateDir, StartFileName))
 	if err != nil {
 		return &sandcrewv1.BridgeStartConfig{}, fmt.Errorf("%s cannot be read", StartFileName)
+	}
+	if sandcrewv1.BridgeStartDigest(data) != envValue(b.cfg.Environ, sandcrewv1.BridgeStartDigestEnv, b.cfg.GuestOS) {
+		return &sandcrewv1.BridgeStartConfig{}, fmt.Errorf("%s does not match the start configuration from the control plane", StartFileName)
+	}
+	if b.cfg.controlKey == nil {
+		return &sandcrewv1.BridgeStartConfig{}, errors.New("the control plane did not provide a valid approval input key")
 	}
 	var start sandcrewv1.BridgeStartConfig
 	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(data, &start); err != nil {
