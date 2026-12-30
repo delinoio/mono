@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"log/slog"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -208,6 +209,10 @@ type Delivery struct {
 // resends identical data under the original ID. Only one status per destination
 // waits for acknowledgement, keeping an outage from queuing unused heartbeats.
 func (s *State) seal(now time.Time, webhook bool) {
+	if !webhook {
+		// Drop deliveries for the disabled destination before counting held items.
+		maps.DeleteFunc(s.Outbox, func(_ string, d Delivery) bool { return d.Webhook })
+	}
 	if s.Outbox == nil {
 		s.Outbox = make(map[string]Delivery)
 	}
