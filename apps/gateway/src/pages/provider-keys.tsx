@@ -394,6 +394,7 @@ export function ProviderKeysPage({
                                 onClick={() =>
                                   open({
                                     action: "credential.set",
+                                    rotationAccount: String(safe.Account ?? ""),
                                     initial: {
                                       Provider: provider,
                                       Name: name,

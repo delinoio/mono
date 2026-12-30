@@ -983,7 +983,43 @@ test("provider keys accept a secret and no reference", async () => {
   );
   expect(screen.queryByRole("button", { name: "Secret reference" })).toBeNull();
   expect(screen.getByLabelText("New secret")).toBeTruthy();
+  const account = screen.getByLabelText<HTMLInputElement>(
+    "Upstream account (optional)",
+  );
+  expect(account.readOnly).toBe(false);
 });
+
+test.each([
+  { binding: "assigned", fields: { Account: "test-team" }, value: "test-team" },
+  { binding: "unassigned", fields: {}, value: "" },
+])(
+  "rotation keeps the $binding upstream account",
+  async ({ fields, value }) => {
+    results["credential.list"] = [
+      { Provider: "openai", Name: "shared", ...fields },
+    ];
+    open("#!/provider-keys");
+    fireEvent.click(await screen.findByRole("button", { name: "Rotate" }));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.click(dialog.getByText(/^Optional account, quota group/));
+    const account =
+      dialog.getByLabelText<HTMLInputElement>(/^Upstream account/);
+    expect(account.value).toBe(value);
+    expect(account.readOnly).toBe(true);
+
+    fireEvent.change(dialog.getByLabelText("New secret"), {
+      target: { value: "new-key" },
+    });
+    fireEvent.submit(account.closest("form")!);
+    await waitFor(() =>
+      expect(
+        calls
+          .filter(({ action }) => action === "credential.set")
+          .map(({ input }) => input),
+      ).toEqual([{ Provider: "openai", Name: "shared", Secret: "new-key" }]),
+    );
+  },
+);
 
 test("provider keys include additional endpoints in search and provider counts", async () => {
   results["credential.list"] = [

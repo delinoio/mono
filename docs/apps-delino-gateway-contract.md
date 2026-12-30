@@ -58,7 +58,7 @@ On Provider keys, a key with a future `Block.Until` shows `Cooldown` and the rea
 
 Read import counts from `Routes` and `Warnings`, revision times from `AppliedAt`, and retirement facts directly from each model row. Usage breakdowns use `Groups` and usage records link to requests by `ID`.
 
-Provider keys offers **Rotate** to key managers for shared keys and accounts that they own. A key manager can still inspect and revoke another person's key.
+Provider keys offers **Rotate** to key managers for shared keys and accounts that they own. A key manager can still inspect and revoke another person's key. In **Rotate**, show the current upstream account as read-only. Show `None` when the key has no account. Omit the account from the rotation request so the existing binding stays in place. The form for a new key accepts an optional upstream account.
 
 On Accounts, show the pools and accounts of `account.usage`:
 

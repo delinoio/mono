@@ -64,6 +64,8 @@ export type DialogView =
       initial?: Record<string, string>;
       choices?: Record<string, Choice[]>;
       locked?: string[];
+      /** An empty string means the key being rotated has no account. */
+      rotationAccount?: string;
       // Called with the submitted input after the request succeeds, for page
       // state that a workspace refresh does not load again.
       onSuccess?: (params: Values) => void;
@@ -214,12 +216,14 @@ function Input({
 /** `initial.OwnAccount` asks for the confirmation of a person's own account. */
 function CredentialForm({
   initial,
+  rotationAccount,
   pending,
   statusFeedback,
   onCancel,
   onSubmitParams,
 }: {
   initial?: Record<string, string>;
+  rotationAccount?: string;
   pending: boolean;
   statusFeedback: React.ReactNode;
   onCancel: () => void;
@@ -312,10 +316,21 @@ function CredentialForm({
         <summary>{t("credentialForm.optionalAccountQuotaGroupAnd")}</summary>
         <div className="section-stack">
           <div className="form-grid-2">
-            <Input
-              field={["Account?", "field.upstreamAccount"]}
-              initial={initial?.["Account?"]}
-            />
+            {rotationAccount === undefined ? (
+              <Input
+                field={["Account?", "field.upstreamAccount"]}
+                initial={initial?.["Account?"]}
+              />
+            ) : (
+              <label>
+                <span>{t("field.upstreamAccount")}</span>
+                <input
+                  value={rotationAccount}
+                  placeholder={t("config.none")}
+                  readOnly
+                />
+              </label>
+            )}
             <Input
               field={["QuotaGroup?", "field.sharedQuotaGroup"]}
               initial={initial?.["QuotaGroup?"]}
@@ -775,6 +790,7 @@ export function OperationDialog({
           ) : view.action === "credential.set" ? (
             <CredentialForm
               initial={view.initial}
+              rotationAccount={view.rotationAccount}
               pending={pending}
               statusFeedback={statusFeedback}
               onCancel={() => dialog.current?.close()}
