@@ -1704,8 +1704,8 @@ func TestImportReportsExtractedFileSyncError(t *testing.T) {
 			if flushed == nil {
 				t.Fatal("import did not flush the extracted file")
 			}
-			if _, err := flushed.Stat(); !errors.Is(err, os.ErrClosed) {
-				t.Errorf("flush descriptor remained open: %v", err)
+			if err := flushed.Close(); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("close after failed flush = %v, want an already closed file", err)
 			}
 			for _, path := range []string{content, content + ".importing"} {
 				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
