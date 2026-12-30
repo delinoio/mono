@@ -844,7 +844,7 @@ describe("billing confirmations after a role refresh", () => {
       launch: "Cancel subscription",
       rpc: "CancelSubscription",
     },
-    { tab: "Members", launch: "Remove", rpc: "RemoveMember" },
+    { tab: "Members", launch: /^Remove /, rpc: "RemoveMember" },
   ])(
     "dismisses $rpc on demotion and requires a new opening after restoration",
     async ({ tab, launch, rpc }) => {
@@ -876,7 +876,7 @@ describe("billing confirmations after a role refresh", () => {
     const { api } = await renderAccount(OWNER);
     await openTab("Members");
     await click(
-      (await screen.findAllByRole("button", { name: "Make owner" })).at(-1)!,
+      (await screen.findAllByRole("button", { name: /^Make owner / })).at(-1)!,
     );
     await screen.findByRole("alertdialog", {
       name: "Make Vera Viewer the owner?",
@@ -887,21 +887,21 @@ describe("billing confirmations after a role refresh", () => {
 
     expect(screen.getByText("Your role: Admin")).toBeTruthy();
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Make owner" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Make owner / })).toBeNull();
     expect(calls(api, "TransferOwnership")).toEqual([]);
 
     setMemberRole(api, ADMIN, BillingAccountRole.ADMIN);
     await changeRoleAndRefetch(api, OWNER, BillingAccountRole.OWNER);
-    expect(screen.getAllByRole("button", { name: "Make owner" })).toHaveLength(
-      2,
-    );
+    expect(
+      screen.getAllByRole("button", { name: /^Make owner / }),
+    ).toHaveLength(2);
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   test("dismisses removal when the selected member becomes the owner", async () => {
     const { api } = await renderAccount(ADMIN);
     await openTab("Members");
-    await click(await screen.findByRole("button", { name: "Remove" }));
+    await click(await screen.findByRole("button", { name: /^Remove / }));
     await screen.findByRole("alertdialog", { name: "Remove Vera Viewer?" });
 
     setMemberRole(api, OWNER, BillingAccountRole.ADMIN);
@@ -2201,10 +2201,10 @@ describe("members", () => {
     expect(rows[1]!.textContent).toContain("Olivia Owner");
     expect(within(rows[1]!).queryByRole("button")).toBeNull();
     expect(
-      within(rows[0]!).getByRole("button", { name: "Make owner" }),
+      within(rows[0]!).getByRole("button", { name: "Make owner Adam Admin" }),
     ).toBeTruthy();
     expect(
-      within(rows[2]!).getByRole("button", { name: "Remove" }),
+      within(rows[2]!).getByRole("button", { name: "Remove Vera Viewer" }),
     ).toBeTruthy();
     expect(
       screen.getByRole("combobox", { name: "Role of Vera Viewer" }),
@@ -2218,7 +2218,7 @@ describe("members", () => {
     await renderAccount(ADMIN);
     await openTab("Members");
     await screen.findByRole("list", { name: "Members" });
-    expect(screen.queryByRole("button", { name: "Make owner" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Make owner / })).toBeNull();
     expect(
       screen.getByRole("button", { name: "Leave billing account" }),
     ).toBeTruthy();
@@ -2349,7 +2349,7 @@ describe("members", () => {
     const list = await screen.findByRole("list", { name: "Members" });
     const listed = () => calls(api, "ListMembers").length;
     let before = listed();
-    await click(within(list).getAllByRole("button", { name: "Remove" })[1]!);
+    await click(within(list).getAllByRole("button", { name: /^Remove / })[1]!);
     let dialog = await screen.findByRole("alertdialog");
     await click(within(dialog).getByRole("button", { name: "Remove member" }));
     await settle(60);
@@ -2364,7 +2364,7 @@ describe("members", () => {
       ),
     ).toBeNull();
     before = listed();
-    await click(screen.getByRole("button", { name: "Make owner" }));
+    await click(screen.getByRole("button", { name: /^Make owner / }));
     dialog = await screen.findByRole("alertdialog");
     await click(
       within(dialog).getByRole("button", { name: "Transfer ownership" }),
@@ -3514,14 +3514,14 @@ describe("paged lists", () => {
         ]);
         const last = listItems(list)[200]!;
         expect(
-          within(last).getByRole("button", { name: "Make owner" }),
+          within(last).getByRole("button", { name: /^Make owner / }),
         ).toBeTruthy();
         expect(
           within(last).getByRole("combobox", {
             name: `Role of Member ${numbered(198)}`,
           }),
         ).toBeTruthy();
-        await click(within(last).getByRole("button", { name: "Remove" }));
+        await click(within(last).getByRole("button", { name: /^Remove / }));
         const dialog = await screen.findByRole("alertdialog");
         await click(
           within(dialog).getByRole("button", { name: "Remove member" }),

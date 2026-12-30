@@ -12,7 +12,11 @@ import {
   type OrganizationMember,
 } from "@delino/accounts-protos/v1/organization_pb";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   AlertDialog,
   AlertDialogActions,
@@ -35,7 +39,7 @@ import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { access, organizationPath, products } from "./catalog.ts";
-import { useChange } from "./changes.ts";
+import { useDirectoryMutation } from "./changes.ts";
 import { useI18n, useLatestTranslate } from "./i18n.ts";
 import {
   ACCOUNTS_BILLING_URL,
@@ -59,6 +63,13 @@ type PendingConfirmation =
   | { kind: ConfirmKind.Remove; member: OrganizationMember }
   | { kind: ConfirmKind.Leave; member: OrganizationMember }
   | { kind: ConfirmKind.Delete };
+
+type SettingsChange = (() => Promise<unknown>) | { revokeInvitationId: string };
+
+function revokeInvitationId(variables: unknown) {
+  const action = variables as SettingsChange | undefined;
+  return typeof action === "object" ? action.revokeInvitationId : undefined;
+}
 
 // Whether the action that a pending confirmation offers is still available
 // from the current roster and the viewer's current membership. The roster and
@@ -94,11 +105,15 @@ enum ClipboardStatus {
 
 function InvitationLink({
   invitation,
-  revokingDisabled,
+  isRevoking,
+  isRevocationPending,
+  revokeDisabled,
   onRevoke,
 }: {
   invitation: OrganizationInvitation;
-  revokingDisabled: boolean;
+  isRevoking: boolean;
+  isRevocationPending: () => boolean;
+  revokeDisabled: boolean;
   onRevoke: () => void;
 }) {
   const { t, lang } = useI18n();
@@ -117,14 +132,17 @@ function InvitationLink({
   }, [clipboardStatus]);
 
   async function copy() {
+    if (isRevocationPending()) return;
     try {
       await navigator.clipboard.writeText(url);
-      // The row can disappear if the invitation is replaced or revoked.
-      if (!link.current) return;
+      // The invitation can start revoking or disappear while the copy completes.
+      if (!link.current || isRevocationPending()) return;
       setClipboardStatus(ClipboardStatus.Copied);
       toast({ title: t("inviteLinkCopied") });
     } catch {
-      if (link.current) setClipboardStatus(ClipboardStatus.Failed);
+      if (link.current && !isRevocationPending()) {
+        setClipboardStatus(ClipboardStatus.Failed);
+      }
     }
   }
 
@@ -142,31 +160,38 @@ function InvitationLink({
         <input
           ref={link}
           readOnly
+          disabled={isRevoking}
           aria-label={t("inviteLink")}
           className="dui-text-field-input console-invite-url-input"
-          value={url}
+          value={isRevoking ? "" : url}
           onFocus={(event) => event.currentTarget.select()}
+          onCopy={(event) => {
+            if (isRevocationPending()) event.preventDefault();
+          }}
         />
         <Button
           variant={ButtonVariant.Secondary}
           size={ButtonSize.Small}
           className="console-copy-button"
+          disabled={isRevoking}
           onClick={() => void copy()}
         >
-          {clipboardStatus === ClipboardStatus.Copied
+          {!isRevoking && clipboardStatus === ClipboardStatus.Copied
             ? t("copied")
             : t("copyLink")}
         </Button>
         <Button
           variant={ButtonVariant.Secondary}
           size={ButtonSize.Small}
-          disabled={revokingDisabled}
-          onClick={onRevoke}
+          disabled={revokeDisabled || isRevoking}
+          onClick={() => {
+            if (!isRevocationPending()) onRevoke();
+          }}
         >
           {t("revoke")}
         </Button>
       </div>
-      {clipboardStatus === ClipboardStatus.Failed ? (
+      {!isRevoking && clipboardStatus === ClipboardStatus.Failed ? (
         <Banner variant={BannerVariant.Danger} role="alert">
           {t("copyLinkFailed")}
         </Banner>
@@ -257,7 +282,6 @@ export function Settings({
     ],
     [membership?.membershipId, membership?.userId, organizationId],
   );
-  const change = useChange();
   const cache = useQueryClient();
 
   const needsRoster = page === "members" || isPermissions;
@@ -292,6 +316,7 @@ export function Settings({
   const membersAccessMarker = useQuery({
     queryKey: membersAccessLostKey,
     enabled: false,
+    gcTime: Infinity,
     initialData: false,
     queryFn: () => false,
   });
@@ -316,6 +341,47 @@ export function Settings({
     "invitations",
     needsInvitations ? membership?.membershipId : null,
   ];
+  const settingsMutationKey = [
+    "organization-settings",
+    membership?.userId,
+    organizationId,
+    membership?.membershipId,
+  ];
+  const change = useDirectoryMutation(async (action: SettingsChange) => {
+    if (typeof action === "function") return action();
+
+    const invitationId = action.revokeInvitationId;
+    try {
+      await api.revokeOrganizationInvitation({ organizationId, invitationId });
+      toast({ title: t("inviteRevoked") });
+    } catch (error) {
+      if (ConnectError.from(error).code !== Code.NotFound) throw error;
+    }
+    await cache.cancelQueries({ queryKey: invitationsKey });
+    cache.setQueryData<OrganizationInvitation[]>(invitationsKey, (previous) =>
+      previous?.filter((item) => item.invitationId !== invitationId),
+    );
+  }, settingsMutationKey);
+  const pendingSettingsChanges = {
+    mutationKey: settingsMutationKey,
+    exact: true,
+    status: "pending",
+  } as const;
+  // A directory refresh error can unmount Settings while its request continues.
+  const revokingInvitationIds = useMutationState({
+    filters: pendingSettingsChanges,
+    select: ({ state }) => revokeInvitationId(state.variables),
+  });
+  // A second input event can arrive before the cache subscription rerenders.
+  function isRevocationPending(invitationId: string) {
+    return (
+      cache.isMutating({
+        ...pendingSettingsChanges,
+        predicate: ({ state }) =>
+          revokeInvitationId(state.variables) === invitationId,
+      }) > 0
+    );
+  }
   const invitations = useQuery({
     queryKey: invitationsKey,
     gcTime: 0,
@@ -343,7 +409,19 @@ export function Settings({
     memberErrorCode === Code.PermissionDenied ||
     memberErrorCode === Code.NotFound ||
     memberErrorCode === Code.FailedPrecondition;
-  const membersAccessLost = membersAccessDenied || membersAccessMarker.data;
+  const currentMember = members.data?.find(
+    (member) => member.userId === membership?.userId,
+  );
+  const membersMembershipConfirmed = Boolean(
+    membership &&
+    currentMember &&
+    currentMember.membershipId === membership.membershipId &&
+    currentMember.role === membership.role,
+  );
+  const membersAccessLost =
+    membersAccessDenied ||
+    membersAccessMarker.data ||
+    (members.isSuccess && !membersMembershipConfirmed);
   const invitationAccessLost =
     invitationErrorCode === Code.Unauthenticated ||
     invitationErrorCode === Code.PermissionDenied ||
@@ -352,12 +430,17 @@ export function Settings({
   useEffect(() => {
     if (membersAccessDenied && !membersAccessMarker.data) {
       cache.setQueryData(membersAccessLostKey, true);
-    } else if (members.isSuccess && membersAccessMarker.data) {
+    } else if (
+      members.isSuccess &&
+      membersMembershipConfirmed &&
+      membersAccessMarker.data
+    ) {
       cache.setQueryData(membersAccessLostKey, false);
     }
   }, [
     cache,
     members.isSuccess,
+    membersMembershipConfirmed,
     membersAccessDenied,
     membersAccessMarker.data,
     membersAccessLostKey,
@@ -1035,29 +1118,15 @@ export function Settings({
               <InvitationLink
                 key={invitation.invitationId}
                 invitation={invitation}
-                revokingDisabled={change.isPending}
+                isRevoking={revokingInvitationIds.includes(
+                  invitation.invitationId,
+                )}
+                isRevocationPending={() =>
+                  isRevocationPending(invitation.invitationId)
+                }
+                revokeDisabled={change.isPending}
                 onRevoke={() =>
-                  change.mutate(async () => {
-                    const { invitationId } = invitation;
-                    try {
-                      await api.revokeOrganizationInvitation({
-                        organizationId,
-                        invitationId,
-                      });
-                      toast({ title: t("inviteRevoked") });
-                    } catch (error) {
-                      if (ConnectError.from(error).code !== Code.NotFound)
-                        throw error;
-                    }
-                    await cache.cancelQueries({ queryKey: invitationsKey });
-                    cache.setQueryData<OrganizationInvitation[]>(
-                      invitationsKey,
-                      (previous) =>
-                        previous?.filter(
-                          (item) => item.invitationId !== invitationId,
-                        ),
-                    );
-                  })
+                  change.mutate({ revokeInvitationId: invitation.invitationId })
                 }
               />
             ))}

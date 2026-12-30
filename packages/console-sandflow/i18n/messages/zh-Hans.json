@@ -4,6 +4,7 @@
   "newWorkflow": "新建工作流",
   "name": "工作流名称",
   "nameRequired": "请输入工作流名称。",
+  "sourceRequired": "请输入目标或 TypeScript 源代码。",
   "nameTooLong": "名称超过 200 个 UTF-8 字节。请缩短后重新保存。",
   "eventNameTooLong": "事件名称超过 200 个 UTF-8 字节。请缩短后重新保存。",
   "saveUncertain": "保存结果未知，因此该工作流可能已经创建。请在再次保存前查看工作流列表。",

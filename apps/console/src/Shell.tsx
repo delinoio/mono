@@ -475,12 +475,14 @@ export function MoreHorizontalIcon() {
 
 export function LanguageSelect({
   showLabel = false,
+  failedLanguage,
+  onLanguageChange,
 }: {
   showLabel?: boolean;
-} = {}) {
-  const { t, lang, locales, pendingLanguage, setLanguage } = useI18n();
-  const [failedLanguage, setFailedLanguage] = useState<string | null>(null);
-  const latestSelection = useRef(0);
+  failedLanguage: string | null;
+  onLanguageChange: (language: string) => void;
+}) {
+  const { t, lang, locales, pendingLanguage } = useI18n();
   const failedLabel =
     locales.find((locale) => locale.lang === failedLanguage)?.label ??
     failedLanguage;
@@ -502,12 +504,7 @@ export function LanguageSelect({
         }
         value={pendingLanguage ?? lang}
         onValueChange={(next) => {
-          if (next === null) return;
-          const selection = ++latestSelection.current;
-          setFailedLanguage(null);
-          void setLanguage(next).catch(() => {
-            if (selection === latestSelection.current) setFailedLanguage(next);
-          });
+          if (next !== null) onLanguageChange(next);
         }}
       >
         {locales.map((locale) => (
@@ -564,9 +561,19 @@ export function ConsoleTopBar({
   minimal = false,
   languageInTopBar = false,
 }: ConsoleTopBarProps) {
-  const { t } = useI18n();
+  const { t, setLanguage } = useI18n();
   const isCompact = useMediaQuery("(max-width: 900px)");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [failedLanguage, setFailedLanguage] = useState<string | null>(null);
+  const latestLanguageSelection = useRef(0);
+  const selectLanguage = (language: string) => {
+    const selection = ++latestLanguageSelection.current;
+    setFailedLanguage(null);
+    void setLanguage(language).catch(() => {
+      if (selection === latestLanguageSelection.current)
+        setFailedLanguage(language);
+    });
+  };
   useEffect(() => {
     if (!isCompact) {
       setAccountMenuOpen(false);
@@ -868,7 +875,12 @@ export function ConsoleTopBar({
           <div className="console-topbar-right">
             {isCompact && showAccountActions ? (
               <>
-                {languageInTopBar ? <LanguageSelect /> : null}
+                {languageInTopBar ? (
+                  <LanguageSelect
+                    failedLanguage={failedLanguage}
+                    onLanguageChange={selectLanguage}
+                  />
+                ) : null}
                 <Button
                   type="button"
                   variant={ButtonVariant.Secondary}
@@ -883,7 +895,10 @@ export function ConsoleTopBar({
               </>
             ) : (
               <>
-                <LanguageSelect />
+                <LanguageSelect
+                  failedLanguage={failedLanguage}
+                  onLanguageChange={selectLanguage}
+                />
                 {showAccountActions ? (
                   <>
                     <a href={ACCOUNTS_ORIGIN} className="console-accounts-link">
@@ -923,7 +938,13 @@ export function ConsoleTopBar({
               </DrawerClose>
             </div>
             <div className="console-account-drawer-body">
-              {languageInTopBar ? null : <LanguageSelect showLabel />}
+              {languageInTopBar ? null : (
+                <LanguageSelect
+                  showLabel
+                  failedLanguage={failedLanguage}
+                  onLanguageChange={selectLanguage}
+                />
+              )}
               <a
                 href={ACCOUNTS_ORIGIN}
                 className="dui-button console-account-drawer-link"

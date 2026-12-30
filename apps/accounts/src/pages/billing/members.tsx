@@ -169,7 +169,6 @@ export function MembersSection() {
             <ul className="list" role="list" aria-label={t("members.title")}>
               {members.items.map((m, index) => {
                 const self = hasCallerId && m.userId === userId;
-                const collision = hasNameCollision(m);
                 const nameId = `${rowPrefix}-${index}-name`;
                 const transferId = `${rowPrefix}-${index}-transfer`;
                 const removeId = `${rowPrefix}-${index}-remove`;
@@ -247,9 +246,7 @@ export function MembersSection() {
                             variant={ButtonVariant.Secondary}
                             size={ButtonSize.Small}
                             id={transferId}
-                            aria-labelledby={
-                              collision ? `${transferId} ${nameId}` : undefined
-                            }
+                            aria-labelledby={`${transferId} ${nameId}`}
                             onClick={() => setTransferringId(m.userId)}
                           >
                             {t("members.makeOwner")}
@@ -259,9 +256,7 @@ export function MembersSection() {
                           variant={ButtonVariant.Danger}
                           size={ButtonSize.Small}
                           id={removeId}
-                          aria-labelledby={
-                            collision ? `${removeId} ${nameId}` : undefined
-                          }
+                          aria-labelledby={`${removeId} ${nameId}`}
                           onClick={() => setRemovingId(m.userId)}
                         >
                           {t("members.remove")}

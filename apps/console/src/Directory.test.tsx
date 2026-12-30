@@ -1709,6 +1709,125 @@ test("keeps roster and settings hidden after access loss until a fresh roster su
   );
 });
 
+test("keeps access loss after the Members page is unmounted for five minutes", async () => {
+  rs.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout"],
+    shouldAdvanceTime: true,
+  });
+  try {
+    let memberReads = 0;
+    const peer = {
+      membershipId: "peer",
+      userId: "peer-user",
+      role: OrganizationRole.MEMBER,
+    };
+    const memberKey = [
+      "directory",
+      owner.userId,
+      team.organizationId,
+      "members",
+      owner.membershipId,
+    ];
+    mount("/orgs/studio/settings/members", {
+      listOrganizationMembers: () => {
+        memberReads += 1;
+        if (memberReads === 2)
+          throw new ConnectError("membership missing", Code.NotFound);
+        if (memberReads === 3)
+          throw new ConnectError("directory unavailable", Code.Unavailable);
+        return { members: [owner, peer] };
+      },
+    });
+
+    await screen.findByLabelText(messages.name);
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: memberKey });
+    });
+    await waitFor(() => expect(memberReads).toBe(2));
+    expect(screen.queryByText("peer-user")).toBeNull();
+
+    fireEvent.click(screen.getByRole("link", { name: messages.overview }));
+    await waitFor(() => expect(window.location.pathname).toBe("/orgs/studio/"));
+    expect(screen.queryByLabelText(messages.name)).toBeNull();
+    await act(async () => {
+      await rs.advanceTimersByTimeAsync(5 * 60 * 1000);
+    });
+
+    window.history.pushState(null, "", "/orgs/studio/settings/members");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => expect(memberReads).toBe(3));
+    expect(screen.queryByText("peer-user")).toBeNull();
+    expect(screen.queryByLabelText(messages.name)).toBeNull();
+    expect(screen.queryByRole("button", { name: messages.retry })).toBeNull();
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("keeps rejoined member controls hidden until the directory membership matches the roster", async () => {
+  let memberReads = 0;
+  const rejoined = {
+    membershipId: "rejoined-membership",
+    userId: owner.userId,
+    role: OrganizationRole.MEMBER,
+    grants: [],
+  };
+  const rejoinedTeam = { ...team, membership: rejoined, activations: [] };
+  const peer = {
+    membershipId: "peer",
+    userId: "peer-user",
+    role: OrganizationRole.MEMBER,
+    grants: [],
+  };
+  const memberKey = [
+    "directory",
+    owner.userId,
+    team.organizationId,
+    "members",
+    owner.membershipId,
+  ];
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: () => ({ organizations: [personal, team] }),
+    listOrganizationMembers: () => {
+      memberReads += 1;
+      if (memberReads === 1) return { members: [owner, peer] };
+      if (memberReads === 2)
+        throw new ConnectError("membership missing", Code.NotFound);
+      return { members: [rejoined, peer] };
+    },
+  });
+
+  await screen.findByLabelText(messages.name);
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: memberKey });
+  });
+  await waitFor(() => expect(memberReads).toBe(2));
+  expect(screen.queryByLabelText(messages.name)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: messages.deleteOrganization }),
+  ).toBeNull();
+
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: memberKey });
+  });
+  await waitFor(() => expect(memberReads).toBe(3));
+  expect(screen.queryByText("peer-user")).toBeNull();
+  expect(screen.queryByLabelText(messages.name)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: messages.deleteOrganization }),
+  ).toBeNull();
+
+  await act(async () => {
+    client.setQueryData(["directory", owner.userId], [personal, rejoinedTeam]);
+  });
+  await waitFor(() => expect(memberReads).toBe(4));
+  expect(await screen.findByText("peer-user")).toBeTruthy();
+  expect(screen.queryByLabelText(messages.name)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: messages.deleteOrganization }),
+  ).toBeNull();
+});
+
 test.each(["   ", ""])(
   "explains the blank organization name %j without sending it",
   async (blank) => {
@@ -1974,6 +2093,159 @@ test("says how to copy the invitation link when the clipboard refuses", async ()
   expect(write).toHaveBeenLastCalledWith(
     `${window.location.origin}/invite/first-invitation`,
   );
+});
+
+test.each([
+  { outcome: "success", errorCode: undefined },
+  { outcome: "missing invitation", errorCode: Code.NotFound },
+  { outcome: "retryable failure", errorCode: Code.Unavailable },
+])(
+  "pauses sharing during invitation revocation ($outcome)",
+  async ({ errorCode }) => {
+    const first = {
+      email: "first@example.test",
+      invitationId: "first-invitation",
+    };
+    const second = {
+      email: "second@example.test",
+      invitationId: "second-invitation",
+    };
+    let invitations = [first, second];
+    let finishRevoke = () => {};
+    const pendingRevoke = new Promise<void>((resolve) => {
+      finishRevoke = resolve;
+    });
+    const revokeInvitation = rs.fn(async () => {
+      await pendingRevoke;
+      if (errorCode !== Code.Unavailable) invitations = [second];
+      if (errorCode) throw new ConnectError("revoke failed", errorCode);
+      return {};
+    });
+    using write = rs
+      .spyOn(navigator.clipboard, "writeText")
+      .mockResolvedValue();
+    mount("/orgs/studio/settings/members", {
+      listOrganizationMembers: () => ({ members: [owner] }),
+      listOrganizationInvitations: () => ({ invitations }),
+      revokeOrganizationInvitation: revokeInvitation,
+    });
+
+    const region = await screen.findByRole("region", { name: first.email });
+    const row = within(region);
+    const link = row.getByRole<HTMLInputElement>("textbox", {
+      name: messages.inviteLink,
+    });
+    const copy = row.getByRole<HTMLButtonElement>("button", {
+      name: messages.copyLink,
+    });
+    const revoke = row.getByRole<HTMLButtonElement>("button", {
+      name: messages.revoke,
+    });
+    const otherRow = within(screen.getByRole("region", { name: second.email }));
+    const otherCopy = otherRow.getByRole<HTMLButtonElement>("button", {
+      name: messages.copyLink,
+    });
+    const url = `${window.location.origin}/invite/${first.invitationId}`;
+    expect(copy.disabled).toBe(false);
+    expect(link.value).toBe(url);
+
+    fireEvent.click(revoke);
+    fireEvent.click(copy);
+    expect(write).not.toHaveBeenCalled();
+    expect(fireEvent.copy(link)).toBe(false);
+    await waitFor(() => expect(revokeInvitation).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(revoke.disabled).toBe(true));
+    expect(copy.disabled).toBe(true);
+    expect(link.disabled).toBe(true);
+    expect(link.value).toBe("");
+    expect(otherCopy.disabled).toBe(false);
+    fireEvent.click(copy);
+    expect(write).not.toHaveBeenCalled();
+
+    await act(async () => finishRevoke());
+    if (errorCode === Code.Unavailable) {
+      await waitFor(() => expect(copy.disabled).toBe(false));
+      expect(link.disabled).toBe(false);
+      expect(link.value).toBe(url);
+      fireEvent.click(copy);
+      await row.findByRole("button", { name: messages.copied });
+      expect(write).toHaveBeenCalledWith(url);
+    } else {
+      await waitFor(() => expect(region.isConnected).toBe(false));
+    }
+    expect(otherCopy.disabled).toBe(false);
+  },
+);
+
+test("keeps sharing paused when Members returns during invitation revocation", async () => {
+  const invitation = {
+    email: "pending@example.test",
+    invitationId: "pending-invitation",
+  };
+  let failDirectory = false;
+  let finishRevoke = () => {};
+  const pendingRevoke = new Promise<void>((resolve) => {
+    finishRevoke = resolve;
+  });
+  const revokeInvitation = rs.fn(async () => {
+    await pendingRevoke;
+    throw new ConnectError("revoke failed", Code.Unavailable);
+  });
+  using write = rs.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: () => {
+      if (failDirectory) throw new ConnectError("offline", Code.Unavailable);
+      return { organizations: [personal, team] };
+    },
+    listOrganizationMembers: () => ({ members: [owner] }),
+    listOrganizationInvitations: () => ({ invitations: [invitation] }),
+    revokeOrganizationInvitation: revokeInvitation,
+  });
+
+  const original = await screen.findByRole("region", {
+    name: invitation.email,
+  });
+  fireEvent.click(
+    within(original).getByRole("button", { name: messages.revoke }),
+  );
+  await waitFor(() => expect(revokeInvitation).toHaveBeenCalledTimes(1));
+
+  const directory = { queryKey: ["directory", owner.userId], exact: true };
+  failDirectory = true;
+  await act(async () => client.invalidateQueries(directory));
+  await screen.findByRole("button", { name: messages.retry });
+  expect(original.isConnected).toBe(false);
+
+  failDirectory = false;
+  await act(async () => client.refetchQueries(directory));
+  const row = within(
+    await screen.findByRole("region", { name: invitation.email }),
+  );
+  const copy = row.getByRole<HTMLButtonElement>("button", {
+    name: messages.copyLink,
+  });
+  const link = row.getByRole<HTMLInputElement>("textbox", {
+    name: messages.inviteLink,
+  });
+  const revoke = row.getByRole<HTMLButtonElement>("button", {
+    name: messages.revoke,
+  });
+  expect(copy.disabled).toBe(true);
+  expect(link.disabled).toBe(true);
+  expect(link.value).toBe("");
+  expect(revoke.disabled).toBe(true);
+  fireEvent.click(copy);
+  expect(write).not.toHaveBeenCalled();
+
+  await act(async () => finishRevoke());
+  await waitFor(() => expect(copy.disabled).toBe(false));
+  expect(link.disabled).toBe(false);
+  expect(revoke.disabled).toBe(false);
+  const url = `${window.location.origin}/invite/${invitation.invitationId}`;
+  expect(link.value).toBe(url);
+  fireEvent.click(copy);
+  await row.findByRole("button", { name: messages.copied });
+  expect(write).toHaveBeenCalledExactlyOnceWith(url);
 });
 
 test("confirms a slow copy only for the invitation that was copied", async () => {
