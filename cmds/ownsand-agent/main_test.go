@@ -1032,11 +1032,11 @@ func TestStatusControlPlaneURL(t *testing.T) {
 	}{
 		{"runtime URL", runtimeSnapshot, enrollmentURL, true, runtimeURL, connected},
 		{"runtime URL without enrollment URL", runtimeSnapshot, "", false, runtimeURL, connected},
-		{"legacy snapshot", `{"connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, enrollmentURL, true, enrollmentURL, connected},
+		{"legacy snapshot", `{"connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, enrollmentURL, true, "", connected},
 		{"absent snapshot", "", enrollmentURL, true, enrollmentURL, "unknown (the agent has not run)"},
-		{"empty snapshot URL falls back to the saved URL", `{"api_url":"","connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, enrollmentURL, true, enrollmentURL, connected},
+		{"empty snapshot URL omits the control plane", `{"api_url":"","connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, enrollmentURL, true, "", connected},
 		{"runtime URL with user information", userinfoSnapshot, enrollmentURL, false, "https://effective.example.test:8443/prefix", connected},
-		{"saved URL with user information as fallback", `{"api_url":"","connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, "https://user:sentinel-secret@enrollment.example.test:8443/prefix", false, "https://enrollment.example.test:8443/prefix", connected},
+		{"ignore saved URL with user information", `{"api_url":"","connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, "https://user:sentinel-secret@enrollment.example.test:8443/prefix", false, "", connected},
 		{"absent snapshot with saved URL with user information", "", "https://sentinel-secret@enrollment.example.test", false, "https://enrollment.example.test", "unknown (the agent has not run)"},
 		{"runtime URL with port and path prefix", `{"api_url":"https://effective.example.test:8443/prefix","connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, enrollmentURL, false, "https://effective.example.test:8443/prefix", connected},
 		{"no URL in either file", `{"connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, "", false, "", connected},
@@ -1525,14 +1525,14 @@ func TestReadOnlyCommandOperands(t *testing.T) {
 	}
 }
 
-// TestStatefulCommandOperands covers `enroll`, `service install`, `service
-// migrate`, `service prepare`, `run` and `service launch run`: a stray operand before flags, after flags or after `--`
+// TestStatefulCommandOperands covers `enroll`, `service install`,
+// `service prepare`, `run` and `service launch run`: a stray operand before flags, after flags or after `--`
 // is a usage error before the handler touches the state directory, the
 // enrollment token, the service manager or the Windows launcher, and a flag after the operand is not
 // silently ignored.
 func TestStatefulCommandOperands(t *testing.T) {
 	clearAgentEnv(t)
-	for _, cmd := range [][]string{{"enroll"}, {"service", "install"}, {"service", "migrate"}, {"service", "prepare"}, {"run"}, {"service", "launch", "run"}} {
+	for _, cmd := range [][]string{{"enroll"}, {"service", "install"}, {"service", "prepare"}, {"run"}, {"service", "launch", "run"}} {
 		name := strings.Join(cmd, " ")
 		wantName := name
 		if len(cmd) == 3 {
@@ -1612,16 +1612,22 @@ func TestStatefulCommandOperands(t *testing.T) {
 			t.Skip("launcher setup changes the host on Windows")
 		}
 		const want = "ownsand-agent: service launcher setup is available only on Windows\n"
-		for _, cmd := range []string{"migrate", "prepare"} {
-			for _, args := range [][]string{{"service", cmd}, {"service", cmd, "--no-color", "--"}} {
-				var stdout, stderr bytes.Buffer
-				code := run(args, nil, &stdout, &stderr)
-				if code != exitUsage || stdout.Len() != 0 || stderr.String() != want {
-					t.Errorf("run(%v) = %d, stdout = %q, stderr = %q; want the handler to run", args, code, stdout.String(), stderr.String())
-				}
+		for _, args := range [][]string{{"service", "prepare"}, {"service", "prepare", "--no-color", "--"}} {
+			var stdout, stderr bytes.Buffer
+			code := run(args, nil, &stdout, &stderr)
+			if code != exitUsage || stdout.Len() != 0 || stderr.String() != want {
+				t.Errorf("run(%v) = %d, stdout = %q, stderr = %q; want the handler to run", args, code, stdout.String(), stderr.String())
 			}
 		}
 	})
+}
+
+func TestServiceMigrateIsUnknown(t *testing.T) {
+	clearAgentEnv(t)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"service", "migrate"}, nil, &stdout, &stderr); code != exitUsage || stdout.Len() != 0 || stderr.String() != usage || strings.Contains(usage, "service migrate") {
+		t.Fatalf("service migrate: %d, %q, %q", code, stdout.String(), stderr.String())
+	}
 }
 
 func TestImageBuildArguments(t *testing.T) {

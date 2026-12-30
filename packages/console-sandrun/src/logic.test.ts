@@ -1649,7 +1649,7 @@ describe("runner profile form", () => {
       templateId: "t1",
     };
     expect(profileUpdateMask(before, after).paths).toEqual([
-      "source",
+      "ownsand_template_id",
       "priority",
       "warm_count",
     ]);
@@ -1666,6 +1666,9 @@ describe("runner profile form", () => {
       templateId: "  " + windowsTemplateId.toUpperCase() + " ",
     };
     expect(profileUpdateMask(saved, edited).paths).toEqual([]);
+    expect(profileUpdateMask(saved, emptyProfileForm()).paths).toEqual([
+      "base_image",
+    ]);
     expect(profileFromForm(edited).source).toEqual(
       profileFromForm(saved).source,
     );
@@ -1674,7 +1677,7 @@ describe("runner profile form", () => {
         ...saved,
         templateId: "0193A000-0000-7000-8000-0000000000CB",
       }).paths,
-    ).toEqual(["source"]);
+    ).toEqual(["ownsand_template_id"]);
   });
 });
 

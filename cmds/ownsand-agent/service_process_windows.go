@@ -296,8 +296,7 @@ func startPayloadProcess(ctx context.Context, job windows.Handle, exe string, ar
 	return child, err
 }
 
-// The payload uses the normal interactive run command, including in releases
-// that predate the launcher. Give it a private console so a stop request can
+// The payload uses the interactive run command. A private console lets a stop request
 // deliver the same interrupt that the foreground command handles.
 func stopPayloadConsole(pid uint32) error {
 	// AttachConsole fails if the launcher already has a console.

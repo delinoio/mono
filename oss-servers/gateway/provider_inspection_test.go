@@ -26,7 +26,7 @@ func TestProviderInspection(t *testing.T) {
 		s.Routing.Observe(c, outcome, 5*time.Millisecond, now, routing.HealthConfig{Failures: 1})
 	}
 	keys := settingsCall(t, &s, "w", "credential.list", nil, true).([]keyInfo)
-	if len(keys) != 2 || keys[0].CooldownUntil == nil || keys[1].CooldownUntil != nil {
+	if len(keys) != 2 || keys[0].Block == nil || keys[1].Block != nil {
 		t.Fatal(keys)
 	}
 	for _, k := range keys {
@@ -35,7 +35,7 @@ func TestProviderInspection(t *testing.T) {
 		}
 	}
 	for _, k := range []keyInfo{s.keyInfo("other", sp.Credentials["one"], now), s.keyInfo("w", sp.Credentials["one"], now.Add(time.Minute))} {
-		if k.Quota.Requests != nil || k.CooldownUntil != nil {
+		if k.Quota.Requests != nil || k.Block != nil {
 			t.Fatal("expired or foreign quota", k)
 		}
 	}

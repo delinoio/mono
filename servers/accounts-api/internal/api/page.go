@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"strings"
+	"time"
 )
 
 // Page sizes of every list RPC.
@@ -67,4 +68,18 @@ func decodePageToken(raw, rpc, scope string) (pageToken, error) {
 		return pageToken{}, invalidArgument("page_token is not valid for this request")
 	}
 	return tok, nil
+}
+
+// decodeTimeIDPageToken validates a position ordered by timestamp and UUID.
+// An empty token starts the list. A continuation needs both parts of the key.
+func decodeTimeIDPageToken(raw, rpc, scope string) (time.Time, string, error) {
+	tok, err := decodePageToken(raw, rpc, scope)
+	if err != nil || raw == "" {
+		return time.Time{}, "", err
+	}
+	id, err := normalizeID("page_token", tok.After)
+	if err != nil || tok.AfterTime == 0 {
+		return time.Time{}, "", invalidArgument("page_token is not valid for this request")
+	}
+	return time.UnixMicro(tok.AfterTime).UTC(), id, nil
 }

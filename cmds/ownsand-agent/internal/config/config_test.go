@@ -213,38 +213,18 @@ func TestDefaultReleaseManifestURLMatchesThePackageManifest(t *testing.T) {
 	}
 }
 
-func TestRunAPIURLReplacesTheLegacyAPIHost(t *testing.T) {
+func TestRunAPIURL(t *testing.T) {
 	if DefaultAPIURL != "https://ownsand-relay.api.delino.io" {
 		t.Fatalf("DefaultAPIURL = %q", DefaultAPIURL)
 	}
-	for _, tc := range []struct {
-		saved    string
-		migrated bool
-	}{
-		{LegacyAPIURL, true},
-		{"https://ownsand.api.delino.io/", true},
-		{"https://OwnSand.API.delino.io", true},
-		{"https://ownsand.api.delino.io:443", true},
-		{"https://ownsand.api.delino.io:0443", true},
-		{"https://ownsand.api.delino.io:000443", true},
-		{"https://ownsand.api.delino.io:08443", false},
-		{"https://ownsand.api.delino.io:000", false},
-		{DefaultAPIURL, false},
-		{"http://ownsand.api.delino.io", false},
-		{"https://ownsand.api.delino.io:8443", false},
-		{"https://ownsand.api.delino.io/v1", false},
-		{"https://ownsand.api.delino.io?x", false},
-		{"https://user@ownsand.api.delino.io", false},
-		{"http://127.0.0.1:18300", false},
-		{"", false},
-	} {
-		got, migrated := RunAPIURL(tc.saved)
-		want := tc.saved
-		if tc.migrated {
-			want = DefaultAPIURL
+	for _, saved := range []string{"https://ownsand.api.delino.io", "https://OWNSAND.api.delino.io:0443/", "https://example.test/v1"} {
+		var cfg Config
+		if got := cfg.RunAPIURL(saved); got != saved {
+			t.Errorf("run with %q used %q", saved, got)
 		}
-		if got != want || migrated != tc.migrated {
-			t.Errorf("RunAPIURL(%q) = %q, %v; want %q, %v", tc.saved, got, migrated, want, tc.migrated)
+		cfg.APIURLOverride = DefaultAPIURL
+		if got := cfg.RunAPIURL(saved); got != cfg.APIURLOverride {
+			t.Errorf("run with override used %q", got)
 		}
 	}
 }

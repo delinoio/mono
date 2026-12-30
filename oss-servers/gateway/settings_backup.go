@@ -119,7 +119,7 @@ func restoreGrants(s *state, actor, ws string, grants workspaceGrants, mappings 
 func transferredAccounts(source, ws string, grants workspaceGrants) (map[string]*ledger.Account, error) {
 	// Active holds need the source request and idempotency state for settlement.
 	// A portable workspace archive cannot transfer that execution state.
-	if grants.Pending || grants.Accounts == nil {
+	if grants.Pending {
 		return nil, config.ErrBackup
 	}
 	out := map[string]*ledger.Account{}
@@ -254,7 +254,7 @@ func restoreSettings(s *state, actor, ws, action string, raw json.RawMessage, de
 	var entries []audit
 	check := func(snapshot config.Snapshot) error {
 		var grants workspaceGrants
-		if decode(snapshot.Config, &cfg) != nil || decode(snapshot.Grants, &grants) != nil || decode(snapshot.Usage, &records) != nil {
+		if decode(snapshot.Config, &cfg) != nil || decode(snapshot.Grants, &grants) != nil || decode(snapshot.Usage, &records) != nil || grants.Accounts == nil {
 			return config.ErrBackup
 		}
 		if source != ws {

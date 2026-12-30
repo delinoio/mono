@@ -71,54 +71,23 @@ func writeMarkerSource(t *testing.T) string {
 	return src
 }
 
-// Ending a call queues the marker time and never waits for the marker call or
-// takes the manager lock around it.
-func TestReadEndDoesNotWaitForMarkerTouch(t *testing.T) { //nolint:paralleltest // Replaces readCloseGrace.
-	// Not parallel: setReadCloseGrace replaces a package-level variable.
-	setReadCloseGrace(t, 50*time.Millisecond)
+func TestReadEndDoesNotTouchMarker(t *testing.T) {
+	t.Parallel()
 	m := newPreparationTestReadManager(t, time.Now)
-	gate := newMarkerGate(t)
-	var touches atomic.Int32
-	m.touchMarker = func(path string, _ time.Time, create bool) error {
-		if create {
-			return nil
-		}
-		touches.Add(1)
-		gate.block("touch", path)
+	var creates atomic.Int32
+	m.createMarker = func(string) error {
+		creates.Add(1)
 		return nil
 	}
 	src := writeMarkerSource(t)
-	e, err := m.begin("end-id", src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	waitClosed(t, e.ready)
-	done := make(chan struct{})
-	go func() {
+	for range 2 {
+		e := beginReady(t, m, "end-id", src)
 		m.end("end-id", e)
-		// The manager lock is free while the marker call is stalled.
-		m.mu.Lock()
-		m.mu.Unlock() //nolint:staticcheck // Proves that the lock is free.
-		close(done)
-	}()
-	waitClosed(t, done)
-	gate.waitStarted(t)
-	if _, err := m.begin("other-id", src); err != nil {
-		t.Fatalf("begin while a marker call is stalled: %v", err)
 	}
-	// close fences and reaches its grace timer with the marker call stalled.
-	start := time.Now()
-	if m.close(readCloseGrace) {
-		t.Fatal("close reported that all work ended while a marker call is stalled")
+	waitMarkerQuiet(t, m)
+	if got := creates.Load(); got != 1 {
+		t.Fatalf("marker created %d times, want once", got)
 	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Fatalf("close took %v", d)
-	}
-	if _, err := m.begin("late", src); err == nil {
-		t.Fatal("a closed manager accepted a read")
-	}
-	gate.release()
-	m.wg.Wait()
 }
 
 // A marker publish that stalls in preparation neither blocks a cancelled
@@ -129,7 +98,7 @@ func TestReadCancelAndCloseWithStalledMarkerPublish(t *testing.T) { //nolint:par
 	h := newHarness(t, nil)
 	h.srv.reads.forceCopy = true
 	gate := newMarkerGate(t)
-	h.srv.reads.touchMarker = func(path string, _ time.Time, create bool) error {
+	h.srv.reads.createMarker = func(path string) error {
 		gate.block("touch", path)
 		return nil
 	}
@@ -251,7 +220,7 @@ func TestReadMarkerIsRecordedBeforePublishAndReuseAfterExpiry(t *testing.T) {
 	src := writeMarkerSource(t)
 	var sawReady atomic.Bool
 	var entry atomic.Pointer[readEntry]
-	m.touchMarker = func(path string, at time.Time, create bool) error {
+	m.createMarker = func(path string) error {
 		if e := entry.Load(); e != nil {
 			select {
 			case <-e.ready:
@@ -259,12 +228,8 @@ func TestReadMarkerIsRecordedBeforePublishAndReuseAfterExpiry(t *testing.T) {
 			default:
 			}
 		}
-		if _, err := os.Stat(path); err == nil && create {
+		if _, err := os.Stat(path); err == nil {
 			t.Error("marker existed before the first record")
-		}
-		if !create {
-			// A time refresh must never recreate a removed marker.
-			return nil
 		}
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -365,8 +330,8 @@ func TestReadMarkerPublicationFailureRemovesTheNewMarker(t *testing.T) {
 				return errInjected
 			}
 		}},
-		{"chtimes", func(m *readManager) {
-			m.chtimesMarker = func(string, time.Time, time.Time) error { return errInjected }
+		{"permissions", func(m *readManager) {
+			m.repairMarker = func(*os.File) error { return errInjected }
 		}},
 	}
 	for _, tc := range cases {
@@ -391,7 +356,7 @@ func TestReadMarkerPublicationFailureRemovesTheNewMarker(t *testing.T) {
 			}
 
 			// The hooks clear, and the retry snapshots instead of aborting.
-			first.reads.closeMarker, first.reads.chtimesMarker = nil, nil
+			first.reads.closeMarker, first.reads.repairMarker = nil, nil
 			e2, err := first.reads.begin("publish-fails", src)
 			if err != nil {
 				t.Fatal(err)
@@ -425,14 +390,14 @@ func TestReadMarkerPublicationFailureKeepsAnExistingMarker(t *testing.T) {
 	t.Parallel()
 	m := newPreparationTestReadManager(t, time.Now)
 	errInjected := errors.New("injected marker failure")
-	m.chtimesMarker = func(string, time.Time, time.Time) error { return errInjected }
+	m.repairMarker = func(*os.File) error { return errInjected }
 	m.removeMarker = func(path string) error { return errInjected }
 	path := m.readIDMarker("predates")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.writeReadIDMarker("predates", time.Now(), true, false); !errors.Is(err, errInjected) {
-		t.Fatalf("writeReadIDMarker: %v, want the injected error", err)
+	if err := m.writeReadIDMarker("predates"); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("writeReadIDMarker: %v, want an exclusive create error", err)
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("pre-existing marker after the failed call: %v", err)

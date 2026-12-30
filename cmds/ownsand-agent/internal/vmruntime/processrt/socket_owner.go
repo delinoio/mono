@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -43,9 +44,6 @@ const (
 	socketDirAbsent socketDirOwnership = iota
 	// socketDirOwned: the owner marker names the sandbox.
 	socketDirOwned
-	// socketDirLegacy: a real directory without an owner marker, as an
-	// earlier agent version created it.
-	socketDirLegacy
 	// socketDirForeign: not a real directory, or the owner marker names
 	// another sandbox or is not a marker.
 	socketDirForeign
@@ -69,7 +67,7 @@ func checkSocketDirOwnership(socketDir, sandboxID string) (socketDirOwnership, e
 	marker := filepath.Join(socketDir, socketOwnerFile)
 	info, err = os.Lstat(marker)
 	if errors.Is(err, os.ErrNotExist) {
-		return socketDirLegacy, nil
+		return socketDirForeign, nil
 	}
 	if err != nil {
 		return socketDirForeign, fmt.Errorf("processrt: inspect guest helper socket directory owner marker: %w", err)
@@ -98,10 +96,7 @@ func checkSocketDirOwnership(socketDir, sandboxID string) (socketDirOwnership, e
 //
 //   - a directory with the owner marker of the sandbox is removed recursively,
 //     and its marker last (see removeOwnedSocketDir);
-//   - a directory without a marker (an earlier agent version created it, and
-//     the layout of its contents is known: only the helper socket) loses the
-//     helper socket and is then removed when it is empty, and is left alone
-//     when it holds anything else;
+//   - a directory without a marker is left alone and logged;
 //   - a path that is not a real directory, or that holds the marker of
 //     another sandbox, is left alone and logged.
 //
@@ -119,24 +114,6 @@ func removeRecordedSocketDir(logger *slog.Logger, sandboxID, socketDir string) e
 		return nil
 	case socketDirOwned:
 		return removeOwnedSocketDir(logger, sandboxID, socketDir)
-	case socketDirLegacy:
-		entries, err := os.ReadDir(socketDir)
-		if err != nil {
-			return err
-		}
-		for _, entry := range entries {
-			if entry.Name() != guestSocketName {
-				logger.Warn("process sandbox socket directory kept: it has no owner marker and holds other entries", "sandbox_id", sandboxID, "socket_dir", socketDir)
-				return nil
-			}
-		}
-		if err := os.Remove(filepath.Join(socketDir, guestSocketName)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		if err := os.Remove(socketDir); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		return nil
 	default:
 		logger.Warn("process sandbox socket directory kept: the sandbox does not own it", "sandbox_id", sandboxID, "socket_dir", socketDir)
 		return nil
@@ -150,7 +127,31 @@ func removeRecordedSocketDir(logger *slog.Logger, sandboxID, socketDir string) e
 // until nothing else is left. A failure keeps the marker, so the retry
 // checks ownership again and removes the rest.
 func removeOwnedSocketDir(logger *slog.Logger, sandboxID, socketDir string) error {
-	entries, err := os.ReadDir(socketDir)
+	info, err := os.Lstat(socketDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("processrt: socket directory was replaced")
+	}
+	// Pin the directory through cleanup. If the parent denies the final
+	// removal, restore the marker in this directory, never in a replacement.
+	root, err := os.OpenRoot(socketDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	pinned, err := root.Stat(".")
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(info, pinned) {
+		return errors.New("processrt: socket directory changed during cleanup")
+	}
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return err
 	}
@@ -159,7 +160,7 @@ func removeOwnedSocketDir(logger *slog.Logger, sandboxID, socketDir string) erro
 		if entry.Name() == socketOwnerFile {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(socketDir, entry.Name())); err != nil {
+		if err := root.RemoveAll(entry.Name()); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -167,11 +168,21 @@ func removeOwnedSocketDir(logger *slog.Logger, sandboxID, socketDir string) erro
 		logger.Warn("process sandbox socket directory kept for a retry: some content could not be removed", "sandbox_id", sandboxID, "socket_dir", socketDir, "failed_entries", len(errs), "error", errors.Join(errs...))
 		return errors.Join(errs...)
 	}
-	if err := os.Remove(filepath.Join(socketDir, socketOwnerFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	err = root.Remove(socketOwnerFile)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	hadMarker := err == nil
 	if err := os.Remove(socketDir); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		if !hadMarker {
+			return err
+		}
+		marker, openErr := root.OpenFile(socketOwnerFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if openErr != nil {
+			return errors.Join(err, openErr)
+		}
+		_, writeErr := marker.WriteString(sandboxID)
+		return errors.Join(err, writeErr, marker.Close())
 	}
 	return nil
 }

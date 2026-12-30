@@ -113,15 +113,19 @@ func TestSteadyProviderWithUnusableReset(t *testing.T) {
 	}
 }
 
-func TestStoredCounterWithoutResetRecovers(t *testing.T) {
+func TestStoredCountersRequireResets(t *testing.T) {
 	_, a := fixture()
 	c := a.Candidates[0]
-	s := State{Quotas: map[string]Quota{c.quotaID(): {Requests: new(int64(0)), ObservedAt: start}}}
-	if err := s.Consume(c, 1, start); !errors.Is(err, ErrQuota) {
-		t.Fatal(err)
+	for _, q := range []Quota{{Requests: new(int64(0))}, {Tokens: new(int64(0))}} {
+		s := State{Quotas: map[string]Quota{c.quotaID(): q}}
+		if s.ValidState() {
+			t.Fatal("accepted a counter without a reset")
+		}
 	}
-	if err := s.Consume(c, 1, start.Add(counterWindow)); err != nil {
-		t.Fatal(err)
+	var s State
+	s.UpdateQuota(c, headers("X-Ratelimit-Remaining-Requests", "0"), start)
+	if !s.ValidState() {
+		t.Fatal("rejected a provider counter with an assumed reset")
 	}
 }
 

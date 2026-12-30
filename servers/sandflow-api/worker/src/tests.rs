@@ -6,6 +6,8 @@ use serde_json::json;
 use super::*;
 use crate::decision::Operation;
 
+mod replay_surrogates;
+
 fn fresh(mode: Mode) -> Run {
     Run::new(
         "workflow".into(),
@@ -132,6 +134,54 @@ fn replay_checks_every_operation_and_retains_null() {
     );
     assert_eq!(run.status, Status::Succeeded);
     assert_eq!(run.output.unwrap().get(), "null");
+}
+
+#[test]
+fn replay_normalizes_unpaired_surrogates_in_operations() {
+    let mut run = fresh(Mode::Typescript);
+    let line = r#"sandflow:{"step":{"ordinal":1,"kind":"agent","name":"Review \ud83d","group":"Batch \udC00","payload":{"prompt":"ok \ud83d"}}}"#;
+    let decision = replay::decode(&run, line.as_bytes()).unwrap();
+    consume(
+        &mut run,
+        0,
+        Response {
+            output: Some(decision),
+            ..Response::default()
+        },
+    );
+    assert_eq!(run.prepare(run.updated_at).unwrap(), [1]);
+    assert_eq!(run.steps[1].name, "Review �");
+    assert_eq!(run.steps[1].group, "Batch �");
+    let payload: serde_json::Value =
+        serde_json::from_str(run.steps[1].payload.as_ref().unwrap().get()).unwrap();
+    assert_eq!(payload["prompt"], "ok �");
+    consume(
+        &mut run,
+        1,
+        Response {
+            output: Some(encode(json!({"text":"Reviewed","sessionId":"session"}))),
+            ..Response::default()
+        },
+    );
+
+    let terminal = r#""output \ud800""#;
+    let journal = format!("{line}\nsandflow:{{\"output\":{terminal}}}\n");
+    assert!(replay::decode(&run, journal.as_bytes()).is_some());
+    run.steps[1].payload = serde_json::from_str(r#"{"prompt":"ok \ud83d"}"#).unwrap();
+    run = restore(&run);
+    assert!(replay::decode(&run, journal.replace("ok ", "changed ").as_bytes()).is_none());
+    let output = replay::decode(&run, journal.as_bytes());
+    assert!(run.prepare(run.updated_at).unwrap().is_empty());
+    consume(
+        &mut run,
+        2,
+        Response {
+            output,
+            ..Response::default()
+        },
+    );
+    assert_eq!(run.status, Status::Succeeded);
+    assert_eq!(run.output.unwrap().get(), terminal);
 }
 
 #[test]

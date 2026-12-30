@@ -98,10 +98,10 @@ func (f *profileFlags) apply(p *sandrunv1.RunnerProfile) ([]string, error) {
 			return nil, errWindowsBaseImage
 		}
 		p.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: os}
-		paths = append(paths, "source")
+		paths = append(paths, "base_image")
 	case f.template.set:
 		p.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: f.template.v}
-		paths = append(paths, "source")
+		paths = append(paths, "ownsand_template_id")
 	}
 	if f.setsResources() {
 		if p.Resources == nil {

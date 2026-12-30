@@ -174,10 +174,12 @@ func TestAccountFailover(t *testing.T) {
 			}
 			info := p.credential(t, "first")
 			if tc.reason == "" {
-				if info.Block != nil || info.CooldownUntil != nil {
+				if info.Block != nil {
 					t.Fatalf("request denial blocked the credential: %+v", info.Block)
 				}
-			} else if left := time.Until(info.CooldownUntil.UTC()); info.Block == nil || info.Block.Reason != tc.reason || !info.Block.Until.Equal(*info.CooldownUntil) || left > tc.wait || left < tc.wait-30*time.Second {
+			} else if info.Block == nil || info.Block.Reason != tc.reason {
+				t.Fatalf("%+v", info.Block)
+			} else if left := time.Until(info.Block.Until); left > tc.wait || left < tc.wait-30*time.Second {
 				t.Fatalf("%+v", info.Block)
 			}
 			if b := p.credential(t, "second").Block; b != nil {
@@ -366,7 +368,7 @@ func TestExhaustedAccountGetsOneTrial(t *testing.T) {
 	p.answer("first", answer{status: 200, body: okBody})
 	expire()
 	p.chat(t)
-	if info := p.credential(t, "first"); info.Block != nil || info.CooldownUntil != nil {
+	if info := p.credential(t, "first"); info.Block != nil {
 		t.Fatal("successful trial kept the block")
 	}
 }

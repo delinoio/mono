@@ -62,7 +62,7 @@ import { type MessageKey, useI18n } from "../i18n.ts";
 import { Failure } from "../ui/failure.tsx";
 import { LoadingList, SectionCard } from "../ui/screen.tsx";
 
-enum ComputeTab {
+export enum ComputeTab {
   Requests = "requests",
   Runners = "runners",
   DevSessions = "dev-sessions",

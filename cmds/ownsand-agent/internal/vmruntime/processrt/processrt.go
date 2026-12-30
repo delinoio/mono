@@ -788,11 +788,11 @@ func (r *Runtime) discardUnrecorded(v *vm, recordErr error) error {
 }
 
 // removeSocketDir removes the socket directory of a sandbox, if it has one.
-func removeSocketDir(v *vm) error {
+func (r *Runtime) removeSocketDir(v *vm) error {
 	if v.socketDir == "" {
 		return nil
 	}
-	return os.RemoveAll(v.socketDir)
+	return removeOwnedSocketDir(r.logger, v.id, v.socketDir)
 }
 
 func (r *Runtime) lookup(id string) (*vm, error) {
@@ -958,7 +958,7 @@ func (r *Runtime) removeUntracked(sandboxID string) error {
 // directory goes first so its on-disk record remains available for a retry if
 // removal fails.
 func (r *Runtime) removeSandbox(v *vm) error {
-	if err := removeSocketDir(v); err != nil {
+	if err := r.removeSocketDir(v); err != nil {
 		return err
 	}
 	if err := fsutil.RemoveAll(v.dir); err != nil {

@@ -36,9 +36,8 @@ const ALLOWED_EXTERNAL_HOSTS: &[&str] = &[
     "paddle-production-invoice-service-pdfs.s3.amazonaws.com",
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Product {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Product {
     Accounts,
     SandCrew,
     SandRun,
@@ -54,23 +53,6 @@ impl Product {
             Self::SandRun => "https://sandrun.api.delino.io",
             Self::OwnSand => "https://ownsand.api.delino.io",
             Self::SandFlow => "https://sandflow.api.delino.io",
-        }
-    }
-
-    fn console(self, organization_id: Option<Uuid>) -> String {
-        if self == Self::Accounts {
-            return "https://accounts.delino.io".into();
-        }
-        let product = match self {
-            Self::Accounts => unreachable!(),
-            Self::SandCrew => "sandcrew",
-            Self::SandRun => "sandrun",
-            Self::OwnSand => "ownsand",
-            Self::SandFlow => "sandflow",
-        };
-        match organization_id {
-            Some(id) => format!("https://console.delino.io/orgs/{id}/{product}"),
-            None => format!("https://console.delino.io/products/{product}"),
         }
     }
 
@@ -131,8 +113,7 @@ impl Product {
 
             // SandCrew (coding agent sessions, credentials, session secrets,
             // org settings)
-            "/delino.sandcrew.v1.OrganizationService/ListOrganizations"
-            | "/delino.sandcrew.v1.OrganizationService/GetOrganizationSettings"
+            "/delino.sandcrew.v1.OrganizationService/GetOrganizationSettings"
             | "/delino.sandcrew.v1.OrganizationService/UpdateOrganizationSettings"
             | "/delino.sandcrew.v1.OrganizationService/ListRunnerProfiles"
             | "/delino.sandcrew.v1.SessionService/ListSessions"
@@ -157,8 +138,7 @@ impl Product {
 
             // SandRun (work queue, runners, dev sessions, profiles,
             // integrations, keys, audit)
-            "/delino.sandrun.v1.OrganizationService/ListOrganizations"
-            | "/delino.sandrun.v1.OrganizationService/GetOrganization"
+            "/delino.sandrun.v1.OrganizationService/GetOrganization"
             | "/delino.sandrun.v1.OrganizationService/UpdateOrganizationSettings"
             | "/delino.sandrun.v1.WorkService/ListRequests"
             | "/delino.sandrun.v1.WorkService/GetRequest"
@@ -200,8 +180,7 @@ impl Product {
 
             // OwnSand (devices, sandboxes, snapshots/templates, enrollment
             // tokens, keys, billing)
-            "/delino.ownsand.v1.OrganizationService/ListOrganizations"
-            | "/delino.ownsand.v1.OrganizationService/GetOrganization"
+            "/delino.ownsand.v1.OrganizationService/GetOrganization"
             | "/delino.ownsand.v1.DeviceService/CreateEnrollmentToken"
             | "/delino.ownsand.v1.DeviceService/ListEnrollmentTokens"
             | "/delino.ownsand.v1.DeviceService/RevokeEnrollmentToken"
@@ -532,13 +511,6 @@ pub async fn sand_sign_out(sand: State<'_, Sand>) -> Result<()> {
         .map_err(|_| ErrorCode::StorageFailed.into())
 }
 
-#[tauri::command]
-pub fn sand_console(app: AppHandle, product: Product, organization_id: Option<Uuid>) -> Result<()> {
-    app.opener()
-        .open_url(product.console(organization_id), None::<&str>)
-        .map_err(|_| ErrorCode::BrowserUnavailable.into())
-}
-
 /// Opens an allowlisted external HTTPS URL (for example Paddle checkout,
 /// invoice PDF, or GitHub App installation) in the system browser.
 #[tauri::command]
@@ -606,30 +578,10 @@ mod tests {
     };
 
     #[test]
-    fn console_preserves_the_selected_organization() {
-        let id = Uuid::nil();
-        assert_eq!(
-            Product::Accounts.console(None),
-            "https://accounts.delino.io"
-        );
-        assert_eq!(
-            Product::Accounts.console(Some(id)),
-            "https://accounts.delino.io"
-        );
-        for (product, path) in [
-            (Product::SandCrew, "sandcrew"),
-            (Product::SandRun, "sandrun"),
-            (Product::OwnSand, "ownsand"),
-            (Product::SandFlow, "sandflow"),
-        ] {
-            assert_eq!(
-                product.console(None),
-                format!("https://console.delino.io/products/{path}")
-            );
-            assert_eq!(
-                product.console(Some(id)),
-                format!("https://console.delino.io/orgs/{id}/{path}")
-            );
+    fn only_accounts_lists_workspace_organizations() {
+        for service in ["sandcrew", "sandrun", "ownsand"] {
+            let path = format!("/delino.{service}.v1.OrganizationService/ListOrganizations");
+            assert!(Product::procedure(&path).is_err());
         }
     }
 

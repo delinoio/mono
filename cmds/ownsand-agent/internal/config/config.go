@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -64,37 +63,12 @@ var EnvNames = []string{
 // docs/servers-ownsand-api-foundation.md).
 const DefaultAPIURL = "https://ownsand-relay.api.delino.io"
 
-// LegacyAPIURL is the production API host that agents recorded at
-// enrollment before the relay host existed. It may go through an HTTP proxy
-// that cannot carry the agent channel, so RunAPIURL replaces it.
-const LegacyAPIURL = "https://ownsand.api.delino.io"
-
-// RunAPIURL returns the control plane origin that `run` uses for the origin
-// saved at enrollment: DefaultAPIURL when saved is the legacy production
-// API host LegacyAPIURL (in any letter case, with the default port, a
-// zero-padded 443 or a trailing "/"), and saved otherwise. The second result reports the
-// replacement. The agent does not rewrite the saved origin, so an earlier
-// agent version that reads it again keeps working while the API host has
-// no HTTP proxy.
-//
-// Workaround scope: only the saved enrollment origin; OWNSAND_AGENT_API_URL
-// still wins. Remove it once no enrolled device records the legacy origin.
-func RunAPIURL(saved string) (string, bool) {
-	u, err := url.Parse(saved)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
-		strings.ContainsAny(saved, "?#") || (u.Path != "" && u.Path != "/") {
-		return saved, false
+// RunAPIURL uses the enrollment origin unless the operator overrides it.
+func (c Config) RunAPIURL(saved string) string {
+	if c.APIURLOverride != "" {
+		return c.APIURLOverride
 	}
-	// Compare the port numerically: a zero-padded "0443" names port 443.
-	if port := u.Port(); port != "" {
-		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n != 443 {
-			return saved, false
-		}
-	}
-	if !strings.EqualFold(u.Hostname(), "ownsand.api.delino.io") {
-		return saved, false
-	}
-	return DefaultAPIURL, true
+	return saved
 }
 
 // DefaultReleaseManifestURL is the signed release manifest that the release

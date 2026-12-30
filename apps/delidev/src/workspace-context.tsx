@@ -12,7 +12,6 @@ import {
   ProductRole,
 } from "@delino/accounts-protos/v1/organization_pb";
 import { SessionState } from "@delino/sandcrew-protos/v1/common_pb";
-import { OrganizationService as SandCrewOrgService } from "@delino/sandcrew-protos/v1/organization_pb";
 import { SessionService } from "@delino/sandcrew-protos/v1/session_pb";
 import {
   QueryClientProvider,
@@ -26,7 +25,6 @@ import {
   type ReactNode,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
   useRef,
   useState,
@@ -43,14 +41,6 @@ export interface AuthStatus {
   session: string | null;
 }
 
-export interface WorkspaceOrganization {
-  organizationId: string;
-  name: string;
-  slug: string;
-  kind: OrganizationKind;
-  raw?: Organization;
-}
-
 export interface WorkspaceContextValue {
   status: AuthStatus | undefined;
   statusLoading: boolean;
@@ -61,11 +51,11 @@ export interface WorkspaceContextValue {
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
   isDesktop: boolean;
-  organizations: WorkspaceOrganization[];
+  organizations: Organization[];
   organizationsLoading: boolean;
   organizationsError: unknown;
   retryOrganizations: () => void;
-  selectedOrg: WorkspaceOrganization | undefined;
+  selectedOrg: Organization | undefined;
   selectOrg: (organizationId: string) => void;
   createOrganization: (input: { name: string; slug: string }) => Promise<void>;
   creatingOrganization: boolean;
@@ -100,19 +90,13 @@ export function productRoleForMember(
   product: AccountsProduct,
 ): ProductRole {
   const membership = org?.membership;
-  if (!membership) return ProductRole.ADMIN;
+  if (!membership) return ProductRole.UNSPECIFIED;
   if (membership.role === OrganizationRole.OWNER) return ProductRole.ADMIN;
   const grant = membership.grants.find((item) => item.product === product);
   return grant?.role ?? ProductRole.UNSPECIFIED;
 }
 
-export function WorkspaceProvider({
-  urlOrgId,
-  children,
-}: {
-  urlOrgId?: string;
-  children: ReactNode;
-}) {
+export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const { t } = useI18n();
   const rootClient = useQueryClient();
   const status = useQuery<AuthStatus | null>({
@@ -202,7 +186,6 @@ export function WorkspaceProvider({
       isDesktop={isDesktop}
       baseTransport={baseTransport}
       expireSession={expireSession}
-      urlOrgId={urlOrgId}
     >
       {children}
     </WorkspaceInner>
@@ -231,7 +214,6 @@ function WorkspaceInner({
   isDesktop,
   baseTransport,
   expireSession,
-  urlOrgId,
   children,
 }: {
   status: AuthStatus | undefined;
@@ -245,7 +227,6 @@ function WorkspaceInner({
   isDesktop: boolean;
   baseTransport: Transport | null;
   expireSession: () => void;
-  urlOrgId?: string;
   children: ReactNode;
 }) {
   const queryClient = useQueryClient();
@@ -257,47 +238,17 @@ function WorkspaceInner({
     queryFn: async ({ signal }) => {
       if (!baseTransport) return [];
       const accountsOrg = createClient(OrganizationService, baseTransport);
-      try {
-        await accountsOrg.ensurePersonalOrganization({}, { signal });
-        const list = await pages(signal, async (pageToken) => {
-          const response = await accountsOrg.listOrganizations(
-            { pageSize: 200, pageToken },
-            { signal },
-          );
-          return {
-            items: response.organizations,
-            nextPageToken: response.nextPageToken,
-          };
-        });
-        if (list.length > 0) {
-          return list.map<WorkspaceOrganization>((org) => ({
-            organizationId: org.organizationId,
-            name: org.name,
-            slug: org.slug,
-            kind: org.kind,
-            raw: org,
-          }));
-        }
-      } catch {
-        // Fall back to SandCrew organization listing when Accounts directory
-        // is unavailable in a test fixture or legacy environment.
-      }
-      const fallback = await pages(signal, async (pageToken) => {
-        const response = await createClient(
-          SandCrewOrgService,
-          baseTransport,
-        ).listOrganizations({ pageToken }, { signal });
+      await accountsOrg.ensurePersonalOrganization({}, { signal });
+      return pages(signal, async (pageToken) => {
+        const response = await accountsOrg.listOrganizations(
+          { pageSize: 200, pageToken },
+          { signal },
+        );
         return {
-          items: response.organizations.map<WorkspaceOrganization>((org) => ({
-            organizationId: org.organizationId,
-            name: org.name,
-            slug: org.organizationId,
-            kind: OrganizationKind.TEAM,
-          })),
+          items: response.organizations,
           nextPageToken: response.nextPageToken,
         };
       });
-      return fallback;
     },
   });
 
@@ -315,48 +266,26 @@ function WorkspaceInner({
   const selectOrg = useCallback(
     (organizationId: string) => {
       persistOrgId(organizationId);
-      const [section, first, second] = parseRoute(window.location.hash);
+      const [section, detail] = parseRoute(window.location.hash);
       if (
-        section === "sessions" &&
-        first &&
-        first !== "local" &&
-        first !== "new"
+        detail &&
+        ((section === "sessions" && detail !== "local" && detail !== "new") ||
+          section === "workflows")
       ) {
-        if (second === "new") {
-          navigate(hrefOf("sessions", organizationId, "new"));
-        } else {
-          navigate(hrefOf("sessions"));
-        }
-      } else if (
-        first &&
-        (section === "inbox" ||
-          section === "runs" ||
-          section === "environments")
-      ) {
-        navigate(hrefOf(section));
+        navigate(hrefOf(section), { replace: true });
       }
     },
     [persistOrgId],
   );
 
-  useEffect(() => {
-    if (urlOrgId && orgList.some((org) => org.organizationId === urlOrgId)) {
-      if (selectedOrgId !== urlOrgId) persistOrgId(urlOrgId);
-    }
-  }, [urlOrgId, orgList, selectedOrgId, persistOrgId]);
-
   const selectedOrg = useMemo(() => {
-    if (urlOrgId) {
-      const fromUrl = orgList.find((org) => org.organizationId === urlOrgId);
-      if (fromUrl) return fromUrl;
-    }
     const saved = orgList.find((org) => org.organizationId === selectedOrgId);
     if (saved) return saved;
     return (
       orgList.find((org) => org.kind === OrganizationKind.PERSONAL) ??
       orgList[0]
     );
-  }, [orgList, selectedOrgId, urlOrgId]);
+  }, [orgList, selectedOrgId]);
 
   const activeOrgId = selectedOrg?.organizationId;
 
@@ -401,7 +330,7 @@ function WorkspaceInner({
   });
 
   const hasSandCrewAccess =
-    productRoleForMember(selectedOrg?.raw, AccountsProduct.SANDCREW) !==
+    productRoleForMember(selectedOrg, AccountsProduct.SANDCREW) !==
     ProductRole.UNSPECIFIED;
 
   // Live badge count for waiting/paused SandCrew sessions in the active org.
@@ -471,8 +400,7 @@ function WorkspaceInner({
   });
 
   const productRoleOf = useCallback(
-    (product: AccountsProduct) =>
-      productRoleForMember(selectedOrg?.raw, product),
+    (product: AccountsProduct) => productRoleForMember(selectedOrg, product),
     [selectedOrg],
   );
 
@@ -482,7 +410,7 @@ function WorkspaceInner({
     [productRoleOf],
   );
 
-  const orgRole = selectedOrg?.raw?.membership?.role ?? OrganizationRole.OWNER;
+  const orgRole = selectedOrg?.membership?.role ?? OrganizationRole.UNSPECIFIED;
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({

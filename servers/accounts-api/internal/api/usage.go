@@ -529,14 +529,9 @@ func (h *UsageHandler) ListManageableBillingAccounts(ctx context.Context, req *c
 	if err != nil {
 		return nil, err
 	}
-	tok, err := decodePageToken(req.Msg.GetPageToken(), rpc, userID)
+	afterTime, afterID, err := decodeTimeIDPageToken(req.Msg.GetPageToken(), rpc, userID)
 	if err != nil {
 		return nil, err
-	}
-	if tok.After != "" {
-		if tok.After, err = normalizeID("page_token", tok.After); err != nil {
-			return nil, invalidArgument("page_token is not valid for this request")
-		}
 	}
 	if _, err := h.usageClient(ctx); err != nil {
 		return nil, err
@@ -546,19 +541,13 @@ func (h *UsageHandler) ListManageableBillingAccounts(ctx context.Context, req *c
 		JOIN billing_accounts a ON a.billing_account_id = m.billing_account_id
 		WHERE m.user_id = $1 AND m.role IN ('owner', 'admin') AND a.delete_time IS NULL`
 	const timeOrder = ` ORDER BY a.create_time, a.billing_account_id LIMIT $2`
-	legacy := tok.After != "" && tok.AfterTime == 0
 	var rows pgx.Rows
-	switch {
-	case tok.After == "":
+	if afterID == "" {
 		rows, err = h.db.Pool.Query(ctx, manageableAccounts+timeOrder, userID, size+1)
-	case legacy:
-		// An ID-only token resumes the order used by the previous release.
-		rows, err = h.db.Pool.Query(ctx, manageableAccounts+`
-			AND a.billing_account_id > $3 ORDER BY a.billing_account_id LIMIT $2`, userID, size+1, tok.After)
-	default:
+	} else {
 		rows, err = h.db.Pool.Query(ctx, manageableAccounts+`
 			AND (a.create_time, a.billing_account_id) > ($3, $4::uuid)`+timeOrder,
-			userID, size+1, time.UnixMicro(tok.AfterTime).UTC(), tok.After)
+			userID, size+1, afterTime, afterID)
 	}
 	if err != nil {
 		return nil, h.internal(ctx, "list_manageable_billing_accounts", err)
@@ -577,11 +566,7 @@ func (h *UsageHandler) ListManageableBillingAccounts(ctx context.Context, req *c
 	if len(accounts) > size {
 		accounts = accounts[:size]
 		last := accounts[size-1]
-		next := pageToken{RPC: rpc, Scope: userID, After: last.ID}
-		if !legacy {
-			next.AfterTime = last.CreateTime.UnixMicro()
-		}
-		resp.NextPageToken = encodePageToken(next)
+		resp.NextPageToken = encodePageToken(pageToken{RPC: rpc, Scope: userID, After: last.ID, AfterTime: last.CreateTime.UnixMicro()})
 	}
 	for _, a := range accounts {
 		resp.BillingAccounts = append(resp.BillingAccounts, a.proto())
@@ -674,22 +659,17 @@ func (h *BillingUsageHandler) ListLinkedOrganizations(ctx context.Context, req *
 	if err != nil {
 		return nil, err
 	}
-	tok, err := decodePageToken(req.Msg.GetPageToken(), rpc, accountID)
+	afterTime, afterID, err := decodeTimeIDPageToken(req.Msg.GetPageToken(), rpc, accountID)
 	if err != nil {
 		return nil, err
-	}
-	afterTime := time.Time{}
-	afterID := "00000000-0000-0000-0000-000000000000"
-	if tok.After != "" {
-		if afterID, err = normalizeID("page_token", tok.After); err != nil || tok.AfterTime == 0 {
-			return nil, invalidArgument("page_token is not valid for this request")
-		}
-		afterTime = time.UnixMicro(tok.AfterTime).UTC()
 	}
 	if err := h.member(ctx, accountID); err != nil {
 		return nil, h.internal(ctx, "list_linked_organizations", err)
 	}
-	statuses, err := h.billing.LinkedOrganizations(ctx, accountID, afterTime, afterID, tok.After != "", size+1,
+	if afterID == "" {
+		afterID = "00000000-0000-0000-0000-000000000000"
+	}
+	statuses, err := h.billing.LinkedOrganizations(ctx, accountID, afterTime, afterID, !afterTime.IsZero(), size+1,
 		func(ctx context.Context, tx pgx.Tx) error { return requireMember(ctx, tx, accountID, userID) })
 	if err != nil {
 		return nil, h.internal(ctx, "list_linked_organizations", err)
@@ -720,9 +700,25 @@ const (
 	maxSummaryYear = 9999
 )
 
-// summaryKeySeparator separates the service and organization ID from the
-// meter. Only a malformed stored meter can contain it.
+// The components of a usage summary key cannot contain a newline.
 const summaryKeySeparator = "\n"
+
+// A summary row and its continuation must identify the same service and meter.
+func summaryIDs(serviceKey, organizationID, meterKey string) (accountsv1.ServiceId, accountsv1.Meter, bool) {
+	service, ok := stableid.ServiceFromKey(serviceKey)
+	if !ok {
+		return 0, 0, false
+	}
+	if _, err := organizationIDField("organization_id", organizationID); err != nil {
+		return 0, 0, false
+	}
+	meter, ok := billing.MeterFromKey(meterKey)
+	if !ok {
+		return 0, 0, false
+	}
+	_, meterService, _ := billing.MeterKey(meter)
+	return service, meter, meterService == service
+}
 
 // ListUsageSummary summarizes the usage charged to the billing account in
 // one UTC calendar month by service, organization and meter.
@@ -754,26 +750,14 @@ func (h *BillingUsageHandler) ListUsageSummary(ctx context.Context, req *connect
 		return nil, err
 	}
 	var after *billing.SummaryKey
-	var checkStoredMeter bool
 	if tok.After != "" {
 		parts := strings.SplitN(tok.After, summaryKeySeparator, 3)
 		if len(parts) != 3 {
 			return nil, invalidArgument(invalidPosition)
 		}
-		service, ok := stableid.ServiceFromKey(parts[0])
-		if !ok {
+		if _, _, ok := summaryIDs(parts[0], parts[1], parts[2]); !ok {
 			return nil, invalidArgument(invalidPosition)
 		}
-		if _, err := organizationIDField("organization_id", parts[1]); err != nil {
-			return nil, invalidArgument(invalidPosition)
-		}
-		meter, known := billing.MeterFromKey(parts[2])
-		if known {
-			if _, meterService, _ := billing.MeterKey(meter); meterService != service {
-				return nil, invalidArgument(invalidPosition)
-			}
-		}
-		checkStoredMeter = !known
 		after = &billing.SummaryKey{Service: parts[0], OrganizationID: parts[1], Meter: parts[2]}
 	}
 	if err := h.member(ctx, accountID); err != nil {
@@ -781,17 +765,6 @@ func (h *BillingUsageHandler) ListUsageSummary(ctx context.Context, req *connect
 	}
 	from := time.Date(int(year), time.Month(month), 1, 0, 0, 0, 0, time.UTC)
 	to := from.AddDate(0, 1, 0)
-	if checkStoredMeter {
-		// A legacy row can supply a noncanonical meter in an issued token.
-		// Confirm the exact position within the authorized account and month.
-		found, err := billing.HasUsageSummaryPosition(ctx, h.db.Pool, accountID, from, to, *after)
-		if err != nil {
-			return nil, h.internal(ctx, "list_usage_summary", err)
-		}
-		if !found {
-			return nil, invalidArgument(invalidPosition)
-		}
-	}
 	// A month after the current one by the business clock has no rows, even if
 	// an instance with a later clock already stored usage for it. The check
 	// follows the token checks, so token validation does not depend on it.
@@ -810,8 +783,10 @@ func (h *BillingUsageHandler) ListUsageSummary(ctx context.Context, req *connect
 			After: strings.Join([]string{last.Service, last.OrganizationID, last.Meter}, summaryKeySeparator)})
 	}
 	for _, r := range rows {
-		service, _ := stableid.ServiceFromKey(r.Service)
-		meter, _ := billing.MeterFromKey(r.Meter)
+		service, meter, ok := summaryIDs(r.Service, r.OrganizationID, r.Meter)
+		if !ok {
+			return nil, h.internal(ctx, "list_usage_summary", errors.New("invalid stored usage summary key"))
+		}
 		resp.Rows = append(resp.Rows, &accountsv1.UsageSummaryRow{
 			Service: service, OrganizationId: r.OrganizationID, Meter: meter, Quantity: r.Quantity, AmountUsdMicros: r.Amount,
 		})

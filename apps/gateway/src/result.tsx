@@ -294,8 +294,8 @@ export function ResultContent({ method, data, oneTime, inspect }: Props) {
 
   if (method === "config.import" && data && typeof data === "object") {
     const report = redactValue(asRecord(data));
-    const warnings = asArray<unknown>(report.Warnings ?? report.Unsupported);
-    const routes = asArray<unknown>(report.Routes ?? report.Aliases);
+    const warnings = asArray<unknown>(report.Warnings);
+    const routes = asArray<unknown>(report.Routes);
     return (
       <div className="section-stack">
         {warnings.length > 0 && (

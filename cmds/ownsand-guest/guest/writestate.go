@@ -35,25 +35,21 @@ import (
 // record also holds the identity of the pinned destination directory, so that
 // cleanup finds that directory after a rename.
 
-const (
-	writeRecordVersionUnixNano  = 1
-	writeRecordVersionSplitTime = 2
-	writeRecordVersionReserved  = 3
-	writeRecordVersionWorkspace = 4
-)
+const writeRecordVersion = 4
 
 // writeRecord is the JSON content of a record file. The file is sandbox
 // content (it holds a guest path), so the helper never logs it.
 type writeRecord struct {
-	Version        int               `json:"version"`
-	WriteID        string            `json:"write_id"`
-	TmpPath        string            `json:"tmp_path"`
-	Identity       *fileIdentity     `json:"identity,omitempty"`
-	Reservation    *writeReservation `json:"reservation,omitempty"`
-	Directory      *fileIdentity     `json:"directory,omitempty"`
-	LastNano       *int64            `json:"last_chunk_unix_nano,omitempty"`
-	LastSeconds    *int64            `json:"last_chunk_unix_seconds,omitempty"`
-	LastNanosecond *int              `json:"last_chunk_nanosecond,omitempty"`
+	Version     int               `json:"version"`
+	WriteID     string            `json:"write_id"`
+	TmpPath     string            `json:"tmp_path"`
+	Identity    *fileIdentity     `json:"identity,omitempty"`
+	Reservation *writeReservation `json:"reservation,omitempty"`
+	Directory   *fileIdentity     `json:"directory,omitempty"`
+	// Reject a record that mixes timestamp formats.
+	LastNano       *int64 `json:"last_chunk_unix_nano,omitempty"`
+	LastSeconds    *int64 `json:"last_chunk_unix_seconds,omitempty"`
+	LastNanosecond *int   `json:"last_chunk_nanosecond,omitempty"`
 
 	lastChunk time.Time
 }
@@ -114,10 +110,7 @@ func saveWriteRecord(e *writeEntry, durable bool) error {
 	}
 	rec := writeRecord{
 		WriteID: e.id, TmpPath: e.tmp, Identity: e.identity, Reservation: e.reservation, Directory: e.directory,
-		Version: writeRecordVersionReserved,
-	}
-	if e.reservation.Workspace != nil {
-		rec.Version = writeRecordVersionWorkspace
+		Version: writeRecordVersion,
 	}
 	seconds, nanosecond := e.lastChunk.Unix(), e.lastChunk.Nanosecond()
 	rec.LastSeconds = &seconds
@@ -388,7 +381,7 @@ func (m *writeManager) loadRecords() error {
 // A temporary record exists only between the write of a save and its rename.
 // A canonical record takes precedence over its temporary file. Without a
 // canonical record, a complete temporary file might be the only copy of a
-// creation intent or legacy record. Promote it if its write ID matches its
+// creation intent. Promote it if its write ID matches its
 // name. If promotion fails, return the validated record for loading from the
 // temporary path. If the file cannot be read, keep it for the next startup.
 // When discarding an invalid file, touch only the record.
@@ -472,40 +465,21 @@ func decodeWriteRecord(data []byte) (writeRecord, error) {
 	if err := json.Unmarshal(data, &rec); err != nil {
 		return rec, err
 	}
-	switch rec.Version {
-	case writeRecordVersionUnixNano:
-		if rec.LastNano == nil || rec.LastSeconds != nil || rec.LastNanosecond != nil {
-			return rec, errors.New("invalid UnixNano timestamp in write record")
-		}
-		rec.lastChunk = time.Unix(0, *rec.LastNano)
-	case writeRecordVersionSplitTime, writeRecordVersionReserved, writeRecordVersionWorkspace:
-		if rec.LastNano != nil || rec.LastSeconds == nil || rec.LastNanosecond == nil ||
-			*rec.LastNanosecond < 0 || *rec.LastNanosecond >= int(time.Second) {
-			return rec, errors.New("invalid split timestamp in write record")
-		}
-		rec.lastChunk = time.Unix(*rec.LastSeconds, int64(*rec.LastNanosecond))
-		// A large positive Unix second can overflow the internal time.Time seconds.
-		if *rec.LastSeconds >= 0 && rec.lastChunk.Before(time.Time{}) {
-			return rec, errors.New("split timestamp out of range in write record")
-		}
-	default:
+	if rec.Version != writeRecordVersion {
 		return rec, errors.New("unsupported record version")
 	}
-	switch rec.Version {
-	case writeRecordVersionWorkspace:
-		if rec.Reservation == nil || rec.Reservation.Workspace == nil ||
-			!rec.Reservation.validFor(rec.TmpPath) || (rec.Reservation.Acquiring && rec.Identity != nil) {
-			return rec, errors.New("invalid write acquisition")
-		}
-	case writeRecordVersionReserved:
-		if rec.Reservation == nil || rec.Reservation.Workspace != nil || rec.Reservation.Acquiring ||
-			!rec.Reservation.validFor(rec.TmpPath) {
-			return rec, errors.New("invalid write reservation")
-		}
-	default:
-		if rec.Reservation != nil || rec.Identity == nil {
-			return rec, errors.New("invalid staging identity in write record")
-		}
+	if rec.LastNano != nil || rec.LastSeconds == nil || rec.LastNanosecond == nil ||
+		*rec.LastNanosecond < 0 || *rec.LastNanosecond >= int(time.Second) {
+		return rec, errors.New("invalid split timestamp in write record")
+	}
+	rec.lastChunk = time.Unix(*rec.LastSeconds, int64(*rec.LastNanosecond))
+	// A large positive Unix second can overflow the internal time.Time seconds.
+	if *rec.LastSeconds >= 0 && rec.lastChunk.Before(time.Time{}) {
+		return rec, errors.New("split timestamp out of range in write record")
+	}
+	if rec.Reservation == nil || !rec.Reservation.validFor(rec.TmpPath) ||
+		(rec.Reservation.Acquiring && rec.Identity != nil) {
+		return rec, errors.New("invalid write acquisition")
 	}
 	return rec, nil
 }
@@ -575,11 +549,9 @@ func (m *writeManager) removeStaging(e *writeEntry) error {
 			return err
 		}
 	}
-	if e.reservation != nil {
-		owned, err := e.ownsStaging()
-		if err != nil || !owned {
-			return err
-		}
+	owned, err := e.ownsStaging()
+	if err != nil || !owned {
+		return err
 	}
 	switch {
 	case m.removeFile != nil:

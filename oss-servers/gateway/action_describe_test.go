@@ -48,7 +48,6 @@ func newDescribeState(t *testing.T) describeState {
 	}
 	stores, _ := json.Marshal([]map[string]string{
 		binding("delivery", "delivery", ""),
-		binding("legacy", "provider", ""),
 		binding("elsewhere", "provider", "https://other.example.test"),
 	})
 	t.Setenv("SECRET_STORES", string(stores))
@@ -333,6 +332,16 @@ func TestDescribeAvailability(t *testing.T) {
 	}
 }
 
+func TestMissingProviderOrigin(t *testing.T) { //nolint:paralleltest // Changes the process environment.
+	f := newDescribeState(t)
+	t.Setenv("SECRET_STORES", `[{"Workspace":"`+f.owner.Workspace+`","Ref":"incomplete","Purpose":"provider","Backend":"vault","Endpoint":"https://vault.example.test","Mount":"kv","Secret":"s","Field":"value","TokenEnv":"DELIVERY_TOKEN"}]`)
+	_, err := f.call(t, "credential.set", `{"Name":"c","Provider":"real","Ref":"incomplete"}`)
+	var problem *schema.Error
+	if !errors.As(err, &problem) || problem.Field != "/Ref" || problem.Message != "This secret reference has no approved origin." || !strings.Contains(problem.Hint, "Origin") {
+		t.Fatal(err)
+	}
+}
+
 func TestInputProblems(t *testing.T) { //nolint:paralleltest // Not parallel: the fixture sets environment variables.
 	f := newDescribeState(t)
 	const describe = "Call action.describe with "
@@ -358,7 +367,6 @@ func TestInputProblems(t *testing.T) { //nolint:paralleltest // Not parallel: th
 		{"provider.delete", `{}`, "invalid_input", "/Name", "This provider does not exist in the workspace.", "provider.list"},
 		{"credential.set", `{"Name":"c","Provider":"real"}`, "invalid_input", "/Secret", "Set exactly one of Secret and Ref.", "SECRET_STORES"},
 		{"credential.set", `{"Name":"c","Provider":"real","Ref":"absent"}`, "invalid_input", "/Ref", "This secret reference is not configured for the workspace.", "SECRET_STORES"},
-		{"credential.set", `{"Name":"c","Provider":"real","Ref":"legacy"}`, "invalid_input", "/Ref", "This secret reference has no approved origin.", "Origin"},
 		{"credential.set", `{"Name":"c","Provider":"real","Ref":"elsewhere"}`, "invalid_input", "/Ref", "This secret reference is not approved for the origin of this provider.", "Origin"},
 		{"credential.set", `{"Name":"c","Provider":"mock","Secret":"x"}`, "invalid_input", "/Provider", "A Mock provider does not use credentials.", describe},
 		{"policy.set", `{"Limits":{"Windows":[{"Period":"daily","Reset":"24:00","TimeZone":"UTC","Action":"block"}]}}`, "invalid_input", "/Limits/Windows/0/Reset", "The reset time must use the 24-hour format HH:MM.", "00:00"},

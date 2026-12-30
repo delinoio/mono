@@ -305,15 +305,16 @@ func TestRecoveriesNeedNoNewCooldown(t *testing.T) {
 	}
 }
 
-// A state that an older version stored has no trial time and admits one trial at once.
-func TestStoredUnhealthyStateAdmitsATrial(t *testing.T) {
-	req, a := fixture()
-	a.Candidates = a.Candidates[:1]
-	s := &State{Providers: map[string]Health{}}
-	c := a.Candidates[0]
-	s.setHealth(c, Health{Unhealthy: true, IncidentAt: start.Add(-time.Hour)})
-	if p, err := s.Plan(req, a, nil, start); err != nil || len(p.Routes) != 1 {
-		t.Fatal("no trial for an old state", err)
+func TestStoredUnhealthyModelRequiresTrialTime(t *testing.T) {
+	s, c, _, _ := unhealthy(t, HealthConfig{})
+	if !s.ValidState() {
+		t.Fatal("rejected current health")
+	}
+	h := s.Health(c)
+	h.NextTrial = time.Time{}
+	s.setHealth(c, h)
+	if s.ValidState() {
+		t.Fatal("accepted an unhealthy model without a trial time")
 	}
 }
 

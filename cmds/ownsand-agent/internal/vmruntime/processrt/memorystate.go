@@ -228,7 +228,7 @@ func (r *Runtime) releaseSuspended(v *vm) error {
 	if err := r.stopSandbox(context.Background(), v); err != nil {
 		return err
 	}
-	if err := removeSocketDir(v); err != nil {
+	if err := r.removeSocketDir(v); err != nil {
 		return err
 	}
 	r.mu.Lock()

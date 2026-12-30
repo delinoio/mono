@@ -135,7 +135,7 @@ func run() error {
 		return err
 	}
 	// Extract only the signed setup's embedded agent to a private location.
-	// A prior installation may have a missing executable or use an older CLI.
+	// A prior installation may have a missing executable.
 	scratch, err := os.MkdirTemp(s.dir, "setup-")
 	if err != nil {
 		return err
@@ -162,7 +162,11 @@ type setup struct {
 	existing           *mgr.Service
 	dir, state, helper string
 	env                []string
-	legacy             bool
+}
+
+func isLauncherCommand(args []string, dir string) bool {
+	return len(args) == 4 && strings.EqualFold(args[0], filepath.Join(dir, "ownsand-service.exe")) &&
+		slices.Equal(args[1:], []string{"service", "launch", "run"})
 }
 
 func (s *setup) inspect() error {
@@ -186,11 +190,7 @@ func (s *setup) inspect() error {
 	if err != nil {
 		return err
 	}
-	switch {
-	case len(args) == 2 && args[1] == "run":
-		s.legacy = true
-	case len(args) == 4 && strings.EqualFold(args[0], filepath.Join(s.dir, "ownsand-service.exe")) && slices.Equal(args[1:], []string{"service", "launch", "run"}):
-	default:
+	if !isLauncherCommand(args, s.dir) {
 		return errors.New("Unsupported OwnSand service command. Check the registered service before you repair OwnSand")
 	}
 	k, err := registry.OpenKey(registry.LOCAL_MACHINE, service.WindowsServiceRegistryKey, registry.QUERY_VALUE)
@@ -287,13 +287,11 @@ func (s *setup) checkVersion(st *store.Store) error {
 	var versions []string
 	// Only execute the protected launcher payload, never a service path
 	// chosen by an operator. Recover sees a just-published self-update.
-	if !s.legacy {
-		payload, err := (service.Payloads{Dir: s.dir, Write: store.WriteFileAtomic}).Recover()
+	payload, err := (service.Payloads{Dir: s.dir, Write: store.WriteFileAtomic}).Recover()
+	if err == nil {
+		b, err := s.command(payload.Path, "version")
 		if err == nil {
-			b, err := s.command(payload.Path, "version")
-			if err == nil {
-				versions = append(versions, strings.TrimSpace(string(b)))
-			}
+			versions = append(versions, strings.TrimSpace(string(b)))
 		}
 	}
 	return packaging.CheckVersion(st, version.Version, s.existing != nil, versions...)
@@ -322,7 +320,7 @@ func (s *setup) install() (err error) {
 	if err := packaging.CheckVersion(st, version.Version, false); err != nil {
 		return err
 	}
-	if s.existing != nil && !s.legacy {
+	if s.existing != nil {
 		status, err := s.existing.Query()
 		grant, grantErr := os.Lstat(st.Path("desktop-owner"))
 		if err == nil && status.State == svc.Running && grantErr == nil && grant.Mode().IsRegular() && grant.Size() > 0 && (service.Payloads{Dir: s.dir}).Matches(agent) {
@@ -373,17 +371,11 @@ func (s *setup) install() (err error) {
 		defer registered.Close()
 		return registered.Start()
 	}
-	if s.legacy {
-		if _, err := s.command(s.helper, "service", "migrate"); err != nil {
-			return err
-		}
-	} else {
-		if err := (service.Payloads{Dir: s.dir, Write: store.WriteFileAtomic}).Initialize(agent); err != nil {
-			return err
-		}
-		if err := store.WriteFileAtomic(filepath.Join(s.dir, "ownsand-service.exe"), agent, 0700); err != nil {
-			return err
-		}
+	if err := (service.Payloads{Dir: s.dir, Write: store.WriteFileAtomic}).Initialize(agent); err != nil {
+		return err
+	}
+	if err := store.WriteFileAtomic(filepath.Join(s.dir, "ownsand-service.exe"), agent, 0700); err != nil {
+		return err
 	}
 	return s.existing.Start()
 }

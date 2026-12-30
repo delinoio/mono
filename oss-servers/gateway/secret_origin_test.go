@@ -25,7 +25,7 @@ func TestSecretReferenceOriginAtUse(t *testing.T) { //nolint:paralleltest // Not
 		sent   bool
 	}{
 		"approved":   {"provider", true},
-		"legacy":     {"", false},
+		"missing":    {"", false},
 		"mismatched": {"https://other.example.test", false},
 	} {
 		t.Run(name, func(t *testing.T) {

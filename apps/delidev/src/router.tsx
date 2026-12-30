@@ -22,7 +22,7 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** Decodes the segments of a fragment such as `#/sessions/ORG/ID`. */
+/** Decodes the segments of a fragment such as `#/sessions/ID`. */
 export function parseRoute(hash: string): string[] {
   return hash
     .replace(/^#?\/?/, "")

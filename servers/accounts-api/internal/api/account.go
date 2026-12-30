@@ -231,6 +231,14 @@ func lockAndCheckAccountNotDeleting(ctx context.Context, tx pgx.Tx, userID strin
 }
 
 func (h *AccountHandler) hydrateProfile(ctx context.Context, userID string, dirUser directory.User) (displayName, username, avatarURL string, createTime, updateTime time.Time, err error) {
+	initialDisplayName, validationErr := accountDisplayName(dirUser.Name)
+	if validationErr != nil {
+		initialDisplayName = ""
+	}
+	initialAvatarURL, validationErr := accountAvatarURL(dirUser.Avatar)
+	if validationErr != nil {
+		initialAvatarURL = ""
+	}
 	candidate := strings.ToLower(strings.TrimSpace(dirUser.Username))
 	if candidate != "" {
 		if _, vErr := accountUsername(candidate); vErr != nil {
@@ -254,7 +262,7 @@ func (h *AccountHandler) hydrateProfile(ctx context.Context, userID string, dirU
 		return "", "", "", time.Time{}, time.Time{}, err
 	}
 	if deleting {
-		return dirUser.Name, "", dirUser.Avatar, dirUser.CreatedAt, time.Time{}, nil
+		return initialDisplayName, "", initialAvatarURL, dirUser.CreatedAt, time.Time{}, nil
 	}
 
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('account_profile:' || $1, 0))`, userID); err != nil {
@@ -267,7 +275,7 @@ func (h *AccountHandler) hydrateProfile(ctx context.Context, userID string, dirU
 		VALUES ($1, $2, $3, $4, $5, $5)
 		ON CONFLICT DO NOTHING
 		RETURNING display_name, username, avatar_url, create_time, update_time`,
-		userID, dirUser.Name, candidate, dirUser.Avatar, initialCreate).
+		userID, initialDisplayName, candidate, initialAvatarURL, initialCreate).
 		Scan(&displayName, &username, &avatarURL, &createTime, &updateTime)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Either a concurrent request already created this user's row or
@@ -280,7 +288,7 @@ func (h *AccountHandler) hydrateProfile(ctx context.Context, userID string, dirU
 				VALUES ($1, $2, '', $3, $4, $4)
 				ON CONFLICT (user_id) DO NOTHING
 				RETURNING display_name, username, avatar_url, create_time, update_time`,
-				userID, dirUser.Name, dirUser.Avatar, initialCreate).
+				userID, initialDisplayName, initialAvatarURL, initialCreate).
 				Scan(&displayName, &username, &avatarURL, &createTime, &updateTime)
 			if errors.Is(err, pgx.ErrNoRows) {
 				err = tx.QueryRow(ctx, `SELECT display_name, username, avatar_url, create_time, update_time

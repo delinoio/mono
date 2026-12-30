@@ -647,18 +647,17 @@ func TestOpenIncidentAnnouncedOnce(t *testing.T) {
 	}
 }
 
-func TestAnnouncementBackfill(t *testing.T) {
-	s, v := openIncident(t)
+func TestPurgeDoesNotReconstructAnnouncements(t *testing.T) {
+	s, _ := openIncident(t)
 	acknowledged := now.Add(time.Minute)
 	if len(deliverAll(s, acknowledged)) != 1 {
 		t.Fatal("missing incident")
 	}
-	// State from an older version has no announcements.
-	s.Workspaces["tenant"].Announced = nil
-	at := acknowledged.Add(31 * 24 * time.Hour)
-	s.Observe(v, at)
-	if sent := deliverAll(s, at); len(sent) != 0 {
-		t.Fatal("announced an older incident again", sent)
+	w := s.Workspaces["tenant"]
+	w.Announced = nil
+	w.purge(acknowledged.Add(time.Hour))
+	if len(w.Announced) != 0 {
+		t.Fatal("inferred an announcement during purge")
 	}
 }
 
@@ -752,16 +751,14 @@ func TestHeldDeliveryWithoutHoldTime(t *testing.T) {
 	s := setup(t, Rule{Name: "limits", Kind: Budget, Threshold: 80})
 	s.Notify("tenant", Budget, "old", 90, now)
 	w := s.Workspaces["tenant"]
-	// An older version set Held without a hold time.
-	w.Deliveries[0].Held = true
-	upgraded := now.Add(90 * 24 * time.Hour)
-	w.purge(upgraded)
-	if len(w.Deliveries) != 1 || !w.Deliveries[0].HeldAt.Equal(upgraded) || w.Discarded != 0 {
-		t.Fatal("upgrade", w.Deliveries, w.Discarded)
+	d := &w.Deliveries[0]
+	d.Held = true
+	if s.ValidState() {
+		t.Fatal("accepted a held delivery without its hold time")
 	}
-	w.purge(upgraded.Add(latchRetention + time.Hour))
-	if len(w.Deliveries) != 0 || w.Discarded != 1 {
-		t.Fatal("kept an expired held delivery", w.Deliveries, w.Discarded)
+	d.HeldAt = now
+	if !s.ValidState() {
+		t.Fatal("rejected a complete held delivery")
 	}
 }
 
@@ -817,33 +814,23 @@ func TestPublicLabelsAcrossWorkspaces(t *testing.T) {
 		t.Fatal("unique labels", published())
 	}
 
-	// An earlier version saved one label in several workspaces.
-	for _, id := range []string{"b-workspace", "a-workspace"} {
-		w := s.workspace(id)
-		w.Config.Publish = []Publication{{Provider: "p", Model: id, Label: "Assistant", Fields: []PublicField{PublicHealth}}}
-		w.Services[serviceID("p", id)] = &Service{Updated: now, Failures: map[string]int{"a-workspace": 0, "b-workspace": 1}[id]}
+	if !s.ValidState() {
+		t.Fatal("rejected unique labels")
 	}
-	for range 20 {
-		if got := published(); got != "Assistant,Assistant (2),Assistant (3),Search" {
-			t.Fatal("shared labels", got)
-		}
-		rows := s.Public(now)
-		if rows[0].Health != "healthy" || rows[1].Health != "degraded" || rows[2].Health != "unknown" {
-			t.Fatal("unstable attribution", rows)
-		}
+	s.workspace("second").Config.Publish[0].Label = "Assistant"
+	if s.ValidState() {
+		t.Fatal("accepted duplicate labels")
 	}
-	// A shared label does not block other changes of its owners.
-	if err := configure("b-workspace", "Assistant", "Images"); err != nil {
+	if err := configure("second", "Assistant", "Images"); err == nil {
+		t.Fatal("retained a duplicate label")
+	}
+	if err := configure("second", "Images"); err != nil {
 		t.Fatal(err)
 	}
-	if err := configure("b-workspace", "Assistant", "Search"); err == nil {
-		t.Fatal("accepted a new shared label")
+	if !s.ValidState() || published() != "Assistant,Images" {
+		t.Fatal("did not restore unique labels")
 	}
-	// A removed label cannot return while another workspace publishes it.
-	if err := configure("b-workspace", "Images"); err != nil {
-		t.Fatal(err)
-	}
-	if err := configure("b-workspace", "Assistant"); err == nil {
+	if err := configure("second", "Assistant"); err == nil {
 		t.Fatal("accepted a shared label again")
 	}
 }
