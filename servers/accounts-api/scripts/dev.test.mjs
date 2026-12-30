@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
-  chmodSync,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -15,6 +14,23 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
+import {
+  descendantPid,
+  envRecord,
+  fakeGo as writeFakeGo,
+  recordedPids,
+} from "../../internal/devlauncher/common-test-fixtures.mjs";
+import {
+  DescendantSelfExitSeconds,
+  DescendantStopTimeoutMs,
+  descendantPidsFile as registerDescendantFixture,
+  drainBuildScripts,
+  hasPython,
+  ServerStartRecord,
+  serverStartRecordFile,
+  subreaperWrapper,
+  ZombieWaitBudgetMs,
+} from "../../internal/devlauncher/launcher-test-fixtures.mjs";
 
 // These tests start the real launcher, which builds and runs the real server.
 // They use POSIX signals and process groups, so Windows is skipped like the
@@ -261,14 +277,7 @@ async function assertNoListener(port) {
   assert.equal(await portInUse(port), false, "a listener survived");
 }
 
-function fakeGo(t, script) {
-  const dir = mkdtempSync(join(tmpdir(), "accounts-api-fake-go-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const file = join(dir, "go");
-  writeFileSync(file, `#!/bin/sh\n${script}\n`);
-  chmodSync(file, 0o755);
-  return dir;
-}
+const fakeGo = (t, script) => writeFakeGo(t, "accounts-api", script);
 
 // The kernel splits a shebang interpreter path at whitespace. Use sh to pass
 // the Node.js path as one argument, and exec so signal tests keep the child PID.
@@ -410,9 +419,6 @@ console.log(JSON.stringify({ event: "env", cors: process.env.CORS_ORIGINS, web: 
     ].join("\n"),
   );
 }
-
-const envRecord = (output) =>
-  JSON.parse(output.split("\n").find((line) => line.includes('"event":"env"')));
 
 test(
   "an inherited PostgreSQL service does not reach the server",
@@ -971,65 +977,21 @@ test(
   },
 );
 
-// Fake `go` scripts for the build drain tests. The build leaves a descendant
-// in its own process group with ignored standard streams, so it holds none of
-// the launcher's pipes, publishes its pid and ends without any signal to the
-// launcher. `lingering` publishes the pid first; the 37 build then exits.
-//
-// The descendant is a shell loop that leaves on its own once the private stop
-// marker `$PIDS_FILE.stop` appears, or after `DescendantSelfExitSeconds`. The
-// fixture teardown therefore asks a descendant that is still active to leave
-// by creating the marker and never signals a PID read from a file: the
-// recorded process may have exited and its number may belong to an unrelated
-// process by now.
-const DescendantSelfExitSeconds = 60;
+// The descendant of the build drain tests is a shell loop that leaves on its
+// own once the private stop marker `$PIDS_FILE.stop` appears, or after
+// `DescendantSelfExitSeconds`. The fixture teardown therefore asks a
+// descendant that is still active to leave by creating the marker and never
+// signals a PID read from a file: the recorded process may have exited and its
+// number may belong to an unrelated process by now.
 const descendantLoopFor = (seconds) =>
   `n=0; while [ ! -e "$PIDS_FILE.stop" ] && [ "$n" -lt ${seconds} ]; do sleep 1; n=$((n+1)); done`;
 const descendantLoop = descendantLoopFor(DescendantSelfExitSeconds);
-const lingeringDescendant = [
-  `(${descendantLoop}) >/dev/null 2>&1 </dev/null &`,
-  'echo "$!" > "$PIDS_FILE"',
-];
-const failingBuildScript = [...lingeringDescendant, "exit 37"].join("\n");
-// The built "server" records, as its first action, whether the build
-// descendant is still running, and then exits. A zombie has ended, so it counts
-// as gone like in `isRunning`. The record is the only evidence of the order of
-// events: after the launcher exits, the descendant is gone in either order.
-const ServerStartRecord = Object.freeze({
-  Ended: "descendant-ended",
-  Alive: "descendant-alive",
-});
-const serverStartRecordFile = (pidsFile) => `${pidsFile}.server-start`;
-const recordingServerProgram = `#!/bin/sh
-pid=$(cat "$PIDS_FILE")
-state=$(ps -o stat= -p "$pid" 2>/dev/null)
-case "$state" in
-  ""|Z*) echo ${ServerStartRecord.Ended} > "$PIDS_FILE.server-start" ;;
-  *) echo ${ServerStartRecord.Alive} > "$PIDS_FILE.server-start" ;;
-esac
-exit 0
-`;
-const succeedingBuildScript = [
-  'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
-  `cat > "$out" <<'PROGRAM'\n${recordingServerProgram}PROGRAM`,
-  'chmod 755 "$out"',
-  ...lingeringDescendant,
-  "exit 0",
-].join("\n");
-
-const DescendantStopTimeoutMs = 5_000;
+const {
+  failingBuildScript,
+  succeedingBuildScript,
+  zombieRecordingBuildScript,
+} = drainBuildScripts(descendantLoop);
 const DescendantPollMs = 25;
-
-// The pids a fixture recorded. Anything that is not a plain process number is
-// an unverified record and counts as no record.
-function recordedPids(pidsFile) {
-  if (!existsSync(pidsFile)) return [];
-  return readFileSync(pidsFile, "utf8")
-    .split(/\s+/)
-    .filter((entry) => /^\d+$/.test(entry))
-    .map(Number)
-    .filter((pid) => pid > 1);
-}
 
 // A fixture directory that records the build descendant. The test calls
 // `confirmStopped` once it observed that the descendant ended, which clears the
@@ -1070,18 +1032,8 @@ function createDescendantFixture() {
   };
 }
 
-function descendantPidsFile(t) {
-  const fixture = createDescendantFixture();
-  t.after(async () => {
-    const survivors = await fixture.teardown();
-    if (survivors.length) {
-      t.diagnostic(`fixture processes still running: ${survivors}`);
-    }
-  });
-  return fixture;
-}
-
-const descendantPid = (file) => Number(readFileSync(file, "utf8").trim());
+const descendantPidsFile = (t) =>
+  registerDescendantFixture(t, createDescendantFixture());
 
 test(
   "a build that exits on its own ends its remaining descendants first",
@@ -1158,81 +1110,6 @@ test(
     );
   },
 );
-
-// Linux subreaper fixture. A zombie stays in its process group until its
-// parent reaps it, and a subreaper that reaps late keeps it there. This
-// wrapper makes itself a child subreaper, starts the launcher as its child,
-// and reaps the fake build's descendant only after the fake server recorded
-// that the descendant was still a zombie. It prints how long after the build
-// published the descendant the fake server started. The launcher must not wait
-// for the zombie: that time stays far below the five-second grace period.
-// The launcher exits as soon as the fake server exits, and the wrapper polls
-// only every 10 ms. A fake server that exited right after it started could end
-// the launcher before the wrapper saw the start, and the wrapper then printed
-// nothing. The fake server therefore stays alive until the wrapper has printed
-// the measurement and reaped the descendant, and then it exits.
-const subreaperWrapper = `
-import ctypes, os, signal, subprocess, sys, time
-PR_SET_PDEATHSIG = 1
-PR_SET_CHILD_SUBREAPER = 36
-libc = ctypes.CDLL(None, use_errno=True)
-if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
-    sys.exit(97)
-pids_file, started_file, released_file = sys.argv[1], sys.argv[2], sys.argv[3]
-launcher = subprocess.Popen(
-    sys.argv[4:],
-    # The launcher must not outlive a wrapper that a test cleanup killed.
-    preexec_fn=lambda: libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0),
-)
-descendant = None
-published = None
-while launcher.poll() is None:
-    now = time.monotonic()
-    if descendant is None and os.path.exists(pids_file):
-        text = open(pids_file).read().strip()
-        if text.isdigit():
-            descendant, published = int(text), now
-    if descendant is not None and (
-        os.path.exists(started_file) or now - published > 20
-    ):
-        print("server_started_after_ms=%d" % ((now - published) * 1000), flush=True)
-        try:
-            os.waitpid(descendant, 0)
-        except ChildProcessError:
-            pass
-        open(released_file, "w").close()
-        break
-    time.sleep(0.01)
-sys.exit(launcher.wait())
-`;
-const zombieRecordingServerProgram = `#!/bin/sh
-pid=$(cat "$PIDS_FILE")
-ps -o stat= -p "$pid" > "$PIDS_FILE.descendant-state" 2>/dev/null
-echo started > "$PIDS_FILE.started"
-# Stay alive until the wrapper released this server. The bound keeps a dead
-# wrapper from leaving the server running: 1000 polls of 10 ms.
-i=0
-while [ ! -e "$PIDS_FILE.released" ] && [ "$i" -lt 1000 ]; do
-  sleep 0.01
-  i=$((i + 1))
-done
-exit 0
-`;
-const zombieRecordingBuildScript = [
-  'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
-  `cat > "$out" <<'PROGRAM'\n${zombieRecordingServerProgram}PROGRAM`,
-  'chmod 755 "$out"',
-  ...lingeringDescendant,
-  "exit 0",
-].join("\n");
-const hasPython = (() => {
-  const probe = spawnSync("python3", ["-c", "import ctypes"], {
-    stdio: "ignore",
-  });
-  return probe.status === 0;
-})();
-// The 5 s grace period must not elapse: the zombie is the only group member.
-const ZombieWaitBudgetMs = 4_000;
 
 test(
   "a build group whose only remaining member is a zombie does not delay the server start",

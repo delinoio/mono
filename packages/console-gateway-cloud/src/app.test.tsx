@@ -234,21 +234,11 @@ test("the embedded workspace uses the host session and organization", async () =
 });
 
 test("the embedded workspace omits the topbar and bridges mobile navigation events", async () => {
-  const originalMatchMedia = window.matchMedia;
-  Object.defineProperty(window, "matchMedia", {
-    configurable: true,
-    writable: true,
-    value: (query: string) => ({
-      media: query,
-      matches: query.includes("900px"),
-      onchange: null,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      addListener: () => {},
-      removeListener: () => {},
-      dispatchEvent: () => true,
-    }),
-  });
+  // The embedded stylesheet and the workspace must see the same mobile viewport.
+  const { happyDOM: viewport } = window as typeof window &
+    Pick<import("happy-dom").Window, "happyDOM">;
+  const width = window.innerWidth;
+  viewport.setViewport({ width: 390 });
   const registerStates: boolean[] = [];
   const drawerStates: boolean[] = [];
   const onRegister = (event: Event) =>
@@ -312,11 +302,7 @@ test("the embedded workspace omits the topbar and bridges mobile navigation even
   } finally {
     window.removeEventListener("delino:mobile-nav-register", onRegister);
     window.removeEventListener("delino:mobile-nav-state", onState);
-    Object.defineProperty(window, "matchMedia", {
-      configurable: true,
-      writable: true,
-      value: originalMatchMedia,
-    });
+    viewport.setViewport({ width });
   }
 });
 

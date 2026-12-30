@@ -250,9 +250,21 @@ export function Settings({
   const change = useChange();
   const cache = useQueryClient();
 
+  const needsRoster = page === "members" || isPermissions;
   const members = useQuery({
-    queryKey: ["directory", membership?.userId, organizationId, "members"],
-    enabled: page === "members" || page === "permissions",
+    queryKey: [
+      "directory",
+      membership?.userId,
+      organizationId,
+      "members",
+      needsRoster ? membership?.membershipId : null,
+    ],
+    // Members and Permissions share the roster during a direct switch. Drop
+    // it once neither page observes it, and still refresh on invalidation.
+    gcTime: 0,
+    staleTime: 10_000,
+    refetchOnWindowFocus: "always",
+    enabled: needsRoster,
     queryFn: async ({ signal }) => {
       const result: OrganizationMember[] = [];
       let pageToken = "";
@@ -280,16 +292,18 @@ export function Settings({
     membersHeading.current?.focus();
   }, [members.data, members.isError, members.isPending]);
 
+  const needsInvitations = page === "members" && canInvite;
   const invitationsKey = [
     "directory",
     membership?.userId,
     organizationId,
     "invitations",
-    membership?.membershipId,
+    needsInvitations ? membership?.membershipId : null,
   ];
   const invitations = useQuery({
     queryKey: invitationsKey,
-    enabled: page === "members" && canInvite,
+    gcTime: 0,
+    enabled: needsInvitations,
     queryFn: async ({ signal }) => {
       const result: OrganizationInvitation[] = [];
       let pageToken = "";
