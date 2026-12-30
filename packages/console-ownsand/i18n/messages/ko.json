@@ -421,6 +421,8 @@
   "apiKeys.revokeNamed": "폐기: API 키 {name} ({prefix})",
   "apiKeys.revokeNamedWithId": "폐기: API 키 {name} ({prefix}), 키 ID {id}",
   "apiKeys.createDialog.title": "API 키 만들기",
+  "apiKeys.createDialog.personalDescription": "이 키는 본인 소유이며 이 조직의 멤버십에 연결됩니다.",
+  "apiKeys.createDialog.organizationDescription": "이 키는 조직 소유입니다.",
   "apiKeys.createDialog.submit": "키 만들기",
   "apiKeys.createDialog.nameRequired": "이름을 입력하세요(예: 이 키를 사용하는 프로그램 이름).",
   "apiKeys.createDialog.name": "이름",

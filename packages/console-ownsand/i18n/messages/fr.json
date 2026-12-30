@@ -421,6 +421,8 @@
   "apiKeys.revokeNamed": "Révoquer la clé API {name} ({prefix})",
   "apiKeys.revokeNamedWithId": "Révoquer la clé API {name} ({prefix}), ID de la clé : {id}",
   "apiKeys.createDialog.title": "Créer une clé API",
+  "apiKeys.createDialog.personalDescription": "Cette clé vous appartient et est liée à votre adhésion à cette organisation.",
+  "apiKeys.createDialog.organizationDescription": "Cette clé appartient à l’organisation.",
   "apiKeys.createDialog.submit": "Créer la clé",
   "apiKeys.createDialog.nameRequired": "Saisissez un nom, par exemple celui du programme qui utilise la clé.",
   "apiKeys.createDialog.name": "Nom",

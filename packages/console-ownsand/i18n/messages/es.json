@@ -421,6 +421,8 @@
   "apiKeys.revokeNamed": "Revocar clave de API {name} ({prefix})",
   "apiKeys.revokeNamedWithId": "Revocar clave de API {name} ({prefix}), ID de clave {id}",
   "apiKeys.createDialog.title": "Crear una clave de API",
+  "apiKeys.createDialog.personalDescription": "Esta clave le pertenece y está vinculada a su condición de miembro de esta organización.",
+  "apiKeys.createDialog.organizationDescription": "Esta clave pertenece a la organización.",
   "apiKeys.createDialog.submit": "Crear clave",
   "apiKeys.createDialog.nameRequired": "Introduzca un nombre, por ejemplo, el del programa que usa la clave.",
   "apiKeys.createDialog.name": "Nombre",

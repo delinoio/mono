@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-// The create dialog of the organization scope stays closed after the scope
-// changes to personal and back, until the user asks for it again.
 import { afterEach, describe, expect, test } from "@rstest/core";
 import type { Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
@@ -29,7 +27,41 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-describe("API key create dialog after a scope change", () => {
+describe("API key create dialog scope", () => {
+  test.each([
+    {
+      scope: "Personal API keys",
+      description:
+        "This key belongs to you and is tied to your membership in this organization.",
+    },
+    {
+      scope: "Organization",
+      description: "This key belongs to the organization.",
+    },
+  ])(
+    "describes ownership before submission in the $scope scope",
+    async ({ scope, description }) => {
+      const organizationId = MOCK_IDS.acme;
+      const userId = "user-admin-jun";
+      renderConsole("/orgs/studio/ownsand/api-keys", {
+        mount: { organizationPath: "/orgs/studio", organizationId },
+        transport: createMockTransport({ userId }),
+        userId,
+      });
+
+      fireEvent.click(await screen.findByRole("radio", { name: scope }, WAIT));
+      const create = screen.getByRole("button", { name: "Create API key" });
+      await act(async () => {
+        fireEvent.click(create);
+      });
+
+      const name = "Create an API key";
+      await screen.findByRole("dialog", { name }, WAIT);
+      expect(screen.getByRole("dialog", { name, description })).toBeTruthy();
+    },
+    2 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
   test(
     "stays closed when the caller role returns to admin",
     async () => {
