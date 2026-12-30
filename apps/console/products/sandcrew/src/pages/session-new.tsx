@@ -12,7 +12,7 @@ import { Checkbox } from "delino-ui/checkbox";
 import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import { Textarea } from "delino-ui/textarea";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { useCreationRequestIds } from "../creation-request.ts";
 import {
@@ -80,6 +80,13 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     message?: MessageKey;
     label?: MessageKey;
   }>({});
+  const [validationAttempt, setValidationAttempt] = useState(0);
+  useEffect(() => {
+    if (validationAttempt === 0) return;
+    document
+      .querySelector(".new-session-form [aria-invalid='true']")
+      ?.scrollIntoView({ block: "center" });
+  }, [validationAttempt]);
   // A reply without a session id is not a request error, so the mutation
   // has no error to show for it.
   const [incompleteReply, setIncompleteReply] = useState(false);
@@ -171,7 +178,10 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
       nextErrors.label = "newSession.error.label";
     }
     setErrors(nextErrors);
-    if (nextErrors.message || nextErrors.label) return;
+    if (nextErrors.message || nextErrors.label) {
+      setValidationAttempt((attempt) => attempt + 1);
+      return;
+    }
     setIncompleteReply(false);
     // The user can leave the form while the session starts; the redirect
     // then must not pull them away from the page they went to.
