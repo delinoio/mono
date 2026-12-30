@@ -178,6 +178,7 @@
   "usage.caption": "サービス・組織・計測項目別の利用状況",
   "usage.column.service": "サービス",
   "usage.column.organization": "組織",
+  "usage.organizationNamesUnavailable": "組織名を読み込めませんでした。組織 ID で使用量を引き続き確認できます。",
   "usage.column.meter": "メーター",
   "usage.column.quantity": "数量",
   "usage.column.cost": "費用",
