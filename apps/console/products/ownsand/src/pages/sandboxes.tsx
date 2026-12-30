@@ -209,6 +209,7 @@ export function SandboxesPage() {
       ? sandboxes
       : sandboxes.filter((s) => {
           if (s.sandboxId.toLowerCase().includes(normalizedSearch)) return true;
+          if (s.deviceId.toLowerCase().includes(normalizedSearch)) return true;
           const dName = deviceNames.get(s.deviceId);
           if (dName && dName.toLowerCase().includes(normalizedSearch)) {
             return true;
