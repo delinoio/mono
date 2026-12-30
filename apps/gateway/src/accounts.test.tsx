@@ -242,6 +242,50 @@ test("the page shows what is left in each account", async () => {
   expect(within(row("kimi-1")).queryByRole("meter")).toBeNull();
 });
 
+test("used vs. paid shows a known zero subscription fee without a ratio", async () => {
+  openAccounts({
+    "account.usage": {
+      Accounts: [
+        account("free-plan", {
+          Pools: [],
+          Details: details({ FeeUSD: "0", ListValueUSD: "7" }),
+        }),
+      ],
+      Pools: [],
+    },
+  });
+
+  await screen.findByText("$7 used of $0 paid");
+  expect(card("Used vs. paid")).toBe("Used vs. paid$7 / $0");
+});
+
+test("used vs. paid includes a free plan alongside paid plans", async () => {
+  openAccounts({
+    "account.usage": {
+      Accounts: [
+        account("free-plan", {
+          Pools: [],
+          Details: details({ FeeUSD: "0.00", ListValueUSD: "7" }),
+        }),
+        account("paid-plan", {
+          Pools: [],
+          Details: details({ FeeUSD: "10", ListValueUSD: "13" }),
+        }),
+        account("unknown-fee", {
+          Pools: [],
+          Details: details({ ListValueUSD: "9" }),
+        }),
+      ],
+      Pools: [],
+    },
+  });
+
+  await screen.findByText("$13 used of $10 paid");
+  expect(card("Used vs. paid")).toBe(
+    "Used vs. paid$20 / $102.0× at list price in the last 30 days · 1 without a known fee or value",
+  );
+});
+
 test("an account explains why it needs its person", async () => {
   const broken = (Key: string, more: Values = {}) =>
     account(Key, { Status: "reconnect_needed", ...more });

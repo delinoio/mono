@@ -103,7 +103,9 @@ function nextReset(accounts: Account[]) {
 
 function usedVersusPaid(accounts: Account[]) {
   const compared = accounts.flatMap(({ Details }) =>
-    Details?.ListValueUSD && Number(Details.FeeUSD) > 0 ? [Details] : [],
+    Details?.ListValueUSD && Details.FeeUSD && Number(Details.FeeUSD) >= 0
+      ? [Details]
+      : [],
   );
   if (compared.length === 0)
     return { value: "—", caption: t("accounts.noAccountHasAKnown") };
@@ -116,7 +118,7 @@ function usedVersusPaid(accounts: Account[]) {
   return {
     value: `${formatMoney(used)} / ${formatMoney(paid)}`,
     caption: [
-      t(period, { ratio: formatDecimal(used / paid, 1) }),
+      paid > 0 && t(period, { ratio: formatDecimal(used / paid, 1) }),
       missing && t("accounts.withoutFeeOrValue", { count: missing }),
     ]
       .filter(Boolean)
