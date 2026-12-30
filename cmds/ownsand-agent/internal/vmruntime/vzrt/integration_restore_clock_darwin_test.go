@@ -144,8 +144,17 @@ func (e *env) checkRestoreClock(t *testing.T, snapshotID string, guestOS ownsand
 				if ids, err := rt.Running(t.Context()); err != nil || !slices.Equal(ids, []string{id}) {
 					t.Fatalf("retained VM IDs = %v, error = %v", ids, err)
 				}
-				if _, err := os.Stat(spec.Dir); err != nil {
-					t.Fatalf("stat retained files: %v", err)
+				backingFiles := []string{"disk.img"}
+				if guestOS == ownsandv1.GuestOs_GUEST_OS_MACOS {
+					backingFiles = append(backingFiles, "aux.img")
+				}
+				for _, name := range backingFiles {
+					info, err := os.Lstat(filepath.Join(spec.Dir, name))
+					if err != nil {
+						t.Errorf("stat retained backing file %s: %v", name, err)
+					} else if !info.Mode().IsRegular() {
+						t.Errorf("retained backing file %s has mode %s, want a regular file", name, info.Mode())
+					}
 				}
 				if err := rt.Delete(t.Context(), id); err != nil {
 					t.Fatalf("retry cleanup: %v", err)
