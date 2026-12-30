@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { AgentId, RunStatus } from "@delino/byoa-react";
 import { expect, test } from "@rstest/core";
-import { create } from "@bufbuild/protobuf";
+import { create, toBinary } from "@bufbuild/protobuf";
+import {
+  TopUpReplayRejectionReason,
+  TopUpReplayRejectionSchema,
+} from "@delino/accounts-protos/v1/credit_pb";
 import {
   act,
   fireEvent,
@@ -98,6 +102,9 @@ function signedIn(
       }
       const reply = handlers[name]?.(body as Record<string, unknown>);
       if (!reply) throw { code: "internal" };
+      if (reply instanceof Response) {
+        return reply.text().then((body) => ({ status: reply.status, body }));
+      }
       return { status: 200, body: JSON.stringify(reply) };
     });
 }
@@ -2936,8 +2943,7 @@ test("preserves sub-minute pause delay seconds unless explicitly edited", async 
   );
 });
 
-test("displays prepaid credits in Account & Billing and opens a legacy top-up confirmation link", async () => {
-  const openedUrls: string[] = [];
+test("displays prepaid credits and submits a top-up without browser checkout", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),
     ListBillingAccounts: () => ({
@@ -2967,11 +2973,7 @@ test("displays prepaid credits in Account & Billing and opens a legacy top-up co
     ListLedgerEntries: () => ({ ledgerEntries: [] }),
     ListInvoices: () => ({ invoices: [] }),
     ListLinkedOrganizations: () => ({ linkedOrganizations: [] }),
-    CreateTopUp: () => ({
-      paymentUrl: "https://accounts.delino.io/checkout?_ptxn=txn_topup-1",
-    }),
-  }).on("sand_open_external", ({ url }) => {
-    openedUrls.push(String(url));
+    CreateTopUp: () => ({}),
   });
 
   renderApp(backend, "#/billing");
@@ -2981,11 +2983,17 @@ test("displays prepaid credits in Account & Billing and opens a legacy top-up co
   fireEvent.click(
     within(dialog).getByRole("button", { name: /Top up credits/ }),
   );
-  await waitFor(() =>
-    expect(openedUrls).toContain(
-      "https://accounts.delino.io/checkout?_ptxn=txn_topup-1",
-    ),
-  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(backend.argsOf("sand_open_external")).toEqual([]);
+  expect(backend.argsOf("sand_rpc")).toContainEqual({
+    session: "one",
+    path: "/delino.accounts.v1.CreditService/CreateTopUp",
+    body: {
+      billingAccountId: "ba-1",
+      amountUsdMicros: "50000000",
+      idempotencyKey: expect.any(String),
+    },
+  });
 });
 
 test("uses credits with 10-credit increments for auto top-up and alert thresholds", async () => {
@@ -3071,11 +3079,8 @@ test("uses credits with 10-credit increments for auto top-up and alert threshold
   });
 });
 
-test("retains top-up idempotency key while bank confirmation paymentUrl is pending", async () => {
-  const keys: string[] = [];
-  const openedUrls: string[] = [];
-  let attempt = 0;
-  const backend = signedIn({
+function topUpBackend(createTopUp: (body: Record<string, unknown>) => unknown) {
+  return signedIn({
     ListSessions: () => ({ sessions: [] }),
     ListBillingAccounts: () => ({
       billingAccounts: [{ billingAccountId: "ba-1", name: "Primary Billing" }],
@@ -3101,72 +3106,146 @@ test("retains top-up idempotency key while bank confirmation paymentUrl is pendi
     ListLedgerEntries: () => ({ ledgerEntries: [] }),
     ListInvoices: () => ({ invoices: [] }),
     ListLinkedOrganizations: () => ({ linkedOrganizations: [] }),
-    CreateTopUp: (body) => {
-      attempt++;
-      keys.push(String(body.idempotencyKey));
-      if (attempt <= 2) {
-        return {
-          paymentUrl: `https://accounts.delino.io/checkout?_ptxn=txn_topup-confirm-${attempt}`,
-        };
-      }
-      return {};
-    },
-  }).on("sand_open_external", ({ url }) => {
-    openedUrls.push(String(url));
+    CreateTopUp: createTopUp,
+  });
+}
+
+test("requires a separate new top-up after Accounts cannot replay a charge", async () => {
+  const attempts: Record<string, unknown>[] = [];
+  const backend = topUpBackend((body) => {
+    attempts.push(body);
+    if (attempts.length === 1) throw { code: "internal" };
+    if (attempts.length === 2) {
+      return Response.json({ code: "not_found" }, { status: 404 });
+    }
+    if (attempts.length === 3) {
+      const detail = toBinary(
+        TopUpReplayRejectionSchema,
+        create(TopUpReplayRejectionSchema, {
+          reason: TopUpReplayRejectionReason.NOT_AVAILABLE,
+        }),
+      );
+      return Response.json(
+        {
+          code: "not_found",
+          details: [
+            {
+              type: TopUpReplayRejectionSchema.typeName,
+              value: btoa(String.fromCharCode(...detail)).replace(/=+$/, ""),
+            },
+          ],
+        },
+        { status: 404 },
+      );
+    }
+    return {};
+  });
+  renderApp(backend, "#/billing");
+  const open = async () => {
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Top up credits/ }),
+    );
+    return within(await screen.findByRole("dialog"));
+  };
+  let dialog = await open();
+  const submit = async (count: number) => {
+    const button = dialog.getByRole("button", { name: /Top up credits/ });
+    fireEvent.click(button);
+    await waitFor(() => expect(attempts).toHaveLength(count));
+    await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+  };
+  await submit(1);
+  await submit(2);
+  expect(dialog.queryByText("Make another top-up")).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: /Top up credits/ }));
+  expect(await dialog.findByText(/Check your invoices/)).toBeTruthy();
+  expect(attempts.slice(1)).toEqual([
+    { ...attempts[0], replayOnly: true },
+    { ...attempts[0], replayOnly: true },
+  ]);
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  dialog = await open();
+  expect(dialog.getByText(/Check your invoices/)).toBeTruthy();
+  expect(dialog.queryByRole("button", { name: /Top up credits/ })).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: "Make another top-up" }));
+  expect(attempts).toHaveLength(3);
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  dialog = await open();
+  expect(dialog.getByText(/Check your invoices/)).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Make another top-up" }));
+  fireEvent.click(dialog.getByRole("button", { name: /Top up credits/ }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(attempts).toHaveLength(4);
+  expect(attempts[3]).toEqual({
+    ...attempts[0],
+    idempotencyKey: expect.any(String),
+  });
+  expect(attempts[3]!.idempotencyKey).not.toBe(attempts[0]!.idempotencyKey);
+});
+
+test("replays an uncertain top-up and uses a fresh key after acceptance", async () => {
+  const attempts: Record<string, unknown>[] = [];
+  const backend = topUpBackend((body) => {
+    attempts.push(body);
+    if (attempts.length === 1) throw { code: "internal" };
+    return {};
   });
 
   renderApp(backend, "#/billing");
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Top up credits/ }),
-  );
-  const dialog = await screen.findByRole("dialog");
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: /Top up credits/ }),
-  );
-
-  // Pending bank confirmation keeps the dialog open and preserves the key.
-  await waitFor(() =>
-    expect(openedUrls).toEqual([
-      "https://accounts.delino.io/checkout?_ptxn=txn_topup-confirm-1",
-    ]),
-  );
-  expect(
-    await within(dialog).findByRole("button", {
-      name: "Request fresh confirmation link",
-    }),
-  ).toBeTruthy();
-
-  // Close and reopen the dialog: the pending attempt and its original key stay intact.
+  const openAndSubmit = async () => {
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Top up credits/ }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /Top up credits/ }),
+    );
+    return dialog;
+  };
+  const dialog = await openAndSubmit();
+  await waitFor(() => expect(attempts).toHaveLength(1));
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  fireEvent.click(
-    screen.getByRole("button", { name: "Request fresh confirmation link" }),
-  );
-  const reopened = await screen.findByRole("dialog");
-  fireEvent.click(
-    within(reopened).getByRole("button", {
-      name: "Request fresh confirmation link",
+  await openAndSubmit();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(attempts[1]).toEqual({ ...attempts[0], replayOnly: true });
+
+  await openAndSubmit();
+  await waitFor(() => expect(attempts).toHaveLength(3));
+  expect(attempts[2]!.idempotencyKey).not.toBe(attempts[0]!.idempotencyKey);
+  expect(attempts[2]!.replayOnly).toBeUndefined();
+});
+
+test("opens the Accounts checkout for a Paddle subscription", async () => {
+  const checkoutUrl =
+    "https://accounts.delino.io/checkout?_ptxn=txn_1&account=ba-1";
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListBillingAccounts: () => ({
+      billingAccounts: [{ billingAccountId: "ba-1", name: "Primary Billing" }],
     }),
+    GetSubscription: () => ({
+      subscription: { status: "SUBSCRIPTION_STATUS_NONE" },
+    }),
+    StartSubscription: () => ({ checkoutUrl, paddleTransactionId: "txn_1" }),
+    GetBalance: () => ({}),
+    GetAutoTopUpSettings: () => ({}),
+    GetAlertSettings: () => ({}),
+    ListLedgerEntries: () => ({}),
+    ListInvoices: () => ({}),
+    ListLinkedOrganizations: () => ({}),
+  });
+  renderApp(backend, "#/billing");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Start subscription" }),
   );
   await waitFor(() =>
-    expect(openedUrls).toEqual([
-      "https://accounts.delino.io/checkout?_ptxn=txn_topup-confirm-1",
-      "https://accounts.delino.io/checkout?_ptxn=txn_topup-confirm-2",
+    expect(backend.argsOf("sand_open_external")).toEqual([
+      { url: checkoutUrl },
     ]),
   );
-  expect(keys).toHaveLength(2);
-  expect(keys[1]).toBe(keys[0]);
-
-  // Starting a fresh top-up after clearing issues a new key and closes when accepted without paymentUrl.
-  fireEvent.click(
-    within(reopened).getByRole("button", { name: "Start a new top-up" }),
-  );
-  fireEvent.click(
-    within(reopened).getByRole("button", { name: /Top up credits/ }),
-  );
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(keys).toHaveLength(3);
-  expect(keys[2]).not.toBe(keys[0]);
 });
 
 test("waits for selected billing account settings before enabling Save and surfaces errors", async () => {

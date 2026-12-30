@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createClient } from "@connectrpc/connect";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import {
   AccountAppearance,
@@ -11,6 +11,8 @@ import {
   LedgerEntryKind,
   type Subscription,
   SubscriptionStatus,
+  TopUpReplayRejectionReason,
+  TopUpReplayRejectionSchema,
 } from "@delino/accounts-protos/v1/credit_pb";
 import {
   BillingStatus,
@@ -68,14 +70,6 @@ enum BillingTab {
 
 const CREDIT_INPUT_STEP = 10;
 
-interface PendingTopUpAttempt {
-  billingAccountId: string;
-  amountUsdMicros: bigint;
-  idempotencyKey: string;
-  inputKey: string;
-  paymentUrl: string;
-}
-
 function usdToMicros(usd: number): bigint {
   return BigInt(Math.round(usd * 100)) * 10_000n;
 }
@@ -113,9 +107,6 @@ export function BillingWorkspace() {
   const [awaitingCheckoutAccountId, setAwaitingCheckoutAccountId] = useState<
     string | null
   >(null);
-  const [pendingTopUps, setPendingTopUps] = useState<
-    Record<string, PendingTopUpAttempt>
-  >({});
   const [deleteAccountOpen, setDeleteAccountOpen] = useState(false);
 
   const billingAccountsApi = useMemo(
@@ -528,7 +519,6 @@ export function BillingWorkspace() {
   const subPending =
     sub?.status === SubscriptionStatus.PENDING ||
     awaitingCheckoutAccountId === accountId;
-  const activePendingTopUp = accountId ? pendingTopUps[accountId] : undefined;
 
   useEffect(() => {
     if (subActive && awaitingCheckoutAccountId === accountId) {
@@ -633,23 +623,6 @@ export function BillingWorkspace() {
             />
           ) : (
             <div className="section-stack">
-              {activePendingTopUp ? (
-                <Banner
-                  variant={BannerVariant.Info}
-                  actions={
-                    <Button
-                      size={ButtonSize.Small}
-                      variant={ButtonVariant.Secondary}
-                      onClick={() => setTopUpOpen(true)}
-                    >
-                      {t("billing.topUpRetryLink")}
-                    </Button>
-                  }
-                >
-                  {t("billing.topUpPending")} (
-                  {formatUsd(activePendingTopUp.amountUsdMicros, lang)})
-                </Banner>
-              ) : null}
               <StatGrid className="kpi-grid">
                 <StatCard
                   label={t("billing.balance")}
@@ -1097,21 +1070,6 @@ export function BillingWorkspace() {
           creditApi={creditApi}
           billingAccountId={accountId}
           topUpIds={topUpIds}
-          pendingAttempt={activePendingTopUp}
-          onPending={(attempt) =>
-            setPendingTopUps((prev) => ({
-              ...prev,
-              [attempt.billingAccountId]: attempt,
-            }))
-          }
-          onClearPending={() =>
-            setPendingTopUps((prev) => {
-              if (!prev[accountId]) return prev;
-              const next = { ...prev };
-              delete next[accountId];
-              return next;
-            })
-          }
           onCompleted={() => {
             void balance.refetch();
             void ledger.refetch();
@@ -1203,9 +1161,6 @@ function TopUpDialog({
   creditApi,
   billingAccountId,
   topUpIds,
-  pendingAttempt,
-  onPending,
-  onClearPending,
   onCompleted,
 }: {
   open: boolean;
@@ -1213,74 +1168,102 @@ function TopUpDialog({
   creditApi: ReturnType<typeof createClient<typeof CreditService>>;
   billingAccountId: string;
   topUpIds: ReturnType<typeof useRequestIds>;
-  pendingAttempt: PendingTopUpAttempt | undefined;
-  onPending: (attempt: PendingTopUpAttempt) => void;
-  onClearPending: () => void;
   onCompleted: () => void;
 }) {
   const { t, lang } = useI18n();
   const [amountUsd, setAmountUsd] = useState<number | null>(50);
-  const micros = pendingAttempt
-    ? pendingAttempt.amountUsdMicros
-    : usdToMicros(amountUsd ?? 25);
+  const micros = usdToMicros(amountUsd ?? 25);
+
+  const inputKey = `${billingAccountId}:${micros}`;
+  const [unavailable, setUnavailable] = useState(() => new Set<string>());
+  const [newDraft, setNewDraft] = useState<string | null>(null);
+  const needsDecision = unavailable.has(inputKey) && newDraft !== inputKey;
 
   const charge = useMutation({
     mutationFn: async () => {
-      const inputKey =
-        pendingAttempt?.inputKey ?? `${billingAccountId}:${micros.toString()}`;
-      const idempotencyKey =
-        pendingAttempt?.idempotencyKey ?? topUpIds.forInput(inputKey);
-      const amountUsdMicros = pendingAttempt?.amountUsdMicros ?? micros;
-      const res = await creditApi.createTopUp({
-        billingAccountId,
-        idempotencyKey,
-        amountUsdMicros,
-      });
-      if (!res.paymentUrl) {
+      // A replay miss says nothing about the original payment. Keep its key
+      // until the user explicitly submits a separate charge.
+      if (newDraft === inputKey) {
         topUpIds.done(inputKey);
-      }
-      return { res, inputKey, idempotencyKey, amountUsdMicros };
-    },
-    onSuccess: async ({ res, inputKey, idempotencyKey, amountUsdMicros }) => {
-      if (res.paymentUrl) {
-        onPending({
-          billingAccountId,
-          amountUsdMicros,
-          idempotencyKey,
-          inputKey,
-          paymentUrl: res.paymentUrl,
+        setNewDraft(null);
+        setUnavailable((previous) => {
+          const next = new Set(previous);
+          next.delete(inputKey);
+          return next;
         });
-        await openExternalUrl(res.paymentUrl);
-      } else {
-        onClearPending();
-        onOpenChange(false);
-        toast.success(t("billing.topUpStarted"));
       }
+      const { id, replayOnly } = topUpIds.forAttempt(inputKey);
+      try {
+        await creditApi.createTopUp({
+          billingAccountId,
+          idempotencyKey: id,
+          amountUsdMicros: micros,
+          replayOnly,
+        });
+      } catch (error) {
+        if (
+          replayOnly &&
+          error instanceof ConnectError &&
+          error.code === Code.NotFound &&
+          error
+            .findDetails(TopUpReplayRejectionSchema)
+            .some(
+              (detail) =>
+                detail.reason === TopUpReplayRejectionReason.NOT_AVAILABLE,
+            )
+        ) {
+          setUnavailable((previous) => new Set(previous).add(inputKey));
+          return false;
+        }
+        // A failed replay can leave the original charge unresolved. Only a
+        // definitive rejection lets another submission start a new charge.
+        if (
+          error instanceof ConnectError &&
+          (error.code === Code.FailedPrecondition ||
+            (!replayOnly &&
+              [
+                Code.InvalidArgument,
+                Code.Unauthenticated,
+                Code.PermissionDenied,
+                Code.NotFound,
+              ].includes(error.code)))
+        ) {
+          topUpIds.done(inputKey);
+        }
+        throw error;
+      }
+      topUpIds.done(inputKey);
+      return true;
+    },
+    onSuccess: (accepted) => {
+      if (!accepted) return;
+      onOpenChange(false);
+      toast.success(t("billing.topUpStarted"));
       onCompleted();
     },
     onError: () => toast.error(t("error.internal")),
   });
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setNewDraft(null);
+        onOpenChange(next);
+      }}
+    >
       <DialogContent>
         <DialogTitle>{t("billing.topUp")}</DialogTitle>
         <DialogDescription>{t("billing.topUpHelp")}</DialogDescription>
         <div className="form">
-          {pendingAttempt ? (
-            <Banner variant={BannerVariant.Info}>
-              {t("billing.topUpPending")}
-            </Banner>
-          ) : null}
           <NumberInput
             label={t("billing.topUpAmountUsd")}
-            value={
-              pendingAttempt
-                ? Number(pendingAttempt.amountUsdMicros / 1_000_000n)
-                : amountUsd
-            }
-            onValueChange={setAmountUsd}
-            disabled={Boolean(pendingAttempt)}
+            value={amountUsd}
+            onValueChange={(value) => {
+              setNewDraft(null);
+              setAmountUsd(value);
+            }}
+            disabled={charge.isPending}
             min={25}
             max={10000}
           />
@@ -1293,33 +1276,30 @@ function TopUpDialog({
             </span>
           </div>
         </div>
+        {needsDecision ? (
+          <Banner variant={BannerVariant.Warning}>
+            {t("billing.topUpReplayUnavailable")}
+          </Banner>
+        ) : null}
         <DialogActions>
           <DialogClose variant={ButtonVariant.Secondary}>
             {t("common.cancel")}
           </DialogClose>
-          {pendingAttempt ? (
+          {needsDecision ? (
             <Button
-              variant={ButtonVariant.Secondary}
+              onClick={() => setNewDraft(inputKey)}
               disabled={charge.isPending}
-              onClick={() => {
-                topUpIds.done(pendingAttempt.inputKey);
-                onClearPending();
-              }}
             >
-              {t("billing.topUpClearPending")}
+              {t("billing.topUpAdditional")}
             </Button>
-          ) : null}
-          <Button
-            disabled={
-              (!pendingAttempt && (!amountUsd || amountUsd < 25)) ||
-              charge.isPending
-            }
-            onClick={() => charge.mutate()}
-          >
-            {pendingAttempt
-              ? t("billing.topUpRetryLink")
-              : `${t("billing.topUp")} (${formatUsd(micros, lang)})`}
-          </Button>
+          ) : (
+            <Button
+              disabled={!amountUsd || amountUsd < 25 || charge.isPending}
+              onClick={() => charge.mutate()}
+            >
+              {t("billing.topUp")} ({formatUsd(micros, lang)})
+            </Button>
+          )}
         </DialogActions>
       </DialogContent>
     </Dialog>
