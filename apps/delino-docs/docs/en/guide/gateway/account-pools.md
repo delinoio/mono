@@ -80,13 +80,13 @@ The output also lists the next steps. `add_models` means that the gateway does n
 
 The command never accepts the key as an argument, never prints it and never writes it to a file. Without an option, it uses the first available method in this table:
 
-| Method                        | Behavior                                                                                                                                                                      |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DELINO_GATEWAY_PROVIDER_KEY` | Reads the key from the environment variable.                                                                                                                                  |
-| Terminal, or `--open`         | Shows the page where you create the key and reads the key without displaying it. `--open` also opens the page.                                                                |
-| `--stdin`                     | Reads one key from a pipe, for example from a secret manager.                                                                                                                 |
-| `--oauth`                     | Only for `openrouter`: you approve a new key at OpenRouter instead of copying one.                                                                                            |
-| `--local-form`                | Opens a page on `127.0.0.1` where you paste the key. The page has a random address, accepts one submission and closes after 10 minutes. An AI agent cannot see the key there. |
+| Method                        | Behavior                                                                                                                                                                                                                                                         |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_PROVIDER_KEY` | Reads the key from the environment variable.                                                                                                                                                                                                                     |
+| Terminal, or `--open`         | Shows the page where you create the key and reads the key without displaying it. `--open` also opens the page.                                                                                                                                                   |
+| `--stdin`                     | Reads one key from a pipe, for example from a secret manager.                                                                                                                                                                                                    |
+| `--oauth`                     | Only for `openrouter`: you approve a new key at OpenRouter instead of copying one.                                                                                                                                                                               |
+| `--local-form`                | Opens a page on `127.0.0.1` where you paste the key. The page has a random address, accepts one submission and closes after 10 minutes. An AI agent cannot see the key there. On Linux, in versions later than 0.7.4, only your user and root can open the page. |
 
 In a terminal or on the page, you confirm the account statement. With the other methods, add `--own-account`. `--no-browser` prints an address instead of opening it.
 
@@ -197,7 +197,7 @@ The value at list prices is not a charge from the provider. A plan without a lis
 
 ### Read the data with a program {#data}
 
-`account.usage` returns the same data as JSON. For another person's account or pool, `Details` and `DepletedAt` are `null`.
+`account.usage` returns the same data as JSON. For another person's account, `Details` is `null`. For another person's pool, `DepletedAt` is `null`, and in versions later than 0.7.4, `NextReset` is `null` too.
 
 ```bash
 delino-gateway rpc account.usage --json

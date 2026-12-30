@@ -143,6 +143,8 @@ O provedor armazena esses objetos. O gateway substitui os IDs do provedor por se
 - Solicitações que indicam um armazenamento de vetores ou um contêiner do provedor são recusadas com o status 404. Uma ferramenta `code_interpreter` com o contêiner `{"type": "auto"}` funciona. O campo `conversation` não é aceito, e uma solicitação que o contém recebe o status 400.
 - Nas versões posteriores à 0.6.4, um arquivo de entrada de lote precisa ter a finalidade `batch`, e todas as linhas precisam indicar o mesmo ID de modelo do provedor em `body.model`. Outros arquivos são recusados com o status 400. A chave virtual precisa ter permissão para usar esse modelo, e o modelo precisa ter preços por token. Envie novamente os arquivos que você enviou com uma versão anterior.
 - Nas versões posteriores à 0.6.4, o gateway registra o uso de um lote na primeira vez que você o consulta ou o lista pelo gateway depois que ele termina. Ele não verifica em segundo plano. Até lá, a solicitação fica [não liquidada](/pt-BR/guide/gateway/usage#settle) e mantém uma reserva para o arquivo inteiro.
+- Nas versões posteriores à 0.7.4, o envio de um arquivo de entrada de lote também é recusado se o corpo de uma solicitação fizer referência a um objeto armazenado pelo provedor, como um arquivo ou uma resposta anterior. O erro indica a linha de entrada.
+- Nas versões posteriores à 0.7.4, uma resposta em segundo plano (`"background": true`) em uma rota não gratuita mantém a reserva até que você a consulte ou cancele pelo gateway e o provedor informe o uso. O gateway não a verifica por conta própria.
 - O gateway não consegue cancelar um vídeo no OpenRouter. `video.cancel` apenas registra sua solicitação, e o provedor ainda pode fazer a cobrança.
 
 ## Limites {#limits}

@@ -141,6 +141,8 @@ Read the alerts in the `Alerts` field of `monitor.get`. The gateway keeps an ale
 
 The response contains the label and the selected fields. Do not use internal names in a label.
 
+In versions later than 0.7.4, each day's `availability` percentage is rounded down to two decimal places.
+
 In versions later than 0.6.4, `monitor.configure` rejects a new `Label` that another workspace already publishes.
 
 ## Collect metrics and traces {#metrics}

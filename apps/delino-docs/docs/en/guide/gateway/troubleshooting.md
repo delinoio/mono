@@ -22,7 +22,7 @@ Two tools answer most questions about a refused request:
 
 3. **Listen address:** Another process may be using the port in `ADDR`.
 4. **Retention values:** `REQUEST_TTL`, `USAGE_TTL`, `AUDIT_TTL` and `IDEMPOTENCY_TTL` must be positive, with the units `h`, `m` or `s`. `30d` is not valid.
-5. **Optional settings:** Remove `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `HYBRID`, `PUBLIC_ORIGIN`, `OPENAI_BILLING`, `STOP_ATTEMPTS` and the OTLP endpoints, and add them back one at a time. The OIDC issuer must answer when the gateway starts.
+5. **Optional settings:** Remove `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `HYBRID`, `PUBLIC_ORIGIN`, `OPENAI_BILLING`, `STOP_ATTEMPTS`, `TRUSTED_PROXY`, `MODELS_DEV_URL` and the OTLP endpoints, and add them back one at a time. The OIDC issuer must answer when the gateway starts.
 
 | Message                                                                                                  | Cause and fix                                                                                                                   |
 | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |

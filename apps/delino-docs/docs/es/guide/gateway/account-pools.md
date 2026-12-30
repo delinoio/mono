@@ -80,13 +80,13 @@ La salida también muestra los pasos siguientes. `add_models` significa que la p
 
 El comando nunca acepta la clave como argumento, nunca la muestra y nunca la escribe en un archivo. Si usted no indica ninguna opción, el comando usa la primera forma disponible de esta tabla:
 
-| Forma                         | Comportamiento                                                                                                                                                                             |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DELINO_GATEWAY_PROVIDER_KEY` | Lee la clave de la variable de entorno.                                                                                                                                                    |
-| Terminal, o `--open`          | Muestra la dirección de la página donde se crea la clave y lee la clave sin mostrarla. `--open` también abre la página.                                                                    |
-| `--stdin`                     | Lee una clave desde una tubería, por ejemplo, de un gestor de secretos.                                                                                                                    |
-| `--oauth`                     | Solo para `openrouter`: usted aprueba una clave nueva en OpenRouter en lugar de copiar una.                                                                                                |
-| `--local-form`                | Abre en `127.0.0.1` una página donde usted pega la clave. Tiene una dirección aleatoria, acepta un solo envío y se cierra a los 10 minutos. Un agente de IA no puede ver la clave en ella. |
+| Forma                         | Comportamiento                                                                                                                                                                                                                                                                               |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_PROVIDER_KEY` | Lee la clave de la variable de entorno.                                                                                                                                                                                                                                                      |
+| Terminal, o `--open`          | Muestra la dirección de la página donde se crea la clave y lee la clave sin mostrarla. `--open` también abre la página.                                                                                                                                                                      |
+| `--stdin`                     | Lee una clave desde una tubería, por ejemplo, de un gestor de secretos.                                                                                                                                                                                                                      |
+| `--oauth`                     | Solo para `openrouter`: usted aprueba una clave nueva en OpenRouter en lugar de copiar una.                                                                                                                                                                                                  |
+| `--local-form`                | Abre en `127.0.0.1` una página donde usted pega la clave. Tiene una dirección aleatoria, acepta un solo envío y se cierra a los 10 minutos. Un agente de IA no puede ver la clave en ella. En Linux, en las versiones posteriores a la 0.7.4, solo su usuario y root pueden abrir la página. |
 
 En la terminal o en la página, usted mismo confirma la declaración sobre la cuenta. Con las demás formas, añada `--own-account`. `--no-browser` muestra una dirección sin abrirla.
 
@@ -197,7 +197,7 @@ El valor a precios de catálogo no es un cargo del proveedor. Un plan sin precio
 
 ### Leer los datos con un programa {#data}
 
-`account.usage` devuelve los mismos datos en JSON. Para la cuenta o el grupo de otra persona, `Details` y `DepletedAt` son `null`.
+`account.usage` devuelve los mismos datos en JSON. Para la cuenta de otra persona, `Details` es `null`. Para el grupo de otra persona, `DepletedAt` es `null` y, en las versiones posteriores a la 0.7.4, `NextReset` también es `null`.
 
 ```bash
 delino-gateway rpc account.usage --json

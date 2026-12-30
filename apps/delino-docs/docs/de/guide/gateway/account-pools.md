@@ -80,13 +80,13 @@ Die Ausgabe nennt auch die nächsten Schritte. `add_models` bedeutet, dass das G
 
 Der Befehl nimmt den Schlüssel nie als Argument an, gibt ihn nie aus und schreibt ihn nie in eine Datei. Ohne Option verwendet er die erste verfügbare Möglichkeit aus dieser Tabelle:
 
-| Möglichkeit                   | Verhalten                                                                                                                                                                                                                      |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DELINO_GATEWAY_PROVIDER_KEY` | Liest den Schlüssel aus der Umgebungsvariable.                                                                                                                                                                                 |
-| Terminal oder `--open`        | Zeigt die Adresse der Seite an, auf der Sie den Schlüssel erstellen, und liest den Schlüssel ein, ohne ihn anzuzeigen. `--open` öffnet die Seite außerdem.                                                                     |
-| `--stdin`                     | Liest einen Schlüssel aus einer Pipe, zum Beispiel aus einem Secret-Manager.                                                                                                                                                   |
-| `--oauth`                     | Nur für `openrouter`: Sie genehmigen bei OpenRouter einen neuen Schlüssel und kopieren keinen Schlüssel.                                                                                                                       |
-| `--local-form`                | Öffnet auf `127.0.0.1` eine Seite, auf der Sie den Schlüssel einfügen. Sie hat eine zufällige Adresse, nimmt eine einzige Übermittlung an und schließt sich nach 10 Minuten. Ein KI-Agent kann den Schlüssel dort nicht sehen. |
+| Möglichkeit                   | Verhalten                                                                                                                                                                                                                                                                                                             |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_PROVIDER_KEY` | Liest den Schlüssel aus der Umgebungsvariable.                                                                                                                                                                                                                                                                        |
+| Terminal oder `--open`        | Zeigt die Adresse der Seite an, auf der Sie den Schlüssel erstellen, und liest den Schlüssel ein, ohne ihn anzuzeigen. `--open` öffnet die Seite außerdem.                                                                                                                                                            |
+| `--stdin`                     | Liest einen Schlüssel aus einer Pipe, zum Beispiel aus einem Secret-Manager.                                                                                                                                                                                                                                          |
+| `--oauth`                     | Nur für `openrouter`: Sie genehmigen bei OpenRouter einen neuen Schlüssel und kopieren keinen Schlüssel.                                                                                                                                                                                                              |
+| `--local-form`                | Öffnet auf `127.0.0.1` eine Seite, auf der Sie den Schlüssel einfügen. Sie hat eine zufällige Adresse, nimmt eine einzige Übermittlung an und schließt sich nach 10 Minuten. Ein KI-Agent kann den Schlüssel dort nicht sehen. Unter Linux können in Versionen nach 0.7.4 nur Ihr Benutzer und root die Seite öffnen. |
 
 Im Terminal oder auf der Seite bestätigen Sie die Erklärung zum Konto selbst. Fügen Sie bei den anderen Möglichkeiten `--own-account` hinzu. `--no-browser` gibt eine Adresse aus, ohne sie zu öffnen.
 
@@ -197,7 +197,7 @@ Der Wert zu Listenpreisen ist keine Forderung des Anbieters. Ein Tarif ohne List
 
 ### Daten mit einem Programm lesen {#data}
 
-`account.usage` liefert dieselben Daten als JSON. Beim Konto oder Pool einer anderen Person sind `Details` und `DepletedAt` `null`.
+`account.usage` liefert dieselben Daten als JSON. Beim Konto einer anderen Person ist `Details` `null`. Beim Pool einer anderen Person ist `DepletedAt` `null`, und in Versionen nach 0.7.4 ist auch `NextReset` `null`.
 
 ```bash
 delino-gateway rpc account.usage --json

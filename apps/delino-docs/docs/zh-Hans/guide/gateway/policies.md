@@ -144,6 +144,7 @@ printf '%s\n' '{
 - `Pattern` 是采用 Go 语法的正则表达式，最长为 4096 字节。它不能匹配空文本。每个策略最多可以有 128 条规则。
 - `mask` 将每个匹配项替换为 `[REDACTED]`。`block` 拒绝请求并返回状态码 403。
 - `AllowNames` 和 `DenyNames` 比对工具名称。`AllowTypes` 和 `DenyTypes` 比对工具类型，例如 `function`。比对区分大小写。空的允许列表会拒绝所有工具。
+- 在高于 0.7.4 的版本中，提供商内置工具的不同版本和写法视为同一个工具。例如，列表中的 `web_search` 也匹配 Anthropic 的 `web_search_20250305` 和 OpenAI 的 `web_search_preview`。
 - 规则会检查每个 JSON 字段中的文本。如果在 `model`、`name` 或 ID 等字段中发现匹配项，即使是 `mask` 规则也会阻止请求。
 
 包含内容或工具规则的策略受以下限制：

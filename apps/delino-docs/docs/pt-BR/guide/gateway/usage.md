@@ -53,7 +53,7 @@ Em uma assinatura, o custo é o valor do uso a preços de tabela, e não uma cob
 
 ## Liquidar uma solicitação de custo incerto {#settle}
 
-Uma solicitação fica não liquidada quando o gateway não sabe o custo final. Isso pode ocorrer por interrupção da conexão, tempo limite atingido após o envio da solicitação, cancelamento do streaming, bloqueio da resposta ou interrupção de um processo do gateway. Nesses casos, o status é `uncertain`. Nas versões posteriores à 0.6.4, um streaming concluído sem contagens de tokens em uma rota não gratuita e um [lote](/pt-BR/guide/gateway/inference-api#resources) cujo uso ainda não foi registrado também ficam não liquidados, embora a solicitação não tenha falhado. Uma solicitação não liquidada mantém sua reserva em todos os orçamentos.
+Uma solicitação fica não liquidada quando o gateway não sabe o custo final. Isso pode ocorrer por interrupção da conexão, tempo limite atingido após o envio da solicitação, cancelamento do streaming, bloqueio da resposta ou interrupção de um processo do gateway. Nesses casos, o status é `uncertain`. Nas versões posteriores à 0.6.4, um streaming concluído sem contagens de tokens em uma rota não gratuita e um [lote](/pt-BR/guide/gateway/inference-api#resources) cujo uso ainda não foi registrado também ficam não liquidados, embora a solicitação não tenha falhado. Nas versões posteriores à 0.7.4, uma [resposta em segundo plano](/pt-BR/guide/gateway/inference-api#resources) em uma rota não gratuita também fica não liquidada até que uma consulta ou um cancelamento informe o uso. Uma solicitação não liquidada mantém sua reserva em todos os orçamentos.
 
 1. No console, abra **Requisições** e selecione o filtro **Não liquidada**. Na CLI:
 

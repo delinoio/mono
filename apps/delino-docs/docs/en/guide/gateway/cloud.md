@@ -5,13 +5,13 @@ Gateway Cloud is a hosted preview of Delino Gateway. It has two modes:
 - **Hosted inference:** Delino runs the gateway. Your applications send requests to `https://gateway.api.delino.io`, and you supply your own provider keys.
 - **Hybrid:** Your own installation handles the requests. You publish its policy in Gateway Cloud, which receives its status and total usage.
 
-You pay the model providers directly. Gateway Cloud charges 0.1 credit per successful model request. [Link a billing account](/guide/accounts-billing#set-up-billing) before you send requests.
+You pay the model providers directly. Gateway Cloud also charges 0.1 credit for each successful model request in hosted inference, so [link a billing account](/guide/accounts-billing#set-up-billing) before you send requests to a provider. Mock requests and Hybrid are not charged.
 
 You need a [Delino account](/guide/accounts-billing/account).
 
 ## Use the web console {#console}
 
-1. Sign in to [Delino Console](https://console.delino.io). Delino creates your personal organization automatically. Open [Gateway Cloud](https://console.delino.io/products/gateway), which starts on **Overview** in your personal organization. To work with a team, select its organization in Delino Console first, and open Gateway Cloud there. A Gateway admin then creates the first team and workspace under **Access**.
+1. Sign in to [Delino Console](https://console.delino.io). Delino creates your personal organization automatically. Open [Gateway Cloud](https://console.delino.io/products/gateway), which starts on **Overview** in your personal organization. To work with a team, select its organization in Delino Console first, and open Gateway Cloud there. Opening Gateway Cloud creates no workspace, so a Gateway admin first creates a team and a workspace under **Access**.
 2. Add a provider, a provider key and an alias. The pages are the same as in your own installation's console, except for the features that [Gateway Cloud does not have](#differences).
 3. Issue a virtual key. **Overview** shows the base URL for the SDKs.
 4. To use several of your own subscriptions, open **Accounts**. **Models** shows large price changes that are waiting for your decision.
@@ -46,6 +46,8 @@ The next sections describe the same tasks with the command-line tool.
    ```
 
 The command [saves the login](/guide/gateway/cli#saved-login) and your first workspace for later `cloud` commands. It renews the access token automatically. To revoke and delete the login, run `delino-gateway cloud logout`.
+
+Versions later than 0.7.4 cannot renew a login that an earlier version saved in the operating system's keychain. After you upgrade, run `delino-gateway cloud login --save` again.
 
 To keep the token only in the current terminal instead, use this command:
 
@@ -101,6 +103,7 @@ The CLI does not use `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` or `DELI
 - These features are not available: backup and restore, agent runs, scheduled key rotation, webhooks, public status, provider statements and OIDC sign-in.
 - You can change the entire [workspace configuration](/guide/gateway/configuration) with `config.preview`, `config.apply`, `config.history` and `config.rollback`. Each provider in it must be a mock provider, or use an approved origin and require a key. `config.import` removes other endpoints and reports a warning.
 - `Health.ProbeInterval` must be 0 or at least one minute. Without probes, an [unhealthy model](/guide/gateway/routing#health) recovers only through a later request.
+- A `CIDRs` [access rule](/guide/gateway/policies#access) compares the IP address of your client.
 - A monitoring rule cannot have a `Destination`. Read the [recorded alerts](/guide/gateway/monitoring#recorded-alerts) with `monitor.get`, and provider health with `status.get`.
 
 Request details stay for 30 days. Usage records and audit entries stay for 365 days.
@@ -215,7 +218,7 @@ If delivery of a report fails several times, the installation holds the report. 
 
 - The published configuration.
 - The status: policy version, last sync, expiry, serving state, sync failure and the number of held reports.
-- Hourly usage of the whole installation: requests, input tokens, output tokens and cost.
+- Hourly usage of the whole installation: requests, input tokens, output tokens and cost. In versions later than 0.7.4, the installation sends the usage of an hour at least five minutes after the hour ends.
 
 It does not receive prompts, responses, provider keys, virtual keys or the usage of individual keys or customers.
 

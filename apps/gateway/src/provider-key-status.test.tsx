@@ -172,7 +172,7 @@ test("an exhausted counter shows 0 and a missing counter shows nothing", async (
   expect(cell("tokens-out")).toBe("0 tok left");
   expect(cell("both-out")).toBe("0 req · 0 tok left");
   expect(cell("requests-only")).toBe("5 req left");
-  expect(cell("unprobed")).toBe("Unknown (no recent probe)");
+  expect(cell("unprobed")).toBe("Unknown (no recent report)");
   expect(cell("few-tokens")).toBe("7 tok left");
   expect(cell("cooling")).toMatch(/^Until /);
 });

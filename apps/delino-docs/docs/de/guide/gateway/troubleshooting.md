@@ -22,7 +22,7 @@ Zwei Hilfsmittel beantworten die meisten Fragen zu abgelehnten Anfragen:
 
 3. **Lauschadresse:** Möglicherweise verwendet ein anderer Prozess den in `ADDR` angegebenen Port.
 4. **Aufbewahrungsfristen:** `REQUEST_TTL`, `USAGE_TTL`, `AUDIT_TTL` und `IDEMPOTENCY_TTL` müssen positiv sein und die Einheit `h`, `m` oder `s` haben. `30d` ist ungültig.
-5. **Optionale Einstellungen:** Entfernen Sie `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `HYBRID`, `PUBLIC_ORIGIN`, `OPENAI_BILLING`, `STOP_ATTEMPTS` und die OTLP-Endpunkte und fügen Sie sie einzeln wieder hinzu. Der OIDC-Aussteller muss beim Start des Gateways antworten.
+5. **Optionale Einstellungen:** Entfernen Sie `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `HYBRID`, `PUBLIC_ORIGIN`, `OPENAI_BILLING`, `STOP_ATTEMPTS`, `TRUSTED_PROXY`, `MODELS_DEV_URL` und die OTLP-Endpunkte und fügen Sie sie einzeln wieder hinzu. Der OIDC-Aussteller muss beim Start des Gateways antworten.
 
 | Meldung                                                                                                  | Ursache und Lösung                                                                                                                                                          |
 | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
