@@ -89,8 +89,28 @@ export function formatCompactTokens(value: unknown): string {
   }).format(value);
 }
 
+/** Scales a decimal rate by moving its decimal point six places. */
+export function exactPerMillion(rate: string) {
+  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d{1,2}))?$/i.exec(rate);
+  if (!match) return undefined;
+  const [, whole, fraction = "", exponent = "0"] = match;
+  const digits = whole + fraction;
+  const point = whole.length + Number(exponent) + 6;
+  const scaledWhole = digits
+    .slice(0, Math.max(0, point))
+    .padEnd(Math.max(0, point), "0")
+    .replace(/^0+/, "");
+  const scaledFraction = (
+    "0".repeat(Math.max(0, -point)) + digits.slice(Math.max(0, point))
+  ).replace(/0+$/, "");
+  return { whole: scaledWhole || "0", fraction: scaledFraction };
+}
+
 export function formatPerMillionUSD(perToken: unknown): string {
   if (perToken == null || perToken === "") return "—";
+  const amount = exactPerMillion(String(perToken));
+  if (amount) return formatExactUSD(amount.whole, amount.fraction);
+
   const parsed = Number(perToken);
   if (!Number.isFinite(parsed)) return String(perToken);
   return formatUSD(parsed * 1_000_000, {
