@@ -171,7 +171,7 @@ func TestCLIEnrollmentOptions(t *testing.T) {
 	t.Setenv(config.EnvStateDir, t.TempDir())
 	cp := testcp.New(t)
 	var out, stderr bytes.Buffer
-	if code := run([]string{"enroll", "--token-stdin", "--api-url", cp.URL}, strings.NewReader(testcp.Token+"\n"), &out, &stderr); code != exitOK || !strings.Contains(out.String(), "Enrolled device") {
+	if code := run([]string{"enroll", "--token-stdin", "--no-color", "--api-url", cp.URL}, strings.NewReader(testcp.Token+"\n"), &out, &stderr); code != exitOK || !strings.Contains(out.String(), "Enrolled device") {
 		t.Fatalf("token input: %d %s", code, stderr.String())
 	}
 }
