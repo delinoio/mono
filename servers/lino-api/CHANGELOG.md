@@ -1,5 +1,16 @@
 # @servers/lino-api
 
+## 0.0.7
+
+### Patch Changes
+
+- 3309cbe: Return `resource_exhausted` when the assistant queue is full and `failed_precondition` when the current task state disallows an action.
+- 840446d: Record safe authentication rejection reasons and classify RPC failures in Lino API logs while preserving client responses.
+- 4eaae6b: Record the stage, error class, and available turn ID and error code for background worker failures without including private data.
+- e55ce2c: Log the failure kind for each failed Logto machine token request. For an HTTP rejection, include the status code. Keep credentials and raw upstream details out of the log.
+- 9e85fb3: Update the Sentry SDK to v0.50.1, which fixes a shutdown that could wait until its deadline and report an error although the queued error reports were already sent.
+- 7c8ba15: Reword unclear text in Lino, DeliDev and the marketing site, and call an organization an organization in Lino.
+
 ## 0.0.6
 
 ### Patch Changes

@@ -1,5 +1,18 @@
 # @apps/delino-site
 
+## 0.2.11
+
+### Patch Changes
+
+- 8d95e90: Publish the existing Delino logo at the legacy paths used by the Logto sign-in experience.
+- 31ea646: Open subscription checkout with Paddle.js on Delino Accounts and allow Paddle invoice PDFs in DeliDev. Set the public DELINO_ACCOUNTS_PADDLE_CLIENT_TOKEN repository variable before deployment and use the same Paddle environment as Accounts API.
+- 7c8ba15: Reword unclear text in Lino, DeliDev and the marketing site, and call an organization an organization in Lino.
+- 7c8ba15: Say that DeliDev mobile builds are in internal testing, and describe sharing to Lino from the iPhone app.
+- Updated dependencies [2453a60]
+- Updated dependencies [2bdca0e]
+- Updated dependencies [fb6229a]
+  - delino-ui@0.0.8
+
 ## 0.2.10
 
 ### Patch Changes

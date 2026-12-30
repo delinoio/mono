@@ -1,5 +1,11 @@
 # @delino/byoa-protocol
 
+## 0.1.6
+
+### Patch Changes
+
+- 1c6ef35: Show ACP execute tool working directories and warn when they are outside the run directory.
+
 ## 0.1.5
 
 No changes in this release.

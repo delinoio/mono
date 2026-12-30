@@ -1,5 +1,36 @@
 # @servers/gateway-api
 
+## 0.8.0
+
+### Minor Changes
+
+- 5323670: This breaking change rejects the next full monitor.configure request when a saved rule contains an undeclared Dimension or Metric; use monitor.get to find and clear or correct those values before reconfiguring.
+
+### Patch Changes
+
+- 3ff966d: Apply the same Guard name and type policies to dated Anthropic built-in tools and their server tool calls.
+- 00d7be2: Send a browser sandbox policy on all hosted Gateway API responses, including resource downloads and errors.
+- 87f3472: Keep the budget reservation for a background OpenAI response until a retrieval or cancellation reports usage or an operator reconciles the create request. Settle the original request at its admission rates and release concurrency as soon as the create returns.
+- 651a307: Apply tool name and type policies to Gemini server-side tool calls in request history, unary responses and streams.
+- 9dc229e: Skip caching response bodies from requests admitted before workspace cache invalidation. Complete idempotency claims and deliver responses as usual.
+- 954fb68: Wait for in-flight shadow mirrors during shutdown. Cancel mirrors that exceed the shutdown window and record their unsettled usage before closing the database.
+- e137f55: Use the verified Fly client IP for hosted Gateway CIDR policy checks on inference, Realtime, and Playground requests.
+  Use an IPv4-only API listener on Fly.
+- 9ceeb0c: Give health probes separate deadlines for resolving credentials and contacting providers so slow credential lookups no longer count toward provider outages.
+- 45f7ac1: Treat equivalent zero rates as unavailable list prices in plan usage, including rates written in scientific notation.
+- 3a9e1fd: Apply the same tool policy to supported OpenAI web search and computer tool versions in requests and responses.
+- 35e4375: Show plan window details in simulation and estimate results only to the pool owner and their service accounts.
+- 12a89b8: Reject guarded event-stream responses that contain unrecognized fields and no data fields.
+- 05fe056: Reject unpriced request service tiers before dispatch. Turn off client fast mode if it requests `fast` or `priority`.
+- 7130a78: Round public daily availability down to two decimal places to limit exposure of request counts. A day with errors shows less than 100%.
+- cdfdcb1: Release higher-tier session affinity when a lower-tier account can serve through a direct route or another pool.
+- b73c112: Block chat completion streams when a tool name fragment matches a name deny list.
+- 0065a2f: Check every batch request body for provider references during upload. Refuse files that contain these references and report the input line number.
+- 42ef851: Hide another person's pool reset and projected depletion times from workspace managers in `account.usage`.
+- e55ce2c: Log the failure kind for each failed Logto machine token request. For an HTTP rejection, include the status code. Keep credentials and raw upstream details out of the log.
+- 47dca4a: Reject stored Responses item references with a missing or null type before sending requests to the provider. Inline messages and replayed typed items remain supported.
+- 9e85fb3: Update the Sentry SDK to v0.50.1, which fixes a shutdown that could wait until its deadline and report an error although the queued error reports were already sent.
+
 ## 0.7.7
 
 ### Patch Changes

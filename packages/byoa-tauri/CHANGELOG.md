@@ -1,5 +1,12 @@
 # @delino/byoa-tauri
 
+## 0.1.6
+
+### Patch Changes
+
+- Updated dependencies [1c6ef35]
+  - @delino/byoa-protocol@0.1.6
+
 ## 0.1.5
 
 ### Patch Changes

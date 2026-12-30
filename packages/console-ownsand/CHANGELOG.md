@@ -1,5 +1,20 @@
 # @apps/ownsand
 
+## 0.3.9
+
+### Patch Changes
+
+- 955978f: Keep product navigation and recovery links available on unknown mounted routes.
+- d73d7e0: Clarify OwnSand console text about billing restrictions, memory state restore, device limits, device enrollment and the number of online devices.
+- Updated dependencies [2453a60]
+- Updated dependencies [68b2ed1]
+- Updated dependencies [2bdca0e]
+- Updated dependencies [fb6229a]
+- Updated dependencies [c6f6154]
+  - delino-ui@0.0.8
+  - delino-i18n@0.1.9
+  - @delino/ownsand-protos@0.4.4
+
 ## 0.3.8
 
 ### Patch Changes

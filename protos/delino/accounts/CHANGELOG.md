@@ -1,5 +1,12 @@
 # @delino/accounts-protos
 
+## 0.0.6
+
+### Patch Changes
+
+- 794579f: Use Paddle for subscriptions, credit purchases and invoices. Defer automatic top-ups when Paddle locks a subscription for renewal. Before deployment, follow the Paddle settings and cutover steps in the Accounts API contract. Deploy the Accounts web checkout with the server. Each billing account needs a new Paddle subscription.
+- c51c685: Restore the links and revoke actions for pending Console invitations after a reload.
+
 ## 0.0.5
 
 ### Patch Changes

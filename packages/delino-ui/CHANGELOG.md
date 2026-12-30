@@ -1,5 +1,13 @@
 # delino-ui
 
+## 0.0.8
+
+### Patch Changes
+
+- 2453a60: Keep one-shot iterable `Tabs` panels available when React repeats a render.
+- 2bdca0e: Restore focus to the Members heading after a successful roster retry.
+- fb6229a: Preserve findable inactive tab panels in server-rendered markup.
+
 ## 0.0.7
 
 ### Patch Changes

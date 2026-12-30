@@ -1,5 +1,16 @@
 # ownsand-sdk
 
+## 0.1.8
+
+### Patch Changes
+
+- c08c21b: Release queued peer frames immediately when a caller aborts after the peer stream fails.
+- 522b5d1: Reject a finished acknowledgement for a non-final write chunk on relay and peer-to-peer connections.
+- e55d130: Reject exec output and file read chunks with negative offsets or end offsets beyond the signed 64-bit range. The operation fails with `data_loss` before delivering bytes from the invalid chunk or retrying.
+- b239809: Return `invalid_argument` immediately when a peer file request exceeds the frame size limit. Keep the session open for other requests.
+- Updated dependencies [c6f6154]
+  - @delino/ownsand-protos@0.4.4
+
 ## 0.1.7
 
 ### Patch Changes

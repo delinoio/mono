@@ -1,5 +1,31 @@
 # @apps/accounts
 
+## 0.2.13
+
+### Patch Changes
+
+- 7fb3a75: Show when the paid period ended for a past-due subscription on the billing Overview.
+- 374f20a: Tell users to copy the account ID manually when clipboard access fails.
+- e67c69d: Keep billing usage visible and offer a retry when linked organization names cannot be loaded.
+- cf11e42: Focus and reveal the first invalid field after submitting Settings.
+- fb79ca6: Show linked organization IDs so organizations with identical names remain distinguishable.
+- 7676ee8: Keep large Usage ledger amounts readable on narrow screens.
+- 71d0329: Keep the latest profile photo selection when earlier photo reads finish later.
+- 31ea646: Open subscription checkout with Paddle.js on Delino Accounts and allow Paddle invoice PDFs in DeliDev. Set the public DELINO_ACCOUNTS_PADDLE_CLIENT_TOKEN repository variable before deployment and use the same Paddle environment as Accounts API.
+- ab3c27b: Normalize Unicode and repeated whitespace in billing account search.
+- 79a8270: Wrap long billing account names inside the account switcher menu.
+- f96970d: Add a localized reload action when browser storage blocks Accounts sign-in at startup.
+- fcb3488: Reword unclear account and console text, such as the descriptions of authorized applications and connected accounts and the message for a build without sign-in.
+- Updated dependencies [2453a60]
+- Updated dependencies [68b2ed1]
+- Updated dependencies [2bdca0e]
+- Updated dependencies [794579f]
+- Updated dependencies [fb6229a]
+- Updated dependencies [c51c685]
+  - delino-ui@0.0.8
+  - delino-i18n@0.1.9
+  - @delino/accounts-protos@0.0.6
+
 ## 0.2.12
 
 ### Patch Changes

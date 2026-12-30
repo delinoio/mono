@@ -1,5 +1,15 @@
 # @servers/sandflow-api
 
+## 0.0.6
+
+### Patch Changes
+
+- 3f72a31: Keep every latest batch result visible to the SandFlow manager.
+- e55ce2c: Log the failure kind for each failed Logto machine token request. For an HTTP rejection, include the status code. Keep credentials and raw upstream details out of the log.
+- a460c60: Log authentication rejection reasons and safe error classifications for SandFlow API requests.
+- dac1a5e: Trim surrounding ASCII whitespace from the SandFlow worker's Logto machine client secret and reject empty results at startup.
+- 9e85fb3: Update the Sentry SDK to v0.50.1, which fixes a shutdown that could wait until its deadline and report an error although the queued error reports were already sent.
+
 ## 0.0.5
 
 ### Patch Changes

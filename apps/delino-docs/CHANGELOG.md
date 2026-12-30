@@ -1,5 +1,29 @@
 # @apps/delino-docs
 
+## 0.5.10
+
+### Patch Changes
+
+- 1c6ef35: Show ACP execute tool working directories and warn when they are outside the run directory.
+- 8fac207: Update the BYOA guides for `byoa` 0.2.6.
+- 4318853: Document that `backup.create` requires both `view` and `manage_keys` in the access guide, CLI reference and backup guide. Explain how to replace a backup service account and update the automation token.
+- c30e081: Limit repeated password sign-in, invitation acceptance and recovery attempts, reserve separate key derivation capacity for authorized backups, and document trusted proxy configuration.
+- 05fe056: Reject unpriced request service tiers before dispatch. Turn off client fast mode if it requests `fast` or `priority`.
+- f4d5c92: Clarify webhook signature verification and deduplication by the signed event ID.
+- 31ea646: Open subscription checkout with Paddle.js on Delino Accounts and allow Paddle invoice PDFs in DeliDev. Set the public DELINO_ACCOUNTS_PADDLE_CLIENT_TOKEN repository variable before deployment and use the same Paddle environment as Accounts API.
+- fcb3488: Update the billing and getting-started guides for linked SandRun, SandFlow and Gateway Cloud billing, including the account deletion and team transfer requirements.
+- fcb3488: Correct awkward Korean wording in the account, billing and getting-started pages, and match the Chinese and Portuguese link titles to their page headings.
+- d61a5d6: Add the working directory of commands and the Windows directory checks of newer BYOA versions to the BYOA guides, and fix a repeated sentence and Korean wording.
+- d7339db: Update the Delino Gateway guides: hosted request charges and first workspace setup in Gateway Cloud, and behavior that changes after version 0.7.4, such as saved Cloud logins, background responses, batch input references and password attempt limits.
+- d7339db: Clarify a few Korean sentences in the Delino Gateway guides and use one term for a route.
+- d73d7e0: Update the OwnSand guides for the Linux sandbox `HOME` default, IPv4 forwarding and policy routes on Linux devices, the automatic **No network** selection for Windows sources, the 24-hour storage minimum for exported snapshots and the suspension after a repeated billing unlink, and improve some Korean wording.
+- f32c032: Update the SandRun and SandFlow guides: billing requirements for GitHub Actions jobs and workflow runs, the one-sync limit of the MCP server, the calling service in audit events, and where a TypeScript workflow image needs SJE.
+- f32c032: Use the console's term for the warm count in the Korean SandRun profile guide and fix awkward Korean wording in the queue guide.
+- Updated dependencies [2453a60]
+- Updated dependencies [2bdca0e]
+- Updated dependencies [fb6229a]
+  - delino-ui@0.0.8
+
 ## 0.5.9
 
 ### Patch Changes

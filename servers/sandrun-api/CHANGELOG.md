@@ -1,5 +1,16 @@
 # @servers/sandrun-api
 
+## 0.5.7
+
+### Patch Changes
+
+- 2682fe9: Bind the public HTTP listeners to IPv4 on Fly so traffic on the private IPv6 network cannot bypass Fly Proxy.
+- e55ce2c: Log the failure kind for each failed Logto machine token request. For an HTTP rejection, include the status code. Keep credentials and raw upstream details out of the log.
+- a739dcb: Recheck organization membership and integration permissions before linking, updating, or unlinking a GitHub installation. In shared mode, check the current Accounts product grant before the write. If a recheck denies the request, SandRun preserves the installation and its runners.
+- 8fb7b8b: Lock and recheck the caller's membership before canceling a request or deleting a runner or dev session. If a membership change commits first, the write uses the new permissions.
+- a1fd6e3: Move the runner creation code to its own file. The behavior does not change.
+- 9e85fb3: Update the Sentry SDK to v0.50.1, which fixes a shutdown that could wait until its deadline and report an error although the queued error reports were already sent.
+
 ## 0.5.6
 
 ### Patch Changes

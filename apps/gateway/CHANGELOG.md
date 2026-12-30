@@ -1,5 +1,33 @@
 # @apps/gateway
 
+## 0.4.8
+
+### Patch Changes
+
+- cb9e15b: Update provider key cooldown state when its deadline passes while the page is open.
+- 941927b: Restore keyboard focus to a remaining alias route after removing a route.
+- 857bce0: Include known zero-dollar subscription fees in the Gateway Accounts totals. Show the ratio only when the total paid is positive.
+- 742f3ab: Disable token rate fields when an alias route is marked free and omit those rates when saving the route.
+- ab5d3a5: Name both reporting periods when the Gateway Accounts card combines current billing cycles with usage from the last 30 days.
+- 8cf9de3: Mark partial list-price amounts and ratios on Accounts and show how many requests have no list price.
+- 30f0e60: Keep the Playground draft in the current workspace when an operator selects Requests again.
+- c364505: Show Rotate in Provider keys only for shared keys and accounts that the key manager owns.
+- a6d0518: Require a new ownership and terms acknowledgment when the selected subscription changes in the Gateway account connection form.
+- 30459f3: Preserve the full precision of token prices in the Gateway console so small positive prices stay distinguishable from zero.
+- dda8897: Explain when the Usage breakdown is empty because no records match the applied filters.
+- 51ae404: Show the year on every Usage ledger timestamp so charges from different years are distinguishable.
+- 9b2ab36: Name the model's provider when confirming a pricing decision.
+- 4c4b8c8: Reload open model price reviews when a proposal has already been resolved elsewhere.
+- d7339db: Correct Gateway console text: the Overview health card reports real requests, not probes, an unknown key quota is not tied to probes, and the alert rules description names every rule kind.
+- 6a13dc8: Render the full Gateway Cloud warm wave in the hosted console and Gateway favicon.
+- 29e95df: Show effective weights for every candidate in a weighted alias route tier.
+- Updated dependencies [2453a60]
+- Updated dependencies [68b2ed1]
+- Updated dependencies [2bdca0e]
+- Updated dependencies [fb6229a]
+  - delino-ui@0.0.8
+  - delino-i18n@0.1.9
+
 ## 0.4.7
 
 ### Patch Changes

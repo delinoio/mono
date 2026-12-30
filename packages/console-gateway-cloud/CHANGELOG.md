@@ -1,5 +1,35 @@
 # @apps/gateway-cloud
 
+## 0.3.9
+
+### Patch Changes
+
+- 15c5c6c: Validate Gateway installation names against the API's UTF-8 byte limit in the registration form.
+- 8cf9de3: Mark partial list-price amounts and ratios on Accounts and show how many requests have no list price.
+- 28b8bb8: Show missing held-event counts as unreported in installation details.
+- b02c834: Treat an installation without a successful sync as not connected.
+- 6a13dc8: Render the full Gateway Cloud warm wave in the hosted console and Gateway favicon.
+- Updated dependencies [cb9e15b]
+- Updated dependencies [68b2ed1]
+- Updated dependencies [941927b]
+- Updated dependencies [857bce0]
+- Updated dependencies [742f3ab]
+- Updated dependencies [ab5d3a5]
+- Updated dependencies [8cf9de3]
+- Updated dependencies [30f0e60]
+- Updated dependencies [c364505]
+- Updated dependencies [a6d0518]
+- Updated dependencies [30459f3]
+- Updated dependencies [dda8897]
+- Updated dependencies [51ae404]
+- Updated dependencies [9b2ab36]
+- Updated dependencies [4c4b8c8]
+- Updated dependencies [d7339db]
+- Updated dependencies [6a13dc8]
+- Updated dependencies [29e95df]
+  - @apps/gateway@0.4.8
+  - delino-i18n@0.1.9
+
 ## 0.3.8
 
 ### Patch Changes

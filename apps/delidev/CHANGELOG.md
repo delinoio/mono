@@ -1,5 +1,37 @@
 # @apps/delidev
 
+## 0.4.1
+
+### Patch Changes
+
+- 1c6ef35: Show ACP execute tool working directories and warn when they are outside the run directory.
+- 9bcdaf5: Count each tool call's current diff content once in Changed files totals.
+- 9a3e804: Load DeliDev session and run history one page at a time and poll only loaded pages.
+- 665d680: Preserve approved BYOA folders when DeliDev cannot read the saved list.
+- 31ea646: Open subscription checkout with Paddle.js on Delino Accounts and allow Paddle invoice PDFs in DeliDev. Set the public DELINO_ACCOUNTS_PADDLE_CLIENT_TOKEN repository variable before deployment and use the same Paddle environment as Accounts API.
+- 7c8ba15: State that each subscription payment adds up to 10,000 credits.
+- 7c8ba15: Reword unclear text in Lino, DeliDev and the marketing site, and call an organization an organization in Lino.
+- 0158734: Show localized labels for DeliDev Compute audit actions.
+- dafcf67: Select third-party Rust notices from all supported Tauri target option forms.
+- a314af6: Send each analytics event at most once per app process.
+- Updated dependencies [2453a60]
+- Updated dependencies [1c6ef35]
+- Updated dependencies [ce62e4e]
+- Updated dependencies [2bdca0e]
+- Updated dependencies [794579f]
+- Updated dependencies [fb6229a]
+- Updated dependencies [c51c685]
+- Updated dependencies [f4f0bcf]
+- Updated dependencies [c6f6154]
+- Updated dependencies [d61a5d6]
+  - delino-ui@0.0.8
+  - @delino/byoa-protocol@0.1.6
+  - @delino/byoa-react@0.1.6
+  - @delino/accounts-protos@0.0.6
+  - @delino/sandcrew-protos@0.0.6
+  - @delino/ownsand-protos@0.4.4
+  - @delino/byoa-tauri@0.1.6
+
 ## 0.4.0
 
 ### Minor Changes

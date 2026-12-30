@@ -1,5 +1,64 @@
 # @apps/console
 
+## 0.1.8
+
+### Patch Changes
+
+- 6f4f27e: Explain how to retry an organization invitation when the primary email address needs verification.
+- 00189a0: Show complete organization slugs in the organization switcher menu.
+- ad5ee1c: Include the affected member in organization action control names.
+- 8cabb2a: Reject organization creation when the name contains only whitespace.
+- 32e6b7e: Include the member and product in each permission grant editor's accessible name.
+- 857bce0: Include known zero-dollar subscription fees in the Gateway Accounts totals. Show the ratio only when the total paid is positive.
+- 742f3ab: Disable token rate fields when an alias route is marked free and omit those rates when saving the route.
+- ab5d3a5: Name both reporting periods when the Gateway Accounts card combines current billing cycles with usage from the last 30 days.
+- 8cf9de3: Mark partial list-price amounts and ratios on Accounts and show how many requests have no list price.
+- 30f0e60: Keep the Playground draft in the current workspace when an operator selects Requests again.
+- c364505: Show Rotate in Provider keys only for shared keys and accounts that the key manager owns.
+- a6d0518: Require a new ownership and terms acknowledgment when the selected subscription changes in the Gateway account connection form.
+- 30459f3: Preserve the full precision of token prices in the Gateway console so small positive prices stay distinguishable from zero.
+- dda8897: Explain when the Usage breakdown is empty because no records match the applied filters.
+- 51ae404: Show the year on every Usage ledger timestamp so charges from different years are distinguishable.
+- 2bdca0e: Restore focus to the Members heading after a successful roster retry.
+- 9b2ab36: Name the model's provider when confirming a pricing decision.
+- 9f754c0: Show organization rename confirmations in the language active when the request completes.
+- 4c4b8c8: Reload open model price reviews when a proposal has already been resolved elsewhere.
+- c51c685: Restore the links and revoke actions for pending Console invitations after a reload.
+- 3f459d4: Return to Members after creating an organization from that page.
+- fcb3488: Say that Delino Accounts manages subscriptions and credit, not payment methods, on the organization billing page.
+- fcb3488: Reword unclear account and console text, such as the descriptions of authorized applications and connected accounts and the message for a build without sign-in.
+- d7339db: Correct Gateway console text: the Overview health card reports real requests, not probes, an unknown key quota is not tied to probes, and the alert rules description names every rule kind.
+- d73d7e0: Clarify OwnSand console text about billing restrictions, memory state restore, device limits, device enrollment and the number of online devices.
+- f32c032: Name the Go SDK on the SandRun Dev sessions page, because it is the only public SandRun SDK.
+- 6a13dc8: Render the full Gateway Cloud warm wave in the hosted console and Gateway favicon.
+- Updated dependencies [15c5c6c]
+- Updated dependencies [2453a60]
+- Updated dependencies [68b2ed1]
+- Updated dependencies [0c89286]
+- Updated dependencies [cde39a9]
+- Updated dependencies [70d978a]
+- Updated dependencies [8cf9de3]
+- Updated dependencies [2bdca0e]
+- Updated dependencies [794579f]
+- Updated dependencies [28b8bb8]
+- Updated dependencies [fb6229a]
+- Updated dependencies [955978f]
+- Updated dependencies [b02c834]
+- Updated dependencies [c51c685]
+- Updated dependencies [66696fa]
+- Updated dependencies [d73d7e0]
+- Updated dependencies [f32c032]
+- Updated dependencies [490c771]
+- Updated dependencies [6a13dc8]
+  - @console/gateway-cloud@0.3.9
+  - delino-ui@0.0.8
+  - delino-i18n@0.1.9
+  - @console/sandflow@0.1.6
+  - @console/sandrun@0.4.5
+  - @delino/accounts-protos@0.0.6
+  - @console/ownsand@0.3.9
+  - @console/sandcrew@0.1.12
+
 ## 0.1.7
 
 ### Patch Changes

@@ -1,5 +1,23 @@
 # @servers/sandcrew-api
 
+## 0.1.8
+
+### Patch Changes
+
+- 5d3cf81: Throttle recovery work from repeated stdout-only bridge diagnostics.
+- 2682fe9: Bind the public HTTP listeners to IPv4 on Fly so traffic on the private IPv6 network cannot bypass Fly Proxy.
+- dd875d0: Confirm that a macOS agent process group is empty with a second scan so the SandCrew bridge can clean up tools that appear during the first scan.
+- 6355b00: Limit organization listing, runner profile listing and organization settings updates to a shared budget of 60 calls per minute per user, with a burst of 30.
+- e55ce2c: Log the failure kind for each failed Logto machine token request. For an HTTP rejection, include the status code. Keep credentials and raw upstream details out of the log.
+- e3d1ea5: Read and flush stored transcript events from newer SandCrew releases. Keep known event content and represent unknown events at their original sequence. Preserve the original event bytes in uploaded chunks.
+- d382dec: Reject sparse tar entries during OwnSand snapshot imports and SandCrew's pinned Node.js installation. Sparse entries can expand beyond the size of the tar data.
+- 7b7c79a: Include the selected ACP permission option ID even when the ID is empty. SandCrew bridge replies use this encoding for automatic approvals.
+- f4f0bcf: Authenticate SandCrew approval inputs and the bridge start configuration. Save a new permission mode only after the bridge confirms the accepted control-plane request.
+- 7ca1f80: Keep canceled prompts from running after the SandCrew bridge restarts, even when the agent did not confirm the prompt write.
+- f245c35: Keep Linux agent process groups in shutdown while a tool still has running threads after its main thread exits.
+- 6c057e0: Log safe causes for Postgres event listener failures and invalid notification payloads.
+- 9e85fb3: Update the Sentry SDK to v0.50.1, which fixes a shutdown that could wait until its deadline and report an error although the queued error reports were already sent.
+
 ## 0.1.7
 
 ### Patch Changes

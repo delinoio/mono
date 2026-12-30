@@ -1,5 +1,25 @@
 # @servers/ownsand-api
 
+## 0.7.0
+
+### Minor Changes
+
+- c6f6154: Reset the limits revision to zero on new and existing removed-device tombstones.
+
+  If your client discards responses with a lower `Device.limits_revision`, update it before upgrading the server. Treat a `REMOVED` response as newer than any active revision for the same device, even when the cached revision is greater than zero. Compare revisions only between active responses for the same device.
+
+### Patch Changes
+
+- dee062b: Reject undefined enum values in agent sandbox reports.
+- 26e868a: Clean up snapshot export parts when the control plane releases a claim after a failed command send or an unknown claim commit outcome. The final sweep waits for issued upload URLs to expire.
+- e55ce2c: Log the failure kind for each failed Logto machine token request. For an HTTP rejection, include the status code. Keep credentials and raw upstream details out of the log.
+- 26cd382: Keep shared control events, including revocations, moving when agent update evaluation stalls or fails. A dedicated pool of up to two PostgreSQL connections per instance keeps update queries from exhausting the request pool used by heartbeats and relay grants. A failed evaluation can retry on the same channel's next heartbeat.
+- 85c35fc: Log the reason for rejected user and managed Logto access tokens without including token or claim values.
+- d13b6af: Allow pauses from two organizations to run concurrently on the default shared database pool. Warn at startup when the configured pool has only one caller slot.
+- f8d7291: Fix lease handover when the PostgreSQL session defaults to a stricter isolation level. Acquisition and release use Read Committed so they see lease changes committed while waiting for the advisory lock.
+- baf1a76: Release the database connection before deleting snapshot data from R2. Retry interrupted sweeps after the claim expires and continue large sweeps across worker passes.
+- 9e85fb3: Update the Sentry SDK to v0.50.1, which fixes a shutdown that could wait until its deadline and report an error although the queued error reports were already sent.
+
 ## 0.6.7
 
 ### Patch Changes

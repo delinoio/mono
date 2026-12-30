@@ -1,5 +1,23 @@
 # @apps/sandcrew
 
+## 0.1.12
+
+### Patch Changes
+
+- 955978f: Keep product navigation and recovery links available on unknown mounted routes.
+- Updated dependencies [2453a60]
+- Updated dependencies [1c6ef35]
+- Updated dependencies [68b2ed1]
+- Updated dependencies [ce62e4e]
+- Updated dependencies [2bdca0e]
+- Updated dependencies [fb6229a]
+- Updated dependencies [f4f0bcf]
+- Updated dependencies [d61a5d6]
+  - delino-ui@0.0.8
+  - @delino/byoa-react@0.1.6
+  - delino-i18n@0.1.9
+  - @delino/sandcrew-protos@0.0.6
+
 ## 0.1.11
 
 ### Patch Changes

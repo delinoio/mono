@@ -1,5 +1,16 @@
 # @servers/accounts-api
 
+## 0.3.6
+
+### Patch Changes
+
+- c99858f: Apply the capped part of a refund when a chargeback reversal frees credit from the same purchase.
+- e0e4376: Log the committed due suspension summary from organization links.
+- 794579f: Use Paddle for subscriptions, credit purchases and invoices. Defer automatic top-ups when Paddle locks a subscription for renewal. Before deployment, follow the Paddle settings and cutover steps in the Accounts API contract. Deploy the Accounts web checkout with the server. Each billing account needs a new Paddle subscription.
+- c51c685: Restore the links and revoke actions for pending Console invitations after a reload.
+- 9e85fb3: Update the Sentry SDK to v0.50.1, which fixes a shutdown that could wait until its deadline and report an error although the queued error reports were already sent.
+- 55a0225: Let concurrent subscription starts wait for the Polar owner lock so they can share a replacement checkout after a billing account deletion rolls back.
+
 ## 0.3.5
 
 ### Patch Changes

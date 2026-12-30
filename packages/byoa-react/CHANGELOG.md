@@ -1,5 +1,18 @@
 # @delino/byoa-react
 
+## 0.1.6
+
+### Patch Changes
+
+- 1c6ef35: Show ACP execute tool working directories and warn when they are outside the run directory.
+- ce62e4e: Show requested Codex access before the agent's reason so it stays visible when the reason is shortened. Decline requests with access descriptions over 32 KiB without prompting.
+
+  Preserve the line break between requested access and the agent's reason in React permission cards.
+
+- d61a5d6: Reword the help for `byoa status --json`. In the React components, the message for a login that is already in progress no longer says that another window is logging in.
+- Updated dependencies [1c6ef35]
+  - @delino/byoa-protocol@0.1.6
+
 ## 0.1.5
 
 ### Patch Changes

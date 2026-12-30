@@ -1,5 +1,27 @@
 # byoa
 
+## 0.3.0
+
+### Minor Changes
+
+- 9def2c5: Use final filesystem paths for the Windows working-directory policy so that junctions and distinct directory names are checked against the permitted trees.
+
+  Previously working Windows SMB mappings can be rejected if Windows cannot normalize their paths. Before upgrading, ask the SMB administrator to grant the Windows account that runs `byoa` list and read access to the required ancestor folders in the UNC path. If that access cannot be granted, ask the administrator to share the working directory directly. Map a drive to that share and update both `--allow-dir` and the requested working directory to use the new mapping.
+
+### Patch Changes
+
+- 1c6ef35: Show ACP execute tool working directories and warn when they are outside the run directory.
+- 33bef17: Treat redirected null devices as non-terminals when deciding whether `byoa run` can ask permission questions or print color.
+- ce62e4e: Show requested Codex access before the agent's reason so it stays visible when the reason is shortened. Decline requests with access descriptions over 32 KiB without prompting.
+
+  Preserve the line break between requested access and the agent's reason in React permission cards.
+
+- 271d28d: Keep a BYOA request ID reserved until its final response or error is queued, so a duplicate cannot start while the original request is finishing.
+- 89446b7: Apply the run directory policy before probing unpermitted Windows UNC and device volumes or accessing the filesystem with an empty policy. Return the same error for missing paths, files, and directories outside the policy.
+- 98bc387: Wait for a Codex or ACP process to exit after a failed initialization before returning the error, starting a replacement or completing shutdown.
+- 7b7c79a: Include the selected ACP permission option ID even when the ID is empty. SandCrew bridge replies use this encoding for automatic approvals.
+- d61a5d6: Reword the help for `byoa status --json`. In the React components, the message for a login that is already in progress no longer says that another window is logging in.
+
 ## 0.2.6
 
 ### Patch Changes

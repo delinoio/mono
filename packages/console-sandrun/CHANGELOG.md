@@ -1,5 +1,21 @@
 # @apps/sandrun
 
+## 0.4.5
+
+### Patch Changes
+
+- cde39a9: Move focus to the page heading after client-side navigation and browser history traversal.
+- 70d978a: Expose required runner profile fields to assistive technology.
+- 955978f: Keep product navigation and recovery links available on unknown mounted routes.
+- f32c032: Name the Go SDK on the SandRun Dev sessions page, because it is the only public SandRun SDK.
+- 490c771: Underline inline links at rest so they remain distinguishable without color.
+- Updated dependencies [2453a60]
+- Updated dependencies [68b2ed1]
+- Updated dependencies [2bdca0e]
+- Updated dependencies [fb6229a]
+  - delino-ui@0.0.8
+  - delino-i18n@0.1.9
+
 ## 0.4.4
 
 ### Patch Changes

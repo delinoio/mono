@@ -1,5 +1,13 @@
 # @delino/ownsand-protos
 
+## 0.4.4
+
+### Patch Changes
+
+- c6f6154: Reset the limits revision to zero on new and existing removed-device tombstones.
+
+  If your client discards responses with a lower `Device.limits_revision`, update it before upgrading the server. Treat a `REMOVED` response as newer than any active revision for the same device, even when the cached revision is greater than zero. Compare revisions only between active responses for the same device.
+
 ## 0.4.3
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # delino-i18n
 
+## 0.1.9
+
+### Patch Changes
+
+- 68b2ed1: Keep Markdown links within GFM table cells.
+
 ## 0.1.8
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @delino/sandcrew-protos
 
+## 0.0.6
+
+### Patch Changes
+
+- f4f0bcf: Authenticate SandCrew approval inputs and the bridge start configuration. Save a new permission mode only after the bridge confirms the accepted control-plane request.
+
 ## 0.0.5
 
 ### Patch Changes

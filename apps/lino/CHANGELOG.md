@@ -1,5 +1,25 @@
 # @apps/lino
 
+## 0.1.12
+
+### Patch Changes
+
+- b43c1dd: Keep Windows Android build failures from masking the original Tauri CLI diagnostic.
+- 5c70e2d: Clear the saved OwnSand enrollment token when My computer or the tray detects a completed enrollment, or when Lino confirms removal. Unfinished enrollment can still retry with the saved token, even if an earlier status response arrives late.
+- 7b41aa7: Keep the Lino desktop window on the bundled app origin. Debug development builds also allow the configured development server origin.
+- 7c8ba15: Reword unclear text in Lino, DeliDev and the marketing site, and call an organization an organization in Lino.
+- dafcf67: Select third-party Rust notices from all supported Tauri target option forms.
+- Updated dependencies [2453a60]
+- Updated dependencies [68b2ed1]
+- Updated dependencies [2bdca0e]
+- Updated dependencies [fb6229a]
+- Updated dependencies [f4f0bcf]
+- Updated dependencies [c6f6154]
+  - delino-ui@0.0.8
+  - delino-i18n@0.1.9
+  - @delino/sandcrew-protos@0.0.6
+  - @delino/ownsand-protos@0.4.4
+
 ## 0.1.11
 
 ### Patch Changes

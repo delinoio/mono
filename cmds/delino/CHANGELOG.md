@@ -1,5 +1,18 @@
 # delino-cli
 
+## 0.1.8
+
+### Patch Changes
+
+- 7837d78: Bound SandRun sync marker retention to sent paths.
+- 999a063: Disable Git filesystem monitoring when SandRun sync scans a local checkout.
+- 169e4ec: Open nested worktree gitfiles without blocking when a regular file is swapped for a FIFO.
+- e7c4464: Report an interrupt during `login` as an interrupt. An interrupt that arrived while the CLI checked a poll response could end the sign-in with a message that the device code expired.
+- 046d2b2: Restrict the initial mode of OwnSand download temporary files to the destination's owner read and write bits when replacing a file on Linux or macOS.
+- 961d6f3: Prevent concurrent SandRun MCP syncs for the same dev session and return the active transfer ID when a retry arrives before the sync ends.
+- ddc2b56: Keep files under case aliases of skipped directories out of SandRun sync uploads to macOS and Windows guests.
+- d73d7e0: Reword the OwnSand error for a peer-to-peer stream whose reader fell behind.
+
 ## 0.1.7
 
 ### Patch Changes

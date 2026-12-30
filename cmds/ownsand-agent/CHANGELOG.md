@@ -1,5 +1,33 @@
 # ownsand-agent
 
+## 0.4.4
+
+### Patch Changes
+
+- b33e224: Return failed macOS guest connections without a connection value.
+- 80a2eb8: Default Linux guest `HOME=/` to `/root` while preserving custom and exec-request values.
+- 1893e11: Restart the Windows service when setup fails after stopping it.
+- 70f5577: Clean up orphaned exec workers in the Linux process test runtime when the guest supervisor is killed.
+- 42e44de: Keep host paths and update download credentials out of agent command failure responses. Omit credential-bearing download URLs from agent logs while preserving safe failure diagnostics.
+- 6ac0dd4: Share sparse disk image growth between the Firecracker and Virtualization.framework runtimes.
+- 7f2bdd5: Keep local inventory reads available when the agent deletes a sandbox record during the scan. Report damaged sandbox records as inventory errors in `ownsand-agent status`.
+- f273e3e: Block Linux sandbox traffic to explicit IPv4 destinations that host policy routing sends through a secondary table's default route, including IPv4-mapped and NAT64 destinations.
+- 21a0c2c: Clear a saved agent revocation when the verified release manifest lifts it, including after the device has updated to a different version.
+- 2d1d84d: Keep a guest file write from retrying publication when a failed rename leaves the destination identity unknown.
+- 04e8106: Let active base-image reads finish before publishing a rebuilt image. New reads wait while publication is pending, so overlapping sandbox creates cannot keep the rebuild waiting.
+- 12f3bbe: Keep Linux guest RPC and tunnel vsock ports bound during helper restarts and preserve host-only peer admission. Rebuild Linux guest images to pick up the updated helper.
+- 4b7556b: Preserve the exit status of macOS guest commands that exit before their timeout while a background process still holds their output pipes.
+- 556e68d: Report build cancellation during macOS installer cleanup and preserve any VM stop error.
+- 58e4f7c: Retrieve complete generic DNS answers in macOS sandboxes when the upstream resolver truncates its UDP response. The userspace gateway reports a DNS failure when it cannot retrieve a complete answer.
+- 42cd065: Validate guest helper responses before forwarding them to callers or retaining exec results.
+- 0fe99dd: Return the build context error when macOS installer setup fails after cancellation and before registering a completion callback.
+- 5856391: Verify guest readiness before syncing the clock after a Darwin memory-state restore.
+- d382dec: Reject sparse tar entries during OwnSand snapshot imports and SandCrew's pinned Node.js installation. Sparse entries can expand beyond the size of the tar data.
+- 31b8718: Reserve disk space during memory-state pauses so concurrent saves account for each other. If there is too little space for a new pause, the sandbox stays running and the pause returns `resource_exhausted`.
+- 0a0b858: Return an extraction error if Windows link resolution panics during tar extraction. A failed OwnSand snapshot import discards the partial snapshot and leaves the agent running.
+- 236acc1: Share the lock file code of the image locks and the enrollment lock. An enrollment lock that the agent rejects now reports the failed operation and the lock path.
+- 3eee6c9: Retry transient desktop management listener accept errors.
+
 ## 0.4.3
 
 ### Patch Changes

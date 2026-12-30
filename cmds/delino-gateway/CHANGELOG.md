@@ -1,5 +1,77 @@
 # delino-gateway
 
+## 0.8.0
+
+### Minor Changes
+
+- 5323670: This breaking change rejects the next full monitor.configure request when a saved rule contains an undeclared Dimension or Metric; use monitor.get to find and clear or correct those values before reconfiguring.
+- 327c255: `run_action` now refuses inputs with two top-level field names that differ only by letter case. Send only one spelling of each field. The error names the conflicting fields before any gateway call or approval.
+- 4318853: Backup jobs that use a service account without `view` now receive `permission_denied` from `backup.create`, even if the account has `manage_keys`. Use `service.create` to create a replacement account with `view` and `manage_keys`. Replace `DELINO_GATEWAY_TOKEN` in the job and verify that it can create an archive before retiring the old account.
+- 5016a40: Verify the Logto destination before refreshing or revoking a saved Cloud login. If you saved a Cloud login in the OS keychain before this release, run `delino-gateway cloud login --save` again to restore automatic renewal. Your current access token works until it expires.
+
+### Patch Changes
+
+- 4de451d: Expose the selected request log row to assistive technology.
+- 2596250: Keep the selected Requests tab visible after opening or restoring its route.
+- cb9e15b: Update provider key cooldown state when its deadline passes while the page is open.
+- 9a778da: Include the year in model retirement dates so deadlines from different years are distinguishable.
+- d75d500: Explain ledger admission denials in `diagnose_gateway` and report queued requests as informational.
+- 3ff966d: Apply the same Guard name and type policies to dated Anthropic built-in tools and their server tool calls.
+- daab428: Record and display the workspace for virtual keys issued by `setup --issue-key`. Refuse to reuse a key for a different workspace, and show how to undo setup and revoke the old key.
+- 74b076b: Bring the Request log inspector into view when an operator selects a request on a compact screen.
+- 941927b: Restore keyboard focus to a remaining alias route after removing a route.
+- e4183bd: Show effective tokens-per-minute limits on the Policies page.
+- 0969265: Show the next try time for waiting accounts alongside usage window resets.
+- 817049e: Wait five minutes after each UTC hour ends before sending Hybrid usage, so Cloud accepts the report when the installation clock is ahead by less than five minutes.
+- 8154231: Show virtual key request caps without compact rounding so their display never overstates the enforced limit.
+- 4a32de9: Keep keyboard focus on an alias route when changing its order.
+- 87f3472: Keep the budget reservation for a background OpenAI response until a retrieval or cancellation reports usage or an operator reconciles the create request. Settle the original request at its admission rates and release concurrency as soon as the create returns.
+- 651a307: Apply tool name and type policies to Gemini server-side tool calls in request history, unary responses and streams.
+- 857bce0: Include known zero-dollar subscription fees in the Gateway Accounts totals. Show the ratio only when the total paid is positive.
+- 9dc229e: Skip caching response bodies from requests admitted before workspace cache invalidation. Complete idempotency claims and deliver responses as usual.
+- 954fb68: Wait for in-flight shadow mirrors during shutdown. Cancel mirrors that exceed the shutdown window and record their unsettled usage before closing the database.
+- 18dd963: Discard pending and held Hybrid webhook reports when no webhook URL is configured. Preserve Cloud usage and status events.
+- 742f3ab: Disable token rate fields when an alias route is marked free and omit those rates when saving the route.
+- 9ceeb0c: Give health probes separate deadlines for resolving credentials and contacting providers so slow credential lookups no longer count toward provider outages.
+- 190ea42: Log safe failure codes for Hybrid policy sync and delivery, and record committed changes to workspace settings.
+- ab5d3a5: Name both reporting periods when the Gateway Accounts card combines current billing cycles with usage from the last 30 days.
+- 46afce3: Require the current user or root to own the client socket for Linux local key page requests, including OpenRouter callbacks.
+- 45f7ac1: Treat equivalent zero rates as unavailable list prices in plan usage, including rates written in scientific notation.
+- 3a9e1fd: Apply the same tool policy to supported OpenAI web search and computer tool versions in requests and responses.
+- 8cf9de3: Mark partial list-price amounts and ratios on Accounts and show how many requests have no list price.
+- c30e081: Limit repeated password sign-in, invitation acceptance and recovery attempts, reserve separate key derivation capacity for authorized backups, and document trusted proxy configuration.
+- 37cbe2a: Preserve active requests and cached results when Gateway Cloud renews an unchanged Hybrid policy. Accept an explicit empty provider registry for a workspace with no registered providers.
+- 1c8ba84: Preserve catalog features that an image-only provider index row does not report.
+- 30f0e60: Keep the Playground draft in the current workspace when an operator selects Requests again.
+- 35e4375: Show plan window details in simulation and estimate results only to the pool owner and their service accounts.
+- c364505: Show Rotate in Provider keys only for shared keys and accounts that the key manager owns.
+- 12a89b8: Reject guarded event-stream responses that contain unrecognized fields and no data fields.
+- 05fe056: Reject unpriced request service tiers before dispatch. Turn off client fast mode if it requests `fast` or `priority`.
+- a6d0518: Require a new ownership and terms acknowledgment when the selected subscription changes in the Gateway account connection form.
+- 7130a78: Round public daily availability down to two decimal places to limit exposure of request counts. A day with errors shows less than 100%.
+- cdfdcb1: Release higher-tier session affinity when a lower-tier account can serve through a direct route or another pool.
+- b73c112: Block chat completion streams when a tool name fragment matches a name deny list.
+- 30459f3: Preserve the full precision of token prices in the Gateway console so small positive prices stay distinguishable from zero.
+- dda8897: Explain when the Usage breakdown is empty because no records match the applied filters.
+- 51ae404: Show the year on every Usage ledger timestamp so charges from different years are distinguishable.
+- 0065a2f: Check every batch request body for provider references during upload. Refuse files that contain these references and report the input line number.
+- 42ef851: Hide another person's pool reset and projected depletion times from workspace managers in `account.usage`.
+- e7c4464: Report an interrupt during `login` as an interrupt. An interrupt that arrived while the CLI checked a poll response could end the sign-in with a message that the device code expired.
+- 9b2ab36: Name the model's provider when confirming a pricing decision.
+- 4bc00ec: Prevent selecting more than 64 accounts when editing a pool.
+- 547e6d1: Finish saving a rotated Gateway Cloud login before responding to an interrupt. If saving fails, use the refreshed access token for the current command and ask the user to sign in again.
+- 1d1a021: Prefill cost estimates from the Gateway Playground draft.
+- 4e35198: Allow setup and undo to preserve TOML files containing NaN values.
+- 4c4b8c8: Reload open model price reviews when a proposal has already been resolved elsewhere.
+- 47dca4a: Reject stored Responses item references with a missing or null type before sending requests to the provider. Inline messages and replayed typed items remain supported.
+- e57f42c: Reject Hybrid installation tokens, invitation tickets and password recovery tickets entered as provider keys in the CLI.
+- d7339db: Correct Gateway console text: the Overview health card reports real requests, not probes, an unknown key quota is not tied to probes, and the alert rules description names every rule kind.
+- 9fbc48e: Keep long policy model IDs within the compact console layout.
+- 4ae092c: Show upstream failure codes in request attempt summaries.
+- 6a13dc8: Render the full Gateway Cloud warm wave in the hosted console and Gateway favicon.
+- 29e95df: Show effective weights for every candidate in a weighted alias route tier.
+- ec62711: Restore keyboard focus to desktop navigation when the mobile drawer closes after widening the viewport.
+
 ## 0.7.4
 
 ### Patch Changes

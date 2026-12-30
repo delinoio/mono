@@ -1,5 +1,18 @@
 # @apps/sandflow
 
+## 0.1.6
+
+### Patch Changes
+
+- 0c89286: Explain that workflow memory is only provided to Goal workflow managers.
+- 66696fa: Keep a pending workflow draft when the owner switches views after a newer revision arrives. Show a rejected save when the owner returns to Edit.
+- Updated dependencies [2453a60]
+- Updated dependencies [68b2ed1]
+- Updated dependencies [2bdca0e]
+- Updated dependencies [fb6229a]
+  - delino-ui@0.0.8
+  - delino-i18n@0.1.9
+
 ## 0.1.5
 
 ### Patch Changes
