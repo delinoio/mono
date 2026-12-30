@@ -323,7 +323,7 @@
   "sandbox.details.created": "Date de création",
   "sandbox.details.labels": "Étiquettes",
   "sandbox.guestValue": "{guest} sur {host} {arch}",
-  "sandbox.deleteDialog.title": "Supprimer ce bac à sable ?",
+  "sandbox.deleteDialog.title": "Supprimer le bac à sable {id} ?",
   "sandbox.deleteDialog.description": "Le bac à sable et son disque seront supprimés de l’appareil. Ses instantanés seront conservés.",
   "sandbox.deleteDialog.confirm": "Supprimer le bac à sable",
   "devices.vcpuSummary": "{allocated} sur {effective} ({limit} × {ratio})",

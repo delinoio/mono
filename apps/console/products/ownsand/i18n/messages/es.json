@@ -323,7 +323,7 @@
   "sandbox.details.created": "Fecha de creación",
   "sandbox.details.labels": "Etiquetas",
   "sandbox.guestValue": "{guest} en {host} {arch}",
-  "sandbox.deleteDialog.title": "¿Eliminar este sandbox?",
+  "sandbox.deleteDialog.title": "¿Eliminar el sandbox {id}?",
   "sandbox.deleteDialog.description": "Se eliminarán el sandbox y su disco del dispositivo. Se conservarán sus instantáneas.",
   "sandbox.deleteDialog.confirm": "Eliminar sandbox",
   "devices.vcpuSummary": "{allocated} de {effective} ({limit} × {ratio})",

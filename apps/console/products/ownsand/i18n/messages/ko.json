@@ -323,7 +323,7 @@
   "sandbox.details.created": "생성 시각",
   "sandbox.details.labels": "라벨",
   "sandbox.guestValue": "{guest} (호스트: {host} {arch})",
-  "sandbox.deleteDialog.title": "이 샌드박스를 삭제하시겠습니까?",
+  "sandbox.deleteDialog.title": "샌드박스({id})를 삭제하시겠습니까?",
   "sandbox.deleteDialog.description": "기기에서 샌드박스와 디스크가 삭제됩니다. 이 샌드박스의 스냅샷은 유지됩니다.",
   "sandbox.deleteDialog.confirm": "샌드박스 삭제",
   "devices.vcpuSummary": "{effective} 중 {allocated} ({limit} × {ratio})",
