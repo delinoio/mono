@@ -2,4 +2,4 @@
 "@servers/accounts-api": patch
 ---
 
-Send retried personal data exports to the current primary email. When the address changes, replace the pending export with a new one and clear the previous recipient and payload.
+Send retried personal data exports to the current primary email. When the address changes, clear the previous recipient and payload, retain the previous request's rate limit slot, and create a replacement when the rate limit allows it.

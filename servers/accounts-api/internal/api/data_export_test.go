@@ -7,6 +7,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
@@ -93,5 +94,55 @@ func TestAccountDataExportChecksPrimaryEmailBeforeProviderReplay(t *testing.T) {
 				t.Fatalf("provider replay for the same address failed: %v", err)
 			}
 		})
+	}
+}
+
+func TestAccountDataExportSupersededPendingCountsTowardRateLimit(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	env.User(exportTestUserID, exportTestEmail, "Alex Kim")
+	client := env.AccountClient(env.Issuer.UserToken(t, exportTestUserID))
+	for range 2 {
+		if _, err := client.RequestDataExport(t.Context(), connect.NewRequest(&accountsv1.RequestDataExportRequest{})); err != nil {
+			t.Fatalf("complete export: %v", err)
+		}
+	}
+
+	env.Email.SetErr(email.ErrAcceptanceUnknown)
+	_, err := client.RequestDataExport(t.Context(), connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+	assertCode(t, err, connect.CodeUnavailable)
+	var pendingID string
+	if err := env.DB.Pool.QueryRow(t.Context(), `SELECT export_id::text FROM account_data_exports
+		WHERE user_id = $1 AND status = 'pending'`, exportTestUserID).Scan(&pendingID); err != nil {
+		t.Fatalf("read pending export: %v", err)
+	}
+
+	env.Directory.Set(exportTestUserID, directory.User{PrimaryEmail: exportTestNewEmail})
+	env.Email.SetErr(nil)
+	for range 2 {
+		_, err := client.RequestDataExport(t.Context(), connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+		assertCode(t, err, connect.CodeResourceExhausted)
+	}
+	var status string
+	var cleared bool
+	if err := env.DB.Pool.QueryRow(t.Context(), `SELECT status, recipient_email = '' AND payload = ''
+		AND lease_until IS NULL AND attempt_token IS NULL FROM account_data_exports WHERE export_id = $1`, pendingID).
+		Scan(&status, &cleared); err != nil {
+		t.Fatalf("read superseded export: %v", err)
+	}
+	if status != "failed" || !cleared {
+		t.Fatalf("original export status = %q, delivery fields cleared = %t", status, cleared)
+	}
+	if got := len(env.Email.Messages()); got != 2 {
+		t.Fatalf("deliveries before rate limit window ends = %d, want 2", got)
+	}
+
+	env.Clock.Advance(24 * time.Hour)
+	if _, err := client.RequestDataExport(t.Context(), connect.NewRequest(&accountsv1.RequestDataExportRequest{})); err != nil {
+		t.Fatalf("export after rate limit window: %v", err)
+	}
+	msgs := env.Email.Messages()
+	if len(msgs) != 3 || msgs[2].To != exportTestNewEmail {
+		t.Fatal("expected one delivery to the new address after the rate limit window")
 	}
 }

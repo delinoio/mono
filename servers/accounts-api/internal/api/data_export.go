@@ -94,7 +94,7 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 	if hasPending && exportTime.After(now.Add(-dataExportRateWindow)) {
 		if emailKey(recipientEmail) != emailKey(dirUser.PrimaryEmail) {
 			if _, err := tx.Exec(ctx, `UPDATE account_data_exports
-				SET status = 'failed', recipient_email = '', payload = '', lease_until = NULL, attempt_token = NULL
+				SET status = 'failed', superseded = true, recipient_email = '', payload = '', lease_until = NULL, attempt_token = NULL
 				WHERE export_id = $1 AND status = 'pending'`, exportID); err != nil {
 				return nil, h.internal(ctx, "request_data_export.supersede_pending", err)
 			}
@@ -112,12 +112,17 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 	if !reused {
 		var recentCount int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM account_data_exports
-			WHERE user_id = $1 AND status IN ('pending', 'completed') AND create_time > $2`,
+			WHERE user_id = $1 AND (status IN ('pending', 'completed') OR superseded) AND create_time > $2`,
 			userID, now.Add(-dataExportRateWindow)).
 			Scan(&recentCount); err != nil {
 			return nil, h.internal(ctx, "request_data_export.rate", err)
 		}
 		if recentCount >= dataExportRateLimit {
+			// A superseded send may have reached the old mailbox. Keep its
+			// rate limit slot and commit the scrubbing even at capacity.
+			if err := tx.Commit(ctx); err != nil {
+				return nil, h.internal(ctx, "request_data_export.commit_rate_limited", err)
+			}
 			return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("too many data export requests; try again later"))
 		}
 
