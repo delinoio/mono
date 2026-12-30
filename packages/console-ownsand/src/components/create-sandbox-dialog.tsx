@@ -488,6 +488,21 @@ export function CreateSandboxDialog({
     [devices, i18n],
   );
   const selectedDevice = devices.find((item) => item.deviceId === shown.device);
+  const selectedDeviceLabel = selectedDevice
+    ? deviceOptionLabels.get(selectedDevice.deviceId)
+    : undefined;
+  const liveDeviceSelectionSummary =
+    selectedDevice &&
+    selectedDeviceLabel?.endsWith(` (${selectedDevice.deviceId})`)
+      ? `${selectedDevice.deviceId.slice(-8)} · ${enumText(
+          i18n,
+          labels.deviceState,
+          selectedDevice.state,
+        )}`
+      : undefined;
+  const deviceSelectionSummary = attempt
+    ? attempt.deviceSelectionSummary
+    : liveDeviceSelectionSummary;
   const deviceUnavailable = shown.device !== ALL && !selectedDevice;
   const retryAttempt =
     attempt?.status === CreateStatus.Unconfirmed ? attempt : undefined;
@@ -651,6 +666,7 @@ export function CreateSandboxDialog({
             deviceLabel: selectedDevice
               ? deviceOptionLabels.get(selectedDevice.deviceId)
               : undefined,
+            deviceSelectionSummary: liveDeviceSelectionSummary,
             request: {
               organizationId,
               idempotencyKey: key,
@@ -984,6 +1000,7 @@ export function CreateSandboxDialog({
         <Select
           label={t("sandboxes.createDialog.device")}
           value={deviceUnavailable && !fieldsLocked ? null : shown.device}
+          description={deviceSelectionSummary}
           placeholder={t("sandboxes.createDialog.chooseDevice")}
           error={
             deviceUnavailable && !fieldsLocked

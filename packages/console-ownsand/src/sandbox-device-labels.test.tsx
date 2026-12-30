@@ -22,6 +22,7 @@ import type {
   ListSandboxesRequest,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { deviceSelectLabels } from "./format.ts";
+import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
 import {
   DEFAULT_WAIT_MS,
@@ -98,6 +99,7 @@ function duplicateNameFixture(
     splitPages?: boolean;
     state?: DeviceState;
     literalName?: string;
+    name?: string;
   } = {},
 ) {
   const mock = createMockTransport();
@@ -133,6 +135,10 @@ function duplicateNameFixture(
       const buildBox = devices.find((d) => d.deviceId === MOCK_IDS.buildBox)!;
       const duplicate = clone(DeviceSchema, buildBox);
       duplicate.deviceId = DUPLICATE_ID;
+      if (options.name !== undefined) {
+        buildBox.name = options.name;
+        duplicate.name = options.name;
+      }
       duplicate.state = options.state ?? buildBox.state;
       const firstPage = devices.filter((d) => d.deviceId !== DUPLICATE_ID);
       const extra = [duplicate];
@@ -329,15 +335,27 @@ describe("sandbox filter device options", () => {
 });
 
 describe("create sandbox device options", () => {
-  async function openForm(transport: Transport) {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, { transport });
+  async function openForm(transport: Transport, language = "en") {
+    const initial = await loadInitialLanguage([language]);
+    const labels =
+      language === "ja"
+        ? { create: "サンドボックスを作成", dialog: "サンドボックスを作成" }
+        : language === "zh-Hans"
+          ? { create: "创建沙箱", dialog: "创建沙箱" }
+          : { create: "Create sandbox", dialog: "Create a sandbox" };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
+      transport,
+      wrap: (console) => (
+        <I18nProvider initial={initial}>{console}</I18nProvider>
+      ),
+    });
     await act(async () => {
       fireEvent.click(
-        await screen.findByRole("button", { name: "Create sandbox" }),
+        await screen.findByRole("button", { name: labels.create }),
       );
     });
     await settle(60);
-    return screen.findByRole("dialog", { name: "Create a sandbox" });
+    return screen.findByRole("dialog", { name: labels.dialog });
   }
 
   async function create(dialog: HTMLElement) {
@@ -372,6 +390,34 @@ describe("create sandbox device options", () => {
   );
 
   test(
+    "shows the selected state and ID suffix with Japanese and Chinese punctuation",
+    async () => {
+      const longName = "device-".repeat(35);
+      for (const [language, stateLabel] of [
+        ["ja", "オンライン"],
+        ["zh-Hans", "在线"],
+      ]) {
+        cleanup();
+        const fixture = duplicateNameFixture({ name: longName });
+        const dialog = await openForm(fixture.transport, language);
+        const deviceLabel = language === "ja" ? "デバイス" : "设备";
+        const picker = within(dialog).getByRole("combobox", {
+          name: deviceLabel,
+        });
+        const option = `${longName}（${stateLabel}） (${DUPLICATE_ID})`;
+        await openUntil(picker, option);
+        await chooseOption(option);
+
+        expect(
+          within(dialog).getByText(`${DUPLICATE_ID.slice(-8)} · ${stateLabel}`),
+        ).toBeTruthy();
+        expect(fixture.createRequests).toHaveLength(0);
+      }
+    },
+    TEST_BUDGET_MS,
+  );
+
+  test(
     "keep the plain text when the states differ",
     async () => {
       const fixture = duplicateNameFixture({ state: DeviceState.OFFLINE });
@@ -392,6 +438,8 @@ describe("create sandbox device options", () => {
     "keep the submitted text while the attempt is locked",
     async () => {
       const mock = createMockTransport();
+      const longName = "device-".repeat(35);
+      const summary = `${DUPLICATE_ID.slice(-8)} · Online`;
       // Changes to the live inventory after the user submits.
       let changed = false;
       const createRequests: CreateSandboxRequest[] = [];
@@ -408,23 +456,29 @@ describe("create sandbox device options", () => {
             throw new ConnectError("lost response", Code.Unavailable);
           }
           const response = await mock.unary(method, ...rest);
-          if (method.name !== "ListDevices" || !changed) return response;
+          if (method.name !== "ListDevices") return response;
           const { devices } = response.message as ListDevicesResponse;
           const buildBox = devices.find(
             (d) => d.deviceId === MOCK_IDS.buildBox,
           )!;
-          const offline = clone(DeviceSchema, buildBox);
-          offline.state = DeviceState.OFFLINE;
-          const duplicate = clone(DeviceSchema, offline);
+          buildBox.name = longName;
+          if (changed) {
+            return {
+              ...response,
+              message: {
+                ...response.message,
+                devices: devices.filter((d) => d.deviceId !== DUPLICATE_ID),
+              },
+            } as typeof response;
+          }
+          const duplicate = clone(DeviceSchema, buildBox);
           duplicate.deviceId = DUPLICATE_ID;
+          duplicate.name = longName;
           return {
             ...response,
             message: {
               ...response.message,
-              devices: [
-                ...devices.map((d) => (d === buildBox ? offline : d)),
-                duplicate,
-              ],
+              devices: [...devices, duplicate],
             },
           } as typeof response;
         },
@@ -449,15 +503,18 @@ describe("create sandbox device options", () => {
         name: "Create a sandbox",
       });
       const picker = within(dialog).getByRole("combobox", { name: "Device" });
-      await openOptions(picker);
-      await chooseOption("build-box-1 (Online)");
+      const option = `${longName} (Online) (${DUPLICATE_ID})`;
+      await openUntil(picker, option);
+      await chooseOption(option);
+      expect(within(dialog).getByText(summary)).toBeTruthy();
       await create(dialog);
       expect(createRequests).toHaveLength(1);
 
       changed = true;
       await act(() => queryClient.refetchQueries());
       await settle(60);
-      expect(picker.textContent).toBe("build-box-1 (Online)");
+      expect(picker.textContent).toBe(option);
+      expect(within(dialog).getByText(summary)).toBeTruthy();
 
       await act(async () => {
         failCreate();
@@ -467,15 +524,17 @@ describe("create sandbox device options", () => {
         { name: "Retry original request" },
         WAIT,
       );
-      expect(picker.textContent).toBe("build-box-1 (Online)");
+      expect(picker.textContent).toBe(option);
+      expect(within(dialog).getByText(summary)).toBeTruthy();
 
       await act(async () => {
         fireEvent.click(retry);
       });
       await settle(60);
+      expect(within(dialog).getByText(summary)).toBeTruthy();
       expect(createRequests).toHaveLength(2);
       expect(createRequests[1]).toEqual(createRequests[0]);
-      expect(createRequests[0]!.placement?.deviceId).toBe(MOCK_IDS.buildBox);
+      expect(createRequests[0]!.placement?.deviceId).toBe(DUPLICATE_ID);
     },
     TEST_BUDGET_MS,
   );
