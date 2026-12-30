@@ -36,7 +36,7 @@ import { toast } from "delino-ui/toast";
 import { useEffect, useRef, useState } from "react";
 import { access, products } from "./catalog.ts";
 import { useChange } from "./changes.ts";
-import { useI18n } from "./i18n.ts";
+import { useI18n, useLatestTranslate } from "./i18n.ts";
 import {
   ACCOUNTS_BILLING_URL,
   ExternalArrowIcon,
@@ -208,6 +208,7 @@ export function Settings({
   onCreateOrganization?: () => void;
 }) {
   const { t } = useI18n();
+  const latestT = useLatestTranslate();
   const isCompactTable = useMediaQuery("(max-width: 760px)");
   const { organizationId, membership } = org;
   const isTeam = org.kind === OrganizationKind.TEAM;
@@ -1116,7 +1117,7 @@ export function Settings({
                   {
                     onSuccess: () => {
                       setOrgNameDraft(null);
-                      toast({ title: t("organizationRenamed") });
+                      toast({ title: latestT("organizationRenamed") });
                     },
                   },
                 );
