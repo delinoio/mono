@@ -1048,25 +1048,15 @@ func TestFailedEntitlementReportIsPermanent(t *testing.T) {
 	}
 }
 
-// TestNoMaxTTLNeedsAgentSupport checks that a request without a maximum
-// lifetime uses only devices whose agent accepts it, while a request with one
-// does not need the capability.
-func TestNoMaxTTLNeedsAgentSupport(t *testing.T) {
-	older, current := linuxDevice("a"), linuxDevice("b")
-	current.Capabilities.OptionalMaxTtlSupported = true
+func TestPlacementIgnoresOptionalMaxTTLFlag(t *testing.T) {
+	a, b := linuxDevice("a"), linuxDevice("b")
+	b.Capabilities.OptionalMaxTtlSupported = true
 	req := linuxRequest()
-	if d, err := Place(req, []Device{older, current}, now); err != nil || d.DeviceID != "a" {
-		t.Fatalf("with max_ttl: %v, %v, want device a", d, err)
+	if d, err := Place(req, []Device{a, b}, now); err != nil || d.DeviceID != "a" {
+		t.Fatalf("placement = %v, %v, want device a", d, err)
 	}
-	req.NoMaxTTL = true
-	if d, err := Place(req, []Device{older, current}, now); err != nil || d.DeviceID != "b" {
-		t.Fatalf("without max_ttl: %v, %v, want device b", d, err)
-	}
-	if _, err := Place(req, []Device{older}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
-		t.Fatalf("only an older agent: %v, want failed_precondition", err)
-	}
-	older.Capabilities = nil
-	if _, err := Place(req, []Device{older}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+	a.Capabilities = nil
+	if _, err := Place(req, []Device{a}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
 		t.Fatalf("no capability report yet: %v, want unavailable", err)
 	}
 }

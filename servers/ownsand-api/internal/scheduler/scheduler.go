@@ -81,8 +81,6 @@ type Request struct {
 	BaseImage ownsandv1.BaseImage
 	// Snapshot is set for a snapshot or template source.
 	Snapshot *Snapshot
-	// NoMaxTTL is set for a sandbox without a maximum lifetime.
-	NoMaxTTL bool
 	// AllowTestRuntime allows placement on a device that runs the
 	// nonisolating process test runtime. Only a test stack sets it.
 	AllowTestRuntime bool
@@ -135,8 +133,8 @@ type PendingCreate struct {
 // reservedDiskGiB is the disk that the free-disk sample of the device does not
 // yet account for: the creates of a snapshot or template that it has not
 // reported, and every pending base-image create that the stored sample does
-// not list as disk setup complete. A report without the list (an older agent)
-// lists none, so its pending creates stay deducted.
+// not list as disk setup complete. An empty list keeps all pending creates
+// deducted.
 func (d Device) reservedDiskGiB() int64 {
 	reserved := d.UnreportedCreatingDiskGiB
 	setUp := d.Capabilities.GetDiskSetupCompleteSandboxIds()
@@ -273,11 +271,6 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 		}
 		if req.NetworkMode == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND && outboundNetworkFailed(caps) {
 			return Permanent, "the device cannot provide outbound networking"
-		}
-		// An agent that predates the capability rejects a create without
-		// max_ttl, which would leave a failed sandbox.
-		if req.NoMaxTTL && !caps.GetOptionalMaxTtlSupported() {
-			return Permanent, "the device agent does not support sandboxes without max_ttl; update the agent"
 		}
 	}
 
