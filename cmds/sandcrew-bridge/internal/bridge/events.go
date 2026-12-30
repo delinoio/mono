@@ -206,6 +206,7 @@ func (b *Bridge) SessionUpdate(raw json.RawMessage, sequence acp.Sequence) {
 	case update.ConfigOptions != nil:
 		b.replaceConfigOptionsLocked(update.ConfigOptions, sequence, "", true)
 	}
+	b.guardAskModeLocked()
 	if b.readOnlyReady && b.currentModeID != b.spec.ReadOnlyModeID {
 		// Cancellation closes admission and prevents queued prompts from
 		// starting before the loop stops the adapter.

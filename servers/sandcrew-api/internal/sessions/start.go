@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -231,7 +232,7 @@ ON CONFLICT (session_id) DO UPDATE SET exec_id=excluded.exec_id,key_id=excluded.
 		// only the approval inputs that the collector has not settled yet.
 		_, err := t.Exec(ctx, `UPDATE pending_inputs SET written_at=NULL
 WHERE session_id=$1 AND written_at IS NOT NULL
-AND convert_from(encoded_input, 'UTF8')::jsonb ?| ARRAY['setMode', 'permissionAnswer']`, t.ID)
+AND convert_from(encoded_input, 'UTF8')::jsonb ?| ARRAY['setMode', 'permissionAnswer', 'setConfigOption']`, t.ID)
 		return err
 	})
 	if err != nil {
@@ -279,8 +280,17 @@ func (b *Starter) provision(ctx context.Context, cur *Session, cred *credential,
 		// Never replay options advertised by the guest as policy overrides.
 		choices = Choices{}
 	}
+	ask := cur.PermissionMode == pb.PermissionMode_PERMISSION_MODE_ASK
+	if ask && !pb.BridgeModeAllowsAsk(cur.Vendor, choices.Mode) {
+		choices.Mode = ""
+	}
 	config := &pb.BridgeStartConfig{SessionId: cur.ID, Vendor: cur.Vendor, CredentialKind: cred.kind, PermissionMode: cur.PermissionMode, ModeId: choices.Mode}
 	for _, o := range choices.Options {
+		if ask && !pb.BridgeModeAllowsAsk(cur.Vendor, o.Value) && slices.ContainsFunc(cur.Agent.GetConfigOptions(), func(option *pb.ConfigOption) bool {
+			return option.GetConfigOptionId() == o.ID && option.GetCategory() == pb.ConfigOptionCategory_CONFIG_OPTION_CATEGORY_MODE
+		}) {
+			continue
+		}
 		config.ConfigOptions = append(config.ConfigOptions, &pb.ConfigOptionSelection{ConfigOptionId: o.ID, ValueId: o.Value})
 	}
 	data, err := compact(config)

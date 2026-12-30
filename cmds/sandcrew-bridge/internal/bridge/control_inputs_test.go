@@ -4,6 +4,7 @@ package bridge
 
 import (
 	"crypto/ed25519"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -33,7 +34,7 @@ func TestApprovalInputsRequireControlPlaneSignature(t *testing.T) {
 		t.Fatal(err)
 	}
 	var untrusted []string
-	for _, input := range []*pb.BridgeInput{permissionInput(auto), answer("once")} {
+	for _, input := range []*pb.BridgeInput{permissionInput(auto), answer("once"), configInput("mode", "bypassPermissions")} {
 		id, err := uuidv7.NewString()
 		if err != nil {
 			t.Fatal(err)
@@ -69,6 +70,48 @@ func TestApprovalInputsRequireControlPlaneSignature(t *testing.T) {
 				t.Fatalf("untrusted control input settled %s", id)
 			}
 		}
+	}
+}
+
+func TestAskRejectsApprovalEasingModeSelections(t *testing.T) {
+	const permissive = "bypassPermissions"
+	h := newHarness(t, askMode, func(h *harness, start *pb.BridgeStartConfig) {
+		h.agent.modeOption = pb.ClaudeAskModeID
+		h.agent.modeValues = []string{pb.ClaudeAskModeID, pb.ClaudeReadOnlyModeID, permissive}
+		start.ModeId = permissive
+		start.ConfigOptions = []*pb.ConfigOptionSelection{{ConfigOptionId: "mode", ValueId: permissive}}
+	})
+	h.agent.configReply = func(id json.RawMessage, params map[string]any) {
+		value, _ := params["value"].(string)
+		h.agent.reply(id, configSnapshot(modeOptionWith(value, h.agent.modeValues...)))
+	}
+	h.run()
+	idle := h.waitIdle()
+	last := idle
+	for _, input := range []*pb.BridgeInput{modeInput(permissive), configInput("mode", permissive)} {
+		accepted := h.waitAccepted(last+1, h.write(input))
+		last = h.waitFor(accepted+1, "the approval policy rejection", func(ev *pb.BridgeEvent) bool {
+			return ev.GetBridgeError().GetKind() == pb.BridgeErrorKind_BRIDGE_ERROR_KIND_OPTION_REJECTED
+		})
+	}
+	accepted := h.waitAccepted(last+1, h.write(configInput("mode", pb.ClaudeReadOnlyModeID)))
+	h.requireProjectedMode(accepted+1, pb.ClaudeReadOnlyModeID, 3, pb.PermissionMode_PERMISSION_MODE_ASK)
+	_, _, modes, configs, _ := h.agent.snapshot()
+	if len(modes) != 0 || len(configs) != 1 {
+		t.Fatalf("agent received %v and %v", modes, configs)
+	}
+	for _, ev := range h.events()[:idle] {
+		if ev.GetModeChanged().GetCurrentModeId() == permissive {
+			t.Fatalf("startup applied the incompatible mode: %v", ev)
+		}
+	}
+	// A later effective update outside an authorized switch closes admission.
+	h.agent.update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": permissive})
+	h.waitFor(accepted+1, "the policy stop", func(ev *pb.BridgeEvent) bool {
+		return ev.GetBridgeError().GetKind() == pb.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR
+	})
+	if code := h.wait(); code != ExitAgentExited {
+		t.Fatalf("exit %d after the agent left ASK", code)
 	}
 }
 

@@ -13,14 +13,30 @@ const (
 	BridgeControlKeyEnv  = "SANDCREW_CONTROL_PUBLIC_KEY"
 	BridgeStartDigestEnv = "SANDCREW_START_DIGEST"
 	BridgeControlMinor   = 3
+	ClaudeAskModeID      = "default"
+	ClaudeReadOnlyModeID = "plan"
+	CodexAskModeID       = "workspace-write"
+	CodexReadOnlyModeID  = "read-only"
 )
 
-// RequiresControlSignature identifies approval inputs. Other inbox inputs
-// keep the ordinary unsigned file format.
+// RequiresControlSignature covers direct mode changes, permission answers and
+// configuration options, which can select the same modes as set_mode.
 func (in *BridgeInput) RequiresControlSignature() bool {
 	switch in.GetInput().(type) {
-	case *BridgeInput_SetMode, *BridgeInput_PermissionAnswer:
+	case *BridgeInput_SetMode, *BridgeInput_PermissionAnswer, *BridgeInput_SetConfigOption:
 		return true
+	default:
+		return false
+	}
+}
+
+// BridgeModeAllowsAsk reports the pinned adapter modes that preserve ASK.
+func BridgeModeAllowsAsk(vendor AgentVendor, modeID string) bool {
+	switch vendor {
+	case AgentVendor_AGENT_VENDOR_CLAUDE_CODE:
+		return modeID == ClaudeAskModeID || modeID == ClaudeReadOnlyModeID
+	case AgentVendor_AGENT_VENDOR_OPENAI_CODEX:
+		return modeID == CodexAskModeID || modeID == CodexReadOnlyModeID
 	default:
 		return false
 	}

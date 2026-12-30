@@ -12,6 +12,66 @@ import (
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun/sandrunfake"
 )
 
+func TestResumeReplaysAcceptedPermissionMode(t *testing.T) {
+	const ask = pb.PermissionMode_PERMISSION_MODE_ASK
+	e := newEnv(t).setup()
+	bridges := e.manual()
+	c := e.as(alice)
+	s, m := e.idleSession(bridges)
+	call(t, c.SetSessionMode, &pb.SetSessionModeRequest{OrganizationId: e.org, SessionId: s.SessionId,
+		ClientMessageId: dbtest.ID(t), Mode: &pb.SetSessionModeRequest_PermissionMode{PermissionMode: ask}})
+	in := m.g.TakeInput(t.Context())
+	matched := mode(ask)
+	matched.GetModeChanged().PermissionInputId = in.GetInputId()
+	replayed := m.g.Emit(m.x, sandrunfake.LogOnly, accepted(in.GetInputId()), matched)
+	if e.sequence(s.SessionId) >= int(replayed.Sequence) {
+		t.Fatal("the collector already received the log-only result")
+	}
+	m.g.Forget(m.x)
+	m.g.SetState(devPaused)
+	e.reach(s.SessionId, paused)
+	call(t, c.ResumeSession, e.resume(s))
+	next := e.next(bridges)
+	var start pb.BridgeStartConfig
+	if err := protojson.Unmarshal(next.g.File(".sandcrew/start.json"), &start); err != nil {
+		t.Fatal(err)
+	}
+	if start.PermissionMode != ask || e.get(alice, s.SessionId).PermissionMode != ask || e.sequence(s.SessionId) != int(replayed.Sequence) {
+		t.Fatalf("resume did not use the accepted log-only mode: %v", &start)
+	}
+}
+
+func TestResumeFiltersGuestModeChoicesInAsk(t *testing.T) {
+	const ask, permissive = pb.PermissionMode_PERMISSION_MODE_ASK, "bypassPermissions"
+	e := newEnv(t).setup()
+	bridges := e.manual()
+	s := e.create(alice, "hello", func(r *pb.CreateSessionRequest) { r.PermissionMode = ask })
+	m := e.next(bridges)
+	boot(m.g, m.x)
+	m.emit(accepted(m.g.TakeInput(t.Context()).GetInputId()), turnEnded(), activity(idle))
+	e.reach(s.SessionId, waiting)
+	reported := mode(ask)
+	reported.GetModeChanged().CurrentModeId = permissive
+	last := m.emit(reported, &pb.BridgeEvent{Event: &pb.BridgeEvent_ConfigOptions{ConfigOptions: &pb.ConfigOptions{Options: []*pb.ConfigOption{
+		{ConfigOptionId: "mode", Category: pb.ConfigOptionCategory_CONFIG_OPTION_CATEGORY_MODE, CurrentValueId: permissive},
+		{ConfigOptionId: "model", Category: pb.ConfigOptionCategory_CONFIG_OPTION_CATEGORY_MODEL, CurrentValueId: "small"},
+	}}}})
+	e.eventually("the saved guest reports", func() bool { return e.sequence(s.SessionId) == int(last.Sequence) })
+	m.g.Forget(m.x)
+	m.g.SetState(devPaused)
+	e.reach(s.SessionId, paused)
+	call(t, e.as(alice).ResumeSession, e.resume(s))
+	next := e.next(bridges)
+	var start pb.BridgeStartConfig
+	if err := protojson.Unmarshal(next.g.File(".sandcrew/start.json"), &start); err != nil {
+		t.Fatal(err)
+	}
+	if start.PermissionMode != ask || start.ModeId != "" || len(start.ConfigOptions) != 1 ||
+		start.ConfigOptions[0].ConfigOptionId != "model" || start.ConfigOptions[0].ValueId != "small" {
+		t.Fatalf("unexpected approval policy or options on resume: %v", &start)
+	}
+}
+
 func TestPermissionModeRequiresMatchingAcceptedInputAcrossResume(t *testing.T) {
 	const ask, auto = pb.PermissionMode_PERMISSION_MODE_ASK, pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE
 	e := newEnv(t).setup()

@@ -240,6 +240,13 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 		}
 		return failAgent("the agent process ended before the session was ready")
 	}
+	b.mu.Lock()
+	askReady := permissionMode != sandcrewv1.PermissionMode_PERMISSION_MODE_ASK || b.effectiveModeAllowsAskLocked()
+	b.approvalReady = askReady
+	b.mu.Unlock()
+	if !askReady {
+		return failAgent(errModeConflictsWithAsk.Error())
+	}
 	return 0, true
 }
 

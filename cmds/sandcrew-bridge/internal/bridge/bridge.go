@@ -130,6 +130,8 @@ type Bridge struct {
 	// Permission requests then follow ASK, although permissionMode, which the
 	// bridge publishes, is still the previous mode.
 	askPending         bool
+	permissionSwitch   bool
+	approvalReady      bool
 	currentModeID      string
 	availableModes     []acp.Mode
 	modeUpdateSequence acp.Sequence

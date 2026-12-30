@@ -41,9 +41,10 @@ func TestAdapterEndsDuringStartOptionChange(t *testing.T) {
 			method: acp.MethodSessionSetConfig,
 			setup: func(h *harness, start *sandcrewv1.BridgeStartConfig) {
 				h.agent.withoutModes = true
-				h.agent.modeOption = "quiet"
+				h.agent.modeOption = "default"
+				h.agent.modeValues = []string{"default", "plan"}
 				start.PermissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_ASK
-				start.ModeId = "quick"
+				start.ModeId = "plan"
 			},
 		},
 		{
@@ -90,13 +91,14 @@ func TestAdapterEndsDuringStartOptionChange(t *testing.T) {
 func TestLiveAdapterRejectsStartOptionChange(t *testing.T) {
 	t.Parallel()
 
-	h := newHarness(t, func(_ *harness, start *sandcrewv1.BridgeStartConfig) {
+	h := newHarness(t, func(h *harness, start *sandcrewv1.BridgeStartConfig) {
 		start.PermissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_ASK
-		start.ModeId = "nope"
+		start.ModeId = "plan"
+		h.agent.rejectModes = []string{"plan"}
 	})
 	h.run()
 	rejected := h.waitKind(0, "bridge_error")
-	if e := h.events()[rejected].GetBridgeError(); e.GetKind() != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_OPTION_REJECTED || !strings.Contains(e.GetMessage(), `"nope"`) {
+	if e := h.events()[rejected].GetBridgeError(); e.GetKind() != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_OPTION_REJECTED || !strings.Contains(e.GetMessage(), `"plan"`) {
 		t.Fatalf("bridge_error %v", e)
 	}
 	h.waitIdle()
