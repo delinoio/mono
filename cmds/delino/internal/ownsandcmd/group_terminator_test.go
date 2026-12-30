@@ -19,13 +19,13 @@ func TestOptionTerminatorAroundCommandGroup(t *testing.T) {
 		wantCode   int
 		wantStderr string
 	}{
-		{"before the group", []string{"--", "org", "create"}, ExitUsage, "--name is required"},
-		{"between group and subcommand", []string{"org", "--", "create"}, ExitUsage, "--name is required"},
-		{"after the subcommand", []string{"org", "create", "--"}, ExitUsage, "--name is required"},
-		{"no subcommand after the terminator", []string{"org", "--"}, ExitUsage, "delino ownsand org needs a subcommand: "},
-		{"unknown subcommand after the terminator", []string{"org", "--", "nope"}, ExitUsage, `unknown command "org" "nope"`},
-		{"flag parsing stays off after the terminator", []string{"org", "--", "create", "--name", "acme"}, ExitUsage, "usage: delino ownsand org create [flags]"},
-		{"second terminator is a subcommand", []string{"--", "org", "--", "create"}, ExitUsage, `unknown command "org" "--"`},
+		{"before the group", []string{"--", "api-key", "create"}, ExitUsage, "--name is required"},
+		{"between group and subcommand", []string{"api-key", "--", "create"}, ExitUsage, "--name is required"},
+		{"after the subcommand", []string{"api-key", "create", "--"}, ExitUsage, "--name is required"},
+		{"no subcommand after the terminator", []string{"api-key", "--"}, ExitUsage, "delino ownsand api-key needs a subcommand: "},
+		{"unknown subcommand after the terminator", []string{"api-key", "--", "nope"}, ExitUsage, `unknown command "api-key" "nope"`},
+		{"flag parsing stays off after the terminator", []string{"api-key", "--", "create", "--name", "acme"}, ExitUsage, "usage: delino ownsand api-key create [flags]"},
+		{"second terminator is a subcommand", []string{"--", "api-key", "--", "create"}, ExitUsage, `unknown command "api-key" "--"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -44,15 +44,10 @@ func TestOptionTerminatorAroundCommandGroup(t *testing.T) {
 	t.Run("terminator as a flag value", func(t *testing.T) {
 		t.Parallel()
 
-		// "--" after --name is the organization name, not a terminator, so
-		// the create handler runs and sends exactly two hyphens as the name.
 		r := newRunner(t)
-		res := r.run("org", "create", "--name", "--")
-		if res.code != ExitOK {
-			t.Fatalf("got %+v, want exit %d", res, ExitOK)
-		}
-		if got := r.f.createOrgNameList(); len(got) != 1 || got[0] != "--" {
-			t.Fatalf("CreateOrganization names = %q, want exactly [\"--\"]", got)
+		res := r.run("--output", "json", "api-key", "create", "--name", "--")
+		if res.code != ExitOK || !strings.Contains(res.stdout, `"name":"--"`) {
+			t.Fatalf("expected two hyphens as the API key name, got %+v", res)
 		}
 	})
 }

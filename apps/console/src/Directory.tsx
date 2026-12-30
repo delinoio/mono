@@ -27,6 +27,7 @@ import { ToastRegion } from "delino-ui/toast";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   access,
+  organizationPath,
   products,
   productTarget,
   sameOrganizationId,
@@ -45,9 +46,18 @@ import {
   ShieldAlertIcon,
 } from "./Shell.tsx";
 
-function openOrganization(org?: Organization, destination?: string) {
+function openOrganization(org?: Organization, page = "") {
   if (!org) throw new Error("Missing organization");
-  window.location.replace(destination ?? `/${org.slug}/`);
+  window.location.replace(`${organizationPath(org.slug)}/${page}`);
+}
+
+function isUUIDv7(value: string | undefined): value is string {
+  return Boolean(
+    value &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value,
+    ),
+  );
 }
 
 function ProductTarget({ target }: { target: string }) {
@@ -189,7 +199,9 @@ export function Directory({
       onSubmit={({ name, slug: newSlug }) => {
         const dismissals = createDismissals.current;
         const source = window.location.pathname.replace(/\/$/, "");
-        const returnToMembers = /^\/[^/]+\/settings\/members$/.test(source);
+        const returnToMembers = /^\/orgs\/[^/]+\/settings\/members$/.test(
+          source,
+        );
         creation.mutate(async () => {
           const { organization } = await api.createOrganization({
             name,
@@ -198,9 +210,7 @@ export function Directory({
           if (createDismissals.current === dismissals)
             openOrganization(
               organization,
-              returnToMembers
-                ? `/${organization?.slug}/settings/members`
-                : undefined,
+              returnToMembers ? "settings/members" : undefined,
             );
         });
       }}
@@ -261,36 +271,34 @@ export function Directory({
       </AppShell>
     );
 
-  const [slug, section, ...rest] = window.location.pathname
+  const [root, key = "", ...path] = window.location.pathname
     .slice(1)
     .replace(/\/$/, "")
     .split("/");
   const org = directory.data.find((item) =>
     window.location.pathname === "/"
       ? item.kind === OrganizationKind.PERSONAL
-      : item.slug === slug,
+      : root === "orgs" && organizationPath(item.slug) === `/orgs/${key}`,
   );
-  const invitation = slug === "invite" && section && !rest.length;
+  const invitation = root === "invite" && isUUIDv7(key) && !path.length;
+  const [section, ...rest] = path;
   const selected = products.find((item) => item.path === section);
 
-  if (
-    slug === "products" ||
-    (slug === "orgs" && rest.length && !selected && section !== "settings")
-  ) {
+  if (root === "products" || (root === "orgs" && !org && path.length)) {
     const target = directory.data.find((item) =>
-      slug === "products"
+      root === "products"
         ? item.kind === OrganizationKind.PERSONAL
-        : sameOrganizationId(item.organizationId, section ?? ""),
+        : sameOrganizationId(item.organizationId, key),
     );
-    const path =
-      slug === "products"
-        ? [section, ...rest]
-        : rest[0] === "sessions" &&
-            rest.length === 2 &&
-            /^[0-9a-f-]+$/i.test(rest[1])
-          ? ["sandcrew", ...rest]
-          : rest;
-    const resolved = productTarget(target, path);
+    const destination =
+      root === "products"
+        ? [key, ...path]
+        : section === "sessions" &&
+            rest.length === 1 &&
+            /^[0-9a-f-]+$/i.test(rest[0])
+          ? ["sandcrew", ...path]
+          : path;
+    const resolved = productTarget(target, destination);
     if (resolved) {
       // The query and fragment select a view in the product, such as a tab.
       const { search, hash } = window.location;
@@ -479,7 +487,7 @@ export function Directory({
                     openOrganization(
                       (
                         await api.acceptOrganizationInvitation({
-                          invitationId: section,
+                          invitationId: key,
                         })
                       ).organization,
                     ),
@@ -541,6 +549,7 @@ export function Directory({
       ((section && (!selected || !access(membership, selected.product))) ||
         rest.length > 0));
 
+  const base = organizationPath(org.slug);
   const createdDate = formatTimestamp(org.createTime, lang);
   const visibleProducts = products.filter(
     (item) => !selected || selected === item,
@@ -576,10 +585,7 @@ export function Directory({
         }
       >
         {isInvalidRoute ? (
-          <AccessDenied
-            backHref={`/${encodeURIComponent(org.slug)}/`}
-            backLabel={t("backToOverview")}
-          />
+          <AccessDenied backHref={`${base}/`} backLabel={t("backToOverview")} />
         ) : section === "settings" && rest.length === 1 ? (
           <Settings
             key={membership.membershipId}
@@ -594,8 +600,8 @@ export function Directory({
               title={selected?.name ?? org.name}
               description={
                 createdDate
-                  ? `/${org.slug} · ${t("createdOn", { date: createdDate })}`
-                  : `/${org.slug}`
+                  ? `${base} · ${t("createdOn", { date: createdDate })}`
+                  : base
               }
               meta={
                 <>
@@ -620,7 +626,7 @@ export function Directory({
               action={
                 <>
                   <a
-                    href={`/${encodeURIComponent(org.slug)}/settings/members`}
+                    href={`${base}/settings/members`}
                     className="dui-button"
                     data-variant="secondary"
                     data-size="medium"
@@ -656,7 +662,7 @@ export function Directory({
                 />
                 <StatCard
                   label={t("slug")}
-                  value={`/${org.slug}`}
+                  value={base}
                   detail={t("orgUrlDetail")}
                 />
               </StatGrid>
@@ -694,7 +700,7 @@ export function Directory({
                     const roleLabel = t(
                       (["none", "admin", "member"] as const)[role],
                     );
-                    const href = `/${encodeURIComponent(org.slug)}/${item.path}`;
+                    const href = `${base}/${item.path}`;
                     return (
                       <article
                         key={item.path}

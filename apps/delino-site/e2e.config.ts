@@ -2,7 +2,10 @@
 import type { E2EConfig } from "e2e";
 import { web } from "@e2e-dev/web";
 import { gateway } from "ai";
-import { rspressBin } from "./e2e/rspress-bin";
+import { fileURLToPath } from "node:url";
+import { rspressBin } from "../../scripts/dev/rspress-e2e/rspress-bin.ts";
+
+const appDirectory = fileURLToPath(new URL(".", import.meta.url));
 
 export default {
   projectId: "@apps/delino-site",
@@ -20,7 +23,7 @@ export default {
           // `rspress` command shim of Windows.
           executable: process.execPath,
           args: [
-            rspressBin(),
+            rspressBin(appDirectory),
             "dev",
             "--host",
             "127.0.0.1",

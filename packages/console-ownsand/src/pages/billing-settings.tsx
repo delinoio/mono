@@ -152,6 +152,8 @@ function hasUsableBillingStatus(
 export function BillingSection() {
   const { organizationId, role, mockBilling } = useOrg();
   const { mount } = useRouter();
+  // The Console prefixes UUID-shaped slugs with ~ only in URLs.
+  const slug = mount?.organizationPath.replace(/^\/orgs\/~?/, "");
   const i18n = useI18n();
   const { t, rich } = i18n;
   // The unlink error toast follows an await, so it uses the language active then.
@@ -434,9 +436,9 @@ export function BillingSection() {
       <p className="muted">
         {rich("billing.description", { site: <AccountsLink /> })}
       </p>
-      {mount && owner ? (
+      {slug && owner ? (
         <p>
-          {t("billing.organizationSlug")} <code>{mount.slug}</code>
+          {t("billing.organizationSlug")} <code>{slug}</code>
         </p>
       ) : null}
       {status.error && statusUsable ? (

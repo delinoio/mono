@@ -85,7 +85,7 @@ import { uuidV7 } from "../api.ts";
 import { MOCK_USER_ID } from "../auth.tsx";
 import {
   compareTimestamps,
-  isLegacyOrganizationCredential,
+  allowsCredentialKind,
   VENDOR_CREDENTIAL_KINDS,
 } from "../format.ts";
 import { secretNameError } from "../session-secret.ts";
@@ -223,8 +223,6 @@ export interface MockTransportOptions {
    * The index is not visible over RPC.
    */
   credentialIndexFixture?: (index: ReadonlyMap<string, string>) => void;
-  /** Seeds a stored organization Codex file in Acme for legacy management tests. */
-  legacyOrganizationCodexCredential?: boolean;
   /** The delay of each simulated agent step. Default 400 ms. */
   agentStepMs?: number;
   /** Starts the seeded session paused while its permission is pending. */
@@ -687,14 +685,6 @@ export function createMockTransport(
     AgentVendor.CLAUDE_CODE,
     VendorCredentialKind.API_KEY,
   );
-  if (options.legacyOrganizationCodexCredential) {
-    addCredential(
-      MOCK_IDS.acme,
-      CredentialScope.ORGANIZATION,
-      AgentVendor.OPENAI_CODEX,
-      VendorCredentialKind.CODEX_AUTH_JSON,
-    );
-  }
   addCredential(
     MOCK_IDS.globex,
     CredentialScope.ORGANIZATION,
@@ -892,7 +882,7 @@ export function createMockTransport(
     case: "hello",
     value: {
       bridgeVersion: "1.0.0",
-      protocolVersion: { major: 1, minor: 2 },
+      protocolVersion: { major: 1, minor: 3 },
       vendor,
       agentVersion: "2.1.0",
       adapterVersion: "0.9.0",
@@ -1220,7 +1210,7 @@ export function createMockTransport(
       },
       {
         case: "agentExited",
-        value: { result: { case: "exitCode", value: 0 }, exitCodeUnsigned: 0 },
+        value: { exitCodeUnsigned: 0 },
       },
       hello(AgentVendor.CLAUDE_CODE, GuestOs.LINUX),
       agentReady("claude-session-2"),
@@ -1319,7 +1309,7 @@ export function createMockTransport(
       { case: "turnEnded", value: { stopReason: StopReason.END_TURN } },
       {
         case: "agentExited",
-        value: { result: { case: "exitCode", value: 1 } },
+        value: { exitCodeUnsigned: 1 },
       },
     ],
   );
@@ -2093,25 +2083,6 @@ export function createMockTransport(
     },
   ) => {
     const org = orgFor(organizationId);
-    const matchingCredentials = credentials.filter(
-      (c) =>
-        credentialOrg.get(c.vendorCredentialId) === organizationId &&
-        c.vendor === init.vendor &&
-        (c.scope === CredentialScope.ORGANIZATION ||
-          c.ownerUserId === MOCK_USER),
-    );
-    const hasCredential = matchingCredentials.some(
-      (c) => !isLegacyOrganizationCredential(c),
-    );
-    if (
-      !hasCredential &&
-      matchingCredentials.some(isLegacyOrganizationCredential)
-    ) {
-      throw new ConnectError(
-        "The organization Codex auth.json credential is no longer used. Add your own Codex credential in the settings before you start a session.",
-        Code.FailedPrecondition,
-      );
-    }
     const profile = profilesOf(org).find(
       (p) => p.runnerProfileId === init.runnerProfileId,
     );
@@ -2131,6 +2102,14 @@ export function createMockTransport(
         Code.InvalidArgument,
       );
     }
+    const hasCredential = credentials.some(
+      (c) =>
+        credentialOrg.get(c.vendorCredentialId) === organizationId &&
+        c.vendor === init.vendor &&
+        allowsCredentialKind(c) &&
+        (c.scope === CredentialScope.ORGANIZATION ||
+          c.ownerUserId === MOCK_USER),
+    );
     if (!hasCredential) {
       throw new ConnectError(
         "Add a vendor credential for this agent in your settings.",
@@ -2629,7 +2608,7 @@ export function createMockTransport(
           );
         }
         if (req.scope === CredentialScope.ORGANIZATION) requireManager(org);
-        if (isLegacyOrganizationCredential(req)) {
+        if (!allowsCredentialKind(req)) {
           throw new ConnectError(
             "Codex auth.json can only be saved as a personal credential.",
             Code.InvalidArgument,

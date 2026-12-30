@@ -94,6 +94,9 @@ export function Chat({
   const tooMany = references.length + files.length > 24;
   const tooLong = !saveOnly && new TextEncoder().encode(text).byteLength > 8192;
   const invalid = busy || (blank && !files.length) || tooMany;
+  const { messages } = data;
+  // Use an index until every supported webview has Array.prototype.at.
+  const latestMessageId = messages[messages.length - 1]?.messageId;
 
   useEffect(() => {
     if (active) input.current?.focus();
@@ -101,7 +104,7 @@ export function Chat({
   useEffect(() => {
     if (active && log.current && bottom.current)
       log.current.scrollTop = log.current.scrollHeight;
-  }, [active, data.messages.length, data.messages.at(-1)?.messageId]);
+  }, [active, messages.length, latestMessageId]);
 
   function receiveLink(transfer: DataTransfer) {
     if (busy || text) return false;
@@ -263,7 +266,7 @@ export function Chat({
             el.scrollHeight - el.scrollTop - el.clientHeight < 80;
         }}
       >
-        {!data.messages.length && (
+        {!messages.length && (
           <EmptyState
             className="lino-chat-empty"
             icon={<img src="/icon.svg" width="56" height="56" alt="" />}
@@ -271,7 +274,7 @@ export function Chat({
             description={t("chat.hint")}
           />
         )}
-        {data.messages.map((message) => {
+        {messages.map((message) => {
           const mine = message.role === Role.USER;
           return (
             <article

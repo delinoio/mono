@@ -115,6 +115,8 @@ type Transfer struct {
 	// archiveWriter wraps the temporary archive in tests so that they can
 	// fail its writes. It is nil in production.
 	archiveWriter func(*os.File) io.Writer
+	// syncImportFile replaces the extracted file flush in tests.
+	syncImportFile func(*os.File) error
 	// afterHash runs in tests after Export hashed part p and before it asks
 	// for the upload URL of that part. It is nil in production.
 	afterHash func(part int32)
@@ -273,7 +275,8 @@ func (t *Transfer) put(ctx context.Context, url string, f *os.File, off, n int64
 // its hash fails the import before any extraction. When ctx is done, it
 // returns the context error and publishes nothing: it removes the temporary
 // archive and the staging directory, and it checks ctx once more right
-// before the rename that publishes contentDir.
+// before the rename that publishes contentDir. Extraction flushes each file
+// before closing its writer so local writeback errors also stop the import.
 func (t *Transfer) Import(ctx context.Context, snapshotID string, parts []*ownsandv1.SnapshotPart, contentDir string) error {
 	if len(parts) == 0 || len(parts) > maxParts {
 		return errors.New("snapxfer: import needs between 1 and 10000 parts")
@@ -313,7 +316,13 @@ func (t *Transfer) Import(ctx context.Context, snapshotID string, parts []*ownsa
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return localFSError(err)
 	}
-	return t.importArchive(ctx, snapshotID, contentDir, tmp, fsutil.ReadTarContext)
+	syncFile := t.syncImportFile
+	if syncFile == nil {
+		syncFile = (*os.File).Sync
+	}
+	return t.importArchive(ctx, snapshotID, contentDir, tmp, func(ctx context.Context, archive io.Reader, dir string) error {
+		return fsutil.ReadTarWithFileSync(ctx, archive, dir, syncFile)
+	})
 }
 
 func (t *Transfer) importArchive(ctx context.Context, snapshotID, contentDir string, archive io.Reader, extract func(context.Context, io.Reader, string) error) error {

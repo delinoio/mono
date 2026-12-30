@@ -49,9 +49,6 @@ const (
 	DeviceServiceListDevicesProcedure = "/delino.ownsand.v1.DeviceService/ListDevices"
 	// DeviceServiceGetDeviceProcedure is the fully-qualified name of the DeviceService's GetDevice RPC.
 	DeviceServiceGetDeviceProcedure = "/delino.ownsand.v1.DeviceService/GetDevice"
-	// DeviceServiceUpdateDeviceLimitsProcedure is the fully-qualified name of the DeviceService's
-	// UpdateDeviceLimits RPC.
-	DeviceServiceUpdateDeviceLimitsProcedure = "/delino.ownsand.v1.DeviceService/UpdateDeviceLimits"
 	// DeviceServiceReplaceDeviceLimitsProcedure is the fully-qualified name of the DeviceService's
 	// ReplaceDeviceLimits RPC.
 	DeviceServiceReplaceDeviceLimitsProcedure = "/delino.ownsand.v1.DeviceService/ReplaceDeviceLimits"
@@ -78,10 +75,6 @@ type DeviceServiceClient interface {
 	ListDevices(context.Context, *connect.Request[v1.ListDevicesRequest]) (*connect.Response[v1.ListDevicesResponse], error)
 	// Read one device.
 	GetDevice(context.Context, *connect.Request[v1.GetDeviceRequest]) (*connect.Response[v1.GetDeviceResponse], error)
-	// Legacy: set all four device limits with implicit field presence. A
-	// missing value reads as zero, so an omitted `disk_gib` is stored as zero.
-	// Kept for v1 clients; new clients call ReplaceDeviceLimits.
-	UpdateDeviceLimits(context.Context, *connect.Request[v1.UpdateDeviceLimitsRequest]) (*connect.Response[v1.UpdateDeviceLimitsResponse], error)
 	// Replace device limits, with an option to keep the current vCPU
 	// overcommit percentage. An explicit zero capacity is stored as zero.
 	ReplaceDeviceLimits(context.Context, *connect.Request[v1.ReplaceDeviceLimitsRequest]) (*connect.Response[v1.ReplaceDeviceLimitsResponse], error)
@@ -134,12 +127,6 @@ func NewDeviceServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(deviceServiceMethods.ByName("GetDevice")),
 			connect.WithClientOptions(opts...),
 		),
-		updateDeviceLimits: connect.NewClient[v1.UpdateDeviceLimitsRequest, v1.UpdateDeviceLimitsResponse](
-			httpClient,
-			baseURL+DeviceServiceUpdateDeviceLimitsProcedure,
-			connect.WithSchema(deviceServiceMethods.ByName("UpdateDeviceLimits")),
-			connect.WithClientOptions(opts...),
-		),
 		replaceDeviceLimits: connect.NewClient[v1.ReplaceDeviceLimitsRequest, v1.ReplaceDeviceLimitsResponse](
 			httpClient,
 			baseURL+DeviceServiceReplaceDeviceLimitsProcedure,
@@ -174,7 +161,6 @@ type deviceServiceClient struct {
 	revokeEnrollmentToken    *connect.Client[v1.RevokeEnrollmentTokenRequest, v1.RevokeEnrollmentTokenResponse]
 	listDevices              *connect.Client[v1.ListDevicesRequest, v1.ListDevicesResponse]
 	getDevice                *connect.Client[v1.GetDeviceRequest, v1.GetDeviceResponse]
-	updateDeviceLimits       *connect.Client[v1.UpdateDeviceLimitsRequest, v1.UpdateDeviceLimitsResponse]
 	replaceDeviceLimits      *connect.Client[v1.ReplaceDeviceLimitsRequest, v1.ReplaceDeviceLimitsResponse]
 	removeDevice             *connect.Client[v1.RemoveDeviceRequest, v1.RemoveDeviceResponse]
 	getAgentVersionPolicy    *connect.Client[v1.GetAgentVersionPolicyRequest, v1.GetAgentVersionPolicyResponse]
@@ -204,11 +190,6 @@ func (c *deviceServiceClient) ListDevices(ctx context.Context, req *connect.Requ
 // GetDevice calls delino.ownsand.v1.DeviceService.GetDevice.
 func (c *deviceServiceClient) GetDevice(ctx context.Context, req *connect.Request[v1.GetDeviceRequest]) (*connect.Response[v1.GetDeviceResponse], error) {
 	return c.getDevice.CallUnary(ctx, req)
-}
-
-// UpdateDeviceLimits calls delino.ownsand.v1.DeviceService.UpdateDeviceLimits.
-func (c *deviceServiceClient) UpdateDeviceLimits(ctx context.Context, req *connect.Request[v1.UpdateDeviceLimitsRequest]) (*connect.Response[v1.UpdateDeviceLimitsResponse], error) {
-	return c.updateDeviceLimits.CallUnary(ctx, req)
 }
 
 // ReplaceDeviceLimits calls delino.ownsand.v1.DeviceService.ReplaceDeviceLimits.
@@ -243,10 +224,6 @@ type DeviceServiceHandler interface {
 	ListDevices(context.Context, *connect.Request[v1.ListDevicesRequest]) (*connect.Response[v1.ListDevicesResponse], error)
 	// Read one device.
 	GetDevice(context.Context, *connect.Request[v1.GetDeviceRequest]) (*connect.Response[v1.GetDeviceResponse], error)
-	// Legacy: set all four device limits with implicit field presence. A
-	// missing value reads as zero, so an omitted `disk_gib` is stored as zero.
-	// Kept for v1 clients; new clients call ReplaceDeviceLimits.
-	UpdateDeviceLimits(context.Context, *connect.Request[v1.UpdateDeviceLimitsRequest]) (*connect.Response[v1.UpdateDeviceLimitsResponse], error)
 	// Replace device limits, with an option to keep the current vCPU
 	// overcommit percentage. An explicit zero capacity is stored as zero.
 	ReplaceDeviceLimits(context.Context, *connect.Request[v1.ReplaceDeviceLimitsRequest]) (*connect.Response[v1.ReplaceDeviceLimitsResponse], error)
@@ -295,12 +272,6 @@ func NewDeviceServiceHandler(svc DeviceServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(deviceServiceMethods.ByName("GetDevice")),
 		connect.WithHandlerOptions(opts...),
 	)
-	deviceServiceUpdateDeviceLimitsHandler := connect.NewUnaryHandler(
-		DeviceServiceUpdateDeviceLimitsProcedure,
-		svc.UpdateDeviceLimits,
-		connect.WithSchema(deviceServiceMethods.ByName("UpdateDeviceLimits")),
-		connect.WithHandlerOptions(opts...),
-	)
 	deviceServiceReplaceDeviceLimitsHandler := connect.NewUnaryHandler(
 		DeviceServiceReplaceDeviceLimitsProcedure,
 		svc.ReplaceDeviceLimits,
@@ -337,8 +308,6 @@ func NewDeviceServiceHandler(svc DeviceServiceHandler, opts ...connect.HandlerOp
 			deviceServiceListDevicesHandler.ServeHTTP(w, r)
 		case DeviceServiceGetDeviceProcedure:
 			deviceServiceGetDeviceHandler.ServeHTTP(w, r)
-		case DeviceServiceUpdateDeviceLimitsProcedure:
-			deviceServiceUpdateDeviceLimitsHandler.ServeHTTP(w, r)
 		case DeviceServiceReplaceDeviceLimitsProcedure:
 			deviceServiceReplaceDeviceLimitsHandler.ServeHTTP(w, r)
 		case DeviceServiceRemoveDeviceProcedure:
@@ -374,10 +343,6 @@ func (UnimplementedDeviceServiceHandler) ListDevices(context.Context, *connect.R
 
 func (UnimplementedDeviceServiceHandler) GetDevice(context.Context, *connect.Request[v1.GetDeviceRequest]) (*connect.Response[v1.GetDeviceResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.ownsand.v1.DeviceService.GetDevice is not implemented"))
-}
-
-func (UnimplementedDeviceServiceHandler) UpdateDeviceLimits(context.Context, *connect.Request[v1.UpdateDeviceLimitsRequest]) (*connect.Response[v1.UpdateDeviceLimitsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.ownsand.v1.DeviceService.UpdateDeviceLimits is not implemented"))
 }
 
 func (UnimplementedDeviceServiceHandler) ReplaceDeviceLimits(context.Context, *connect.Request[v1.ReplaceDeviceLimitsRequest]) (*connect.Response[v1.ReplaceDeviceLimitsResponse], error) {

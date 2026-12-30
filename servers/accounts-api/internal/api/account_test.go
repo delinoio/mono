@@ -489,6 +489,88 @@ func TestAccountDataExportPreservesIdentityAcrossUncertainOutcome(t *testing.T) 
 	assertCode(t, err, connect.CodeResourceExhausted)
 }
 
+func TestAccountDataExportRetryChecksPrimaryEmail(t *testing.T) {
+	t.Parallel()
+	const userID = "usr_alex"
+	const originalEmail = "alex@delino.io"
+	tests := []struct {
+		name      string
+		email     string
+		wantReuse bool
+	}{
+		{name: "changed", email: "alex.new@delino.io"},
+		{name: "unchanged", email: originalEmail, wantReuse: true},
+		{name: "case only", email: "Alex@Delino.io", wantReuse: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := testenv.New(t)
+			ctx := context.Background()
+			user := directory.User{PrimaryEmail: originalEmail, EmailVerified: true, Name: "Alex Kim"}
+			env.Directory.Set(userID, user)
+			accountClient := env.AccountClient(env.Issuer.UserToken(t, userID))
+
+			env.Email.SetErr(email.ErrAcceptanceUnknown)
+			_, err := accountClient.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+			assertCode(t, err, connect.CodeUnavailable)
+
+			var pendingID, pendingPayload string
+			if err := env.DB.Pool.QueryRow(ctx, `SELECT export_id::text, payload FROM account_data_exports
+				WHERE user_id = $1 AND status = 'pending'`, userID).Scan(&pendingID, &pendingPayload); err != nil {
+				t.Fatalf("read pending export: %v", err)
+			}
+
+			user.PrimaryEmail = tt.email
+			env.Directory.Set(userID, user)
+			env.Email.SetErr(nil)
+			resp, err := accountClient.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+			if err != nil {
+				t.Fatalf("retry RequestDataExport: %v", err)
+			}
+			export := resp.Msg.GetExport()
+			exportID := export.GetExportId()
+			if exportID == "" || export.GetStatus() != accountsv1.AccountDataExportStatus_ACCOUNT_DATA_EXPORT_STATUS_COMPLETED {
+				t.Fatalf("unexpected export response: %v", export)
+			}
+
+			wantEmail, wantOldStatus := tt.email, "failed"
+			if tt.wantReuse {
+				wantEmail, wantOldStatus = originalEmail, "completed"
+			}
+			msgs := env.Email.Messages()
+			if len(msgs) != 1 {
+				t.Fatalf("sent %d emails, want 1", len(msgs))
+			}
+			if msgs[0].To != wantEmail || msgs[0].IdempotencyKey != "account-data-export/"+exportID {
+				t.Fatalf("sent email to %q with idempotency key %q, want recipient %q and key for export %q",
+					msgs[0].To, msgs[0].IdempotencyKey, wantEmail, exportID)
+			}
+			if reused := exportID == pendingID; reused != tt.wantReuse {
+				t.Fatalf("reused pending export ID = %t, want %t", reused, tt.wantReuse)
+			}
+			if tt.wantReuse {
+				if pendingPayload == "" || !strings.Contains(msgs[0].Text, pendingPayload) {
+					t.Fatal("retried email did not preserve the pending payload")
+				}
+			} else if !strings.Contains(msgs[0].Text, `"primary_email": "`+tt.email+`"`) || strings.Contains(msgs[0].Text, originalEmail) {
+				t.Fatal("replacement email did not use the current primary email in its payload")
+			}
+
+			var oldStatus, oldRecipient, oldPayload string
+			var leaseCleared, tokenCleared bool
+			if err := env.DB.Pool.QueryRow(ctx, `SELECT status, recipient_email, payload, lease_until IS NULL, attempt_token IS NULL
+				FROM account_data_exports WHERE export_id = $1`, pendingID).
+				Scan(&oldStatus, &oldRecipient, &oldPayload, &leaseCleared, &tokenCleared); err != nil {
+				t.Fatalf("read original export after retry: %v", err)
+			}
+			if oldStatus != wantOldStatus || oldRecipient != "" || oldPayload != "" || !leaseCleared || !tokenCleared {
+				t.Fatalf("expected original export to be %s with cleared delivery fields, got status %s and cleared recipient=%t payload=%t lease=%t token=%t",
+					wantOldStatus, oldStatus, oldRecipient == "", oldPayload == "", leaseCleared, tokenCleared)
+			}
+		})
+	}
+}
+
 func TestAccountDeletionPreconditionsAndCleanup(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -942,6 +1024,7 @@ func TestAccountDataExportSerializesConcurrentDeliveryAndFencesStaleRejection(t 
 	// RequestDataExport is rejected without sending a second concurrent email.
 	firstEntered := make(chan struct{})
 	releaseFirst := make(chan error, 1)
+	defer close(releaseFirst)
 	var sendCalls atomic.Int32
 	env.Email.SetSendHook(func(_ context.Context, _ email.Message) error {
 		if sendCalls.Add(1) == 1 {
@@ -959,8 +1042,8 @@ func TestAccountDataExportSerializesConcurrentDeliveryAndFencesStaleRejection(t 
 	}()
 	<-firstEntered
 
-	// Concurrent request while lease is active returns unavailable and does not
-	// call the email sender.
+	// A change of address does not bypass an active delivery lease.
+	env.Directory.Set("usr_alex", directory.User{PrimaryEmail: "alex.new@delino.io", EmailVerified: true, Name: "Alex Kim"})
 	_, err := accountClient.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
 	assertCode(t, err, connect.CodeUnavailable)
 	if got := sendCalls.Load(); got != 1 {
@@ -974,10 +1057,12 @@ func TestAccountDataExportSerializesConcurrentDeliveryAndFencesStaleRejection(t 
 	// second attempt's successful delivery must complete the export, record the
 	// audit event, expose it in deletion status, and count it toward the daily
 	// rate limit.
+	env.Directory.Set("usr_alex", directory.User{PrimaryEmail: "alex@delino.io", EmailVerified: true, Name: "Alex Kim"})
 	env.Clock.Advance(31 * time.Second)
 
 	secondEntered := make(chan struct{})
 	releaseSecond := make(chan error, 1)
+	defer close(releaseSecond)
 	env.Email.SetSendHook(func(_ context.Context, _ email.Message) error {
 		sendCalls.Add(1)
 		close(secondEntered)

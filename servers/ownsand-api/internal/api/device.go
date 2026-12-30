@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -25,7 +24,9 @@ import (
 )
 
 // DeviceHandler serves DeviceService.
-type DeviceHandler struct{ *Service }
+type DeviceHandler struct {
+	*Service
+}
 
 var _ ownsandv1connect.DeviceServiceHandler = DeviceHandler{}
 
@@ -124,26 +125,13 @@ func scanDevice(row pgx.Row) (*ownsandv1.Device, error) {
 	}
 	d.Limits = &limits
 	d.LimitsRevision = &limitsRevision
-	// The exact value goes in the int64 field. The int32 field stays for v1
-	// clients and is capped, because a plain conversion would wrap a valid
-	// limit above 2147483647 to a negative number.
-	effective := validate.EffectiveVCPULimit(&limits)
-	d.EffectiveVcpuLimitCount = effective
-	d.EffectiveVcpuLimit = int32(min(effective, math.MaxInt32))
-	setAllocationVCPU(&alloc, vcpuTotal)
+	d.EffectiveVcpuLimitCount = validate.EffectiveVCPULimit(&limits)
+	alloc.VcpuTotalCount = &vcpuTotal
 	d.Allocation = &alloc
 	d.CreateTime = ts(created)
 	d.LastSeenTime = tsPtr(lastSeen)
 	d.PendingIdleSince = tsPtr(pendingIdle)
 	return &d, nil
-}
-
-// setAllocationVCPU stores the exact allocated vCPUs in the int64 field. The
-// int32 field stays for v1 clients and is capped, because a plain conversion
-// would wrap a valid total above 2147483647 to a negative number.
-func setAllocationVCPU(alloc *ownsandv1.DeviceAllocation, total int64) {
-	alloc.VcpuTotalCount = &total
-	alloc.VcpuCount = int32(min(total, math.MaxInt32))
 }
 
 // loadDevice reads one visible device of the organization.
@@ -219,42 +207,11 @@ func (h DeviceHandler) GetDevice(ctx context.Context, req *connect.Request[ownsa
 	return connect.NewResponse(&ownsandv1.GetDeviceResponse{Device: d}), nil
 }
 
-// UpdateDeviceLimits is the legacy RPC with implicit field presence: a
-// missing value reads as zero. It shares the write path with
-// ReplaceDeviceLimits.
-func (h DeviceHandler) UpdateDeviceLimits(ctx context.Context, req *connect.Request[ownsandv1.UpdateDeviceLimitsRequest]) (*connect.Response[ownsandv1.UpdateDeviceLimitsResponse], error) {
-	limits := req.Msg.GetLimits()
-	device, err := h.setDeviceLimits(ctx, req.Msg.GetOrganizationId(), req.Msg.GetDeviceId(), false, func() (*ownsandv1.DeviceLimits, error) {
-		return limits, validate.DeviceLimits(limits)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return connect.NewResponse(&ownsandv1.UpdateDeviceLimitsResponse{Device: device}), nil
-}
-
 // ReplaceDeviceLimits replaces the capacities and either sets or preserves
 // the vCPU overcommit percentage.
 func (h DeviceHandler) ReplaceDeviceLimits(ctx context.Context, req *connect.Request[ownsandv1.ReplaceDeviceLimitsRequest]) (*connect.Response[ownsandv1.ReplaceDeviceLimitsResponse], error) {
-	device, err := h.setDeviceLimits(ctx, req.Msg.GetOrganizationId(), req.Msg.GetDeviceId(), req.Msg.GetPreserveVcpuOvercommit(), func() (*ownsandv1.DeviceLimits, error) {
-		return validate.ReplaceDeviceLimitsInput(req.Msg)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return connect.NewResponse(&ownsandv1.ReplaceDeviceLimitsResponse{Device: device}), nil
-}
-
-// setDeviceLimits is the shared write path of UpdateDeviceLimits and
-// ReplaceDeviceLimits: authorization, device ID and limit validation, the
-// update, the configuration event and the audit record in one transaction.
-// The update also increments limits_revision, so the response and every later
-// read carry an ordering token that tells a client which limits are newer.
-// The resolve callback runs after the authorization and ID checks and before
-// any write, and validates the request values.
-func (h DeviceHandler) setDeviceLimits(ctx context.Context, rawOrgID, rawDeviceID string, preserveOvercommit bool, resolve func() (*ownsandv1.DeviceLimits, error)) (*ownsandv1.Device, error) {
 	var device *ownsandv1.Device
-	orgID, err := normalizeID("organization_id", rawOrgID)
+	orgID, err := normalizeID("organization_id", req.Msg.GetOrganizationId())
 	if err != nil {
 		return nil, err
 	}
@@ -263,16 +220,16 @@ func (h DeviceHandler) setDeviceLimits(ctx context.Context, rawOrgID, rawDeviceI
 		if err != nil {
 			return err
 		}
-		deviceID, err := normalizeID("device_id", rawDeviceID)
+		deviceID, err := normalizeID("device_id", req.Msg.GetDeviceId())
 		if err != nil {
 			return err
 		}
-		limits, err := resolve()
+		limits, err := validate.ReplaceDeviceLimitsInput(req.Msg)
 		if err != nil {
 			return errInvalid(err)
 		}
 		removed := int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED)
-		if preserveOvercommit {
+		if req.Msg.GetPreserveVcpuOvercommit() {
 			// Read the latest percentage under the same row lock as an
 			// explicit replacement, and hold it through the update.
 			err := tx.QueryRow(ctx, `SELECT vcpu_overcommit_percent FROM devices
@@ -314,7 +271,7 @@ func (h DeviceHandler) setDeviceLimits(ctx context.Context, rawOrgID, rawDeviceI
 		return nil, h.internal(ctx, "set device limits", err)
 	}
 	h.notify()
-	return device, nil
+	return connect.NewResponse(&ownsandv1.ReplaceDeviceLimitsResponse{Device: device}), nil
 }
 
 func (h DeviceHandler) RemoveDevice(ctx context.Context, req *connect.Request[ownsandv1.RemoveDeviceRequest]) (*connect.Response[ownsandv1.RemoveDeviceResponse], error) {

@@ -16,6 +16,20 @@ import (
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
 
+// AddOwnSandLink seeds a managed link to the same organization without a key.
+func (s *Server) AddOwnSandLink(orgID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.requireOrg(orgID); err != nil || s.links[orgID] != nil {
+		return false
+	}
+	s.links[orgID] = &sandrunv1.OwnSandLink{
+		OwnsandLinkId: s.newID(), OrganizationId: orgID, OwnsandOrganizationId: orgID,
+		State: sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE, CreateTime: timestamppb.Now(),
+	}
+	return true
+}
+
 // OwnSandLink returns the stored link of an organization and the API key
 // that SetOwnSandLink received, for credential input tests.
 func (s *Server) OwnSandLink(orgID string) (*sandrunv1.OwnSandLink, string) {

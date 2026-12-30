@@ -495,7 +495,7 @@ func TestEndings(t *testing.T) {
 			})
 		}, r("EXECUTOR_ENDED"), 0},
 		"agent exited": {func(_ *env, m manual) {
-			m.emit(&pb.BridgeEvent{Event: &pb.BridgeEvent_AgentExited{AgentExited: &pb.AgentExited{Result: &pb.AgentExited_ExitCode{ExitCode: 1}}}})
+			m.emit(&pb.BridgeEvent{Event: &pb.BridgeEvent_AgentExited{AgentExited: &pb.AgentExited{ExitCodeUnsigned: proto.Uint32(1)}}})
 			m.g.Exit(m.x, 0)
 		}, r("AGENT_EXITED"), 1},
 		"exec ended": {func(_ *env, m manual) { m.g.Exit(m.x, 137) }, r("AGENT_EXITED"), 1},

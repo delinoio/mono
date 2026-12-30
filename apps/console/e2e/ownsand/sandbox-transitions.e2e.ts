@@ -23,7 +23,7 @@ const sandboxPage = test.extend<{
           return true;
         }, outcome);
       }
-      await app.open(`/acme/ownsand/sandboxes/${sandboxId}`);
+      await app.open(`/orgs/acme/ownsand/sandboxes/${sandboxId}`);
     });
   },
 });
@@ -201,7 +201,9 @@ const sandboxDeletePage = test.extend<{
           },
           { key: SANDBOX_DELETE_FIXTURE, value: outcome },
         );
-        await app.open(`/acme/ownsand/sandboxes/${MOCK_IDS.runningSandbox}`);
+        await app.open(
+          `/orgs/acme/ownsand/sandboxes/${MOCK_IDS.runningSandbox}`,
+        );
         await expect(
           screen.getByText("Running", { exact: true }),
         ).toBeVisible();
@@ -306,7 +308,7 @@ describe("sandbox deletion reconciliation", () => {
     );
     // Load the list first and navigate inside the app, so the list is cached
     // and still fresh when the page returns to it.
-    await app.open("/acme/ownsand/sandboxes");
+    await app.open("/orgs/acme/ownsand/sandboxes");
     await screen.getByRole("link", "0193a000…00a1").tap();
     await screen.getByRole("button", "Delete", { exact: true }).tap();
     await screen.getByRole("button", "Delete sandbox").tap();

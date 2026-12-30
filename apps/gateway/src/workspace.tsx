@@ -283,6 +283,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
     // An entry of history can hold an earlier selection, or none.
     if (selection.current) rememberWorkspace(window, selection.current);
     const next = readRoute();
+    if (next.page !== page || next.tab !== tab) closeMobileNav();
     if (next.page !== page) {
       loadPage(next);
     } else if (next.tab !== tab) {

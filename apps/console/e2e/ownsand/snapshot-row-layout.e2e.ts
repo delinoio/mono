@@ -36,7 +36,7 @@ const snapshotPage = test.extend<{
           return true;
         }, SNAPSHOT_COLLISION_FIXTURE);
       }
-      await app.open("/acme/ownsand/snapshots");
+      await app.open("/orgs/acme/ownsand/snapshots");
     });
   },
   snapshotRequests: async ({ browser }, use) => {
@@ -113,7 +113,7 @@ describe("snapshot row layout", () => {
         const source = row.getByRole("link", "0193a000…00a1");
         await expect(source).toHaveAttribute(
           "href",
-          "/acme/ownsand/sandboxes/" + SOURCE_SANDBOX,
+          "/orgs/acme/ownsand/sandboxes/" + SOURCE_SANDBOX,
         );
         await expect(row.getByRole("button")).toHaveCount(ACTION_NAMES.length);
 

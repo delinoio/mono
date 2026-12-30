@@ -3,20 +3,24 @@ import { expect, test } from "@rstest/core";
 import { mountedPath, mountedRoute, RouteId, sessionPath } from "./router.tsx";
 
 test("links and history preserve the selected organization", () => {
-  const mount = { slug: "studio", organizationId: "team" };
+  const mount = { organizationPath: "/orgs/studio", organizationId: "team" };
   const path = mountedPath(sessionPath("team", "chat"), mount);
-  expect(path).toBe("/studio/sandcrew/sessions/chat");
+  expect(path).toBe("/orgs/studio/sandcrew/sessions/chat");
   expect(mountedRoute(path, mount)).toEqual({
     id: RouteId.SessionChat,
     organizationId: "team",
     sessionId: "chat",
   });
-  expect(mountedRoute("/studio/sandcrew", mount).id).toBe(RouteId.SessionList);
-  expect(mountedRoute("/other/sandcrew/sessions/chat", mount).id).toBe(
+  expect(mountedRoute("/orgs/studio/sandcrew", mount).id).toBe(
+    RouteId.SessionList,
+  );
+  expect(mountedRoute("/orgs/other/sandcrew/sessions/chat", mount).id).toBe(
     RouteId.NotFound,
   );
-  expect(mountedPath(sessionPath("other", "chat"), mount)).toBe("/studio/");
-  expect(mountedPath("/studio/sandcrew/settings?tab=secrets", mount)).toBe(
-    "/studio/sandcrew/settings?tab=secrets",
+  expect(mountedPath(sessionPath("other", "chat"), mount)).toBe(
+    "/orgs/studio/",
+  );
+  expect(mountedPath("/orgs/studio/sandcrew/settings?tab=secrets", mount)).toBe(
+    "/orgs/studio/sandcrew/settings?tab=secrets",
   );
 });

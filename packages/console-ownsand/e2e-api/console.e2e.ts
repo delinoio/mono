@@ -3,9 +3,10 @@ import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect, type Screen, type TestFixtures } from "e2e";
 import { waitForDialogExit } from "../e2e/dialog-exit.ts";
 import {
-  productError,
-  requiredEnv,
+  expectUnregisteredProductMethod,
   newUser,
+  productRequest,
+  requiredEnv,
   signIn,
 } from "../../../scripts/dev/e2e-api/session.ts";
 
@@ -89,14 +90,16 @@ describe("organizations", () => {
     await expect(
       screen.getByRole("link", "Link a billing account"),
     ).toBeVisible();
-    expect(
-      await productError(
-        "ownsand",
-        user.accessToken,
-        "BillingService/LinkBillingAccount",
-        { organizationId },
-      ),
-    ).toBe("failed_precondition");
+    const linkResponse = await productRequest(
+      "ownsand",
+      user.accessToken,
+      "BillingService/LinkBillingAccount",
+      { organizationId },
+    );
+    expect(linkResponse.ok).toBe(false);
+    expect(await linkResponse.json()).toMatchObject({
+      code: "failed_precondition",
+    });
     await update("POST");
     await app.open(`/orgs/${organizationId}/settings?tab=billing`);
     await expect(screen.getByRole("region", "Billing")).toContainText(
@@ -107,14 +110,16 @@ describe("organizations", () => {
     await expect(
       screen.getByRole("button", "Unlink billing account"),
     ).toBeHidden();
-    expect(
-      await productError(
-        "ownsand",
-        user.accessToken,
-        "BillingService/UnlinkBillingAccount",
-        { organizationId },
-      ),
-    ).toBe("failed_precondition");
+    const unlinkResponse = await productRequest(
+      "ownsand",
+      user.accessToken,
+      "BillingService/UnlinkBillingAccount",
+      { organizationId },
+    );
+    expect(unlinkResponse.ok).toBe(false);
+    expect(await unlinkResponse.json()).toMatchObject({
+      code: "failed_precondition",
+    });
     await update("DELETE");
     await app.open(`/orgs/${organizationId}/settings?tab=billing`);
 
@@ -234,7 +239,7 @@ async function joinOrganization(
 }
 
 describe("Accounts membership", () => {
-  test("rejects local team creation and invitation changes even for an owner", async () => {
+  test("leaves team and membership changes unregistered even for an owner", async () => {
     const user = await newUser();
     for (const method of [
       "OrganizationService/CreateOrganization",
@@ -242,8 +247,10 @@ describe("Accounts membership", () => {
       "MemberService/AcceptInvitation",
       "MemberService/RemoveMember",
     ]) {
-      expect(await productError("ownsand", user.accessToken, method, {})).toBe(
-        "failed_precondition",
+      await expectUnregisteredProductMethod(
+        "ownsand",
+        user.accessToken,
+        method,
       );
     }
   });
@@ -374,14 +381,14 @@ describe("roles", () => {
 
   test("does not disclose another user's team", async () => {
     const [owner, outsider] = await Promise.all([newUser(), newUser()]);
-    expect(
-      await productError(
-        "ownsand",
-        outsider.accessToken,
-        "OrganizationService/GetOrganization",
-        { organizationId: owner.organizationId },
-      ),
-    ).toBe("not_found");
+    const response = await productRequest(
+      "ownsand",
+      outsider.accessToken,
+      "OrganizationService/GetOrganization",
+      { organizationId: owner.organizationId },
+    );
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ code: "not_found" });
   });
   test("hides Billing on Settings for a member", async ({
     app,

@@ -19,6 +19,12 @@ import (
 func i32(v int32) *int32 { return &v }
 func i64(v int64) *int64 { return &v }
 
+func limitsInput(l *ownsandv1.DeviceLimits) *ownsandv1.DeviceLimitsInput {
+	return &ownsandv1.DeviceLimitsInput{
+		VcpuCount: i32(l.VcpuCount), MemoryMib: i64(l.MemoryMib), DiskGib: i64(l.DiskGib), VcpuOvercommitPercent: i32(l.VcpuOvercommitPercent),
+	}
+}
+
 // fullInput returns a complete valid ReplaceDeviceLimits input.
 func fullInput() *ownsandv1.DeviceLimitsInput {
 	return &ownsandv1.DeviceLimitsInput{VcpuCount: i32(6), MemoryMib: i64(4096), DiskGib: i64(50), VcpuOvercommitPercent: i32(200)}
@@ -293,7 +299,7 @@ func TestReplaceDeviceLimitsUpdatesAllFour(t *testing.T) {
 	}
 	want := &ownsandv1.DeviceLimits{VcpuCount: 6, MemoryMib: 4096, DiskGib: 50, VcpuOvercommitPercent: 200}
 	d := resp.Msg.GetDevice()
-	if d.GetDeviceId() != dev.ID || !proto.Equal(d.GetLimits(), want) || d.GetEffectiveVcpuLimitCount() != 12 || d.GetEffectiveVcpuLimit() != 12 {
+	if d.GetDeviceId() != dev.ID || !proto.Equal(d.GetLimits(), want) || d.GetEffectiveVcpuLimitCount() != 12 {
 		t.Fatalf("device = %v", d)
 	}
 	got, err := org.OwnerClient.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID}))
@@ -311,7 +317,7 @@ func TestReplaceDeviceLimitsUpdatesAllFour(t *testing.T) {
 }
 
 // TestDeviceLimitsRevisionOrdersWrites checks the ordering token of the
-// limits: a device starts at revision 0, each save of either limits RPC
+// limits: a device starts at revision 0, each save
 // increments it, a save response and the reads that follow it carry the same
 // value, and a read that began before a save carries a smaller one.
 func TestDeviceLimitsRevisionOrdersWrites(t *testing.T) {
@@ -360,15 +366,16 @@ func TestDeviceLimitsRevisionOrdersWrites(t *testing.T) {
 	if got := list().GetLimitsRevision(); got != first {
 		t.Fatalf("ListDevices revision = %d, want the save revision %d", got, first)
 	}
-	// The legacy RPC shares the write path and the token.
-	legacy, err := org.OwnerClient.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID,
-		Limits: &ownsandv1.DeviceLimits{VcpuCount: 3, MemoryMib: 1024, DiskGib: 10, VcpuOvercommitPercent: 100}}))
+	preserved, err := org.OwnerClient.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{
+		OrganizationId: org.ID, DeviceId: dev.ID, PreserveVcpuOvercommit: true,
+		Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(3), MemoryMib: i64(1024), DiskGib: i64(10)},
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	second := legacy.Msg.GetDevice().GetLimitsRevision()
+	second := preserved.Msg.GetDevice().GetLimitsRevision()
 	if second <= first {
-		t.Fatalf("legacy revision = %d, want more than %d", second, first)
+		t.Fatalf("preservation revision = %d, want more than %d", second, first)
 	}
 	if got := get().GetLimitsRevision(); got != second {
 		t.Fatalf("GetDevice revision = %d, want %d", got, second)
@@ -380,53 +387,5 @@ func TestDeviceLimitsRevisionOrdersWrites(t *testing.T) {
 	}
 	if got := get().GetLimitsRevision(); got != second {
 		t.Fatalf("revision after a rejected save = %d, want %d", got, second)
-	}
-}
-
-// TestLegacyUpdateDeviceLimitsKeepsImplicitPresence checks that v1 clients of
-// UpdateDeviceLimits still work, including an intentional zero and an
-// omitted value that reads as zero.
-func TestLegacyUpdateDeviceLimitsKeepsImplicitPresence(t *testing.T) {
-	t.Parallel()
-	env := testenv.New(t)
-	ctx := context.Background()
-	org := env.NewOrg("alice")
-	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
-	legacy := func(l *ownsandv1.DeviceLimits) (*ownsandv1.Device, error) {
-		resp, err := org.OwnerClient.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID, Limits: l}))
-		if err != nil {
-			return nil, err
-		}
-		return resp.Msg.GetDevice(), nil
-	}
-	// The response alone can echo a value that was never stored, so read the
-	// device back after each write.
-	assertStored := func(step string, want *ownsandv1.DeviceLimits) {
-		t.Helper()
-		got, err := org.OwnerClient.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID}))
-		if problem := readbackLimitsProblem(got, err, want); problem != "" {
-			t.Fatalf("%s: %s", step, problem)
-		}
-	}
-	if _, err := legacy(&ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 150}); err != nil {
-		t.Fatal(err)
-	}
-	// An intentional zero (the binary codec omits it on the wire) still works.
-	d, err := legacy(&ownsandv1.DeviceLimits{VcpuCount: 0, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 150})
-	if err != nil || d.GetLimits().GetVcpuCount() != 0 || d.GetLimits().GetMemoryMib() != 8192 {
-		t.Fatalf("zero vcpu: %v, %v", d, err)
-	}
-	assertStored("zero vcpu", &ownsandv1.DeviceLimits{VcpuCount: 0, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 150})
-	// An omitted value is stored as zero: the legacy default.
-	d, err = legacy(&ownsandv1.DeviceLimits{VcpuCount: 2, MemoryMib: 1024, VcpuOvercommitPercent: 100})
-	if err != nil || d.GetLimits().GetDiskGib() != 0 {
-		t.Fatalf("omitted disk: %v, %v", d, err)
-	}
-	assertStored("omitted disk", &ownsandv1.DeviceLimits{VcpuCount: 2, MemoryMib: 1024, DiskGib: 0, VcpuOvercommitPercent: 100})
-	if _, err := legacy(nil); testenv.Code(err) != connect.CodeInvalidArgument {
-		t.Fatalf("nil limits: %v", err)
-	}
-	if _, err := legacy(&ownsandv1.DeviceLimits{VcpuCount: 1, VcpuOvercommitPercent: 0}); testenv.Code(err) != connect.CodeInvalidArgument {
-		t.Fatalf("zero overcommit: %v", err)
 	}
 }

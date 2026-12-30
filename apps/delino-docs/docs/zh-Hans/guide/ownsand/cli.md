@@ -98,27 +98,15 @@ delino ownsand device list
 
 请在 [Delino Console](https://console.delino.io) 的**设置** → **成员**中管理团队成员。只有所有者可以指定管理员或转让所有权。管理员可以移除普通成员。 所有者拥有所有产品的管理权限。对于包括组织管理员在内的其他成员，所有者需在**设置** → **权限**中逐个授予产品访问权限。
 
-`member` 命令以及 `org create`、`org transfer`、`org delete` 仅适用于独立部署，不适用于 Delino 托管环境。
-
-| 命令                                                      | 访问方式 | 选项                                             |
-| --------------------------------------------------------- | -------- | ------------------------------------------------ |
-| `delino ownsand billing status`                           | API 密钥 | 使用 API 密钥时，不显示余额和用量                |
-| `delino ownsand org list`                                 | 用户     | `--page-size`、`--page-token`                    |
-| `delino ownsand org create`                               | 用户     | `--name`（必填）                                 |
-| `delino ownsand org get`                                  | 用户     |                                                  |
-| `delino ownsand org transfer <user-id>`                   | 用户     |                                                  |
-| `delino ownsand org delete`                               | 用户     |                                                  |
-| `delino ownsand member list`                              | 用户     | `--page-size`、`--page-token`                    |
-| `delino ownsand member invite`                            | 用户     | `--role`（`member` 或 `admin`，默认为 `member`） |
-| `delino ownsand member invitations`                       | 用户     | `--page-size`、`--page-token`                    |
-| `delino ownsand member revoke-invitation <invitation-id>` | 用户     |                                                  |
-| `delino ownsand member accept`                            | 用户     | `--secret-file`（默认为标准输入）                |
-| `delino ownsand member set-role <user-id>`                | 用户     | `--role`（必填）                                 |
-| `delino ownsand member remove <user-id>`                  | 用户     |                                                  |
-| `delino ownsand api-key create`                           | 用户     | `--name`（必填）                                 |
-| `delino ownsand api-key list`                             | 用户     | `--page-size`、`--page-token`                    |
-| `delino ownsand api-key revoke <api-key-id>`              | 用户     |                                                  |
-| `delino login`、`delino logout`                           |          | 参见[登录](#sign-in)                             |
+| 命令                                         | 访问方式 | 选项                              |
+| -------------------------------------------- | -------- | --------------------------------- |
+| `delino ownsand billing status`              | API 密钥 | 使用 API 密钥时，不显示余额和用量 |
+| `delino ownsand org list`                    | 用户     | `--page-size`、`--page-token`     |
+| `delino ownsand org get`                     | 用户     |                                   |
+| `delino ownsand api-key create`              | 用户     | `--name`（必填）                  |
+| `delino ownsand api-key list`                | 用户     | `--page-size`、`--page-token`     |
+| `delino ownsand api-key revoke <api-key-id>` | 用户     |                                   |
+| `delino login`、`delino logout`              |          | 参见[登录](#sign-in)              |
 
 **警告：** `delete`、`remove` 和 `revoke` 命令不会要求确认。
 

@@ -132,7 +132,7 @@ function renderConsole(
   path: string,
   options: {
     signedIn?: boolean;
-    mount?: { slug: string; organizationId: string };
+    mount?: { organizationPath: string; organizationId: string };
     transport?: Transport;
     config?: ConsoleConfig;
     queryClient?: QueryClient;
@@ -186,8 +186,8 @@ function renderConsole(
 }
 
 test("a missing mounted product path keeps local navigation", async () => {
-  renderConsole("/acme/ownsand/not-here", {
-    mount: { slug: "acme", organizationId: MOCK_IDS.acme },
+  renderConsole("/orgs/acme/ownsand/not-here", {
+    mount: { organizationPath: "/orgs/acme", organizationId: MOCK_IDS.acme },
   });
 
   expect(
@@ -198,7 +198,7 @@ test("a missing mounted product path keeps local navigation", async () => {
     within(screen.getByRole("main"))
       .getByRole("link", { name: "Sandboxes" })
       .getAttribute("href"),
-  ).toBe("/acme/ownsand");
+  ).toBe("/orgs/acme/ownsand");
 });
 
 async function settle(ms = 30) {
@@ -821,8 +821,11 @@ describe("roles", () => {
 
 describe("API keys", () => {
   test("a shared member can list, create and revoke only personal keys", async () => {
-    renderConsole("/studio/ownsand/api-keys", {
-      mount: { slug: "studio", organizationId: MOCK_IDS.northwind },
+    renderConsole("/orgs/studio/ownsand/api-keys", {
+      mount: {
+        organizationPath: "/orgs/studio",
+        organizationId: MOCK_IDS.northwind,
+      },
     });
     await screen.findByText("No API keys");
     expect(screen.getByRole("link", { name: "API keys" })).toBeTruthy();
@@ -866,8 +869,11 @@ describe("API keys", () => {
         },
       },
     );
-    renderConsole("/studio/ownsand/api-keys", {
-      mount: { slug: "studio", organizationId: MOCK_IDS.northwind },
+    renderConsole("/orgs/studio/ownsand/api-keys", {
+      mount: {
+        organizationPath: "/orgs/studio",
+        organizationId: MOCK_IDS.northwind,
+      },
       transport,
     });
     await waitFor(() => expect(staleReads).toHaveLength(1));
@@ -903,8 +909,8 @@ describe("API keys", () => {
       { organizationId, name: "my-runner" },
       { headers: { "Delino-Key-Scope": "personal" } },
     );
-    renderConsole("/studio/ownsand/api-keys", {
-      mount: { slug: "studio", organizationId },
+    renderConsole("/orgs/studio/ownsand/api-keys", {
+      mount: { organizationPath: "/orgs/studio", organizationId },
       transport,
     });
     await screen.findByText("ci-runner");
@@ -5198,8 +5204,11 @@ describe("a failed refetch of loaded data", () => {
   test("hides shared organization keys if the directory refresh fails", async () => {
     const { transport, state } = switchable();
     const queryClient = newQueryClient();
-    renderConsole("/studio/ownsand/api-keys", {
-      mount: { slug: "studio", organizationId: MOCK_IDS.acme },
+    renderConsole("/orgs/studio/ownsand/api-keys", {
+      mount: {
+        organizationPath: "/orgs/studio",
+        organizationId: MOCK_IDS.acme,
+      },
       transport,
       queryClient,
     });

@@ -78,8 +78,6 @@ export const labels = {
     [ProfileIneligibility.UNSPECIFIED]: UNKNOWN,
     [ProfileIneligibility.HAS_MAXIMUM_LIFETIME]:
       "enum.ineligibility.hasMaximumLifetime",
-    [ProfileIneligibility.NETWORK_NOT_OUTBOUND]:
-      "enum.ineligibility.networkNotOutbound",
     [ProfileIneligibility.GUEST_OS_UNSUPPORTED]:
       "enum.ineligibility.guestOsUnsupported",
   },
@@ -212,8 +210,8 @@ export const VENDOR_CREDENTIAL_KINDS: Readonly<
   ],
 };
 
-/** Whether the listed credential is a shared Codex file that new sessions cannot use. */
-export function isLegacyOrganizationCredential({
+/** Codex sign-in files are personal credentials. */
+export function allowsCredentialKind({
   scope,
   kind,
 }: {
@@ -221,8 +219,8 @@ export function isLegacyOrganizationCredential({
   kind: VendorCredentialKind;
 }): boolean {
   return (
-    scope === CredentialScope.ORGANIZATION &&
-    kind === VendorCredentialKind.CODEX_AUTH_JSON
+    scope === CredentialScope.USER ||
+    kind !== VendorCredentialKind.CODEX_AUTH_JSON
   );
 }
 

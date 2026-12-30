@@ -813,34 +813,13 @@ describe("transcript", () => {
     expect(t.lastSequence).toBe(10n);
   });
 
-  test("shows the full unsigned agent exit code and falls back to the legacy value", () => {
+  test("uses only unsigned agent exit codes and signals", () => {
     const t = buildTranscript(
       events(
-        // A Windows 0xC0000005 exit: the signed field wraps.
-        {
-          case: "agentExited",
-          value: {
-            result: { case: "exitCode", value: -1073741819 },
-            exitCodeUnsigned: 3221225477,
-          },
-        },
-        // An event from a bridge that predates exitCodeUnsigned.
-        {
-          case: "agentExited",
-          value: { result: { case: "exitCode", value: 7 } },
-        },
-        // The legacy value of an old bridge that wrapped a large code.
-        {
-          case: "agentExited",
-          value: { result: { case: "exitCode", value: -1073741819 } },
-        },
-        {
-          case: "agentExited",
-          value: {
-            result: { case: "exitCode", value: 0 },
-            exitCodeUnsigned: 0,
-          },
-        },
+        { case: "agentExited", value: { exitCodeUnsigned: 3221225477 } },
+        { case: "agentExited", value: { exitCodeUnsigned: 7 } },
+        { case: "agentExited", value: {} },
+        { case: "agentExited", value: { exitCodeUnsigned: 0 } },
         {
           case: "agentExited",
           value: { result: { case: "signal", value: "SIGKILL" } },
@@ -850,7 +829,7 @@ describe("transcript", () => {
     expect(t.items).toMatchObject([
       { kind: ChatItemKind.AgentExited, exitCode: 3221225477 },
       { kind: ChatItemKind.AgentExited, exitCode: 7 },
-      { kind: ChatItemKind.AgentExited, exitCode: -1073741819 },
+      { kind: ChatItemKind.AgentExited, exitCode: undefined },
       { kind: ChatItemKind.AgentExited, exitCode: 0 },
       {
         kind: ChatItemKind.AgentExited,

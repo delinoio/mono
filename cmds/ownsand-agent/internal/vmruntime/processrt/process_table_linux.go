@@ -68,15 +68,6 @@ func parseProcProbe(data []byte) (processProbe, error) {
 	return processProbe{exists: true, dead: fields[0][0] == 'Z' || fields[0][0] == 'X' || fields[0][0] == 'x', start: string(fields[19])}, nil
 }
 
-func listProcProcesses(ctx context.Context, procDir string) ([]process, error) {
-	proc, err := os.Open(procDir)
-	if err != nil {
-		return nil, fmt.Errorf("open process directory: %w", err)
-	}
-	defer proc.Close()
-	return readProcProcesses(ctx, proc)
-}
-
 func readProcProcesses(ctx context.Context, proc *os.File) ([]process, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

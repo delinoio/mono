@@ -221,7 +221,7 @@ function renderConsole(
   path: string,
   options: {
     signedIn?: boolean;
-    mount?: { slug: string; organizationId: string };
+    mount?: { organizationPath: string; organizationId: string };
     signIn?: Auth["signIn"];
     transport?: Transport;
     mock?: MockTransportOptions;
@@ -275,21 +275,21 @@ function renderConsole(
 }
 
 test("the shared organization manages devices without a manual OwnSand key", async () => {
-  renderConsole("/studio/sandrun/integrations", {
-    mount: { slug: "studio", organizationId: MOCK_IDS.acme },
+  renderConsole("/orgs/studio/sandrun/integrations", {
+    mount: { organizationPath: "/orgs/studio", organizationId: MOCK_IDS.acme },
   });
   const link = await screen.findByRole("link", {
     name: "Manage devices in OwnSand",
   });
-  expect(link.getAttribute("href")).toBe("/studio/ownsand/devices");
+  expect(link.getAttribute("href")).toBe("/orgs/studio/ownsand/devices");
   expect(screen.queryByText("Replace API key")).toBeNull();
   expect(screen.queryByText("Link OwnSand")).toBeNull();
   expect(screen.queryByRole("link", { name: "Members" })).toBeNull();
 });
 
 test("a missing mounted product path keeps local navigation", async () => {
-  renderConsole("/acme/sandrun/none", {
-    mount: { slug: "acme", organizationId: MOCK_IDS.acme },
+  renderConsole("/orgs/acme/sandrun/none", {
+    mount: { organizationPath: "/orgs/acme", organizationId: MOCK_IDS.acme },
   });
 
   expect(
@@ -300,13 +300,13 @@ test("a missing mounted product path keeps local navigation", async () => {
     within(screen.getByRole("main"))
       .getByRole("link", { name: "Overview" })
       .getAttribute("href"),
-  ).toBe("/acme/sandrun");
+  ).toBe("/orgs/acme/sandrun");
 });
 
 test("changing the embedded Integrations category replaces the history entry", async () => {
-  const path = "/studio/sandrun/integrations";
+  const path = "/orgs/studio/sandrun/integrations";
   renderConsole(`${path}?tab=github&from=overview#details`, {
-    mount: { slug: "studio", organizationId: MOCK_IDS.acme },
+    mount: { organizationPath: "/orgs/studio", organizationId: MOCK_IDS.acme },
   });
   const category = within(
     await screen.findByRole("radiogroup", { name: "Integration category" }),
@@ -3974,14 +3974,17 @@ describe("integrations", () => {
     { mode: "manual", mount: undefined, deviceTab: "OwnSand" },
     {
       mode: "embedded",
-      mount: { slug: "studio", organizationId: MOCK_IDS.acme },
+      mount: {
+        organizationPath: "/orgs/studio",
+        organizationId: MOCK_IDS.acme,
+      },
       deviceTab: "Device pool",
     },
   ])(
     "Connect GitHub across tab changes in $mode Integrations",
     ({ mount, deviceTab }) => {
       const integrationsPath = mount
-        ? `/${mount.slug}/sandrun/integrations`
+        ? `${mount.organizationPath}/sandrun/integrations`
         : `/orgs/${MOCK_IDS.acme}/integrations`;
       const selectTab = (name: string) =>
         click(
@@ -6242,7 +6245,7 @@ describe("runner profiles", () => {
     },
   );
 
-  test("rejects retired profile fields without creating a runner profile", async () => {
+  test("rejects the retired workload kind without creating a runner profile", async () => {
     const profiles = createClient(RunnerProfileService, createMockTransport());
     const org = { organizationId: MOCK_IDS.acme };
     const { profile } = await profiles.getRunnerProfile({
@@ -6250,17 +6253,16 @@ describe("runner profiles", () => {
       runnerProfileId: MOCK_IDS.linuxProfile,
     });
     const before = await profiles.listRunnerProfiles(org);
-    for (const fields of [
-      { workloadKind: WorkloadKind.AGENT_SESSION },
-      { agentIntegrationId: MOCK_IDS.linuxProfile },
-    ]) {
-      await expect(
-        profiles.createRunnerProfile({
-          ...org,
-          profile: { ...profile!, name: "retired", ...fields },
-        }),
-      ).rejects.toMatchObject({ code: Code.InvalidArgument });
-    }
+    await expect(
+      profiles.createRunnerProfile({
+        ...org,
+        profile: {
+          ...profile!,
+          name: "retired",
+          workloadKind: 2 as WorkloadKind,
+        },
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
     expect(await profiles.listRunnerProfiles(org)).toEqual(before);
   });
 
@@ -10753,9 +10755,12 @@ describe("failed query refreshes", () => {
 
   test("hides shared organization keys if the directory refresh fails", async () => {
     const fixture = queryFixture("GetOrganization");
-    const client = renderConsole("/studio/sandrun/api-keys", {
+    const client = renderConsole("/orgs/studio/sandrun/api-keys", {
       ...fixture,
-      mount: { slug: "studio", organizationId: MOCK_IDS.acme },
+      mount: {
+        organizationPath: "/orgs/studio",
+        organizationId: MOCK_IDS.acme,
+      },
     });
     await screen.findByText(seededKey);
     fixture.fail(new ConnectError("directory unavailable", Code.Unavailable));

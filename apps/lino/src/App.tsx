@@ -429,7 +429,10 @@ function ShareInbox({
 }) {
   const { t } = useI18n();
   const cache = useQueryClient();
-  const [discard, setDiscard] = useState<string>();
+  const [discard, setDiscard] = useState<{
+    id: string;
+    opener: HTMLElement;
+  }>();
   const inbox = useNativeQuery({
     queryKey: ["lino_share", sessionId, account],
     queryFn: () => native.share(sessionId),
@@ -475,7 +478,9 @@ function ShareInbox({
           size={ButtonSize.Small}
           variant={ButtonVariant.Secondary}
           disabled={finish.isPending}
-          onClick={() => setDiscard(draft.id)}
+          onClick={(event) =>
+            setDiscard({ id: draft.id, opener: event.currentTarget })
+          }
         >
           {t("common.delete")}
         </Button>
@@ -488,10 +493,11 @@ function ShareInbox({
           {t("chat.save")}
         </Button>
       </div>
-      {discard === draft.id && (
+      {discard?.id === draft.id && (
         <Confirm
           title={t("share.discard")}
           action={t("common.delete")}
+          opener={discard.opener}
           close={() => setDiscard(undefined)}
           confirm={() => finish.mutate({ id: draft.id, save: false })}
         />

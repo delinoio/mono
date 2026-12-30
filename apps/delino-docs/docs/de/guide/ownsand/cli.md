@@ -98,27 +98,15 @@ Für `--state` bei `sandbox list` sind die Werte `creating`, `running`, `paused`
 
 Verwalten Sie Teammitglieder in [Delino Console](https://console.delino.io) unter **Einstellungen** → **Mitglieder**. Nur der Inhaber kann Administratoren ernennen oder die Inhaberschaft übertragen. Administratoren können einfache Mitglieder entfernen. Der Inhaber hat Administratorzugriff auf alle Produkte. Unter **Einstellungen** → **Berechtigungen** gewährt er allen anderen Mitgliedern, auch Administratoren der Organisation, Zugriff auf jedes einzelne Produkt.
 
-Die `member`-Befehle sowie `org create`, `org transfer` und `org delete` funktionieren nur bei eigenständigen Installationen, nicht im gehosteten Dienst von Delino.
-
-| Befehl                                                    | Zugriff       | Optionen                                                                         |
-| --------------------------------------------------------- | ------------- | -------------------------------------------------------------------------------- |
-| `delino ownsand billing status`                           | API-Schlüssel | Bei Verwendung eines API-Schlüssels werden weder Guthaben noch Nutzung angezeigt |
-| `delino ownsand org list`                                 | Benutzer      | `--page-size`, `--page-token`                                                    |
-| `delino ownsand org create`                               | Benutzer      | `--name` (erforderlich)                                                          |
-| `delino ownsand org get`                                  | Benutzer      |                                                                                  |
-| `delino ownsand org transfer <user-id>`                   | Benutzer      |                                                                                  |
-| `delino ownsand org delete`                               | Benutzer      |                                                                                  |
-| `delino ownsand member list`                              | Benutzer      | `--page-size`, `--page-token`                                                    |
-| `delino ownsand member invite`                            | Benutzer      | `--role` (`member` oder `admin`, Standard: `member`)                             |
-| `delino ownsand member invitations`                       | Benutzer      | `--page-size`, `--page-token`                                                    |
-| `delino ownsand member revoke-invitation <invitation-id>` | Benutzer      |                                                                                  |
-| `delino ownsand member accept`                            | Benutzer      | `--secret-file` (Standard: Standardeingabe)                                      |
-| `delino ownsand member set-role <user-id>`                | Benutzer      | `--role` (erforderlich)                                                          |
-| `delino ownsand member remove <user-id>`                  | Benutzer      |                                                                                  |
-| `delino ownsand api-key create`                           | Benutzer      | `--name` (erforderlich)                                                          |
-| `delino ownsand api-key list`                             | Benutzer      | `--page-size`, `--page-token`                                                    |
-| `delino ownsand api-key revoke <api-key-id>`              | Benutzer      |                                                                                  |
-| `delino login`, `delino logout`                           |               | Siehe [Anmelden](#sign-in)                                                       |
+| Befehl                                       | Zugriff       | Optionen                                                                         |
+| -------------------------------------------- | ------------- | -------------------------------------------------------------------------------- |
+| `delino ownsand billing status`              | API-Schlüssel | Bei Verwendung eines API-Schlüssels werden weder Guthaben noch Nutzung angezeigt |
+| `delino ownsand org list`                    | Benutzer      | `--page-size`, `--page-token`                                                    |
+| `delino ownsand org get`                     | Benutzer      |                                                                                  |
+| `delino ownsand api-key create`              | Benutzer      | `--name` (erforderlich)                                                          |
+| `delino ownsand api-key list`                | Benutzer      | `--page-size`, `--page-token`                                                    |
+| `delino ownsand api-key revoke <api-key-id>` | Benutzer      |                                                                                  |
+| `delino login`, `delino logout`              |               | Siehe [Anmelden](#sign-in)                                                       |
 
 **Warnung:** Die Befehle `delete`, `remove` und `revoke` fragen nicht nach einer Bestätigung.
 

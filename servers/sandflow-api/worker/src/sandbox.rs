@@ -18,16 +18,15 @@ const PATH: &str = "/tmp/workflow.ts";
 const INVALID: &str = "Invalid SandRun continuation.";
 const INCOMPLETE: &str = "SandRun output was truncated or exceeded its limit.";
 
-// Keep Go's base64 byte slices and distinguish an exit result from a live poll.
+// Keep partial output as base64 across polls, including incomplete UTF-8.
 #[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "PascalCase")]
 struct State {
     #[serde(rename = "ExecID")]
     exec_id: String,
     attach: bool,
-    #[serde(default)]
     interruptions: u8,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     upload: Option<Upload>,
     stdout: Option<String>,
     stderr: Option<String>,

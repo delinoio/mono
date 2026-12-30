@@ -259,6 +259,7 @@
   "providers.searching": "Searching…",
   "providers.findPresets": "Find presets",
   "providers.manualConfigurationRequired": "Manual configuration required",
+  "providers.hostedLoopbackUnavailable": "This local endpoint is unavailable in Gateway Cloud. Use a supported public HTTPS endpoint.",
   "providers.usePreset": "Use preset",
   "providers.setUpManually": "Set up manually",
   "providers.noMatchingProviderPresetsFound": "No matching provider presets found.",

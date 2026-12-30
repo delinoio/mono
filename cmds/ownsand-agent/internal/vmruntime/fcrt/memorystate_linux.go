@@ -107,7 +107,7 @@ func (r *Runtime) PauseToMemoryState(ctx context.Context, m vmruntime.VM, stateD
 // For an OUTBOUND sandbox it also reserves the network link, whose addresses
 // the guest memory holds.
 func (r *Runtime) writeMemoryState(ctx context.Context, v *vm, stateDir string) error {
-	if err := v.captureSnapshot(context.WithoutCancel(ctx), stateDir); err != nil {
+	if err := v.captureSnapshot(context.WithoutCancel(ctx), stateDir, false); err != nil {
 		return err
 	}
 	if v.network == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
@@ -196,6 +196,9 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 		return nil, err
 	}
 	defer release()
+	if r.jailErr != nil {
+		return nil, fmt.Errorf("%w: %w", vmruntime.ErrUnsupported, r.jailErr)
+	}
 	start := time.Now()
 	stateDir, err = filepath.Abs(stateDir)
 	if err != nil {
@@ -333,7 +336,7 @@ func (v *vm) loadSnapshot(ctx context.Context, dir string, invalidate bool) erro
 	})
 }
 
-func (v *vm) captureSnapshot(ctx context.Context, dir string) error {
+func (v *vm) captureSnapshot(ctx context.Context, dir string, syncJailModes bool) error {
 	base, err := filepath.Abs(dir)
 	if err != nil {
 		return err
@@ -354,6 +357,9 @@ func (v *vm) captureSnapshot(ctx context.Context, dir string) error {
 		base = ""
 	}
 	api := v.api.withTimeout(savedStateTimeout(v.memMiB))
+	// Firecracker flushes its writing descriptors before it replies. Keep
+	// the default sync_snapshot_files behavior so older versions that do
+	// not accept that field still use their built-in flush.
 	if err := api.call(ctx, http.MethodPut, "/snapshot/create", snapshotCreate{
 		SnapshotType: "Full",
 		SnapshotPath: filepath.Join(base, snapState),
@@ -373,6 +379,21 @@ func (v *vm) captureSnapshot(ctx context.Context, dir string) error {
 			}
 			if info.Size() == 0 {
 				return fmt.Errorf("fcrt: empty jail snapshot file %s", name)
+			}
+			// Firecracker already flushed the data. A publishable snapshot
+			// also needs the final private mode set above to survive a crash.
+			// Memory-state pause flushes that mode when it stages its record.
+			if syncJailModes {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				f, err := os.Open(path)
+				if err != nil {
+					return err
+				}
+				if err := errors.Join(f.Sync(), f.Close()); err != nil {
+					return err
+				}
 			}
 			if err := os.Rename(path, filepath.Join(dir, name)); err != nil {
 				return err
@@ -424,7 +445,7 @@ func (r *Runtime) SnapshotFromSavedState(ctx context.Context, spec vmruntime.Spe
 		copies = append(copies, [2]string{filepath.Join(stateDir, snapState), snapState}, [2]string{filepath.Join(stateDir, snapMemory), snapMemory})
 	}
 	for _, c := range copies {
-		if err := copyDisk(ctx, c[0], filepath.Join(dstDir, c[1])); err != nil {
+		if err := copySnapshotDisk(ctx, c[0], filepath.Join(dstDir, c[1])); err != nil {
 			return vmruntime.SnapshotInfo{}, err
 		}
 	}
@@ -432,7 +453,7 @@ func (r *Runtime) SnapshotFromSavedState(ctx context.Context, spec vmruntime.Spe
 	if err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}
-	return vmruntime.SnapshotInfo{HasMemoryState: memory, SizeBytes: size}, nil
+	return vmruntime.SnapshotInfo{HasMemoryState: memory, SizeBytes: size, FilesSynced: true}, nil
 }
 
 // readSavedLink returns the network link index that the VM directory dir

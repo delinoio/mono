@@ -130,26 +130,6 @@ func TestManualTopUpReplayAfterUnknownResultStaysUnavailable(t *testing.T) {
 	}
 }
 
-// A row that timed out before the provider_accept_time column existed has no
-// evidence of acceptance.
-func TestManualTopUpReplayOfLegacyTimedOutRowIsUnavailable(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	acct := f.account()
-	sub := f.activate(acct)
-	now := f.clock.Now()
-	if _, err := f.db.Pool.Exec(ctx(), `INSERT INTO top_ups (top_up_id, billing_account_id, kind, idempotency_key, actor_user_id,
-			amount_usd_micros, status, failure_reason, paddle_subscription_id, create_time, update_time)
-		VALUES ('01900000-0000-7000-8000-0000000000d1', $1, 'manual', $2, 'admin-user', $3, 'failed', 'timed_out', $4, $5, $5)`,
-		acct, topUpKey, 25*usd, sub, now); err != nil {
-		t.Fatal(err)
-	}
-	wantConnectCode(t, "replay of the legacy row", f.manualTopUp(acct, topUpKey), connect.CodeUnavailable)
-	if n := len(f.paddle.Charges()); n != 0 {
-		t.Fatalf("charges = %d, want none", n)
-	}
-}
-
 func TestManualTopUpReplayAfterRejectionIsFailedPrecondition(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -300,7 +280,7 @@ func TestTopUpFailureNoticeRequiresTopUpID(t *testing.T) {
 	}
 }
 
-func TestManualTopUpReplayAfterLegacyChargeTimesOut(t *testing.T) {
+func TestManualTopUpTimeoutDoesNotInferAcceptance(t *testing.T) {
 	t.Parallel()
 	for _, status := range []TopUpStatus{TopUpCharged, TopUpUnknown, TopUpCharging} {
 		t.Run(string(status), func(t *testing.T) {
@@ -328,23 +308,14 @@ func TestManualTopUpReplayAfterLegacyChargeTimesOut(t *testing.T) {
 				t.Fatalf("replay sent %d charges, want none", n)
 			}
 			f.wantCredit(acct, 0, 0)
-			if status != TopUpCharged {
-				if accepted != nil {
-					t.Fatalf("acceptance time = %v, want nil", accepted)
-				}
-				wantConnectCode(t, "replay without acceptance", replayErr, connect.CodeUnavailable)
-				return
+			if accepted != nil {
+				t.Fatalf("acceptance time = %v, want nil without recorded acceptance", accepted)
 			}
-			if accepted == nil || !accepted.Equal(updated) {
-				t.Fatalf("acceptance time = %v, want %v", accepted, updated)
-			}
-			if replayErr != nil {
-				t.Fatalf("replay after legacy acceptance: %v", replayErr)
-			}
+			wantConnectCode(t, "replay without acceptance", replayErr, connect.CodeUnavailable)
 			err := f.s.CreateTopUp(ctx(), acct, "admin-user", topUpKey, 50*usd, TopUpNewCharge, func(pgx.Tx) error { return nil }, nil, nil)
 			wantConnectCode(t, "replay with another amount", err, connect.CodeInvalidArgument)
 
-			body := paddletest.Event("evt_legacy_top_up", paddle.EventTransactionCompleted, f.clock.Now(),
+			body := paddletest.Event("evt_late_top_up", paddle.EventTransactionCompleted, f.clock.Now(),
 				paddletest.Transaction(paddletest.TransactionData{
 					ID: f.paddle.NewID("txn"), Origin: paddle.OriginSubscriptionCharge, TopUpID: id,
 					SubtotalCents: 2500,

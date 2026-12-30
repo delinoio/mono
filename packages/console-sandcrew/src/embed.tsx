@@ -28,7 +28,7 @@ type Props = Mount & {
   onReset(): void;
 };
 
-function Pages({ lang, slug, organizationId }: Props) {
+function Pages({ lang, organizationPath, organizationId }: Props) {
   const { route } = useRouter();
   const language = useI18n();
   const host = useHostLanguage(language, lang);
@@ -60,7 +60,9 @@ function Pages({ lang, slug, organizationId }: Props) {
         <OrgShell organizationId={organizationId}>
           <div className="content content-narrow">
             <PageHeader title={language.t("notFound.title")} />
-            <Link to={`/${slug}/sandcrew`}>{language.t("nav.sessions")}</Link>
+            <Link to={`${organizationPath}/sandcrew`}>
+              {language.t("nav.sessions")}
+            </Link>
           </div>
         </OrgShell>
       </>
@@ -96,10 +98,17 @@ function Pages({ lang, slug, organizationId }: Props) {
 }
 
 export default function SandCrew(props: Props) {
-  const { slug, organizationId, userId, token, onSignOut, onReset } = props;
+  const {
+    organizationPath,
+    organizationId,
+    userId,
+    token,
+    onSignOut,
+    onReset,
+  } = props;
   const mount = useMemo(
-    () => ({ slug, organizationId }),
-    [slug, organizationId],
+    () => ({ organizationPath, organizationId }),
+    [organizationPath, organizationId],
   );
   const [initial, setInitial] =
     useState<Awaited<ReturnType<typeof loadInitialLanguage>>>();

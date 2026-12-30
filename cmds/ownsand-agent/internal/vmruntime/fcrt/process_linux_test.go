@@ -67,11 +67,29 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// Only tests can launch a stand-in directly, without a privileged jail.
+func newTestRuntime(opts Options, cleanup func() error) (*Runtime, error) {
+	r, err := newRuntime(opts, cleanup)
+	if err != nil {
+		return nil, err
+	}
+	r.jailErr = nil
+	r.testCommand = func(v *vm) *exec.Cmd {
+		os.Remove(filepath.Join(v.dir, apiSocket))
+		os.Remove(filepath.Join(v.dir, vsockSocket))
+		cmd := exec.Command(r.opts.Binary, "--api-sock", apiSocket, "--id", idPrefix+v.id)
+		cmd.Dir = v.dir
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		return cmd
+	}
+	return r, nil
+}
+
 // bareRuntime returns a runtime without a network manager and with a quiet
 // logger, for tests that start fake firecracker processes.
 func bareRuntime(opts Options) *Runtime {
 	opts.Logger = quiet()
-	r, err := newRuntime(opts, func() error { return nil })
+	r, err := newTestRuntime(opts, func() error { return nil })
 	if err != nil {
 		panic(err)
 	}
@@ -242,7 +260,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	logs := &bytes.Buffer{}
 	vms := t.TempDir()
-	r, err := newRuntime(Options{Binary: "firecracker", VMsDir: vms, Logger: slog.New(slog.NewJSONHandler(logs, nil))}, func() error { return nil })
+	r, err := newTestRuntime(Options{Binary: "firecracker", VMsDir: vms, Logger: slog.New(slog.NewJSONHandler(logs, nil))}, func() error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -655,7 +673,7 @@ func TestDeleteAbsentVMIsIdempotent(t *testing.T) {
 		}
 	}
 	// The same with an empty process table and no VMs directory at all.
-	r, err := newRuntime(Options{Binary: "firecracker", Logger: quiet()}, func() error { return nil })
+	r, err := newTestRuntime(Options{Binary: "firecracker", Logger: quiet()}, func() error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1096,7 +1114,7 @@ func TestRealProcessOrphanCleanup(t *testing.T) {
 	requireOrphanCleanupPrerequisites(t)
 	bin := helperBinary(t)
 	vms := t.TempDir()
-	r, err := newRuntime(Options{Binary: bin, VMsDir: vms, Logger: quiet()}, func() error { return nil })
+	r, err := newTestRuntime(Options{Binary: bin, VMsDir: vms, Logger: quiet()}, func() error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1191,7 +1209,7 @@ func TestStartProcessRecordsLaunchAndStopKillsChild(t *testing.T) {
 	requireOrphanCleanupPrerequisites(t)
 	bin := helperBinary(t)
 	vms := t.TempDir()
-	r, err := newRuntime(Options{Binary: bin, VMsDir: vms, Logger: quiet()}, func() error { return nil })
+	r, err := newTestRuntime(Options{Binary: bin, VMsDir: vms, Logger: quiet()}, func() error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

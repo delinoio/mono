@@ -21,6 +21,18 @@ type cancelAfterImportRecord struct {
 	dir    string
 }
 
+func prepareImportContent(t *testing.T, m *Manager, id string) string {
+	t.Helper()
+	dir, err := m.ImportDir(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, contentDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func (ctx cancelAfterImportRecord) Err() error {
 	// Watch both names so that the test also cancels at this check if the
 	// import writes directly to the final record.
@@ -39,10 +51,7 @@ func TestCanceledImportRecordStaysUnpublishedAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, err := e.st.SnapshotDir(id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := prepareImportContent(t, e.m, id)
 	entry := &ownsandv1.SnapshotStateEntry{SnapshotId: id}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -55,6 +64,9 @@ func TestCanceledImportRecordStaysUnpublishedAfterRestart(t *testing.T) {
 	}
 	if e.m.HasSnapshot(id) {
 		t.Fatal("the canceled import has a manager entry")
+	}
+	if err := os.Remove(filepath.Join(dir, contentDir)); err != nil {
+		t.Fatal(err)
 	}
 
 	e.restart()
@@ -100,10 +112,7 @@ func TestImportCanceledDuringRecordPromotionStaysUnpublished(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, err := e.st.SnapshotDir(id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := prepareImportContent(t, e.m, id)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	t.Cleanup(store.SetReplaceFileForTest(func(ctx context.Context, _, _ string) error {

@@ -20,7 +20,7 @@ describe("Dev Sessions after a runner profile rename", () => {
       sessionStorage.setItem(key, "enabled");
       return null;
     }, DEV_SESSION_PROFILE_RENAME_FRESHNESS_FIXTURE);
-    await app.open("/acme/sandrun/dev-sessions");
+    await app.open("/orgs/acme/sandrun/dev-sessions");
     const row = screen.getByRole("row").filter({ hasText: "msvc build" });
     await expect(
       row.getByRole("cell", "windows-dev", { exact: true }),

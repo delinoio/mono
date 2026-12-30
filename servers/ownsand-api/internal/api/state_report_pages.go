@@ -40,15 +40,19 @@ func (e *invalidStateEpochError) Error() string {
 // Unwrap keeps the wire status invalid argument.
 func (e *invalidStateEpochError) Unwrap() error { return errInvalidf("%s", e.Error()) }
 
-// receive returns a normal envelope to dispatch, or nil while it collects pages.
+// receive returns nil for an empty channel opener or an incomplete report.
 func (a *stateReportAssembly) receive(env *ownsandv1.AgentEnvelope, reconciled bool) (*ownsandv1.AgentEnvelope, error) {
 	wrapped, isPage := env.GetMessage().(*ownsandv1.AgentEnvelope_StateReportPage)
 	if !isPage {
-		if _, unpaged := env.GetMessage().(*ownsandv1.AgentEnvelope_StateReport); unpaged {
-			return nil, errInvalidf("state reports require state_report_page")
-		}
 		if a.report != nil {
 			return nil, errInvalidf("state report pages must be consecutive")
+		}
+		if env.GetMessage() == nil {
+			// An unrecognized payload also leaves the oneof unset.
+			if env == nil || len(env.ProtoReflect().GetUnknown()) != 0 {
+				return nil, errInvalidf("missing agent envelope message")
+			}
+			return nil, nil
 		}
 		return env, nil
 	}

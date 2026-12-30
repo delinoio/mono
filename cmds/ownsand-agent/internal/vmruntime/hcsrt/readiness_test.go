@@ -9,52 +9,6 @@ import (
 	"time"
 )
 
-func TestWaitGuestResultRechecksExitAfterReadiness(t *testing.T) {
-	t.Parallel()
-
-	probeErr := errors.New("probe failed")
-	for _, tc := range []struct {
-		name     string
-		readyErr error
-		exit     bool
-		wantErr  string
-		wantIs   error
-		// exitAfterReady keeps exited open when the wait starts and closes it
-		// after the readiness receive, so only the recheck can observe it.
-		exitAfterReady bool
-	}{
-		{name: "closed exit with successful readiness", exit: true, wantErr: "hcsrt: the VM stopped during boot"},
-		{name: "exit confirmed after successful readiness", exitAfterReady: true, wantErr: "hcsrt: the VM stopped during boot"},
-		{name: "open exit with successful readiness"},
-		{name: "probe error", readyErr: probeErr, wantErr: "hcsrt: guest helper not ready", wantIs: probeErr},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			ready := make(chan error, 1)
-			ready <- tc.readyErr
-			exited := make(chan struct{})
-			if tc.exit {
-				close(exited)
-			}
-
-			var afterReady func()
-			if tc.exitAfterReady {
-				afterReady = func() { close(exited) }
-			}
-			err := waitGuestResultWith(ready, exited, afterReady)
-			if tc.wantErr == "" {
-				if err != nil {
-					t.Fatalf("waitGuestResult() = %v, want nil", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || (tc.wantIs != nil && !errors.Is(err, tc.wantIs)) {
-				t.Fatalf("waitGuestResult() = %v, want error containing %q and wrapping %v", err, tc.wantErr, tc.wantIs)
-			}
-		})
-	}
-}
-
 func TestBuildReadyResultRechecksExitAfterSuccess(t *testing.T) {
 	t.Parallel()
 

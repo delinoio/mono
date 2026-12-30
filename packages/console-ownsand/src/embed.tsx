@@ -19,10 +19,10 @@ type Props = Mount & {
   onReset(): void;
 };
 
-function Pages({ slug, organizationId, origin, lang }: Props) {
+function Pages({ organizationPath, organizationId, origin, lang }: Props) {
   const mount = useMemo(
-    () => ({ slug, organizationId }),
-    [slug, organizationId],
+    () => ({ organizationPath, organizationId }),
+    [organizationPath, organizationId],
   );
   const language = useI18n();
   const host = useHostLanguage(language, lang);

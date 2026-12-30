@@ -5,10 +5,10 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
@@ -137,10 +137,43 @@ func database(t *testing.T) *db.DB {
 	return d
 }
 
-type manager string
-
-func (m manager) Execute(_ context.Context, _ engine.Request) (engine.Response, error) {
-	return engine.Response{SessionID: "session", DeviceID: "device", Output: json.RawMessage(m)}, nil
+// Set up the durable state that an API operation reads. Worker integration
+// tests exercise the actual scheduler, lease checks and memory publication.
+func setRunState(t *testing.T, s *Service, runID string, status engine.Status) {
+	t.Helper()
+	ctx := t.Context()
+	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		var raw []byte
+		if err := tx.QueryRow(ctx, "SELECT state FROM runs WHERE run_id=$1 FOR UPDATE", runID).Scan(&raw); err != nil {
+			return err
+		}
+		var e execution
+		if err := json.Unmarshal(raw, &e); err != nil {
+			return err
+		}
+		r := e.Run
+		now := time.Now().UTC()
+		r.UpdatedAt, r.Status = now, status
+		controller := &r.Steps[0]
+		controller.Status = engine.StatusSucceeded
+		a := &controller.Attempts[0]
+		a.EndedAt, a.DeviceID, a.SessionID = &now, "device", "session"
+		switch status {
+		case engine.StatusWaiting:
+			controller.Result = json.RawMessage(`{"steps":[{"kind":"approval","name":"Deploy","payload":{"prompt":"Proceed?"}}]}`)
+			r.Steps = append(r.Steps, engine.Step{ID: id(t), Name: "Deploy", Kind: engine.KindApproval, Status: engine.StatusWaiting, ParentID: controller.ID, Ordinal: 1, Payload: json.RawMessage(`{"prompt":"Proceed?"}`), Attempts: []engine.Attempt{{ID: id(t), StartedAt: now}}})
+		case engine.StatusSucceeded:
+			controller.Result = json.RawMessage(`{"done":true,"output":"ready"}`)
+			r.Output = json.RawMessage(`"ready"`)
+		default:
+			t.Fatalf("unexpected fixture status %s", status)
+		}
+		a.Output = controller.Result
+		return save(ctx, tx, e)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func create(t *testing.T, c rpc.WorkflowServiceClient) *v1.Workflow {
@@ -154,17 +187,11 @@ func create(t *testing.T, c rpc.WorkflowServiceClient) *v1.Workflow {
 
 func TestDurableDispatchAndOwnerIsolation(t *testing.T) {
 	ctx := t.Context()
-	s := &legacyWorker{Service: &Service{DB: database(t)}}
-	c := client(t, s.Service)
+	s := &Service{DB: database(t)}
+	c := client(t, s)
 	w := create(t, c)
 	originalProfile := w.RunnerProfileId
 	originalOrg := w.OrganizationId
-	s.Executor = func(owner string, pinned *v1.Workflow) engine.Executor {
-		if pinned.RunnerProfileId != originalProfile || owner != "owner" {
-			t.Errorf("changed execution identity")
-		}
-		return manager(`{"done":true,"output":"ready","memory":"machine revision"}`)
-	}
 	edit := &v1.SaveMemoryRequest{WorkflowId: w.WorkflowId, Markdown: "important fact"}
 	if _, err := c.SaveMemory(ctx, request(edit)); err != nil {
 		t.Fatal(err)
@@ -205,12 +232,13 @@ func TestDurableDispatchAndOwnerIsolation(t *testing.T) {
 	if _, err := c.GetRun(ctx, other); connect.CodeOf(err) != connect.CodeNotFound {
 		t.Fatalf("read another owner's run: %v", err)
 	}
-	lost, err := s.claim(ctx)
-	if err != nil || lost.state.Run.Memory != "important fact" {
-		t.Fatalf("claim: %v", err)
+	var state []byte
+	if err := s.DB.Pool.QueryRow(ctx, "UPDATE runs SET lease_id=$1, lease_until=now()+interval '1 minute' WHERE run_id=$2 RETURNING state", id(t), runID).Scan(&state); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := s.claim(ctx); !errors.Is(err, pgx.ErrNoRows) {
-		t.Fatalf("duplicate lease: %v", err)
+	var pinned execution
+	if err := json.Unmarshal(state, &pinned); err != nil || pinned.Run.Memory != "important fact" || pinned.RunnerProfileID != originalProfile || pinned.OrganizationID != originalOrg {
+		t.Fatalf("execution settings changed: %v", err)
 	}
 	if _, err := c.Intervene(ctx, request(&v1.InterveneRequest{RunId: runID, Action: v1.Action_ACTION_CANCEL})); connect.CodeOf(err) != connect.CodeAborted {
 		t.Fatalf("cancelled leased run: %v", err)
@@ -226,19 +254,13 @@ func TestDurableDispatchAndOwnerIsolation(t *testing.T) {
 	if _, err := c.SaveMemory(ctx, request(edit)); err != nil {
 		t.Fatal(err)
 	}
-	replacement := &legacyWorker{Service: s.Service, Executor: s.Executor}
-	if err := replacement.advance(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.commitTurn(ctx, lost); !errors.Is(err, errLeaseLost) {
-		t.Fatalf("old worker committed: %v", err)
-	}
+	setRunState(t, s, runID, engine.StatusSucceeded)
 	res, err := c.GetRun(ctx, request(&v1.GetRunRequest{RunId: runID}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	run := res.Msg.Run
-	if run.OrganizationId != originalOrg || run.Status != v1.Status_STATUS_SUCCEEDED || run.OutputJson != `"ready"` || run.Steps[0].Attempts[0].AttemptId != lost.state.Run.Steps[0].Attempts[0].ID || run.Steps[0].Attempts[0].DeviceId != "device" {
+	if run.OrganizationId != originalOrg || run.Status != v1.Status_STATUS_SUCCEEDED || run.OutputJson != `"ready"` || run.Steps[0].Attempts[0].AttemptId != result.Msg.Run.Steps[0].Attempts[0].AttemptId || run.Steps[0].Attempts[0].DeviceId != "device" {
 		t.Fatalf("bad recovery: %v", run)
 	}
 	memories := func(query string) []*v1.Memory {
@@ -265,27 +287,19 @@ func TestDurableDispatchAndOwnerIsolation(t *testing.T) {
 	}
 }
 
-func TestScheduleAndIntervention(t *testing.T) {
+func TestApprovalIntervention(t *testing.T) {
 	ctx := t.Context()
-	s := &legacyWorker{Service: &Service{DB: database(t)}, Executor: func(string, *v1.Workflow) engine.Executor {
-		return manager(`{"steps":[{"kind":"approval","name":"Deploy","payload":{"prompt":"Proceed?"}}]}`)
-	}}
-	c := client(t, s.Service)
+	s := &Service{DB: database(t)}
+	c := client(t, s)
 	w := create(t, c)
-	if _, err := s.DB.Pool.Exec(ctx, "UPDATE workflows SET next_trigger=now()-interval '5 hours'"); err != nil {
+	started, err := c.StartRun(ctx, request(&v1.StartRunRequest{WorkflowId: w.WorkflowId, RequestId: id(t)}))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.trigger(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.trigger(ctx); !errors.Is(err, pgx.ErrNoRows) {
-		t.Fatalf("unexpected second trigger: %v", err)
-	}
-	if err := s.advance(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.claim(ctx); !errors.Is(err, pgx.ErrNoRows) {
-		t.Fatalf("worker claimed approval: %v", err)
+	setRunState(t, s, started.Msg.Run.RunId, engine.StatusWaiting)
+	var due bool
+	if err := s.DB.Pool.QueryRow(ctx, "SELECT due_at IS NOT NULL FROM runs").Scan(&due); err != nil || due {
+		t.Fatalf("approval was runnable: %v", err)
 	}
 	list, err := c.ListRuns(ctx, request(&v1.ListRunsRequest{WorkflowId: w.WorkflowId}))
 	if err != nil || len(list.Msg.Runs) != 1 {
@@ -304,12 +318,9 @@ func TestScheduleAndIntervention(t *testing.T) {
 	}
 }
 
-func TestPaginationAndMemoryPublication(t *testing.T) {
+func TestPagination(t *testing.T) {
 	ctx := t.Context()
-	s := &legacyWorker{Service: &Service{DB: database(t)}, Executor: func(string, *v1.Workflow) engine.Executor {
-		return manager(`{"done":true,"output":null,"memory":"Published after success."}`)
-	}}
-	c := client(t, s.Service)
+	c := client(t, &Service{DB: database(t)})
 	first := create(t, c)
 	var oldest string
 	for i := 0; i <= pageSize; i++ {
@@ -351,14 +362,5 @@ func TestPaginationAndMemoryPublication(t *testing.T) {
 	ms, err = c.ListMemory(ctx, request(&v1.ListMemoryRequest{WorkflowId: first.WorkflowId, Query: "Searchable", PageToken: ms.Msg.NextPageToken}))
 	if err != nil || len(ms.Msg.Memories) != 1 || ms.Msg.Memories[0].Revision != 1 || ms.Msg.NextPageToken != "" {
 		t.Fatalf("last memory page: %v", err)
-	}
-	for range pageSize + 1 {
-		if err := s.advance(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ms, err = c.ListMemory(ctx, request(&v1.ListMemoryRequest{WorkflowId: first.WorkflowId}))
-	if err != nil || ms.Msg.Memories[0].Markdown != "Published after success." || ms.Msg.Memories[0].Revision != pageSize+2 {
-		t.Fatalf("memory publication: %v", err)
 	}
 }

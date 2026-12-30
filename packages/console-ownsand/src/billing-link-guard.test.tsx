@@ -57,14 +57,16 @@ function unlinkedTransport() {
 test.each([true, false])(
   "shared billing uses Accounts when linked is %s",
   async (linked) => {
-    renderConsole("/studio/ownsand/settings?tab=billing", {
-      mount: { slug: "studio", organizationId: MOCK_IDS.acme },
+    const slug = linked ? "studio" : "018f0000-0000-7000-8000-00000000abcd";
+    const organizationPath = linked ? "/orgs/studio" : `/orgs/~${slug}`;
+    renderConsole(`${organizationPath}/ownsand/settings?tab=billing`, {
+      mount: { organizationPath, organizationId: MOCK_IDS.acme },
       transport: linked ? createMockTransport() : unlinkedTransport().transport,
     });
     const section = within(
       await screen.findByRole("region", { name: "Billing" }, WAIT),
     );
-    expect(await section.findByText("studio", {}, WAIT)).toBeTruthy();
+    expect(await section.findByText(slug, {}, WAIT)).toBeTruthy();
     expect(
       (
         await section.findByRole("link", { name: /Manage billing/ })

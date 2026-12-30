@@ -332,9 +332,7 @@ export type UsageSummaryRow = Message<"delino.accounts.v1.UsageSummaryRow"> & {
   organizationId: string;
 
   /**
-   * Meter of the row. METER_UNSPECIFIED when the stored meter identifier of an
-   * older usage report is not a known meter; such a row still carries the
-   * summed quantity and amount of that stored identifier.
+   * The meter must belong to the service of the row.
    *
    * @generated from field: delino.accounts.v1.Meter meter = 3;
    */
@@ -1265,11 +1263,9 @@ export const UsageService: GenService<{
     output: typeof UnlinkOrganizationResponseSchema;
   },
   /**
-   * List the billing accounts in which a user is owner or admin. New
-   * traversals sort by ascending create_time, then by ascending
-   * billing_account_id. Older ID-only tokens continue in ascending
-   * billing_account_id order. Restart from the first page after a rollback
-   * to a release that ignores the creation time in a token.
+   * List the billing accounts in which the user is an owner or admin by
+   * create_time and then billing_account_id, both ascending. A token
+   * without a creation time fails with `invalid_argument`.
    *
    * @generated from rpc delino.accounts.v1.UsageService.ListManageableBillingAccounts
    */
@@ -1326,8 +1322,11 @@ export const BillingUsageService: GenService<{
     output: typeof ListLinkedOrganizationsResponseSchema;
   },
   /**
-   * Summarize the usage that was charged to the billing account in one UTC
-   * calendar month, by service, organization and meter.
+   * Summarize the usage that the billing account paid for in one UTC
+   * calendar month, by service, organization and meter. A page token
+   * must identify a known service, a printable ASCII organization ID
+   * of 1 to 128 bytes and a meter of that service. Invalid tokens fail
+   * with `invalid_argument`. Invalid stored rows fail with `internal`.
    *
    * @generated from rpc delino.accounts.v1.BillingUsageService.ListUsageSummary
    */

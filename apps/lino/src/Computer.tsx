@@ -162,7 +162,7 @@ export function Computer({
     runnerOrganizationId,
     error,
   } = setup.state;
-  const [uninstall, setUninstall] = useState(false);
+  const [uninstallOpener, setUninstallOpener] = useState<HTMLElement>();
   const [failed, setFailed] = useState(false);
   const [change, setChange] = useState(false);
   useEffect(() => {
@@ -583,7 +583,7 @@ export function Computer({
               variant={ButtonVariant.Danger}
               size={ButtonSize.Small}
               disabled={busy}
-              onClick={() => setUninstall(true)}
+              onClick={(event) => setUninstallOpener(event.currentTarget)}
             >
               {t("setup.uninstall")}
             </Button>
@@ -592,11 +592,12 @@ export function Computer({
         </details>
       </Card>
 
-      {uninstall && (
+      {uninstallOpener && (
         <Confirm
           title={t("setup.keep")}
           action={t("setup.keepAction")}
-          close={() => setUninstall(false)}
+          opener={uninstallOpener}
+          close={() => setUninstallOpener(undefined)}
           confirm={() => {
             setFailed(false);
             void native.uninstall().catch(() => setFailed(true));

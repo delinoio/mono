@@ -108,21 +108,21 @@ export function sessionPath(organizationId: string, sessionId: string): string {
   return routePath({ id: RouteId.SessionChat, organizationId, sessionId });
 }
 
-export type Mount = { slug: string; organizationId: string };
+export type Mount = { organizationPath: string; organizationId: string };
 
 export function mountedPath(path: string, mount?: Mount) {
   if (!mount) return path;
-  const prefix = `/${mount.slug}/sandcrew`;
+  const prefix = `${mount.organizationPath}/sandcrew`;
   const original = `/orgs/${mount.organizationId}/`;
   if (path.startsWith(original))
     return `${prefix}/${path.slice(original.length)}`;
   if (path.startsWith(`${prefix}/`) || path === prefix) return path;
-  return `/${mount.slug}/`;
+  return `${mount.organizationPath}/`;
 }
 
 export function mountedRoute(path: string, mount?: Mount): Route {
   if (!mount) return parseRoute(path);
-  const prefix = `/${mount.slug}/sandcrew`;
+  const prefix = `${mount.organizationPath}/sandcrew`;
   if (path === prefix || path === `${prefix}/`)
     return { id: RouteId.SessionList, organizationId: mount.organizationId };
   if (!path.startsWith(`${prefix}/`)) return { id: RouteId.NotFound };
@@ -183,7 +183,7 @@ export function RouterProvider({
   const navigate = useCallback(
     (path: string, options: { replace?: boolean; scroll?: boolean } = {}) => {
       const url = new URL(mountedPath(path, mount), window.location.origin);
-      if (mount && url.pathname === `/${mount.slug}/`) {
+      if (mount && url.pathname === `${mount.organizationPath}/`) {
         window.location.replace(url.pathname);
         return;
       }

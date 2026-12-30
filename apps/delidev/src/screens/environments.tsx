@@ -751,8 +751,8 @@ export function EnvironmentsWorkspace({
                         <span className="list-sub">
                           {osNames[d.hostOs] ?? t("enum.unknown")}
                           {d.agentVersion ? ` · v${d.agentVersion}` : ""} ·{" "}
-                          {d.allocation?.vcpuCount ?? 0}/
-                          {d.limits?.vcpuCount ?? 0} vCPU
+                          {d.allocation?.vcpuTotalCount ?? 0n}/
+                          {d.effectiveVcpuLimitCount} vCPU
                         </span>
                       </div>
                       <div className="list-end">

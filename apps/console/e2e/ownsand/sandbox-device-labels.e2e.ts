@@ -15,7 +15,7 @@ describe("sandbox device selectors", () => {
       sessionStorage.setItem("ownsand-e2e-device-labels", "true");
       return true;
     });
-    await app.open("/acme/ownsand/sandboxes");
+    await app.open("/orgs/acme/ownsand/sandboxes");
     await expect(screen.getByRole("cell", "build-box-1").first()).toBeVisible();
 
     const filter = screen.getByRole("combobox", "Device");

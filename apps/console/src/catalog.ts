@@ -61,6 +61,14 @@ export function access(member: OrganizationMember, product: Product) {
 const UUID_TEXT =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// A team can choose a UUID as its slug. Keep bare UUIDs unambiguous for
+// links from clients that know only the organization ID.
+export function organizationPath(slug: string) {
+  return (
+    "/orgs/" + (UUID_TEXT.test(slug) ? "~" : "") + encodeURIComponent(slug)
+  );
+}
+
 // Organization IDs are UUIDs, which the API accepts in either letter case
 // (`go/uuidv7`) and returns in lowercase. A link can carry the other case, so
 // compare two UUID texts without regard to case and anything else exactly.
@@ -93,6 +101,8 @@ export function productTarget(org: Organization | undefined, parts: string[]) {
   )
     return;
   return (
-    "/" + [org.slug, entry.path, ...resource].map(encodeURIComponent).join("/")
+    organizationPath(org.slug) +
+    "/" +
+    [entry.path, ...resource].map(encodeURIComponent).join("/")
   );
 }

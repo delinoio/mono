@@ -87,7 +87,7 @@ func TestSnapshotMemoryRequestsUseScaledDeadline(t *testing.T) {
 			t.Errorf("loadSnapshot() = %v; want success", err)
 		}
 		started := time.Now()
-		if err := v.captureSnapshot(t.Context(), dir); !errors.Is(err, context.DeadlineExceeded) {
+		if err := v.captureSnapshot(t.Context(), dir, true); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("captureSnapshot() = %v; want deadline exceeded", err)
 		}
 		if elapsed := time.Since(started); elapsed != scaledTimeout {

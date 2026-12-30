@@ -139,8 +139,6 @@ const (
 	WorkloadKind_WORKLOAD_KIND_UNSPECIFIED WorkloadKind = 0
 	// One queued GitHub Actions job.
 	WorkloadKind_WORKLOAD_KIND_GITHUB_JOB WorkloadKind = 1
-	// Historical requests and runners only. New profiles reject this value.
-	WorkloadKind_WORKLOAD_KIND_AGENT_SESSION WorkloadKind = 2
 	// One dev session that a SandRun user asks for.
 	WorkloadKind_WORKLOAD_KIND_DEV_SESSION WorkloadKind = 3
 )
@@ -150,14 +148,12 @@ var (
 	WorkloadKind_name = map[int32]string{
 		0: "WORKLOAD_KIND_UNSPECIFIED",
 		1: "WORKLOAD_KIND_GITHUB_JOB",
-		2: "WORKLOAD_KIND_AGENT_SESSION",
 		3: "WORKLOAD_KIND_DEV_SESSION",
 	}
 	WorkloadKind_value = map[string]int32{
-		"WORKLOAD_KIND_UNSPECIFIED":   0,
-		"WORKLOAD_KIND_GITHUB_JOB":    1,
-		"WORKLOAD_KIND_AGENT_SESSION": 2,
-		"WORKLOAD_KIND_DEV_SESSION":   3,
+		"WORKLOAD_KIND_UNSPECIFIED": 0,
+		"WORKLOAD_KIND_GITHUB_JOB":  1,
+		"WORKLOAD_KIND_DEV_SESSION": 3,
 	}
 )
 
@@ -186,62 +182,6 @@ func (x WorkloadKind) Number() protoreflect.EnumNumber {
 // Deprecated: Use WorkloadKind.Descriptor instead.
 func (WorkloadKind) EnumDescriptor() ([]byte, []int) {
 	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{2}
-}
-
-// Retained for the retired AgentIntegrationService wire format.
-type AgentVendor int32
-
-const (
-	AgentVendor_AGENT_VENDOR_UNSPECIFIED  AgentVendor = 0
-	AgentVendor_AGENT_VENDOR_CLAUDE_CODE  AgentVendor = 1
-	AgentVendor_AGENT_VENDOR_CURSOR       AgentVendor = 2
-	AgentVendor_AGENT_VENDOR_OPENAI_CODEX AgentVendor = 3
-	AgentVendor_AGENT_VENDOR_DEVIN        AgentVendor = 4
-)
-
-// Enum value maps for AgentVendor.
-var (
-	AgentVendor_name = map[int32]string{
-		0: "AGENT_VENDOR_UNSPECIFIED",
-		1: "AGENT_VENDOR_CLAUDE_CODE",
-		2: "AGENT_VENDOR_CURSOR",
-		3: "AGENT_VENDOR_OPENAI_CODEX",
-		4: "AGENT_VENDOR_DEVIN",
-	}
-	AgentVendor_value = map[string]int32{
-		"AGENT_VENDOR_UNSPECIFIED":  0,
-		"AGENT_VENDOR_CLAUDE_CODE":  1,
-		"AGENT_VENDOR_CURSOR":       2,
-		"AGENT_VENDOR_OPENAI_CODEX": 3,
-		"AGENT_VENDOR_DEVIN":        4,
-	}
-)
-
-func (x AgentVendor) Enum() *AgentVendor {
-	p := new(AgentVendor)
-	*p = x
-	return p
-}
-
-func (x AgentVendor) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (AgentVendor) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_sandrun_v1_common_proto_enumTypes[3].Descriptor()
-}
-
-func (AgentVendor) Type() protoreflect.EnumType {
-	return &file_delino_sandrun_v1_common_proto_enumTypes[3]
-}
-
-func (x AgentVendor) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use AgentVendor.Descriptor instead.
-func (AgentVendor) EnumDescriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{3}
 }
 
 // Operating system of a runner guest.
@@ -281,11 +221,11 @@ func (x GuestOs) String() string {
 }
 
 func (GuestOs) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_sandrun_v1_common_proto_enumTypes[4].Descriptor()
+	return file_delino_sandrun_v1_common_proto_enumTypes[3].Descriptor()
 }
 
 func (GuestOs) Type() protoreflect.EnumType {
-	return &file_delino_sandrun_v1_common_proto_enumTypes[4]
+	return &file_delino_sandrun_v1_common_proto_enumTypes[3]
 }
 
 func (x GuestOs) Number() protoreflect.EnumNumber {
@@ -294,7 +234,7 @@ func (x GuestOs) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use GuestOs.Descriptor instead.
 func (GuestOs) EnumDescriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{4}
+	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{3}
 }
 
 // Queue priority of a runner profile.
@@ -334,11 +274,11 @@ func (x Priority) String() string {
 }
 
 func (Priority) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_sandrun_v1_common_proto_enumTypes[5].Descriptor()
+	return file_delino_sandrun_v1_common_proto_enumTypes[4].Descriptor()
 }
 
 func (Priority) Type() protoreflect.EnumType {
-	return &file_delino_sandrun_v1_common_proto_enumTypes[5]
+	return &file_delino_sandrun_v1_common_proto_enumTypes[4]
 }
 
 func (x Priority) Number() protoreflect.EnumNumber {
@@ -347,7 +287,7 @@ func (x Priority) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Priority.Descriptor instead.
 func (Priority) EnumDescriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{5}
+	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{4}
 }
 
 // Network mode of a runner. Every runner program needs outbound access, so
@@ -382,11 +322,11 @@ func (x NetworkMode) String() string {
 }
 
 func (NetworkMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_sandrun_v1_common_proto_enumTypes[6].Descriptor()
+	return file_delino_sandrun_v1_common_proto_enumTypes[5].Descriptor()
 }
 
 func (NetworkMode) Type() protoreflect.EnumType {
-	return &file_delino_sandrun_v1_common_proto_enumTypes[6]
+	return &file_delino_sandrun_v1_common_proto_enumTypes[5]
 }
 
 func (x NetworkMode) Number() protoreflect.EnumNumber {
@@ -395,7 +335,7 @@ func (x NetworkMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use NetworkMode.Descriptor instead.
 func (NetworkMode) EnumDescriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{6}
+	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{5}
 }
 
 // State of a request. ENDED, CANCELED, EXPIRED and FAILED are terminal.
@@ -404,7 +344,7 @@ type RequestState int32
 const (
 	RequestState_REQUEST_STATE_UNSPECIFIED RequestState = 0
 	RequestState_REQUEST_STATE_QUEUED      RequestState = 1
-	// A runner was assigned to an agent session or dev session request and is
+	// A runner was assigned to a dev session request and is
 	// not yet BUSY. GITHUB_JOB requests go from QUEUED to RUNNING directly.
 	RequestState_REQUEST_STATE_STARTING RequestState = 2
 	RequestState_REQUEST_STATE_RUNNING  RequestState = 3
@@ -470,11 +410,11 @@ func (x RequestState) String() string {
 }
 
 func (RequestState) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_sandrun_v1_common_proto_enumTypes[7].Descriptor()
+	return file_delino_sandrun_v1_common_proto_enumTypes[6].Descriptor()
 }
 
 func (RequestState) Type() protoreflect.EnumType {
-	return &file_delino_sandrun_v1_common_proto_enumTypes[7]
+	return &file_delino_sandrun_v1_common_proto_enumTypes[6]
 }
 
 func (x RequestState) Number() protoreflect.EnumNumber {
@@ -483,7 +423,7 @@ func (x RequestState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RequestState.Descriptor instead.
 func (RequestState) EnumDescriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{7}
+	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{6}
 }
 
 // Why a request ended.
@@ -555,11 +495,11 @@ func (x RequestEndReason) String() string {
 }
 
 func (RequestEndReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_sandrun_v1_common_proto_enumTypes[8].Descriptor()
+	return file_delino_sandrun_v1_common_proto_enumTypes[7].Descriptor()
 }
 
 func (RequestEndReason) Type() protoreflect.EnumType {
-	return &file_delino_sandrun_v1_common_proto_enumTypes[8]
+	return &file_delino_sandrun_v1_common_proto_enumTypes[7]
 }
 
 func (x RequestEndReason) Number() protoreflect.EnumNumber {
@@ -568,7 +508,7 @@ func (x RequestEndReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RequestEndReason.Descriptor instead.
 func (RequestEndReason) EnumDescriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{8}
+	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{7}
 }
 
 // State of a runner. DELETED and FAILED are terminal.
@@ -623,11 +563,11 @@ func (x RunnerState) String() string {
 }
 
 func (RunnerState) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_sandrun_v1_common_proto_enumTypes[9].Descriptor()
+	return file_delino_sandrun_v1_common_proto_enumTypes[8].Descriptor()
 }
 
 func (RunnerState) Type() protoreflect.EnumType {
-	return &file_delino_sandrun_v1_common_proto_enumTypes[9]
+	return &file_delino_sandrun_v1_common_proto_enumTypes[8]
 }
 
 func (x RunnerState) Number() protoreflect.EnumNumber {
@@ -636,7 +576,7 @@ func (x RunnerState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RunnerState.Descriptor instead.
 func (RunnerState) EnumDescriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{9}
+	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{8}
 }
 
 // Why a runner ended.
@@ -688,11 +628,11 @@ func (x RunnerEndReason) String() string {
 }
 
 func (RunnerEndReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_sandrun_v1_common_proto_enumTypes[10].Descriptor()
+	return file_delino_sandrun_v1_common_proto_enumTypes[9].Descriptor()
 }
 
 func (RunnerEndReason) Type() protoreflect.EnumType {
-	return &file_delino_sandrun_v1_common_proto_enumTypes[10]
+	return &file_delino_sandrun_v1_common_proto_enumTypes[9]
 }
 
 func (x RunnerEndReason) Number() protoreflect.EnumNumber {
@@ -701,7 +641,7 @@ func (x RunnerEndReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RunnerEndReason.Descriptor instead.
 func (RunnerEndReason) EnumDescriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{10}
+	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{9}
 }
 
 // State of the OwnSand link of an organization.
@@ -739,11 +679,11 @@ func (x OwnSandLinkState) String() string {
 }
 
 func (OwnSandLinkState) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_sandrun_v1_common_proto_enumTypes[11].Descriptor()
+	return file_delino_sandrun_v1_common_proto_enumTypes[10].Descriptor()
 }
 
 func (OwnSandLinkState) Type() protoreflect.EnumType {
-	return &file_delino_sandrun_v1_common_proto_enumTypes[11]
+	return &file_delino_sandrun_v1_common_proto_enumTypes[10]
 }
 
 func (x OwnSandLinkState) Number() protoreflect.EnumNumber {
@@ -752,7 +692,7 @@ func (x OwnSandLinkState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use OwnSandLinkState.Descriptor instead.
 func (OwnSandLinkState) EnumDescriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{11}
+	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{10}
 }
 
 // State of a linked GitHub installation.
@@ -792,11 +732,11 @@ func (x GitHubInstallationState) String() string {
 }
 
 func (GitHubInstallationState) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_sandrun_v1_common_proto_enumTypes[12].Descriptor()
+	return file_delino_sandrun_v1_common_proto_enumTypes[11].Descriptor()
 }
 
 func (GitHubInstallationState) Type() protoreflect.EnumType {
-	return &file_delino_sandrun_v1_common_proto_enumTypes[12]
+	return &file_delino_sandrun_v1_common_proto_enumTypes[11]
 }
 
 func (x GitHubInstallationState) Number() protoreflect.EnumNumber {
@@ -805,7 +745,7 @@ func (x GitHubInstallationState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use GitHubInstallationState.Descriptor instead.
 func (GitHubInstallationState) EnumDescriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{12}
+	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{11}
 }
 
 // State of a personal API key.
@@ -845,11 +785,11 @@ func (x ApiKeyState) String() string {
 }
 
 func (ApiKeyState) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_sandrun_v1_common_proto_enumTypes[13].Descriptor()
+	return file_delino_sandrun_v1_common_proto_enumTypes[12].Descriptor()
 }
 
 func (ApiKeyState) Type() protoreflect.EnumType {
-	return &file_delino_sandrun_v1_common_proto_enumTypes[13]
+	return &file_delino_sandrun_v1_common_proto_enumTypes[12]
 }
 
 func (x ApiKeyState) Number() protoreflect.EnumNumber {
@@ -858,7 +798,7 @@ func (x ApiKeyState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ApiKeyState.Descriptor instead.
 func (ApiKeyState) EnumDescriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{13}
+	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{12}
 }
 
 // Why a dev session command could not start. The values copy the OwnSand
@@ -910,11 +850,11 @@ func (x ExecFailureReason) String() string {
 }
 
 func (ExecFailureReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_sandrun_v1_common_proto_enumTypes[14].Descriptor()
+	return file_delino_sandrun_v1_common_proto_enumTypes[13].Descriptor()
 }
 
 func (ExecFailureReason) Type() protoreflect.EnumType {
-	return &file_delino_sandrun_v1_common_proto_enumTypes[14]
+	return &file_delino_sandrun_v1_common_proto_enumTypes[13]
 }
 
 func (x ExecFailureReason) Number() protoreflect.EnumNumber {
@@ -923,7 +863,7 @@ func (x ExecFailureReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ExecFailureReason.Descriptor instead.
 func (ExecFailureReason) EnumDescriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{14}
+	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{13}
 }
 
 // Connection state of an OwnSand device, for the capacity view and for the
@@ -961,11 +901,11 @@ func (x DeviceState) String() string {
 }
 
 func (DeviceState) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_sandrun_v1_common_proto_enumTypes[15].Descriptor()
+	return file_delino_sandrun_v1_common_proto_enumTypes[14].Descriptor()
 }
 
 func (DeviceState) Type() protoreflect.EnumType {
-	return &file_delino_sandrun_v1_common_proto_enumTypes[15]
+	return &file_delino_sandrun_v1_common_proto_enumTypes[14]
 }
 
 func (x DeviceState) Number() protoreflect.EnumNumber {
@@ -974,7 +914,7 @@ func (x DeviceState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DeviceState.Descriptor instead.
 func (DeviceState) EnumDescriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{15}
+	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{14}
 }
 
 // Resources of a runner. All values are greater than zero.
@@ -1061,18 +1001,11 @@ const file_delino_sandrun_v1_common_proto_rawDesc = "" +
 	"\x18INVITATION_STATE_PENDING\x10\x01\x12\x1d\n" +
 	"\x19INVITATION_STATE_ACCEPTED\x10\x02\x12\x1c\n" +
 	"\x18INVITATION_STATE_REVOKED\x10\x03\x12\x1c\n" +
-	"\x18INVITATION_STATE_EXPIRED\x10\x04*\x8b\x01\n" +
+	"\x18INVITATION_STATE_EXPIRED\x10\x04*\x8d\x01\n" +
 	"\fWorkloadKind\x12\x1d\n" +
 	"\x19WORKLOAD_KIND_UNSPECIFIED\x10\x00\x12\x1c\n" +
-	"\x18WORKLOAD_KIND_GITHUB_JOB\x10\x01\x12\x1f\n" +
-	"\x1bWORKLOAD_KIND_AGENT_SESSION\x10\x02\x12\x1d\n" +
-	"\x19WORKLOAD_KIND_DEV_SESSION\x10\x03*\x99\x01\n" +
-	"\vAgentVendor\x12\x1c\n" +
-	"\x18AGENT_VENDOR_UNSPECIFIED\x10\x00\x12\x1c\n" +
-	"\x18AGENT_VENDOR_CLAUDE_CODE\x10\x01\x12\x17\n" +
-	"\x13AGENT_VENDOR_CURSOR\x10\x02\x12\x1d\n" +
-	"\x19AGENT_VENDOR_OPENAI_CODEX\x10\x03\x12\x16\n" +
-	"\x12AGENT_VENDOR_DEVIN\x10\x04*a\n" +
+	"\x18WORKLOAD_KIND_GITHUB_JOB\x10\x01\x12\x1d\n" +
+	"\x19WORKLOAD_KIND_DEV_SESSION\x10\x03\"\x04\b\x02\x10\x02*\x1bWORKLOAD_KIND_AGENT_SESSION*a\n" +
 	"\aGuestOs\x12\x18\n" +
 	"\x14GUEST_OS_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eGUEST_OS_LINUX\x10\x01\x12\x12\n" +
@@ -1173,26 +1106,25 @@ func file_delino_sandrun_v1_common_proto_rawDescGZIP() []byte {
 	return file_delino_sandrun_v1_common_proto_rawDescData
 }
 
-var file_delino_sandrun_v1_common_proto_enumTypes = make([]protoimpl.EnumInfo, 16)
+var file_delino_sandrun_v1_common_proto_enumTypes = make([]protoimpl.EnumInfo, 15)
 var file_delino_sandrun_v1_common_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_delino_sandrun_v1_common_proto_goTypes = []any{
 	(Role)(0),                    // 0: delino.sandrun.v1.Role
 	(InvitationState)(0),         // 1: delino.sandrun.v1.InvitationState
 	(WorkloadKind)(0),            // 2: delino.sandrun.v1.WorkloadKind
-	(AgentVendor)(0),             // 3: delino.sandrun.v1.AgentVendor
-	(GuestOs)(0),                 // 4: delino.sandrun.v1.GuestOs
-	(Priority)(0),                // 5: delino.sandrun.v1.Priority
-	(NetworkMode)(0),             // 6: delino.sandrun.v1.NetworkMode
-	(RequestState)(0),            // 7: delino.sandrun.v1.RequestState
-	(RequestEndReason)(0),        // 8: delino.sandrun.v1.RequestEndReason
-	(RunnerState)(0),             // 9: delino.sandrun.v1.RunnerState
-	(RunnerEndReason)(0),         // 10: delino.sandrun.v1.RunnerEndReason
-	(OwnSandLinkState)(0),        // 11: delino.sandrun.v1.OwnSandLinkState
-	(GitHubInstallationState)(0), // 12: delino.sandrun.v1.GitHubInstallationState
-	(ApiKeyState)(0),             // 13: delino.sandrun.v1.ApiKeyState
-	(ExecFailureReason)(0),       // 14: delino.sandrun.v1.ExecFailureReason
-	(DeviceState)(0),             // 15: delino.sandrun.v1.DeviceState
-	(*Resources)(nil),            // 16: delino.sandrun.v1.Resources
+	(GuestOs)(0),                 // 3: delino.sandrun.v1.GuestOs
+	(Priority)(0),                // 4: delino.sandrun.v1.Priority
+	(NetworkMode)(0),             // 5: delino.sandrun.v1.NetworkMode
+	(RequestState)(0),            // 6: delino.sandrun.v1.RequestState
+	(RequestEndReason)(0),        // 7: delino.sandrun.v1.RequestEndReason
+	(RunnerState)(0),             // 8: delino.sandrun.v1.RunnerState
+	(RunnerEndReason)(0),         // 9: delino.sandrun.v1.RunnerEndReason
+	(OwnSandLinkState)(0),        // 10: delino.sandrun.v1.OwnSandLinkState
+	(GitHubInstallationState)(0), // 11: delino.sandrun.v1.GitHubInstallationState
+	(ApiKeyState)(0),             // 12: delino.sandrun.v1.ApiKeyState
+	(ExecFailureReason)(0),       // 13: delino.sandrun.v1.ExecFailureReason
+	(DeviceState)(0),             // 14: delino.sandrun.v1.DeviceState
+	(*Resources)(nil),            // 15: delino.sandrun.v1.Resources
 }
 var file_delino_sandrun_v1_common_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -1212,7 +1144,7 @@ func file_delino_sandrun_v1_common_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_sandrun_v1_common_proto_rawDesc), len(file_delino_sandrun_v1_common_proto_rawDesc)),
-			NumEnums:      16,
+			NumEnums:      15,
 			NumMessages:   1,
 			NumExtensions: 0,
 			NumServices:   0,

@@ -27,7 +27,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { suiteLink } from "./config.ts";
 import { useI18n } from "./i18n.ts";
 import { MemoryPanel } from "./Memory.tsx";
 import { Runs } from "./Runs.tsx";
@@ -41,6 +40,9 @@ import {
 } from "./ui.tsx";
 
 const methods = WorkflowService.method;
+// SaveWorkflow measures these workflow fields in UTF-8 bytes.
+const sourceByteLimit = 128 * 1024;
+const constraintsByteLimit = 16 * 1024;
 // SaveWorkflow limits a name and an event name to 200 UTF-8 bytes, not
 // characters.
 const nameByteLimit = 200;
@@ -75,9 +77,7 @@ enum View {
   Memory = "memory",
 }
 
-export function Workflows({
-  organizationId,
-}: { organizationId?: string } = {}) {
+export function Workflows({ organizationId }: { organizationId: string }) {
   const { t } = useI18n();
   const compact = useCompactViewport();
   const nav = useAppShellNav();
@@ -329,7 +329,7 @@ function Editor({
   visible = true,
 }: {
   initial?: Workflow;
-  organizationId?: string;
+  organizationId: string;
   visible?: boolean;
   saved(workflow: Workflow): void;
   drafting?(): void;
@@ -359,6 +359,11 @@ function Editor({
     setAlternative(undefined);
   }, []);
   const goal = draft.mode === Mode.GOAL;
+  const sourceTooLong =
+    new TextEncoder().encode(draft.source).length > sourceByteLimit;
+  const constraintsTooLong =
+    goal &&
+    new TextEncoder().encode(draft.constraints).length > constraintsByteLimit;
   const nameTooLong =
     new TextEncoder().encode(draft.name).length > nameByteLimit;
   // The required attribute accepts a blank name, but SaveWorkflow does not.
@@ -383,9 +388,8 @@ function Editor({
   // would save. When every page of the list has loaded and the draft's profile
   // is absent, the profile is gone. Until then, and after a failed read, the
   // absence is unproven and the ID stays selectable.
-  const profiles = useContextOptions(draft.organizationId);
+  const profiles = useProfiles(organizationId);
   const profileUnavailable = Boolean(
-    draft.organizationId &&
     draft.runnerProfileId &&
     profiles.list.isSuccess &&
     !profiles.list.hasNextPage &&
@@ -396,6 +400,8 @@ function Editor({
   // so the editor flags it before Save presents the workflow as runnable.
   const entryMissing = !goal && !typescriptEntry.test(draft.source);
   const entryMissingId = useId();
+  const sourceTooLongId = useId();
+  const constraintsTooLongId = useId();
   // Save stays disabled without a profile, so the form says why.
   const profileMissing = !draft.runnerProfileId || profileUnavailable;
   const nameField = useRef<HTMLDivElement>(null);
@@ -479,7 +485,14 @@ function Editor({
       className="stack"
       onSubmit={(event) => {
         event.preventDefault();
-        if (save.isPending || conflicted || profileMissing || entryMissing)
+        if (
+          save.isPending ||
+          conflicted ||
+          profileMissing ||
+          entryMissing ||
+          sourceTooLong ||
+          constraintsTooLong
+        )
           return;
         if (nameTooLong || nameBlank) {
           // An error from an earlier attempt does not describe this draft.
@@ -542,12 +555,23 @@ function Editor({
               spellCheck={goal}
               className={goal ? "" : "code"}
               required
-              aria-invalid={entryMissing ? true : undefined}
-              aria-describedby={entryMissing ? entryMissingId : undefined}
+              aria-invalid={sourceTooLong || entryMissing ? true : undefined}
+              aria-describedby={
+                sourceTooLong
+                  ? sourceTooLongId
+                  : entryMissing
+                    ? entryMissingId
+                    : undefined
+              }
               value={draft.source}
               onChange={(e) => update({ source: e.target.value })}
             />
           </label>
+          {sourceTooLong ? (
+            <small id={sourceTooLongId} className="field-error" role="status">
+              {t("sourceTooLong")}
+            </small>
+          ) : null}
           {entryMissing && draft.source.trim() && (
             <small id={entryMissingId} className="field-error" role="status">
               {t("entryMissing")}
@@ -556,14 +580,29 @@ function Editor({
         </div>
         {goal ? (
           <>
-            <label>
-              {t("constraints")}
-              <textarea
-                rows={3}
-                value={draft.constraints}
-                onChange={(e) => update({ constraints: e.target.value })}
-              />
-            </label>
+            <div className="stack compact">
+              <label>
+                {t("constraints")}
+                <textarea
+                  rows={3}
+                  aria-invalid={constraintsTooLong ? true : undefined}
+                  aria-describedby={
+                    constraintsTooLong ? constraintsTooLongId : undefined
+                  }
+                  value={draft.constraints}
+                  onChange={(e) => update({ constraints: e.target.value })}
+                />
+              </label>
+              {constraintsTooLong ? (
+                <small
+                  id={constraintsTooLongId}
+                  className="field-error"
+                  role="status"
+                >
+                  {t("constraintsTooLong")}
+                </small>
+              ) : null}
+            </div>
             <label className="check">
               <input
                 type="checkbox"
@@ -589,16 +628,8 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
         <hr />
         <h2>{t("runtime")}</h2>
         <div className="columns">
-          {!organizationId && (
-            <ContextPicker
-              value={draft.organizationId}
-              onChange={(organizationId) =>
-                update({ organizationId, runnerProfileId: "" })
-              }
-            />
-          )}
-          <ContextPicker
-            organizationId={draft.organizationId}
+          <ProfilePicker
+            profiles={profiles}
             value={draft.runnerProfileId}
             unavailable={profileUnavailable}
             unavailableId={profileUnavailableId}
@@ -617,11 +648,19 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
         </div>
         <small>
           {t("profileHint")}{" "}
-          <a href={suiteLink("sandrun")} target="_blank" rel="noreferrer">
+          <a
+            href={"/orgs/" + encodeURIComponent(organizationId) + "/sandrun"}
+            target="_blank"
+            rel="noreferrer"
+          >
             SandRun ↗
           </a>{" "}
           ·{" "}
-          <a href={suiteLink("sandcrew")} target="_blank" rel="noreferrer">
+          <a
+            href={"/orgs/" + encodeURIComponent(organizationId) + "/sandcrew"}
+            target="_blank"
+            rel="noreferrer"
+          >
             SandCrew ↗
           </a>
         </small>
@@ -684,7 +723,12 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
           <Button
             type="submit"
             disabled={
-              save.isPending || profileMissing || conflicted || entryMissing
+              save.isPending ||
+              profileMissing ||
+              conflicted ||
+              entryMissing ||
+              sourceTooLong ||
+              constraintsTooLong
             }
             aria-describedby={
               profileUnavailable
@@ -736,58 +780,45 @@ function reveal(target: HTMLElement | null, content: HTMLElement | null) {
   content?.scrollIntoView({ block: "nearest" });
 }
 
-// Lists the organizations, or the runner profiles of one organization.
-function useContextOptions(organizationId?: string) {
-  const disabled = organizationId === "";
+function useProfiles(organizationId: string) {
   const list = useInfiniteQuery(
     methods.listRunnerProfiles,
     { organizationId, pageToken: "" },
-    {
-      ...pagination,
-      enabled: !disabled,
-    },
+    pagination,
   );
-  const options = disabled
-    ? []
-    : (list.data?.pages.flatMap((page) =>
-        organizationId
-          ? page.profiles.map((p) => [p.runnerProfileId, p.name])
-          : page.organizations.map((o) => [o.organizationId, o.name]),
-      ) ?? []);
-  return { disabled, list, options };
+  const options =
+    list.data?.pages.flatMap((page) =>
+      page.profiles.map((p) => [p.runnerProfileId, p.name]),
+    ) ?? [];
+  return { list, options };
 }
 
-function ContextPicker({
-  organizationId,
+function ProfilePicker({
+  profiles: { list, options },
   value,
-  unavailable = false,
+  unavailable,
   unavailableId,
   onChange,
 }: {
-  organizationId?: string;
+  profiles: ReturnType<typeof useProfiles>;
   value: string;
-  // The value names a profile that the loaded list no longer has.
-  unavailable?: boolean;
-  unavailableId?: string;
+  unavailable: boolean;
+  unavailableId: string;
   onChange(id: string): void;
 }) {
   const { t } = useI18n();
-  const { disabled, list, options } = useContextOptions(organizationId);
   return (
     <div className="stack compact">
       <label>
-        {t(organizationId === undefined ? "organization" : "profile")}
+        {t("profile")}
         <select
-          disabled={disabled}
           value={unavailable ? "" : value}
           required
           aria-invalid={unavailable ? true : undefined}
           aria-describedby={unavailable ? unavailableId : undefined}
           onChange={(e) => onChange(e.target.value)}
         >
-          <option value="">
-            {t(!disabled && list.isLoading ? "loading" : "select")}
-          </option>
+          <option value="">{t(list.isLoading ? "loading" : "select")}</option>
           {value && !unavailable && !options.some(([id]) => id === value) && (
             <option value={value}>{value}</option>
           )}
@@ -803,16 +834,12 @@ function ContextPicker({
           {t("profileUnavailable")}
         </small>
       )}
-      {!disabled && (
-        <>
-          <Problem error={list.error} />
-          <More list={list} />
-          {list.isError && (
-            <button type="button" onClick={() => void list.refetch()}>
-              {t("retry")}
-            </button>
-          )}
-        </>
+      <Problem error={list.error} />
+      <More list={list} />
+      {list.isError && (
+        <button type="button" onClick={() => void list.refetch()}>
+          {t("retry")}
+        </button>
       )}
     </div>
   );

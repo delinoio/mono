@@ -1,31 +1,40 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-package sje_test
+package sje
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sync/atomic"
+	"strings"
 	"testing"
 	"time"
-
-	"github.com/delinoio/mono/servers/sandflow-api/internal/engine"
-	"github.com/delinoio/mono/servers/sandflow-api/internal/sje"
 )
 
-// Run only the trusted fixtures below. Production workflows go through the
-// executor, which starts a disposable SandRun guest for each evaluation.
-type cli struct {
-	bin, path string
-	commands  atomic.Int32
+//go:embed runtime.ts
+var runtime string
+
+type outcome struct {
+	Result any  `json:"result"`
+	More   bool `json:"moreInBatch"`
 }
 
-func newCLI(t *testing.T) *cli {
+type entry struct {
+	Step struct {
+		Ordinal           int
+		Name, Kind, Group string
+		Parent            int
+		Payload           json.RawMessage
+	}
+	Output json.RawMessage
+}
+
+// Run only trusted fixtures. The Rust worker builds production modules and
+// validates the complete journal before dispatch.
+func evaluate(t *testing.T, workflow string, history []outcome) []entry {
 	t.Helper()
 	bin := os.Getenv("SANDFLOW_TEST_SJE")
 	if bin == "" {
@@ -34,94 +43,68 @@ func newCLI(t *testing.T) *cli {
 	if !filepath.IsAbs(bin) {
 		t.Fatal("SANDFLOW_TEST_SJE must be absolute")
 	}
-	return &cli{bin: bin, path: filepath.Join(t.TempDir(), "workflow.ts")}
-}
-
-func (c *cli) run(ctx context.Context, req sje.Request) (sje.Result, error) {
-	source, err := sje.Program(req)
+	data, err := json.Marshal(map[string]any{"input": map[string]string{"path": "\"\n'\u2028"}, "history": history})
 	if err != nil {
-		return sje.Result{}, err
+		t.Fatal(err)
 	}
-	if err = os.WriteFile(c.path, source, 0600); err != nil {
-		return sje.Result{}, err
+	source := "const __sandflowData = " + string(data) + ";\n" + runtime + "\n__sandflowRun(" + workflow + ");\n"
+	path := filepath.Join(t.TempDir(), "workflow.ts")
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	stdout, err := exec.CommandContext(ctx, c.bin, "run", c.path).CombinedOutput()
+	out, err := exec.CommandContext(ctx, bin, "run", path).CombinedOutput()
 	if err != nil {
-		return sje.Result{}, fmt.Errorf("SJE exited: %w: %s", err, stdout)
+		t.Fatalf("SJE exited: %v: %s", err, out)
 	}
-	return sje.Decode(req, stdout)
-}
-
-func (c *cli) Execute(ctx context.Context, req engine.Request) (engine.Response, error) {
-	switch req.Kind {
-	case engine.KindScript:
-		var request sje.Request
-		if err := json.Unmarshal(req.Payload, &request); err != nil {
-			return engine.Response{}, err
+	var entries []entry
+	for line := range strings.Lines(string(out)) {
+		line = strings.TrimSpace(line)
+		if line == "failed" {
+			return nil
 		}
-		result, err := c.run(ctx, request)
-		if err != nil {
-			return engine.Response{}, err
+		raw, ok := strings.CutPrefix(line, "sandflow:")
+		var event entry
+		if !ok || json.Unmarshal([]byte(raw), &event) != nil {
+			t.Fatalf("unexpected journal entry %q", line)
 		}
-		data, err := json.Marshal(result)
-		return engine.Response{Output: data}, err
-	case engine.KindCommand:
-		c.commands.Add(1)
-		return engine.Response{Output: json.RawMessage(`{"stdout":"checked"}`)}, nil
-	default:
-		return engine.Response{}, errors.New("unexpected operation")
+		entries = append(entries, event)
 	}
+	if len(entries) == 0 {
+		t.Fatal("missing journal")
+	}
+	return entries
 }
 
 func TestSJEParallelReplayAcrossRestarts(t *testing.T) {
-	c := newCLI(t)
-	// The second branch starts after the first branch would normally resume
-	// on a cache hit. The SDK must preserve the original invocation order.
-	def := engine.Definition{Mode: engine.ModeTypeScript, Source: `export default async function workflow(){
+	const workflow = `async function workflow(){
   return Promise.all([
    (async()=>{ const r=await command("Check",["ls"]); await sleep(1); return r.stdout })(),
    (async()=>{ await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); return await command("Check",["pwd"]) })()
   ])
- }`}
-	now := time.Now()
-	run, err := engine.NewRun("run", "workflow", def, nil, "", now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 16 {
-		if run.Status == engine.StatusSucceeded {
-			break
+ }`
+	checked := map[string]string{"stdout": "checked"}
+	history := []outcome{{checked, true}, {checked, false}, {nil, false}}
+	for _, n := range []int{0, 2, 3} {
+		entries := evaluate(t, workflow, history[:n])
+		if len(entries) != map[int]int{0: 2, 2: 3, 3: 4}[n] {
+			t.Fatalf("unexpected operations: %+v", entries)
 		}
-		if run.WakeAt != nil {
-			now = *run.WakeAt
+		if string(entries[0].Step.Payload) != `{"command":["ls"]}` || string(entries[1].Step.Payload) != `{"command":["pwd"]}` {
+			t.Fatal("changed command order")
 		}
-		if err := run.Advance(t.Context(), c, now); err != nil {
-			t.Fatal(err)
+		if n >= 2 && entries[2].Step.Kind != "sleep" {
+			t.Fatal("missing delay after parallel branch")
 		}
-		raw, err := json.Marshal(run)
-		if err != nil {
-			t.Fatal(err)
-		}
-		run = new(engine.Run)
-		if err = json.Unmarshal(raw, run); err != nil {
-			t.Fatal(err)
+		if n == 3 && string(entries[3].Output) != `["checked",{"stdout":"checked"}]` {
+			t.Fatalf("unexpected output: %+v", entries)
 		}
 	}
-	if run.Status != engine.StatusSucceeded || c.commands.Load() != 2 || string(run.Output) != `["checked",{"stdout":"checked"}]` {
-		t.Fatalf("state=%s error=%s commands=%d output=%s", run.Status, run.Error, c.commands.Load(), run.Output)
-	}
-}
-
-func fixture(t *testing.T, req sje.Request) (sje.Result, error) {
-	t.Helper()
-	return newCLI(t).run(t.Context(), req)
 }
 
 func TestSJEProcessRecovery(t *testing.T) {
-	req := sje.Request{Source: `// fixture
-    export default async function workflow(input: { path: string }) {
+	const workflow = `async function workflow(input: { path: string }) {
         const data = new Map()
         for(let i=0;i<2;i++) {
            const result = await command("Check",["ls", input.path],{retries:1})
@@ -134,54 +117,37 @@ func TestSJEProcessRecovery(t *testing.T) {
         if(allowed) await sleep(10)
         const event = await waitForEvent("complete")
         return [data.get(0), review.text, allowed, event]
-    }`, Input: json.RawMessage(`{"path":"\"\n'\u2028"}`)}
-	for _, turn := range [][]string{
-		{`{"stdout":"first"}`},
-		{`{"stdout":"last"}`},
-		{`{"text":"ok"}`, "true"},
-		{"null"},
-		{`{"key":"value"}`},
+    }`
+	history := []outcome{}
+	for _, batch := range [][]any{
+		{map[string]string{"stdout": "first"}},
+		{map[string]string{"stdout": "last"}},
+		{map[string]string{"text": "ok"}, true},
+		{nil},
+		{map[string]string{"key": "value"}},
 	} {
-		r, err := fixture(t, req)
-		if err != nil || r.Done || len(r.Steps) != len(turn) {
-			t.Fatalf("turn after %d operations: %+v %v", len(req.History), r, err)
+		entries := evaluate(t, workflow, history)
+		if len(entries) != len(history)+len(batch) {
+			t.Fatalf("turn after %d operations: %+v", len(history), entries)
 		}
-		for i, s := range r.Steps {
-			if s.Kind == "agent" && (s.Group != "Gate" || s.Parent != 2 || string(s.Payload) != `{"prompt":"last"}`) {
-				t.Fatalf("%+v", s)
+		for i, item := range entries[len(history):] {
+			s := item.Step
+			if s.Ordinal != len(history)+1 || s.Kind == "agent" && (s.Group != "Gate" || s.Parent != 2 || string(s.Payload) != `{"prompt":"last"}`) {
+				t.Fatalf("unexpected step: %+v", s)
 			}
-			req.History = append(req.History, sje.Record{Step: s, Result: json.RawMessage(turn[i]), MoreInBatch: i+1 < len(turn)})
-		}
-		saved, err := json.Marshal(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req = sje.Request{}
-		if err = json.Unmarshal(saved, &req); err != nil {
-			t.Fatal(err)
+			history = append(history, outcome{batch[i], i+1 < len(batch)})
 		}
 	}
-	got, err := fixture(t, req)
-	if err != nil || !got.Done || string(got.Output) != `["first","ok",true,{"key":"value"}]` {
-		t.Fatalf("%+v %v", got, err)
+	entries := evaluate(t, workflow, history)
+	if len(entries) != len(history)+1 || string(entries[len(history)].Output) != `["first","ok",true,{"key":"value"}]` {
+		t.Fatalf("unexpected result: %+v", entries)
 	}
 }
 
 func TestSJEFailure(t *testing.T) {
-	const prefix = "export default async () => "
-	req := sje.Request{Source: prefix + `{ try { await agent("Task", "Run") } catch (e) { return e } }`}
-	first, err := fixture(t, req)
-	if err != nil || len(first.Steps) != 1 {
-		t.Fatalf("%+v %v", first, err)
-	}
-	req.History = []sje.Record{{Step: first.Steps[0], Failed: true, Result: json.RawMessage(`"denied"`)}}
-	got, err := fixture(t, req)
-	if err != nil || !got.Done || string(got.Output) != `"denied"` {
-		t.Fatalf("%+v %v", got, err)
-	}
-	for _, src := range []string{`Date.now()`, `Math.random()`, `{agent("Task","Run");throw new Error("failed")}`, `{agent("Task","Run")}`} {
-		if _, err = fixture(t, sje.Request{Source: prefix + src}); err == nil {
-			t.Errorf("unexpected success for %s", src)
+	for _, src := range []string{`Date.now()`, `Math.random()`, `{agent("Task","Run");throw new Error("failed")}`} {
+		if entries := evaluate(t, "async () => "+src, []outcome{}); entries != nil {
+			t.Fatalf("unexpected success for %s", src)
 		}
 	}
 }

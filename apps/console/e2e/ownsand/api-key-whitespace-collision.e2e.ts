@@ -21,7 +21,7 @@ describe("API key names that differ only by whitespace", () => {
       sessionStorage.setItem("ownsand-e2e-api-key-names", "whitespace");
       return null;
     });
-    await app.open("/acme/ownsand/api-keys");
+    await app.open("/orgs/acme/ownsand/api-keys");
     await expect(screen.getByText(FIRST_KEY_ID)).toBeVisible();
     await expect(screen.getByText(SECOND_KEY_ID)).toBeVisible();
     await app.screenshot("api-key-whitespace-rows");

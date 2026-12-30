@@ -90,8 +90,11 @@ describe("ApiKeysPage heading hierarchy", () => {
   test(
     "renders the page h1 above the Scope segmented control in embedded mode",
     async () => {
-      renderConsole("/studio/ownsand/api-keys", {
-        mount: { slug: "studio", organizationId: MOCK_IDS.acme },
+      renderConsole("/orgs/studio/ownsand/api-keys", {
+        mount: {
+          organizationPath: "/orgs/studio",
+          organizationId: MOCK_IDS.acme,
+        },
         transport: createMockTransport(),
       });
       const heading = await screen.findByRole(

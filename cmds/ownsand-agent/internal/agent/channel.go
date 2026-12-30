@@ -536,7 +536,6 @@ func (a *Agent) sampleCapabilities(ctx context.Context) (*ownsandv1.CapabilityRe
 			MacosGuestsSupported:        caps.MacOSGuestsSupported,
 			MacosHardwareModels:         caps.MacOSHardwareModels,
 			HypervisorChecks:            caps.Checks,
-			OptionalMaxTtlSupported:     true,
 		},
 	}, caps.Deferred
 }

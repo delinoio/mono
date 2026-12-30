@@ -72,8 +72,8 @@ describe("API key create dialog after a scope change", () => {
         });
       };
 
-      renderConsole("/studio/ownsand/api-keys", {
-        mount: { slug: "studio", organizationId },
+      renderConsole("/orgs/studio/ownsand/api-keys", {
+        mount: { organizationPath: "/orgs/studio", organizationId },
         transport,
         queryClient,
         userId,

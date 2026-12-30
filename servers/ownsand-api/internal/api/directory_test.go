@@ -118,8 +118,11 @@ func TestSharedOwnSandKeys(t *testing.T) {
 		t.Fatalf("provisioned on list: %d %v", count, err)
 	}
 	_, err = owner.Organization.DeleteOrganization(ctx, connect.NewRequest(&pb.DeleteOrganizationRequest{OrganizationId: d.org}))
-	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+	if connect.CodeOf(err) != connect.CodeUnimplemented {
 		t.Fatalf("local deletion: %v", err)
+	}
+	if _, err := owner.Member.ListMembers(ctx, connect.NewRequest(&pb.ListMembersRequest{})); connect.CodeOf(err) != connect.CodeUnimplemented {
+		t.Fatalf("local membership: %v", err)
 	}
 	key := connect.NewRequest(&pb.CreateApiKeyRequest{OrganizationId: d.org, Name: "test"})
 	_, err = env.User("bob").APIKey.CreateApiKey(ctx, key)

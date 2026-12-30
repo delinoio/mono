@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 
 	v1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/auth"
+	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
 
@@ -138,6 +140,22 @@ func TestPersonalProductLinkBlocksDeletion(t *testing.T) {
 	_, err = client.DeleteAccount(ctx, connect.NewRequest(&v1.DeleteAccountRequest{}))
 	wantCode(t, err, connect.CodeFailedPrecondition)
 	set(v1.ProductBillingAction_PRODUCT_BILLING_ACTION_UNLINK, false)
+
+	// A pre-existing OwnSand link alone must still block pending deletion.
+	set(v1.ProductBillingAction_PRODUCT_BILLING_ACTION_LINK, true)
+	_, err = env.DB.Pool.Exec(ctx, `UPDATE organization_links SET unlink_time=$2
+		WHERE organization_id=$1 AND service<>'ownsand' AND unlink_time IS NULL`, org.Msg.Organization.OrganizationId, env.Clock.Now())
+	wantCode(t, err, 0)
+	_, err = env.DB.Pool.Exec(ctx, `INSERT INTO account_deletions(user_id, request_time) VALUES ($1, $2)`, admin.ID, env.Clock.Now())
+	wantCode(t, err, 0)
+	if err := env.Billing.CompleteAccountDeletion(ctx, admin.ID); !errors.Is(err, billing.ErrAccountDeletionBlocked) {
+		t.Fatalf("complete account deletion with linked personal organization: %v", err)
+	}
+	status, err := client.GetAccountDeletionStatus(ctx, connect.NewRequest(&v1.GetAccountDeletionStatusRequest{}))
+	wantCode(t, err, 0)
+	if status.Msg.CanDelete || !status.Msg.PersonalBillingLinked {
+		t.Fatalf("personal billing link state after blocked completion: %v", status.Msg)
+	}
 }
 
 func TestProductBillingDuringAccountDeletion(t *testing.T) {

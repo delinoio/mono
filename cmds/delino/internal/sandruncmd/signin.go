@@ -4,10 +4,7 @@ package sandruncmd
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"strings"
 
 	"github.com/delinoio/mono/cmds/delino/internal/signin"
 	"github.com/delinoio/mono/go/sandrun"
@@ -40,37 +37,4 @@ func (a *app) tokenSource() (sandrun.TokenSource, error) {
 		return nil, err
 	}
 	return src.Token, nil
-}
-
-// callerUserID returns the Logto user ID (sub) of the current access token.
-// It reads the token payload without verifying it: the server verifies the
-// token, and the CLI only needs the ID to name itself in RemoveMember.
-func (a *app) callerUserID(ctx context.Context) (string, error) {
-	if a.getenv(EnvAPIKey) != "" {
-		return "", errors.New("leaving an organization needs the sign-in from 'delino login'; a personal API key works only for 'delino sandrun session' and 'delino sandrun mcp'")
-	}
-	// Use the token source of the client, so that a refresh here is not
-	// repeated by the client with the old refresh token.
-	if _, err := a.sdk(); err != nil {
-		return "", err
-	}
-	tok, err := a.tokens(ctx)
-	if err != nil {
-		return "", err
-	}
-	parts := strings.Split(tok, ".")
-	if len(parts) != 3 {
-		return "", errors.New("the access token is not a JWT; cannot read the user ID")
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return "", errors.New("the access token payload is not valid")
-	}
-	var claims struct {
-		Sub string `json:"sub"`
-	}
-	if err := json.Unmarshal(payload, &claims); err != nil || claims.Sub == "" {
-		return "", errors.New("the access token has no user ID")
-	}
-	return claims.Sub, nil
 }

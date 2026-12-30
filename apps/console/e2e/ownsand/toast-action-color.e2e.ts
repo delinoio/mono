@@ -17,7 +17,7 @@ describe("billing toast action", () => {
       await app.open("/");
       // Unlink billing so that the organization is blocked and the next
       // sandbox action fails with a billing reason.
-      await app.open("/acme/ownsand/settings?tab=billing");
+      await app.open("/orgs/acme/ownsand/settings?tab=billing");
       await screen.getByRole("button", "Unlink billing account").tap();
       const confirm = screen.getByRole("alertdialog");
       await confirm.getByRole("button", "Unlink billing account").tap();
@@ -30,7 +30,7 @@ describe("billing toast action", () => {
         window.history.pushState(
           null,
           "",
-          "/acme/ownsand/sandboxes/0193a000-0000-7000-8000-0000000000a1",
+          "/orgs/acme/ownsand/sandboxes/0193a000-0000-7000-8000-0000000000a1",
         );
         window.dispatchEvent(new PopStateEvent("popstate"));
         return true;

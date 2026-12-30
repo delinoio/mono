@@ -21,7 +21,6 @@ import {
   Role,
 } from "@delino/ownsand-protos/v1/common_pb";
 import {
-  type AgentVersionPolicy,
   DeviceService,
   type GetAgentVersionPolicyResponse,
   GetAgentVersionPolicyResponseSchema,
@@ -242,31 +241,6 @@ export function SettingsPage() {
   );
 }
 
-/**
- * Whether `cached` was committed after `response`. The server revision orders
- * two policies exactly. `update_time` can be the same for two commits, so it
- * decides only when an older server sends no revision. A policy without an
- * update time is then never newer, so a response still seeds an empty or
- * timeless cache.
- */
-function isNewerPolicy(
-  cached: AgentVersionPolicy | undefined,
-  response: AgentVersionPolicy,
-): boolean {
-  if (cached?.revision !== undefined && response.revision !== undefined) {
-    return cached.revision > response.revision;
-  }
-  if (cached?.updateTime === undefined || response.updateTime === undefined) {
-    return false;
-  }
-  const { seconds: cachedSeconds, nanos: cachedNanos } = cached.updateTime;
-  const { seconds, nanos } = response.updateTime;
-  return (
-    cachedSeconds > seconds ||
-    (cachedSeconds === seconds && cachedNanos > nanos)
-  );
-}
-
 /** The values that the user changed and did not save yet. */
 interface PolicyDraft {
   mode?: AgentVersionPolicyMode;
@@ -288,7 +262,8 @@ function useAgentPolicyForm() {
   const transport = useTransport();
   const update = useMutation(DeviceService.method.updateAgentVersionPolicy, {
     onSuccess: ({ policy }, { organizationId }) => {
-      if (policy !== undefined) {
+      if (policy?.revision !== undefined) {
+        const revision = policy.revision;
         // Use the confirmed policy if the readback fails, unless the cache
         // already holds a newer one. A delayed response must not replace a
         // policy that a refresh or another save has cached since.
@@ -301,7 +276,8 @@ function useAgentPolicyForm() {
         queryClient.setQueryData<GetAgentVersionPolicyResponse>(
           key,
           (cached) =>
-            isNewerPolicy(cached?.policy, policy)
+            cached?.policy?.revision !== undefined &&
+            cached.policy.revision > revision
               ? cached
               : create(GetAgentVersionPolicyResponseSchema, { policy }),
         );

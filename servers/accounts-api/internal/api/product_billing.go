@@ -13,7 +13,7 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
 )
 
-var sharedServices = []string{"sandrun", "sandflow", "gateway", "ownsand"}
+var sharedServices = billing.SharedProductBillingServices()
 
 // SetProductBilling changes the shared directory links in one transaction.
 // An existing partial link is completed only with the owner’s consent.

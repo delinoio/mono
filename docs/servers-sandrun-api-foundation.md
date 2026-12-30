@@ -1,10 +1,10 @@
 # servers-sandrun-api foundation contract
 
-Hosted clients follow the [Accounts upgrade path](project-console.md#upgrading-clients). Organization mutations and membership management belong to Accounts. The corresponding v1 calls return `failed_precondition`. SandRun also rejects manual OwnSand link changes. Descriptions of those retired operations below document historical clients and stored data only.
+Follow the [Accounts upgrade path](project-console.md#upgrading-clients). Manage organizations, members and invitations in Delino Console. SandRun registers only `GetOrganization`, `ListOrganizations` and `UpdateOrganizationSettings` on `OrganizationService` and only `GetOwnSandLink` on `OwnSandLinkService`. The hosted API does not register `MemberService`. Connect clients receive `unimplemented` for unregistered methods. The v1 schema and the descriptions of retired operations below cover historical data and test fixtures.
 
 ## Scope
 
-This contract owns the `sandrun-api` control plane of [`sandrun`](project-sandrun.md) at `servers/sandrun-api/`. The control plane is the system of record for SandRun organizations, memberships, OwnSand links, GitHub installations, runner profiles, requests, runners, personal API keys and audit events. It receives demand from GitHub and from users who ask for dev sessions, keeps one queue per organization, creates and deletes runners through the OwnSand API, and starts the runner programs in them. For dev sessions, it relays the owner's commands and file transfers to the OwnSand data path.
+This contract owns the `sandrun-api` control plane of [`sandrun`](project-sandrun.md) at `servers/sandrun-api/`. Accounts manages organizations and memberships. The control plane stores local projections and manages OwnSand links, GitHub installations, runner profiles, requests, runners, personal API keys and audit events. It receives demand from GitHub and from users who ask for dev sessions, keeps one queue per organization, creates and deletes runners through the OwnSand API, and starts the runner programs in them. For dev sessions, it relays the owner's commands and file transfers to the OwnSand data path.
 
 The control plane runs no sandbox and stores no runner output, dev session command output or dev session file contents. It is licensed under `FSL-1.1-ALv2` according to the [license contract](repository-license-contract.md).
 
@@ -132,6 +132,8 @@ A personal API key authorizes as its user in the organization of the key. The se
 - When the COMMIT of `AcceptInvitation` fails with an uncertain outcome (not a PostgreSQL rejection) after the transaction body succeeded, the server asks PostgreSQL for the final status of the transaction (`txid_status`). When the status is committed, it returns the joined organization and member, and logs `invitation_accept_commit_recovered`. When the status is aborted, nothing was stored and the invitation stays usable under its expiry and revocation rules, so it returns `UNAVAILABLE` (retryable) and logs `invitation_accept_commit_aborted`. When the status stays unknown, the transaction can still commit later, so it returns `INTERNAL` and logs `invitation_accept_commit_unknown`. A used invitation still returns `not_found` to every caller, the accepting user included.
 
 ### OwnSand link
+
+The [shared directory](#shared-directory) provisions the link automatically. The manual operations below describe historical records and test fixtures. Hosted clients can only read the link.
 
 - An admin links the SandRun organization to an OwnSand organization with `SetOwnSandLink`. The request carries the OwnSand organization ID and an OwnSand organization API key.
 - The server validates the link before it stores it: it calls OwnSand `ListDevices` for that organization with that key. A key of another organization fails there with `not_found`, so a stored link always matches its key. `SetOwnSandLink` reports that OwnSand rejected the key only for an `unauthenticated` answer that OwnSand sent (a Connect wire error). An `unauthenticated` code that the client makes from an intermediary's HTTP 401 without a Connect code returns `unavailable`, because nothing shows that OwnSand checked the key. Neither failure stores the key or changes a stored link.
@@ -529,13 +531,13 @@ The Go SDK implements download for the CLI and the MCP server. Download copies a
 
 The runner counts include only runners of the organization that are assigned to the device and are in a non-terminal state: `CREATING`, `PREPARING`, `WARM`, `WAITING_FOR_WORK`, `BUSY` or `DELETING`. Runners in `DELETED` or `FAILED` do not count. A state with no matching runners is omitted from the list, so a device with no matching runners has an empty list.
 
-If OwnSand rejects the API key used by a capacity request, `GetCapacity` returns `failed_precondition` with the message “OwnSand rejected the API key used for this capacity request.” Use `GetOwnSandLink` to read the current link state.
+If OwnSand sends a Connect `unauthenticated` or `permission_denied` error, `GetCapacity` returns `failed_precondition` with the message “OwnSand rejected the API key used for this capacity request.” Use `GetOwnSandLink` to read the current link state.
 
-If the caller's own deadline expires or the caller cancels while `GetCapacity` waits for OwnSand `ListDevices`, the call returns `deadline_exceeded` with `request deadline exceeded` or `canceled`. An OwnSand `unavailable` or `deadline_exceeded` response while the caller's request context is active returns `unavailable` with `OwnSand is unavailable; try again`.
+If the caller's own deadline expires or the caller cancels while `GetCapacity` waits for OwnSand `ListDevices`, the call returns `deadline_exceeded` with `request deadline exceeded` or `canceled`. While the caller's request context is active, OwnSand `unavailable` and `deadline_exceeded` errors return `unavailable` with `OwnSand is unavailable; try again`. An HTTP 401 without an OwnSand Connect error returns the same `unavailable` response.
 
-For the effective vCPU limit, `GetCapacity` uses the [exact OwnSand limit](protos-ownsand-api-contract.md#device-limits). If the exact limit is zero and the legacy limit is positive, SandRun widens the legacy limit to `int64`. A device with both limits at zero reports zero.
+An OwnSand `resource_exhausted` error returns `resource_exhausted` with the upstream message prefixed by `OwnSand: `. An HTTP 403 without an explicit Connect code and other upstream Connect errors return `internal` with `internal error`.
 
-For allocated vCPUs, `GetCapacity` uses the [exact OwnSand total](protos-ownsand-api-contract.md#device-limits) when present, including zero. If OwnSand omits the exact total, SandRun widens the legacy count to `int64`. If there is no allocation, SandRun reports zero allocated vCPUs.
+`GetCapacity` uses the [exact OwnSand values](protos-ownsand-api-contract.md#device-limits) for both the effective vCPU limit (`Device.effective_vcpu_limit_count`) and allocated vCPUs (`DeviceAllocation.vcpu_total_count`), including zero. If there is no allocation, SandRun reports zero allocated vCPUs.
 
 ### Metrics
 

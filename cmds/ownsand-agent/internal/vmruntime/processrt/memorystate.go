@@ -250,12 +250,12 @@ func (r *Runtime) SnapshotFromSavedState(ctx context.Context, spec vmruntime.Spe
 
 // snapshotRoot copies the root directory of the sandbox directory src to dst.
 func snapshotRoot(ctx context.Context, src, dst string) (vmruntime.SnapshotInfo, error) {
-	if err := fsutil.CopyTreeContext(ctx, filepath.Join(src, rootDir), filepath.Join(dst, diskDir)); err != nil {
+	if err := fsutil.CopyTreeWithFileSync(ctx, filepath.Join(src, rootDir), filepath.Join(dst, diskDir), (*os.File).Sync); err != nil {
 		return vmruntime.SnapshotInfo{}, fmt.Errorf("processrt: snapshot disk: %w", err)
 	}
 	size, err := fsutil.TreeSizeContext(ctx, dst)
 	if err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}
-	return vmruntime.SnapshotInfo{SizeBytes: size}, ctx.Err()
+	return vmruntime.SnapshotInfo{SizeBytes: size, FilesSynced: true}, ctx.Err()
 }

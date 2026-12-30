@@ -28,7 +28,6 @@
   "enum.credentialKind.claudeOauthToken": "Claude Code-Token",
   "enum.credentialKind.codexAuthJson": "Codex auth.json",
   "enum.ineligibility.hasMaximumLifetime": "Das Profil hat eine maximale Laufzeit",
-  "enum.ineligibility.networkNotOutbound": "Der Netzwerkmodus ist nicht auf ausgehende Verbindungen beschränkt",
   "enum.ineligibility.guestOsUnsupported": "SandCrew unterstützt dieses Gastbetriebssystem noch nicht",
   "enum.toolKind.read": "Lesen",
   "enum.toolKind.edit": "Bearbeiten",
@@ -377,8 +376,5 @@
   "browser.open": "Im Browser öffnen",
   "browser.continue": "Hier fortfahren",
   "browser.help": "Falls sich die Seite nicht öffnet, wählen Sie im App-Menü „Im Browser öffnen“.",
-  "chat.actions": "Sitzungsaktionen",
-  "credentials.addPersonalCodex": "Die Codex-Datei auth.json der Organisation wird nicht mehr verwendet. Fügen Sie Ihre eigenen Codex-Zugangsdaten hinzu.",
-  "credentials.legacyOrganizationCodex": "Werden in neuen Sitzungen nicht mehr verwendet. Ersetzen Sie diese Zugangsdaten durch einen API-Schlüssel oder löschen Sie sie.",
-  "credentials.deleteLegacyCodexDescription": "Für neue Sitzungen sind bereits andere Codex-Zugangsdaten erforderlich. Bereits gestartete Sitzungen behalten die Datei, die sie erhalten haben."
+  "chat.actions": "Sitzungsaktionen"
 }

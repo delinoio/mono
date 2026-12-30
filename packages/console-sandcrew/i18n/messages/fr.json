@@ -28,7 +28,6 @@
   "enum.credentialKind.claudeOauthToken": "Jeton Claude Code",
   "enum.credentialKind.codexAuthJson": "Fichier auth.json de Codex",
   "enum.ineligibility.hasMaximumLifetime": "Le profil a une durée de vie maximale",
-  "enum.ineligibility.networkNotOutbound": "Le mode réseau ne se limite pas au trafic sortant",
   "enum.ineligibility.guestOsUnsupported": "SandCrew ne prend pas encore en charge ce système d’exploitation invité",
   "enum.toolKind.read": "Lire",
   "enum.toolKind.edit": "Modifier",
@@ -377,8 +376,5 @@
   "browser.open": "Ouvrir dans le navigateur",
   "browser.continue": "Continuer ici",
   "browser.help": "Si la page ne s’ouvre pas, sélectionnez « Ouvrir dans le navigateur » dans le menu de l’application.",
-  "chat.actions": "Actions de la session",
-  "credentials.addPersonalCodex": "Le fichier auth.json de l’organisation pour Codex n’est plus utilisé. Ajoutez votre propre identifiant Codex.",
-  "credentials.legacyOrganizationCodex": "N’est plus utilisé dans les nouvelles sessions. Remplacez-le par une clé API ou supprimez-le.",
-  "credentials.deleteLegacyCodexDescription": "Les nouvelles sessions nécessitent déjà un autre identifiant Codex. Les sessions déjà démarrées conservent le fichier qu’elles ont reçu."
+  "chat.actions": "Actions de la session"
 }

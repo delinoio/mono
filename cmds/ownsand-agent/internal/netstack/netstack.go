@@ -218,6 +218,8 @@ func (c cancelOnClose) LookupTXT(ctx context.Context, name string) ([]string, er
 type Policy interface {
 	// Allows reports whether the guest may reach addr.
 	Allows(addr netip.Addr) bool
+	// AllowsDial rechecks live host addresses outside the network lock.
+	AllowsDial(addr netip.Addr) bool
 	// Changed returns a channel that closes when the answer of Allows can
 	// have changed. The network calls Changed again for the next change and
 	// then re-evaluates its open flows.
@@ -736,6 +738,13 @@ func (n *Network) dropPending(pending *pendingTCP) {
 	n.mu.Unlock()
 }
 
+func (n *Network) dialGuest(ctx context.Context, network string, dst netip.Addr, port uint16) (net.Conn, error) {
+	if !n.opts.Filter.AllowsDial(dst) {
+		return nil, errors.New("netstack: destination blocked by the network policy")
+	}
+	return n.opts.dial(ctx, network, net.JoinHostPort(dst.String(), strconv.Itoa(int(port))))
+}
+
 // dialTCP admits a dial to dst and records its result before the guest
 // handshake. The flow is tracked from admission, so a policy change cancels
 // the dial or closes the connection that waits for the handshake. Close
@@ -768,7 +777,7 @@ func (n *Network) dialTCP(dst netip.Addr, port uint16) *pendingTCP {
 	n.mu.Unlock()
 	defer n.tcpDials.Done()
 
-	out, err := n.opts.dial(ctx, "tcp", net.JoinHostPort(dst.String(), strconv.Itoa(int(port))))
+	out, err := n.dialGuest(ctx, "tcp", dst, port)
 	cancel()
 	if err != nil {
 		n.untrackFlow(f)
@@ -911,7 +920,7 @@ func (n *Network) forwardUDP(r *udp.ForwarderRequest) bool {
 		return true
 	}
 	in := gonet.NewUDPConn(&wq, ep)
-	out, err := n.opts.dial(ctx, "udp", net.JoinHostPort(dst.String(), strconv.Itoa(int(id.LocalPort))))
+	out, err := n.dialGuest(ctx, "udp", dst, id.LocalPort)
 	if err != nil {
 		in.Close()
 		n.untrackFlow(f)

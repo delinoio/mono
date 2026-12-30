@@ -29,9 +29,9 @@ func TestOutboundNetworkCheckPlacement(t *testing.T) {
 
 	enroll := func(outboundPassed bool) (*testenv.Device, *testenv.FakeAgent) {
 		dev := env.EnrollDevice(org.ID, c, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
-		if _, err := c.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
+		if _, err := c.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{
 			OrganizationId: org.ID, DeviceId: dev.ID,
-			Limits: &ownsandv1.DeviceLimits{VcpuCount: 16, MemoryMib: 16384, DiskGib: 100, VcpuOvercommitPercent: 100},
+			Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(16), MemoryMib: i64(16384), DiskGib: i64(100), VcpuOvercommitPercent: i32(100)},
 		})); err != nil {
 			t.Fatal(err)
 		}
@@ -123,9 +123,9 @@ func TestWindowsGuestOutboundPlacement(t *testing.T) {
 	c := org.OwnerClient
 	enroll := func() *testenv.FakeAgent {
 		dev := env.EnrollDevice(org.ID, c, ownsandv1.HostOs_HOST_OS_WINDOWS, ownsandv1.Arch_ARCH_AMD64)
-		if _, err := c.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
+		if _, err := c.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{
 			OrganizationId: org.ID, DeviceId: dev.ID,
-			Limits: &ownsandv1.DeviceLimits{VcpuCount: 32, MemoryMib: 65536, DiskGib: 600, VcpuOvercommitPercent: 100},
+			Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(32), MemoryMib: i64(65536), DiskGib: i64(600), VcpuOvercommitPercent: i32(100)},
 		})); err != nil {
 			t.Fatal(err)
 		}
@@ -284,9 +284,9 @@ func TestUnentitledMacOSDeviceIsPermanentMismatch(t *testing.T) {
 
 	enroll := func(checks []*ownsandv1.HypervisorCheck) *testenv.FakeAgent {
 		dev := env.EnrollDevice(org.ID, c, ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64)
-		if _, err := c.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
+		if _, err := c.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{
 			OrganizationId: org.ID, DeviceId: dev.ID,
-			Limits: &ownsandv1.DeviceLimits{VcpuCount: 16, MemoryMib: 16384, DiskGib: 100, VcpuOvercommitPercent: 100},
+			Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(16), MemoryMib: i64(16384), DiskGib: i64(100), VcpuOvercommitPercent: i32(100)},
 		})); err != nil {
 			t.Fatal(err)
 		}

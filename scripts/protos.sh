@@ -591,6 +591,29 @@ check() {
   echo "protos: lint, format and generated Go and TypeScript bindings are up to date"
 }
 
+# Only the first production release can drop the pre-release declarations.
+# Match both blobs so a different edit to any listed file still goes to Buf.
+# Remove this function and its call after all bases include the release list.
+apply_production_removals() {
+  local archived="$1" list="production-v1-removals.txt"
+  local schema before after
+  [[ -f "$protos_dir/$list" && ! -e "$archived/$list" ]] || return 0
+  while read -r schema before after; do
+    [[ "$schema" =~ ^delino/[a-z]+/v1/[a-z_]+\.proto$ ]] || return 1
+    [[ -f "$archived/$schema" ]] || continue
+    [[ "$(git hash-object --no-filters "$archived/$schema")" == "$before" ]] || continue
+    if [[ "$after" == deleted ]]; then
+      [[ ! -e "$protos_dir/$schema" ]] || continue
+      rm -- "$archived/$schema"
+    else
+      [[ -f "$protos_dir/$schema" ]] || continue
+      [[ "$(git hash-object --no-filters "$protos_dir/$schema")" == "$after" ]] || continue
+      cp -- "$protos_dir/$schema" "$archived/$schema"
+    fi
+    echo "protos: accepted pre-production removals in $schema"
+  done < "$protos_dir/$list"
+}
+
 breaking() {
   local base="${1:-}"
   if [[ -z "$base" ]]; then
@@ -616,6 +639,7 @@ breaking() {
   make_scratch_dir
   local tmp="$scratch_dir"
   git -C "$root" archive --format=tar "$base" -- protos | tar -x -C "$tmp"
+  apply_production_removals "$tmp/protos"
   buf breaking --against "$tmp/protos"
   echo "protos: no breaking changes against $base"
 }

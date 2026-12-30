@@ -10,7 +10,6 @@ import {
   ListDevSessionsRequestSchema,
 } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
-import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
 import {
   type ListOrganizationsRequest,
   OrganizationService,
@@ -37,14 +36,6 @@ const iteratorCases = {
   organizations: {
     path: `${RPC_PREFIX}OrganizationService/ListOrganizations`,
     item: { organizationId: ORG },
-  },
-  invitations: {
-    path: `${RPC_PREFIX}MemberService/ListInvitations`,
-    item: { invitationId: "invitation" },
-  },
-  members: {
-    path: `${RPC_PREFIX}MemberService/ListMembers`,
-    item: { userId: "member" },
   },
   gitHubInstallations: {
     path: `${RPC_PREFIX}GitHubService/ListGitHubInstallations`,
@@ -394,12 +385,15 @@ describe("pagination", () => {
 
   test("a failed page ends the iteration with the Connect code", async () => {
     const server = fakeServer((router) => {
-      router.service(MemberService, {
-        listMembers: (req) => {
+      router.service(OrganizationService, {
+        listOrganizations: (req) => {
           if (req.pageToken === "p2") {
             throw new ConnectError("gone", Code.NotFound);
           }
-          return { members: [{ userId: "u1" }], nextPageToken: "p2" };
+          return {
+            organizations: [{ organizationId: ORG }],
+            nextPageToken: "p2",
+          };
         },
       });
     });
@@ -410,20 +404,31 @@ describe("pagination", () => {
     });
     const received: string[] = [];
     const error = await (async () => {
-      for await (const member of client.iterate.members({
-        organizationId: ORG,
-      })) {
-        received.push(member.userId);
+      for await (const org of client.iterate.organizations()) {
+        received.push(org.organizationId);
       }
     })().catch((e: unknown) => e);
-    expect(received).toEqual(["u1"]);
+    expect(received).toEqual([ORG]);
     expect((error as ConnectError).code).toBe(Code.NotFound);
+  });
+
+  test("exposes only hosted organization and link methods", () => {
+    const client = new SandRunClient({
+      origin: FAKE_ORIGIN,
+      token: "test-token",
+    });
+    expect(Object.keys(client.organizations).sort()).toEqual([
+      "getOrganization",
+      "listOrganizations",
+      "updateOrganizationSettings",
+    ]);
+    expect(Object.keys(client.ownSandLink)).toEqual(["getOwnSandLink"]);
+    expect(client).not.toHaveProperty("members");
   });
 
   test("maps the public iterators to all paginated list RPCs one to one", () => {
     const paginatedPaths = [
       OrganizationService,
-      MemberService,
       OwnSandLinkService,
       GitHubService,
       RunnerProfileService,
@@ -459,16 +464,6 @@ describe("pagination", () => {
           listOrganizations: () => ({
             ...lastPage,
             organizations: [iteratorCases.organizations.item],
-          }),
-        });
-        router.service(MemberService, {
-          listInvitations: () => ({
-            ...lastPage,
-            invitations: [iteratorCases.invitations.item],
-          }),
-          listMembers: () => ({
-            ...lastPage,
-            members: [iteratorCases.members.item],
           }),
         });
         router.service(GitHubService, {

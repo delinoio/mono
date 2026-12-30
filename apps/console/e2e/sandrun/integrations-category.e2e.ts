@@ -3,7 +3,7 @@ import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 describe("embedded SandRun Integrations categories", () => {
-  const path = "/acme/sandrun/integrations";
+  const path = "/orgs/acme/sandrun/integrations";
 
   for (const { tab, category, hidden } of [
     { tab: "github", category: "GitHub", hidden: "Device pool" },
@@ -69,7 +69,7 @@ describe("embedded SandRun Integrations categories", () => {
     await expect(devicesTab).toHaveAttribute("aria-checked", "true");
     await expect(manageDevices).toHaveAttribute(
       "href",
-      "/acme/ownsand/devices",
+      "/orgs/acme/ownsand/devices",
     );
     await expect(github).toHaveCount(0);
 

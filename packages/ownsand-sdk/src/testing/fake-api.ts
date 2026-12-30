@@ -19,7 +19,6 @@ import { ApiKeyService } from "@delino/ownsand-protos/v1/api_key_pb";
 import { BillingService } from "@delino/ownsand-protos/v1/billing_pb";
 import { DataPathService } from "@delino/ownsand-protos/v1/data_path_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
-import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
@@ -92,7 +91,6 @@ export type StreamHandler = (
 
 const SERVICES = [
   OrganizationService,
-  MemberService,
   DeviceService,
   ApiKeyService,
   SandboxService,

@@ -651,7 +651,7 @@ test("connecting an account sends the key once and clears its input", async () =
   await waitFor(() => expect(sent(calls, "account.usage")).toHaveLength(2));
 });
 
-test("connecting an account requires a new acknowledgment after changing services", async () => {
+test("changing the subscription clears billing fields and requires a new acknowledgment", async () => {
   const { calls } = openAccounts({
     "account.usage": { Accounts: [], Pools: [] },
     "account.connect": { Replaced: false },
@@ -663,6 +663,12 @@ test("connecting an account requires a new acknowledgment after changing service
   enter("Account name", "subscription-1");
   enter("Pool", "coding-pool");
   enter("Key", "subscription-key");
+  fireEvent.click(screen.getByText("Optional plan, fee & renewal date"));
+  enter("Plan (optional)", "Go");
+  const feeLabel = "Fee per cycle in USD (optional)";
+  const renewalLabel = "Next renewal (optional)";
+  enter(feeLabel, "28.35");
+  enter(renewalLabel, "2027-03-09");
 
   const acknowledgment = () =>
     screen.getByRole("checkbox", {
@@ -673,6 +679,11 @@ test("connecting an account requires a new acknowledgment after changing service
 
   enter("Service", "kimi-code");
   screen.getByRole("link", { name: /^Read the terms of Kimi Code/ });
+  expect(screen.queryByLabelText("Plan (optional)")).toBeNull();
+  expect((screen.getByLabelText(feeLabel) as HTMLInputElement).value).toBe("");
+  expect((screen.getByLabelText(renewalLabel) as HTMLInputElement).value).toBe(
+    "",
+  );
   expect(acknowledgment().checked).toBe(false);
   expect(acknowledgment().validity.valueMissing).toBe(true);
   fireEvent.click(button("Connect account"));

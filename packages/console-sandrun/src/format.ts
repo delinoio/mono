@@ -54,8 +54,6 @@ export const labels = {
   workloadKind: {
     [WorkloadKind.UNSPECIFIED]: UNKNOWN,
     [WorkloadKind.GITHUB_JOB]: "enum.workloadKind.githubJob",
-    // Retired sessions can still appear in request and runner history.
-    [WorkloadKind.AGENT_SESSION]: "enum.workloadKind.agentSession",
     [WorkloadKind.DEV_SESSION]: "enum.workloadKind.devSession",
   },
   priority: {
@@ -166,14 +164,6 @@ export const labels = {
       "enum.auditAction.gitHubInstallationUpdated",
     [AuditAction.GITHUB_INSTALLATION_UNLINKED]:
       "enum.auditAction.gitHubInstallationUnlinked",
-    [AuditAction.AGENT_INTEGRATION_CREATED]:
-      "enum.auditAction.agentIntegrationCreated",
-    [AuditAction.AGENT_INTEGRATION_UPDATED]:
-      "enum.auditAction.agentIntegrationUpdated",
-    [AuditAction.AGENT_INTEGRATION_CREDENTIALS_REPLACED]:
-      "enum.auditAction.agentIntegrationCredentialsReplaced",
-    [AuditAction.AGENT_INTEGRATION_DELETED]:
-      "enum.auditAction.agentIntegrationDeleted",
     [AuditAction.RUNNER_PROFILE_CREATED]:
       "enum.auditAction.runnerProfileCreated",
     [AuditAction.RUNNER_PROFILE_UPDATED]:
@@ -199,8 +189,6 @@ export const labels = {
     [AuditTargetKind.OWNSAND_LINK]: "enum.auditTargetKind.ownSandLink",
     [AuditTargetKind.GITHUB_INSTALLATION]:
       "enum.auditTargetKind.gitHubInstallation",
-    [AuditTargetKind.AGENT_INTEGRATION]:
-      "enum.auditTargetKind.agentIntegration",
     [AuditTargetKind.RUNNER_PROFILE]: "enum.auditTargetKind.runnerProfile",
     [AuditTargetKind.REQUEST]: "enum.auditTargetKind.request",
     [AuditTargetKind.RUNNER]: "enum.auditTargetKind.runner",

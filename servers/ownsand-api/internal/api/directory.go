@@ -100,11 +100,6 @@ func (s *Service) prepareShared(ctx context.Context, req connect.AnyRequest) (co
 	switch procedure {
 	case rpc.BillingServiceLinkBillingAccountProcedure, rpc.BillingServiceUnlinkBillingAccountProcedure, rpc.BillingServiceListLinkableBillingAccountsProcedure:
 		return ctx, errPrecondition("manage organization billing in Delino Accounts")
-	case rpc.OrganizationServiceCreateOrganizationProcedure, rpc.OrganizationServiceDeleteOrganizationProcedure, rpc.OrganizationServiceTransferOwnershipProcedure:
-		return ctx, errPrecondition("manage organizations in Accounts")
-	}
-	if strings.HasPrefix(procedure, "/"+rpc.MemberServiceName+"/") {
-		return ctx, errPrecondition("manage membership in Accounts")
 	}
 	p, ok := auth.PrincipalFrom(ctx)
 	if !ok || !p.IsUser() {
