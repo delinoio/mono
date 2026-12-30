@@ -7,6 +7,7 @@ import {
   render,
   screen,
 } from "@testing-library/react";
+import { AppShellSkeleton } from "delino-ui/app-shell";
 import { lazy, Suspense } from "react";
 import messages from "../i18n/messages/en.json";
 import { I18nProvider } from "./i18n.ts";
@@ -53,4 +54,22 @@ test("keeps the navigation and offers a retry when a product download fails", as
   });
   fireEvent.click(screen.getByRole("button", { name: messages.retry }));
   expect(reload).toHaveBeenCalledTimes(1);
+});
+
+test("renders AppShellSkeleton while a lazy product bundle is pending", () => {
+  const PendingProduct = lazy(() => new Promise<never>(() => {}));
+  const { container } = render(
+    <I18nProvider initial={{ lang: "en", messages }}>
+      <ProductBoundary product="sandflow">
+        <Suspense fallback={<AppShellSkeleton label={messages.loading} />}>
+          <PendingProduct />
+        </Suspense>
+      </ProductBoundary>
+    </I18nProvider>,
+  );
+
+  const status = screen.getByRole("status", { name: messages.loading });
+  expect(status.getAttribute("aria-busy")).toBe("true");
+  expect(container.querySelector(".dui-shell-skeleton-sidebar")).not.toBeNull();
+  expect(container.querySelector(".dui-shell-skeleton-main")).not.toBeNull();
 });

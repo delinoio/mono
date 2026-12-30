@@ -5,6 +5,8 @@ import { type MessageKey, t } from "./i18n";
 /** A hosted service that embeds the console and supplies its own sign-in. */
 export interface Host {
   organizationId?: string;
+  organizationName?: string;
+  organizationPath?: string;
   onDirectoryFailure?: () => void;
   /** Origin of the management and inference APIs. */
   origin: string;
