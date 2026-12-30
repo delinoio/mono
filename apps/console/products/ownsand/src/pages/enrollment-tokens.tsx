@@ -89,10 +89,9 @@ function tokenRows(
 }
 
 /**
- * Whether the loaded row of a token shows that it was used or has expired, so
- * a confirmation that was opened while it was pending must not revoke it.
+ * Whether the loaded row shows that the token was used, expired, or revoked.
  */
-function isUsedOrExpired(
+function isTokenInactive(
   tokens: readonly EnrollmentToken[],
   enrollmentTokenId: string,
 ): boolean {
@@ -101,7 +100,8 @@ function isUsedOrExpired(
   )?.state;
   return (
     state === EnrollmentTokenState.USED ||
-    state === EnrollmentTokenState.EXPIRED
+    state === EnrollmentTokenState.EXPIRED ||
+    state === EnrollmentTokenState.REVOKED
   );
 }
 
@@ -170,7 +170,7 @@ export function EnrollmentTokensPage() {
   if (
     revoking !== undefined &&
     (isTerminalError(pages.error) ||
-      isUsedOrExpired(tokens, revoking.enrollmentTokenId))
+      isTokenInactive(tokens, revoking.enrollmentTokenId))
   ) {
     setRevoking(undefined);
   }
@@ -326,14 +326,14 @@ export function EnrollmentTokensPage() {
         onConfirm={async () => {
           if (!revoking) return false;
           // A list response can update the cache before this handler re-renders.
-          // A terminal error, or a row that is now used or expired, retires
-          // the confirmation and drops the selection.
+          // A terminal error or an inactive token closes the confirmation and
+          // drops the selection.
           const current = queryClient.getQueryState<
             InfiniteData<ListEnrollmentTokensResponse>
           >(listOptions(organizationId).queryKey);
           if (
             isTerminalError(current?.error) ||
-            isUsedOrExpired(
+            isTokenInactive(
               tokenRows(current?.data),
               revoking.enrollmentTokenId,
             )
