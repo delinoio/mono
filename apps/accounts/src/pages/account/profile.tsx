@@ -113,7 +113,9 @@ export function ProfileSection() {
   const [photoError, setPhotoError] = useState<PhotoError>();
   const [submitError, setSubmitError] = useState<unknown>();
   const [saving, setSaving] = useState(false);
+  const [readingPhoto, setReadingPhoto] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pendingPhotoRead = useRef<Promise<string> | undefined>(undefined);
 
   const displayName = draft.displayName ?? profile?.displayName ?? "";
   const username = draft.username ?? profile?.username ?? "";
@@ -141,21 +143,32 @@ export function ProfileSection() {
     },
   );
 
+  const clearPhotoRead = () => {
+    pendingPhotoRead.current = undefined;
+    setReadingPhoto(false);
+  };
+
   const onPhotoSelected = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
     setPhotoError(undefined);
     if (!ALLOWED_AVATAR_TYPES.has(file.type)) {
+      clearPhotoRead();
       setPhotoError(PhotoError.InvalidType);
       return;
     }
     if (file.size > MAX_AVATAR_DATA_URI_BYTES) {
+      clearPhotoRead();
       setPhotoError(PhotoError.TooLarge);
       return;
     }
+    const read = readAvatarFile(file);
+    pendingPhotoRead.current = read;
+    setReadingPhoto(true);
     try {
-      const dataUrl = await readAvatarFile(file);
+      const dataUrl = await read;
+      if (pendingPhotoRead.current !== read) return;
       if (
         new TextEncoder().encode(dataUrl).byteLength > MAX_AVATAR_DATA_URI_BYTES
       ) {
@@ -164,13 +177,21 @@ export function ProfileSection() {
       }
       setDraft((prev) => ({ ...prev, avatarUrl: dataUrl }));
     } catch {
-      setPhotoError(PhotoError.ReadFailed);
+      if (pendingPhotoRead.current === read) {
+        setPhotoError(PhotoError.ReadFailed);
+      }
+    } finally {
+      if (pendingPhotoRead.current === read) {
+        clearPhotoRead();
+      }
     }
   };
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (saving) return;
+    // A submit can arrive before React renders the disabled button or the new preview.
+    if (saving || readingPhoto || pendingPhotoRead.current !== undefined)
+      return;
     setSubmitError(undefined);
     const checkedName = checkAccountName(displayName, i18n);
     const trimmedUsername = username.trim();
@@ -282,9 +303,10 @@ export function ProfileSection() {
                         type="button"
                         variant={ButtonVariant.Secondary}
                         size={ButtonSize.Small}
-                        onClick={() =>
-                          setDraft((prev) => ({ ...prev, avatarUrl: "" }))
-                        }
+                        onClick={() => {
+                          clearPhotoRead();
+                          setDraft((prev) => ({ ...prev, avatarUrl: "" }));
+                        }}
                       >
                         {t("account.profile.removePhoto")}
                       </Button>
@@ -353,7 +375,7 @@ export function ProfileSection() {
               ) : null}
 
               <div className="actions">
-                <Button type="submit" disabled={saving}>
+                <Button type="submit" disabled={saving || readingPhoto}>
                   {t("account.profile.save")}
                 </Button>
               </div>
