@@ -702,13 +702,21 @@ test("a loader variable that a dev task does not pass fails and names both", asy
 // input, Turbo restores the earlier result of the task after they change.
 const licenseTexts = "apps/delidev/license-texts";
 const externalReads = {
-  "@console/gateway-cloud#test": ["oss-servers/gateway/managed.go"],
+  "@apps/delino-docs#test": [
+    "docs/servers-delino-gateway-contract.md",
+    "oss-servers/gateway/OPERATIONS.md",
+  ],
+  "@console/gateway-cloud#test": [
+    "apps/console/index.html",
+    "oss-servers/gateway/managed.go",
+  ],
   "@apps/lino#build": [
     "apps/delidev/third-party-licenses.mjs",
     ...readdirSync(join(root, licenseTexts)).map(
       (name) => `${licenseTexts}/${name}`,
     ),
   ],
+  "@apps/lino#test": ["apps/delidev/tauri-arguments.mjs"],
   "@apps/lino#typecheck": ["apps/delidev/third-party-licenses.mjs"],
 };
 

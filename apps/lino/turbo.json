@@ -19,6 +19,12 @@
     },
     "dev": {
       "passThroughEnv": ["TAURI_DEV_HOST"]
+    },
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/delidev/tauri-arguments.mjs"
+      ]
     }
   }
 }

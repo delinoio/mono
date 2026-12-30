@@ -5,6 +5,7 @@
     "test": {
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/console/index.html",
         "$TURBO_ROOT$/oss-servers/gateway/managed.go"
       ]
     }
