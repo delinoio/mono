@@ -12,6 +12,7 @@ describe("Console navigation", () => {
     await expect(
       screen.getByRole("heading", "Sandboxes", { level: 1 }),
     ).toBeVisible();
+    const documentStart = await browser.evaluate(() => performance.timeOrigin);
     await screen.getByRole("button", "Switch product: OwnSand").tap();
     await screen.getByRole("menuitem", "SandRun", { exact: true }).tap();
     await expect(
@@ -22,9 +23,61 @@ describe("Console navigation", () => {
     await screen.getByRole("menuitem", "SandCrew", { exact: true }).tap();
     await expect(screen.getByRole("list", "Sessions")).toBeVisible();
     expect(new URL(await browser.url()).pathname).toBe("/orgs/acme/sandcrew");
+    expect(await browser.evaluate(() => performance.timeOrigin)).toBe(
+      documentStart,
+    );
+    await browser.back();
+    await expect(
+      screen.getByRole("heading", "Overview", { level: 1 }),
+    ).toBeVisible();
+    await browser.forward();
+    await expect(screen.getByRole("list", "Sessions")).toBeVisible();
     await expect(
       screen.getByRole("button", "Organization: Acme Robotics"),
     ).toBeVisible();
+  });
+
+  test("navigates through settings and the catalog in one document", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/orgs/acme/");
+    await expect(
+      screen.getByRole("heading", "Acme Robotics", { level: 1 }),
+    ).toBeVisible();
+    const start = await browser.evaluate(() => performance.timeOrigin);
+    for (const page of ["Members", "Permissions", "Billing"]) {
+      await screen.getByRole("link", page, { exact: true }).tap();
+      await expect(
+        screen.getByRole("heading", page, { level: 1 }),
+      ).toBeVisible();
+    }
+    await browser.back();
+    await expect(
+      screen.getByRole("heading", "Permissions", { level: 1 }),
+    ).toBeVisible();
+    await screen.getByRole("link", "Overview", { exact: true }).tap();
+    await screen.getByRole("link", "Open SandRun", { exact: true }).tap();
+    await expect(
+      screen.getByRole("button", "Switch product: SandRun"),
+    ).toBeVisible();
+    await expect(
+      screen.getByRole("heading", "Overview", { level: 1 }),
+    ).toBeVisible();
+    const productGap = () =>
+      browser.evaluate(() =>
+        getComputedStyle(document.documentElement).getPropertyValue(
+          "--app-gap",
+        ),
+      );
+    expect(await productGap()).not.toBe("");
+    await screen.getByRole("link", "Delino Console", { exact: true }).tap();
+    await expect(
+      screen.getByRole("heading", "Acme Robotics", { level: 1 }),
+    ).toBeVisible();
+    expect(await productGap()).toBe("");
+    expect(await browser.evaluate(() => performance.timeOrigin)).toBe(start);
   });
 
   test("opens the new organization without carrying over the previous product", async ({
@@ -36,12 +89,16 @@ describe("Console navigation", () => {
     await expect(
       screen.getByRole("heading", "Sandboxes", { level: 1 }),
     ).toBeVisible();
+    const beforeSwitch = await browser.evaluate(() => performance.timeOrigin);
     await screen.getByRole("button", "Organization: Acme Robotics").tap();
     await screen.getByRole("menuitem", /Northwind Labs/).tap();
     await expect(
       screen.getByRole("heading", "Northwind Labs", { level: 1 }),
     ).toBeVisible();
     expect(new URL(await browser.url()).pathname).toBe("/orgs/northwind/");
+    expect(await browser.evaluate(() => performance.timeOrigin)).not.toBe(
+      beforeSwitch,
+    );
     await expect(screen.getByRole("heading", "Sandboxes")).toHaveCount(0);
   });
 

@@ -9,7 +9,7 @@ import type { GitHubCallback } from "./github-callback.ts";
 import { AuthMode } from "./config.ts";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
 import { RouteId, type Mount } from "./router.tsx";
-import "./index.css";
+import styles from "./index.css?inline";
 
 type Props = Mount & {
   installation?: GitHubCallback;
@@ -97,6 +97,7 @@ export default function SandRun(props: Props) {
   }, [onReset]);
   return initial ? (
     <I18nProvider initial={initial}>
+      <style>{styles}</style>
       <AuthContextProvider
         value={{
           ...NOT_CONFIGURED,

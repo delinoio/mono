@@ -24,7 +24,15 @@ import { PageHeader } from "delino-ui/page-header";
 import { Skeleton } from "delino-ui/skeleton";
 import { StatCard, StatGrid } from "delino-ui/stat-card";
 import { ToastRegion } from "delino-ui/toast";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import {
   access,
   organizationPath,
@@ -34,6 +42,7 @@ import {
 } from "./catalog.ts";
 import { useChange } from "./changes.ts";
 import { useI18n } from "./i18n.ts";
+import { followConsoleLink } from "./navigation.ts";
 import { Settings } from "./Settings.tsx";
 import {
   ConsoleSidebar,
@@ -84,6 +93,7 @@ function AccessDenied({
         action={
           <a
             href={backHref}
+            onClick={followConsoleLink}
             className="dui-button"
             data-variant="secondary"
             data-size="medium"
@@ -149,6 +159,29 @@ export function Directory({
   // after its dialog closed, and navigating then would discard newer work.
   const createDismissals = useRef(0);
 
+  // Products own their resource routes. Re-resolve the shell on history
+  // changes without remounting the signed-in directory.
+  const [visit, refreshRoute] = useReducer((visit: number) => visit + 1, 0);
+  const resetCreation = creation.reset;
+  const changeCreateOpen = useCallback(
+    (open: boolean) => {
+      if (!open) {
+        createDismissals.current += 1;
+        resetCreation();
+      }
+      setCreateOpen(open);
+    },
+    [resetCreation],
+  );
+  useEffect(() => {
+    const onNavigate = () => {
+      if (createOpen) changeCreateOpen(false);
+      refreshRoute();
+    };
+    window.addEventListener("popstate", onNavigate);
+    return () => window.removeEventListener("popstate", onNavigate);
+  }, [createOpen, changeCreateOpen]);
+
   const personal = useQuery({
     queryKey: ["personal"],
     staleTime: Infinity,
@@ -186,14 +219,9 @@ export function Directory({
 
   const createDialog = (
     <CreateOrganizationDialog
+      key={visit}
       open={createOpen}
-      onOpenChange={(open) => {
-        if (!open) {
-          createDismissals.current += 1;
-          creation.reset();
-        }
-        setCreateOpen(open);
-      }}
+      onOpenChange={changeCreateOpen}
       pending={creation.isPending}
       error={creation.error}
       onSubmit={({ name, slug: newSlug }) => {
@@ -588,7 +616,7 @@ export function Directory({
           <AccessDenied backHref={`${base}/`} backLabel={t("backToOverview")} />
         ) : section === "settings" && rest.length === 1 ? (
           <Settings
-            key={membership.membershipId}
+            key={`${membership.membershipId}/${rest[0]}`}
             api={api}
             org={org}
             page={rest[0]}
@@ -627,6 +655,7 @@ export function Directory({
                 <>
                   <a
                     href={`${base}/settings/members`}
+                    onClick={followConsoleLink}
                     className="dui-button"
                     data-variant="secondary"
                     data-size="medium"
@@ -728,7 +757,9 @@ export function Directory({
                         <div className="console-product-card-body">
                           <h3 className="console-product-card-title">
                             {hasAccess ? (
-                              <a href={href}>{item.name}</a>
+                              <a href={href} onClick={followConsoleLink}>
+                                {item.name}
+                              </a>
                             ) : (
                               item.name
                             )}
@@ -745,6 +776,7 @@ export function Directory({
                           {hasAccess ? (
                             <a
                               href={href}
+                              onClick={followConsoleLink}
                               className="console-product-open"
                               aria-label={t("openProduct", { name: item.name })}
                             >

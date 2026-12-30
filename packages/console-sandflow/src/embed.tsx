@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
 import { Workflows } from "./Workflows.tsx";
-import "./index.css";
+import styles from "./index.css?inline";
 
 type Props = { organizationId: string; lang: string };
 
@@ -30,6 +30,7 @@ export default function SandFlow(props: Props) {
   }, []);
   return initial ? (
     <I18nProvider initial={initial}>
+      <style>{styles}</style>
       <Workspace {...props} />
     </I18nProvider>
   ) : null;
