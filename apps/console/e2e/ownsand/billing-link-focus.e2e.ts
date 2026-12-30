@@ -2,6 +2,11 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
+import {
+  mockBillingPath,
+  mockOrgPath,
+  useBillingDialogFixture,
+} from "./billing-fixture.ts";
 import { waitForDialogExit } from "../../../../packages/console-ownsand/e2e/dialog-exit.ts";
 
 async function refreshBillingList({
@@ -39,18 +44,19 @@ function billingHeadingInView() {
 }
 
 describe("billing link focus", () => {
+  useBillingDialogFixture();
+
   test("focuses the first option after loading and on cached reopen", async ({
     app,
     browser,
     screen,
   }) => {
-    await app.open("/");
     await browser.evaluate(() => {
       sessionStorage.setItem("ownsand-e2e-billing-status-seed", "blocked");
       sessionStorage.setItem("ownsand-e2e-billing-list-initial", "hold");
       return true;
     });
-    await app.open("/orgs/acme/ownsand/settings?tab=billing");
+    await app.open(mockBillingPath);
     const opener = screen.getByRole("button", "Link a billing account");
     await opener.tap();
     const dialog = screen.getByRole("dialog", "Link a billing account");
@@ -90,12 +96,11 @@ describe("billing link focus", () => {
     browser,
     screen,
   }) => {
-    await app.open("/");
     await browser.evaluate(() => {
       sessionStorage.setItem("ownsand-e2e-billing-status-seed", "blocked");
       return true;
     });
-    await app.open("/orgs/acme/ownsand/settings?tab=billing");
+    await app.open(mockBillingPath);
     await screen.getByRole("button", "Link a billing account").tap();
     const dialog = screen.getByRole("dialog", "Link a billing account");
     const first = dialog.getByRole("radio", "Acme Robotics billing · Owner");
@@ -157,12 +162,11 @@ describe("billing link focus", () => {
     browser,
     screen,
   }) => {
-    await app.open("/");
     await browser.evaluate(() => {
       sessionStorage.setItem("ownsand-e2e-billing-status-seed", "blocked");
       return true;
     });
-    await app.open("/orgs/acme/ownsand/settings");
+    await app.open(`${mockOrgPath}/settings`);
     await screen.getByRole("link", "Link a billing account").tap();
     await screen.getByRole("button", "Link a billing account").tap();
     const dialog = screen.getByRole("dialog", "Link a billing account");
@@ -202,7 +206,6 @@ describe("billing link focus", () => {
       screen,
     }) => {
       await browser.setViewport(viewport);
-      await app.open("/");
       await browser.evaluate(() => {
         sessionStorage.setItem("ownsand-e2e-billing-status-seed", "blocked");
         return true;
@@ -217,7 +220,7 @@ describe("billing link focus", () => {
       };
 
       // The banner link from another page.
-      await app.open("/orgs/acme/ownsand/sandboxes");
+      await app.open(`${mockOrgPath}/sandboxes`);
       await screen.getByRole("link", "Link a billing account").tap();
       await expectRevealed("from-sandboxes");
 
@@ -230,12 +233,12 @@ describe("billing link focus", () => {
       await expectRevealed("already-shown");
 
       // The banner link from another section of Settings.
-      await app.open("/orgs/acme/ownsand/settings");
+      await app.open(`${mockOrgPath}/settings`);
       await screen.getByRole("link", "Link a billing account").tap();
       await expectRevealed("from-settings");
 
       // The billing link of the sandbox list.
-      await app.open("/orgs/acme/ownsand/sandboxes");
+      await app.open(`${mockOrgPath}/sandboxes`);
       await screen.getByRole("link", "View billing →").tap();
       await expectRevealed("view-billing");
     });
