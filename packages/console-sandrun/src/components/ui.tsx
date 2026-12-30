@@ -739,7 +739,14 @@ export function Detail({
 /** Shortens a UUID while keeping the full value available in a disclosure. */
 export function ShortId({ id }: { id: string }) {
   const [expanded, setExpanded] = useState(false);
-  const shortId = id.length > 13 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id;
+  if (id.length <= 13) {
+    return (
+      <code className="id" title={id}>
+        {id}
+      </code>
+    );
+  }
+  const shortId = `${id.slice(0, 8)}…${id.slice(-4)}`;
   return (
     <details
       className="short-id"

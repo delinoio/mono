@@ -49,6 +49,11 @@ test("short IDs reveal their full value through a focusable disclosure", () => {
   expect(screen.getByText(id)).toBeTruthy();
 });
 
+test("short IDs that are already full text do not add a disclosure", () => {
+  render(<ShortId id="queued-job" />);
+  expect(screen.getByText("queued-job").closest("summary")).toBeNull();
+});
+
 afterEach(async () => {
   cleanup();
   rstest.restoreAllMocks();
