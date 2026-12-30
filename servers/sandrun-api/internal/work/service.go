@@ -117,7 +117,11 @@ func offsetToken(n int) string {
 }
 
 func queueKey(r *Request) string {
-	return strconv.Itoa(int(r.Priority)) + "," + r.QueueTime.UTC().Format(time.RFC3339Nano) + "," + r.ID
+	queueTime := r.QueueTime
+	if r.State == reqResumeQueued && r.ResumeQueueTime != nil {
+		queueTime = *r.ResumeQueueTime
+	}
+	return strconv.Itoa(int(r.Priority)) + "," + queueTime.UTC().Format(time.RFC3339Nano) + "," + r.ID
 }
 
 func queueToken(r *Request) string {
@@ -271,7 +275,8 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 	args := []any{c.OrganizationID, profileID, int16(kind), states, limit}
 	const historyOrder = `
 		ORDER BY (state IN (4, 5, 6, 7)),
-			CASE WHEN state NOT IN (4, 5, 6, 7) THEN priority END, CASE WHEN state NOT IN (4, 5, 6, 7) THEN queue_time END,
+			CASE WHEN state NOT IN (4, 5, 6, 7) THEN priority END,
+			CASE WHEN state NOT IN (4, 5, 6, 7) THEN CASE WHEN state = 10 THEN COALESCE(resume_queue_time, queue_time) ELSE queue_time END END,
 			CASE WHEN state IN (4, 5, 6, 7) THEN end_time END DESC, request_id
 		LIMIT $5`
 	switch order {
@@ -280,10 +285,10 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 		args = append(args, offset)
 	case requestListOpen:
 		if boundary != nil {
-			query += " AND (priority, queue_time, request_id) > ($6::smallint, $7::timestamptz, $8::uuid)"
+			query += " AND (priority, CASE WHEN state = 10 THEN COALESCE(resume_queue_time, queue_time) ELSE queue_time END, request_id) > ($6::smallint, $7::timestamptz, $8::uuid)"
 			args = append(args, boundary.priority, boundary.queueTime, boundary.requestID)
 		}
-		query += " ORDER BY priority, queue_time, request_id LIMIT $5"
+		query += " ORDER BY priority, CASE WHEN state = 10 THEN COALESCE(resume_queue_time, queue_time) ELSE queue_time END, request_id LIMIT $5"
 	default:
 		// A request that ends between pages moves from the open part to the
 		// ended part. A sort-key boundary keeps the rows after it in place,
@@ -291,7 +296,7 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 		switch {
 		case boundary == nil:
 		case boundary.section == requestSectionOpen:
-			query += " AND (state IN (4, 5, 6, 7) OR (priority, queue_time, request_id) > ($6::smallint, $7::timestamptz, $8::uuid))"
+			query += " AND (state IN (4, 5, 6, 7) OR (priority, CASE WHEN state = 10 THEN COALESCE(resume_queue_time, queue_time) ELSE queue_time END, request_id) > ($6::smallint, $7::timestamptz, $8::uuid))"
 			args = append(args, boundary.priority, boundary.queueTime, boundary.requestID)
 		default:
 			query += " AND state IN (4, 5, 6, 7) AND (end_time < $6::timestamptz OR (end_time = $6::timestamptz AND request_id > $7::uuid))"

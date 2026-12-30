@@ -241,6 +241,7 @@ func TestDevSessionPauseAndResume(t *testing.T) {
 	}
 
 	// The personal API key of the owner can resume.
+	w.env.Clock.Advance(time.Second)
 	w.setResumeError(errNoCapacity)
 	got, err = w.resume(t, keyed, id)
 	wantSessionState(t, "resume with a key", got, err, stateResumeQueued)
@@ -261,6 +262,45 @@ func TestDevSessionPauseAndResume(t *testing.T) {
 	wantCode(t, "cancel while RESUME_QUEUED", err, connect.CodeFailedPrecondition)
 	unusable("RESUME_QUEUED")
 	listed("RESUME_QUEUED", stateResumeQueued)
+	// This request was created after the dev session but before its resume.
+	// ListRequests must order by the resume time, just like the dispatcher.
+	queuedRequestID := seedListRequestState(t, w.env, w.org.ID, profileID, 11357,
+		sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION, sandrunv1.Priority_PRIORITY_NORMAL,
+		queuedAt.AsTime().Add(-time.Millisecond), sandrunv1.RequestState_REQUEST_STATE_QUEUED, nil)
+	for _, tc := range []struct {
+		name   string
+		states []sandrunv1.RequestState
+	}{
+		{name: "active-only", states: []sandrunv1.RequestState{sandrunv1.RequestState_REQUEST_STATE_QUEUED, stateResumeQueued}},
+		{name: "mixed", states: []sandrunv1.RequestState{sandrunv1.RequestState_REQUEST_STATE_QUEUED, stateResumeQueued, sandrunv1.RequestState_REQUEST_STATE_ENDED}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			list := func(token string) (*sandrunv1.ListRequestsResponse, error) {
+				resp, err := owner.Work.ListRequests(ctx, connect.NewRequest(&sandrunv1.ListRequestsRequest{
+					OrganizationId: w.org.ID, States: tc.states, PageSize: 1, PageToken: token,
+				}))
+				if err != nil {
+					return nil, err
+				}
+				return resp.Msg, nil
+			}
+			first, err := list("")
+			if err != nil || len(first.GetRequests()) != 1 || first.GetRequests()[0].GetRequestId() != queuedRequestID || first.GetNextPageToken() == "" {
+				t.Fatalf("first page = %v (%v), want the queued request and a continuation", first, err)
+			}
+			second, err := list(first.GetNextPageToken())
+			if err != nil || len(second.GetRequests()) != 1 || second.GetRequests()[0].GetRequestId() != id || second.GetNextPageToken() == "" {
+				t.Fatalf("second page = %v (%v), want the resume-queued session and a continuation", second, err)
+			}
+			third, err := list(second.GetNextPageToken())
+			if err != nil || len(third.GetRequests()) != 0 || third.GetNextPageToken() != "" {
+				t.Fatalf("third page = %v (%v), want no duplicate requests or continuation", third, err)
+			}
+		})
+	}
+	if _, err := w.env.DB.Pool.Exec(ctx, `DELETE FROM requests WHERE request_id = $1`, queuedRequestID); err != nil {
+		t.Fatal(err)
+	}
 
 	// Capacity becomes free, but the device needs longer than one call.
 	confirm := make(chan struct{})
