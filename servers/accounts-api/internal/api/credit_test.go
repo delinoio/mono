@@ -862,7 +862,7 @@ func TestStartSubscriptionReplacesUnpayableCheckoutAfterDeleteRollback(t *testin
 		}
 		first, second := results[0], results[1]
 		if first.err != nil || second.err != nil || first.id == "" || first.id != second.id {
-			t.Fatalf("concurrent starts = %+v, %+v, want the same pending checkout", first, second)
+			t.Fatalf("concurrent starts = (%q, %v), (%q, %v), want the same pending checkout", first.id, first.err, second.id, second.err)
 		}
 		return first.id
 	}
@@ -926,6 +926,87 @@ func TestStartSubscriptionReplacesUnpayableCheckoutAfterDeleteRollback(t *testin
 	sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, f.AccountID, false)
 	if err != nil || sub.Status != billing.SubscriptionActive {
 		t.Fatalf("local subscription after verified payment = %+v, %v, want active", sub, err)
+	}
+}
+
+func TestStartSubscriptionWaitsForPolarOwnerLock(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := newPerson(env, "owner")
+	accountID := createAccount(t, owner, "Fixture").GetBillingAccountId()
+	// PostgreSQL can grant the account row lock before a preceding checkout
+	// releases its owner lock. Hold only the owner lock to stage that overlap.
+	err := raceLockWait(t, env, "Polar owner lock", func(tx pgx.Tx) {
+		execTx(t, tx, `SELECT pg_advisory_xact_lock(hashtextextended('polar_owner_sync:' || $1::text, 0))`, accountID)
+	}, func(pgx.Tx) {
+		if got := len(env.Polar.Requests()); got != 0 {
+			t.Fatalf("Polar received %d requests before the checkout acquired the owner lock", got)
+		}
+	}, func(ctx context.Context) error {
+		_, err := env.Credit(owner.ID).StartSubscription(ctx, connect.NewRequest(&accountsv1.StartSubscriptionRequest{BillingAccountId: accountID}))
+		return err
+	})
+	wantCode(t, err, 0)
+}
+
+func TestStartSubscriptionAbortsPolarOwnerLockWait(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		code connect.Code
+	}{
+		{name: "lock timeout", code: connect.CodeUnavailable},
+		{name: "caller cancels", code: connect.CodeCanceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := testenv.New(t)
+			owner := newPerson(env, "owner")
+			accountID := createAccount(t, owner, "Fixture").GetBillingAccountId()
+			holder := beginDedicatedHolder(t, env)
+			execTx(t, holder, `SELECT pg_advisory_xact_lock(hashtextextended('polar_owner_sync:' || $1::text, 0))`, accountID)
+
+			client := env.Credit(owner.ID)
+			done, stop := startFixtureRPC(t, lockRPCTimeout, func(ctx context.Context) error {
+				_, err := client.StartSubscription(ctx, connect.NewRequest(&accountsv1.StartSubscriptionRequest{BillingAccountId: accountID}))
+				return err
+			})
+			defer stop()
+			if tc.code == connect.CodeCanceled {
+				waitForStagedRPC(t, env.DB.Pool, "StartSubscription", "Polar owner lock", 1,
+					`SELECT count(*) FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
+						AND locktype = 'advisory' AND NOT granted`, done, func(err error) error { return err })
+				stop()
+			}
+			select {
+			case err := <-done:
+				wantCode(t, err, tc.code)
+			case <-time.After(lockRPCTimeout):
+				t.Fatal("StartSubscription did not return after its lock wait ended")
+			}
+
+			// The RPC must release the account row while the owner lock is still held.
+			checkCtx, cancel := context.WithTimeout(t.Context(), lockObservationTimeout)
+			defer cancel()
+			var row int
+			if err := holder.QueryRow(checkCtx, `SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, accountID).Scan(&row); err != nil {
+				t.Fatalf("lock the billing account after the RPC ended: %v", err)
+			}
+			if got := len(env.Polar.Requests()); got != 0 {
+				t.Fatalf("the RPC sent %d Polar requests", got)
+			}
+			var subscriptions, checkouts, owners int
+			if err := holder.QueryRow(checkCtx, `SELECT
+				(SELECT count(*) FROM subscriptions WHERE billing_account_id = $1),
+				(SELECT count(*) FROM paddle_checkouts WHERE billing_account_id = $1),
+				(SELECT count(*) FROM polar_owner_sync WHERE billing_account_id = $1)`, accountID).
+				Scan(&subscriptions, &checkouts, &owners); err != nil {
+				t.Fatal(err)
+			}
+			if subscriptions != 0 || checkouts != 0 || owners != 0 {
+				t.Fatalf("the RPC left %d subscriptions, %d checkouts, and %d Polar owners", subscriptions, checkouts, owners)
+			}
+		})
 	}
 }
 
