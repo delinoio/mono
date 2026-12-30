@@ -5,9 +5,12 @@ package sessions
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +22,7 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/metrics"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/secrets"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/transcripts"
 )
 
@@ -35,7 +39,8 @@ var ErrExecKnown = errors.New("the bridge exec exists")
 // wrote, so that a retry of the exec does not write them again.
 type Starter struct {
 	Svc         *Service
-	provisioned bool
+	provisioned string
+	startDigest string
 	deadline    time.Time
 }
 
@@ -120,6 +125,11 @@ func (b *Starter) start(ctx context.Context, cur *Session) (sandrun.ExecStream, 
 		phase = metrics.ExecResume
 	}
 	req := bridgeExec(cur.GuestOS, cur.WorkspacePath, cur.ID, cred, selected)
+	retryID := unconfirmedExecID(cur)
+	if retryID != "" && !cur.Runtime.AuthenticatedInputs {
+		delete(req.Env, pb.BridgeControlKeyEnv)
+		delete(req.Env, pb.BridgeStartDigestEnv)
+	}
 	oversized := func() (sandrun.ExecStream, error) {
 		s.tooLarge(ctx, cur.Attrs(), phase, execSize(req), cred, selected)
 		return nil, b.fail(ctx, cur)
@@ -127,15 +137,20 @@ func (b *Starter) start(ctx context.Context, cur *Session) (sandrun.ExecStream, 
 	if execSize(req) > MaxExecBytes {
 		return oversized()
 	}
-	if !b.provisioned {
-		if err := b.provision(ctx, cur, cred, phase == metrics.ExecStart); err != nil {
-			return nil, err
-		}
-		b.provisioned = true
-	}
-	id, err := b.execID(ctx, cur)
+	id, key, err := b.execID(ctx, cur, retryID)
 	if err != nil {
 		return nil, err
+	}
+	defer clear(key)
+	if key != nil {
+		if b.provisioned != id {
+			if err := b.provision(ctx, cur, cred, phase == metrics.ExecStart); err != nil {
+				return nil, err
+			}
+			b.provisioned = id
+		}
+		req.Env[pb.BridgeControlKeyEnv] = base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
+		req.Env[pb.BridgeStartDigestEnv] = b.startDigest
 	}
 	req.OrganizationId, req.DevSessionId, req.ExecId = cur.OrganizationID, cur.DevSessionID, id
 	stream, err := s.SandRun.ExecDevSession(ctx, cur.OwnerUserID, req)
@@ -181,49 +196,83 @@ func (p *peeked) Next() (*sandrunv1.DevSessionExecEvent, error) {
 	return p.ExecStream.Next()
 }
 
-// execID stores the exec ID before the exec, so that a restarted server
-// attaches to it. A recent ID that SandRun did not report is used again.
-func (b *Starter) execID(ctx context.Context, cur *Session) (string, error) {
+// unconfirmedExecID returns the recent ID that SandRun might still admit.
+func unconfirmedExecID(cur *Session) string {
 	if cur.BridgeExecID != nil && !cur.Runtime.BridgeStarted {
 		if at, err := uuidv7.TimeOf(*cur.BridgeExecID); err == nil && time.Since(at) < execReuse {
-			return *cur.BridgeExecID, nil
+			return *cur.BridgeExecID
 		}
+	}
+	return ""
+}
+
+// execID stores the exec ID before the exec, so that a restarted server
+// attaches to it. A retry keeps the input format of the original request.
+func (b *Starter) execID(ctx context.Context, cur *Session, retryID string) (string, ed25519.PrivateKey, error) {
+	if retryID != "" {
+		if !cur.Runtime.AuthenticatedInputs {
+			// Older servers provisioned the legacy bridge before recording its
+			// exec ID. A delayed request can still launch those files.
+			return retryID, nil, nil
+		}
+		key, err := b.Svc.bridgeControlKey(ctx, cur)
+		return retryID, key, err
 	}
 	id, err := uuidv7.NewString()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		return "", nil, err
+	}
+	seed := key.Seed()
+	sealed := b.Svc.Keys.Seal(seed, secrets.Binding{Kind: secrets.BridgeControl, EntityID: id})
+	clear(seed)
 	_, err = b.Svc.Mutate(ctx, cur.ID, func(t *Tx) error {
 		if t.Ended() {
 			return ErrGone
 		}
 		t.BridgeExecID, t.StdoutOffset = &id, 0
 		t.Runtime.BridgeStarted, t.Runtime.StdoutPartial = false, false
-		return nil
+		t.Runtime.AuthenticatedInputs = true
+		t.Runtime.AcceptedPermissionMode = nil
+		if _, err := t.Exec(ctx, `INSERT INTO bridge_control_keys(exec_id,session_id,key_id,ciphertext) VALUES($1,$2,$3,$4)
+ON CONFLICT (session_id) DO UPDATE SET exec_id=excluded.exec_id,key_id=excluded.key_id,ciphertext=excluded.ciphertext`, id, cur.ID, sealed.KeyID, sealed.Ciphertext); err != nil {
+			return err
+		}
+		// A new bridge cannot use approval files for the previous exec. Rewrite
+		// only the approval inputs that the collector has not settled yet.
+		_, err := t.Exec(ctx, `UPDATE pending_inputs SET written_at=NULL
+WHERE session_id=$1 AND written_at IS NOT NULL
+AND convert_from(encoded_input, 'UTF8')::jsonb ?| ARRAY['setMode', 'permissionAnswer', 'setConfigOption']`, t.ID)
+		return err
 	})
-	return id, err
+	if err != nil {
+		clear(key)
+	}
+	return id, key, err
 }
 
-// provision writes the files of the bridge. The files of an earlier start are
-// still in the guest, where Codex can have refreshed its credential file, so a
-// later start replaces only the start configuration.
+// provision refreshes the bridge binary and start configuration for every
+// exec. The credential file and previous transcript survive a resume.
 func (b *Starter) provision(ctx context.Context, cur *Session, cred *credential, first bool) error {
 	s := b.Svc
 	write := func(data []byte, mode uint32, parts ...string) error {
 		return sandrun.WriteFile(ctx, s.SandRun, cur.Dev(), cur.statePath(parts...), data, mode)
 	}
+	target, program, err := b.target(ctx, cur)
+	if err != nil {
+		return err
+	}
+	binary, err := s.Bridges.Binary(target)
+	if err != nil {
+		return fatal{fmt.Errorf("no bridge for %s", target)}
+	}
+	if err := write(binary, 0o755, "bin", program); err != nil {
+		return err
+	}
 	if first {
-		target, program, err := b.target(ctx, cur)
-		if err != nil {
-			return err
-		}
-		binary, err := s.Bridges.Binary(target)
-		if err != nil {
-			return fatal{fmt.Errorf("no bridge for %s", target)}
-		}
-		if err := write(binary, 0o755, "bin", program); err != nil {
-			return err
-		}
 		if cred.kind == pb.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON {
 			if err := write(cred.value, 0o600, "codex-home", "auth.json"); err != nil {
 				return err
@@ -244,14 +293,24 @@ func (b *Starter) provision(ctx context.Context, cur *Session, cred *credential,
 		// Never replay options advertised by the guest as policy overrides.
 		choices = Choices{}
 	}
+	ask := cur.PermissionMode == pb.PermissionMode_PERMISSION_MODE_ASK
+	if ask && !pb.BridgeModeAllowsAsk(cur.Vendor, choices.Mode) {
+		choices.Mode = ""
+	}
 	config := &pb.BridgeStartConfig{SessionId: cur.ID, Vendor: cur.Vendor, CredentialKind: cred.kind, PermissionMode: cur.PermissionMode, ModeId: choices.Mode}
 	for _, o := range choices.Options {
+		if ask && !pb.BridgeModeAllowsAsk(cur.Vendor, o.Value) && slices.ContainsFunc(cur.Agent.GetConfigOptions(), func(option *pb.ConfigOption) bool {
+			return option.GetConfigOptionId() == o.ID && option.GetCategory() == pb.ConfigOptionCategory_CONFIG_OPTION_CATEGORY_MODE
+		}) {
+			continue
+		}
 		config.ConfigOptions = append(config.ConfigOptions, &pb.ConfigOptionSelection{ConfigOptionId: o.ID, ValueId: o.Value})
 	}
 	data, err := compact(config)
 	if err != nil {
 		return err
 	}
+	b.startDigest = pb.BridgeStartDigest(data)
 	return write(data, 0o600, "start.json")
 }
 

@@ -17,7 +17,7 @@ func TestSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	var count int
-	if err := d.Pool.QueryRow(ctx, "select count(*) from pg_tables where schemaname = current_schema() and tablename <> 'goose_db_version'").Scan(&count); err != nil || count != 18 {
+	if err := d.Pool.QueryRow(ctx, "select count(*) from pg_tables where schemaname = current_schema() and tablename <> 'goose_db_version'").Scan(&count); err != nil || count != 19 {
 		t.Fatalf("tables %d, %v", count, err)
 	}
 	org, id := dbtest.Session(t, d)
@@ -45,10 +45,16 @@ func TestSchema(t *testing.T) {
 	check("23514", "update sessions set state=10 where session_id=$1", id)
 	check("23514", "insert into session_secrets(session_secret_id,organization_id,owner_user_id,name,key_id,ciphertext) values ($1,$2,'user','SANDCREW_PRIVATE','key','sealed')", dbtest.ID(t), org)
 	check("", "insert into pending_inputs(input_id,session_id,encoded_input) values ($1,$2,'prompt')", dbtest.ID(t), id)
+	const controlKey = "insert into bridge_control_keys(exec_id,session_id,key_id,ciphertext) values ($1,$2,'key','sealed')"
+	check("", controlKey, dbtest.ID(t), id)
+	check("23505", controlKey, dbtest.ID(t), id)
 	check("", "delete from sessions where session_id=$1", id)
 	check("23503", "insert into pending_inputs(input_id,session_id,encoded_input) values ($1,$2,'prompt')", dbtest.ID(t), id)
 	if err := d.Pool.QueryRow(ctx, "select count(*) from pending_inputs").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("pending inputs %d, %v", count, err)
+	}
+	if err := d.Pool.QueryRow(ctx, "select count(*) from bridge_control_keys").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("bridge approval keys %d, %v", count, err)
 	}
 }
 func TestSessionLock(t *testing.T) {

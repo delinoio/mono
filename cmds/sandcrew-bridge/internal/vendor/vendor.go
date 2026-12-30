@@ -32,9 +32,7 @@ const (
 	codexHomeDirName     = "codex-home"
 	codexAuthFileName    = "auth.json"
 	claudeAutoApproveID  = "bypassPermissions"
-	claudeAskModeID      = "default"
 	codexAutoApproveID   = "agent-full-access"
-	codexAskModeID       = "workspace-write"
 	isSandboxEnableValue = "1"
 )
 
@@ -72,8 +70,8 @@ var specs = map[sandcrewv1.AgentVendor]Spec{
 	sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE: {
 		Vendor:            sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE,
 		AutoApproveModeID: claudeAutoApproveID,
-		AskModeID:         claudeAskModeID,
-		ReadOnlyModeID:    "plan",
+		AskModeID:         sandcrewv1.ClaudeAskModeID,
+		ReadOnlyModeID:    sandcrewv1.ClaudeReadOnlyModeID,
 		CredentialKinds: []sandcrewv1.VendorCredentialKind{
 			sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_API_KEY,
 			sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CLAUDE_OAUTH_TOKEN,
@@ -82,8 +80,8 @@ var specs = map[sandcrewv1.AgentVendor]Spec{
 	sandcrewv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX: {
 		Vendor:            sandcrewv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX,
 		AutoApproveModeID: codexAutoApproveID,
-		AskModeID:         codexAskModeID,
-		ReadOnlyModeID:    "read-only",
+		AskModeID:         sandcrewv1.CodexAskModeID,
+		ReadOnlyModeID:    sandcrewv1.CodexReadOnlyModeID,
 		CredentialKinds: []sandcrewv1.VendorCredentialKind{
 			sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_API_KEY,
 			sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON,

@@ -29,7 +29,7 @@ import (
 // contract owns the major and minor rules.
 const (
 	ProtocolMajor = 1
-	ProtocolMinor = 2
+	ProtocolMinor = sandcrewv1.BridgeControlMinor
 )
 
 // ExitCode is the exit code of the bridge process.
@@ -130,6 +130,8 @@ type Bridge struct {
 	// Permission requests then follow ASK, although permissionMode, which the
 	// bridge publishes, is still the previous mode.
 	askPending         bool
+	permissionSwitch   bool
+	approvalReady      bool
 	currentModeID      string
 	availableModes     []acp.Mode
 	modeUpdateSequence acp.Sequence

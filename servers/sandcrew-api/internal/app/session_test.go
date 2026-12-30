@@ -39,7 +39,7 @@ func TestSession(t *testing.T) {
 	if g.Label() != "sandcrew "+s.SessionId || strings.Join(x.Command, " ") != "/work/.sandcrew/bin/sandcrew-bridge run --state-dir /work/.sandcrew" || x.Dir != "/work" {
 		t.Fatal(g.Label(), x.Command, x.Dir)
 	}
-	if len(x.Env) != 3 || x.Env["SANDCREW_SESSION_ID"] != s.SessionId || x.Env["SANDCREW_VENDOR_CREDENTIAL"] != apiKey || x.Env["TOKEN"] != "canary-secret" {
+	if len(x.Env) != 5 || x.Env["SANDCREW_SESSION_ID"] != s.SessionId || x.Env["SANDCREW_VENDOR_CREDENTIAL"] != apiKey || x.Env["TOKEN"] != "canary-secret" || x.Env[pb.BridgeControlKeyEnv] == "" || x.Env[pb.BridgeStartDigestEnv] != pb.BridgeStartDigest(g.File(".sandcrew/start.json")) {
 		t.Fatal(x.Env)
 	}
 	if !bytes.Equal(g.File(".sandcrew/bin/sandcrew-bridge"), bridgeBinary) {

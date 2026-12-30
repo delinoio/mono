@@ -157,7 +157,7 @@ func TestStartWritesHelloFirstAndAppliesAutoApprove(t *testing.T) {
 	pinned, _ := h.cfg.Pins.Vendor(sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE)
 	want := &sandcrewv1.BridgeHello{
 		BridgeVersion:   "1.2.3+abc",
-		ProtocolVersion: &sandcrewv1.ProtocolVersion{Major: 1, Minor: 2},
+		ProtocolVersion: &sandcrewv1.ProtocolVersion{Major: 1, Minor: ProtocolMinor},
 		Vendor:          sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE,
 		AgentVersion:    pinned.Agent.Version,
 		AdapterVersion:  pinned.Adapter.Version,
@@ -356,9 +356,10 @@ func TestStopDuringStartOptionChange(t *testing.T) {
 			method: acp.MethodSessionSetConfig,
 			setup: func(h *harness, start *sandcrewv1.BridgeStartConfig) {
 				h.agent.withoutModes = true
-				h.agent.modeOption = "quiet"
+				h.agent.modeOption = "default"
+				h.agent.modeValues = []string{"default", "plan"}
 				start.PermissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_ASK
-				start.ModeId = "quick"
+				start.ModeId = "plan"
 			},
 			want: []string{"hello", "session_state", "agent_ready", "config_options", "mode_changed", "agent_exited"},
 		},

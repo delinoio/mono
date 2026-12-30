@@ -63,7 +63,7 @@ func (b *Bridge) setAgentMode(id string, emitMode bool) error {
 		if b.modeUpdateSequence == lastModeUpdate {
 			b.currentModeID = id
 			if emitMode {
-				b.emitModeChangedLocked()
+				b.emitModeChangedLocked("")
 			}
 		}
 		return nil
@@ -77,10 +77,34 @@ func (b *Bridge) setAgentMode(id string, emitMode bool) error {
 // applyModeID switches the agent mode. See optionOutcome for the result;
 // atStart is true for the start configuration.
 func (b *Bridge) applyModeID(id string, atStart bool) optionOutcome {
+	b.mu.Lock()
+	allowed := b.modeAllowedLocked(id)
+	b.mu.Unlock()
+	if !allowed {
+		return b.optionChangeError(errModeConflictsWithAsk, errModeConflictsWithAsk.Error(), atStart)
+	}
 	if err := b.setAgentMode(id, true); err != nil {
 		return b.optionChangeError(err, fmt.Sprintf("the agent rejected mode %q: %s", id, rpcSummary(err)), atStart)
 	}
 	return optionContinue
+}
+
+var errModeConflictsWithAsk = errors.New("the agent mode conflicts with ASK permission mode")
+
+func (b *Bridge) modeAllowedLocked(id string) bool {
+	return b.permissionMode != sandcrewv1.PermissionMode_PERMISSION_MODE_ASK || sandcrewv1.BridgeModeAllowsAsk(b.spec.Vendor, id)
+}
+
+func (b *Bridge) effectiveModeAllowsAskLocked() bool {
+	return b.currentModeID == "" || sandcrewv1.BridgeModeAllowsAsk(b.spec.Vendor, b.currentModeID)
+}
+
+func (b *Bridge) guardAskModeLocked() {
+	if b.approvalReady && !b.permissionSwitch && b.permissionMode == sandcrewv1.PermissionMode_PERMISSION_MODE_ASK && !b.effectiveModeAllowsAskLocked() && b.ctx.Err() == nil {
+		b.cancel()
+		b.logger.Error("agent left an ASK-compatible mode; stopping the session")
+		b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR, errModeConflictsWithAsk.Error())
+	}
 }
 
 // requireReadOnly accepts no fallback. A mode notification can supersede
@@ -106,7 +130,7 @@ func (b *Bridge) requireReadOnly() error {
 		return errors.New("the agent did not enter the read-only mode")
 	}
 	b.readOnlyReady = true
-	b.emitModeChangedLocked()
+	b.emitModeChangedLocked("")
 	return nil
 }
 
@@ -119,37 +143,36 @@ func (b *Bridge) requireReadOnly() error {
 // only after. A rejected switch ends the hold; the requests that waited
 // meanwhile still wait for the user.
 //
-// When the agent rejects the vendor mode and keepOnReject is true, the
-// session keeps its permission mode: after a rejected switch to ASK the
-// agent can still run in its auto-approve mode, where it asks nothing. At
-// start (keepOnReject false) there is no previous mode; the agent then
-// stays in its initial mode, and the bridge answers the requests that the
-// agent sends according to the requested mode.
+// A rejected live switch preserves the previous permission mode. Startup
+// checks whether the resulting agent mode can satisfy the requested policy.
 //
 // It reports a stop or a lost adapter, before it changes or publishes the
 // permission mode, when the vendor mode call ended that way (see
-// optionOutcome). keepOnReject is false only for the start configuration.
-func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnReject bool) optionOutcome {
+// optionOutcome). inputID is empty for the start configuration.
+func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, inputID string) optionOutcome {
+	atStart := inputID == ""
 	target := b.spec.AskModeID
 	if mode == sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE {
 		target = b.spec.AutoApproveModeID
 	}
 	b.mu.Lock()
+	b.permissionSwitch = true
+	defer func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.permissionSwitch = false
+		b.askPending = false
+		b.guardAskModeLocked()
+	}()
 	offered := target != "" && b.modeOfferedLocked(target)
 	switchMode := offered && b.currentModeID != target
-	if switchMode && !keepOnReject {
+	if switchMode && atStart {
 		// Publish the advertised mode, from a dedicated session mode or from
 		// the configuration option projection, before the startup switch.
-		b.emitModeChangedLocked()
+		b.emitModeChangedLocked("")
 	}
 	if switchMode && mode == sandcrewv1.PermissionMode_PERMISSION_MODE_ASK {
 		b.askPending = true
-		// Runs on every outcome. On success permissionMode is ASK by then.
-		defer func() {
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			b.askPending = false
-		}()
 	}
 	b.mu.Unlock()
 	if target != "" && !offered {
@@ -157,15 +180,19 @@ func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnRejec
 	}
 	if switchMode {
 		if err := b.setAgentMode(target, false); err != nil {
-			if outcome := b.optionChangeError(err, fmt.Sprintf("the agent rejected mode %q: %s", target, rpcSummary(err)), !keepOnReject); outcome != optionContinue {
+			if outcome := b.optionChangeError(err, fmt.Sprintf("the agent rejected mode %q: %s", target, rpcSummary(err)), atStart); outcome != optionContinue {
 				return outcome
 			}
-			if keepOnReject {
+			if !atStart {
 				return optionContinue
 			}
 		}
 	}
 	b.mu.Lock()
+	if mode == sandcrewv1.PermissionMode_PERMISSION_MODE_ASK && !b.effectiveModeAllowsAskLocked() {
+		b.mu.Unlock()
+		return b.optionChangeError(errModeConflictsWithAsk, errModeConflictsWithAsk.Error(), atStart)
+	}
 	defer b.mu.Unlock()
 	b.permissionMode = mode
 	if mode == sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE {
@@ -180,7 +207,7 @@ func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnRejec
 			}
 		}
 	}
-	b.emitModeChangedLocked()
+	b.emitModeChangedLocked(inputID)
 	return optionContinue
 }
 
@@ -189,12 +216,19 @@ func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnRejec
 func (b *Bridge) applyConfigOption(configID, valueID string, atStart bool) optionOutcome {
 	b.mu.Lock()
 	var value any = valueID
+	allowed := true
 	for _, option := range b.configOptions {
 		if option.Option.GetConfigOptionId() == configID {
 			value = configValue(option, valueID)
+			if option.Option.GetCategory() == sandcrewv1.ConfigOptionCategory_CONFIG_OPTION_CATEGORY_MODE {
+				allowed = b.modeAllowedLocked(valueID)
+			}
 		}
 	}
 	b.mu.Unlock()
+	if !allowed {
+		return b.optionChangeError(errModeConflictsWithAsk, errModeConflictsWithAsk.Error(), atStart)
+	}
 	ctx, cancel := context.WithTimeout(b.ctx, callTimeout)
 	defer cancel()
 	if err := b.setConfigOption(ctx, configID, value, true); err != nil {
@@ -256,6 +290,7 @@ func (b *Bridge) setConfigOption(ctx context.Context, configID string, value any
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.replaceConfigOptionsLocked(options, sequence, configID, emitMode)
+	b.guardAskModeLocked()
 	return nil
 }
 
@@ -288,7 +323,7 @@ func (b *Bridge) replaceConfigOptionsLocked(options []normalize.ConfigOption, se
 			previousModeID := b.currentModeID
 			b.replayPendingModeObservationsLocked()
 			if b.currentModeID != previousModeID && emitMode {
-				b.emitModeChangedLocked()
+				b.emitModeChangedLocked("")
 			}
 		}
 		return
@@ -327,7 +362,7 @@ func (b *Bridge) replaceConfigOptionsLocked(options []normalize.ConfigOption, se
 	}
 	b.emitConfigOptionsLocked()
 	if b.currentModeID != previousModeID && emitMode {
-		b.emitModeChangedLocked()
+		b.emitModeChangedLocked("")
 	}
 }
 

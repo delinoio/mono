@@ -50,11 +50,17 @@ func (t *Tx) End(ctx context.Context, reason pb.SessionEndReason) error {
 	if _, err := t.Exec(ctx, "DELETE FROM pending_inputs WHERE session_id=$1", t.ID); err != nil {
 		return err
 	}
+	if t.Runtime.AuthenticatedInputs {
+		if _, err := t.Exec(ctx, "DELETE FROM bridge_control_keys WHERE session_id=$1", t.ID); err != nil {
+			return err
+		}
+	}
 	t.Pending = 0
 	now := t.Now
 	t.EndReason, t.EndedAt, t.ScheduledDeletion = &reason, &now, nil
 	t.DevCleanup = !Terminal(t.DevState)
 	t.Runtime.PauseRequested, t.Runtime.ResumeAfterPause, t.Runtime.Permissions = false, false, nil
+	t.Runtime.AcceptedPermissionMode = nil
 	switch reason {
 	case pb.SessionEndReason_SESSION_END_REASON_DEVICE_LOST:
 		t.Notify(notify.DeviceLost)

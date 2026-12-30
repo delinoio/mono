@@ -2614,8 +2614,10 @@ type ModeChanged struct {
 	CurrentModeId  string                 `protobuf:"bytes,1,opt,name=current_mode_id,json=currentModeId,proto3" json:"current_mode_id,omitempty"`
 	AvailableModes []*SessionMode         `protobuf:"bytes,2,rep,name=available_modes,json=availableModes,proto3" json:"available_modes,omitempty"`
 	PermissionMode PermissionMode         `protobuf:"varint,3,opt,name=permission_mode,json=permissionMode,proto3,enum=delino.sandcrew.v1.PermissionMode" json:"permission_mode,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Set only when the bridge applied the accepted permission-mode input.
+	PermissionInputId string `protobuf:"bytes,4,opt,name=permission_input_id,json=permissionInputId,proto3" json:"permission_input_id,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *ModeChanged) Reset() {
@@ -2667,6 +2669,13 @@ func (x *ModeChanged) GetPermissionMode() PermissionMode {
 		return x.PermissionMode
 	}
 	return PermissionMode_PERMISSION_MODE_UNSPECIFIED
+}
+
+func (x *ModeChanged) GetPermissionInputId() string {
+	if x != nil {
+		return x.PermissionInputId
+	}
+	return ""
 }
 
 type SessionMode struct {
@@ -3931,11 +3940,12 @@ const file_delino_sandcrew_v1_bridge_proto_rawDesc = "" +
 	"\rauto_approved\x18\x04 \x01(\bR\fautoApproved\"L\n" +
 	"\tTurnEnded\x12?\n" +
 	"\vstop_reason\x18\x01 \x01(\x0e2\x1e.delino.sandcrew.v1.StopReasonR\n" +
-	"stopReason\"\xcc\x01\n" +
+	"stopReason\"\xfc\x01\n" +
 	"\vModeChanged\x12&\n" +
 	"\x0fcurrent_mode_id\x18\x01 \x01(\tR\rcurrentModeId\x12H\n" +
 	"\x0favailable_modes\x18\x02 \x03(\v2\x1f.delino.sandcrew.v1.SessionModeR\x0eavailableModes\x12K\n" +
-	"\x0fpermission_mode\x18\x03 \x01(\x0e2\".delino.sandcrew.v1.PermissionModeR\x0epermissionMode\"\\\n" +
+	"\x0fpermission_mode\x18\x03 \x01(\x0e2\".delino.sandcrew.v1.PermissionModeR\x0epermissionMode\x12.\n" +
+	"\x13permission_input_id\x18\x04 \x01(\tR\x11permissionInputId\"\\\n" +
 	"\vSessionMode\x12\x17\n" +
 	"\amode_id\x18\x01 \x01(\tR\x06modeId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +

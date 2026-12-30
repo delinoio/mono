@@ -146,7 +146,10 @@ func (c *Collector) apply(ctx context.Context, t *sessions.Tx, ev *pb.BridgeEven
 		agent().AgentVersion = *t.AgentVersion
 		// A new bridge process has no turn and no pending permission request.
 		r.Activity, r.OpenTurns, r.TurnNotice, r.Permissions = pb.AgentActivity_AGENT_ACTIVITY_STARTING, 0, false, nil
+		r.AcceptedPermissionMode = nil
 	case *pb.BridgeEvent_InputAccepted:
+		// Inputs run in order. Any result of the previous input precedes this acceptance.
+		r.AcceptedPermissionMode = nil
 		in, err := takeInput(ctx, t, v.InputAccepted.InputId)
 		if err != nil || in == nil {
 			return false, err
@@ -164,6 +167,10 @@ func (c *Collector) apply(ctx context.Context, t *sessions.Tx, ev *pb.BridgeEven
 		case *pb.BridgeInput_PermissionAnswer:
 			if r.Activity == pb.AgentActivity_AGENT_ACTIVITY_WAITING_FOR_PERMISSION {
 				r.Activity = pb.AgentActivity_AGENT_ACTIVITY_WORKING
+			}
+		case *pb.BridgeInput_SetMode:
+			if mode := in.GetSetMode().GetPermissionMode(); mode == pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE || mode == pb.PermissionMode_PERMISSION_MODE_ASK {
+				r.AcceptedPermissionMode = &sessions.PermissionModeChange{InputID: in.InputId, Mode: mode}
 			}
 		}
 	case *pb.BridgeEvent_InputRejected:
@@ -210,11 +217,12 @@ func (c *Collector) apply(ctx context.Context, t *sessions.Tx, ev *pb.BridgeEven
 			agent().CurrentModeId, agent().AvailableModes = v.ModeChanged.CurrentModeId, v.ModeChanged.AvailableModes
 			keepMode(r, agent())
 		}
-		switch m := v.ModeChanged.PermissionMode; m {
-		case pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE, pb.PermissionMode_PERMISSION_MODE_ASK:
+		if change := r.AcceptedPermissionMode; change != nil && change.Mode == v.ModeChanged.PermissionMode &&
+			(change.InputID == v.ModeChanged.PermissionInputId || !r.AuthenticatedInputs && v.ModeChanged.PermissionInputId == "") {
 			if t.PermissionMode != pb.PermissionMode_PERMISSION_MODE_READ_ONLY {
-				t.PermissionMode = m
+				t.PermissionMode = change.Mode
 			}
+			r.AcceptedPermissionMode = nil
 		}
 	case *pb.BridgeEvent_ConfigOptions:
 		if proto.Size(v.ConfigOptions) <= maxAgentInfo {
@@ -234,6 +242,8 @@ func (c *Collector) apply(ctx context.Context, t *sessions.Tx, ev *pb.BridgeEven
 		kind := v.BridgeError.Kind
 		t.OnCommit(func() { c.Svc.Metrics.BridgeError(context.WithoutCancel(ctx), kind) })
 		switch kind {
+		case pb.BridgeErrorKind_BRIDGE_ERROR_KIND_OPTION_REJECTED:
+			r.AcceptedPermissionMode = nil
 		case pb.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED, pb.BridgeErrorKind_BRIDGE_ERROR_KIND_CHECKSUM_MISMATCH,
 			pb.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, pb.BridgeErrorKind_BRIDGE_ERROR_KIND_CREDENTIAL_MISSING:
 			if !r.TurnStarted {

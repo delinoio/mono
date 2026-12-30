@@ -71,7 +71,14 @@ func TestNotifications(t *testing.T) {
 	// A request that the bridge approves itself sends nothing.
 	m.emit(activity(working), request(dbtest.ID(t)))
 	e.quiet("a notification in AUTO_APPROVE", func() bool { return e.posted.Load() != 1 })
-	m.emit(mode(pb.PermissionMode_PERMISSION_MODE_ASK), request(dbtest.ID(t)), activity(pb.AgentActivity_AGENT_ACTIVITY_WAITING_FOR_PERMISSION))
+	call(t, e.as(alice).SetSessionMode, &pb.SetSessionModeRequest{
+		OrganizationId: e.org, SessionId: s.SessionId, ClientMessageId: dbtest.ID(t),
+		Mode: &pb.SetSessionModeRequest_PermissionMode{PermissionMode: pb.PermissionMode_PERMISSION_MODE_ASK},
+	})
+	in := m.g.TakeInput(t.Context())
+	changed := mode(pb.PermissionMode_PERMISSION_MODE_ASK)
+	changed.GetModeChanged().PermissionInputId = in.GetInputId()
+	m.emit(accepted(in.GetInputId()), changed, request(dbtest.ID(t)), activity(pb.AgentActivity_AGENT_ACTIVITY_WAITING_FOR_PERMISSION))
 	expect("the permission request", 2)
 
 	// An open stream of the owner suppresses it, also with other instances.

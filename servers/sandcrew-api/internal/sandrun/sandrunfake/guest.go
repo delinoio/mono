@@ -5,6 +5,7 @@ package sandrunfake
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -156,11 +157,28 @@ func (g *Guest) TakeInput(ctx context.Context) *crew.BridgeInput {
 		wait := g.f.changed
 		if i >= 0 && g.dev.State == v1.RequestState_REQUEST_STATE_RUNNING {
 			data := g.files[names[i]]
+			var envKey string
+			for _, exec := range g.order {
+				if key := exec.Env[crew.BridgeControlKeyEnv]; key != "" {
+					envKey = key
+				}
+			}
 			delete(g.files, names[i])
 			g.f.mu.Unlock()
 			in := new(crew.BridgeInput)
-			if err := protojson.Unmarshal(data, in); err != nil || dir+in.InputId+".json" != names[i] {
+			if err := protojson.Unmarshal(data, in); err != nil {
 				panic("invalid inbox file")
+			}
+			name := strings.TrimSuffix(strings.TrimPrefix(names[i], dir), ".json")
+			id, signature, signed := strings.Cut(name, ".")
+			if id != in.InputId {
+				panic("invalid inbox file name")
+			}
+			if envKey != "" && in.RequiresControlSignature() {
+				key, err := base64.RawURLEncoding.DecodeString(envKey)
+				if !signed || err != nil || !crew.VerifyBridgeControlSignature(key, data, signature) {
+					continue
+				}
 			}
 			return in
 		}

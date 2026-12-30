@@ -49,32 +49,33 @@ func TestModeOptionProjection(t *testing.T) {
 		start.PermissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_ASK
 	})
 	h.agent.withoutModes = true
-	h.agent.modeOption = "quiet"
+	h.agent.modeOption = "default"
+	h.agent.modeValues = []string{"default", "plan"}
 	h.agent.configReply = func(id json.RawMessage, _ map[string]any) {
-		h.agent.reply(id, configSnapshot(modeOption("quick")))
+		h.agent.reply(id, configSnapshot(modeOptionWith("plan", h.agent.modeValues...)))
 	}
 	h.run()
 	idle := h.waitIdle()
 	permission := sandcrewv1.PermissionMode_PERMISSION_MODE_ASK
-	initial := h.requireProjectedMode(0, "quiet", 0, permission)
+	initial := h.requireProjectedMode(0, "default", 0, permission)
 	if initial >= idle {
 		t.Fatalf("initial mode event at %d, want before IDLE %d", initial, idle)
 	}
 
-	accepted := h.waitAccepted(idle+1, h.write(modeInput("quiet")))
+	accepted := h.waitAccepted(idle+1, h.write(modeInput("default")))
 	config := h.waitKind(accepted+1, "config_options")
-	if got := h.events()[config].GetConfigOptions().GetOptions()[0].GetCurrentValueId(); got != "quick" {
-		t.Fatalf("mode option after set = %q, want quick", got)
+	if got := h.events()[config].GetConfigOptions().GetOptions()[0].GetCurrentValueId(); got != "plan" {
+		t.Fatalf("mode option after set = %q, want plan", got)
 	}
-	changed := h.requireProjectedMode(config+1, "quick", 0, permission)
+	changed := h.requireProjectedMode(config+1, "plan", 0, permission)
 
 	model := map[string]any{
 		"id": "model", "name": "Model", "category": "model", "currentValue": "fixture-model",
 		"options": []any{map[string]any{"value": "fixture-model", "name": "Fixture"}},
 	}
-	h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOption("quiet"), model}})
-	updated := h.requireProjectedMode(changed+1, "quiet", 0, permission)
-	h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOption("quiet")}})
+	h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOptionWith("default", h.agent.modeValues...), model}})
+	updated := h.requireProjectedMode(changed+1, "default", 0, permission)
+	h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOptionWith("default", h.agent.modeValues...)}})
 	h.agent.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "barrier"}})
 	barrier := h.waitKind(updated+1, "agent_message_chunk")
 	if got := kinds(h.events()[updated+1 : barrier]); !slices.Equal(got, []string{"config_options"}) {
@@ -486,13 +487,11 @@ func TestHybridModeReplySurvivesNewerUnchangedSnapshot(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			h := newHarness(t, func(_ *harness, start *sandcrewv1.BridgeStartConfig) {
-				start.PermissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_ASK
-			})
-			h.agent.modeOption = "bypassPermissions"
-			h.agent.modeValues = []string{"default", "bypassPermissions"}
+			h := newHarness(t)
+			h.agent.modeOption = "plan"
+			h.agent.modeValues = []string{"default", "plan"}
 			h.agent.configReply = func(id json.RawMessage, _ map[string]any) {
-				h.agent.reply(id, configSnapshot(modeOptionWith("bypassPermissions", h.agent.modeValues...)))
+				h.agent.reply(id, configSnapshot(modeOptionWith("plan", h.agent.modeValues...)))
 			}
 			received := make(chan struct{})
 			release := make(chan struct{})
@@ -504,7 +503,7 @@ func TestHybridModeReplySurvivesNewerUnchangedSnapshot(t *testing.T) {
 
 			h.run()
 			idle := h.waitIdle()
-			accepted := h.waitAccepted(idle+1, h.write(configInput("mode", "bypassPermissions")))
+			accepted := h.waitAccepted(idle+1, h.write(configInput("mode", "plan")))
 			select {
 			case <-received:
 			case <-time.After(5 * time.Second):
@@ -514,11 +513,11 @@ func TestHybridModeReplySurvivesNewerUnchangedSnapshot(t *testing.T) {
 			// This later snapshot repeats the advertised MODE value. It must
 			// advance config freshness without consuming the explicit reply's
 			// independent confirmation of the effective mode.
-			h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOptionWith("bypassPermissions", h.agent.modeValues...)}})
+			h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOptionWith("plan", h.agent.modeValues...)}})
 			snapshot := h.waitKind(accepted+1, "config_options")
 			if newerModeUpdate {
-				h.agent.update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
-				h.requireProjectedMode(snapshot+1, "plan", 3, sandcrewv1.PermissionMode_PERMISSION_MODE_ASK)
+				h.agent.update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "default"})
+				h.requireProjectedMode(snapshot+1, "default", 3, sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE)
 			}
 			close(release)
 
@@ -530,17 +529,21 @@ func TestHybridModeReplySurvivesNewerUnchangedSnapshot(t *testing.T) {
 				}
 			}
 			if newerModeUpdate {
-				if !slices.Equal(projected, []string{"plan"}) {
-					t.Fatalf("mode publications after a newer dedicated update = %v, want only plan", projected)
+				if !slices.Equal(projected, []string{"default"}) {
+					t.Fatalf("mode publications after a newer dedicated update = %v, want only default", projected)
 				}
-			} else if !slices.Equal(projected, []string{"bypassPermissions"}) {
-				t.Fatalf("mode publications after an unchanged snapshot = %v, want one explicit bypassPermissions confirmation", projected)
+			} else if !slices.Equal(projected, []string{"plan"}) {
+				t.Fatalf("mode publications after an unchanged snapshot = %v, want one explicit plan confirmation", projected)
 			}
 
 			accepted = h.waitAccepted(barrier+1, h.write(permissionInput(sandcrewv1.PermissionMode_PERMISSION_MODE_ASK)))
 			h.requireProjectedMode(accepted+1, "default", 3, sandcrewv1.PermissionMode_PERMISSION_MODE_ASK)
-			if _, _, setModes, _, _ := h.agent.snapshot(); !slices.Equal(setModes, []string{"default"}) {
-				t.Fatalf("set_mode calls after ASK = %v, want one call to default", setModes)
+			wantCalls := []string{"bypassPermissions"}
+			if !newerModeUpdate {
+				wantCalls = append(wantCalls, "default")
+			}
+			if _, _, setModes, _, _ := h.agent.snapshot(); !slices.Equal(setModes, wantCalls) {
+				t.Fatalf("set_mode calls after ASK = %v, want %v", setModes, wantCalls)
 			}
 			h.checkLog()
 		})

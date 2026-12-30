@@ -154,11 +154,12 @@ func (b *Bridge) setActivityLocked(activity sandcrewv1.AgentActivity) {
 	b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_SessionState{SessionState: &sandcrewv1.AgentSessionState{State: activity}}})
 }
 
-func (b *Bridge) emitModeChangedLocked() {
+func (b *Bridge) emitModeChangedLocked(permissionInputID string) {
 	b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_ModeChanged{ModeChanged: &sandcrewv1.ModeChanged{
-		CurrentModeId:  b.currentModeID,
-		AvailableModes: normalize.Modes(b.availableModes),
-		PermissionMode: b.permissionMode,
+		CurrentModeId:     b.currentModeID,
+		AvailableModes:    normalize.Modes(b.availableModes),
+		PermissionMode:    b.permissionMode,
+		PermissionInputId: permissionInputID,
 	}}})
 }
 
@@ -188,7 +189,7 @@ func (b *Bridge) SessionUpdate(raw json.RawMessage, sequence acp.Sequence) {
 			b.modeObservations = append(b.modeObservations, modeObservation{sequence: sequence, modeID: *update.CurrentModeID, dedicated: true})
 			b.replayPendingModeObservationsLocked()
 			if b.currentModeID != previousModeID {
-				b.emitModeChangedLocked()
+				b.emitModeChangedLocked("")
 			}
 			break
 		}
@@ -200,11 +201,12 @@ func (b *Bridge) SessionUpdate(raw json.RawMessage, sequence acp.Sequence) {
 		// sequence publishes the newer mode, like replaceConfigOptionsLocked
 		// defers its snapshot.
 		if b.configReady {
-			b.emitModeChangedLocked()
+			b.emitModeChangedLocked("")
 		}
 	case update.ConfigOptions != nil:
 		b.replaceConfigOptionsLocked(update.ConfigOptions, sequence, "", true)
 	}
+	b.guardAskModeLocked()
 	if b.readOnlyReady && b.currentModeID != b.spec.ReadOnlyModeID {
 		// Cancellation closes admission and prevents queued prompts from
 		// starting before the loop stops the adapter.

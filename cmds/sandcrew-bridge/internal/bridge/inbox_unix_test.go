@@ -51,7 +51,7 @@ func TestScanSkipsAnEntryThatIsNoLongerARegularFile(t *testing.T) {
 			}
 			h.cfg.ReadInput = func(item inbox.Item) (*sandcrewv1.BridgeInput, error) {
 				if item.InputID != swapped.InputId {
-					return inbox.Read(item)
+					return inbox.Read(item, nil)
 				}
 				if err := os.Remove(item.Path); err != nil {
 					t.Error(err)
@@ -59,7 +59,7 @@ func TestScanSkipsAnEntryThatIsNoLongerARegularFile(t *testing.T) {
 				if err := syscall.Mkfifo(item.Path, 0o600); err != nil {
 					t.Error(err)
 				}
-				input, readErr := inbox.Read(item)
+				input, readErr := inbox.Read(item, nil)
 				if err := os.Remove(item.Path); err != nil {
 					t.Error(err)
 				}

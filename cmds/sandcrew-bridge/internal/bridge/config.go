@@ -4,6 +4,8 @@ package bridge
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
 	"io"
 	"log/slog"
@@ -102,6 +104,7 @@ type Config struct {
 	OpenEventLog func(path string) (eventlog.File, error)
 	// syncLogParent lets tests track or fail the sync of a log file's parent.
 	syncLogParent func(path string) error
+	controlKey    ed25519.PublicKey
 }
 
 func (c *Config) defaults() error {
@@ -116,6 +119,10 @@ func (c *Config) defaults() error {
 	}
 	if c.Environ == nil {
 		c.Environ = os.Environ()
+	}
+	key, err := base64.RawURLEncoding.DecodeString(envValue(c.Environ, sandcrewv1.BridgeControlKeyEnv, c.GuestOS))
+	if err == nil && len(key) == ed25519.PublicKeySize {
+		c.controlKey = key
 	}
 	if c.Stdout == nil {
 		c.Stdout = os.Stdout
@@ -151,7 +158,9 @@ func (c *Config) defaults() error {
 		c.FallbackPollInterval = inbox.FallbackPollInterval
 	}
 	if c.ReadInput == nil {
-		c.ReadInput = inbox.Read
+		c.ReadInput = func(item inbox.Item) (*sandcrewv1.BridgeInput, error) {
+			return inbox.Read(item, c.controlKey)
+		}
 	}
 	if c.CredentialInterval == 0 {
 		c.CredentialInterval = credwatch.Interval

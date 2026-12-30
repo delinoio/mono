@@ -23,7 +23,7 @@ func TestReadDoesNotWaitForAFIFO(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := Read(Item{InputID: "entry", Path: path})
+		_, err := Read(Item{InputID: "entry", Path: path}, nil)
 		done <- err
 	}()
 	select {

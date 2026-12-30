@@ -117,10 +117,19 @@ type Runtime struct {
 
 	// BridgeStarted is true after SandRun reported the current bridge exec.
 	BridgeStarted bool `json:"bridge_started,omitempty"`
+	// AuthenticatedInputs is true for a bridge launched with an approval key.
+	AuthenticatedInputs bool `json:"authenticated_inputs,omitempty"`
+	// AcceptedPermissionMode is set only from a settled control-plane input.
+	AcceptedPermissionMode *PermissionModeChange `json:"accepted_permission_mode,omitempty"`
 	// StdoutPartial is true when the stdout offset can be inside a line, which
 	// happens only at the start of the retained output after a truncation.
 	StdoutPartial bool `json:"stdout_partial,omitempty"`
 	FirstEvent    bool `json:"first_event,omitempty"`
+}
+
+type PermissionModeChange struct {
+	InputID string            `json:"input_id"`
+	Mode    pb.PermissionMode `json:"mode"`
 }
 
 // Choices returns what start.json gives to the next bridge process.

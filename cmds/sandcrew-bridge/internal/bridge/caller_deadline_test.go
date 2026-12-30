@@ -45,9 +45,10 @@ var startOptionCalls = []struct {
 		method: acp.MethodSessionSetConfig,
 		setup: func(h *harness, start *sandcrewv1.BridgeStartConfig) {
 			h.agent.withoutModes = true
-			h.agent.modeOption = "quiet"
+			h.agent.modeOption = "default"
+			h.agent.modeValues = []string{"default", "plan"}
 			start.PermissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_ASK
-			start.ModeId = "quick"
+			start.ModeId = "plan"
 		},
 	},
 	{

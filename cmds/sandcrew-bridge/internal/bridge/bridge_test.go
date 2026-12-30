@@ -5,6 +5,8 @@ package bridge
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"slices"
@@ -56,6 +58,7 @@ type harness struct {
 	agent    *fakeAgent
 	launches []Launch
 	cfg      Config
+	control  ed25519.PrivateKey
 	cancel   context.CancelFunc
 	done     chan ExitCode
 }
@@ -102,6 +105,12 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 	for _, option := range options {
 		option(h, start)
 	}
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.control = private
+	h.cfg.Environ = append(h.cfg.Environ, sandcrewv1.BridgeControlKeyEnv+"="+base64.RawURLEncoding.EncodeToString(public))
 	h.writeStart(start)
 	return h
 }
@@ -114,6 +123,7 @@ func (h *harness) writeStart(start *sandcrewv1.BridgeStartConfig) {
 	if err := os.WriteFile(filepath.Join(h.stateDir, StartFileName), data, 0o600); err != nil {
 		h.t.Fatal(err)
 	}
+	h.cfg.Environ = append(h.cfg.Environ, sandcrewv1.BridgeStartDigestEnv+"="+sandcrewv1.BridgeStartDigest(data))
 }
 
 func (h *harness) run() {
@@ -223,7 +233,11 @@ func (h *harness) write(input *sandcrewv1.BridgeInput) string {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	h.writeRaw(input.InputId+".json", data)
+	name := input.InputId + ".json"
+	if input.RequiresControlSignature() {
+		name = input.InputId + "." + sandcrewv1.BridgeControlSignature(h.control, data) + ".json"
+	}
+	h.writeRaw(name, data)
 	return input.InputId
 }
 

@@ -132,7 +132,7 @@ func TestRestartUsesInitialPermission(t *testing.T) {
 		req.PermissionMode = pb.PermissionMode_PERMISSION_MODE_ASK
 	})
 	m := e.next(bridges)
-	// The scripted bridge switches to AUTO_APPROVE.
+	// The scripted bridge reports AUTO_APPROVE at startup.
 	boot(m.g, m.x)
 	m.emit(accepted(m.g.TakeInput(t.Context()).InputId), turnEnded(), activity(idle))
 	e.reach(s.SessionId, waiting)

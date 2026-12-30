@@ -432,6 +432,8 @@ func (e *env) execBytes(user string, credential int, size int) []string {
 	}
 	workspace := e.fake.Workspace(e.org)
 	env := map[string]string{"SANDCREW_SESSION_ID": dbtest.ID(e.t), "SANDCREW_VENDOR_CREDENTIAL": strings.Repeat("c", credential)}
+	env[pb.BridgeControlKeyEnv] = strings.Repeat("k", 43)
+	env[pb.BridgeStartDigestEnv] = pb.BridgeStartDigest(nil)
 	measure := func() int {
 		return proto.Size(&sandrunv1.ExecDevSessionRequest{Env: env, WorkingDirectory: workspace,
 			Command: []string{workspace + "/.sandcrew/bin/sandcrew-bridge", "run", "--state-dir", workspace + "/.sandcrew"}})
