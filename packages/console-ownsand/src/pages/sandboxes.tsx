@@ -85,13 +85,16 @@ export function SandboxesPage() {
     [devices],
   );
   // The filter shows the name alone, so devices with the same name need the
-  // ID in their option text.
+  // ID in their option text. It also reserves the localized All devices label
+  // for the unrestricted filter option.
+  const allDevicesLabel = t("sandboxes.filters.allDevices");
   const filterLabels = useMemo(
     () =>
       deviceSelectLabels(
         devices.map((d) => ({ deviceId: d.deviceId, label: d.name })),
+        [allDevicesLabel],
       ),
-    [devices],
+    [allDevicesLabel, devices],
   );
   const deviceId = deviceFilter?.id;
   const deviceName =

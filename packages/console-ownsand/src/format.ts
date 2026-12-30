@@ -410,17 +410,21 @@ export function deviceOptionLabel(
 
 /**
  * The text of each option in a Device selector, keyed by device ID. A device
- * name is not unique, so two devices can show the same text. The option text
- * of such a device ends with the full device ID in parentheses, and the check
- * repeats on the final texts, because a literal name can equal a generated
- * text (see `distinctLabels`). The comparison is exact, so labels that differ
- * only in case stay as they are. The option value stays the device ID.
+ * name is not unique, so two devices can show the same text. A device label
+ * also cannot match a reserved label such as an All devices option. The option
+ * text of such a device ends with the full device ID in parentheses, and the
+ * check repeats on the final texts, because a literal name can equal a
+ * generated text (see `distinctLabels`). The comparison is exact, so labels
+ * that differ only in case stay as they are. The option value stays the device
+ * ID.
  */
 export function deviceSelectLabels(
   devices: readonly { deviceId: string; label: string }[],
+  reservedLabels: readonly string[] = [],
 ): Map<string, string> {
   return distinctLabels(
     devices.map(({ deviceId, label }) => ({ id: deviceId, label })),
+    reservedLabels,
   );
 }
 

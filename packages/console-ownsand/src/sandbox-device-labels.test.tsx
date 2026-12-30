@@ -63,6 +63,20 @@ describe("deviceSelectLabels", () => {
     ]);
   });
 
+  test("separates device labels from reserved option labels", () => {
+    const labels = deviceSelectLabels(
+      [
+        { deviceId: "id-1", label: "All devices" },
+        { deviceId: "id-2", label: "studio-mac" },
+      ],
+      ["All devices"],
+    );
+    expect([...labels]).toEqual([
+      ["id-1", "All devices (id-1)"],
+      ["id-2", "studio-mac"],
+    ]);
+  });
+
   test("separates a literal name that equals a generated label", () => {
     const labels = deviceSelectLabels([
       { deviceId: "id-1", label: "worker" },
@@ -188,6 +202,37 @@ async function chooseOption(name: string) {
 }
 
 describe("sandbox filter device options", () => {
+  test(
+    "distinguishes a device named All devices and filters by its ID",
+    async () => {
+      const fixture = duplicateNameFixture({ literalName: "All devices" });
+      renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
+        transport: fixture.transport,
+      });
+      const filter = await screen.findByRole(
+        "combobox",
+        { name: "Device" },
+        WAIT,
+      );
+      await openUntil(filter, `All devices (${LITERAL_ID})`);
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "All devices",
+        BUILD_BOX_ID_TEXT,
+        "studio-mac",
+        DUPLICATE_ID_TEXT,
+        `All devices (${LITERAL_ID})`,
+      ]);
+
+      await chooseOption(`All devices (${LITERAL_ID})`);
+      expect(filter.textContent).toBe(`All devices (${LITERAL_ID})`);
+      await waitFor(
+        () => expect(fixture.sandboxRequests.at(-1)?.deviceId).toBe(LITERAL_ID),
+        WAIT,
+      );
+    },
+    TEST_BUDGET_MS,
+  );
+
   test(
     "tell same-named devices apart and filter by the chosen ID",
     async () => {
