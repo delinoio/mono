@@ -189,6 +189,56 @@ const four = [
   }),
 ];
 
+test("Accounts identifies the requests missing from a partial list value", async () => {
+  openAccounts({
+    "account.usage": {
+      Accounts: [
+        account("mixed-prices", {
+          Pools: [],
+          Details: details({
+            FeeUSD: "10",
+            ListValueUSD: "20",
+            UnpricedRequests: 3,
+          }),
+        }),
+      ],
+    },
+  });
+
+  await screen.findByRole("heading", { name: "mixed-prices" });
+  const mixed = within(row("mixed-prices"));
+  mixed.getByText("$20 (partial) used of $10 paid");
+  mixed.getByText("3 requests without a list price");
+  expect(card("Used vs. paid")).toBe(
+    "Used vs. paid$20 (partial) / $102.0× at list price in the last 30 days (partial) · 3 requests without a list price",
+  );
+});
+
+test("Accounts reports unpriced requests when the list value is unavailable", async () => {
+  openAccounts({
+    "account.usage": {
+      Accounts: [
+        account("no-prices", {
+          Pools: [],
+          Details: details({
+            FeeUSD: "10",
+            ListValueUSD: null,
+            UnpricedRequests: 1,
+          }),
+        }),
+      ],
+    },
+  });
+
+  await screen.findByRole("heading", { name: "no-prices" });
+  const unpriced = within(row("no-prices"));
+  unpriced.getByText("No list price for this usage");
+  unpriced.getByText("1 request without a list price");
+  expect(card("Used vs. paid")).toBe(
+    "Used vs. paid—No account has a known fee and list value",
+  );
+});
+
 test("the page shows what is left in each account", async () => {
   const waiting = four[2] as { Until: string; Details: Values };
   waiting.Until = (waiting.Details.Windows as Values[])[0].ResetsAt as string;

@@ -101,6 +101,10 @@ function nextReset(accounts: Account[]) {
   return resets.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(0);
 }
 
+function markPartial(value: string, unpriced: number) {
+  return unpriced > 0 ? t("accounts.partialValue", { value }) : value;
+}
+
 function usedVersusPaid(accounts: Account[]) {
   const compared = accounts.flatMap(({ Details }) =>
     Details?.ListValueUSD && Number(Details.FeeUSD) > 0 ? [Details] : [],
@@ -109,14 +113,21 @@ function usedVersusPaid(accounts: Account[]) {
     return { value: "—", caption: t("accounts.noAccountHasAKnown") };
   const used = compared.reduce((sum, d) => sum + Number(d.ListValueUSD), 0);
   const paid = compared.reduce((sum, d) => sum + Number(d.FeeUSD), 0);
+  const unpriced = compared.reduce(
+    (sum, d) => sum + (d.UnpricedRequests ?? 0),
+    0,
+  );
   const period = compared.some((details) => details.RenewsAt)
     ? "accounts.valueThisCycle"
     : "accounts.valueLast30Days";
   const missing = accounts.length - compared.length;
+  const amount = markPartial(formatMoney(used), unpriced);
+  const ratio = t(period, { ratio: formatDecimal(used / paid, 1) });
   return {
-    value: `${formatMoney(used)} / ${formatMoney(paid)}`,
+    value: `${amount} / ${formatMoney(paid)}`,
     caption: [
-      t(period, { ratio: formatDecimal(used / paid, 1) }),
+      markPartial(ratio, unpriced),
+      unpriced > 0 && plural("accounts.requestsWithoutListPrice", unpriced),
       missing && t("accounts.withoutFeeOrValue", { count: missing }),
     ]
       .filter(Boolean)
@@ -215,7 +226,11 @@ function AccountRow({
     (a, b) => windowOrder.indexOf(a.Kind) - windowOrder.indexOf(b.Kind),
   );
   const renews = Details?.RenewsAt;
-  const used = Details?.ListValueUSD;
+  const listValue = Details?.ListValueUSD;
+  const unpriced = Details?.UnpricedRequests ?? 0;
+  const used = listValue
+    ? markPartial(formatMoney(Number(listValue)), unpriced)
+    : undefined;
   const fee = Details?.FeeUSD;
 
   const nextTry =
@@ -275,13 +290,18 @@ function AccountRow({
               <span className="caption tabular">
                 {fee
                   ? t("accounts.usedOfPaid", {
-                      used: formatMoney(Number(used)),
+                      used,
                       paid: formatMoney(Number(fee)),
                     })
-                  : t("accounts.used", { used: formatMoney(Number(used)) })}
+                  : t("accounts.used", { used })}
               </span>
             ) : (
               <span className="caption">{t("accounts.noListPriceForThe")}</span>
+            )}
+            {Status !== AccountStatus.Unknown && unpriced > 0 && (
+              <span className="caption">
+                {plural("accounts.requestsWithoutListPrice", unpriced)}
+              </span>
             )}
             {Status !== AccountStatus.Unknown && IdleDays > 0 && (
               <span className="caption">
