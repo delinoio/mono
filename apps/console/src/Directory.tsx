@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createClient } from "@connectrpc/connect";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import {
   OrganizationKind,
@@ -448,7 +448,12 @@ export function Directory({
                   role="alert"
                   className="console-invite-alert"
                 >
-                  {t("failed")}
+                  {t(
+                    ConnectError.from(change.error).code ===
+                      Code.FailedPrecondition
+                      ? "inviteVerifyPrimaryEmail"
+                      : "failed",
+                  )}
                 </Banner>
               ) : null}
               <Button
