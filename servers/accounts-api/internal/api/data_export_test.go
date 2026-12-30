@@ -146,3 +146,84 @@ func TestAccountDataExportSupersededPendingCountsTowardRateLimit(t *testing.T) {
 		t.Fatal("expected one delivery to the new address after the rate limit window")
 	}
 }
+
+func TestAccountDataExportLateProviderAcceptance(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		primary    string
+		supersedes bool
+	}{
+		{name: "superseded export", primary: exportTestNewEmail, supersedes: true},
+		{name: "same export already completed", primary: exportTestEmail},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := testenv.New(t, testenv.WithMinPoolConns(2))
+			env.User(exportTestUserID, exportTestEmail, "Alex Kim")
+			client := env.AccountClient(env.Issuer.UserToken(t, exportTestUserID))
+
+			started := make(chan struct{})
+			release := make(chan struct{}, 1)
+			var sends atomic.Int32
+			env.Email.SetSendHook(func(ctx context.Context, _ email.Message) error {
+				if sends.Add(1) != 1 {
+					return nil
+				}
+				close(started)
+				select {
+				case <-release:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			})
+			var originalID string
+			done, stop := startFixtureRPC(t, lockRPCTimeout, func(ctx context.Context) error {
+				resp, err := client.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+				if err == nil {
+					originalID = resp.Msg.GetExport().GetExportId()
+				}
+				return err
+			})
+			defer stop()
+			select {
+			case <-started:
+			case err := <-done:
+				t.Fatalf("request returned before reaching provider: %v", err)
+			case <-time.After(lockObservationTimeout):
+				t.Fatal("original attempt did not reach the provider")
+			}
+
+			env.Directory.Set(exportTestUserID, directory.User{PrimaryEmail: tt.primary})
+			env.Clock.Advance(31 * time.Second)
+			retry, err := client.RequestDataExport(t.Context(), connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+			if err != nil {
+				t.Fatalf("retry export: %v", err)
+			}
+			retryID := retry.Msg.GetExport().GetExportId()
+			release <- struct{}{}
+			select {
+			case err := <-done:
+				if tt.supersedes {
+					assertCode(t, err, connect.CodeUnavailable)
+				} else if err != nil || originalID != retryID {
+					t.Fatalf("original attempt returned export %q and error %v, want export %q", originalID, err, retryID)
+				}
+			case <-time.After(lockObservationTimeout):
+				t.Fatal("original attempt did not return after provider acceptance")
+			}
+
+			var audits int
+			var auditedID string
+			if err := env.DB.Pool.QueryRow(t.Context(), `SELECT count(*), COALESCE(max(details->>'export_id'), '')
+				FROM account_audit_events WHERE user_id = $1 AND kind = 'account_data_export_requested'`, exportTestUserID).
+				Scan(&audits, &auditedID); err != nil {
+				t.Fatalf("read completion audit: %v", err)
+			}
+			if audits != 1 || auditedID != retryID {
+				t.Fatalf("completion audits = %d, export ID = %q, want one audit for %q", audits, auditedID, retryID)
+			}
+		})
+	}
+}

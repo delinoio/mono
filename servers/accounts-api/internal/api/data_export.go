@@ -191,8 +191,12 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 
 	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if err := h.completeDataExport(settleCtx, userID, exportID, exportTime); err != nil {
+	completed, err := h.completeDataExport(settleCtx, userID, exportID, exportTime)
+	if err != nil {
 		return nil, h.internal(ctx, "request_data_export.complete", err)
+	}
+	if !completed {
+		return nil, unavailable("the data export is no longer active")
 	}
 	h.logger.InfoContext(ctx, "account_data_export_requested",
 		slog.String("user_id", userID),
@@ -234,35 +238,42 @@ func (h *AccountHandler) releaseOrFailDataExport(ctx context.Context, exportID, 
 		exportID, attemptToken)
 }
 
-func (h *AccountHandler) completeDataExport(ctx context.Context, userID, exportID string, exportTime time.Time) error {
+func (h *AccountHandler) completeDataExport(ctx context.Context, userID, exportID string, exportTime time.Time) (bool, error) {
 	tx, err := h.db.Pool.Begin(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	deleting, err := lockAndCheckAccountNotDeleting(ctx, tx, userID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if deleting {
-		return tx.Commit(ctx)
+		return false, tx.Commit(ctx)
 	}
 
 	tag, err := tx.Exec(ctx, `UPDATE account_data_exports
 		SET status = 'completed', recipient_email = '', payload = '', lease_until = NULL, attempt_token = NULL
 		WHERE export_id = $1 AND status = 'pending'`, exportID)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if tag.RowsAffected() > 0 {
+	completed := tag.RowsAffected() > 0
+	if completed {
 		if err := h.recordAccountAudit(ctx, tx, userID, "account_data_export_requested", map[string]string{
 			"export_id": exportID,
 		}, exportTime); err != nil {
-			return err
+			return false, err
+		}
+	} else {
+		// Another attempt may already have completed the same export.
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM account_data_exports
+			WHERE export_id = $1 AND status = 'completed')`, exportID).Scan(&completed); err != nil {
+			return false, err
 		}
 	}
-	return tx.Commit(ctx)
+	return completed, tx.Commit(ctx)
 }
 
 func (h *AccountHandler) buildDataExportPayload(ctx context.Context, tx pgx.Tx, userID string, dirUser directory.User, generatedAt time.Time) (string, error) {
