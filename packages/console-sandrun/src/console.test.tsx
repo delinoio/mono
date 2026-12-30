@@ -6984,6 +6984,45 @@ describe("organization navigation focus", () => {
     });
     await waitFor(() => expect(document.activeElement).toBe(requestsHeading));
   });
+
+  test("waits for an uncached organization and focuses only the latest route", async () => {
+    const { transport, calls } = gatedTransport("GetOrganization");
+    renderConsole("/", { transport });
+
+    await click(await screen.findByRole("link", { name: /Acme Robotics/ }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    const requestsPath = `/orgs/${MOCK_IDS.acme}/requests`;
+    await act(async () => {
+      window.history.pushState(null, "", requestsPath);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+    await act(async () => calls[0].settle());
+
+    const requestsHeading = await screen.findByRole("heading", {
+      level: 1,
+      name: "Requests",
+    });
+    expect(screen.queryByRole("heading", { name: "Overview" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(requestsHeading));
+  });
+
+  test("keeps later user focus while an uncached organization loads", async () => {
+    const { transport, calls } = gatedTransport("GetOrganization");
+    renderConsole("/", { transport });
+
+    await click(await screen.findByRole("link", { name: /Acme Robotics/ }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    const accountSettings = screen.getByRole("link", {
+      name: "Account settings",
+    });
+    accountSettings.focus();
+
+    await act(async () => calls[0].settle());
+
+    await screen.findByRole("heading", { level: 1, name: "Overview" });
+    expect(document.activeElement).toBe(accountSettings);
+  });
 });
 
 describe("overview", () => {

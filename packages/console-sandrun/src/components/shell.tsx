@@ -31,7 +31,13 @@ import {
   useQuery as useReactQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { createContext, type ReactNode, useContext, useEffect } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { useAuth } from "../auth.tsx";
 import { ACCOUNTS_URL, OWNSAND_CONSOLE_URL, suiteAppUrls } from "../config.ts";
 import { enumLabel, labels } from "../format.ts";
@@ -363,15 +369,15 @@ export function OrgShell({
   organizationId: string;
   children: ReactNode;
 }) {
-  const { route, mount, visitId } = useRouter();
+  const { route, mount, visitId, isCurrentVisit } = useRouter();
   const auth = useAuth();
   const { t } = useI18n();
   const transport = useTransport();
   const queryClient = useQueryClient();
-  useEffect(() => {
-    if (visitId === 0) return;
-    document.querySelector<HTMLElement>("main h1[tabindex='-1']")?.focus();
-  }, [visitId]);
+  const pendingHeadingFocus = useRef<{
+    visitId: number;
+    activeElement: Element | null;
+  } | null>(null);
   const method = OrganizationService.method.getOrganization;
   const input = { organizationId: organizationId.toLowerCase() };
   const queryOptions = createQueryOptions(method, input, { transport });
@@ -406,6 +412,32 @@ export function OrgShell({
     },
   });
   const organization = org.data?.organization;
+  useLayoutEffect(() => {
+    if (visitId === 0 || !isCurrentVisit()) {
+      pendingHeadingFocus.current = null;
+      return;
+    }
+
+    let pending = pendingHeadingFocus.current;
+    if (pending?.visitId !== visitId) {
+      pending = { visitId, activeElement: document.activeElement };
+      pendingHeadingFocus.current = pending;
+    }
+
+    const heading = document.querySelector<HTMLElement>(
+      "main h1[tabindex='-1']",
+    );
+    if (heading === null) return;
+
+    const activeElement = document.activeElement;
+    const focusStayedAtOrigin =
+      activeElement === pending.activeElement ||
+      (activeElement === document.body &&
+        pending.activeElement !== null &&
+        !pending.activeElement.isConnected);
+    if (focusStayedAtOrigin && isCurrentVisit()) heading.focus();
+    pendingHeadingFocus.current = null;
+  }, [isCurrentVisit, organization, visitId]);
   let sidebar: ReactNode;
   let body: ReactNode;
   if ((mount && org.isError) || showsFullError(org)) {
