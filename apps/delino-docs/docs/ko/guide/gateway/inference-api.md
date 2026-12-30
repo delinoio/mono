@@ -39,7 +39,7 @@ Gemini 메서드는 `generateContent`, `streamGenerateContent`, `countTokens`, `
 
 `/v1/chat/completions`, `/v1/responses`, `/v1/messages`에서 `service_tier`를 생략하거나 `null`로 설정할 수 있습니다. Chat Completions와 Responses는 `auto`, `default`, `flex`, `on_demand`도 허용합니다. Messages는 `auto`와 `standard_only`도 허용합니다. 게이트웨이는 허용된 값을 그대로 전달합니다.
 
-게이트웨이는 서비스 등급별 요금을 적용할 수 없습니다. `fast`나 `priority` 등 다른 값을 보내면 요청이 제공업체에 도달하기 전에 HTTP 400 `invalid_request`가 반환됩니다. 클라이언트가 두 값 중 하나를 보내면 빠른 모드를 끄세요. 등급 선택을 제공업체에 맡길 때는 제공업체 계정의 기본 등급이 경로의 요금과 일치하는지 확인하세요.
+게이트웨이는 서비스 등급별 요금을 적용할 수 없습니다. `fast`나 `priority` 등 다른 값을 보내면 요청이 제공업체에 도달하기 전에 HTTP 400 `invalid_request`가 반환됩니다. 클라이언트가 두 값 중 하나를 보내면 빠른 모드를 끄세요. 등급 선택을 제공업체에 맡길 때는 제공업체 계정의 기본 등급이 라우트의 요금과 일치하는지 확인하세요.
 
 ## 모델 선택 {#model}
 
