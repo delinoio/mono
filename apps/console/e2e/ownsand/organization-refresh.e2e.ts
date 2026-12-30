@@ -199,7 +199,7 @@ describe("Leave confirmation after a role refresh", () => {
 
     await refreshRole(Role.OWNER);
     await expect(dialog).toHaveCount(0);
-    await expect(navigation.getByText("· Owner")).toBeVisible();
+    await expect(navigation.getByText("Owner", { exact: true })).toBeVisible();
     await expect(opener).toHaveCount(0);
     await expect(browser).toHaveURL(path);
     expect(await removals()).toEqual([]);

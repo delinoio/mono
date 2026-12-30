@@ -103,7 +103,11 @@ describe("device removal after an organization role refresh", () => {
       const opener = screen.getByRole("button", "Remove device");
       await removal.open();
       await removal.refreshRole(Role.MEMBER);
-      await expect(screen.getByText("· Member")).toBeVisible();
+      await expect(
+        screen
+          .getByRole("navigation", "Organization")
+          .getByText("Member", { exact: true }),
+      ).toBeVisible();
       await expect(dialog).toHaveCount(0);
       await expect(opener).toHaveCount(0);
       await expect(screen.getByRole("heading", "build-box-1")).toBeVisible();
@@ -131,7 +135,11 @@ describe("device removal after an organization role refresh", () => {
       await expect(memory).toHaveValue("99999");
 
       await removal.refreshRole(Role.MEMBER);
-      await expect(screen.getByText("· Member")).toBeVisible();
+      await expect(
+        screen
+          .getByRole("navigation", "Organization")
+          .getByText("Member", { exact: true }),
+      ).toBeVisible();
       await expect(memory).toBeDisabled();
       await expect(memory).toHaveValue(saved);
       await app.screenshot("device-limits-read-only-after-demotion");
@@ -156,7 +164,11 @@ describe("device removal after an organization role refresh", () => {
       await expect(version).toHaveValue("9.9.9");
 
       await removal.refreshRole(Role.MEMBER);
-      await expect(screen.getByText("· Member")).toBeVisible();
+      await expect(
+        screen
+          .getByRole("navigation", "Organization")
+          .getByText("Member", { exact: true }),
+      ).toBeVisible();
       await expect(follow).toHaveAttribute("aria-checked", "true");
       await expect(follow).toBeDisabled();
       await expect(version).toHaveCount(0);
@@ -176,7 +188,11 @@ describe("device removal after an organization role refresh", () => {
     async ({ browser, screen, removal }) => {
       await removal.open();
       await removal.refreshRole(Role.OWNER);
-      await expect(screen.getByText("· Owner")).toBeVisible();
+      await expect(
+        screen
+          .getByRole("navigation", "Organization")
+          .getByText("Owner", { exact: true }),
+      ).toBeVisible();
       const dialog = screen.getByRole("alertdialog");
       await expect(dialog).toBeVisible();
       await dialog.getByRole("button", "Remove device").tap();
@@ -195,7 +211,11 @@ describe("device removal after an organization role refresh", () => {
       await expect.poll(removal.held).toBe(true);
 
       await removal.refreshRole(Role.MEMBER);
-      await expect(screen.getByText("· Member")).toBeVisible();
+      await expect(
+        screen
+          .getByRole("navigation", "Organization")
+          .getByText("Member", { exact: true }),
+      ).toBeVisible();
       await expect(dialog).toHaveCount(0);
       await removal.release();
 
