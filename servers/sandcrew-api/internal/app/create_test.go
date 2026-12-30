@@ -39,6 +39,9 @@ func TestCreateRepeats(t *testing.T) {
 	req := e.creation("hello")
 	c := e.as(alice)
 	first := call(t, c.CreateSession, req).Session
+	if guests := e.fake.Guests(); len(guests) != 1 || guests[0].ClientRequestID() != first.SessionId {
+		t.Fatalf("expected one SandRun creation keyed by the SandCrew session ID %q", first.SessionId)
+	}
 	if again := call(t, c.CreateSession, req).Session; again.SessionId != first.SessionId {
 		t.Fatal(again)
 	}

@@ -429,3 +429,15 @@ func TestErrorMapping(t *testing.T) {
 }
 
 func fieldMask(paths ...string) *fieldmaskpb.FieldMask { return &fieldmaskpb.FieldMask{Paths: paths} }
+
+func TestCreateSessionRetry(t *testing.T) {
+	h := newHarness(t, Config{})
+	for range 2 {
+		if text, failed := h.call("create_session", map[string]any{"profile": "linux", "client_request_id": "0193a000-0000-7000-8000-000000000001"}, nil); failed {
+			t.Fatal(text)
+		}
+	}
+	if n := len(h.srv.Sessions()); n != 1 {
+		t.Fatalf("got %d sessions", n)
+	}
+}

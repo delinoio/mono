@@ -86,8 +86,9 @@ type listProfilesResult struct {
 }
 
 type createSessionArgs struct {
-	Profile string `json:"profile" jsonschema:"the name of a dev session profile from list_profiles"`
-	Label   string `json:"label,omitempty" jsonschema:"optional label for display, at most 100 characters"`
+	ClientRequestID string `json:"client_request_id,omitempty" jsonschema:"optional UUID v7 to reuse when retrying this creation"`
+	Profile         string `json:"profile" jsonschema:"the name of a dev session profile from list_profiles"`
+	Label           string `json:"label,omitempty" jsonschema:"optional label for display, at most 100 characters"`
 }
 
 type sessionArgs struct {
@@ -154,7 +155,7 @@ func (s *Server) createSession(ctx context.Context, _ *mcp.CallToolRequest, in c
 	if profileID == "" {
 		return nil, sessionResult{}, toolError(connect.NewError(connect.CodeNotFound, fmt.Errorf("no dev session profile is named %q; list_profiles lists them", in.Profile)))
 	}
-	res, err := c.DevSessions().CreateDevSession(ctx, connect.NewRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: s.cfg.OrganizationID, RunnerProfileId: profileID, Label: in.Label}))
+	res, err := c.DevSessions().CreateDevSession(ctx, connect.NewRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: s.cfg.OrganizationID, RunnerProfileId: profileID, Label: in.Label, ClientRequestId: in.ClientRequestID}))
 	if err != nil {
 		return nil, sessionResult{}, toolError(err)
 	}

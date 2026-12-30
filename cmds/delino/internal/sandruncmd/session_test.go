@@ -438,3 +438,16 @@ func withToken[T any](token string, msg *T) *connect.Request[T] {
 	req.Header().Set("Authorization", "Bearer "+token)
 	return req
 }
+
+func TestSessionCreateRetry(t *testing.T) {
+	f := newFixture(t)
+	f.srv.AddDevSessionProfile(f.org, "linux", sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir())
+	f.env[EnvAPIKey] = f.srv.APIKey
+	f.env[EnvOrganization] = f.org
+	for range 2 {
+		f.ok("", "session", "create", "linux", "--client-request-id", "0193a000-0000-7000-8000-000000000001")
+	}
+	if n := len(f.srv.Sessions()); n != 1 {
+		t.Fatalf("got %d sessions", n)
+	}
+}

@@ -115,6 +115,9 @@ message CreateDevSessionRequest {
   string runner_profile_id = 2;
   // Optional, at most 100 characters.
   string label = 3;
+  // Optional UUID v7. Repeat it with the same profile and label to recover
+  // the original session after a lost response.
+  string client_request_id = 4;
 }
 
 message CreateDevSessionResponse {

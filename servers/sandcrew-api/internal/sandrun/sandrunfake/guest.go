@@ -25,11 +25,12 @@ import (
 
 // Guest is one dev session with its sandbox.
 type Guest struct {
-	f     *Fake
-	dev   *v1.DevSession
-	files map[string][]byte
-	execs map[string]*Exec
-	order []*Exec
+	clientRequestID string
+	f               *Fake
+	dev             *v1.DevSession
+	files           map[string][]byte
+	execs           map[string]*Exec
+	order           []*Exec
 	// emptyResponses counts the responses without an event that are still due.
 	emptyResponses int
 }
@@ -50,6 +51,9 @@ type Exec struct {
 
 // ID returns the dev session ID.
 func (g *Guest) ID() string { return g.dev.DevSessionId }
+
+// ClientRequestID returns the key sent to SandRun on creation.
+func (g *Guest) ClientRequestID() string { return g.clientRequestID }
 
 // Label returns the label of the dev session.
 func (g *Guest) Label() string { return g.dev.Label }

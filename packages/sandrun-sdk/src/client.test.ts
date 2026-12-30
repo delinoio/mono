@@ -1395,3 +1395,33 @@ describe("dev session pause and resume", () => {
     ]);
   });
 });
+
+test("preserves a dev session creation key after an uncertain response", async () => {
+  const keys: string[] = [];
+  const server = fakeServer((router) => {
+    router.service(DevSessionService, {
+      createDevSession: (request) => {
+        keys.push(request.clientRequestId);
+        if (keys.length === 1)
+          throw new ConnectError("lost response", Code.Unavailable);
+        return { devSession: { devSessionId: "original" } };
+      },
+    });
+  });
+  const client = new SandRunClient({
+    origin: FAKE_ORIGIN,
+    fetch: server.fetch,
+    token: "test-token",
+  });
+  const request = {
+    organizationId: ORG,
+    runnerProfileId: "0193a000-0000-7000-8000-000000000002",
+    clientRequestId: "0193a000-0000-7000-8000-000000000003",
+  };
+  await expect(
+    client.devSessions.createDevSession(request),
+  ).rejects.toMatchObject({ code: Code.Unavailable });
+  const retry = await client.devSessions.createDevSession(request);
+  expect(retry.devSession?.devSessionId).toBe("original");
+  expect(keys).toEqual([request.clientRequestId, request.clientRequestId]);
+});

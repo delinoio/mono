@@ -482,7 +482,7 @@ func (s *Service) attempt(ctx context.Context, id string) (*Session, error) {
 	}
 	call, cancel := context.WithTimeout(ctx, createDeadline)
 	defer cancel()
-	dev, err := s.SandRun.CreateDevSession(call, i.UserID, &sandrunv1.CreateDevSessionRequest{OrganizationId: i.OrganizationID, RunnerProfileId: i.Request.RunnerProfileID, Label: devLabel(id)})
+	dev, err := s.SandRun.CreateDevSession(call, i.UserID, &sandrunv1.CreateDevSessionRequest{OrganizationId: i.OrganizationID, RunnerProfileId: i.Request.RunnerProfileID, Label: devLabel(id), ClientRequestId: id})
 	if err != nil {
 		if !definitive(err) {
 			return nil, errCreating

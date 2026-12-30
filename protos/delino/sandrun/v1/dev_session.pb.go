@@ -433,9 +433,12 @@ type CreateDevSessionRequest struct {
 	OrganizationId  string                 `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
 	RunnerProfileId string                 `protobuf:"bytes,2,opt,name=runner_profile_id,json=runnerProfileId,proto3" json:"runner_profile_id,omitempty"`
 	// Optional, at most 100 characters.
-	Label         string `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Label string `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
+	// Optional UUID v7. Repeat it with the same profile and label to recover
+	// the original session after a lost response.
+	ClientRequestId string `protobuf:"bytes,4,opt,name=client_request_id,json=clientRequestId,proto3" json:"client_request_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *CreateDevSessionRequest) Reset() {
@@ -485,6 +488,13 @@ func (x *CreateDevSessionRequest) GetRunnerProfileId() string {
 func (x *CreateDevSessionRequest) GetLabel() string {
 	if x != nil {
 		return x.Label
+	}
+	return ""
+}
+
+func (x *CreateDevSessionRequest) GetClientRequestId() string {
+	if x != nil {
+		return x.ClientRequestId
 	}
 	return ""
 }
@@ -2448,11 +2458,12 @@ const file_delino_sandrun_v1_dev_session_proto_rawDesc = "" +
 	"page_token\x18\x03 \x01(\tR\tpageToken\"\x8a\x01\n" +
 	"\x1eListDevSessionProfilesResponse\x12@\n" +
 	"\bprofiles\x18\x01 \x03(\v2$.delino.sandrun.v1.DevSessionProfileR\bprofiles\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x84\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xb0\x01\n" +
 	"\x17CreateDevSessionRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12*\n" +
 	"\x11runner_profile_id\x18\x02 \x01(\tR\x0frunnerProfileId\x12\x14\n" +
-	"\x05label\x18\x03 \x01(\tR\x05label\"Z\n" +
+	"\x05label\x18\x03 \x01(\tR\x05label\x12*\n" +
+	"\x11client_request_id\x18\x04 \x01(\tR\x0fclientRequestId\"Z\n" +
 	"\x18CreateDevSessionResponse\x12>\n" +
 	"\vdev_session\x18\x01 \x01(\v2\x1d.delino.sandrun.v1.DevSessionR\n" +
 	"devSession\"e\n" +

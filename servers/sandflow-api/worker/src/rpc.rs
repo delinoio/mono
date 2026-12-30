@@ -96,23 +96,15 @@ fn transport(error: reqwest::Error) -> Error {
     }
 }
 
-#[derive(Clone, Copy)]
-pub enum Retry {
-    Safe,
-    ResourceRejected,
-}
-
-impl Retry {
-    fn accepts(self, error: Error) -> bool {
-        match error {
-            Error::Wire(Code::ResourceExhausted) => true,
-            Error::Wire(Code::Unavailable | Code::DeadlineExceeded | Code::Aborted)
-            | Error::Transport
+fn retryable_poll(error: Error) -> bool {
+    matches!(
+        error,
+        Error::Wire(
+            Code::ResourceExhausted | Code::Unavailable | Code::DeadlineExceeded | Code::Aborted
+        ) | Error::Transport
             | Error::Timeout
-            | Error::GatewayUnavailable => matches!(self, Self::Safe),
-            _ => false,
-        }
-    }
+            | Error::GatewayUnavailable
+    )
 }
 
 pub enum AttemptError {
@@ -579,18 +571,18 @@ impl Service {
         }
     }
 
+    /// Only use this for reads and submissions with a stable idempotency key.
     pub async fn poll<T: Message + Default>(
         &self,
         deadline: Instant,
         owner: &str,
         method: &'static str,
         request: impl Message,
-        retry: Retry,
     ) -> AttemptResult<T> {
         self.before(deadline, owner, method, request)
             .await
             .map_err(|error| {
-                if retry.accepts(error) {
+                if retryable_poll(error) {
                     AttemptError::Pending {
                         operation: method,
                         error,
@@ -698,7 +690,7 @@ mod tests {
     }
 
     #[test]
-    fn replay_policy_requires_an_explicit_rejection_for_session_creation() {
+    fn idempotent_polls_retry_transient_failures() {
         for error in [
             Error::Wire(Code::Unavailable),
             Error::Wire(Code::Aborted),
@@ -707,15 +699,12 @@ mod tests {
             Error::Timeout,
             Error::GatewayUnavailable,
         ] {
-            assert!(Retry::Safe.accepts(error));
-            assert!(!Retry::ResourceRejected.accepts(error));
+            assert!(retryable_poll(error));
         }
         let rejected = Error::Wire(Code::ResourceExhausted);
-        assert!(Retry::Safe.accepts(rejected));
-        assert!(Retry::ResourceRejected.accepts(rejected));
+        assert!(retryable_poll(rejected));
         for error in [Error::Invalid, Error::Limit, Error::Wire(Code::Other)] {
-            assert!(!Retry::Safe.accepts(error));
-            assert!(!Retry::ResourceRejected.accepts(error));
+            assert!(!retryable_poll(error));
         }
     }
 }

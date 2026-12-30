@@ -149,6 +149,7 @@ export interface SandRunServices {
   readonly runnerProfiles: Client<typeof RunnerProfileService>;
   readonly work: Client<typeof WorkService>;
   readonly apiKeys: Client<typeof ApiKeyService>;
+  /** Reuse the UUID v7 clientRequestId, profile and label when retrying createDevSession. */
   readonly devSessions: Client<typeof DevSessionService>;
   readonly audit: Client<typeof AuditService>;
 }

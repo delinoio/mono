@@ -29,7 +29,8 @@ import (
 )
 
 type devSessionRecord struct {
-	session *sandrunv1.DevSession
+	clientRequestID string
+	session         *sandrunv1.DevSession
 	// priority is the current priority of the request. A resume replaces it, and
 	// creationPriority keeps the one of the creation.
 	priority         sandrunv1.Priority
@@ -184,6 +185,22 @@ func (d *devSessionService) CreateDevSession(_ context.Context, req *connect.Req
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid label: must not contain control characters"))
 		}
 	}
+	key := strings.ToLower(req.Msg.GetClientRequestId())
+	if key != "" {
+		if !uuidv7.Valid(key) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid client_request_id: must be a UUID v7"))
+		}
+		for _, record := range s.sessions {
+			ds := record.session
+			if record.clientRequestID != key || ds.OrganizationId != org.OrganizationId || ds.OwnerUserId != s.UserID {
+				continue
+			}
+			if ds.RunnerProfileId != profileID || ds.Label != req.Msg.GetLabel() {
+				return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("client_request_id was used with a different runner profile or label"))
+			}
+			return connect.NewResponse(&sandrunv1.CreateDevSessionResponse{DevSession: proto.CloneOf(ds)}), nil
+		}
+	}
 	var prof *sandrunv1.RunnerProfile
 	for _, p := range s.profiles {
 		if p.GetOrganizationId() == org.GetOrganizationId() && p.GetRunnerProfileId() == profileID && p.GetWorkloadKind() == sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
@@ -229,7 +246,7 @@ func (d *devSessionService) CreateDevSession(_ context.Context, req *connect.Req
 		ds.RunnerId = s.newID()
 		ds.DeviceState = sandrunv1.DeviceState_DEVICE_STATE_ONLINE
 	}
-	s.sessions = append(s.sessions, &devSessionRecord{session: ds, priority: prof.GetPriority(), creationPriority: prof.GetPriority()})
+	s.sessions = append(s.sessions, &devSessionRecord{session: ds, clientRequestID: key, priority: prof.GetPriority(), creationPriority: prof.GetPriority()})
 	return connect.NewResponse(&sandrunv1.CreateDevSessionResponse{DevSession: proto.CloneOf(ds)}), nil
 }
 

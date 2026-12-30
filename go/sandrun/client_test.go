@@ -915,3 +915,34 @@ func TestPauseAndResumeDevSession(t *testing.T) {
 		t.Fatalf("wait for the resume: %v (%v)", got, err)
 	}
 }
+
+func TestCreateDevSessionRetry(t *testing.T) {
+	t.Parallel()
+	c, srv, org := newTestClient(t, "")
+	p := srv.AddDevSessionProfile(org, "linux", sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir())
+	req := &sandrunv1.CreateDevSessionRequest{OrganizationId: org, RunnerProfileId: p.RunnerProfileId, Label: "first", ClientRequestId: "0193a000-0000-7000-8000-000000000001"}
+	create := func() (*connect.Response[sandrunv1.CreateDevSessionResponse], error) {
+		return c.DevSessions().CreateDevSession(t.Context(), connect.NewRequest(req))
+	}
+	first, err := create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ClientRequestId = strings.ToUpper(req.ClientRequestId)
+	second, err := create()
+	if err != nil || !proto.Equal(first.Msg, second.Msg) || len(srv.Sessions()) != 1 {
+		t.Fatalf("replay = %v, %v", second, err)
+	}
+	req.Label = "another"
+	if _, err := create(); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatal(err)
+	}
+	req.ClientRequestId = "invalid"
+	if _, err := create(); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatal(err)
+	}
+	req.ClientRequestId = ""
+	if _, err := create(); err != nil || len(srv.Sessions()) != 2 {
+		t.Fatal(err)
+	}
+}
