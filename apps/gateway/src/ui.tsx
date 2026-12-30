@@ -3,8 +3,8 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type ReactNode,
-  useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -77,7 +77,7 @@ export function SubTabs<T extends string>({
   const [focused, setFocused] = useState<T>();
   const tabStop = tabs.some((tab) => tab.id === focused) ? focused : active;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     selectedButton.current?.scrollIntoView({
       block: "nearest",
       inline: "nearest",
