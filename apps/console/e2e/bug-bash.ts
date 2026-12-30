@@ -126,11 +126,7 @@ describe("Acme Robotics", { serial: true, session: "alice" }, () => {
       await app.clearState();
       await login(browser, "alice");
       await app.open(team + "settings/permissions");
-      await screen
-        .getByRole("row")
-        .filter({ has: bobName })
-        .getByRole("combobox", "OwnSand")
-        .tap();
+      await screen.getByRole("combobox", "bob, OwnSand").tap();
       await checkRpc(browser, "accounts", "SetProductAccess", () =>
         screen.getByRole("option", "Member").tap(),
       );
@@ -192,7 +188,11 @@ describe("Acme Robotics", { serial: true, session: "alice" }, () => {
         ).toBeVisible();
       }
       if (product === "sandflow") {
-        await screen.getByRole("button", "+ New").tap();
+        const editor = screen.getByRole("heading", "New workflow");
+        if (!(await editor.isVisible())) {
+          await screen.getByRole("button", "+ New").tap();
+        }
+        await expect(editor).toBeVisible();
         await expect(
           browser.locator("select option").filter({ hasText: profileName }),
         ).toHaveCount(1);
