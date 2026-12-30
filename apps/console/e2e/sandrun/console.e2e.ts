@@ -1211,8 +1211,8 @@ function measureOrganizationHeading() {
   const navigation = document.querySelector(
     '[aria-label="Organization"].sidenav',
   );
-  const header = navigation?.querySelector(".sidenav-org-header");
-  const heading = header?.querySelector(".sidenav-org");
+  const header = navigation?.querySelector(".dui-sidebar-context-header");
+  const heading = header?.querySelector(".dui-sidebar-context-subtitle");
   const name = heading?.firstChild;
   const role = header?.querySelector(".dui-badge");
   if (!navigation || !name || !role) {

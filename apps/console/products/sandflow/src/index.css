@@ -55,7 +55,7 @@
 .sandflow-root summary {
   cursor: pointer;
 }
-.sandflow-root button:not(.dui-button) {
+.sandflow-root button:not(.dui-button):not(.sandflow-workflow-btn) {
   border: 0;
   border-radius: 10px;
   background: transparent;
@@ -64,12 +64,14 @@
   font-weight: 600;
   color: var(--dui-color-text-muted);
 }
-.sandflow-root button:not(.dui-button):hover,
+.sandflow-root button:not(.dui-button):not(.sandflow-workflow-btn):hover,
 .sandflow-root summary:hover {
   background: var(--dui-color-neutral);
 }
-.sandflow-root button:not(.dui-button)[aria-current="true"],
-.sandflow-root button:not(.dui-button)[aria-pressed="true"] {
+.sandflow-root
+  button:not(.dui-button):not(.sandflow-workflow-btn)[aria-current="true"],
+.sandflow-root
+  button:not(.dui-button):not(.sandflow-workflow-btn)[aria-pressed="true"] {
   background: var(--dui-color-accent-subtle);
   color: var(--dui-color-accent-text);
 }
@@ -151,45 +153,23 @@
   min-height: 0;
 }
 .sandflow-root .workspace .dui-app-body {
-  display: grid;
-  grid-template-columns: minmax(210px, 260px) minmax(0, 1fr);
   align-items: start;
-  gap: 22px;
-  width: 100%;
-  max-width: 1400px;
-  margin: 0 auto;
-  padding: 24px;
   overflow-wrap: anywhere;
 }
 .sandflow-root .workspace .dui-app-body * {
   min-width: 0;
 }
-.sandflow-root .workspace .dui-app-main {
-  max-width: none;
-}
-.sandflow-root .library,
 .sandflow-root .main {
-  background: var(--dui-color-surface);
-  border-radius: var(--dui-radius-panel);
-  padding: 22px;
+  display: flex;
+  flex-direction: column;
 }
-.sandflow-root .main {
-  padding: clamp(20px, 3vw, 42px);
-}
-.sandflow-root .main > h1,
-.sandflow-root .main-header {
-  margin-bottom: 24px;
-}
-.sandflow-root .library {
-  gap: 18px;
+.sandflow-root .sandflow-panel {
+  padding: 24px;
 }
 .sandflow-root .library .dui-sidebar-groups {
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-.sandflow-root .library h2 {
-  margin-left: 8px;
 }
 .sandflow-root .stack,
 .sandflow-root .choices {
@@ -201,18 +181,18 @@
   gap: 9px;
 }
 .sandflow-root .choices {
-  gap: 4px;
+  gap: 2px;
   max-height: 70vh;
   overflow: auto;
-  padding: 5px;
 }
 /* A capped list must scroll. A shrinking button spills its text onto the next. */
 .sandflow-root .choices > * {
   flex-shrink: 0;
 }
 .sandflow-root .choices button {
-  display: grid;
-  justify-items: start;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 3px;
   text-align: start;
   width: 100%;
@@ -240,9 +220,20 @@
 }
 .sandflow-root .tabs {
   border-bottom: 1px solid var(--dui-color-border-subtle);
-  gap: 3px;
-  padding-bottom: 16px;
-  margin-bottom: 22px;
+  gap: 4px;
+  margin-bottom: 20px;
+}
+.sandflow-root .tabs button {
+  border-radius: 10px 10px 0 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  min-height: 40px;
+  padding: 8px 14px;
+}
+.sandflow-root .tabs button[aria-pressed="true"] {
+  background: transparent;
+  color: var(--dui-color-text);
+  border-bottom-color: var(--dui-color-accent-graphic);
 }
 .sandflow-root fieldset {
   padding: 0;
@@ -376,25 +367,22 @@
   padding-top: 10px;
 }
 @media (max-width: 900px) {
-  .sandflow-root .workspace .dui-app-body {
-    grid-template-columns: minmax(0, 1fr);
-    padding: 12px;
-    gap: 12px;
-  }
-  .sandflow-root .library {
+  .sandflow-root .library:not(.dui-sidebar-in-drawer) {
     position: static;
     max-height: none;
-    padding: 16px;
     gap: 10px;
   }
   .sandflow-root .library .dui-sidebar-groups {
     flex-direction: column;
     overflow-x: visible;
   }
-  .sandflow-root .library .choices {
+  .sandflow-root .library:not(.dui-sidebar-in-drawer) .choices {
     max-height: 220px;
   }
-  .sandflow-root .main {
+  .sandflow-root .library.dui-sidebar-in-drawer .choices {
+    max-height: none;
+  }
+  .sandflow-root .sandflow-panel {
     padding: 16px;
   }
   .sandflow-root .history {

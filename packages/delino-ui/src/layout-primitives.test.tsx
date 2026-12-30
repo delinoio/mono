@@ -13,13 +13,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   AppShell,
   AppShellNavProvider,
+  AppShellSkeleton,
   AppSidebar,
+  AppSidebarContextHeader,
   AppSidebarGroup,
   AppSwitcher,
   AppTopBar,
   DelinoBrand,
   DelinoLogoMark,
   DelinoProduct,
+  HostLanguageBanner,
   MOBILE_NAV_REGISTER_EVENT,
   MOBILE_NAV_TOGGLE_EVENT,
   resolveDelinoProduct,
@@ -655,5 +658,104 @@ describe("AppShell and suite primitives", () => {
         "flex-wrap",
       ),
     ).toBe("nowrap");
+  });
+
+  test("renders AppSidebarContextHeader with product mark, subtitle and trailing slot", () => {
+    const { container } = render(
+      <AppSidebarContextHeader
+        product={DelinoProduct.SandRun}
+        title="SandRun"
+        subtitle="Studio · /orgs/studio"
+        trailing={<span>Owner</span>}
+      />,
+    );
+
+    expect(container.querySelector('[data-product="sandrun"]')).not.toBeNull();
+    expect(screen.getByText("SandRun")).toBeDefined();
+    expect(screen.getByText("Studio · /orgs/studio")).toBeDefined();
+    expect(screen.getByText("Owner")).toBeDefined();
+  });
+
+  test("renders HostLanguageBanner with alert role and retry action", () => {
+    let retries = 0;
+    const { container } = render(
+      <HostLanguageBanner
+        message="Could not load Korean."
+        retryLabel="Retry"
+        onRetry={() => {
+          retries += 1;
+        }}
+      />,
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert.classList.contains("host-language-failed")).toBe(true);
+    expect(alert.textContent).toContain("Could not load Korean.");
+    expect(container.querySelector(".dui-host-banner")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retries).toBe(1);
+  });
+
+  test("renders AppShellSkeleton with two-column and standalone variants", () => {
+    const { container, rerender } = render(
+      <AppShellSkeleton label="Loading workspace" />,
+    );
+    const status = screen.getByRole("status", { name: "Loading workspace" });
+    expect(status.getAttribute("aria-busy")).toBe("true");
+    expect(
+      container.querySelector(".dui-shell-skeleton-sidebar"),
+    ).not.toBeNull();
+    expect(container.querySelector(".dui-shell-skeleton-main")).not.toBeNull();
+
+    rerender(<AppShellSkeleton label="Loading page" sidebar={false} />);
+    expect(container.querySelector(".dui-shell-skeleton-sidebar")).toBeNull();
+    expect(
+      container
+        .querySelector(".dui-shell-skeleton")
+        ?.classList.contains("dui-app-main-standalone"),
+    ).toBe(true);
+  });
+
+  test("caps fixed-width AppShellSkeleton placeholders to their container width", () => {
+    const { container, rerender } = render(
+      <AppShellSkeleton label="Loading workspace" />,
+    );
+
+    const assertBoundedPlaceholders = () => {
+      const main = container.querySelector(".dui-shell-skeleton-main");
+      expect(main).not.toBeNull();
+      const directPlaceholders = [...(main?.children ?? [])].filter((el) =>
+        el.classList.contains("dui-skeleton"),
+      ) as HTMLElement[];
+      const fixedWidthPlaceholders = directPlaceholders.filter(
+        (el) => el.style.width !== "",
+      );
+      expect(fixedWidthPlaceholders.map((el) => el.style.width)).toEqual([
+        "220px",
+        "320px",
+      ]);
+      expect(fixedWidthPlaceholders.map((el) => el.style.maxWidth)).toEqual([
+        "100%",
+        "100%",
+      ]);
+    };
+
+    assertBoundedPlaceholders();
+    rerender(<AppShellSkeleton label="Loading page" sidebar={false} />);
+    assertBoundedPlaceholders();
+
+    expect(
+      effectiveDeclaration(
+        block(".dui-shell-skeleton-main .dui-skeleton"),
+        "max-width",
+      ),
+    ).toBe("100%");
+    expect(
+      effectiveDeclaration(
+        block(".dui-shell-skeleton-grid"),
+        "grid-template-columns",
+      ),
+    ).toBe("repeat(auto-fit, minmax(min(190px, 100%), 1fr))");
   });
 });

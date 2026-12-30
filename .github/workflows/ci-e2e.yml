@@ -44,7 +44,12 @@ jobs:
           - delino-docs
           - other
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The job takes about 6 minutes. The Ubuntu package mirror of the runner
+    # can be very slow while Install Chromium downloads the system packages:
+    # it took 16 minutes at about 24 kB/s, and finished shards were cancelled
+    # at a 20 minute limit. Lower this again when the step no longer downloads
+    # system packages from that mirror.
+    timeout-minutes: 45
     outputs:
       result: ${{ job.status }}
     permissions:

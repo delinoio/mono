@@ -3,14 +3,18 @@ import { useQuery } from "@connectrpc/connect-query";
 import {
   AppShell,
   AppSidebar,
+  AppSidebarContextHeader,
   AppSidebarGroup,
   AppSwitcher,
   AppTopBar,
   DelinoBrand,
+  DelinoProduct,
 } from "delino-ui/app-shell";
+import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
-import type { Role } from "@delino/ownsand-protos/v1/common_pb";
+import { Skeleton } from "delino-ui/skeleton";
+import { Role } from "@delino/ownsand-protos/v1/common_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
 import { createContext, type ReactNode, useContext } from "react";
 import { useAuth } from "../auth.tsx";
@@ -26,7 +30,6 @@ import { LanguageSelect } from "./language-select.tsx";
 import {
   ErrorNotice,
   isTerminalError,
-  Loading,
   RefreshFailedNotice,
   showsFullError,
 } from "./ui.tsx";
@@ -445,7 +448,23 @@ export function OrgShell({
   let body: ReactNode;
 
   if (org.isPending) {
-    body = <Loading label={t("orgShell.loading")} />;
+    body = (
+      <div
+        className="dui-shell-skeleton-main"
+        role="status"
+        aria-busy="true"
+        aria-label={t("orgShell.loading")}
+      >
+        <Skeleton height="28px" width="220px" style={{ maxWidth: "100%" }} />
+        <Skeleton height="16px" width="320px" style={{ maxWidth: "100%" }} />
+        <div className="dui-shell-skeleton-grid">
+          <Skeleton height="96px" />
+          <Skeleton height="96px" />
+          <Skeleton height="96px" />
+        </div>
+        <Skeleton height="180px" />
+      </div>
+    );
   } else if (
     org.data === undefined ||
     (mount && org.isError) ||
@@ -476,12 +495,23 @@ export function OrgShell({
         className="sidenav"
         aria-label={t("orgShell.navigation")}
         header={
-          <p className="sidenav-org">
-            {organization.name}
-            <span className="muted">
-              {` · ${enumText(i18n, labels.role, role)}`}
-            </span>
-          </p>
+          <AppSidebarContextHeader
+            className="sidenav-org"
+            product={DelinoProduct.OwnSand}
+            title="OwnSand"
+            subtitle={organization.name}
+            trailing={
+              <Badge
+                variant={
+                  role === Role.OWNER
+                    ? BadgeVariant.AccentSubtle
+                    : BadgeVariant.Neutral
+                }
+              >
+                {enumText(i18n, labels.role, role)}
+              </Badge>
+            }
+          />
         }
       >
         {SIDEBAR_GROUPS.map((group) => {

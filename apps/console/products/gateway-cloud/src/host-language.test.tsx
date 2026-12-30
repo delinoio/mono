@@ -69,6 +69,7 @@ test("a failed translation keeps the workspace and can be retried", async () => 
   expect(
     await screen.findByText("Could not load 한국어.", { exact: false }),
   ).toBeTruthy();
+  expect(document.querySelector(".dui-host-banner")).not.toBeNull();
   expect(onReset).not.toHaveBeenCalled();
   expect(screen.getByRole("textbox", { name: "Draft" })).toBe(draft);
   expect(draft.value).toBe("unsent");

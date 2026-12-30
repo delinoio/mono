@@ -56,7 +56,7 @@ On compact viewports (`<= 900px`), the sticky top bar remains a single non-wrapp
 
 The close button inside the compact navigation drawer uses the active Console language in the catalog and in embedded products.
 
-A product module follows the Console language with its own catalogs. If a product cannot download its translation, the session, the organization workspace and unsaved input stay as they are, and the product keeps its current language. OwnSand, SandRun, SandCrew and Gateway Cloud show a message with a retry action above the workspace; SandFlow shows an error message. A failed translation download never ends the session.
+A product module follows the Console language with its own catalogs. If a product cannot download its translation, the session, the organization workspace and unsaved input stay as they are, and the product keeps its current language. OwnSand, SandRun, SandCrew, SandFlow and Gateway Cloud show a container-aligned message with a retry action above the workspace. A failed translation download never ends the session.
 
 Listing products does not provision resources. Use the first successful device registration, runner configuration, agent setup, workflow save or hosted workspace creation to record use. A failed operation, a page view and a delegated operation for a different product do not activate a product. A product retries an unacknowledged activation after its local commit. A repeated notification does not change the original activation.
 

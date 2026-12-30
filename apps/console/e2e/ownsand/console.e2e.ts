@@ -128,9 +128,13 @@ describe("routing", () => {
     ];
     for (const { organizationId, sandboxId, screenshot } of cases) {
       await app.open(`/orgs/${organizationId}/sandboxes/${sandboxId}`);
+      const navigation = screen.getByRole("navigation", "Organization");
       await expect(
-        screen.getByRole("navigation", "Organization"),
-      ).toContainText("Acme Robotics · Owner");
+        navigation.getByText("Acme Robotics", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        navigation.getByText("Owner", { exact: true }),
+      ).toBeVisible();
       await expect(
         screen.getByRole("heading", "Sandbox", { level: 1 }),
       ).toBeVisible();

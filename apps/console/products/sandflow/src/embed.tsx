@@ -1,23 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
+import { useHostLanguage } from "delino-i18n/react";
+import { HostLanguageBanner } from "delino-ui/app-shell";
 import { useEffect, useState } from "react";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
 import { Workflows } from "./Workflows.tsx";
 import styles from "./index.css?inline";
 
-type Props = { organizationId: string; lang: string };
+type Props = {
+  organizationId: string;
+  organizationName?: string;
+  organizationPath?: string;
+  lang: string;
+};
 
-function Workspace({ organizationId, lang }: Props) {
+function Workspace({
+  organizationId,
+  organizationName,
+  organizationPath,
+  lang,
+}: Props) {
   const language = useI18n();
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    setFailed(false);
-    if (language.lang !== lang)
-      void language.setLanguage(lang).catch(() => setFailed(true));
-  }, [lang, language.lang, language.setLanguage]);
+  const host = useHostLanguage(language, lang);
   return (
     <div className="sandflow-root">
-      {failed && <p role="alert">{language.t("failed")}</p>}
-      <Workflows organizationId={organizationId} />
+      {host.failed && (
+        <HostLanguageBanner
+          message={language.t("failed")}
+          retryLabel={language.t("retry")}
+          onRetry={host.retry}
+        />
+      )}
+      <Workflows
+        organizationId={organizationId}
+        organizationName={organizationName}
+        organizationPath={organizationPath}
+      />
     </div>
   );
 }
