@@ -41,7 +41,11 @@ func newTestClient(t *testing.T, cred string) (*Client, *sandruntest.Server, str
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.timing = timing{backoffMin: 5 * time.Millisecond, backoffMax: 20 * time.Millisecond, retryBudget: 2 * time.Second, waitInterval: 5 * time.Millisecond}
+	// The retry budget is only a hang guard here. It bounds one write chunk and
+	// the pause between read bytes, and a busy Windows runner needed more than
+	// 2 seconds for one of them in CI. A test that must exhaust the budget sets
+	// its own.
+	c.timing = timing{backoffMin: 5 * time.Millisecond, backoffMax: 20 * time.Millisecond, retryBudget: 30 * time.Second, waitInterval: 5 * time.Millisecond}
 	return c, srv, org
 }
 
