@@ -36,11 +36,16 @@ func overrideScript(t *testing.T, op guestOp, script string) (restore func()) {
 }
 
 func TestInspectGuestRejectsManyUnexpectedResults(t *testing.T) { //nolint:paralleltest // Not parallel: replaces a package-level guest script.
-	overrideScript(t, opInspect, `set -e
-dd if=/dev/zero bs=1048576 count=1 2>/dev/null | tr '\000' '\n' > "$SANDRUN_SYNC_INSPECT_RESULT"`)
+	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	s := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
-	_, _, err := c.inspectGuest(t.Context(), s, "allocation", []string{"one.txt"}, nil, map[string]string{}, 2<<20)
+	syncID := "allocation"
+	result := guestSibling(s, ".sandrun-sync-"+syncID+".inspected")
+	if err := os.WriteFile(result, []byte(strings.Repeat("\n", 1<<20)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	overrideScript(t, opInspect, "exit 0")
+	_, _, err := c.inspectGuest(t.Context(), s, syncID, []string{"one.txt"}, nil, map[string]string{}, 2<<20)
 	if connect.CodeOf(err) != connect.CodeInternal || !strings.Contains(err.Error(), "1048576 results for 1 paths") {
 		t.Fatalf("inspectGuest error = %v, want internal result count mismatch", err)
 	}

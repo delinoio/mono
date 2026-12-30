@@ -121,9 +121,13 @@ func parseCreatedRecord(body []byte, osys sandrunv1.GuestOs) (createdRecord, err
 	if body[len(body)-1] != 0 {
 		return nil, errInvalidCreatedRecord
 	}
+	fields := body[:len(body)-1]
+	if bytes.Count(fields, []byte{0})%2 == 0 {
+		return nil, errInvalidCreatedRecord
+	}
 	var path []byte
 	havePath := false
-	for field := range bytes.SplitSeq(body[:len(body)-1], []byte{0}) {
+	for field := range bytes.SplitSeq(fields, []byte{0}) {
 		if !havePath {
 			// validGuestRelPath only checks the path shape and tolerates invalid
 			// UTF-8, so reject a path that is not valid UTF-8 here. The SDK
@@ -203,6 +207,14 @@ type inspectedPath struct {
 	digest string
 }
 
+func inspectResultLineCount(result string) int {
+	lineCount := strings.Count(result, "\n")
+	if len(result) > 0 && !strings.HasSuffix(result, "\n") {
+		lineCount++
+	}
+	return lineCount
+}
+
 // inspectGuest asks the guest what it holds at paths, which are workspace-relative.
 // hash lists the paths for which it also needs the SHA-256 of a regular file;
 // the others get an existence check. The command never follows a symbolic
@@ -244,10 +256,7 @@ func (c *Client) inspectGuest(ctx context.Context, s *sandrunv1.DevSession, sync
 		return nil, sent, fmt.Errorf("read sync inspect result: %w", err)
 	}
 	resultText := b.String()
-	lineCount := strings.Count(resultText, "\n")
-	if len(resultText) > 0 && !strings.HasSuffix(resultText, "\n") {
-		lineCount++
-	}
+	lineCount := inspectResultLineCount(resultText)
 	if lineCount != len(paths) {
 		return nil, sent, localError(connect.CodeInternal, fmt.Errorf("sandrun: the guest inspect command reported %d results for %d paths", lineCount, len(paths)))
 	}
