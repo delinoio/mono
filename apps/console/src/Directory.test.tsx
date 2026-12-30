@@ -1561,6 +1561,38 @@ test("shows the rename success toast in the language active when it completes", 
   expect(await screen.findByText(ko.organizationRenamed)).toBeTruthy();
 });
 
+test("keeps a successful rename visible when the roster refresh fails", async () => {
+  let name = team.name;
+  let memberReads = 0;
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: () => ({ organizations: [{ ...team, name }] }),
+    listOrganizationMembers: () => {
+      memberReads += 1;
+      if (memberReads > 1) throw new ConnectError("offline", Code.Unavailable);
+      return { members: [owner] };
+    },
+    renameOrganization: ({ name: nextName }) => {
+      name = nextName;
+      return {};
+    },
+  });
+
+  const field = (await screen.findByLabelText(
+    messages.name,
+  )) as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "Studio Labs" } });
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+
+  expect(await screen.findByText(messages.organizationRenamed)).toBeTruthy();
+  await waitFor(() => expect(memberReads).toBe(2));
+  expect(screen.getByLabelText(messages.name)).toHaveProperty(
+    "value",
+    "Studio Labs",
+  );
+  expect(screen.getByText(messages.failed)).toBeTruthy();
+  expect(screen.getByRole("button", { name: messages.retry })).toBeTruthy();
+});
+
 test.each(["   ", ""])(
   "explains the blank organization name %j without sending it",
   async (blank) => {
