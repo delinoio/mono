@@ -6,6 +6,7 @@ package vzrt
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -21,6 +22,15 @@ func TestVirtualizationFailedRestoreWatcher(t *testing.T) {
 	kernel, rootfs := os.Getenv("OWNSAND_VZ_TEST_KERNEL"), os.Getenv("OWNSAND_VZ_TEST_ROOTFS")
 	if kernel == "" || rootfs == "" {
 		t.Skip("set OWNSAND_VZ_TEST_KERNEL and OWNSAND_VZ_TEST_ROOTFS and sign the test binary")
+	}
+	// In VZ v3.8.0, this constructor runs the same host and SDK availability
+	// check as restore. Use it before configuration validation, which calls
+	// the macOS 14 API directly. Replace it if VZ exposes the restore gate.
+	if _, err := vz.NewMacKeyboardConfiguration(); err != nil {
+		if errors.Is(err, vz.ErrUnsupportedOSVersion) || errors.Is(err, vz.ErrBuildTargetOSVersion) {
+			t.Skipf("macOS 14 restore API unavailable: %v", err)
+		}
+		t.Fatalf("check macOS 14 restore API availability: %v", err)
 	}
 	r := &Runtime{opts: Options{Kernel: kernel}, logger: slog.Default()}
 	state := filepath.Join(t.TempDir(), snapState)
@@ -44,19 +54,33 @@ func TestVirtualizationFailedRestoreWatcher(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if ok, err := cfg.ValidateSaveRestoreSupport(); !ok || err != nil {
+			// Release the console pipes attached by configure before VM creation.
+			if err := r.stopVM(v); err != nil {
+				t.Errorf("clean up unsavable fixture configuration: %v", err)
+			}
+			t.Fatalf("fixture configuration does not support save and restore: supported=%t, error=%v", ok, err)
+		}
 		if err := r.newMachine(v, cfg); err != nil {
 			t.Fatal(err)
 		}
 		w := v.watcher
 		t.Cleanup(w.cancel)
-		if err := restoreMemory(v.machine, state); err == nil {
-			t.Fatal("the framework accepted invalid machine state")
-		}
-		if state := v.machine.State(); state != vz.VirtualMachineStateStopped {
-			t.Fatalf("state after rejected restore = %v, want stopped", state)
-		}
+		restoreErr := restoreMemory(v.machine, state)
+		stateAfterRestore := v.machine.State()
 		if err := r.stopVM(v); err != nil {
 			t.Fatal(err)
+		}
+		if restoreErr == nil {
+			t.Fatal("the framework accepted invalid machine state")
+		}
+		// The binding repeats its prerequisite checks during restore. Require
+		// the framework's restore-specific error to distinguish the rejection.
+		if nativeErr, ok := errors.AsType[*vz.NSError](restoreErr); !ok || nativeErr.Domain != "VZErrorDomain" || vz.ErrorCode(nativeErr.Code) != vz.ErrorRestore {
+			t.Fatalf("restore returned %v, want VZErrorDomain/%v for invalid machine state", restoreErr, vz.ErrorRestore)
+		}
+		if stateAfterRestore != vz.VirtualMachineStateStopped {
+			t.Fatalf("state after rejected restore = %v, want stopped", stateAfterRestore)
 		}
 		if v.machine != nil {
 			t.Fatal("cleanup retained the stopped machine")
