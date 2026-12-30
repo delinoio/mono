@@ -522,6 +522,53 @@ test("a failed pool list keeps reconnect guidance neutral", async () => {
   ).toBeNull();
 });
 
+test("an unauthorized reason explains that the provider rejected the key", async () => {
+  openAccounts({
+    "account.usage": {
+      Accounts: [account("unauthorized", { Status: "reconnect_needed" })],
+      Pools: [pool],
+    },
+    "pool.list": [
+      {
+        ...pool,
+        Members: [{ Key: "unauthorized" }],
+        Accounts: [{ Key: "unauthorized", Reason: "unauthorized" }],
+      },
+    ],
+  });
+
+  const heading = await screen.findByRole("heading", { name: "unauthorized" });
+  await within(heading.closest("li")!).findByText(
+    /^The provider rejected this key\./,
+  );
+});
+
+test("an unrecognized reason keeps reconnect guidance neutral", async () => {
+  openAccounts({
+    "account.usage": {
+      Accounts: [account("unknown-reason", { Status: "reconnect_needed" })],
+      Pools: [pool],
+    },
+    "pool.list": [
+      {
+        ...pool,
+        Members: [{ Key: "unknown-reason" }],
+        Accounts: [{ Key: "unknown-reason", Reason: "unexpected_reason" }],
+      },
+    ],
+  });
+
+  const heading = await screen.findByRole("heading", {
+    name: "unknown-reason",
+  });
+  await within(heading.closest("li")!).findByText(/^Reconnect needed\./);
+  expect(
+    within(heading.closest("li")!).queryByText(
+      /^The provider rejected this key\./,
+    ),
+  ).toBeNull();
+});
+
 test("a manager sees only the status of another person's account", async () => {
   openAccounts({
     "account.usage": {
