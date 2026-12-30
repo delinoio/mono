@@ -160,6 +160,16 @@ test.each([
   },
 );
 
+test("both scopes show a TPM limit independently of RPM", async () => {
+  await openPolicies(null, null, [{ TPM: 150 }]);
+  expect(row("Requests / min (RPM)")).toBe("Unlimited");
+  expect(row("Tokens / min (TPM)")).toBe("150 tokens");
+
+  await selectKey();
+  expect(row("Requests / min (RPM)")).toBe("Unlimited");
+  expect(row("Tokens / min (TPM)")).toBe("150 tokens");
+});
+
 const daily = { Period: "daily", Amount: 2_000_000, Action: "block" };
 
 test.each([

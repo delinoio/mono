@@ -13,6 +13,7 @@
   "common.bindAlias": "Alias binden",
   "common.name": "Name",
   "common.requestsMinRpm": "Anfragen / Min. (RPM)",
+  "common.tokensMinTpm": "Tokens / Min. (TPM)",
   "common.unlimited": "Unbegrenzt",
   "common.replacePolicy": "Richtlinie ersetzen",
   "common.revoked": "Widerrufen",

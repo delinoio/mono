@@ -13,6 +13,7 @@
   "common.bindAlias": "Vincular alias",
   "common.name": "Nome",
   "common.requestsMinRpm": "Requisições / min (RPM)",
+  "common.tokensMinTpm": "Tokens / min (TPM)",
   "common.unlimited": "Ilimitado",
   "common.replacePolicy": "Substituir política",
   "common.revoked": "Revogada",

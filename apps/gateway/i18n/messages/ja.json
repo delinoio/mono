@@ -13,6 +13,7 @@
   "common.bindAlias": "エイリアスをバインド",
   "common.name": "名前",
   "common.requestsMinRpm": "リクエスト数/分 (RPM)",
+  "common.tokensMinTpm": "トークン数/分 (TPM)",
   "common.unlimited": "無制限",
   "common.replacePolicy": "ポリシーを置き換え",
   "common.revoked": "失効済み",
