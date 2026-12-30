@@ -1895,6 +1895,9 @@ test.each([
     expect(link.value).toBe(url);
 
     fireEvent.click(revoke);
+    fireEvent.click(copy);
+    expect(write).not.toHaveBeenCalled();
+    expect(fireEvent.copy(link)).toBe(false);
     await waitFor(() => expect(revokeInvitation).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(revoke.disabled).toBe(true));
     expect(copy.disabled).toBe(true);
@@ -1918,6 +1921,77 @@ test.each([
     expect(otherCopy.disabled).toBe(false);
   },
 );
+
+test("keeps sharing paused when Members returns during invitation revocation", async () => {
+  const invitation = {
+    email: "pending@example.test",
+    invitationId: "pending-invitation",
+  };
+  let failDirectory = false;
+  let finishRevoke = () => {};
+  const pendingRevoke = new Promise<void>((resolve) => {
+    finishRevoke = resolve;
+  });
+  const revokeInvitation = rs.fn(async () => {
+    await pendingRevoke;
+    throw new ConnectError("revoke failed", Code.Unavailable);
+  });
+  using write = rs.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: () => {
+      if (failDirectory) throw new ConnectError("offline", Code.Unavailable);
+      return { organizations: [personal, team] };
+    },
+    listOrganizationMembers: () => ({ members: [owner] }),
+    listOrganizationInvitations: () => ({ invitations: [invitation] }),
+    revokeOrganizationInvitation: revokeInvitation,
+  });
+
+  const original = await screen.findByRole("region", {
+    name: invitation.email,
+  });
+  fireEvent.click(
+    within(original).getByRole("button", { name: messages.revoke }),
+  );
+  await waitFor(() => expect(revokeInvitation).toHaveBeenCalledTimes(1));
+
+  const directory = { queryKey: ["directory", owner.userId], exact: true };
+  failDirectory = true;
+  await act(async () => client.invalidateQueries(directory));
+  await screen.findByRole("button", { name: messages.retry });
+  expect(original.isConnected).toBe(false);
+
+  failDirectory = false;
+  await act(async () => client.refetchQueries(directory));
+  const row = within(
+    await screen.findByRole("region", { name: invitation.email }),
+  );
+  const copy = row.getByRole<HTMLButtonElement>("button", {
+    name: messages.copyLink,
+  });
+  const link = row.getByRole<HTMLInputElement>("textbox", {
+    name: messages.inviteLink,
+  });
+  const revoke = row.getByRole<HTMLButtonElement>("button", {
+    name: messages.revoke,
+  });
+  expect(copy.disabled).toBe(true);
+  expect(link.disabled).toBe(true);
+  expect(link.value).toBe("");
+  expect(revoke.disabled).toBe(true);
+  fireEvent.click(copy);
+  expect(write).not.toHaveBeenCalled();
+
+  await act(async () => finishRevoke());
+  await waitFor(() => expect(copy.disabled).toBe(false));
+  expect(link.disabled).toBe(false);
+  expect(revoke.disabled).toBe(false);
+  const url = `${window.location.origin}/invite/${invitation.invitationId}`;
+  expect(link.value).toBe(url);
+  fireEvent.click(copy);
+  await row.findByRole("button", { name: messages.copied });
+  expect(write).toHaveBeenCalledExactlyOnceWith(url);
+});
 
 test("confirms a slow copy only for the invitation that was copied", async () => {
   let finishCopy = () => {};
