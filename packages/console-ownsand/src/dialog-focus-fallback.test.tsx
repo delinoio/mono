@@ -13,6 +13,7 @@ import { shortIdText } from "./components/ui.tsx";
 import {
   focusPageHeading,
   focusPageHeadingAfterNavigation,
+  focusPendingPageHeading,
 } from "./components/focus.ts";
 import {
   createMockTransport,
@@ -378,13 +379,31 @@ describe("focusPageHeading", () => {
     expect(document.activeElement).toBe(heading);
   });
 
+  test("reveals the page heading before focusing it after navigation", () => {
+    const { heading } = page();
+    let scrollOptions: boolean | ScrollIntoViewOptions | undefined;
+    heading.scrollIntoView = (options) => {
+      scrollOptions = options;
+    };
+
+    focusPageHeadingAfterNavigation();
+
+    expect(scrollOptions).toEqual({ block: "nearest" });
+    expect(document.activeElement).toBe(heading);
+  });
+
   test("leaves a focused field or button alone", () => {
     const { field, button } = page();
     field.focus();
     focusPageHeading();
     expect(document.activeElement).toBe(field);
     button.focus();
+    let scrolled = false;
+    document.querySelector<HTMLElement>("h1")!.scrollIntoView = () => {
+      scrolled = true;
+    };
     focusPageHeadingAfterNavigation();
+    expect(scrolled).toBe(false);
     expect(document.activeElement).toBe(button);
   });
 
@@ -392,6 +411,23 @@ describe("focusPageHeading", () => {
     document.body.innerHTML = "<main><button>Go</button></main>";
     focusPageHeading();
     expect(document.activeElement).toBe(document.body);
+  });
+
+  test("reveals a heading that mounts after navigation", () => {
+    document.body.innerHTML = "<main><button>Go</button></main>";
+    focusPageHeadingAfterNavigation();
+    const heading = document.createElement("h1");
+    heading.tabIndex = -1;
+    let scrolled = false;
+    heading.scrollIntoView = () => {
+      scrolled = true;
+    };
+    document.querySelector("main")!.append(heading);
+
+    focusPendingPageHeading();
+
+    expect(scrolled).toBe(true);
+    expect(document.activeElement).toBe(heading);
   });
 });
 
