@@ -225,7 +225,7 @@ describe("billing usage pagination", () => {
     await app.screenshot("usage-successful-retry");
   });
 
-  test("keeps separate legacy meter rows across pages and refresh", async ({
+  test("keeps each meter of one organization separate across pages and refresh", async ({
     app,
     browser,
     screen,
@@ -243,23 +243,22 @@ describe("billing usage pagination", () => {
     });
     await app.open("/billing-usage");
     await browser.evaluate(() => {
-      window.billingUsageFixture.seedLegacyMeters();
+      window.billingUsageFixture.seedOrganizationMeters();
       return null;
     });
     await screen.getByRole("link", "Usage").click();
 
     const rows = browser.locator("table tbody tr");
-    const legacy = rows.filter({ hasText: "usage-org-legacy" });
+    const shared = rows.filter({ hasText: "usage-org-shared" });
     const total = screen.getByLabel("Usage total");
     const verifyRow = async (
       position: number,
+      meter: string,
       quantity: string,
       cost: string,
     ) => {
-      const row = legacy.nth(position);
-      await expect(
-        row.getByRole("cell", "Unknown meter", { exact: true }),
-      ).toBeVisible();
+      const row = shared.nth(position);
+      await expect(row.getByRole("cell", meter, { exact: true })).toBeVisible();
       await expect(
         row.getByRole("cell", quantity, { exact: true }),
       ).toBeVisible();
@@ -267,30 +266,30 @@ describe("billing usage pagination", () => {
     };
 
     await expect(rows).toHaveCount(200);
-    await expect(legacy).toHaveCount(1);
+    await expect(shared).toHaveCount(1);
     await expect(total).toHaveText("2.599 credits");
-    await verifyRow(0, "11", "1.1 credits");
+    await verifyRow(0, "Class A API calls", "11 calls", "1.1 credits");
     await screen.getByRole("button", "Show more usage").click();
     await expect(rows).toHaveCount(201);
-    await expect(legacy).toHaveCount(2);
+    await expect(shared).toHaveCount(2);
     await expect(total).toHaveText("2.599 credits");
-    await verifyRow(0, "11", "1.1 credits");
-    await verifyRow(1, "13", "1.3 credits");
+    await verifyRow(0, "Class A API calls", "11 calls", "1.1 credits");
+    await verifyRow(1, "Class B API calls", "13 calls", "1.3 credits");
 
     await browser.evaluate(async () => {
-      await window.billingUsageFixture.refreshLegacyMeters();
+      await window.billingUsageFixture.refreshOrganizationMeters();
       return null;
     });
     await expect(rows).toHaveCount(3);
     await expect(rows.first().getByText("usage-org-first")).toBeVisible();
-    await expect(legacy).toHaveCount(2);
+    await expect(shared).toHaveCount(2);
     await expect(total).toHaveText("7.4 credits");
-    await verifyRow(0, "13", "1.3 credits");
-    await verifyRow(1, "11", "1.1 credits");
+    await verifyRow(0, "Class A API calls", "11 calls", "1.1 credits");
+    await verifyRow(1, "Class B API calls", "13 calls", "1.3 credits");
     await expect(screen.getByRole("button", "Show more usage")).toBeHidden();
     expect(
       await browser.evaluate(() => window.usageDuplicateKeyWarnings),
     ).toEqual([]);
-    await app.screenshot("usage-legacy-meters-after-refresh");
+    await app.screenshot("usage-organization-meters-after-refresh");
   });
 });
