@@ -60,7 +60,7 @@ Use a dedicated database and the same 32-byte encryption key on all replicas. Th
 
 ## Security
 
-Register the Logto API resource `https://gateway.api.delino.io` with the user scope `gateway:manage`. Validate each access token with the shared validator. Accept a [service token](#service-tokens) only on `ManagementService/Execute`. Reject Logto machine tokens on every call. Also reject delegated identity headers and local console sessions. Use the Logto subject as the foreign identity. Never trust an actor ID from the body.
+Register the Logto API resource `https://gateway.api.delino.io` with the user scope `gateway:manage`. Validate each access token with the shared validator. Accept a [service token](#service-tokens) only on `ManagementService/Execute`. Reject Logto machine tokens on every call. Also reject delegated identity headers and local console sessions. Use the Logto subject to verify the Accounts membership. Pass the verified member to the engine on each management call. Never trust an actor ID from the body.
 
 On Fly, the API listens on an IPv4-only TCP socket at `ADDR`. This keeps the listener off Fly's private IPv6 network. Outside Fly, `ADDR` supports both IPv4 and IPv6 bindings.
 

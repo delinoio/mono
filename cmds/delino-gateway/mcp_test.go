@@ -274,7 +274,7 @@ func TestMCPOnInstallation(t *testing.T) {
 
 	// setup writes the key to its private file.
 	p.call("issue_client_key", map[string]any{"client": "codex", "model": "coding"}, &g)
-	key, err := os.ReadFile(filepath.Join(home, ".config", "delino-gateway", "setup", "codex.key"))
+	key, err := os.ReadFile(filepath.Join(setupPrivate(t), "codex.key"))
 	if err != nil || g.Status != "done" || !strings.HasPrefix(string(key), "dgv_") || strings.Contains(p.wire.String(), strings.TrimSpace(string(key))) {
 		t.Fatal(err, string(g.Result))
 	}
