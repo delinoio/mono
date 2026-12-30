@@ -3,6 +3,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -70,6 +71,43 @@ func TestResumeFiltersGuestModeChoicesInAsk(t *testing.T) {
 		start.ConfigOptions[0].ConfigOptionId != "model" || start.ConfigOptions[0].ValueId != "small" {
 		t.Fatalf("unexpected approval policy or options on resume: %v", &start)
 	}
+}
+
+func TestUnconfirmedLegacyExecRetainsItsInputFormat(t *testing.T) {
+	e := newEnv(t).setup()
+	e.fake.Auto(false, true, true)
+	bridges := e.manual()
+	s := e.create(alice, "hello")
+	g := e.guest(s.SessionId)
+	legacyID := dbtest.ID(t)
+	const binaryPath, startPath = ".sandcrew/bin/sandcrew-bridge", ".sandcrew/start.json"
+	const legacyBinary, legacyStart = "legacy bridge", `{"permissionMode":"PERMISSION_MODE_AUTO_APPROVE"}`
+	g.SetFile(binaryPath, []byte(legacyBinary))
+	g.SetFile(startPath, []byte(legacyStart))
+	e.exec("UPDATE sessions SET bridge_exec_id=$1 WHERE session_id=$2", legacyID, s.SessionId)
+	g.SetState(devRunning)
+	legacy := e.next(bridges)
+	if legacy.x.ID != legacyID || legacy.x.Env[pb.BridgeControlKeyEnv] != "" || legacy.x.Env[pb.BridgeStartDigestEnv] != "" ||
+		string(g.File(binaryPath)) != legacyBinary || string(g.File(startPath)) != legacyStart {
+		t.Fatal("the retry did not preserve legacy provisioning and environment")
+	}
+	oldHello := hello(1)
+	oldHello.GetHello().ProtocolVersion.Minor = 2
+	legacy.emit(oldHello, activity(idle))
+	legacy.emit(accepted(g.TakeInput(t.Context()).GetInputId()), turnEnded(), activity(idle))
+	e.reach(s.SessionId, waiting)
+	call(t, e.as(alice).SetSessionMode, &pb.SetSessionModeRequest{OrganizationId: e.org, SessionId: s.SessionId,
+		ClientMessageId: dbtest.ID(t), Mode: &pb.SetSessionModeRequest_PermissionMode{PermissionMode: pb.PermissionMode_PERMISSION_MODE_ASK}})
+	e.eventually("the legacy approval file", func() bool { return len(g.Files(".sandcrew/inbox")) == 1 })
+	files := g.Files(".sandcrew/inbox")
+	if strings.Count(files[0], ".") != 1 {
+		t.Fatalf("the legacy bridge received a signed file: %v", files)
+	}
+	in := g.TakeInput(t.Context())
+	legacy.emit(accepted(in.GetInputId()), mode(pb.PermissionMode_PERMISSION_MODE_ASK))
+	e.eventually("the change from the legacy bridge", func() bool {
+		return e.get(alice, s.SessionId).PermissionMode == pb.PermissionMode_PERMISSION_MODE_ASK
+	})
 }
 
 func TestPermissionModeRequiresMatchingAcceptedInputAcrossResume(t *testing.T) {

@@ -125,6 +125,11 @@ func (b *Starter) start(ctx context.Context, cur *Session) (sandrun.ExecStream, 
 		phase = metrics.ExecResume
 	}
 	req := bridgeExec(cur.GuestOS, cur.WorkspacePath, cur.ID, cred, selected)
+	retryID := unconfirmedExecID(cur)
+	if retryID != "" && !cur.Runtime.AuthenticatedInputs {
+		delete(req.Env, pb.BridgeControlKeyEnv)
+		delete(req.Env, pb.BridgeStartDigestEnv)
+	}
 	oversized := func() (sandrun.ExecStream, error) {
 		s.tooLarge(ctx, cur.Attrs(), phase, execSize(req), cred, selected)
 		return nil, b.fail(ctx, cur)
@@ -132,19 +137,21 @@ func (b *Starter) start(ctx context.Context, cur *Session) (sandrun.ExecStream, 
 	if execSize(req) > MaxExecBytes {
 		return oversized()
 	}
-	id, key, err := b.execID(ctx, cur)
+	id, key, err := b.execID(ctx, cur, retryID)
 	if err != nil {
 		return nil, err
 	}
 	defer clear(key)
-	if b.provisioned != id {
-		if err := b.provision(ctx, cur, cred, phase == metrics.ExecStart); err != nil {
-			return nil, err
+	if key != nil {
+		if b.provisioned != id {
+			if err := b.provision(ctx, cur, cred, phase == metrics.ExecStart); err != nil {
+				return nil, err
+			}
+			b.provisioned = id
 		}
-		b.provisioned = id
+		req.Env[pb.BridgeControlKeyEnv] = base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
+		req.Env[pb.BridgeStartDigestEnv] = b.startDigest
 	}
-	req.Env[pb.BridgeControlKeyEnv] = base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
-	req.Env[pb.BridgeStartDigestEnv] = b.startDigest
 	req.OrganizationId, req.DevSessionId, req.ExecId = cur.OrganizationID, cur.DevSessionID, id
 	stream, err := s.SandRun.ExecDevSession(ctx, cur.OwnerUserID, req)
 	if err != nil {
@@ -189,25 +196,31 @@ func (p *peeked) Next() (*sandrunv1.DevSessionExecEvent, error) {
 	return p.ExecStream.Next()
 }
 
-// execID stores the exec ID before the exec, so that a restarted server
-// attaches to it. A recent ID that SandRun did not report is used again.
-func (b *Starter) execID(ctx context.Context, cur *Session) (string, ed25519.PrivateKey, error) {
-	var id string
+// unconfirmedExecID returns the recent ID that SandRun might still admit.
+func unconfirmedExecID(cur *Session) string {
 	if cur.BridgeExecID != nil && !cur.Runtime.BridgeStarted {
 		if at, err := uuidv7.TimeOf(*cur.BridgeExecID); err == nil && time.Since(at) < execReuse {
-			if cur.Runtime.AuthenticatedInputs {
-				key, err := b.Svc.bridgeControlKey(ctx, cur)
-				return *cur.BridgeExecID, key, err
-			}
-			id = *cur.BridgeExecID
+			return *cur.BridgeExecID
 		}
 	}
-	if id == "" {
-		var err error
-		id, err = uuidv7.NewString()
-		if err != nil {
-			return "", nil, err
+	return ""
+}
+
+// execID stores the exec ID before the exec, so that a restarted server
+// attaches to it. A retry keeps the input format of the original request.
+func (b *Starter) execID(ctx context.Context, cur *Session, retryID string) (string, ed25519.PrivateKey, error) {
+	if retryID != "" {
+		if !cur.Runtime.AuthenticatedInputs {
+			// Older servers provisioned the legacy bridge before recording its
+			// exec ID. A delayed request can still launch those files.
+			return retryID, nil, nil
 		}
+		key, err := b.Svc.bridgeControlKey(ctx, cur)
+		return retryID, key, err
+	}
+	id, err := uuidv7.NewString()
+	if err != nil {
+		return "", nil, err
 	}
 	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {

@@ -142,7 +142,7 @@ The bridge keeps its files in `<workspace>/.sandcrew/`, where `<workspace>` is t
 ### Protocol versions
 
 - The first logged event of every bridge process is `hello` with `protocol_version`. If its initial append fails, the reader can receive the stdout-only `EVENT_LOG_WRITE_FAILED` diagnostic instead ([protos contract](protos-sandcrew-api-contract.md#bridge-schema)). The [protos contract](protos-sandcrew-api-contract.md#protocol-versions) owns the major and minor rules.
-- SandCrew provisions the current bridge for a new exec, including after a resume.
+- SandCrew provisions the current bridge for a new exec, including after a resume. A retry of an unconfirmed exec from an older release keeps its existing bridge, start file and input format until SandRun can no longer admit the original exec ID.
 
 ### Credential updates
 
