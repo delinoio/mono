@@ -191,7 +191,7 @@ const four = [
 
 test("the page shows what is left in each account", async () => {
   const waiting = four[2] as { Until: string; Details: Values };
-  waiting.Until = (waiting.Details.Windows as Values[])[0].ResetsAt as string;
+  waiting.Until = after(30);
   openAccounts({
     "account.usage": { Accounts: four, Pools: [pool] },
     "pool.list": [
@@ -206,7 +206,7 @@ test("the page shows what is left in each account", async () => {
   expect(card("Available accounts")).toBe(
     "Available accounts2 of 41 waits for a reset · 1 needs to reconnect",
   );
-  expect(card("Next reset")).toBe("Next reset1h 12mgo-2 · 5-hour window");
+  expect(card("Next reset")).toBe("Next reset30mgo-2 · provider limit");
   expect(card("Used vs. paid")).toBe(
     "Used vs. paid$74 / $203.7× at list price this cycle · 2 without a known fee or value",
   );
@@ -231,6 +231,7 @@ test("the page shows what is left in each account", async () => {
   expect(bars[0].getAttribute("aria-valuetext")).toBe("62% used, 38% left");
 
   within(row("go-2")).getByText("Waiting for reset");
+  within(row("go-2")).getByText("Next try: 30m.");
   within(row("go-2")).getByText("0% left · resets 1h 12m");
   within(row("glm-1")).getByText("Estimated");
   within(row("glm-1")).getByText("~90% left · resets 4h 30m");
