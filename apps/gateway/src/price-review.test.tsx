@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, rs, test } from "@rstest/core";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -242,6 +243,49 @@ test("other proposals cannot be decided while reviews reload", async () => {
     screen.queryByRole("button", { name: /^Accept.*other-model/ }),
   ).toBeNull();
 });
+
+test.each([
+  ["tab", "tab", "Sync status", /^Catalog/],
+  ["page", "button", "Providers", "Models"],
+] as const)(
+  "a pending Keep survives a change of %s",
+  async (_, role, away, back) => {
+    let finishKeep!: (result: null) => void;
+    const { calls, results } = openModels({
+      "model.review": [review],
+      "model.resolve": new Promise<null>((resolve) => {
+        finishKeep = resolve;
+      }),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /^Keep/ }));
+
+    let finishStaleReview!: (reviews: (typeof review)[]) => void;
+    results["model.review"] = new Promise<(typeof review)[]>((resolve) => {
+      finishStaleReview = resolve;
+    });
+    fireEvent.click(screen.getByRole(role, { name: away }));
+    expect(screen.queryByRole("region", { name: "Models table" })).toBeNull();
+    fireEvent.click(await screen.findByRole(role, { name: back }));
+    await screen.findByRole("region", { name: "Models table" });
+    const readsWhilePending = calls.filter(
+      (call) => call.action === "model.review",
+    ).length;
+
+    results["model.list"] = failure("unavailable", 503);
+    results["model.review"] = [];
+    await act(async () => finishKeep(null));
+    await screen.findByText(/^Could not verify the result\./);
+    await act(async () => finishStaleReview([review]));
+
+    expect(
+      screen.queryByRole("button", { name: /^Accept.*step-5/ }),
+    ).toBeNull();
+    expect(readsWhilePending).toBe(1);
+    expect(calls.filter((call) => call.action === "model.review")).toHaveLength(
+      2,
+    );
+  },
+);
 
 test("changes of further rates are visible", async () => {
   openModels({

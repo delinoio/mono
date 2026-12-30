@@ -26,6 +26,7 @@ import {
   workspaceLabels,
 } from "./operations";
 import { PageContent } from "./page-content";
+import { PriceReviewDecisionProvider } from "./pages/price-review";
 import type { PageNavigateOptions } from "./pages/types";
 import { EmptyState } from "./ui";
 import {
@@ -195,7 +196,15 @@ function LoadingSkeleton({ overview }: { overview: boolean }) {
   );
 }
 
-export function Workspace({ session, onSignOut, onReset }: Props) {
+export function Workspace(props: Props) {
+  return (
+    <PriceReviewDecisionProvider>
+      <WorkspaceContent {...props} />
+    </PriceReviewDecisionProvider>
+  );
+}
+
+function WorkspaceContent({ session, onSignOut, onReset }: Props) {
   const [route, setRoute] = useState(readRoute);
   const { page, tab } = route;
   const lang = useLanguage()?.lang;

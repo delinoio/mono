@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   asArray,
   BadgeTone,
@@ -48,6 +54,37 @@ interface PriceReview {
 enum Decision {
   Accept = "accept",
   Keep = "keep",
+}
+
+const PriceReviewDecisions = createContext<{
+  pending: ReadonlySet<string>;
+  setPending: (workspace: string, active: boolean) => void;
+} | null>(null);
+
+/** Keeps pending decisions across navigation within the signed-in console. */
+export function PriceReviewDecisionProvider({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  const [pending, setPendingWorkspaces] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  function setPending(workspace: string, active: boolean) {
+    setPendingWorkspaces((current) => {
+      const next = new Set(current);
+      if (active) next.add(workspace);
+      else next.delete(workspace);
+      return next;
+    });
+  }
+
+  return (
+    <PriceReviewDecisions value={{ pending, setPending }}>
+      {children}
+    </PriceReviewDecisions>
+  );
 }
 
 function pair({ InputUSD, OutputUSD }: CacheRates) {
@@ -150,10 +187,14 @@ export function PriceReviewCard({
     data: unknown;
     revision: number;
   }>();
-  const [deciding, setDeciding] = useState(false);
   const [problem, setProblem] = useState("");
   const [loadProblem, setLoadProblem] = useState("");
   const [done, setDone] = useState("");
+  const decisions = useContext(PriceReviewDecisions);
+  if (!decisions) throw new Error("Price reviews need a decision provider");
+  const { pending, setPending } = decisions;
+  const workspace = session.Workspace ?? "";
+  const deciding = pending.has(workspace);
   const canDecide = canOperate("model.resolve", permissions);
   const loadingReviews =
     lastLoad?.revision !== revision || lastLoad.data !== data;
@@ -181,7 +222,7 @@ export function PriceReviewCard({
   }, [data, revision, loadingReviews, deciding]);
 
   async function decide(review: PriceReview, choice: Decision) {
-    setDeciding(true);
+    setPending(workspace, true);
     setProblem("");
     setDone("");
     try {
@@ -209,7 +250,7 @@ export function PriceReviewCard({
         setRevision((n) => n + 1);
       }
     } finally {
-      setDeciding(false);
+      setPending(workspace, false);
     }
   }
 
