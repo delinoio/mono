@@ -80,6 +80,14 @@ type Client interface {
 	OpenFileWrite(sandboxID string, p ownsand.FileWriteParams) (FileWrite, error)
 }
 
+type capacityListDevicesKey struct{}
+
+// ListDevicesForCapacity lists devices with explicit Connect code checking for
+// HTTP 403. Capacity uses the wire flag to identify an OwnSand key rejection.
+func ListDevicesForCapacity(ctx context.Context, client Client) ([]*ownsandv1.Device, error) {
+	return client.ListDevices(context.WithValue(ctx, capacityListDevicesKey{}, true))
+}
+
 // FileWrite is one file write of ownsand.FileWrite.
 type FileWrite interface {
 	WriteChunk(ctx context.Context, offset int64, data []byte) (*ownsandv1.WriteFileResponse, error)
@@ -330,7 +338,7 @@ func (c *Instrumented) logAndInvalidate(ctx context.Context, rpc string, start t
 	}
 	// Only a wire error proves that OwnSand rejected the key. The Connect
 	// client also reports an intermediary's HTTP 401 without a Connect code
-	// as unauthenticated (see unauthorizedTransport for a JSON body); that
+	// as unauthenticated (see authErrorTransport for a JSON body); that
 	// response must not mark a valid link INVALID.
 	if connect.CodeOf(err) == connect.CodeUnauthenticated && connect.IsWireError(err) && c.OnUnauthenticated != nil {
 		c.OnUnauthenticated()

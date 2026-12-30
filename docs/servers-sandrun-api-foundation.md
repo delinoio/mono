@@ -533,7 +533,7 @@ If OwnSand sends a Connect `unauthenticated` or `permission_denied` error, `GetC
 
 If the caller's own deadline expires or the caller cancels while `GetCapacity` waits for OwnSand `ListDevices`, the call returns `deadline_exceeded` with `request deadline exceeded` or `canceled`. While the caller's request context is active, OwnSand `unavailable` and `deadline_exceeded` errors return `unavailable` with `OwnSand is unavailable; try again`. An HTTP 401 without an OwnSand Connect error returns the same `unavailable` response.
 
-An OwnSand `resource_exhausted` error returns `resource_exhausted` with the upstream message prefixed by `OwnSand: `. Other upstream Connect errors return `internal` with `internal error`.
+An OwnSand `resource_exhausted` error returns `resource_exhausted` with the upstream message prefixed by `OwnSand: `. An HTTP 403 without an explicit Connect code and other upstream Connect errors return `internal` with `internal error`.
 
 `GetCapacity` uses the [exact OwnSand values](protos-ownsand-api-contract.md#device-limits) for both the effective vCPU limit (`Device.effective_vcpu_limit_count`) and allocated vCPUs (`DeviceAllocation.vcpu_total_count`), including zero. If there is no allocation, SandRun reports zero allocated vCPUs.
 

@@ -22,6 +22,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 )
 
 func (h *Handler) visibleRunner() string {
@@ -565,7 +566,7 @@ func (h *Handler) GetCapacity(ctx context.Context, req *connect.Request[sandrunv
 	if err != nil {
 		return nil, s.Internal(ctx, "get capacity", err)
 	}
-	devices, err := client.ListDevices(ctx)
+	devices, err := ownsandclient.ListDevicesForCapacity(ctx, client)
 	if err != nil {
 		// A caller context that has ended makes the SDK answer with a Connect
 		// deadline_exceeded or canceled code. That is not an OwnSand outage,

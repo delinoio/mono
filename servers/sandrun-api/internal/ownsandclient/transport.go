@@ -29,7 +29,7 @@ func newHTTPClient(baseURL, ownsandOrganizationID string, logger *slog.Logger) *
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &http.Client{Transport: &unauthorizedTransport{
+	return &http.Client{Transport: &authErrorTransport{
 		next:           newBaseTransport(h2c),
 		organizationID: ownsandOrganizationID,
 		logger:         logger,
@@ -41,8 +41,8 @@ func newHTTPClient(baseURL, ownsandOrganizationID string, logger *slog.Logger) *
 // ALPN for an https origin.
 //
 // Workaround: the SDK uses a supplied transport in place of its default one
-// and cannot wrap the default one, and unauthorizedTransport must wrap it.
-// Scope: the SandRun OwnSand client. Remove this with unauthorizedTransport,
+// and cannot wrap the default one, and authErrorTransport must wrap it.
+// Scope: the SandRun OwnSand client. Remove this with authErrorTransport,
 // or when the SDK can wrap its default transport.
 func newBaseTransport(h2c bool) *http.Transport {
 	t := &http.Transport{
@@ -64,32 +64,32 @@ func newBaseTransport(h2c bool) *http.Transport {
 	return t
 }
 
-// maxUnauthorizedBody bounds the 401 body that unauthorizedTransport
-// inspects, both as received and decompressed. An OwnSand error is a short
-// JSON object.
-const maxUnauthorizedBody = 64 << 10
+// maxAuthErrorBody bounds the body that authErrorTransport inspects, both as
+// received and decompressed. An OwnSand error is a short JSON object.
+const maxAuthErrorBody = 64 << 10
 
-// unauthorizedTransport keeps the Connect client from reading the 401 of an
-// intermediary as an answer of OwnSand. SandRun takes an unauthenticated wire
-// error (connect.IsWireError) as proof that OwnSand rejected the key.
+// authErrorTransport checks for an explicit Connect code before SandRun uses
+// the wire flag as proof that OwnSand rejected a key.
 //
-// Workaround: connect-go (v1.21.1) returns a wire error for every unary 401
-// with a JSON Content-Type and a JSON body, also when the body has no Connect
-// code and the client takes the code from the HTTP status. The error does not
-// keep that difference, so this transport reads the body first. It gives a 401
-// without a Connect code a text Content-Type, so that connect-go handles it
-// like the plain-text 401 of a proxy. Scope: HTTP 401 with a JSON
-// Content-Type on the SandRun OwnSand client. Remove this when connect-go
-// reports a code that it took from the HTTP status as a non-wire error.
-type unauthorizedTransport struct {
+// Workaround: connect-go (v1.21.1) can infer a code from the HTTP status of
+// a JSON response and still mark it as a wire error. This transport gives a
+// response without a Connect code a text Content-Type so that Connect treats
+// it like a plain HTTP error. This applies to HTTP 401 across the SandRun
+// OwnSand client and HTTP 403 from GetCapacity's device listing. Remove this
+// when connect-go marks errors with inferred codes as non-wire errors.
+type authErrorTransport struct {
 	next           http.RoundTripper
 	organizationID string
 	logger         *slog.Logger
 }
 
-func (t *unauthorizedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *authErrorTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	res, err := t.next.RoundTrip(req)
-	if err != nil || res.StatusCode != http.StatusUnauthorized {
+	if err != nil {
+		return res, err
+	}
+	capacityForbidden := res.StatusCode == http.StatusForbidden && req.Context().Value(capacityListDevicesKey{}) != nil
+	if res.StatusCode != http.StatusUnauthorized && !capacityForbidden {
 		return res, err
 	}
 	// The two values for which connect-go reads an error body.
@@ -98,7 +98,7 @@ func (t *unauthorizedTransport) RoundTrip(req *http.Request) (*http.Response, er
 	default:
 		return res, nil
 	}
-	body, readErr := io.ReadAll(io.LimitReader(res.Body, maxUnauthorizedBody+1))
+	body, readErr := io.ReadAll(io.LimitReader(res.Body, maxAuthErrorBody+1))
 	// The client still receives every byte, also the ones that were read here.
 	res.Body = struct {
 		io.Reader
@@ -108,7 +108,11 @@ func (t *unauthorizedTransport) RoundTrip(req *http.Request) (*http.Response, er
 		return res, nil
 	}
 	res.Header.Set("Content-Type", "text/plain; charset=utf-8")
-	t.logger.LogAttrs(req.Context(), slog.LevelWarn, "ownsand_unauthorized_without_connect_code",
+	event := "ownsand_unauthorized_without_connect_code"
+	if capacityForbidden {
+		event = "ownsand_forbidden_without_connect_code"
+	}
+	t.logger.LogAttrs(req.Context(), slog.LevelWarn, event,
 		slog.String("procedure", req.URL.Path), slog.String("ownsand_organization_id", t.organizationID))
 	return res, nil
 }
@@ -116,7 +120,7 @@ func (t *unauthorizedTransport) RoundTrip(req *http.Request) (*http.Response, er
 // hasConnectCode reports whether the body of an error response is a JSON
 // object with a Connect code.
 func hasConnectCode(contentEncoding string, body []byte) bool {
-	if len(body) > maxUnauthorizedBody {
+	if len(body) > maxAuthErrorBody {
 		return false
 	}
 	// connect-go asks for gzip only, and OwnSand compresses its errors.
@@ -128,8 +132,8 @@ func hasConnectCode(contentEncoding string, body []byte) bool {
 			return false
 		}
 		defer func() { _ = zr.Close() }()
-		body, err = io.ReadAll(io.LimitReader(zr, maxUnauthorizedBody+1))
-		if err != nil || len(body) > maxUnauthorizedBody {
+		body, err = io.ReadAll(io.LimitReader(zr, maxAuthErrorBody+1))
+		if err != nil || len(body) > maxAuthErrorBody {
 			return false
 		}
 	default:
