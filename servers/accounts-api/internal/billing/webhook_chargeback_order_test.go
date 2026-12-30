@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 )
 
 func (f *fixture) sum(query string) int64 {
@@ -41,18 +41,18 @@ func (f *fixture) reconcile() {
 // replayAdjustments delivers the adjustments again, under their own IDs with
 // new event IDs and under one repeated event ID, and checks that nothing
 // changes.
-func (f *fixture) replayAdjustments(acct string, adjustments map[string]polartest.AdjustmentData) {
+func (f *fixture) replayAdjustments(acct string, adjustments map[string]map[string]any) {
 	f.t.Helper()
 	balance, entries, removed, restored, pending := f.balance(acct), len(f.ledger(acct)), f.removedTotal(), f.restoredTotal(), f.pendingCount()
 	f.clock.Advance(time.Second)
 	for _, data := range adjustments {
 		for range 2 {
-			event := polartest.Event("evt_replay_same", polartest.EventAdjustmentUpdated, f.clock.Now(), data)
-			if code := f.deliver(event, polartest.SignatureHeaders(whSecret, f.clock.Now(), event)); code != http.StatusOK {
+			event := paddletest.Event("evt_replay_same", paddle.EventAdjustmentUpdated, f.clock.Now(), data)
+			if code := f.deliver(event, paddle.SignatureHeaderValue(whSecret, f.clock.Now(), event)); code != http.StatusOK {
 				f.t.Fatal(code)
 			}
 		}
-		if got := f.webhookResult(polartest.EventAdjustmentUpdated, data); got != webhookIgnored {
+		if got := f.webhookResult(paddle.EventAdjustmentUpdated, data); got != webhookIgnored {
 			f.t.Fatalf("replay with a new event ID = %q, want %q", got, webhookIgnored)
 		}
 	}
@@ -79,13 +79,13 @@ func TestChargebackReversalWaitsForItsChargebackNotForARefund(t *testing.T) {
 			f.buy(acct, "txn_buy", 10000)
 			f.wantResult(f.adjust("adj_refund", "refund", "approved", "txn_buy", 2000), webhookApplied)
 			f.wantResult(f.adjust("adj_cb", "chargeback", "approved", "txn_buy", 8000), webhookApplied)
-			f.wantResult(f.adjust("adj_cb", "chargeback_reverse", "approved", "txn_buy", 8000), webhookApplied)
+			f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 8000), webhookApplied)
 			f.reconcile()
 		}},
 		{"reversal before chargeback", func(f *fixture, acct string) {
 			f.buy(acct, "txn_buy", 10000)
 			f.wantResult(f.adjust("adj_refund", "refund", "approved", "txn_buy", 2000), webhookApplied)
-			f.wantResult(f.adjust("adj_cb", "chargeback_reverse", "approved", "txn_buy", 8000), webhookPending)
+			f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 8000), webhookPending)
 			// The refund is the only removed credit, so the reversal keeps
 			// waiting for its chargeback.
 			f.reconcile()
@@ -96,7 +96,7 @@ func TestChargebackReversalWaitsForItsChargebackNotForARefund(t *testing.T) {
 			f.reconcile()
 		}},
 		{"reversal and chargeback before purchase", func(f *fixture, acct string) {
-			f.wantResult(f.adjust("adj_cb", "chargeback_reverse", "approved", "txn_buy", 8000), webhookPending)
+			f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 8000), webhookPending)
 			f.clock.Advance(time.Second)
 			f.wantResult(f.adjust("adj_refund", "refund", "approved", "txn_buy", 2000), webhookPending)
 			f.clock.Advance(time.Second)
@@ -119,10 +119,10 @@ func TestChargebackReversalWaitsForItsChargebackNotForARefund(t *testing.T) {
 					f.restoredTotal()/usd, f.removedTotal()/usd)
 			}
 			f.checkInvariant(acct)
-			f.replayAdjustments(acct, map[string]polartest.AdjustmentData{
-				"refund": polartest.Adjustment("adj_refund", "refund", true, "txn_buy", 2000),
-				"cb":     polartest.Adjustment("adj_cb", "chargeback", true, "txn_buy", 8000),
-				"rev":    polartest.Adjustment("adj_cb", "chargeback_reverse", true, "txn_buy", 8000),
+			f.replayAdjustments(acct, map[string]map[string]any{
+				"refund": paddletest.Adjustment("adj_refund", "refund", "approved", "txn_buy", 2000),
+				"cb":     paddletest.Adjustment("adj_cb", "chargeback", "approved", "txn_buy", 8000),
+				"rev":    paddletest.Adjustment("adj_rev", "chargeback_reverse", "approved", "txn_buy", 8000),
 			})
 		})
 	}
@@ -136,17 +136,17 @@ func TestCappedRefundAppliesAfterChargebackReversal(t *testing.T) {
 			f := newFixture(t)
 			acct := f.account()
 			purchaseData := f.recorded(acct, purchase("txn_buy", acct, LedgerManualTopUp, 10000))
-			adjustments := map[string]polartest.AdjustmentData{
-				"refund":     polartest.Adjustment("adj_refund", polar.AdjustmentRefund, true, "txn_buy", 5000),
-				"chargeback": polartest.Adjustment("adj_cb", polar.AdjustmentChargeback, true, "txn_buy", 10000),
-				"reversal":   polartest.Adjustment("adj_cb", polar.AdjustmentChargebackReverse, true, "txn_buy", 10000),
+			adjustments := map[string]map[string]any{
+				"refund":     paddletest.Adjustment("adj_refund", paddle.AdjustmentRefund, "approved", "txn_buy", 5000),
+				"chargeback": paddletest.Adjustment("adj_cb", paddle.AdjustmentChargeback, "approved", "txn_buy", 10000),
+				"reversal":   paddletest.Adjustment("adj_rev", paddle.AdjustmentChargebackReverse, "approved", "txn_buy", 10000),
 			}
 			for _, name := range order {
 				f.clock.Advance(time.Second)
 				if name == "purchase" {
-					f.wantResult(f.webhookResult(polar.EventOrderPaid, purchaseData), webhookApplied)
+					f.wantResult(f.webhookResult(paddle.EventTransactionCompleted, purchaseData), webhookApplied)
 				} else {
-					f.webhookResult(polartest.EventAdjustmentUpdated, adjustments[name])
+					f.webhookResult(paddle.EventAdjustmentUpdated, adjustments[name])
 				}
 			}
 			f.reconcile()
@@ -161,7 +161,7 @@ func TestCappedRefundAppliesAfterChargebackReversal(t *testing.T) {
 			}
 			f.checkInvariant(acct)
 			entries := len(f.ledger(acct))
-			f.webhookResult(polar.EventOrderPaid, purchaseData)
+			f.webhookResult(paddle.EventTransactionCompleted, purchaseData)
 			if balance := f.balance(acct); balance != 50*usd || len(f.ledger(acct)) != entries {
 				t.Fatalf("purchase replay changed balance or ledger: balance %d, entries %d (was %d)", balance, len(f.ledger(acct)), entries)
 			}
@@ -179,16 +179,16 @@ func TestCappedRefundDoesNotUseCreditRestoredAfterExpiry(t *testing.T) {
 			f := newFixture(t)
 			acct := f.account()
 			f.buyRecorded(acct, "txn_buy", 10000)
-			adjustments := map[string]polartest.AdjustmentData{
-				"refund":     polartest.Adjustment("adj_refund", polar.AdjustmentRefund, true, "txn_buy", 5000),
-				"chargeback": polartest.Adjustment("adj_cb", polar.AdjustmentChargeback, true, "txn_buy", 10000),
-				"reversal":   polartest.Adjustment("adj_cb", polar.AdjustmentChargebackReverse, true, "txn_buy", 10000),
+			adjustments := map[string]map[string]any{
+				"refund":     paddletest.Adjustment("adj_refund", paddle.AdjustmentRefund, "approved", "txn_buy", 5000),
+				"chargeback": paddletest.Adjustment("adj_cb", paddle.AdjustmentChargeback, "approved", "txn_buy", 10000),
+				"reversal":   paddletest.Adjustment("adj_rev", paddle.AdjustmentChargebackReverse, "approved", "txn_buy", 10000),
 			}
 			for _, name := range order {
-				f.wantResult(f.webhookResult(polartest.EventAdjustmentUpdated, adjustments[name]), webhookApplied)
+				f.wantResult(f.webhookResult(paddle.EventAdjustmentUpdated, adjustments[name]), webhookApplied)
 			}
 			f.clock.Set(f.grantExpireTime("txn_buy").Add(time.Minute))
-			f.wantResult(f.webhookResult(polartest.EventAdjustmentUpdated, adjustments["reversal"]), webhookApplied)
+			f.wantResult(f.webhookResult(paddle.EventAdjustmentUpdated, adjustments["reversal"]), webhookApplied)
 			if balance := f.balance(acct); balance != 0 {
 				t.Fatalf("balance %d, want 0", balance)
 			}
@@ -223,23 +223,23 @@ func TestCappedRefundsApplyOldestFirstAfterChargebackShortfalls(t *testing.T) {
 			} else {
 				f.buyRecorded(acct, "txn_buy", 10000)
 			}
-			f.wantResult(f.adjust("dispute_a", polar.AdjustmentChargeback, "approved", "txn_buy", 10000), wantResult)
+			f.wantResult(f.adjust("dispute_a", paddle.AdjustmentChargeback, "approved", "txn_buy", 10000), wantResult)
 			f.clock.Advance(time.Second)
-			f.wantResult(f.adjust("dispute_b", polar.AdjustmentChargeback, "approved", "txn_buy", 6000), wantResult)
+			f.wantResult(f.adjust("dispute_b", paddle.AdjustmentChargeback, "approved", "txn_buy", 6000), wantResult)
 			f.clock.Advance(time.Second)
-			f.wantResult(f.adjust("adj_z_older", polar.AdjustmentRefund, "approved", "txn_buy", 3000), wantResult)
+			f.wantResult(f.adjust("adj_z_older", paddle.AdjustmentRefund, "approved", "txn_buy", 3000), wantResult)
 			f.clock.Advance(time.Second)
-			f.wantResult(f.adjust("adj_a_newer", polar.AdjustmentRefund, "approved", "txn_buy", 3000), wantResult)
+			f.wantResult(f.adjust("adj_a_newer", paddle.AdjustmentRefund, "approved", "txn_buy", 3000), wantResult)
 			f.clock.Advance(time.Second)
 			if !tc.reversalLast {
-				f.wantResult(f.adjust("dispute_a", polar.AdjustmentChargebackReverse, "approved", "txn_buy", 10000), webhookPending)
+				f.wantResult(f.adjust("adj_rev_a", paddle.AdjustmentChargebackReverse, "approved", "txn_buy", 10000), webhookPending)
 			}
 			if tc.purchaseLast {
 				f.buyRecorded(acct, "txn_buy", 10000)
 			}
 			if tc.reversalLast {
 				f.clock.Advance(time.Second)
-				f.wantResult(f.adjust("dispute_a", polar.AdjustmentChargebackReverse, "approved", "txn_buy", 10000), webhookApplied)
+				f.wantResult(f.adjust("adj_rev_a", paddle.AdjustmentChargebackReverse, "approved", "txn_buy", 10000), webhookApplied)
 			}
 			for _, adj := range []struct {
 				id     string
@@ -269,17 +269,17 @@ func TestPendingCappedRefundAndReversalRollBackTogether(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
-	f.wantResult(f.adjust("adj_cb", polar.AdjustmentChargeback, "approved", "txn_buy", 10000), webhookPending)
+	f.wantResult(f.adjust("adj_cb", paddle.AdjustmentChargeback, "approved", "txn_buy", 10000), webhookPending)
 	f.clock.Advance(time.Second)
-	f.wantResult(f.adjust("adj_refund", polar.AdjustmentRefund, "approved", "txn_buy", 5000), webhookPending)
-	f.wantResult(f.adjust("adj_cb", polar.AdjustmentChargebackReverse, "approved", "txn_buy", 10000), webhookPending)
+	f.wantResult(f.adjust("adj_refund", paddle.AdjustmentRefund, "approved", "txn_buy", 5000), webhookPending)
+	f.wantResult(f.adjust("adj_rev", paddle.AdjustmentChargebackReverse, "approved", "txn_buy", 10000), webhookPending)
 	if _, err := f.db.Pool.Exec(ctx(), `ALTER TABLE credit_refunds ADD CONSTRAINT fixture_reject_refund_amount
 		CHECK (paddle_adjustment_id <> 'adj_refund' OR amount_usd_micros = 0)`); err != nil {
 		t.Fatal(err)
 	}
 	data := f.recorded(acct, purchase("txn_buy", acct, LedgerManualTopUp, 10000))
-	body := polartest.Event("evt_buy", polar.EventOrderPaid, f.clock.Now(), data)
-	signature := polartest.SignatureHeaders(whSecret, f.clock.Now(), body)
+	body := paddletest.Event("evt_buy", paddle.EventTransactionCompleted, f.clock.Now(), data)
+	signature := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)
 	if code := f.deliver(body, signature); code != http.StatusInternalServerError {
 		t.Fatalf("purchase status %d, want %d", code, http.StatusInternalServerError)
 	}
@@ -311,18 +311,18 @@ func TestSecondChargebackSurvivesTheReversalOfTheFirst(t *testing.T) {
 		{"chronological", func(f *fixture, acct string) {
 			f.buy(acct, "txn_buy", 10000)
 			f.wantResult(f.adjust("adj_cb1", "chargeback", "approved", "txn_buy", 10000), webhookApplied)
-			f.wantResult(f.adjust("adj_cb1", "chargeback_reverse", "approved", "txn_buy", 10000), webhookApplied)
+			f.wantResult(f.adjust("adj_rev1", "chargeback_reverse", "approved", "txn_buy", 10000), webhookApplied)
 			f.wantResult(f.adjust("adj_cb2", "chargeback", "approved", "txn_buy", 10000), webhookApplied)
 		}},
 		{"second chargeback before reversal", func(f *fixture, acct string) {
 			f.buy(acct, "txn_buy", 10000)
 			f.wantResult(f.adjust("adj_cb1", "chargeback", "approved", "txn_buy", 10000), webhookApplied)
 			f.wantResult(f.adjust("adj_cb2", "chargeback", "approved", "txn_buy", 10000), webhookApplied)
-			f.wantResult(f.adjust("adj_cb1", "chargeback_reverse", "approved", "txn_buy", 10000), webhookApplied)
+			f.wantResult(f.adjust("adj_rev1", "chargeback_reverse", "approved", "txn_buy", 10000), webhookApplied)
 		}},
 		{"reversal first, then both chargebacks", func(f *fixture, acct string) {
 			f.buy(acct, "txn_buy", 10000)
-			f.wantResult(f.adjust("adj_cb1", "chargeback_reverse", "approved", "txn_buy", 10000), webhookPending)
+			f.wantResult(f.adjust("adj_rev1", "chargeback_reverse", "approved", "txn_buy", 10000), webhookPending)
 			f.wantResult(f.adjust("adj_cb1", "chargeback", "approved", "txn_buy", 10000), webhookApplied)
 			f.wantResult(f.adjust("adj_cb2", "chargeback", "approved", "txn_buy", 10000), webhookApplied)
 			f.reconcile()
@@ -330,7 +330,7 @@ func TestSecondChargebackSurvivesTheReversalOfTheFirst(t *testing.T) {
 		{"all before the purchase", func(f *fixture, acct string) {
 			f.wantResult(f.adjust("adj_cb1", "chargeback", "approved", "txn_buy", 10000), webhookPending)
 			f.clock.Advance(time.Second)
-			f.wantResult(f.adjust("adj_cb1", "chargeback_reverse", "approved", "txn_buy", 10000), webhookPending)
+			f.wantResult(f.adjust("adj_rev1", "chargeback_reverse", "approved", "txn_buy", 10000), webhookPending)
 			f.clock.Advance(time.Second)
 			f.wantResult(f.adjust("adj_cb2", "chargeback", "approved", "txn_buy", 10000), webhookPending)
 			f.clock.Advance(time.Second)
@@ -341,7 +341,7 @@ func TestSecondChargebackSurvivesTheReversalOfTheFirst(t *testing.T) {
 			f.clock.Advance(time.Second)
 			f.wantResult(f.adjust("adj_cb2", "chargeback", "approved", "txn_buy", 10000), webhookPending)
 			f.clock.Advance(time.Second)
-			f.wantResult(f.adjust("adj_cb1", "chargeback_reverse", "approved", "txn_buy", 10000), webhookPending)
+			f.wantResult(f.adjust("adj_rev1", "chargeback_reverse", "approved", "txn_buy", 10000), webhookPending)
 			f.clock.Advance(time.Second)
 			f.buy(acct, "txn_buy", 10000)
 			f.reconcile()
@@ -364,10 +364,10 @@ func TestSecondChargebackSurvivesTheReversalOfTheFirst(t *testing.T) {
 					f.reversalCount(), f.pendingCount())
 			}
 			f.checkInvariant(acct)
-			f.replayAdjustments(acct, map[string]polartest.AdjustmentData{
-				"cb1":  polartest.Adjustment("adj_cb1", "chargeback", true, "txn_buy", 10000),
-				"cb2":  polartest.Adjustment("adj_cb2", "chargeback", true, "txn_buy", 10000),
-				"rev1": polartest.Adjustment("adj_cb1", "chargeback_reverse", true, "txn_buy", 10000),
+			f.replayAdjustments(acct, map[string]map[string]any{
+				"cb1":  paddletest.Adjustment("adj_cb1", "chargeback", "approved", "txn_buy", 10000),
+				"cb2":  paddletest.Adjustment("adj_cb2", "chargeback", "approved", "txn_buy", 10000),
+				"rev1": paddletest.Adjustment("adj_rev1", "chargeback_reverse", "approved", "txn_buy", 10000),
 			})
 		})
 	}
@@ -390,7 +390,7 @@ func TestReversalOfTheCappedChargebackStaysCapped(t *testing.T) {
 		if f.balance(acct) != 0 {
 			t.Fatalf("balance %d", f.balance(acct)/usd)
 		}
-		f.wantResult(f.adjust("adj_cb", "chargeback_reverse", "approved", "txn_buy", 10000), webhookApplied)
+		f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 10000), webhookApplied)
 		// Reversing the whole chargeback leaves the $20 refund, and the $20
 		// that the cap held back does not come back as a debit.
 		if f.balance(acct) != 80*usd || f.grantRefunded("txn_buy") != 20*usd || f.removedTotal() != 100*usd || f.restoredTotal() != 80*usd {
@@ -407,7 +407,7 @@ func TestReversalOfTheCappedChargebackStaysCapped(t *testing.T) {
 		f.wantResult(f.adjust("adj_refund", "refund", "approved", "txn_buy", 10000), webhookApplied)
 		// The chargeback overlaps the refund and removes nothing.
 		f.wantResult(f.adjust("adj_cb", "chargeback", "approved", "txn_buy", 10000), webhookApplied)
-		f.wantResult(f.adjust("adj_cb", "chargeback_reverse", "approved", "txn_buy", 10000), webhookApplied)
+		f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 10000), webhookApplied)
 		if f.balance(acct) != 0 || f.grantRefunded("txn_buy") != 100*usd || f.restoredTotal() != 0 || f.removedTotal() != 100*usd {
 			t.Fatalf("balance %d, refunded %d, restored %d, removed %d", f.balance(acct)/usd, f.grantRefunded("txn_buy")/usd,
 				f.restoredTotal()/usd, f.removedTotal()/usd)
@@ -433,7 +433,7 @@ func TestReversalOfTheCappedChargebackStaysCapped(t *testing.T) {
 		f.buy(acct, "txn_buy", 10000)
 		f.wantResult(f.adjust("adj_cb1", "chargeback", "approved", "txn_buy", 6000), webhookApplied)
 		f.wantResult(f.adjust("adj_cb2", "chargeback", "approved", "txn_buy", 6000), webhookApplied)
-		f.wantResult(f.adjust("adj_cb1", "chargeback_reverse", "approved", "txn_buy", 6000), webhookApplied)
+		f.wantResult(f.adjust("adj_rev1", "chargeback_reverse", "approved", "txn_buy", 6000), webhookApplied)
 		// Chronologically: -60, +60, -60.
 		if f.balance(acct) != 40*usd || f.grantRefunded("txn_buy") != 60*usd || f.removedTotal() != 120*usd || f.restoredTotal() != 60*usd {
 			t.Fatalf("balance %d, refunded %d, removed %d, restored %d", f.balance(acct)/usd, f.grantRefunded("txn_buy")/usd,
@@ -455,7 +455,7 @@ func TestReversalOfALegacyRefundRowRestores(t *testing.T) {
 	if _, err := f.db.Pool.Exec(ctx(), `UPDATE credit_refunds SET action = NULL, requested_usd_micros = NULL`); err != nil {
 		t.Fatal(err)
 	}
-	f.wantResult(f.adjust("adj_cb", "chargeback_reverse", "approved", "txn_buy", 10000), webhookApplied)
+	f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 10000), webhookApplied)
 	if f.balance(acct) != 100*usd || f.grantRefunded("txn_buy") != 0 || f.restoredTotal() != 100*usd {
 		t.Fatalf("balance %d, refunded %d, restored %d", f.balance(acct)/usd, f.grantRefunded("txn_buy")/usd, f.restoredTotal()/usd)
 	}

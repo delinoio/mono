@@ -41,7 +41,6 @@ func (s *Service) tasks() []workerTask {
 		{"queue_expiry_notices", s.QueueExpiryNotices},
 		{"deliver_notifications", s.deliverWorkerNotifications},
 		{"refresh_status_metrics", s.RefreshStatusMetrics},
-		{"reconcile_polar_owners", s.reconcilePolarOwners},
 	}
 }
 
@@ -79,8 +78,8 @@ func (s *Service) RunOnce(ctx context.Context) {
 	}
 }
 
-// RunWorker runs the background tasks every interval and wakes for committed
-// automatic top-ups and Polar owner changes, until ctx is done. Several server instances
+// RunWorker runs the background tasks every interval, and the automatic
+// top-ups at once after Wake, until ctx is done. Several server instances
 // may run it at the same time: every task locks what it changes. It returns
 // after the step in progress has finished.
 func (s *Service) RunWorker(ctx context.Context, interval time.Duration) {
@@ -106,13 +105,6 @@ func (s *Service) RunWorker(ctx context.Context, interval time.Duration) {
 			return
 		case <-ticker.C:
 			run(s.RunOnce)
-		case <-s.polarOwnerWake:
-			run(func(ctx context.Context) {
-				if err := s.reconcilePolarOwners(ctx); err != nil && ctx.Err() == nil {
-					s.logger.ErrorContext(ctx, "billing_worker_task_failed",
-						slog.String("task", "reconcile_polar_owners"), slog.Any("error", err))
-				}
-			})
 		case <-s.wake:
 			run(func(ctx context.Context) {
 				if err := s.ProcessAutoTopUps(ctx); err != nil && !(isContextErr(err) && ctx.Err() != nil) {

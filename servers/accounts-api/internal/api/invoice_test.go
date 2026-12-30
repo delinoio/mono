@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,8 +12,8 @@ import (
 	"connectrpc.com/connect"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
 
@@ -28,17 +29,17 @@ func TestZeroCreditSubscriptionInvoices(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkoutID := start.Msg.GetPaddleTransactionId()
-	subID := env.Polar.NewID()
+	subID := env.Paddle.NewID("sub")
 	checkoutTime := env.Clock.Now()
-	checkout := polartest.Order(polartest.OrderData{
-		ID: checkoutID, SubscriptionID: subID, BillingReason: polar.BillingReasonSubscriptionCreate,
-		ProductID: testenv.PolarSubscriptionProductID, SubtotalCents: 1000, DiscountCents: 1000,
+	checkout := paddletest.Transaction(paddletest.TransactionData{
+		ID: checkoutID, SubscriptionID: subID, Origin: paddle.OriginWeb,
+		PriceID: testenv.PaddlePriceID, SubtotalCents: 1000, DiscountCents: 1000,
 	})
 	complete := func(eventID string, payment map[string]any) {
 		t.Helper()
 		now := env.Clock.Now()
-		body := polartest.Event(eventID, polar.EventOrderPaid, now, payment)
-		sig := polartest.SignatureHeaders(testenv.PolarWebhookSecret, now, body)
+		body := paddletest.Event(eventID, paddle.EventTransactionCompleted, now, payment)
+		sig := paddle.SignatureHeaderValue(testenv.PaddleWebhookSecret, now, body)
 		if code := env.PostWebhook(body, sig); code != http.StatusOK {
 			t.Fatalf("completion status = %d, want 200", code)
 		}
@@ -64,8 +65,8 @@ func TestZeroCreditSubscriptionInvoices(t *testing.T) {
 		AS $$ BEGIN RAISE EXCEPTION 'injected invoice commit failure'; END $$;
 		CREATE CONSTRAINT TRIGGER fail_invoice_commit AFTER UPDATE ON paddle_events
 		DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_invoice_commit()`)
-	body := polartest.Event("evt_zero_checkout", polar.EventOrderPaid, checkoutTime, checkout)
-	sig := polartest.SignatureHeaders(testenv.PolarWebhookSecret, checkoutTime, body)
+	body := paddletest.Event("evt_zero_checkout", paddle.EventTransactionCompleted, checkoutTime, checkout)
+	sig := paddle.SignatureHeaderValue(testenv.PaddleWebhookSecret, checkoutTime, body)
 	if code := env.PostWebhook(body, sig); code != http.StatusInternalServerError {
 		t.Fatalf("failed completion status = %d, want 500", code)
 	}
@@ -90,13 +91,13 @@ func TestZeroCreditSubscriptionInvoices(t *testing.T) {
 	}
 	checkoutTime = processTime("evt_zero_checkout")
 	env.Clock.Advance(time.Minute)
-	renewalID := env.Polar.NewID()
-	// The webhook does not create the order in the fake Polar API, which
-	// generates an invoice only for a paid order.
-	env.Polar.SetOrder(polar.Order{ID: renewalID, Status: polar.OrderStatusPaid})
-	renewal := polartest.Order(polartest.OrderData{
-		ID: renewalID, SubscriptionID: subID, BillingReason: polar.BillingReasonSubscriptionCycle,
-		ProductID: testenv.PolarSubscriptionProductID, SubtotalCents: 1000, DiscountCents: 1000,
+	renewalID := env.Paddle.NewID("txn")
+	// The webhook does not create the transaction in the fake Paddle API,
+	// which gives an invoice link only for an eligible transaction.
+	env.Paddle.SetTransaction(paddletest.InvoiceableTransaction(renewalID))
+	renewal := paddletest.Transaction(paddletest.TransactionData{
+		ID: renewalID, SubscriptionID: subID, Origin: paddle.OriginSubscriptionRecurring,
+		PriceID: testenv.PaddlePriceID, SubtotalCents: 1000, DiscountCents: 1000,
 	})
 	complete("evt_zero_renewal", renewal)
 	renewalTime := processTime("evt_zero_renewal")
@@ -114,10 +115,30 @@ func TestZeroCreditSubscriptionInvoices(t *testing.T) {
 		t.Fatalf("grant count = %d, error = %v, want zero grants", grantCount, err)
 	}
 
-	paidID := env.Polar.NewID()
-	complete("evt_paid_renewal", polartest.Order(polartest.OrderData{
-		ID: paidID, SubscriptionID: subID, BillingReason: polar.BillingReasonSubscriptionCycle,
-		ProductID: testenv.PolarSubscriptionProductID, SubtotalCents: 1000, DiscountCents: 400,
+	// A failure of the fully discounted renewal after its completion is ignored
+	// and queues no payment-failed notice, although the renewal left no grant.
+	failureBody := paddletest.Event("evt_zero_renewal_failure", paddle.EventTransactionPaymentFailed, env.Clock.Now(),
+		paddletest.Transaction(paddletest.TransactionData{
+			ID: renewalID, SubscriptionID: subID, Origin: paddle.OriginSubscriptionRecurring,
+			PriceID: testenv.PaddlePriceID, SubtotalCents: 1000, DiscountCents: 1000, Status: "past_due",
+		}))
+	failureSig := paddle.SignatureHeaderValue(testenv.PaddleWebhookSecret, env.Clock.Now(), failureBody)
+	if code := env.PostWebhook(failureBody, failureSig); code != http.StatusOK {
+		t.Fatalf("renewal failure status = %d, want 200", code)
+	}
+	var failureResult string
+	var notices int
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT
+		(SELECT result FROM paddle_events WHERE paddle_event_id = 'evt_zero_renewal_failure'),
+		(SELECT count(*) FROM billing_notifications WHERE billing_account_id = $1 AND kind = 'payment_failed')`,
+		f.AccountID).Scan(&failureResult, &notices); err != nil || failureResult != "ignored" || notices != 0 {
+		t.Fatalf("zero-credit renewal failure = (%q, %d notices), err = %v, want ignored and no notices", failureResult, notices, err)
+	}
+
+	paidID := env.Paddle.NewID("txn")
+	complete("evt_paid_renewal", paddletest.Transaction(paddletest.TransactionData{
+		ID: paidID, SubscriptionID: subID, Origin: paddle.OriginSubscriptionRecurring,
+		PriceID: testenv.PaddlePriceID, SubtotalCents: 1000, DiscountCents: 400,
 	}))
 	paid := list("", 1).GetInvoices()
 	if len(paid) != 1 || paid[0].GetPaddleTransactionId() != paidID ||
@@ -186,13 +207,13 @@ func TestZeroCreditSubscriptionInvoices(t *testing.T) {
 		return resp.Msg.GetInvoiceUrl(), nil
 	}
 	other := createAccount(t, f.Outsider, "Other").GetBillingAccountId()
-	before := len(env.Polar.Requests())
+	before := len(env.Paddle.Requests())
 	_, err = lookup(f.Outsider.ID, other)
 	wantCode(t, err, connect.CodeNotFound)
 	_, err = lookup(f.Viewer.ID, f.AccountID)
 	wantCode(t, err, connect.CodePermissionDenied)
-	if len(env.Polar.Requests()) != before {
-		t.Fatal("unauthorized invoice lookup reached Polar")
+	if len(env.Paddle.Requests()) != before {
+		t.Fatal("unauthorized invoice lookup reached Paddle")
 	}
 	for _, user := range []string{f.Owner.ID, f.Admin.ID} {
 		link, err := lookup(user, f.AccountID)
@@ -200,38 +221,38 @@ func TestZeroCreditSubscriptionInvoices(t *testing.T) {
 			t.Fatalf("authorized invoice lookup failed: %v", err)
 		}
 	}
-	path := "/v1/orders/" + renewalID + "/invoice"
-	env.Polar.Fail("GET "+path, &polartest.Failure{Status: http.StatusNotFound, Code: polar.CodeNotFound})
+	path := "/transactions/" + renewalID + "/invoice"
+	env.Paddle.Fail("GET "+path, &paddletest.Failure{Status: http.StatusNotFound, Code: "not_found"})
 	_, err = lookup(f.Owner.ID, f.AccountID)
 	wantCode(t, err, connect.CodeFailedPrecondition)
-	env.Polar.Fail("GET "+path, &polartest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
+	env.Paddle.Fail("GET "+path, &paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
 	_, err = lookup(f.Admin.ID, f.AccountID)
 	wantCode(t, err, connect.CodeUnavailable)
 	// A request timeout is transient, so it is unavailable and not a missing invoice.
-	env.Polar.Fail("GET "+path, &polartest.Failure{Status: http.StatusRequestTimeout, Code: "request_timeout"})
+	env.Paddle.Fail("GET "+path, &paddletest.Failure{Status: http.StatusRequestTimeout, Code: "request_timeout"})
 	_, err = lookup(f.Owner.ID, f.AccountID)
 	wantCode(t, err, connect.CodeUnavailable)
-	requests := env.Polar.Requests()[before:]
-	// The first lookup asks Polar to generate the invoice, once.
-	generated := 0
-	for _, r := range requests {
-		if r.Path != path {
-			t.Fatalf("request to %s, want only the invoice endpoint", r.Path)
-		}
-		if r.Method == http.MethodPost {
-			generated++
-		}
-	}
-	if generated != 1 {
-		t.Fatalf("invoice generations = %d, want 1", generated)
+	requests := env.Paddle.Requests()[before:]
+	if len(requests) != 5 || slices.ContainsFunc(requests, func(r paddletest.Request) bool {
+		return r.Method != http.MethodGet || r.Path != path
+	}) {
+		t.Fatal("expected five requests to the Paddle invoice endpoint")
 	}
 
-	env.Polar.Fail("GET "+path, nil)
+	// A transaction that is not yet completed has no invoice.
+	env.Paddle.Fail("GET "+path, nil)
+	env.Paddle.SetTransactionStatus(renewalID, paddle.TransactionStatusBilled)
+	_, err = lookup(f.Owner.ID, f.AccountID)
+	wantCode(t, err, connect.CodeFailedPrecondition)
+	env.Paddle.SetTransactionStatus(renewalID, paddle.TransactionStatusCompleted)
+	if link, err := lookup(f.Owner.ID, f.AccountID); err != nil || !strings.Contains(link, renewalID) {
+		t.Fatalf("invoice lookup after completion = %q, %v", link, err)
+	}
 
 	// A paid representation of the same transaction takes precedence.
-	complete("evt_grant_supersedes_zero", polartest.Order(polartest.OrderData{
-		ID: renewalID, SubscriptionID: subID, BillingReason: polar.BillingReasonSubscriptionCycle,
-		ProductID: testenv.PolarSubscriptionProductID, SubtotalCents: 1000,
+	complete("evt_grant_supersedes_zero", paddletest.Transaction(paddletest.TransactionData{
+		ID: renewalID, SubscriptionID: subID, Origin: paddle.OriginSubscriptionRecurring,
+		PriceID: testenv.PaddlePriceID, SubtotalCents: 1000,
 	}))
 	got = list("", 10).GetInvoices()
 	if len(got) != 3 || got[0].GetPaddleTransactionId() != renewalID || got[0].GetAmountUsdMicros() != 10*usd {

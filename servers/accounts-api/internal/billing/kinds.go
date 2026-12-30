@@ -103,28 +103,23 @@ const (
 type FailureReason string
 
 const (
-	// FailureDeclined: Polar declined the payment.
+	// FailureDeclined: Paddle declined the payment.
 	FailureDeclined FailureReason = "payment_declined"
 	// FailurePastDue: the subscription is past_due.
-	FailurePastDue FailureReason = "subscription_past_due"
-	// FailureActionRequired: the bank wants the customer to authenticate the
-	// payment, for example with 3D Secure. The customer can still pay the order.
-	FailureActionRequired FailureReason = "payment_action_required"
-	// FailureOpenDispute: a payment of the billing account is disputed, and the
-	// dispute is not decided. Nothing was charged, so it does not count as a
-	// failed automatic top-up.
+	FailurePastDue     FailureReason = "subscription_past_due"
 	FailureOpenDispute FailureReason = "open_dispute"
-	// FailureRejected: Polar rejected the charge for another reason.
+	// FailureTooSoon: the next billing period starts within 30 minutes.
+	FailureTooSoon FailureReason = "next_billing_too_soon"
+	// FailureRejected: Paddle rejected the charge for another reason.
 	FailureRejected FailureReason = "rejected"
-	// FailurePaymentFailed: the result of the charge was unknown, and Polar
-	// later confirmed that the order is not paid.
+	// FailurePaymentFailed: the payment webhook reported a failed payment.
 	FailurePaymentFailed FailureReason = "payment_failed"
 	// FailureTimedOut: no verified payment webhook arrived in time.
 	FailureTimedOut FailureReason = "timed_out"
 	// FailureNoSubscription: the billing account has no subscription that
-	// Polar can charge.
+	// Paddle can charge.
 	FailureNoSubscription FailureReason = "no_subscription"
-	// FailureNotApplied: Polar did not process the call (for example an
+	// FailureNotApplied: Paddle did not process the call (for example an
 	// invalid API key or rate limiting). It does not count as a failed
 	// automatic top-up, because nothing was charged or declined.
 	FailureNotApplied FailureReason = "not_applied"
@@ -140,7 +135,7 @@ const (
 // shutoff of automatic top-up. A reason that left the payment provider
 // uncalled does not count.
 func (r FailureReason) CountsAsFailure() bool {
-	return r != FailureNotApplied && r != FailureSettingsChanged && r != FailureOpenDispute
+	return r != FailureOpenDispute && r != FailureNotApplied && r != FailureSettingsChanged
 }
 
 // NotificationKind is the kind of a billing notification email.
@@ -163,7 +158,7 @@ const (
 	notifyDetailBalance                           = "balance_usd_micros"
 	notifyDetailExpireTime                        = "expire_time"
 	notifyDetailPaymentScope                      = "scope"
-	notifyDetailSubscriptionID                    = "paddle_subscription_id" // The database stores this name.
+	notifyDetailSubscriptionID                    = "paddle_subscription_id"
 	notifyScopeSubscription                       = "subscription"
 	notifyScopeTopUp                              = "top_up"
 	notifyDetailService                           = "service"

@@ -176,14 +176,14 @@ func (s *Service) pendingSubscriptionCancellations(ctx context.Context, after st
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-func (s *Service) reconcileBoundSubscriptionCancellation(ctx context.Context, providerID string) error {
+func (s *Service) reconcileBoundSubscriptionCancellation(ctx context.Context, paddleID string) error {
 	ctx, cancel := context.WithTimeout(ctx, s.subscriptionCancellationTimeout)
 	defer cancel()
 	return s.InObservedTx(ctx, func(tx pgx.Tx, observations *TxObservations) error {
-		if err := lockProviderSubscription(ctx, tx, providerID); err != nil {
+		if err := lockPaddleSubscription(ctx, tx, paddleID); err != nil {
 			return err
 		}
-		accountID, _, err := resolveAccount(ctx, tx, "", providerID, "", nil)
+		accountID, _, err := resolveAccount(ctx, tx, "", paddleID, "", nil)
 		if err != nil || accountID == "" {
 			return err
 		}
@@ -191,7 +191,7 @@ func (s *Service) reconcileBoundSubscriptionCancellation(ctx context.Context, pr
 			return err
 		}
 		sub, err := LoadSubscription(ctx, tx, accountID, true)
-		if err != nil || sub.ProviderSubscriptionID != providerID {
+		if err != nil || sub.PaddleSubscriptionID != paddleID {
 			return err
 		}
 		applied, err := reconcileCheckoutCancellation(ctx, tx, &sub)
@@ -204,7 +204,7 @@ func (s *Service) reconcileBoundSubscriptionCancellation(ctx context.Context, pr
 		}
 		observations.pending = append(observations.pending, func() {
 			s.logger.InfoContext(ctx, "billing_pending_subscription_cancellation_reconciled",
-				slog.String("billing_account_id", accountID), slog.String("provider_subscription_id", providerID))
+				slog.String("billing_account_id", accountID), slog.String("paddle_subscription_id", paddleID))
 		})
 		return s.syncStatuses(ctx, tx, observations, accountID, now)
 	})

@@ -12,8 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 )
 
 func TestSubscriptionChangeUsesStandingAtConfirmation(t *testing.T) {
@@ -21,11 +21,12 @@ func TestSubscriptionChangeUsesStandingAtConfirmation(t *testing.T) {
 	for _, operation := range []struct {
 		name       string
 		method     string
+		pathSuffix string
 		wantCancel bool
 		change     func(*Service, context.Context, pgx.Tx, *TxObservations, string, time.Time) (Subscription, bool, error)
 	}{
-		{"cancel", http.MethodPatch, true, (*Service).CancelSubscription},
-		{"resume", http.MethodPatch, false, (*Service).ResumeSubscription},
+		{"cancel", http.MethodPost, "/cancel", true, (*Service).CancelSubscription},
+		{"resume", http.MethodPatch, "", false, (*Service).ResumeSubscription},
 	} {
 		for _, scenario := range []struct {
 			name       string
@@ -54,16 +55,14 @@ func TestSubscriptionChangeUsesStandingAtConfirmation(t *testing.T) {
 				confirmedAt := startedAt.Add(time.Minute)
 				expiresAt := startedAt.Add(scenario.expiresIn)
 				periodEnd := startedAt.AddDate(0, 1, 0)
-				entity := polar.Subscription{
-					ID: subID, Status: polar.SubscriptionStatusPastDue, ModifiedAt: &startedAt, CurrentPeriodEnd: &periodEnd,
+				cancel := &paddle.ScheduledChange{Action: "cancel", EffectiveAt: &periodEnd}
+				entity := paddle.Subscription{
+					ID: subID, Status: paddle.SubscriptionStatusPastDue, UpdatedAt: startedAt,
+					CurrentBillingPeriod: &paddle.Period{StartsAt: startedAt, EndsAt: periodEnd},
 				}
-				setCancel := func(cancel bool) {
-					entity.CancelAtPeriodEnd, entity.EndsAt = cancel, nil
-					if cancel {
-						entity.EndsAt = &periodEnd
-					}
+				if !operation.wantCancel {
+					entity.ScheduledChange = cancel
 				}
-				setCancel(!operation.wantCancel)
 				if code := f.webhook("subscription.updated", entity); code != http.StatusOK {
 					t.Fatalf("past-due webhook status = %d", code)
 				}
@@ -72,20 +71,22 @@ func TestSubscriptionChangeUsesStandingAtConfirmation(t *testing.T) {
 					t.Fatal(err)
 				}
 				// Provider event time and the local standing decision time are distinct.
-				entity.Status = polar.SubscriptionStatusActive
-				changedAt := startedAt.Add(time.Second)
-				entity.ModifiedAt = &changedAt
-				setCancel(operation.wantCancel)
+				entity.Status = paddle.SubscriptionStatusActive
+				entity.UpdatedAt = startedAt.Add(time.Second)
+				entity.ScheduledChange = nil
+				if operation.wantCancel {
+					entity.ScheduledChange = cancel
+				}
 				provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.Method != operation.method || r.URL.Path != "/v1/subscriptions/"+subID {
+					if r.Method != operation.method || r.URL.Path != "/subscriptions/"+subID+operation.pathSuffix {
 						http.NotFound(w, r)
 						return
 					}
 					f.clock.Set(confirmedAt)
-					_ = json.NewEncoder(w).Encode(entity)
+					_ = json.NewEncoder(w).Encode(map[string]paddle.Subscription{"data": entity})
 				}))
 				t.Cleanup(provider.Close)
-				f.s.polar = polar.New(polar.Config{BaseURL: provider.URL, AccessToken: polartest.AccessToken})
+				f.s.paddle = paddle.New(paddle.Config{BaseURL: provider.URL, APIKey: paddletest.APIKey})
 
 				var sub Subscription
 				var changed bool
@@ -98,7 +99,7 @@ func TestSubscriptionChangeUsesStandingAtConfirmation(t *testing.T) {
 					return err
 				})
 				if !changed || sub.Status != SubscriptionActive || sub.CancelAtPeriodEnd != operation.wantCancel ||
-					sub.ProviderUpdateTime == nil || !sub.ProviderUpdateTime.Equal(changedAt) {
+					sub.PaddleUpdateTime == nil || !sub.PaddleUpdateTime.Equal(entity.UpdatedAt) {
 					t.Fatalf("confirmed subscription = %+v, changed = %t", sub, changed)
 				}
 				after := f.wantStatus(org, scenario.wantStatus, scenario.wantReason)

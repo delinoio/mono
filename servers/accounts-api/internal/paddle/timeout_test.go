@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-package polar
+package paddle
 
 import (
 	"context"
@@ -41,14 +41,14 @@ func (d delayedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 func TestDefaultClientTimeouts(t *testing.T) {
 	t.Parallel()
 	charge := func(ctx context.Context, c *Client) error {
-		_, err := c.FinalizeOrder(ctx, "order_1")
+		_, err := c.CreateOneTimeCharge(ctx, "sub_1", Charge{})
 		return err
 	}
 	read := func(ctx context.Context, c *Client) error {
-		_, err := c.GetOrder(ctx, "order_1")
+		_, err := c.GetTransaction(ctx, "order_1")
 		return err
 	}
-	const paid = `{"id":"order_1","status":"paid"}`
+	const paid = `{"data":{"id":"sub_1","status":"active"}}`
 	tests := []struct {
 		name        string
 		call        func(context.Context, *Client) error
@@ -62,8 +62,8 @@ func TestDefaultClientTimeouts(t *testing.T) {
 		{name: "slow charge", call: charge, answer: delayedTransport{17 * time.Second, http.StatusOK, paid},
 			want: OutcomeOK, wantElapsed: 17 * time.Second},
 		{name: "slow decline", call: charge,
-			answer: delayedTransport{17 * time.Second, http.StatusPaymentRequired, `{"error":"PaymentFailed"}`},
-			want:   OutcomeRejected, wantCode: CodePaymentFailed, wantElapsed: 17 * time.Second},
+			answer: delayedTransport{17 * time.Second, http.StatusPaymentRequired, `{"error":{"code":"subscription_payment_declined"}}`},
+			want:   OutcomeRejected, wantCode: CodePaymentDeclined, wantElapsed: 17 * time.Second},
 		{name: "charge without an answer in time", call: charge, answer: delayedTransport{21 * time.Second, http.StatusOK, paid},
 			want: OutcomeUnknown, wantElapsed: ChargeTimeout, wantTimeout: true},
 		{name: "other request without an answer in time", call: read, answer: delayedTransport{17 * time.Second, http.StatusOK, paid},
@@ -73,7 +73,7 @@ func TestDefaultClientTimeouts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				client := New(Config{BaseURL: "http://polar.invalid", AccessToken: "key"})
+				client := New(Config{BaseURL: "http://paddle.invalid", APIKey: "key"})
 				client.http.Transport = tc.answer
 				client.chargeHTTP.Transport = tc.answer
 				start := time.Now()
@@ -99,13 +99,13 @@ func TestDefaultClientTimeouts(t *testing.T) {
 func TestSuppliedClientKeepsItsTimeout(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		client := New(Config{BaseURL: "http://polar.invalid", AccessToken: "key", Client: &http.Client{
+		client := New(Config{BaseURL: "http://paddle.invalid", APIKey: "key", Client: &http.Client{
 			Timeout:   5 * time.Second,
-			Transport: delayedTransport{6 * time.Second, http.StatusOK, `{"id":"order_1","status":"paid"}`},
+			Transport: delayedTransport{6 * time.Second, http.StatusOK, `{"data":{"id":"sub_1","status":"active"}}`},
 		}})
 		start := time.Now()
-		if _, err := client.FinalizeOrder(context.Background(), "order_1"); !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("FinalizeOrder() = %v, want a timeout", err)
+		if _, err := client.CreateOneTimeCharge(context.Background(), "sub_1", Charge{}); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("CreateOneTimeCharge() = %v, want a timeout", err)
 		}
 		if elapsed := time.Since(start); elapsed != 5*time.Second {
 			t.Errorf("the call took %v, want the 5-second timeout of the supplied client", elapsed)

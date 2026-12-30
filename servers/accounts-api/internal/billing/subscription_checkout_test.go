@@ -3,7 +3,6 @@
 package billing
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -14,21 +13,21 @@ import (
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 )
 
 // startCheckout runs StartSubscription in its own transaction, as the RPC
-// does, and returns the checkout ID or the error that rolled it back.
+// does, and returns the transaction ID or the error that rolled it back.
 func (f *fixture) startCheckout(acct string) (string, error) {
 	f.t.Helper()
-	var checkout polar.Checkout
+	var txnID string
 	err := f.db.InTx(ctx(), func(tx pgx.Tx) error {
 		var err error
-		checkout, _, _, err = f.s.StartSubscription(ctx(), tx, &TxObservations{}, acct, testOwner, f.s.timestamp())
+		txnID, _, _, err = f.s.StartSubscription(ctx(), tx, &TxObservations{}, acct, f.s.timestamp())
 		return err
 	})
-	return checkout.ID, err
+	return txnID, err
 }
 
 func (f *fixture) checkoutRows(acct string) int {
@@ -36,54 +35,55 @@ func (f *fixture) checkoutRows(acct string) int {
 	return f.count(`SELECT count(*) FROM paddle_checkouts WHERE billing_account_id = $1`, acct)
 }
 
-func (f *fixture) createCheckoutRequests() int {
+func (f *fixture) createTransactionRequests() int {
 	n := 0
-	for _, r := range f.polar.Requests() {
-		if r.Method == http.MethodPost && r.Path == "/v1/checkouts/" {
+	for _, r := range f.paddle.Requests() {
+		if r.Method == http.MethodPost && r.Path == "/transactions" {
 			n++
 		}
 	}
 	return n
 }
 
-// checkoutLookups counts the GET /v1/checkouts/{id} requests sent to
-// Polar for one checkout ID.
-func (f *fixture) checkoutLookups(id string) int {
+// transactionLookups counts the GET /transactions/{id} requests sent to
+// Paddle for one transaction ID.
+func (f *fixture) transactionLookups(id string) int {
 	n := 0
-	for _, r := range f.polar.Requests() {
-		if r.Method == http.MethodGet && r.Path == "/v1/checkouts/"+id {
+	for _, r := range f.paddle.Requests() {
+		if r.Method == http.MethodGet && r.Path == "/transactions/"+id {
 			n++
 		}
 	}
 	return n
 }
 
-// A success answer that is not an open checkout leaves no checkout row and no
-// subscription change, and the caller gets the provider-unavailable answer.
-// The next start call asks Polar again.
-func TestStartSubscriptionRejectsAnUnusableCheckout(t *testing.T) {
+// A success answer whose transaction cannot open a checkout leaves no
+// checkout row and no subscription change, and the caller gets the
+// provider-unavailable answer. The next start call asks Paddle again.
+func TestStartSubscriptionRejectsAnUnusableTransaction(t *testing.T) {
 	t.Parallel()
-	const page = `"url":"https://polar.example.test/c","expires_at":"9000-01-01T00:00:00Z"`
 	for name, body := range map[string]string{
-		"empty object":   `{}`,
-		"empty ID":       `{"id":"","status":"open",` + page + `}`,
-		"missing URL":    `{"id":"co_1","status":"open","expires_at":"9000-01-01T00:00:00Z"}`,
-		"expired":        `{"id":"co_1","status":"expired",` + page + `}`,
-		"missing status": `{"id":"co_1",` + page + `}`,
-		"unknown status": `{"id":"co_1","status":"unknown",` + page + `}`,
-		"confirmed":      `{"id":"co_1","status":"confirmed",` + page + `}`,
-		"succeeded":      `{"id":"co_1","status":"succeeded",` + page + `}`,
+		"empty object":            `{"data":{}}`,
+		"empty ID":                `{"data":{"id":"","status":"draft","collection_mode":"automatic"}}`,
+		"canceled":                `{"data":{"id":"txn_canceled","status":"canceled","collection_mode":"automatic"}}`,
+		"manual collection":       `{"data":{"id":"txn_manual","status":"draft","collection_mode":"manual"}}`,
+		"missing status":          `{"data":{"id":"txn_create","collection_mode":"automatic"}}`,
+		"unknown status":          `{"data":{"id":"txn_create","status":"unknown","collection_mode":"automatic"}}`,
+		"missing collection mode": `{"data":{"id":"txn_create","status":"draft"}}`,
+		"unknown collection mode": `{"data":{"id":"txn_create","status":"draft","collection_mode":"unknown"}}`,
+		"paid":                    `{"data":{"id":"txn_create","status":"paid","collection_mode":"automatic"}}`,
+		"completed":               `{"data":{"id":"txn_create","status":"completed","collection_mode":"automatic"}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			acct := f.account()
-			f.polar.Respond("POST /v1/checkouts/", http.StatusCreated, body)
+			f.paddle.Respond("POST /transactions", http.StatusCreated, body)
 
 			id, err := f.startCheckout(acct)
 			if id != "" || connect.CodeOf(err) != connect.CodeUnavailable {
 				t.Fatalf("StartSubscription = %q, %v; want no ID and unavailable", id, err)
 			}
-			if n := f.createCheckoutRequests(); n != 1 {
+			if n := f.createTransactionRequests(); n != 1 {
 				t.Fatalf("create requests = %d, want 1", n)
 			}
 			if n := f.checkoutRows(acct); n != 0 {
@@ -94,8 +94,8 @@ func TestStartSubscriptionRejectsAnUnusableCheckout(t *testing.T) {
 				t.Fatalf("subscription = %+v, %v; want none and unsaved", sub, err)
 			}
 
-			// Once Polar answers with a transaction, the retry succeeds.
-			f.polar.Respond("POST /v1/checkouts/", 0, "")
+			// Once Paddle answers with a transaction, the retry succeeds.
+			f.paddle.Respond("POST /transactions", 0, "")
 			txnID, err := f.startCheckout(acct)
 			if err != nil || txnID == "" {
 				t.Fatalf("retry = %q, %v", txnID, err)
@@ -116,17 +116,22 @@ func TestStartSubscriptionReusesThePendingCheckout(t *testing.T) {
 	if err != nil || first == "" {
 		t.Fatalf("first start = %q, %v", first, err)
 	}
-	lookupsBefore := f.checkoutLookups(first)
-	id, err := f.startCheckout(acct)
-	if err != nil || id != first {
-		t.Fatalf("repeat start = %q, %v, want %q", id, err, first)
+	for _, status := range []string{paddle.TransactionStatusDraft, paddle.TransactionStatusReady, paddle.TransactionStatusBilled} {
+		t.Run(status, func(t *testing.T) {
+			f.paddle.SetTransactionStatus(first, status)
+			lookupsBefore := f.transactionLookups(first)
+			id, err := f.startCheckout(acct)
+			if err != nil || id != first {
+				t.Fatalf("repeat start = %q, %v, want %q", id, err, first)
+			}
+			// The repeat attempt reuses the stored checkout only after
+			// Paddle confirms it, so it must look up the stored ID once.
+			if n := f.transactionLookups(first) - lookupsBefore; n != 1 {
+				t.Fatalf("lookups of %q during the repeat start = %d, want 1", first, n)
+			}
+		})
 	}
-	// The repeat attempt reuses the stored checkout only after Polar confirms
-	// it, so it must look up the stored ID once.
-	if n := f.checkoutLookups(first) - lookupsBefore; n != 1 {
-		t.Fatalf("lookups of %q during the repeat start = %d, want 1", first, n)
-	}
-	if n := f.createCheckoutRequests(); n != 1 {
+	if n := f.createTransactionRequests(); n != 1 {
 		t.Fatalf("create requests = %d, want 1", n)
 	}
 	if n := f.checkoutRows(acct); n != 1 {
@@ -142,17 +147,17 @@ func TestStartSubscriptionReplacesMissingCheckout(t *testing.T) {
 	if err != nil || first == "" {
 		t.Fatalf("first start = %q, %v", first, err)
 	}
-	f.polar.Fail("GET /v1/checkouts/"+first, &polartest.Failure{Status: http.StatusNotFound, Code: polar.CodeNotFound})
+	f.paddle.Fail("GET /transactions/"+first, &paddletest.Failure{Status: http.StatusNotFound, Code: paddle.CodeNotFound})
 
 	replacement, err := f.startCheckout(acct)
 	if err != nil || replacement == "" || replacement == first {
 		t.Fatalf("replacement start = %q, %v, want a new checkout", replacement, err)
 	}
 	sub, err := LoadSubscription(ctx(), f.db.Pool, acct, false)
-	if err != nil || sub.Status != SubscriptionPending || sub.CheckoutID != replacement {
+	if err != nil || sub.Status != SubscriptionPending || sub.CheckoutTransactionID != replacement {
 		t.Fatalf("subscription = %+v, %v, want pending checkout %q", sub, err, replacement)
 	}
-	if n := f.createCheckoutRequests(); n != 2 {
+	if n := f.createTransactionRequests(); n != 2 {
 		t.Fatalf("create requests = %d, want 2", n)
 	}
 	if n := f.checkoutRows(acct); n != 2 {
@@ -168,25 +173,25 @@ func TestStartSubscriptionRetriesAnUnusableReplacement(t *testing.T) {
 	if err != nil || first == "" {
 		t.Fatalf("first start = %q, %v", first, err)
 	}
-	f.polar.SetCheckoutStatus(first, polar.CheckoutStatusExpired)
-	f.polar.Respond("POST /v1/checkouts/", http.StatusCreated,
-		`{"id":"co_other","status":"succeeded","url":"https://polar.example.test/c"}`)
+	f.paddle.SetTransactionStatus(first, paddle.TransactionStatusCanceled)
+	f.paddle.Respond("POST /transactions", http.StatusCreated,
+		`{"data":{"id":"txn_manual","status":"draft","collection_mode":"manual"}}`)
 
 	if id, err := f.startCheckout(acct); id != "" || connect.CodeOf(err) != connect.CodeUnavailable {
 		t.Fatalf("replace checkout = %q, %v; want no ID and unavailable", id, err)
 	}
 	sub, err := LoadSubscription(ctx(), f.db.Pool, acct, false)
-	if err != nil || sub.Status != SubscriptionPending || sub.CheckoutID != first {
+	if err != nil || sub.Status != SubscriptionPending || sub.CheckoutTransactionID != first {
 		t.Fatalf("subscription = %+v, %v; want pending checkout %q", sub, err, first)
 	}
 	if mappings := f.checkoutRows(acct); mappings != 1 {
 		t.Fatalf("checkout mappings after failed replacement = %d, want 1", mappings)
 	}
-	if n := f.createCheckoutRequests(); n != 2 {
+	if n := f.createTransactionRequests(); n != 2 {
 		t.Fatalf("create requests after failed replacement = %d, want 2", n)
 	}
 
-	f.polar.Respond("POST /v1/checkouts/", 0, "")
+	f.paddle.Respond("POST /transactions", 0, "")
 	replacement, err := f.startCheckout(acct)
 	if err != nil || replacement == "" || replacement == first {
 		t.Fatalf("replacement retry = %q, %v; want a new checkout", replacement, err)
@@ -198,7 +203,7 @@ func TestStartSubscriptionRetriesAnUnusableReplacement(t *testing.T) {
 	if id, err := f.startCheckout(acct); err != nil || id != replacement {
 		t.Fatalf("reuse replacement = %q, %v; want %q", id, err, replacement)
 	}
-	if n := f.createCheckoutRequests(); n != 3 {
+	if n := f.createTransactionRequests(); n != 3 {
 		t.Fatalf("create requests after replacement reuse = %d, want 3", n)
 	}
 }
@@ -210,18 +215,19 @@ func TestStartSubscriptionPreservesUnconfirmedCheckout(t *testing.T) {
 		body   string
 		status int
 	}{
-		{"provider unavailable", `{"error":"unavailable"}`, http.StatusServiceUnavailable},
-		{"wrong error name on 404", `{"error":"RouteNotFound"}`, http.StatusNotFound},
+		{"provider unavailable", `{"error":{"code":"unavailable"}}`, http.StatusServiceUnavailable},
+		{"wrong error code on 404", `{"error":{"code":"route_not_found"}}`, http.StatusNotFound},
 		{"empty 404", "Not Found", http.StatusNotFound},
 		{"malformed response", "{", http.StatusOK},
-		{"missing ID", `{"status":"expired"}`, http.StatusOK},
-		{"mismatched expired ID", `{"id":"co_other","status":"expired"}`, http.StatusOK},
-		{"missing status", `{"id":"{id}"}`, http.StatusOK},
-		{"unknown status", `{"id":"{id}","status":"unknown"}`, http.StatusOK},
-		{"open without a URL", `{"id":"{id}","status":"open","expires_at":"9000-01-01T00:00:00Z"}`, http.StatusOK},
-		{"open without an expiry", `{"id":"{id}","status":"open","url":"https://polar.example.test/c"}`, http.StatusOK},
-		{"confirmed", `{"id":"{id}","status":"confirmed"}`, http.StatusOK},
-		{"succeeded", `{"id":"{id}","status":"succeeded"}`, http.StatusOK},
+		{"missing ID", `{"data":{"status":"canceled"}}`, http.StatusOK},
+		{"mismatched canceled ID", `{"data":{"id":"txn_other","status":"canceled"}}`, http.StatusOK},
+		{"missing status", `{"data":{"id":"{id}"}}`, http.StatusOK},
+		{"unknown status", `{"data":{"id":"{id}","status":"unknown","collection_mode":"automatic"}}`, http.StatusOK},
+		{"missing collection mode", `{"data":{"id":"{id}","status":"draft"}}`, http.StatusOK},
+		{"manual collection", `{"data":{"id":"{id}","status":"draft","collection_mode":"manual"}}`, http.StatusOK},
+		{"paid", `{"data":{"id":"{id}","status":"paid","collection_mode":"automatic"}}`, http.StatusOK},
+		{"completed", `{"data":{"id":"{id}","status":"completed","collection_mode":"automatic"}}`, http.StatusOK},
+		{"past due transaction", `{"data":{"id":"{id}","status":"past_due","collection_mode":"automatic"}}`, http.StatusOK},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -230,8 +236,8 @@ func TestStartSubscriptionPreservesUnconfirmedCheckout(t *testing.T) {
 			if err != nil || first == "" {
 				t.Fatalf("first start = %q, %v", first, err)
 			}
-			f.polar.Respond("GET /v1/checkouts/"+first, tt.status, strings.ReplaceAll(tt.body, "{id}", first))
-			lookupsBefore := f.checkoutLookups(first)
+			f.paddle.Respond("GET /transactions/"+first, tt.status, strings.ReplaceAll(tt.body, "{id}", first))
+			lookupsBefore := f.transactionLookups(first)
 
 			id, err := f.startCheckout(acct)
 			if id != "" || connect.CodeOf(err) != connect.CodeUnavailable {
@@ -239,14 +245,14 @@ func TestStartSubscriptionPreservesUnconfirmedCheckout(t *testing.T) {
 			}
 			// The stored checkout stays unconfirmed: one lookup of its ID
 			// and no replacement transaction (checked below).
-			if n := f.checkoutLookups(first) - lookupsBefore; n != 1 {
+			if n := f.transactionLookups(first) - lookupsBefore; n != 1 {
 				t.Fatalf("lookups of %q during the repeat start = %d, want 1", first, n)
 			}
 			sub, err := LoadSubscription(ctx(), f.db.Pool, acct, false)
-			if err != nil || sub.Status != SubscriptionPending || sub.CheckoutID != first {
+			if err != nil || sub.Status != SubscriptionPending || sub.CheckoutTransactionID != first {
 				t.Fatalf("subscription = %+v, %v, want unchanged pending checkout %q", sub, err, first)
 			}
-			if n := f.createCheckoutRequests(); n != 1 {
+			if n := f.createTransactionRequests(); n != 1 {
 				t.Fatalf("create requests = %d, want 1", n)
 			}
 			if n := f.checkoutRows(acct); n != 1 {
@@ -269,27 +275,27 @@ func TestStartSubscriptionRejectsExistingSubscription(t *testing.T) {
 			if id, err := f.startCheckout(acct); id != "" || connect.CodeOf(err) != connect.CodeAlreadyExists {
 				t.Fatalf("start = %q, %v, want already_exists", id, err)
 			}
-			if calls := f.polar.Requests(); len(calls) != 0 {
-				t.Fatalf("Polar calls = %v, want none", calls)
+			if calls := f.paddle.Requests(); len(calls) != 0 {
+				t.Fatalf("Paddle calls = %v, want none", calls)
 			}
 		})
 	}
 }
 
-// A null entity in the success answer is not a checkout: the start call
+// A null entity in the success answer is not a transaction: the start call
 // fails with the provider-unavailable answer and stores nothing.
-func TestStartSubscriptionRejectsANullCheckout(t *testing.T) {
+func TestStartSubscriptionRejectsANullTransaction(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
-	f.polar.Respond("POST /v1/checkouts/", http.StatusCreated, `null`)
+	f.paddle.Respond("POST /transactions", http.StatusCreated, `{"data":null}`)
 
 	_, err := f.startCheckout(acct)
 	var connectErr *connect.Error
 	if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeUnavailable {
 		t.Fatalf("StartSubscription error = %v, want unavailable", err)
 	}
-	if n := f.createCheckoutRequests(); n != 1 {
+	if n := f.createTransactionRequests(); n != 1 {
 		t.Fatalf("create requests = %d, want 1", n)
 	}
 	if n := f.checkoutRows(acct); n != 0 {
@@ -301,8 +307,8 @@ func TestStartSubscriptionRejectsANullCheckout(t *testing.T) {
 }
 
 // A new checkout saves a pending subscription, so it recomputes the link
-// statuses in its transaction with a time read after the Polar call. A reused
-// checkout, a failed Polar call and a rollback leave the statuses unchanged.
+// statuses in its transaction with a time read after the Paddle call. A reused
+// checkout, a failed Paddle call and a rollback leave the statuses unchanged.
 func TestStartSubscriptionRecomputesStatusesForANewCheckout(t *testing.T) {
 	t.Parallel()
 	// blockedLink returns an account with a canceled subscription and a
@@ -327,25 +333,21 @@ func TestStartSubscriptionRecomputesStatusesForANewCheckout(t *testing.T) {
 		}
 	}
 
-	t.Run("deadline passes during the Polar call", func(t *testing.T) {
+	t.Run("deadline passes during the Paddle call", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
 		acct, org, blocked := blockedLink(f)
 		due := *blocked.SuspendTime
-		provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasPrefix(r.URL.Path, "/v1/customers/") {
-				_, _ = w.Write([]byte(`{"id":"cus_due","external_id":"` + acct + `"}`))
-				return
-			}
+		provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			f.clock.Set(due.Add(time.Second))
 			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":"co_due","status":"open","url":"https://polar.example.test/c","expires_at":"9000-01-01T00:00:00Z"}`))
+			_, _ = w.Write([]byte(`{"data":{"id":"txn_due","status":"draft","collection_mode":"automatic"}}`))
 		}))
 		t.Cleanup(provider.Close)
-		f.s.polar = polar.New(polar.Config{BaseURL: provider.URL, AccessToken: polartest.AccessToken})
+		f.s.paddle = paddle.New(paddle.Config{BaseURL: provider.URL, APIKey: paddletest.APIKey})
 		f.clock.Set(due.Add(-time.Minute))
 
-		if id, err := f.startCheckout(acct); err != nil || id != "co_due" {
+		if id, err := f.startCheckout(acct); err != nil || id != "txn_due" {
 			t.Fatalf("start = %q, %v", id, err)
 		}
 		after := f.wantStatus(org, StatusSuspended, ReasonNoActiveSubscription)
@@ -372,12 +374,12 @@ func TestStartSubscriptionRecomputesStatusesForANewCheckout(t *testing.T) {
 		wantUnchanged(f, org, blocked)
 	})
 
-	t.Run("failed Polar call", func(t *testing.T) {
+	t.Run("failed Paddle call", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
 		acct, org, blocked := blockedLink(f)
 		f.clock.Set(blocked.SuspendTime.Add(time.Second))
-		f.polar.Fail("POST /v1/checkouts/", &polartest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
+		f.paddle.Fail("POST /transactions", &paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
 		if id, err := f.startCheckout(acct); id != "" || connect.CodeOf(err) != connect.CodeUnavailable {
 			t.Fatalf("start = %q, %v, want unavailable", id, err)
 		}
@@ -391,7 +393,7 @@ func TestStartSubscriptionRecomputesStatusesForANewCheckout(t *testing.T) {
 		f.clock.Set(blocked.SuspendTime.Add(time.Second))
 		rollback := errors.New("roll back")
 		err := f.db.InTx(ctx(), func(tx pgx.Tx) error {
-			if _, _, _, err := f.s.StartSubscription(ctx(), tx, &TxObservations{}, acct, testOwner, f.s.timestamp()); err != nil {
+			if _, _, _, err := f.s.StartSubscription(ctx(), tx, &TxObservations{}, acct, f.s.timestamp()); err != nil {
 				return err
 			}
 			return rollback
@@ -404,80 +406,4 @@ func TestStartSubscriptionRecomputesStatusesForANewCheckout(t *testing.T) {
 			t.Fatalf("checkout rows = %d, want 0", n)
 		}
 	})
-}
-
-// An open checkout that is past its expiry is replaced, also before Polar
-// changes its status.
-func TestStartSubscriptionReplacesAnExpiredOpenCheckout(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	acct := f.account()
-	first, err := f.startCheckout(acct)
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkout, _ := f.polar.Checkout(first)
-	checkout.ExpiresAt = f.clock.Now()
-	f.polar.SetCheckout(checkout)
-	if replacement, err := f.startCheckout(acct); err != nil || replacement == "" || replacement == first {
-		t.Fatalf("replacement start = %q, %v, want a new checkout", replacement, err)
-	}
-}
-
-// Every billing account has its own team customer, because Polar rejects a
-// second individual customer with the same email. A repeated start reuses the
-// customer.
-func TestStartSubscriptionCreatesOneCustomerPerAccount(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	first, second := f.account(), f.account()
-	for _, acct := range []string{first, second} {
-		id, err := f.startCheckout(acct)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.polar.SetCheckoutStatus(id, polar.CheckoutStatusExpired)
-		if _, err := f.startCheckout(acct); err != nil {
-			t.Fatal(err)
-		}
-		customer, ok := f.polar.Customer(acct)
-		if !ok {
-			t.Fatalf("account %s has no customer", acct)
-		}
-		sub, err := LoadSubscription(ctx(), f.db.Pool, acct, false)
-		if err != nil || sub.CustomerID != customer.ID {
-			t.Fatalf("stored customer = %q, %v, want %q", sub.CustomerID, err, customer.ID)
-		}
-	}
-	creates := 0
-	for _, r := range f.polar.Requests() {
-		if r.Method != http.MethodPost || r.Path != "/v1/customers/" {
-			continue
-		}
-		creates++
-		owner, _ := r.Body["owner"].(map[string]any)
-		if r.Body["type"] != "team" || r.Body["name"] != testOwner.AccountName || owner["email"] != "owner@example.com" {
-			t.Fatalf("customer request = %+v", r.Body)
-		}
-	}
-	if creates != 2 {
-		t.Fatalf("customer requests = %d, want 2", creates)
-	}
-}
-
-// Without an email address there is no customer, so nothing reaches Polar.
-func TestStartSubscriptionNeedsAnEmail(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	acct := f.account()
-	want := failedPrecondition("no email")
-	err := f.db.InTx(ctx(), func(tx pgx.Tx) error {
-		_, _, _, err := f.s.StartSubscription(ctx(), tx, &TxObservations{}, acct, CheckoutOwner{
-			Email: func(context.Context) (string, error) { return "", want },
-		}, f.s.timestamp())
-		return err
-	})
-	if !errors.Is(err, want) || len(f.polar.Requests()) != 0 {
-		t.Fatalf("start = %v with %d Polar calls, want the email error and none", err, len(f.polar.Requests()))
-	}
 }

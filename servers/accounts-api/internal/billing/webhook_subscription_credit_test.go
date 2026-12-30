@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 )
 
 func TestSubscriptionCreditLimitedToPaidAmount(t *testing.T) {
@@ -21,6 +21,7 @@ func TestSubscriptionCreditLimitedToPaidAmount(t *testing.T) {
 		name           string
 		subtotal       int64
 		discount       int64
+		malformed      bool
 		missingTotals  bool
 		zeroInvoice    bool
 		paid, grant    int64
@@ -30,7 +31,8 @@ func TestSubscriptionCreditLimitedToPaidAmount(t *testing.T) {
 		{name: "above cap", subtotal: 1500, grant: 10 * usd},
 		{name: "partial payment", subtotal: 1000, discount: 400, paid: 6 * usd, grant: 6 * usd, message: "billing_subscription_credit_reduced", level: "WARN"},
 		{name: "zero payment", subtotal: 1000, discount: 1000, zeroInvoice: true, message: "billing_subscription_credit_skipped", level: "ERROR"},
-		{name: "negative payment", subtotal: 1000, discount: 1100, message: "billing_subscription_credit_skipped", level: "ERROR"},
+		{name: "negative payment", subtotal: 1000, discount: 1100, paid: -usd, message: "billing_subscription_credit_skipped", level: "ERROR"},
+		{name: "invalid payment", subtotal: 1000, malformed: true, message: "billing_subscription_credit_skipped", level: "ERROR"},
 		{name: "missing totals", missingTotals: true, message: "billing_subscription_credit_skipped", level: "ERROR"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -38,16 +40,19 @@ func TestSubscriptionCreditLimitedToPaidAmount(t *testing.T) {
 			acct := f.account()
 			txnID := f.checkout(acct)
 			logs := f.captureLogs()
-			payment := polartest.Order(polartest.OrderData{
-				ID: txnID, SubscriptionID: "sub_checkout", BillingReason: polar.BillingReasonSubscriptionCreate, ProductID: subscriptionProductID,
+			payment := paddletest.Transaction(paddletest.TransactionData{
+				ID: txnID, SubscriptionID: "sub_checkout", Origin: paddle.OriginWeb, PriceID: priceID,
 				SubtotalCents: tc.subtotal, DiscountCents: tc.discount, TaxCents: 100,
 			})
 			if tc.missingTotals {
-				delete(payment, "net_amount")
+				delete(payment, "details")
+			}
+			if tc.malformed {
+				payment["details"] = map[string]any{"totals": map[string]any{"subtotal": "invalid", "discount": "0"}}
 			}
 			var deliveredIDs []string
 			for range 2 {
-				eventID, result := f.webhookResultWithEventID(polar.EventOrderPaid, payment)
+				eventID, result := f.webhookResultWithEventID(paddle.EventTransactionCompleted, payment)
 				if result != webhookApplied {
 					t.Fatalf("payment result %q, want %q", result, webhookApplied)
 				}
@@ -64,7 +69,7 @@ func TestSubscriptionCreditLimitedToPaidAmount(t *testing.T) {
 				t.Fatalf("invoices = %v, err = %v, want one invoice = %t", invoices, err, wantInvoice)
 			}
 			sub, err := LoadSubscription(ctx(), f.db.Pool, acct, false)
-			if err != nil || sub.Status != SubscriptionActive || sub.ProviderSubscriptionID != "sub_checkout" {
+			if err != nil || sub.Status != SubscriptionActive || sub.PaddleSubscriptionID != "sub_checkout" {
 				t.Fatalf("subscription = %+v, err = %v", sub, err)
 			}
 
@@ -72,8 +77,8 @@ func TestSubscriptionCreditLimitedToPaidAmount(t *testing.T) {
 				Message       string `json:"msg"`
 				Level         string `json:"level"`
 				AccountID     string `json:"billing_account_id"`
-				TransactionID string `json:"provider_transaction_id"`
-				EventID       string `json:"provider_event_id"`
+				TransactionID string `json:"paddle_transaction_id"`
+				EventID       string `json:"paddle_event_id"`
 				Paid          *int64 `json:"paid_usd_micros"`
 				Granted       *int64 `json:"granted_usd_micros"`
 			}
@@ -125,12 +130,12 @@ func TestReducedSubscriptionCreditWarningRequiresCommit(t *testing.T) {
 	acct := f.account()
 	txnID := f.checkout(acct)
 	logs := f.captureLogs()
-	payment := polartest.Order(polartest.OrderData{
-		ID: txnID, SubscriptionID: "sub_checkout", BillingReason: polar.BillingReasonSubscriptionCreate, ProductID: subscriptionProductID,
+	payment := paddletest.Transaction(paddletest.TransactionData{
+		ID: txnID, SubscriptionID: "sub_checkout", Origin: paddle.OriginWeb, PriceID: priceID,
 		SubtotalCents: 1000, DiscountCents: 400,
 	})
-	body := polartest.Event("evt_reduced", polar.EventOrderPaid, f.clock.Now(), payment)
-	sig := polartest.SignatureHeaders(whSecret, f.clock.Now(), body)
+	body := paddletest.Event("evt_reduced", paddle.EventTransactionCompleted, f.clock.Now(), payment)
+	sig := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)
 
 	if _, err := f.db.Pool.Exec(ctx(), `CREATE FUNCTION fail_payment_commit() RETURNS trigger LANGUAGE plpgsql
 		AS $$ BEGIN RAISE EXCEPTION 'injected payment commit failure'; END $$;
@@ -169,11 +174,11 @@ func TestCustomDataPaymentWithFullDiscountAddsNoCredit(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
-	payment := polartest.Order(polartest.OrderData{
-		ID: "txn_unbound", SubscriptionID: "sub_unbound", BillingReason: polar.BillingReasonSubscriptionCreate, BillingAccountID: acct,
-		ProductID: subscriptionProductID, SubtotalCents: 1000, DiscountCents: 1000,
+	payment := paddletest.Transaction(paddletest.TransactionData{
+		ID: "txn_unbound", SubscriptionID: "sub_unbound", Origin: paddle.OriginWeb, BillingAccountID: acct,
+		PriceID: priceID, SubtotalCents: 1000, DiscountCents: 1000,
 	})
-	if result := f.webhookResult(polar.EventOrderPaid, payment); result != webhookIgnored {
+	if result := f.webhookResult(paddle.EventTransactionCompleted, payment); result != webhookIgnored {
 		t.Fatalf("payment result %q, want %q", result, webhookIgnored)
 	}
 	f.wantLedger(acct)
@@ -192,14 +197,14 @@ func TestRefundOfReducedSubscriptionCredit(t *testing.T) {
 	f := newFixture(t)
 	acct := f.account()
 	txnID := f.checkout(acct)
-	payment := polartest.Order(polartest.OrderData{
-		ID: txnID, SubscriptionID: "sub_checkout", BillingReason: polar.BillingReasonSubscriptionCreate, ProductID: subscriptionProductID,
+	payment := paddletest.Transaction(paddletest.TransactionData{
+		ID: txnID, SubscriptionID: "sub_checkout", Origin: paddle.OriginWeb, PriceID: priceID,
 		SubtotalCents: 1000, DiscountCents: 400,
 	})
-	f.webhookResult(polar.EventOrderPaid, payment)
-	refund := polartest.Adjustment("adj_cap", "refund", true, txnID, 1000)
+	f.webhookResult(paddle.EventTransactionCompleted, payment)
+	refund := paddletest.Adjustment("adj_cap", "refund", "approved", txnID, 1000)
 	for range 2 {
-		f.webhookResult(polartest.EventAdjustmentCreated, refund)
+		f.webhookResult(paddle.EventAdjustmentCreated, refund)
 	}
 	f.wantLedger(acct, wantEntry{LedgerSubscriptionCredit, 6 * usd, 6 * usd}, wantEntry{LedgerRefund, -6 * usd, 0})
 }
@@ -212,11 +217,11 @@ func TestSubscriptionCreditSkippedOnReplayStillReconcilesAdjustment(t *testing.T
 	at := f.clock.Now()
 	oldReleaseGrant(t, f.db, acct, txnID, 10*usd, at)
 	insertPending(t, f.db, "adj_pending", txnID, "refund", 4*usd, at)
-	payment := polartest.Order(polartest.OrderData{
-		ID: txnID, BillingReason: polar.BillingReasonSubscriptionCreate, BillingAccountID: acct, ProductID: subscriptionProductID,
+	payment := paddletest.Transaction(paddletest.TransactionData{
+		ID: txnID, Origin: paddle.OriginWeb, BillingAccountID: acct, PriceID: priceID,
 		SubtotalCents: 1000, DiscountCents: 1000,
 	})
-	if result := f.webhookResult(polar.EventOrderPaid, payment); result != webhookIgnored {
+	if result := f.webhookResult(paddle.EventTransactionCompleted, payment); result != webhookIgnored {
 		t.Fatalf("payment result %q, want %q", result, webhookIgnored)
 	}
 	f.wantLedger(acct, wantEntry{LedgerSubscriptionCredit, 10 * usd, 10 * usd}, wantEntry{LedgerRefund, -4 * usd, 6 * usd})

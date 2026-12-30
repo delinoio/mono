@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -30,11 +30,11 @@ async function settings(
         LOGTO_M2M_CLIENT_SECRET: "fixture",
         RESEND_API_KEY: "fixture",
         EMAIL_FROM: "billing@example.test",
-        POLAR_ENVIRONMENT: "sandbox",
-        POLAR_ACCESS_TOKEN: "fixture",
-        POLAR_WEBHOOK_SECRET: `whsec_${key}`,
-        POLAR_SUBSCRIPTION_PRODUCT_ID: randomUUID(),
-        POLAR_TOP_UP_PRODUCT_ID: randomUUID(),
+        PADDLE_ENVIRONMENT: "sandbox",
+        PADDLE_API_KEY: "fixture",
+        PADDLE_WEBHOOK_SECRET: `pdl_ntfset_${key}`,
+        PADDLE_SUBSCRIPTION_PRICE_ID: "pri_01h00000000000000000000000",
+        PADDLE_TOP_UP_PRODUCT_ID: "pro_01h00000000000000000000000",
       };
     case "sandrun":
       return {

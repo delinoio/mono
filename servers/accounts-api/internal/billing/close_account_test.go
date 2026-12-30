@@ -5,6 +5,7 @@ package billing
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,8 +13,8 @@ import (
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 )
 
 // closeAccount runs CloseAccount in its own transaction, as
@@ -34,18 +35,18 @@ func (f *fixture) wantPendingCheckout(acct, txnID string) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if stored.Status != SubscriptionPending || stored.CheckoutID != txnID {
-		f.t.Fatalf("subscription = %s with checkout %q, want PENDING with %q", stored.Status, stored.CheckoutID, txnID)
+	if stored.Status != SubscriptionPending || stored.CheckoutTransactionID != txnID {
+		f.t.Fatalf("subscription = %s with checkout %q, want PENDING with %q", stored.Status, stored.CheckoutTransactionID, txnID)
 	}
 	if n := f.count(`SELECT count(*) FROM paddle_checkouts WHERE billing_account_id = $1 AND paddle_transaction_id = $2`, acct, txnID); n != 1 {
 		f.t.Fatalf("checkout records = %d, want 1", n)
 	}
 }
 
-func (f *fixture) deleteCustomerRequests() int {
+func (f *fixture) patchTransactionRequests() int {
 	n := 0
-	for _, r := range f.polar.Requests() {
-		if r.Method == http.MethodDelete && strings.HasPrefix(r.Path, "/v1/customers/external/") {
+	for _, r := range f.paddle.Requests() {
+		if r.Method == http.MethodPatch && strings.HasPrefix(r.Path, "/transactions/") {
 			n++
 		}
 	}
@@ -53,59 +54,63 @@ func (f *fixture) deleteCustomerRequests() int {
 }
 
 // An account whose first checkout is still open has no subscription to
-// cancel, so the deletion must delete the Polar customer: the payer could
-// otherwise pay the checkout after the deletion.
-func TestCloseAccountDeletesTheCustomerOfAPendingCheckout(t *testing.T) {
+// cancel, so the deletion must cancel the checkout transaction: Paddle would
+// otherwise collect a payment for it after the deletion.
+func TestCloseAccountCancelsPendingCheckoutTransaction(t *testing.T) {
 	t.Parallel()
-	for _, status := range []polar.CheckoutStatus{polar.CheckoutStatusOpen, polar.CheckoutStatusExpired, polar.CheckoutStatusFailed} {
-		t.Run(string(status), func(t *testing.T) {
-			f := newFixture(t)
-			acct := f.account()
-			checkoutID := f.checkout(acct)
-			f.polar.SetCheckoutStatus(checkoutID, status)
-			f.grant(acct, LedgerManualTopUp, 25*usd)
+	f := newFixture(t)
+	acct := f.account()
+	txnID := f.checkout(acct)
+	f.grant(acct, LedgerManualTopUp, 25*usd)
 
-			if err := f.closeAccount(acct); err != nil {
-				t.Fatal(err)
-			}
-			if _, ok := f.polar.Customer(acct); ok {
-				t.Fatal("the Polar customer still exists")
-			}
-			stored, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
-			if stored.Status != SubscriptionCanceled || stored.CheckoutID != "" {
-				t.Fatalf("stored subscription = %s with checkout %q", stored.Status, stored.CheckoutID)
-			}
-			f.wantLedger(acct,
-				wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd},
-				wantEntry{LedgerExpiry, -25 * usd, 0},
-			)
-		})
+	if err := f.closeAccount(acct); err != nil {
+		t.Fatal(err)
 	}
+	txn, ok := f.paddle.Transaction(txnID)
+	if !ok || txn.Status != paddle.TransactionStatusCanceled {
+		t.Fatalf("Paddle checkout transaction = %+v, want canceled", txn)
+	}
+	stored, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
+	if stored.Status != SubscriptionCanceled || stored.CheckoutTransactionID != "" {
+		t.Fatalf("stored subscription = %s with checkout %q", stored.Status, stored.CheckoutTransactionID)
+	}
+	f.wantLedger(acct,
+		wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd},
+		wantEntry{LedgerExpiry, -25 * usd, 0},
+	)
 }
 
-// hangCallTimeout is the deadline of the Polar call that the fake never
+// hangCallTimeout is the deadline of the Paddle call that the fake never
 // answers. It leaves a loaded machine time to deliver the request first.
 const hangCallTimeout = time.Second
 
 // A provider error leaves the checkout record, the pending subscription, the
-// Polar customer and the credit as they were, and the caller can retry.
+// open Paddle transaction and the credit as they were, and the caller can
+// retry.
 func TestCloseAccountPendingCheckoutProviderFailureChangesNothing(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		failure *polartest.Failure
+		failure *paddletest.Failure
 		raw     string
 		status  int
 		want    connect.Code
 	}{
-		"unavailable":    {failure: &polartest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"}, want: connect.CodeUnavailable},
-		"timeout":        {failure: &polartest.Failure{Hang: true}, want: connect.CodeUnavailable},
-		"truncated 502":  {failure: &polartest.Failure{Status: http.StatusBadGateway, Code: "bad_gateway", Truncate: true}, want: connect.CodeUnavailable},
-		"empty 404":      {status: http.StatusNotFound, want: connect.CodeUnavailable},
-		"plain-text 404": {status: http.StatusNotFound, raw: "Not Found", want: connect.CodeUnavailable},
-		"other-name 404": {failure: &polartest.Failure{Status: http.StatusNotFound, Code: "RouteNotFound"}, want: connect.CodeUnavailable},
-		"unreadable 404": {failure: &polartest.Failure{Status: http.StatusNotFound, Truncate: true}, want: connect.CodeUnavailable},
-		"rate limited":   {failure: &polartest.Failure{Status: http.StatusTooManyRequests, Code: "RateLimited"}, want: connect.CodeUnavailable},
-		"rejected":       {failure: &polartest.Failure{Status: http.StatusUnprocessableEntity, Code: polartest.CodeValidation}, want: connect.CodeFailedPrecondition},
+		"unavailable":     {failure: &paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"}, want: connect.CodeUnavailable},
+		"timeout":         {failure: &paddletest.Failure{Hang: true}, want: connect.CodeUnavailable},
+		"truncated 502":   {failure: &paddletest.Failure{Status: http.StatusBadGateway, Code: "bad_gateway", Truncate: true}, want: connect.CodeUnavailable},
+		"empty 404":       {status: http.StatusNotFound, want: connect.CodeUnavailable},
+		"plain-text 404":  {status: http.StatusNotFound, raw: "Not Found", want: connect.CodeUnavailable},
+		"other-code 404":  {failure: &paddletest.Failure{Status: http.StatusNotFound, Code: "route_not_found"}, want: connect.CodeUnavailable},
+		"unreadable 404":  {failure: &paddletest.Failure{Status: http.StatusNotFound, Truncate: true}, want: connect.CodeUnavailable},
+		"rate limited":    {failure: &paddletest.Failure{Status: http.StatusTooManyRequests, Code: "too_many_requests"}, want: connect.CodeUnavailable},
+		"rejected":        {failure: &paddletest.Failure{Status: http.StatusBadRequest, Code: "transaction_immutable"}, want: connect.CodeFailedPrecondition},
+		"empty object":    {status: http.StatusOK, raw: `{"data":{}}`, want: connect.CodeUnavailable},
+		"null entity":     {status: http.StatusOK, raw: `{"data":null}`, want: connect.CodeUnavailable},
+		"other ID":        {status: http.StatusOK, raw: `{"data":{"id":"txn_other","status":"canceled"}}`, want: connect.CodeUnavailable},
+		"not canceled":    {status: http.StatusOK, raw: `{"data":{"id":"%ID%","status":"billed"}}`, want: connect.CodeUnavailable},
+		"malformed 2xx":   {status: http.StatusOK, raw: `not json`, want: connect.CodeUnavailable},
+		"missing status":  {status: http.StatusOK, raw: `{"data":{"id":"%ID%"}}`, want: connect.CodeUnavailable},
+		"unknown success": {status: http.StatusOK, raw: `{"data":{"id":"%ID%","status":"completed"}}`, want: connect.CodeUnavailable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
@@ -113,35 +118,35 @@ func TestCloseAccountPendingCheckoutProviderFailureChangesNothing(t *testing.T) 
 			txnID := f.checkout(acct)
 			grantID := f.grant(acct, LedgerManualTopUp, 25*usd)
 			if tc.failure != nil {
-				f.polar.Fail("DELETE /v1/customers/", tc.failure)
+				f.paddle.Fail("PATCH /transactions/", tc.failure)
 			} else {
 				body := strings.ReplaceAll(tc.raw, "%ID%", txnID)
-				f.polar.Respond("DELETE /v1/customers/", tc.status, body)
+				f.paddle.Respond("PATCH /transactions/", tc.status, body)
 			}
 
-			// A hanging call ends only at the deadline of the Polar client,
+			// A hanging call ends only at the deadline of the Paddle client,
 			// so give the failed closure a client with a short one.
-			client := f.s.polar
+			client := f.s.paddle
 			hang := tc.failure != nil && tc.failure.Hang
 			if hang {
-				f.s.polar = polar.New(polar.Config{
-					BaseURL:     f.polar.URL,
-					AccessToken: polartest.AccessToken,
-					Client:      &http.Client{Timeout: hangCallTimeout},
+				f.s.paddle = paddle.New(paddle.Config{
+					BaseURL: f.paddle.URL,
+					APIKey:  paddletest.APIKey,
+					Client:  &http.Client{Timeout: hangCallTimeout},
 				})
 			}
 
-			before := len(f.polar.Requests())
+			before := len(f.paddle.Requests())
 			start := time.Now()
 			wantConnectCode(t, "close account", f.closeAccount(acct), tc.want)
 			if elapsed := time.Since(start); hang && elapsed < hangCallTimeout {
 				t.Fatalf("closure failed after %v, before the %v deadline", elapsed, hangCallTimeout)
 			}
-			f.s.polar = client
+			f.s.paddle = client
 			if tc.want == connect.CodeUnavailable {
-				requests := f.polar.Requests()[before:]
-				if len(requests) != 2 || requests[0].Path != "/v1/checkouts/"+txnID || requests[1].Path != "/v1/customers/external/"+acct {
-					t.Fatalf("Polar requests = %+v, want the checkout lookup and the customer deletion", requests)
+				requests := f.paddle.Requests()[before:]
+				if len(requests) != 1 || requests[0].Method != http.MethodPatch || requests[0].Path != "/transactions/"+txnID {
+					t.Fatalf("Paddle requests = %+v, want only the checkout cancellation", requests)
 				}
 			}
 			if f.count(`SELECT count(*) FROM credit_grants WHERE credit_grant_id = $1 AND remaining_usd_micros = $2`, grantID, 25*usd) != 1 {
@@ -152,18 +157,18 @@ func TestCloseAccountPendingCheckoutProviderFailureChangesNothing(t *testing.T) 
 				t.Fatalf("balance = %d, want the credit untouched", f.balance(acct))
 			}
 			f.wantLedger(acct, wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd})
-			if _, ok := f.polar.Customer(acct); !ok {
-				t.Fatal("the failed deletion removed the Polar customer")
+			if txn, _ := f.paddle.Transaction(txnID); txn.Status != paddle.TransactionStatusDraft {
+				t.Fatalf("Paddle checkout transaction status = %s, want draft", txn.Status)
 			}
 
 			// The failure is gone: the retry closes the checkout.
-			f.polar.Fail("DELETE /v1/customers/", nil)
-			f.polar.Respond("DELETE /v1/customers/", 0, "")
+			f.paddle.Fail("PATCH /transactions/", nil)
+			f.paddle.Respond("PATCH /transactions/", 0, "")
 			if err := f.closeAccount(acct); err != nil {
 				t.Fatal(err)
 			}
-			if _, ok := f.polar.Customer(acct); ok {
-				t.Fatal("the retry kept the Polar customer")
+			if txn, _ := f.paddle.Transaction(txnID); txn.Status != paddle.TransactionStatusCanceled {
+				t.Fatalf("Paddle checkout transaction status = %s, want canceled", txn.Status)
 			}
 		})
 	}
@@ -178,28 +183,28 @@ func TestCloseAccountPendingCheckoutPaidMeanwhile(t *testing.T) {
 	f := newFixture(t)
 	acct := f.account()
 	txnID := f.checkout(acct)
-	f.polar.SetCheckoutStatus(txnID, polar.CheckoutStatusSucceeded)
+	f.paddle.SetTransactionStatus(txnID, paddle.TransactionStatusCompleted)
 
 	wantConnectCode(t, "close account", f.closeAccount(acct), connect.CodeFailedPrecondition)
 	f.wantPendingCheckout(acct, txnID)
 
-	subID := f.polar.NewID()
-	f.polar.SetSubscription(polar.Subscription{ID: subID, Status: polar.SubscriptionStatusActive, CheckoutID: txnID, CreatedAt: f.clock.Now()})
+	subID := f.paddle.NewID("sub")
+	f.paddle.SetSubscription(paddle.Subscription{ID: subID, Status: paddle.SubscriptionStatusActive, TransactionID: txnID})
 	f.tx(func(tx pgx.Tx) error {
 		acctState, err := lockAccount(ctx(), tx, acct)
 		if err != nil {
 			return err
 		}
-		sub, _ := f.polar.Subscription(subID)
+		sub, _ := f.paddle.Subscription(subID)
 		sub.CustomerID = "ctm_1"
-		_, err = f.s.applySubscription(ctx(), tx, &TxObservations{}, acctState, sub, f.s.timestamp())
+		_, err = f.s.applyPaddleSubscription(ctx(), tx, &TxObservations{}, acctState, sub, f.s.timestamp())
 		return err
 	})
 	if err := f.closeAccount(acct); err != nil {
 		t.Fatal(err)
 	}
-	if sub, _ := f.polar.Subscription(subID); sub.Status != polar.SubscriptionStatusCanceled {
-		t.Fatalf("Polar subscription %s, want canceled", sub.Status)
+	if sub, _ := f.paddle.Subscription(subID); sub.Status != paddle.SubscriptionStatusCanceled {
+		t.Fatalf("Paddle subscription %s, want canceled", sub.Status)
 	}
 	stored, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
 	if stored.Status != SubscriptionCanceled {
@@ -207,75 +212,81 @@ func TestCloseAccountPendingCheckoutPaidMeanwhile(t *testing.T) {
 	}
 }
 
-// A checkout or a customer that Polar does not know any more counts as closed.
-func TestCloseAccountPendingCheckoutMissingAtPolar(t *testing.T) {
+// A checkout transaction that Paddle does not know any more, or that Paddle
+// already canceled, counts as closed.
+func TestCloseAccountPendingCheckoutAlreadyClosedAtPaddle(t *testing.T) {
 	t.Parallel()
-	for _, path := range []string{"GET /v1/checkouts/", "DELETE /v1/customers/"} {
-		t.Run(path, func(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		cancelStatus int
+		cancelCode   string
+		// wantRequests is the exact sequence of Paddle requests that the
+		// closure sends. A not_found cancellation confirms closure at once, so
+		// a lookup there is redundant; a rejected cancellation needs the lookup.
+		wantRequests []string
+	}{
+		{"missing at cancellation", http.StatusNotFound, paddle.CodeNotFound, []string{"PATCH"}},
+		{"missing at lookup", http.StatusConflict, "transaction_immutable", []string{"PATCH", "GET"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			acct := f.account()
-			f.checkout(acct)
-			f.polar.Fail(path, &polartest.Failure{Status: http.StatusNotFound, Code: polar.CodeNotFound})
+			txnID := f.checkout(acct)
+			path := "/transactions/" + txnID
+			f.paddle.Fail("PATCH "+path, &paddletest.Failure{Status: tc.cancelStatus, Code: tc.cancelCode})
+			f.paddle.Fail("GET "+path, &paddletest.Failure{Status: http.StatusNotFound, Code: paddle.CodeNotFound})
+			// Only the requests that the closure sends count; the checkout
+			// setup above already recorded its own requests.
+			before := len(f.paddle.Requests())
 			if err := f.closeAccount(acct); err != nil {
 				t.Fatal(err)
 			}
 			stored, err := LoadSubscription(ctx(), f.db.Pool, acct, false)
-			if err != nil || stored.Status != SubscriptionCanceled || stored.CheckoutID != "" {
+			if err != nil || stored.Status != SubscriptionCanceled || stored.CheckoutTransactionID != "" {
 				t.Fatalf("stored subscription = %+v, %v, want canceled with no checkout reference", stored, err)
 			}
-			if n := f.deleteCustomerRequests(); n != 1 {
-				t.Fatalf("customer deletions = %d, want 1", n)
+			var got []string
+			for _, r := range f.paddle.Requests()[before:] {
+				if r.Path != path {
+					t.Fatalf("closure request %s %s, want only requests for %s", r.Method, r.Path, path)
+				}
+				got = append(got, r.Method)
+			}
+			if !slices.Equal(got, tc.wantRequests) {
+				t.Fatalf("closure requests for %s = %v, want %v", path, got, tc.wantRequests)
 			}
 		})
 	}
-}
+	t.Run("already canceled", func(t *testing.T) {
+		f := newFixture(t)
+		acct := f.account()
+		txnID := f.checkout(acct)
+		f.paddle.SetTransactionStatus(txnID, paddle.TransactionStatusCanceled)
+		f.grant(acct, LedgerManualTopUp, 25*usd)
+		f.paddle.Fail("GET /transactions/", &paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
 
-// A checkout that cannot be read is not closed, because its payment can be in
-// progress.
-func TestCloseAccountPendingCheckoutUnreadable(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	acct := f.account()
-	checkoutID := f.checkout(acct)
-	f.grant(acct, LedgerManualTopUp, 25*usd)
-	f.polar.Fail("GET /v1/checkouts/", &polartest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
+		wantConnectCode(t, "close account", f.closeAccount(acct), connect.CodeUnavailable)
+		f.wantPendingCheckout(acct, txnID)
+		f.wantLedger(acct, wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd})
 
-	wantConnectCode(t, "close account", f.closeAccount(acct), connect.CodeUnavailable)
-	f.wantPendingCheckout(acct, checkoutID)
-	f.wantLedger(acct, wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd})
-	if n := f.deleteCustomerRequests(); n != 0 {
-		t.Fatalf("customer deletions = %d, want 0", n)
-	}
-
-	f.polar.Fail("GET /v1/checkouts/", nil)
-	if err := f.closeAccount(acct); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// A top-up that waits for the authentication of the payer has an order that
-// the payer can still pay, so the deletion deletes the customer also with an
-// established subscription.
-func TestCloseAccountDeletesTheCustomerOfAPayableTopUp(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	acct := f.account()
-	f.activate(acct)
-	f.polar.FailCharges(&polartest.Failure{Status: http.StatusPaymentRequired, Code: polar.CodePaymentActionRequired})
-	if err := f.manualTopUp(acct, topUpKey); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.closeAccount(acct); err != nil {
-		t.Fatal(err)
-	}
-	if n := f.deleteCustomerRequests(); n != 1 {
-		t.Fatalf("customer deletions = %d, want 1", n)
-	}
+		f.paddle.Fail("GET /transactions/", nil)
+		if err := f.closeAccount(acct); err != nil {
+			t.Fatal(err)
+		}
+		stored, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
+		if stored.Status != SubscriptionCanceled || stored.CheckoutTransactionID != "" {
+			t.Fatalf("stored subscription = %s with checkout %q", stored.Status, stored.CheckoutTransactionID)
+		}
+		f.wantLedger(acct,
+			wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd},
+			wantEntry{LedgerExpiry, -25 * usd, 0},
+		)
+	})
 }
 
 // An account that never started a checkout, and an established
-// subscription, do not delete the customer.
-func TestCloseAccountKeepsTheCustomerWithoutAnOpenPayment(t *testing.T) {
+// subscription, make no checkout transaction call.
+func TestCloseAccountMakesNoCheckoutCallWithoutOpenCheckout(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	empty := f.account()
@@ -287,14 +298,14 @@ func TestCloseAccountKeepsTheCustomerWithoutAnOpenPayment(t *testing.T) {
 	if err := f.closeAccount(active); err != nil {
 		t.Fatal(err)
 	}
-	if n := f.deleteCustomerRequests(); n != 0 {
-		t.Fatalf("%d customer deletions, want 0", n)
+	if n := f.patchTransactionRequests(); n != 0 {
+		t.Fatalf("%d transaction cancel requests, want 0", n)
 	}
 }
 
 func (f *fixture) cancelRequests() (immediate int) {
-	for _, r := range f.polar.Requests() {
-		if r.Method == http.MethodDelete && strings.HasPrefix(r.Path, "/v1/subscriptions/") {
+	for _, r := range f.paddle.Requests() {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.Path, "/cancel") && r.Body["effective_from"] == string(paddle.EffectiveImmediately) {
 			immediate++
 		}
 	}
@@ -303,8 +314,8 @@ func (f *fixture) cancelRequests() (immediate int) {
 
 func (f *fixture) getSubscriptionRequests() int {
 	n := 0
-	for _, r := range f.polar.Requests() {
-		if r.Method == http.MethodGet && strings.HasPrefix(r.Path, "/v1/subscriptions/") {
+	for _, r := range f.paddle.Requests() {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.Path, "/subscriptions/") {
 			n++
 		}
 	}
@@ -313,12 +324,12 @@ func (f *fixture) getSubscriptionRequests() int {
 
 var errLaterWrite = errors.New("a later write of the deletion failed")
 
-// Polar confirms the cancellation, then a later write of the deletion
+// Paddle confirms the cancellation, then a later write of the deletion
 // transaction fails and the local rows roll back. The retry has to complete
-// the local deletion from what Polar reports: the subscription is canceled,
+// the local deletion from what Paddle reports: the subscription is canceled,
 // so the retry must not need a second cancellation, and the credit is
 // forfeited once.
-func TestCloseAccountRetryAfterRollbackReconcilesWithPolar(t *testing.T) {
+func TestCloseAccountRetryAfterRollbackReconcilesWithPaddle(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
@@ -334,13 +345,13 @@ func TestCloseAccountRetryAfterRollbackReconcilesWithPolar(t *testing.T) {
 	if !errors.Is(err, errLaterWrite) {
 		t.Fatalf("first attempt = %v", err)
 	}
-	if sub, _ := f.polar.Subscription(subID); sub.Status != polar.SubscriptionStatusCanceled {
-		t.Fatalf("Polar subscription %s, want canceled by the first attempt", sub.Status)
+	if sub, _ := f.paddle.Subscription(subID); sub.Status != paddle.SubscriptionStatusCanceled {
+		t.Fatalf("Paddle subscription %s, want canceled by the first attempt", sub.Status)
 	}
 	// The rollback restored the local rows, and the credit is intact.
 	stored, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
-	if stored.Status != SubscriptionActive || stored.ProviderSubscriptionID != subID {
-		t.Fatalf("stored subscription after the rollback = %s %q", stored.Status, stored.ProviderSubscriptionID)
+	if stored.Status != SubscriptionActive || stored.PaddleSubscriptionID != subID {
+		t.Fatalf("stored subscription after the rollback = %s %q", stored.Status, stored.PaddleSubscriptionID)
 	}
 	f.wantLedger(acct, wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd})
 
@@ -360,13 +371,13 @@ func TestCloseAccountRetryAfterRollbackReconcilesWithPolar(t *testing.T) {
 	}
 
 	// A further attempt on the committed deletion finds the local
-	// subscription canceled and makes no Polar call and no second forfeiture.
-	before := len(f.polar.Requests())
+	// subscription canceled and makes no Paddle call and no second forfeiture.
+	before := len(f.paddle.Requests())
 	if err := f.closeAccount(acct); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.polar.Requests()) != before {
-		t.Fatal("a closed account called Polar again")
+	if len(f.paddle.Requests()) != before {
+		t.Fatal("a closed account called Paddle again")
 	}
 	f.wantLedger(acct,
 		wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd},
@@ -374,10 +385,10 @@ func TestCloseAccountRetryAfterRollbackReconcilesWithPolar(t *testing.T) {
 	)
 }
 
-// When the retry cannot read the subscription at Polar, or Polar rejects
+// When the retry cannot read the subscription at Paddle, or Paddle rejects
 // the cancellation of a subscription that is not canceled, the deletion fails
 // and changes nothing.
-func TestCloseAccountRetryAfterRollbackNeedsPolarConfirmation(t *testing.T) {
+func TestCloseAccountRetryAfterRollbackNeedsPaddleConfirmation(t *testing.T) {
 	t.Parallel()
 	setup := func(t *testing.T) (*fixture, string, string) {
 		f := newFixture(t)
@@ -397,15 +408,15 @@ func TestCloseAccountRetryAfterRollbackNeedsPolarConfirmation(t *testing.T) {
 		if !errors.Is(err, errLaterWrite) {
 			t.Fatalf("first attempt = %v", err)
 		}
-		f.polar.Fail("GET /v1/subscriptions/", &polartest.Failure{Status: http.StatusBadRequest, Code: "bad_request"})
+		f.paddle.Fail("GET /subscriptions/", &paddletest.Failure{Status: http.StatusBadRequest, Code: "bad_request"})
 		wantConnectCode(t, "retry", f.closeAccount(acct), connect.CodeUnavailable)
 		stored, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
-		if stored.Status != SubscriptionActive || stored.ProviderSubscriptionID != subID {
+		if stored.Status != SubscriptionActive || stored.PaddleSubscriptionID != subID {
 			t.Fatalf("stored subscription = %s", stored.Status)
 		}
 		f.wantLedger(acct, wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd})
-		// Polar is readable again: the retry completes.
-		f.polar.Fail("GET /v1/subscriptions/", nil)
+		// Paddle is readable again: the retry completes.
+		f.paddle.Fail("GET /subscriptions/", nil)
 		if err := f.closeAccount(acct); err != nil {
 			t.Fatal(err)
 		}
@@ -416,10 +427,10 @@ func TestCloseAccountRetryAfterRollbackNeedsPolarConfirmation(t *testing.T) {
 	})
 	t.Run("rejected while active", func(t *testing.T) {
 		f, acct, subID := setup(t)
-		f.polar.Fail("DELETE /v1/subscriptions/", &polartest.Failure{Status: http.StatusBadRequest, Code: "subscription_locked_pending_changes"})
+		f.paddle.Fail("POST /subscriptions/", &paddletest.Failure{Status: http.StatusBadRequest, Code: "subscription_locked_pending_changes"})
 		wantConnectCode(t, "close", f.closeAccount(acct), connect.CodeFailedPrecondition)
-		if sub, _ := f.polar.Subscription(subID); sub.Status != polar.SubscriptionStatusActive {
-			t.Fatalf("Polar subscription %s", sub.Status)
+		if sub, _ := f.paddle.Subscription(subID); sub.Status != paddle.SubscriptionStatusActive {
+			t.Fatalf("Paddle subscription %s", sub.Status)
 		}
 		stored, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
 		if stored.Status != SubscriptionActive {
@@ -436,21 +447,22 @@ func TestCloseAccountRetryAfterRollbackNeedsPolarConfirmation(t *testing.T) {
 // deletion.
 func TestCloseAccountRequiresConfirmedCancellation(t *testing.T) {
 	t.Parallel()
-	const canceled = `{"id":"%ID%","status":"canceled"}`
+	const canceled = `{"data":{"id":"%ID%","status":"canceled"}}`
 	for name, tc := range map[string]struct {
 		status int
 		body   string
 		want   connect.Code
 	}{
-		"null entity":             {http.StatusOK, `null`, connect.CodeUnavailable},
-		"empty entity":            {http.StatusOK, `{}`, connect.CodeUnavailable},
+		"null entity":             {http.StatusOK, `{"data":null}`, connect.CodeUnavailable},
+		"empty entity":            {http.StatusOK, `{"data":{}}`, connect.CodeUnavailable},
+		"missing data":            {http.StatusOK, `{}`, connect.CodeUnavailable},
 		"not JSON":                {http.StatusOK, `ok`, connect.CodeUnavailable},
-		"other subscription":      {http.StatusOK, `{"id":"sub_other","status":"canceled"}`, connect.CodeUnavailable},
-		"status active":           {http.StatusOK, `{"id":"%ID%","status":"active"}`, connect.CodeUnavailable},
-		"scheduled cancellation":  {http.StatusOK, `{"id":"%ID%","status":"active","cancel_at_period_end":true}`, connect.CodeUnavailable},
-		"missing status":          {http.StatusOK, `{"id":"%ID%"}`, connect.CodeUnavailable},
-		"unknown status":          {http.StatusOK, `{"id":"%ID%","status":"archived"}`, connect.CodeUnavailable},
-		"accepted without entity": {http.StatusAccepted, `{}`, connect.CodeUnavailable},
+		"other subscription":      {http.StatusOK, `{"data":{"id":"sub_other","status":"canceled"}}`, connect.CodeUnavailable},
+		"status active":           {http.StatusOK, `{"data":{"id":"%ID%","status":"active"}}`, connect.CodeUnavailable},
+		"scheduled cancellation":  {http.StatusOK, `{"data":{"id":"%ID%","status":"active","scheduled_change":{"action":"cancel","effective_at":"2099-01-01T00:00:00Z"}}}`, connect.CodeUnavailable},
+		"missing status":          {http.StatusOK, `{"data":{"id":"%ID%"}}`, connect.CodeUnavailable},
+		"unknown status":          {http.StatusOK, `{"data":{"id":"%ID%","status":"archived"}}`, connect.CodeUnavailable},
+		"accepted without entity": {http.StatusAccepted, `{"data":{}}`, connect.CodeUnavailable},
 		"no content":              {http.StatusNoContent, ``, connect.CodeUnavailable},
 		"confirmed":               {http.StatusOK, canceled, 0},
 	} {
@@ -459,7 +471,7 @@ func TestCloseAccountRequiresConfirmedCancellation(t *testing.T) {
 			acct := f.account()
 			subID := f.activate(acct)
 			f.grant(acct, LedgerManualTopUp, 25*usd)
-			f.polar.Respond("DELETE /v1/subscriptions/", tc.status, strings.ReplaceAll(tc.body, "%ID%", subID))
+			f.paddle.Respond("POST /subscriptions/", tc.status, strings.ReplaceAll(tc.body, "%ID%", subID))
 			logs := f.captureLogs()
 
 			err := f.closeAccount(acct)
@@ -467,10 +479,10 @@ func TestCloseAccountRequiresConfirmedCancellation(t *testing.T) {
 			if tc.want != 0 {
 				// Every unconfirmed answer, decoded or not, logs the same
 				// warning and never the call-failure event or the body.
-				if got := strings.Count(logs.String(), `"msg":"billing_provider_cancel_unconfirmed"`); got != 1 {
-					t.Fatalf("billing_provider_cancel_unconfirmed logged %d times, want 1: %s", got, logs)
+				if got := strings.Count(logs.String(), `"msg":"billing_paddle_cancel_unconfirmed"`); got != 1 {
+					t.Fatalf("billing_paddle_cancel_unconfirmed logged %d times, want 1: %s", got, logs)
 				}
-				if strings.Contains(logs.String(), "billing_provider_call_failed") || strings.Contains(logs.String(), `"error"`) {
+				if strings.Contains(logs.String(), "billing_paddle_call_failed") || strings.Contains(logs.String(), `"error"`) {
 					t.Fatalf("log carries a call failure or error text: %s", logs)
 				}
 				if !strings.Contains(logs.String(), `"operation":"cancel_subscription_immediately"`) {
@@ -488,15 +500,15 @@ func TestCloseAccountRequiresConfirmedCancellation(t *testing.T) {
 				return
 			}
 			wantConnectCode(t, "close account", err, tc.want)
-			if stored.Status != SubscriptionActive || stored.ProviderSubscriptionID != subID {
-				t.Fatalf("stored subscription = %s %q, want it unchanged", stored.Status, stored.ProviderSubscriptionID)
+			if stored.Status != SubscriptionActive || stored.PaddleSubscriptionID != subID {
+				t.Fatalf("stored subscription = %s %q, want it unchanged", stored.Status, stored.PaddleSubscriptionID)
 			}
 			f.wantLedger(acct, wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd})
 			if f.balance(acct) != 25*usd {
 				t.Fatalf("balance = %d, want the credit intact", f.balance(acct))
 			}
-			// The Polar answer is fine again: the retry completes.
-			f.polar.Respond("DELETE /v1/subscriptions/", 0, "")
+			// The Paddle answer is fine again: the retry completes.
+			f.paddle.Respond("POST /subscriptions/", 0, "")
 			if err := f.closeAccount(acct); err != nil {
 				t.Fatalf("retry = %v", err)
 			}
@@ -504,7 +516,7 @@ func TestCloseAccountRequiresConfirmedCancellation(t *testing.T) {
 	}
 }
 
-// A 5xx answer is an ordinary call failure: it logs billing_provider_call_failed,
+// A 5xx answer is an ordinary call failure: it logs billing_paddle_call_failed,
 // not the unconfirmed-cancellation warning, and changes nothing.
 func TestCloseAccountServerErrorLogsCallFailedNotUnconfirmed(t *testing.T) {
 	t.Parallel()
@@ -512,28 +524,28 @@ func TestCloseAccountServerErrorLogsCallFailedNotUnconfirmed(t *testing.T) {
 	acct := f.account()
 	subID := f.activate(acct)
 	f.grant(acct, LedgerManualTopUp, 25*usd)
-	f.polar.Fail("DELETE /v1/subscriptions/", &polartest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
+	f.paddle.Fail("POST /subscriptions/", &paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
 	logs := f.captureLogs()
 
 	wantConnectCode(t, "close account", f.closeAccount(acct), connect.CodeUnavailable)
-	if !strings.Contains(logs.String(), `"msg":"billing_provider_call_failed"`) || strings.Contains(logs.String(), "billing_provider_cancel_unconfirmed") {
+	if !strings.Contains(logs.String(), `"msg":"billing_paddle_call_failed"`) || strings.Contains(logs.String(), "billing_paddle_cancel_unconfirmed") {
 		t.Fatalf("unexpected log events: %s", logs)
 	}
 	stored, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
-	if stored.Status != SubscriptionActive || stored.ProviderSubscriptionID != subID || f.balance(acct) != 25*usd {
-		t.Fatalf("stored subscription = %s %q, balance %d, want them unchanged", stored.Status, stored.ProviderSubscriptionID, f.balance(acct))
+	if stored.Status != SubscriptionActive || stored.PaddleSubscriptionID != subID || f.balance(acct) != 25*usd {
+		t.Fatalf("stored subscription = %s %q, balance %d, want them unchanged", stored.Status, stored.PaddleSubscriptionID, f.balance(acct))
 	}
 }
 
-// An explicit not-found of the subscription at Polar still completes the
+// An explicit not-found of the subscription at Paddle still completes the
 // deletion.
-func TestCloseAccountCompletesWhenPolarDoesNotKnowTheSubscription(t *testing.T) {
+func TestCloseAccountCompletesWhenPaddleDoesNotKnowTheSubscription(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
 	f.activate(acct)
 	f.grant(acct, LedgerManualTopUp, 25*usd)
-	f.polar.Fail("DELETE /v1/subscriptions/", &polartest.Failure{Status: http.StatusNotFound, Code: polar.CodeNotFound})
+	f.paddle.Fail("POST /subscriptions/", &paddletest.Failure{Status: http.StatusNotFound, Code: "not_found"})
 	if err := f.closeAccount(acct); err != nil {
 		t.Fatal(err)
 	}
@@ -547,21 +559,21 @@ func TestCloseAccountCompletesWhenPolarDoesNotKnowTheSubscription(t *testing.T) 
 	)
 }
 
-// A 404 without the error name of Polar does not confirm that the subscription
+// A 404 without Paddle's not_found code does not confirm that the subscription
 // is gone: the deletion fails with unavailable and changes nothing. After
-// Polar confirms the cancellation, the retry deletes once and forfeits each
+// Paddle confirms the cancellation, the retry deletes once and forfeits each
 // grant once.
 func TestCloseAccountAmbiguousSubscriptionNotFoundChangesNothing(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		failure *polartest.Failure
+		failure *paddletest.Failure
 		raw     string
 		status  int
 	}{
 		"empty 404":      {status: http.StatusNotFound},
 		"plain-text 404": {status: http.StatusNotFound, raw: "Not Found"},
-		"other-code 404": {failure: &polartest.Failure{Status: http.StatusNotFound, Code: "route_not_found"}},
-		"unreadable 404": {failure: &polartest.Failure{Status: http.StatusNotFound, Truncate: true}},
+		"other-code 404": {failure: &paddletest.Failure{Status: http.StatusNotFound, Code: "route_not_found"}},
+		"unreadable 404": {failure: &paddletest.Failure{Status: http.StatusNotFound, Truncate: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
@@ -570,15 +582,15 @@ func TestCloseAccountAmbiguousSubscriptionNotFoundChangesNothing(t *testing.T) {
 			f.grant(acct, LedgerManualTopUp, 25*usd)
 			f.grant(acct, LedgerManualTopUp, 10*usd)
 			if tc.failure != nil {
-				f.polar.Fail("DELETE /v1/subscriptions/", tc.failure)
+				f.paddle.Fail("POST /subscriptions/", tc.failure)
 			} else {
-				f.polar.Respond("DELETE /v1/subscriptions/", tc.status, tc.raw)
+				f.paddle.Respond("POST /subscriptions/", tc.status, tc.raw)
 			}
 
 			wantConnectCode(t, "close account", f.closeAccount(acct), connect.CodeUnavailable)
 			stored, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
-			if stored.Status != SubscriptionActive || stored.ProviderSubscriptionID != subID {
-				t.Fatalf("stored subscription = %s %q, want it unchanged", stored.Status, stored.ProviderSubscriptionID)
+			if stored.Status != SubscriptionActive || stored.PaddleSubscriptionID != subID {
+				t.Fatalf("stored subscription = %s %q, want it unchanged", stored.Status, stored.PaddleSubscriptionID)
 			}
 			if f.balance(acct) != 35*usd {
 				t.Fatalf("balance = %d, want the credit intact", f.balance(acct))
@@ -588,9 +600,9 @@ func TestCloseAccountAmbiguousSubscriptionNotFoundChangesNothing(t *testing.T) {
 				wantEntry{LedgerManualTopUp, 10 * usd, 35 * usd},
 			)
 
-			// Polar confirms the cancellation: the retry deletes once.
-			f.polar.Fail("DELETE /v1/subscriptions/", nil)
-			f.polar.Respond("DELETE /v1/subscriptions/", 0, "")
+			// Paddle confirms the cancellation: the retry deletes once.
+			f.paddle.Fail("POST /subscriptions/", nil)
+			f.paddle.Respond("POST /subscriptions/", 0, "")
 			if err := f.closeAccount(acct); err != nil {
 				t.Fatalf("retry = %v", err)
 			}

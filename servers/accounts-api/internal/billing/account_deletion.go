@@ -46,11 +46,10 @@ var ErrAccountDeletionBlocked = errors.New("account deletion blocked by owned bi
 func (s *Service) CompleteAccountDeletion(ctx context.Context, userID string) error {
 	var removedAccounts []string
 	var invitationAudit AuditLog
-	var completedNow, syncQueued bool
+	var completedNow bool
 	err := s.db.InTx(ctx, func(tx pgx.Tx) error {
 		removedAccounts = nil
 		completedNow = false
-		syncQueued = false
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('account_delete:' || $1, 0))`, userID); err != nil {
 			return fmt.Errorf("lock account deletion: %w", err)
 		}
@@ -156,11 +155,6 @@ func (s *Service) CompleteAccountDeletion(ctx context.Context, userID string) er
 			if err := RevokeInviterInvitations(ctx, tx, &invitationAudit, accountID, userID, userID, now); err != nil {
 				return err
 			}
-			queued, err := QueuePolarOwnerSync(ctx, tx, accountID, &userID)
-			if err != nil {
-				return err
-			}
-			syncQueued = syncQueued || queued
 			removedAccounts = append(removedAccounts, accountID)
 		}
 
@@ -193,9 +187,6 @@ func (s *Service) CompleteAccountDeletion(ctx context.Context, userID string) er
 	})
 	if err != nil {
 		return err
-	}
-	if syncQueued {
-		s.WakePolarOwnerSync()
 	}
 	if completedNow {
 		for _, accountID := range removedAccounts {

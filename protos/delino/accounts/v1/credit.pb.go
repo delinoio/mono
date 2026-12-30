@@ -24,7 +24,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Stored status of the Polar subscription of a billing account. Only ACTIVE
+// Stored status of the Paddle subscription of a billing account. Only ACTIVE
 // can count as an active subscription for the billing status of linked
 // organizations. A confirmed cancellation at the end of the paid period makes
 // the subscription inactive for billing once current_period_end is reached,
@@ -48,7 +48,7 @@ const (
 	// active for billing, and the stored status can stay ACTIVE until the
 	// server records the cancellation.
 	SubscriptionStatus_SUBSCRIPTION_STATUS_ACTIVE SubscriptionStatus = 3
-	// A renewal payment failed, and Polar retries it.
+	// A renewal payment failed, and Paddle retries it.
 	SubscriptionStatus_SUBSCRIPTION_STATUS_PAST_DUE SubscriptionStatus = 4
 	// The subscription ended. StartSubscription starts a new one.
 	SubscriptionStatus_SUBSCRIPTION_STATUS_CANCELED SubscriptionStatus = 5
@@ -120,11 +120,11 @@ const (
 	// billing account is deleted. Negative amount.
 	LedgerEntryKind_LEDGER_ENTRY_KIND_EXPIRY LedgerEntryKind = 5
 	// Removal of credit after an approved refund or an approved chargeback in
-	// Polar. Negative amount; the balance can become negative. An approved
+	// Paddle. Negative amount; the balance can become negative. An approved
 	// reversal of a chargeback that restores credit is not a REFUND entry; it
 	// is CHARGEBACK_REVERSAL.
 	LedgerEntryKind_LEDGER_ENTRY_KIND_REFUND LedgerEntryKind = 6
-	// Restoration of credit that an earlier chargeback removed, after Polar
+	// Restoration of credit that an earlier chargeback removed, after Paddle
 	// decided the dispute for the seller (a `chargeback_reverse` adjustment).
 	// Positive amount; it first pays off debt.
 	LedgerEntryKind_LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL LedgerEntryKind = 7
@@ -245,7 +245,7 @@ type LedgerEntry struct {
 	// Balance after this entry. Negative while the billing account has debt.
 	BalanceAfterUsdMicros int64                  `protobuf:"varint,5,opt,name=balance_after_usd_micros,json=balanceAfterUsdMicros,proto3" json:"balance_after_usd_micros,omitempty"`
 	CreateTime            *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
-	// Polar order of a purchase or a refund. For CHARGEBACK_REVERSAL,
+	// Paddle transaction of a purchase or a refund. For CHARGEBACK_REVERSAL,
 	// the original purchase transaction whose chargeback was reversed. Empty
 	// for USAGE and EXPIRY.
 	PaddleTransactionId string `protobuf:"bytes,7,opt,name=paddle_transaction_id,json=paddleTransactionId,proto3" json:"paddle_transaction_id,omitempty"`
@@ -405,7 +405,7 @@ type CreditGrant struct {
 	OriginalUsdMicros int64 `protobuf:"varint,3,opt,name=original_usd_micros,json=originalUsdMicros,proto3" json:"original_usd_micros,omitempty"`
 	// Unused credit of the grant. Between 0 and original_usd_micros.
 	RemainingUsdMicros int64 `protobuf:"varint,4,opt,name=remaining_usd_micros,json=remainingUsdMicros,proto3" json:"remaining_usd_micros,omitempty"`
-	// Polar order of the purchase.
+	// Paddle transaction of the purchase.
 	PaddleTransactionId string `protobuf:"bytes,5,opt,name=paddle_transaction_id,json=paddleTransactionId,proto3" json:"paddle_transaction_id,omitempty"`
 	// Time the server first processed the webhook that created this grant.
 	CreateTime *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
@@ -496,7 +496,7 @@ func (x *CreditGrant) GetExpireTime() *timestamppb.Timestamp {
 	return nil
 }
 
-// The Polar subscription of a billing account.
+// The Paddle subscription of a billing account.
 type Subscription struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Status SubscriptionStatus     `protobuf:"varint,1,opt,name=status,proto3,enum=delino.accounts.v1.SubscriptionStatus" json:"status,omitempty"`
@@ -574,7 +574,7 @@ func (x *Subscription) GetPriceUsdMicros() int64 {
 // threshold_usd_micros, whether or not the balance was already below it, with
 // at most one automatic top-up in flight per billing account and the monthly
 // cap counting only automatic top-ups of the current UTC calendar month. A
-// rejected Polar charge, also for a PAST_DUE subscription, counts as a
+// rejected Paddle charge, also for a PAST_DUE subscription, counts as a
 // failure.
 type AutoTopUpSettings struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -722,7 +722,7 @@ func (x *AlertSettings) GetLowBalanceThresholdUsdMicros() int64 {
 	return 0
 }
 
-// A paid Polar order of a billing account.
+// A completed Paddle transaction of a billing account.
 type Invoice struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	PaddleTransactionId string                 `protobuf:"bytes,1,opt,name=paddle_transaction_id,json=paddleTransactionId,proto3" json:"paddle_transaction_id,omitempty"`
@@ -1139,11 +1139,10 @@ func (x *StartSubscriptionRequest) GetBillingAccountId() string {
 
 type StartSubscriptionResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Polar checkout ID. The field keeps its name for compatibility.
+	// Paddle transaction ID (`txn_...`) to open with Paddle.js checkout.
 	PaddleTransactionId string        `protobuf:"bytes,1,opt,name=paddle_transaction_id,json=paddleTransactionId,proto3" json:"paddle_transaction_id,omitempty"`
 	Subscription        *Subscription `protobuf:"bytes,2,opt,name=subscription,proto3" json:"subscription,omitempty"`
-	// Hosted Polar checkout page. Everyone who has the URL can pay the checkout,
-	// so never log it.
+	// Accounts checkout page that opens this transaction with Paddle.js.
 	CheckoutUrl   string `protobuf:"bytes,3,opt,name=checkout_url,json=checkoutUrl,proto3" json:"checkout_url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1385,10 +1384,10 @@ type CreateTopUpRequest struct {
 	// A different amount returns `invalid_argument`. A rejection or a verified
 	// payment failure returns `failed_precondition`, even if the initial
 	// request succeeded before the failure webhook arrived. After the 1-hour
-	// timeout, replay succeeds if the server recorded Polar acceptance. An
+	// timeout, replay succeeds if the server recorded Paddle acceptance. An
 	// outcome that is still unknown returns `unavailable`, including after the
 	// timeout.
-	// If the server removes the top-up because Polar left the charge unapplied,
+	// If the server removes the top-up because Paddle left the charge unapplied,
 	// a request with the same key and without replay_only can start a new
 	// charge.
 	IdempotencyKey string `protobuf:"bytes,2,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
@@ -1513,16 +1512,11 @@ func (x *TopUpReplayRejection) GetReason() TopUpReplayRejectionReason {
 	return TopUpReplayRejectionReason_TOP_UP_REPLAY_REJECTION_REASON_UNSPECIFIED
 }
 
-// Without payment_url, Polar accepted the charge. The credit arrives later
-// with the verified payment webhook; the ledger and ListInvoices then show the
-// order.
+// Paddle accepted the charge. The credit arrives later with the verified
+// payment webhook; the ledger and ListInvoices then show the transaction.
 type CreateTopUpResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Set when the bank wants the customer to authenticate the payment, for
-	// example with 3D Secure. Nothing is charged yet: open the page, where the
-	// customer confirms the payment. The link signs the customer in to the Polar
-	// customer portal for one hour, so never log it. A repeated call with the
-	// same idempotency_key returns a new link.
+	// Legacy payment confirmation URL. Paddle leaves it empty.
 	PaymentUrl    string `protobuf:"bytes,1,opt,name=payment_url,json=paymentUrl,proto3" json:"payment_url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2109,7 +2103,7 @@ func (x *GetInvoiceUrlRequest) GetPaddleTransactionId() string {
 
 type GetInvoiceUrlResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Short-lived Polar link to the invoice PDF. Never log.
+	// Short-lived Paddle link to the invoice PDF. Never log.
 	InvoiceUrl    string `protobuf:"bytes,1,opt,name=invoice_url,json=invoiceUrl,proto3" json:"invoice_url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

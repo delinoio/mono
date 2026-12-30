@@ -4,13 +4,12 @@ package api
 
 import (
 	"context"
-	"errors"
-	"log/slog"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
@@ -222,67 +221,30 @@ func (h *CreditHandler) GetSubscription(ctx context.Context, req *connect.Reques
 	return connect.NewResponse(&accountsv1.GetSubscriptionResponse{Subscription: sub.Proto()}), nil
 }
 
-// StartSubscription returns the Polar checkout of the subscription. Owner and
-// admin only. The checkout URL is never logged.
+// StartSubscription returns the Paddle checkout transaction of the
+// subscription. Owner and admin only.
 func (h *CreditHandler) StartSubscription(ctx context.Context, req *connect.Request[accountsv1.StartSubscriptionRequest]) (*connect.Response[accountsv1.StartSubscriptionResponse], error) {
 	resp := &accountsv1.StartSubscriptionResponse{}
-	var retry bool
-	start := func() error {
-		retry = false
-		return h.change(ctx, "start_subscription", req.Msg.GetBillingAccountId(), func(tx pgx.Tx, observations *billing.TxObservations, audit *auditLog, accountID, userID string, now time.Time) error {
-			var name string
-			if err := tx.QueryRow(ctx, `SELECT name FROM billing_accounts WHERE billing_account_id = $1`, accountID).Scan(&name); err != nil {
-				return err
-			}
-			checkout, sub, created, err := h.billing.StartSubscription(ctx, tx, observations, accountID, billing.CheckoutOwner{
-				AccountName: name,
-				UserID:      userID,
-				Email:       func(ctx context.Context) (string, error) { return h.receiptEmail(ctx, userID) },
-			}, now)
-			if errors.Is(err, billing.ErrPolarOwnerTrackingReset) {
-				retry = true
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			resp.PaddleTransactionId = checkout.ID
-			resp.CheckoutUrl = checkout.URL
-			resp.Subscription = sub.Proto()
-			if !created {
-				return nil
-			}
-			return h.recordAudit(ctx, tx, audit, now, auditEvent{
-				BillingAccountID: accountID, Kind: AuditSubscriptionStarted, ActorUserID: userID,
-				Details: map[string]string{"checkout_id": checkout.ID},
-			})
+	err := h.change(ctx, "start_subscription", req.Msg.GetBillingAccountId(), func(tx pgx.Tx, observations *billing.TxObservations, audit *auditLog, accountID, userID string, now time.Time) error {
+		txnID, sub, created, err := h.billing.StartSubscription(ctx, tx, observations, accountID, now)
+		if err != nil {
+			return err
+		}
+		resp.PaddleTransactionId = txnID
+		resp.CheckoutUrl = h.webOrigin + "/checkout?_ptxn=" + url.QueryEscape(txnID) + "&account=" + accountID
+		resp.Subscription = sub.Proto()
+		if !created {
+			return nil
+		}
+		return h.recordAudit(ctx, tx, audit, now, auditEvent{
+			BillingAccountID: accountID, Kind: AuditSubscriptionStarted, ActorUserID: userID,
+			Details: map[string]string{"paddle_transaction_id": txnID},
 		})
-	}
-	err := start()
-	if err == nil && retry {
-		err = start()
-	}
-	if err == nil && retry {
-		err = connect.NewError(connect.CodeUnavailable, errors.New("the payment account changed; try again later"))
-	}
+	})
 	if err != nil {
 		return nil, err
 	}
 	return connect.NewResponse(resp), nil
-}
-
-// receiptEmail returns the primary email address of the user, which receives
-// the receipts of the payment provider.
-func (h *CreditHandler) receiptEmail(ctx context.Context, userID string) (string, error) {
-	user, err := h.directory.User(ctx, userID)
-	if err != nil {
-		h.logger.WarnContext(ctx, "billing_receipt_email_unavailable", slog.String("user_id", userID), slog.Any("error", err))
-		return "", connect.NewError(connect.CodeUnavailable, errors.New("the user profile is unavailable; try again later"))
-	}
-	if user.PrimaryEmail == "" {
-		return "", connect.NewError(connect.CodeFailedPrecondition, errors.New("add an email address to your Delino account before you start a subscription"))
-	}
-	return user.PrimaryEmail, nil
 }
 
 // CancelSubscription cancels at the end of the paid period. Owner and admin
@@ -363,11 +325,11 @@ func (h *CreditHandler) CreateTopUp(ctx context.Context, req *connect.Request[ac
 	if req.Msg.GetReplayOnly() {
 		intent = billing.TopUpReplayOnly
 	}
-	paymentURL, err := h.billing.CreateTopUp(ctx, accountID, userID, key, amount, intent, authorize, created, func() { h.flushAudit(ctx, audit) })
+	err = h.billing.CreateTopUp(ctx, accountID, userID, key, amount, intent, authorize, created, func() { h.flushAudit(ctx, audit) })
 	if err != nil {
 		return nil, h.internal(ctx, "create_top_up", err)
 	}
-	return connect.NewResponse(&accountsv1.CreateTopUpResponse{PaymentUrl: paymentURL}), nil
+	return connect.NewResponse(&accountsv1.CreateTopUpResponse{}), nil
 }
 
 // GetAutoTopUpSettings reads the automatic top-up settings. Every member may
@@ -477,7 +439,7 @@ func (h *CreditHandler) UpdateAlertSettings(ctx context.Context, req *connect.Re
 	return connect.NewResponse(&accountsv1.UpdateAlertSettingsResponse{Settings: st.AlertProto()}), nil
 }
 
-// ListInvoices lists the completed Polar transactions, newest first. Owner
+// ListInvoices lists the completed Paddle transactions, newest first. Owner
 // and admin only, because invoices carry the payer's address.
 func (h *CreditHandler) ListInvoices(ctx context.Context, req *connect.Request[accountsv1.ListInvoicesRequest]) (*connect.Response[accountsv1.ListInvoicesResponse], error) {
 	const rpc = "ListInvoices"
@@ -519,24 +481,32 @@ func (h *CreditHandler) ListInvoices(ctx context.Context, req *connect.Request[a
 	return connect.NewResponse(resp), nil
 }
 
-// providerTransactionID checks the ID of a purchase: a Polar order ID, which is
-// a UUID.
-func providerTransactionID(value string) (string, error) {
-	id, err := uuid.Parse(value)
-	if err != nil || id.String() != value {
-		return "", invalidArgument("paddle_transaction_id must be a lowercase UUID")
+// maxPaddleIDBytes bounds a Paddle ID in a request.
+const maxPaddleIDBytes = 64
+
+// paddleTransactionID checks a Paddle transaction ID: `txn_` followed by
+// lowercase letters and digits.
+func paddleTransactionID(value string) (string, error) {
+	body, ok := strings.CutPrefix(value, "txn_")
+	if !ok || body == "" || len(value) > maxPaddleIDBytes {
+		return "", invalidArgument("paddle_transaction_id must be a Paddle transaction ID")
+	}
+	for _, c := range body {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+			return "", invalidArgument("paddle_transaction_id must be a Paddle transaction ID")
+		}
 	}
 	return value, nil
 }
 
-// GetInvoiceUrl returns a short-lived link to the Polar invoice PDF of one
+// GetInvoiceUrl returns a short-lived link to the Paddle invoice PDF of one
 // transaction. Owner and admin only. The link is never logged.
 func (h *CreditHandler) GetInvoiceUrl(ctx context.Context, req *connect.Request[accountsv1.GetInvoiceUrlRequest]) (*connect.Response[accountsv1.GetInvoiceUrlResponse], error) {
 	accountID, err := normalizeID("billing_account_id", req.Msg.GetBillingAccountId())
 	if err != nil {
 		return nil, err
 	}
-	txnID, err := providerTransactionID(req.Msg.GetPaddleTransactionId())
+	txnID, err := paddleTransactionID(req.Msg.GetPaddleTransactionId())
 	if err != nil {
 		return nil, err
 	}
