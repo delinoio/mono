@@ -98,13 +98,13 @@ SandCrew : ACP sessions, transcripts, chat UI
 
 ### Identity and access
 
-The [shared directory](servers-sandcrew-api-foundation.md#shared-directory) replaces the SandRun membership and member management rules below for Console deployments. Accounts owns the organization and SandCrew grant. SandRun still owns runner profiles and dev sessions. SandCrew stores only the membership ID that separates one period of membership from another, not a roster or roles.
+The [shared directory](servers-sandcrew-api-foundation.md#shared-directory) provides membership for every deployment. Accounts owns the organization and SandCrew grant. SandRun still owns runner profiles and dev sessions. SandCrew stores only the membership ID that separates one period of membership from another, not a roster or roles.
 
 - People authenticate with Logto access tokens for the API resource `https://sandcrew.api.delino.io` according to the [authentication contract](repository-auth-contract.md). The Logto user ID (`sub`) is the user ID in every SandCrew table.
 - SandFlow and Lino can act for the owner of a workflow or assistant through the [delegated session RPCs](servers-sandcrew-api-foundation.md#delegated-authentication). Each service can access only the sessions that it created for that user.
-- SandCrew works inside SandRun organizations. It stores no organizations, memberships, roles or invitations. Members are managed only in SandRun, and the console links to the SandRun console for member management. SandCrew stores its own settings per SandRun organization ID.
+- Manage memberships in Console. SandCrew stores its own settings per Accounts organization ID.
 - `sandcrew-api` calls `sandrun-api` with a Logto machine-to-machine access token with the scope `sandrun:act-for-user` and names the acting user in the request header `Delino-Acting-User`. SandRun authorizes that user as if the user called, records the user as the dev session owner, applies the per-user limits and records the user and the calling service in its audit events. The [authentication contract](repository-auth-contract.md#service-to-service-calls) records the scope and the on-behalf-of rule.
-- Every SandCrew request checks the caller's SandRun membership and role (with a cache of at most 60 seconds). A reconciliation job deletes the data of users who left an organization and of deleted organizations. The [control plane contract](servers-sandcrew-api-foundation.md#membership) owns the cache and the job.
+- Every organizational request checks current access with Accounts. The [reconciliation job](servers-sandcrew-api-foundation.md#membership) cleans up confirmed departures and deletions.
 - Only the session owner reads a session's transcript and sends input to it. Other members of the organization see only session metadata (state, vendor, label, owner and times), like the SandRun dev session rule. `owner` and `admin` members of the SandRun organization change the SandCrew organization settings and the organization vendor credentials. Every member registers personal vendor credentials and session secrets and runs their own sessions.
 - SandCrew adds no exception to the authentication contract.
 

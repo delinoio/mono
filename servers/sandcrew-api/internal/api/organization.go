@@ -32,31 +32,17 @@ func (s organizations) ListOrganizations(ctx context.Context, r *connect.Request
 	if err := s.Limits.RPC(c.procedure, c.user, ""); err != nil {
 		return nil, err
 	}
-	if s.Directory != nil {
-		grants, next, err := s.Directory.Client.List(ctx, c.user, int32(size), r.Msg.PageToken)
-		if connect.CodeOf(err) == connect.CodeInvalidArgument {
-			return nil, invalidf("invalid page_token")
-		}
-		if err != nil {
-			return nil, membership.ErrUnavailable
-		}
-		out := &pb.ListOrganizationsResponse{NextPageToken: next}
-		for _, grant := range grants {
-			out.Organizations = append(out.Organizations, &pb.Organization{OrganizationId: grant.OrganizationID, Name: grant.Name, CallerRole: membership.Role(grant)})
-		}
-		return connect.NewResponse(out), nil
+
+	grants, next, err := s.Directory.Client.List(ctx, c.user, int32(size), r.Msg.PageToken)
+	if connect.CodeOf(err) == connect.CodeInvalidArgument {
+		return nil, invalidf("invalid page_token")
 	}
-	res, err := s.SandRun.ListOrganizations(ctx, c.user, &sandrunv1.ListOrganizationsRequest{PageSize: int32(size), PageToken: r.Msg.PageToken})
 	if err != nil {
-		if sandrun.Code(err) == connect.CodeInvalidArgument {
-			return nil, invalidf("invalid page_token")
-		}
-		return nil, sessions.Upstream(err)
+		return nil, membership.ErrUnavailable
 	}
-	out := &pb.ListOrganizationsResponse{NextPageToken: res.NextPageToken}
-	// The enum numbers of both schemas are equal copies.
-	for _, o := range res.Organizations {
-		out.Organizations = append(out.Organizations, &pb.Organization{OrganizationId: o.OrganizationId, Name: o.Name, CallerRole: pb.Role(o.CallerRole)})
+	out := &pb.ListOrganizationsResponse{NextPageToken: next}
+	for _, grant := range grants {
+		out.Organizations = append(out.Organizations, &pb.Organization{OrganizationId: grant.OrganizationID, Name: grant.Name, CallerRole: membership.Role(grant)})
 	}
 	return connect.NewResponse(out), nil
 }

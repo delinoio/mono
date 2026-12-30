@@ -22,7 +22,6 @@ import (
 type watch struct {
 	s         *Service
 	ctx       context.Context
-	user, org string
 	keepalive func() error
 
 	recheck      *time.Timer
@@ -31,31 +30,24 @@ type watch struct {
 	checkedUntil time.Time
 }
 
-func (s *Service) newWatch(ctx context.Context, user, org string, keepalive func() error) *watch {
-	return &watch{s: s, ctx: ctx, user: user, org: org, keepalive: keepalive,
+func (s *Service) newWatch(ctx context.Context, keepalive func() error) *watch {
+	return &watch{s: s, ctx: ctx, keepalive: keepalive,
 		recheck: time.NewTimer(0), idle: time.NewTimer(s.Watch.Keepalive), rotation: time.NewTimer(s.Watch.Rotation)}
 }
 func (w *watch) close() { w.recheck.Stop(); w.idle.Stop(); w.rotation.Stop() }
 
-// check confirms the membership. It reads SandRun again once the last answer
-// expired, so nothing is sent on an older one.
+// check renews the grant for the same membership before sending more events.
 func (w *watch) check() error {
-	if w.s.Directory != nil {
-		if time.Now().Before(w.checkedUntil) {
-			return nil
-		}
-		w.checkedUntil = time.Now().Add(membership.TTL)
-		if err := w.s.require(w.ctx, membership.Member); err != nil {
-			return err
-		}
-		w.recheck.Reset(time.Until(w.checkedUntil))
+	if time.Now().Before(w.checkedUntil) {
 		return nil
 	}
-	_, expires, err := w.s.Members.Check(w.ctx, w.user, w.org)
-	if err != nil {
+	w.checkedUntil = time.Now().Add(w.s.Watch.Recheck)
+	ctx, cancel := context.WithTimeout(w.ctx, w.s.Watch.Deadline)
+	defer cancel()
+	if err := w.s.require(ctx, membership.Member); err != nil {
 		return err
 	}
-	w.recheck.Reset(max(expires.Sub(w.s.Members.Now()), time.Millisecond))
+	w.recheck.Reset(time.Until(w.checkedUntil))
 	return nil
 }
 
@@ -150,7 +142,7 @@ func (s sessionAPI) WatchSession(ctx context.Context, r *connect.Request[pb.Watc
 	}()
 	beat := time.NewTicker(s.Watch.Heartbeat)
 	defer beat.Stop()
-	w := s.newWatch(ctx, user, cur.OrganizationID, func() error {
+	w := s.newWatch(ctx, func() error {
 		return out.Send(&pb.WatchSessionResponse{Event: &pb.WatchSessionResponse_Keepalive{Keepalive: &pb.Keepalive{}}})
 	})
 	defer w.close()
@@ -242,7 +234,7 @@ func (s sessionAPI) WatchSessions(ctx context.Context, r *connect.Request[pb.Wat
 	keepalive := func() error {
 		return out.Send(&pb.WatchSessionsResponse{Event: &pb.WatchSessionsResponse_Keepalive{Keepalive: &pb.Keepalive{}}})
 	}
-	w := s.newWatch(ctx, user, org, keepalive)
+	w := s.newWatch(ctx, keepalive)
 	defer w.close()
 	// The first message tells the client that the subscription is live, so that
 	// it can read the current sessions.

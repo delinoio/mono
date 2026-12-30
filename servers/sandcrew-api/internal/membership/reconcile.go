@@ -7,12 +7,10 @@ import (
 	"log/slog"
 	"sync"
 
-	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db"
-	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun"
 )
 
 const maxChecks = 20
@@ -27,9 +25,9 @@ type SessionDeleter interface {
 type Reconciler struct {
 	Directory *Directory
 	DB        *db.DB
-	API       sandrun.API
-	Sessions  SessionDeleter
-	Log       *slog.Logger
+
+	Sessions SessionDeleter
+	Log      *slog.Logger
 }
 
 // Every user that holds data in an organization, or that its settings or
@@ -43,13 +41,10 @@ const pairs = `SELECT organization_id,owner_user_id AS user_id FROM sessions
 
 type pair struct{ Org, User string }
 
-// Run checks every pair once. A pair that SandRun does not answer keeps its
+// Run checks every pair once. A pair that Accounts does not answer keeps its
 // data until the next run.
 func (r *Reconciler) Run(ctx context.Context) error {
-	sources := pairs
-	if r.Directory != nil {
-		sources += " UNION SELECT organization_id,user_id FROM directory_members"
-	}
+	sources := pairs + " UNION SELECT organization_id,user_id FROM directory_members"
 	rows, err := r.DB.Pool.Query(ctx, "SELECT DISTINCT organization_id::text,user_id FROM ("+sources+") p ORDER BY 1,2")
 	if err != nil {
 		return err
@@ -96,22 +91,12 @@ func (r *Reconciler) Run(ctx context.Context) error {
 
 // check reports whether the user left and all of the user's data is deleted.
 func (r *Reconciler) check(ctx context.Context, p pair) bool {
-	if r.Directory != nil {
-		deleted, err := r.reconcileDirectory(ctx, p)
-		if err != nil {
-			r.Log.WarnContext(ctx, "directory_reconcile_failed", "organization_id", p.Org, "user_id", p.User)
-		}
-		return err == nil && deleted
+
+	deleted, err := r.reconcileDirectory(ctx, p)
+	if err != nil {
+		r.Log.WarnContext(ctx, "directory_reconcile_failed", "organization_id", p.Org, "user_id", p.User)
 	}
-	_, err := r.API.GetOrganization(ctx, p.User, p.Org)
-	if err == nil || sandrun.Code(err) != connect.CodeNotFound {
-		return false
-	}
-	if err := r.deleteUser(ctx, p); err != nil {
-		r.Log.WarnContext(ctx, "membership_reconcile_failed", "organization_id", p.Org, "user_id", p.User)
-		return false
-	}
-	return true
+	return err == nil && deleted
 }
 
 func (r *Reconciler) reconcileDirectory(ctx context.Context, subject pair) (bool, error) {

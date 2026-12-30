@@ -1,23 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect, type Screen, type TestFixtures } from "e2e";
-import { newUser, signIn } from "../../../scripts/dev/e2e-api/session.ts";
+import {
+  newUser,
+  productError,
+  signIn,
+} from "../../../scripts/dev/e2e-api/session.ts";
 
 import { waitForDialogExit } from "../e2e/dialog-exit.ts";
 
-async function createOrganization(
+async function openOrganization(
   app: TestFixtures["app"],
   browser: Browser,
   screen: Screen,
   name: string,
 ) {
   await app.open("/");
-  await screen.getByRole("button", "Create organization").first().tap();
-  const dialog = screen.getByRole("dialog", "Create an organization");
-  await dialog.getByLabel("Organization name").fill(name);
-  await dialog.getByRole("button", "Create").tap();
+  await screen
+    .getByRole(
+      "link",
+      name.endsWith(" Admin") || name.endsWith(" Member")
+        ? name
+        : `${name} Owner`,
+    )
+    .tap();
   await expect(browser).toHaveURL(/\/orgs\/[0-9a-f-]+$/);
-  await waitForDialogExit(browser);
   return browser.evaluate(() => location.pathname.split("/")[2]);
 }
 
@@ -28,82 +35,36 @@ async function joinOrganization(
   admin: boolean,
 ) {
   await signIn(browser, await newUser());
-  const organizationId = await createOrganization(
+  return openOrganization(
     app,
     browser,
     screen,
-    "Globex",
+    admin ? "Globex Admin" : "Northwind Member",
   );
-  await app.open(`/orgs/${organizationId}/members`);
-  await screen.getByRole("button", "Invite someone").tap();
-  if (admin) {
-    await screen.getByRole("combobox", "Role", { exact: true }).tap();
-    await screen.getByRole("option", "Admin").tap();
-  }
-  await screen.getByRole("button", "Create link").tap();
-  await expect(
-    screen.getByRole("dialog", "Your invitation link"),
-  ).toBeVisible();
-  const link = new URL(
-    await browser.evaluate(
-      () =>
-        document.querySelector('code[aria-label="Invitation link"]')
-          ?.textContent ?? "",
-    ),
-  );
-  const invitee = await newUser();
-  await browser.evaluate((items) => {
-    for (const [key, value] of items) localStorage.setItem(key, value);
-    return true;
-  }, invitee.items);
-  await app.open(link.pathname + link.hash);
-  await screen.getByRole("button", "Join organization").tap();
-  await expect(browser).toHaveURL(`/orgs/${organizationId}`);
-  return organizationId;
 }
 
 describe("organizations", () => {
-  test("keeps a new organization after a reload", async ({
+  test("keeps an Accounts organization after a reload", async ({
     app,
     browser,
     screen,
   }) => {
     await signIn(browser, await newUser());
-    await createOrganization(app, browser, screen, "Fabrikam");
+    await openOrganization(app, browser, screen, "Fabrikam");
     await app.open("/");
     await expect(screen.getByRole("link", "Fabrikam Owner")).toBeVisible();
   });
 
-  test("creates an organization with a full Unicode name from the focused dialog", async ({
+  test("displays a full Unicode team name from Accounts", async ({
     app,
     screen,
     browser,
   }) => {
     await signIn(browser, await newUser());
-    await app.open("/");
-    await screen.getByRole("button", "Create organization").first().tap();
-
-    await expect(screen.getByLabel("Organization name")).toBeFocused();
     const name = "🧪".repeat(100);
-    await browser.keyboard.type(` ${name} `);
-    await screen.getByRole("button", "Create").tap();
-
-    await expect(browser).toHaveURL(/\/orgs\/[0-9a-f-]+$/);
-    await expect(screen.getByText("Set up SandRun")).toBeVisible();
-    await waitForDialogExit(browser);
+    await openOrganization(app, browser, screen, name);
     await expect(screen.getByRole("combobox", "Organization")).toContainText(
       name,
-    );
-
-    const organizationPath = await browser.evaluate(() => location.pathname);
-    const setup = screen.getByRole("region", "Set up SandRun");
-    await setup.getByRole("link", "Link OwnSand").tap();
-
-    await expect(
-      screen.getByRole("heading", "Integrations", { level: 1 }),
-    ).toBeVisible();
-    expect(await browser.evaluate(() => location.pathname)).toBe(
-      `${organizationPath}/integrations`,
     );
   });
 
@@ -113,13 +74,8 @@ describe("organizations", () => {
     screen,
   }) => {
     await signIn(browser, await newUser());
-    const first = await createOrganization(
-      app,
-      browser,
-      screen,
-      "Acme Robotics",
-    );
-    const second = await createOrganization(
+    const first = await openOrganization(app, browser, screen, "Acme Robotics");
+    const second = await openOrganization(
       app,
       browser,
       screen,
@@ -165,45 +121,21 @@ describe("organizations", () => {
     }
   });
 
-  for (const { section, action, title, removed, remaining } of [
-    {
-      section: "members",
-      action: "Leave organization",
-      title: "Leave this organization?",
-      removed: "Globex Member",
-      remaining: "Contoso Owner",
-    },
-    {
-      section: "settings",
-      action: "Delete organization",
-      title: "Delete Contoso?",
-      removed: "Contoso Owner",
-      remaining: "Globex Member",
-    },
+  for (const method of [
+    "CreateOrganization",
+    "DeleteOrganization",
+    "TransferOwnership",
   ]) {
-    test(`returns home after confirming ${action.toLowerCase()}`, async ({
-      app,
-      browser,
-      screen,
-    }) => {
-      const membership = await joinOrganization(app, browser, screen, false);
-      const owned = await createOrganization(app, browser, screen, "Contoso");
-      await app.open("/");
-      await expect(screen.getByRole("link", removed)).toBeVisible();
-      await app.open(
-        `/orgs/${section === "members" ? membership : owned}/${section}`,
-      );
-      await screen.getByRole("button", action).tap();
-      const confirmation = screen.getByRole("alertdialog", title);
-      await expect(confirmation).toBeVisible();
-      await confirmation.getByRole("button", action).tap();
-
-      await expect(browser).toHaveURL("/");
-      await expect(
-        screen.getByRole("heading", "Organizations", { level: 1 }),
-      ).toBeVisible();
-      await expect(screen.getByRole("link", remaining)).toBeVisible();
-      await expect(screen.getByRole("link", removed)).toBeHidden();
+    test(`requires Accounts for ${method}`, async () => {
+      const user = await newUser();
+      expect(
+        await productError(
+          "sandrun",
+          user.accessToken,
+          `OrganizationService/${method}`,
+          {},
+        ),
+      ).toBe("failed_precondition");
     });
   }
 });
@@ -258,41 +190,25 @@ describe("organization settings", () => {
 });
 
 describe("invitations", () => {
-  test("creates and revokes an invitation as an admin", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    const organizationId = await joinOrganization(app, browser, screen, true);
-    await app.open(`/orgs/${organizationId}/members`);
-    await expect(screen.getByText("No pending invitations")).toBeVisible();
-
-    await screen.getByRole("button", "Invite someone").tap();
-    await screen.getByRole("button", "Create link").tap();
-    const link = screen.getByRole("dialog", "Your invitation link");
-    await expect(link).toContainText("/invitations/accept#secret=");
-    await screen.getByRole("button", "Done").tap();
-    await expect(link).toBeHidden();
-    await waitForDialogExit(browser);
-    await screen.getByRole("button", "Revoke").tap();
-    await expect(
-      screen.getByRole("listitem").filter({ hasText: "Invitation revoked." }),
-    ).toBeVisible();
-    await expect(screen.getByText("No pending invitations")).toBeVisible();
-  });
-
-  test("hides invitation controls from members", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    const memberOrg = await joinOrganization(app, browser, screen, false);
-    await app.open(`/orgs/${memberOrg}/members`);
-    await expect(
-      screen.getByRole("heading", "Members", { level: 1 }),
-    ).toBeVisible();
-    await expect(screen.getByRole("button", "Invite someone")).toBeHidden();
-  });
+  for (const method of [
+    "CreateInvitation",
+    "AcceptInvitation",
+    "RevokeInvitation",
+    "RemoveMember",
+    "UpdateMemberRole",
+  ]) {
+    test(`requires Accounts for ${method}`, async () => {
+      const user = await newUser();
+      expect(
+        await productError(
+          "sandrun",
+          user.accessToken,
+          `MemberService/${method}`,
+          {},
+        ),
+      ).toBe("failed_precondition");
+    });
+  }
 });
 
 test("runner profiles offer only GitHub jobs and dev sessions", async ({
@@ -301,7 +217,7 @@ test("runner profiles offer only GitHub jobs and dev sessions", async ({
   screen,
 }) => {
   await signIn(browser, await newUser());
-  const organizationId = await createOrganization(
+  const organizationId = await openOrganization(
     app,
     browser,
     screen,
@@ -323,7 +239,7 @@ describe("personal API keys", () => {
     browser,
   }) => {
     await signIn(browser, await newUser());
-    const organizationId = await createOrganization(
+    const organizationId = await openOrganization(
       app,
       browser,
       screen,
@@ -369,7 +285,7 @@ describe("personal API keys", () => {
     screen,
   }) => {
     await signIn(browser, await newUser());
-    const organizationId = await createOrganization(
+    const organizationId = await openOrganization(
       app,
       browser,
       screen,
@@ -406,7 +322,7 @@ describe("personal API keys", () => {
     screen,
   }) => {
     await signIn(browser, await newUser());
-    const organizationId = await createOrganization(
+    const organizationId = await openOrganization(
       app,
       browser,
       screen,

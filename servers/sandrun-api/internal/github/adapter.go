@@ -94,10 +94,8 @@ func (a *Adapter) Start(ctx context.Context, g *work.Guest) (work.StartResult, e
 	if !l.Configured() {
 		return work.StartResult{}, errors.New("the GitHub App is not configured")
 	}
-	if l.svc.Billing != nil {
-		if err := l.svc.Billing.Allow(ctx, r.OrganizationID); err != nil {
-			return work.StartResult{}, err
-		}
+	if err := l.svc.Billing.Allow(ctx, r.OrganizationID); err != nil {
+		return work.StartResult{}, err
 	}
 	jit, err := l.startRegistration(ctx, r)
 	if err != nil {
@@ -557,11 +555,8 @@ func (a *Adapter) CheckDispatch(ctx context.Context, req *work.Request) (bool, e
 	if !a.l.Configured() {
 		return false, nil
 	}
-	if a.l.svc.Billing != nil {
-		err := a.l.svc.Billing.Allow(ctx, req.OrganizationID)
-		return err == nil, err
-	}
-	return true, nil
+	err := a.l.svc.Billing.Allow(ctx, req.OrganizationID)
+	return err == nil, err
 }
 
 // WarmPools returns the ACTIVE installations of the organization, the
@@ -570,10 +565,8 @@ func (a *Adapter) WarmPools(ctx context.Context, orgID string) ([]string, error)
 	if !a.l.Configured() {
 		return nil, nil
 	}
-	if a.l.svc.Billing != nil {
-		if err := a.l.svc.Billing.Allow(ctx, orgID); err != nil {
-			return nil, err
-		}
+	if err := a.l.svc.Billing.Allow(ctx, orgID); err != nil {
+		return nil, err
 	}
 	rows, err := a.l.svc.DB.Pool.Query(ctx, "SELECT github_installation_id FROM github_installations WHERE organization_id = $1 AND state = $2 ORDER BY github_installation_id",
 		orgID, int16(sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_ACTIVE))

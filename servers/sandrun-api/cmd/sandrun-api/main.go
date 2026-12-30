@@ -28,7 +28,6 @@ import (
 	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/internal/telemetry"
 	"github.com/delinoio/mono/servers/internal/usage"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/config"
@@ -138,13 +137,9 @@ func run(ctx context.Context, stop context.CancelFunc, quiescedV9Upgrade bool) (
 	}
 
 	ownSand := ownsandclient.SDKFactory{BaseURL: cfg.OwnSandAPIOrigin, Logger: logger}
-	var directory api.Directory
-	var jobs *usage.Client
-	if cfg.AccountsURL != "" {
-		ownSand.TokenSource = logtomachine.New(cfg.TokenEndpoint, cfg.MachineClientID, cfg.MachineSecret, config.DefaultOwnSandAPIOrigin, productaccess.ManagedScope).Token
-		jobs = usage.New(cfg.AccountsURL, cfg.TokenEndpoint, cfg.MachineClientID, cfg.MachineSecret, accounts.ServiceId_SERVICE_ID_SANDRUN, accounts.Meter_METER_SANDRUN_CI_JOB)
-		directory = productaccess.New(cfg.AccountsURL, cfg.TokenEndpoint, cfg.MachineClientID, cfg.MachineSecret, accounts.Product_PRODUCT_SANDRUN)
-	}
+	ownSand.TokenSource = logtomachine.New(cfg.TokenEndpoint, cfg.MachineClientID, cfg.MachineSecret, config.DefaultOwnSandAPIOrigin, productaccess.ManagedScope).Token
+	jobs := usage.New(cfg.AccountsURL, cfg.TokenEndpoint, cfg.MachineClientID, cfg.MachineSecret, accounts.ServiceId_SERVICE_ID_SANDRUN, accounts.Meter_METER_SANDRUN_CI_JOB)
+	directory := productaccess.New(cfg.AccountsURL, cfg.TokenEndpoint, cfg.MachineClientID, cfg.MachineSecret, accounts.Product_PRODUCT_SANDRUN)
 	a, err := app.New(app.Options{
 		Billing: jobs, Directory: directory, SandCrewClientID: cfg.SandCrewClientID,
 		DB:     database,

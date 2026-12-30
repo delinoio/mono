@@ -18,6 +18,7 @@ import (
 	rpc "github.com/delinoio/mono/protos/delino/sandflow/v1/sandflowv1connect"
 	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/sandflow-api/internal/db"
 	"github.com/delinoio/mono/servers/sandflow-api/internal/engine"
 )
@@ -32,8 +33,32 @@ func (identities) Validate(_ context.Context, raw string) (logtojwt.Token, error
 	return t, nil
 }
 
+type testBilling struct{ err error }
+
+func (b *testBilling) Allow(context.Context, string) error { return b.err }
+
+type testAccess struct{ member string }
+
+func (a testAccess) Check(_ context.Context, user, org string) (productaccess.Grant, error) {
+	if org != actor.OrganizationID {
+		return productaccess.Grant{}, productaccess.ErrDenied
+	}
+	member := a.member
+	if user != "owner" {
+		member = "0191baab-7179-75ec-a104-9cc1645730ca"
+	}
+	return productaccess.Grant{OrganizationID: org, MembershipID: member}, nil
+}
+func (testAccess) Activate(context.Context, string, string) error { return nil }
+
 func client(t *testing.T, s *Service) rpc.WorkflowServiceClient {
 	t.Helper()
+	if s.Billing == nil {
+		s.Billing = &testBilling{}
+	}
+	if s.Access == nil {
+		s.Access = testAccess{member: id(t)}
+	}
 	server := httptest.NewServer(s.Handler(identities{}))
 	t.Cleanup(server.Close)
 	return rpc.NewWorkflowServiceClient(server.Client(), server.URL)
@@ -42,6 +67,7 @@ func client(t *testing.T, s *Service) rpc.WorkflowServiceClient {
 func request[T any](msg *T) *connect.Request[T] {
 	r := connect.NewRequest(msg)
 	r.Header().Set("Authorization", "Bearer owner")
+	r.Header().Set(productaccess.OrganizationHeader, actor.OrganizationID)
 	return r
 }
 
@@ -69,7 +95,7 @@ func TestRejectsImpersonationAndBadTokens(t *testing.T) {
 }
 
 func validDefinition(t *testing.T) *v1.Workflow {
-	return &v1.Workflow{Name: "Maintenance", Source: "Summarize the results", Mode: v1.Mode_MODE_GOAL, Vendor: v1.Vendor_VENDOR_OPENAI_CODEX, OrganizationId: id(t), RunnerProfileId: id(t), EventName: "release", IntervalSeconds: 60}
+	return &v1.Workflow{Name: "Maintenance", Source: "Summarize the results", Mode: v1.Mode_MODE_GOAL, Vendor: v1.Vendor_VENDOR_OPENAI_CODEX, OrganizationId: actor.OrganizationID, RunnerProfileId: id(t), EventName: "release", IntervalSeconds: 60}
 }
 
 func TestWorkflowValidation(t *testing.T) {
@@ -155,6 +181,10 @@ func TestDurableDispatchAndOwnerIsolation(t *testing.T) {
 	runID := result.Msg.Run.RunId
 	w.RunnerProfileId = id(t)
 	w.OrganizationId = id(t)
+	if _, err := c.SaveWorkflow(ctx, request(&v1.SaveWorkflowRequest{Workflow: w})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("changed execution organization: %v", err)
+	}
+	w.OrganizationId = originalOrg
 	w.EventName = ""
 	if _, err := c.SaveWorkflow(ctx, request(&v1.SaveWorkflowRequest{Workflow: w})); err != nil {
 		t.Fatal(err)

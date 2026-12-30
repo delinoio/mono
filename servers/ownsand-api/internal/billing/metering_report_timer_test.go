@@ -232,12 +232,12 @@ func TestRunReportsDueRowsAfterLeaseReacquisition(t *testing.T) {
 	ctx := t.Context()
 	timing := billing.Timing{Flush: time.Hour, Tick: time.Hour, Report: 2 * time.Hour, BackoffMin: time.Second, BackoffMax: time.Minute}
 	opts := app.Options{DB: f.db, Logger: f.logger, Now: f.clock.Now, BillingTiming: &timing}
-	b, err := app.New(opts)
+	b, err := app.NewFixture(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	opts.UsageClient = client
-	a, err := app.New(opts)
+	a, err := app.NewFixture(opts)
 	if err != nil {
 		t.Fatal(err)
 	}

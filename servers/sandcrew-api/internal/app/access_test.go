@@ -41,7 +41,7 @@ func TestAuthentication(t *testing.T) {
 
 // Every RPC of an organization makes the membership lookup first, and nothing
 // else after a lookup that did not confirm the caller.
-func TestColdCache(t *testing.T) {
+func TestDirectoryAdmission(t *testing.T) {
 	e := newEnv(t).setup()
 	org, id := e.org, dbtest.ID(t)
 	type rpcCall struct {
@@ -100,27 +100,27 @@ func TestColdCache(t *testing.T) {
 	for _, c := range calls {
 		for _, mode := range []string{"not_found", "unavailable", "unauthenticated"} {
 			t.Run(c.name+"/"+mode, func(t *testing.T) {
-				time.Sleep(160 * time.Millisecond) // the cache expires
+
 				want := connect.CodeUnavailable
 				user := alice
 				switch mode {
 				case "not_found":
 					user, want = dave, connect.CodeNotFound
 				case "unavailable":
-					e.fake.Before("GetOrganization", func(context.Context, sandrunfake.Call) error {
+					e.fake.Before("CheckProductAccess", func(context.Context, sandrunfake.Call) error {
 						return connect.NewError(connect.CodeUnavailable, errors.New("down"))
 					})
 				default:
-					e.fake.Before("GetOrganization", func(context.Context, sandrunfake.Call) error {
+					e.fake.Before("CheckProductAccess", func(context.Context, sandrunfake.Call) error {
 						return connect.NewError(connect.CodeUnauthenticated, errors.New("machine token"))
 					})
 				}
-				defer e.fake.Before("GetOrganization", nil)
+				defer e.fake.Before("CheckProductAccess", nil)
 				before := len(e.fake.Calls())
 				if err := c.run(e.as(user), t.Context()); connect.CodeOf(err) != want {
 					t.Fatal(err)
 				}
-				if got := e.fake.Calls()[before:]; len(got) != 1 || got[0].RPC != "GetOrganization" || got[0].User != user || got[0].Org != org {
+				if got := e.fake.Calls()[before:]; len(got) != 1 || got[0].RPC != "CheckProductAccess" || got[0].User != user || got[0].Org != org {
 					t.Fatal(got)
 				}
 			})
@@ -129,9 +129,7 @@ func TestColdCache(t *testing.T) {
 	if e.count("session_secrets") != secrets || e.count("vendor_credentials") != creds || e.count("sessions") != 0 || e.count("session_creation_intents") != 0 {
 		t.Fatal("a rejected call changed data")
 	}
-	// A confirmed member: the lookup comes first, and the cache serves the next
-	// call, also a cached absence.
-	time.Sleep(160 * time.Millisecond)
+	// A fresh grant is required even after a successful call or a denial.
 	before := len(e.fake.Calls())
 	c := e.as(carol)
 	call(t, c.orgs.ListRunnerProfiles, &pb.ListRunnerProfilesRequest{OrganizationId: org})
@@ -142,7 +140,7 @@ func TestColdCache(t *testing.T) {
 	for _, c := range e.fake.Calls()[before:] {
 		names = append(names, c.RPC+" "+c.User)
 	}
-	if !slices.Equal(names, []string{"GetOrganization carol", "ListDevSessionProfiles carol", "GetOrganization dave"}) {
+	if !slices.Equal(names, []string{"CheckProductAccess carol", "ListDevSessionProfiles carol", "CheckProductAccess carol", "CheckProductAccess dave", "CheckProductAccess dave"}) {
 		t.Fatal(names)
 	}
 	fails(t, connect.CodeInvalidArgument, c.orgs.GetOrganizationSettings, &pb.GetOrganizationSettingsRequest{OrganizationId: "x"})
@@ -160,10 +158,10 @@ func TestOrganizations(t *testing.T) {
 	if len(page.Organizations) != 2 || page.NextPageToken == "" || len(rest.Organizations) != 1 || rest.NextPageToken != "" || page.Organizations[0].CallerRole != pb.Role_ROLE_MEMBER {
 		t.Fatal(page, rest)
 	}
-	if n := len(e.fake.Calls("ListOrganizations")); n != 2 {
+	if n := len(e.fake.Calls("ListProductOrganizations")); n != 2 {
 		t.Fatal(n)
 	}
-	e.fake.Before("ListOrganizations", func(context.Context, sandrunfake.Call) error {
+	e.fake.Before("ListProductOrganizations", func(context.Context, sandrunfake.Call) error {
 		return connect.NewError(connect.CodeInternal, errors.New("secret detail"))
 	})
 	if msg := fails(t, connect.CodeUnavailable, c.orgs.ListOrganizations, &pb.ListOrganizationsRequest{}); strings.Contains(msg, "detail") {
@@ -508,5 +506,15 @@ func TestInputLimits(t *testing.T) {
 	// A user who is no member cannot use up the limit of the organization.
 	for range 12 {
 		fails(t, connect.CodeNotFound, e.as(dave).CreateSession, e.creation(""))
+	}
+}
+
+func TestUnboundPrivateDataCannotBeAdopted(t *testing.T) {
+	e := newEnv(t)
+	e.exec(`INSERT INTO session_secrets(session_secret_id,organization_id,owner_user_id,name,ciphertext,key_id)
+ VALUES (gen_random_uuid(),$1,$2,'PRIVATE','x','k1')`, e.org, carol)
+	fails(t, connect.CodeNotFound, e.as(carol).creds.ListSessionSecrets, &pb.ListSessionSecretsRequest{OrganizationId: e.org})
+	if e.count("session_secrets") != 1 || e.count("directory_members") != 0 {
+		t.Fatal("an unbound record was deleted or adopted")
 	}
 }

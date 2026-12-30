@@ -836,18 +836,13 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 	s.startAPI(apiEnv)
 
 	ctx := s.ctx(2 * time.Minute)
-	user := s.userClient(ownsand.TransportAuto)
-	org, err := user.Organizations().Create(ctx, &ownsandv1.CreateOrganizationRequest{Name: "e2e"})
-	if err != nil {
-		t.Fatalf("CreateOrganization: %v", err)
-	}
-	s.orgID = org.GetOrganization().GetOrganizationId()
+	s.orgID = s.accounts.Directory.Grant(s.userSub, "e2e", accountsv1.ProductRole_PRODUCT_ROLE_ADMIN, true)
 	s.billingAccountID = e2eBillingAccountID
 	s.accounts.AddAccount(s.billingAccountID, "e2e", map[string]accountsv1.BillingAccountRole{s.userSub: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
 	if b := s.linkBilling(ctx); b.GetPhase() != ownsandv1.BillingPhase_BILLING_PHASE_ALLOWED {
 		t.Fatalf("billing phase after the link = %v", b.GetPhase())
 	}
-	user = s.userClient(ownsand.TransportAuto)
+	user := s.userClient(ownsand.TransportAuto)
 
 	if runtimeEnv == nil {
 		runtimeEnv = processRuntimeEnv(bins)

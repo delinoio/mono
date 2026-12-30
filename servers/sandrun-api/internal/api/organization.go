@@ -19,7 +19,14 @@ import (
 )
 
 // OrganizationHandler serves OrganizationService.
-type OrganizationHandler struct{ *Service }
+type OrganizationHandler struct {
+	*Service
+	sandrunv1connect.UnimplementedOrganizationServiceHandler
+}
+
+// FixtureOrganizations drives transactions on historical projections in
+// database tests. The hosted server registers only OrganizationHandler.
+type FixtureOrganizations struct{ OrganizationHandler }
 
 var _ sandrunv1connect.OrganizationServiceHandler = OrganizationHandler{}
 
@@ -39,7 +46,7 @@ func organizationProto(id, name string, created time.Time, role sandrunv1.Role, 
 	}
 }
 
-func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connect.Request[sandrunv1.CreateOrganizationRequest]) (*connect.Response[sandrunv1.CreateOrganizationResponse], error) {
+func (h FixtureOrganizations) CreateOrganization(ctx context.Context, req *connect.Request[sandrunv1.CreateOrganizationRequest]) (*connect.Response[sandrunv1.CreateOrganizationResponse], error) {
 	p, err := h.RequireUser(ctx)
 	if err != nil {
 		return nil, err
@@ -189,9 +196,18 @@ func (h OrganizationHandler) ListOrganizations(ctx context.Context, req *connect
 	if !p.IsUser() && p.Kind != auth.PrincipalDelegated {
 		return nil, ErrPermission("this credential cannot list organizations")
 	}
-	if h.Directory != nil {
-		return h.productOrganizations(ctx, p, req.Msg)
+	return h.productOrganizations(ctx, p, req.Msg)
+}
+
+func (h FixtureOrganizations) ListOrganizations(ctx context.Context, req *connect.Request[sandrunv1.ListOrganizationsRequest]) (*connect.Response[sandrunv1.ListOrganizationsResponse], error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
 	}
+	if !p.IsUser() && p.Kind != auth.PrincipalDelegated {
+		return nil, ErrPermission("this credential cannot list organizations")
+	}
+
 	limit, after, err := PageArgs(req.Msg.GetPageSize(), req.Msg.GetPageToken())
 	if err != nil {
 		return nil, err
@@ -231,7 +247,7 @@ func (h OrganizationHandler) ListOrganizations(ctx context.Context, req *connect
 // deletes the organization row, which deletes the memberships, invitations,
 // API keys and every row of later layers that references it. Audit events
 // stay for their retention.
-func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connect.Request[sandrunv1.DeleteOrganizationRequest]) (*connect.Response[sandrunv1.DeleteOrganizationResponse], error) {
+func (h FixtureOrganizations) DeleteOrganization(ctx context.Context, req *connect.Request[sandrunv1.DeleteOrganizationRequest]) (*connect.Response[sandrunv1.DeleteOrganizationResponse], error) {
 	pre, err := h.Authorize(ctx, h.DB.Pool, req.Msg.GetOrganizationId(), authz.ActionOwnerOnly)
 	if err != nil {
 		return nil, err
@@ -367,7 +383,7 @@ func (s *Service) revokeAPIKeysTx(ctx context.Context, tx pgx.Tx, orgID, userID 
 	return ids, nil
 }
 
-func (h OrganizationHandler) TransferOwnership(ctx context.Context, req *connect.Request[sandrunv1.TransferOwnershipRequest]) (*connect.Response[sandrunv1.TransferOwnershipResponse], error) {
+func (h FixtureOrganizations) TransferOwnership(ctx context.Context, req *connect.Request[sandrunv1.TransferOwnershipRequest]) (*connect.Response[sandrunv1.TransferOwnershipResponse], error) {
 	target := req.Msg.GetUserId()
 	// The audit event ID identifies this attempt after an uncertain COMMIT:
 	// roles alone cannot, because another transfer can produce or change them.

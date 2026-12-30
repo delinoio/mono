@@ -2,6 +2,7 @@
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 
 export const consoles = ["accounts", "sandrun", "sandcrew", "ownsand"] as const;
 export type ConsoleName = (typeof consoles)[number];
@@ -26,7 +27,15 @@ export async function startIssuer(
   const resource = `https://${app}.api.delino.io`;
   const encode = (value: unknown) =>
     Buffer.from(JSON.stringify(value)).toString("base64url");
+  let nextUserAt = 0;
   async function newUser() {
+    // SandCrew browser cases share a loopback address limited to two RPCs
+    // per second. Pace provisioning until cases have separate addresses.
+    if (app === "sandcrew") {
+      const start = Math.max(Date.now(), nextUserAt);
+      nextUserAt = start + 2500;
+      await delay(start - Date.now());
+    }
     let user: Record<string, string> = { userId: `e2e-user-${randomUUID()}` };
     if (users) {
       const response = await fetch(users, {
@@ -67,6 +76,7 @@ export async function startIssuer(
       ...user,
       userId: user.userId,
       billingAccountId: user.billingAccountId,
+      organizationId: user.organizationId,
       accessToken,
       items,
     };

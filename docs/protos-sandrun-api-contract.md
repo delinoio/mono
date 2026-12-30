@@ -1,5 +1,7 @@
 # protos-sandrun API contract
 
+Hosted clients follow the [Accounts upgrade path](project-console.md#upgrading-clients). Organization mutations and membership management belong to Accounts. The corresponding v1 calls return `failed_precondition`. SandRun also rejects manual OwnSand link changes. Descriptions of those retired operations below document historical clients and stored data only.
+
 ## Scope
 
 This contract owns the Connect RPC schemas of [`sandrun`](project-sandrun.md) in the protobuf package `delino.sandrun.v1` at `protos/delino/sandrun/v1/`, with the committed Go bindings (Go package `sandrunv1`, Connect package `sandrunv1connect`) and the committed TypeScript bindings of the workspace package `@delino/sandrun-protos` (`protos/delino/sandrun/`). It defines every public service, message and enum of `sandrun-api`.
@@ -34,7 +36,7 @@ This contract owns the Connect RPC schemas of [`sandrun`](project-sandrun.md) in
 
 ### Public services
 
-In [shared directory mode](servers-sandrun-api-foundation.md#shared-directory), use Accounts for organization and membership administration. SandRun rejects those operations with `failed_precondition`. It retains `GetOrganization`, `ListOrganizations` and `UpdateOrganizationSettings`. Only direct users can list organizations. Delegated clients must supply the selected organization on resource requests. Direct session operations cannot address sessions created by a delegated client, or vice versa.
+With the [Accounts directory](servers-sandrun-api-foundation.md#shared-directory), use Accounts for organization and membership administration. SandRun rejects those operations with `failed_precondition`. It retains `GetOrganization`, `ListOrganizations` and `UpdateOrganizationSettings`. Only direct users can list organizations. Delegated clients must supply the selected organization on resource requests. Direct session operations cannot address sessions created by a delegated client, or vice versa.
 
 The control plane serves every public service at `https://sandrun.api.delino.io`. Every RPC except `OrganizationService.CreateOrganization`, `OrganizationService.ListOrganizations` and `MemberService.AcceptInvitation` takes an `organization_id`. The [control plane contract](servers-sandrun-api-foundation.md#authorization) owns the role that each RPC requires.
 
@@ -99,7 +101,7 @@ The control plane serves every public service at `https://sandrun.api.delino.io`
 
 ### OwnSand link and GitHub messages
 
-In [shared mode](servers-sandrun-api-foundation.md#shared-directory), `GetOwnSandLink` returns an active link to the same organization with `credential_set=false` and no `credential_set_at`. Do not prompt for a key. Set and remove calls return `failed_precondition`. The manual link rules below apply to standalone mode.
+With the [Accounts directory](servers-sandrun-api-foundation.md#shared-directory), `GetOwnSandLink` returns an active link to the same organization with `credential_set=false` and no `credential_set_at`. Do not prompt for a key. Set and remove calls return `failed_precondition`. The manual link rules below apply to standalone mode.
 
 - `SetOwnSandLinkRequest` carries `ownsand_organization_id` and the credential `ownsand_api_key`. `OwnSandLink` carries the immutable UUID v7 `ownsand_link_id`, the state, `credential_set` and `credential_set_at`. `GetOwnSandLinkResponse` has no `link` when the organization has no link.
 - `SetOwnSandLinkRequest` accepts an optional `expected_ownsand_link_id`. A supplied ID must be a UUID v7 and limits the write to an existing link with that ID and the requested OwnSand organization. If the link is missing, has changed, or is being removed, the RPC returns `failed_precondition` and records no link change or audit event. With the field absent, callers can create a link or replace the key on the current link to the requested OwnSand organization.

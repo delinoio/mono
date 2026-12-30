@@ -718,7 +718,7 @@ func TestExportVerificationAttemptMigrationRearmsPendingRows(t *testing.T) {
 	for _, id := range []string{exportedID, exportingID, newID} {
 		objects.PutSized(attemptPrefixOf(orgID, id, commandID)+"1", part.SizeBytes)
 	}
-	a, err := app.New(app.Options{DB: database, Logger: testenv.Discard(), Now: clock.Now, Objects: objects, ExportVerifyTicks: make(chan time.Time)})
+	a, err := app.NewFixture(app.Options{DB: database, Logger: testenv.Discard(), Now: clock.Now, Objects: objects, ExportVerifyTicks: make(chan time.Time)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -185,7 +185,7 @@ func (s *Service) checkKey(ctx context.Context, p auth.Principal, org string) er
 // The caller holds the organization lock. A concurrent membership cleanup
 // either sees this new credential or finishes first and prevents its issue.
 func (s *Service) checkIssuer(ctx context.Context, tx pgx.Tx, org, user string, action authz.Action) error {
-	if s.Directory == nil {
+	if s.Fixture != nil {
 		return nil
 	}
 	member := sharedGrant(ctx).MembershipID

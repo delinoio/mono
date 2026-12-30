@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -15,9 +16,11 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/delinoio/mono/go/sandrun"
 	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
@@ -57,6 +60,11 @@ func validURL(raw string) bool {
 	if err != nil || u.User != nil || strings.ContainsAny(raw, "?#") || u.Hostname() == "" {
 		return false
 	}
+	if u.Port() != "" || strings.HasSuffix(u.Host, ":") {
+		if _, err := strconv.ParseUint(u.Port(), 10, 16); err != nil {
+			return false
+		}
+	}
 	return u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback())
 }
 
@@ -89,16 +97,34 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 	issuer := setting("LOGTO_ISSUER", "")
 	jwks := setting("LOGTO_JWKS_URL", issuer+"/jwks")
 	databaseURL := setting("DATABASE_URL", "")
-	if !validURL(issuer) || !validURL(jwks) || databaseURL == "" {
-		return errors.New("invalid identity or database settings")
+	if !validURL(issuer) {
+		return errors.New("invalid LOGTO_ISSUER")
+	}
+	if !validURL(jwks) {
+		return errors.New("invalid LOGTO_JWKS_URL")
+	}
+	if databaseURL == "" {
+		return errors.New("missing DATABASE_URL")
 	}
 	tokenURL := setting("LOGTO_TOKEN_ENDPOINT", "")
 	clientID := setting("LOGTO_M2M_CLIENT_ID", "")
-	secret := os.Getenv("LOGTO_M2M_CLIENT_SECRET")
+	secret := strings.Trim(os.Getenv("LOGTO_M2M_CLIENT_SECRET"), " \t\n\v\f\r")
+	if !validURL(tokenURL) {
+		return errors.New("invalid LOGTO_TOKEN_ENDPOINT")
+	}
+	if clientID == "" || strings.ContainsFunc(clientID, unicode.IsSpace) || strings.ContainsFunc(clientID, unicode.IsControl) {
+		return errors.New("invalid LOGTO_M2M_CLIENT_ID")
+	}
+	if secret == "" || strings.ContainsFunc(secret, unicode.IsControl) {
+		return errors.New("missing or invalid LOGTO_M2M_CLIENT_SECRET")
+	}
+	directory := setting("ACCOUNTS_API_URL", "")
 	origin := setting("SANDRUN_API_URL", sandrun.DefaultBaseURL)
-	target, err := url.Parse(origin)
-	if err != nil || !validURL(origin) || target.Path != "" && target.Path != "/" || !validURL(tokenURL) || clientID == "" || secret == "" {
-		return errors.New("invalid execution service settings")
+	for key, value := range map[string]string{"ACCOUNTS_API_URL": directory, "SANDRUN_API_URL": origin, "SANDCREW_API_URL": setting("SANDCREW_API_URL", "https://sandcrew.api.delino.io")} {
+		target, err := url.Parse(value)
+		if err != nil || !validURL(value) || target.EscapedPath() != "" && target.EscapedPath() != "/" {
+			return fmt.Errorf("invalid %s", key)
+		}
 	}
 	tel, err := telemetry.New(ctx, telemetry.Options{ServiceName: "sandflow-api"})
 	if err != nil {
@@ -121,16 +147,11 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 		return errors.New("database migration failed")
 	}
 	tokens := logtomachine.New(tokenURL, clientID, secret, sandrun.DefaultBaseURL, "sandrun:act-for-user")
-	var storage *usage.Client
 	s := &api.Service{DB: database, Archive: archive, Profiles: api.NewProfiles(origin, tokens)}
-	if directory := setting("ACCOUNTS_API_URL", ""); directory != "" {
-		if !validURL(directory) {
-			return errors.New("invalid Accounts URL")
-		}
-		storage = usage.New(directory, tokenURL, clientID, secret, accounts.ServiceId_SERVICE_ID_SANDFLOW, accounts.Meter_METER_SANDFLOW_R2_STORAGE)
-		s.Billing = usage.New(directory, tokenURL, clientID, secret, accounts.ServiceId_SERVICE_ID_SANDFLOW, accounts.Meter_METER_SANDFLOW_STEP)
-		s.Access = productaccess.New(directory, tokenURL, clientID, secret, accounts.Product_PRODUCT_SANDFLOW)
-	}
+	storage := usage.New(directory, tokenURL, clientID, secret, accounts.ServiceId_SERVICE_ID_SANDFLOW, accounts.Meter_METER_SANDFLOW_R2_STORAGE)
+	billing := usage.New(directory, tokenURL, clientID, secret, accounts.ServiceId_SERVICE_ID_SANDFLOW, accounts.Meter_METER_SANDFLOW_STEP)
+	s.Billing = billing
+	s.Access = productaccess.New(directory, tokenURL, clientID, secret, accounts.Product_PRODUCT_SANDFLOW)
 	auth := logtojwt.NewValidator(logtojwt.Config{Issuer: issuer, JWKSURL: jwks, Audience: api.Audience})
 	service, stop := context.WithCancel(ctx)
 	defer stop()
@@ -156,12 +177,10 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 	} else {
 		slog.WarnContext(service, "sandflow_archive_unconfigured")
 	}
-	if s.Access != nil {
-		go s.ActivateProducts(service)
-		go s.Billing.Run(service, database.Pool)
-		go storage.Run(service, database.Pool)
-		go s.MeterArchives(service)
-	}
+	go s.ActivateProducts(service)
+	go billing.Run(service, database.Pool)
+	go storage.Run(service, database.Pool)
+	go s.MeterArchives(service)
 	err = consolehttp.Run(service, setting("ADDR", "127.0.0.1:8095"), setting("METRICS_ADDR", ""), consolehttp.NewHandler(origins, s.Handler(auth)), newMetricsHandler(tel))
 	stop()
 	if done != nil {

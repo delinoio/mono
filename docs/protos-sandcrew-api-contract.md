@@ -22,7 +22,7 @@ Files: `v1/common.proto` holds the enums that the Connect API and the bridge sch
 ### General rules
 
 - Package: `delino.sandcrew.v1`. A breaking change of the Connect API needs a new package version (`v2`). Within `v1`, do not reuse or renumber fields, do not change field types, and reserve the numbers and names of removed fields.
-- Identifiers are UUID v7 values in canonical text form in `string` fields named `<entity>_id`. `organization_id` is the SandRun organization ID. `dev_session_id` is the SandRun dev session ID. User ID fields (`user_id`, `owner_user_id`) hold the Logto `sub` unchanged.
+- Identifiers are UUID v7 values in canonical text form in `string` fields named `<entity>_id`. `organization_id` is the Accounts organization ID. `dev_session_id` is the SandRun dev session ID. User ID fields (`user_id`, `owner_user_id`) hold the Logto `sub` unchanged.
 - Times use `google.protobuf.Timestamp`. Durations use `google.protobuf.Duration`. Sizes use `int64` fields with a unit suffix. Bridge schema size fields that mirror ACP are the exception: they keep the ACP field name, in `snake_case`, and the ACP unit, without a suffix. The only such field is `ResourceLink.size`, the `size` of an ACP `resource_link` content block, in bytes. It is `optional`, so an absent size stays distinct from a size of 0.
 - Every enum has a zero value `<ENUM>_UNSPECIFIED`. The server rejects `UNSPECIFIED` in a required enum field with `invalid_argument`. Enum value names follow the buf `STANDARD` lint rule (for example `SESSION_STATE_PAUSED`); the tables below list the values without the prefix.
 - List RPCs use `page_size` (default 50, maximum 200) and an opaque `page_token`, and return `next_page_token`, which is empty on the last page. `ListSessionEvents` uses sequence numbers instead (see [Session messages](#session-messages)). An undefined enum number in a list filter fails with `invalid_argument` that names the field.
@@ -31,7 +31,7 @@ Files: `v1/common.proto` holds the enums that the Connect API and the bridge sch
 - Errors use Connect error codes. Detail messages never contain credentials, secrets, prompts or agent output.
 - Credential and secret values exist only in request messages of set operations. Response messages carry `value_set_at` and never the value.
 - Every RPC except `OrganizationService.ListOrganizations` and the `NotificationService` RPCs takes an `organization_id`.
-- In [shared directory mode](servers-sandcrew-api-foundation.md#shared-directory), `ListOrganizations` lists direct SandCrew grants only. The optional `Delino-Organization-Id` header must match the request organization. A server in the old mode rejects this header.
+- With the [Accounts directory](servers-sandcrew-api-foundation.md#shared-directory), `ListOrganizations` lists direct SandCrew grants only. The optional `Delino-Organization-Id` header must match the request organization.
 
 ### Public services
 
@@ -39,7 +39,7 @@ The control plane serves every public service at `https://sandcrew.api.delino.io
 
 | Service               | RPC                            | Kind             | Purpose                                                                                                                                                                                                           |
 | --------------------- | ------------------------------ | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `OrganizationService` | `ListOrganizations`            | unary            | List the SandRun organizations of the caller with the caller's role, read from SandRun.                                                                                                                           |
+| `OrganizationService` | `ListOrganizations`            | unary            | List the caller's SandCrew organizations and roles from Accounts.                                                                                                                                                 |
 |                       | `GetOrganizationSettings`      | unary            | Read the SandCrew settings of one organization.                                                                                                                                                                   |
 |                       | `UpdateOrganizationSettings`   | unary            | Change the SandCrew settings with a field mask.                                                                                                                                                                   |
 |                       | `ListRunnerProfiles`           | unary            | List the SandRun `DEV_SESSION` runner profiles with `allowed`, `selectable` and the `ProfileIneligibility` reasons.                                                                                               |

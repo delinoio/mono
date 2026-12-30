@@ -44,7 +44,8 @@ func TestCORS(t *testing.T) {
 
 func TestCORSMatchesBrowserSerializedOrigin(t *testing.T) {
 	env := map[string]string{
-		config.EnvDatabaseURL: "postgres://sandrun@127.0.0.1/sandrun",
+		config.EnvDatabaseURL:  "postgres://sandrun@127.0.0.1/sandrun",
+		"LOGTO_TOKEN_ENDPOINT": "https://issuer.example/oidc/token", "ACCOUNTS_API_URL": "https://accounts.example", "LOGTO_M2M_CLIENT_ID": "sandrun", "LOGTO_M2M_CLIENT_SECRET": "fixture", "SANDCREW_CLIENT_ID": "sandcrew",
 		config.EnvLogtoIssuer: "https://tenant.logto.app/oidc",
 		config.EnvSecretKeys:  "k1:" + base64.StdEncoding.EncodeToString(make([]byte, 32)),
 		config.EnvCORSOrigins: "HTTPS://Console.Delino.io:443",

@@ -164,6 +164,7 @@ async fn configured_machine_identity() {
         let id = format!(" {FIXTURE_ID} ");
         let clients = Clients::from_env(http.clone(), |key| {
             match key {
+                "ACCOUNTS_API_URL" => Some("https://accounts.example"),
                 "LOGTO_TOKEN_ENDPOINT" => Some(endpoint.as_str()),
                 "LOGTO_M2M_CLIENT_ID" => Some(id.as_str()),
                 "LOGTO_M2M_CLIENT_SECRET" => secret,
@@ -176,7 +177,7 @@ async fn configured_machine_identity() {
             Rejected => FIXTURE_SECRET,
             Missing => {
                 assert!(
-                    matches!(clients, Err(error) if error.to_string() == "missing machine identity"),
+                    matches!(clients, Err(error) if error.to_string() == "missing LOGTO_M2M_CLIENT_SECRET"),
                     "{name}: expected missing identity"
                 );
                 let listener = listener.into_std().unwrap();
@@ -485,8 +486,8 @@ async fn check_accounts_token_timeout(turn_expires_first: bool) {
     let clients = Clients {
         crew: unused_service(),
         run: unused_service(),
-        directory: Some(directory),
-        billing: None,
+        billing: unused_service(),
+        directory,
     };
     let turn_deadline =
         Instant::now() + Duration::from_millis(if turn_expires_first { 800 } else { 9500 });
@@ -495,7 +496,7 @@ async fn check_accounts_token_timeout(turn_expires_first: bool) {
         clients.authorize(
             "fixture-user",
             "fixture-org",
-            Some(uuid::Uuid::nil()),
+            uuid::Uuid::nil(),
             turn_deadline,
         ),
     )
@@ -526,7 +527,7 @@ async fn check_accounts_token_timeout(turn_expires_first: bool) {
     assert_eq!(fields["kind"], "timeout");
     assert!(fields.get("status").is_none());
 
-    let directory = clients.directory.as_ref().unwrap();
+    let directory = &clients.directory;
     let _cache = directory.cache.lock().await;
     let result: RpcResult<accounts::CheckProductAccessResponse> = directory
         .before(
@@ -608,4 +609,21 @@ async fn machine_token_logs_only_failed_fetches() {
     server.join().unwrap();
     assert_eq!(service.token(deadline).await.as_deref(), Ok(FIXTURE_TOKEN));
     assert!(logs.lock().unwrap().is_empty());
+}
+
+#[test]
+fn worker_requires_accounts_origin() {
+    for value in ["", "http://invalid.example", "https://example.org/path"] {
+        let result = Clients::from_env(Client::new(), |key| {
+            Some(
+                match key {
+                    "LOGTO_TOKEN_ENDPOINT" => "https://issuer.example/token",
+                    "ACCOUNTS_API_URL" => value,
+                    _ => "fixture",
+                }
+                .to_owned(),
+            )
+        });
+        assert!(matches!(result, Err(error) if error.to_string()=="invalid ACCOUNTS_API_URL"));
+    }
 }

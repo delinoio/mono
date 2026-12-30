@@ -20,12 +20,10 @@ import (
 	"time"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
-	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	"github.com/delinoio/mono/servers/internal/acceptlistener"
 	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/internal/telemetry"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
@@ -152,14 +150,10 @@ func run() (runErr error) {
 		}
 	}
 
-	var usageClient accountsv1connect.UsageServiceClient
-	if cfg.Accounts.Enabled {
-		tokens := accounts.NewTokenSource(accounts.TokenConfig{
-			Endpoint: cfg.Accounts.TokenEndpoint, ClientID: cfg.Accounts.ClientID, ClientSecret: cfg.Accounts.ClientSecret,
-		})
-		usageClient = accounts.NewUsageClient(nil, cfg.Accounts.APIOrigin, tokens)
-	}
-
+	tokens := accounts.NewTokenSource(accounts.TokenConfig{
+		Endpoint: cfg.Accounts.TokenEndpoint, ClientID: cfg.Accounts.ClientID, ClientSecret: cfg.Accounts.ClientSecret,
+	})
+	usageClient := accounts.NewUsageClient(nil, cfg.Accounts.APIOrigin, tokens)
 	var objects objectstore.Store
 	if cfg.R2.Enabled {
 		objects = &objectstore.R2{Endpoint: cfg.R2.Endpoint, Bucket: cfg.R2.Bucket, AccessKeyID: cfg.R2.AccessKeyID, SecretAccessKey: cfg.R2.SecretAccessKey}
@@ -168,10 +162,7 @@ func run() (runErr error) {
 	// the signal context and the background workers have stopped.
 	billingUnlinkCtx, stopBillingUnlinks := context.WithCancel(context.Background())
 	defer stopBillingUnlinks()
-	var directory api.Directory
-	if cfg.SandRunClientID != "" {
-		directory = productaccess.New(cfg.Accounts.APIOrigin, cfg.Accounts.TokenEndpoint, cfg.Accounts.ClientID, cfg.Accounts.ClientSecret, accountsv1.Product_PRODUCT_OWNSAND)
-	}
+	directory := productaccess.New(cfg.Accounts.APIOrigin, cfg.Accounts.TokenEndpoint, cfg.Accounts.ClientID, cfg.Accounts.ClientSecret, accountsv1.Product_PRODUCT_OWNSAND)
 	a, err := app.New(app.Options{
 		Directory: directory, SandRunClientID: cfg.SandRunClientID,
 		DB:                database,
@@ -303,7 +294,7 @@ func serveBoundSockets(ctx context.Context, stop func(), cfg config.Config, tel 
 	}
 
 	lifecycle.Info("server_started", slog.String("addr", listener.Addr().String()), slog.String("stun_addr", udp.LocalAddr().String()), slog.String("relay_origin", cfg.RelayOrigin), slog.String("log_level", string(cfg.LogLevel)),
-		slog.String("client_address_mode", string(cfg.ClientAddressMode)), slog.String("metrics_addr", metricsAddr), slog.Bool("usage_reporting", cfg.Accounts.Enabled),
+		slog.String("client_address_mode", string(cfg.ClientAddressMode)), slog.String("metrics_addr", metricsAddr), slog.Bool("usage_reporting", true),
 		slog.Bool("test_runtime_placement", cfg.AllowTestRuntimePlacement),
 		slog.Bool("otlp_metrics_export", tel.MetricsExport), slog.Bool("otlp_logs_export", tel.LogsExport), slog.Bool("otlp_traces_export", tel.TracesExport), slog.Bool("error_reports", tel.ErrorReports), slog.Bool("continuous_profiling", tel.Profiling))
 	err := runServers(ctx, stop, srv, listener, lifecycle, shutdownTimeout, stopping.stopAndWait, stopBillingUnlinks, a, metricsSrv, metricsListener)

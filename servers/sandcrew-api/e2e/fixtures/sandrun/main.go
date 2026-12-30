@@ -14,7 +14,7 @@ import (
 func main() {
 	sandrun, closeServer := sandrunfake.Start()
 	defer closeServer()
-	env := map[string]string{"SANDRUN_API_ORIGIN": sandrun.URL, "MACHINE_TOKEN": sandrunfake.Token}
+	env := map[string]string{"ACCOUNTS_API_URL": sandrun.URL, "SANDRUN_API_ORIGIN": sandrun.URL, "MACHINE_TOKEN": sandrunfake.Token}
 	err := consolefixture.Serve(env, func(id, user string) map[string]string {
 		sandrun.SetMember(id, user, sandrunv1.Role_ROLE_OWNER)
 		return map[string]string{"organizationId": id}

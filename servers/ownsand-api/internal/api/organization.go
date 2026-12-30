@@ -22,7 +22,14 @@ import (
 )
 
 // OrganizationHandler serves OrganizationService.
-type OrganizationHandler struct{ *Service }
+type OrganizationHandler struct {
+	*Service
+	ownsandv1connect.UnimplementedOrganizationServiceHandler
+}
+
+// FixtureOrganizations drives transactions on historical projections in
+// database tests. The hosted server registers only OrganizationHandler.
+type FixtureOrganizations struct{ OrganizationHandler }
 
 var _ ownsandv1connect.OrganizationServiceHandler = OrganizationHandler{}
 
@@ -30,7 +37,7 @@ func organizationProto(id, name string, created time.Time, role ownsandv1.Role) 
 	return &ownsandv1.Organization{OrganizationId: id, Name: name, CreateTime: ts(created), CallerRole: role}
 }
 
-func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connect.Request[ownsandv1.CreateOrganizationRequest]) (*connect.Response[ownsandv1.CreateOrganizationResponse], error) {
+func (h FixtureOrganizations) CreateOrganization(ctx context.Context, req *connect.Request[ownsandv1.CreateOrganizationRequest]) (*connect.Response[ownsandv1.CreateOrganizationResponse], error) {
 	p, err := requireUser(ctx)
 	if err != nil {
 		return nil, err
@@ -201,9 +208,15 @@ func (h OrganizationHandler) ListOrganizations(ctx context.Context, req *connect
 	if err != nil {
 		return nil, err
 	}
-	if h.Directory != nil {
-		return h.listShared(ctx, p.ID, req.Msg)
+	return h.listShared(ctx, p.ID, req.Msg)
+}
+
+func (h FixtureOrganizations) ListOrganizations(ctx context.Context, req *connect.Request[ownsandv1.ListOrganizationsRequest]) (*connect.Response[ownsandv1.ListOrganizationsResponse], error) {
+	p, err := requireUser(ctx)
+	if err != nil {
+		return nil, err
 	}
+
 	limit, after, err := pageArgs(req.Msg.GetPageSize(), req.Msg.GetPageToken())
 	if err != nil {
 		return nil, err
@@ -235,7 +248,7 @@ func (h OrganizationHandler) ListOrganizations(ctx context.Context, req *connect
 	return connect.NewResponse(resp), nil
 }
 
-func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connect.Request[ownsandv1.DeleteOrganizationRequest]) (*connect.Response[ownsandv1.DeleteOrganizationResponse], error) {
+func (h FixtureOrganizations) DeleteOrganization(ctx context.Context, req *connect.Request[ownsandv1.DeleteOrganizationRequest]) (*connect.Response[ownsandv1.DeleteOrganizationResponse], error) {
 	orgID, err := normalizeID("organization_id", req.Msg.GetOrganizationId())
 	if err != nil {
 		return nil, err
@@ -466,7 +479,7 @@ func (s *Service) startCleanupJobTx(ctx context.Context, q pgx.Tx, orgID, prefix
 	return err
 }
 
-func (h OrganizationHandler) TransferOwnership(ctx context.Context, req *connect.Request[ownsandv1.TransferOwnershipRequest]) (*connect.Response[ownsandv1.TransferOwnershipResponse], error) {
+func (h FixtureOrganizations) TransferOwnership(ctx context.Context, req *connect.Request[ownsandv1.TransferOwnershipRequest]) (*connect.Response[ownsandv1.TransferOwnershipResponse], error) {
 	orgID, err := normalizeID("organization_id", req.Msg.GetOrganizationId())
 	if err != nil {
 		return nil, err

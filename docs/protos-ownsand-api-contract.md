@@ -1,5 +1,7 @@
 # protos-ownsand API contract
 
+Hosted clients follow the [Accounts upgrade path](project-console.md#upgrading-clients). Organization mutations and membership management belong to Accounts. The corresponding v1 calls return `failed_precondition`. Descriptions of those retired operations below document historical clients and stored data only.
+
 ## Scope
 
 This contract owns the Connect RPC schemas of [`ownsand`](project-ownsand.md):
@@ -47,7 +49,7 @@ The schemas are the single source of truth for the public API, the agent channel
 
 ### Shared directory
 
-In [shared mode](servers-ownsand-api-foundation.md#shared-directory), use the Accounts UUID in `organization_id`. `ListOrganizations` and `GetOrganization` return direct OwnSand access. Local organization mutations and `MemberService` return `failed_precondition`. Manage them in Accounts.
+With the [Accounts directory](servers-ownsand-api-foundation.md#shared-directory), use the Accounts UUID in `organization_id`. `ListOrganizations` and `GetOrganization` return direct OwnSand access. Local organization mutations and `MemberService` return `failed_precondition`. Manage them in Accounts.
 
 For `ApiKeyService`, set the request header `Delino-Key-Scope` to `personal` to create, list or revoke the caller's keys for this membership. Omit the header or use `organization` for admin-managed organization keys. Both use the existing secret format and API key permissions. A personal key needs the current product grant and original membership. An organization key remains valid after the creator leaves. Direct sandbox operations never include [managed sandboxes](servers-ownsand-api-foundation.md#managed-sandboxes).
 

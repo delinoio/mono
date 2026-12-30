@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/servers/internal/productaccess"
+	"github.com/delinoio/mono/servers/internal/usage"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/secrets"
 )
 
@@ -21,7 +24,7 @@ func newTestApp(t *testing.T, ext Extension) (*App, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(Options{Secrets: ring, Extensions: []Extension{ext}})
+	return newDirectoryApp(Options{Secrets: ring, Extensions: []Extension{ext}})
 }
 
 func TestNewRejectsBadExtensionRoutes(t *testing.T) {
@@ -89,5 +92,19 @@ func TestNewKeepsValidRoutesAndHealthz(t *testing.T) {
 	a.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"status":"ok"}` {
 		t.Fatalf("healthz = %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+// These tests exercise routing and lease shutdown without product requests.
+func newDirectoryApp(o Options) (*App, error) {
+	o.Directory = productaccess.New("", "", "", "", accounts.Product_PRODUCT_SANDRUN)
+	o.Billing = usage.New("", "", "", "", accounts.ServiceId_SERVICE_ID_SANDRUN, accounts.Meter_METER_SANDRUN_CI_JOB)
+	o.SandCrewClientID = "crew"
+	return New(o)
+}
+
+func TestNewRejectsMissingAccounts(t *testing.T) {
+	if _, err := New(Options{}); err == nil || !strings.Contains(err.Error(), "Accounts") {
+		t.Fatalf("missing Accounts dependencies: %v", err)
 	}
 }

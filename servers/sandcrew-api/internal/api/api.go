@@ -45,19 +45,19 @@ type TokenValidator interface {
 
 // WatchTiming holds the stream intervals of the contract.
 type WatchTiming struct {
-	Keepalive, Rotation, Heartbeat time.Duration
+	Keepalive, Rotation, Heartbeat, Recheck, Deadline time.Duration
 }
 
 // DefaultWatchTiming returns the values of the contract with a margin.
 func DefaultWatchTiming() WatchTiming {
-	return WatchTiming{Keepalive: 25 * time.Second, Rotation: 13*time.Minute + 30*time.Second, Heartbeat: 30 * time.Second}
+	return WatchTiming{Recheck: membership.TTL, Deadline: 10 * time.Second, Keepalive: 25 * time.Second, Rotation: 13*time.Minute + 30*time.Second, Heartbeat: 30 * time.Second}
 }
 
 // Service implements the four public services.
 type Service struct {
-	DB         *db.DB
-	Tokens     TokenValidator
-	Members    *membership.Cache
+	DB     *db.DB
+	Tokens TokenValidator
+
 	Directory  *membership.Directory
 	SandRun    sandrun.API
 	Sessions   *sessions.Service
@@ -168,12 +168,12 @@ func (i *interceptor) before(ctx context.Context, procedure, peer string, header
 		return ctx, c, err
 	}
 	if values := header.Values(productaccess.OrganizationHeader); len(values) != 0 {
-		if i.s.Directory == nil || len(values) != 1 || !uuidv7.Valid(values[0]) {
+		if len(values) != 1 || !uuidv7.Valid(values[0]) {
 			return ctx, c, invalidf("invalid organization header")
 		}
 		c.selected = strings.ToLower(values[0])
 	}
-	if i.s.Directory != nil && c.clientID != "" && !c.readOnly {
+	if c.clientID != "" && !c.readOnly {
 		ctx = sandrun.WithOrigin(ctx, c.clientID)
 	}
 	return context.WithValue(ctx, callerKey{}, c), c, nil
@@ -288,10 +288,6 @@ func (s *Service) authorize(ctx context.Context, org string, access membership.A
 
 func (s *Service) require(ctx context.Context, access membership.Access) error {
 	actor := from(ctx)
-	if s.Directory == nil {
-		_, err := s.Members.Require(ctx, actor.user, actor.org, access)
-		return err
-	}
 	delegate := actor.clientID
 	if actor.readOnly {
 		delegate = ""

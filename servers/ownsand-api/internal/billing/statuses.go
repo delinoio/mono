@@ -222,7 +222,7 @@ func (s *Statuses) Load(ctx context.Context, q db.Querier, orgID string) (Status
 
 // Enforced returns the cached status of the organization and the phase that
 // the RPC gates apply now. It logs billing_status_stale (at most once per
-// organization every 10 minutes) when the gates fail open.
+// organization every 10 minutes) while the status is stale.
 func (s *Statuses) Enforced(ctx context.Context, q db.Querier, orgID string) (Status, ownsandv1.BillingPhase, error) {
 	st, err := s.Load(ctx, q, orgID)
 	if err != nil {

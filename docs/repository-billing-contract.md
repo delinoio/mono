@@ -60,6 +60,6 @@ The organization owner can link SandRun, SandFlow and Gateway Cloud to one billi
 
 ## Usage delivery
 
-For SandRun, SandFlow and Gateway Cloud, enable the shared directory only after granting each machine client `accounts:report-usage` and setting its service mapping in Accounts. Keep service credentials in Infisical. New paid work requires a linked account with status `ALLOWED`. Treat missing links, blocked and suspended accounts and status lookup failures as unavailable for new paid work. Keep reads, cleanup and account recovery available.
+For SandRun, SandFlow and Gateway Cloud, grant each machine client `accounts:report-usage` and set its service mapping in Accounts before deployment. Keep service credentials in Infisical. New paid work requires a linked account with status `ALLOWED`. Treat missing links, blocked and suspended accounts and status lookup failures as unavailable for new paid work. Keep reads, cleanup and account recovery available.
 
 Each service stores a counter and the exact amount in its database per organization, meter and aligned five-minute UTC window. A first report attempt freezes the window. Workers claim closed windows with row locks and send one report per call outside the transaction. Failed attempts and missing or mismatched acknowledgements retry after 30 seconds with exponential backoff capped at 16 minutes. A matching duplicate is a successful delivery. Log unattributed usage. Accounts keeps the ledger and the authoritative usage history.

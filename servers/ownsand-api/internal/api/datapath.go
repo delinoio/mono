@@ -540,10 +540,8 @@ func (p *DataPlane) revokeAccess(ctx context.Context, revoked []*grants.Grant, s
 	// periodic sweep retries deferred enqueues.
 	p.sweepRevocations(ctx, p.S.Now(), false)
 	for _, g := range revoked {
-		if p.S.Directory != nil {
-			if conn := p.Relays.Get(g.DeviceID, g.ChannelGen); conn != nil {
-				conn.RevokeGrant(g.ID)
-			}
+		if conn := p.Relays.Get(g.DeviceID, g.ChannelGen); conn != nil {
+			conn.RevokeGrant(g.ID)
 		}
 		// Keep the wall-clock comparison used for relay-grant revocations.
 		p.sendRevocation(ctx, g.DeviceID, g.ChannelGen, revocationTargetRelayGrant, g.RevocableUntil().Round(0), &ownsandv1.SessionRevocation{Target: &ownsandv1.SessionRevocation_RelayGrantId{RelayGrantId: g.ID}})

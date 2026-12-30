@@ -1,5 +1,7 @@
 # cmds-ownsand-cli foundation contract
 
+Hosted clients follow the [Accounts upgrade path](project-console.md#upgrading-clients). Organization mutations and membership management belong to Accounts. The corresponding v1 calls return `failed_precondition`. Descriptions of those retired operations below document historical clients and stored data only.
+
 ## Scope
 
 This contract owns the `delino ownsand` commands, the OwnSand command-line interface (CLI) of [`ownsand`](project-ownsand.md), at `cmds/delino/internal/ownsandcmd`. The [`delino` contract](cmds-delino-cli-foundation.md) owns the program: its entry point, the sign-in, the credential storage and the distribution. The CLI uses Apache-2.0 and must not import code from `servers/`.

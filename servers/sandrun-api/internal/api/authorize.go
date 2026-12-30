@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
@@ -86,22 +87,30 @@ func (s *Service) Authorize(ctx context.Context, q db.Querier, orgID string, act
 	default:
 		return c, ErrPermission("this credential is not accepted here")
 	}
-	if s.Directory != nil {
-		grant, ok := ctx.Value(checkedGrantKey{}).(productaccess.Grant)
-		if !ok || grant.OrganizationID != orgID {
-			grant, err = s.admit(ctx, p, orgID)
-			if err != nil {
-				return c, err
-			}
-		}
-		c.MembershipID, c.Role = grant.MembershipID, productRole(grant)
-		if (p.IsAPIKey() && !authz.APIKeyAllowed(action)) || !authz.RoleAllowed(c.Role, action) {
-			return c, ErrPermission("the caller cannot perform this action")
-		}
-		return c, nil
+	if s.Fixture != nil {
+		return s.Fixture.authorize(ctx, q, c, action)
 	}
+	if s.Directory == nil {
+		return c, ErrUnavailable("organization directory unavailable")
+	}
+	grant, ok := ctx.Value(checkedGrantKey{}).(productaccess.Grant)
+	if !ok || grant.OrganizationID != orgID {
+		grant, err = s.admit(ctx, p, orgID)
+		if err != nil {
+			return c, err
+		}
+	}
+	c.MembershipID, c.Role = grant.MembershipID, productRole(grant)
+	if (p.IsAPIKey() && !authz.APIKeyAllowed(action)) || !authz.RoleAllowed(c.Role, action) {
+		return c, ErrPermission("the caller cannot perform this action")
+	}
+	return c, nil
+}
+
+func (s *Service) authorizeProjection(ctx context.Context, q db.Querier, c Caller, action authz.Action) (Caller, error) {
+	p, orgID := c.Principal, c.OrganizationID
 	var role int16
-	err = q.QueryRow(ctx, "SELECT membership_id::text, role FROM memberships WHERE organization_id = $1 AND user_id = $2", orgID, p.UserID).
+	err := q.QueryRow(ctx, "SELECT membership_id::text, role FROM memberships WHERE organization_id = $1 AND user_id = $2", orgID, p.UserID).
 		Scan(&c.MembershipID, &role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNotFound("organization")
@@ -189,7 +198,7 @@ func (s *Service) AllowOwnSandLinkValidation(ctx context.Context, userID string)
 // RecheckMembershipLocked checks the local role inside the write transaction
 // and keeps the caller's membership row locked FOR SHARE until the transaction
 // ends. Call it after the organization lock and before locking the target rows.
-// In shared mode the local row is a projection of the Accounts membership.
+// The local row is a projection of the Accounts membership.
 //
 // A local removal or demotion can commit between admission and the write. The
 // share lock makes the write wait for a local membership change already in
@@ -216,4 +225,16 @@ func (s *Service) RecheckMembershipRoleLocked(ctx context.Context, tx pgx.Tx, c 
 		return sandrunv1.Role_ROLE_UNSPECIFIED, ErrPermission("the caller's role does not allow this action")
 	}
 	return role, nil
+}
+
+// ProjectionFixture installs historical writers for transaction and migration
+// tests. No configuration value or missing client can install these handlers.
+type ProjectionFixture struct {
+	Organizations sandrunv1connect.OrganizationServiceHandler
+	Members       sandrunv1connect.MemberServiceHandler
+	authorize     func(context.Context, db.Querier, Caller, authz.Action) (Caller, error)
+}
+
+func InstallProjectionFixture(s *Service) {
+	s.Fixture = &ProjectionFixture{Organizations: FixtureOrganizations{OrganizationHandler{Service: s}}, Members: MemberHandler{Service: s}, authorize: s.authorizeProjection}
 }

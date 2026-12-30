@@ -153,8 +153,8 @@ struct Failure {
 }
 
 pub struct Clients {
-    pub directory: Option<Service>,
-    billing: Option<Service>,
+    directory: Service,
+    billing: Service,
     pub crew: Service,
     pub run: Service,
 }
@@ -195,68 +195,71 @@ impl Clients {
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .build()?;
-        Self::from_env(http, |key| std::env::var(key).ok())
+        Self::from_env(http, |key| std::env::var(key).ok()).inspect_err(|reason| {
+            // from_env returns only fixed diagnostics with the setting name.
+            tracing::error!(%reason, "sandflow_invalid_configuration");
+        })
     }
 
     fn from_env(http: Client, read: impl Fn(&str) -> Option<String>) -> Result<Self> {
         let setting = |key: &str, fallback: &str| setting(read(key), fallback);
-        let make = |env: &str,
-                    resource: &'static str,
-                    scope: &'static str,
-                    service: &str|
-         -> Result<Service> {
-            let origin = endpoint(&setting(env, resource), true)?;
-            let token_url = endpoint(&setting("LOGTO_TOKEN_ENDPOINT", ""), false)?;
-            let id = setting("LOGTO_M2M_CLIENT_ID", "");
-            let secret = read("LOGTO_M2M_CLIENT_SECRET").unwrap_or_default();
-            let secret = secret.trim_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
-            if id.is_empty() || secret.is_empty() {
-                return Err("missing machine identity".into());
-            }
-            Ok(Service {
+        let token_url = endpoint(&setting("LOGTO_TOKEN_ENDPOINT", ""), false)
+            .map_err(|_| "invalid LOGTO_TOKEN_ENDPOINT")?;
+        let id = setting("LOGTO_M2M_CLIENT_ID", "");
+        if id.is_empty() || id.contains(char::is_whitespace) || id.contains(char::is_control) {
+            return Err("invalid LOGTO_M2M_CLIENT_ID".into());
+        }
+        let secret = read("LOGTO_M2M_CLIENT_SECRET").unwrap_or_default();
+        let secret = secret.trim_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
+        if secret.is_empty() || secret.contains(char::is_control) {
+            return Err("missing LOGTO_M2M_CLIENT_SECRET".into());
+        }
+        let accounts = endpoint(&setting("ACCOUNTS_API_URL", ""), true)
+            .map_err(|_| "invalid ACCOUNTS_API_URL")?;
+        let make =
+            |origin: &Url, resource: &'static str, scope: &'static str, service: &str| Service {
                 http: http.clone(),
                 base: format!("{origin}{service}/"),
                 resource,
                 scope,
-                token_url,
-                id,
+                token_url: token_url.clone(),
+                id: id.clone(),
                 secret: secret.to_owned(),
                 cache: Mutex::new(None),
-            })
-        };
+            };
         Ok(Self {
-            directory: if setting("ACCOUNTS_API_URL", "").is_empty() {
-                None
-            } else {
-                Some(make(
-                    "ACCOUNTS_API_URL",
-                    "https://accounts.api.delino.io",
-                    "accounts:product-access",
-                    "delino.accounts.v1.ProductAccessService",
-                )?)
-            },
-            billing: if setting("ACCOUNTS_API_URL", "").is_empty() {
-                None
-            } else {
-                Some(make(
-                    "ACCOUNTS_API_URL",
-                    "https://accounts.api.delino.io",
-                    "accounts:report-usage",
-                    "delino.accounts.v1.UsageService",
-                )?)
-            },
+            directory: make(
+                &accounts,
+                "https://accounts.api.delino.io",
+                "accounts:product-access",
+                "delino.accounts.v1.ProductAccessService",
+            ),
+            billing: make(
+                &accounts,
+                "https://accounts.api.delino.io",
+                "accounts:report-usage",
+                "delino.accounts.v1.UsageService",
+            ),
             crew: make(
-                "SANDCREW_API_URL",
+                &endpoint(
+                    &setting("SANDCREW_API_URL", "https://sandcrew.api.delino.io"),
+                    true,
+                )
+                .map_err(|_| "invalid SANDCREW_API_URL")?,
                 "https://sandcrew.api.delino.io",
                 "sandcrew:act-for-user",
                 "delino.sandcrew.v1.SessionService",
-            )?,
+            ),
             run: make(
-                "SANDRUN_API_URL",
+                &endpoint(
+                    &setting("SANDRUN_API_URL", "https://sandrun.api.delino.io"),
+                    true,
+                )
+                .map_err(|_| "invalid SANDRUN_API_URL")?,
                 "https://sandrun.api.delino.io",
                 "sandrun:act-for-user",
                 "delino.sandrun.v1.DevSessionService",
-            )?,
+            ),
         })
     }
 
@@ -264,14 +267,10 @@ impl Clients {
         &self,
         user: &str,
         organization: &str,
-        membership: Option<uuid::Uuid>,
+        member: uuid::Uuid,
         turn_deadline: Instant,
     ) -> Call<()> {
-        let (directory, member) = match (&self.directory, membership) {
-            (None, None) => return Ok(()),
-            (Some(directory), Some(member)) => (directory, member),
-            _ => return Err(INVALID),
-        };
+        let directory = &self.directory;
         let request = accounts::CheckProductAccessRequest {
             user_id: user.into(),
             organization_id: organization.into(),
@@ -299,7 +298,7 @@ impl Clients {
         {
             return Err(FAILED);
         }
-        let billing = self.billing.as_ref().ok_or(FAILED)?;
+        let billing = &self.billing;
         let service = accounts::ServiceId::Sandflow as i32;
         let deadline = Instant::now() + Duration::from_secs(8);
         let account: accounts::GetOrganizationBillingResponse = timeout_at(

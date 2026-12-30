@@ -17,8 +17,10 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/delinoio/mono/oss-servers/gateway"
+	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
+	"github.com/delinoio/mono/servers/internal/usage"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/protobuf/proto"
@@ -34,6 +36,12 @@ func waitFor(t *testing.T, what string, done func() bool) {
 	}
 }
 
+type testUsage struct{}
+
+func (testUsage) Allow(context.Context, string) error                              { return nil }
+func (testUsage) Record(context.Context, usage.Writer, string, int64, int64) error { return nil }
+func (testUsage) Run(ctx context.Context, _ *pgxpool.Pool) error                   { <-ctx.Done(); return nil }
+
 // The signal reaches the process as the end of the context of run. Requests in
 // flight, both inference and others, must still finish normally.
 func TestShutdownFinishesRequestsInFlight(t *testing.T) {
@@ -48,12 +56,13 @@ func TestShutdownFinishesRequestsInFlight(t *testing.T) {
 	t.Cleanup(setup.Close)
 	manage := func(workspace, action, input string) string {
 		t.Helper()
-		res, err := setup.ExecuteAs(ctx, "alice", connect.NewRequest(&v1.ExecuteRequest{Action: action, Workspace: workspace, InputJson: input}))
+		res, err := setup.ExecuteMember(ctx, identity.DirectoryMember{Subject: "alice", Organization: testOrg, Membership: aliceMember, Role: identity.Admin}, "", connect.NewRequest(&v1.ExecuteRequest{Action: action, Workspace: workspace, InputJson: input}))
 		if err != nil {
 			t.Fatal(action, err)
 		}
 		return res.Msg.ResultJson
 	}
+	manage("", "team.create", `{"Name":"Studio","Organization":"`+testOrg+`"}`)
 	var directory struct{ Workspaces []struct{ ID string } }
 	if err := json.Unmarshal([]byte(manage("", "identity.list", "{}")), &directory); err != nil {
 		t.Fatal(err)
@@ -79,7 +88,7 @@ func TestShutdownFinishesRequestsInFlight(t *testing.T) {
 	done, stopped := make(chan error, 1), make(chan struct{})
 	go func() {
 		defer close(stopped)
-		done <- run(signalled, config{addr: addr, database: database, key: key, issuer: "https://auth.example.org/oidc", providers: map[string]bool{}, limits: limits{installations: defaultMaxInstallations, receipts: defaultMaxReceipts}})
+		done <- run(signalled, config{directory: grants(), billing: testUsage{}, addr: addr, database: database, key: key, issuer: "https://auth.example.org/oidc", providers: map[string]bool{}, limits: limits{installations: defaultMaxInstallations, receipts: defaultMaxReceipts}})
 	}()
 	t.Cleanup(func() {
 		signal()

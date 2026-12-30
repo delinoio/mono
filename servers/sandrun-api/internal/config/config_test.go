@@ -35,6 +35,12 @@ func lookup(env map[string]string) func(string) (string, bool) {
 
 func baseEnv(t *testing.T) map[string]string {
 	return map[string]string{
+		"ACCOUNTS_API_URL":        "https://accounts.api.delino.io",
+		"SANDCREW_CLIENT_ID":      "crew",
+		"LOGTO_M2M_CLIENT_ID":     "run",
+		"LOGTO_M2M_CLIENT_SECRET": "test",
+		"LOGTO_TOKEN_ENDPOINT":    "https://tenant.test/oidc/token",
+
 		EnvDatabaseURL:  "postgres://sandrun@127.0.0.1/sandrun",
 		EnvLogtoIssuer:  "https://tenant.logto.app/oidc",
 		EnvSecretKeys:   "k1:" + testKey(t),
@@ -65,7 +71,7 @@ func TestLoadDirectDatabaseURL(t *testing.T) {
 
 func TestDirectoryConfiguration(t *testing.T) {
 	env := baseEnv(t)
-	env["ACCOUNTS_API_URL"] = "https://accounts.api.delino.io"
+	delete(env, "LOGTO_M2M_CLIENT_ID")
 	if _, err := Load(lookup(env)); err == nil {
 		t.Fatal("accepted incomplete machine identity")
 	}
@@ -620,5 +626,15 @@ func TestDatabaseURLsUnsetAndBlank(t *testing.T) {
 	databaseURL, directURL := DatabaseURLs(lookup(map[string]string{EnvDirectDatabaseURL: " \t\r\n"}))
 	if databaseURL != "" || directURL != "" {
 		t.Fatalf("DatabaseURLs = %q and %q, want both empty", databaseURL, directURL)
+	}
+}
+
+func TestRequiredAccountsSettings(t *testing.T) {
+	for _, key := range []string{"ACCOUNTS_API_URL", "SANDCREW_CLIENT_ID", "LOGTO_M2M_CLIENT_ID", "LOGTO_M2M_CLIENT_SECRET", "LOGTO_TOKEN_ENDPOINT"} {
+		values := baseEnv(t)
+		delete(values, key)
+		if _, err := Load(lookup(values)); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("missing %s: %v", key, err)
+		}
 	}
 }

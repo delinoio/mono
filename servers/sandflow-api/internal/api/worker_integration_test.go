@@ -171,32 +171,30 @@ func (f *workerFaults) restartReady() bool {
 
 func (f *fixture) origin() string {
 	mux := http.NewServeMux()
-	if f.member != "" {
-		path := accountsv1connect.ProductAccessServiceCheckProductAccessProcedure
-		mux.Handle(path, connect.NewUnaryHandler(path, func(_ context.Context, r *connect.Request[accounts.CheckProductAccessRequest]) (*connect.Response[accounts.CheckProductAccessResponse], error) {
-			return connect.NewResponse(&accounts.CheckProductAccessResponse{MembershipId: f.member, Role: accounts.ProductRole_PRODUCT_ROLE_ADMIN}), nil
-		}))
-		path = accountsv1connect.UsageServiceGetOrganizationBillingProcedure
-		mux.Handle(path, connect.NewUnaryHandler(path, func(_ context.Context, r *connect.Request[accounts.GetOrganizationBillingRequest]) (*connect.Response[accounts.GetOrganizationBillingResponse], error) {
-			if r.Msg.OrganizationId != actor.OrganizationID || r.Msg.Service != accounts.ServiceId_SERVICE_ID_SANDFLOW || r.Header().Get("Authorization") != "Bearer accounts:report-usage" {
-				f.t.Error("invalid billing request")
-			}
-			return connect.NewResponse(&accounts.GetOrganizationBillingResponse{Status: &accounts.OrganizationBillingStatus{OrganizationId: r.Msg.OrganizationId, Service: r.Msg.Service, Status: accounts.BillingStatus_BILLING_STATUS_ALLOWED}}), nil
-		}))
-	}
+	path := accountsv1connect.ProductAccessServiceCheckProductAccessProcedure
+	mux.Handle(path, connect.NewUnaryHandler(path, func(_ context.Context, r *connect.Request[accounts.CheckProductAccessRequest]) (*connect.Response[accounts.CheckProductAccessResponse], error) {
+		return connect.NewResponse(&accounts.CheckProductAccessResponse{MembershipId: f.member, Role: accounts.ProductRole_PRODUCT_ROLE_ADMIN}), nil
+	}))
+	path = accountsv1connect.UsageServiceGetOrganizationBillingProcedure
+	mux.Handle(path, connect.NewUnaryHandler(path, func(_ context.Context, r *connect.Request[accounts.GetOrganizationBillingRequest]) (*connect.Response[accounts.GetOrganizationBillingResponse], error) {
+		if r.Msg.OrganizationId != actor.OrganizationID || r.Msg.Service != accounts.ServiceId_SERVICE_ID_SANDFLOW || r.Header().Get("Authorization") != "Bearer accounts:report-usage" {
+			f.t.Error("invalid billing request")
+		}
+		return connect.NewResponse(&accounts.GetOrganizationBillingResponse{Status: &accounts.OrganizationBillingStatus{OrganizationId: r.Msg.OrganizationId, Service: r.Msg.Service, Status: accounts.BillingStatus_BILLING_STATUS_ALLOWED}}), nil
+	}))
 	mux.Handle(sandcrewv1connect.NewSessionServiceHandler(f))
 	mux.Handle(sandrunv1connect.NewDevSessionServiceHandler(f))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/token" {
 			resource, scope := r.FormValue("resource"), r.FormValue("scope")
-			if !(f.member != "" && resource == productaccess.Audience && (scope == "accounts:report-usage" || scope == "accounts:product-access")) && (resource != crewResource || scope != "sandcrew:act-for-user") &&
+			if !(resource == productaccess.Audience && (scope == "accounts:report-usage" || scope == "accounts:product-access")) && (resource != crewResource || scope != "sandcrew:act-for-user") &&
 				(resource != sandrun.DefaultBaseURL || scope != "sandrun:act-for-user") {
 				f.t.Errorf("unexpected grant %s %s", resource, scope)
 			}
 			fmt.Fprintf(w, `{"access_token":%q,"token_type":"Bearer","expires_in":3600}`, scope)
 			return
 		}
-		if f.member != "" && strings.Contains(r.URL.Path, "delino.accounts.") {
+		if strings.Contains(r.URL.Path, "delino.accounts.") {
 			mux.ServeHTTP(w, r)
 			return
 		}
@@ -425,10 +423,14 @@ func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Ru
 	if worker == "" {
 		t.Skip("set SANDFLOW_TEST_WORKER to the built worker")
 	}
+	checkStepCharge := f.member != ""
+	if f.member == "" {
+		f.member = id(t)
+	}
 	origin := f.origin()
 	ctx := t.Context()
 	archive := new(archiveFixture)
-	service := &Service{DB: d, Archive: archive}
+	service := &Service{DB: d, Archive: archive, Access: &directoryFixture{member: f.member, organization: actor.OrganizationID}}
 	c := client(t, service)
 	w := validDefinition(t)
 	w.Source, w.OrganizationId, w.RunnerProfileId = source, actor.OrganizationID, actor.RunnerProfileID
@@ -462,19 +464,10 @@ func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Ru
 	} else if _, err = d.Pool.Exec(ctx, "UPDATE workflows SET next_trigger=now()-interval '5 hours'"); err != nil {
 		t.Fatal(err)
 	}
-	if f.member != "" {
-		if _, err = d.Pool.Exec(ctx, "UPDATE workflows SET membership_id=$1", f.member); err != nil {
-			t.Fatal(err)
-		}
-		service.Access = &directoryFixture{member: f.member, organization: actor.OrganizationID}
-		c = client(t, service)
-	}
 	startWorker := func() func() {
 		cmd := exec.CommandContext(ctx, worker)
 		cmd.Env = []string{"DATABASE_URL=" + d.Pool.Config().ConnConfig.ConnString(), "LOGTO_M2M_CLIENT_ID=client", "LOGTO_M2M_CLIENT_SECRET=fixture", "LOGTO_TOKEN_ENDPOINT=" + origin + "/token", "SANDRUN_API_URL=" + origin, "SANDCREW_API_URL=" + origin}
-		if f.member != "" {
-			cmd.Env = append(cmd.Env, "ACCOUNTS_API_URL="+origin)
-		}
+		cmd.Env = append(cmd.Env, "ACCOUNTS_API_URL="+origin)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
@@ -525,8 +518,7 @@ func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Ru
 				t.Fatalf("unexpected archive for %s", flow.Status)
 			}
 			read := request(&v1.GetRunRequest{RunId: flow.ID})
-			if f.member != "" {
-				read.Header().Set(productaccess.OrganizationHeader, actor.OrganizationID)
+			if checkStepCharge {
 				var qty, cost int64
 				if err := d.Pool.QueryRow(ctx, "SELECT sum(quantity),sum(amount_usd_micros) FROM product_usage WHERE organization_id=$1 AND meter=$2", actor.OrganizationID, int32(accounts.Meter_METER_SANDFLOW_STEP)).Scan(&qty, &cost); err != nil || qty != 1 || cost != 1000 {
 					t.Fatalf("expected a single paid step after restart: %d, %d, %v", qty, cost, err)
@@ -545,9 +537,7 @@ func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Ru
 				}
 				f.mu.Unlock()
 				approval := request(&v1.InterveneRequest{RunId: flow.ID, StepId: flow.Steps[len(flow.Steps)-1].ID, Action: v1.Action_ACTION_APPROVE})
-				if f.member != "" {
-					approval.Header().Set(productaccess.OrganizationHeader, actor.OrganizationID)
-				}
+
 				_, err := c.Intervene(ctx, approval)
 				if err != nil {
 					t.Fatal(err)

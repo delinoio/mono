@@ -489,7 +489,11 @@ func TestEndings(t *testing.T) {
 		"start failed":   {dev(devFailed, "RUNNER_START_FAILED"), r("START_FAILED"), 0},
 		"deleted":        {dev(devEnded, "SESSION_DELETED"), r("EXECUTOR_ENDED"), 0},
 		"ttl":            {dev(devEnded, "SESSION_TTL_EXPIRED"), r("EXECUTOR_ENDED"), 0},
-		"member removed": {func(e *env, _ manual) { e.fake.SetMember(e.org, alice, 0) }, r("EXECUTOR_ENDED"), 0},
+		"executor access removed": {func(e *env, _ manual) {
+			e.fake.Before("GetDevSession", func(context.Context, sandrunfake.Call) error {
+				return connect.NewError(connect.CodeNotFound, errors.New("session no longer available"))
+			})
+		}, r("EXECUTOR_ENDED"), 0},
 		"agent exited": {func(_ *env, m manual) {
 			m.emit(&pb.BridgeEvent{Event: &pb.BridgeEvent_AgentExited{AgentExited: &pb.AgentExited{Result: &pb.AgentExited_ExitCode{ExitCode: 1}}}})
 			m.g.Exit(m.x, 0)
@@ -516,9 +520,7 @@ func TestEndings(t *testing.T) {
 			if n := len(e.fake.Calls("DeleteDevSession")); n != tc.deletes || e.metric("session_ends", strings.TrimPrefix(tc.want.String(), "SESSION_END_REASON_")) != 1 {
 				t.Fatal(n)
 			}
-			if name == "member removed" {
-				return
-			}
+
 			got := e.get(alice, s.SessionId)
 			if got.EndedAt == nil || got.EndReason != tc.want || len(e.events(alice, s.SessionId)) < last {
 				t.Fatal(got)

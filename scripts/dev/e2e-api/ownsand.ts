@@ -17,7 +17,11 @@ export async function enroll(
   processes: Processes,
   dir: string,
   api: string,
-  owner: { accessToken: string; billingAccountId: string },
+  owner: {
+    organizationId: string;
+    accessToken: string;
+    billingAccountId: string;
+  },
   reports: Set<string>,
   env: NodeJS.ProcessEnv,
 ) {
@@ -39,9 +43,7 @@ export async function enroll(
     if (!response.ok) throw new Error(`${method}: ${response.status}`);
     return response.json();
   }
-  const {
-    organization: { organizationId },
-  } = await rpc("OrganizationService/CreateOrganization", { name: "e2e" });
+  const { organizationId } = owner;
   await rpc("BillingService/LinkBillingAccount", {
     organizationId,
     billingAccountId: owner.billingAccountId,

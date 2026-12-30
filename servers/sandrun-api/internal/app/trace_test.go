@@ -28,7 +28,7 @@ func TestRequestSpans(t *testing.T) {
 	}
 	status := requesttracetest.Check(t, "sandrun-api", sandrunv1connect.OrganizationServiceListOrganizationsProcedure,
 		func(provider trace.TracerProvider) http.Handler {
-			a, err := New(Options{Secrets: ring, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), TracerProvider: provider})
+			a, err := newDirectoryApp(Options{Secrets: ring, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), TracerProvider: provider})
 			if err != nil {
 				t.Fatal(err)
 			}

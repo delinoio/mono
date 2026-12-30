@@ -50,7 +50,15 @@ func (directory *Directory) Require(ctx context.Context, user, org, delegate, ex
 		return "", errRole
 	}
 	if expected == "" {
-		if _, err = directory.DB.Pool.Exec(ctx, `INSERT INTO directory_members(organization_id,user_id,membership_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, org, user, grant.MembershipID); err != nil {
+		// Never attach private rows from before the cutover to a new grant.
+		// A retired intent is cleanup work and cannot be adopted.
+		if _, err = directory.DB.Pool.Exec(ctx, `INSERT INTO directory_members(organization_id,user_id,membership_id)
+   SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT 1 FROM directory_members WHERE organization_id=$1 AND user_id=$2)
+    AND NOT EXISTS (SELECT 1 FROM sessions WHERE organization_id=$1 AND owner_user_id=$2)
+    AND NOT EXISTS (SELECT 1 FROM session_creation_intents WHERE organization_id=$1 AND owner_user_id=$2 AND NOT retired)
+    AND NOT EXISTS (SELECT 1 FROM vendor_credentials WHERE organization_id=$1 AND owner_user_id=$2)
+    AND NOT EXISTS (SELECT 1 FROM session_secrets WHERE organization_id=$1 AND owner_user_id=$2)
+   ON CONFLICT DO NOTHING`, org, user, grant.MembershipID); err != nil {
 			return "", err
 		}
 	}
@@ -66,7 +74,7 @@ func (directory *Directory) Require(ctx context.Context, user, org, delegate, ex
 
 func Lock(ctx context.Context, tx pgx.Tx, member string) error {
 	if member == "" {
-		return nil
+		return ErrNotMember
 	}
 	tag, err := tx.Exec(ctx, `SELECT 1 FROM directory_members WHERE membership_id=$1 AND NOT retiring FOR SHARE`, member)
 	if err != nil {
@@ -80,7 +88,7 @@ func Lock(ctx context.Context, tx pgx.Tx, member string) error {
 
 func QueueActivation(ctx context.Context, tx pgx.Tx, member string) error {
 	if member == "" {
-		return nil
+		return ErrNotMember
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO directory_activations(membership_id) VALUES ($1) ON CONFLICT DO NOTHING`, member)
 	return err

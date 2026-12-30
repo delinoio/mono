@@ -59,10 +59,11 @@ func (s *Service) resolve(ctx context.Context, id string) (*Session, error) {
 	if i.Retired {
 		return nil, s.cleanupRetired(ctx, i)
 	}
-	if s.Directory != nil {
-		if _, err := s.Directory.Require(ctx, i.UserID, i.OrganizationID, i.Request.OriginClientID, i.Request.MembershipID, membership.Member); err != nil {
-			return nil, err
-		}
+	if i.Request.MembershipID == "" {
+		return nil, membership.ErrNotMember
+	}
+	if _, err := s.Directory.Require(ctx, i.UserID, i.OrganizationID, i.Request.OriginClientID, i.Request.MembershipID, membership.Member); err != nil {
+		return nil, err
 	}
 	dev, err := s.findDev(ctx, i)
 	if err != nil {

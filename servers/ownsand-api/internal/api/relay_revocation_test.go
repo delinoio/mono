@@ -47,6 +47,7 @@ const (
 	revokeByAPIKey
 	revokeBySandboxDelete
 	revokeByDirectoryDenial
+	revokeByDirectoryOutage
 )
 
 // revocationCall is one authorized relay call that has not started yet.
@@ -186,7 +187,7 @@ func isStreamClose(id uint64) func(*ownsandv1.DataFrame) bool {
 	return func(f *ownsandv1.DataFrame) bool { return f.GetStreamId() == id && f.GetRelayStreamClose() != nil }
 }
 
-// TestSharedRelayRevocationEndsOpenCalls: in shared mode the control plane
+// TestSharedRelayRevocationEndsOpenCalls checks that the control plane
 // closes the relay streams of a revoked grant itself, so each open call has
 // to report the revocation without any frame from the agent.
 func TestSharedRelayRevocationEndsOpenCalls(t *testing.T) {
@@ -198,6 +199,8 @@ func TestSharedRelayRevocationEndsOpenCalls(t *testing.T) {
 		state  relayState
 		revoke revocationKind
 	}{
+		{"exec accepted, API key revoked", execCall, relayAccepted, revokeByAPIKey},
+		{"exec accepted, directory outage", execCall, relayAccepted, revokeByDirectoryOutage},
 		{"exec accepted, membership ended", execCall, relayAccepted, revokeByMembershipEnd},
 		{"attach accepted, directory denial", attachCall, relayAccepted, revokeByDirectoryDenial},
 		{"read unaccepted, sandbox deleted", readCall, relayUnaccepted, revokeBySandboxDelete},
@@ -226,7 +229,7 @@ func TestSharedRelayRevocationEndsOpenCalls(t *testing.T) {
 			token := testenv.UserToken("alice")
 			keyID := ""
 			switch test.revoke {
-			case revokeByMembershipEnd, revokeByDirectoryDenial:
+			case revokeByMembershipEnd, revokeByDirectoryDenial, revokeByDirectoryOutage:
 				token = testenv.UserToken("bob")
 			case revokeByAPIKey:
 				key, err := owner.APIKey.CreateApiKey(ctx, connect.NewRequest(&ownsandv1.CreateApiKeyRequest{OrganizationId: d.org, Name: "ci"}))
@@ -248,6 +251,9 @@ func TestSharedRelayRevocationEndsOpenCalls(t *testing.T) {
 				_, err = owner.APIKey.RevokeApiKey(ctx, connect.NewRequest(&ownsandv1.RevokeApiKeyRequest{OrganizationId: d.org, ApiKeyId: keyID}))
 			case revokeBySandboxDelete:
 				_, err = owner.Sandbox.DeleteSandbox(ctx, connect.NewRequest(&ownsandv1.DeleteSandboxRequest{OrganizationId: d.org, SandboxId: sandboxID}))
+			case revokeByDirectoryOutage:
+				d.offline.Store(true)
+				env.App.Plane.CheckStreams(ctx)
 			case revokeByDirectoryDenial:
 				d.revoked.Store(true)
 				env.App.Plane.CheckStreams(ctx)
@@ -269,32 +275,27 @@ func TestSharedRelayRevocationEndsOpenCalls(t *testing.T) {
 	}
 }
 
-// TestStandaloneRelayRevocationLeavesStreamToAgent: without the shared
-// directory the control plane keeps the stream of a revoked grant open, and
-// the agent's REVOKED session end ends the call.
-func TestStandaloneRelayRevocationLeavesStreamToAgent(t *testing.T) {
+// Agent-initiated revocation still closes a call even if the directory
+// has not yet reported a change to the control plane.
+func TestAgentRevocationEndsOpenCall(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	env := testenv.New(t, withRevocationTiming)
-	org, agent, sandboxID := runningSandbox(t, env)
-	call := execCall(t, env.Clients(org.APIKey), org.ID, sandboxID)
-	r, streamID, result := startRevocationCall(t, ctx, agent, env.ClientsWith(org.APIKey, grantHeader(call.grantID)), call, relayAccepted)
-
-	if _, err := org.OwnerClient.APIKey.RevokeApiKey(ctx, connect.NewRequest(&ownsandv1.RevokeApiKeyRequest{OrganizationId: org.ID, ApiKeyId: org.APIKeyID})); err != nil {
+	env, d := sharedEnv(t, withRevocationTiming)
+	owner := env.User("alice")
+	if _, err := owner.Billing.GetBillingStatus(ctx, connect.NewRequest(&ownsandv1.GetBillingStatusRequest{OrganizationId: d.org})); err != nil {
 		t.Fatal(err)
 	}
-	testenv.Eventually(t, "grant revoked", func() bool { return env.App.Plane.Grants.Get(call.grantID) == nil })
-	select {
-	case err := <-result:
-		t.Fatalf("the control plane ended the standalone call itself: %v", err)
-	case <-time.After(500 * time.Millisecond):
+	env.AllowBilling(ctx, d.org)
+	_, agent := setupAgent(t, env, &testenv.Org{ID: d.org, OwnerClient: owner}, nil)
+	created, err := owner.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(d.org)))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, f := range r.Frames() {
-		if isStreamClose(streamID)(f) {
-			t.Fatal("the control plane closed the standalone stream")
-		}
-	}
+	sandboxID := created.Msg.GetSandbox().GetSandboxId()
+	waitState(t, owner, d.org, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	call := execCall(t, owner, d.org, sandboxID)
+	r, streamID, result := startRevocationCall(t, ctx, agent, env.ClientsWith(testenv.UserToken("alice"), grantHeader(call.grantID)), call, relayAccepted)
 	r.SendFrame(datapath.MustNewFrame(streamID, sandboxID, &ownsandv1.SessionEnd{Reason: ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED}))
 	assertRevoked(t, result)
 }

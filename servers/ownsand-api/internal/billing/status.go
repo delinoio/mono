@@ -27,7 +27,7 @@ const (
 	// An unlink during this period after the last unlink suspends immediately.
 	unlinkGraceInterval = 30 * 24 * time.Hour
 	// StaleAfter is the age of the sync time of a linked organization after
-	// which the RPC gates fail open.
+	// which new work requires a fresh approval.
 	StaleAfter = time.Hour
 	// PollInterval is the interval of the ListBillingStatusChanges poll.
 	PollInterval = time.Minute
@@ -100,18 +100,19 @@ func (s Status) Confirmed(now time.Time) ownsandv1.BillingPhase {
 }
 
 // Stale reports whether the status of a linked organization is more than
-// StaleAfter old, so that the RPC gates fail open.
+// StaleAfter old.
 func (s Status) Stale(now time.Time) bool {
 	return s.Linked() && (s.SyncTime == nil || now.Sub(*s.SyncTime) > StaleAfter)
 }
 
 // Enforced returns the phase that the RPC gates apply at now: the confirmed
-// phase, or ALLOWED while the status of a linked organization is stale.
+// phase, with stale approvals treated as blocked.
 func (s Status) Enforced(now time.Time) ownsandv1.BillingPhase {
-	if s.Stale(now) {
-		return PhaseAllowed
+	phase := s.Confirmed(now)
+	if phase == PhaseAllowed && s.Stale(now) {
+		return PhaseBlocked
 	}
-	return s.Confirmed(now)
+	return phase
 }
 
 // ReasonOf returns the billing reason that a rejected RPC carries in phase.
@@ -129,8 +130,7 @@ func ReasonOf(phase ownsandv1.BillingPhase, linked bool) ownsandv1.BillingReason
 }
 
 // Proto returns the OrganizationBilling that GetBillingStatus and the link
-// RPCs return at now: the enforced phase, so a stale linked organization
-// reports ALLOWED.
+// RPCs return with the phase currently enforced.
 func (s Status) Proto(now time.Time) *ownsandv1.OrganizationBilling {
 	phase := s.Enforced(now)
 	b := &ownsandv1.OrganizationBilling{Phase: phase, Reason: ReasonOf(phase, s.Linked()), Linked: s.Linked()}

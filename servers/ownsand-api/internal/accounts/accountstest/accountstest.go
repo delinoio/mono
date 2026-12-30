@@ -34,6 +34,7 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
+	"github.com/delinoio/mono/servers/internal/consolefixture"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts"
 )
 
@@ -110,6 +111,7 @@ func utcMonth(t time.Time) time.Time {
 
 // Server is a running fake Delino Accounts API.
 type Server struct {
+	Directory *consolefixture.Directory
 	// URL is the API origin and TokenEndpoint the Logto token endpoint.
 	URL           string
 	TokenEndpoint string
@@ -184,6 +186,7 @@ func Start(now func() time.Time) (*Server, func()) {
 		linkHistory: map[string][]*link{},
 		reported:    map[usageReportKey]usageAttribution{}, failures: map[string]error{}, replyFailures: map[string]error{}, gatewayRefusals: map[string]bool{}, gates: map[string]*Gate{}, calls: map[string]int{}, pageTokens: map[string]string{}}
 	mux := http.NewServeMux()
+	f.Directory = consolefixture.RegisterDirectory(mux, accountsv1.Product_PRODUCT_OWNSAND, accessToken)
 	mux.HandleFunc("POST /oidc/token", f.token)
 	prefix, h := accountsv1connect.NewUsageServiceHandler(handler{f}, connect.WithInterceptors(authCheck{}))
 	mux.Handle(prefix, f.gateway(h))
@@ -204,6 +207,7 @@ func (f *Server) Client() accountsv1connect.UsageServiceClient {
 // reporting and billing at the fake.
 func (f *Server) Env() []string {
 	return []string{
+		"SANDRUN_CLIENT_ID=sandrun",
 		"ACCOUNTS_API_ORIGIN=" + f.URL,
 		"LOGTO_TOKEN_ENDPOINT=" + f.TokenEndpoint,
 		"ACCOUNTS_M2M_CLIENT_ID=" + ClientID,

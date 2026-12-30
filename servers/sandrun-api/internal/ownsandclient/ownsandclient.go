@@ -93,7 +93,7 @@ type Factory interface {
 
 // SDKFactory builds clients on the OwnSand Go SDK.
 type SDKFactory struct {
-	// TokenSource supplies the SandRun machine token in shared mode.
+	// TokenSource supplies the SandRun machine token for hosted links.
 	TokenSource ownsand.TokenSource
 	// BaseURL is the OwnSand API origin.
 	BaseURL string

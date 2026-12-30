@@ -163,7 +163,7 @@ func (s *Service) reconcileMember(ctx context.Context) error {
 }
 
 func (s *Service) deleteShared(ctx context.Context, org string) error {
-	_, err := (OrganizationHandler{s}).deleteOrganization(ctx, org, true)
+	_, err := (OrganizationHandler{Service: s}).deleteOrganization(ctx, org, true)
 	return err
 }
 

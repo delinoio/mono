@@ -53,7 +53,7 @@ func newLeaseTestApp(t *testing.T, database *db.DB, onStart func()) (*App, *atom
 	}
 	runs := new(atomic.Int32)
 	started := make(chan context.Context, 1)
-	a, err := New(Options{
+	a, err := newDirectoryApp(Options{
 		DB:      database,
 		Secrets: ring,
 		Logger:  slog.New(componentStartHandler{Handler: slog.NewTextHandler(io.Discard, nil), onStart: onStart}),

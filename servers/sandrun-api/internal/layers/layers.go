@@ -24,6 +24,7 @@ type Options struct {
 	// OwnSand builds the OwnSand clients of organizations.
 	OwnSand        ownsandclient.Factory
 	OwnSandRemoval link.RemovalOptions
+	LinkFixture    link.Fixture
 	// These timing options override the engine and stream durations for
 	// tests. Zero values select the production values.
 	WorkTiming       *work.Timing
@@ -62,7 +63,7 @@ func Extensions(opts Options, out *Layers) []app.Extension {
 			out.Metrics = m
 			// Delivery IDs of every webhook sender are kept for 7 days.
 			r.AddDailyJob(webhook.RetentionJob(r.Service.DB))
-			out.Links = link.Register(r, opts.OwnSand, m, opts.OwnSandRemoval)
+			out.Links = link.Register(r, opts.OwnSand, m, opts.OwnSandRemoval, opts.LinkFixture)
 			rules := profile.DefaultRules()
 			rules.WindowsGuests = opts.WindowsGuests
 			out.Profiles = profile.Register(r, out.Links, rules)

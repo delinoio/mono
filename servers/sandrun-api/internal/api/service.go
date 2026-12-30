@@ -26,6 +26,7 @@ import (
 	"unicode/utf8"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -95,10 +96,18 @@ func DefaultLimits(now func() time.Time) Limits {
 	}
 }
 
+// Billing checks dispatch and records charges in the job transaction.
+type Billing interface {
+	Allow(context.Context, string) error
+	Record(context.Context, usage.Writer, string, int64, int64) error
+	Run(context.Context, *pgxpool.Pool) error
+}
+
 // Service holds the dependencies of every handler, of the core layer and of
 // later layers.
 type Service struct {
-	Billing          *usage.Client
+	Fixture          *ProjectionFixture
+	Billing          Billing
 	Directory        Directory
 	SandCrewClientID string
 	DB               *db.DB

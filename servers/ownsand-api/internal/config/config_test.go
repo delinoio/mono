@@ -21,6 +21,12 @@ func env(values map[string]string) func(string) (string, bool) {
 
 func minimal() map[string]string {
 	return map[string]string{
+		"ACCOUNTS_API_ORIGIN":        "https://accounts.api.delino.io",
+		"SANDRUN_CLIENT_ID":          "sandrun",
+		"ACCOUNTS_M2M_CLIENT_ID":     "ownsand",
+		"ACCOUNTS_M2M_CLIENT_SECRET": "test",
+		"LOGTO_TOKEN_ENDPOINT":       "https://tenant.test/oidc/token",
+
 		EnvDatabaseURL: "postgres://localhost/ownsand",
 		EnvLogtoIssuer: "https://tenant.logto.app/oidc",
 	}
@@ -756,9 +762,8 @@ func TestLoadAccountsAndMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Without the machine-to-machine credential, usage reporting is off and
-	// the metrics listener is off.
-	if cfg.Accounts.Enabled || cfg.Accounts.APIOrigin != DefaultAccountsAPIOrigin || cfg.MetricsAddr != "" {
+	// The machine credential is required even when the metrics listener is off.
+	if cfg.Accounts.ClientID != "ownsand" || cfg.Accounts.APIOrigin != "https://accounts.api.delino.io" || cfg.MetricsAddr != "" {
 		t.Fatalf("defaults = %+v %q", cfg.Accounts, cfg.MetricsAddr)
 	}
 	v := minimal()
@@ -771,7 +776,7 @@ func TestLoadAccountsAndMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Accounts.Enabled || cfg.Accounts.APIOrigin != "http://127.0.0.1:18100" || cfg.Accounts.TokenEndpoint != "https://tenant.logto.app/oidc/token" ||
+	if cfg.Accounts.APIOrigin != "http://127.0.0.1:18100" || cfg.Accounts.TokenEndpoint != "https://tenant.logto.app/oidc/token" ||
 		cfg.Accounts.ClientID != "m2m-id" || cfg.Accounts.ClientSecret != "m2m-secret" || cfg.MetricsAddr != "0.0.0.0:9090" {
 		t.Fatalf("cfg = %+v %q", cfg.Accounts, cfg.MetricsAddr)
 	}
@@ -1073,7 +1078,7 @@ func TestLoadOutboundEndpointPorts(t *testing.T) {
 
 func TestSharedDirectory(t *testing.T) {
 	v := minimal()
-	v["SANDRUN_CLIENT_ID"] = "sandrun"
+	delete(v, EnvAccountsM2MClientID)
 	if _, err := Load(env(v)); err == nil {
 		t.Fatal("missing directory credential")
 	}
@@ -1148,3 +1153,13 @@ func TestLoadNonceKeySettings(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+func TestRequiredAccountsSettings(t *testing.T) {
+	for _, key := range []string{"ACCOUNTS_API_ORIGIN", "SANDRUN_CLIENT_ID", "ACCOUNTS_M2M_CLIENT_ID", "ACCOUNTS_M2M_CLIENT_SECRET", "LOGTO_TOKEN_ENDPOINT"} {
+		values := minimal()
+		delete(values, key)
+		if _, err := Load(env(values)); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("missing %s: %v", key, err)
+		}
+	}
+}

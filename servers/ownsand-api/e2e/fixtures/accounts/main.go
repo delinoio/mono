@@ -23,7 +23,10 @@ func main() {
 	err := consolefixture.Serve(env, func(id, user string) map[string]string {
 		name := "Billing " + id
 		accounts.AddAccount(id, name, map[string]accountsv1.BillingAccountRole{user: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
-		return map[string]string{"billingAccountId": id, "billingAccountName": name}
+		org := accounts.Directory.Grant(user, "Contoso", accountsv1.ProductRole_PRODUCT_ROLE_ADMIN, true)
+		accounts.Directory.Grant(user, "Fabrikam", accountsv1.ProductRole_PRODUCT_ROLE_ADMIN, true)
+		accounts.Directory.Grant(user, "Northwind", accountsv1.ProductRole_PRODUCT_ROLE_MEMBER, false)
+		return map[string]string{"organizationId": org, "billingAccountId": id, "billingAccountName": name}
 	})
 	if err != nil {
 		slog.Error("accounts fixture failed", "error", err)

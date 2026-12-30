@@ -24,13 +24,16 @@ func TestHostedFlyClientAddress(t *testing.T) {
 	t.Cleanup(engine.Close)
 	validator, token := testAuth(t)
 	auth := "Bearer " + token("alice", "gateway:manage")
-	handler := (&server{engine: engine, validator: validator}).handler()
+	api := &server{engine: engine, validator: validator, directory: grants(), allowUsage: testUsage{}.Allow}
+	engine.SetHostedInference(api.infer, api.canStartInference, nil)
+	handler := api.handler()
 	const proxy = "172.19.1.2:45678"
 	request := func(t *testing.T, method, path, authorization, clientIP, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 		r.RemoteAddr = proxy
 		r.Header.Set("Authorization", authorization)
+		r.Header.Set("Delino-Organization-Id", testOrg)
 		r.Header.Set("Content-Type", "application/json")
 		if clientIP != "" {
 			r.Header.Set("Fly-Client-IP", clientIP)
@@ -59,6 +62,7 @@ func TestHostedFlyClientAddress(t *testing.T) {
 			}
 		}
 	}
+	manage(t, "", "team.create", `{"Name":"Studio","Organization":"`+testOrg+`"}`, "", nil)
 	var directory identity.Directory
 	manage(t, "", "identity.list", `{}`, "", &directory)
 	if len(directory.Workspaces) != 1 {

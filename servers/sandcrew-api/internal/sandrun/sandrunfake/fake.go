@@ -7,11 +7,11 @@ package sandrunfake
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/delinoio/mono/go/uuidv7"
+	accountsrpc "github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	v1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	rpc "github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
@@ -34,7 +35,6 @@ type Call struct{ RPC, User, Org, Dev string }
 
 // Fake is the server state. Its exported methods are safe for concurrent use.
 type Fake struct {
-	rpc.UnimplementedOrganizationServiceHandler
 	rpc.UnimplementedDevSessionServiceHandler
 
 	URL string
@@ -42,6 +42,7 @@ type Fake struct {
 	mu       sync.Mutex
 	changed  chan struct{}
 	calls    []Call
+	ids      map[string]map[string]string
 	members  map[string]map[string]v1.Role // organization to user to role
 	profiles map[string][]*v1.DevSessionProfile
 	devs     map[string]*Guest
@@ -67,11 +68,15 @@ func New(t testing.TB) *Fake {
 }
 
 func Start() (*Fake, func()) {
-	f := &Fake{changed: make(chan struct{}), members: map[string]map[string]v1.Role{}, profiles: map[string][]*v1.DevSessionProfile{},
+	f := &Fake{ids: map[string]map[string]string{}, changed: make(chan struct{}), members: map[string]map[string]v1.Role{}, profiles: map[string][]*v1.DevSessionProfile{},
 		devs: map[string]*Guest{}, hooks: map[string]func(context.Context, Call) error{}, after: map[string]func(Call) error{},
 		autoRun: true, autoPause: true, autoResume: true, maxPage: 2, stdoutChunkSize: 64 << 10, fileChunkSize: 1 << 20}
 	mux := http.NewServeMux()
-	mux.Handle(rpc.NewOrganizationServiceHandler(f))
+	mux.Handle(accountsrpc.NewProductAccessServiceHandler(directory{Fake: f}))
+	mux.HandleFunc("/token", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"`+Token+`","expires_in":3600,"token_type":"Bearer"}`)
+	})
 	mux.Handle(rpc.NewDevSessionServiceHandler(f))
 	s := httptest.NewServer(mux)
 	f.URL = s.URL
@@ -93,10 +98,19 @@ func (f *Fake) SetMember(org, user string, role v1.Role) {
 	f.locked(func() {
 		if f.members[org] == nil {
 			f.members[org] = map[string]v1.Role{}
+			f.ids[org] = map[string]string{}
 		}
 		if role == 0 {
 			delete(f.members[org], user)
+			delete(f.ids[org], user)
 		} else {
+			if f.ids[org][user] == "" {
+				id, err := uuidv7.NewString()
+				if err != nil {
+					panic(err)
+				}
+				f.ids[org][user] = id
+			}
 			f.members[org][user] = role
 		}
 	})
@@ -202,32 +216,6 @@ func page[T any](items []T, size int32, token string, limit int) ([]T, string) {
 	return items, ""
 }
 
-func (f *Fake) GetOrganization(ctx context.Context, r *connect.Request[v1.GetOrganizationRequest]) (*connect.Response[v1.GetOrganizationResponse], error) {
-	c, err := f.begin(ctx, "GetOrganization", r.Header(), r.Msg.OrganizationId, "")
-	if err != nil {
-		return nil, err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return connect.NewResponse(&v1.GetOrganizationResponse{Organization: &v1.Organization{OrganizationId: c.Org, Name: "org", CallerRole: f.members[c.Org][c.User]}}), nil
-}
-func (f *Fake) ListOrganizations(ctx context.Context, r *connect.Request[v1.ListOrganizationsRequest]) (*connect.Response[v1.ListOrganizationsResponse], error) {
-	c, err := f.begin(ctx, "ListOrganizations", r.Header(), "", "")
-	if err != nil {
-		return nil, err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var orgs []*v1.Organization
-	for id, members := range f.members {
-		if role, ok := members[c.User]; ok {
-			orgs = append(orgs, &v1.Organization{OrganizationId: id, Name: "org", CallerRole: role})
-		}
-	}
-	slices.SortFunc(orgs, func(a, b *v1.Organization) int { return strings.Compare(a.OrganizationId, b.OrganizationId) })
-	orgs, next := page(orgs, r.Msg.PageSize, r.Msg.PageToken, f.maxPage)
-	return connect.NewResponse(&v1.ListOrganizationsResponse{Organizations: orgs, NextPageToken: next}), nil
-}
 func (f *Fake) ListDevSessionProfiles(ctx context.Context, r *connect.Request[v1.ListDevSessionProfilesRequest]) (*connect.Response[v1.ListDevSessionProfilesResponse], error) {
 	c, err := f.begin(ctx, "ListDevSessionProfiles", r.Header(), r.Msg.OrganizationId, "")
 	if err != nil {

@@ -109,7 +109,7 @@ func TestLegacyOrganizationCredential(t *testing.T) {
 		t.Fatal(msg)
 	}
 	calls := e.fake.Calls()[before:]
-	if len(calls) != 1 || calls[0].RPC != "GetOrganization" || calls[0].User != carol || e.count("session_creation_intents") != 0 || e.count("sessions") != 0 {
+	if len(calls) != 1 || calls[0].RPC != "CheckProductAccess" || calls[0].User != carol || e.count("session_creation_intents") != 0 || e.count("sessions") != 0 {
 		t.Fatal("a rejected session went beyond the membership check", calls)
 	}
 
@@ -381,24 +381,24 @@ func TestReconcile(t *testing.T) {
 	e.stop()
 	e.fake.SetMember(e.org, carol, 0)
 	// An unavailable answer keeps the data.
-	e.fake.Before("GetOrganization", func(_ context.Context, c sandrunfake.Call) error {
+	e.fake.Before("GetMembershipState", func(_ context.Context, c sandrunfake.Call) error {
 		if c.User == carol {
 			return connect.NewError(connect.CodeUnavailable, errors.New("down"))
 		}
 		return nil
 	})
 	reconciling(e)
-	before := len(e.fake.Calls("GetOrganization"))
+	before := len(e.fake.Calls("GetMembershipState"))
 	e.start()
-	e.eventually("a run", func() bool { return len(e.fake.Calls("GetOrganization")) >= before+6 })
+	e.eventually("a run", func() bool { return len(e.fake.Calls("GetMembershipState")) >= before+6 })
 	users := map[string]bool{}
-	for _, c := range e.fake.Calls("GetOrganization")[before:] {
+	for _, c := range e.fake.Calls("GetMembershipState")[before:] {
 		users[c.User] = true
 	}
 	if !users[alice] || !users[bob] || !users[carol] || e.count("sessions") != 2 {
 		t.Fatal(users)
 	}
-	e.fake.Before("GetOrganization", nil)
+	e.fake.Before("GetMembershipState", nil)
 	e.eventually("the deletion", func() bool {
 		return scalar[int](e, `SELECT (SELECT count(*) FROM sessions WHERE owner_user_id='carol')+(SELECT count(*) FROM session_secrets WHERE owner_user_id='carol')
  +(SELECT count(*) FROM vendor_credentials WHERE owner_user_id='carol')`) == 0
@@ -453,10 +453,10 @@ func TestReconcileUpdater(t *testing.T) {
 	e.seedLegacyCodex()
 	e.stop()
 	reconciling(e)
-	before := len(e.fake.Calls("GetOrganization"))
+	before := len(e.fake.Calls("GetMembershipState"))
 	e.start()
-	e.eventually("two runs", func() bool { return len(e.fake.Calls("GetOrganization")) >= before+2 })
-	for _, c := range e.fake.Calls("GetOrganization")[before:] {
+	e.eventually("two runs", func() bool { return len(e.fake.Calls("GetMembershipState")) >= before+2 })
+	for _, c := range e.fake.Calls("GetMembershipState")[before:] {
 		if c.User != bob || c.Org != e.org {
 			t.Fatal(c)
 		}
@@ -465,6 +465,9 @@ func TestReconcileUpdater(t *testing.T) {
 		t.Fatal("credential")
 	}
 	e.fake.SetMember(e.org, bob, 0)
+	e.quiet("deletion while the organization exists", func() bool { return e.count("vendor_credentials") != 1 })
+	e.fake.SetMember(e.org, alice, 0)
+	e.fake.SetMember(e.org, carol, 0)
 	e.eventually("the deletion", func() bool { return e.count("vendor_credentials") == 0 })
 	if strings.Contains(e.logs.String(), "canary-token") {
 		t.Fatal("content in the logs")

@@ -271,14 +271,14 @@ func (s profileLogTokenSource) Token(context.Context) (string, error) {
 func TestRunnerProfileFailureLogging(t *testing.T) {
 	const private = "dummy-profile-error"
 	for _, tc := range []struct {
-		name         string
-		tokenErr     error
-		organization bool
-		step, code   string
+		name     string
+		tokenErr error
+
+		step, code string
 	}{
 		{name: "machine token", tokenErr: errors.New(private), step: "token", code: "unknown"},
-		{name: "SandRun organizations", step: "list_organizations", code: "permission_denied"},
-		{name: "SandRun profiles", organization: true, step: "list_dev_session_profiles", code: "permission_denied"},
+
+		{name: "SandRun profiles", step: "list_dev_session_profiles", code: "permission_denied"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureRPCLogs(t)
@@ -293,9 +293,7 @@ func TestRunnerProfileFailureLogging(t *testing.T) {
 			defer upstream.Close()
 			c := client(t, &Service{Profiles: NewProfiles(upstream.URL, profileLogTokenSource{err: tc.tokenErr})})
 			msg := &v1.ListRunnerProfilesRequest{PageToken: "dummy-page-content"}
-			if tc.organization {
-				msg.OrganizationId = id(t)
-			}
+			msg.OrganizationId = actor.OrganizationID
 			_, err := c.ListRunnerProfiles(t.Context(), request(msg))
 			var public *connect.Error
 			if !errors.As(err, &public) || public.Code() != connect.CodeUnavailable || public.Message() != "could not list SandRun profiles" {

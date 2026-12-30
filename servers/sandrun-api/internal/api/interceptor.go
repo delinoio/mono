@@ -155,8 +155,8 @@ func (a *authInterceptor) authenticate(ctx context.Context, procedure string, he
 	if p.IsAPIKey() && !authz.APIKeyAcceptedForProcedure(procedure) {
 		return ctx, ErrPermission("a personal API key is accepted only on DevSessionService RPCs")
 	}
-	if a.authn.Service.Directory != nil && directoryProcedure(procedure) {
-		return ctx, ErrPrecondition("manage organizations and memberships in Delino Accounts")
+	if a.authn.Service.Fixture == nil && directoryProcedure(procedure) {
+		return ctx, ErrPrecondition("Delino Accounts manages organizations, memberships and product connections")
 	}
 	if p.Kind == auth.PrincipalDelegated {
 		if !authz.DelegationAcceptedForProcedure(procedure) {
@@ -178,7 +178,7 @@ func (a *authInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 		if err != nil {
 			return nil, err
 		}
-		if a.authn.Service.Directory != nil {
+		if a.authn.Service.Fixture == nil {
 			ctx, err = a.authn.Service.prepareRequest(ctx, req.Any())
 			if err != nil {
 				return nil, err

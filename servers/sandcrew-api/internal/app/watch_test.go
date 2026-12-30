@@ -62,7 +62,7 @@ func TestWatchFreshness(t *testing.T) {
 			one := e.watch(alice, s.SessionId, 0)
 			all := e.watchList(alice, e.org)
 			e.eventually("the viewer", func() bool { return e.count("session_viewers") == 1 })
-			// Events and keepalives go on past the cache lifetime of 150 ms.
+			// Events and keepalives continue across several directory checks.
 			for range 4 {
 				time.Sleep(100 * time.Millisecond)
 				m.emit(says("live"))
@@ -77,22 +77,21 @@ func TestWatchFreshness(t *testing.T) {
 				return one.alive > 2 && all.alive > 3
 			})
 			want := connect.CodeUnavailable
-			var asked sync.Once
-			revoked := make(chan struct{})
+
 			switch mode {
 			case "not_found":
 				want = connect.CodeNotFound
 				e.fake.SetMember(e.org, alice, 0)
 			default:
-				e.fake.Before("GetOrganization", func(ctx context.Context, c sandrunfake.Call) error {
-					asked.Do(func() { close(revoked) })
+				e.fake.Before("CheckProductAccess", func(ctx context.Context, c sandrunfake.Call) error {
+
 					if mode == "timeout" {
 						<-ctx.Done()
 					}
 					return connect.NewError(connect.CodeUnavailable, errors.New("down"))
 				})
-				// Events that come after the expired entry are never sent.
-				<-revoked
+				// Each stream has its own grant deadline. Wait until both have expired.
+				time.Sleep(e.options.Watch.Recheck)
 				m.emit(says("too late"), activity(working))
 			}
 			start := time.Now()

@@ -25,9 +25,17 @@ import (
 func authorized[T any](token string, msg *T) *connect.Request[T] {
 	req := connect.NewRequest(msg)
 	req.Header().Set("Authorization", "Bearer "+token)
+	req.Header().Set("Delino-Organization-Id", testOrg)
 	return req
 }
 
+func hybridGrants() testDirectory {
+	directory := grants()
+	bob := directory["bob"]
+	bob.OrganizationID = testOrg
+	directory["bob"] = bob
+	return directory
+}
 func TestHybridLifecycle(t *testing.T) {
 	ctx := t.Context()
 	database := fixture.NewEmptyURL(t)
@@ -45,7 +53,7 @@ func TestHybridLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(engine.Close)
-		api := server{control: control, engine: engine, validator: validator}
+		api := server{control: control, engine: engine, validator: validator, directory: hybridGrants()}
 		srv := httptest.NewServer(api.handler())
 		t.Cleanup(srv.Close)
 		return srv
@@ -189,7 +197,7 @@ func cloudReplicas(t *testing.T, validator *logtojwt.Validator, bounds limits) (
 			t.Fatal(err)
 		}
 		t.Cleanup(control.pool.Close)
-		api := server{control: control, engine: replicaEngine(t, database), validator: validator}
+		api := server{control: control, engine: replicaEngine(t, database), validator: validator, directory: hybridGrants()}
 		srv := httptest.NewServer(api.handler())
 		t.Cleanup(srv.Close)
 		replicas = append(replicas, srv)
@@ -373,7 +381,7 @@ func TestReceiptCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer control.pool.Close()
-	raised := httptest.NewServer((&server{control: control, engine: replicaEngine(t, database), validator: validator}).handler())
+	raised := httptest.NewServer((&server{control: control, engine: replicaEngine(t, database), validator: validator, directory: hybridGrants()}).handler())
 	defer raised.Close()
 	if err := deliverEvent(ctx, raised, first.Token, first.SigningKey, usage(first, rejected[0], 1)); err != nil {
 		t.Fatal(err)

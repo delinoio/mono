@@ -57,7 +57,7 @@ func (s *server) check(ctx context.Context, subject, organization string) (ident
 
 func (s *server) authenticate(ctx context.Context, header http.Header) (string, error) {
 	subject, err := s.subject(ctx, header)
-	if err != nil || s.directory == nil {
+	if err != nil {
 		return subject, err
 	}
 	member, err := s.selected(ctx, subject, header)
@@ -68,10 +68,6 @@ func (s *server) authenticate(ctx context.Context, header http.Header) (string, 
 }
 
 func (s *server) infer(w http.ResponseWriter, req *http.Request) {
-	if s.directory == nil {
-		s.engine.Infer(w, req)
-		return
-	}
 	s.engine.InferMember(w, req, func(owner identity.DirectoryMember) (bool, error) {
 		current, err := s.check(req.Context(), owner.Subject, owner.Organization)
 		if connect.CodeOf(err) == connect.CodePermissionDenied {

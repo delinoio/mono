@@ -19,7 +19,6 @@ import (
 	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
 	"github.com/delinoio/mono/servers/internal/flyproxy"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
-	"github.com/delinoio/mono/servers/internal/productaccess"
 )
 
 type server struct {
@@ -115,9 +114,6 @@ func (s *server) subject(ctx context.Context, h http.Header) (string, error) {
 		return "", authRejected(ctx, id, connect.CodePermissionDenied, outcomePermissionDenied, "gateway:manage required")
 	}
 	slog.InfoContext(ctx, "auth_accepted", "request_id", id, "subject", user.Subject)
-	if s.directory == nil && len(h.Values(productaccess.OrganizationHeader)) != 0 {
-		return "", accessDenied()
-	}
 	return user.Subject, nil
 }
 
@@ -125,28 +121,23 @@ func (s *server) subject(ctx context.Context, h http.Header) (string, error) {
 // token. CloudService and all other callers of authenticate need a Logto user.
 func (s *server) Execute(ctx context.Context, req *connect.Request[v1.ExecuteRequest]) (*connect.Response[v1.ExecuteResponse], error) {
 	if token := bearer(req.Header()); strings.HasPrefix(token, identity.ServiceTokenPrefix) {
-		if s.directory != nil {
-			owner, err := s.engine.ServiceMember(ctx, token)
-			if err != nil {
-				return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid service token"))
-			}
-			member, err := s.check(ctx, owner.Subject, owner.Organization)
-			if err != nil {
-				return nil, err
-			}
-			if member.Membership != owner.Membership {
-				return nil, accessDenied()
-			}
-			return s.engine.ExecuteMember(ctx, member, token, req)
+
+		owner, err := s.engine.ServiceMember(ctx, token)
+		if err != nil {
+			return nil, authRejected(ctx, uuid.Must(uuid.NewV7()).String(), connect.CodeUnauthenticated, outcomeAuthenticationRequired, "invalid service token")
 		}
-		return s.engine.ExecuteService(ctx, token, req)
+		member, err := s.check(ctx, owner.Subject, owner.Organization)
+		if err != nil {
+			return nil, err
+		}
+		if member.Membership != owner.Membership {
+			return nil, accessDenied()
+		}
+		return s.engine.ExecuteMember(ctx, member, token, req)
 	}
 	subject, err := s.subject(ctx, req.Header())
 	if err != nil {
 		return nil, err
-	}
-	if s.directory == nil {
-		return s.engine.ExecuteAs(ctx, subject, req)
 	}
 	member, err := s.selected(ctx, subject, req.Header())
 	if err != nil {

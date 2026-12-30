@@ -20,17 +20,17 @@ type TokenSource interface {
 }
 
 type Profiles struct {
-	tokens        TokenSource
-	organizations rpc.OrganizationServiceClient
-	sessions      rpc.DevSessionServiceClient
+	tokens TokenSource
+
+	sessions rpc.DevSessionServiceClient
 }
 
 type profileLookupStep string
 
 const (
 	profileToken profileLookupStep = "token"
-	profileOrgs  profileLookupStep = "list_organizations"
-	profileList  profileLookupStep = "list_dev_session_profiles"
+
+	profileList profileLookupStep = "list_dev_session_profiles"
 )
 
 func logProfileLookupFailure(ctx context.Context, step profileLookupStep, err error) {
@@ -43,15 +43,15 @@ func logProfileLookupFailure(ctx context.Context, step profileLookupStep, err er
 
 func NewProfiles(origin string, tokens TokenSource) *Profiles {
 	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &Profiles{tokens: tokens, organizations: rpc.NewOrganizationServiceClient(client, origin), sessions: rpc.NewDevSessionServiceClient(client, origin)}
+	return &Profiles{tokens: tokens, sessions: rpc.NewDevSessionServiceClient(client, origin)}
 }
 
 func (s *Service) ListRunnerProfiles(ctx context.Context, r *connect.Request[v1.ListRunnerProfilesRequest]) (*connect.Response[v1.ListRunnerProfilesResponse], error) {
 	org := r.Msg.OrganizationId
-	if grant := grantFor(ctx); grant.OrganizationID != "" && org != grant.OrganizationID {
+	if grant := grantFor(ctx); org != grant.OrganizationID {
 		return nil, rpcError(connect.CodePermissionDenied, "profile organization mismatch")
 	}
-	if org != "" && !validID(org) {
+	if !validID(org) {
 		return nil, invalid("invalid organization")
 	}
 	unavailable := rpcError(connect.CodeUnavailable, "could not list SandRun profiles")
@@ -65,32 +65,18 @@ func (s *Service) ListRunnerProfiles(ctx context.Context, r *connect.Request[v1.
 		header.Set("Delino-Acting-User", owner(ctx))
 	}
 	out := new(v1.ListRunnerProfilesResponse)
-	if org == "" {
-		req := connect.NewRequest(&sandrun.ListOrganizationsRequest{PageSize: 100, PageToken: r.Msg.PageToken})
-		authorize(req.Header())
-		res, err := s.Profiles.organizations.ListOrganizations(ctx, req)
-		if err != nil {
-			logProfileLookupFailure(ctx, profileOrgs, err)
-			return nil, unavailable
-		}
-		for _, o := range res.Msg.Organizations {
-			out.Organizations = append(out.Organizations, &v1.Organization{OrganizationId: o.OrganizationId, Name: o.Name})
-		}
-		out.NextPageToken = res.Msg.NextPageToken
-	} else {
-		req := connect.NewRequest(&sandrun.ListDevSessionProfilesRequest{OrganizationId: org, PageSize: 100, PageToken: r.Msg.PageToken})
-		authorize(req.Header())
-		res, err := s.Profiles.sessions.ListDevSessionProfiles(ctx, req)
-		if err != nil {
-			logProfileLookupFailure(ctx, profileList, err)
-			return nil, unavailable
-		}
-		for _, p := range res.Msg.Profiles {
-			if p.GuestOs == sandrun.GuestOs_GUEST_OS_LINUX {
-				out.Profiles = append(out.Profiles, &v1.RunnerProfile{RunnerProfileId: p.RunnerProfileId, Name: p.Name})
-			}
-		}
-		out.NextPageToken = res.Msg.NextPageToken
+	req := connect.NewRequest(&sandrun.ListDevSessionProfilesRequest{OrganizationId: org, PageSize: 100, PageToken: r.Msg.PageToken})
+	authorize(req.Header())
+	res, err := s.Profiles.sessions.ListDevSessionProfiles(ctx, req)
+	if err != nil {
+		logProfileLookupFailure(ctx, profileList, err)
+		return nil, unavailable
 	}
+	for _, p := range res.Msg.Profiles {
+		if p.GuestOs == sandrun.GuestOs_GUEST_OS_LINUX {
+			out.Profiles = append(out.Profiles, &v1.RunnerProfile{RunnerProfileId: p.RunnerProfileId, Name: p.Name})
+		}
+	}
+	out.NextPageToken = res.Msg.NextPageToken
 	return connect.NewResponse(out), nil
 }

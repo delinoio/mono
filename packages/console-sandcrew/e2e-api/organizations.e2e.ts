@@ -18,7 +18,7 @@ async function openMembership(browser: Browser) {
 }
 
 describe("organization picker", () => {
-  test("lists the signed-in user's delegated SandRun membership", async ({
+  test("lists the signed-in user's Accounts grant", async ({
     app,
     browser,
     screen,

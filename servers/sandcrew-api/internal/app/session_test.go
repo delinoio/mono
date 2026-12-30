@@ -120,6 +120,7 @@ func TestAgentOptions(t *testing.T) {
 		org := dbtest.ID(t)
 		e.fake.SetMember(org, alice, sandrunv1.Role_ROLE_MEMBER)
 		e.fake.SetMember(org, carol, sandrunv1.Role_ROLE_MEMBER)
+		call(t, e.as(carol).GetAgentOptions, &pb.GetAgentOptionsRequest{OrganizationId: org, Vendor: claude})
 		return org
 	}
 	// The row is an ended session of carol, so that no job changes it.

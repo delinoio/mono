@@ -2,8 +2,10 @@
 
 OwnSand control plane served at <https://ownsand.api.delino.io>.
 
+Configure the [required Accounts and machine settings](../../docs/repository-environment-contract.md#required-hosted-product-settings) in the service development folder first.
+
 ```sh
-DATABASE_URL=... LOGTO_ISSUER=... pnpm --filter @servers/ownsand-api dev
+pnpm --filter @servers/ownsand-api dev
 OWNSAND_TEST_DATABASE_URL=... pnpm exec turbo run test --filter=@servers/ownsand-api
 ```
 

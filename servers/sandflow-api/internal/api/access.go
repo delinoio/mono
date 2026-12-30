@@ -26,18 +26,11 @@ func grantFor(ctx context.Context) productaccess.Grant {
 	return grant
 }
 
-func membership(ctx context.Context) *string {
-	grant := grantFor(ctx)
-	if grant.MembershipID == "" {
-		return nil
-	}
-	return &grant.MembershipID
+func membership(ctx context.Context) string {
+	return grantFor(ctx).MembershipID
 }
 
 func (s *Service) authorize(ctx context.Context, user string, ids []string) (productaccess.Grant, error) {
-	if s.Access == nil && len(ids) == 0 {
-		return productaccess.Grant{}, nil
-	}
 	if s.Access == nil || len(ids) != 1 || !validID(ids[0]) {
 		return productaccess.Grant{}, rpcError(connect.CodePermissionDenied, "current organization required")
 	}

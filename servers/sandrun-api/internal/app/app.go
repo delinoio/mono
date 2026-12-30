@@ -39,7 +39,6 @@ import (
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/internal/requesttrace"
-	"github.com/delinoio/mono/servers/internal/usage"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/jobs"
@@ -54,7 +53,7 @@ type Extension func(r *Registry) error
 
 // Options configures the control plane.
 type Options struct {
-	Billing          *usage.Client
+	Billing          api.Billing
 	Directory        api.Directory
 	SandCrewClientID string
 	DB               *db.DB
@@ -173,14 +172,17 @@ func (r *Registry) OnOrganizationDeletion(h api.OrganizationDeletionHook) {
 // registerCore mounts the services of the core layer and its daily job.
 func registerCore(r *Registry) error {
 	s := r.Service
-	if s.Billing != nil {
-		r.AddLeaseComponent(lease.ComponentFunc{ComponentName: "usage", RunFunc: func(ctx context.Context) error { return s.Billing.Run(ctx, s.DB.Pool) }})
-	}
+	r.AddLeaseComponent(lease.ComponentFunc{ComponentName: "usage", RunFunc: func(ctx context.Context) error { return s.Billing.Run(ctx, s.DB.Pool) }})
 	if s.Directory != nil {
 		r.AddLeaseComponent(lease.ComponentFunc{ComponentName: "directory", RunFunc: s.DirectoryWorker})
 	}
-	r.Handle(sandrunv1connect.NewOrganizationServiceHandler(api.OrganizationHandler{Service: s}, r.HandlerOptions()...))
-	r.Handle(sandrunv1connect.NewMemberServiceHandler(api.MemberHandler{Service: s}, r.HandlerOptions()...))
+	var organizations sandrunv1connect.OrganizationServiceHandler = api.OrganizationHandler{Service: s}
+	var members sandrunv1connect.MemberServiceHandler = sandrunv1connect.UnimplementedMemberServiceHandler{}
+	if s.Fixture != nil {
+		organizations, members = s.Fixture.Organizations, s.Fixture.Members
+	}
+	r.Handle(sandrunv1connect.NewOrganizationServiceHandler(organizations, r.HandlerOptions()...))
+	r.Handle(sandrunv1connect.NewMemberServiceHandler(members, r.HandlerOptions()...))
 	r.Handle(sandrunv1connect.NewApiKeyServiceHandler(api.APIKeyHandler{Service: s}, r.HandlerOptions()...))
 	r.Handle(sandrunv1connect.NewAuditServiceHandler(api.AuditHandler{Service: s}, r.HandlerOptions()...))
 	r.AddDailyJob(jobs.AuditRetention(s.DB))
@@ -189,6 +191,22 @@ func registerCore(r *Registry) error {
 
 // New wires the control plane.
 func New(opts Options) (*App, error) {
+	if opts.Directory == nil || opts.Billing == nil || opts.SandCrewClientID == "" {
+		return nil, fmt.Errorf("app: Accounts directory, billing and SandCrew client ID are required")
+	}
+	return build(opts, nil)
+}
+
+// NewFixture wires in-process database tests, including projection writers
+// used to exercise migration, locking and cleanup of historical rows.
+func NewFixture(opts Options) (*App, error) {
+	if opts.Directory != nil {
+		return build(opts, nil)
+	}
+	return build(opts, api.InstallProjectionFixture)
+}
+
+func build(opts Options, setup func(*api.Service)) (*App, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
@@ -211,6 +229,9 @@ func New(opts Options) (*App, error) {
 		Limits:       limits,
 		DisplayNames: opts.DisplayNames,
 		Metrics:      opts.Metrics,
+	}
+	if setup != nil {
+		setup(svc)
 	}
 	supervisor := &lease.Supervisor{Logger: opts.Logger}
 	l := &lease.Lease{

@@ -24,6 +24,7 @@ import (
 	"github.com/delinoio/mono/go/ownsand/validate"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
@@ -81,6 +82,7 @@ func DefaultLimits(now func() time.Time) Limits {
 
 // Service holds the dependencies of every handler.
 type Service struct {
+	Fixture         *ProjectionFixture
 	Directory       Directory
 	SandRunClientID string
 	DB              *db.DB
@@ -624,9 +626,17 @@ func (s *Service) authorizeOrganization(ctx context.Context, q db.Querier, orgID
 		return p, 0, err
 	}
 	setRPCOrganization(ctx, orgID)
-	if s.Directory != nil {
-		return s.authorizeShared(ctx, q, p, orgID, action, membership)
+	if s.Fixture != nil {
+		return s.Fixture.authorize(ctx, q, p, orgID, action, membership)
 	}
+	if s.Directory == nil {
+		return p, 0, errUnavailable("organization directory unavailable")
+	}
+	return s.authorizeShared(ctx, q, p, orgID, action, membership)
+}
+
+func (s *Service) authorizeProjection(ctx context.Context, q db.Querier, p auth.Principal, orgID string, action authz.Action, membership *auth.MembershipSnapshot) (auth.Principal, ownsandv1.Role, error) {
+	var err error
 	switch p.Kind {
 	case ownsandv1.PrincipalKind_PRINCIPAL_KIND_USER:
 		var role int16
@@ -758,4 +768,16 @@ func tsPtr(t *time.Time) *timestamppb.Timestamp {
 
 func principalProto(kind int16, id string) *ownsandv1.Principal {
 	return &ownsandv1.Principal{Kind: ownsandv1.PrincipalKind(kind), Id: id}
+}
+
+// ProjectionFixture installs historical writers for transaction and migration
+// tests. No configuration value or missing client can install these handlers.
+type ProjectionFixture struct {
+	Organizations ownsandv1connect.OrganizationServiceHandler
+	Members       ownsandv1connect.MemberServiceHandler
+	authorize     func(context.Context, db.Querier, auth.Principal, string, authz.Action, *auth.MembershipSnapshot) (auth.Principal, ownsandv1.Role, error)
+}
+
+func InstallProjectionFixture(s *Service) {
+	s.Fixture = &ProjectionFixture{Organizations: FixtureOrganizations{OrganizationHandler{Service: s}}, Members: MemberHandler{Service: s}, authorize: s.authorizeProjection}
 }
