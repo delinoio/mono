@@ -10,6 +10,8 @@ Use React, TypeScript, Rsbuild, Connect Query, Delino UI, Delino Auth and Delino
 
 Cloudflare Pages lets browsers cache the content-hashed JavaScript and CSS bundles under `/static/js/` and `/static/css/` for one year without revalidation. Keep HTML, the app manifest and the push worker at revalidatable URLs so browsers can discover updates.
 
+Keep a failed Console language selection available after the compact account drawer closes, so reopening the drawer shows which language could not load.
+
 ## Users and Operators
 
 Opening `/invite/{id}` requires explicit acceptance when `id` is a UUID v7. A malformed invitation ID shows the access-denied page and does not offer acceptance.
