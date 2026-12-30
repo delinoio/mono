@@ -1489,6 +1489,25 @@ test("restores pending invitations after a failed directory refresh and retry", 
   expect(screen.getByRole("region", { name: earlier.email })).toBeTruthy();
 });
 
+test("focuses the Members heading after retrying a failed roster refresh", async () => {
+  let failRefresh = true;
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => {
+      if (failRefresh) throw new ConnectError("offline", Code.Unavailable);
+      return { members: [owner] };
+    },
+  });
+
+  const retry = await screen.findByRole("button", { name: messages.retry });
+  failRefresh = false;
+  fireEvent.click(retry);
+
+  const heading = await screen.findByRole("heading", {
+    name: messages.members,
+  });
+  await waitFor(() => expect(document.activeElement).toBe(heading));
+});
+
 function invitationFixture(
   issue: (email: string) => string = () => "first-invitation",
   revoked: string[] = [],

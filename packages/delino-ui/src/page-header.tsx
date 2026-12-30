@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 function joinClassName(base: string, className: string | undefined): string {
   return className ? `${base} ${className}` : base;
@@ -12,6 +12,7 @@ export interface PageHeaderProps {
   meta?: ReactNode;
   action?: ReactNode;
   headingTabIndex?: number;
+  headingRef?: Ref<HTMLHeadingElement>;
   className?: string;
 }
 
@@ -27,6 +28,7 @@ export function PageHeader({
   meta,
   action,
   headingTabIndex = -1,
+  headingRef,
   className,
 }: PageHeaderProps) {
   return (
@@ -35,7 +37,11 @@ export function PageHeader({
         {breadcrumb ? (
           <div className="dui-page-breadcrumb">{breadcrumb}</div>
         ) : null}
-        <h1 tabIndex={headingTabIndex} className="dui-page-title">
+        <h1
+          ref={headingRef}
+          tabIndex={headingTabIndex}
+          className="dui-page-title"
+        >
           {title}
         </h1>
         {description ? (
