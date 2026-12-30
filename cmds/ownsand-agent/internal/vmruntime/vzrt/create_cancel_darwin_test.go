@@ -115,7 +115,7 @@ func TestVirtualizationCreateCancelsDiskPreparation(t *testing.T) {
 			}
 			ops.growFile = func(path string, size int64) error {
 				grows++
-				err := growFile(path, size)
+				err := vmruntime.GrowDiskImage(path, size)
 				if tc.cancelAt == grow {
 					cancel()
 				}

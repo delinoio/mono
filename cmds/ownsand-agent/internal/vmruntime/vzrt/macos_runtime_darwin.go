@@ -177,12 +177,9 @@ func (r *Runtime) coldBootMacOS(ctx context.Context, v *vm, spec vmruntime.Spec)
 	return r.waitGuest(ctx, v)
 }
 
-// restoreMacOS restores the saved state of a macOS snapshot with the
-// snapshot's machine identifier, which no other VM may use at that time.
-func (r *Runtime) restoreMacOS(ctx context.Context, v *vm, spec vmruntime.Spec) error {
-	return r.restoreMacOSWithWaitReady(ctx, v, spec, r.waitGuest)
-}
-
+// restoreMacOSWithWaitReady restores the saved state of a macOS snapshot with
+// the snapshot's machine identifier, which no other VM may use at that time,
+// and waits for the guest helper with waitReady.
 func (r *Runtime) restoreMacOSWithWaitReady(ctx context.Context, v *vm, spec vmruntime.Spec, waitReady func(context.Context, *vm) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
