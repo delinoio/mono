@@ -257,7 +257,7 @@ func TestExecGroupCancelKillsTheCommandBeforeItsDescendants(t *testing.T) {
 			t.Error(err)
 		}
 		// Deliver the other signals only after the shell had the time to end.
-		for end := time.Now().Add(5 * time.Second); !execChildExited(cmd.Process.Pid); time.Sleep(time.Millisecond) {
+		for end := time.Now().Add(5 * time.Second); !execChildExited(cmd.Process.Pid, group.processStartTime); time.Sleep(time.Millisecond) {
 			if time.Now().After(end) {
 				t.Error("the shell did not exit")
 				break
