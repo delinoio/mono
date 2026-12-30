@@ -716,6 +716,7 @@ export function OperationDialog({
               initial={view.initial}
               pending={pending}
               statusFeedback={statusFeedback}
+              onTargetChange={() => setNotice("")}
               onCancel={() => dialog.current?.close()}
               onSubmitParams={(params) => void perform("policy.set", params)}
             />
