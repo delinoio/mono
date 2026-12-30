@@ -121,7 +121,7 @@ describe("runner profile duration fields", () => {
     const row = screen
       .getByRole("listitem")
       .filter({ hasText: "german-comma ·" });
-    await row.getByRole("button", "Bearbeiten").tap();
+    await row.getByRole("button", "german-comma bearbeiten").tap();
     const edit = screen.getByRole("dialog", "german-comma bearbeiten");
     await expect(edit.getByLabel("Maximale Lebensdauer (Stunden)")).toHaveValue(
       "1,5",
