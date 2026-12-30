@@ -20,6 +20,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
 )
 
@@ -223,11 +224,13 @@ func lockAndCheckAccountNotDeleting(ctx context.Context, tx pgx.Tx, userID strin
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('account_delete:' || $1, 0))`, userID); err != nil {
 		return false, err
 	}
+	return accountDeletionRecorded(ctx, tx, userID)
+}
+
+func accountDeletionRecorded(ctx context.Context, tx pgx.Tx, userID string) (bool, error) {
 	var deleting bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = $1)`, userID).Scan(&deleting); err != nil {
-		return false, err
-	}
-	return deleting, nil
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = $1)`, userID).Scan(&deleting)
+	return deleting, err
 }
 
 func (h *AccountHandler) hydrateProfile(ctx context.Context, userID string, dirUser directory.User) (displayName, username, avatarURL string, createTime, updateTime time.Time, err error) {
@@ -614,17 +617,13 @@ func (h *AccountHandler) GetAccountDeletionStatus(ctx context.Context, _ *connec
 		}
 	}
 
-	teamOwner, err := ownsTeam(ctx, tx, userID)
+	orgBlockers, err := billing.ReadAccountOrganizationBlockers(ctx, tx, userID)
 	if err != nil {
-		return nil, h.internal(ctx, "get_deletion_status.teams", err)
-	}
-	linked, err := personalBillingLinked(ctx, tx, userID)
-	if err != nil {
-		return nil, h.internal(ctx, "get_deletion_status.personal_billing", err)
+		return nil, h.internal(ctx, "get_deletion_status.organizations", err)
 	}
 	return connect.NewResponse(&accountsv1.GetAccountDeletionStatusResponse{
-		CanDelete:               len(blockers) == 0 && !teamOwner && !linked,
-		PersonalBillingLinked:   linked,
+		CanDelete:               len(blockers) == 0 && !orgBlockers.OwnsTeam && !orgBlockers.PersonalBillingLinked,
+		PersonalBillingLinked:   orgBlockers.PersonalBillingLinked,
 		BlockingBillingAccounts: blockers,
 		LatestExport:            latest,
 	}), nil
@@ -661,8 +660,18 @@ func (h *AccountHandler) DeleteAccount(ctx context.Context, _ *connect.Request[a
 		return connect.NewResponse(&accountsv1.DeleteAccountResponse{}), nil
 	}
 
-	if err := removeAccountOrganizations(ctx, tx, userID, h.timestamp()); err != nil {
-		return nil, h.internal(ctx, "delete_account.organizations", err)
+	if err := billing.LockAccountOrganizations(ctx, tx, userID); err != nil {
+		return nil, h.internal(ctx, "delete_account.lock_organizations", err)
+	}
+	orgBlockers, err := billing.ReadAccountOrganizationBlockers(ctx, tx, userID)
+	if err != nil {
+		return nil, h.internal(ctx, "delete_account.organization_blockers", err)
+	}
+	if orgBlockers.OwnsTeam {
+		return nil, failedPrecondition("transfer or delete owned teams before deleting the account")
+	}
+	if orgBlockers.PersonalBillingLinked {
+		return nil, failedPrecondition("unlink product billing first")
 	}
 
 	// Lock all live billing accounts the caller belongs to in deterministic ID
@@ -744,15 +753,13 @@ func (h *AccountHandler) DeleteAccount(ctx context.Context, _ *connect.Request[a
 		return nil, h.internal(ctx, "delete_account.commit_persist", err)
 	}
 
-	// Delete the Logto identity outside the database transaction. Logto treats
-	// 404 as deleted, making retries and worker reconciliation idempotent.
-	if deleter, ok := h.directory.(directory.UserDeleter); ok {
-		if err := deleter.DeleteUser(ctx, userID); err != nil {
-			h.logger.WarnContext(ctx, "account_logto_delete_failed",
-				slog.String("user_id", userID),
-				slog.Any("error", err))
-			return nil, unavailable("could not delete your Delino identity right now; try again in a moment")
-		}
+	// Delete the Logto identity outside the database transaction. The directory
+	// treats confirmed absence as success so retries and reconciliation are idempotent.
+	if err := directory.DeleteUser(ctx, h.directory, userID); err != nil {
+		h.logger.WarnContext(ctx, "account_logto_delete_failed",
+			slog.String("user_id", userID),
+			slog.Any("error", err))
+		return nil, unavailable("could not delete your Delino identity right now; try again in a moment")
 	}
 
 	// Complete local cleanup under a bounded non-cancellable context so a

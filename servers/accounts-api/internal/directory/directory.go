@@ -10,6 +10,7 @@
 package directory
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/delinoio/mono/servers/internal/weborigin"
 )
@@ -57,6 +59,16 @@ type Directory interface {
 // interface so test stubs that only read profiles stay compatible.
 type UserDeleter interface {
 	DeleteUser(ctx context.Context, userID string) error
+}
+
+// DeleteUser asks the directory to confirm deletion. A directory that only
+// reads profiles cannot confirm that a user has been deleted.
+func DeleteUser(ctx context.Context, dir Directory, userID string) error {
+	deleter, ok := dir.(UserDeleter)
+	if !ok {
+		return errors.New("logto user deletion is unavailable")
+	}
+	return deleter.DeleteUser(ctx, userID)
 }
 
 // LogtoConfig configures the Management API client.
@@ -357,6 +369,41 @@ type userResponse struct {
 	CreatedAt    *int64  `json:"createdAt"`
 }
 
+// logtoUserNotFound confirms that Logto reported a missing user. A proxy can
+// also return HTTP 404, so the status alone cannot confirm absence.
+func logtoUserNotFound(r io.Reader) bool {
+	var body json.RawMessage
+	if err := decodeSingleJSON(r, &body); err != nil || !utf8.Valid(body) {
+		return false
+	}
+	// Inspect each member of the validated JSON object so a second code
+	// cannot overwrite the first one.
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
+		return false
+	}
+	var found bool
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return false
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return false
+		}
+		if key != "code" {
+			continue
+		}
+		var code string
+		if found || json.Unmarshal(value, &code) != nil || code != "entity.not_found" {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
 // User implements Directory. It evicts rejected tokens and retries once.
 func (l *Logto) User(ctx context.Context, userID string) (User, error) {
 	if userID == "" {
@@ -390,11 +437,10 @@ func (l *Logto) getUser(ctx context.Context, token, userID string) (User, int, e
 		return User{}, 0, fmt.Errorf("logto user request: %w", err)
 	}
 	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotFound:
-		return User{}, resp.StatusCode, ErrUserNotFound
-	default:
+	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound && logtoUserNotFound(resp.Body) {
+			return User{}, resp.StatusCode, ErrUserNotFound
+		}
 		return User{}, resp.StatusCode, fmt.Errorf("logto user status %d", resp.StatusCode)
 	}
 	var body *userResponse
@@ -421,8 +467,8 @@ func (l *Logto) getUser(ctx context.Context, token, userID string) (User, int, e
 	return user, resp.StatusCode, nil
 }
 
-// DeleteUser implements UserDeleter. A 404 counts as deleted so retries after
-// a local rollback complete idempotently.
+// DeleteUser implements UserDeleter. Confirmed absence counts as deleted so
+// retries after a local rollback complete idempotently.
 func (l *Logto) DeleteUser(ctx context.Context, userID string) error {
 	if userID == "" {
 		return nil
@@ -454,13 +500,17 @@ func (l *Logto) deleteUser(ctx context.Context, token, userID string) (int, erro
 		return 0, fmt.Errorf("logto delete user request: %w", err)
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
-	switch resp.StatusCode {
-	case http.StatusOK, http.StatusNoContent, http.StatusNotFound:
-		return resp.StatusCode, nil
-	default:
-		return resp.StatusCode, fmt.Errorf("logto delete user status %d", resp.StatusCode)
+	if resp.StatusCode == http.StatusNotFound {
+		if logtoUserNotFound(resp.Body) {
+			return resp.StatusCode, nil
+		}
+	} else {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
+		if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+			return resp.StatusCode, nil
+		}
 	}
+	return resp.StatusCode, fmt.Errorf("logto delete user status %d", resp.StatusCode)
 }
 
 // Fake is an in-memory Directory for tests.
