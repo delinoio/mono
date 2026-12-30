@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
-import { Code, ConnectError } from "@connectrpc/connect";
 import {
   OrganizationKind,
   OrganizationRole,
@@ -14,16 +13,7 @@ import {
   DelinoProduct,
 } from "delino-ui/app-shell";
 import { Badge, BadgeVariant } from "delino-ui/badge";
-import { Banner, BannerVariant } from "delino-ui/banner";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
-import {
-  Dialog,
-  DialogActions,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "delino-ui/dialog";
 import {
   Drawer,
   DrawerClose,
@@ -40,7 +30,6 @@ import {
   MenuTrigger,
 } from "delino-ui/menu";
 import { Select, SelectOption } from "delino-ui/select";
-import { TextField } from "delino-ui/text-field";
 import { useEffect, useRef, useState } from "react";
 import {
   access,
@@ -50,6 +39,11 @@ import {
 } from "./catalog.ts";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import { followConsoleLink, navigateConsole } from "./navigation.ts";
+
+export {
+  CreateOrganizationDialog,
+  type CreateOrganizationDialogProps,
+} from "./CreateOrganizationDialog.tsx";
 
 export const ACCOUNTS_ORIGIN = "https://accounts.delino.io";
 export const ACCOUNTS_BILLING_URL = `${ACCOUNTS_ORIGIN}/billing`;
@@ -83,19 +77,6 @@ export function userInitials(userId: string): string {
   if (cleaned.length >= 2) return cleaned.slice(0, 2).toUpperCase();
   if (cleaned.length === 1) return cleaned.toUpperCase();
   return "?";
-}
-
-function slugify(value: string): string {
-  return (
-    value
-      .toLowerCase()
-      .trim()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+/, "")
-      .slice(0, 63)
-      // Strip after truncating, which can expose a separator at the end.
-      .replace(/-+$/, "")
-  );
 }
 
 export function ChevronDownIcon() {
@@ -1087,155 +1068,5 @@ export function ConsoleSidebar({
         ))}
       </AppSidebarGroup>
     </AppSidebar>
-  );
-}
-
-export interface CreateOrganizationDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  pending: boolean;
-  /** The failure of the last creation request. */
-  error: Error | null;
-  onSubmit: (values: { name: string; slug: string }) => void;
-}
-
-export function CreateOrganizationDialog({
-  open,
-  onOpenChange,
-  pending,
-  error,
-  onSubmit,
-}: CreateOrganizationDialogProps) {
-  const { t } = useI18n();
-  const formRef = useRef<HTMLFormElement>(null);
-  const errorBannerRef = useRef<HTMLElement>(null);
-  const [name, setName] = useState("");
-  const [nameBlank, setNameBlank] = useState(false);
-  const [slug, setSlug] = useState("");
-  const [slugTouched, setSlugTouched] = useState(false);
-  const [submittedSlug, setSubmittedSlug] = useState("");
-  const slugTaken =
-    error !== null && ConnectError.from(error).code === Code.AlreadyExists;
-  // The Accounts API keeps this prefix for personal organizations. A team name
-  // such as "Personal Team" fills the URL with it.
-  const slugReserved = slug.trim().startsWith("personal-");
-
-  useEffect(() => {
-    if (!error) return;
-    if (slugTaken) {
-      const field = formRef.current?.elements.namedItem("slug");
-      if (field instanceof HTMLInputElement) field.focus();
-      return;
-    }
-    errorBannerRef.current?.focus();
-  }, [error, slugTaken]);
-
-  function handleOpenChange(next: boolean) {
-    if (!next) {
-      setName("");
-      setNameBlank(false);
-      setSlug("");
-      setSlugTouched(false);
-    }
-    onOpenChange(next);
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent>
-        <DialogTitle>{t("create")}</DialogTitle>
-        <DialogDescription>{t("createDescription")}</DialogDescription>
-        {error && !slugTaken ? (
-          <Banner
-            variant={BannerVariant.Danger}
-            role="alert"
-            tabIndex={-1}
-            ref={errorBannerRef}
-            className="console-dialog-banner"
-          >
-            {t("failed")}
-          </Banner>
-        ) : null}
-        <form
-          ref={formRef}
-          className="console-dialog-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (slugReserved) {
-              const field = event.currentTarget.elements.namedItem("slug");
-              (field as HTMLInputElement).focus();
-              return;
-            }
-            const trimmedName = name.trim();
-            if (!trimmedName) {
-              setNameBlank(true);
-              const field = event.currentTarget.elements.namedItem("name");
-              (field as HTMLInputElement).focus();
-              return;
-            }
-            setNameBlank(false);
-            setSubmittedSlug(slug.trim());
-            onSubmit({ name: trimmedName, slug: slug.trim() });
-          }}
-        >
-          <TextField
-            label={t("name")}
-            name="name"
-            required
-            autoFocus
-            placeholder={t("namePlaceholder")}
-            error={nameBlank ? t("nameBlank") : undefined}
-            value={name}
-            disabled={pending}
-            onChange={(event) => {
-              const nextName = event.currentTarget.value;
-              setName(nextName);
-              if (nextName.trim()) setNameBlank(false);
-              if (!slugTouched) setSlug(slugify(nextName));
-            }}
-          />
-          <TextField
-            label={t("slug")}
-            name="slug"
-            required
-            minLength={3}
-            maxLength={63}
-            pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]"
-            placeholder={t("slugPlaceholder")}
-            description={t("slugDescription", {
-              path: organizationPath(slug || t("slugPlaceholder")),
-            })}
-            error={
-              slugReserved ? (
-                t("slugReserved")
-              ) : slugTaken && slug.trim() === submittedSlug ? (
-                <span role="alert">
-                  {t("slugTaken", { slug: submittedSlug })}
-                </span>
-              ) : undefined
-            }
-            value={slug}
-            disabled={pending}
-            onChange={(event) => {
-              setSlugTouched(true);
-              setSlug(event.currentTarget.value);
-            }}
-          />
-          <DialogActions>
-            <DialogClose variant={ButtonVariant.Secondary} disabled={pending}>
-              {t("cancel")}
-            </DialogClose>
-            <Button
-              type="submit"
-              disabled={pending}
-              data-pending={pending ? "" : undefined}
-              pendingAnnouncement={t("loading")}
-            >
-              {t("create")}
-            </Button>
-          </DialogActions>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }
