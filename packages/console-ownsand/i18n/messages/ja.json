@@ -498,6 +498,7 @@
   "agentPolicy.title": "エージェントのバージョンポリシー",
   "agentPolicy.description": "この組織のデバイスにインストールするエージェントのバージョンを指定します。",
   "agentPolicy.loading": "エージェントのバージョンポリシーを読み込み中",
+  "agentPolicy.unavailable": "エージェントのバージョンポリシーの詳細を取得できません。",
   "agentPolicy.mode": "更新モード",
   "agentPolicy.pinnedVersion": "固定バージョン",
   "agentPolicy.lastChanged": "最終変更: {time}",

@@ -28,7 +28,6 @@ import {
 import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
 import {
-  type FormEvent,
   type RefObject,
   useEffect,
   useMemo,
@@ -378,15 +377,6 @@ function AgentPolicy({
     pending,
     signInError,
   } = form;
-  const current = policy.data?.policy;
-  // A read-only form has no edit to show, also in the render that precedes
-  // the discard in `useAgentPolicyForm`.
-  const draft = editable ? form.draft : {};
-  const mode =
-    draft.mode ?? (current?.mode || AgentVersionPolicyMode.FOLLOW_DEFAULT);
-  const version = draft.version ?? current?.pinnedVersion ?? "";
-  const pinnedVersion = version.trim();
-  const isPin = mode === AgentVersionPolicyMode.PIN;
   const narrowModes = useMediaQuery(NARROW_MODES_QUERY);
 
   // A save with a blank pinned version moves the focus to the invalid field,
@@ -401,71 +391,92 @@ function AgentPolicy({
       ?.focus();
   }, [focusInvalidField, focusRequest]);
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    void form.save(mode, pinnedVersion);
-  };
-
   return (
     <section className="section" aria-labelledby="policy-title">
       <h2 id="policy-title">{t("agentPolicy.title")}</h2>
       <p className="muted">{t("agentPolicy.description")}</p>
       {signInError ? <ErrorNotice error={signInError} /> : null}
       <QueryBoundary query={policy} loading={t("agentPolicy.loading")}>
-        {() => (
-          <form className="form" onSubmit={submit} ref={formElement}>
-            <SegmentedControl
-              className="mode-control"
-              orientation={narrowModes ? "vertical" : "horizontal"}
-              aria-label={t("agentPolicy.mode")}
-              value={String(mode)}
-              onValueChange={(value) => {
-                const selectedMode = MODES.find(
-                  (candidate) => String(candidate) === value,
-                );
-                if (selectedMode !== undefined) {
-                  editDraft({ mode: selectedMode });
-                }
-              }}
-              disabled={!editable || pending}
-            >
-              {MODES.map((m) => (
-                <SegmentedControlItem key={m} value={String(m)}>
-                  {enumText(i18n, labels.policyMode, m)}
-                </SegmentedControlItem>
-              ))}
-            </SegmentedControl>
-            {isPin ? (
-              <TextField
-                label={t("agentPolicy.pinnedVersion")}
-                value={version}
-                onValueChange={(version) => editDraft({ version })}
-                error={
-                  missingVersion && pinnedVersion === ""
-                    ? t("agentPolicy.versionRequired", { example: "1.4.2" })
-                    : undefined
-                }
-                disabled={!editable || pending}
-              />
-            ) : null}
-            {current?.updateTime ? (
-              <p className="muted">
-                {t("agentPolicy.lastChanged", {
-                  time: formatTime(current.updateTime, lang),
-                })}
+        {({ policy: current }) => {
+          if (!current) {
+            return (
+              <p className="muted" role="status">
+                {t("agentPolicy.unavailable")}
               </p>
-            ) : null}
-            {editable ? (
-              <div className="actions">
-                <Button type="submit" disabled={pending}>
-                  {t("agentPolicy.save")}
-                </Button>
-              </div>
-            ) : (
-              <p className="muted">{t("agentPolicy.adminsOnly")}</p>
-            )}
-          </form>
-        )}
+            );
+          }
+
+          // Ignore unsaved edits in the render before a role change clears them.
+          const draft = editable ? form.draft : {};
+          const mode =
+            draft.mode ??
+            (current.mode || AgentVersionPolicyMode.FOLLOW_DEFAULT);
+          const version = draft.version ?? current.pinnedVersion;
+          const pinnedVersion = version.trim();
+          const isPin = mode === AgentVersionPolicyMode.PIN;
+
+          return (
+            <form
+              className="form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void form.save(mode, pinnedVersion);
+              }}
+              ref={formElement}
+            >
+              <SegmentedControl
+                className="mode-control"
+                orientation={narrowModes ? "vertical" : "horizontal"}
+                aria-label={t("agentPolicy.mode")}
+                value={String(mode)}
+                onValueChange={(value) => {
+                  const selectedMode = MODES.find(
+                    (candidate) => String(candidate) === value,
+                  );
+                  if (selectedMode !== undefined) {
+                    editDraft({ mode: selectedMode });
+                  }
+                }}
+                disabled={!editable || pending}
+              >
+                {MODES.map((m) => (
+                  <SegmentedControlItem key={m} value={String(m)}>
+                    {enumText(i18n, labels.policyMode, m)}
+                  </SegmentedControlItem>
+                ))}
+              </SegmentedControl>
+              {isPin ? (
+                <TextField
+                  label={t("agentPolicy.pinnedVersion")}
+                  value={version}
+                  onValueChange={(version) => editDraft({ version })}
+                  error={
+                    missingVersion && pinnedVersion === ""
+                      ? t("agentPolicy.versionRequired", { example: "1.4.2" })
+                      : undefined
+                  }
+                  disabled={!editable || pending}
+                />
+              ) : null}
+              {current.updateTime ? (
+                <p className="muted">
+                  {t("agentPolicy.lastChanged", {
+                    time: formatTime(current.updateTime, lang),
+                  })}
+                </p>
+              ) : null}
+              {editable ? (
+                <div className="actions">
+                  <Button type="submit" disabled={pending}>
+                    {t("agentPolicy.save")}
+                  </Button>
+                </div>
+              ) : (
+                <p className="muted">{t("agentPolicy.adminsOnly")}</p>
+              )}
+            </form>
+          );
+        }}
       </QueryBoundary>
     </section>
   );
