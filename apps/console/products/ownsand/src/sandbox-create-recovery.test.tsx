@@ -50,7 +50,7 @@ type Reply = (error?: Error) => void;
  * and holds each reply until the test ends it with `replies[n]`. Passing an
  * error loses the reply.
  */
-function holdCreateReplies() {
+function holdCreateReplies(rejections: ReadonlyMap<number, Error> = new Map()) {
   const { transport: base, seen } = holdingTransport([]);
   const requests: CreateSandboxRequest[] = [];
   const sandboxIds: string[] = [];
@@ -60,6 +60,8 @@ function holdCreateReplies() {
     async unary(method, ...args) {
       if (method.name !== "CreateSandbox") return base.unary(method, ...args);
       requests.push(args[3] as CreateSandboxRequest);
+      const rejection = rejections.get(requests.length - 1);
+      if (rejection) throw rejection;
       const handled = base.unary(method, ...args);
       await handled.then(
         ({ message }) => {
@@ -315,6 +317,41 @@ describe("create sandbox recovery after dismissal", () => {
       api.requests[0],
     ]);
     expect(await api.reserved("twice")).toHaveLength(1);
+  });
+
+  test("does not show a newer draft rejection while reviewing an earlier request", async () => {
+    const api = holdCreateReplies(
+      new Map([
+        [
+          1,
+          new ConnectError(
+            "Wrong configuration for draft two",
+            Code.InvalidArgument,
+          ),
+        ],
+      ]),
+    );
+    renderConsole(SANDBOXES, { transport: api.transport });
+    await submitAndDismiss("first");
+    await end(api.replies[0], lost());
+
+    const dialog = await openForm();
+    await typeLabels(dialog, "team=second");
+    await click(dialog, "Create");
+    await settle();
+
+    expect(dialog.getByRole("alert").textContent).toContain(
+      "Wrong configuration for draft two",
+    );
+    await click(dialog, "Review earlier request");
+
+    expect(dialog.getByLabelText<HTMLTextAreaElement>("Labels").value).toBe(
+      "team=first",
+    );
+    expect(dialog.queryByText("Wrong configuration for draft two")).toBeNull();
+    expect(dialog.getByRole("alert").textContent).toMatch(
+      /sandbox may have been created/i,
+    );
   });
 
   for (const clock of ["wall", "monotonic"] as const) {
