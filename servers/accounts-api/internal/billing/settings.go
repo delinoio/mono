@@ -82,6 +82,8 @@ func MonthToDate(ctx context.Context, q db.Querier, accountID string, now time.T
 	return monthToDateExcept(ctx, q, accountID, now, "")
 }
 
+var errMissingCapTime = errors.New("automatic top-up reservation has no cap time")
+
 // monthToDateSQL returns one row even when no top-ups qualify.
 // A missing cap time makes the reservation month unknown. Return NULL so
 // both callers fail the read instead of authorizing an extra charge.
@@ -96,10 +98,16 @@ const monthToDateSQL = `SELECT CASE WHEN COUNT(*) = COUNT(cap_time)
 // itself. An empty exceptID excludes nothing.
 func monthToDateExcept(ctx context.Context, q db.Querier, accountID string, now time.Time, exceptID string) (int64, error) {
 	start := MonthStart(now)
-	var sum int64
+	var sum *int64
 	err := q.QueryRow(ctx, monthToDateSQL+` AND ($4::text = '' OR top_up_id::text <> $4::text)`,
 		accountID, start, start.AddDate(0, 1, 0), exceptID).Scan(&sum)
-	return sum, err
+	if err != nil {
+		return 0, err
+	}
+	if sum == nil {
+		return 0, errMissingCapTime
+	}
+	return *sum, nil
 }
 
 // LoadAutoTopUpSettings reads the settings and cap usage from one snapshot.
@@ -107,7 +115,7 @@ func monthToDateExcept(ctx context.Context, q db.Querier, accountID string, now 
 func LoadAutoTopUpSettings(ctx context.Context, q db.Querier, accountID string, now time.Time) (*accountsv1.AutoTopUpSettings, error) {
 	start := MonthStart(now)
 	var st Settings
-	var total int64
+	var total *int64
 	err := q.QueryRow(ctx, `SELECT COALESCE(s.auto_top_up_enabled, false),
 		COALESCE(s.auto_top_up_threshold_usd_micros, 0),
 		COALESCE(s.auto_top_up_amount_usd_micros, 0),
@@ -120,7 +128,10 @@ func LoadAutoTopUpSettings(ctx context.Context, q db.Querier, accountID string, 
 	if err != nil {
 		return nil, err
 	}
-	return st.AutoTopUpProto(total), nil
+	if total == nil {
+		return nil, errMissingCapTime
+	}
+	return st.AutoTopUpProto(*total), nil
 }
 
 // AutoTopUpProto returns the automatic top-up settings message.

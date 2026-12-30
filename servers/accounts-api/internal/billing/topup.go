@@ -163,6 +163,9 @@ func (s *Service) queueAutoTopUp(ctx context.Context, tx pgx.Tx, acct *accountSt
 		return skip("in_flight")
 	}
 	mtd, err := MonthToDate(ctx, tx, acct.ID, now)
+	if errors.Is(err, errMissingCapTime) {
+		return skip("missing_cap_time")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -736,6 +739,9 @@ func (s *Service) obsoleteReason(ctx context.Context, tx pgx.Tx, accountID strin
 		return "amount_above_current", nil
 	}
 	mtd, err := monthToDateExcept(ctx, tx, accountID, now, t.ID)
+	if errors.Is(err, errMissingCapTime) {
+		return "missing_cap_time", nil
+	}
 	if err != nil {
 		return "", err
 	}

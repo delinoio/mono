@@ -347,6 +347,11 @@ func TestMissingCapTimePreventsAnAdditionalCharge(t *testing.T) {
 	if _, err := LoadAutoTopUpSettings(ctx(), f.db.Pool, acct, afterMonthEnd); err == nil {
 		t.Fatal("missing cap time allowed a settings read")
 	}
+	f.clock.Set(afterMonthEnd)
+	if res := f.deduct(acct, 25*usd); res.AutoTopUpQueued || f.balance(acct) != 5*usd {
+		t.Fatalf("missing cap time: queued %v, balance %d", res.AutoTopUpQueued, f.balance(acct))
+	}
+	f.checkInvariant(acct)
 }
 
 func TestMonthToDateExcludesOtherPayments(t *testing.T) {
