@@ -38,7 +38,7 @@ const KNOWN = [
   ],
   [
     BillingReason.SUSPENDED,
-    `This organization is suspended due to billing restrictions. Manage billing at ${ACCOUNTS_URL}.`,
+    `This organization is suspended because of a billing issue. Manage billing at ${ACCOUNTS_URL}.`,
     "errors.billingSuspended",
   ],
 ] as const;
