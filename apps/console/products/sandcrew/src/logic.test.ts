@@ -915,6 +915,69 @@ describe("transcript", () => {
     expect(replaced.availableModes.map((m) => m.modeId)).toEqual(["plan"]);
   });
 
+  test("keeps the known permission mode when a repeated mode snapshot omits it", () => {
+    const t = buildTranscript(
+      events(
+        {
+          case: "modeChanged",
+          value: {
+            currentModeId: "edit",
+            availableModes: [{ modeId: "edit", name: "Edit" }],
+            permissionMode: PermissionMode.ASK,
+          },
+        },
+        {
+          case: "modeChanged",
+          value: {
+            currentModeId: "edit",
+            availableModes: [{ modeId: "edit", name: "Edit" }],
+            permissionMode: PermissionMode.UNSPECIFIED,
+          },
+        },
+      ),
+    );
+
+    expect(t.permissionMode).toBe(PermissionMode.ASK);
+    expect(t.items).toEqual([]);
+  });
+
+  test("keeps a real mode change when its snapshot omits permission mode", () => {
+    const t = buildTranscript(
+      events(
+        {
+          case: "modeChanged",
+          value: {
+            currentModeId: "edit",
+            availableModes: [
+              { modeId: "edit", name: "Edit" },
+              { modeId: "plan", name: "Plan" },
+            ],
+            permissionMode: PermissionMode.ASK,
+          },
+        },
+        {
+          case: "modeChanged",
+          value: {
+            currentModeId: "plan",
+            availableModes: [
+              { modeId: "edit", name: "Edit" },
+              { modeId: "plan", name: "Plan" },
+            ],
+            permissionMode: PermissionMode.UNSPECIFIED,
+          },
+        },
+      ),
+    );
+
+    expect(t.permissionMode).toBe(PermissionMode.ASK);
+    expect(t.items).toHaveLength(1);
+    expect(t.items[0]).toMatchObject({
+      kind: ChatItemKind.ModeChanged,
+      modeName: "Plan",
+      permissionMode: PermissionMode.ASK,
+    });
+  });
+
   test("merges events once, in sequence order", () => {
     const [a, b, c] = events(
       { case: "agentMessageChunk", value: text("a") },
