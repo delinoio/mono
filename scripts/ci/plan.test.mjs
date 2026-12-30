@@ -549,6 +549,7 @@ test("files that package tasks read outside their package select workspace tasks
     "scripts/ci/server-notices.sh",
     "scripts/dev/e2e-api/config.ts",
     "scripts/dev/e2e-api/session.ts",
+    "docs/servers-delino-gateway-contract.md",
     "LICENSE-APACHE",
     "NOTICE",
   ]) {
@@ -4320,6 +4321,7 @@ test("Lino builds follow the app, shared packaging and native session inputs", (
     "apps/delidev/cef-notices.mjs",
     "apps/delidev/license-texts/Apache-2.0.txt",
     "apps/delidev/appimage-licenses.mjs",
+    "apps/delidev/tauri-arguments.mjs",
     "crates/native-session/src/lib.rs",
     "Cargo.lock",
     ".github/workflows/ci-lino.yml",

@@ -417,6 +417,9 @@ const workspaceExternalInputs = new Set([
   "NOTICE",
   "scripts/ci/nested-license-files.sh",
   "scripts/ci/server-notices.sh",
+  // `apps/delino-docs/gateway-webhook-deduplication.test.mjs` reads the webhook
+  // guidance of this contract.
+  "docs/servers-delino-gateway-contract.md",
 ]);
 
 // Go packages outside the directories that select the workspace jobs anyway,
@@ -767,6 +770,7 @@ const linoBuildInputs = new Set([
   "LICENSE-APACHE",
   "NOTICE",
   "apps/delidev/appimage-licenses.mjs",
+  "apps/delidev/tauri-arguments.mjs",
   "apps/delidev/third-party-licenses.mjs",
   "apps/delidev/cef-notices.mjs",
   "apps/delidev/notice-destinations.mjs",

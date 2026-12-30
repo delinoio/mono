@@ -7,6 +7,13 @@
     },
     "dev": {
       "passThroughEnv": ["PORTLESS", "PORTLESS_*"]
+    },
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/docs/servers-delino-gateway-contract.md",
+        "$TURBO_ROOT$/oss-servers/gateway/OPERATIONS.md"
+      ]
     }
   }
 }
