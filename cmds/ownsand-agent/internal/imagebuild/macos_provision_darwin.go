@@ -221,6 +221,9 @@ func writeGuestFile(volume *os.Root, guestPath string, content []byte, mode os.F
 	for i := 1; i < len(parts); i++ {
 		dir := strings.Join(parts[:i], "/")
 		if err := volume.Mkdir(dir, 0o755); err == nil {
+			if err := volume.Chmod(dir, 0o755); err != nil {
+				return err
+			}
 			if err := volume.Lchown(dir, guestOwnerUID, guestOwnerGID); err != nil {
 				return err
 			}
