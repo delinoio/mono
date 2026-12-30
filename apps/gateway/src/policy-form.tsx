@@ -251,6 +251,7 @@ export function PolicyForm({
     draft: PolicyDraft;
   }>();
   const [loadError, setLoadError] = useState("");
+  const [loadedTarget, setLoadedTarget] = useState<string>();
   const [reading, setReading] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [localError, setLocalError] = useState("");
@@ -264,7 +265,7 @@ export function PolicyForm({
   useEffect(() => {
     const controller = new AbortController();
     reader.current = controller;
-    setLoaded(undefined);
+    setLoadedTarget(undefined);
     setLoadError("");
     // The confirmation covers the policy that was shown when it was checked.
     // A different target needs a new one.
@@ -275,16 +276,27 @@ export function PolicyForm({
     readPolicy(session, target, controller.signal).then(
       (stored) => {
         if (controller.signal.aborted) return;
-        setLoaded({ key: target, stored, draft: emptyDraft() });
+        setLoaded((current) => ({
+          key: target,
+          stored,
+          // Keep edits when returning to the original target after another
+          // target failed to load. A successfully loaded different target
+          // starts a new draft.
+          draft: current?.key === target ? current.draft : emptyDraft(),
+        }));
+        setLoadedTarget(target);
       },
       (error) => {
-        if (!controller.signal.aborted) setLoadError(friendly(error));
+        if (!controller.signal.aborted) {
+          setLoadError(friendly(error));
+        }
       },
     );
     return () => controller.abort();
   }, [target]);
 
-  const ready = loaded?.key === target ? loaded : undefined;
+  const ready =
+    loadedTarget === target && loaded?.key === target ? loaded : undefined;
   /** The object below the guided inputs: the stored one or the edited JSON. */
   function underInputs(object: PolicyObject): Values {
     if (!ready) return {};
@@ -359,7 +371,7 @@ export function PolicyForm({
    * it cannot show keeps the current mode open.
    */
   function switchMode(next: boolean) {
-    if (next === advanced) return;
+    if (!ready || next === advanced) return;
     setLocalError("");
     setModeError("");
     if (ready) {
@@ -381,6 +393,7 @@ export function PolicyForm({
 
   function changeTarget(key: string) {
     if (key === target) return;
+    setLoadedTarget(undefined);
     setTarget(key);
     onTargetChange();
   }
@@ -451,6 +464,7 @@ export function PolicyForm({
             type="button"
             className={!advanced ? "seg-btn seg-btn-active" : "seg-btn"}
             aria-pressed={!advanced}
+            disabled={!ready}
             onClick={() => switchMode(false)}
           >
             {t("policyForm.guided")}
@@ -459,6 +473,7 @@ export function PolicyForm({
             type="button"
             className={advanced ? "seg-btn seg-btn-active" : "seg-btn"}
             aria-pressed={advanced}
+            disabled={!ready}
             onClick={() => switchMode(true)}
           >
             {t("policyForm.advancedJson")}
