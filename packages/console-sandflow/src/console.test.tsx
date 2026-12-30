@@ -414,12 +414,16 @@ test("trims surrounding spaces from an event name before saving", async () => {
 });
 
 test("moves focus to the error after a rejected event name save", async () => {
+  let finish: (() => void) | undefined;
   mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({ workflows: [] }),
     listRunnerProfiles: () => ({
       profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
     }),
-    saveWorkflow: () => {
+    saveWorkflow: async () => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
       throw new ConnectError("not saved", Code.InvalidArgument);
     },
   });
@@ -429,11 +433,30 @@ test("moves focus to the error after a rejected event name save", async () => {
   enter(messages.profile, "linux");
   enter(messages.eventName, "release ");
 
-  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  const save = screen.getByRole("button", { name: messages.save });
+  save.focus();
+  fireEvent.click(save);
+  await waitFor(() => expect(finish).toBeDefined());
+  await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(true));
+  const previousBodyTabIndex = document.body.getAttribute("tabindex");
+  document.body.tabIndex = -1;
+  try {
+    // Model the browser leaving disabled Save and dropping focus to the body.
+    document.body.focus();
+    expect(document.activeElement).toBe(document.body);
 
-  const error = await screen.findByRole("alert");
-  expect(error.textContent).toContain("not saved");
-  expect(document.activeElement?.contains(error)).toBe(true);
+    await act(async () => finish?.());
+
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("not saved");
+    const errorArea = error.closest("div[tabindex='-1']");
+    expect(errorArea).not.toBeNull();
+    expect(document.activeElement).toBe(errorArea);
+  } finally {
+    if (previousBodyTabIndex === null)
+      document.body.removeAttribute("tabindex");
+    else document.body.setAttribute("tabindex", previousBodyTabIndex);
+  }
 });
 
 test("requires a listed profile when the saved profile is no longer available", async () => {
