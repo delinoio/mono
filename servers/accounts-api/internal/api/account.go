@@ -736,8 +736,8 @@ func (h *AccountHandler) DeleteAccount(ctx context.Context, _ *connect.Request[a
 		return nil, h.internal(ctx, "delete_account.commit_persist", err)
 	}
 
-	// Delete the Logto identity outside the database transaction. Logto treats
-	// 404 as deleted, making retries and worker reconciliation idempotent.
+	// Delete the Logto identity outside the database transaction. The directory
+	// treats confirmed absence as success so retries and reconciliation are idempotent.
 	if deleter, ok := h.directory.(directory.UserDeleter); ok {
 		if err := deleter.DeleteUser(ctx, userID); err != nil {
 			h.logger.WarnContext(ctx, "account_logto_delete_failed",

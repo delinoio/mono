@@ -135,10 +135,14 @@ func TestLogtoUserNotFoundRequiresErrorCode(t *testing.T) {
 		{name: "plain text", body: "proxy route not found"},
 		{name: "different code", body: `{"code":"route.not_found"}`},
 		{name: "different key", body: `{"Code":"entity.not_found"}`},
+		{name: "conflicting codes", body: `{"code":"route.not_found","code":"entity.not_found"}`},
+		{name: "conflicting codes reversed", body: `{"code":"entity.not_found","code":"route.not_found"}`},
+		{name: "repeated code", body: `{"code":"entity.not_found","\u0063ode":"entity.not_found"}`},
 		{name: "malformed", body: `{"code":"entity.not_found"`},
 		{name: "trailing value", body: `{"code":"entity.not_found"}{}`},
 		{name: "oversized", body: `{"code":"entity.not_found"}` + strings.Repeat(" ", 1<<20)},
 		{name: "confirmed missing", body: `{"code":"entity.not_found","message":"User was not found"}`, missing: true},
+		{name: "nested code ignored", body: `{"details":{"code":"route.not_found"},"code":"entity.not_found"}`, missing: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

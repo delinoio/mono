@@ -59,22 +59,33 @@ func TestLogtoDeleteAccountRequiresConfirmedAbsence(t *testing.T) {
 
 	_, err := account.DeleteAccount(ctx, connect.NewRequest(&accountsv1.DeleteAccountRequest{}))
 	assertCode(t, err, connect.CodeUnavailable)
-	if strings.Contains(err.Error(), proxyBody) || strings.Contains(env.Logs.String(), proxyBody) {
-		t.Error("proxy response body appeared in the API error or logs")
+	if strings.Contains(err.Error(), proxyBody) {
+		t.Error("proxy response body appeared in the API error")
 	}
-	var completed bool
-	var storedName string
-	if err := env.DB.Pool.QueryRow(ctx, `SELECT d.complete_time IS NOT NULL, p.display_name
-		FROM account_deletions d JOIN account_profiles p USING (user_id) WHERE d.user_id = $1`, userID).
-		Scan(&completed, &storedName); err != nil || completed || storedName != displayName {
-		t.Fatalf("after proxy 404: completed=%t, display_name=%q, err=%v", completed, storedName, err)
+	assertPending := func() {
+		t.Helper()
+		var completed bool
+		var storedName string
+		if err := env.DB.Pool.QueryRow(ctx, `SELECT d.complete_time IS NOT NULL, p.display_name
+			FROM account_deletions d JOIN account_profiles p USING (user_id) WHERE d.user_id = $1`, userID).
+			Scan(&completed, &storedName); err != nil || completed || storedName != displayName {
+			t.Fatalf("after proxy 404: completed=%t, display_name=%q, err=%v", completed, storedName, err)
+		}
+	}
+	assertPending()
+	if err := env.Billing.ReconcilePendingAccountDeletions(ctx); err == nil || err.Error() != "logto delete user status 404" {
+		t.Fatalf("reconcile after proxy 404: error = %v, want a status 404 error", err)
+	}
+	assertPending()
+	if strings.Contains(env.Logs.String(), proxyBody) {
+		t.Error("proxy response body appeared in the logs")
 	}
 
 	logtoUserMissing.Store(true)
 	if err := env.Billing.ReconcilePendingAccountDeletions(ctx); err != nil {
 		t.Fatalf("reconcile after confirmed absence: %v", err)
 	}
-	var profileExists bool
+	var completed, profileExists bool
 	if err := env.DB.Pool.QueryRow(ctx, `SELECT complete_time IS NOT NULL,
 		EXISTS (SELECT 1 FROM account_profiles WHERE user_id = $1)
 		FROM account_deletions WHERE user_id = $1`, userID).

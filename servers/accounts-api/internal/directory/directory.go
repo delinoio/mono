@@ -10,6 +10,7 @@
 package directory
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -360,12 +361,36 @@ type userResponse struct {
 // logtoUserNotFound confirms that Logto reported a missing user. A proxy can
 // also return HTTP 404, so the status alone cannot confirm absence.
 func logtoUserNotFound(r io.Reader) bool {
-	var body map[string]json.RawMessage
+	var body json.RawMessage
 	if err := decodeSingleJSON(r, &body); err != nil {
 		return false
 	}
-	var code string
-	return json.Unmarshal(body["code"], &code) == nil && code == "entity.not_found"
+	// Inspect each member of the validated JSON object so a second code
+	// cannot overwrite the first one.
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
+		return false
+	}
+	var found bool
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return false
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return false
+		}
+		if key != "code" {
+			continue
+		}
+		var code string
+		if found || json.Unmarshal(value, &code) != nil || code != "entity.not_found" {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 // User implements Directory. It evicts rejected tokens and retries once.
