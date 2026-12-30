@@ -33,9 +33,6 @@ func TestListLedgerEntriesReadsOneSnapshotAcrossDeletion(t *testing.T) {
 		{name: "time token", token: func(t *testing.T, accountID string) string {
 			return forgedPageToken(t, "ListLedgerEntries", accountID, ledgerOldest, time.Now().Add(time.Hour).UnixMicro())
 		}},
-		{name: "ID-only token", token: func(t *testing.T, accountID string) string {
-			return legacyLedgerToken(t, "ListLedgerEntries", accountID, ledgerOldest)
-		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

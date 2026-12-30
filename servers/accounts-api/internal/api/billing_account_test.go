@@ -259,9 +259,7 @@ func TestListBillingAccountsCreationTimePagination(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Creation order is a, c (tied on time, ordered by ID), then b. The legacy
-	// ID-only cursor After=a must resume in ID order (b, c), which differs from
-	// creation order, so a time-sorted legacy query fails the test.
+	// Creation order is a, c (tied on time, ordered by ID), then b.
 	seed(a, alice.ID, earlier, nil)
 	seed(b, alice.ID, later, nil)
 	seed(c, alice.ID, earlier, nil)
@@ -287,46 +285,32 @@ func TestListBillingAccountsCreationTimePagination(t *testing.T) {
 		}))
 	}
 
-	for _, tc := range []struct {
-		name     string
-		start    string
-		want     []string
-		wantTime int64
-	}{
-		{"fresh", "", []string{a, c, b}, earlier.UnixMicro()},
-		{"legacy", encode(cursor{RPC: rpc, Scope: alice.ID, ID: a}), []string{b, c}, 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			token := tc.start
-			if token != "" {
-				_, err := list(bob, token)
-				wantCode(t, err, connect.CodeInvalidArgument)
-			}
-			for i, id := range tc.want {
-				page, err := list(alice, token)
-				if err != nil {
-					t.Fatalf("page %d: %v", i+1, err)
-				}
-				rows := page.Msg.GetBillingAccounts()
-				if len(rows) != 1 || rows[0].GetBillingAccountId() != id {
-					t.Fatalf("page %d: accounts = %v, want only %s", i+1, rows, id)
-				}
-				wantToken := ""
-				if i+1 < len(tc.want) {
-					wantToken = encode(cursor{RPC: rpc, Scope: alice.ID, ID: id, Time: tc.wantTime})
-				}
-				if token = page.Msg.GetNextPageToken(); token != wantToken {
-					t.Fatalf("page %d: token = %q, want %q", i+1, token, wantToken)
-				}
-				if token != "" {
-					_, err := list(bob, token)
-					wantCode(t, err, connect.CodeInvalidArgument)
-				}
-			}
-		})
+	var token string
+	want := []string{a, c, b}
+	for i, id := range want {
+		page, err := list(alice, token)
+		if err != nil {
+			t.Fatalf("page %d: %v", i+1, err)
+		}
+		rows := page.Msg.GetBillingAccounts()
+		if len(rows) != 1 || rows[0].GetBillingAccountId() != id {
+			t.Fatalf("page %d: accounts = %v, want only %s", i+1, rows, id)
+		}
+		wantToken := ""
+		if i+1 < len(want) {
+			wantToken = encode(cursor{RPC: rpc, Scope: alice.ID, ID: id, Time: earlier.UnixMicro()})
+		}
+		if token = page.Msg.GetNextPageToken(); token != wantToken {
+			t.Fatalf("page %d: token = %q, want %q", i+1, token, wantToken)
+		}
+		if token != "" {
+			_, err := list(bob, token)
+			wantCode(t, err, connect.CodeInvalidArgument)
+		}
 	}
 
 	for _, token := range []cursor{
+		{RPC: rpc, Scope: alice.ID, ID: a},
 		{RPC: "ListInvitations", Scope: alice.ID, ID: a, Time: later.UnixMicro()},
 		{RPC: rpc, Scope: alice.ID, ID: "not-a-uuid", Time: later.UnixMicro()},
 	} {
