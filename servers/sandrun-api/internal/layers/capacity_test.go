@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -18,6 +20,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	appwire "github.com/delinoio/mono/servers/sandrun-api/internal/app"
@@ -32,9 +35,15 @@ import (
 func TestGetCapacityEffectiveVCPULimit(t *testing.T) {
 	t.Parallel()
 	w := newWorkWorld(t, devsession.Timing{})
+	// A nonzero value at retired tag 11 must not override a zero limit.
+	obsolete := &ownsandv1.Device{}
+	if err := proto.Unmarshal([]byte{11 << 3, 16}, obsolete); err != nil {
+		t.Fatal(err)
+	}
+	obsolete.DeviceId = "legacy-limit"
 	w.fake.SetDevices(w.osOrg,
-		&ownsandv1.Device{DeviceId: "legacy-limit", EffectiveVcpuLimit: 16},
-		&ownsandv1.Device{DeviceId: "exact-limit", EffectiveVcpuLimit: math.MaxInt32, EffectiveVcpuLimitCount: math.MaxInt32 + 1},
+		obsolete,
+		&ownsandv1.Device{DeviceId: "exact-limit", EffectiveVcpuLimitCount: math.MaxInt32 + 1},
 		&ownsandv1.Device{DeviceId: "zero-limit"},
 	)
 	work := w.env.User(w.org.Member).Work
@@ -42,7 +51,7 @@ func TestGetCapacityEffectiveVCPULimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]int64{"legacy-limit": 16, "exact-limit": math.MaxInt32 + 1, "zero-limit": 0}
+	want := map[string]int64{"legacy-limit": 0, "exact-limit": math.MaxInt32 + 1, "zero-limit": 0}
 	if len(resp.Msg.GetDevices()) != len(want) {
 		t.Fatalf("GetCapacity returned %d devices, want %d", len(resp.Msg.GetDevices()), len(want))
 	}
@@ -125,7 +134,7 @@ func TestGetCapacityRunnerCounts(t *testing.T) {
 		&ownsandv1.Device{DeviceId: "device-0", Name: "linux-box", State: ownsandv1.DeviceState_DEVICE_STATE_ONLINE,
 			HostOs: ownsandv1.HostOs_HOST_OS_LINUX, Arch: ownsandv1.Arch_ARCH_AMD64, EffectiveVcpuLimitCount: 24,
 			Limits:     &ownsandv1.DeviceLimits{VcpuCount: 16, MemoryMib: 32768, DiskGib: 500, VcpuOvercommitPercent: 150},
-			Allocation: &ownsandv1.DeviceAllocation{VcpuCount: 4, MemoryMib: 8192, DiskGib: 100}},
+			Allocation: &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(4), MemoryMib: 8192, DiskGib: 100}},
 		&ownsandv1.Device{DeviceId: "device-1", Name: "mac-box", State: ownsandv1.DeviceState_DEVICE_STATE_OFFLINE,
 			HostOs: ownsandv1.HostOs_HOST_OS_MACOS, Arch: ownsandv1.Arch_ARCH_ARM64,
 			Allocation: &ownsandv1.DeviceAllocation{MacosGuestCount: 2}})
@@ -402,6 +411,102 @@ func TestGetCapacityOwnSandErrors(t *testing.T) {
 			assertCapacityLinkState(t, w, tc.wantState)
 			if tc.failWrite && !strings.Contains(w.env.Logs.String(), `"msg":"ownsand_link_invalidate_failed"`) {
 				t.Fatal("missing warning for failed OwnSand link invalidation")
+			}
+		})
+	}
+}
+
+func TestGetCapacityOwnSandHTTPResponses(t *testing.T) {
+	t.Parallel()
+	const unavailable = "OwnSand is unavailable; try again"
+	const diagnostic = "upstream capacity diagnostic"
+	const deviceID = "capacity-device"
+	key := ownsandKey('a')
+	active := sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE
+	invalid := sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_INVALID
+	for _, tc := range []struct {
+		name        string
+		httpStatus  int
+		proxyJSON   string
+		wireCode    connect.Code
+		wantCode    connect.Code
+		wantMessage string
+		wantState   sandrunv1.OwnSandLinkState
+	}{
+		{"devices", 0, "", 0, 0, "", active},
+		{"proxy 401", http.StatusUnauthorized, "", 0, connect.CodeUnavailable, unavailable, active},
+		{"proxy 403", http.StatusForbidden, "", 0, connect.CodeInternal, "internal error", active},
+		{"proxy JSON 403", http.StatusForbidden, `{"message":"proxy access denied"}`, 0, connect.CodeInternal, "internal error", active},
+		{"proxy 404", http.StatusNotFound, "", 0, connect.CodeInternal, "internal error", active},
+		{"wire unauthenticated", 0, "", connect.CodeUnauthenticated, connect.CodeFailedPrecondition, capacityKeyRejected, invalid},
+		{"wire permission denied", 0, "", connect.CodePermissionDenied, connect.CodeFailedPrecondition, capacityKeyRejected, active},
+		{"wire resource exhausted", 0, "", connect.CodeResourceExhausted, connect.CodeResourceExhausted, "OwnSand: " + diagnostic + " [REDACTED]", active},
+		{"wire not found", 0, "", connect.CodeNotFound, connect.CodeInternal, "internal error", active},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var injectError atomic.Bool
+			const procedure = ownsandv1connect.DeviceServiceListDevicesProcedure
+			rpc := connect.NewUnaryHandler(procedure,
+				func(context.Context, *connect.Request[ownsandv1.ListDevicesRequest]) (*connect.Response[ownsandv1.ListDevicesResponse], error) {
+					if injectError.Load() && tc.wireCode != 0 {
+						return nil, connect.NewError(tc.wireCode, errors.New(diagnostic+" "+key))
+					}
+					return connect.NewResponse(&ownsandv1.ListDevicesResponse{Devices: []*ownsandv1.Device{{DeviceId: deviceID}}}), nil
+				})
+			mux := http.NewServeMux()
+			mux.HandleFunc(procedure, func(w http.ResponseWriter, r *http.Request) {
+				if injectError.Load() && tc.httpStatus != 0 {
+					if tc.proxyJSON != "" {
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(tc.httpStatus)
+						_, _ = w.Write([]byte(tc.proxyJSON))
+						return
+					}
+					http.Error(w, diagnostic, tc.httpStatus)
+					return
+				}
+				rpc.ServeHTTP(w, r)
+			})
+			server := httptest.NewUnstartedServer(mux)
+			server.Config.Protocols = new(http.Protocols)
+			server.Config.Protocols.SetUnencryptedHTTP2(true)
+			server.Start()
+			t.Cleanup(server.Close)
+
+			factory := ownsandclient.SDKFactory{BaseURL: server.URL}
+			w := newWorkWorldWithProvider(t, devsession.Timing{}, ownsandfake.New(), factory)
+			w.env.StopBackground()
+			injectError.Store(true)
+			resp, err := w.env.User(w.org.Member).Work.GetCapacity(t.Context(), connect.NewRequest(&sandrunv1.GetCapacityRequest{
+				OrganizationId: w.org.ID,
+			}))
+			if tc.wantCode == 0 {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if devices := resp.Msg.GetDevices(); len(devices) != 1 || devices[0].GetOwnsandDeviceId() != deviceID {
+					t.Fatalf("GetCapacity returned %v, want device %q", devices, deviceID)
+				}
+			} else {
+				assertCapacityError(t, err, tc.wantCode, tc.wantMessage)
+			}
+			assertCapacityLinkState(t, w, tc.wantState)
+			if tc.httpStatus == http.StatusForbidden && tc.proxyJSON != "" {
+				client, err := factory.New(w.osOrg, key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = client.ListDevices(t.Context())
+				if connect.CodeOf(err) != connect.CodePermissionDenied || !connect.IsWireError(err) {
+					t.Fatalf("ListDevices outside GetCapacity returned %v, want wire permission_denied", err)
+				}
+			}
+			logs := w.env.Logs.String()
+			if strings.Contains(logs, key) {
+				t.Fatal("capacity logs contain the OwnSand API key")
+			}
+			if tc.wireCode == connect.CodeNotFound && !strings.Contains(logs, "OwnSand answered not_found: "+diagnostic+" [REDACTED]") {
+				t.Fatal("capacity logs lack the redacted OwnSand diagnostic")
 			}
 		})
 	}

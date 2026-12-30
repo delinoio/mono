@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -18,11 +20,34 @@ func reportPageEnvelope(index uint32, final bool, report *ownsandv1.StateReport)
 	}}
 }
 
+func TestStateReportAssemblyEmptyOpener(t *testing.T) {
+	t.Parallel()
+
+	var assembly stateReportAssembly
+	if env, err := assembly.receive(&ownsandv1.AgentEnvelope{}, false); err != nil || env != nil {
+		t.Fatalf("empty opener returned envelope %v and error %v", env, err)
+	}
+	first := reportPageEnvelope(0, true, &ownsandv1.StateReport{StateEpoch: "019ae714-8010-7000-8000-000000000001"})
+	if env, err := assembly.receive(first, false); err != nil || env != first {
+		t.Fatalf("first report after opener returned envelope %v and error %v", env, err)
+	}
+}
+
 func TestStateReportAssembly(t *testing.T) {
 	t.Parallel()
 
 	const epoch = "019ae714-8010-7000-8000-000000000001"
 	start := &ownsandv1.StateReport{StateEpoch: epoch, ReportSequence: 7}
+	// A sender that uses the removed field leaves the oneof empty.
+	body, err := proto.Marshal(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire := protowire.AppendBytes(protowire.AppendTag(nil, 4, protowire.BytesType), body)
+	unpaged := &ownsandv1.AgentEnvelope{}
+	if err := proto.Unmarshal(wire, unpaged); err != nil {
+		t.Fatal(err)
+	}
 	continuation := &ownsandv1.StateReport{Snapshots: []*ownsandv1.SnapshotStateEntry{{SnapshotId: epoch}}}
 	for _, tc := range []struct {
 		name       string
@@ -37,11 +62,13 @@ func TestStateReportAssembly(t *testing.T) {
 		{name: "interleaved heartbeat", first: reportPageEnvelope(0, false, start), last: &ownsandv1.AgentEnvelope{
 			Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{Sequence: 1}},
 		}, code: connect.CodeInvalidArgument},
-		{name: "interleaved legacy report", first: reportPageEnvelope(0, false, start), last: &ownsandv1.AgentEnvelope{
-			Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: start},
-		}, code: connect.CodeInvalidArgument},
+		{name: "interleaved empty envelope", first: reportPageEnvelope(0, false, start), last: &ownsandv1.AgentEnvelope{}, code: connect.CodeInvalidArgument},
+		{name: "interleaved legacy report", first: reportPageEnvelope(0, false, start), last: unpaged, code: connect.CodeInvalidArgument},
+		{name: "missing envelope", last: nil, code: connect.CodeInvalidArgument},
 		{name: "missing start on replacement channel", last: reportPageEnvelope(1, true, continuation), code: connect.CodeInvalidArgument},
-		{name: "already reconciled", reconciled: true, last: reportPageEnvelope(0, true, start), code: connect.CodeInvalidArgument},
+		{name: "unpaged report", last: unpaged, code: connect.CodeInvalidArgument},
+		{name: "unpaged report after reconciliation", reconciled: true, last: unpaged, code: connect.CodeInvalidArgument},
+		{name: "already reconciled", reconciled: true, last: reportPageEnvelope(0, false, start), code: connect.CodeInvalidArgument},
 		{name: "too many snapshots", last: reportPageEnvelope(0, true, &ownsandv1.StateReport{
 			StateEpoch: epoch, Snapshots: make([]*ownsandv1.SnapshotStateEntry, maxStateReportSnapshots+1),
 		}), code: connect.CodeResourceExhausted},
@@ -65,7 +92,7 @@ func TestStateReportAssembly(t *testing.T) {
 				}
 				return
 			}
-			report := env.GetStateReport()
+			report := env.GetStateReportPage().GetReport()
 			if err != nil || report.GetReportSequence() != 7 || report.GetStateEpoch() != epoch ||
 				len(report.GetSnapshots()) != 1 || report.GetSnapshots()[0].GetSnapshotId() != epoch {
 				t.Fatalf("assembled report = %v, error %v", report, err)
@@ -111,7 +138,7 @@ func TestStateReportAssemblyPageLimit(t *testing.T) {
 						t.Fatalf("too many pages returned envelope %v, error %v", env, err)
 					}
 				default:
-					full := env.GetStateReport()
+					full := env.GetStateReportPage().GetReport()
 					if err != nil || full.GetReportSequence() != 7 || full.GetStateEpoch() != epoch {
 						t.Fatalf("assembled report = %v, error %v", full, err)
 					}

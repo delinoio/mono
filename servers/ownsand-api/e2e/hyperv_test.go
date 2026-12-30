@@ -33,11 +33,11 @@ func TestLifecycleHyperV(t *testing.T) {
 	if runtime.GOOS != "windows" || kernel == "" || rootfs == "" {
 		t.Skip("needs an elevated Windows host with Hyper-V and OWNSAND_HV_TEST_KERNEL and OWNSAND_HV_TEST_ROOTFS; skipping the Hyper-V lifecycle")
 	}
-	s := newStack(t, stackOptions{agentEnv: []string{
+	s := newStack(t, stackOptions{agent: agentRuntime{env: []string{
 		"OWNSAND_AGENT_RUNTIME=hyperv",
 		"OWNSAND_AGENT_LINUX_KERNEL=" + kernel,
 		"OWNSAND_AGENT_LINUX_ROOTFS=" + rootfs,
-	}})
+	}}})
 	for _, tr := range transports {
 		// The Hyper-V runtime has no memory-state restore: it boots the
 		// snapshot disk cold.

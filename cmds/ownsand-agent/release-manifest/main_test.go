@@ -113,8 +113,7 @@ func (f *fixture) addRelease(t *testing.T, current, version, artifactDir, out st
 	return f.run(t, args...)
 }
 
-// writeSignedCurrent also prepares legacy manifests that an earlier release
-// tool could sign.
+// writeSignedCurrent signs the exact bytes, including invalid test inputs.
 func (f *fixture) writeSignedCurrent(t *testing.T, path string, raw []byte) {
 	t.Helper()
 	key, err := parsePrivateKey([]byte(f.pemText))
@@ -208,7 +207,7 @@ func TestAddReleaseKeepsRevokedVersionsAndIsIdempotent(t *testing.T) {
 	f := newFixture(t)
 	current := filepath.Join(f.dir, "current.json")
 	art := f.artifacts(t, "a", "x", PlatformLinuxAmd64)
-	seed := []byte(`{"schema":1,"releases":[{"version":"0.1.0","default":true,"artifacts":[{"platform":"linux-amd64","url":"https://example.test/a","sha256":"` + strings.Repeat("a", 64) + `"}]}],"revoked_versions":["0.0.9"]}`)
+	seed := []byte(`{"schema":1,"sequence":1,"releases":[{"version":"0.1.0","default":true,"artifacts":[{"platform":"linux-amd64","url":"https://example.test/a","sha256":"` + strings.Repeat("a", 64) + `"}]}],"revoked_versions":["0.0.9"]}`)
 	f.writeSignedCurrent(t, current, seed)
 	next := filepath.Join(f.dir, "next.json")
 	if err := f.addRelease(t, current, "0.2.0", art, next, "linux-amd64"); err != nil {
@@ -286,11 +285,20 @@ func TestAddReleaseSetsSequence(t *testing.T) {
 			t.Fatal("the rerun rewrote the signed manifest bytes")
 		}
 	})
-	t.Run("legacy migration", func(t *testing.T) {
-		legacy := filepath.Join(t.TempDir(), "legacy.json")
-		f.writeSignedCurrent(t, legacy, []byte(`{"schema":1,"releases":[],"revoked_versions":[]}`))
-		requireRelease(t, legacy, "0.1.0", 1)
-	})
+	for _, raw := range []string{
+		`{"schema":1,"releases":[],"revoked_versions":[]}`,
+		`{"schema":1,"sequence":0,"releases":[],"revoked_versions":[]}`,
+	} {
+		current := filepath.Join(t.TempDir(), "current.json")
+		out := filepath.Join(t.TempDir(), "out.json")
+		f.writeSignedCurrent(t, current, []byte(raw))
+		if err := f.addRelease(t, current, "0.1.0", artifactDir, out, platform); !errors.Is(err, errManifestNoSequence) {
+			t.Fatalf("add release to %s: %v", raw, err)
+		}
+		if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("failed add-release left an output: %v", err)
+		}
+	}
 }
 
 func TestAddReleaseSequenceExhaustion(t *testing.T) {
@@ -484,7 +492,7 @@ func TestReleaseVersionRejectsOversizedComponents(t *testing.T) {
 		if err := checkReleaseVersion(v); err == nil {
 			t.Errorf("checkReleaseVersion(%q) accepted an oversized component", v)
 		}
-		manifestJSON := `{"schema":1,"releases":[{"version":"` + v + `","default":true,"artifacts":[{"platform":"linux-amd64","url":"https://example.test/a","sha256":"` + strings.Repeat("a", 64) + `"}]}],"revoked_versions":[]}`
+		manifestJSON := `{"schema":1,"sequence":1,"releases":[{"version":"` + v + `","default":true,"artifacts":[{"platform":"linux-amd64","url":"https://example.test/a","sha256":"` + strings.Repeat("a", 64) + `"}]}],"revoked_versions":[]}`
 		if _, err := decodeManifest([]byte(manifestJSON)); err == nil {
 			t.Errorf("decodeManifest accepted release version %q", v)
 		}

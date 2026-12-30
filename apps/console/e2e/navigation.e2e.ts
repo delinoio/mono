@@ -8,7 +8,7 @@ describe("Console navigation", () => {
     screen,
     browser,
   }) => {
-    await app.open("/acme/ownsand");
+    await app.open("/orgs/acme/ownsand");
     await expect(
       screen.getByRole("heading", "Sandboxes", { level: 1 }),
     ).toBeVisible();
@@ -17,11 +17,11 @@ describe("Console navigation", () => {
     await expect(
       screen.getByRole("heading", "Overview", { level: 1 }),
     ).toBeVisible();
-    expect(new URL(await browser.url()).pathname).toBe("/acme/sandrun");
+    expect(new URL(await browser.url()).pathname).toBe("/orgs/acme/sandrun");
     await screen.getByRole("button", "Switch product: SandRun").tap();
     await screen.getByRole("menuitem", "SandCrew", { exact: true }).tap();
     await expect(screen.getByRole("list", "Sessions")).toBeVisible();
-    expect(new URL(await browser.url()).pathname).toBe("/acme/sandcrew");
+    expect(new URL(await browser.url()).pathname).toBe("/orgs/acme/sandcrew");
     await expect(
       screen.getByRole("button", "Organization: Acme Robotics"),
     ).toBeVisible();
@@ -32,7 +32,7 @@ describe("Console navigation", () => {
     screen,
     browser,
   }) => {
-    await app.open("/acme/ownsand/sandboxes");
+    await app.open("/orgs/acme/ownsand/sandboxes");
     await expect(
       screen.getByRole("heading", "Sandboxes", { level: 1 }),
     ).toBeVisible();
@@ -41,7 +41,7 @@ describe("Console navigation", () => {
     await expect(
       screen.getByRole("heading", "Northwind Labs", { level: 1 }),
     ).toBeVisible();
-    expect(new URL(await browser.url()).pathname).toBe("/northwind/");
+    expect(new URL(await browser.url()).pathname).toBe("/orgs/northwind/");
     await expect(screen.getByRole("heading", "Sandboxes")).toHaveCount(0);
   });
 
@@ -49,7 +49,7 @@ describe("Console navigation", () => {
     app,
     screen,
   }) => {
-    await app.open("/acme/sandrun");
+    await app.open("/orgs/acme/sandrun");
     await expect(
       screen.getByRole("heading", "Overview", { level: 1 }),
     ).toBeVisible();
@@ -62,7 +62,7 @@ describe("Console navigation", () => {
     await expect(
       screen.getByRole("button", "Organization: Personal"),
     ).toBeVisible();
-    await app.open("/acme/ownsand/sandboxes");
+    await app.open("/orgs/acme/ownsand/sandboxes");
     await expect(
       screen.getByRole("heading", "Sandboxes", { level: 1 }),
     ).toBeVisible();
@@ -73,7 +73,7 @@ describe("Console navigation", () => {
     browser,
     screen,
   }) => {
-    await app.open("/acme/sandcrew/sessions");
+    await app.open("/orgs/acme/sandcrew/sessions");
     await expect(screen.getByRole("list", "Sessions")).toBeVisible();
     await browser.evaluate(() => {
       sessionStorage.setItem("console.revoked", "1");
@@ -86,11 +86,23 @@ describe("Console navigation", () => {
     await expect(screen.getByRole("list", "Sessions")).toHaveCount(0);
   });
 
+  test("leaves an old slug link on the access-denied page", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/acme/sandrun");
+    await expect(
+      screen.getByText("You do not have access to this page."),
+    ).toBeVisible();
+    await expect(browser).toHaveURL("/acme/sandrun");
+  });
+
   test("rejects an unknown organization without opening the personal workspace", async ({
     app,
     screen,
   }) => {
-    await app.open("/missing/sandrun");
+    await app.open("/orgs/missing/sandrun");
     await expect(
       screen.getByText("You do not have access to this page."),
     ).toBeVisible();

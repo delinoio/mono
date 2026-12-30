@@ -29,16 +29,12 @@ const SCOPES: &str = "openid offline_access accounts:organizations accounts:bill
 /// GitHub App installation, and Account Center fallback).
 const ALLOWED_EXTERNAL_HOSTS: &[&str] = &[
     "accounts.delino.io",
-    "billing.stripe.com",
-    "buy.stripe.com",
     "github.com",
-    "invoice.stripe.com",
     "paddle-production-invoice-service-pdfs.s3.amazonaws.com",
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Product {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Product {
     Accounts,
     SandCrew,
     SandRun,
@@ -54,23 +50,6 @@ impl Product {
             Self::SandRun => "https://sandrun.api.delino.io",
             Self::OwnSand => "https://ownsand.api.delino.io",
             Self::SandFlow => "https://sandflow.api.delino.io",
-        }
-    }
-
-    fn console(self, organization_id: Option<Uuid>) -> String {
-        if self == Self::Accounts {
-            return "https://accounts.delino.io".into();
-        }
-        let product = match self {
-            Self::Accounts => unreachable!(),
-            Self::SandCrew => "sandcrew",
-            Self::SandRun => "sandrun",
-            Self::OwnSand => "ownsand",
-            Self::SandFlow => "sandflow",
-        };
-        match organization_id {
-            Some(id) => format!("https://console.delino.io/orgs/{id}/{product}"),
-            None => format!("https://console.delino.io/products/{product}"),
         }
     }
 
@@ -131,8 +110,7 @@ impl Product {
 
             // SandCrew (coding agent sessions, credentials, session secrets,
             // org settings)
-            "/delino.sandcrew.v1.OrganizationService/ListOrganizations"
-            | "/delino.sandcrew.v1.OrganizationService/GetOrganizationSettings"
+            "/delino.sandcrew.v1.OrganizationService/GetOrganizationSettings"
             | "/delino.sandcrew.v1.OrganizationService/UpdateOrganizationSettings"
             | "/delino.sandcrew.v1.OrganizationService/ListRunnerProfiles"
             | "/delino.sandcrew.v1.SessionService/ListSessions"
@@ -157,8 +135,7 @@ impl Product {
 
             // SandRun (work queue, runners, dev sessions, profiles,
             // integrations, keys, audit)
-            "/delino.sandrun.v1.OrganizationService/ListOrganizations"
-            | "/delino.sandrun.v1.OrganizationService/GetOrganization"
+            "/delino.sandrun.v1.OrganizationService/GetOrganization"
             | "/delino.sandrun.v1.OrganizationService/UpdateOrganizationSettings"
             | "/delino.sandrun.v1.WorkService/ListRequests"
             | "/delino.sandrun.v1.WorkService/GetRequest"
@@ -185,14 +162,7 @@ impl Product {
             | "/delino.sandrun.v1.GitHubService/ListGitHubRunnerGroups"
             | "/delino.sandrun.v1.GitHubService/UpdateGitHubInstallation"
             | "/delino.sandrun.v1.GitHubService/UnlinkGitHubInstallation"
-            | "/delino.sandrun.v1.OwnSandLinkService/SetOwnSandLink"
             | "/delino.sandrun.v1.OwnSandLinkService/GetOwnSandLink"
-            | "/delino.sandrun.v1.OwnSandLinkService/RemoveOwnSandLink"
-            | "/delino.sandrun.v1.AgentIntegrationService/CreateAgentIntegration"
-            | "/delino.sandrun.v1.AgentIntegrationService/GetAgentIntegration"
-            | "/delino.sandrun.v1.AgentIntegrationService/ListAgentIntegrations"
-            | "/delino.sandrun.v1.AgentIntegrationService/UpdateAgentIntegration"
-            | "/delino.sandrun.v1.AgentIntegrationService/DeleteAgentIntegration"
             | "/delino.sandrun.v1.ApiKeyService/CreateApiKey"
             | "/delino.sandrun.v1.ApiKeyService/ListApiKeys"
             | "/delino.sandrun.v1.ApiKeyService/RevokeApiKey"
@@ -200,14 +170,12 @@ impl Product {
 
             // OwnSand (devices, sandboxes, snapshots/templates, enrollment
             // tokens, keys, billing)
-            "/delino.ownsand.v1.OrganizationService/ListOrganizations"
-            | "/delino.ownsand.v1.OrganizationService/GetOrganization"
+            "/delino.ownsand.v1.OrganizationService/GetOrganization"
             | "/delino.ownsand.v1.DeviceService/CreateEnrollmentToken"
             | "/delino.ownsand.v1.DeviceService/ListEnrollmentTokens"
             | "/delino.ownsand.v1.DeviceService/RevokeEnrollmentToken"
             | "/delino.ownsand.v1.DeviceService/ListDevices"
             | "/delino.ownsand.v1.DeviceService/GetDevice"
-            | "/delino.ownsand.v1.DeviceService/UpdateDeviceLimits"
             | "/delino.ownsand.v1.DeviceService/ReplaceDeviceLimits"
             | "/delino.ownsand.v1.DeviceService/RemoveDevice"
             | "/delino.ownsand.v1.DeviceService/GetAgentVersionPolicy"
@@ -532,13 +500,6 @@ pub async fn sand_sign_out(sand: State<'_, Sand>) -> Result<()> {
         .map_err(|_| ErrorCode::StorageFailed.into())
 }
 
-#[tauri::command]
-pub fn sand_console(app: AppHandle, product: Product, organization_id: Option<Uuid>) -> Result<()> {
-    app.opener()
-        .open_url(product.console(organization_id), None::<&str>)
-        .map_err(|_| ErrorCode::BrowserUnavailable.into())
-}
-
 /// Opens an allowlisted external HTTPS URL (for example Paddle checkout,
 /// invoice PDF, or GitHub App installation) in the system browser.
 #[tauri::command]
@@ -606,30 +567,10 @@ mod tests {
     };
 
     #[test]
-    fn console_preserves_the_selected_organization() {
-        let id = Uuid::nil();
-        assert_eq!(
-            Product::Accounts.console(None),
-            "https://accounts.delino.io"
-        );
-        assert_eq!(
-            Product::Accounts.console(Some(id)),
-            "https://accounts.delino.io"
-        );
-        for (product, path) in [
-            (Product::SandCrew, "sandcrew"),
-            (Product::SandRun, "sandrun"),
-            (Product::OwnSand, "ownsand"),
-            (Product::SandFlow, "sandflow"),
-        ] {
-            assert_eq!(
-                product.console(None),
-                format!("https://console.delino.io/products/{path}")
-            );
-            assert_eq!(
-                product.console(Some(id)),
-                format!("https://console.delino.io/orgs/{id}/{path}")
-            );
+    fn only_accounts_lists_workspace_organizations() {
+        for service in ["sandcrew", "sandrun", "ownsand"] {
+            let path = format!("/delino.{service}.v1.OrganizationService/ListOrganizations");
+            assert!(Product::procedure(&path).is_err());
         }
     }
 
@@ -669,6 +610,16 @@ mod tests {
             Product::procedure("/delino.sandrun.v1.WorkService/ListRequests").unwrap(),
             Product::SandRun
         );
+        for path in [
+            "/delino.sandrun.v1.GitHubService/CreateGitHubInstallUrl",
+            "/delino.sandrun.v1.OwnSandLinkService/GetOwnSandLink",
+        ] {
+            assert_eq!(Product::procedure(path).unwrap(), Product::SandRun);
+        }
+        assert_eq!(
+            Product::procedure("/delino.ownsand.v1.DeviceService/ReplaceDeviceLimits").unwrap(),
+            Product::OwnSand
+        );
         assert_eq!(
             Product::procedure("/delino.ownsand.v1.SandboxService/CreateSandbox").unwrap(),
             Product::OwnSand
@@ -689,7 +640,6 @@ mod tests {
             "https://accounts.delino.io/checkout?_ptxn=txn_test",
             "https://paddle-production-invoice-service-pdfs.s3.amazonaws.com/invoice.pdf",
             "https://github.com/apps/delino-sandrun/installations/new",
-            "https://invoice.stripe.com/i/acct_123",
             "https://accounts.delino.io/billing",
         ] {
             assert!(
@@ -698,6 +648,9 @@ mod tests {
             );
         }
         for rejected in [
+            "https://invoice.stripe.com/i/acct_123",
+            "https://billing.stripe.com/",
+            "https://buy.stripe.com/",
             "http://accounts.delino.io/checkout",
             "https://other.s3.amazonaws.com/invoice.pdf",
             "https://paddle-production-invoice-service-pdfs.s3.amazonaws.com.example.org/",

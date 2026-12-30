@@ -59,7 +59,7 @@ import { LoadingList, SectionCard } from "../ui/screen.tsx";
 import { useWorkspace } from "../workspace-context.tsx";
 import { AllowedFoldersCard } from "./local-agents.tsx";
 
-enum AdminTab {
+export enum AdminTab {
   Members = "members",
   Credentials = "credentials",
   Settings = "settings",
@@ -79,16 +79,18 @@ const ALL_PRODUCTS: Array<{ product: AccountsProduct; label: string }> = [
 ];
 
 export function AdminWorkspace({
+  initialTab = AdminTab.Members,
   organizationId,
   organizationName,
 }: {
   organizationId: string;
   organizationName: string;
+  initialTab?: AdminTab;
 }) {
   const { t, lang } = useI18n();
   const transport = useTransport();
   const workspace = useWorkspace();
-  const [tab, setTab] = useState<AdminTab>(AdminTab.Members);
+  const [tab, setTab] = useState<AdminTab>(initialTab);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [lastInvitationId, setLastInvitationId] = useState<string | null>(null);
   const [vendorCredOpen, setVendorCredOpen] = useState(false);
@@ -789,8 +791,6 @@ export function AdminWorkspace({
                           switch (reason) {
                             case ProfileIneligibility.HAS_MAXIMUM_LIFETIME:
                               return t("admin.profileIneligible.maxLifetime");
-                            case ProfileIneligibility.NETWORK_NOT_OUTBOUND:
-                              return t("admin.profileIneligible.network");
                             case ProfileIneligibility.GUEST_OS_UNSUPPORTED:
                               return t("admin.profileIneligible.guestOs");
                             default:

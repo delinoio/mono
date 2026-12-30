@@ -206,7 +206,7 @@ func TestStopBudgetIsSpentOnce(t *testing.T) {
 					exits = append(exits, exited)
 				}
 			}
-			if len(exits) != 1 || exits[0].GetExitCode() != 7 {
+			if len(exits) != 1 || exits[0].GetExitCodeUnsigned() != 7 {
 				t.Fatalf("agent_exited events = %v, want one with exit code 7", exits)
 			}
 			if got := timer.requested(); !slices.Equal(got, []time.Duration{stopTimeout}) {

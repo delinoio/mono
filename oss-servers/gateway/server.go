@@ -34,9 +34,40 @@ func openInstallation(ctx context.Context, url, name string, key []byte) (*gatew
 	if err != nil {
 		return nil, err
 	}
+	if err := db.View(ctx, validateStoredState); err != nil {
+		db.Close()
+		return nil, err
+	}
 	g := &gateway{db: db, key: key, requestTTL: 30 * 24 * time.Hour, auditTTL: 365 * 24 * time.Hour, usageTTL: 365 * 24 * time.Hour, idempotencyTTL: 24 * time.Hour}
 	g.reference.current = catalog.EmbeddedReference()
 	return g, nil
+}
+
+// Reject incomplete snapshots before workers or requests can rewrite them.
+// Never invent a quota reset, ownership boundary or delivery date.
+func validateStoredState(s *state) error {
+	if !s.Routing.ValidState() {
+		return errors.New("incomplete routing state")
+	}
+	if !s.Monitor.ValidState() {
+		return errors.New("invalid monitoring state")
+	}
+	for _, sp := range s.Spaces {
+		if sp == nil {
+			return errors.New("missing workspace state")
+		}
+		for i, revision := range sp.Revisions.Revisions {
+			if revision.Actor == "" && (i != 0 || !revision.AppliedAt.IsZero()) {
+				return errors.New("missing configuration revision actor")
+			}
+		}
+		for _, c := range sp.Credentials {
+			if c.Owner != "" && c.Registered.IsZero() {
+				return errors.New("missing account registration time")
+			}
+		}
+	}
+	return nil
 }
 
 func Bootstrap(ctx context.Context, email, password string) (any, error) {

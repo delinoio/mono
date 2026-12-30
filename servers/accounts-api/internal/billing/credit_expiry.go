@@ -45,8 +45,7 @@ func (s *Service) resumeCreditExpiryNotice(ctx context.Context, tx pgx.Tx, obser
 	err := tx.QueryRow(ctx, `UPDATE billing_notifications n
 		SET abandon_time = NULL, attempts = 0, resume_after_user_id = NULL,
 			details = n.details || jsonb_build_object($4::text, g.remaining_usd_micros::text),
-			next_attempt_time = CASE WHEN n.expiry_next_attempt_time IS NULL THEN $3::timestamptz ELSE n.next_attempt_time END,
-			expiry_next_attempt_time = CASE WHEN n.expiry_next_attempt_time IS NOT NULL THEN $3::timestamptz END
+			next_attempt_time = 'infinity', expiry_next_attempt_time = $3::timestamptz
 		FROM credit_grants g
 		WHERE n.dedup_key = $1 AND n.billing_account_id = $2 AND n.kind = $5
 			AND n.abandon_time IS NOT NULL AND n.send_time IS NULL

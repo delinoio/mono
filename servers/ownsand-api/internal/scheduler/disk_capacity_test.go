@@ -31,7 +31,6 @@ func TestDiskCapacityCheck(t *testing.T) {
 		{"sum beyond the largest int64", math.MaxInt64 - 1, 2, math.MaxInt64, Transient},
 		{"largest allocation with the largest limit", math.MaxInt64, 1, math.MaxInt64, Transient},
 		{"exact fit at the largest limit", math.MaxInt64 - 2, 2, math.MaxInt64, Eligible},
-		{"one over at the largest limit", math.MaxInt64 - 1, 2, math.MaxInt64, Transient},
 		{"request above the total", 0, limit + 1, limit, Permanent},
 		{"request above the total with a huge allocation", math.MaxInt64, limit + 1, limit, Permanent},
 	} {

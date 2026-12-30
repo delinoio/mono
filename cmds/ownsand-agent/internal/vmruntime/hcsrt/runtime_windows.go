@@ -850,27 +850,16 @@ func (r *Runtime) endConsole(v *vm, done <-chan struct{}) {
 	}
 }
 
-// waitGuest waits until the guest helper answers CheckReady, at most
+// waitGuestReady waits until the guest helper of v answers CheckReady, at most
 // timeout, and fails when the VM exits before readiness is accepted.
-func waitGuest(ctx context.Context, dial guestclient.Dialer, exited <-chan struct{}, timeout time.Duration) error {
-	rctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	client := guestclient.New(dial)
-	defer client.Close()
-	done := make(chan error, 1)
-	go func() {
-		_, err := client.WaitReady(rctx, 100*time.Millisecond)
-		done <- err
-	}()
-	return waitGuestResult(done, exited)
-}
-
-// waitGuestReady waits until the guest helper of v answers.
 func (r *Runtime) waitGuestReady(ctx context.Context, v *vm, timeout time.Duration) error {
 	if r.waitGuestFn != nil {
 		return r.waitGuestFn(ctx, v, timeout)
 	}
-	return waitGuest(ctx, v.Dial, v.exited, timeout)
+	return guestclient.WaitBoot(ctx, v.Dial, v.exited, timeout, guestclient.BootErrors{
+		NotReady: "hcsrt: guest helper not ready",
+		Exited:   errors.New("hcsrt: the VM stopped during boot"),
+	})
 }
 
 // attachNetwork starts the userspace network stack of v and connects it to

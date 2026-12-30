@@ -3,7 +3,7 @@ import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { waitForCompactTopBar } from "./compact-top-bar.ts";
 
-const path = "/acme/settings/permissions";
+const path = "/orgs/acme/settings/permissions";
 
 describe("Organization permissions", () => {
   test("name each permission editor with its member and product", async ({

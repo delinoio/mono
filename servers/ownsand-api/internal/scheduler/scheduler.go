@@ -81,8 +81,6 @@ type Request struct {
 	BaseImage ownsandv1.BaseImage
 	// Snapshot is set for a snapshot or template source.
 	Snapshot *Snapshot
-	// NoMaxTTL is set for a sandbox without a maximum lifetime.
-	NoMaxTTL bool
 	// AllowTestRuntime allows placement on a device that runs the
 	// nonisolating process test runtime. Only a test stack sets it.
 	AllowTestRuntime bool
@@ -135,8 +133,8 @@ type PendingCreate struct {
 // reservedDiskGiB is the disk that the free-disk sample of the device does not
 // yet account for: the creates of a snapshot or template that it has not
 // reported, and every pending base-image create that the stored sample does
-// not list as disk setup complete. A report without the list (an older agent)
-// lists none, so its pending creates stay deducted.
+// not list as disk setup complete. An empty list keeps all pending creates
+// deducted.
 func (d Device) reservedDiskGiB() int64 {
 	reserved := d.UnreportedCreatingDiskGiB
 	setUp := d.Capabilities.GetDiskSetupCompleteSandboxIds()
@@ -274,11 +272,6 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 		if req.NetworkMode == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND && outboundNetworkFailed(caps) {
 			return Permanent, "the device cannot provide outbound networking"
 		}
-		// An agent that predates the capability rejects a create without
-		// max_ttl, which would leave a failed sandbox.
-		if req.NoMaxTTL && !caps.GetOptionalMaxTtlSupported() {
-			return Permanent, "the device agent does not support sandboxes without max_ttl; update the agent"
-		}
 	}
 
 	// Transient rules.
@@ -340,7 +333,7 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 func ComputeShortage(limits *ownsandv1.DeviceLimits, alloc *ownsandv1.DeviceAllocation, vcpus int32, memoryMiB int64) string {
 	// A create checks the limits of one sandbox before this rule. A resume can
 	// find limits that were lowered below the size of its sandbox.
-	if vcpus > limits.GetVcpuCount() || allocatedVCPU(alloc)+int64(vcpus) > validate.EffectiveVCPULimit(limits) {
+	if vcpus > limits.GetVcpuCount() || alloc.GetVcpuTotalCount()+int64(vcpus) > validate.EffectiveVCPULimit(limits) {
 		return "running sandboxes hold the vCPU capacity"
 	}
 	// Do not add the allocation and the request: an allocation near MaxInt64
@@ -417,16 +410,6 @@ func memoryRestore(req Request, deviceID string) bool {
 		req.VCPUCount == s.VCPUCount && req.MemoryMiB == s.MemoryMiB && req.DiskGiB == s.DiskGiB && req.NetworkMode == s.NetworkMode
 }
 
-// allocatedVCPU returns the exact allocated vCPUs. The 64-bit total is
-// exact; vcpu_count is capped at 2147483647, so it serves only a record that
-// lacks the total.
-func allocatedVCPU(alloc *ownsandv1.DeviceAllocation) int64 {
-	if alloc != nil && alloc.VcpuTotalCount != nil {
-		return alloc.GetVcpuTotalCount()
-	}
-	return int64(alloc.GetVcpuCount())
-}
-
 type resourceShare struct {
 	used, limit uint64
 }
@@ -460,7 +443,7 @@ func (d Device) freshLoad(now time.Time) *ownsandv1.HostLoad {
 func share(d Device, now time.Time) resourceShare {
 	alloc := d.Allocation
 	shares := []resourceShare{
-		newResourceShare(allocatedVCPU(alloc), validate.EffectiveVCPULimit(d.Limits)),
+		newResourceShare(alloc.GetVcpuTotalCount(), validate.EffectiveVCPULimit(d.Limits)),
 		newResourceShare(alloc.GetMemoryMib(), d.Limits.GetMemoryMib()),
 		newResourceShare(alloc.GetDiskGib(), d.Limits.GetDiskGib()),
 	}

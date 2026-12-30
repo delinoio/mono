@@ -141,21 +141,10 @@ func waitMarkerQuiet(t *testing.T, m *readManager) {
 	}
 }
 
-// readMarkerState returns the state byte of the marker at path, or zero when
-// the marker is empty or cannot be read.
-func readMarkerState(path string) byte {
-	b, err := os.ReadFile(path)
-	if err != nil || len(b) == 0 {
-		return 0
-	}
-	return b[0]
-}
-
-// requireMarkerState fails unless the marker of readID holds the state byte.
-func requireMarkerState(t *testing.T, m *readManager, readID string, want byte) {
+func requireEmptyMarker(t *testing.T, m *readManager, readID string) {
 	t.Helper()
-	if got := readMarkerState(m.readIDMarker(readID)); got != want {
-		t.Fatalf("marker state %q, want %q", got, want)
+	if data, err := os.ReadFile(m.readIDMarker(readID)); err != nil || len(data) != 0 {
+		t.Fatalf("marker = %q, %v, want an empty file", data, err)
 	}
 }
 
@@ -172,7 +161,7 @@ func TestReadInterruptedActiveReadAbortsAfterRestart(t *testing.T) {
 	first := r.start()
 	e := beginReady(t, first, "long-call", src)
 	requireSnapshotOf(t, e, versionA)
-	requireMarkerState(t, first, "long-call", markerStateActive)
+	requireEmptyMarker(t, first, "long-call")
 	// The call stays open past the retention time, and the sweep keeps its
 	// snapshot while the call is open.
 	r.clock.Advance(OperationRetention + time.Hour)
@@ -207,7 +196,7 @@ func TestReadInterruptedActiveReadAbortsAfterRestart(t *testing.T) {
 // marker at start: the agent expires the read on its own elapsed time, and it
 // can resume it before its next sweep. The marker is removed after the
 // inherited retention of the replacement.
-func TestReadSettledIdleMarkerOutlivesTheStart(t *testing.T) {
+func TestReadCompletedMarkerOutlivesTheStart(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name string
@@ -229,7 +218,7 @@ func TestReadSettledIdleMarkerOutlivesTheStart(t *testing.T) {
 			e := beginReady(t, first, "done", src)
 			first.end("done", e)
 			waitMarkerQuiet(t, first)
-			requireMarkerState(t, first, "done", markerStateIdle)
+			requireEmptyMarker(t, first, "done")
 			first.close(readCloseGrace)
 
 			r.clock.Advance(tc.skew)
@@ -247,10 +236,8 @@ func TestReadSettledIdleMarkerOutlivesTheStart(t *testing.T) {
 	}
 }
 
-// A call that reopens an idle read queues the active marker. A helper that stops
-// before the marker worker applies it leaves an old idle marker, which must
-// still abort the resume.
-func TestReadPendingActiveUpdateAbortsAfterRestart(t *testing.T) {
+// A reopened read still aborts after a restart even if the marker looks old.
+func TestReadReopenedCallAbortsAfterRestart(t *testing.T) {
 	t.Parallel()
 	r := newRestartableReads(t)
 	src := filepath.Join(t.TempDir(), "data")
@@ -259,20 +246,13 @@ func TestReadPendingActiveUpdateAbortsAfterRestart(t *testing.T) {
 	e := beginReady(t, first, "reopened", src)
 	first.end("reopened", e)
 	waitMarkerQuiet(t, first)
-	// The marker worker never gets to the update of the reopened call.
-	gate := newMarkerGate(t)
-	first.touchMarker = func(path string, _ time.Time, _ bool) error {
-		gate.block("touch", path)
-		return nil
-	}
 	r.clock.Advance(OperationRetention - time.Second)
 	if _, err := first.begin("reopened", src); err != nil {
 		t.Fatal(err)
 	}
-	gate.waitStarted(t)
 	first.close(0)
 	r.setMarkerAge(first.readIDMarker("reopened"), 2*OperationRetention)
-	requireMarkerState(t, first, "reopened", markerStateIdle)
+	requireEmptyMarker(t, first, "reopened")
 
 	writeVersion(t, src, "version-b")
 	second := r.start()
@@ -337,7 +317,7 @@ func TestReadWaitsForInheritedMarkerRemoval(t *testing.T) {
 	writeVersion(t, src, "version-a")
 	seed := r.start()
 	seed.close(readCloseGrace)
-	r.seedMarker(seed, "due", []byte{markerStateIdle}, 0)
+	r.seedMarker(seed, "due", nil, 0)
 
 	writeVersion(t, src, "version-b")
 	m := r.start()
@@ -371,9 +351,7 @@ func TestReadWaitsForInheritedMarkerRemoval(t *testing.T) {
 	m.end("due", e)
 }
 
-// Markers of the previous helper version are empty. They are supported like the
-// others: kept at start and removed after the inherited retention.
-func TestReadEmptyMarkerOfThePreviousVersionExpiresAfterStart(t *testing.T) {
+func TestReadEmptyMarkerExpiresAfterRestart(t *testing.T) {
 	t.Parallel()
 	r := newRestartableReads(t)
 	src := filepath.Join(t.TempDir(), "data")
@@ -418,7 +396,7 @@ func TestReadInheritedMarkerIsKeptAfterClose(t *testing.T) {
 	r := newRestartableReads(t)
 	seed := r.start()
 	seed.close(readCloseGrace)
-	r.seedMarker(seed, "kept", []byte{markerStateIdle}, 0)
+	r.seedMarker(seed, "kept", nil, 0)
 
 	m := r.start()
 	r.clock.Advance(inheritedMarkerRetention)
@@ -433,21 +411,24 @@ func TestReadInheritedMarkerIsKeptAfterClose(t *testing.T) {
 	requireMarker(t, m, "kept", true)
 }
 
-// The marker follows the calls of a read_id: active while a call is open and
-// idle after the last call ended, also when the read_id is called again.
-func TestReadMarkerStateFollowsOpenCalls(t *testing.T) {
+func TestReadMarkerUnchangedAcrossOpenCalls(t *testing.T) {
 	t.Parallel()
 	r := newRestartableReads(t)
 	src := filepath.Join(t.TempDir(), "data")
 	writeVersion(t, src, "version-a")
 	m := r.start()
 	e := beginReady(t, m, "calls", src)
-	requireMarkerState(t, m, "calls", markerStateActive)
+	requireEmptyMarker(t, m, "calls")
 	m.end("calls", e)
 	waitMarkerQuiet(t, m)
-	requireMarkerState(t, m, "calls", markerStateIdle)
+	requireEmptyMarker(t, m, "calls")
 
-	// Two overlapping calls: the marker stays active until the last one ends.
+	// Two overlapping calls must leave the original marker untouched.
+	stamp := time.Unix(1234567890, 0)
+	path := m.readIDMarker("calls")
+	if err := os.Chtimes(path, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
 	e2, err := m.begin("calls", src)
 	if err != nil {
 		t.Fatal(err)
@@ -457,11 +438,14 @@ func TestReadMarkerStateFollowsOpenCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitMarkerQuiet(t, m)
-	requireMarkerState(t, m, "calls", markerStateActive)
+	requireEmptyMarker(t, m, "calls")
 	m.end("calls", e2)
 	waitMarkerQuiet(t, m)
-	requireMarkerState(t, m, "calls", markerStateActive)
+	requireEmptyMarker(t, m, "calls")
 	m.end("calls", e3)
 	waitMarkerQuiet(t, m)
-	requireMarkerState(t, m, "calls", markerStateIdle)
+	requireEmptyMarker(t, m, "calls")
+	if info, err := os.Stat(path); err != nil || !info.ModTime().Equal(stamp) {
+		t.Fatalf("marker changed across calls: %v, %v", info, err)
+	}
 }

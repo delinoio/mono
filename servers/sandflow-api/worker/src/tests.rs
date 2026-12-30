@@ -6,6 +6,8 @@ use serde_json::json;
 use super::*;
 use crate::decision::Operation;
 
+mod replay_surrogates;
+
 fn fresh(mode: Mode) -> Run {
     Run::new(
         "workflow".into(),
@@ -135,9 +137,61 @@ fn replay_checks_every_operation_and_retains_null() {
 }
 
 #[test]
+fn replay_normalizes_unpaired_surrogates_in_operations() {
+    let mut run = fresh(Mode::Typescript);
+    let line = r#"sandflow:{"step":{"ordinal":1,"kind":"agent","name":"Review \ud83d","group":"Batch \udC00","payload":{"prompt":"ok \ud83d"}}}"#;
+    let decision = replay::decode(&run, line.as_bytes()).unwrap();
+    consume(
+        &mut run,
+        0,
+        Response {
+            output: Some(decision),
+            ..Response::default()
+        },
+    );
+    assert_eq!(run.prepare(run.updated_at).unwrap(), [1]);
+    assert_eq!(run.steps[1].name, "Review �");
+    assert_eq!(run.steps[1].group, "Batch �");
+    let payload: serde_json::Value =
+        serde_json::from_str(run.steps[1].payload.as_ref().unwrap().get()).unwrap();
+    assert_eq!(payload["prompt"], "ok �");
+    consume(
+        &mut run,
+        1,
+        Response {
+            output: Some(encode(json!({"text":"Reviewed","sessionId":"session"}))),
+            ..Response::default()
+        },
+    );
+
+    let terminal = r#""output \ud800""#;
+    let journal = format!("{line}\nsandflow:{{\"output\":{terminal}}}\n");
+    assert!(replay::decode(&run, journal.as_bytes()).is_some());
+    run.steps[1].payload = serde_json::from_str(r#"{"prompt":"ok \ud83d"}"#).unwrap();
+    run = restore(&run);
+    assert!(replay::decode(&run, journal.replace("ok ", "changed ").as_bytes()).is_none());
+    let output = replay::decode(&run, journal.as_bytes());
+    assert!(run.prepare(run.updated_at).unwrap().is_empty());
+    consume(
+        &mut run,
+        2,
+        Response {
+            output,
+            ..Response::default()
+        },
+    );
+    assert_eq!(run.status, Status::Succeeded);
+    assert_eq!(run.output.unwrap().get(), terminal);
+}
+
+#[test]
 fn reject_invalid_decisions_before_dispatch() {
     for bad in [
         json!({"done":true}),
+        json!({"done":true,"output":1,"memory":"bad\0memory"}),
+        json!({"done":true,"output":null,"allowDelegation":true}),
+        json!({"steps":[]}),
+        json!({"steps":[{"name":"first","kind":"agent","payload":{"prompt":"go"}},{"name":"second","kind":"manager","payload":{"prompt":"plan"}}]}),
         json!({"done":true,"output":null,"memory":""}),
         json!({"steps":[{"name":"x","kind":"command","payload":{"command":["x"],"user":"other"}}]}),
         json!({"steps":[{"name":"x","kind":"manager","payload":{"prompt":"x"}}]}),
@@ -212,7 +266,7 @@ fn manager_prompt_keeps_every_latest_batch_result_within_preview_budget() {
 }
 
 #[test]
-fn manager_prompt_detects_serialized_overflow_on_fast_path() {
+fn manager_prompt_counts_escaped_names() {
     let now = Utc::now();
     let mut run = fresh(Mode::Goal);
     run.steps.clear();
@@ -358,7 +412,7 @@ fn fresh_manager_prompt_uses_remaining_budget_for_earlier_results() {
 }
 
 #[test]
-fn small_manager_batch_keeps_legacy_prompt_bytes() {
+fn small_manager_batch_includes_the_complete_result() {
     let now = Utc::now();
     let mut run = fresh(Mode::Goal);
     run.steps.clear();
@@ -380,4 +434,187 @@ fn small_manager_batch_keeps_legacy_prompt_bytes() {
         run.prompt(),
         format!("{}{}", include_str!("manager.txt"), expected.get())
     );
+}
+
+#[test]
+fn manager_always_bounds_serialized_previews() {
+    let now = Utc::now();
+    let mut run = fresh(Mode::Goal);
+    let context = |r: &Run| -> serde_json::Value {
+        serde_json::from_str(
+            r.prompt()
+                .strip_prefix(include_str!("manager.txt"))
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(context(&run)["latest_results_newest_first"], json!([]));
+    let mut step = prompt_step(Kind::Agent, "verified".into(), &"\"".repeat(20000), now);
+    step.current().manual = true;
+    run.steps.push(step);
+    run.steps.push(Step::new(Kind::Manager, "retry", now));
+    let item = &context(&run)["latest_results_newest_first"][0];
+    assert_eq!(item["owner_supplied"], true);
+    assert_eq!(item["result"]["note"], "Result truncated.");
+    assert!(encode(&item["result"]).get().len() <= 16 << 10);
+}
+
+#[test]
+fn replay_rejects_divergence_and_unawaited_work() {
+    let mut run = fresh(Mode::Typescript);
+    let step = r#"sandflow:{"step":{"ordinal":1,"kind":"command","name":"Check","payload":{"command":["ls"]},"retries":1}}"#;
+    let end = r#"sandflow:{"output":false}"#;
+    let journal = format!("{step}\n{end}");
+    assert!(replay::decode(&run, journal.as_bytes()).is_none());
+    let decision = replay::decode(&run, step.as_bytes()).unwrap();
+    consume(
+        &mut run,
+        0,
+        Response {
+            output: Some(decision),
+            ..Default::default()
+        },
+    );
+    run.steps[1].current().manual = true;
+    let now = run.updated_at;
+    run.steps[1].finish(
+        now,
+        encode(json!({"exitCode":0,"stdout":"verified","stderr":""})),
+    );
+    run.schedule(now);
+    run = restore(&run);
+    assert!(run.prepare(now).unwrap().is_empty());
+    assert_eq!(run.prepare(now).unwrap(), [2]);
+    assert!(replay::program(&run).unwrap().contains("verified"));
+    for bad in [
+        String::new(),
+        step.to_string(),
+        end.to_string(),
+        format!("{step}\n{step}"),
+        journal.replace("ls", "date"),
+        journal.replace("Check", "Other"),
+        journal.replace(r#""retries":1"#, r#""retries":0"#),
+        format!("{journal}\n{end}"),
+        format!("{step}\nfailed"),
+        format!("{step}\nsandflow:{{\"output\":0,\"unknown\":5}}"),
+    ] {
+        assert!(
+            replay::decode(&run, bad.as_bytes()).is_none(),
+            "accepted {bad}"
+        );
+    }
+    let output = replay::decode(&run, journal.as_bytes());
+    consume(
+        &mut run,
+        2,
+        Response {
+            output,
+            ..Default::default()
+        },
+    );
+    assert_eq!(run.status, Status::Succeeded);
+    assert_eq!(run.output.unwrap().get(), "false");
+}
+
+#[test]
+fn journal_enforces_operation_limits() {
+    let mut run = fresh(Mode::Typescript);
+    run.definition.source = "export const workflow = 5".into();
+    assert!(replay::program(&run).is_none());
+    for (kind, payload, valid) in [
+        ("agent", json!({"prompt":"help"}), true),
+        ("approval", json!({"prompt":" "}), false),
+        ("event", json!({"event":"ready"}), true),
+        ("command", json!({"command":["echo",""]}), true),
+        ("command", json!({"command":["echo",null]}), false),
+        ("command", json!({"command":["echo","\0"]}), false),
+        (
+            "command",
+            json!({"command":["echo"],"actor":"other"}),
+            false,
+        ),
+        ("sleep", json!({"ms":1}), true),
+        ("sleep", json!({"ms":1.5}), false),
+        ("sleep", json!({"ms":null}), false),
+        ("sleep", json!({"ms":31536000001_u64}), false),
+        ("manager", json!({"prompt":"plan"}), false),
+    ] {
+        let line = json!({"step":{"ordinal":1,"kind":kind,"name":"Task","payload":payload}});
+        assert_eq!(
+            replay::decode(&run, format!("sandflow:{line}").as_bytes()).is_some(),
+            valid,
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn batch_preserves_grouping_and_waits_for_owner_after_sleep() {
+    let mut run = fresh(Mode::Typescript);
+    decide(
+        &mut run,
+        json!({"steps":[
+            {"ordinal":1,"kind":"sleep","name":"Delay","payload":{"ms":200}},
+            {"ordinal":2,"kind":"approval","name":"Check","group":"batch","parent":1,"payload":{"prompt":"Ship?"}},
+            {"ordinal":3,"kind":"event","name":"Check","group":"batch","parent":1,"payload":{"event":"Ready"}}
+        ]}),
+    );
+    let wake = run.updated_at + Duration::milliseconds(200);
+    assert_eq!(run.wake_at, Some(wake));
+    assert_eq!(run.steps[2].parent_id, run.steps[1].id);
+    assert_eq!(run.steps[2].group_id, run.steps[3].group_id);
+    assert_ne!(run.steps[2].id, run.steps[3].id);
+    assert!(
+        run.prepare(wake - Duration::milliseconds(1))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(run.steps[1].status, Status::Waiting);
+    assert!(run.prepare(wake).unwrap().is_empty());
+    assert_eq!(run.steps[1].status, Status::Succeeded);
+    assert_eq!(run.status, Status::Waiting);
+    assert_eq!(run.wake_at, None);
+}
+
+#[test]
+fn manager_uses_spare_space_for_uneven_results() {
+    let mut run = fresh(Mode::Goal);
+    let now = run.updated_at;
+    let large = "x".repeat(15 << 10);
+    for i in 0..20 {
+        run.steps.push(prompt_step(
+            Kind::Agent,
+            format!("step-{i}"),
+            if i == 0 { &large } else { "ok" },
+            now,
+        ));
+    }
+    run.steps.push(Step::new(Kind::Manager, "current", now));
+    let prompt = run.prompt();
+    let context: serde_json::Value =
+        serde_json::from_str(prompt.strip_prefix(include_str!("manager.txt")).unwrap()).unwrap();
+    assert_eq!(
+        context["latest_results_newest_first"][19]["result"]
+            .as_str()
+            .map(str::len),
+        Some(large.len())
+    );
+}
+
+#[test]
+fn missing_executor_output_cannot_complete_a_paid_step() {
+    for (kind, payload) in [
+        ("command", json!({"command":["ls"]})),
+        ("agent", json!({"prompt":"review"})),
+    ] {
+        let mut run = fresh(Mode::Typescript);
+        decide(
+            &mut run,
+            json!({"steps":[{"ordinal":1,"kind":kind,"name":"work","payload":payload}]}),
+        );
+        consume(&mut run, 1, Response::default());
+        assert_eq!(run.status, Status::Paused);
+        assert_eq!(run.steps[1].status, Status::Paused);
+        assert!(run.steps[1].result.is_none());
+    }
 }

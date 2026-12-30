@@ -91,6 +91,26 @@ export const native = {
 
 export const expired = new EventTarget();
 
+// Use the constructor until all supported system webviews have Response.json.
+function jsonResponse(value: unknown, status = 200) {
+  const body = JSON.stringify(value);
+  if (body === undefined) throw new TypeError("Expected a JSON response body");
+  return new Response(body, {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+// iOS 15.0 lacks both throwIfAborted and reason. Use throwIfAborted once
+// all supported webviews provide it.
+function checkAborted(signal?: AbortSignal | null) {
+  if (!signal?.aborted) return;
+  const reason: unknown = signal.reason;
+  throw reason === undefined
+    ? new DOMException("This operation was aborted", "AbortError")
+    : reason;
+}
+
 // The native host chooses the destination from a procedure allowlist. The
 // fetch adapter keeps Connect's JSON encoding, including error details.
 export function linoTransport(sessionId: string) {
@@ -98,29 +118,30 @@ export function linoTransport(sessionId: string) {
     baseUrl: "https://lino.invalid",
     useBinaryFormat: false,
     fetch: async (url, init) => {
-      init?.signal?.throwIfAborted();
+      const signal = init?.signal;
+      checkAborted(signal);
       const procedure = new URL(String(url)).pathname;
       const message = await new Response(init?.body).json();
-      init?.signal?.throwIfAborted();
+      checkAborted(signal);
       try {
         const result = await invoke("lino_rpc", {
           sessionId,
           procedure,
           message,
         });
-        init?.signal?.throwIfAborted();
-        return Response.json(result);
+        checkAborted(signal);
+        return jsonResponse(result);
       } catch (error) {
-        init?.signal?.throwIfAborted();
+        checkAborted(signal);
         if (typeof error !== "object" || !error || !("code" in error)) {
-          return Response.json({ code: "unavailable" }, { status: 503 });
+          return jsonResponse({ code: "unavailable" }, 503);
         }
         if (error.code === "unauthenticated") {
           expired.dispatchEvent(
             new CustomEvent("expired", { detail: sessionId }),
           );
         }
-        return Response.json(error, { status: 500 });
+        return jsonResponse(error, 500);
       }
     },
   });

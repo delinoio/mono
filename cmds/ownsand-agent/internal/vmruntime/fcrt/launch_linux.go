@@ -26,24 +26,21 @@ const (
 	jailIDCount = 16384
 )
 
-func jailPolicy() (bool, error) {
+func jailPolicy() error {
+	if os.Geteuid() != 0 {
+		return errors.New("Firecracker requires a root agent to set up a per-VM jail")
+	}
 	var capabilities [2]unix.CapUserData
 	header := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
 	if err := unix.Capget(&header, &capabilities[0]); err != nil {
-		return true, fmt.Errorf("read Linux capabilities: %w", err)
-	}
-	if os.Geteuid() != 0 {
-		if capabilities[0].Permitted == 0 && capabilities[1].Permitted == 0 {
-			return false, nil
-		}
-		return true, errors.New("run the privileged Firecracker agent as root to isolate VM credentials")
+		return fmt.Errorf("read Linux capabilities: %w", err)
 	}
 	const required = 1<<unix.CAP_SYS_ADMIN | 1<<unix.CAP_SYS_CHROOT | 1<<unix.CAP_MKNOD | 1<<unix.CAP_KILL |
 		1<<unix.CAP_SETUID | 1<<unix.CAP_SETGID | 1<<unix.CAP_CHOWN | 1<<unix.CAP_DAC_OVERRIDE | 1<<unix.CAP_FOWNER
 	if capabilities[0].Effective&required != required {
-		return true, errors.New("Firecracker isolation requires SYS_ADMIN, SYS_CHROOT, MKNOD, KILL, SETUID, SETGID, CHOWN, DAC_OVERRIDE and FOWNER")
+		return errors.New("Firecracker isolation requires SYS_ADMIN, SYS_CHROOT, MKNOD, KILL, SETUID, SETGID, CHOWN, DAC_OVERRIDE and FOWNER")
 	}
-	return true, nil
+	return nil
 }
 
 func (r *Runtime) register(v *vm) error {
@@ -52,7 +49,7 @@ func (r *Runtime) register(v *vm) error {
 	if r.jailErr != nil {
 		return r.jailErr
 	}
-	if r.jail {
+	if r.testCommand == nil {
 		var used [jailIDCount]bool
 		for _, other := range r.vms {
 			if other.uid != 0 {

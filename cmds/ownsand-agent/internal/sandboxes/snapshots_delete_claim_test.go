@@ -75,6 +75,7 @@ func TestDeletePublishedSnapshotCancelsWaitingDuplicate(t *testing.T) {
 
 			// Publish a copy while the duplicate waits, as an earlier create
 			// would do before releasing the sandbox lock.
+			prepareImportContent(t, e.m, snapID)
 			if _, err := e.m.AddImportedSnapshot(ctx, &ownsandv1.SnapshotStateEntry{
 				SnapshotId: snapID, SourceSandboxId: sandboxID, GuestOs: ownsandv1.GuestOs_GUEST_OS_LINUX,
 			}); err != nil {

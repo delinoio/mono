@@ -1185,7 +1185,7 @@ describe("navigation to the URL that is already shown", () => {
   });
 
   test("compares the mounted form of the path in a mounted console", async () => {
-    const mount = { slug: "acme", organizationId: ACME };
+    const mount = { organizationPath: "/orgs/acme", organizationId: ACME };
     function Buttons() {
       const { navigate } = useRouter();
       return (
@@ -1194,7 +1194,7 @@ describe("navigation to the URL that is already shown", () => {
         </button>
       );
     }
-    window.history.replaceState(null, "", `/acme/sandcrew/settings`);
+    window.history.replaceState(null, "", `/orgs/acme/sandcrew/settings`);
     render(
       <RouterProvider mount={mount}>
         <Buttons />
@@ -1202,7 +1202,7 @@ describe("navigation to the URL that is already shown", () => {
     );
     const before = window.history.length;
     await click(screen.getByRole("button", { name: "settings" }));
-    expect(window.location.pathname).toBe("/acme/sandcrew/settings");
+    expect(window.location.pathname).toBe("/orgs/acme/sandcrew/settings");
     expect(window.history.length).toBe(before);
   });
 });
@@ -3059,8 +3059,8 @@ describe("new-session form", () => {
     },
     {
       name: "mounted",
-      mount: { slug: "acme", organizationId: ACME },
-      prefix: "/acme/sandcrew",
+      mount: { organizationPath: "/orgs/acme", organizationId: ACME },
+      prefix: "/orgs/acme/sandcrew",
     },
   ])(
     "opens the session secrets settings from the $name form without secrets",
@@ -9067,7 +9067,7 @@ describe("notification click routing in the router", () => {
     ]);
   });
 
-  test("a worker of an earlier release commits without a protocol and the tab navigates at once", async () => {
+  test("a commit without a protocol cannot navigate the tab", async () => {
     window.history.replaceState(null, "", SETTINGS);
     render(
       <RouterProvider>
@@ -9078,20 +9078,19 @@ describe("notification click routing in the router", () => {
     const { port, events } = deliver(CHAT);
     await tick();
     expect(window.location.pathname).toBe(SETTINGS);
-    // The earlier worker sends no protocol and waits for `committed`; it never
-    // sends `go`.
     port.postMessage({ commit: true });
+    port.postMessage({ go: true });
     await tick();
-    expect(window.location.pathname).toBe(CHAT);
-    expect(window.history.length).toBe(before + 1);
-    expect(events).toEqual([{ ready: true, protocol: 2 }, { committed: true }]);
+    expect(window.location.pathname).toBe(SETTINGS);
+    expect(window.history.length).toBe(before);
+    expect(events).toEqual([{ ready: true, protocol: 2 }]);
   });
 
-  // The console embed mounts the router, so the tab shows `/{slug}/sandcrew/…`
+  // The console embed mounts the router, so the tab shows `/orgs/{slug}/sandcrew/…`
   // while the worker still sends `/orgs/{org}/…`.
   describe("in a mounted console", () => {
-    const mount = { slug: "acme", organizationId: ACME };
-    const MOUNTED_CHAT = "/acme/sandcrew/sessions/s1";
+    const mount = { organizationPath: "/orgs/acme", organizationId: ACME };
+    const MOUNTED_CHAT = "/orgs/acme/sandcrew/sessions/s1";
 
     afterEach(() => {
       rs.restoreAllMocks();
@@ -9119,7 +9118,7 @@ describe("notification click routing in the router", () => {
       {
         name: "a commit without a protocol",
         messages: [{ commit: true }],
-        answers: [{ committed: true }],
+        answers: [],
       },
     ])(
       "a tab that already shows the chat adds no history entry after $name",
@@ -9150,7 +9149,7 @@ describe("notification click routing in the router", () => {
       port.postMessage({ go: true });
       await tick();
       expect(push).toHaveBeenCalledTimes(1);
-      expect(window.location.pathname).toBe("/acme/sandcrew/sessions/s2");
+      expect(window.location.pathname).toBe("/orgs/acme/sandcrew/sessions/s2");
       expect(window.history.length).toBe(before + 1);
       expect(events).toEqual([
         { ready: true, protocol: 2 },

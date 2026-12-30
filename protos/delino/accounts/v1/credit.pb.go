@@ -1515,9 +1515,7 @@ func (x *TopUpReplayRejection) GetReason() TopUpReplayRejectionReason {
 // Paddle accepted the charge. The credit arrives later with the verified
 // payment webhook; the ledger and ListInvoices then show the transaction.
 type CreateTopUpResponse struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Legacy payment confirmation URL. Paddle leaves it empty.
-	PaymentUrl    string `protobuf:"bytes,1,opt,name=payment_url,json=paymentUrl,proto3" json:"payment_url,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1550,13 +1548,6 @@ func (x *CreateTopUpResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use CreateTopUpResponse.ProtoReflect.Descriptor instead.
 func (*CreateTopUpResponse) Descriptor() ([]byte, []int) {
 	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{20}
-}
-
-func (x *CreateTopUpResponse) GetPaymentUrl() string {
-	if x != nil {
-		return x.PaymentUrl
-	}
-	return ""
 }
 
 type GetAutoTopUpSettingsRequest struct {
@@ -2235,10 +2226,8 @@ const file_delino_accounts_v1_credit_proto_rawDesc = "" +
 	"\vreplay_only\x18\x04 \x01(\bR\n" +
 	"replayOnly\"^\n" +
 	"\x14TopUpReplayRejection\x12F\n" +
-	"\x06reason\x18\x01 \x01(\x0e2..delino.accounts.v1.TopUpReplayRejectionReasonR\x06reason\"6\n" +
-	"\x13CreateTopUpResponse\x12\x1f\n" +
-	"\vpayment_url\x18\x01 \x01(\tR\n" +
-	"paymentUrl\"K\n" +
+	"\x06reason\x18\x01 \x01(\x0e2..delino.accounts.v1.TopUpReplayRejectionReasonR\x06reason\"(\n" +
+	"\x13CreateTopUpResponseJ\x04\b\x01\x10\x02R\vpayment_url\"K\n" +
 	"\x1bGetAutoTopUpSettingsRequest\x12,\n" +
 	"\x12billing_account_id\x18\x01 \x01(\tR\x10billingAccountId\"a\n" +
 	"\x1cGetAutoTopUpSettingsResponse\x12A\n" +

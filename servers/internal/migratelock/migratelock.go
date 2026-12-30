@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 // Package migratelock bounds the release of the Goose session advisory lock
-// that the servers hold during startup migrations.
+// that the servers hold during startup migrations. Up runs the migrations of a
+// server that needs no other Goose setting under that lock.
 //
 // Goose releases the lock with a context that may already be canceled when
 // startup shuts down, and a stalled database connection can make the unlock

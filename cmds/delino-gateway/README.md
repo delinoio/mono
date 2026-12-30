@@ -28,7 +28,7 @@ The first command creates the owner and prints the session. Protect this output 
 
 ## Sign in
 
-Add `--save` to keep the login for later commands. The CLI asks the server for your account and default workspace and stores the login in the OS keychain.
+Add `--save` to keep the login for later commands. If the CLI cannot verify the saved Logto destination of a Cloud refresh token, run `cloud login --save` again. The CLI asks the server for your account and default workspace and stores the login in the OS keychain.
 
 ```bash
 read -rs -p 'Password: ' password
@@ -88,7 +88,7 @@ delino-gateway setup codex --undo
 | `--dry-run`            | Print the changes without writing them or issuing a key. The key is masked and previous values are not shown.                                                                                                                                                                                                                                                                                                                                                     |
 | `--undo`               | Restore the settings that the command changed. A setting that changed after setup stays as it is and is reported. The key file also stays while a remaining setting reads it. The gateway keeps the virtual key until you revoke it.                                                                                                                                                                                                                              |
 
-Setup records and displays the workspace of the key that it issues. If you run `--issue-key` again for the same address, it reuses the key without a login when you select the same workspace or omit the workspace. To change the workspace, run `setup CLIENT --undo`, revoke the old key with `rpc key.revoke`, then run setup for the new workspace. If an older setup record has no workspace, the command reuses the key and shows a note when you select a workspace. If you replace the issued key with one you supply, setup clears the recorded workspace.
+Setup records and displays the workspace of the key that it issues. If you run `--issue-key` again for the same address, it reuses the key without a login when you select the same workspace or omit the workspace. To change the workspace, run `setup CLIENT --undo`, revoke the old key with `rpc key.revoke`, then run setup for the new workspace. If the issued key has no recorded workspace, setup refuses to reuse it. Follow the same steps to issue a new key. If you replace the issued key with one you supply, setup clears the recorded workspace.
 
 | Client      | Changed file                                                            | Settings                                                                                                                                                                                                                            |
 | ----------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

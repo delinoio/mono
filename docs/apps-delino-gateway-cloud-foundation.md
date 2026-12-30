@@ -2,11 +2,11 @@
 
 ## Scope
 
-`packages/console-gateway-cloud/` owns the web console of [Gateway Cloud](project-delino-gateway-cloud.md) at `https://console.delino.io/{slug}/gateway`. Users manage hosted workspaces and their Hybrid installations there.
+`packages/console-gateway-cloud/` owns the web console of [Gateway Cloud](project-delino-gateway-cloud.md) at `https://console.delino.io/orgs/{slug}/gateway`. Users manage hosted workspaces and their Hybrid installations there.
 
 ## Runtime and Language
 
-`@console/gateway-cloud/embed` is the production entry point for `/{slug}/gateway`. The [Console contract](apps-console-foundation.md) owns navigation, shared organization management, sign-in, language and deployment. The standalone routes, app configuration and mock credentials described below apply only to test fixtures. Do not use them to publish a second app.
+`@console/gateway-cloud/embed` is the production entry point for `/orgs/{slug}/gateway`. The [Console contract](apps-console-foundation.md) owns navigation, shared organization management, sign-in, language and deployment. The standalone routes, app configuration and mock credentials described below apply only to test fixtures. Do not use them to publish a second app.
 
 The private workspace package `@console/gateway-cloud` is a React module in strict TypeScript, built with Rsbuild. It embeds the workspace pages and the stylesheet of the [self-hosted console](apps-delino-gateway-contract.md#hosted-use). Its own code covers the configuration, sign-in and the Installations page.
 
@@ -24,7 +24,9 @@ Before automatic sign-in, run the [in-app browser script](packages-delino-ui-fou
 
 The console calls the [Gateway Cloud API](servers-gateway-api-contract.md) at its absolute origin. `PUBLIC_GATEWAY_API_ORIGIN` replaces the default `https://gateway.api.delino.io`. The API must allow the console origin in `CORS_ORIGINS`.
 
-On **Provider keys**, update each row and the active credential count when its cooldown ends while the page is open. The overview uses the same active credential count.
+On **Provider keys**, update each row and the active credential count when `Block.Until` passes while the page is open. The overview uses the same active credential count.
+
+In the hosted **Provider presets** catalog, local loopback defaults are unavailable. Their endpoint must be replaced with a supported public HTTPS endpoint before registration.
 
 Offer only the management actions in `src/actions.ts`. The API must permit each of them. Agent runs, Health, Configuration, invitations, member roles, service accounts and local sessions are unavailable. In the standalone test fixture (without an organization ID), the top bar shows `Cloud` and links to [Delino Accounts](https://accounts.delino.io).
 
@@ -66,7 +68,7 @@ The console sends no logs. Never write tokens, credentials or policies to the br
 
 Run `pnpm exec turbo run lint typecheck test --filter=@console/gateway-cloud`. The tests cover sign-in, the callback, session recovery, sign-out, configuration, the language selection and the Installations page. The `test` script also runs `delino-i18n check`. One test compares the offered actions with the API source. It reads `oss-servers/gateway/managed.go`, so `turbo.json` of the package declares that file as a `test` input. Without it, Turbo restores a cached pass after a change to the API.
 
-Use `pnpm --filter @apps/console dev` and open `https://console.delino.localhost/{slug}/gateway`. Set `PUBLIC_GATEWAY_API_ORIGIN` to use a local API.
+Use `pnpm --filter @apps/console dev` and open `https://console.delino.localhost/orgs/{slug}/gateway`. Set `PUBLIC_GATEWAY_API_ORIGIN` to use a local API.
 
 ## Dependencies and Integrations
 

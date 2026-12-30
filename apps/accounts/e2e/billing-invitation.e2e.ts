@@ -68,6 +68,11 @@ async function stubLogto(browser: Browser) {
     key: privateKey,
     dsaEncoding: "ieee-p1363",
   }).toString("base64url");
+  const tokens = {
+    id_token: `${unsigned}.${signature}`,
+    access_token: "fixture-access-token",
+    refresh_token: "fixture-refresh-token",
+  };
   let markStarted!: () => void;
   const started = new Promise<void>((resolve) => {
     markStarted = resolve;
@@ -115,9 +120,7 @@ async function stubLogto(browser: Browser) {
         await route.fulfill({
           headers,
           json: {
-            id_token: `${unsigned}.${signature}`,
-            access_token: "fixture-access-token",
-            refresh_token: "fixture-refresh-token",
+            ...tokens,
             token_type: "Bearer",
             expires_in: 3600,
             scope: "accounts:billing",
@@ -136,7 +139,7 @@ async function stubLogto(browser: Browser) {
     }
   });
 
-  return { started, release };
+  return { started, release, tokens };
 }
 
 async function captureAcceptances(
@@ -390,23 +393,56 @@ describe("billing invitation sign-in", () => {
       expect(await storedToken(browser)).toBe(FIRST_TOKEN);
 
       const storage = await browser.evaluate(
-        ({ currentKey, legacyKey, otherCurrentKey, otherLegacyKey }) => ({
-          current: sessionStorage.getItem(currentKey),
-          legacy: sessionStorage.getItem(legacyKey),
-          otherApp: [otherCurrentKey, otherLegacyKey].every(
-            (key) => sessionStorage.getItem(key) !== null,
-          ),
-          tokens: ["idToken", "accessToken", "refreshToken"].every(
-            (key) => localStorage.getItem(`${legacyKey}:${key}`) !== null,
-          ),
-        }),
-        { currentKey, legacyKey, otherCurrentKey, otherLegacyKey },
+        ({
+          currentKey,
+          legacyKey,
+          otherCurrentKey,
+          otherLegacyKey,
+          tokens,
+        }) => {
+          const session = localStorage.getItem(`${legacyKey}:accountsSession`);
+          const prefix = `${legacyKey}:accountsSession:${session}`;
+          const accessTokens = localStorage.getItem(`${prefix}:accessToken`);
+          return {
+            current: sessionStorage.getItem(currentKey),
+            legacy: sessionStorage.getItem(legacyKey),
+            otherApp: [otherCurrentKey, otherLegacyKey].every(
+              (key) => sessionStorage.getItem(key) !== null,
+            ),
+            tokens: {
+              id:
+                !!session &&
+                localStorage.getItem(`${prefix}:idToken`) === tokens.id_token,
+              refresh:
+                !!session &&
+                localStorage.getItem(`${prefix}:refreshToken`) ===
+                  tokens.refresh_token,
+              access:
+                !!session &&
+                accessTokens !== null &&
+                Object.values(
+                  JSON.parse(accessTokens) as Record<string, { token: string }>,
+                ).some(({ token }) => token === tokens.access_token),
+            },
+            unscopedTokens: ["idToken", "accessToken", "refreshToken"].some(
+              (key) => localStorage.getItem(`${legacyKey}:${key}`) !== null,
+            ),
+          };
+        },
+        {
+          currentKey,
+          legacyKey,
+          otherCurrentKey,
+          otherLegacyKey,
+          tokens: logto.tokens,
+        },
       );
       expect(storage).toEqual({
         current: null,
         legacy: null,
         otherApp: true,
-        tokens: true,
+        tokens: { id: true, refresh: true, access: true },
+        unscopedTokens: false,
       });
     });
   }

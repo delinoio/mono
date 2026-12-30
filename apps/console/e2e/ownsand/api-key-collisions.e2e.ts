@@ -24,7 +24,7 @@ const collisionTest = test.extend<{
         }
         return null;
       }, holdContinuation);
-      await app.open("/acme/ownsand/api-keys");
+      await app.open("/orgs/acme/ownsand/api-keys");
     });
   },
   revokeRequests: async ({ browser }, use) => {

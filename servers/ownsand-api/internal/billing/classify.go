@@ -74,7 +74,6 @@ var rpcClasses = map[string]RPCClass{
 	c.DeviceServiceRevokeEnrollmentTokenProcedure:    RPCClassA,
 	c.DeviceServiceListDevicesProcedure:              RPCClassB,
 	c.DeviceServiceGetDeviceProcedure:                RPCClassB,
-	c.DeviceServiceUpdateDeviceLimitsProcedure:       RPCClassA,
 	c.DeviceServiceReplaceDeviceLimitsProcedure:      RPCClassA,
 	c.DeviceServiceRemoveDeviceProcedure:             RPCClassA,
 	c.DeviceServiceGetAgentVersionPolicyProcedure:    RPCClassB,

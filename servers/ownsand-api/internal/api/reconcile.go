@@ -549,7 +549,7 @@ func (s *Service) reconcileSnapshotsTx(ctx context.Context, tx pgx.Tx, deviceID,
 			// An export that runs on another device's copy is not this
 			// channel's to judge.
 			if ownsandv1.SnapshotExportState(sn.export) == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING && sn.channel != channelID &&
-				(sn.exportDevice == "" || sn.exportDevice == deviceID) {
+				sn.exportDevice == deviceID {
 				failure, err := s.failExportTx(ctx, tx, sn.org, sn.id, sn.command, "owner_channel_replaced")
 				if err != nil {
 					return snapshotReconcileResult{}, err
@@ -593,9 +593,8 @@ func (s *Service) reconcileSnapshotsTx(ctx context.Context, tx pgx.Tx, deviceID,
 		}
 		if held {
 			// An export that runs on a surviving copy continues. One whose
-			// owner holds no other copy (the reporting device itself, also as
-			// the implicit owner of a row without export_device_id) lost its
-			// source: fail the attempt, so an explicit retry picks a holder.
+			// owner holds no other copy lost its source. Fail that attempt
+			// so an explicit retry picks a holder.
 			if ownsandv1.SnapshotExportState(sn.export) == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING && !ownerHolds {
 				failure, err := s.failExportTx(ctx, tx, sn.org, sn.id, sn.command, "owner_snapshot_omitted")
 				if err != nil {

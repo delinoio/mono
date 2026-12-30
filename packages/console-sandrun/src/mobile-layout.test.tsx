@@ -17,7 +17,7 @@ import {
 } from "@testing-library/react";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
-import { ListPagination } from "./components/ui.tsx";
+import { ListPagination, ShortId } from "./components/ui.tsx";
 import { AuthMode } from "./config.ts";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
 import { LogtoCallbackPage } from "./pages/callback.tsx";
@@ -31,6 +31,28 @@ const config = {
 };
 
 const queryClients = new Set<QueryClient>();
+
+test("short IDs expose the full value through a focusable disclosure", () => {
+  const id = "0193b000-0000-7000-8000-0000000000b1";
+  render(<ShortId id={id} />);
+
+  const disclosure = screen.getByText("0193b000…00b1").closest("summary");
+  expect(disclosure).toBeTruthy();
+  expect(disclosure?.getAttribute("aria-label")).toBe(id);
+  disclosure?.focus();
+  expect(document.activeElement).toBe(disclosure);
+  expect(disclosure?.closest("details")?.open).toBe(false);
+  expect(screen.queryByText(id)).toBeNull();
+
+  fireEvent.click(disclosure!);
+  expect(disclosure?.closest("details")?.open).toBe(true);
+  expect(screen.getByText(id)).toBeTruthy();
+});
+
+test("short IDs that are already complete stay as plain text", () => {
+  render(<ShortId id="queued-job" />);
+  expect(screen.getByText("queued-job").closest("summary")).toBeNull();
+});
 
 afterEach(async () => {
   cleanup();

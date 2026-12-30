@@ -210,24 +210,25 @@ describe("guide sections", () => {
   for (const { prefix, personal, organization } of [
     {
       prefix: "",
-      personal: "add your own Codex credential before starting a new session",
-      organization: "or replace it with an API key",
+      personal:
+        "You can use an auth.json sign-in file in Your vendor credentials.",
+      organization: "For OpenAI Codex, an organization can share an API key.",
     },
     {
       prefix: "/ko",
-      personal: "새 세션을 시작하기 전에 개인 Codex 자격 증명을 추가하세요",
-      organization: "기존 파일을 삭제하거나 API 키로 교체할 수 있습니다",
+      personal:
+        "내 공급업체 자격 증명에서는 auth.json 로그인 파일을 사용할 수 있습니다.",
+      organization: "OpenAI Codex의 경우 조직에서 API 키를 공유할 수 있습니다.",
     },
   ]) {
-    test(`explains how to replace a shared Codex sign-in file on ${prefix || "/"}`, async ({
+    test(`distinguishes personal Codex sign-in files from shared API keys on ${prefix || "/"}`, async ({
       app,
       screen,
     }) => {
       await app.open(`${prefix}/guide/sandcrew/secrets`);
-      await expect(screen.getByText(personal, { exact: false })).toBeVisible();
-      await expect(
-        screen.getByText(organization, { exact: false }),
-      ).toBeVisible();
+      const guidance = screen.getByText(organization, { exact: false });
+      await expect(guidance).toBeVisible();
+      await expect(guidance).toHaveText(`${organization} ${personal}`);
     });
   }
 

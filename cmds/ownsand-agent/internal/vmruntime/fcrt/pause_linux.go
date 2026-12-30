@@ -178,12 +178,12 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (inf
 		return vmruntime.SnapshotInfo{}, err
 	}
 	if v.network == ownsandv1.NetworkMode_NETWORK_MODE_NONE {
-		if err := v.captureSnapshot(ctx, v.api, dir); err != nil {
+		if err := v.captureSnapshot(ctx, dir, true); err != nil {
 			return vmruntime.SnapshotInfo{}, err
 		}
 		info.HasMemoryState = true
 	}
-	if err := copyDisk(ctx, filepath.Join(v.dir, diskFile), filepath.Join(dir, snapDisk)); err != nil {
+	if err := copySnapshotDisk(ctx, filepath.Join(v.dir, diskFile), filepath.Join(dir, snapDisk)); err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}
 	size, err := r.snapshotArtifactSize(dir, info.HasMemoryState)
@@ -192,6 +192,7 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (inf
 		return vmruntime.SnapshotInfo{}, err
 	}
 	info.SizeBytes = size
+	info.FilesSynced = true
 	return info, nil
 }
 

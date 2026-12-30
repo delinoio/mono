@@ -482,6 +482,46 @@ test("provider forms send only the inputs that the service accepts", async () =>
   );
 });
 
+test("hosted provider presets require replacing loopback endpoints", async () => {
+  const operations = ["/v1/chat/completions"];
+  const loopbackPresets = [
+    ["litellm", "LiteLLM", "http://localhost:4000"],
+    ["lm-studio", "LM Studio", "http://127.0.0.1:1234"],
+    ["ollama", "Ollama", "http://[::1]:11434"],
+    ["vllm", "vLLM", "http://vllm.localhost:8000"],
+  ];
+  results["catalog.search"] = loopbackPresets.map(([ID, Name, BaseURL]) => ({
+    ID,
+    Name,
+    BaseURL,
+    RequiresKey: true,
+    Operations: operations,
+  }));
+  setHost({ ...getHost()!, organizationId: "org-1" });
+
+  open("#!/providers");
+  fireEvent.click(await screen.findByRole("tab", { name: "Preset catalog" }));
+
+  expect(
+    await screen.findAllByText(
+      "This local endpoint is unavailable in Gateway Cloud. Use a supported public HTTPS endpoint.",
+    ),
+  ).toHaveLength(4);
+  expect(screen.queryByRole("button", { name: "Use preset" })).toBeNull();
+  expect(
+    screen.getAllByRole("button", { name: "Set up manually" }),
+  ).toHaveLength(4);
+
+  fireEvent.click(
+    screen.getAllByRole("button", { name: "Set up manually" })[0]!,
+  );
+  expect((screen.getByLabelText("Base URL") as HTMLInputElement).value).toBe(
+    "",
+  );
+  expect(screen.getByDisplayValue(operations.join(", "))).toBeTruthy();
+  expect(calls.some((call) => call.action === "provider.set")).toBe(false);
+});
+
 test("provider keys accept a secret and no reference", async () => {
   open("#!/provider-keys");
   fireEvent.click(

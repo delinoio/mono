@@ -16,11 +16,9 @@ import { PageHeader } from "delino-ui/page-header";
 import { Select, SelectOption } from "delino-ui/select";
 import { StatCard, StatGrid, StatTone } from "delino-ui/stat-card";
 import { Textarea } from "delino-ui/textarea";
-import { toast } from "delino-ui/toast";
 import { useMemo, useState } from "react";
 import { pages, useRequestIds } from "../api.ts";
 import { useI18n } from "../i18n.ts";
-import { call } from "../ipc.ts";
 import { hrefOf, Link, navigate } from "../router.tsx";
 import { Failure } from "../ui/failure.tsx";
 import { ChevronIcon, LoadingList } from "../ui/screen.tsx";
@@ -133,9 +131,7 @@ export function Sessions({
             <Button
               size={ButtonSize.Small}
               variant={ButtonVariant.Secondary}
-              onClick={() =>
-                navigate(hrefOf("sessions", organizationId, "new"))
-              }
+              onClick={() => navigate(hrefOf("sessions", "new"))}
             >
               + {t("common.new")}
             </Button>
@@ -155,7 +151,7 @@ export function Sessions({
               {filteredSessions.map((s) => (
                 <li key={s.sessionId}>
                   <Link
-                    to={hrefOf("sessions", organizationId, s.sessionId)}
+                    to={hrefOf("sessions", s.sessionId)}
                     className={
                       s.sessionId === selectedSessionId
                         ? "cockpit-session-item cockpit-session-item-active"
@@ -250,11 +246,7 @@ export function Sessions({
                 {t("sessions.localAgents")}
               </Button>
             ) : null}
-            <Button
-              onClick={() =>
-                navigate(hrefOf("sessions", organizationId, "new"))
-              }
-            >
+            <Button onClick={() => navigate(hrefOf("sessions", "new"))}>
               {t("nav.newSession")}
             </Button>
           </div>
@@ -305,7 +297,7 @@ export function Sessions({
                 <li key={s.sessionId} className="list-row list-row-link">
                   <Link
                     className="list-link"
-                    to={hrefOf("sessions", organizationId, s.sessionId)}
+                    to={hrefOf("sessions", s.sessionId)}
                   >
                     <span className="list-main">
                       <span className="list-title">
@@ -332,11 +324,7 @@ export function Sessions({
             <EmptyState
               title={t("sessions.empty.mine")}
               action={
-                <Button
-                  onClick={() =>
-                    navigate(hrefOf("sessions", organizationId, "new"))
-                  }
-                >
+                <Button onClick={() => navigate(hrefOf("sessions", "new"))}>
                   {t("sessions.empty.start")}
                 </Button>
               }
@@ -499,10 +487,7 @@ export function NewSession({
       <PageHeader
         breadcrumb={
           <div className="breadcrumb">
-            <Link
-              className="breadcrumb-link"
-              to={hrefOf("sessions", organizationId)}
-            >
+            <Link className="breadcrumb-link" to={hrefOf("sessions")}>
               ← {t("nav.sessions")}
             </Link>
             <span aria-hidden="true">/</span>
@@ -526,15 +511,7 @@ export function NewSession({
           action={
             <Button
               variant={ButtonVariant.Secondary}
-              onClick={() => {
-                // Native runner profile management lands in the Compute workspace
-                // layer; open SandRun in the browser so users can configure
-                // profiles directly until that screen is wired up.
-                void call("sand_console", {
-                  product: "sandrun",
-                  organizationId,
-                }).catch(() => toast.error(t("error.internal")));
-              }}
+              onClick={() => navigate(hrefOf("compute", "profiles"))}
             >
               {t("compute.manageProfiles")}
             </Button>
@@ -548,7 +525,7 @@ export function NewSession({
             if (!start.isPending && message.trim() && runnerProfileId)
               start.mutate(undefined, {
                 onSuccess: (id) =>
-                  navigate(hrefOf("sessions", organizationId, id), {
+                  navigate(hrefOf("sessions", id), {
                     replace: true,
                   }),
               });
@@ -627,7 +604,7 @@ export function NewSession({
               type="button"
               variant={ButtonVariant.Secondary}
               disabled={start.isPending}
-              onClick={() => navigate(hrefOf("sessions", organizationId))}
+              onClick={() => navigate(hrefOf("sessions"))}
             >
               {t("common.cancel")}
             </Button>

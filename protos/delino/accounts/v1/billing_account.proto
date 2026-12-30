@@ -87,9 +87,9 @@ service BillingAccountService {
   rpc CreateBillingAccount(CreateBillingAccountRequest) returns (CreateBillingAccountResponse);
   // Read one billing account. Every member may call it.
   rpc GetBillingAccount(GetBillingAccountRequest) returns (GetBillingAccountResponse);
-  // List the caller's live billing accounts. New traversals order by stored
-  // create_time, then billing_account_id, both ascending. An ID-only page
-  // token continues in ascending billing_account_id order.
+  // List the caller's live billing accounts by create_time and then
+  // billing_account_id, both ascending. A token without a creation time
+  // fails with `invalid_argument`.
   rpc ListBillingAccounts(ListBillingAccountsRequest) returns (ListBillingAccountsResponse);
   // Rename a billing account. Owner and admin only.
   rpc UpdateBillingAccount(UpdateBillingAccountRequest) returns (UpdateBillingAccountResponse);
@@ -108,10 +108,8 @@ service BillingAccountService {
   // `already_exists` while a pending invitation for the same email address
   // exists in the billing account.
   rpc CreateInvitation(CreateInvitationRequest) returns (CreateInvitationResponse);
-  // List the pending invitations of a billing account. New traversals order
-  // by stored create_time descending (newest first), then invitation_id
-  // descending. An ID-only page token continues in descending invitation_id
-  // order. Owner and admin only.
+  // List pending invitations by create_time and then invitation_id,
+  // both descending. Owner and admin only.
   rpc ListInvitations(ListInvitationsRequest) returns (ListInvitationsResponse);
   // Revoke a pending invitation. Owner and admin only. Fails with
   // `failed_precondition` when the invitation is not pending.
@@ -254,8 +252,8 @@ message ListInvitationsRequest {
   string billing_account_id = 1;
   // Default 50, maximum 200.
   int32 page_size = 2;
-  // Opaque token from a previous response. A token without a stored
-  // create_time continues in descending invitation_id order.
+  // Opaque token from a previous response. A token without a creation
+  // time fails with `invalid_argument`.
   string page_token = 3;
 }
 

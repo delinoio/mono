@@ -18,7 +18,7 @@ describe("personal API key display", () => {
       sessionStorage.setItem(key, "enabled");
       return null;
     }, API_KEY_DISPLAY_FIXTURE);
-    await app.open("/acme/sandrun/api-keys");
+    await app.open("/orgs/acme/sandrun/api-keys");
 
     const list = screen.getByRole("list", "Personal API keys");
     for (const apiKeyId of SPACED_KEY_IDS) {

@@ -626,9 +626,19 @@ export function createLogtoAccountClient(
         );
       }
       const others = decodeSessions(rawSessions).filter((s) => !s.current);
+      let firstFailure: { error: unknown } | undefined;
       for (const session of others) {
-        await this.revokeSession(session.id);
+        try {
+          await this.revokeSession(session.id);
+        } catch (error) {
+          if (error instanceof LogtoAccountApiError) {
+            if (error.requiresVerification) throw error;
+            if (error.status === 404) continue;
+          }
+          firstFailure ??= { error };
+        }
       }
+      if (firstFailure) throw firstFailure.error;
     },
     async revokeAuthorizedApp(id: string): Promise<void> {
       await mutateOrThrow(`/api/my-account/grants/${encodeURIComponent(id)}`, {

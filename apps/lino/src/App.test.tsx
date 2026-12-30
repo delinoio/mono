@@ -84,7 +84,7 @@ function mount(
       const { sessionId, procedure, message } = args as Call;
       expect(sessionId).toBe("session");
       expect(procedure.startsWith("/delino.")).toBe(true);
-      return rpc(procedure.split("/").at(-1)!, message);
+      return rpc(procedure.slice(procedure.lastIndexOf("/") + 1), message);
     },
     { shouldMockEvents: true },
   );
@@ -360,6 +360,133 @@ test("Connect JSON uses the native session and preserves typed errors", async ()
   });
 });
 
+async function withoutNewWebKitBuiltIns(
+  run: () => Promise<void>,
+  hasAbortReason = true,
+) {
+  const properties: [object, string][] = [
+    [Response, "json"],
+    [AbortSignal.prototype, "throwIfAborted"],
+    [Array.prototype, "at"],
+    [Array.prototype, "toReversed"],
+  ];
+  if (!hasAbortReason) properties.push([AbortSignal.prototype, "reason"]);
+  const descriptors = properties.map(([target, name]) =>
+    Object.getOwnPropertyDescriptor(target, name),
+  );
+  try {
+    for (const [target, name] of properties)
+      Reflect.deleteProperty(target, name);
+    await run();
+  } finally {
+    properties.forEach(([target, name], index) => {
+      const descriptor = descriptors[index];
+      if (descriptor) Object.defineProperty(target, name, descriptor);
+    });
+  }
+}
+
+test("iOS loads Chat, Tasks and Briefing without newer WebKit built-ins", async () => {
+  await withoutNewWebKitBuiltIns(async () => {
+    let sessionExpired = false;
+    mount(
+      (method) => {
+        if (method === "GetMemory")
+          throw { ...rateLimited, message: "Try again later" };
+        if (sessionExpired) throw { code: "unauthenticated" };
+        return {
+          ...home,
+          messages: [
+            { messageId: "m1", text: "Chat first", role: "ROLE_USER" },
+            { messageId: "m2", text: "Chat second", role: "ROLE_ASSISTANT" },
+          ],
+          tasks: [
+            {
+              taskId: "t1",
+              condition: "Task first",
+              history: [
+                { event: "History first" },
+                { event: "History second" },
+              ],
+            },
+            { taskId: "t2", condition: "Task second" },
+          ],
+          briefings: [
+            { briefingId: "b1", text: "Finding first" },
+            { briefingId: "b-urgent", text: "Finding urgent", urgent: true },
+            { briefingId: "b2", text: "Finding second" },
+          ],
+        };
+      },
+      () => null,
+      "ios",
+    );
+    const chat = await screen.findByRole("log", { name: "Chat" });
+    expect(
+      within(chat)
+        .getAllByText(/^Chat /)
+        .map((node) => node.textContent),
+    ).toEqual(["Chat first", "Chat second"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
+    expect(
+      screen
+        .getAllByText(/^Task (first|second)$/)
+        .map((node) => node.textContent),
+    ).toEqual(["Task second", "Task first"]);
+    expect(
+      screen.getAllByText(/^History /).map((node) => node.textContent),
+    ).toEqual(["History second", "History first"]);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Briefing/ }));
+    expect(
+      screen.getAllByText(/^Finding /).map((node) => node.textContent),
+    ).toEqual(["Finding urgent", "Finding second", "Finding first"]);
+
+    const api = createClient(LinoService, linoTransport("session"));
+    const error = await api
+      .getMemory({ memoryId: "missing" })
+      .catch(ConnectError.from);
+    expect(error).toBeInstanceOf(ConnectError);
+    if (!(error instanceof ConnectError))
+      throw new Error("Expected a Connect error");
+    expect(error.code).toBe(Code.ResourceExhausted);
+    expect(error.rawMessage).toBe("Try again later");
+    expect(error.findDetails(RateLimitDetailSchema)).toHaveLength(1);
+
+    sessionExpired = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText(source["auth.expired"]);
+    expect(screen.queryByText("Finding urgent")).toBeNull();
+  });
+});
+
+test.each([true, false])(
+  "cancels native RPC without throwIfAborted (has reason: %s)",
+  async (hasAbortReason) => {
+    await withoutNewWebKitBuiltIns(async () => {
+      const reply = Promise.withResolvers<unknown>();
+      let calls = 0;
+      mockIPC(() => {
+        calls++;
+        return reply.promise;
+      });
+      const api = createClient(LinoService, linoTransport("session"));
+      const reason = new Error("Stop loading");
+      const controller = new AbortController();
+      const result = api
+        .getHome({}, { signal: controller.signal })
+        .catch(ConnectError.from);
+      await waitFor(() => expect(calls).toBe(1));
+      controller.abort(reason);
+      reply.reject({ code: "unauthenticated" });
+      const error = await result;
+      expect(error).toMatchObject({ code: Code.Canceled });
+      if (hasAbortReason) expect((error as ConnectError).cause).toBe(reason);
+    }, hasAbortReason);
+  },
+);
+
 test("request IDs are v7, link-only saves do not make executable links", () => {
   expect(uuidV7(1)).toMatch(
     /^00000000-0001-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/,
@@ -400,6 +527,35 @@ test("a link alone is saved without starting work and retries keep the request I
   });
   expect(calls[0].requestId).toBeTruthy();
   expect(calls[1]).toEqual(calls[0]);
+});
+
+test("Enter used to commit a WebKit IME composition does not submit the chat", async () => {
+  const calls: string[] = [];
+  mount((method) => {
+    if (method === "GetHome") return home;
+    calls.push(method);
+    return {};
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Chat" }));
+  const input = await screen.findByLabelText(source["chat.prompt"]);
+  fireEvent.input(input, { target: { value: "日本語" } });
+
+  fireEvent.compositionStart(input);
+  fireEvent.keyDown(input, {
+    key: "Enter",
+    keyCode: 13,
+    isComposing: false,
+  });
+
+  expect(calls).toEqual([]);
+  expect((input as HTMLTextAreaElement).value).toBe("日本語");
+
+  fireEvent.compositionEnd(input);
+  fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+  expect(calls).toEqual([]);
+
+  fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+  await waitFor(() => expect(calls).toEqual(["SendMessage"]));
 });
 
 test("a dropped original is saved before a message and the same reference survives retry", async () => {
@@ -469,6 +625,75 @@ test("show failed checks separately and confirm stop without deleting memory", a
       ["UpdateTask", { taskId: "task", action: "TASK_ACTION_STOP" }],
     ]),
   );
+});
+
+test("older iOS webviews can cancel or confirm a task stop without showModal", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    HTMLDialogElement.prototype,
+    "showModal",
+  )!;
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+  try {
+    const stops: unknown[] = [];
+    mount(
+      (method, message) => {
+        if (method === "UpdateTask") {
+          stops.push(message);
+          return {};
+        }
+        return {
+          ...home,
+          tasks: [
+            {
+              taskId: "task",
+              condition: "Watch prices",
+              status: "TASK_STATUS_ACTIVE",
+            },
+          ],
+        };
+      },
+      () => null,
+      "ios",
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Tasks" }));
+    const opener = screen.getByRole("button", { name: "Stop" });
+    // A WebKit tap can open the dialog without focusing the button.
+    expect(document.activeElement).not.toBe(opener);
+    fireEvent.click(opener);
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Cancel",
+      }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(stops).toHaveLength(0);
+
+    fireEvent.click(opener);
+    const dialog = screen.getByRole("dialog");
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    const stop = within(dialog).getByRole("button", { name: "Stop" });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(cancel, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(stop);
+    fireEvent.keyDown(stop, { key: "Tab" });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(cancel, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(stops).toHaveLength(0);
+
+    fireEvent.click(opener);
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Stop" }),
+    );
+    await waitFor(() =>
+      expect(stops).toEqual([{ taskId: "task", action: "TASK_ACTION_STOP" }]),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  } finally {
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", descriptor);
+  }
 });
 
 test("urgent alerts contain no content and are deduplicated per account", async () => {
@@ -635,6 +860,262 @@ test("memory edits keep the source separate and unlink only the selected related
       title: "Trip",
       text: "New note",
     }),
+  );
+});
+
+test("saving only a memory title keeps the latest note, inference and links", async () => {
+  let memory = {
+    memoryId: "y",
+    title: "Trip",
+    userNote: "Initial note",
+    inference: "Initial inference",
+    relatedIds: ["a"],
+  };
+  const updates: Call["message"][] = [];
+  mount((method, message) => {
+    if (method === "GetHome") return home;
+    if (method === "ListMemories") return { memories: [memory] };
+    if (method === "UpdateMemory") {
+      updates.push(message);
+      memory = {
+        ...memory,
+        title: message.title as string,
+        userNote: message.text as string,
+        inference: message.text === memory.userNote ? memory.inference : "",
+        relatedIds: message.relatedIds as string[],
+      };
+    }
+    return { memory };
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Memories" }));
+  fireEvent.click(await screen.findByText("Trip"));
+  fireEvent.input(await screen.findByLabelText("Title"), {
+    target: { value: "Local title" },
+  });
+  memory = {
+    ...memory,
+    userNote: "Latest note",
+    inference: "Latest inference",
+    relatedIds: ["a", "g"],
+  };
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(updates).toEqual([
+      {
+        memoryId: "y",
+        title: "Local title",
+        text: "Latest note",
+        relatedIds: ["a", "g"],
+      },
+    ]),
+  );
+  await screen.findByText("Latest inference");
+});
+
+test.each([
+  { name: "unlinking", add: false, refresh: false, expected: ["g"] },
+  { name: "linking", add: true, refresh: false, expected: ["a", "g", "b"] },
+  {
+    name: "unlinking then refreshing",
+    add: false,
+    refresh: true,
+    expected: ["g"],
+  },
+])(
+  "$name keeps new links from the assistant",
+  async ({ add, refresh, expected }) => {
+    let memory = { memoryId: "y", title: "Trip", relatedIds: ["a"] };
+    const updates: Call["message"][] = [];
+    mount((method, message) => {
+      if (method === "GetHome") return home;
+      if (method === "ListMemories")
+        return { memories: [memory, { memoryId: "b", title: "Local link" }] };
+      if (method === "UpdateMemory") updates.push(message);
+      return { memory };
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Memories" }));
+    fireEvent.click(await screen.findByText("Trip"));
+    if (add) {
+      fireEvent.change(await screen.findByLabelText("Link another memory"), {
+        target: { value: "b" },
+      });
+    } else {
+      fireEvent.click(await screen.findByRole("button", { name: "Unlink" }));
+    }
+    memory = { ...memory, title: "Latest title", relatedIds: ["a", "g"] };
+    if (refresh) {
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      await screen.findByRole("heading", { name: "Latest title" });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(updates).toEqual([
+        { memoryId: "y", title: "Latest title", relatedIds: expected },
+      ]),
+    );
+  },
+);
+
+test("a failed memory read during save keeps edits and sends no update", async () => {
+  const memory = { memoryId: "y", title: "Trip", userNote: "Initial note" };
+  let readFailed = false;
+  const updates: Call["message"][] = [];
+  mount((method, message) => {
+    if (method === "GetHome") return home;
+    if (method === "ListMemories") return { memories: [memory] };
+    if (method === "GetMemory" && readFailed) throw { code: "unavailable" };
+    if (method === "UpdateMemory") updates.push(message);
+    return { memory };
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Memories" }));
+  fireEvent.click(await screen.findByText("Trip"));
+  fireEvent.input(await screen.findByLabelText("Your note"), {
+    target: { value: "Local note" },
+  });
+  readFailed = true;
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+  fireEvent.click(save);
+  await screen.findByText(source["common.failed"]);
+  expect(updates).toEqual([]);
+  expect(screen.getByDisplayValue("Local note")).toBeTruthy();
+  expect(save.disabled).toBe(false);
+});
+
+test("a failed refresh after saving does not make confirmed memory edits dirty again", async () => {
+  let memory = {
+    memoryId: "y",
+    title: "Trip",
+    userNote: "Initial note",
+    relatedIds: ["a"],
+  };
+  let failedRefreshes = 0;
+  const updates: Call["message"][] = [];
+  mount((method, message) => {
+    if (method === "GetHome") return home;
+    if (method === "ListMemories") return { memories: [memory] };
+    if (method === "GetMemory" && updates.length === 1 && !failedRefreshes) {
+      failedRefreshes++;
+      throw { code: "unavailable" };
+    }
+    if (method === "UpdateMemory") {
+      updates.push(message);
+      memory = {
+        ...memory,
+        title: message.title as string,
+        userNote: message.text as string,
+        relatedIds: (message.relatedIds as string[] | undefined) ?? [],
+      };
+    }
+    return { memory };
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Memories" }));
+  fireEvent.click(await screen.findByText("Trip"));
+  fireEvent.input(await screen.findByLabelText("Title"), {
+    target: { value: "Saved title" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Unlink" }));
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+  fireEvent.click(save);
+  await waitFor(() => expect(failedRefreshes).toBe(1));
+
+  memory = { ...memory, title: "Other device title", relatedIds: ["a", "g"] };
+  fireEvent.input(screen.getByLabelText("Your note"), {
+    target: { value: "New note" },
+  });
+  await waitFor(() => expect(save.disabled).toBe(false));
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(updates).toEqual([
+      { memoryId: "y", title: "Saved title", text: "Initial note" },
+      {
+        memoryId: "y",
+        title: "Other device title",
+        text: "New note",
+        relatedIds: ["a", "g"],
+      },
+    ]),
+  );
+});
+
+test("an immediate refresh after saving adopts the newer title for the next save", async () => {
+  let memory = { memoryId: "y", title: "Trip", userNote: "Initial note" };
+  const updates: Call["message"][] = [];
+  mount((method, message) => {
+    if (method === "GetHome") return home;
+    if (method === "ListMemories") return { memories: [memory] };
+    if (method !== "UpdateMemory") return { memory };
+    updates.push(message);
+    const saved = {
+      ...memory,
+      title: message.title as string,
+      userNote: message.text as string,
+    };
+    memory =
+      updates.length === 1 ? { ...saved, title: "Other device title" } : saved;
+    return { memory: saved };
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Memories" }));
+  fireEvent.click(await screen.findByText("Trip"));
+  fireEvent.input(await screen.findByLabelText("Title"), {
+    target: { value: "Saved title" },
+  });
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+  fireEvent.click(save);
+  await screen.findByRole("heading", { name: "Other device title" });
+  fireEvent.input(screen.getByLabelText("Your note"), {
+    target: { value: "New note" },
+  });
+  await waitFor(() => expect(save.disabled).toBe(false));
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(updates).toEqual([
+      { memoryId: "y", title: "Saved title", text: "Initial note" },
+      { memoryId: "y", title: "Other device title", text: "New note" },
+    ]),
+  );
+});
+
+test("unlinking during a pending memory save stays in the draft after a failed refresh", async () => {
+  let memory = { memoryId: "y", title: "Trip", relatedIds: [] as string[] };
+  const linked = { memoryId: "a", title: "Local link" };
+  const pending = Promise.withResolvers<{ memory: typeof memory }>();
+  const updates: Call["message"][] = [];
+  let failRefresh = false;
+  mount((method, message) => {
+    if (method === "GetHome") return home;
+    if (method === "ListMemories") return { memories: [memory, linked] };
+    if (method === "GetMemory" && failRefresh) {
+      failRefresh = false;
+      throw { code: "unavailable" };
+    }
+    if (method === "UpdateMemory") {
+      updates.push(message);
+      if (updates.length === 1) return pending.promise;
+      memory = { ...memory, relatedIds: [] };
+    }
+    return { memory };
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Memories" }));
+  fireEvent.click(await screen.findByText("Trip"));
+  fireEvent.change(await screen.findByLabelText("Link another memory"), {
+    target: { value: "a" },
+  });
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+  fireEvent.click(save);
+  await waitFor(() => expect(updates).toHaveLength(1));
+  fireEvent.click(screen.getByRole("button", { name: "Unlink" }));
+  memory = { ...memory, relatedIds: ["a"] };
+  failRefresh = true;
+  pending.resolve({ memory });
+
+  await waitFor(() => expect(save.disabled).toBe(false));
+  expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(updates).toEqual([
+      { memoryId: "y", title: "Trip", relatedIds: ["a"] },
+      { memoryId: "y", title: "Trip" },
+    ]),
   );
 });
 

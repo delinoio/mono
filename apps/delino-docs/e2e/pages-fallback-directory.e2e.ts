@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "@e2e-dev/web";
-import { resolvePagesRequest } from "./pages-fallback";
+import { resolvePagesRequest } from "../../../scripts/dev/rspress-e2e/pages-fallback.ts";
 
 describe("Pages fallback of a directory URL", () => {
   test("serves the closest 404.html of the requested directory", async () => {

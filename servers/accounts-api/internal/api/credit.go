@@ -154,14 +154,9 @@ func (h *CreditHandler) ListLedgerEntries(ctx context.Context, req *connect.Requ
 	if err != nil {
 		return nil, err
 	}
-	tok, err := decodePageToken(req.Msg.GetPageToken(), rpc, accountID)
+	afterTime, afterID, err := decodeTimeIDPageToken(req.Msg.GetPageToken(), rpc, accountID)
 	if err != nil {
 		return nil, err
-	}
-	if tok.After != "" {
-		if tok.After, err = normalizeID("page_token", tok.After); err != nil {
-			return nil, invalidArgument("page_token is not valid for this request")
-		}
 	}
 	userID, err := callerUserID(ctx)
 	if err != nil {
@@ -173,20 +168,7 @@ func (h *CreditHandler) ListLedgerEntries(ctx context.Context, req *connect.Requ
 			return err
 		}
 		var err error
-		if tok.After != "" && tok.AfterTime == 0 {
-			// A token issued before ledger entries were ordered by
-			// create_time carries only an ID. It resumes the legacy
-			// descending-ID traversal with its original index and its next
-			// tokens stay ID-only, so a traversal started by the previous
-			// release finishes in one order.
-			entries, err = billing.ListLedger(ctx, tx, accountID, tok.After, size+1)
-			return err
-		}
-		var afterTime time.Time
-		if tok.After != "" {
-			afterTime = time.UnixMicro(tok.AfterTime).UTC()
-		}
-		entries, err = billing.ListLedgerByTime(ctx, tx, accountID, afterTime, tok.After, size+1)
+		entries, err = billing.ListLedgerByTime(ctx, tx, accountID, afterTime, afterID, size+1)
 		return err
 	})
 	if err != nil {
@@ -196,11 +178,7 @@ func (h *CreditHandler) ListLedgerEntries(ctx context.Context, req *connect.Requ
 	if len(entries) > size {
 		entries = entries[:size]
 		last := entries[size-1]
-		next := pageToken{RPC: rpc, Scope: accountID, After: last.ID}
-		if tok.After == "" || tok.AfterTime != 0 {
-			next.AfterTime = last.CreateTime.UnixMicro()
-		}
-		resp.NextPageToken = encodePageToken(next)
+		resp.NextPageToken = encodePageToken(pageToken{RPC: rpc, Scope: accountID, After: last.ID, AfterTime: last.CreateTime.UnixMicro()})
 	}
 	for _, e := range entries {
 		resp.LedgerEntries = append(resp.LedgerEntries, e.Proto())
@@ -371,11 +349,10 @@ func (h *CreditHandler) UpdateAutoTopUpSettings(ctx context.Context, req *connec
 			return err
 		}
 		// The lock wait can cross a UTC month boundary.
-		mtd, err := billing.MonthToDate(ctx, tx, id, h.timestamp())
+		settings, err = st.UpdatedAutoTopUpSettings(ctx, tx, id, h.timestamp())
 		if err != nil {
 			return err
 		}
-		settings = st.AutoTopUpProto(mtd)
 		return h.recordAudit(ctx, tx, audit, at, auditEvent{
 			BillingAccountID: id, Kind: AuditAutoTopUpSettingsUpdated, ActorUserID: userID,
 			Details: map[string]string{
@@ -451,21 +428,14 @@ func (h *CreditHandler) ListInvoices(ctx context.Context, req *connect.Request[a
 	if err != nil {
 		return nil, err
 	}
-	tok, err := decodePageToken(req.Msg.GetPageToken(), rpc, accountID)
+	afterTime, afterID, err := decodeTimeIDPageToken(req.Msg.GetPageToken(), rpc, accountID)
 	if err != nil {
 		return nil, err
-	}
-	var afterTime time.Time
-	if tok.After != "" {
-		if tok.After, err = normalizeID("page_token", tok.After); err != nil || tok.AfterTime == 0 {
-			return nil, invalidArgument("page_token is not valid for this request")
-		}
-		afterTime = time.UnixMicro(tok.AfterTime).UTC()
 	}
 	if _, err := h.read(ctx, accountID, PermissionManage); err != nil {
 		return nil, h.internal(ctx, "list_invoices", err)
 	}
-	invoices, err := billing.ListInvoices(ctx, h.db.Pool, accountID, afterTime, tok.After, size+1)
+	invoices, err := billing.ListInvoices(ctx, h.db.Pool, accountID, afterTime, afterID, size+1)
 	if err != nil {
 		return nil, h.internal(ctx, "list_invoices", err)
 	}

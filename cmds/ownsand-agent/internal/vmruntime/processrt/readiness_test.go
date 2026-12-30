@@ -1,75 +1,49 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+//go:build linux || darwin
+
 package processrt
 
 import (
+	"context"
 	"errors"
+	"log/slog"
+	"os/exec"
+	"strings"
+	"syscall"
 	"testing"
 )
 
-func TestWaitReadyResultRechecksExitAfterReadiness(t *testing.T) {
-	t.Parallel()
-
-	exited := make(chan struct{})
-	if err := checkHelperExit(exited); err != nil {
-		t.Errorf("checkHelperExit() with exit open = %v, want nil", err)
-	}
-
-	close(exited)
-	if err := checkHelperExit(exited); !errors.Is(err, errHelperExitedDuringStart) {
-		t.Errorf("checkHelperExit() with exit closed = %v, want %v", err, errHelperExitedDuringStart)
-	}
-}
-
-// TestWaitReadyResultReadyAndExitedSimultaneously covers the case where the
-// readiness probe already succeeded and the helper has already exited. The
-// select in waitReadyResult picks a ready branch at random, so only the exit
-// recheck after a successful probe makes the result deterministic. The loop
-// makes a missing recheck fail with probability 1 - 2^-iterations.
-func TestWaitReadyResultReadyAndExitedSimultaneously(t *testing.T) {
-	t.Parallel()
-
-	const iterations = 1000
-	for i := 0; i < iterations; i++ {
-		ready := make(chan error, 1)
-		ready <- nil
-		exited := make(chan struct{})
-		close(exited)
-		if err := waitReadyResult(ready, exited); !errors.Is(err, errHelperExitedDuringStart) {
-			t.Fatalf("iteration %d: waitReadyResult() with ready delivered and exit closed = %v, want %v", i, err, errHelperExitedDuringStart)
-		}
+// The shared readiness result is tested in guestclient. These tests check the
+// errors that Create of this runtime gives to it. The fake launch starts no
+// helper, so nothing answers the readiness probe.
+func TestCreateReportsHelperExitDuringStart(t *testing.T) {
+	// Not parallel: abandonTestRuntime sets TMPDIR.
+	rt, spec := abandonTestRuntime(t, func(context.Context, *exec.Cmd, *slog.Logger) (helperProcess, helperEnd, error) {
+		return helperProcess{}, settledEnd(helperExitVerified), nil
+	})
+	_, err := rt.Create(context.Background(), spec)
+	if !errors.Is(err, errHelperExitedDuringStart) {
+		t.Fatalf("Create error = %v; want %v", err, errHelperExitedDuringStart)
 	}
 }
 
-func TestWaitReadyResultProbeAndExit(t *testing.T) {
-	t.Parallel()
-
-	t.Run("successful probe", func(t *testing.T) {
-		t.Parallel()
-		ready := make(chan error, 1)
-		ready <- nil
-		if err := waitReadyResult(ready, make(chan struct{})); err != nil {
-			t.Errorf("waitReadyResult() = %v, want nil", err)
-		}
+func TestCreateReportsHelperNotReady(t *testing.T) {
+	// Not parallel: abandonTestRuntime sets TMPDIR.
+	done := make(chan helperExit, 1)
+	rt, spec := abandonTestRuntime(t, func(context.Context, *exec.Cmd, *slog.Logger) (helperProcess, helperEnd, error) {
+		// The fake helper exits only when the cleanup of the failed start
+		// signals it, so the probe error is the only result of the wait.
+		helper := helperProcess{signal: func(syscall.Signal) error {
+			done <- helperExitVerified
+			return nil
+		}}
+		return helper, helperEnd{done: done}, nil
 	})
-
-	t.Run("probe error", func(t *testing.T) {
-		t.Parallel()
-		probeErr := errors.New("probe failed")
-		ready := make(chan error, 1)
-		ready <- probeErr
-		err := waitReadyResult(ready, make(chan struct{}))
-		if !errors.Is(err, probeErr) || err.Error() != "processrt: guest helper not ready: probe failed" {
-			t.Errorf("waitReadyResult() = %v, want a wrapped probe error", err)
-		}
-	})
-
-	t.Run("direct exit", func(t *testing.T) {
-		t.Parallel()
-		exited := make(chan struct{})
-		close(exited)
-		if err := waitReadyResult(nil, exited); !errors.Is(err, errHelperExitedDuringStart) {
-			t.Errorf("waitReadyResult() = %v, want %v", err, errHelperExitedDuringStart)
-		}
-	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := rt.Create(ctx, spec)
+	if !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "processrt: guest helper not ready: ") {
+		t.Fatalf("Create error = %v; want the not-ready error that wraps %v", err, context.Canceled)
+	}
 }

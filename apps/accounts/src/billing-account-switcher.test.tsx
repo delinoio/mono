@@ -56,7 +56,9 @@ describe("billing account switcher", () => {
       api.calls.filter((call) => call.method === "ListBillingAccounts"),
     ).toHaveLength(0);
 
-    await click(screen.getByRole("button", { name: "Switch billing account" }));
+    await click(
+      screen.getByRole("button", { name: /, Switch billing account$/ }),
+    );
 
     const laterItem = await screen.findByText(
       laterAccount.name,
@@ -90,7 +92,7 @@ describe("billing account switcher", () => {
     renderApp(ACCOUNT_PATH, { api });
     await screen.findByRole("heading", { level: 1 });
     const trigger = screen.getByRole("button", {
-      name: "Switch billing account",
+      name: /, Switch billing account$/,
     });
     const item = async (id: string) =>
       (
@@ -110,7 +112,7 @@ describe("billing account switcher", () => {
       expect(window.location.pathname).toBe(`/billing/${twinId}`),
     );
     await click(
-      await screen.findByRole("button", { name: "Switch billing account" }),
+      await screen.findByRole("button", { name: /, Switch billing account$/ }),
     );
     expect((await item(twinId)).getAttribute("aria-current")).toBe("true");
     expect((await item(ACCOUNT_ID)).getAttribute("aria-current")).toBeNull();
@@ -134,7 +136,7 @@ describe("billing account switcher", () => {
     await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
 
     const trigger = screen.getByRole("button", {
-      name: "Switch billing account",
+      name: /, Switch billing account$/,
     });
     await click(trigger);
     await screen.findByText("Try again", { selector: '[role="menuitem"]' });
@@ -165,7 +167,9 @@ describe("billing account switcher", () => {
     renderApp(ACCOUNT_PATH, { api });
     await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
 
-    await click(screen.getByRole("button", { name: "Switch billing account" }));
+    await click(
+      screen.getByRole("button", { name: /, Switch billing account$/ }),
+    );
     const retry = await screen.findByText("Try again", {
       selector: '[role="menuitem"]',
     });
@@ -194,7 +198,7 @@ describe("billing account switcher", () => {
     await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
 
     const trigger = screen.getByRole("button", {
-      name: "Switch billing account",
+      name: /, Switch billing account$/,
     });
     await click(trigger);
     await screen.findByText(
@@ -226,7 +230,7 @@ describe("billing account switcher", () => {
     await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
 
     const trigger = screen.getByRole("button", {
-      name: "Switch billing account",
+      name: /, Switch billing account$/,
     });
     await click(trigger);
     const item = () =>
@@ -274,7 +278,9 @@ describe("billing account switcher", () => {
     const { signIns } = renderApp(ACCOUNT_PATH, { api });
     await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
 
-    await click(screen.getByRole("button", { name: "Switch billing account" }));
+    await click(
+      screen.getByRole("button", { name: /, Switch billing account$/ }),
+    );
     const signInItem = await screen.findByText("Sign in with Delino", {
       selector: '[role="menuitem"]',
     });

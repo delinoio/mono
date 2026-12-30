@@ -157,17 +157,15 @@ type readManager struct {
 	// Tests replace these marker calls to stall or fail marker I/O. Nil uses
 	// os.Stat, writeReadIDMarker or os.Remove.
 	statMarker   func(path string) error
-	touchMarker  func(path string, at time.Time, create bool) error
+	createMarker func(path string) error
 	removeMarker func(path string) error
-	// Tests replace these steps of the default marker touch to fail them after
-	// the marker file exists. Nil uses (*os.File).Close or os.Chtimes.
-	closeMarker   func(*os.File) error
-	chtimesMarker func(path string, atime, mtime time.Time) error
-	// markerQueue holds the marker updates that the marker worker has not run
-	// yet, by read_id. Guarded by mu. markerWorker says that the worker runs.
-	markerQueue  map[string]markerUpdate
+	// Tests can fail permission setup or close after the exclusive create.
+	repairMarker func(*os.File) error
+	closeMarker  func(*os.File) error
+	// markerQueue holds removals queued by admission. Guarded by mu.
+	markerQueue  map[string]struct{}
 	markerWorker bool
-	// markerBusy holds a channel for each marker call (refresh or removal)
+	// markerBusy holds a channel for each marker call (removal)
 	// that the worker runs, closed when the call ends. Guarded by mu.
 	markerBusy map[string]chan struct{}
 }
@@ -218,7 +216,7 @@ func newReadManager(root string, now func() time.Time, logger *slog.Logger) (*re
 		entries:        map[string]*readEntry{},
 		expired:        map[string]time.Time{},
 		pending:        map[string]*readRemoval{},
-		markerQueue:    map[string]markerUpdate{},
+		markerQueue:    map[string]struct{}{},
 		markerBusy:     map[string]chan struct{}{},
 		now:            now,
 		retention:      OperationRetention,
@@ -257,20 +255,9 @@ func (m *readManager) begin(readID, path string) (*readEntry, error) {
 		// An idle read past its retention time is expired even when no sweep
 		// has run yet, so a late call never resumes it.
 		if now := m.now(); m.retireIdleLocked(readID, e, now) {
-			m.queueMarkerLocked(readID, markerUpdate{remove: true})
+			m.queueMarkerRemovalLocked(readID)
 			m.logger.Info("read expired", "read_id", readID)
 			return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "read expired")
-		}
-		if e.open == 0 && e.err == nil {
-			select {
-			case <-e.ready:
-				// A call is open again: record it, so that a restart during the
-				// call leaves it active for an earlier helper version (see the
-				// marker states).
-				// The marker worker applies it; begin never waits for it.
-				m.queueMarkerLocked(readID, markerUpdate{at: m.now(), active: true})
-			default:
-			}
 		}
 		e.open++
 		return e, nil
@@ -348,15 +335,6 @@ func (m *readManager) end(readID string, e *readEntry) {
 	if marker := m.readIDMarker(readID); !m.inherited[marker].IsZero() {
 		m.inherited[marker] = e.lastEnd
 	}
-	if e.err == nil {
-		select {
-		case <-e.ready:
-			// The marker worker applies the state and the time; end never
-			// waits for it. The marker stays active while another call is open.
-			m.queueMarkerLocked(readID, markerUpdate{at: e.lastEnd, active: e.open > 0})
-		default:
-		}
-	}
 	if e.open == 0 {
 		select {
 		case <-e.ready:
@@ -433,9 +411,6 @@ func (m *readManager) prepare(readID string, e *readEntry, removal *readRemoval)
 		// snapshot that succeeds after the last call ended stays available
 		// for a later call of the same read_id for the whole retention time.
 		e.lastEnd = m.now()
-		// The marker was recorded as active at publication and no call ended
-		// after it, so record the end now.
-		m.queueMarkerLocked(readID, markerUpdate{at: e.lastEnd})
 	}
 	close(e.ready)
 	m.mu.Unlock()
@@ -475,14 +450,11 @@ func (m *readManager) prepareSnapshot(readID string, e *readEntry) (kind Snapsho
 	// call after close, because a replacement helper can own the state
 	// directory. A close before the admission leaves no marker, so a retry
 	// snapshots again.
-	// Read the clock first: it is not part of the marker call, and a close that
-	// comes while it runs must still reject the call.
-	at := m.now()
 	release, ok := m.admitMarkerOp()
 	if !ok {
 		return kind, size, true, errReadsClosed()
 	}
-	markErr := m.writeReadIDMarker(readID, at, true, true)
+	markErr := m.writeReadIDMarker(readID)
 	release()
 	if markErr != nil {
 		return kind, size, true, fsError("read snapshot", markErr)

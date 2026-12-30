@@ -492,7 +492,9 @@ export function ChatItemView({
         <p className="chat-divider" role="note">
           {item.signal !== undefined
             ? t("chat.agentExitedSignal", { signal: item.signal })
-            : t("chat.agentExitedCode", { code: item.exitCode ?? 0 })}
+            : item.exitCode === undefined
+              ? t("enum.endReason.agentExited")
+              : t("chat.agentExitedCode", { code: item.exitCode })}
         </p>
       );
     case ChatItemKind.Unknown:

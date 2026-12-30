@@ -6,7 +6,7 @@
 //
 // It gives NO isolation: sandbox commands run on the host as the agent's
 // user. The agent contract requires a VM for every sandbox; this runtime is
-// an explicit test-only exception that an operator must select with
+// a development-build-only exception that an operator must select with
 // OWNSAND_AGENT_RUNTIME=process, and it reports a failing
 // `process-test-runtime` hypervisor check so that it is visible on the
 // device.
@@ -28,6 +28,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/version"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"github.com/delinoio/mono/internal/fsutil"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -137,6 +138,9 @@ func New(guestBinary string, logger *slog.Logger) (*Runtime, error) {
 // NewWithOptions returns a process runtime that opts configure; see New for
 // the guest binary rules.
 func NewWithOptions(opts Options) (*Runtime, error) {
+	if !version.IsDevelopment() {
+		return nil, fmt.Errorf("%w: the process test runtime requires a development build", vmruntime.ErrUnsupported)
+	}
 	guestBinary, logger := opts.GuestBinary, opts.Logger
 	if !supported {
 		return nil, fmt.Errorf("%w: the process test runtime needs a Linux or macOS host", vmruntime.ErrUnsupported)
@@ -653,7 +657,8 @@ func (r *Runtime) startSandbox(ctx context.Context, v *vm) error {
 		_, err := client.WaitReady(readyCtx, 50*time.Millisecond)
 		readyDone <- err
 	}()
-	if err := waitReadyResult(readyDone, v.completion()); err != nil {
+	boot := guestclient.BootErrors{NotReady: "processrt: guest helper not ready", Exited: errHelperExitedDuringStart}
+	if err := guestclient.BootResult(readyDone, v.completion(), boot); err != nil {
 		r.deleteAfterFailedStart(v)
 		return err
 	}
@@ -662,27 +667,6 @@ func (r *Runtime) startSandbox(ctx context.Context, v *vm) error {
 }
 
 var errHelperExitedDuringStart = errors.New("processrt: guest helper exited during start")
-
-func waitReadyResult(ready <-chan error, exited <-chan struct{}) error {
-	select {
-	case err := <-ready:
-		if err != nil {
-			return fmt.Errorf("processrt: guest helper not ready: %w", err)
-		}
-		return checkHelperExit(exited)
-	case <-exited:
-		return errHelperExitedDuringStart
-	}
-}
-
-func checkHelperExit(exited <-chan struct{}) error {
-	select {
-	case <-exited:
-		return errHelperExitedDuringStart
-	default:
-		return nil
-	}
-}
 
 // abandonStart settles the sandbox of a start that failed, and returns the
 // error of the file removal that the proof allows. The start error itself
@@ -788,11 +772,11 @@ func (r *Runtime) discardUnrecorded(v *vm, recordErr error) error {
 }
 
 // removeSocketDir removes the socket directory of a sandbox, if it has one.
-func removeSocketDir(v *vm) error {
+func (r *Runtime) removeSocketDir(v *vm) error {
 	if v.socketDir == "" {
 		return nil
 	}
-	return os.RemoveAll(v.socketDir)
+	return removeOwnedSocketDir(r.logger, v.id, v.socketDir)
 }
 
 func (r *Runtime) lookup(id string) (*vm, error) {
@@ -958,7 +942,7 @@ func (r *Runtime) removeUntracked(sandboxID string) error {
 // directory goes first so its on-disk record remains available for a retry if
 // removal fails.
 func (r *Runtime) removeSandbox(v *vm) error {
-	if err := removeSocketDir(v); err != nil {
+	if err := r.removeSocketDir(v); err != nil {
 		return err
 	}
 	if err := fsutil.RemoveAll(v.dir); err != nil {

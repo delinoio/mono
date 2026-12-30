@@ -158,7 +158,7 @@ func (s *state) accountUsage(actor, ws string, now time.Time) usageOverview {
 		}
 		status, until := s.accountStatus(ws, c, now)
 		row := accountUsage{Key: c.Name, Owner: c.Owner, Providers: c.providers(), Pools: []string{}, Status: status, Until: timeOrNil(until.UTC()), LastUsed: timeOrNil(c.LastUsed)}
-		row.IdleDays = int(now.Sub(laterOf(c.LastUsed, c.since())) / (24 * time.Hour))
+		row.IdleDays = int(now.Sub(laterOf(c.LastUsed, c.Registered)) / (24 * time.Hour))
 		for _, p := range namedSettings(sp.Config.Pools) {
 			if slices.ContainsFunc(p.Members, func(m poolMember) bool { return m.Key == c.Name }) {
 				row.Pools = append(row.Pools, p.Name)

@@ -588,7 +588,7 @@ main() {
       # result proves that the replacement did not take over.
       if [[ -n "$sandrun_cancel" ]]; then trap - EXIT; fi
       write_route "$site" "$service" "$upstream" "$port" "$hostnames" "$proxy" "$protocol" "$deployment_id" \
-        "$network" "$snapshots" "$root/env/$service.env" live_deployment "$new" "$recheck_timeout" "${old[@]}" ||
+        "$network" "$snapshots" live_deployment "$new" "$recheck_timeout" "${old[@]}" ||
         route_result=$?
       if [[ -n "$sandrun_cancel" && "$route_result" == 1 ]]; then trap "$sandrun_cancel" EXIT; fi
     else
@@ -1616,19 +1616,10 @@ if mode == "alias":
         sys.exit(f"::error::network alias {upstream} is already in use on {network}; no replacement was started. Retry with a fresh deployment UUID.")
     sys.exit(0)
 
-service, dial, snapshots, manual_env, *old_ids = args
-host, port = dial.rsplit(":", 1)
+service, dial, snapshots, *old_ids = args
+host = dial.rsplit(":", 1)[0]
 image_pattern = r"[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}"
 digest_pattern = r"sha256:[0-9a-f]{64}"
-
-def environment(entries):
-    values = {}
-    for entry in entries:
-        name, separator, value = entry.partition("=")
-        if not separator or not name:
-            raise ValueError
-        values[name] = value
-    return values
 
 def snapshot_env(path, digest):
     data = path.read_bytes()
@@ -1637,50 +1628,8 @@ def snapshot_env(path, digest):
     lines = data.decode().removesuffix("\n").split("\n")
     if any(not re.match(r"[A-Za-z_][A-Za-z0-9_]*=", line) or "\r" in line for line in lines):
         raise ValueError
-    values = environment(lines)
-    if "ADDR" in values:
+    if any(line.startswith("ADDR=") for line in lines):
         raise ValueError
-    return values
-
-def legacy_snapshot(container):
-    # Docker stores the merged environment. Compare it with the image
-    # defaults plus each snapshot, without printing any configuration values.
-    defaults = json.loads(docker("image", "inspect", "--format", "{{json .Config.Env}}", container["Image"]))
-    actual = environment(container["Config"]["Env"])
-    base = environment(defaults or []) | {"ADDR": f":{port}"}
-    matches = []
-    try:
-        saved = list(Path(snapshots).iterdir())
-    except FileNotFoundError:
-        saved = []
-    damaged = []
-    for path in saved:
-        if path.suffix != ".env" or not re.fullmatch(r"[0-9a-f]{64}", path.stem):
-            continue
-        # A damaged snapshot (hash mismatch, unreadable or malformed content)
-        # is ineligible: it can never establish the identity of the live
-        # container, and it must not hide one intact matching snapshot.
-        try:
-            values = snapshot_env(path, path.stem)
-        except (OSError, ValueError):
-            damaged.append(path.stem)
-            continue
-        if (base | values) == actual:
-            matches.append(f"sha256:{path.stem}")
-    if damaged:
-        # Only the digest-derived file names are reported, never any value.
-        names = ", ".join(f"{name}.env" for name in sorted(damaged))
-        print(f"::warning::ignored {len(damaged)} damaged env snapshot(s) of {service} that cannot identify a deployment: {names}", file=sys.stderr)
-    if len(matches) == 1:
-        return matches[0]
-    if not matches:
-        # Legacy manual files can include comments and blank lines. A bare
-        # variable name depends on the Docker client environment of that run.
-        lines = Path(manual_env).read_text().split("\n")
-        lines = [line.lstrip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
-        if (base | environment(lines)) == actual:
-            return "none"
-    raise ValueError
 
 try:
     matches = {}
@@ -1704,10 +1653,8 @@ try:
     image = config["Image"]
     if labels.get("io.delino.service") != service or not re.fullmatch(image_pattern, image):
         raise ValueError
-    digest = labels.get("io.delino.env-snapshot")
-    if digest is None:
-        digest = legacy_snapshot(container)
-    elif digest != "none":
+    digest = labels["io.delino.env-snapshot"]
+    if digest != "none":
         if not re.fullmatch(digest_pattern, digest):
             raise ValueError
         snapshot_env(Path(snapshots) / f"{digest[7:]}.env", digest[7:])
@@ -1726,14 +1673,14 @@ if digest != "none":
 # Route preparation (adapt, live read and the route and network checks) can
 # take up to a minute, so one more single-attempt readiness check of the
 # replacement runs immediately before the load request. Its failure is a
-# definitive rejection: no load request is sent. `$13` is the replacement
-# container and `$14` the capped timeout in seconds of that check.
+# definitive rejection: no load request is sent. `$12` is the replacement
+# container and `$13` the capped timeout in seconds of that check.
 write_route() {
   local site="$1" service="$2" upstream="$3" port="$4" hostnames="$5" proxy="$6" protocol="$7" deployment_id="$8"
-  local network="$9" snapshots="${10}" manual_env="${11}"
-  local -n outgoing="${12}"
-  local replacement="${13}" final_timeout="${14}"
-  shift 14
+  local network="$9" snapshots="${10}"
+  local -n outgoing="${11}"
+  local replacement="${12}" final_timeout="${13}"
+  shift 13
   local route origins="https://${hostnames//,/, https://}"
   # `lb_try_duration` retries a failed connection for 10 seconds, so a request
   # that reaches the old container while it stops is sent to the new one.
@@ -1798,7 +1745,7 @@ write_route() {
     echo "::error::could not read the live Caddy configuration and tag for $service." >&2
   elif outgoing_dial="$(check_proxy_routes "$hostnames" "$upstream:$port" "$protocol" "$candidate" "${snapshot%$'\n'*}")" &&
     { [[ -z "$outgoing_dial" ]] ||
-      outgoing="$(check_network_inventory route "$network" "$service" "$outgoing_dial" "$snapshots" "$manual_env" "$@")"; } &&
+      outgoing="$(check_network_inventory route "$network" "$service" "$outgoing_dial" "$snapshots" "$@")"; } &&
     { wait_healthy "$replacement" "$network" "$port" "$final_timeout" once ||
       { echo "::error::$replacement did not pass the final health check before the route load; no load request was sent for $service." >&2; false; }; }; then
     etag="${snapshot##*$'\n'}"

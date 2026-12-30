@@ -21,7 +21,7 @@ Success criterion (feature completion): an organization member creates a Claude 
 A `planned` path changes to an actual path in the change that creates it, together with its workspace membership and its validation scripts.
 
 - `servers/sandcrew-api/`: Go control plane on Fly.io in Ashburn, served at `https://sandcrew.api.delino.io`. It owns sessions, transcripts, vendor credentials, session secrets, the organization settings of SandCrew, the event collector and Web Push notifications.
-- `packages/console-sandcrew/`: private React module for [Console](project-console.md) (workspace package `@console/sandcrew`) served at `https://console.delino.io/{slug}/sandcrew`. The chat uses [BYOA React](packages-byoa-react-foundation.md) for permission choices, the Stop button and tool diffs.
+- `packages/console-sandcrew/`: private React module for [Console](project-console.md) (workspace package `@console/sandcrew`) served at `https://console.delino.io/orgs/{slug}/sandcrew`. The chat uses [BYOA React](packages-byoa-react-foundation.md) for permission choices, the Stop button and tool diffs.
 - `cmds/sandcrew-bridge/`: Go guest program (the bridge) that SandCrew copies into each session sandbox. It starts the vendor agent, speaks ACP with it over local stdio, reads input from an inbox directory and writes normalized events.
 - `protos/delino/sandcrew/`: the workspace package `@delino/sandcrew-protos` with the Connect RPC schemas and the bridge event schema in `v1/`, the committed Go bindings and the committed TypeScript bindings.
 
@@ -41,7 +41,7 @@ The project has one hosted server deployable (the control plane), one module in 
 | Component ID       | Path                         | Kind                 | Production origin or distribution                        |
 | ------------------ | ---------------------------- | -------------------- | -------------------------------------------------------- |
 | `sandcrew-api`     | `servers/sandcrew-api/`      | Fly Machine          | `https://sandcrew.api.delino.io`                         |
-| `sandcrew-console` | `packages/console-sandcrew/` | Console module       | `https://console.delino.io/{slug}/sandcrew`              |
+| `sandcrew-console` | `packages/console-sandcrew/` | Console module       | `https://console.delino.io/orgs/{slug}/sandcrew`         |
 | `sandcrew-bridge`  | `cmds/sandcrew-bridge/`      | Guest program binary | Embedded in `sandcrew-api`, copied into each session     |
 | `sandcrew-protos`  | `protos/delino/sandcrew/v1/` | Schemas and bindings | Root Go module and the `@delino/sandcrew-protos` package |
 
@@ -94,7 +94,7 @@ SandCrew : ACP sessions, transcripts, chat UI
 - The public API is SandCrew's own Connect RPC API in the protobuf package `delino.sandcrew.v1`. The [protos contract](protos-sandcrew-api-contract.md) owns every service, message and enum, including the bridge event and input schema.
 - Public RPCs are unary or server-streaming, like the [SandRun rule](project-sandrun.md#protocol-and-api), so that browser clients can call them. The console uses React Query with `@connectrpc/connect-query`.
 - The bridge and the control plane exchange only the bridge event and input schema of the protos contract: events as JSON lines on the stdout of one long-running dev session exec and in an append-only guest log, and input as files in a guest inbox directory. The bridge never connects to the control plane and holds no SandCrew credential.
-- The bridge sends its protocol version in its first event. Only an incompatible change of the event or input schema gets a new protocol major version. The control plane supports every protocol major version that a live session uses. SandCrew never replaces the bridge or the agent of an existing session.
+- The bridge sends its protocol version in its first event. Only an incompatible change of the event or input schema gets a new protocol major version. The control plane requires protocol major 1 and minor 3 or later for authenticated approval inputs. Each new exec uses the bundled bridge.
 - Vendors without ACP are wrapped by the bridge (headless CLI mode), so the control plane knows only one protocol.
 
 ### Identity and access
@@ -118,7 +118,7 @@ The [shared directory](servers-sandcrew-api-foundation.md#shared-directory) prov
 
 ### Credentials and secrets
 
-- Vendor credentials exist per organization (registered by `owner` and `admin`) and per user. A user credential takes precedence over an organization credential of the same vendor for that user's sessions. Both scopes allow API keys and the Claude Code token of `claude setup-token`. The OpenAI Codex ChatGPT sign-in file `auth.json` is allowed only per user. Legacy organization sign-in files stay listed until an authorized manager deletes or replaces them. They are ineligible for new sessions, and already-started sessions keep their guest files.
+- Vendor credentials exist per organization (registered by `owner` and `admin`) and per user. A user credential takes precedence over an organization credential of the same vendor for that user's sessions. Both scopes allow API keys and the Claude Code token of `claude setup-token`. The OpenAI Codex ChatGPT sign-in file `auth.json` is allowed only per user.
 - Session secrets are secret environment variables that a user stores per organization. The new-session form selects which secrets the session gets; none is preselected.
 - `sandcrew-api` encrypts every credential and secret with AES-256-GCM with keys from `SANDCREW_SECRET_KEYS` (the format and rotation rules of `SANDRUN_SECRET_KEYS`). The API is write-only. Values never appear in logs, events, transcripts or analytics.
 - Code in a session sandbox can read every credential and secret that SandCrew gives to that session. SandCrew gives a session only its model credential and its selected secrets, and never a SandCrew, SandRun or OwnSand credential.

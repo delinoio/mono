@@ -384,22 +384,14 @@ func (s *Service) observeStatusChange(ctx context.Context, from LinkStatus, to O
 
 // organizationNoticeKey returns the deduplication key of a blocked or
 // suspended notice: the kind, the link, the block start in Unix microseconds
-// and, for a block that follows a recovery of the link, the sequence of that
-// recovery (last_allowed_sequence).
+// and the latest recovery sequence (zero for the first block).
 //
 // The decision time never goes back (see decisionTime), so a block that starts
 // after a recovery at a lower clock sample can have the block start of the
 // earlier block. The recovery sequence tells the two block periods apart. It is
-// unchanged by a retry of one transition and changes with every recovery. The
-// first block period of a link (no recovery yet, sequence 0) keeps the key
-// without the sequence, so a notice queued before the sequence joined the key
-// stays valid.
+// unchanged by a retry of one transition and changes with every recovery.
 func organizationNoticeKey(kind NotificationKind, linkID string, blockStart time.Time, lastAllowedSequence int64) string {
-	key := fmt.Sprintf("%s/%s/%d", kind, linkID, blockStart.UnixMicro())
-	if lastAllowedSequence > 0 {
-		key += fmt.Sprintf("/%d", lastAllowedSequence)
-	}
-	return key
+	return fmt.Sprintf("%s/%s/%d/%d", kind, linkID, blockStart.UnixMicro(), lastAllowedSequence)
 }
 
 // queueStatusNotification deduplicates blocked and suspended emails by link

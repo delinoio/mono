@@ -8,15 +8,15 @@ const NAME = "Z".repeat(100);
 // The pages that repeat the organization name, with one element of each that is
 // on the page only after its content has loaded.
 const PAGES = [
-  { path: "/acme/", ready: ".console-product-card" },
-  { path: "/acme/settings/members", ready: ".console-danger-row" },
-  { path: "/acme/settings/billing", ready: ".console-billing-card" },
+  { path: "/orgs/acme/", ready: ".console-product-card" },
+  { path: "/orgs/acme/settings/members", ready: ".console-danger-row" },
+  { path: "/orgs/acme/settings/billing", ready: ".console-billing-card" },
 ];
 
 describe("Console long organization names", () => {
   test("stay inside a phone viewport", async ({ app, browser, screen }) => {
     await browser.setViewport({ width: 360, height: 800 });
-    await app.open("/acme/");
+    await app.open("/orgs/acme/");
     await browser.evaluate((name) => {
       sessionStorage.setItem("console.organizationName", name);
       return null;
@@ -40,7 +40,7 @@ describe("Console long organization names", () => {
     }
 
     // The dialog is outside the page, so its text does not widen the document.
-    await app.open("/acme/settings/members");
+    await app.open("/orgs/acme/settings/members");
     await screen
       .getByRole("button", "Remove mock-user-member", { exact: true })
       .tap();

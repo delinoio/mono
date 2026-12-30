@@ -23,11 +23,7 @@ interface FakeOptions {
   ackDelayMs?: number;
   /** The tab claims a commit only when the test calls `claim()`. */
   holdsClaim?: boolean;
-  /**
-   * The tab belongs to an earlier release: it declares no protocol, navigates
-   * on `commit` and answers `committed`, and it ignores `claimed` and `go`.
-   */
-  earlier?: boolean;
+  omitProtocol?: boolean;
   /** Replaces the outcome of `focus()`, to hold or reject it from the test. */
   focusResult?: () => Promise<unknown>;
 }
@@ -64,22 +60,6 @@ function fakeClient(
         calls.commits += 1;
         calls.log.push(`commit:${url}`);
         calls.protocols.push(data.protocol);
-        if (options.earlier === true) {
-          // An earlier tab navigates at once and confirms.
-          calls.navigations += 1;
-          calls.log.push(`go:${url}`);
-          if (options.dropsCommit === true) return;
-          const ack = () => {
-            try {
-              port.postMessage({ committed: true });
-            } catch {
-              // The worker closed the port.
-            }
-          };
-          if (options.ackDelayMs === undefined) ack();
-          else setTimeout(ack, options.ackDelayMs);
-          return;
-        }
         const claimed = () => {
           try {
             port.postMessage({ claimed: true });
@@ -104,7 +84,9 @@ function fakeClient(
       }
     };
     port.postMessage(
-      options.earlier === true ? { ready: true } : { ready: true, protocol: 2 },
+      options.omitProtocol === true
+        ? { ready: true }
+        : { ready: true, protocol: 2 },
     );
   };
   const client: ClickWindowClient = {
@@ -467,43 +449,24 @@ describe("openNotifiedChat with a tab that closes or stalls", () => {
   });
 });
 
-describe("openNotifiedChat with tabs of an earlier release", () => {
-  it("commits an earlier tab with the earlier protocol and does not wait for a claim", async () => {
-    const earlier = fakeClient(`${origin}/a`, "ready", { earlier: true });
-    const { clients, opened } = fakeClients([earlier.client]);
-    const started = Date.now();
-    await openNotifiedChat(clients, origin, chatA, 500);
-    expect(Date.now() - started).toBeLessThan(300);
-    expect(earlier.calls.protocols).toEqual([undefined]);
-    expect(earlier.calls.navigations).toBe(1);
-    expect(opened).toEqual([]);
-  });
-
-  it("uses the claim protocol for a current tab next to an earlier tab", async () => {
-    const earlier = fakeClient(`${origin}/a`, "ready", {
-      earlier: true,
-      focusFails: true,
-    });
-    const current = fakeClient(`${origin}/b`, "ready");
-    const { clients, opened } = fakeClients([earlier.client, current.client]);
+describe("openNotifiedChat requires the claim protocol", () => {
+  it("opens one window when no tab declares the protocol", async () => {
+    const tab = fakeClient(`${origin}/a`, "ready", { omitProtocol: true });
+    const { clients, opened } = fakeClients([tab.client]);
     await openNotifiedChat(clients, origin, chatA, 200);
-    await settle();
-    expect(earlier.calls.commits).toBe(0);
-    expect(current.calls.protocols).toEqual([2]);
-    expect(current.calls.log.at(-1)).toBe(`go:${origin}/b`);
-    expect(opened).toEqual([]);
+    expect(tab.calls.focused).toBe(0);
+    expect(tab.calls.commits).toBe(0);
+    expect(opened).toEqual([origin + chatA]);
   });
 
-  it("continues with the next tab when an earlier tab never confirms", async () => {
-    const earlier = fakeClient(`${origin}/a`, "ready", {
-      earlier: true,
-      dropsCommit: true,
-    });
+  it("selects only a tab that declares the protocol", async () => {
+    const other = fakeClient(`${origin}/a`, "ready", { omitProtocol: true });
     const current = fakeClient(`${origin}/b`, "ready");
-    const { clients, opened } = fakeClients([earlier.client, current.client]);
-    await openNotifiedChat(clients, origin, chatA, 50);
-    await settle();
-    expect(earlier.calls.commits).toBe(1);
+    const { clients, opened } = fakeClients([other.client, current.client]);
+    await openNotifiedChat(clients, origin, chatA, 200);
+    expect(other.calls.focused).toBe(0);
+    expect(other.calls.commits).toBe(0);
+    expect(current.calls.protocols).toEqual([2]);
     expect(current.calls.navigations).toBe(1);
     expect(opened).toEqual([]);
   });

@@ -37,7 +37,6 @@ import type {
 } from "@delino/ownsand-protos/v1/common_pb";
 import { DataPathService } from "@delino/ownsand-protos/v1/data_path_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
-import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
 import {
@@ -154,8 +153,10 @@ export interface CreateSandboxInput {
 export class OwnSandClient {
   readonly origin: string;
   readonly organizationId: string | undefined;
-  readonly organizations: Client<typeof OrganizationService>;
-  readonly members: Client<typeof MemberService>;
+  readonly organizations: Pick<
+    Client<typeof OrganizationService>,
+    "getOrganization" | "listOrganizations"
+  >;
   readonly devices: Client<typeof DeviceService>;
   readonly apiKeys: Client<typeof ApiKeyService>;
   readonly sandboxes: Client<typeof SandboxService>;
@@ -214,8 +215,11 @@ export class OwnSandClient {
         now: () => this.#clock.now(),
       });
     const transport = transportFor(this.origin);
-    this.organizations = createClient(OrganizationService, transport);
-    this.members = createClient(MemberService, transport);
+    const { getOrganization, listOrganizations } = createClient(
+      OrganizationService,
+      transport,
+    );
+    this.organizations = { getOrganization, listOrganizations };
     this.devices = createClient(DeviceService, transport);
     this.apiKeys = createClient(ApiKeyService, transport);
     this.sandboxes = createClient(SandboxService, transport);

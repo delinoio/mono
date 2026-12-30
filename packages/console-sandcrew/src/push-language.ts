@@ -4,8 +4,6 @@ import type { LanguageSelection } from "delino-i18n/react";
 const databaseName = "sandcrew-notifications";
 const storeName = "preferences";
 const languageKey = "language";
-// The generation of the stored language. A value that predates it, or a
-// missing one, counts as 0, so the first write after an upgrade applies.
 const generationKey = "languageGeneration";
 
 // Without `select`, the access reads the stored language.
@@ -51,9 +49,16 @@ function accessLanguage(
             select === undefined ? "readonly" : "readwrite",
           );
           const store = transaction.objectStore(storeName);
-          let request: IDBRequest;
+          const generation = store.get(generationKey);
           if (select === undefined) {
-            request = store.get(languageKey);
+            const language = store.get(languageKey);
+            transaction.oncomplete = () =>
+              finish(
+                Number.isFinite(generation.result) &&
+                  typeof language.result === "string"
+                  ? language.result
+                  : undefined,
+              );
           } else {
             // Tabs open the database and finish their writes in any order.
             // The browser serializes this transaction against every other
@@ -62,26 +67,21 @@ function accessLanguage(
             // generations. The check and both puts share the transaction,
             // so a write with an older generation never replaces a newer
             // language.
-            request = store.get(generationKey);
-            request.onsuccess = () => {
-              const stored: unknown = request.result;
-              const storedGeneration =
-                typeof stored === "number" && Number.isFinite(stored)
-                  ? stored
-                  : 0;
+            generation.onsuccess = () => {
+              const stored: unknown = generation.result;
               const selection = select();
-              if (selection.generation < storedGeneration) return;
+              if (
+                typeof stored === "number" &&
+                Number.isFinite(stored) &&
+                selection.generation < stored
+              )
+                return;
               store.put(selection.lang, languageKey);
               store.put(selection.generation, generationKey);
             };
+            transaction.oncomplete = () => finish();
           }
           transaction.onabort = () => finish();
-          transaction.oncomplete = () =>
-            finish(
-              select === undefined && typeof request.result === "string"
-                ? request.result
-                : undefined,
-            );
         } catch {
           finish();
         }

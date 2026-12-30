@@ -15,7 +15,6 @@ Auf dieser Seite finden Sie die Befehle, Einstellungen, Dateien und Exitcodes vo
 | `ownsand-agent reset --yes`     | Alle lokalen Daten und den Geräteschlüssel löschen                                                   |
 | `ownsand-agent service print`   | Die Dienstdefinition ausgeben, ohne Änderungen vorzunehmen                                           |
 | `ownsand-agent service install` | Die Dienstdefinition installieren                                                                    |
-| `ownsand-agent service migrate` | Nur Windows: Einen Dienst einer älteren Agentenversion auf die aktuelle Form umstellen               |
 | `ownsand-agent version`         | Die Version ausgeben                                                                                 |
 
 Alle Befehle akzeptieren `--state-dir <directory>` und `--no-color`. Auch die Variable `NO_COLOR` deaktiviert die Farbausgabe.

@@ -40,15 +40,14 @@ error: logto: the tenant endpoint and the application ID are required (DELINO_LO
 
 다음 작업에는 [콘솔](https://console.delino.io/products/sandrun)을 사용하세요.
 
-| 명령어                                 | 콘솔 페이지                          |
-| -------------------------------------- | ------------------------------------ |
-| `org create`, `org list`, `org delete` | 조직 전환 메뉴와 **설정** → **멤버** |
-| `org-settings`                         | **SandRun** → **설정**               |
-| `member`                               | **설정** → **멤버**                  |
-| `github`                               | **연동**                             |
-| `profile`                              | **러너 프로필**                      |
-| `request`, `runner`, `status`          | **요청**, **러너**, **개요**         |
-| `api-key`                              | **API 키**                           |
+| 명령어                        | 콘솔 페이지                          |
+| ----------------------------- | ------------------------------------ |
+| `org list`                    | 조직 전환 메뉴와 **설정** → **멤버** |
+| `org-settings`                | **SandRun** → **설정**               |
+| `github`                      | **연동**                             |
+| `profile`                     | **러너 프로필**                      |
+| `request`, `runner`, `status` | **요청**, **러너**, **개요**         |
+| `api-key`                     | **API 키**                           |
 
 ## 조직 선택
 

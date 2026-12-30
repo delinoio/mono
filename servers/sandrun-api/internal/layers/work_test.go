@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -1101,14 +1100,19 @@ func TestGetCapacityAllocatedVCPU(t *testing.T) {
 	t.Parallel()
 	w := newWorkWorld(t, devsession.Timing{})
 	work := w.env.User(w.org.Member).Work
+	// A nonzero value at retired tag 1 must not contribute to allocation.
+	obsolete := &ownsandv1.DeviceAllocation{}
+	if err := proto.Unmarshal([]byte{1 << 3, 12}, obsolete); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name       string
 		allocation *ownsandv1.DeviceAllocation
 		want       int64
 	}{
-		{"above int32", &ownsandv1.DeviceAllocation{VcpuCount: math.MaxInt32, VcpuTotalCount: proto.Int64(4294967294)}, 4294967294},
-		{"legacy count", &ownsandv1.DeviceAllocation{VcpuCount: 12}, 12},
-		{"explicit zero", &ownsandv1.DeviceAllocation{VcpuCount: 12, VcpuTotalCount: proto.Int64(0)}, 0},
+		{"above int32", &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(4294967294)}, 4294967294},
+		{"ignore obsolete count", obsolete, 0},
+		{"explicit zero", &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(0)}, 0},
 		{"missing allocation", nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1413,20 +1417,10 @@ func TestWorkServiceRequestQueueFiltersAndTokens(t *testing.T) {
 		requestPage{[]string{ids[3], canceledNewID, canceledOldID}, mixedEnded(canceledOldID, time.Second)},
 		requestPage{nil, ""},
 	)
-	// An existing offset token keeps its offset traversal on a mixed list.
-	walk("legacy offset on a mixed list", &sandrunv1.ListRequestsRequest{PageSize: 100, IncludeEnded: true},
+	walk("mixed list in one page", &sandrunv1.ListRequestsRequest{PageSize: 100, IncludeEnded: true},
 		requestPage{append(slices.Clone(open), endedID, failedID, canceledNewID, expiredID, canceledOldID), ""},
 	)
-	legacyMixed := &sandrunv1.ListRequestsRequest{PageSize: 2, IncludeEnded: true, RunnerProfileId: profileID, Kind: kind, PageToken: requestPageToken("o1:5")}
-	if got := listRequestPage(t, env, org, legacyMixed, []string{runningID, endedID}); got != requestPageToken("o1:7") {
-		t.Fatalf("legacy mixed continuation returned token %q, want offset 7", got)
-	}
-
-	req := &sandrunv1.ListRequestsRequest{PageSize: 1, RunnerProfileId: profileID, Kind: kind, PageToken: requestPageToken("o1:2")}
-	if got := listRequestPage(t, env, org, req, open[2:3]); got != requestPageToken("o1:3") {
-		t.Fatalf("legacy continuation returned token %q, want offset 3", got)
-	}
-	req.PageToken = ""
+	req := &sandrunv1.ListRequestsRequest{PageSize: 1, RunnerProfileId: profileID, Kind: kind}
 	queueToken := listRequestPage(t, env, org, req, open[:1])
 	mixedToken := mixedOpen(open[0])
 	for _, tc := range []struct {
@@ -1436,7 +1430,9 @@ func TestWorkServiceRequestQueueFiltersAndTokens(t *testing.T) {
 		states       []sandrunv1.RequestState
 	}{
 		{name: "malformed base64", token: "!"},
-		{name: "malformed offset", token: requestPageToken("o1:-1")},
+		{name: "malformed offset", token: requestPageToken("o1:-1"), states: []sandrunv1.RequestState{ended}},
+		{name: "offset on open requests", token: requestPageToken("o1:2")},
+		{name: "offset on mixed requests", token: requestPageToken("o1:5"), includeEnded: true},
 		{name: "unknown version", token: requestPageToken("q2:")},
 		{name: "missing tuple fields", token: requestPageToken("q1:2")},
 		{name: "out of range priority", token: requestPageToken("q1:32768,2026-11-28T00:00:00Z," + ids[0])},

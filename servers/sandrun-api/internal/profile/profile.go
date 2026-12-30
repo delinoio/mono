@@ -296,6 +296,16 @@ func durationField(field string, d interface {
 	return d.AsDuration(), nil
 }
 
+func applySource(p *Profile, in *sandrunv1.RunnerProfile) {
+	p.BaseImage, p.TemplateID = sandrunv1.GuestOs_GUEST_OS_UNSPECIFIED, ""
+	switch s := in.GetSource().(type) {
+	case *sandrunv1.RunnerProfile_BaseImage:
+		p.BaseImage = s.BaseImage
+	case *sandrunv1.RunnerProfile_OwnsandTemplateId:
+		p.TemplateID = s.OwnsandTemplateId
+	}
+}
+
 // applyField copies the field of in that a mask path names into p.
 func applyField(p *Profile, in *sandrunv1.RunnerProfile, path string) error {
 	var err error
@@ -306,14 +316,6 @@ func applyField(p *Profile, in *sandrunv1.RunnerProfile, path string) error {
 		p.WorkspacePath = in.GetWorkspacePath()
 	case "guest_os":
 		p.GuestOS = in.GetGuestOs()
-	case "source":
-		p.BaseImage, p.TemplateID = sandrunv1.GuestOs_GUEST_OS_UNSPECIFIED, ""
-		switch s := in.GetSource().(type) {
-		case *sandrunv1.RunnerProfile_BaseImage:
-			p.BaseImage = s.BaseImage
-		case *sandrunv1.RunnerProfile_OwnsandTemplateId:
-			p.TemplateID = s.OwnsandTemplateId
-		}
 	case "resources":
 		r := in.GetResources()
 		p.Resources = Resources{VCPUCount: r.GetVcpuCount(), MemoryMiB: r.GetMemoryMib(), DiskGiB: r.GetDiskGib()}
@@ -349,7 +351,7 @@ func applyField(p *Profile, in *sandrunv1.RunnerProfile, path string) error {
 		p.MaxQueueWait, err = durationField("max_queue_wait", in.GetMaxQueueWait())
 	case "warm_count":
 		p.WarmCount = in.GetWarmCount()
-	case "workload_kind", "agent_integration_id":
+	case "workload_kind":
 		return api.ErrInvalidf("invalid update_mask: %s cannot change after creation", path)
 	default:
 		return api.ErrInvalidf("invalid update_mask: unknown path %q", path)
@@ -359,11 +361,9 @@ func applyField(p *Profile, in *sandrunv1.RunnerProfile, path string) error {
 
 // applyUpdateMask treats the source paths as a set and replaces the source once.
 func applyUpdateMask(p *Profile, in *sandrunv1.RunnerProfile, paths []string) error {
-	var source, baseImage, templateID bool
+	var baseImage, templateID bool
 	for _, path := range paths {
 		switch path {
-		case "source":
-			source = true
 		case "base_image":
 			baseImage = true
 		case "ownsand_template_id":
@@ -380,14 +380,12 @@ func applyUpdateMask(p *Profile, in *sandrunv1.RunnerProfile, paths []string) er
 		if !(baseImage && hasBaseImage || templateID && hasTemplateID) {
 			return api.ErrInvalidf("invalid update_mask: source must select a named oneof member")
 		}
-	}
-	if source || baseImage || templateID {
-		return applyField(p, in, "source")
+		applySource(p, in)
 	}
 	return nil
 }
 
-var settablePaths = []string{"name", "workspace_path", "guest_os", "source", "resources", "network_mode", "idle_ttl", "max_ttl", "priority", "max_queue_wait", "warm_count"}
+var settablePaths = []string{"name", "workspace_path", "guest_os", "resources", "network_mode", "idle_ttl", "max_ttl", "priority", "max_queue_wait", "warm_count"}
 
 // checkTemplate checks the guest OS of a template source with OwnSand when
 // the organization has an ACTIVE link. The dispatcher checks the template
@@ -468,10 +466,8 @@ func (h *Handler) CreateRunnerProfile(ctx context.Context, req *connect.Request[
 	if err := ps.rules.CheckGuestOS(in.GetGuestOs()); err != nil {
 		return nil, err
 	}
-	if in.GetAgentIntegrationId() != "" {
-		return nil, api.ErrInvalidf("invalid agent_integration_id: must be absent")
-	}
 	p := &Profile{OrganizationID: c.OrganizationID, Kind: in.GetWorkloadKind()}
+	applySource(p, in)
 	for _, path := range settablePaths {
 		if err := applyField(p, in, path); err != nil {
 			return nil, err

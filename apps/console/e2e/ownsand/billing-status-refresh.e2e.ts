@@ -6,7 +6,7 @@ import { expect } from "e2e";
 import { MOCK_IDS } from "../../../../packages/console-ownsand/src/mock/mock-api.ts";
 import { waitForDialogExit } from "../../../../packages/console-ownsand/e2e/dialog-exit.ts";
 
-const path = "/acme/ownsand/enrollment-tokens";
+const path = "/orgs/acme/ownsand/enrollment-tokens";
 const billingLink = "Manage billing at accounts.delino.io";
 const settingsLink = "Link a billing account";
 
@@ -170,7 +170,7 @@ describe("billing dialogs after ownership changes", () => {
     }) => {
       await app.open("/");
       await browser.evaluate(enableBillingLinkFixture);
-      const settings = "/acme/ownsand/settings?tab=billing";
+      const settings = "/orgs/acme/ownsand/settings?tab=billing";
       await app.open(settings);
       const billing = screen.getByRole("region", "Billing", { exact: true });
       const isLink = action === "link";
@@ -244,7 +244,7 @@ describe("billing link account identity", () => {
         width: index === 0 ? 320 : 1024,
         height: 844,
       });
-      await app.open("/acme/ownsand/settings?tab=billing");
+      await app.open("/orgs/acme/ownsand/settings?tab=billing");
       const billing = screen.getByRole("region", "Billing", { exact: true });
       await billing.getByRole("button", settingsLink).tap();
       const dialog = screen.getByRole("dialog", settingsLink);
@@ -277,7 +277,7 @@ describe("billing Link dialog status refresh", () => {
   }) => {
     await app.open("/");
     await browser.evaluate(enableBillingLinkFixture);
-    await app.open("/acme/ownsand/settings?tab=billing");
+    await app.open("/orgs/acme/ownsand/settings?tab=billing");
     const billing = screen.getByRole("region", "Billing", { exact: true });
     const opener = billing.getByRole("button", settingsLink);
     const opening = screen.getByRole("dialog", settingsLink);
@@ -327,7 +327,7 @@ describe("billing Link dialog status refresh", () => {
   }) => {
     await app.open("/");
     await browser.evaluate(enableBillingLinkFixture);
-    await app.open("/acme/ownsand/settings?tab=billing");
+    await app.open("/orgs/acme/ownsand/settings?tab=billing");
     const billing = screen.getByRole("region", "Billing", { exact: true });
     await billing.getByRole("button", settingsLink).tap();
     const opening = screen.getByRole("dialog", settingsLink);
@@ -395,7 +395,7 @@ describe("billing action recovery", () => {
     }) => {
       await app.open("/");
       await browser.evaluate(enableBillingLinkFixture);
-      await app.open("/acme/ownsand/settings?tab=billing");
+      await app.open("/orgs/acme/ownsand/settings?tab=billing");
 
       const billing = screen.getByRole("region", "Billing", { exact: true });
       const isLink = action === "Link";
@@ -458,7 +458,7 @@ describe("billing action recovery", () => {
   }) => {
     await app.open("/");
     await browser.evaluate(enableBillingLinkFixture);
-    await app.open("/acme/ownsand/settings?tab=billing");
+    await app.open("/orgs/acme/ownsand/settings?tab=billing");
     await browser.evaluate(refreshBillingLinkStatus, "link");
 
     const billing = screen.getByRole("region", "Billing", { exact: true });
@@ -497,7 +497,7 @@ describe("sandbox refresh after a billing relink", () => {
         sessionStorage.setItem("ownsand-e2e-link-status-fixture", "relink");
         return true;
       });
-      await app.open("/acme/ownsand/sandboxes");
+      await app.open("/orgs/acme/ownsand/sandboxes");
       await browser.evaluate(() => {
         // Keep primed queries inside the cache freshness window.
         const now = Date.now();
@@ -825,7 +825,7 @@ describe("sandbox billing recovery", () => {
         sessionStorage.setItem("ownsand-e2e-billing-status-seed", "suspended");
         return true;
       });
-      await app.open("/acme/ownsand/settings?tab=billing");
+      await app.open("/orgs/acme/ownsand/settings?tab=billing");
       const banner = screen.getByRole(
         "region",
         "This organization is suspended",

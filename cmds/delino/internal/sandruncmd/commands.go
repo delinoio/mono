@@ -7,9 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"math"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,11 +28,6 @@ var commandOperands = map[string][]string{
 	"github runner-groups":               {"installation-id"},
 	"github set-runner-group":            {"installation-id", "github-runner-group-id"},
 	"github unlink":                      {"installation-id"},
-	"member remove":                      {"user-id"},
-	"member revoke-invite":               {"invitation-id"},
-	"member set-role":                    {"user-id"},
-	"org create":                         {"name"},
-	"org delete":                         {"organization-id"},
 	"org use":                            {"organization-id"},
 	"org-settings set-dev-session-limit": {"limit"},
 	"profile delete":                     {"profile-id"},
@@ -175,34 +168,6 @@ func parseDuration(flagName, s string) (time.Duration, error) {
 	return d, nil
 }
 
-// readSecret reads a credential from the file of a --*-file flag or from
-// standard input, and removes one trailing line break. Credentials never
-// come from command-line arguments, which other local users can read.
-func (a *app) readSecret(file, what string) (string, error) {
-	var b []byte
-	var err error
-	if file != "" {
-		b, err = os.ReadFile(file)
-	} else {
-		const limitMiB = 1
-		const limitBytes = limitMiB << 20
-		// One extra byte distinguishes overflow from an input at the limit, so
-		// oversized input is rejected and never silently truncated.
-		b, err = io.ReadAll(io.LimitReader(a.env.Stdin, int64(limitBytes)+1))
-		if len(b) > limitBytes {
-			return "", usageErr("standard input for %s exceeds the %d MiB limit", what, limitMiB)
-		}
-	}
-	if err != nil {
-		return "", fmt.Errorf("read the %s: %w", what, err)
-	}
-	s := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
-	if s == "" {
-		return "", usageErr("the %s is empty: pass it on standard input or with a --*-file flag", what)
-	}
-	return s, nil
-}
-
 // Enum parsers. Each accepts the lowercase value name with hyphens.
 
 func parseEnum[E ~int32](flagName, s string, values map[string]E) (E, error) {
@@ -218,8 +183,7 @@ func parseEnum[E ~int32](flagName, s string, values map[string]E) (E, error) {
 }
 
 var (
-	roleValues = map[string]sandrunv1.Role{"admin": sandrunv1.Role_ROLE_ADMIN, "member": sandrunv1.Role_ROLE_MEMBER}
-	osValues   = map[string]sandrunv1.GuestOs{
+	osValues = map[string]sandrunv1.GuestOs{
 		"linux": sandrunv1.GuestOs_GUEST_OS_LINUX, "macos": sandrunv1.GuestOs_GUEST_OS_MACOS, "windows": sandrunv1.GuestOs_GUEST_OS_WINDOWS,
 	}
 	kindValues = map[string]sandrunv1.WorkloadKind{

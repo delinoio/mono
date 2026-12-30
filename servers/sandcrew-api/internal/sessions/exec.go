@@ -30,12 +30,11 @@ const (
 )
 
 var (
-	errExecSize         = invalid("The selected secrets and the credential are too large to start a session. Remove a secret or shorten a value.")
-	errSecretsSize      = invalid("The selected secrets are too large. Remove a secret or shorten a value.")
-	errSecretUnknown    = invalid("invalid session_secret_ids: a session secret does not exist")
-	errNoCredential     = precondition("Add a credential for this agent in the settings before you start a session.")
-	errLegacyCredential = precondition("The organization Codex auth.json credential is no longer used. Add your own Codex credential in the settings before you start a session.")
-	errCredentialGone   = errors.New("the credential of the session was deleted")
+	errExecSize       = invalid("The selected secrets and the credential are too large to start a session. Remove a secret or shorten a value.")
+	errSecretsSize    = invalid("The selected secrets are too large. Remove a secret or shorten a value.")
+	errSecretUnknown  = invalid("invalid session_secret_ids: a session secret does not exist")
+	errNoCredential   = precondition("Add a credential for this agent in the settings before you start a session.")
+	errCredentialGone = errors.New("the credential of the session was deleted")
 )
 
 // statePath joins the parts to the bridge state directory of the session with
@@ -56,7 +55,6 @@ func (s *Session) StatePath(parts ...string) string { return s.statePath(parts..
 
 type credential struct {
 	id         string
-	scope      pb.CredentialScope
 	owner      string
 	kind       pb.VendorCredentialKind
 	generation int64
@@ -64,19 +62,25 @@ type credential struct {
 	value      []byte
 }
 
-const credentialColumns = "vendor_credential_id::text,scope,coalesce(owner_user_id,''),kind,user_generation,key_id,ciphertext"
-
-func (s *Service) loadCredential(ctx context.Context, where string, args ...any) (*credential, error) {
+// loadCredential limits both selection and provisioning to this member's
+// credentials and shareable organization credentials. An ID pins the choice
+// for a session, including every subsequent bridge exec.
+func (s *Service) loadCredential(ctx context.Context, org, user string, vendor pb.AgentVendor, id string) (*credential, error) {
 	c := &credential{}
-	if err := s.DB.Pool.QueryRow(ctx, "SELECT "+credentialColumns+" FROM vendor_credentials WHERE "+where, args...).
-		Scan(&c.id, &c.scope, &c.owner, &c.kind, &c.generation, &c.sealed.KeyID, &c.sealed.Ciphertext); err != nil {
+	const query = `SELECT vendor_credential_id::text,coalesce(owner_user_id,''),kind,user_generation,key_id,ciphertext
+ FROM vendor_credentials WHERE organization_id=$1 AND vendor=$2
+ AND (owner_user_id=$3 OR (owner_user_id IS NULL AND kind<>$4))
+ AND ($5::uuid IS NULL OR vendor_credential_id=$5)
+ ORDER BY scope DESC LIMIT 1`
+	var pinned *string
+	if id != "" {
+		pinned = &id
+	}
+	if err := s.DB.Pool.QueryRow(ctx, query, org, vendor, user, pb.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON, pinned).
+		Scan(&c.id, &c.owner, &c.kind, &c.generation, &c.sealed.KeyID, &c.sealed.Ciphertext); err != nil {
 		return nil, err
 	}
 	return c, nil
-}
-
-func (c *credential) legacyOrganizationAuth() bool {
-	return c.scope == pb.CredentialScope_CREDENTIAL_SCOPE_ORGANIZATION && c.kind == pb.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON
 }
 
 func (c *credential) open(keys *secrets.Keyring, org string) error {
@@ -104,22 +108,6 @@ func (s *Service) bridgeControlKey(ctx context.Context, cur *Session) (ed25519.P
 		return nil, errors.New("invalid bridge approval input signing seed")
 	}
 	return ed25519.NewKeyFromSeed(seed), nil
-}
-
-// selectCredential prefers the user's credential and reports a legacy
-// organization sign-in file from metadata before opening its value.
-func (s *Service) selectCredential(ctx context.Context, org, user string, vendor pb.AgentVendor) (*credential, error) {
-	c, err := s.loadCredential(ctx, "organization_id=$1 AND vendor=$2 AND (owner_user_id=$3 OR owner_user_id IS NULL) ORDER BY scope DESC LIMIT 1", org, vendor, user)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, errNoCredential
-	}
-	if err != nil {
-		return nil, err
-	}
-	if c.legacyOrganizationAuth() {
-		return nil, errLegacyCredential
-	}
-	return c, nil
 }
 
 type secret struct{ id, name, value string }

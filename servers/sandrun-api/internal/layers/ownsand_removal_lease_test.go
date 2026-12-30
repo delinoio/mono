@@ -37,9 +37,9 @@ func TestOwnSandRemovalLeaseRecovery(t *testing.T) {
 			// The lease must outlast any setup or scheduling delay, so that the
 			// competing call always observes a live claim. The test expires
 			// it explicitly afterwards.
-			w := newRemovalLeaseWorld(t, time.Minute, false)
+			w := newRemovalLeaseWorld(t, time.Minute)
 			var replicaLayers layers.Layers
-			replica := w.replica(t, &replicaLayers, false)
+			replica := w.replica(t, &replicaLayers)
 			ctx := t.Context()
 			claim, err := w.l.Links.ClaimRemoval(ctx, w.org.ID, nil)
 			if err != nil || !claim.HasLink() {
@@ -84,7 +84,7 @@ func TestOwnSandRemovalClaimLostReply(t *testing.T) {
 		t.Run(rpc.name, func(t *testing.T) {
 			for _, outcome := range []string{"released", "superseded", "release_failed"} {
 				t.Run(outcome, func(t *testing.T) {
-					w := newRemovalLeaseWorld(t, time.Minute, false)
+					w := newRemovalLeaseWorld(t, time.Minute)
 					pool := w.env.DB.Pool
 					if outcome == "release_failed" {
 						failLinkRelease(t, w)
@@ -119,7 +119,7 @@ func TestOwnSandRemovalClaimLostReply(t *testing.T) {
 						}
 						reply <- result
 					}
-					replica := w.env.NewReplica(t, w.layerOptions(&layers.Layers{}, false), proxy.databaseOption(t))
+					replica := w.env.NewReplica(t, w.layerOptions(&layers.Layers{}), proxy.databaseOption(t))
 					ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 					defer cancel()
 					wantCode(t, "ambiguous claim result", rpc.call(ctx, replica, w.org), connect.CodeInternal)
@@ -173,7 +173,7 @@ func TestOwnSandRemovalClaimLostReply(t *testing.T) {
 
 func TestOwnSandRemovalLeaseFailedRelease(t *testing.T) {
 	t.Parallel()
-	w := newRemovalLeaseWorld(t, 2*time.Second, false)
+	w := newRemovalLeaseWorld(t, 2*time.Second)
 	ctx := t.Context()
 	pool := w.env.DB.Pool
 	failLinkRelease(t, w)
@@ -191,7 +191,7 @@ func TestOwnSandRemovalLeaseFailedRelease(t *testing.T) {
 		t.Fatal("the simulated database release failure was not logged")
 	}
 	var replicaLayers layers.Layers
-	replica := w.replica(t, &replicaLayers, false)
+	replica := w.replica(t, &replicaLayers)
 	w.waitUntilExpired(t, expiry)
 	w.fake.SetDeleteHook(func(ctx context.Context) error { return w.checkCleanupCredential(ctx, token) })
 	if err := deleteSandRunOrg(ctx, replica, w.org); err != nil {
@@ -216,34 +216,35 @@ func failLinkRelease(t *testing.T, w *removalLeaseWorld) {
 	}
 }
 
-func TestOwnSandRemovalLeaseLegacyGate(t *testing.T) {
+func TestOwnSandRemovalWithoutLeaseStaysFenced(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name string
-		call teardownRPC
+		name      string
+		attemptID *string
 	}{
-		{"unlink", unlinkOwnSand},
-		{"delete_organization", deleteSandRunOrg},
+		{"unlink", nil},
+		{"delete_organization", new(api.NewID())},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := newRemovalLeaseWorld(t, 2*time.Second, false)
+			w := newRemovalLeaseWorld(t, time.Minute)
 			ctx := t.Context()
 			if _, err := w.env.DB.Pool.Exec(ctx, `UPDATE ownsand_links SET removing = true,
-				organization_deletion_attempt_id = $2 WHERE organization_id = $1`, w.org.ID, api.NewID()); err != nil {
+				organization_deletion_attempt_id = $2 WHERE organization_id = $1`, w.org.ID, tc.attemptID); err != nil {
 				t.Fatal(err)
 			}
-			wantCode(t, "legacy mark during rollout", tc.call(ctx, w.env, w.org), connect.CodeFailedPrecondition)
-			w.checkFence(t, w.l)
-			if w.fake.Calls("DeleteSandbox") != 0 {
-				t.Fatal("teardown started before legacy recovery was enabled")
+			for _, rpc := range removalFinalizationRPCs {
+				wantCode(t, rpc.name+" without a lease", rpc.call(ctx, w.env, w.org), connect.CodeFailedPrecondition)
+				w.checkFence(t, w.l)
+				var intact bool
+				if err := w.env.DB.Pool.QueryRow(ctx, `SELECT removal_token IS NULL AND removal_expires_at IS NULL
+					AND organization_deletion_attempt_id IS NOT DISTINCT FROM $2::uuid
+					FROM ownsand_links WHERE organization_id = $1`, w.org.ID, tc.attemptID).Scan(&intact); err != nil {
+					t.Fatal(err)
+				}
+				if !intact || w.fake.Calls("DeleteSandbox") != 0 || w.fake.Active(w.osOrg) != 1 {
+					t.Fatalf("%s changed the removal mark or started cleanup without an expired lease", rpc.name)
+				}
 			}
-			replica := w.replica(t, &layers.Layers{}, true)
-			w.fake.SetDeleteHook(func(ctx context.Context) error { return w.checkCleanupCredential(ctx, "") })
-			if err := tc.call(ctx, replica, w.org); err != nil {
-				t.Fatalf("legacy recovery after enabling the drain gate: %v", err)
-			}
-			w.checkRemoved(t)
-			t.Log("A pre-lease removal mark stayed fenced until legacy recovery was enabled.")
 		})
 	}
 }
@@ -258,9 +259,9 @@ func TestOwnSandRemovalLeaseRenewsAndCancelsAfterLoss(t *testing.T) {
 	// renewal, so it cannot avoid real time, but 3 seconds left a 1 second
 	// step timeout that starved CI jobs exceeded. Use a duration whose
 	// step timeout survives such delays, and bound the test accordingly.
-	w := newRemovalLeaseWorld(t, 9*time.Second, false)
+	w := newRemovalLeaseWorld(t, 9*time.Second)
 	var replicaLayers layers.Layers
-	replica := w.replica(t, &replicaLayers, false)
+	replica := w.replica(t, &replicaLayers)
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 
@@ -334,7 +335,7 @@ func TestOwnSandRemovalLeaseRenewsAndCancelsAfterLoss(t *testing.T) {
 // stop new provider requests while the stored lease is valid.
 func TestOwnSandRemovalTeardownCheckSurvivesDetachedContext(t *testing.T) {
 	t.Parallel()
-	w := newRemovalLeaseWorld(t, 6*time.Second, false)
+	w := newRemovalLeaseWorld(t, 6*time.Second)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 
@@ -389,7 +390,7 @@ func TestOwnSandRemovalLeaseFinalization(t *testing.T) {
 				{name: "audit_error", code: connect.CodeInternal},
 			} {
 				t.Run(outcome.name, func(t *testing.T) {
-					w := newRemovalLeaseWorld(t, 3*time.Second, false)
+					w := newRemovalLeaseWorld(t, 3*time.Second)
 					ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 					defer cancel()
 					pool := w.env.DB.Pool
@@ -425,7 +426,7 @@ func TestOwnSandRemovalLeaseFinalization(t *testing.T) {
 					// Unlink runs the claim renewal and the finalization transaction on
 					// separate application connections, so this replica keeps two even
 					// when the test database URL caps the pool at one.
-					replica := w.env.NewReplica(t, w.layerOptions(&replicaLayers, false), testenv.WithPoolCapacityAtLeast(t, 2), testenv.WithExtension(func(r *app.Registry) error {
+					replica := w.env.NewReplica(t, w.layerOptions(&replicaLayers), testenv.WithPoolCapacityAtLeast(t, 2), testenv.WithExtension(func(r *app.Registry) error {
 						replicaLayers.Links.OnRemoval(link.RemovalHook{
 							Name: "observe_commit",
 							InTx: func(context.Context, pgx.Tx, string) (func(context.Context), error) {
@@ -566,7 +567,7 @@ func TestOwnSandRemovalLeaseRejectsBeforeFinalization(t *testing.T) {
 					// Finalization waits for the link row while the renewal runs, so the
 					// world keeps two application connections even when the test
 					// database URL caps the pool at one.
-					w := newRemovalLeaseWorld(t, tc.duration, false, testenv.WithPoolCapacityAtLeast(t, 2))
+					w := newRemovalLeaseWorld(t, tc.duration, testenv.WithPoolCapacityAtLeast(t, 2))
 					ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 					defer cancel()
 					wait, resume, _ := pauseTeardown(t, w.workWorld)
@@ -652,7 +653,7 @@ type removalLeaseWorld struct {
 // newRemovalLeaseWorld builds the world on a replica of the seed instance.
 // opts apply to that replica, so a case can scope an application pool larger
 // than the test database URL allows to its own world.
-func newRemovalLeaseWorld(t *testing.T, duration time.Duration, reclaimLegacy bool, opts ...testenv.Option) *removalLeaseWorld {
+func newRemovalLeaseWorld(t *testing.T, duration time.Duration, opts ...testenv.Option) *removalLeaseWorld {
 	t.Helper()
 	ctx := t.Context()
 	// Keep background dispatch and reconciliation out of the fixture. The
@@ -663,7 +664,7 @@ func newRemovalLeaseWorld(t *testing.T, duration time.Duration, reclaimLegacy bo
 		workWorld: &workWorld{world: &world{l: &layers.Layers{}, fake: ownsandfake.New(), org: seed.NewOrg("alice")}, osOrg: api.NewID()},
 		duration:  duration,
 	}
-	w.env = seed.NewReplica(t, append([]testenv.Option{w.layerOptions(w.l, reclaimLegacy)}, opts...)...)
+	w.env = seed.NewReplica(t, append([]testenv.Option{w.layerOptions(w.l)}, opts...)...)
 	w.fake.AddOrg(w.osOrg, ownsandKey('a'))
 	if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('a')); err != nil {
 		t.Fatal(err)
@@ -689,15 +690,15 @@ func newRemovalLeaseWorld(t *testing.T, duration time.Duration, reclaimLegacy bo
 	return w
 }
 
-func (w *removalLeaseWorld) layerOptions(out *layers.Layers, reclaimLegacy bool) testenv.Option {
+func (w *removalLeaseWorld) layerOptions(out *layers.Layers) testenv.Option {
 	return testenv.WithLayerOptions(layers.Options{OwnSand: w.fake, OwnSandRemoval: link.RemovalOptions{
-		LeaseDuration: w.duration, ReclaimLegacy: reclaimLegacy,
+		LeaseDuration: w.duration,
 	}}, out)
 }
 
-func (w *removalLeaseWorld) replica(t *testing.T, out *layers.Layers, reclaimLegacy bool) *testenv.Env {
+func (w *removalLeaseWorld) replica(t *testing.T, out *layers.Layers) *testenv.Env {
 	t.Helper()
-	return w.env.NewReplica(t, w.layerOptions(out, reclaimLegacy))
+	return w.env.NewReplica(t, w.layerOptions(out))
 }
 
 func (w *removalLeaseWorld) lease(t *testing.T) (string, time.Time) {
@@ -783,7 +784,7 @@ func (w *removalLeaseWorld) checkRemoved(t *testing.T) {
 // has lost it; a claim made without a link keeps its earlier silence.
 func TestOwnSandRemovalCheckLogsLostLink(t *testing.T) {
 	t.Parallel()
-	w := newRemovalLeaseWorld(t, time.Minute, false)
+	w := newRemovalLeaseWorld(t, time.Minute)
 	ctx := t.Context()
 	lostLogs := func() int {
 		n := 0

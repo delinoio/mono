@@ -11,7 +11,7 @@ Abra **Configuración** → **Sus credenciales de proveedores** en la organizaci
 
 Su credencial tiene prioridad sobre la de la organización para ese proveedor. Si elimina la suya, las sesiones nuevas usarán la compartida si está disponible y se puede utilizar. Los propietarios y los administradores de SandCrew pueden configurar una credencial por proveedor en **Configuración de la organización**. Comparta una credencial solo si confía en todos los miembros que pueden usarla.
 
-Para OpenAI Codex, la organización puede compartir una clave de API. Puede usar un archivo de inicio de sesión `auth.json` en **Sus credenciales de proveedor**. Si su organización compartía anteriormente un archivo `auth.json`, añada su propia credencial de Codex antes de iniciar una nueva sesión. Los propietarios y los administradores de SandCrew pueden eliminar el archivo anterior en **Configuración de la organización** o sustituirlo por una clave de API. Las sesiones ya iniciadas conservan el archivo que recibieron.
+Para OpenAI Codex, la organización puede compartir una clave de API. Puede usar un archivo de inicio de sesión `auth.json` en **Sus credenciales de proveedores**.
 
 SandCrew no vuelve a mostrar los valores guardados. Use **Reemplazar** para cambiar un valor. Cambiar una credencial de proveedor no revoca la que recibió una sesión en curso. Si se filtra, revóquela a través del proveedor y reemplácela antes de iniciar una nueva sesión.
 

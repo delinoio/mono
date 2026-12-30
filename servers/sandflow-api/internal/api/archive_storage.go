@@ -9,22 +9,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"google.golang.org/protobuf/proto"
 
 	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
-	v1 "github.com/delinoio/mono/protos/delino/sandflow/v1"
 )
 
 func (s *Service) MeterArchives(ctx context.Context) {
 	for ctx.Err() == nil {
-		more, err := s.indexArchives(ctx)
-		if err == nil && more {
-			continue
-		}
-		if err == nil {
-			err = s.sampleArchives(ctx)
-		}
-		if err != nil && ctx.Err() == nil {
+		if err := s.sampleArchives(ctx); err != nil && ctx.Err() == nil {
 			slog.WarnContext(ctx, "sandflow_archive_meter_failed")
 		}
 		select {
@@ -33,43 +24,6 @@ func (s *Service) MeterArchives(ctx context.Context) {
 		case <-time.After(10 * time.Second):
 		}
 	}
-}
-
-// Existing archives have the original organization in the immutable run
-// summary. Never infer the payer from the latest workflow definition.
-func (s *Service) indexArchives(ctx context.Context) (bool, error) {
-	const batch = 100
-	var ids, orgs []string
-	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT run_id::text,summary FROM runs JOIN workflows USING(workflow_id)
- WHERE archive_size IS NOT NULL AND archive_organization_id IS NULL AND membership_id IS NOT NULL
- ORDER BY run_id LIMIT $1 FOR UPDATE OF runs SKIP LOCKED`, batch)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			var raw []byte
-			if err = rows.Scan(&id, &raw); err != nil {
-				return err
-			}
-			var run v1.Run
-			if proto.Unmarshal(raw, &run) != nil || run.RunId != id || !validID(run.OrganizationId) ||
-				(run.Status != v1.Status_STATUS_SUCCEEDED && run.Status != v1.Status_STATUS_CANCELLED) {
-				return errors.New("invalid archived run summary")
-			}
-			ids = append(ids, id)
-			orgs = append(orgs, run.OrganizationId)
-		}
-		if err = rows.Err(); err != nil || len(ids) == 0 {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE runs r SET archive_organization_id=a.org::uuid
- FROM unnest($1::text[],$2::text[]) AS a(id,org) WHERE r.run_id=a.id::uuid`, ids, orgs)
-		return err
-	})
-	return len(ids) == batch, err
 }
 
 func (s *Service) sampleArchives(ctx context.Context) error {

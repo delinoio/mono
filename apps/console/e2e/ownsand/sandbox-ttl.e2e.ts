@@ -5,7 +5,7 @@ import { CreateSandboxRequestSchema } from "@delino/ownsand-protos/v1/sandbox_pb
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-const SANDBOXES = "/acme/ownsand/sandboxes";
+const SANDBOXES = "/orgs/acme/ownsand/sandboxes";
 const IDLE_TTL = "Idle TTL (minutes)";
 const MAX_TTL = "Maximum TTL (hours)";
 

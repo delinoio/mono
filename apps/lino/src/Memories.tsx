@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code } from "@connectrpc/connect";
-import { useQuery } from "@connectrpc/connect-query";
+import { Code, ConnectError } from "@connectrpc/connect";
+import {
+  createConnectQueryKey,
+  useQuery,
+  useTransport,
+} from "@connectrpc/connect-query";
 import { LinoService, type Memory } from "@delino/lino-protos/v1/lino_pb";
+import { useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Card } from "delino-ui/card";
@@ -237,6 +242,42 @@ function sameLinks(a: string[], b: string[]) {
   return a.length === b.length && a.every((id) => b.includes(id));
 }
 
+function mergeRelatedIds(loaded: string[], draft: string[], fresh: string[]) {
+  const related = new Set(
+    fresh.filter((id) => !loaded.includes(id) || draft.includes(id)),
+  );
+  for (const id of draft) {
+    if (!loaded.includes(id)) related.add(id);
+  }
+  return [...related];
+}
+
+type MemoryDraft = Pick<Memory, "title" | "userNote" | "relatedIds">;
+
+interface MemoryEditor {
+  source: Memory;
+  baseline: MemoryDraft;
+  draft: MemoryDraft;
+  saving: boolean;
+}
+
+function mergeDraft(
+  loaded: MemoryDraft,
+  draft: MemoryDraft,
+  fresh: MemoryDraft,
+) {
+  return {
+    title: draft.title === loaded.title ? fresh.title : draft.title,
+    userNote:
+      draft.userNote === loaded.userNote ? fresh.userNote : draft.userNote,
+    relatedIds: mergeRelatedIds(
+      loaded.relatedIds,
+      draft.relatedIds,
+      fresh.relatedIds,
+    ),
+  };
+}
+
 function Detail({
   memory,
   bytes,
@@ -247,25 +288,86 @@ function Detail({
   const action = useAction();
   const desktop = useDesktop();
   const client = useLino();
-  const [previous, setPrevious] = useState(memory);
-  const [title, setTitle] = useState(memory.title);
-  const [note, setNote] = useState(memory.userNote);
-  const [related, setRelated] = useState(memory.relatedIds);
-  const [deleting, setDeleting] = useState(false);
+  const cache = useQueryClient();
+  const transport = useTransport();
+  const [editor, setEditor] = useState<MemoryEditor>({
+    source: memory,
+    baseline: memory,
+    draft: memory,
+    saving: false,
+  });
+  const [deleteOpener, setDeleteOpener] = useState<HTMLElement>();
   const candidates = useQuery(LinoService.method.listMemories, { query: "" });
   const choices = candidates.data?.memories ?? [];
-  // Keep unsaved edits, but refresh every field that still matches its source.
-  if (memory !== previous) {
-    setPrevious(memory);
-    if (title === previous.title) setTitle(memory.title);
-    if (note === previous.userNote) setNote(memory.userNote);
-    if (sameLinks(related, previous.relatedIds)) setRelated(memory.relatedIds);
+  const { baseline, draft, saving } = editor;
+  if (memory !== editor.source) {
+    const next = { ...editor, source: memory };
+    if (!saving) {
+      next.baseline = memory;
+      next.draft = mergeDraft(baseline, draft, memory);
+    }
+    setEditor(next);
   }
   const { memoryId } = memory;
+  const { title, userNote: note, relatedIds: related } = draft;
   const changed =
-    title !== memory.title ||
-    note !== memory.userNote ||
-    !sameLinks(related, memory.relatedIds);
+    title !== baseline.title ||
+    note !== baseline.userNote ||
+    !sameLinks(related, baseline.relatedIds);
+
+  function editDraft(edit: Partial<MemoryDraft>) {
+    setEditor((current) => ({
+      ...current,
+      draft: { ...current.draft, ...edit },
+    }));
+  }
+
+  async function save() {
+    let confirmed: Memory | undefined;
+    try {
+      const { memory: fresh } = await client.getMemory({ memoryId });
+      if (!fresh) throw new ConnectError("Memory not found", Code.NotFound);
+      const next = mergeDraft(baseline, draft, fresh);
+      const response = await client.updateMemory({
+        memoryId,
+        title: next.title,
+        text: next.userNote,
+        relatedIds: next.relatedIds,
+      });
+      confirmed = response.memory;
+    } finally {
+      const saved = confirmed;
+      setEditor((current) => {
+        const refreshed =
+          current.source === editor.source ? current.baseline : current.source;
+        const next = saved ?? refreshed;
+        return {
+          ...current,
+          baseline: next,
+          draft: mergeDraft(
+            saved ? draft : current.baseline,
+            current.draft,
+            next,
+          ),
+          saving: false,
+        };
+      });
+    }
+
+    if (confirmed) {
+      const saved = confirmed;
+      const queryKey = createConnectQueryKey({
+        schema: LinoService.method.getMemory,
+        input: { memoryId },
+        transport,
+        cardinality: "finite",
+      });
+      cache.setQueryData(
+        queryKey,
+        (record) => record && { ...record, memory: saved },
+      );
+    }
+  }
 
   return (
     <article className="lino-stack">
@@ -346,14 +448,9 @@ function Detail({
           className="lino-stack"
           onSubmit={(e) => {
             e.preventDefault();
-            action.mutate(() =>
-              client.updateMemory({
-                memoryId,
-                title,
-                text: note,
-                relatedIds: related,
-              }),
-            );
+            if (saving || action.isPending || !changed || !title.trim()) return;
+            setEditor({ ...editor, saving: true });
+            action.mutate(save);
           }}
         >
           <label className="lino-field">
@@ -362,7 +459,7 @@ function Detail({
               className="lino-input"
               required
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => editDraft({ title: e.target.value })}
             />
           </label>
           <label className="lino-field">
@@ -371,7 +468,7 @@ function Detail({
               className="lino-textarea"
               rows={4}
               value={note}
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => editDraft({ userNote: e.target.value })}
             />
           </label>
           <div className="lino-field">
@@ -381,7 +478,9 @@ function Detail({
                 className="lino-select lino-select-full"
                 value=""
                 disabled={related.length >= 32}
-                onChange={(e) => setRelated([...related, e.target.value])}
+                onChange={(e) =>
+                  editDraft({ relatedIds: [...related, e.target.value] })
+                }
               >
                 <option value="" disabled>
                   —
@@ -416,7 +515,9 @@ function Detail({
                         variant={ButtonVariant.Secondary}
                         size={ButtonSize.Small}
                         onClick={() =>
-                          setRelated(related.filter((other) => other !== id))
+                          editDraft({
+                            relatedIds: related.filter((other) => other !== id),
+                          })
                         }
                       >
                         {t("memory.unlink")}
@@ -442,7 +543,7 @@ function Detail({
               variant={ButtonVariant.Danger}
               size={ButtonSize.Small}
               disabled={action.isPending}
-              onClick={() => setDeleting(true)}
+              onClick={(event) => setDeleteOpener(event.currentTarget)}
             >
               {t("common.delete")}
             </Button>
@@ -450,11 +551,12 @@ function Detail({
         </form>
       </Card>
 
-      {deleting && (
+      {deleteOpener && (
         <Confirm
           title={t("memory.remove")}
           action={t("common.delete")}
-          close={() => setDeleting(false)}
+          opener={deleteOpener}
+          close={() => setDeleteOpener(undefined)}
           confirm={() =>
             action.mutate(() => client.deleteMemory({ memoryId }), {
               onSuccess: () => select(""),

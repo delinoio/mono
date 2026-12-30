@@ -1934,7 +1934,7 @@ describe("overview", () => {
     browser,
     screen,
   }) => {
-    await app.open("/acme/sandrun");
+    await app.open("/orgs/acme/sandrun");
 
     await expect(
       screen.getByRole("heading", "Overview", { level: 1 }),
@@ -2132,7 +2132,7 @@ describe("setup with an invalid OwnSand link", () => {
 });
 
 describe("setup with inactive GitHub installations", () => {
-  const organizationPath = "/acme/sandrun";
+  const organizationPath = "/orgs/acme/sandrun";
   const workSource = "Connect GitHub for Actions";
   const runnerProfile = "Create a runner profile";
 
@@ -2242,7 +2242,7 @@ describe("setup after a lookup fails to refresh", () => {
             },
             { key: SETUP_GUIDANCE_FIXTURE, mode },
           );
-          await app.open("/acme/sandrun");
+          await app.open("/orgs/acme/sandrun");
 
           const checklist = screen.getByRole("region", "Set up SandRun");
           await expect(checklist.getByRole("link", action)).toBeVisible();
@@ -2319,7 +2319,7 @@ describe("requests", () => {
     app,
     screen,
   }) => {
-    await app.open("/acme/sandrun/requests");
+    await app.open("/orgs/acme/sandrun/requests");
 
     const state = screen.getByRole("combobox", "State");
     const showEnded = screen.getByRole("checkbox", "Show ended requests");
@@ -2375,7 +2375,7 @@ describe("runners", () => {
     app,
     screen,
   }) => {
-    await app.open("/acme/sandrun/runners");
+    await app.open("/orgs/acme/sandrun/runners");
 
     const state = screen.getByRole("combobox", "State");
     const showEnded = screen.getByRole("checkbox", "Show ended runners");
@@ -2438,7 +2438,7 @@ describe("runners", () => {
     browser,
     screen,
   }) => {
-    await app.open("/acme/sandrun/runners");
+    await app.open("/orgs/acme/sandrun/runners");
     await screen.getByRole("combobox", "Language").tap();
     await screen.getByRole("option", "简体中文").tap();
 
@@ -2462,7 +2462,7 @@ describe("runners", () => {
     browser,
     screen,
   }) => {
-    await app.open("/acme/sandrun/runners");
+    await app.open("/orgs/acme/sandrun/runners");
 
     const runners = screen.getByRole("table", "Runners");
     const warm = runners.getByRole("row").filter({ hasText: "0193b000…00f2" });
@@ -2525,7 +2525,7 @@ describe("audit", () => {
       sessionStorage.setItem("sandrun.audit-pagination", "enabled");
       return null;
     });
-    await app.open("/acme/sandrun");
+    await app.open("/orgs/acme/sandrun");
     await screen.getByRole("link", "Audit events").tap();
 
     const audit = screen.getByRole("table", "Audit events");
@@ -2553,7 +2553,7 @@ describe("audit", () => {
   });
 
   test("shows the newest event first", async ({ app, browser, screen }) => {
-    await app.open("/acme/sandrun/audit");
+    await app.open("/orgs/acme/sandrun/audit");
 
     await expect(screen.getByRole("table", "Audit events")).toBeVisible();
     await app.screenshot("audit-single-page-order");
@@ -2566,7 +2566,7 @@ describe("audit", () => {
     screen,
   }) => {
     await browser.setViewport({ width: 375, height: 700 });
-    await app.open("/acme/sandrun/audit");
+    await app.open("/orgs/acme/sandrun/audit");
     const events = screen.getByRole("list", "Audit events");
     await expect(events).toContainText(MOCK_IDS.queuedDev);
     // Headless Chromium can deny system clipboard access. Capture the values
@@ -2634,7 +2634,7 @@ describe("audit", () => {
         return null;
       }, AUDIT_DELEGATED_FIXTURE);
       await browser.setViewport({ width: layout.width, height: 800 });
-      await app.open("/acme/sandrun/audit");
+      await app.open("/orgs/acme/sandrun/audit");
 
       await expect(
         screen.getByText(AUDIT_SERVICE_CLIENT_ID, { exact: true }),
@@ -2679,7 +2679,7 @@ describe("Dev session deletion", () => {
       sessionStorage.setItem(key, "running");
       return null;
     }, DEV_SESSION_DELETION_FIXTURE);
-    await app.open("/acme/sandrun");
+    await app.open("/orgs/acme/sandrun");
 
     const runnersLink = screen.getByRole("link", "Runners");
     const runner = screen
@@ -2937,7 +2937,7 @@ describe("Dev Sessions after profile rename", () => {
       sessionStorage.setItem("sandrun.dev-session-profile-rename", "enabled");
       return null;
     });
-    await app.open("/acme/sandrun");
+    await app.open("/orgs/acme/sandrun");
 
     await screen.getByRole("link", "Runner profiles").tap();
     const windows = screen
@@ -3209,7 +3209,7 @@ describe("Dev session refresh from work", () => {
           },
           [DEV_SESSION_REFRESH_FIXTURE, mode],
         );
-        await app.open("/acme/sandrun");
+        await app.open("/orgs/acme/sandrun");
         const devSessions = screen.getByRole("link", "Dev sessions");
         const showEnded = screen.getByRole(
           "checkbox",
@@ -3293,7 +3293,7 @@ describe("Dev session actions while the refresh from work is pending or failing"
           },
           [DEV_SESSION_REFRESH_FIXTURE, mode],
         );
-        await app.open("/acme/sandrun");
+        await app.open("/orgs/acme/sandrun");
         const devSessions = screen.getByRole("link", "Dev sessions");
         const showEnded = screen.getByRole(
           "checkbox",
@@ -3431,7 +3431,7 @@ describe("Runner deletion that returns a failed runner", () => {
       },
       [DEV_SESSION_REFRESH_FIXTURE, "failed-runner"],
     );
-    await app.open("/acme/sandrun");
+    await app.open("/orgs/acme/sandrun");
     const devSessions = screen.getByRole("link", "Dev sessions");
     const table = screen.getByRole("table", "Dev sessions");
     const row = table.getByRole("row").filter({ hasText: scenario.session });
@@ -3488,7 +3488,7 @@ describe("Dev session deletion while the refresh is pending or failing", () => {
         },
         [DEV_SESSION_REFRESH_FIXTURE, mode],
       );
-      await app.open("/acme/sandrun");
+      await app.open("/orgs/acme/sandrun");
       await screen.getByRole("link", "Dev sessions").tap();
       const showEnded = screen.getByRole("checkbox", "Show ended dev sessions");
       const table = screen.getByRole("table", "Dev sessions");
@@ -3624,7 +3624,7 @@ describe("keyboard scrolling in tables", () => {
     }) => {
       await app.open("/");
       await browser.setViewport({ width, height: 844 });
-      await app.open(`/acme/sandrun${path}`);
+      await app.open(`/orgs/acme/sandrun${path}`);
 
       const table = screen.getByRole("table", tableName, { exact: true });
       if ("state" in scenario) {
@@ -3708,14 +3708,14 @@ describe("keyboard scrolling in tables", () => {
   }
 
   for (const { path, tableName, action, empty } of workTables) {
-    test(`tabs from the ${tableName} region to its first row action`, async ({
+    test(`tabs through ${tableName} IDs to its first row action`, async ({
       app,
       browser,
       screen,
     }) => {
       await app.open("/");
       await browser.setViewport({ width: 761, height: 844 });
-      await app.open(`/acme/sandrun${path}`);
+      await app.open(`/orgs/acme/sandrun${path}`);
 
       const regionName = `${tableName} table`;
       const region = screen.getByRole("region", regionName, { exact: true });
@@ -3724,6 +3724,38 @@ describe("keyboard scrolling in tables", () => {
         .first();
       await expect(firstAction).toBeVisible();
       await tabToTableRegion({ browser, screen }, regionName);
+      const summaries = browser.locator(
+        `table[aria-label="${tableName}"] tbody details.short-id > summary`,
+      );
+      const idCount = await browser.evaluate(
+        ({ tableName }) => {
+          const table = document.querySelector(
+            `table[aria-label="${tableName}"]`,
+          );
+          const firstAction = table?.querySelector("tbody button");
+          if (!firstAction) throw new Error("Expected the first row action");
+          return [
+            ...(table?.querySelectorAll("tbody details.short-id > summary") ??
+              []),
+          ].filter((summary) =>
+            Boolean(
+              summary.compareDocumentPosition(firstAction) &
+              Node.DOCUMENT_POSITION_FOLLOWING,
+            ),
+          ).length;
+        },
+        { tableName },
+      );
+      expect(idCount).toBeGreaterThan(0);
+      for (let index = 0; index < idCount; index += 1) {
+        const summary = summaries.nth(index);
+        const id = await summary.getAttribute("aria-label");
+        expect(id).toBeTruthy();
+        await browser.keyboard.press("Tab");
+        await expect(summary).toBeFocused();
+        await browser.keyboard.press("Enter");
+        await expect(screen.getByText(id!, { exact: true })).toBeVisible();
+      }
       await browser.keyboard.press("Tab");
       await expect(firstAction).toBeFocused();
     });
@@ -3732,7 +3764,7 @@ describe("keyboard scrolling in tables", () => {
       app,
       screen,
     }) => {
-      await app.open(`/globex/sandrun${path}`);
+      await app.open(`/orgs/globex/sandrun${path}`);
 
       await expect(screen.getByText(empty, { exact: true })).toBeVisible();
       await expect(
@@ -3741,11 +3773,26 @@ describe("keyboard scrolling in tables", () => {
     });
   }
 
+  test("reveals a full request ID on a mobile card with touch", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await browser.setViewport({ width: 375, height: 844 });
+    await app.open("/acme/sandrun/requests");
+
+    const id = MOCK_IDS.queuedJob;
+    const shortId = `${id.slice(0, 8)}…${id.slice(-4)}`;
+    await screen.getByText(shortId, { exact: true }).tap();
+    await expect(screen.getByText(id, { exact: true })).toBeVisible();
+  });
+
   test("omits the table regions on empty overview and audit pages", async ({
     app,
     screen,
   }) => {
-    await app.open("/globex/sandrun");
+    await app.open("/orgs/globex/sandrun");
 
     await expect(screen.getByRole("status", "Queue updates")).toContainText(
       "Live",
@@ -3757,13 +3804,13 @@ describe("keyboard scrolling in tables", () => {
     ).toBeHidden();
     await expect(
       screen.getByRole("link", "Manage devices in OwnSand"),
-    ).toHaveAttribute("href", "/globex/ownsand/devices");
+    ).toHaveAttribute("href", "/orgs/globex/ownsand/devices");
     await expect(
       screen.getByRole("region", "Waiting requests table"),
     ).toBeHidden();
     await expect(screen.getByRole("region", "Devices table")).toBeHidden();
 
-    await app.open("/globex/sandrun/audit");
+    await app.open("/orgs/globex/sandrun/audit");
     await expect(screen.getByText("No audit events")).toBeVisible();
     await expect(screen.getByRole("region", "Audit events table")).toBeHidden();
   });
@@ -3780,7 +3827,7 @@ describe("requests", () => {
       sessionStorage.setItem("sandrun.request-pagination", "enabled");
       return null;
     });
-    await app.open("/northwind/sandrun/requests");
+    await app.open("/orgs/northwind/sandrun/requests");
 
     const table = screen.getByRole("table", "Requests");
     const showMore = screen.getByRole("button", "Show more");
@@ -3803,7 +3850,7 @@ describe("requests", () => {
       sessionStorage.setItem("sandrun.request-pagination", "terminal-overlap");
       return null;
     });
-    await app.open("/globex/sandrun/requests");
+    await app.open("/orgs/globex/sandrun/requests");
 
     const table = screen.getByRole("table", "Requests");
     const showMore = screen.getByRole("button", "Show more");
@@ -3857,7 +3904,7 @@ describe("requests", () => {
     browser,
     screen,
   }) => {
-    await app.open("/acme/sandrun/requests");
+    await app.open("/orgs/acme/sandrun/requests");
 
     const requests = screen.getByRole("table", "Requests");
     const requestIds = () =>
@@ -3897,7 +3944,7 @@ describe("requests", () => {
       sessionStorage.setItem(key, "enabled");
       return null;
     }, REQUEST_HISTORY_ORDER_FIXTURE);
-    await app.open("/acme/sandrun/requests");
+    await app.open("/orgs/acme/sandrun/requests");
 
     await expect(
       screen.getByText(
@@ -3991,7 +4038,7 @@ describe("work management dialogs and organization role refresh", () => {
       sessionStorage.setItem(key, "enabled");
       return null;
     }, WORK_DIALOG_PERMISSION_FIXTURE);
-    const path = `/acme/sandrun/${opening.page}`;
+    const path = `/orgs/acme/sandrun/${opening.page}`;
     await app.open(path);
 
     const row = screen
@@ -4228,7 +4275,7 @@ describe("request cancellation", () => {
       sessionStorage.setItem(key, "enabled");
       return null;
     }, REQUEST_CANCELLATION_FIXTURE);
-    await app.open("/acme/sandrun/requests");
+    await app.open("/orgs/acme/sandrun/requests");
     const table = screen.getByRole("table", "Requests");
     const job = table
       .getByRole("row")
@@ -4783,7 +4830,7 @@ describe("integrations", () => {
       sessionStorage.setItem(key, "enabled");
       return null;
     }, GITHUB_UNLINK_FRESHNESS_FIXTURE);
-    await app.open("/acme/sandrun");
+    await app.open("/orgs/acme/sandrun");
     const queue = screen.getByRole("table", "Waiting requests");
     const active = screen.getByText("1 request is starting or running.");
     await expect(active).toBeVisible();
@@ -5062,7 +5109,7 @@ describe("integrations", () => {
     browser,
     screen,
   }) => {
-    await app.open("/acme/sandrun/integrations");
+    await app.open("/orgs/acme/sandrun/integrations");
 
     const list = screen.getByRole("list", "GitHub installations");
     const later = list
@@ -5420,7 +5467,7 @@ describe("integrations", () => {
     app,
     screen,
   }) => {
-    await app.open("/northwind/sandrun/integrations");
+    await app.open("/orgs/northwind/sandrun/integrations");
 
     const list = screen.getByRole("list", "GitHub installations");
     const later = list
@@ -5431,7 +5478,7 @@ describe("integrations", () => {
     await expect(later.getByRole("button", "Unlink")).toBeHidden();
     await expect(later.getByRole("button", "Change runner group")).toBeHidden();
 
-    await app.open("/acme/sandrun/integrations");
+    await app.open("/orgs/acme/sandrun/integrations");
     await expect(list.getByText("acme-robotics · Active")).toBeVisible();
     await expect(list.getByText("northwind · Active")).toBeHidden();
     await expect(later).toBeHidden();
@@ -5443,7 +5490,7 @@ describe("integrations", () => {
     browser,
     screen,
   }) => {
-    await app.open("/acme/sandrun/integrations");
+    await app.open("/orgs/acme/sandrun/integrations");
     await expect(screen.getByRole("button", "Connect GitHub")).toBeVisible();
 
     const redirects = await browser.evaluate(async () => {
@@ -5478,7 +5525,7 @@ describe("integrations", () => {
     });
 
     expect(redirects).toBe(0);
-    await expect(browser).toHaveURL("/acme/sandrun/integrations");
+    await expect(browser).toHaveURL("/orgs/acme/sandrun/integrations");
   });
 
   describe("manual GitHub setup", () => {
@@ -5807,7 +5854,7 @@ describe("runner profile deletion refresh", () => {
       sessionStorage.setItem(key, "reject");
       return null;
     }, PROFILE_DELETION_FIXTURE);
-    await app.open("/acme/sandrun/requests");
+    await app.open("/orgs/acme/sandrun/requests");
     const action = screen
       .getByRole("table", "Requests")
       .getByRole("row")
@@ -5848,7 +5895,7 @@ describe("runner profiles", () => {
     }) => {
       const name = "w".repeat(40);
       await browser.setViewport({ width: 320, height: 844 });
-      await app.open(`/${slug}/sandrun/profiles`);
+      await app.open(`/orgs/${slug}/sandrun/profiles`);
 
       if (role !== "member") {
         await screen.getByRole("button", "Create runner profile").tap();
@@ -5905,7 +5952,7 @@ describe("runner profiles", () => {
     screen,
   }) => {
     await browser.setViewport({ width: 1024, height: 844 });
-    await app.open("/acme/sandrun/profiles");
+    await app.open("/orgs/acme/sandrun/profiles");
 
     const row = screen
       .getByRole("list", "Runner profiles")
@@ -5929,7 +5976,7 @@ describe("runner profiles", () => {
     screen,
     browser,
   }) => {
-    await app.open("/acme/sandrun/profiles");
+    await app.open("/orgs/acme/sandrun/profiles");
     await screen.getByRole("button", "Create runner profile").tap();
     const create = screen.getByRole("dialog", "Create a runner profile");
     await create.getByLabel("Name").tap();
@@ -6013,7 +6060,7 @@ describe("runner profiles", () => {
         },
         { key: SETUP_GUIDANCE_FIXTURE, mode },
       );
-      const organizationPath = `/${slug}/sandrun`;
+      const organizationPath = `/orgs/${slug}/sandrun`;
       await app.open(organizationPath);
       await expect(
         screen
@@ -6054,7 +6101,7 @@ describe("runner profiles", () => {
     screen,
   }) => {
     await browser.setViewport({ width: 320, height: 844 });
-    await app.open("/northwind/sandrun/profiles");
+    await app.open("/orgs/northwind/sandrun/profiles");
 
     const row = screen
       .getByRole("list", "Runner profiles")
@@ -6078,7 +6125,7 @@ describe("runner profiles", () => {
     screen,
   }) => {
     await browser.setViewport({ width: 1024, height: 844 });
-    await app.open("/acme/sandrun/profiles");
+    await app.open("/orgs/acme/sandrun/profiles");
 
     const row = screen
       .getByRole("list", "Runner profiles")
@@ -6232,7 +6279,7 @@ describe("runner profiles", () => {
   }) => {
     await app.open("/");
     await enableProfileSaveRecorder(browser);
-    await app.open("/acme/sandrun/profiles");
+    await app.open("/orgs/acme/sandrun/profiles");
 
     const profile = screen
       .getByRole("listitem")
@@ -6251,7 +6298,7 @@ describe("runner profiles", () => {
     screen,
     browser,
   }) => {
-    await app.open("/acme/sandrun/profiles");
+    await app.open("/orgs/acme/sandrun/profiles");
 
     const profile = screen
       .getByRole("listitem")
@@ -6291,7 +6338,7 @@ describe("runner profiles", () => {
     screen,
     browser,
   }) => {
-    await app.open("/acme/sandrun/profiles");
+    await app.open("/orgs/acme/sandrun/profiles");
     await screen.getByRole("button", "Create runner profile").tap();
 
     const dialog = screen.getByRole("dialog", "Create a runner profile");
@@ -6366,7 +6413,7 @@ describe("runner profiles", () => {
     screen,
     browser,
   }) => {
-    await app.open("/acme/sandrun/profiles");
+    await app.open("/orgs/acme/sandrun/profiles");
     await screen.getByRole("button", "Create runner profile").tap();
 
     const dialog = screen.getByRole("dialog", "Create a runner profile");
@@ -6412,7 +6459,7 @@ describe("runner profiles", () => {
       screen,
       browser,
     }) => {
-      await app.open("/acme/sandrun/profiles");
+      await app.open("/orgs/acme/sandrun/profiles");
 
       const creating = mode === "create";
       const row = screen.getByRole("listitem").filter({
@@ -6486,7 +6533,7 @@ describe("runner profiles", () => {
     }) => {
       await app.open("/");
       await enableProfileSaveRecorder(browser);
-      await app.open("/acme/sandrun/profiles");
+      await app.open("/orgs/acme/sandrun/profiles");
 
       const creating = mode === "create";
       const row = screen.getByRole("listitem").filter({
@@ -6712,7 +6759,7 @@ describe("personal API keys", () => {
     screen,
   }) => {
     await browser.setViewport({ width: 320, height: 844 });
-    await app.open("/acme/sandrun/api-keys");
+    await app.open("/orgs/acme/sandrun/api-keys");
     await screen.getByRole("button", "Create API key").tap();
     const name = "W".repeat(64);
     await browser.keyboard.type(name);
@@ -6754,7 +6801,7 @@ describe("personal API keys", () => {
     screen,
   }) => {
     await browser.setViewport({ width: 1024, height: 844 });
-    await app.open("/acme/sandrun/api-keys");
+    await app.open("/orgs/acme/sandrun/api-keys");
 
     const name = "claude-on-laptop";
     const row = screen.getByRole("listitem").filter({ hasText: name });
@@ -6775,7 +6822,7 @@ describe("personal API keys", () => {
     screen,
     browser,
   }) => {
-    await app.open("/acme/sandrun/api-keys");
+    await app.open("/orgs/acme/sandrun/api-keys");
     const issuedAt = await browser.evaluate(() => {
       const issuedAt = Date.now();
       Date.now = () => issuedAt;
@@ -6804,7 +6851,7 @@ describe("personal API keys", () => {
     await expect(revoke).toBeVisible();
 
     await screen.getByRole("link", "Requests", { exact: true }).tap();
-    await expect(browser).toHaveURL("/acme/sandrun/requests");
+    await expect(browser).toHaveURL("/orgs/acme/sandrun/requests");
     await browser.evaluate(
       (expiresAt) => {
         Date.now = () => expiresAt;
@@ -6840,7 +6887,7 @@ describe("API key revocation", () => {
         sessionStorage.setItem(key, "enabled");
         return null;
       }, API_KEY_REVOKE_FIXTURE);
-      await app.open("/acme/sandrun/api-keys");
+      await app.open("/orgs/acme/sandrun/api-keys");
       await browser.evaluate((now) => {
         Date.now = () => now;
         return null;
@@ -6914,7 +6961,7 @@ describe("API key revocation", () => {
       sessionStorage.setItem(key, "enabled");
       return null;
     }, API_KEY_REVOKE_FIXTURE);
-    await app.open("/acme/sandrun/api-keys");
+    await app.open("/orgs/acme/sandrun/api-keys");
 
     const list = screen.getByRole("list", "Personal API keys");
     const uniqueLabel = "deploy-bot (sandrun_2aBc…)";
@@ -6977,7 +7024,7 @@ describe("API key revocation", () => {
     browser,
     screen,
   }) => {
-    await app.open("/acme/sandrun/audit");
+    await app.open("/orgs/acme/sandrun/audit");
     await browser.evaluate(() => {
       const now = Date.now();
       Date.now = () => now;
@@ -6997,7 +7044,7 @@ describe("API key revocation", () => {
     await expect(screen.getByText("claude-on-laptop · Revoked")).toBeVisible();
 
     await screen.getByRole("link", "Audit events").tap();
-    await expect(browser).toHaveURL("/acme/sandrun/audit");
+    await expect(browser).toHaveURL("/orgs/acme/sandrun/audit");
     await expect(revoked).toHaveCount(1);
     await expect(
       revoked.filter({
@@ -7644,7 +7691,7 @@ describe("focus after closing the profile forms", () => {
       browser,
       screen,
     }) => {
-      await app.open(`/acme/sandrun/${form.path}`);
+      await app.open(`/orgs/acme/sandrun/${form.path}`);
       const create = screen.getByRole("button", form.create);
       await expect(create).toBeVisible();
       const createDialog = screen.getByRole("dialog", form.title);

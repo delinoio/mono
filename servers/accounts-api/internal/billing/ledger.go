@@ -259,9 +259,8 @@ type grantTelemetry struct {
 
 // addGrant creates the credit grant of a verified purchase and its ledger
 // entry, then applies the pending adjustments of the purchase. It returns
-// telemetry only for a new grant. A purchase that already has a grant still
-// applies its pending adjustments, because a release that predates the
-// pending adjustment table creates grants without draining it. A zero amount
+// telemetry only for a new grant. A repeat delivery can apply pending
+// reversals after a chargeback arrives. A zero amount
 // reconciles an existing grant and skips creation.
 // A webhook caller holds the purchase lock (lockPurchase) before the lock of
 // acct.
@@ -724,26 +723,6 @@ func ListLedgerByTime(ctx context.Context, q db.Querier, accountID string, after
 			meter, window_start, quantity
 		FROM ledger_entries WHERE billing_account_id = $1 AND (create_time, ledger_entry_id) < ($2, $3::uuid)
 		ORDER BY create_time DESC, ledger_entry_id DESC LIMIT $4`, accountID, afterTime, afterID, limit)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[LedgerEntry])
-}
-
-// ListLedger returns up to limit entries of the billing account in
-// descending ID order that are before beforeID (all when empty). It is the
-// legacy traversal that resumes page tokens issued before ListLedgerByTime
-// existed; those tokens carry only an ID. New traversals use
-// ListLedgerByTime.
-func ListLedger(ctx context.Context, q db.Querier, accountID, beforeID string, limit int) ([]LedgerEntry, error) {
-	if beforeID == "" {
-		beforeID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
-	}
-	rows, err := q.Query(ctx, `SELECT ledger_entry_id::text, billing_account_id::text, kind, amount_usd_micros,
-			balance_after_usd_micros, create_time, paddle_transaction_id, credit_grant_id::text, service, organization_id,
-			meter, window_start, quantity
-		FROM ledger_entries WHERE billing_account_id = $1 AND ledger_entry_id < $2
-		ORDER BY ledger_entry_id DESC LIMIT $3`, accountID, beforeID, limit)
 	if err != nil {
 		return nil, err
 	}

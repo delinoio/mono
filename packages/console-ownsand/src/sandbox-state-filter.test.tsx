@@ -70,13 +70,13 @@ const rowTexts = () =>
 describe("returning to the sandbox list", () => {
   for (const mount of [
     undefined,
-    { slug: "acme", organizationId: MOCK_IDS.acme },
+    { organizationPath: "/orgs/acme", organizationId: MOCK_IDS.acme },
   ]) {
     test(
       `restores the search, the filters and the rows${mount ? " in the mounted console" : ""}`,
       async () => {
         const list = mount
-          ? `/${mount.slug}/ownsand`
+          ? `${mount.organizationPath}/ownsand`
           : `/orgs/${MOCK_IDS.acme}/sandboxes`;
         renderConsole(list, { mount });
         await screen.findByText("Paused", {}, WAIT);

@@ -129,7 +129,6 @@ const expectedPassThroughEnv = {
     "ADDR",
     "ALLOW_DIRECT_CLIENT_ADDRESS",
     "ALLOW_TEST_RUNTIME_PLACEMENT",
-    "BILLING_WRITE_OWNER_UNLINKS",
     "CORS_ORIGINS",
     "DATABASE_URL",
     "DIRECT_DATABASE_URL",
@@ -277,7 +276,6 @@ const expectedPassThroughEnv = {
     "OWNSAND_API_ORIGIN",
     "PUBLIC_ORIGIN",
     "PYROSCOPE_*",
-    "RECLAIM_LEGACY_OWNSAND_REMOVALS",
     "RUN_MIGRATIONS",
     "SANDCREW_CLIENT_ID",
     "SANDRUN_SECRET_KEYS",
@@ -701,11 +699,19 @@ test("a loader variable that a dev task does not pass fails and names both", asy
 // The files outside its package that a cached task reads. Without a declared
 // input, Turbo restores the earlier result of the task after they change.
 const licenseTexts = "apps/delidev/license-texts";
+// The e2e support modules that the TypeScript tasks of both Rspress sites
+// compile.
+const rspressE2eSupport = "scripts/dev/rspress-e2e";
+const rspressE2eModules = readdirSync(join(root, rspressE2eSupport)).map(
+  (name) => `${rspressE2eSupport}/${name}`,
+);
 const externalReads = {
   "@apps/delino-docs#test": [
     "docs/servers-delino-gateway-contract.md",
     "oss-servers/gateway/OPERATIONS.md",
   ],
+  "@apps/delino-docs#typecheck": rspressE2eModules,
+  "@apps/delino-site#typecheck": rspressE2eModules,
   "@console/gateway-cloud#test": [
     "apps/console/index.html",
     "oss-servers/gateway/managed.go",

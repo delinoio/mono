@@ -21,8 +21,7 @@ import (
 // and under an ordinary umask. Under 0200 the snapshot directory would lose
 // owner write access, and under 0400 the snapshot file would lose owner read
 // access, so the read could not create or reopen its snapshot. The read_id
-// marker has the same risk: under 0200 the helper could not reopen it to record
-// that the call ended. The test also restarts the helper on that marker. The subprocess
+// marker must also have private permissions across a restart. The subprocess
 // isolates the process-wide umask from the other tests; it runs as the user of
 // the test process (an unprivileged user in CI, where the missing owner bits
 // would fail the read; the mode checks hold for any user).
@@ -92,26 +91,14 @@ func TestReadSnapshotUnderRestrictiveUmask(t *testing.T) {
 		t.Fatalf("snapshot files: %v, want exactly one", files)
 	}
 	requireMode(files[0], 0o600)
-	// The end of the call records the idle state in the marker, which needs a
-	// writable reopen of the file.
 	requireIdleMarker := func(h *harness) {
 		t.Helper()
 		h.waitReadCallsEnded(req.GetReadId())
-		waitMarkerQuiet(t, h.srv.reads)
-		path := h.srv.reads.readIDMarker(req.GetReadId())
-		requireMode(path, 0o600)
-		requireMarkerState(t, h.srv.reads, req.GetReadId(), markerStateIdle)
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got, want := info.ModTime(), h.clock.Now(); !got.Equal(want) {
-			t.Fatalf("marker time = %v, want the call end %v", got, want)
-		}
+		requireMode(h.srv.reads.readIDMarker(req.GetReadId()), 0o600)
+		requireEmptyMarker(t, h.srv.reads, req.GetReadId())
 	}
 	requireIdleMarker(h)
-	// A retry of the read_id reopens the retained snapshot, and its end records
-	// a new time in the marker.
+	// A retry reopens the retained snapshot.
 	h.clock.Advance(time.Minute)
 	requireReadPayload(t, h, req, content)
 	requireIdleMarker(h)

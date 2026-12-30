@@ -62,7 +62,7 @@ describe("complete lists", () => {
   }) => {
     await openWithPagedLists(
       { app, browser, screen },
-      "/acme/sandrun/profiles",
+      "/orgs/acme/sandrun/profiles",
     );
 
     const tokens = () =>

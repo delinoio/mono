@@ -60,12 +60,12 @@ func TestJailedSnapshotRoundTrip(t *testing.T) {
 	if group == 0 {
 		group = firstJailID
 	}
-	machine := &vm{dir: filepath.Dir(jail), uid: group}
+	machine := &vm{dir: filepath.Dir(jail), uid: group, api: api}
 	dir := t.TempDir()
-	if err := machine.captureSnapshot(t.Context(), api, dir); err != nil {
+	if err := machine.captureSnapshot(t.Context(), dir, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := machine.loadSnapshot(t.Context(), api, dir, false); err != nil {
+	if err := machine.loadSnapshot(t.Context(), dir, false); err != nil {
 		t.Fatal(err)
 	}
 	for name := range contents {
@@ -163,8 +163,8 @@ func TestSnapshotVerifiesArtifactSet(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if info.SizeBytes != tc.wantSize || info.HasMemoryState != tc.memory {
-				t.Errorf("snapshot info = %+v, want size %d and memory %v", info, tc.wantSize, tc.memory)
+			if info.SizeBytes != tc.wantSize || info.HasMemoryState != tc.memory || !info.FilesSynced {
+				t.Errorf("snapshot info = %+v, want size %d, memory %v and flushed files", info, tc.wantSize, tc.memory)
 			}
 		})
 	}

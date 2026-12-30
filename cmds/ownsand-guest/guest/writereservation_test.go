@@ -136,7 +136,12 @@ func TestWriteRecoveryRetiresUnpublishedReservation(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
 	req := newInterruptedWrite(t, h)
-	parent := filepath.Dir(req.GetPath())
+	parent := h.srv.writes.reservationDir
+	workspace, workspaceID, err := openWriteWorkspace(parent, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace.Close()
 	reserve := filepath.Join(parent, reservationPrefix+"fixture")
 	if err := mkdirWriteReservation(reserve); err != nil {
 		t.Fatal(err)
@@ -148,7 +153,7 @@ func TestWriteRecoveryRetiresUnpublishedReservation(t *testing.T) {
 	entry := &writeEntry{
 		id: req.GetWriteId(), tmp: tempPath(req.GetPath(), req.GetWriteId()), lastChunk: h.clock.Now(),
 		recordPath:  h.srv.writes.recordPath(req.GetWriteId()),
-		reservation: &writeReservation{Dir: reserve, Identity: identity},
+		reservation: &writeReservation{Dir: reserve, Identity: identity, Workspace: &workspaceID},
 	}
 	if err := saveWriteRecord(entry, true); err != nil {
 		t.Fatal(err)
@@ -168,9 +173,9 @@ func TestWriteRecoveryRetiresUnpublishedReservation(t *testing.T) {
 	}
 }
 
-func TestWriteRecoveryLegacyRecordVersions(t *testing.T) {
+func TestWriteRecoveryRejectsObsoleteRecordVersions(t *testing.T) {
 	t.Parallel()
-	for _, version := range []int{writeRecordVersionUnixNano, writeRecordVersionSplitTime} {
+	for _, version := range []int{1, 2, 3} {
 		h := newHarness(t, nil)
 		req := newInterruptedWrite(t, h)
 		stage := tempPath(req.GetPath(), req.GetWriteId())
@@ -183,12 +188,15 @@ func TestWriteRecoveryLegacyRecordVersions(t *testing.T) {
 		}
 		rec := writeRecord{Version: version, WriteID: req.GetWriteId(), TmpPath: stage, Identity: &id}
 		now := h.clock.Now()
-		if version == writeRecordVersionUnixNano {
+		if version == 1 {
 			nano := now.UnixNano()
 			rec.LastNano = &nano
 		} else {
 			seconds, nano := now.Unix(), now.Nanosecond()
 			rec.LastSeconds, rec.LastNanosecond = &seconds, &nano
+		}
+		if version == 3 {
+			rec.Reservation = &writeReservation{Dir: filepath.Join(filepath.Dir(stage), reservationPrefix+"old")}
 		}
 		data, err := json.Marshal(rec)
 		if err != nil {
@@ -198,11 +206,13 @@ func TestWriteRecoveryLegacyRecordVersions(t *testing.T) {
 			t.Fatal(err)
 		}
 		h = restart(t, h, nil)
-		assertWriteLostAfterRestart(t, h, req)
+		if len(recordFiles(t, h)) != 0 {
+			t.Fatalf("version %d record accepted at startup", version)
+		}
 		h.clock.Advance(OperationRetention)
 		h.srv.Sweep()
-		if exists(t, stage) || len(recordFiles(t, h)) != 0 {
-			t.Fatalf("version %d staging file or record remains after expiry", version)
+		if data, err := os.ReadFile(stage); err != nil || string(data) != "partial" {
+			t.Fatalf("version %d changed staging: %q, %v", version, data, err)
 		}
 	}
 }

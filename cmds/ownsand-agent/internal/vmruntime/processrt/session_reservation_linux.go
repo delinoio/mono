@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/version"
 	"golang.org/x/sys/unix"
 )
 
@@ -21,7 +22,7 @@ const (
 )
 
 func init() {
-	if len(os.Args) < 2 {
+	if !version.IsDevelopment() || len(os.Args) < 2 {
 		return
 	}
 	switch os.Args[1] {

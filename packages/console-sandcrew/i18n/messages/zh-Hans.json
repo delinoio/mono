@@ -28,7 +28,6 @@
   "enum.credentialKind.claudeOauthToken": "Claude Code 令牌",
   "enum.credentialKind.codexAuthJson": "Codex auth.json",
   "enum.ineligibility.hasMaximumLifetime": "此配置设有最长运行时限",
-  "enum.ineligibility.networkNotOutbound": "网络模式并非仅允许出站连接",
   "enum.ineligibility.guestOsUnsupported": "SandCrew 尚不支持此来宾操作系统",
   "enum.toolKind.read": "读取",
   "enum.toolKind.edit": "编辑",
@@ -377,8 +376,5 @@
   "browser.open": "在浏览器中打开",
   "browser.continue": "在此处继续",
   "browser.help": "如果页面未打开，请从应用菜单中选择“在浏览器中打开”。",
-  "chat.actions": "会话操作",
-  "credentials.addPersonalCodex": "组织的 Codex auth.json 已不再使用。请添加您自己的 Codex 凭据。",
-  "credentials.legacyOrganizationCodex": "新会话不再使用此凭据。请将其替换为 API 密钥或将其删除。",
-  "credentials.deleteLegacyCodexDescription": "新会话已要求使用其他 Codex 凭据。已启动的会话会保留之前收到的文件。"
+  "chat.actions": "会话操作"
 }

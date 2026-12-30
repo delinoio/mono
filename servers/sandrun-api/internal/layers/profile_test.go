@@ -52,7 +52,7 @@ func wantProfileLinkState(t *testing.T, admin *testenv.Clients, orgID string, st
 
 func TestRunnerProfileTemplateErrorsRevokedKey(t *testing.T) {
 	t.Parallel()
-	for _, action := range []string{"create", "source", "guest_os"} {
+	for _, action := range []string{"create", "ownsand_template_id", "guest_os"} {
 		t.Run(action, func(t *testing.T) {
 			w := newWorld(t)
 			ctx := context.Background()
@@ -256,7 +256,7 @@ func TestRunnerProfileTemplateAbsenceClassification(t *testing.T) {
 					auditBefore := countAudit(t, env, w.org.ID, updateAction)
 					_, err = admin.Profile.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
 						OrganizationId: w.org.ID, RunnerProfileId: before.GetRunnerProfileId(),
-						Profile: &sandrunv1.RunnerProfile{Source: templateSource}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"source"}},
+						Profile: &sandrunv1.RunnerProfile{Source: templateSource}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"ownsand_template_id"}},
 					}))
 					wantTemplateError(t, err, tc.wantCode, tc.wantMsg)
 					got := list()
@@ -369,7 +369,7 @@ func TestRunnerProfileTemplateLookupDeadline(t *testing.T) {
 					}
 					req := connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
 						OrganizationId: w.org.ID, RunnerProfileId: created.Msg.GetProfile().GetRunnerProfileId(),
-						Profile: &sandrunv1.RunnerProfile{Source: templateSource}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"source"}},
+						Profile: &sandrunv1.RunnerProfile{Source: templateSource}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"ownsand_template_id"}},
 					})
 					req.Header().Set("Connect-Timeout-Ms", callerTimeoutMs)
 					_, err = admin.Profile.UpdateRunnerProfile(ctx, req)
@@ -429,13 +429,9 @@ func TestRunnerProfiles(t *testing.T) {
 	_, err = w.env.User(w.org.Member).Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: base()}))
 	wantCode(t, "member creates", err, connect.CodePermissionDenied)
 	agent := base()
-	agent.Name, agent.WorkloadKind, agent.WorkspacePath, agent.AgentIntegrationId = "agent", sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION, "", api.NewID()
+	agent.Name, agent.WorkloadKind, agent.WorkspacePath = "agent", sandrunv1.WorkloadKind(2), ""
 	_, err = admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: agent}))
 	wantCode(t, "retired workload", err, connect.CodeInvalidArgument)
-	invalid := base()
-	invalid.AgentIntegrationId = api.NewID()
-	_, err = admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: invalid}))
-	wantCode(t, "retired integration field", err, connect.CodeInvalidArgument)
 
 	// List with a kind filter; members read.
 	list, err := w.env.User(w.org.Member).Profile.ListRunnerProfiles(ctx, connect.NewRequest(&sandrunv1.ListRunnerProfilesRequest{OrganizationId: w.org.ID, WorkloadKind: sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION}))
@@ -465,7 +461,7 @@ func TestRunnerProfiles(t *testing.T) {
 	_, err = upd(&sandrunv1.RunnerProfile{GuestOs: sandrunv1.GuestOs_GUEST_OS_LINUX}, "guest_os")
 	wantCode(t, "guest OS without a matching source", err, connect.CodeInvalidArgument)
 	np, err := upd(&sandrunv1.RunnerProfile{GuestOs: sandrunv1.GuestOs_GUEST_OS_LINUX, WorkspacePath: "/work", Source: &sandrunv1.RunnerProfile_BaseImage{BaseImage: sandrunv1.GuestOs_GUEST_OS_LINUX},
-		Priority: sandrunv1.Priority_PRIORITY_LOW}, "guest_os", "workspace_path", "source", "priority")
+		Priority: sandrunv1.Priority_PRIORITY_LOW}, "guest_os", "workspace_path", "base_image", "priority")
 	if err != nil || np.GetGuestOs() != sandrunv1.GuestOs_GUEST_OS_LINUX || np.GetPriority() != sandrunv1.Priority_PRIORITY_LOW || np.GetWarmCount() != 1 {
 		t.Fatalf("update %v %v", np, err)
 	}
@@ -473,7 +469,7 @@ func TestRunnerProfiles(t *testing.T) {
 	// Template sources: without a link, any template ID is accepted; with a
 	// link, OwnSand checks it.
 	tmplOK, tmplMac := api.NewID(), api.NewID()
-	_, err = upd(&sandrunv1.RunnerProfile{Source: &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: tmplMac}}, "source")
+	_, err = upd(&sandrunv1.RunnerProfile{Source: &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: tmplMac}}, "ownsand_template_id")
 	if err != nil {
 		t.Fatalf("template without link: %v", err)
 	}
@@ -484,11 +480,11 @@ func TestRunnerProfiles(t *testing.T) {
 	if _, err := w.setLink(w.org.Admin, osOrg, ownsandKey('a')); err != nil {
 		t.Fatal(err)
 	}
-	_, err = upd(&sandrunv1.RunnerProfile{Source: &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: api.NewID()}}, "source")
+	_, err = upd(&sandrunv1.RunnerProfile{Source: &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: api.NewID()}}, "ownsand_template_id")
 	wantCode(t, "unknown template", err, connect.CodeInvalidArgument)
 	_, err = upd(&sandrunv1.RunnerProfile{GuestOs: sandrunv1.GuestOs_GUEST_OS_LINUX}, "guest_os")
 	wantCode(t, "template of another guest OS", err, connect.CodeInvalidArgument)
-	if _, err := upd(&sandrunv1.RunnerProfile{Source: &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: tmplOK}}, "source"); err != nil {
+	if _, err := upd(&sandrunv1.RunnerProfile{Source: &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: tmplOK}}, "ownsand_template_id"); err != nil {
 		t.Fatalf("template of the guest OS: %v", err)
 	}
 
@@ -562,8 +558,7 @@ func TestRunnerProfileWindowsGuestRejectedBeforeOtherChecks(t *testing.T) {
 	badName.Name = "Not Kebab"
 	retiredProfile := proto.CloneOf(windows)
 	retiredProfile.Name = "agent"
-	retiredProfile.WorkloadKind = sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION
-	retiredProfile.AgentIntegrationId = api.NewID()
+	retiredProfile.WorkloadKind = sandrunv1.WorkloadKind(2)
 	retiredProfile.WorkspacePath = ""
 	for name, p := range map[string]*sandrunv1.RunnerProfile{
 		"valid":            windows,
@@ -862,11 +857,8 @@ func TestRunnerProfileSourceMasks(t *testing.T) {
 		toTemplate, toImage *fieldmaskpb.FieldMask
 	}{
 		{"canonical", templateMask, baseMask},
-		{"legacy", legacyMask, legacyMask},
 		{"both-members", descriptorMask("base_image", "ownsand_template_id"), descriptorMask("base_image", "ownsand_template_id")},
 		{"both-members-reversed", descriptorMask("ownsand_template_id", "base_image"), descriptorMask("ownsand_template_id", "base_image")},
-		{"member-and-alias", &fieldmaskpb.FieldMask{Paths: []string{"ownsand_template_id", "source"}}, &fieldmaskpb.FieldMask{Paths: []string{"base_image", "source"}}},
-		{"alias-and-member", &fieldmaskpb.FieldMask{Paths: []string{"source", "ownsand_template_id"}}, &fieldmaskpb.FieldMask{Paths: []string{"source", "base_image"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			original := create(t)
@@ -898,6 +890,9 @@ func TestRunnerProfileSourceMasks(t *testing.T) {
 			input *sandrunv1.RunnerProfile
 			mask  *fieldmaskpb.FieldMask
 		}{
+			{"oneof-name", template, legacyMask},
+			{"member-and-alias", template, &fieldmaskpb.FieldMask{Paths: []string{"ownsand_template_id", "source"}}},
+			{"alias-and-member", base, &fieldmaskpb.FieldMask{Paths: []string{"source", "base_image"}}},
 			{"uncovered-source", template, baseMask},
 			{"uncovered-source-with-alias", template, &fieldmaskpb.FieldMask{Paths: []string{"source", "base_image"}}},
 			{"missing-source", &sandrunv1.RunnerProfile{}, templateMask},

@@ -432,22 +432,20 @@ func TestConfigOptionsRequireTypedCurrentValue(t *testing.T) {
 		{"boolean missing", `{"id":"fast","name":"Fast","type":"boolean"}`, "boolean config option fast without currentValue"},
 		{"boolean null", `{"id":"fast","name":"Fast","type":"boolean","currentValue":null}`, "boolean config option fast without currentValue"},
 		{"boolean string", `{"id":"fast","name":"Fast","type":"boolean","currentValue":"true"}`, "config option fast value: json: cannot unmarshal string"},
+		{"missing type", `{"id":"model","name":"Model","currentValue":"opus","options":[]}`, "normalize: config option model has unsupported type"},
+		{"unknown type", `{"id":"model","name":"Model","type":"text","currentValue":"opus","options":[]}`, "normalize: config option model has unsupported type"},
 		{"select missing", `{"id":"model","name":"Model","type":"select","options":[]}`, "select config option model without currentValue"},
 		{"select null", `{"id":"model","name":"Model","type":"select","currentValue":null,"options":[]}`, "select config option model without currentValue"},
 		{"select boolean", `{"id":"model","name":"Model","type":"select","currentValue":false,"options":[]}`, "config option model value: json: cannot unmarshal bool"},
-		{"typeless number", `{"id":"legacy","name":"Legacy","currentValue":3,"options":[]}`, "config option legacy value: json: cannot unmarshal number"},
 
 		// The options array.
 		{"select without options", `{"id":"model","name":"Model","type":"select","currentValue":"opus"}`, selectPrefix + "select options array is required"},
 		{"select null options", `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":null}`, selectPrefix + "select options array is required"},
 		{"select options not an array", `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":{}}`, selectPrefix + "json: cannot unmarshal object"},
-		{"typeless without options", `{"id":"legacy","name":"Legacy","currentValue":"opus"}`, "normalize: config option legacy values: select options array is required"},
-		{"typeless null options", `{"id":"legacy","name":"Legacy","options":null}`, "normalize: config option legacy values: select options array is required"},
 
 		// A choice that is not an object, directly or inside groups.
 		{"null choice", `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"},null]}`, selectPrefix + "choice 1 must be an object"},
 		{"only null choice", `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[null]}`, selectPrefix + "choice 0 must be an object"},
-		{"typeless null choice", `{"id":"legacy","name":"Legacy","options":[null]}`, "normalize: config option legacy values: choice 0 must be an object"},
 		{"null choice in group", `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"group":"g","name":"G","options":[{"value":"opus","name":"Opus"},null]}]}`, selectPrefix + "group 0: choice 1 must be an object"},
 		{"null choice in unnamed group", `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"options":[null]}]}`, selectPrefix + "group 0: choice 0 must be an object"},
 		{"null choice in nested group", `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"group":"a","options":[{"group":"b","options":[null]}]}]}`, selectPrefix + "group 0: group 0: choice 0 must be an object"},
@@ -463,7 +461,6 @@ func TestConfigOptionsRequireTypedCurrentValue(t *testing.T) {
 		{"option with non-string name", `{"id":"model","name":3,"type":"select","currentValue":"opus","options":[]}`, "normalize: config option: json: cannot unmarshal number"},
 		{"boolean option without name", `{"id":"fast","type":"boolean","currentValue":true}`, "normalize: config option fast without name"},
 		{"boolean option with null name", `{"id":"fast","name":null,"type":"boolean","currentValue":true}`, "normalize: config option fast without name"},
-		{"typeless option without name", `{"id":"legacy","options":[]}`, "normalize: config option legacy without name"},
 
 		// The value and name of a choice.
 		{"choice without name", `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus"}]}`, selectPrefix + "choice 0 without name"},
@@ -491,7 +488,7 @@ func TestConfigOptionsRequireTypedCurrentValue(t *testing.T) {
 	options, err := ConfigOptions([]json.RawMessage{
 		json.RawMessage(`{"id":"fast","name":"Fast","type":"boolean","currentValue":false}`),
 		json.RawMessage(`{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"}]}`),
-		json.RawMessage(`{"id":"legacy","name":"Legacy","options":[]}`),
+		json.RawMessage(`{"id":"fast-on","name":"Fast","type":"boolean","currentValue":true}`),
 		json.RawMessage(`{"id":"grouped","name":"Grouped","type":"select","currentValue":"b","options":[{"group":"g","name":"G","options":[{"value":"a","name":"A"},{"value":"b","name":"B"}]},{"value":"c","name":"C"}]}`),
 		json.RawMessage(`{"id":"empty","name":"Empty","type":"select","currentValue":"","options":[]}`),
 		// An explicit empty string is a valid label and value.

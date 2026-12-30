@@ -3028,12 +3028,9 @@ type AgentExited struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Result:
 	//
-	//	*AgentExited_ExitCode
 	//	*AgentExited_Signal
 	Result isAgentExited_Result `protobuf_oneof:"result"`
-	// The full unsigned exit code of the process. Set together with
-	// `exit_code` and not set with `signal`. Absent in events from a bridge
-	// that predates this field: read `exit_code` then.
+	// Set for numeric exits, including zero. Absent for a signal or unknown status.
 	ExitCodeUnsigned *uint32 `protobuf:"varint,3,opt,name=exit_code_unsigned,json=exitCodeUnsigned,proto3,oneof" json:"exit_code_unsigned,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
@@ -3076,15 +3073,6 @@ func (x *AgentExited) GetResult() isAgentExited_Result {
 	return nil
 }
 
-func (x *AgentExited) GetExitCode() int32 {
-	if x != nil {
-		if x, ok := x.Result.(*AgentExited_ExitCode); ok {
-			return x.ExitCode
-		}
-	}
-	return 0
-}
-
 func (x *AgentExited) GetSignal() string {
 	if x != nil {
 		if x, ok := x.Result.(*AgentExited_Signal); ok {
@@ -3105,19 +3093,10 @@ type isAgentExited_Result interface {
 	isAgentExited_Result()
 }
 
-type AgentExited_ExitCode struct {
-	// The exit code as a signed 32-bit value. A code above 2147483647, for
-	// example the Windows exit code 0xC0000005, wraps to a negative number
-	// here. Read `exit_code_unsigned` first.
-	ExitCode int32 `protobuf:"varint,1,opt,name=exit_code,json=exitCode,proto3,oneof"`
-}
-
 type AgentExited_Signal struct {
 	// The name of the signal that ended the process.
 	Signal string `protobuf:"bytes,2,opt,name=signal,proto3,oneof"`
 }
-
-func (*AgentExited_ExitCode) isAgentExited_Result() {}
 
 func (*AgentExited_Signal) isAgentExited_Result() {}
 
@@ -3967,13 +3946,12 @@ const file_delino_sandcrew_v1_bridge_proto_rawDesc = "" +
 	"\x05state\x18\x01 \x01(\x0e2!.delino.sandcrew.v1.AgentActivityR\x05state\"`\n" +
 	"\vBridgeError\x127\n" +
 	"\x04kind\x18\x01 \x01(\x0e2#.delino.sandcrew.v1.BridgeErrorKindR\x04kind\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\x9a\x01\n" +
-	"\vAgentExited\x12\x1d\n" +
-	"\texit_code\x18\x01 \x01(\x05H\x00R\bexitCode\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\x8c\x01\n" +
+	"\vAgentExited\x12\x18\n" +
 	"\x06signal\x18\x02 \x01(\tH\x00R\x06signal\x121\n" +
 	"\x12exit_code_unsigned\x18\x03 \x01(\rH\x01R\x10exitCodeUnsigned\x88\x01\x01B\b\n" +
 	"\x06resultB\x15\n" +
-	"\x13_exit_code_unsigned\"l\n" +
+	"\x13_exit_code_unsignedJ\x04\b\x01\x10\x02R\texit_code\"l\n" +
 	"\x10CredentialUpdate\x12<\n" +
 	"\x04kind\x18\x01 \x01(\x0e2(.delino.sandcrew.v1.VendorCredentialKindR\x04kind\x12\x1a\n" +
 	"\brevision\x18\x02 \x01(\x04R\brevision\"Q\n" +
@@ -4291,7 +4269,6 @@ func file_delino_sandcrew_v1_bridge_proto_init() {
 	file_delino_sandcrew_v1_bridge_proto_msgTypes[15].OneofWrappers = []any{}
 	file_delino_sandcrew_v1_bridge_proto_msgTypes[17].OneofWrappers = []any{}
 	file_delino_sandcrew_v1_bridge_proto_msgTypes[31].OneofWrappers = []any{
-		(*AgentExited_ExitCode)(nil),
 		(*AgentExited_Signal)(nil),
 	}
 	file_delino_sandcrew_v1_bridge_proto_msgTypes[34].OneofWrappers = []any{

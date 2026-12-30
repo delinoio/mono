@@ -77,16 +77,22 @@ func capAllows(monthToDate, amount, monthlyCap int64) bool {
 // the UTC calendar month of now. A timeout keeps its reservation because
 // Paddle can still complete the charge. A top-up belongs to the month of its
 // cap time, which is the queue time of a pending top-up and the claim time
-// of a claimed one. A row without cap time uses create_time.
+// of a claimed one. If a reservation has no cap time, the known total
+// is for display only and the error prevents authorizing a charge.
 func MonthToDate(ctx context.Context, q db.Querier, accountID string, now time.Time) (int64, error) {
 	return monthToDateExcept(ctx, q, accountID, now, "")
 }
 
+var errMissingCapTime = errors.New("automatic top-up reservation has no cap time")
+
 // monthToDateSQL returns one row even when no top-ups qualify.
-const monthToDateSQL = `SELECT COALESCE(SUM(amount_usd_micros), 0) AS total FROM top_ups
+// Keep the known total separate from the check for missing cap times so
+// members can read settings and turn off automatic charges.
+const monthToDateSQL = `SELECT COALESCE(SUM(amount_usd_micros) FILTER (WHERE cap_time IS NOT NULL), 0) AS total,
+		COUNT(*) <> COUNT(cap_time) AS missing_cap_time FROM top_ups
 	WHERE billing_account_id = $1 AND kind = 'auto'
 		AND (status <> 'failed' OR failure_reason = 'timed_out')
-		AND COALESCE(cap_time, create_time) >= $2 AND COALESCE(cap_time, create_time) < $3`
+		AND (cap_time IS NULL OR (cap_time >= $2 AND cap_time < $3))`
 
 // monthToDateExcept is MonthToDate without the top-up exceptID, so that a
 // pending top-up can be checked against the monthly cap without counting
@@ -94,9 +100,16 @@ const monthToDateSQL = `SELECT COALESCE(SUM(amount_usd_micros), 0) AS total FROM
 func monthToDateExcept(ctx context.Context, q db.Querier, accountID string, now time.Time, exceptID string) (int64, error) {
 	start := MonthStart(now)
 	var sum int64
+	var missing bool
 	err := q.QueryRow(ctx, monthToDateSQL+` AND ($4::text = '' OR top_up_id::text <> $4::text)`,
-		accountID, start, start.AddDate(0, 1, 0), exceptID).Scan(&sum)
-	return sum, err
+		accountID, start, start.AddDate(0, 1, 0), exceptID).Scan(&sum, &missing)
+	if err != nil {
+		return 0, err
+	}
+	if missing {
+		return sum, errMissingCapTime
+	}
+	return sum, nil
 }
 
 // LoadAutoTopUpSettings reads the settings and cap usage from one snapshot.
@@ -115,6 +128,17 @@ func LoadAutoTopUpSettings(ctx context.Context, q db.Querier, accountID string, 
 	LEFT JOIN credit_settings s ON s.billing_account_id = $1`, accountID, start, start.AddDate(0, 1, 0)).
 		Scan(&st.AutoEnabled, &st.AutoThreshold, &st.AutoAmount, &st.AutoCap, &st.ConsecutiveFailures, &total)
 	if err != nil {
+		return nil, err
+	}
+	return st.AutoTopUpProto(total), nil
+}
+
+// UpdatedAutoTopUpSettings builds the response under the account lock. A
+// missing cap time blocks enabling charges but must never prevent disabling
+// them. Database errors still roll back the settings and audit event.
+func (st Settings) UpdatedAutoTopUpSettings(ctx context.Context, q db.Querier, accountID string, now time.Time) (*accountsv1.AutoTopUpSettings, error) {
+	total, err := MonthToDate(ctx, q, accountID, now)
+	if err != nil && (st.AutoEnabled || !errors.Is(err, errMissingCapTime)) {
 		return nil, err
 	}
 	return st.AutoTopUpProto(total), nil

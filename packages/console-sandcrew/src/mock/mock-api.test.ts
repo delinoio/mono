@@ -339,10 +339,7 @@ test("keeps the running sessions of another member in the owner organization", a
 });
 
 test("rejects new organization Codex files after the manager check", async () => {
-  const client = createClient(
-    CredentialService,
-    createMockTransport({ legacyOrganizationCodexCredential: true }),
-  );
+  const client = createClient(CredentialService, createMockTransport());
   const request = {
     organizationId: MOCK_IDS.acme,
     vendor: AgentVendor.OPENAI_CODEX,
@@ -356,13 +353,17 @@ test("rejects new organization Codex files after the manager check", async () =>
     ).credentials.find(
       (credential) => credential.vendor === AgentVendor.OPENAI_CODEX,
     );
-  const legacy = await codexCredential();
-  expect(legacy?.kind).toBe(VendorCredentialKind.CODEX_AUTH_JSON);
+  const { credential: key } = await client.setVendorCredential({
+    ...request,
+    kind: VendorCredentialKind.API_KEY,
+    value: new TextEncoder().encode("fixture-key"),
+  });
+  expect(key?.kind).toBe(VendorCredentialKind.API_KEY);
   await expect(client.setVendorCredential(request)).rejects.toMatchObject({
     code: Code.InvalidArgument,
     rawMessage: "Codex auth.json can only be saved as a personal credential.",
   });
-  expect(await codexCredential()).toEqual(legacy);
+  expect(await codexCredential()).toEqual(key);
   await expect(
     client.setVendorCredential({
       ...request,
@@ -371,9 +372,8 @@ test("rejects new organization Codex files after the manager check", async () =>
   ).rejects.toMatchObject({ code: Code.PermissionDenied });
 });
 
-test("requires a personal Codex credential or a shared API key when a legacy file is stored", async () => {
+test("requires a personal Codex credential or a shared API key", async () => {
   const transport = createMockTransport({
-    legacyOrganizationCodexCredential: true,
     agentStepMs: 1,
   });
   const credentials = createClient(CredentialService, transport);
@@ -391,16 +391,16 @@ test("requires a personal Codex credential or a shared API key when a legacy fil
     (
       await credentials.listVendorCredentials({ organizationId })
     ).credentials.filter((credential) => credential.vendor === vendor);
-  const [legacy] = await listCodex();
+  expect(await listCodex()).toEqual([]);
 
   await expect(
     sessions.createSession({
       ...start,
       runnerProfileId: MOCK_IDS.deletedProfile,
     }),
-  ).rejects.toMatchObject({
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  await expect(sessions.createSession(start)).rejects.toMatchObject({
     code: Code.FailedPrecondition,
-    rawMessage: expect.stringContaining("Add your own Codex credential"),
   });
 
   const { credential: personal } = await credentials.setVendorCredential({
@@ -415,7 +415,7 @@ test("requires a personal Codex credential or a shared API key when a legacy fil
     organizationId,
     vendorCredentialId: personal!.vendorCredentialId,
   });
-  expect(await listCodex()).toEqual([legacy]);
+  expect(await listCodex()).toEqual([]);
 
   const { credential: replacement } = await credentials.setVendorCredential({
     organizationId,

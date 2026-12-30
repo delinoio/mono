@@ -6,7 +6,7 @@ test("offers the workflow page before sign-in", async () => {
   const root = document.createElement("div");
   root.id = "root";
   document.body.append(root);
-  window.history.replaceState(null, "", "/studio/sandflow");
+  window.history.replaceState(null, "", "/orgs/studio/sandflow");
   using agent = rs
     .spyOn(navigator, "userAgent", "get")
     .mockReturnValue("Android Instagram");
@@ -19,7 +19,7 @@ test("offers the workflow page before sign-in", async () => {
 
   expect(agent).toHaveBeenCalled();
   expect(launch).toHaveBeenCalledWith(
-    `intent://${window.location.host}/studio/sandflow#Intent;scheme=http;package=com.android.chrome;end`,
+    `intent://${window.location.host}/orgs/studio/sandflow#Intent;scheme=http;package=com.android.chrome;end`,
   );
   expect(link.getAttribute("href")).toBe(launch.mock.calls[0][0]);
   expect(root.childElementCount).toBe(0);

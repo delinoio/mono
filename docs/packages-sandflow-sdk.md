@@ -35,7 +35,7 @@ Calls made together before a suspension form a parallel batch. Wait for every ou
 The optional `parent` refers to a previous one-based invocation ordinal. `group` labels related steps.
 The default number of automatic retries is zero. Set `retries` to at most ten.
 A run can issue 1,024 operations in batches of up to 128. Names, group labels and event names are at most 256 UTF-8 bytes each.
-An operation payload can contain up to 256 KiB of JSON. Use nonnegative whole milliseconds for a sleep of up to 365 days.
+An operation payload can contain up to 256 KiB of JSON as emitted by the workflow. Use nonnegative whole milliseconds for a sleep of up to 365 days.
 The executor accepts up to 4 MiB of output per SJE invocation, including the replayed operations.
 A successful command returns `stdout`, `stderr` and `exitCode`. An agent returns `sessionId` and `text`.
 An approval returns a boolean. An event returns the owner's JSON value. A sleep returns `null`.
@@ -44,10 +44,11 @@ An approval returns a boolean. An event returns the owner's JSON value. A sleep 
 
 The [engine](servers-sandflow-engine.md) stores the workflow version, input and ordered operations with their results.
 SJE does not expose a cross-process heap snapshot for this runner. Start a fresh process for each turn and replay the saved results in invocation order.
-Wait for every operation in a replayed batch before resolving that batch's promises.
+The journal holds only completed results and batch boundaries. A pending or failed attempt suspends replay until it completes or the owner resolves it. Wait for every operation in a replayed batch before resolving that batch's promises.
 This preserves invocation order when separate branches reach their first operation after different numbers of microtasks.
 Never send a recorded operation for dispatch during replay.
 Validate the full prefix, including payloads and options, before accepting any new operation.
+For dispatch and replay, SandFlow replaces unpaired UTF-16 surrogates in operation names, group labels and payloads with `U+FFFD`.
 If the workflow changes a call, skips a recorded operation, fails or stops without progress, pause the controller for owner intervention.
 This replay contract requires deterministic code. It does not provide exactly-once effects in downstream services.
 
@@ -63,7 +64,7 @@ Return fixed errors and operation ordinals. Keep all source, input, results and 
 
 ## Build and Test
 
-Run `cargo test --locked -p sandflow-worker` and `go test ./servers/sandflow-api/internal/sje`. For trusted fixture tests, set `SANDFLOW_TEST_SJE` to the absolute path to the pinned CLI.
+Run `cargo test --locked -p sandflow-worker` to validate the journal and replay. To test the embedded runtime with trusted fixtures, set `SANDFLOW_TEST_SJE` to the absolute path to the pinned CLI and run `go test ./servers/sandflow-api/internal/sje`.
 The production service has no local execution path.
 Test repeated names, parallel groups, rejection, malformed data and replay after a process restart.
 

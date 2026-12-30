@@ -35,7 +35,7 @@ rs.mock("delino-i18n/react", () => ({
 
 beforeEach(() => {
   localStorage.clear();
-  window.history.replaceState(null, "", "/acme/sandcrew/sessions/new");
+  window.history.replaceState(null, "", "/orgs/acme/sandcrew/sessions/new");
   network.offline = true;
 });
 
@@ -49,7 +49,7 @@ const onReset = rs.fn();
 function embed(lang: string) {
   return (
     <SandCrew
-      slug="acme"
+      organizationPath="/orgs/acme"
       organizationId="studio"
       userId="alice"
       lang={lang}
@@ -93,7 +93,7 @@ test("a failed translation keeps the workspace and can be retried", async () => 
 });
 
 test("a missing embedded path keeps product navigation and recovery", async () => {
-  window.history.replaceState(null, "", "/acme/sandcrew/misc");
+  window.history.replaceState(null, "", "/orgs/acme/sandcrew/misc");
   network.offline = false;
 
   render(embed("en"));
@@ -104,7 +104,7 @@ test("a missing embedded path keeps product navigation and recovery", async () =
   expect(screen.getByRole("main")).toBeTruthy();
   expect(
     screen.getByRole("link", { name: "Sessions" }).getAttribute("href"),
-  ).toBe("/acme/sandcrew");
+  ).toBe("/orgs/acme/sandcrew");
 });
 
 test("a translation that fails on the first load keeps the session", async () => {

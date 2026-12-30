@@ -258,6 +258,7 @@
   "providers.searching": "検索中…",
   "providers.findPresets": "プリセットを検索",
   "providers.manualConfigurationRequired": "手動設定が必要",
+  "providers.hostedLoopbackUnavailable": "このローカルエンドポイントは Gateway Cloud では利用できません。対応する公開 HTTPS エンドポイントに変更してください。",
   "providers.usePreset": "プリセットを使用",
   "providers.setUpManually": "手動で設定",
   "providers.noMatchingProviderPresetsFound": "一致するプロバイダープリセットは見つかりませんでした。",

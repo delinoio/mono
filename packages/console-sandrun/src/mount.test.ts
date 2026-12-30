@@ -2,10 +2,10 @@
 import { expect, test } from "@rstest/core";
 import { mountedPath, mountedRoute, RouteId } from "./router.tsx";
 
-const mount = { slug: "studio", organizationId: "team-id" };
+const mount = { organizationPath: "/orgs/studio", organizationId: "team-id" };
 
 test("uses the current organization for deep links and rejects other product roots", () => {
-  const path = "/studio/sandrun/profiles";
+  const path = "/orgs/studio/sandrun/profiles";
   expect(mountedPath("/orgs/team-id/profiles?filter=active", mount)).toBe(
     path + "?filter=active",
   );
@@ -13,15 +13,15 @@ test("uses the current organization for deep links and rejects other product roo
     organizationId: "team-id",
     id: RouteId.Profiles,
   });
-  expect(mountedRoute("/studio/sandrun", mount)).toMatchObject({
+  expect(mountedRoute("/orgs/studio/sandrun", mount)).toMatchObject({
     organizationId: "team-id",
     id: RouteId.Overview,
   });
-  expect(mountedRoute("/studio/sandrun/members", mount).id).toBe(
+  expect(mountedRoute("/orgs/studio/sandrun/members", mount).id).toBe(
     RouteId.NotFound,
   );
-  expect(mountedRoute("/other/sandrun/profiles", mount).id).toBe(
+  expect(mountedRoute("/orgs/other/sandrun/profiles", mount).id).toBe(
     RouteId.NotFound,
   );
-  expect(mountedPath("/orgs/other/profiles", mount)).toBe("/studio/");
+  expect(mountedPath("/orgs/other/profiles", mount)).toBe("/orgs/studio/");
 });

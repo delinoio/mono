@@ -429,8 +429,8 @@ export type ListInvitationsRequest = Message<"delino.accounts.v1.ListInvitations
   pageSize: number;
 
   /**
-   * Opaque token from a previous response. A token without a stored
-   * create_time continues in descending invitation_id order.
+   * Opaque token from a previous response. A token without a creation
+   * time fails with `invalid_argument`.
    *
    * @generated from field: string page_token = 3;
    */
@@ -843,9 +843,9 @@ export const BillingAccountService: GenService<{
     output: typeof GetBillingAccountResponseSchema;
   },
   /**
-   * List the caller's live billing accounts. New traversals order by stored
-   * create_time, then billing_account_id, both ascending. An ID-only page
-   * token continues in ascending billing_account_id order.
+   * List the caller's live billing accounts by create_time and then
+   * billing_account_id, both ascending. A token without a creation time
+   * fails with `invalid_argument`.
    *
    * @generated from rpc delino.accounts.v1.BillingAccountService.ListBillingAccounts
    */
@@ -896,10 +896,8 @@ export const BillingAccountService: GenService<{
     output: typeof CreateInvitationResponseSchema;
   },
   /**
-   * List the pending invitations of a billing account. New traversals order
-   * by stored create_time descending (newest first), then invitation_id
-   * descending. An ID-only page token continues in descending invitation_id
-   * order. Owner and admin only.
+   * List pending invitations by create_time and then invitation_id,
+   * both descending. Owner and admin only.
    *
    * @generated from rpc delino.accounts.v1.BillingAccountService.ListInvitations
    */

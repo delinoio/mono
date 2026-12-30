@@ -3,6 +3,8 @@
 package sandboxes
 
 import (
+	"errors"
+
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -72,21 +74,8 @@ func (m *Manager) restoreAllocation(id string) error {
 	if err := m.st.LoadSandboxCleanup(id, &a); err != nil {
 		return err
 	}
-	if a == (allocation{}) {
-		// Workaround: earlier agents wrote empty markers. Scope: only a
-		// cleanup that was pending during the agent update. Remove this
-		// branch when no supported update path starts from such an agent.
-		sb := m.sandboxes[id]
-		if sb == nil {
-			m.logger.Warn("pending sandbox cleanup has no recorded allocation; the device limits do not include it", "sandbox_id", id)
-			return nil
-		}
-		a = allocationOf(&sb.rec)
-		// Keep the allocation after the record is dropped. On failure the
-		// record still provides it in this process.
-		if err := m.st.SaveSandboxCleanup(id, a); err != nil {
-			m.logger.Warn("save the allocation of a pending sandbox cleanup failed", "sandbox_id", id, "error", err)
-		}
+	if a.VCPUCount <= 0 || a.MemoryMiB <= 0 || a.DiskGiB <= 0 || a.GuestOS == ownsandv1.GuestOs_GUEST_OS_UNSPECIFIED {
+		return errors.New("invalid sandbox cleanup allocation")
 	}
 	m.retained[id] = a
 	return nil

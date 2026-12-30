@@ -95,11 +95,9 @@ enum LedgerEntryKind {
 service CreditService {
   // Read the balance and the usable credit grants. Every member may call it.
   rpc GetBalance(GetBalanceRequest) returns (GetBalanceResponse);
-  // List ledger entries, newest first. Fresh traversals and time-bearing
-  // continuations order by create_time descending, then ledger entry ID
-  // descending. An ID-only page token, issued before this order, continues in
-  // descending ledger entry ID order to the end of its traversal. Every
-  // member may call it.
+  // List ledger entries by create_time and then ledger entry ID, both
+  // descending. A token without a creation time fails with `invalid_argument`.
+  // Every member may call it.
   rpc ListLedgerEntries(ListLedgerEntriesRequest) returns (ListLedgerEntriesResponse);
   // Read the subscription. Every member may call it.
   rpc GetSubscription(GetSubscriptionRequest) returns (GetSubscriptionResponse);
@@ -391,8 +389,8 @@ message TopUpReplayRejection {
 // Paddle accepted the charge. The credit arrives later with the verified
 // payment webhook; the ledger and ListInvoices then show the transaction.
 message CreateTopUpResponse {
-  // Legacy payment confirmation URL. Paddle leaves it empty.
-  string payment_url = 1;
+  reserved 1;
+  reserved "payment_url";
 }
 
 message GetAutoTopUpSettingsRequest {

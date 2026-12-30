@@ -51,10 +51,12 @@ func newPeople(t *testing.T) *people {
 		name string
 		id   *string
 	}{{"alice", &p.alice}, {"bob", &p.bob}, {"carol", &p.carol}} {
-		id, err := p.s.Identity.ExternalActor(person.name, true, p.now)
+		id, err := addTestTeam(&p.s.Identity, testMember(person.name), p.now)
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The local workspace fixture needs owners who can grant the admin role.
+		p.s.Identity.Bindings[id][testMember(person.name).Organization] = identity.Owner
 		*person.id = id
 	}
 	for id, w := range p.s.Identity.Workspaces {

@@ -103,7 +103,7 @@ func (s *Service) placementDevices(ctx context.Context, tx pgx.Tx, orgID string,
 				return scheduler.Device{}, err
 			}
 		}
-		setAllocationVCPU(alloc, vcpuTotal)
+		alloc.VcpuTotalCount = &vcpuTotal
 		d.Limits, d.Allocation = limits, alloc
 		d.UpdateState = ownsandv1.AgentUpdateState(update)
 		d.MachineIdentifierReserved = reserved
@@ -210,7 +210,7 @@ func placementSnapshot(src *resolvedSource) *scheduler.Snapshot {
 	sn := src.snapshot.pb
 	return &scheduler.Snapshot{
 		ID: sn.GetSnapshotId(), DeviceID: sn.GetDeviceId(), CopyDeviceIDs: src.copies,
-		Exported: sn.GetExportState() == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED && len(src.parts) > 0,
+		Exported: sn.GetExportState() == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED && src.snapshot.exportCommandID != "" && len(src.parts) > 0,
 		HostOS:   sn.GetHostOs(), Arch: sn.GetArch(), GuestOS: sn.GetGuestOs(), VCPUCount: sn.GetResources().GetVcpuCount(),
 		MemoryMiB: sn.GetResources().GetMemoryMib(), DiskGiB: sn.GetResources().GetDiskGib(), NetworkMode: sn.GetNetworkMode(), HasMemoryState: sn.GetHasMemoryState(),
 		MacOSHardwareModel: sn.GetMacosHardwareModel(),

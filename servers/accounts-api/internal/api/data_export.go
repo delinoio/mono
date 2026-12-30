@@ -33,21 +33,11 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 	if h.directory == nil || h.email == nil {
 		return nil, unavailable("data export is not available right now")
 	}
-	dirUser, err := h.directory.User(ctx, userID)
-	if err != nil {
-		if errors.Is(err, directory.ErrUserNotFound) {
-			return nil, failedPrecondition("a primary email address is required to export account data")
-		}
-		return nil, unavailable("could not verify your email address; try again in a moment")
-	}
-	if strings.TrimSpace(dirUser.PrimaryEmail) == "" {
-		return nil, failedPrecondition("a primary email address is required to export account data")
-	}
 
 	// Persist the export request and its delivery identity before contacting
-	// the email provider, or claim an existing idle pending export so retries
-	// share the exact same idempotency key and payload and count toward the
-	// daily rate limit. A per-attempt lease and fencing token serialize
+	// the email provider. Claim an existing idle pending export for the same
+	// address to reuse its idempotency key, payload and daily rate limit slot.
+	// A per-attempt lease and fencing token serialize
 	// delivery attempts so a rejected attempt cannot terminally fail an export
 	// that another attempt can still deliver.
 	var exportID, recipientEmail, payload string
@@ -77,7 +67,6 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 	}
 
 	now := h.timestamp()
-	leaseUntil := now.Add(dataExportDeliveryLease)
 	var existingLease *time.Time
 	err = tx.QueryRow(ctx, `SELECT export_id::text, recipient_email, payload, create_time, lease_until
 		FROM account_data_exports
@@ -86,30 +75,54 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 		LIMIT 1
 		FOR UPDATE`, userID, now.Add(-dataExportRateWindow)).
 		Scan(&exportID, &recipientEmail, &payload, &exportTime, &existingLease)
-	if err == nil {
-		if existingLease != nil && existingLease.After(now) {
-			return nil, unavailable("a data export is already in progress; try again in a moment")
-		}
-		if _, err := tx.Exec(ctx, `UPDATE account_data_exports
-			SET lease_until = $2, attempt_token = $3, attempt_count = attempt_count + 1
-			WHERE export_id = $1 AND status = 'pending'`,
-			exportID, leaseUntil, attemptToken); err != nil {
-			return nil, h.internal(ctx, "request_data_export.claim_pending", err)
-		}
-		reused = true
-	} else if !errors.Is(err, pgx.ErrNoRows) {
+	hasPending := err == nil
+	if !hasPending && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, h.internal(ctx, "request_data_export.load_pending", err)
+	}
+	if existingLease != nil && existingLease.After(h.timestamp()) {
+		return nil, unavailable("a data export is already in progress; try again in a moment")
+	}
+
+	// The primary address can change while the request waits for a lock.
+	// Resolve it after the export is locked, before choosing a recipient.
+	dirUser, err := h.dataExportUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	now = h.timestamp()
+	leaseUntil := now.Add(dataExportDeliveryLease)
+	if hasPending && exportTime.After(now.Add(-dataExportRateWindow)) {
+		if emailKey(recipientEmail) != emailKey(dirUser.PrimaryEmail) {
+			if _, err := tx.Exec(ctx, `UPDATE account_data_exports
+				SET status = 'failed', superseded = true, recipient_email = '', payload = '', lease_until = NULL, attempt_token = NULL
+				WHERE export_id = $1 AND status = 'pending'`, exportID); err != nil {
+				return nil, h.internal(ctx, "request_data_export.supersede_pending", err)
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `UPDATE account_data_exports
+				SET lease_until = $2, attempt_token = $3, attempt_count = attempt_count + 1
+				WHERE export_id = $1 AND status = 'pending'`,
+				exportID, leaseUntil, attemptToken); err != nil {
+				return nil, h.internal(ctx, "request_data_export.claim_pending", err)
+			}
+			reused = true
+		}
 	}
 
 	if !reused {
 		var recentCount int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM account_data_exports
-			WHERE user_id = $1 AND status IN ('pending', 'completed') AND create_time > $2`,
+			WHERE user_id = $1 AND (status IN ('pending', 'completed') OR superseded) AND create_time > $2`,
 			userID, now.Add(-dataExportRateWindow)).
 			Scan(&recentCount); err != nil {
 			return nil, h.internal(ctx, "request_data_export.rate", err)
 		}
 		if recentCount >= dataExportRateLimit {
+			// A superseded send may have reached the old mailbox. Keep its
+			// rate limit slot and commit the scrubbing even at capacity.
+			if err := tx.Commit(ctx); err != nil {
+				return nil, h.internal(ctx, "request_data_export.commit_rate_limited", err)
+			}
 			return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("too many data export requests; try again later"))
 		}
 
@@ -147,18 +160,22 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 		return nil, h.internal(ctx, "request_data_export.email_render", err)
 	}
 
+	// The primary address can change while the transaction commits. Verify
+	// the committed recipient immediately before contacting the provider.
+	if err := h.verifyDataExportRecipient(ctx, userID, recipientEmail); err != nil {
+		h.releaseOrFailDataExport(ctx, exportID, attemptToken, !reused)
+		return nil, err
+	}
 	sendErr := h.email.Send(ctx, msg)
 	if errors.Is(sendErr, email.ErrAcceptanceUnknown) && ctx.Err() == nil {
-		// Immediately replay once with the identical export ID, idempotency
-		// key and payload to resolve an interrupted provider acknowledgement.
-		replayErr := h.email.Send(ctx, msg)
-		if replayErr == nil || errors.Is(replayErr, email.ErrIdempotencyPayloadConflict) {
-			sendErr = replayErr
-		} else {
-			// A rejection on replay cannot rule out acceptance of the first
-			// attempt, so keep ErrAcceptanceUnknown semantics and preserve the
-			// pending row.
-			sendErr = email.ErrAcceptanceUnknown
+		// The first send can take long enough for the primary address to
+		// change. Replay the exact message only if the recipient still matches.
+		if h.verifyDataExportRecipient(ctx, userID, recipientEmail) == nil {
+			replayErr := h.email.Send(ctx, msg)
+			// A rejected replay cannot rule out acceptance of the first send.
+			if replayErr == nil || errors.Is(replayErr, email.ErrIdempotencyPayloadConflict) {
+				sendErr = replayErr
+			}
 		}
 	}
 
@@ -179,8 +196,12 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 
 	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if err := h.completeDataExport(settleCtx, userID, exportID, exportTime); err != nil {
+	completed, err := h.completeDataExport(settleCtx, userID, exportID, exportTime)
+	if err != nil {
 		return nil, h.internal(ctx, "request_data_export.complete", err)
+	}
+	if !completed {
+		return nil, unavailable("the data export is no longer active")
 	}
 	h.logger.InfoContext(ctx, "account_data_export_requested",
 		slog.String("user_id", userID),
@@ -193,6 +214,28 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 			CreateTime: timestamppb.New(exportTime),
 		},
 	}), nil
+}
+
+func (h *AccountHandler) dataExportUser(ctx context.Context, userID string) (directory.User, error) {
+	user, err := h.directory.User(ctx, userID)
+	if errors.Is(err, directory.ErrUserNotFound) || (err == nil && strings.TrimSpace(user.PrimaryEmail) == "") {
+		return directory.User{}, failedPrecondition("a primary email address is required to export account data")
+	}
+	if err != nil {
+		return directory.User{}, unavailable("could not verify your email address; try again in a moment")
+	}
+	return user, nil
+}
+
+func (h *AccountHandler) verifyDataExportRecipient(ctx context.Context, userID, recipientEmail string) error {
+	user, err := h.dataExportUser(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if emailKey(user.PrimaryEmail) != emailKey(recipientEmail) {
+		return unavailable("your primary email address changed during the export request")
+	}
+	return ctx.Err()
 }
 
 func (h *AccountHandler) releaseOrFailDataExport(ctx context.Context, exportID, attemptToken string, markFailed bool) {
@@ -211,35 +254,42 @@ func (h *AccountHandler) releaseOrFailDataExport(ctx context.Context, exportID, 
 		exportID, attemptToken)
 }
 
-func (h *AccountHandler) completeDataExport(ctx context.Context, userID, exportID string, exportTime time.Time) error {
+func (h *AccountHandler) completeDataExport(ctx context.Context, userID, exportID string, exportTime time.Time) (bool, error) {
 	tx, err := h.db.Pool.Begin(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	deleting, err := lockAndCheckAccountNotDeleting(ctx, tx, userID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if deleting {
-		return tx.Commit(ctx)
+		return false, tx.Commit(ctx)
 	}
 
 	tag, err := tx.Exec(ctx, `UPDATE account_data_exports
 		SET status = 'completed', recipient_email = '', payload = '', lease_until = NULL, attempt_token = NULL
 		WHERE export_id = $1 AND status = 'pending'`, exportID)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if tag.RowsAffected() > 0 {
+	completed := tag.RowsAffected() > 0
+	if completed {
 		if err := h.recordAccountAudit(ctx, tx, userID, "account_data_export_requested", map[string]string{
 			"export_id": exportID,
 		}, exportTime); err != nil {
-			return err
+			return false, err
+		}
+	} else {
+		// Another attempt may already have completed the same export.
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM account_data_exports
+			WHERE export_id = $1 AND status = 'completed')`, exportID).Scan(&completed); err != nil {
+			return false, err
 		}
 	}
-	return tx.Commit(ctx)
+	return completed, tx.Commit(ctx)
 }
 
 func (h *AccountHandler) buildDataExportPayload(ctx context.Context, tx pgx.Tx, userID string, dirUser directory.User, generatedAt time.Time) (string, error) {

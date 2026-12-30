@@ -11,8 +11,6 @@ import (
 	"github.com/delinoio/mono/servers/internal/migratelock"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
-	"github.com/pressly/goose/v3/lock"
 )
 
 //go:embed migrations/*.sql
@@ -33,18 +31,9 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 func migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
-	locker, err := lock.NewPostgresSessionLocker(lock.WithLockID(0x67617465776179))
-	if err != nil {
-		return err
-	}
 	schema, err := fs.Sub(migrations, "migrations")
 	if err != nil {
 		return err
 	}
-	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, schema, goose.WithSessionLocker(migratelock.Wrap(locker)), goose.WithDisableGlobalRegistry(true))
-	if err != nil {
-		return err
-	}
-	_, err = provider.Up(ctx)
-	return err
+	return migratelock.Up(ctx, sqlDB, schema, 0x67617465776179)
 }

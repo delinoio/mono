@@ -28,6 +28,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
 
@@ -78,9 +79,8 @@ type Client struct {
 	logger     *slog.Logger
 	timing     timing
 
-	organizations  sandrunv1connect.OrganizationServiceClient
-	members        sandrunv1connect.MemberServiceClient
-	ownSandLinks   sandrunv1connect.OwnSandLinkServiceClient
+	organizations  OrganizationService
+	ownSandLinks   OwnSandLinkService
 	gitHub         sandrunv1connect.GitHubServiceClient
 	runnerProfiles sandrunv1connect.RunnerProfileServiceClient
 	work           sandrunv1connect.WorkServiceClient
@@ -163,7 +163,6 @@ func New(opts Options) (*Client, error) {
 	hc := newHTTPClient(opts.HTTPClient, origin)
 	o := connect.WithInterceptors(&authInterceptor{client: c})
 	c.organizations = sandrunv1connect.NewOrganizationServiceClient(hc, base, o)
-	c.members = sandrunv1connect.NewMemberServiceClient(hc, base, o)
 	c.ownSandLinks = sandrunv1connect.NewOwnSandLinkServiceClient(hc, base, o)
 	c.gitHub = sandrunv1connect.NewGitHubServiceClient(hc, base, o)
 	c.runnerProfiles = sandrunv1connect.NewRunnerProfileServiceClient(hc, base, o)
@@ -188,14 +187,24 @@ func (c *Client) UsesAPIKey() bool {
 // delino.sandrun.v1. Every call sends the client's credential; errors are
 // *connect.Error values with the server's Connect code.
 
-// Organizations returns the OrganizationService client.
-func (c *Client) Organizations() sandrunv1connect.OrganizationServiceClient { return c.organizations }
+// OrganizationService exposes organization reads and SandRun settings.
+// Accounts owns the organization lifecycle.
+type OrganizationService interface {
+	GetOrganization(context.Context, *connect.Request[sandrunv1.GetOrganizationRequest]) (*connect.Response[sandrunv1.GetOrganizationResponse], error)
+	ListOrganizations(context.Context, *connect.Request[sandrunv1.ListOrganizationsRequest]) (*connect.Response[sandrunv1.ListOrganizationsResponse], error)
+	UpdateOrganizationSettings(context.Context, *connect.Request[sandrunv1.UpdateOrganizationSettingsRequest]) (*connect.Response[sandrunv1.UpdateOrganizationSettingsResponse], error)
+}
 
-// Members returns the MemberService client.
-func (c *Client) Members() sandrunv1connect.MemberServiceClient { return c.members }
+// OwnSandLinkService reads the automatic link to the same organization.
+type OwnSandLinkService interface {
+	GetOwnSandLink(context.Context, *connect.Request[sandrunv1.GetOwnSandLinkRequest]) (*connect.Response[sandrunv1.GetOwnSandLinkResponse], error)
+}
+
+// Organizations returns the OrganizationService client.
+func (c *Client) Organizations() OrganizationService { return c.organizations }
 
 // OwnSandLinks returns the OwnSandLinkService client.
-func (c *Client) OwnSandLinks() sandrunv1connect.OwnSandLinkServiceClient { return c.ownSandLinks }
+func (c *Client) OwnSandLinks() OwnSandLinkService { return c.ownSandLinks }
 
 // GitHub returns the GitHubService client.
 func (c *Client) GitHub() sandrunv1connect.GitHubServiceClient { return c.gitHub }

@@ -477,7 +477,7 @@ function BillingAccountSwitcher({
         <MenuTrigger
           variant={ButtonVariant.Secondary}
           size={ButtonSize.Small}
-          aria-label={t("nav.billingAccountSwitcher")}
+          aria-label={`${label}, ${t("nav.billingAccountSwitcher")}`}
           className="account-switcher-trigger"
         >
           <span className="account-switcher-label">{label}</span>

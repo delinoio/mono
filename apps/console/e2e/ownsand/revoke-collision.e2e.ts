@@ -49,7 +49,7 @@ describe("revocation target identity", () => {
       await app.open(
         members
           ? "/orgs/0193a000-0000-7000-8000-000000000001/members"
-          : `/acme/ownsand/${flow.path}`,
+          : `/orgs/acme/ownsand/${flow.path}`,
       );
 
       const list = screen.getByRole("list", flow.list);

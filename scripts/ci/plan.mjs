@@ -102,9 +102,9 @@ const fixtureTestInputs = new Map([
   // The schemas that the SandFlow worker compiles.
   ["servers/sandflow-api/worker/build.rs", [plannerTest]],
   // The modules that the Gateway dependency test imports, directly and through
-  // the repository rules.
+  // the repository rules. The Node.js version guard test also runs the rules.
   ["oss-servers/gateway/packaging/dependencies.test.mjs", [plannerTest]],
-  ["scripts/ci/repository-rules.mjs", [plannerTest]],
+  ["scripts/ci/repository-rules.mjs", launcherTests],
   [
     "apps/delidev/src-tauri/tauri.conf.json",
     [
@@ -290,6 +290,10 @@ function isPnpmPatchInput(path) {
 // their `turbo.json` files name the same files.
 const siteLogo = /^assets\/delino-logo[^/]*\.png$/;
 
+// The e2e support modules that the two Rspress sites share. Their suites import
+// them, and their TypeScript tasks compile them.
+const rspressE2eSupport = "scripts/dev/rspress-e2e/";
+
 // The native Tauri apps have no browser suite, and no workspace package
 // depends on them, so their sources cannot change a browser test job.
 // plan.test.mjs fails when one of them gains a `test:e2e*` script or a
@@ -313,6 +317,7 @@ export function isE2eInput(path) {
     e2eInputs.has(path) ||
     isPnpmPatchInput(path) ||
     siteLogo.test(path) ||
+    path.startsWith(rspressE2eSupport) ||
     isE2eAppInput(path) ||
     e2eWorkspacePackages.some((prefix) => path.startsWith(prefix))
   );
@@ -480,6 +485,7 @@ export function isWorkspaceInput(path) {
     // The real API suites of the consoles import the shared runner, so the app
     // TypeScript tasks compile it.
     path.startsWith("scripts/dev/e2e-api/") ||
+    path.startsWith(rspressE2eSupport) ||
     isWorkspaceManifest(path) ||
     new RegExp(`^(${workspaceRoots.join("|")})/[^/]+/`).test(path) ||
     workspacePackageDirs.some(

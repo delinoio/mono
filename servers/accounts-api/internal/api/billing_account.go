@@ -279,33 +279,22 @@ func (h *BillingAccountHandler) ListBillingAccounts(ctx context.Context, req *co
 	if err != nil {
 		return nil, err
 	}
-	tok, err := decodePageToken(req.Msg.GetPageToken(), rpc, userID)
+	afterTime, afterID, err := decodeTimeIDPageToken(req.Msg.GetPageToken(), rpc, userID)
 	if err != nil {
 		return nil, err
-	}
-	if tok.After != "" {
-		if tok.After, err = normalizeID("page_token", tok.After); err != nil {
-			return nil, invalidArgument("page_token is not valid for this request")
-		}
 	}
 	const liveAccounts = `SELECT a.billing_account_id::text, a.name, a.create_time, a.balance_usd_micros, m.role
 		FROM billing_account_members m
 		JOIN billing_accounts a ON a.billing_account_id = m.billing_account_id
 		WHERE m.user_id = $1 AND a.delete_time IS NULL`
 	const timeOrder = ` ORDER BY a.create_time, a.billing_account_id LIMIT $2`
-	legacy := tok.After != "" && tok.AfterTime == 0
 	var rows pgx.Rows
-	switch {
-	case tok.After == "":
+	if afterID == "" {
 		rows, err = h.db.Pool.Query(ctx, liveAccounts+timeOrder, userID, size+1)
-	case legacy:
-		// An ID-only token resumes the order used by the previous release.
-		rows, err = h.db.Pool.Query(ctx, liveAccounts+`
-			AND a.billing_account_id > $3 ORDER BY a.billing_account_id LIMIT $2`, userID, size+1, tok.After)
-	default:
+	} else {
 		rows, err = h.db.Pool.Query(ctx, liveAccounts+`
 			AND (a.create_time, a.billing_account_id) > ($3, $4::uuid)`+timeOrder,
-			userID, size+1, time.UnixMicro(tok.AfterTime).UTC(), tok.After)
+			userID, size+1, afterTime, afterID)
 	}
 	if err != nil {
 		return nil, h.internal(ctx, "list_billing_accounts", err)
@@ -324,11 +313,7 @@ func (h *BillingAccountHandler) ListBillingAccounts(ctx context.Context, req *co
 	if len(accounts) > size {
 		accounts = accounts[:size]
 		last := accounts[size-1]
-		next := pageToken{RPC: rpc, Scope: userID, After: last.ID}
-		if !legacy {
-			next.AfterTime = last.CreateTime.UnixMicro()
-		}
-		resp.NextPageToken = encodePageToken(next)
+		resp.NextPageToken = encodePageToken(pageToken{RPC: rpc, Scope: userID, After: last.ID, AfterTime: last.CreateTime.UnixMicro()})
 	}
 	for _, a := range accounts {
 		resp.BillingAccounts = append(resp.BillingAccounts, a.proto())

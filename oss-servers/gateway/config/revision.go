@@ -46,8 +46,7 @@ type Revision struct {
 	Version   uint64
 	AppliedAt time.Time
 	Document  json.RawMessage
-	// Actor is the identity that applied the revision. It is empty for a
-	// baseline and for a revision stored before actors were recorded.
+	// Actor is empty only for the externally provisioned baseline.
 	Actor string `json:",omitempty"`
 }
 
@@ -103,6 +102,12 @@ func (s *State) Execute(workspace, actor, action string, input json.RawMessage, 
 			return nil, nil, schema.New(ErrInvalid, "/Version", "This revision does not exist.", "Call config.history and use one of its Version values.")
 		}
 		next = bytes.Clone(s.Revisions[req.Version-1].Document)
+		// Check keys before decoding can merge fields. Keep the original JSON
+		// bytes so decimal rates retain their precision.
+		var doc yaml.Node
+		if yaml.Unmarshal(next, &doc) != nil || len(doc.Content) != 1 || validNode(doc.Content[0], 0, foldField) != nil {
+			return nil, nil, schema.New(ErrInvalid, "/Version", "This revision has an invalid or ambiguous document.", "Apply a corrected document with config.apply.")
+		}
 	case "config.preview", "config.apply":
 		doc, err := Parse(req.YAML)
 		if err != nil {

@@ -155,7 +155,6 @@ func (s *Service) usageClient() (accountsClient, error) {
 // RPCs use.
 type accountsClient interface {
 	LinkOrganization(context.Context, *connect.Request[accountsv1.LinkOrganizationRequest]) (*connect.Response[accountsv1.LinkOrganizationResponse], error)
-	UnlinkOrganization(context.Context, *connect.Request[accountsv1.UnlinkOrganizationRequest]) (*connect.Response[accountsv1.UnlinkOrganizationResponse], error)
 	ListManageableBillingAccounts(context.Context, *connect.Request[accountsv1.ListManageableBillingAccountsRequest]) (*connect.Response[accountsv1.ListManageableBillingAccountsResponse], error)
 	GetOrganizationBilling(context.Context, *connect.Request[accountsv1.GetOrganizationBillingRequest]) (*connect.Response[accountsv1.GetOrganizationBillingResponse], error)
 }
@@ -646,25 +645,10 @@ func (h BillingHandler) UnlinkBillingAccount(ctx context.Context, req *connect.R
 			st = cur
 			return nil
 		}
-		client, err := h.usageClient()
-		if err != nil {
+		if _, err := h.usageClient(); err != nil {
 			return err
 		}
 		intentID, err = h.Billing.PrepareOwnerUnlinkTx(ctx, tx, orgID, cur.BillingAccountID, newID())
-		if err != nil || intentID != "" {
-			return err
-		}
-		// The compatibility release still serves old-style unlinks until
-		// every instance can finish a durable owner unlink.
-		if _, err := client.UnlinkOrganization(ctx, connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{Service: billing.ServiceID, OrganizationId: orgID})); err != nil {
-			return h.accountsError(ctx, "UnlinkOrganization", err)
-		}
-		// Delino Accounts has no link now, so an older pending unlink has
-		// nothing left to remove.
-		if _, err := tx.Exec(ctx, "DELETE FROM billing_pending_unlinks WHERE organization_id = $1", orgID); err != nil {
-			return err
-		}
-		st, _, change, err = billing.UnlinkTx(ctx, tx, orgID, billing.SourceUnlink, h.now())
 		return err
 	})
 	if err == nil {

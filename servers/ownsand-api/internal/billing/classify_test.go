@@ -32,7 +32,7 @@ var wantClasses = map[string]map[string]RPCClass{
 	},
 	"DeviceService": {
 		"CreateEnrollmentToken": RPCClassA, "ListEnrollmentTokens": RPCClassB, "RevokeEnrollmentToken": RPCClassA,
-		"ListDevices": RPCClassB, "GetDevice": RPCClassB, "UpdateDeviceLimits": RPCClassA, "ReplaceDeviceLimits": RPCClassA,
+		"ListDevices": RPCClassB, "GetDevice": RPCClassB, "ReplaceDeviceLimits": RPCClassA,
 		"RemoveDevice": RPCClassA, "GetAgentVersionPolicy": RPCClassB, "UpdateAgentVersionPolicy": RPCClassA,
 	},
 	"ApiKeyService": {"CreateApiKey": RPCClassA, "ListApiKeys": RPCClassB, "RevokeApiKey": RPCClassA},

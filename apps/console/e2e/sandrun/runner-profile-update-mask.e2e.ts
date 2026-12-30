@@ -26,7 +26,7 @@ describe("runner profile source edits", () => {
     {
       title: "switches to a template",
       edit: "switch",
-      paths: ["source"],
+      paths: ["ownsand_template_id"],
       source: { case: "ownsandTemplateId", value: newTemplateId },
     },
     {
@@ -42,13 +42,13 @@ describe("runner profile source edits", () => {
     {
       title: "changes the saved template ID",
       edit: "replace",
-      paths: ["source"],
+      paths: ["ownsand_template_id"],
       source: { case: "ownsandTemplateId", value: newTemplateId },
     },
     {
       title: "changes the guest OS of a base image",
       edit: "guest-os",
-      paths: ["guest_os", "source"],
+      paths: ["guest_os", "base_image"],
       source: { case: "baseImage", value: GuestOs.MACOS },
     },
   ] as const) {
@@ -58,7 +58,7 @@ describe("runner profile source edits", () => {
         sessionStorage.setItem("sandrun.profile-update", "enabled");
         return null;
       });
-      await app.open("/acme/sandrun/profiles");
+      await app.open("/orgs/acme/sandrun/profiles");
 
       const startsWithTemplate =
         scenario.edit === "pad" ||
@@ -144,7 +144,7 @@ describe("runner profile source edits", () => {
       sessionStorage.setItem("sandrun.profile-update", "enabled");
       return null;
     });
-    await app.open("/acme/sandrun/profiles");
+    await app.open("/orgs/acme/sandrun/profiles");
     await screen
       .getByRole("listitem")
       .filter({ hasText: "linux-build ·" })
@@ -180,7 +180,7 @@ describe("runner profile source edits", () => {
       sessionStorage.setItem("sandrun.profile-update", "enabled");
       return null;
     });
-    await app.open("/acme/sandrun/profiles");
+    await app.open("/orgs/acme/sandrun/profiles");
     const row = screen
       .getByRole("listitem")
       .filter({ hasText: "windows-dev ·" });

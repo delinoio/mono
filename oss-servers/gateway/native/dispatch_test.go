@@ -600,9 +600,10 @@ func TestConnectionFailureBeforeDispatch(t *testing.T) {
 	stalled := httptest.NewUnstartedServer(http.NotFoundHandler())
 	defer stalled.Close()
 	stalledClient := &http.Client{Transport: &http.Transport{TLSHandshakeTimeout: 50 * time.Millisecond}}
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closed.Close()
-	proxy, err := url.Parse(closed.URL)
+	// A closed test server does not keep its port, and a later server can get
+	// it. No test server gets port 1, so it refuses connections.
+	const refused = "http://127.0.0.1:1"
+	proxy, err := url.Parse(refused)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -610,7 +611,7 @@ func TestConnectionFailureBeforeDispatch(t *testing.T) {
 	for name, target := range map[string]Target{
 		"TLS verification": {BaseURL: untrusted.URL},
 		"TLS timeout":      {BaseURL: "https://" + stalled.Listener.Addr().String(), Client: stalledClient},
-		"refused TCP":      {BaseURL: closed.URL},
+		"refused TCP":      {BaseURL: refused},
 		"refused proxy":    {BaseURL: untrusted.URL, Client: proxied},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -1605,48 +1605,17 @@ describe("top-up", () => {
     expect(third.idempotencyKey).not.toBe(requests[0]!.idempotencyKey);
   });
 
-  test("a payment that the bank must confirm links to its page and stays open until a retry", async () => {
+  test("an empty top-up response confirms acceptance without another request", async () => {
     const { api } = await renderAccount();
-    const input = await openTopUp();
-    await type(input, "26750");
-    api.topUpPaymentUrls = [
-      "https://payments.test/pay/first",
-      "https://payments.test/pay/second",
-    ];
+    await type(await openTopUp(), "26750");
     const dialog = screen.getByRole("dialog");
-    const link = () =>
-      within(dialog).queryByRole("link", { name: "Confirm payment" });
     await click(within(dialog).getByRole("button", { name: "Top up" }));
-    await settle(60);
-    expect(within(dialog).getByRole("status").textContent).toContain(
-      "Your bank wants you to confirm the $26.75 payment.",
-    );
-    expect(link()?.getAttribute("href")).toBe(
-      "https://payments.test/pay/first",
-    );
-    expect(link()?.getAttribute("target")).toBe("_blank");
-    expect(link()?.getAttribute("rel")).toBe("noopener noreferrer");
-    expect(screen.queryByText(/Paddle accepted the 26,750 credits/)).toBeNull();
-
-    // The link expires. A retry of the same top-up returns a new one.
-    const retry = () =>
-      click(within(dialog).getByRole("button", { name: "Retry top-up" }));
-    await retry();
-    await settle(60);
-    expect(link()?.getAttribute("href")).toBe(
-      "https://payments.test/pay/second",
-    );
-
-    // The customer confirmed the payment, so the next retry is accepted.
-    await retry();
     await settle(60);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(
       screen.getByText(/Paddle accepted the 26,750 credits top-up/),
     ).toBeTruthy();
-    const keys = calls(api, "CreateTopUp").map((r) => r.idempotencyKey);
-    expect(keys).toHaveLength(3);
-    expect(new Set(keys).size).toBe(1);
+    expect(calls(api, "CreateTopUp")).toHaveLength(1);
   });
 });
 

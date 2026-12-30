@@ -235,9 +235,9 @@ export function ConnectAccountForm({
       {!reconnect && (
         <details className="raw-details">
           <summary>{t("accounts.optionalPlanFeeAndRenewal")}</summary>
-          <div className="section-stack">
+          <div className="section-stack" key={service}>
             {tiers.length > 0 && (
-              <label key={service}>
+              <label>
                 <span>{t("accounts.planOptional")}</span>
                 <select name="Plan">
                   <option value="">{t("accounts.notSpecified")}</option>

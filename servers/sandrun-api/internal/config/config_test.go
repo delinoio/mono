@@ -94,7 +94,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Addr != "127.0.0.1:18400" || cfg.LogLevel != loglevel.Info || !cfg.RunMigrations || cfg.ReclaimLegacyOwnSandRemovals {
+	if cfg.Addr != "127.0.0.1:18400" || cfg.LogLevel != loglevel.Info || !cfg.RunMigrations {
 		t.Fatalf("defaults = %+v", cfg)
 	}
 	if cfg.LogtoAudience != "https://sandrun.api.delino.io" || cfg.LogtoJWKSURL != "https://tenant.logto.app/oidc/jwks" {
@@ -125,7 +125,6 @@ func TestLoadBooleanSettings(t *testing.T) {
 		get  func(Config) bool
 	}{
 		{EnvRunMigrations, true, func(c Config) bool { return c.RunMigrations }},
-		{EnvReclaimLegacyOwnSandRemovals, false, func(c Config) bool { return c.ReclaimLegacyOwnSandRemovals }},
 		{EnvTrustProxyClientAddress, false, func(c Config) bool { return c.TrustProxyClientAddress }},
 		{EnvAllowDirectClientAddress, false, func(c Config) bool { return c.AllowDirectClientAddress }},
 	}
@@ -190,7 +189,6 @@ func TestOverrides(t *testing.T) {
 	env[EnvAddr] = ":8080"
 	env[EnvLogLevel] = " DEBUG "
 	env[EnvRunMigrations] = "false"
-	env[EnvReclaimLegacyOwnSandRemovals] = "true"
 	env[EnvLogtoJWKSFile] = "/tmp/jwks.json"
 	env[EnvLogtoAudience] = "https://sandrun.example"
 	env[EnvCORSOrigins] = "https://console.delino.io, http://127.0.0.1:14100"
@@ -203,7 +201,7 @@ func TestOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Addr != ":8080" || cfg.LogLevel != loglevel.Debug || cfg.RunMigrations || !cfg.ReclaimLegacyOwnSandRemovals || cfg.LogtoJWKSURL != "" || cfg.LogtoJWKSFile != "/tmp/jwks.json" {
+	if cfg.Addr != ":8080" || cfg.LogLevel != loglevel.Debug || cfg.RunMigrations || cfg.LogtoJWKSURL != "" || cfg.LogtoJWKSFile != "/tmp/jwks.json" {
 		t.Fatalf("cfg = %+v", cfg)
 	}
 	if cfg.LogtoAudience != "https://sandrun.example" || len(cfg.CORSOrigins) != 2 || cfg.MetricsAddr != "0.0.0.0:9400" {

@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, test } from "@e2e-dev/web";
 import registry from "../i18n/locales.json" with { type: "json" };
-import { resolvePagesRequest } from "./pages-fallback";
-import { rspressBin } from "./rspress-bin";
+import { resolvePagesRequest } from "../../../scripts/dev/rspress-e2e/pages-fallback.ts";
+import { rspressBin } from "../../../scripts/dev/rspress-e2e/rspress-bin.ts";
 
 const run = promisify(execFile);
 const appDirectory = fileURLToPath(new URL("..", import.meta.url));
@@ -78,7 +78,7 @@ describe("production 404 pages", () => {
     try {
       await run(
         process.execPath,
-        [rspressBin(), "build", "--config", configPath],
+        [rspressBin(appDirectory), "build", "--config", configPath],
         {
           cwd: appDirectory,
           env: { ...process.env, DELINO_SITE_ARTIFACT_TEST_OUT_DIR: outDir },

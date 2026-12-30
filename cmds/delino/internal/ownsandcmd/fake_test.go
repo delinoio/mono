@@ -69,11 +69,9 @@ type fakeServer struct {
 	// replacement of the file.
 	readSnapshots map[string][]byte
 	// replacement captures the request, including optional field presence.
-	replacement *ownsandv1.ReplaceDeviceLimitsRequest
-	// legacyLimitsAPI ignores the preservation flag, as an older API does.
-	legacyLimitsAPI bool
-	deviceLimits    *ownsandv1.DeviceLimits
-	creat           []*ownsandv1.CreateSandboxRequest
+	replacement  *ownsandv1.ReplaceDeviceLimitsRequest
+	deviceLimits *ownsandv1.DeviceLimits
+	creat        []*ownsandv1.CreateSandboxRequest
 	// createState and createEndReason, when set before a command, are the state
 	// and end reason of the CreateSandbox reply, as an idempotent replay of an
 	// ended sandbox returns them. The default state is CREATING.
@@ -86,9 +84,6 @@ type fakeServer struct {
 	// listOrgPageSizes are the page sizes of the ListOrganizations requests,
 	// in order.
 	listOrgPageSizes []int32
-	// createOrgNames are the names of the CreateOrganization requests, in
-	// order.
-	createOrgNames []string
 	// writeModes are the modes of the relay WriteFile finish requests, in
 	// order; writes counts every relay WriteFile request.
 	writeModes []uint32
@@ -172,7 +167,6 @@ func newFakeServer(t testing.TB) *fakeServer {
 	}
 	mux := http.NewServeMux()
 	mux.Handle(ownsandv1connect.NewOrganizationServiceHandler(&fakeOrg{f: f}))
-	mux.Handle(ownsandv1connect.NewMemberServiceHandler(&fakeMember{f: f}))
 	mux.Handle(ownsandv1connect.NewApiKeyServiceHandler(&fakeKeys{f: f}))
 	mux.Handle(ownsandv1connect.NewDeviceServiceHandler(&fakeDevices{f: f}))
 	mux.Handle(ownsandv1connect.NewSandboxServiceHandler(&fakeSandbox{f: f}))
@@ -213,12 +207,6 @@ func (f *fakeServer) callNames() []string {
 	return append([]string(nil), f.calls...)
 }
 
-func (f *fakeServer) createOrgNameList() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.createOrgNames...)
-}
-
 func (f *fakeServer) lastAuth() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -240,34 +228,8 @@ func (h *fakeOrg) ListOrganizations(_ context.Context, r *connect.Request[ownsan
 	return connect.NewResponse(&ownsandv1.ListOrganizationsResponse{Organizations: []*ownsandv1.Organization{{OrganizationId: h.f.org, Name: "acme", CallerRole: ownsandv1.Role_ROLE_OWNER}}}), nil
 }
 
-func (h *fakeOrg) CreateOrganization(_ context.Context, r *connect.Request[ownsandv1.CreateOrganizationRequest]) (*connect.Response[ownsandv1.CreateOrganizationResponse], error) {
-	h.f.mu.Lock()
-	h.f.createOrgNames = append(h.f.createOrgNames, r.Msg.GetName())
-	h.f.mu.Unlock()
-	return connect.NewResponse(&ownsandv1.CreateOrganizationResponse{Organization: &ownsandv1.Organization{OrganizationId: h.f.org, Name: r.Msg.GetName(), CallerRole: ownsandv1.Role_ROLE_OWNER}}), nil
-}
-
 func (h *fakeOrg) GetOrganization(_ context.Context, r *connect.Request[ownsandv1.GetOrganizationRequest]) (*connect.Response[ownsandv1.GetOrganizationResponse], error) {
 	return connect.NewResponse(&ownsandv1.GetOrganizationResponse{Organization: &ownsandv1.Organization{OrganizationId: r.Msg.GetOrganizationId(), Name: "acme"}}), nil
-}
-
-type fakeMember struct {
-	ownsandv1connect.UnimplementedMemberServiceHandler
-	f *fakeServer
-}
-
-func (h *fakeMember) CreateInvitation(_ context.Context, r *connect.Request[ownsandv1.CreateInvitationRequest]) (*connect.Response[ownsandv1.CreateInvitationResponse], error) {
-	return connect.NewResponse(&ownsandv1.CreateInvitationResponse{
-		Invitation:       &ownsandv1.Invitation{InvitationId: newID(h.f.t), OrganizationId: r.Msg.GetOrganizationId(), Role: r.Msg.GetRole(), SecretPrefix: "osi_abc"},
-		InvitationSecret: "osi_abcdefsecret",
-	}), nil
-}
-
-func (h *fakeMember) AcceptInvitation(_ context.Context, r *connect.Request[ownsandv1.AcceptInvitationRequest]) (*connect.Response[ownsandv1.AcceptInvitationResponse], error) {
-	if r.Msg.GetInvitationSecret() != "osi_from_stdin" {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("unknown invitation"))
-	}
-	return connect.NewResponse(&ownsandv1.AcceptInvitationResponse{Organization: &ownsandv1.Organization{OrganizationId: h.f.org}}), nil
 }
 
 type fakeKeys struct {
@@ -305,23 +267,15 @@ func (h *fakeDevices) GetDevice(context.Context, *connect.Request[ownsandv1.GetD
 	return connect.NewResponse(&ownsandv1.GetDeviceResponse{Device: h.deviceWithLimits(limits)}), nil
 }
 
-// ReplaceDeviceLimits is the only limits RPC that the fake implements, so a
-// CLI that called the legacy UpdateDeviceLimits would fail with unimplemented.
 func (h *fakeDevices) ReplaceDeviceLimits(_ context.Context, r *connect.Request[ownsandv1.ReplaceDeviceLimitsRequest]) (*connect.Response[ownsandv1.ReplaceDeviceLimitsResponse], error) {
 	h.f.mu.Lock()
 	defer h.f.mu.Unlock()
 	h.f.replacement = r.Msg
-	check := validate.ReplaceDeviceLimitsInput
-	if h.f.legacyLimitsAPI {
-		check = func(req *ownsandv1.ReplaceDeviceLimitsRequest) (*ownsandv1.DeviceLimits, error) {
-			return validate.DeviceLimitsInput(req.GetLimits())
-		}
-	}
-	limits, err := check(r.Msg)
+	limits, err := validate.ReplaceDeviceLimitsInput(r.Msg)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	if !h.f.legacyLimitsAPI && r.Msg.GetPreserveVcpuOvercommit() {
+	if r.Msg.GetPreserveVcpuOvercommit() {
 		limits.VcpuOvercommitPercent = h.f.deviceLimits.GetVcpuOvercommitPercent()
 		if err := validate.DeviceLimits(limits); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
@@ -332,14 +286,10 @@ func (h *fakeDevices) ReplaceDeviceLimits(_ context.Context, r *connect.Request[
 }
 
 func (h *fakeDevices) deviceWithLimits(limits *ownsandv1.DeviceLimits) *ownsandv1.Device {
-	// The control plane derives the effective limit from the limits and caps
-	// the int32 field at its largest value.
-	exact := validate.EffectiveVCPULimit(limits)
 	return &ownsandv1.Device{
 		DeviceId:                h.f.dev,
 		Limits:                  limits,
-		EffectiveVcpuLimit:      int32(min(exact, math.MaxInt32)),
-		EffectiveVcpuLimitCount: exact,
+		EffectiveVcpuLimitCount: validate.EffectiveVCPULimit(limits),
 	}
 }
 

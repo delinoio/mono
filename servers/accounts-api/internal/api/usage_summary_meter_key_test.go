@@ -4,7 +4,6 @@ package api_test
 
 import (
 	"fmt"
-	"slices"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -15,8 +14,6 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
 
-// A malformed stored meter keeps its position, quantity and amount in the
-// summary, even if its key contains a newline.
 func TestListUsageSummaryMalformedStoredMeterKey(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -43,72 +40,26 @@ func TestListUsageSummaryMalformedStoredMeterKey(t *testing.T) {
 		}
 	}
 	insert(canonical, 7, 700)
-	newlineMeter := canonical + "\nlegacy"
-	insert(newlineMeter, 11, 1_100)
-	insert("ownsand_relay.egress", 13, 1_300)
-
-	type usageRow struct {
-		meter            accountsv1.Meter
-		quantity, amount int64
-	}
-	page := func(token string, size int32) ([]usageRow, string) {
-		t.Helper()
-		resp, err := env.BillingUsage(f.Viewer.ID).ListUsageSummary(ctx(), connect.NewRequest(&accountsv1.ListUsageSummaryRequest{
-			BillingAccountId: f.AccountID, Year: int32(w.Year()), Month: int32(w.Month()), PageToken: token, PageSize: size,
-		}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if total := resp.Msg.GetTotalAmountUsdMicros(); total != 3_100 {
-			t.Fatalf("total = %d, want 3100", total)
-		}
-		var rows []usageRow
-		for _, r := range resp.Msg.GetRows() {
-			if r.GetService() != ownsand || r.GetOrganizationId() != org {
-				t.Fatalf("unexpected service or organization: %v", r)
-			}
-			rows = append(rows, usageRow{r.GetMeter(), r.GetQuantity(), r.GetAmountUsdMicros()})
-		}
-		return rows, resp.Msg.GetNextPageToken()
-	}
-	want := []usageRow{
-		{meterEgress, 7, 700},
-		{accountsv1.Meter_METER_UNSPECIFIED, 11, 1_100},
-		{accountsv1.Meter_METER_UNSPECIFIED, 13, 1_300},
-	}
-	first, token := page("", 2)
-	if !slices.Equal(first, want[:2]) || token == "" {
-		t.Fatalf("first page = %v, want %v and a next token", first, want[:2])
-	}
-	second, next := page(token, 2)
-	if !slices.Equal(second, want[2:]) || next != "" {
-		t.Fatalf("second page = %v, want %v and an empty next token", second, want[2:])
-	}
-
 	scope := fmt.Sprintf("%s/%04d-%02d", f.AccountID, w.Year(), w.Month())
-	oldCanonical := forgedPageToken(t, "ListUsageSummary", scope, "ownsand\n"+org+"\n"+canonical, 0)
-	if rows, next := page(oldCanonical, 0); !slices.Equal(rows, want[1:]) || next != "" {
-		t.Fatalf("page after legacy canonical token = %v, want %v and an empty next token", rows, want[1:])
-	}
-	oldMalformed := forgedPageToken(t, "ListUsageSummary", scope, "ownsand\n"+org+"\nownsand_relay.egress", 0)
-	if rows, next := page(oldMalformed, 0); len(rows) != 0 || next != "" {
-		t.Fatalf("page after legacy malformed token = %v, want empty rows and next token", rows)
-	}
-
-	otherAccount := createAccount(t, f.Owner, "Other").GetBillingAccountId()
-	for _, tc := range []struct {
-		account string
-		year    int
-		month   int
-	}{
-		{f.AccountID, w.AddDate(0, 1, 0).Year(), int(w.AddDate(0, 1, 0).Month())},
-		{otherAccount, w.Year(), int(w.Month())},
-	} {
-		scope := fmt.Sprintf("%s/%04d-%02d", tc.account, tc.year, tc.month)
-		token := forgedPageToken(t, "ListUsageSummary", scope, "ownsand\n"+org+"\n"+newlineMeter, 0)
-		_, err := env.BillingUsage(f.Owner.ID).ListUsageSummary(ctx(), connect.NewRequest(&accountsv1.ListUsageSummaryRequest{
-			BillingAccountId: tc.account, Year: int32(tc.year), Month: int32(tc.month), PageToken: token,
+	list := func(token string) error {
+		_, err := env.BillingUsage(f.Viewer.ID).ListUsageSummary(ctx(), connect.NewRequest(&accountsv1.ListUsageSummaryRequest{
+			BillingAccountId: f.AccountID, Year: int32(w.Year()), Month: int32(w.Month()), PageToken: token,
 		}))
-		wantCode(t, err, connect.CodeInvalidArgument)
+		return err
+	}
+	for _, key := range []string{canonical + "\nextra", "ownsand_relay.egress", "sandrun.ci_job"} {
+		insert(key, 11, 1_100)
+		token := forgedPageToken(t, "ListUsageSummary", scope, "ownsand\n"+org+"\n"+key, 0)
+		wantCode(t, list(token), connect.CodeInvalidArgument)
+	}
+	// A corrupt report must not silently disappear from the monthly bill or
+	// produce an ambiguous row or an unusable continuation.
+	wantCode(t, list(""), connect.CodeInternal)
+	var count, total int64
+	if err := env.DB.Pool.QueryRow(ctx(), "SELECT count(*), sum(amount_usd_micros) FROM usage_reports WHERE billing_account_id = $1", f.AccountID).Scan(&count, &total); err != nil {
+		t.Fatal(err)
+	}
+	if count != 4 || total != 4_000 {
+		t.Fatalf("stored usage = %d reports, %d micro-USD, want 4 reports and 4000 micro-USD", count, total)
 	}
 }

@@ -504,18 +504,12 @@ func (s *Store) SaveSandboxCleanup(id string, v any) error {
 	return s.syncSandboxCleanupDirectory()
 }
 
-// LoadSandboxCleanup reads the content of a cleanup marker into v. An empty
-// marker leaves v unchanged: earlier agents wrote markers without content.
+// LoadSandboxCleanup reads the allocation from a cleanup marker.
 func (s *Store) LoadSandboxCleanup(id string, v any) error {
 	if err := validID(id); err != nil {
 		return err
 	}
-	path := s.Path(SandboxesDir, id+sandboxCleanupSuffix)
-	data, err := os.ReadFile(path)
-	if err == nil && len(data) == 0 {
-		return nil
-	}
-	return decodeJSON(path, data, err, v)
+	return s.readJSON(s.Path(SandboxesDir, id+sandboxCleanupSuffix), v)
 }
 
 // DeleteSandboxCleanup removes the marker after runtime Delete succeeds.
@@ -590,6 +584,17 @@ func (s *Store) PublishSnapshot(ctx context.Context, id string) error {
 		return err
 	}
 	return replaceSnapshotFile(ctx, filepath.Join(dir, stagedSnapshot), filepath.Join(dir, snapshotRecord))
+}
+
+// DiscardUnpublishedSnapshot removes a snapshot that never installed a ready
+// record. There is no record removal to flush before deleting content, which
+// lets cleanup proceed even after a failed flush of the snapshot directory.
+func (s *Store) DiscardUnpublishedSnapshot(id string) error {
+	dir, err := s.SnapshotDir(id)
+	if err != nil {
+		return err
+	}
+	return removeAll(dir)
 }
 
 // DeleteSnapshot deletes a snapshot with its content. It removes the

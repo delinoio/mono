@@ -35,12 +35,7 @@ import {
   QueryBoundary,
   useLeaveOnOrganizationLoss,
 } from "../components/ui.tsx";
-import {
-  isLegacyOrganizationCredential,
-  profileSummary,
-  VENDORS,
-  vendorName,
-} from "../format.ts";
+import { profileSummary, VENDORS, vendorName } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { Link, orgPath, RouteId, sessionPath, useRouter } from "../router.tsx";
 import { shouldAutoFocus } from "../viewport.ts";
@@ -118,11 +113,7 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     vendor,
     userId,
   );
-  const legacyOrganization =
-    organization !== undefined && isLegacyOrganizationCredential(organization);
-  const hasCredential =
-    personal !== undefined ||
-    (organization !== undefined && !legacyOrganization);
+  const hasCredential = personal !== undefined || organization !== undefined;
   const modelOptions = (options.data?.configOptions ?? []).filter(
     (o) => o.category === ConfigOptionCategory.MODEL,
   );
@@ -350,11 +341,9 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                     hasCredential ? null : (
                       <div className="notice notice-warning" role="alert">
                         <p>
-                          {legacyOrganization
-                            ? t("credentials.addPersonalCodex")
-                            : t("newSession.noCredential", {
-                                vendor: vendorName(vendor, t),
-                              })}
+                          {t("newSession.noCredential", {
+                            vendor: vendorName(vendor, t),
+                          })}
                         </p>
                         <Link
                           to={orgPath(RouteId.SettingsUser, organizationId)}

@@ -109,7 +109,7 @@ func TestUsageErrors(t *testing.T) {
 	f := newFixture(t)
 	for _, args := range [][]string{
 		{}, {"nope"}, {"org"}, {"org", "nope"}, {"--output", "yaml", "org", "list"},
-		{"org", "create"}, {"org", "create", "a", "b"}, {"profile", "create", "--vcpu", "99999999999", "--name", "x"},
+		{"org", "use"}, {"org", "use", "a", "b"}, {"profile", "create", "--vcpu", "99999999999", "--name", "x"},
 		{"profile", "create", "--name", "x", "--kind", "bad", "--os", "linux"}, {"session", "exec", "id"},
 		{"session", "create", "linux", "--wait", "soon"}, {"mcp", "--pass-env", "BAD-NAME"},
 	} {
@@ -127,7 +127,7 @@ func TestUsageErrors(t *testing.T) {
 		t.Errorf("subcommand help: %s", r.stdout)
 	}
 	// A command that needs an organization fails before any request.
-	if r := f.run("", "member", "list"); r.code != ExitUsage || !strings.Contains(r.stderr, "delino sandrun org use") {
+	if r := f.run("", "org-settings", "get"); r.code != ExitUsage || !strings.Contains(r.stderr, "delino sandrun org use") {
 		t.Errorf("no organization: %d %s", r.code, r.stderr)
 	}
 }
@@ -345,11 +345,6 @@ func TestOperandUsageMatchesHelp(t *testing.T) {
 		"github runner-groups":               "<installation-id>",
 		"github set-runner-group":            "<installation-id> <github-runner-group-id>",
 		"github unlink":                      "<installation-id>",
-		"member remove":                      "<user-id>",
-		"member revoke-invite":               "<invitation-id>",
-		"member set-role":                    "<user-id>",
-		"org create":                         "<name>",
-		"org delete":                         "<organization-id>",
 		"org use":                            "<organization-id>",
 		"org-settings set-dev-session-limit": "<limit>",
 		"profile delete":                     "<profile-id>",
@@ -478,35 +473,6 @@ func TestCredentialPrecedenceAndErrors(t *testing.T) {
 	}
 }
 
-func TestCredentialInput(t *testing.T) {
-	f := newFixture(t)
-	r := f.ok("ownsand-key-from-stdin\n", "--org", f.org, "ownsand", "link", "--ownsand-org", "os-org")
-	if _, key := f.srv.OwnSandLink(f.org); key != "ownsand-key-from-stdin" {
-		t.Fatalf("stdin key = %q", key)
-	}
-	if strings.Contains(r.stdout+r.stderr, "ownsand-key-from-stdin") {
-		t.Fatal("the credential from stdin was printed")
-	}
-	file := filepath.Join(t.TempDir(), "key")
-	if err := os.WriteFile(file, []byte("ownsand-key-from-file\r\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	r = f.ok("", "--org", f.org, "ownsand", "link", "--ownsand-org", "os-org", "--api-key-file", file)
-	if _, key := f.srv.OwnSandLink(f.org); key != "ownsand-key-from-file" {
-		t.Fatalf("file key = %q", key)
-	}
-	if strings.Contains(r.stdout+r.stderr, "ownsand-key-from-file") {
-		t.Fatal("the credential was printed")
-	}
-	if r := f.run("", "--org", f.org, "ownsand", "link", "--ownsand-org", "os-org"); r.code != ExitUsage {
-		t.Fatalf("empty stdin = %d", r.code)
-	}
-	// There is no flag that takes a credential value.
-	if r := f.run("", "--org", f.org, "ownsand", "link", "--ownsand-org", "os-org", "--api-key", "k"); r.code != ExitUsage {
-		t.Fatalf("--api-key accepted: %d", r.code)
-	}
-}
-
 func TestOutputFormats(t *testing.T) {
 	f := newFixture(t)
 	r := f.ok("", "org", "list")
@@ -607,7 +573,9 @@ func TestEmptyJSONLists(t *testing.T) {
 		t.Errorf("empty API key list: stdout = %q, stderr = %q", r.stdout, r.stderr)
 	}
 
-	f.ok("", "org", "delete", f.org)
+	empty := sandruntest.New()
+	t.Cleanup(empty.Close)
+	f.env[EnvAPIURL] = empty.URL
 	r = f.ok("", "--output", "json", "org", "list")
 	if r.stdout != "{\"organizations\":[]}\n" || r.stderr != "" {
 		t.Errorf("empty organization list: stdout = %q, stderr = %q", r.stdout, r.stderr)
@@ -711,6 +679,23 @@ func TestCommandSetupSendsNoRequest(t *testing.T) {
 	f.env[signin.EnvConfigDir] = t.TempDir()
 	if r := f.run("", "org", "list"); r.code != ExitError || r.stderr != "error: not signed in: run 'delino login' or set SANDRUN_API_KEY\n" {
 		t.Fatalf("no sign-in: %+v", r)
+	}
+	tr.assertNoRequests(t)
+}
+
+func TestAccountsCommandsAreAbsent(t *testing.T) {
+	f := newFixture(t)
+	tr := &countingTransport{}
+	f.httpClient = &http.Client{Transport: tr}
+	f.env[EnvOrganization] = f.org
+	for _, args := range [][]string{
+		{"org", "create", "example"}, {"org", "delete", f.org},
+		{"member", "list"}, {"member", "leave"}, {"member", "invite"},
+		{"ownsand", "link", "--ownsand-org", f.org}, {"ownsand", "unlink"},
+	} {
+		if got := f.run("", args...); got.code != ExitUsage || !strings.Contains(got.stderr, "unknown command") {
+			t.Errorf("%v: %+v", args, got)
+		}
 	}
 	tr.assertNoRequests(t)
 }

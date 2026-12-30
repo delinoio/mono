@@ -130,11 +130,11 @@ export function orgPath(id: OrgRouteId, organizationId: string): string {
   return routePath({ id, organizationId });
 }
 
-export type Mount = { slug: string; organizationId: string };
+export type Mount = { organizationPath: string; organizationId: string };
 
 export function mountedPath(path: string, mount?: Mount) {
   if (!mount) return path;
-  const prefix = `/${mount.slug}/sandrun`;
+  const prefix = `${mount.organizationPath}/sandrun`;
   const original = `/orgs/${mount.organizationId}`;
   if (
     path === original ||
@@ -143,13 +143,13 @@ export function mountedPath(path: string, mount?: Mount) {
   )
     return prefix + path.slice(original.length);
   if (path === prefix || path.startsWith(prefix + "/")) return path;
-  return `/${mount.slug}/`;
+  return `${mount.organizationPath}/`;
 }
 
 export function mountedRoute(path: string, mount?: Mount): Route {
   if (!mount) return parseRoute(path);
   if (path === "/github/setup") return { id: RouteId.GitHubSetup };
-  const prefix = `/${mount.slug}/sandrun`;
+  const prefix = `${mount.organizationPath}/sandrun`;
   if (path === prefix || path === prefix + "/")
     return { id: RouteId.Overview, organizationId: mount.organizationId };
   if (!path.startsWith(prefix + "/")) return { id: RouteId.NotFound };
@@ -214,7 +214,7 @@ export function RouterProvider({
         window.location.replace(url.href);
         return;
       }
-      if (mount && url.pathname === `/${mount.slug}/`) {
+      if (mount && url.pathname === `${mount.organizationPath}/`) {
         window.location.assign(url.href);
         return;
       }

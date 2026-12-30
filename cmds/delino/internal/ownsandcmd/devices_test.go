@@ -20,35 +20,29 @@ func TestDeviceEffectiveVCPULimitOutput(t *testing.T) {
 			t.Fatalf("device get: %+v", res)
 		}
 		lines := strings.Split(res.stdout, "\n")
-		for _, want := range []string{"effective_vcpu_limit: 6", "effective_vcpu_limit_count: 6"} {
-			if !slices.Contains(lines, want) {
-				t.Errorf("stdout misses %q:\n%s", want, res.stdout)
-			}
+		if !slices.Contains(lines, "effective_vcpu_limit_count: 6") || strings.Contains(res.stdout, "effective_vcpu_limit:") {
+			t.Errorf("unexpected effective limit in stdout:\n%s", res.stdout)
 		}
 	})
 
 	for _, tc := range []struct {
 		name      string
 		args      []string
-		wantLimit string
 		wantCount string
 	}{
 		{
 			name:      "get JSON",
 			args:      []string{"device", "get", r.f.dev},
-			wantLimit: "6",
 			wantCount: `"6"`,
 		},
 		{
 			name:      "set limits JSON",
 			args:      []string{"device", "set-limits", r.f.dev, "--vcpu", "4", "--memory", "1", "--disk", "1", "--vcpu-overcommit", "150"},
-			wantLimit: "6",
 			wantCount: `"6"`,
 		},
 		{
 			name:      "set limits above int32 JSON",
 			args:      []string{"device", "set-limits", r.f.dev, "--vcpu", "536870912", "--memory", "1", "--disk", "1", "--vcpu-overcommit", "400"},
-			wantLimit: "2147483647",
 			wantCount: `"2147483648"`,
 		},
 	} {
@@ -64,8 +58,8 @@ func TestDeviceEffectiveVCPULimitOutput(t *testing.T) {
 			if err := json.Unmarshal([]byte(res.stdout), &device); err != nil {
 				t.Fatalf("decode device JSON: %v", err)
 			}
-			if got := string(device.Limit); got != tc.wantLimit {
-				t.Errorf("effective_vcpu_limit = %q, want %q", got, tc.wantLimit)
+			if device.Limit != nil {
+				t.Errorf("unexpected obsolete effective_vcpu_limit = %s", device.Limit)
 			}
 			if got := string(device.Count); got != tc.wantCount {
 				t.Errorf("effective_vcpu_limit_count = %q, want %q", got, tc.wantCount)
@@ -85,12 +79,12 @@ func TestDeviceRowsEffectiveVCPULimit(t *testing.T) {
 	}{
 		{
 			name:   "exact value above the int32 range",
-			device: &ownsandv1.Device{Limits: limits(536870912, 400), EffectiveVcpuLimit: 2147483647, EffectiveVcpuLimitCount: 2147483648},
+			device: &ownsandv1.Device{Limits: limits(536870912, 400), EffectiveVcpuLimitCount: 2147483648},
 			want:   "0/2147483648 vCPU",
 		},
 		{
 			name:   "in-range value",
-			device: &ownsandv1.Device{Limits: limits(5, 150), EffectiveVcpuLimit: 7, EffectiveVcpuLimitCount: 7},
+			device: &ownsandv1.Device{Limits: limits(5, 150), EffectiveVcpuLimitCount: 7},
 			want:   "0/7 vCPU",
 		},
 		{
@@ -120,30 +114,22 @@ func TestDeviceRowsAllocatedVCPU(t *testing.T) {
 	}{
 		{
 			name:  "exact total above the int32 range",
-			alloc: &ownsandv1.DeviceAllocation{VcpuCount: 2147483647, VcpuTotalCount: total(4294967294)},
+			alloc: &ownsandv1.DeviceAllocation{VcpuTotalCount: total(4294967294)},
 			want:  "4294967294/0 vCPU",
 		},
 		{
 			name:  "in-range total",
-			alloc: &ownsandv1.DeviceAllocation{VcpuCount: 3, VcpuTotalCount: total(3)},
+			alloc: &ownsandv1.DeviceAllocation{VcpuTotalCount: total(3)},
 			want:  "3/0 vCPU",
 		},
-		// The legacy count is non-zero so that treating a present zero total as
-		// absent falls back to it and fails this case.
 		{
 			name:  "present zero total",
-			alloc: &ownsandv1.DeviceAllocation{VcpuCount: 7, VcpuTotalCount: total(0)},
+			alloc: &ownsandv1.DeviceAllocation{VcpuTotalCount: total(0)},
 			want:  "0/0 vCPU",
 		},
 		{
-			name:  "older server without the total",
-			alloc: &ownsandv1.DeviceAllocation{VcpuCount: 7},
-			want:  "7/0 vCPU",
-		},
-		{
-			name:  "older server with a capped count",
-			alloc: &ownsandv1.DeviceAllocation{VcpuCount: 2147483647},
-			want:  "2147483647/0 vCPU",
+			name: "no allocation",
+			want: "0/0 vCPU",
 		},
 	} {
 		rows := deviceRows([]*ownsandv1.Device{{Allocation: tc.alloc}})

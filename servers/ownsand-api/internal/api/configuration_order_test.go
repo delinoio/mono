@@ -104,8 +104,8 @@ func TestConfigurationSendsKeepTheNewestLimitsLast(t *testing.T) {
 
 	// The first send holds limits of 4 vCPUs. Commit new limits, which writes
 	// the configuration event that the event processor sends.
-	if _, err := org.OwnerClient.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID,
-		Limits: &ownsandv1.DeviceLimits{VcpuCount: 6, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 200}})); err != nil {
+	if _, err := org.OwnerClient.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID,
+		Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(6), MemoryMib: i64(8192), DiskGib: i64(100), VcpuOvercommitPercent: i32(200)}})); err != nil {
 		t.Fatal(err)
 	}
 	updateID := latestDeliveryID("limits update")

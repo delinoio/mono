@@ -24,8 +24,6 @@ export function browserTransport() {
     chatActionFixture: () => mockSetting("sandcrew.mock-chat-action"),
     sessionRefreshFixture: () => mockSetting("sandcrew.mock-session-refresh"),
     responseDelayMs: mockResponseDelayMs(),
-    legacyOrganizationCodexCredential:
-      mockSetting("sandcrew.mock-legacy-organization-codex") === "true",
     singleRowListPages:
       mockSetting("sandcrew.mock-single-row-list-pages") === "true",
     vapidPublicKey: () => mockSetting("sandcrew.mock-vapid-public-key"),

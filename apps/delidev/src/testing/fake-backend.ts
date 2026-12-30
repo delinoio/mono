@@ -38,7 +38,6 @@ export class FakeBackend implements Backend {
         os: "linux",
       }),
       sand_status: () => ({ configured: true, session: null }),
-      sand_console: () => null,
       sand_open_external: () => null,
       sand_sign_out: () => null,
       byoa_dirs_read: () => [],

@@ -164,10 +164,7 @@ func TestDeleteUntrackedKeepsSymbolicLinkAsSocketDirectory(t *testing.T) {
 	mustNotExist(t, dir)
 }
 
-// TestDeleteUntrackedRemovesLegacySocketDirectory checks the directories of
-// an earlier agent version, which have no owner marker: the helper socket and
-// the then empty directory go, and nothing else.
-func TestDeleteUntrackedRemovesLegacySocketDirectory(t *testing.T) {
+func TestDeleteUntrackedKeepsUnmarkedSocketDirectory(t *testing.T) {
 	t.Run("only the helper socket", func(t *testing.T) {
 		vmsDir := t.TempDir()
 		dir := writeSandboxFiles(t, vmsDir, ownerTestID)
@@ -178,7 +175,7 @@ func TestDeleteUntrackedRemovesLegacySocketDirectory(t *testing.T) {
 		if err := rt.Delete(context.Background(), ownerTestID); err != nil {
 			t.Fatal(err)
 		}
-		mustNotExist(t, socketDir)
+		mustExist(t, filepath.Join(socketDir, guestSocketName))
 		mustNotExist(t, dir)
 	})
 	t.Run("empty", func(t *testing.T) {
@@ -190,34 +187,7 @@ func TestDeleteUntrackedRemovesLegacySocketDirectory(t *testing.T) {
 		if err := rt.Delete(context.Background(), ownerTestID); err != nil {
 			t.Fatal(err)
 		}
-		mustNotExist(t, socketDir)
-		mustNotExist(t, dir)
-	})
-	t.Run("removal failure keeps the record", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("socket directory removal must run without root privileges")
-		}
-		vmsDir := t.TempDir()
-		dir := writeSandboxFiles(t, vmsDir, ownerTestID)
-		socketDir := newOsbDir(t)
-		writeFile(t, filepath.Join(socketDir, guestSocketName), "")
-		writeRawSocketRecord(t, dir, socketDir)
-		if err := os.Chmod(socketDir, 0o500); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(socketDir, 0o700) })
-		rt := newRuntimeWithVMsDir(t, vmsDir)
-		if err := rt.Delete(context.Background(), ownerTestID); !errors.Is(err, os.ErrPermission) {
-			t.Fatalf("Delete = %v; want a permission error", err)
-		}
-		mustExist(t, filepath.Join(dir, socketDirFile))
-		if err := os.Chmod(socketDir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := rt.Delete(context.Background(), ownerTestID); err != nil {
-			t.Fatalf("Delete after restoring access: %v", err)
-		}
-		mustNotExist(t, socketDir)
+		mustExist(t, socketDir)
 		mustNotExist(t, dir)
 	})
 }
@@ -258,7 +228,7 @@ func TestDeleteUntrackedRetainsRecordWhenOwnerMarkerIsUnreadable(t *testing.T) {
 // TestDeleteUntrackedKeepsOwnerMarkerWhenRemovalFailsPartway checks that a
 // failed recursive removal keeps the owner marker, so a retry still sees an
 // owned directory and removes all of it instead of treating the leftover as a
-// legacy directory that holds foreign entries.
+// directory without an owner marker that holds foreign entries.
 func TestDeleteUntrackedKeepsOwnerMarkerWhenRemovalFailsPartway(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("removal must fail without root privileges")

@@ -284,7 +284,7 @@ describe("binary detail replies", () => {
         },
         { key, method },
       );
-      await app.open(`/acme/ownsand/${segment}/${id}`);
+      await app.open(`/orgs/acme/ownsand/${segment}/${id}`);
 
       await expect(
         screen.getByText("Something went wrong. Try again."),
@@ -329,7 +329,7 @@ describe("binary detail replies", () => {
       await app.screenshot(`${method}-recovered`);
 
       await app.open(
-        `/acme/ownsand/${segment}/0193a000-0000-7000-8000-0000000000ff`,
+        `/orgs/acme/ownsand/${segment}/0193a000-0000-7000-8000-0000000000ff`,
       );
       await expect(
         screen.getByText(
@@ -450,7 +450,7 @@ describe("sandboxes", () => {
     app,
     screen,
   }) => {
-    await app.open("/acme/ownsand/sandboxes");
+    await app.open("/orgs/acme/ownsand/sandboxes");
 
     await expect(
       screen.getByRole("heading", "Sandboxes", { level: 1 }),
@@ -479,7 +479,7 @@ describe("sandboxes", () => {
       const loadedAt = Date.now();
       Date.now = () => loadedAt;
     });
-    await app.open("/acme/ownsand/devices");
+    await app.open("/orgs/acme/ownsand/devices");
 
     const checkAllocation = async (
       vcpu: number,
@@ -539,7 +539,7 @@ describe("sandboxes", () => {
 
     await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
     await screen.getByRole("link", "Devices", { exact: true }).tap();
-    await expect(browser).toHaveURL("/acme/ownsand/devices");
+    await expect(browser).toHaveURL("/orgs/acme/ownsand/devices");
     await checkAllocation(10, 20, 80, "after-delete");
   });
 
@@ -553,7 +553,7 @@ describe("sandboxes", () => {
       sessionStorage.setItem("ownsand-e2e-unbounded-devices", "true");
       return true;
     });
-    await app.open("/acme/ownsand/sandboxes");
+    await app.open("/orgs/acme/ownsand/sandboxes");
     await screen.getByRole("button", "Create sandbox").tap();
     await trackResourceMutation(browser, "CreateSandbox");
 
@@ -588,7 +588,7 @@ describe("sandboxes", () => {
         screen,
         browser,
       }) => {
-        await app.open("/acme/ownsand/sandboxes");
+        await app.open("/orgs/acme/ownsand/sandboxes");
         await screen.getByRole("button", "Create sandbox").tap();
 
         const dialog = screen.getByRole("dialog", "Create a sandbox");
@@ -661,7 +661,7 @@ describe("sandboxes", () => {
       screen,
       browser,
     }) => {
-      await app.open("/acme/ownsand/sandboxes");
+      await app.open("/orgs/acme/ownsand/sandboxes");
       await screen.getByRole("button", "Create sandbox").tap();
 
       const dialog = screen.getByRole("dialog", "Create a sandbox");
@@ -706,7 +706,7 @@ describe("sandboxes", () => {
 
   test("pauses and resumes a sandbox", async ({ app, screen }) => {
     await app.open(
-      "/acme/ownsand/sandboxes/0193a000-0000-7000-8000-0000000000a1",
+      "/orgs/acme/ownsand/sandboxes/0193a000-0000-7000-8000-0000000000a1",
     );
 
     await screen.getByRole("button", "Pause").tap();
@@ -721,7 +721,7 @@ describe("devices", () => {
     app,
     screen,
   }) => {
-    await app.open(`/acme/ownsand/devices/${BUILD_BOX}`);
+    await app.open(`/orgs/acme/ownsand/devices/${BUILD_BOX}`);
 
     const invalidMemory = "-1";
     await screen.getByRole("textbox", "Memory limit (MiB)").fill(invalidMemory);
@@ -759,7 +759,7 @@ describe("devices", () => {
     app,
     screen,
   }) => {
-    await app.open(`/acme/ownsand/devices/${BUILD_BOX}`);
+    await app.open(`/orgs/acme/ownsand/devices/${BUILD_BOX}`);
 
     await expect(
       screen.getByRole("status", "Effective vCPU limit"),
@@ -772,7 +772,7 @@ describe("devices", () => {
     screen,
     browser,
   }) => {
-    await app.open(`/acme/ownsand/devices/${BUILD_BOX}`);
+    await app.open(`/orgs/acme/ownsand/devices/${BUILD_BOX}`);
 
     const englishVcpu = screen.getByLabel("vCPU limit");
     await englishVcpu.fill("1001");
@@ -811,7 +811,7 @@ describe("devices", () => {
     screen,
     browser,
   }) => {
-    await app.open(`/acme/ownsand/devices/${BUILD_BOX}`);
+    await app.open(`/orgs/acme/ownsand/devices/${BUILD_BOX}`);
 
     const input = screen.getByLabel("vCPU limit");
     const notifications = screen.getByRole("region", "Notifications");
@@ -849,7 +849,7 @@ describe("devices", () => {
       screen,
       browser,
     }) => {
-      await app.open(`/acme/ownsand/devices/${BUILD_BOX}`);
+      await app.open(`/orgs/acme/ownsand/devices/${BUILD_BOX}`);
 
       const input = screen.getByLabel("vCPU limit");
       const save = screen.getByRole("button", "Save limits");
@@ -897,7 +897,7 @@ describe("devices", () => {
     app,
     screen,
   }) => {
-    await app.open(`/acme/ownsand/devices/${BUILD_BOX}`);
+    await app.open(`/orgs/acme/ownsand/devices/${BUILD_BOX}`);
 
     const disk = screen.getByLabel("Disk limit (GiB)");
     await expect(disk).toHaveValue("500");
@@ -920,7 +920,7 @@ describe("devices", () => {
     screen,
     browser,
   }) => {
-    await app.open("/acme/ownsand/devices");
+    await app.open("/orgs/acme/ownsand/devices");
     await expect(screen.getByText("build-box-1").first()).toBeVisible();
     await expect(screen.getByText("studio-mac").first()).toBeVisible();
     const studioDisk = screen.getByRole("cell", "20 of 200 GiB", {
@@ -928,7 +928,7 @@ describe("devices", () => {
     });
     await expect(studioDisk).toBeVisible();
 
-    await app.open(`/acme/ownsand/devices/${BUILD_BOX}`);
+    await app.open(`/orgs/acme/ownsand/devices/${BUILD_BOX}`);
     await screen.getByRole("button", "Remove device").tap();
     const dialog = screen.getByRole(
       "alertdialog",
@@ -943,7 +943,7 @@ describe("devices", () => {
 
     try {
       await dialog.getByRole("button", "Remove device").tap();
-      await expect(browser).toHaveURL("/acme/ownsand/devices");
+      await expect(browser).toHaveURL("/orgs/acme/ownsand/devices");
       // The mock API omits a removed device from a list request that sets no
       // state, like the real API.
       const deviceList = screen.getByRole("region", "Device list");
@@ -992,7 +992,7 @@ describe("devices", () => {
     screen,
     browser,
   }) => {
-    await app.open("/acme/ownsand/enrollment-tokens");
+    await app.open("/orgs/acme/ownsand/enrollment-tokens");
     await screen.getByRole("button", "Create token").tap();
     await screen.getByRole("dialog").getByRole("button", "Create token").tap();
     const result = screen.getByRole("dialog", "Your new enrollment token");
@@ -1097,7 +1097,7 @@ describe("billing", () => {
   test("shows the suspension banner to a member", async ({ app, screen }) => {
     await app.open("/");
     // The mock API seeds Northwind as suspended.
-    await app.open("/northwind/ownsand/sandboxes");
+    await app.open("/orgs/northwind/ownsand/sandboxes");
 
     const banner = screen.getByRole("region", "This organization is suspended");
     await expect(banner).toBeVisible();
@@ -1152,7 +1152,7 @@ describe("billing", () => {
       await browser.addInitScript((ms) => {
         Date.now = () => ms;
       }, now);
-      await app.open("/acme/ownsand/settings?tab=billing");
+      await app.open("/orgs/acme/ownsand/settings?tab=billing");
 
       const section = screen.getByRole("region", "Billing");
       await expect(section).toContainText("Acme Robotics billing");
@@ -1186,7 +1186,7 @@ describe("billing", () => {
       );
       return null;
     });
-    await app.open("/acme/ownsand/settings?tab=billing");
+    await app.open("/orgs/acme/ownsand/settings?tab=billing");
     const dialog = await openBillingLinkDialog(screen, browser);
     await expect(dialog.getByRole("radio").first()).toBeVisible();
     await app.screenshot("linkable-billing-accounts-first-page");
@@ -1212,7 +1212,7 @@ describe("billing", () => {
       screen,
       browser,
     }) => {
-      await app.open("/acme/ownsand/settings?tab=billing");
+      await app.open("/orgs/acme/ownsand/settings?tab=billing");
       const dialog = await openBillingLinkDialog(screen, browser);
       const link = dialog.getByRole("button", "Link");
       const acme = dialog.getByRole("radio", "Acme Robotics billing · Owner");
@@ -1281,7 +1281,7 @@ describe("billing", () => {
     screen,
     browser,
   }) => {
-    await app.open("/acme/ownsand/settings?tab=billing");
+    await app.open("/orgs/acme/ownsand/settings?tab=billing");
     const dialog = await openBillingLinkDialog(screen, browser);
     const acme = dialog.getByRole("radio", "Acme Robotics billing · Owner");
     await acme.tap();
@@ -1314,7 +1314,7 @@ describe("agent version policy", () => {
       sessionStorage.setItem("ownsand-e2e-agent-policy", "true");
       return null;
     });
-    await app.open("/acme/ownsand/settings");
+    await app.open("/orgs/acme/ownsand/settings");
 
     const version = screen.getByRole("textbox", "Pinned version");
     const save = screen.getByRole("button", "Save policy");
@@ -1377,7 +1377,7 @@ describe("agent version policy validation", () => {
     app,
     screen,
   }) => {
-    await app.open("/acme/ownsand/settings");
+    await app.open("/orgs/acme/ownsand/settings");
 
     await screen.getByRole("radio", "Pin a version").tap();
     const version = screen.getByRole("textbox", "Pinned version");
@@ -2506,7 +2506,7 @@ describe("template creation", () => {
     screen,
     browser,
   }) => {
-    await app.open("/acme/ownsand/snapshots?tab=templates");
+    await app.open("/orgs/acme/ownsand/snapshots?tab=templates");
 
     const rows = browser.locator('ul[aria-label="Templates"] li');
     const original = rows.filter({ hasText: "node-24-toolchain" });
@@ -2773,7 +2773,7 @@ describe("design", () => {
     "keeps one primary action on the sandbox list",
     { tags: ["agent"] },
     async ({ app, screen, agent }) => {
-      await app.open("/acme/ownsand/sandboxes");
+      await app.open("/orgs/acme/ownsand/sandboxes");
       await expect(
         screen.getByRole("heading", "Sandboxes", { level: 1 }),
       ).toBeVisible();

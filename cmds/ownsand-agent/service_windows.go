@@ -21,24 +21,19 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/service"
 )
 
-// runService runs under the Windows service control manager when started
-// as a service, and interactively otherwise.
+// The launcher starts the payload as an interactive child. A service
+// registered directly with run has no recovery launcher for self-updates.
 func runService(cfg config.Config) int {
 	isService, err := svc.IsWindowsService()
-	if err != nil || !isService {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ownsand-agent: detect Windows service:", err)
+		return exitError
+	}
+	if !isService {
 		return runInteractive(cfg)
 	}
-	return runUnderServiceManager(cfg, nil, svc.Run, writeStartupEvent, runUnmigratedService)
-}
-
-type unmigratedServiceInstaller struct{}
-
-func (unmigratedServiceInstaller) Install(string) error {
-	return errors.New("stop the service and run ownsand-agent service migrate before installing updates")
-}
-
-func runUnmigratedService(ctx context.Context, cfg config.Config, _ *os.File) (int, bool) {
-	return runAgentWithInstaller(ctx, cfg, unmigratedServiceInstaller{})
+	const message = "the Windows service requires the recovery launcher"
+	return runUnderServiceManager(cfg, &usageError{cause: errors.New(message), diagnostic: message}, svc.Run, writeStartupEvent, nil)
 }
 
 // runConfigError ends `run` when its configuration or command line does not

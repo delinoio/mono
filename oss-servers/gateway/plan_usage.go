@@ -117,20 +117,11 @@ func (c credential) allowance(kind plans.Kind) float64 {
 	return 0
 }
 
-// since returns when the present owner added the account. An account from before
-// that record has only the time of its confirmation.
-func (c credential) since() time.Time {
-	if c.Registered.IsZero() && c.Attestation != nil {
-		return c.Attestation.At
-	}
-	return c.Registered
-}
-
 // spent totals the use of an owned account at list prices since a time. It
 // counts the requests without a list price separately. oldest is the first
 // request of the total.
 func (s *state) spent(ws string, c credential, from, now time.Time) (micros int64, unpriced int, oldest time.Time) {
-	from = laterOf(from, c.since())
+	from = laterOf(from, c.Registered)
 	for _, r := range s.Usage.Records[ws] {
 		if r.ProviderKey != c.Name || r.Mock || r.At.Before(from) || r.At.After(now) {
 			continue

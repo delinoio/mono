@@ -174,11 +174,10 @@ func (m *Manager) ImportDir(id string) (string, error) {
 }
 
 // AddImportedSnapshot records an imported snapshot as ready after its
-// content was verified and extracted into ImportDir(id)/content. The removal
-// check, staging and publication run under mu. The final context check runs
-// before promotion, so startup ignores abandoned staging even if the caller
-// cannot remove the directory. Once promoted, the record is also installed
-// in memory.
+// content was verified, flushed and extracted into ImportDir(id)/content.
+// It flushes the directories before it locks mu for the removal check, staging and
+// publication. Startup ignores abandoned staging even if the caller cannot
+// remove the directory. Once promoted, the record is also installed in memory.
 func (m *Manager) AddImportedSnapshot(ctx context.Context, entry *ownsandv1.SnapshotStateEntry) (*ownsandv1.SnapshotStateEntry, error) {
 	dir, err := m.st.SnapshotDir(entry.GetSnapshotId())
 	if err != nil {
@@ -197,6 +196,7 @@ func (m *Manager) AddImportedSnapshot(ctx context.Context, entry *ownsandv1.Snap
 		SizeBytes:          entry.GetSizeBytes(),
 		MacOSHardwareModel: entry.GetMacosHardwareModel(),
 	}}
+	flushErr := m.syncSnapshotContent(ctx, snap.dir, true)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.removing {
@@ -204,6 +204,9 @@ func (m *Manager) AddImportedSnapshot(ctx context.Context, entry *ownsandv1.Snap
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if flushErr != nil {
+		return nil, fmt.Errorf("sandboxes: flush imported snapshot: %w", flushErr)
 	}
 	if err := m.st.StageSnapshot(snap.rec.SnapshotID, snap.rec); err != nil {
 		return nil, fmt.Errorf("sandboxes: stage imported snapshot: %w", err)

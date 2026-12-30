@@ -456,9 +456,9 @@ func TestControlRetryAgentUpdatePolicy(t *testing.T) {
 
 			// The cursor and healthy channel keep processing later events
 			// while the affected channel's policy lookups still fail.
-			_, err := org.OwnerClient.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
+			_, err := org.OwnerClient.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{
 				OrganizationId: org.ID, DeviceId: healthyDevice.ID,
-				Limits: &ownsandv1.DeviceLimits{VcpuCount: 6, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 100},
+				Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(6), MemoryMib: i64(8192), DiskGib: i64(100), VcpuOvercommitPercent: i32(100)},
 			}))
 			if err != nil {
 				t.Fatal(err)

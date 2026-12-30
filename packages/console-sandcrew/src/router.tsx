@@ -108,21 +108,21 @@ export function sessionPath(organizationId: string, sessionId: string): string {
   return routePath({ id: RouteId.SessionChat, organizationId, sessionId });
 }
 
-export type Mount = { slug: string; organizationId: string };
+export type Mount = { organizationPath: string; organizationId: string };
 
 export function mountedPath(path: string, mount?: Mount) {
   if (!mount) return path;
-  const prefix = `/${mount.slug}/sandcrew`;
+  const prefix = `${mount.organizationPath}/sandcrew`;
   const original = `/orgs/${mount.organizationId}/`;
   if (path.startsWith(original))
     return `${prefix}/${path.slice(original.length)}`;
   if (path.startsWith(`${prefix}/`) || path === prefix) return path;
-  return `/${mount.slug}/`;
+  return `${mount.organizationPath}/`;
 }
 
 export function mountedRoute(path: string, mount?: Mount): Route {
   if (!mount) return parseRoute(path);
-  const prefix = `/${mount.slug}/sandcrew`;
+  const prefix = `${mount.organizationPath}/sandcrew`;
   if (path === prefix || path === `${prefix}/`)
     return { id: RouteId.SessionList, organizationId: mount.organizationId };
   if (!path.startsWith(`${prefix}/`)) return { id: RouteId.NotFound };
@@ -183,7 +183,7 @@ export function RouterProvider({
   const navigate = useCallback(
     (path: string, options: { replace?: boolean; scroll?: boolean } = {}) => {
       const url = new URL(mountedPath(path, mount), window.location.origin);
-      if (mount && url.pathname === `/${mount.slug}/`) {
+      if (mount && url.pathname === `${mount.organizationPath}/`) {
         window.location.replace(url.pathname);
         return;
       }
@@ -252,20 +252,13 @@ export function RouterProvider({
       // this tab navigates only then. This way a tab that navigated can never
       // look like a tab that closed, so the worker never opens a second
       // destination when the confirmation is late.
-      // A worker of an earlier release, which can still control this page
-      // while an update waits, sends `commit` without a protocol and expects
-      // the navigation and `committed` right away. Only a commit that declares
-      // the protocol starts the claim.
       port.onmessage = (commitEvent) => {
         const commit = commitEvent.data as {
           commit?: unknown;
           protocol?: unknown;
         } | null;
-        if (commit?.commit !== true) return;
-        if (commit.protocol !== OPEN_CHAT_PROTOCOL) {
+        if (commit?.commit !== true || commit.protocol !== OPEN_CHAT_PROTOCOL) {
           port.onmessage = null;
-          if (!showsPath()) navigate(path);
-          port.postMessage({ committed: true });
           port.close();
           return;
         }

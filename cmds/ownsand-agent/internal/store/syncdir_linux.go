@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 )
 
 // syncDir lets tests record or fail directory flushes.
@@ -94,9 +93,9 @@ func syncDirectory(path string) error {
 	if err != nil {
 		return err
 	}
-	serr := d.Sync()
+	serr := directorySyncError(d.Sync())
 	cerr := d.Close()
-	if serr != nil && !errors.Is(serr, syscall.EINVAL) && !errors.Is(serr, syscall.ENOTSUP) {
+	if serr != nil {
 		return serr
 	}
 	return cerr

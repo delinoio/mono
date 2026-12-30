@@ -323,7 +323,7 @@ export function ConfigurationPage({
                             {t("config.v", { ver })}
                           </td>
                           <td className="tabular">
-                            {formatDateTime(rev.At ?? rev.AppliedAt)}
+                            {formatDateTime(rev.AppliedAt)}
                           </td>
                           <td className="cell-mono">
                             {String(rev.Actor ?? "—")}

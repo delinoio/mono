@@ -258,6 +258,7 @@
   "providers.searching": "Recherche…",
   "providers.findPresets": "Rechercher des préréglages",
   "providers.manualConfigurationRequired": "Configuration manuelle requise",
+  "providers.hostedLoopbackUnavailable": "Cet endpoint local n’est pas disponible dans Gateway Cloud. Utilisez un endpoint HTTPS public pris en charge.",
   "providers.usePreset": "Utiliser le préréglage",
   "providers.setUpManually": "Configurer manuellement",
   "providers.noMatchingProviderPresetsFound": "Aucun préréglage de fournisseur correspondant.",

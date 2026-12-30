@@ -98,7 +98,6 @@ func TestUsageErrors(t *testing.T) {
 		{"sandbox", "create", "--image", "linux", "--idle-ttl", "1h", "--max-ttl", "0s", "--vcpu", "1", "--memory", "1", "--disk", "1"},                    // zero max
 		{"sandbox", "exec", "not-an-id", "--", "ls"},
 		{"sandbox", "exec", r.f.sb},
-		{"member", "accept", "osi_secret_as_argument"},
 		{"device", "set-limits", r.f.dev, "--vcpu", "1"},
 		{"--output", "yaml", "org", "list"},
 		{"--output=", "org", "list"},
@@ -113,7 +112,7 @@ func TestUsageErrors(t *testing.T) {
 		}
 	}
 	for _, c := range r.f.callNames() {
-		if c == "CreateSandbox" || c == "AcceptInvitation" || c == "ReplaceDeviceLimits" {
+		if c == "CreateSandbox" || c == "ReplaceDeviceLimits" {
 			t.Fatalf("%s sent for an invalid command", c)
 		}
 	}
@@ -375,7 +374,7 @@ func TestImplicitHelpValidatesLaterArguments(t *testing.T) {
 		{[]string{"--help", "org", "list", "--output", "yaml", "--output", "text"}, `unknown output format "yaml"`},
 		{[]string{"--help", "sandbox", "exec", "--output=yaml", "--output=text", "id", "ls"}, `unknown output format "yaml"`},
 		// The value of a subcommand flag is not the first unsupported format.
-		{[]string{"--help", "org", "create", "--name", "--output=xml", "--output=yaml"}, `unknown output format "yaml"`},
+		{[]string{"--help", "api-key", "create", "--name", "--output=xml", "--output=yaml"}, `unknown output format "yaml"`},
 		{[]string{"--output=yaml", "--help"}, `unknown output format "yaml"`},
 		{[]string{"--output=yaml", "-h"}, `unknown output format "yaml"`},
 		{[]string{"org", "list", "--output=yaml", "--help"}, `unknown output format "yaml"`},
@@ -425,9 +424,9 @@ func TestImplicitHelpControls(t *testing.T) {
 		{"--help", "--output=json", "--output=text"},
 		{"org", "list", "--help", "--output=text", "--output=json"},
 		// A subcommand flag value that looks like a format flag is not one.
-		{"--help", "org", "create", "--name", "--output=yaml"},
-		{"--help", "org", "create", "--name", "--output=yaml", "--output=text"},
-		{"--help", "org", "create", "--name", "--output", "--output=text"},
+		{"--help", "api-key", "create", "--name", "--output=yaml"},
+		{"--help", "api-key", "create", "--name", "--output=yaml", "--output=text"},
+		{"--help", "api-key", "create", "--name", "--output", "--output=text"},
 		{"org", "list", "--output=json", "-h"},
 		{"org", "list", "--help", "--", "--bogus"},
 		{"sandbox", "exec", "--help", "id", "--", "ls", "--bogus"},
@@ -512,7 +511,6 @@ func TestSubcommandHelpShowsOperands(t *testing.T) {
 		{[]string{"sandbox", "exec", "--help"}, "Usage: delino ownsand sandbox exec [flags] <sandbox-id> [--] <command> [arguments]\n"},
 		{[]string{"file", "read", "--help"}, "Usage: delino ownsand file read [flags] <sandbox-id> <guest-path>\n"},
 		{[]string{"file", "write", "--help"}, "Usage: delino ownsand file write [flags] <sandbox-id> <guest-path>\n"},
-		{[]string{"member", "set-role", "--help"}, "Usage: delino ownsand member set-role [flags] <user-id>\n"},
 		{[]string{"org", "list", "--help"}, "Usage: delino ownsand org list [flags]\n"},
 		{[]string{"sandbox", "create", "--help"}, "Usage: delino ownsand sandbox create [flags]\n"},
 	} {
@@ -626,16 +624,6 @@ func TestExecDiagnosticsEscapeTextAndPreserveJSON(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestSecretFilePathErrorIsEscaped(t *testing.T) {
-	r := newRunner(t)
-	path := filepath.Join(t.TempDir(), "missing\nfile")
-	res := r.run("member", "accept", "--no-color", "--secret-file", path)
-	if res.code != ExitError || strings.Count(res.stderr, "\n") != 1 || !strings.Contains(res.stderr, "missing\\nfile") {
-		t.Fatalf("missing secret file: %+v", res)
-	}
-	assertNoControlBytes(t, res.stderr)
 }
 
 func TestExecJSONEvents(t *testing.T) {
@@ -860,10 +848,6 @@ func TestSecretsPrintedOnceOnStdout(t *testing.T) {
 	if res.code != 0 || res.stdout != "osk_newsecretvalue\n" || !strings.Contains(res.stderr, "osk_new") || strings.Contains(res.stderr, "osk_newsecretvalue") {
 		t.Fatalf("%+v", res)
 	}
-	res = r.run("member", "invite", "--role", "admin")
-	if res.code != 0 || res.stdout != "osi_abcdefsecret\n" {
-		t.Fatalf("%+v", res)
-	}
 	res = r.run("--output", "json", "api-key", "create", "--name", "ci")
 	var v map[string]any
 	if err := json.Unmarshal([]byte(res.stdout), &v); err != nil || v["api_key_secret"] != "osk_newsecretvalue" || v["name"] != "ci" {
@@ -979,95 +963,6 @@ func TestCanceledCommandSendsNoRequest(t *testing.T) {
 	}
 }
 
-func TestMemberAcceptReadsSecretFromStdinOrFile(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		contents string
-		fromFile bool
-	}{
-		{name: "stdin", contents: "osi_from_stdin\n"},
-		{name: "file without newline", contents: " osi_from_stdin ", fromFile: true},
-		{name: "file with newline", contents: " osi_from_stdin \nignored second line\n", fromFile: true},
-		{name: "file at read limit", contents: strings.Repeat(" ", 4096-len("osi_from_stdin")) + "osi_from_stdinignored", fromFile: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newRunner(t)
-			args := []string{"--no-color", "member", "accept"}
-			if tc.fromFile {
-				file := filepath.Join(t.TempDir(), "secret")
-				if err := os.WriteFile(file, []byte(tc.contents), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				args = append(args, "--secret-file", file)
-			} else {
-				r.stdin = tc.contents
-			}
-			if res := r.run(args...); res.code != ExitOK {
-				t.Fatalf("member accept: %+v", res)
-			}
-			if calls := r.f.callNames(); !slices.Equal(calls, []string{"AcceptInvitation"}) {
-				t.Errorf("want one AcceptInvitation request, got %v", calls)
-			}
-		})
-	}
-}
-
-func TestMemberAcceptMissingSecretFile(t *testing.T) {
-	r := newRunner(t)
-	missing := filepath.Join(t.TempDir(), "missing")
-	res := r.run("--no-color", "member", "accept", "--secret-file", missing)
-	if res.code != ExitError || res.stdout != "" || !strings.HasPrefix(res.stderr, "error: open the secret file: ") {
-		t.Errorf("want the secret-file open error, got %+v", res)
-	}
-	if calls := r.f.callNames(); len(calls) != 0 {
-		t.Errorf("API received calls for a missing secret file: %v", calls)
-	}
-}
-
-// countingReader counts the Read calls that reach standard input.
-type countingReader struct {
-	reads int
-}
-
-func (c *countingReader) Read([]byte) (int, error) {
-	c.reads++
-	return 0, io.EOF
-}
-
-func TestMemberAcceptRejectsEmptySecretFile(t *testing.T) {
-	for _, args := range [][]string{
-		{"--no-color", "member", "accept", "--secret-file="},
-		{"--no-color", "member", "accept", "--secret-file", ""},
-	} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			r := newRunner(t)
-			stdin := &countingReader{}
-			var out, errb bytes.Buffer
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			code := Run(ctx, Env{
-				Args:   args,
-				Stdin:  stdin,
-				Stdout: &out,
-				Stderr: &errb,
-				LookupEnv: func(k string) (string, bool) {
-					v, ok := r.env[k]
-					return v, ok
-				},
-			})
-			if code != ExitUsage || out.Len() != 0 || !strings.Contains(errb.String(), "--secret-file") {
-				t.Errorf("want a usage error naming --secret-file, got code %d stdout %q stderr %q", code, out.String(), errb.String())
-			}
-			if stdin.reads != 0 {
-				t.Errorf("want zero standard input reads, got %d", stdin.reads)
-			}
-			if calls := r.f.callNames(); len(calls) != 0 {
-				t.Errorf("API received calls for an empty secret file path: %v", calls)
-			}
-		})
-	}
-}
-
 func TestDeviceSetLimitsValidatesBeforeSetup(t *testing.T) {
 	const id = "01900000-0000-7000-8000-000000000001"
 	const required = "--vcpu, --memory and --disk are required"
@@ -1124,29 +1019,17 @@ func TestDeviceSetLimitsValidatesBeforeSetup(t *testing.T) {
 }
 
 func TestDeviceSetLimitsSurfacesRejectedPreservation(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		legacy  bool
-		percent int32
-		want    string
-	}{
-		{"invalid stored percentage", false, 0, "limits.vcpu_overcommit_percent: must be 100 to 400 in steps of 25"},
-		{"older API", true, 150, "limits.vcpu_overcommit_percent: is required"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newRunner(t)
-			r.f.mu.Lock()
-			r.f.deviceLimits.VcpuOvercommitPercent = tc.percent
-			r.f.legacyLimitsAPI = tc.legacy
-			r.f.mu.Unlock()
-			res := r.run("device", "set-limits", r.f.dev, "--vcpu", "4", "--memory", "1", "--disk", "1")
-			if res.code != ExitError || !strings.Contains(res.stderr, tc.want) {
-				t.Errorf("expected an API error containing %q: %+v", tc.want, res)
-			}
-			if calls := r.f.callNames(); !slices.Equal(calls, []string{"ReplaceDeviceLimits"}) {
-				t.Errorf("calls %v, want only ReplaceDeviceLimits", calls)
-			}
-		})
+	r := newRunner(t)
+	r.f.mu.Lock()
+	r.f.deviceLimits.VcpuOvercommitPercent = 0
+	r.f.mu.Unlock()
+	res := r.run("device", "set-limits", r.f.dev, "--vcpu", "4", "--memory", "1", "--disk", "1")
+	const want = "limits.vcpu_overcommit_percent: must be 100 to 400 in steps of 25"
+	if res.code != ExitError || !strings.Contains(res.stderr, want) {
+		t.Errorf("expected an API error containing %q: %+v", want, res)
+	}
+	if calls := r.f.callNames(); !slices.Equal(calls, []string{"ReplaceDeviceLimits"}) {
+		t.Errorf("calls %v, want only ReplaceDeviceLimits", calls)
 	}
 }
 
@@ -1245,16 +1128,15 @@ func TestDeviceLimitsPersistAcrossCLIInvocations(t *testing.T) {
 	initial := &ownsandv1.DeviceLimits{VcpuCount: 9, MemoryMib: 16384, DiskGib: 200, VcpuOvercommitPercent: 175}
 	updated := &ownsandv1.DeviceLimits{VcpuCount: 1500000000, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 175}
 	for _, step := range []struct {
-		name      string
-		args      []string
-		limits    *ownsandv1.DeviceLimits
-		effective int32
-		exact     int64
+		name   string
+		args   []string
+		limits *ownsandv1.DeviceLimits
+		exact  int64
 	}{
-		{"replace all limits", []string{"set-limits", r.f.dev, "--vcpu", "9", "--memory", "16384", "--disk", "200", "--vcpu-overcommit", "175"}, initial, 15, 15},
-		{"read replacement", []string{"get", r.f.dev}, initial, 15, 15},
-		{"replace capacities", []string{"set-limits", r.f.dev, "--vcpu", "1500000000", "--memory", "8192", "--disk", "100"}, updated, 2147483647, 2625000000},
-		{"read preserved percentage", []string{"get", r.f.dev}, updated, 2147483647, 2625000000},
+		{"replace all limits", []string{"set-limits", r.f.dev, "--vcpu", "9", "--memory", "16384", "--disk", "200", "--vcpu-overcommit", "175"}, initial, 15},
+		{"read replacement", []string{"get", r.f.dev}, initial, 15},
+		{"replace capacities", []string{"set-limits", r.f.dev, "--vcpu", "1500000000", "--memory", "8192", "--disk", "100"}, updated, 2625000000},
+		{"read preserved percentage", []string{"get", r.f.dev}, updated, 2625000000},
 	} {
 		res := r.run(append([]string{"--output", "json", "device"}, step.args...)...)
 		if res.code != 0 {
@@ -1264,11 +1146,10 @@ func TestDeviceLimitsPersistAcrossCLIInvocations(t *testing.T) {
 		if err := protojson.Unmarshal([]byte(res.stdout), &device); err != nil {
 			t.Fatalf("%s: decode device: %v", step.name, err)
 		}
-		if !proto.Equal(device.GetLimits(), step.limits) || device.GetEffectiveVcpuLimit() != step.effective || device.GetEffectiveVcpuLimitCount() != step.exact {
-			t.Fatalf("%s: limits %v, effective vCPU %d (%d exact), want %v, %d (%d exact)",
-				step.name, device.GetLimits(), device.GetEffectiveVcpuLimit(), device.GetEffectiveVcpuLimitCount(), step.limits, step.effective, step.exact)
+		if !proto.Equal(device.GetLimits(), step.limits) || device.GetEffectiveVcpuLimitCount() != step.exact {
+			t.Fatalf("%s: limits %v, effective vCPU %d, want %v, %d",
+				step.name, device.GetLimits(), device.GetEffectiveVcpuLimitCount(), step.limits, step.exact)
 		}
-		t.Logf("%s: %v, effective vCPU %d (%d exact)", step.name, device.GetLimits(), device.GetEffectiveVcpuLimit(), device.GetEffectiveVcpuLimitCount())
 	}
 }
 
@@ -1305,10 +1186,53 @@ func TestDeviceSetLimitsSendsExplicitZero(t *testing.T) {
 	}
 }
 
+func TestSandboxRejectsEmptyFlags(t *testing.T) {
+	for _, option := range []struct {
+		name  string
+		valid string
+	}{
+		{"network", "none"},
+		{"device", newID(t)},
+		{"os", "linux"},
+		{"arch", "amd64"},
+		{"timeout", "0"},
+	} {
+		flag := "--" + option.name
+		for _, form := range []struct {
+			name  string
+			flags []string
+		}{
+			{"equals", []string{flag + "="}},
+			{"separate", []string{flag, ""}},
+			{"empty_first", []string{flag + "=", flag, option.valid}},
+			{"empty_last", []string{flag, option.valid, flag, ""}},
+		} {
+			t.Run(option.name+"/"+form.name, func(t *testing.T) {
+				r := newRunner(t)
+				args := []string{"sandbox", "create", "--image", "linux", "--idle-ttl", "30m",
+					"--vcpu", "1", "--memory", "1024", "--disk", "10"}
+				args = append(args, form.flags...)
+				if option.name == "timeout" {
+					args = append([]string{"sandbox", "exec"}, form.flags...)
+					args = append(args, r.f.sb, "--", "true")
+				}
+				res := r.run(args...)
+				wantDiagnostic := `invalid value "" for flag -` + option.name + ": must not be empty"
+				if res.code != ExitUsage || !strings.Contains(res.stderr, wantDiagnostic) {
+					t.Errorf("exit %d, stderr %q, want exit %d and diagnostic %q", res.code, res.stderr, ExitUsage, wantDiagnostic)
+				}
+				if calls := r.f.callNames(); len(calls) != 0 {
+					t.Errorf("sent requests %v, want none", calls)
+				}
+			})
+		}
+	}
+}
+
 func TestSandboxCreateWaitsAndSendsFlags(t *testing.T) {
 	r := newRunner(t)
 	res := r.run("--output", "json", "sandbox", "create", "--image", "linux", "--idle-ttl", "30m", "--max-ttl", "7d",
-		"--vcpu", "2", "--memory", "2048", "--disk", "20", "--network", "none", "--os", "linux", "--arch", "amd64", "--label", "team=ci")
+		"--vcpu", "2", "--memory", "2048", "--disk", "20", "--network", "outbound", "--network", "none", "--os", "linux", "--arch", "amd64", "--label", "team=ci")
 	if res.code != 0 || !strings.Contains(res.stdout, `"state":"SANDBOX_STATE_RUNNING"`) {
 		t.Fatalf("%+v", res)
 	}
@@ -1370,6 +1294,9 @@ func TestSandboxCreateWithoutMaxTTL(t *testing.T) {
 	defer r.f.mu.Unlock()
 	if len(r.f.creat) != 1 || r.f.creat[0].MaxTtl != nil || r.f.creat[0].GetIdleTtl().AsDuration() != 7*24*time.Hour {
 		t.Fatalf("requests %v, want one with idle_ttl of 7 days and no max_ttl", r.f.creat)
+	}
+	if req := r.f.creat[0]; req.GetNetwork() != nil || req.GetPlacement() != nil {
+		t.Fatalf("request %v, want omitted network and placement", req)
 	}
 }
 
@@ -2268,8 +2195,9 @@ func TestExecArgumentForms(t *testing.T) {
 		org        string // Empty expects OWNSAND_ORG.
 	}{
 		{args: []string{"sandbox", "exec", r.f.sb, "--", "echo", "-n", "x"}},
+		{args: []string{"sandbox", "exec", "--timeout", "0", r.f.sb, "echo", "-n", "x"}},
 		{
-			args:    []string{"sandbox", "exec", "--timeout", "1m", r.f.sb, "echo", "-n", "x"},
+			args:    []string{"sandbox", "exec", "--timeout", "2m", "--timeout", "1m", r.f.sb, "echo", "-n", "x"},
 			timeout: durationpb.New(time.Minute),
 		},
 		{
@@ -2444,9 +2372,8 @@ func TestOutOfRangeInt32FlagsAreUsageErrors(t *testing.T) {
 		{"vcpu", append(slices.Clone(createBase), "--vcpu", wrapping)},
 		{"vcpu", append(slices.Clone(createBase), "--vcpu", firstOverflow)},
 		{"vcpu", []string{"device", "set-limits", "01900000-0000-7000-8000-000000000001", "--memory", "1", "--disk", "1", "--vcpu", wrapping}},
+		{"page-size", []string{"org", "list", "--page-size", firstOverflow}},
 		{"page-size", []string{"org", "list", "--page-size", wrapping}},
-		{"page-size", []string{"member", "list", "--page-size", firstOverflow}},
-		{"page-size", []string{"member", "invitations", "--page-size", wrapping}},
 		{"page-size", []string{"device", "list", "--page-size", wrapping}},
 		{"page-size", []string{"enrollment-token", "list", "--page-size", wrapping}},
 		{"page-size", []string{"api-key", "list", "--page-size", wrapping}},
@@ -2518,7 +2445,7 @@ func TestDeviceSetLimitsPrintsLargeIntegersInFull(t *testing.T) {
 	if res.code != ExitOK {
 		t.Fatalf("%+v", res)
 	}
-	for _, want := range []string{"limits.vcpu_count: 2147483647\n", "effective_vcpu_limit: 2147483647\n"} {
+	for _, want := range []string{"limits.vcpu_count: 2147483647\n", "effective_vcpu_limit_count: 2147483647\n"} {
 		if !strings.Contains(res.stdout, want) {
 			t.Errorf("stdout misses %q:\n%s", want, res.stdout)
 		}
@@ -2530,9 +2457,24 @@ func TestDeviceSetLimitsPrintsLargeIntegersInFull(t *testing.T) {
 	if res.code != ExitOK {
 		t.Fatalf("%+v", res)
 	}
-	for _, want := range []string{`"vcpu_count":2147483647`, `"effective_vcpu_limit":2147483647`} {
+	for _, want := range []string{`"vcpu_count":2147483647`, `"effective_vcpu_limit_count":"2147483647"`} {
 		if !strings.Contains(res.stdout, want) {
 			t.Errorf("JSON stdout misses %q:\n%s", want, res.stdout)
 		}
+	}
+}
+
+func TestAccountsCommandsAreAbsent(t *testing.T) {
+	r := newRunner(t)
+	for _, args := range [][]string{
+		{"org", "create", "--name", "example"}, {"org", "delete"}, {"org", "transfer", "user"},
+		{"member", "list"}, {"member", "accept"}, {"member", "invite"},
+	} {
+		if got := r.run(args...); got.code != ExitUsage || !strings.Contains(got.stderr, "unknown command") {
+			t.Errorf("%v: %+v", args, got)
+		}
+	}
+	if calls := r.f.callNames(); len(calls) != 0 {
+		t.Fatalf("retired commands sent requests: %v", calls)
 	}
 }

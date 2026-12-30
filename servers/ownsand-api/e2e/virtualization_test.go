@@ -4,7 +4,9 @@ package e2e
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,10 +29,9 @@ const (
 // agentSigner signs the agent binary at a path with the entitlements file.
 type agentSigner func(binary, entitlements string) ([]byte, error)
 
-// codesignBudget bounds the signing of the shared built agent. The signing
-// runs inside the shared signOnce, so a stalled codesign would otherwise block
-// every test that needs the agent until the package deadline. An ad hoc
-// signature takes seconds, so the limit only has to end a stalled command.
+// codesignBudget bounds the shared signing operation so a stalled codesign
+// does not block every Virtualization.framework fixture until the package
+// deadline. An ad hoc signature takes seconds.
 var codesignBudget = buildBudget{timeout: 2 * time.Minute, waitDelay: 10 * time.Second}
 
 // codesignAgent signs the agent ad hoc with the virtualization entitlement,
@@ -59,43 +60,79 @@ func runSignerContext(ctx context.Context, budget buildBudget, env []string, nam
 	return out, err
 }
 
-// signOnce signs one binary once per process and gives every caller the same
-// result. All tests of a process share one built agent, so parallel tests
-// that each ran codesign --force would rewrite the same file at the same
-// time and could execute a half-written binary.
-type signOnce struct {
-	once sync.Once
-	err  error
-	out  []byte
+// virtualizationAgentCache prepares one signed executable per test process.
+// The process-runtime fixtures can launch the original even during signing.
+type virtualizationAgentCache struct {
+	once   sync.Once
+	binary string
+	err    error
 }
 
-// sign runs the signer on the first call only. Later calls get the recorded
-// error and output, so every test that needs the agent reports the failure.
-func (s *signOnce) sign(signer agentSigner, binary, entitlements string) ([]byte, error) {
-	s.once.Do(func() {
-		s.out, s.err = signer(binary, entitlements)
+func (c *virtualizationAgentCache) runtime(signer agentSigner, bins, entitlements, kernel, rootfs string) (agentRuntime, error) {
+	c.once.Do(func() {
+		c.binary, c.err = prepareSignedAgent(signer, bins, entitlements)
 	})
-	return s.out, s.err
+	if c.err != nil {
+		return agentRuntime{}, c.err
+	}
+	return agentRuntime{
+		binary: c.binary,
+		env: []string{
+			"OWNSAND_AGENT_RUNTIME=virtualization",
+			"OWNSAND_AGENT_LINUX_KERNEL=" + kernel,
+			"OWNSAND_AGENT_LINUX_ROOTFS=" + rootfs,
+		},
+	}, nil
 }
 
-// sharedAgentSignature guards the signing of the shared built agent.
-var sharedAgentSignature signOnce
+// prepareSignedAgent stores the copy under the build directory so TestMain
+// removes it after all fixtures finish, including their agent restarts. The
+// cache publishes its path only after signing succeeds.
+func prepareSignedAgent(signer agentSigner, bins, entitlements string) (string, error) {
+	dir, err := os.MkdirTemp(bins, "virtualization-")
+	if err != nil {
+		return "", fmt.Errorf("create signed agent directory: %w", err)
+	}
+	original := agentRuntime{}.executable(bins)
+	binary := filepath.Join(dir, filepath.Base(original))
+	if err := copyAndSignAgent(signer, original, binary, entitlements); err != nil {
+		return "", errors.Join(err, os.RemoveAll(dir))
+	}
+	return binary, nil
+}
 
-// virtualizationAgentEnv signs the shared built agent once per test process
-// and returns the agent environment of the Virtualization.framework runtime
-// with the base image.
-func virtualizationAgentEnv(t *testing.T, kernel, rootfs string) []string {
+func copyAndSignAgent(signer agentSigner, original, binary, entitlements string) error {
+	src, err := os.Open(original)
+	if err != nil {
+		return fmt.Errorf("open built agent: %w", err)
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(binary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
+	if err != nil {
+		return fmt.Errorf("create agent copy: %w", err)
+	}
+	_, err = io.Copy(dst, src)
+	if err := errors.Join(err, dst.Close()); err != nil {
+		return fmt.Errorf("write agent copy: %w", err)
+	}
+	if out, err := signer(binary, entitlements); err != nil {
+		return fmt.Errorf("codesign: %w\n%s", err, out)
+	}
+	return nil
+}
+
+var sharedVirtualizationAgent virtualizationAgentCache
+
+// virtualizationAgent selects the shared signed copy and the fixture's base image.
+func virtualizationAgent(t *testing.T, kernel, rootfs string) agentRuntime {
 	t.Helper()
 	bins := buildBinaries(t)
 	entitlements := filepath.Join(moduleRoot(t), "cmds", "ownsand-agent", "entitlements.plist")
-	if out, err := sharedAgentSignature.sign(codesignAgent, filepath.Join(bins, "ownsand-agent"), entitlements); err != nil {
-		t.Fatalf("codesign: %v\n%s", err, out)
+	agent, err := sharedVirtualizationAgent.runtime(codesignAgent, bins, entitlements, kernel, rootfs)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return []string{
-		"OWNSAND_AGENT_RUNTIME=virtualization",
-		"OWNSAND_AGENT_LINUX_KERNEL=" + kernel,
-		"OWNSAND_AGENT_LINUX_ROOTFS=" + rootfs,
-	}
+	return agent
 }
 
 // TestLifecycleVirtualization runs the Go SDK lifecycle with the agent's
@@ -108,7 +145,7 @@ func TestLifecycleVirtualization(t *testing.T) {
 	if runtime.GOOS != "darwin" || kernel == "" || rootfs == "" {
 		t.Skip("needs a macOS host and OWNSAND_VZ_TEST_KERNEL and OWNSAND_VZ_TEST_ROOTFS; skipping the Virtualization.framework lifecycle")
 	}
-	s := newStack(t, stackOptions{agentEnv: virtualizationAgentEnv(t, kernel, rootfs)})
+	s := newStack(t, stackOptions{agent: virtualizationAgent(t, kernel, rootfs)})
 	for _, tr := range transports {
 		// Memory-state restore depends on the host architecture (it needs
 		// Apple silicon), so the test accepts either restore path of a

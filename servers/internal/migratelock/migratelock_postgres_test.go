@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -254,5 +255,48 @@ func TestSessionUnlockAfterParentCancelReleasesLockOnPooledSession(t *testing.T)
 	}
 	if !tryLockFromNewSession(t, url) {
 		t.Fatal("independent session could not take the lock after the detached unlock")
+	}
+}
+
+func TestUpMigratesUnderTheGivenLockAndReleasesIt(t *testing.T) {
+	t.Parallel()
+	sqlDB, pool, url := newPoolDB(t)
+	migrations := fstest.MapFS{"00001_create.sql": {Data: []byte("-- +goose Up\nCREATE TABLE migrated (id int);\n")}}
+
+	// While another session holds the lock ID, Up waits and applies nothing.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	holder, err := dbfixture.Connect(ctx, url)
+	if err != nil {
+		t.Fatal("connect independent session failed")
+	}
+	defer closeProbe(t, holder, probeCloseBudget)
+	if _, err := holder.Exec(ctx, "SELECT pg_advisory_lock($1)", testLockID); err != nil {
+		t.Fatalf("take advisory lock: %v", err)
+	}
+	blocked, cancelBlocked := context.WithTimeout(t.Context(), time.Second)
+	defer cancelBlocked()
+	if err := Up(blocked, sqlDB, migrations, testLockID); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Up() while the lock is held = %v, want deadline exceeded", err)
+	}
+	var exists bool
+	if err := holder.QueryRow(ctx, "SELECT to_regclass('migrated') IS NOT NULL").Scan(&exists); err != nil || exists {
+		t.Fatalf("migrated table exists = %t, %v; want no migration while the lock is held", exists, err)
+	}
+	if _, err := holder.Exec(ctx, "SELECT pg_advisory_unlock($1)", testLockID); err != nil {
+		t.Fatalf("release advisory lock: %v", err)
+	}
+
+	// The second run has nothing to apply.
+	for range 2 {
+		if err := Up(t.Context(), sqlDB, migrations, testLockID); err != nil {
+			t.Fatalf("Up() = %v", err)
+		}
+		if !tryLockFromNewSession(t, url) {
+			t.Fatal("independent session could not take the lock after Up")
+		}
+	}
+	if _, err := pool.Exec(t.Context(), "INSERT INTO migrated VALUES (1)"); err != nil {
+		t.Fatalf("use migrated table: %v", err)
 	}
 }

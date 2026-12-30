@@ -27,9 +27,9 @@ type writeReservation struct {
 }
 
 func (r *writeReservation) validFor(staging string) bool {
-	parent, name := splitTarget(r.Dir)
-	stageParent, stageName := splitTarget(staging)
-	return (r.Workspace != nil || parent == stageParent) && name != stageName &&
+	_, name := splitTarget(r.Dir)
+	_, stageName := splitTarget(staging)
+	return r.Workspace != nil && name != stageName &&
 		strings.HasPrefix(name, reservationPrefix) && checkGuestPath(staging) == nil
 }
 
@@ -254,7 +254,7 @@ func (e *writeEntry) openReservation() (reservationDirectory, error) {
 // prevents the filesystem from reusing the original file identity after a
 // replacement at the staging path.
 func (e *writeEntry) ownsStaging() (bool, error) {
-	if e.identity == nil {
+	if e.reservation == nil || e.identity == nil {
 		return false, nil
 	}
 	dir, err := e.openReservation()
