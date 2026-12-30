@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useLayoutEffect, useRef, useState, type SubmitEvent } from "react";
 import { asArray, asRecord, BadgeTone } from "./format";
-import { attemptOrder } from "./alias-route-order";
+import { attemptOrder, candidateWeight } from "./alias-route-order";
 import { type Values } from "./operations";
 import { t } from "./i18n";
 import { Badge } from "./ui";
@@ -130,7 +130,10 @@ function wholeNumber(value: string): number | null | undefined {
  * The position of each draft in the order the gateway tries the routes. The
  * route chain labels and the list on Aliases use the same order.
  */
-function attemptRanks(drafts: RouteDraft[]): Map<number, number> {
+function attemptRanks(drafts: RouteDraft[]): {
+  ranks: Map<number, number>;
+  weights: Map<number, number>;
+} {
   const ranked = drafts.map((draft) => ({
     id: draft.id,
     Priority: Number(draft.Priority.trim() || 0),
@@ -141,7 +144,16 @@ function attemptRanks(drafts: RouteDraft[]): Map<number, number> {
     // A pool route drops its weight when the form submits.
     Weight: draft.Target === RouteTarget.Provider ? draft.hidden.Weight : 0,
   }));
-  return new Map(attemptOrder(ranked).map((item, rank) => [item.id, rank]));
+  const ordered = attemptOrder(ranked);
+  return {
+    ranks: new Map(ordered.map((item, rank) => [item.id, rank])),
+    weights: new Map(
+      ranked.flatMap((item) => {
+        const weight = candidateWeight(item, ranked);
+        return weight === null ? [] : [[item.id, weight]];
+      }),
+    ),
+  };
 }
 
 export function AliasRouteBuilder({
@@ -201,7 +213,7 @@ export function AliasRouteBuilder({
         validatedRoute.Target !== RouteTarget.Provider) ||
       (invalidField === "Pool" && validatedRoute.Target !== RouteTarget.Pool));
 
-  const ranks = attemptRanks(routes);
+  const { ranks, weights } = attemptRanks(routes);
 
   const confirmsReplacement = warnedName !== "" && warnedName === name.trim();
 
@@ -223,6 +235,7 @@ export function AliasRouteBuilder({
     setRoutes((current) => {
       const target = index + delta;
       if (target < 0 || target >= current.length) return current;
+      pendingFocusRouteId.current = current[index].id;
       const next = [...current];
       [next[index], next[target]] = [next[target], next[index]];
       return next;
@@ -358,16 +371,23 @@ export function AliasRouteBuilder({
       <div className="route-builder-list">
         {routes.map((route, index) => {
           const rank = ranks.get(route.id) ?? index;
+          const weight = weights.get(route.id);
           return (
             <fieldset className="route-builder-card" key={route.id}>
               <div className="route-builder-head">
                 <div className="row">
                   <Badge
-                    tone={rank === 0 ? BadgeTone.Accent : BadgeTone.Neutral}
+                    tone={
+                      weight === undefined && rank === 0
+                        ? BadgeTone.Accent
+                        : BadgeTone.Neutral
+                    }
                   >
-                    {rank === 0
-                      ? t("common.n1Primary")
-                      : t("aliasForm.fallback", { number: rank + 1 })}
+                    {weight !== undefined
+                      ? t("aliases.weight", { weight })
+                      : rank === 0
+                        ? t("common.n1Primary")
+                        : t("aliasForm.fallback", { number: rank + 1 })}
                   </Badge>
                 </div>
                 <div className="row">

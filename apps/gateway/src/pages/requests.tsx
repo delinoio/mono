@@ -66,6 +66,7 @@ export function RequestsPage({
   } = useSelectedDetail<Values>(data, requestedId ?? "", async (id) =>
     asRecord((await execute(session, "request.get", { ID: id })).data),
   );
+  const inspectorRef = useRef<HTMLElement>(null);
 
   // Playground state
   const [pgToken, setPgToken] = useState("");
@@ -100,6 +101,16 @@ export function RequestsPage({
   useEffect(() => {
     if (requestedId) loadTrace(requestedId);
   }, [requestedId]);
+
+  function selectRequest(id: string) {
+    loadTrace(id);
+    if (window.innerWidth <= 1023) {
+      inspectorRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }
+  }
 
   const query = filter.trim().toLowerCase();
   const matches = rows.filter((row) => {
@@ -319,7 +330,7 @@ export function RequestsPage({
                                   ? "row-clickable row-selected"
                                   : "row-clickable"
                               }
-                              onClick={() => loadTrace(id)}
+                              onClick={() => selectRequest(id)}
                             >
                               <td className="cell-mono">
                                 <button
@@ -328,7 +339,7 @@ export function RequestsPage({
                                   aria-label={t("requests.inspect", { id })}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    loadTrace(id);
+                                    selectRequest(id);
                                   }}
                                 >
                                   {id}
@@ -390,7 +401,10 @@ export function RequestsPage({
             )}
 
             {showInspector && (
-              <article className="surface-card inspector-panel">
+              <article
+                ref={inspectorRef}
+                className="surface-card inspector-panel"
+              >
                 {showSelectedDetail && traceBusy ? (
                   <p className="caption" role="status">
                     {t("requests.loadingRequestTrace")}

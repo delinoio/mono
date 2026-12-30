@@ -112,6 +112,16 @@ test.each([
   },
 );
 
+test("long effective model IDs stay inside the policy model value", async () => {
+  const model = `model-${"x".repeat(128)}`;
+  await openPolicies([model], null);
+
+  const badge = screen.getByText(model, { selector: ".badge" });
+  expect(badge.parentElement?.classList.contains("policy-model-list")).toBe(
+    true,
+  );
+});
+
 test.each([
   {
     name: "only a token cap",
@@ -149,6 +159,16 @@ test.each([
     expect(row("Request cap")).toBe(requests);
   },
 );
+
+test("both scopes show a TPM limit independently of RPM", async () => {
+  await openPolicies(null, null, [{ TPM: 150 }]);
+  expect(row("Requests / min (RPM)")).toBe("Unlimited");
+  expect(row("Tokens / min (TPM)")).toBe("150 tokens");
+
+  await selectKey();
+  expect(row("Requests / min (RPM)")).toBe("Unlimited");
+  expect(row("Tokens / min (TPM)")).toBe("150 tokens");
+});
 
 const daily = { Period: "daily", Amount: 2_000_000, Action: "block" };
 

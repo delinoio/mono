@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, rs, test } from "@rstest/core";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,6 +13,7 @@ import { rememberSession, type Values } from "./operations";
 
 afterEach(() => {
   cleanup();
+  rs.useRealTimers();
   window.history.replaceState(null, "", window.location.href.split("#")[0]);
   window.sessionStorage.clear();
   rs.restoreAllMocks();
@@ -31,7 +33,7 @@ function key(Name: string, Verified: boolean, LastAttempt: string): Values {
   };
 }
 
-async function openKeys(rows: Values[]) {
+async function openKeys(rows: Values[], useFakeTimerSetup = false) {
   const results: Values = {
     "identity.list": {
       Actor: "owner",
@@ -46,8 +48,15 @@ async function openKeys(rows: Values[]) {
   });
   rememberSession(window, { ID: "local" });
   window.history.replaceState(null, "", "#!/provider-keys");
-  render(<Console />);
-  await screen.findByRole("region", { name: "Provider keys table" });
+  if (useFakeTimerSetup) {
+    await act(async () => {
+      render(<Console />);
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    });
+  } else {
+    render(<Console />);
+    await screen.findByRole("region", { name: "Provider keys table" });
+  }
 }
 
 function status(name: string) {
@@ -108,6 +117,30 @@ test("a cooldown shows its block reason until it ends", async () => {
   expect(active()).toBe("Active credentials14 cooling down");
 });
 
+test("a cooldown expires in the row and active count without another interaction", async () => {
+  const now = Date.parse("2026-12-30T00:00:00Z");
+  rs.useFakeTimers({ now, toFake: ["Date", "setTimeout", "clearTimeout"] });
+  await openKeys(
+    [
+      {
+        ...key("cooling", true, attempted),
+        CooldownUntil: new Date(now + 2000).toISOString(),
+      },
+      key("already active", true, attempted),
+    ],
+    true,
+  );
+
+  expect(status("cooling").text).toBe("Cooldown");
+  expect(active()).toBe("Active credentials11 cooling down");
+
+  act(() => rs.advanceTimersByTime(1999));
+  expect(status("cooling").text).toBe("Cooldown");
+  act(() => rs.advanceTimersByTime(1));
+  expect(status("cooling").text).toBe("Active");
+  expect(active()).toBe("Active credentials2None in cooldown");
+});
+
 test("an account that needs its owner shows Reconnect needed", async () => {
   await openKeys([
     {
@@ -136,15 +169,25 @@ test("an account that needs its owner shows Reconnect needed", async () => {
   );
 });
 
-test("Rotate asks the owner to confirm an own account", async () => {
+test("a key manager can rotate shared keys and their own account", async () => {
   await openKeys([
     { ...key("mine", true, attempted), Owner: "owner" },
     { ...key("theirs", true, attempted), Owner: "bob" },
     key("shared", true, attempted),
   ]);
-  const rotate = screen.getAllByRole("button", { name: "Rotate" });
-  for (const [index, count] of [1, 0, 0].entries()) {
-    fireEvent.click(rotate[index]);
+  const row = (name: string) => within(screen.getByText(name).closest("tr")!);
+  const otherOwner = row("theirs");
+  expect(otherOwner.queryByRole("button", { name: "Rotate" })).toBeNull();
+  expect(
+    otherOwner.getByRole("button", { name: "Inspect theirs" }),
+  ).toBeTruthy();
+  expect(otherOwner.getByRole("button", { name: "Revoke" })).toBeTruthy();
+
+  for (const [name, count] of [
+    ["mine", 1],
+    ["shared", 0],
+  ] as const) {
+    fireEvent.click(row(name).getByRole("button", { name: "Rotate" }));
     expect(screen.queryAllByLabelText(/^This is my own account/)).toHaveLength(
       count,
     );

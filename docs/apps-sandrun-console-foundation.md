@@ -10,6 +10,8 @@ The shared organization supplies the OwnSand device pool. Show capacity directly
 
 `@console/sandrun/embed` is the production entry point for `/{slug}/sandrun`. The [Console contract](apps-console-foundation.md) owns navigation, shared organization management, sign-in, language and deployment. The standalone routes, app configuration and mock credentials described below apply only to test fixtures. Do not use them to publish a second app.
 
+- Client-side navigation, including browser Back and Forward, moves focus to the destination page heading after the route changes. This keeps keyboard and screen reader users oriented when the previous control is removed or the URL is restored from browser history.
+
 - Rsbuild React single-page application in TypeScript, like the [OwnSand console](apps-ownsand-console-foundation.md).
   Deployment: [Console](apps-console-foundation.md) owns the Pages project, Logto registration, callback and public build settings. This module is not a deployment target.
 - Server state: React Query with `@connectrpc/connect-query` and the TypeScript code from the [protos contract](protos-sandrun-api-contract.md).

@@ -990,66 +990,98 @@ describe("cancellation confirmation after a subscription refresh", () => {
     });
   }
 
-  test("keeps the dialog open through a retryable subscription refresh error", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open(FIXTURE);
-    await screen.getByRole("button", "Cancel subscription").click();
-    const dialog = screen.getByRole("alertdialog", "Cancel the subscription?");
-    await expect(dialog).toBeVisible();
-    // The page formats the period end in the time zone of the browser, so
-    // derive the date there instead of assuming the zone of the host.
-    const periodEnd = await browser.evaluate(() =>
-      new Date("2026-12-01T00:00:00Z").toLocaleDateString("en", {
-        dateStyle: "medium",
-      }),
-    );
-    const activeWarning = dialog.getByText(
-      `It stays active until ${periodEnd}. After that, linked organizations cannot use paid features. You can resume it before then.`,
-    );
-    const pastDueWarning = dialog.getByText(
-      "This sends a request to cancel the subscription at the end of the paid period. After that, linked organizations cannot use paid features.",
-    );
-    await expect(activeWarning).toBeVisible();
-    await expect(pastDueWarning).toBeHidden();
-    const inactiveNotice = screen.getByText(
-      "Your subscription is paused or a renewal payment is overdue.",
-    );
-    await expect(inactiveNotice).toBeHidden();
+  for (const scenario of [
+    {
+      period: "a completed paid period",
+      now: "2026-12-08T00:00:00Z",
+      beforeCancellation: "The paid period ended on",
+      afterCancellation: "The paid period ended on",
+    },
+    {
+      period: "a paid period still in progress",
+      now: "2026-11-24T00:00:00Z",
+      beforeCancellation: "Renews on",
+      afterCancellation: "Ends on",
+    },
+  ]) {
+    test(`keeps the dialog open through a retryable subscription refresh error with ${scenario.period}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open(FIXTURE);
+      const periodEnd = await browser.evaluate((now) => {
+        window.billingConfirmations.freezeClocks();
+        window.billingConfirmations.moveClocks({
+          wall: Date.parse(now) - Date.now(),
+          monotonic: 0,
+        });
+        // Format the fake API's period end in the browser's time zone.
+        return new Date("2026-12-01T00:00:00Z").toLocaleDateString("en", {
+          dateStyle: "medium",
+        });
+      }, scenario.now);
+      await screen.getByRole("button", "Cancel subscription").click();
+      const dialog = screen.getByRole(
+        "alertdialog",
+        "Cancel the subscription?",
+      );
+      await expect(dialog).toBeVisible();
+      const activeWarning = dialog.getByText(
+        `It stays active until ${periodEnd}. After that, linked organizations cannot use paid features. You can resume it before then.`,
+      );
+      const pastDueWarning = dialog.getByText(
+        "This sends a request to cancel the subscription at the end of the paid period. After that, linked organizations cannot use paid features.",
+      );
+      await expect(activeWarning).toBeVisible();
+      await expect(pastDueWarning).toBeHidden();
+      const inactiveNotice = screen.getByText(
+        "Your subscription is paused or a renewal payment is overdue.",
+      );
+      await expect(inactiveNotice).toBeHidden();
 
-    await browser.evaluate(() =>
-      window.billingConfirmations.failSubscriptionRefresh().then(() => null),
-    );
-    const retryNotice = screen.getByText(/Delino Accounts is not available/);
-    await expect(retryNotice).toBeVisible();
-    await expect(dialog).toBeVisible();
-    await app.screenshot("subscription-refresh-failed");
-
-    await browser.evaluate(
-      (next) =>
-        window.billingConfirmations.setSubscription(next).then(() => null),
-      { status: SubscriptionStatus.PAST_DUE, cancelAtPeriodEnd: false },
-    );
-    await expect(screen.getByText("Subscription inactive")).toBeVisible();
-    await expect(inactiveNotice).toBeVisible();
-    await expect(retryNotice).toBeHidden();
-    await expect(dialog).toBeVisible();
-    // The open dialog follows the refreshed status and drops the promise
-    // that a past-due subscription stays active.
-    await expect(pastDueWarning).toBeVisible();
-    await expect(activeWarning).toBeHidden();
-    await app.screenshot("cancellation-past-due-warning");
-    await dialog.getByRole("button", "Cancel subscription").click();
-    await expect(dialog).toBeHidden();
-    await expect(screen.getByText(/Ends on/)).toBeVisible();
-    expect(
       await browser.evaluate(() =>
-        window.billingConfirmations.actionRequests("CancelSubscription"),
-      ),
-    ).toEqual([{ billingAccountId: ACCOUNT_ID, userId: null }]);
-  });
+        window.billingConfirmations.failSubscriptionRefresh().then(() => null),
+      );
+      const retryNotice = screen.getByText(/Delino Accounts is not available/);
+      await expect(retryNotice).toBeVisible();
+      await expect(dialog).toBeVisible();
+      await app.screenshot("subscription-refresh-failed");
+
+      await browser.evaluate(
+        (next) =>
+          window.billingConfirmations.setSubscription(next).then(() => null),
+        { status: SubscriptionStatus.PAST_DUE, cancelAtPeriodEnd: false },
+      );
+      await expect(screen.getByText("Subscription inactive")).toBeVisible();
+      await expect(inactiveNotice).toBeVisible();
+      await expect(retryNotice).toBeHidden();
+      await expect(dialog).toBeVisible();
+      await expect(pastDueWarning).toBeVisible();
+      await expect(activeWarning).toBeHidden();
+      await expect(
+        screen.getByText(`${scenario.beforeCancellation} ${periodEnd}.`, {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await app.screenshot("cancellation-past-due-warning");
+      await dialog.getByRole("button", "Cancel subscription").click();
+      await expect(dialog).toBeHidden();
+      await expect(
+        screen.getByRole("button", "Resume subscription"),
+      ).toBeVisible();
+      await expect(
+        screen.getByText(`${scenario.afterCancellation} ${periodEnd}.`, {
+          exact: true,
+        }),
+      ).toBeVisible();
+      expect(
+        await browser.evaluate(() =>
+          window.billingConfirmations.actionRequests("CancelSubscription"),
+        ),
+      ).toEqual([{ billingAccountId: ACCOUNT_ID, userId: null }]);
+    });
+  }
 });
 
 describe("subscription Resume pending announcement", () => {

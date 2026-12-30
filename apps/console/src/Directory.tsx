@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createClient } from "@connectrpc/connect";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import {
   OrganizationKind,
@@ -45,9 +45,9 @@ import {
   ShieldAlertIcon,
 } from "./Shell.tsx";
 
-function openOrganization(org?: Organization) {
+function openOrganization(org?: Organization, destination?: string) {
   if (!org) throw new Error("Missing organization");
-  window.location.replace(`/${org.slug}/`);
+  window.location.replace(destination ?? `/${org.slug}/`);
 }
 
 function ProductTarget({ target }: { target: string }) {
@@ -188,13 +188,20 @@ export function Directory({
       error={creation.error}
       onSubmit={({ name, slug: newSlug }) => {
         const dismissals = createDismissals.current;
+        const source = window.location.pathname.replace(/\/$/, "");
+        const returnToMembers = /^\/[^/]+\/settings\/members$/.test(source);
         creation.mutate(async () => {
           const { organization } = await api.createOrganization({
             name,
             slug: newSlug,
           });
           if (createDismissals.current === dismissals)
-            openOrganization(organization);
+            openOrganization(
+              organization,
+              returnToMembers
+                ? `/${organization?.slug}/settings/members`
+                : undefined,
+            );
         });
       }}
     />
@@ -402,6 +409,11 @@ export function Directory({
   // Standalone focused invitation acceptance flow (never reveals org name before acceptance).
   if (invitation) {
     const viewerUserId = personal.data?.membership?.userId;
+    // Accounts also uses FailedPrecondition when account deletion is in progress.
+    const needsEmailVerification =
+      change.error instanceof ConnectError &&
+      change.error.code === Code.FailedPrecondition &&
+      change.error.rawMessage === "verify your email before joining";
     return (
       <>
         <ToastRegion aria-label={t("notifications")} />
@@ -448,7 +460,11 @@ export function Directory({
                   role="alert"
                   className="console-invite-alert"
                 >
-                  {t("failed")}
+                  {t(
+                    needsEmailVerification
+                      ? "inviteVerifyPrimaryEmail"
+                      : "failed",
+                  )}
                 </Banner>
               ) : null}
               <Button

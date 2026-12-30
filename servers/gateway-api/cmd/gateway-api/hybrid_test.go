@@ -100,7 +100,8 @@ func TestHybridLifecycle(t *testing.T) {
 	if err := state.Apply(rev, time.Now(), gateway.ValidateHybridConfiguration); err != nil {
 		t.Fatal(err)
 	}
-	hour := time.Now().UTC().Truncate(time.Hour).Add(-time.Hour)
+	// Use an hour that has passed the five-minute seal delay even at an hour rollover.
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
 	if err := state.Record(hour, hybrid.Usage{Input: 3, Output: 5, MicroUSD: 7}); err != nil {
 		t.Fatal(err)
 	}

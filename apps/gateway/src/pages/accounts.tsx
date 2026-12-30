@@ -101,22 +101,38 @@ function nextReset(accounts: Account[]) {
   return resets.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(0);
 }
 
+function markPartial(value: string, unpriced: number) {
+  return unpriced > 0 ? t("accounts.partialValue", { value }) : value;
+}
+
 function usedVersusPaid(accounts: Account[]) {
   const compared = accounts.flatMap(({ Details }) =>
-    Details?.ListValueUSD && Number(Details.FeeUSD) > 0 ? [Details] : [],
+    Details?.ListValueUSD && Details.FeeUSD && Number(Details.FeeUSD) >= 0
+      ? [Details]
+      : [],
   );
   if (compared.length === 0)
     return { value: "—", caption: t("accounts.noAccountHasAKnown") };
   const used = compared.reduce((sum, d) => sum + Number(d.ListValueUSD), 0);
   const paid = compared.reduce((sum, d) => sum + Number(d.FeeUSD), 0);
-  const period = compared.some((details) => details.RenewsAt)
-    ? "accounts.valueThisCycle"
-    : "accounts.valueLast30Days";
+  const unpriced = compared.reduce(
+    (sum, d) => sum + (d.UnpricedRequests ?? 0),
+    0,
+  );
+  const renewalCount = compared.filter(({ RenewsAt }) => RenewsAt).length;
+  let ratioLabel: MessageKey = "accounts.valueAtListPrice";
+  if (renewalCount === 0) ratioLabel = "accounts.valueLast30Days";
+  else if (renewalCount === compared.length)
+    ratioLabel = "accounts.valueThisCycle";
   const missing = accounts.length - compared.length;
+  const amount = markPartial(formatMoney(used), unpriced);
+  const ratio =
+    paid > 0 && t(ratioLabel, { ratio: formatDecimal(used / paid, 1) });
   return {
-    value: `${formatMoney(used)} / ${formatMoney(paid)}`,
+    value: `${amount} / ${formatMoney(paid)}`,
     caption: [
-      t(period, { ratio: formatDecimal(used / paid, 1) }),
+      ratio && markPartial(ratio, unpriced),
+      unpriced > 0 && plural("accounts.requestsWithoutListPrice", unpriced),
       missing && t("accounts.withoutFeeOrValue", { count: missing }),
     ]
       .filter(Boolean)
@@ -211,11 +227,16 @@ function AccountRow({
 }) {
   const { Key, Status, Until, Details, IdleDays } = account;
   const badge = statusBadges[Status];
+  const reconnecting = Status === AccountStatus.Reconnect;
   const windows = [...(Details?.Windows ?? [])].sort(
     (a, b) => windowOrder.indexOf(a.Kind) - windowOrder.indexOf(b.Kind),
   );
   const renews = Details?.RenewsAt;
-  const used = Details?.ListValueUSD;
+  const listValue = Details?.ListValueUSD;
+  const unpriced = Details?.UnpricedRequests ?? 0;
+  const used = listValue
+    ? markPartial(formatMoney(Number(listValue)), unpriced)
+    : undefined;
   const fee = Details?.FeeUSD;
 
   const nextTry =
@@ -223,7 +244,7 @@ function AccountRow({
 
   let explanation = "";
   if (!Details) explanation = t("accounts.onlyTheOwnerSeesThe");
-  else if (Status === AccountStatus.Reconnect) {
+  else if (reconnecting) {
     explanation = reconnectReason(account, reason, now);
     if (peers)
       explanation +=
@@ -257,7 +278,7 @@ function AccountRow({
       </div>
       <div className="plan-windows">
         {explanation && <p className="caption">{explanation}</p>}
-        {Status !== AccountStatus.Reconnect &&
+        {!reconnecting &&
           windows.map((window) => (
             <PlanWindow
               key={window.Kind}
@@ -269,7 +290,7 @@ function AccountRow({
       </div>
       <div className="account-state">
         <Badge tone={badge?.[1]}>{badge ? t(badge[0]) : Status}</Badge>
-        {Details && Status !== AccountStatus.Reconnect && (
+        {Details && (!reconnecting || unpriced > 0) && (
           <>
             {Status === AccountStatus.Unknown ? (
               <span className="caption">{t("accounts.notUsedYet")}</span>
@@ -277,22 +298,29 @@ function AccountRow({
               <span className="caption tabular">
                 {fee
                   ? t("accounts.usedOfPaid", {
-                      used: formatMoney(Number(used)),
+                      used,
                       paid: formatMoney(Number(fee)),
                     })
-                  : t("accounts.used", { used: formatMoney(Number(used)) })}
+                  : t("accounts.used", { used })}
               </span>
             ) : (
               <span className="caption">{t("accounts.noListPriceForThe")}</span>
             )}
-            {Status !== AccountStatus.Unknown && IdleDays > 0 && (
+            {Status !== AccountStatus.Unknown && unpriced > 0 && (
               <span className="caption">
-                {plural("accounts.idleForDaysCount", IdleDays)}
+                {plural("accounts.requestsWithoutListPrice", unpriced)}
               </span>
             )}
+            {!reconnecting &&
+              Status !== AccountStatus.Unknown &&
+              IdleDays > 0 && (
+                <span className="caption">
+                  {plural("accounts.idleForDaysCount", IdleDays)}
+                </span>
+              )}
           </>
         )}
-        {Status === AccountStatus.Reconnect && onReconnect && (
+        {reconnecting && onReconnect && (
           <button
             type="button"
             aria-label={t("accounts.reconnect", { key: Key })}

@@ -323,6 +323,43 @@ test("organization switcher switches organizations and opens the create dialog",
   expect(replace).toHaveBeenCalledWith("/acme-labs/");
 });
 
+test("organization switcher exposes full slugs for similar long team names", async () => {
+  const prefix = "northwind-" + "a".repeat(52);
+  const first = `${prefix}x`;
+  const second = `${prefix}y`;
+  mount("/studio/", {
+    listOrganizations: () => ({
+      organizations: [
+        personal,
+        team,
+        {
+          ...team,
+          organizationId: "first",
+          name: "Northwind Team",
+          slug: first,
+        },
+        {
+          ...team,
+          organizationId: "second",
+          name: "Northwind Team",
+          slug: second,
+        },
+      ],
+    }),
+  });
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Organization: Studio" }),
+  );
+
+  expect((await screen.findByText(`/${first}`)).getAttribute("title")).toBe(
+    `/${first}`,
+  );
+  expect(screen.getByText(`/${second}`).getAttribute("title")).toBe(
+    `/${second}`,
+  );
+});
+
 async function submitCreateOrganization(name: string) {
   fireEvent.click(screen.getAllByRole("button", { name: messages.create })[0]);
   const dialog = await screen.findByRole("dialog");
@@ -334,6 +371,40 @@ async function submitCreateOrganization(name: string) {
   );
   return dialog;
 }
+
+test("creates an organization from Members and opens its Members page", async () => {
+  using replace = rs
+    .spyOn(window.location, "replace")
+    .mockImplementation(() => {});
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [] }),
+    createOrganization: (request) => ({
+      organization: {
+        ...team,
+        organizationId: "new-org",
+        name: request.name,
+        slug: request.slug,
+      },
+    }),
+  });
+
+  await screen.findByRole("heading", { name: messages.members, level: 1 });
+  fireEvent.click(screen.getByRole("button", { name: "Organization: Studio" }));
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: messages.create }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText(messages.name), {
+    target: { value: "Brand New" },
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.create }),
+  );
+
+  await waitFor(() =>
+    expect(replace).toHaveBeenCalledWith("/brand-new/settings/members"),
+  );
+});
 
 const dismissals: [string, (dialog: HTMLElement) => void][] = [
   ["Escape", (dialog) => fireEvent.keyDown(dialog, { key: "Escape" })],
@@ -849,6 +920,56 @@ test("renders standalone invitation acceptance without leaking organization name
   expect(replace).toHaveBeenCalledWith("/studio/");
 });
 
+test("explains the required email verification and lets the user retry the invitation", async () => {
+  using replace = rs
+    .spyOn(window.location, "replace")
+    .mockImplementation(() => {});
+  const acceptInvitation = rs
+    .fn()
+    .mockRejectedValueOnce(
+      new ConnectError(
+        "verify your email before joining",
+        Code.FailedPrecondition,
+      ),
+    )
+    .mockResolvedValueOnce({ organization: team });
+  mount("/invite/inv-123", {
+    acceptOrganizationInvitation: acceptInvitation,
+  });
+
+  const accept = await screen.findByRole("button", { name: messages.accept });
+  const guidance =
+    "Verify your primary email address, then try accepting the invitation again.";
+  fireEvent.click(accept);
+  await waitFor(() =>
+    expect(
+      screen.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toContain(guidance),
+  );
+  expect(replace).not.toHaveBeenCalled();
+
+  fireEvent.click(accept);
+  await waitFor(() => expect(replace).toHaveBeenCalledWith("/studio/"));
+  expect(acceptInvitation).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(guidance)).toBeNull();
+});
+
+test.each([
+  ["invitation not found", Code.NotFound],
+  ["account deletion is in progress", Code.FailedPrecondition],
+])("shows a general invitation error for %s", async (message, code) => {
+  mount("/invite/inv-123", {
+    acceptOrganizationInvitation: () => {
+      throw new ConnectError(message, code);
+    },
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: messages.accept }));
+  expect(
+    (await screen.findByText(messages.failed)).closest('[role="alert"]'),
+  ).toBeTruthy();
+});
+
 test("renders billing settings handoff linking to Delino Accounts", async () => {
   mount("/studio/settings/billing");
   await screen.findByRole("heading", { name: messages.billing, level: 1 });
@@ -1256,6 +1377,31 @@ test("keeps a rename made elsewhere until the owner edits the name", async () =>
   await waitFor(() => expect(field.value).toBe("Studio Guild"));
 });
 
+test("shows the rename success toast in the language active when it completes", async () => {
+  let completeRename!: () => void;
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    renameOrganization: () =>
+      new Promise((resolve) => {
+        completeRename = () => resolve({});
+      }),
+  });
+
+  const field = (await screen.findByLabelText(
+    messages.name,
+  )) as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "Studio Labs" } });
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() => expect(completeRename).toBeTypeOf("function"));
+
+  fireEvent.click(screen.getByRole("combobox", { name: messages.language }));
+  fireEvent.click(await screen.findByRole("option", { name: "한국어" }));
+  await screen.findByRole("heading", { name: ko.organizationProfile });
+
+  await act(async () => completeRename());
+  expect(await screen.findByText(ko.organizationRenamed)).toBeTruthy();
+});
+
 test.each(["   ", ""])(
   "explains the blank organization name %j without sending it",
   async (blank) => {
@@ -1375,6 +1521,25 @@ test("restores pending invitations after a failed directory refresh and retry", 
     expect(screen.queryByRole("region", { name: bobEmail })).toBeNull(),
   );
   expect(screen.getByRole("region", { name: earlier.email })).toBeTruthy();
+});
+
+test("focuses the Members heading after retrying a failed roster refresh", async () => {
+  let failRefresh = true;
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => {
+      if (failRefresh) throw new ConnectError("offline", Code.Unavailable);
+      return { members: [owner] };
+    },
+  });
+
+  const retry = await screen.findByRole("button", { name: messages.retry });
+  failRefresh = false;
+  fireEvent.click(retry);
+
+  const heading = await screen.findByRole("heading", {
+    name: messages.members,
+  });
+  await waitFor(() => expect(document.activeElement).toBe(heading));
 });
 
 function invitationFixture(

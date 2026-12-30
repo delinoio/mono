@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   asArray,
   BadgeTone,
+  exactPerMillion,
   formatExactUSD,
   formatNumber,
   formatPerMillionUSD,
@@ -50,24 +57,44 @@ enum Decision {
   Keep = "keep",
 }
 
+const PriceReviewDecisions = createContext<{
+  pending: ReadonlySet<string>;
+  setPending: (workspace: string, active: boolean) => void;
+} | null>(null);
+
+/** Keeps pending decisions across navigation within the signed-in console. */
+export function PriceReviewDecisionProvider({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  const [pending, setPendingWorkspaces] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  function setPending(workspace: string, active: boolean) {
+    setPendingWorkspaces((current) => {
+      const next = new Set(current);
+      if (active) next.add(workspace);
+      else next.delete(workspace);
+      return next;
+    });
+  }
+
+  return (
+    <PriceReviewDecisions value={{ pending, setPending }}>
+      {children}
+    </PriceReviewDecisions>
+  );
+}
+
 function pair({ InputUSD, OutputUSD }: CacheRates) {
   return `${formatPerMillionUSD(InputUSD)} / ${formatPerMillionUSD(OutputUSD)}`;
 }
 
-function exactPerMillion(rate = "") {
-  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d{1,2}))?$/i.exec(rate);
-  if (!match) return rate;
-  const [, whole, fraction = "", exponent = "0"] = match;
-  const digits = whole + fraction;
-  const point = whole.length + Number(exponent) + 6;
-  const scaledWhole = digits
-    .slice(0, Math.max(0, point))
-    .padEnd(Math.max(0, point), "0")
-    .replace(/^0+/, "");
-  const scaledFraction = (
-    "0".repeat(Math.max(0, -point)) + digits.slice(Math.max(0, point))
-  ).replace(/0+$/, "");
-  return `${scaledWhole || "0"}.${scaledFraction}`;
+function comparableRate(rate = "") {
+  const amount = exactPerMillion(rate);
+  return amount ? `${amount.whole}.${amount.fraction}` : rate;
 }
 
 function exactPrice(amount: string) {
@@ -81,11 +108,11 @@ function furtherRates(rates: Rates) {
   function cache(label: string, item: CacheRates) {
     if (item.CachedUSD)
       lines.set(label + t("priceReview.cached"), [
-        exactPerMillion(item.CachedUSD),
+        comparableRate(item.CachedUSD),
       ]);
     if (item.CacheWriteUSD)
       lines.set(label + t("priceReview.cacheWrite"), [
-        exactPerMillion(item.CacheWriteUSD),
+        comparableRate(item.CacheWriteUSD),
       ]);
   }
   cache("", rates);
@@ -94,8 +121,8 @@ function furtherRates(rates: Rates) {
       tokens: formatNumber(tier.AboveInput),
     });
     lines.set(label, [
-      exactPerMillion(tier.InputUSD),
-      exactPerMillion(tier.OutputUSD),
+      comparableRate(tier.InputUSD),
+      comparableRate(tier.OutputUSD),
     ]);
     cache(`${label} · `, tier);
   }
@@ -146,33 +173,46 @@ export function PriceReviewCard({
 }) {
   const [reviews, setReviews] = useState<PriceReview[]>([]);
   const [revision, setRevision] = useState(0);
-  const [busy, setBusy] = useState("");
+  const [lastLoad, setLastLoad] = useState<{
+    data: unknown;
+    revision: number;
+  }>();
   const [problem, setProblem] = useState("");
   const [loadProblem, setLoadProblem] = useState("");
   const [done, setDone] = useState("");
+  const decisions = useContext(PriceReviewDecisions);
+  if (!decisions) throw new Error("Price reviews need a decision provider");
+  const { pending, setPending } = decisions;
+  const workspace = session.Workspace ?? "";
+  const deciding = pending.has(workspace);
   const canDecide = canOperate("model.resolve", permissions);
+  const loadingReviews =
+    lastLoad?.revision !== revision || lastLoad.data !== data;
 
   useEffect(() => {
-    if (!supports("model.review")) return;
+    // A list started before a decision finishes can still contain its proposal.
+    if (!supports("model.review") || !loadingReviews || deciding) return;
     const controller = new AbortController();
     execute(session, "model.review", {}, controller.signal).then(
       (result) => {
         if (controller.signal.aborted) return;
         setLoadProblem("");
         setReviews(asArray<PriceReview>(result.data));
+        setLastLoad({ data, revision });
       },
       (error) => {
-        if (!controller.signal.aborted)
-          setLoadProblem(
-            t("priceReview.loadFailed", { reason: friendly(error) }),
-          );
+        if (controller.signal.aborted) return;
+        setLoadProblem(
+          t("priceReview.loadFailed", { reason: friendly(error) }),
+        );
+        setLastLoad({ data, revision });
       },
     );
     return () => controller.abort();
-  }, [data, revision]);
+  }, [data, revision, loadingReviews, deciding]);
 
   async function decide(review: PriceReview, choice: Decision) {
-    setBusy(rowKey(review));
+    setPending(workspace, true);
     setProblem("");
     setDone("");
     try {
@@ -191,11 +231,16 @@ export function PriceReviewCard({
       refresh();
     } catch (error) {
       setProblem(friendly(error));
-      // Another proposal replaced the one on the page. Show it.
-      if (error instanceof ManagementError && error.code === "already_exists")
+      if (
+        error instanceof ManagementError &&
+        (error.code === "already_exists" ||
+          (error.code === "invalid_argument" && error.field === "/ID"))
+      ) {
+        setReviews((current) => current.filter((item) => item !== review));
         setRevision((n) => n + 1);
+      }
     } finally {
-      setBusy("");
+      setPending(workspace, false);
     }
   }
 
@@ -302,7 +347,7 @@ export function PriceReviewCard({
                               "priceReview.keepCurrentPriceOfFrom",
                               { model: Model, provider: Provider },
                             )}
-                            disabled={busy !== ""}
+                            disabled={deciding || loadingReviews}
                             onClick={() => void decide(review, Decision.Keep)}
                           >
                             {t("priceReview.keepCurrent")}
@@ -314,7 +359,7 @@ export function PriceReviewCard({
                               model: Model,
                               provider: Provider,
                             })}
-                            disabled={busy !== ""}
+                            disabled={deciding || loadingReviews}
                             onClick={() => void decide(review, Decision.Accept)}
                           >
                             {t("priceReview.accept")}

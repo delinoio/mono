@@ -77,7 +77,7 @@ export function installationState(
   now = Date.now(),
 ): { label: string; tone: BadgeTone } {
   if (revoked) return { label: t("common.revoked"), tone: BadgeTone.Danger };
-  if (!status || reportedUnix === 0n)
+  if (!status || reportedUnix === 0n || status.lastSyncUnix === 0n)
     return { label: t("cloud.notConnected"), tone: BadgeTone.Neutral };
   if (Number(status.expiresUnix) * 1000 <= now)
     return { label: t("cloud.leaseExpired"), tone: BadgeTone.Warning };
@@ -787,7 +787,10 @@ function Details({ installation }: { installation: Installation }) {
       formatDateTime(fromUnix(status?.expiresUnix ?? 0n)),
     ],
     [t("cloud.lastSync"), formatDateTime(fromUnix(status?.lastSyncUnix ?? 0n))],
-    [t("cloud.heldEvents"), formatNumber(Number(status?.held ?? 0n))],
+    [
+      t("cloud.heldEvents"),
+      status ? formatNumber(Number(status.held)) : t("cloud.noneReported"),
+    ],
   ];
   return (
     <div className="section-stack">

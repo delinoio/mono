@@ -184,6 +184,57 @@ test("a late request reply cannot replace the last selected request", async () =
   );
 });
 
+test("selecting a request brings its inspector into view on a compact screen", async () => {
+  const rows = [request("req-a"), request("req-b")];
+  mockGateway({
+    "request.list": () => rows,
+    "request.get": (input) => request(String(input.ID)),
+  });
+  const widthDescriptor = Object.getOwnPropertyDescriptor(window, "innerWidth");
+  const scrollDescriptor = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "scrollIntoView",
+  );
+  const scrolled: { target: HTMLElement; options: ScrollIntoViewOptions }[] =
+    [];
+  Object.defineProperty(window, "innerWidth", {
+    configurable: true,
+    value: 375,
+  });
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    value: function (this: HTMLElement, options: ScrollIntoViewOptions) {
+      scrolled.push({ target: this, options });
+    },
+  });
+
+  try {
+    await open("requests");
+    select("req-b");
+    await waitFor(() =>
+      expect(scrolled.some(({ target }) => target === panel())).toBe(true),
+    );
+    expect(scrolled.find(({ target }) => target === panel())?.options).toEqual({
+      behavior: "smooth",
+      block: "start",
+    });
+    expect(selectedRow()).toContain("req-b");
+  } finally {
+    if (widthDescriptor) {
+      Object.defineProperty(window, "innerWidth", widthDescriptor);
+    }
+    if (scrollDescriptor) {
+      Object.defineProperty(
+        HTMLElement.prototype,
+        "scrollIntoView",
+        scrollDescriptor,
+      );
+    } else {
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    }
+  }
+});
+
 test("a late successful request reply keeps the newer request error", async () => {
   const detail = held("ID");
   const rows = [request("req-a"), request("req-b")];

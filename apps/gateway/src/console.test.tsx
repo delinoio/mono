@@ -1362,6 +1362,14 @@ test.each([
   },
 );
 
+test("moving a route keeps focus on the moved route", async () => {
+  const { dialog } = await openAliasDialog("Edit");
+
+  fireEvent.click(dialog.getByRole("button", { name: "Move down" }));
+
+  expect(document.activeElement).toBe(dialog.getAllByLabelText("Route to")[1]);
+});
+
 test("alias provider feedback follows its submitted route after reordering", async () => {
   let resolveSave!: (response: Response) => void;
   const delayedSave = new Promise<Response>((resolve) => {

@@ -26,7 +26,11 @@ func TestListValue(t *testing.T) {
 		{"a charge for an incomplete response", with(func(u *Usage) { u.ChargeUSD, u.Incomplete = "7", true }), rates, 0, false},
 		{"a free route", used, Price{Free: true}, 0, false},
 		{"rates of zero", used, Price{InputUSD: "0", OutputUSD: "0.0"}, 0, false},
+		{"input rate of scientific zero", used, Price{InputUSD: "0e0", OutputUSD: "0.0"}, 0, false},
 		{"rates of zero with a charge", with(func(u *Usage) { u.ChargeUSD = "7" }), Price{InputUSD: "0", OutputUSD: "0"}, 0, false},
+		{"output rate of scientific zero with a charge", with(func(u *Usage) { u.ChargeUSD = "7" }), Price{InputUSD: "0", OutputUSD: "0.000E+9"}, 0, false},
+		{"positive input rate rounded to zero", used, Price{InputUSD: "1e-10", OutputUSD: "0e0"}, 0, true},
+		{"positive output rate rounded to zero", used, Price{InputUSD: "0e0", OutputUSD: "1e-10"}, 0, true},
 		{"no price", used, Price{}, 0, false},
 	} {
 		var s State

@@ -36,7 +36,7 @@ import { toast } from "delino-ui/toast";
 import { useEffect, useRef, useState } from "react";
 import { access, products } from "./catalog.ts";
 import { useChange } from "./changes.ts";
-import { useI18n } from "./i18n.ts";
+import { useI18n, useLatestTranslate } from "./i18n.ts";
 import {
   ACCOUNTS_BILLING_URL,
   ExternalArrowIcon,
@@ -208,6 +208,7 @@ export function Settings({
   onCreateOrganization?: () => void;
 }) {
   const { t } = useI18n();
+  const latestT = useLatestTranslate();
   const isCompactTable = useMediaQuery("(max-width: 760px)");
   const { organizationId, membership } = org;
   const isTeam = org.kind === OrganizationKind.TEAM;
@@ -244,6 +245,8 @@ export function Settings({
   // action's own success refreshes the roster and the membership, and that
   // refresh is not an outside change to the confirmation.
   const [confirmationExecuting, setConfirmationExecuting] = useState(false);
+  const membersHeading = useRef<HTMLHeadingElement>(null);
+  const focusMembersHeadingAfterRetry = useRef(false);
   const change = useChange();
   const cache = useQueryClient();
 
@@ -264,6 +267,18 @@ export function Settings({
       return result;
     },
   });
+  useEffect(() => {
+    if (
+      !focusMembersHeadingAfterRetry.current ||
+      members.isPending ||
+      members.isError ||
+      !members.data
+    ) {
+      return;
+    }
+    focusMembersHeadingAfterRetry.current = false;
+    membersHeading.current?.focus();
+  }, [members.data, members.isError, members.isPending]);
 
   const invitationsKey = [
     "directory",
@@ -388,7 +403,14 @@ export function Settings({
         variant={BannerVariant.Danger}
         role="alert"
         actions={
-          <Button onClick={() => void members.refetch()}>{t("retry")}</Button>
+          <Button
+            onClick={() => {
+              focusMembersHeadingAfterRetry.current = true;
+              void members.refetch();
+            }}
+          >
+            {t("retry")}
+          </Button>
         }
       >
         {t("failed")}
@@ -802,6 +824,7 @@ export function Settings({
     <div className="console-settings-stack">
       <PageHeader
         title={t("members")}
+        headingRef={membersHeading}
         description={
           isTeam
             ? t("membersDescription", { name: org.name })
@@ -1107,7 +1130,7 @@ export function Settings({
                   {
                     onSuccess: () => {
                       setOrgNameDraft(null);
-                      toast({ title: t("organizationRenamed") });
+                      toast({ title: latestT("organizationRenamed") });
                     },
                   },
                 );
