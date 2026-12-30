@@ -225,6 +225,18 @@ describe("AgentSetup", () => {
     );
   });
 
+  test("does not blame another window for a login in progress", async () => {
+    const byoa = new FakeByoa();
+    byoa.onRequest = ({ id }) => byoa.fail(id, ErrorCode.LOGIN_IN_PROGRESS);
+    show(byoa, <AgentSetup />);
+    const grok = await row("Grok");
+    fireEvent.click(grok.getByRole("button", { name: "Log in, Grok" }));
+    const alert = await grok.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "A login or logout of Grok is already in progress. Complete or cancel it first.",
+    );
+  });
+
   test.each([
     {
       agent: Agent.CODEX,

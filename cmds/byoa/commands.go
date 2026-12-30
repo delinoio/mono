@@ -27,7 +27,7 @@ import (
 
 func (a *app) status(ctx context.Context, arguments []string) error {
 	set := a.flags("status", "")
-	asJSON := set.Bool("json", false, "print the ListAgentsResponse message as JSON")
+	asJSON := set.Bool("json", false, "print the status of each agent as JSON")
 	positional, err := a.parse(set, arguments)
 	if err != nil {
 		return err
