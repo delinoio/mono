@@ -21,9 +21,10 @@
   "include": [
     "src",
     "e2e",
-    "../../packages/console-*/e2e/*-fixture.tsx",
+    "products",
     "e2e.config.ts",
     "rsbuild.config.ts",
     "rstest.config.ts"
-  ]
+  ],
+  "exclude": ["products/sandcrew/src/push-worker.ts"]
 }

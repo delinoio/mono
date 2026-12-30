@@ -6,7 +6,7 @@ import { expect } from "e2e";
 import {
   OVERVIEW_RUNNING_FIXTURE,
   OverviewRunningScenario,
-} from "../../../../packages/console-sandrun/e2e/overview-running-fixture.ts";
+} from "../../products/sandrun/e2e/overview-running-fixture.ts";
 
 describe("Overview running requests", () => {
   for (const [scenario, stateLabel, queued] of [

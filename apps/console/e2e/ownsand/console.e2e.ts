@@ -5,7 +5,7 @@ import { describe, test, type Browser } from "@e2e-dev/web";
 import { useModuleFixture } from "../mock/module.ts";
 import { expect, type Locator, type Screen } from "e2e";
 import { mockBillingPath, useBillingDialogFixture } from "./billing-fixture.ts";
-import { waitForDialogExit } from "../../../../packages/console-ownsand/e2e/dialog-exit.ts";
+import { waitForDialogExit } from "../../products/ownsand/e2e/dialog-exit.ts";
 
 // Seed data comes from the ownsand mock API.
 const ACME = "0193a000-0000-7000-8000-000000000001";

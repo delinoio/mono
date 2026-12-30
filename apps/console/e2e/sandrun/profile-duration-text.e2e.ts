@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { waitForDialogExit } from "../../../../packages/console-sandrun/e2e/dialog-exit.ts";
+import { waitForDialogExit } from "../../products/sandrun/e2e/dialog-exit.ts";
 
 // Only a real browser reads typed and pasted text into a field, so these cases
 // cannot run in the happy-dom component tests.

@@ -11,7 +11,7 @@ Let users switch between independent Delino products without selecting the organ
 ## Domain Ownership Map
 
 - `apps/console/` (`@apps/console`): the authenticated shell and product entry points at `https://console.delino.io`.
-- `packages/console-*`: private product modules. They have no independent site, deployment or Logto application. Product teams maintain their pages and tests.
+- `apps/console/products/*`: private product modules. They have no independent site, deployment or Logto application. Product teams maintain their pages and tests.
 - [Accounts](project-accounts.md) owns the organization directory, membership, product roles, activation history and billing. Logto owns identity. Neither the shell nor Accounts proxies product traffic.
 - [OwnSand](project-ownsand.md), [SandRun](project-sandrun.md), [SandCrew](project-sandcrew.md), [SandFlow](project-sandflow.md) and [Gateway Cloud](project-delino-gateway-cloud.md) retain their own services, storage, resource authorization, pricing, commands and client APIs. Self-hosted Gateway does not participate.
 

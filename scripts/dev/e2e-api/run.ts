@@ -205,7 +205,7 @@ async function run(processes: Processes, app: ConsoleName, args: string[]) {
       cwd:
         app === "accounts"
           ? join(root, "apps", app)
-          : join(root, "packages", "console-" + app),
+          : join(root, "apps", "console", "products", app),
       env: {
         ...base,
         TMPDIR: process.env.TMPDIR,
@@ -242,6 +242,9 @@ async function suite(app: ConsoleName, args: string[]) {
 }
 
 const [selected, ...args] = process.argv.slice(2);
-const apps = consoles.filter((app) => !selected || selected === app);
-if (!apps.length) throw new Error(`Expected one of: ${consoles.join(", ")}`);
+const apps = consoles.filter((app) =>
+  selected === "console" ? app !== "accounts" : !selected || selected === app,
+);
+if (!apps.length)
+  throw new Error(`Expected one of: console, ${consoles.join(", ")}`);
 await runSuites(apps, (app) => suite(app, args));

@@ -2,7 +2,7 @@
 import { useModuleFixture } from "../mock/module.ts";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { waitForDialogExit } from "../../../../packages/console-ownsand/e2e/dialog-exit.ts";
+import { waitForDialogExit } from "../../products/ownsand/e2e/dialog-exit.ts";
 
 useModuleFixture("ownsand");
 

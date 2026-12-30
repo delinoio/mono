@@ -59,11 +59,11 @@ import {
 } from "./session-storage.ts";
 import { ACCOUNTS_ORIGIN, ConsoleTopBar, ExternalArrowIcon } from "./Shell.tsx";
 
-const OwnSand = lazy(() => import("@console/ownsand/embed"));
-const SandRun = lazy(() => import("@console/sandrun/embed"));
-const SandFlow = lazy(() => import("@console/sandflow/embed"));
-const SandCrew = lazy(() => import("@console/sandcrew/embed"));
-const Gateway = lazy(() => import("@console/gateway-cloud/embed"));
+const OwnSand = lazy(() => import("../products/ownsand/src/embed.tsx"));
+const SandRun = lazy(() => import("../products/sandrun/src/embed.tsx"));
+const SandFlow = lazy(() => import("../products/sandflow/src/embed.tsx"));
+const SandCrew = lazy(() => import("../products/sandcrew/src/embed.tsx"));
+const Gateway = lazy(() => import("../products/gateway-cloud/src/embed.tsx"));
 
 function StandaloneNotice({
   children,

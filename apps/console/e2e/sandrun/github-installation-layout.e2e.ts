@@ -3,11 +3,11 @@ import { describe, test } from "@e2e-dev/web";
 import { waitForCompactTopBar } from "../compact-top-bar.ts";
 import { expect } from "e2e";
 
-import { waitForDialogExit } from "../../../../packages/console-sandrun/e2e/dialog-exit.ts";
+import { waitForDialogExit } from "../../products/sandrun/e2e/dialog-exit.ts";
 import {
   GITHUB_INSTALLATION_LAYOUT_FIXTURE,
   LONG_GITHUB_LOGIN,
-} from "../../../../packages/console-sandrun/e2e/github-installation-layout-fixture.ts";
+} from "../../products/sandrun/e2e/github-installation-layout-fixture.ts";
 
 const TITLE = `${LONG_GITHUB_LOGIN} · Active`;
 

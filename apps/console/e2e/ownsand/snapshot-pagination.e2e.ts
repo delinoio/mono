@@ -2,12 +2,12 @@
 import { Code } from "@connectrpc/connect";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { waitForDialogExit } from "../../../../packages/console-ownsand/e2e/dialog-exit.ts";
-import { POLL_INTERVAL_MS } from "../../../../packages/console-ownsand/src/api.ts";
+import { waitForDialogExit } from "../../products/ownsand/e2e/dialog-exit.ts";
+import { POLL_INTERVAL_MS } from "../../products/ownsand/src/api.ts";
 import {
   FIRST_COLLIDING_SNAPSHOT_ID,
   SECOND_COLLIDING_SNAPSHOT_ID,
-} from "../../../../packages/console-ownsand/e2e/snapshot-row-fixture.ts";
+} from "../../products/ownsand/e2e/snapshot-row-fixture.ts";
 
 const LATER_TEMPLATE = "Template 201";
 

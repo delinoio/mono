@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -129,33 +130,28 @@ test("repository rules always run, other steps follow the planner", () => {
   ]);
 });
 
-test("the UI checks run the integrated Console once and keep separate real API tasks", () => {
-  for (const app of [...consoles, "console", "delino-docs", "delino-site"]) {
-    const site = app === "delino-docs" || app === "delino-site";
-    const directory =
-      site || app === "accounts" || app === "console"
-        ? `apps/${app}`
-        : `packages/console-${app}`;
-    const manifest = new URL(
-      `../../${directory}/package.json`,
-      import.meta.url,
-    );
+test("the UI checks run the integrated Console once and keep separate real API suites", () => {
+  for (const app of ["accounts", "console", "delino-docs", "delino-site"]) {
+    const manifest = new URL(`../../apps/${app}/package.json`, import.meta.url);
     const { scripts } = JSON.parse(readFileSync(manifest, "utf8"));
-    if (site) {
+    if (app === "delino-docs" || app === "delino-site") {
       assert.equal(scripts["test:e2e"], "e2e run");
       assert.equal(scripts["test:e2e:site"], scripts["test:e2e"]);
-    } else if (app === "console") {
-      assert.equal(scripts["test:e2e:mock"], "e2e run");
     } else {
+      assert.equal(scripts["test:e2e:mock"], "e2e run");
       assert.equal(
         scripts["test:e2e"],
         `node ../../scripts/dev/e2e-api/run.ts ${app}`,
       );
-      assert.equal(
-        scripts["test:e2e:mock"],
-        app === "accounts" ? "e2e run" : undefined,
-      );
     }
+  }
+  for (const app of consoles) {
+    const directory = app === "accounts" ? app : `console/products/${app}`;
+    const config = new URL(
+      `../../apps/${directory}/e2e-api.config.ts`,
+      import.meta.url,
+    );
+    assert.ok(existsSync(config), directory);
   }
 });
 

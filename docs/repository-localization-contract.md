@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the languages and the language selection behavior of the web console of the self-hosted [Gateway](apps-delino-gateway-contract.md) (`apps/gateway/`) and of all web apps and their product modules: `delino-site`, `delino-docs`, `accounts` (`apps/accounts/`), `console` (`apps/console/`), `ownsand-console` (`packages/console-ownsand/`), `sandrun-console` (`packages/console-sandrun/`), `sandcrew-console` (`packages/console-sandcrew/`), `sandflow-console` (`packages/console-sandflow/`) and `delidev` (`apps/delidev/`). The [Gateway Cloud console](apps-delino-gateway-cloud-foundation.md) uses the registry and the catalogs of the self-hosted Gateway console together with its own catalogs. The [`delino-i18n` package contract](packages-delino-i18n-foundation.md) owns the catalog format, the translation tool, the ChatGPT integration and the browser runtime.
+This contract owns the languages and the language selection behavior of the web console of the self-hosted [Gateway](apps-delino-gateway-contract.md) (`apps/gateway/`) and of all web apps and their product modules: `delino-site`, `delino-docs`, `accounts` (`apps/accounts/`), `console` (`apps/console/`), `ownsand-console` (`apps/console/products/ownsand/`), `sandrun-console` (`apps/console/products/sandrun/`), `sandcrew-console` (`apps/console/products/sandcrew/`), `sandflow-console` (`apps/console/products/sandflow/`) and `delidev` (`apps/delidev/`). The [Gateway Cloud console](apps-delino-gateway-cloud-foundation.md) uses the registry and the catalogs of the self-hosted Gateway console together with its own catalogs. The [`delino-i18n` package contract](packages-delino-i18n-foundation.md) owns the catalog format, the translation tool, the ChatGPT integration and the browser runtime.
 
 ## Languages
 
@@ -59,6 +59,8 @@ Run these commands from the repository root:
 - `pnpm i18n:translate [lang]`: generate missing or source-changed translations in every app, two apps at a time. Set `DELINO_TRANSLATION_MODEL` to a model slug from `pnpm i18n:models`; otherwise the first listed model is used. Set `DELINO_TRANSLATION_CONCURRENCY` (1 to 8, default 2) to change the number of concurrent requests per app; a higher value finishes sooner but uses the plan's usage limits faster.
 - `pnpm i18n:check`: run the offline check in every app.
 - `pnpm i18n:logout`: end the session and clear local credentials.
+
+Console runs each command for the shell and then for every directory under `apps/console/products/`. Each product keeps its own registry, messages and translation state.
 
 Each app also provides `pnpm i18n:check` and `pnpm i18n:translate [lang]` in its directory, and its `test` script runs the offline check, so CI fails when a translation is missing or stale.
 

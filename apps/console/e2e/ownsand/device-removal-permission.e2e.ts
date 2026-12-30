@@ -6,7 +6,7 @@ import { Role } from "@delino/ownsand-protos/v1/common_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
-import { MOCK_IDS } from "../../../../packages/console-ownsand/src/mock/mock-api.ts";
+import { MOCK_IDS } from "../../products/ownsand/src/mock/mock-api.ts";
 
 useModuleFixture("ownsand");
 

@@ -2,10 +2,10 @@
 import { useModuleFixture } from "../mock/module.ts";
 import { type Browser, describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect, type TestFixtures } from "e2e";
-import { MOCK_IDS } from "../../../../packages/console-sandrun/src/mock/mock-api.ts";
-import { waitForDialogExit } from "../../../../packages/console-sandrun/e2e/dialog-exit.ts";
-import { LEAVE_WORK_LISTS_FIXTURE } from "../../../../packages/console-sandrun/e2e/leave-work-lists-fixture.ts";
-import { MEMBERSHIP_INVITATION_SECRET } from "../../../../packages/console-sandrun/e2e/membership-invitation-fixture.ts";
+import { MOCK_IDS } from "../../products/sandrun/src/mock/mock-api.ts";
+import { waitForDialogExit } from "../../products/sandrun/e2e/dialog-exit.ts";
+import { LEAVE_WORK_LISTS_FIXTURE } from "../../products/sandrun/e2e/leave-work-lists-fixture.ts";
+import { MEMBERSHIP_INVITATION_SECRET } from "../../products/sandrun/e2e/membership-invitation-fixture.ts";
 
 useModuleFixture("sandrun");
 

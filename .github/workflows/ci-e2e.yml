@@ -245,11 +245,10 @@ jobs:
           restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Install Chromium
-        run: pnpm --filter @console/ownsand exec e2e-web install chromium --with-deps
+        run: pnpm --filter @apps/console exec e2e-web install chromium --with-deps
       - name: Build console dependencies
         run: >-
-          pnpm exec turbo run build --filter='@apps/accounts^...' --filter='@console/ownsand^...'
-          --filter='@console/sandrun^...' --filter='@console/sandcrew^...'
+          pnpm exec turbo run build --filter='@apps/accounts^...' --filter='@apps/console^...'
       - name: Run the consoles against their APIs
         env:
           E2E_TELEMETRY_DISABLED: "1"
@@ -270,10 +269,10 @@ jobs:
             apps/*/.e2e/api/junit.xml
             apps/*/.e2e/api/results
             apps/*/.e2e/api/logs
-            packages/console-*/.e2e/api/report.json
-            packages/console-*/.e2e/api/junit.xml
-            packages/console-*/.e2e/api/results
-            packages/console-*/.e2e/api/logs
+            apps/console/products/*/.e2e/api/report.json
+            apps/console/products/*/.e2e/api/junit.xml
+            apps/console/products/*/.e2e/api/results
+            apps/console/products/*/.e2e/api/logs
           if-no-files-found: warn
           retention-days: 7
       - name: Record validation result

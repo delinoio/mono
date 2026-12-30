@@ -2,13 +2,13 @@
 
 ## Scope
 
-`packages/console-gateway-cloud/` owns the web console of [Gateway Cloud](project-delino-gateway-cloud.md) at `https://console.delino.io/orgs/{slug}/gateway`. Users manage hosted workspaces and their Hybrid installations there.
+`apps/console/products/gateway-cloud/` owns the web console of [Gateway Cloud](project-delino-gateway-cloud.md) at `https://console.delino.io/orgs/{slug}/gateway`. Users manage hosted workspaces and their Hybrid installations there.
 
 ## Runtime and Language
 
-`@console/gateway-cloud/embed` is the production entry point for `/orgs/{slug}/gateway`. The [Console contract](apps-console-foundation.md) owns navigation, shared organization management, sign-in, language and deployment. The standalone routes, app configuration and mock credentials described below apply only to test fixtures. Do not use them to publish a second app.
+`apps/console/products/gateway-cloud/src/embed.tsx` is the production entry point for `/orgs/{slug}/gateway`. The [Console contract](apps-console-foundation.md) owns navigation, shared organization management, sign-in, language and deployment. The standalone routes, app configuration and mock credentials described below apply only to test fixtures. Do not use them to publish a second app.
 
-The private workspace package `@console/gateway-cloud` is a React module in strict TypeScript, built with Rsbuild. It embeds the workspace pages and the stylesheet of the [self-hosted console](apps-delino-gateway-contract.md#hosted-use). Its own code covers the configuration, sign-in and the Installations page.
+Gateway Cloud is a React module of `@apps/console` in strict TypeScript, built with Rsbuild. It embeds the workspace pages and the stylesheet of the [self-hosted console](apps-delino-gateway-contract.md#hosted-use). Its own code covers the configuration, sign-in and the Installations page.
 
 Deployment: [Console](apps-console-foundation.md) owns the Pages project, Logto registration, callback and public build settings. This module is not a deployment target.
 
@@ -18,7 +18,7 @@ People with a Delino account who route model requests through Gateway Cloud or m
 
 ## Interfaces and Contracts
 
-The `./embed` entry loads the same hosted pages in [Console](apps-console-foundation.md) with its session, language and selected organization. Send the organization ID on both management actions and Hybrid user requests. In `./embed`, Console owns the top bar, account link, language menu and sign-out; the embedded Gateway workspace omits its own top bar, renders a non-sticky workspace utility strip, and on compact viewports (900 px or less) opens its grouped navigation in a modal drawer via the [hosted mobile-navigation bridge](apps-delino-gateway-contract.md#hosted-use), keeping a local navigation trigger in the utility strip until Console signals host readiness.
+The `src/embed.tsx` entry loads the same hosted pages in [Console](apps-console-foundation.md) with its session, language and selected organization. Send the organization ID on both management actions and Hybrid user requests. In `src/embed.tsx`, Console owns the top bar, account link, language menu and sign-out; the embedded Gateway workspace omits its own top bar, renders a non-sticky workspace utility strip, and on compact viewports (900 px or less) opens its grouped navigation in a modal drawer via the [hosted mobile-navigation bridge](apps-delino-gateway-contract.md#hosted-use), keeping a local navigation trigger in the utility strip until Console signals host readiness.
 
 Before automatic sign-in, run the [in-app browser script](packages-delino-ui-foundation.md#in-app-browsers). Sign-in callbacks stay in the original browser.
 
@@ -48,11 +48,11 @@ On entry, [delino-auth](packages-delino-auth-foundation.md) starts Logto sign-in
 
 ## Localization
 
-The console follows the [localization contract](repository-localization-contract.md#react-apps). One language state holds the catalogs of this app in `i18n/` and the [catalogs of the self-hosted console](apps-delino-gateway-contract.md#localization), so one menu translates the complete page. The keys of this app start with `cloud.`. In `./embed`, Console provides the language menu; in the standalone fixture, the menu is in the top bar and on the sign-in screen.
+The console follows the [localization contract](repository-localization-contract.md#react-apps). One language state holds the catalogs of this app in `i18n/` and the [catalogs of the self-hosted console](apps-delino-gateway-contract.md#localization), so one menu translates the complete page. The keys of this app start with `cloud.`. In `src/embed.tsx`, Console provides the language menu; in the standalone fixture, the menu is in the top bar and on the sign-in screen.
 
 Model retirement dates include the calendar year wherever they appear so deadlines in different years remain distinguishable.
 
-In `./embed`, a translation that fails to load keeps the workspace, the unsent input and the current language. A notice above the workspace names the language that could not be loaded and offers **Retry**. The failure never ends the session.
+In `src/embed.tsx`, a translation that fails to load keeps the workspace, the unsent input and the current language. A notice above the workspace names the language that could not be loaded and offers **Retry**. The failure never ends the session.
 
 ## Storage
 
@@ -70,7 +70,7 @@ The console sends no logs. Never write tokens, credentials or policies to the br
 
 ## Build and Test
 
-Run `pnpm exec turbo run lint typecheck test --filter=@console/gateway-cloud`. The tests cover sign-in, the callback, session recovery, sign-out, configuration, the language selection and the Installations page. The `test` script also runs `delino-i18n check`. One test compares the offered actions with the API source. It reads `oss-servers/gateway/managed.go`, so `turbo.json` of the package declares that file as a `test` input. Without it, Turbo restores a cached pass after a change to the API.
+Run `pnpm exec turbo run lint typecheck test --filter=@apps/console`. The tests cover sign-in, the callback, session recovery, sign-out, configuration, the language selection and the Installations page. The `test` script also runs `delino-i18n check`. One test compares the offered actions with the API source. It reads `oss-servers/gateway/managed.go`, so `turbo.json` of the package declares that file as a `test` input. Without it, Turbo restores a cached pass after a change to the API.
 
 Use `pnpm --filter @apps/console dev` and open `https://console.delino.localhost/orgs/{slug}/gateway`. Set `PUBLIC_GATEWAY_API_ORIGIN` to use a local API.
 

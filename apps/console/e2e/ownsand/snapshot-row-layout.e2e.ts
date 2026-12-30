@@ -2,12 +2,12 @@
 import { describe, test, type Browser } from "@e2e-dev/web";
 import { waitForCompactTopBar } from "../compact-top-bar.ts";
 import { expect } from "e2e";
-import { waitForDialogExit } from "../../../../packages/console-ownsand/e2e/dialog-exit.ts";
+import { waitForDialogExit } from "../../products/ownsand/e2e/dialog-exit.ts";
 import {
   FIRST_COLLIDING_SNAPSHOT_ID,
   SECOND_COLLIDING_SNAPSHOT_ID,
   SNAPSHOT_COLLISION_FIXTURE,
-} from "../../../../packages/console-ownsand/e2e/snapshot-row-fixture.ts";
+} from "../../products/ownsand/e2e/snapshot-row-fixture.ts";
 
 const ACME = "0193a000-0000-7000-8000-000000000001";
 const SOURCE_SANDBOX = "0193a000-0000-7000-8000-0000000000a1";

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { MOCK_IDS } from "../../../../packages/console-ownsand/src/mock/mock-api.ts";
+import { MOCK_IDS } from "../../products/ownsand/src/mock/mock-api.ts";
 import {
   SANDBOX_DELETE_FIXTURE,
   SandboxDeleteOutcome,
-} from "../../../../packages/console-ownsand/e2e/sandbox-delete-mock.ts";
-import { SandboxTransitionOutcome } from "../../../../packages/console-ownsand/e2e/sandbox-transition-mock.ts";
+} from "../../products/ownsand/e2e/sandbox-delete-mock.ts";
+import { SandboxTransitionOutcome } from "../../products/ownsand/e2e/sandbox-transition-mock.ts";
 
 const sandboxPage = test.extend<{
   openSandbox(

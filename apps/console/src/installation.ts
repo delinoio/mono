@@ -2,7 +2,7 @@
 import {
   parseGitHubCallback,
   stripCallbackFromAddress,
-} from "@console/sandrun/github-callback";
+} from "../products/sandrun/src/github-callback.ts";
 
 export function captureInstallation() {
   if (window.location.pathname !== "/github/setup") return;

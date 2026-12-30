@@ -6,7 +6,7 @@ import { Role } from "@delino/ownsand-protos/v1/common_pb";
 import {
   MOCK_IDS,
   MOCK_USER,
-} from "../../../../packages/console-ownsand/src/mock/mock-api.ts";
+} from "../../products/ownsand/src/mock/mock-api.ts";
 
 useModuleFixture("ownsand");
 

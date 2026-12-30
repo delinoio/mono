@@ -6,15 +6,15 @@ import { Role } from "@delino/sandrun-protos/v1/common_pb";
 import {
   MOCK_IDS,
   MOCK_USER,
-} from "../../../../packages/console-sandrun/src/mock/mock-api.ts";
-import { waitForDialogExit } from "../../../../packages/console-sandrun/e2e/dialog-exit.ts";
+} from "../../products/sandrun/src/mock/mock-api.ts";
+import { waitForDialogExit } from "../../products/sandrun/e2e/dialog-exit.ts";
 import {
   FIRST_MEMBER,
   MEMBER_IDENTITY_FIXTURE,
   SECOND_MEMBER,
   SHARED_NAME,
   UNNAMED_MEMBER,
-} from "../../../../packages/console-sandrun/e2e/member-identity-fixture.ts";
+} from "../../products/sandrun/e2e/member-identity-fixture.ts";
 
 useModuleFixture("sandrun");
 

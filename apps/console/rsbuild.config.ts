@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { defineConfig } from "@rsbuild/core";
 import { pluginReact } from "@rsbuild/plugin-react";
-import { pushCatalogsDefine } from "@console/sandcrew/push-catalogs";
+import { pushCatalogsDefine } from "./products/sandcrew/src/push-catalogs.ts";
 import { readConfig } from "./src/config.ts";
 
 export default defineConfig(({ command }) => {
@@ -12,17 +12,11 @@ export default defineConfig(({ command }) => {
       web: {},
       push: {
         source: {
-          entry: { sw: "../../packages/console-sandcrew/src/push-worker.ts" },
+          entry: { sw: "./products/sandcrew/src/push-worker.ts" },
           define: pushCatalogsDefine(
             command,
-            new URL(
-              "../../packages/console-sandcrew/i18n/locales.json",
-              import.meta.url,
-            ),
-            new URL(
-              "../../packages/console-sandcrew/i18n/messages/",
-              import.meta.url,
-            ),
+            new URL("./products/sandcrew/i18n/locales.json", import.meta.url),
+            new URL("./products/sandcrew/i18n/messages/", import.meta.url),
           ),
         },
         output: {

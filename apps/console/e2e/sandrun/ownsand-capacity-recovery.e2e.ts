@@ -2,9 +2,9 @@
 import { useModuleFixture } from "../mock/module.ts";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { MOCK_IDS } from "../../../../packages/console-sandrun/src/mock/mock-api.ts";
-import { waitForDialogExit } from "../../../../packages/console-sandrun/e2e/dialog-exit.ts";
-import { OWN_SAND_CAPACITY_FIXTURE } from "../../../../packages/console-sandrun/e2e/ownsand-capacity-fixture.ts";
+import { MOCK_IDS } from "../../products/sandrun/src/mock/mock-api.ts";
+import { waitForDialogExit } from "../../products/sandrun/e2e/dialog-exit.ts";
+import { OWN_SAND_CAPACITY_FIXTURE } from "../../products/sandrun/e2e/ownsand-capacity-fixture.ts";
 
 useModuleFixture("sandrun");
 

@@ -7,7 +7,7 @@ import {
   mockOrgPath,
   useBillingDialogFixture,
 } from "./billing-fixture.ts";
-import { waitForDialogExit } from "../../../../packages/console-ownsand/e2e/dialog-exit.ts";
+import { waitForDialogExit } from "../../products/ownsand/e2e/dialog-exit.ts";
 
 async function refreshBillingList({
   key,

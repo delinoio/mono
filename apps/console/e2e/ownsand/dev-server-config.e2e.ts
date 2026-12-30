@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { rsbuildBin } from "../../../../packages/console-ownsand/e2e/rsbuild-bin.ts";
+import { rsbuildBin } from "../../products/ownsand/e2e/rsbuild-bin.ts";
 
 describe("development server configuration", () => {
   const authorityError =
@@ -32,10 +32,7 @@ describe("development server configuration", () => {
           "0",
         ],
         {
-          cwd: new URL(
-            "../../../../packages/console-ownsand/",
-            import.meta.url,
-          ),
+          cwd: new URL("../../products/ownsand/", import.meta.url),
           env: {
             PATH: process.env.PATH,
             HOME: process.env.HOME,
@@ -77,10 +74,7 @@ describe("preview server configuration", () => {
           join(fixture, "dist"),
         ],
         {
-          cwd: new URL(
-            "../../../../packages/console-ownsand/",
-            import.meta.url,
-          ),
+          cwd: new URL("../../products/ownsand/", import.meta.url),
           env: {
             PATH: process.env.PATH,
             HOME: process.env.HOME,

@@ -2,8 +2,8 @@
 import { mountModule } from "../mock/module.ts";
 import { describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect, type TestFixtures } from "e2e";
-import { MOCK_IDS } from "../../../../packages/console-sandrun/src/mock/mock-api.ts";
-import { COMPLETE_LIST_FIXTURE } from "../../../../packages/console-sandrun/e2e/complete-list-fixture.ts";
+import { MOCK_IDS } from "../../products/sandrun/src/mock/mock-api.ts";
+import { COMPLETE_LIST_FIXTURE } from "../../products/sandrun/e2e/complete-list-fixture.ts";
 
 type Fixtures = WebFixtures & Pick<TestFixtures, "screen">;
 

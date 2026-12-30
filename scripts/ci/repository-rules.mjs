@@ -1105,8 +1105,7 @@ export function checkE2eVersions(repo) {
       : undefined;
   const rootVersion = versionOf("package.json");
   return repo.files.flatMap((path) => {
-    if (!/^(?:apps\/|packages\/console-)[^/]+\/package\.json$/.test(path))
-      return [];
+    if (!/^apps\/[^/]+\/package\.json$/.test(path)) return [];
     const version = versionOf(path);
     return version === undefined || version === rootVersion
       ? []

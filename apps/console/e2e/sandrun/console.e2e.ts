@@ -15,11 +15,11 @@ import {
   DISTINCT_KEY_ID,
   EXPIRED_KEY_ID,
   SHARED_PREFIX_KEY_ID,
-} from "../../../../packages/console-sandrun/e2e/api-key-revoke-fixture.ts";
+} from "../../products/sandrun/e2e/api-key-revoke-fixture.ts";
 import {
   AUDIT_DELEGATED_FIXTURE,
   AUDIT_SERVICE_CLIENT_ID,
-} from "../../../../packages/console-sandrun/e2e/audit-delegated-fixture.ts";
+} from "../../products/sandrun/e2e/audit-delegated-fixture.ts";
 import { Code } from "@connectrpc/connect";
 import { AuditAction } from "@delino/sandrun-protos/v1/audit_pb";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
@@ -28,69 +28,69 @@ import {
   DELETION_RUNNER_ID,
   DELETION_SESSION_LABEL,
   DEV_SESSION_DELETION_FIXTURE,
-} from "../../../../packages/console-sandrun/e2e/dev-session-deletion-fixture.ts";
+} from "../../products/sandrun/e2e/dev-session-deletion-fixture.ts";
 import {
   DEV_SESSION_REFRESH_CASES,
   DEV_SESSION_READ_MODES,
   DEV_SESSION_REFRESH_FIXTURE,
   type DevSessionRefreshMode,
-} from "../../../../packages/console-sandrun/e2e/dev-session-refresh-fixture.ts";
+} from "../../products/sandrun/e2e/dev-session-refresh-fixture.ts";
 import {
   INTEGRATION_PERMISSION_FIXTURE,
   integrationOpenings,
-} from "../../../../packages/console-sandrun/e2e/integration-permission-fixture.ts";
+} from "../../products/sandrun/e2e/integration-permission-fixture.ts";
 import {
   MEMBERSHIP_INVITATION_FIXTURE,
   MEMBERSHIP_INVITATION_ID,
   MEMBERSHIP_INVITATION_SECRET,
-} from "../../../../packages/console-sandrun/e2e/membership-invitation-fixture.ts";
-import { GITHUB_UNLINK_FRESHNESS_FIXTURE } from "../../../../packages/console-sandrun/e2e/github-unlink-fixture.ts";
+} from "../../products/sandrun/e2e/membership-invitation-fixture.ts";
+import { GITHUB_UNLINK_FRESHNESS_FIXTURE } from "../../products/sandrun/e2e/github-unlink-fixture.ts";
 import {
   MEMBER_REMOVAL_FIXTURE,
   MEMBER_SESSION_LABEL,
   REMOVED_MEMBER_ID,
   REMOVED_MEMBER_KEY_ID,
-} from "../../../../packages/console-sandrun/e2e/member-removal-fixture.ts";
+} from "../../products/sandrun/e2e/member-removal-fixture.ts";
 import {
   DELETING_RUNNER_ID,
   OWNSAND_REMOVAL_FIXTURE,
-} from "../../../../packages/console-sandrun/e2e/ownsand-removal-fixture.ts";
+} from "../../products/sandrun/e2e/ownsand-removal-fixture.ts";
 import {
   ORGANIZATION_CREATION_FIXTURE,
   OrganizationCreationMode,
-} from "../../../../packages/console-sandrun/e2e/organization-creation-fixture.ts";
-import { OMIT_ORGANIZATION_FIXTURE } from "../../../../packages/console-sandrun/e2e/organization-response-fixture.ts";
-import { MOCK_IDS } from "../../../../packages/console-sandrun/src/mock/mock-api.ts";
+} from "../../products/sandrun/e2e/organization-creation-fixture.ts";
+import { OMIT_ORGANIZATION_FIXTURE } from "../../products/sandrun/e2e/organization-response-fixture.ts";
+import { MOCK_IDS } from "../../products/sandrun/src/mock/mock-api.ts";
 import {
   PROFILE_DELETION_CASES,
   PROFILE_DELETION_FIXTURE,
   PROFILE_DELETION_PENDING_RUNNERS,
   PROFILE_DELETION_READ_ERROR,
   PROFILE_DELETION_WRITE_ERROR,
-} from "../../../../packages/console-sandrun/e2e/profile-deletion-fixture.ts";
-import { CONTRASTING_RUNNER_FIXTURE } from "../../../../packages/console-sandrun/e2e/profile-filter-fixture.ts";
-import { PROFILE_SAVE_FIXTURE } from "../../../../packages/console-sandrun/e2e/profile-integration-fixture.ts";
-import { REQUEST_CANCELLATION_FIXTURE } from "../../../../packages/console-sandrun/e2e/request-cancellation-fixture.ts";
+} from "../../products/sandrun/e2e/profile-deletion-fixture.ts";
+import { CONTRASTING_RUNNER_FIXTURE } from "../../products/sandrun/e2e/profile-filter-fixture.ts";
+import { PROFILE_SAVE_FIXTURE } from "../../products/sandrun/e2e/profile-integration-fixture.ts";
+import { REQUEST_CANCELLATION_FIXTURE } from "../../products/sandrun/e2e/request-cancellation-fixture.ts";
 import {
   NEWER_ENDED_REQUEST_SOURCE,
   REQUEST_HISTORY_ORDER_FIXTURE,
-} from "../../../../packages/console-sandrun/e2e/request-history-order-fixture.ts";
-import { DISPLAY_NAME_FIXTURE } from "../../../../packages/console-sandrun/e2e/display-name-fixture.ts";
-import { waitForDialogExit } from "../../../../packages/console-sandrun/e2e/dialog-exit.ts";
+} from "../../products/sandrun/e2e/request-history-order-fixture.ts";
+import { DISPLAY_NAME_FIXTURE } from "../../products/sandrun/e2e/display-name-fixture.ts";
+import { waitForDialogExit } from "../../products/sandrun/e2e/dialog-exit.ts";
 import {
   OWN_SAND_CAPACITY_FIXTURE,
   REPLACEMENT_DEVICE,
   REPLACEMENT_ORG,
-} from "../../../../packages/console-sandrun/e2e/ownsand-capacity-fixture.ts";
-import { ACME_UUID_SPELLINGS } from "../../../../packages/console-sandrun/e2e/organization-switcher-fixture.ts";
+} from "../../products/sandrun/e2e/ownsand-capacity-fixture.ts";
+import { ACME_UUID_SPELLINGS } from "../../products/sandrun/e2e/organization-switcher-fixture.ts";
 import {
   HOLD_SETTINGS_UPDATE,
   STALE_READ_AFTER_SETTINGS_UPDATE,
-} from "../../../../packages/console-sandrun/e2e/settings-mock.ts";
+} from "../../products/sandrun/e2e/settings-mock.ts";
 import {
   SETUP_GUIDANCE_FIXTURE,
   SetupGitHubRefresh,
-} from "../../../../packages/console-sandrun/e2e/setup-guidance-fixture.ts";
+} from "../../products/sandrun/e2e/setup-guidance-fixture.ts";
 
 import {
   editProfile,
@@ -99,7 +99,7 @@ import {
   type WorkListMode,
   WORK_DIALOG_PERMISSION_FIXTURE,
   workDialogOpenings,
-} from "../../../../packages/console-sandrun/e2e/work-dialog-permission-fixture.ts";
+} from "../../products/sandrun/e2e/work-dialog-permission-fixture.ts";
 
 // Seed data comes from the sandrun mock API.
 const ACME = "0193b00c-0000-7000-8000-000000000001";
