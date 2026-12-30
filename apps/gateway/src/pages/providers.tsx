@@ -12,7 +12,13 @@ import {
   isZeroTime,
   statusTone,
 } from "../format";
-import { canOperate, execute, friendly, type Values } from "../operations";
+import {
+  canOperate,
+  execute,
+  friendly,
+  getHost,
+  type Values,
+} from "../operations";
 import { plural, t } from "../i18n";
 import {
   Badge,
@@ -60,6 +66,7 @@ export function ProvidersPage({
 
   const rows = asArray<Values>(data);
   const canManageKeys = canOperate("provider.set", permissions);
+  const hosted = Boolean(getHost()?.organizationId);
   const presets =
     presetResult && "presets" in presetResult ? presetResult.presets : null;
 
@@ -388,13 +395,16 @@ export function ProvidersPage({
                 {presets.map((preset) => {
                   const { ID, Name, BaseURL, RequiresKey, Operations } = preset;
                   const { Auth, SessionHeader, ForwardUserAgent } = preset;
-                  const ready =
+                  const localHostedEndpoint =
+                    hosted && isLoopbackEndpoint(BaseURL);
+                  const configured =
                     BaseURL &&
                     Operations?.length &&
                     typeof RequiresKey === "boolean";
+                  const ready = configured && !localHostedEndpoint;
                   const initial: Record<string, string> = { Name: ID };
-                  if (ready) {
-                    initial.BaseURL = BaseURL;
+                  if (configured) {
+                    if (!localHostedEndpoint) initial.BaseURL = BaseURL;
                     initial["Operations?"] = Operations.join(", ");
                     if (RequiresKey) initial["RequiresKey?"] = "on";
                     if (Auth || SessionHeader || ForwardUserAgent)
@@ -409,9 +419,11 @@ export function ProvidersPage({
                       <div className="entity-card-title-block">
                         <span className="cell-strong">{Name}</span>
                         <span className="cell-mono caption">
-                          {ready
-                            ? BaseURL
-                            : t("providers.manualConfigurationRequired")}
+                          {localHostedEndpoint
+                            ? t("providers.hostedLoopbackUnavailable")
+                            : ready
+                              ? BaseURL
+                              : t("providers.manualConfigurationRequired")}
                         </span>
                       </div>
                       {canManageKeys && (
@@ -445,4 +457,19 @@ export function ProvidersPage({
       </SubTabs>
     </>
   );
+}
+
+function isLoopbackEndpoint(value: string | undefined) {
+  if (!value) return false;
+  try {
+    const hostname = new URL(value).hostname.toLowerCase();
+    return (
+      hostname === "localhost" ||
+      hostname.endsWith(".localhost") ||
+      hostname === "[::1]" ||
+      /^127(?:\.\d{1,3}){3}$/.test(hostname)
+    );
+  } catch {
+    return false;
+  }
 }

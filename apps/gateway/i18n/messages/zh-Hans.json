@@ -258,6 +258,7 @@
   "providers.searching": "正在搜索…",
   "providers.findPresets": "查找预设",
   "providers.manualConfigurationRequired": "需要手动配置",
+  "providers.hostedLoopbackUnavailable": "此本地端点无法在 Gateway Cloud 中使用。请改用受支持的公共 HTTPS 端点。",
   "providers.usePreset": "使用预设",
   "providers.setUpManually": "手动设置",
   "providers.noMatchingProviderPresetsFound": "未找到匹配的提供商预设。",
