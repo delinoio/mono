@@ -1,5 +1,6 @@
 ---
 "@apps/lino": patch
+"delino-ui": patch
 ---
 
-Fix assistant requests and the Chat, Tasks and Briefing views on older iOS and macOS system webviews.
+Fix sign-in restore, assistant requests and the Chat, Tasks and Briefing views on older iOS and macOS system webviews.
