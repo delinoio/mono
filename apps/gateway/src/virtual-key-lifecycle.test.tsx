@@ -137,6 +137,14 @@ test("revoking the last version and losing a parent exclude keys from the active
   expect(activeCount()).toBe("0");
 });
 
+test("request caps stay exact while token caps keep their compact display", () => {
+  renderKeys([key("Direct", { Requests: 1500, Tokens: 1500 })]);
+
+  expect(row("Direct").getAllByRole("cell")[3].textContent).toBe(
+    "1,500 req · 2K tok",
+  );
+});
+
 test("the active primary inspector loses lifecycle actions as the key expires while open", () => {
   useDeadlineTimers();
   renderInspector(key("Direct", { ExpiresAt: deadline }));

@@ -236,7 +236,7 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                       : null,
                     typeof row.Requests === "number" && row.Requests > 0
                       ? t("keys.req", {
-                          requests: formatCompactTokens(row.Requests),
+                          requests: formatNumber(row.Requests),
                         })
                       : null,
                     typeof row.Tokens === "number" && row.Tokens > 0
