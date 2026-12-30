@@ -493,7 +493,7 @@ func TestVirtualizationIntegration(t *testing.T) {
 	if snap.GetHasMemoryState() && restored.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE {
 		t.Fatalf("restore path %v", restored.GetRestorePath())
 	}
-	out, ex := e.exec(restored.GetSandboxId(), "/bin/cat", "/root/marker")
+	out, ex = e.exec(restored.GetSandboxId(), "/bin/cat", "/root/marker")
 	if err := checkMacOSMarker("after matching-resource restore", out, ex); err != nil {
 		t.Fatal(err)
 	}
