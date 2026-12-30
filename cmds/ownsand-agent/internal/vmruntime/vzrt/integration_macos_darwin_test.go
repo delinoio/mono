@@ -181,7 +181,9 @@ func newMacOSEnvWithRuntime(t *testing.T, image string, newRuntime func(vzrt.Opt
 	if !caps.MacOSGuestsSupported || !hasImage || len(caps.MacOSHardwareModels) != 1 {
 		t.Fatalf("capabilities %+v %+v", caps, caps.Checks)
 	}
-	m, err := sandboxes.New(context.Background(), sandboxes.Options{Store: st, Runtime: r, Logger: logger})
+	m, err := sandboxes.New(context.Background(), sandboxes.Options{
+		Store: st, Runtime: snapshotCheckpointRuntime{Runtime: r}, Logger: logger,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
