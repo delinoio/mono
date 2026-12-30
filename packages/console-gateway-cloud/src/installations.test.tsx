@@ -601,6 +601,29 @@ test("details load older usage from the oldest returned hour", async () => {
   expect(screen.queryByRole("button", { name: "Load older usage" })).toBeNull();
 });
 
+test("details distinguish an unreported held-event count from zero", async () => {
+  let listed = installation({ status: undefined, reportedUnix: 0n });
+  open({
+    listInstallations: () => ({ installations: [listed] }),
+    getInstallation: () => ({ installation: listed }),
+  });
+  await screen.findByText("Not connected");
+  click("Details edge-seoul");
+  let details = within(await screen.findByRole("dialog"));
+  const heldEvents = () =>
+    details.getByText("Held events").nextElementSibling?.textContent;
+  await waitFor(() => expect(heldEvents()).toBe("None reported"));
+
+  click("Close");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  listed = installation({ status: { ...serving, held: 0n } });
+  click("Refresh");
+  await screen.findByText("Serving");
+  click("Details edge-seoul");
+  details = within(await screen.findByRole("dialog"));
+  await waitFor(() => expect(heldEvents()).toBe("0"));
+});
+
 test("details use the newer list report during a delayed, failed, or older detail refresh", async () => {
   const minute = now - (now % 60n);
   const initial = installation({ reportedUnix: minute - 5n });

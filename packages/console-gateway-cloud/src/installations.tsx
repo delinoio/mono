@@ -787,7 +787,10 @@ function Details({ installation }: { installation: Installation }) {
       formatDateTime(fromUnix(status?.expiresUnix ?? 0n)),
     ],
     [t("cloud.lastSync"), formatDateTime(fromUnix(status?.lastSyncUnix ?? 0n))],
-    [t("cloud.heldEvents"), formatNumber(Number(status?.held ?? 0n))],
+    [
+      t("cloud.heldEvents"),
+      status ? formatNumber(Number(status.held)) : t("cloud.noneReported"),
+    ],
   ];
   return (
     <div className="section-stack">
