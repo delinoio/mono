@@ -45,7 +45,7 @@ Beschreiben Sie ein Ziel und die zugehörigen Rahmenbedingungen in natürlicher 
 
 ### DeliDev
 
-Mit einer einzigen nativen App für Desktop- und Mobilgeräte können Sie ein SandCrew-Gespräch fortsetzen, eine Berechtigungsanfrage beantworten, SandRun-Jobs in der Warteschlange prüfen oder eine OwnSand-Sandbox steuern. Wenn Sie die Weboberfläche benötigen, öffnen Sie dasselbe Produkt in derselben Organisation in Delino Console.
+Mit einer einzigen nativen Desktop-App können Sie ein SandCrew-Gespräch fortsetzen, eine Berechtigungsanfrage beantworten, einen SandFlow-Schritt genehmigen, SandRun-Jobs in der Warteschlange prüfen oder eine OwnSand-Sandbox steuern. Über BYOA kann sie außerdem Coding-Agenten ausführen, die auf Ihrem Computer installiert sind. Wenn Sie die Weboberfläche benötigen, öffnen Sie dasselbe Produkt in derselben Organisation in Delino Console. Die mobilen Versionen befinden sich im internen Test.
 
 [DeliDev für Linux, macOS oder Windows herunterladen](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)
 

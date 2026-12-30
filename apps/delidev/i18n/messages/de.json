@@ -506,7 +506,7 @@
   "billing.subCanceled": "Kündigung zum Periodenende vorgemerkt.",
   "billing.subResumed": "Abonnement fortgesetzt.",
   "billing.subscription": "Abonnement",
-  "billing.subscriptionHelp": "Beinhaltet 10,00 $/Monat an Prepaid-Delino-Credits (10.000 Credits) und schaltet manuelle sowie automatische Aufladungen frei.",
+  "billing.subscriptionHelp": "Kostet 10 $ pro Monat. Jede Zahlung fügt bis zu 10.000 Prepaid-Credits hinzu. Ein Abonnement schaltet außerdem manuelle und automatische Aufladungen frei.",
   "billing.tab.account": "Konto & Sicherheit",
   "billing.tab.billing": "Abrechnung & Credits",
   "billing.thresholdCredits": "Auslösen unter (Credits)",

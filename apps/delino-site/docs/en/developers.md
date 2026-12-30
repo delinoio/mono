@@ -45,7 +45,7 @@ Describe a goal and its constraints in plain language or write a TypeScript work
 
 ### DeliDev
 
-Use one native app on desktop or mobile to continue a SandCrew conversation, respond to a permission request, check queued SandRun jobs, or control an OwnSand sandbox. Open the same product and organization in Delino Console when you need the web interface.
+Use one native desktop app to continue a SandCrew conversation, respond to a permission request, approve a SandFlow step, check queued SandRun jobs, or control an OwnSand sandbox. It can also run coding agents installed on your computer through BYOA. Open the same product and organization in Delino Console when you need the web interface. Mobile builds are in internal testing.
 
 [Download DeliDev for Linux, macOS, or Windows](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)
 

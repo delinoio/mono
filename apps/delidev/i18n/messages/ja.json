@@ -506,7 +506,7 @@
   "billing.subCanceled": "期間終了時のキャンセルを予約しました。",
   "billing.subResumed": "サブスクリプションを再開しました。",
   "billing.subscription": "サブスクリプション",
-  "billing.subscriptionHelp": "月額 $10.00 のプリペイド Delino クレジット（10,000 クレジット）が含まれ、手動および自動チャージが利用できます。",
+  "billing.subscriptionHelp": "月額 $10 です。お支払いのたびに、最大 10,000 のプリペイドクレジットが追加されます。サブスクリプションでは、手動および自動チャージも利用できます。",
   "billing.tab.account": "アカウントとセキュリティ",
   "billing.tab.billing": "請求とクレジット",
   "billing.thresholdCredits": "チャージ開始残高 (クレジット)",

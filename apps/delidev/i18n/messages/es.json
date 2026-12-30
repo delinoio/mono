@@ -506,7 +506,7 @@
   "billing.subCanceled": "Cancelación programada para el final del periodo.",
   "billing.subResumed": "Suscripción reanudada.",
   "billing.subscription": "Suscripción",
-  "billing.subscriptionHelp": "Incluye $10.00/mes en créditos prepagos de Delino (10,000 créditos) y habilita recargas manuales y automáticas.",
+  "billing.subscriptionHelp": "Cuesta $10 al mes. Cada pago añade hasta 10,000 créditos prepagos. La suscripción también habilita las recargas manuales y automáticas.",
   "billing.tab.account": "Cuenta y seguridad",
   "billing.tab.billing": "Facturación y créditos",
   "billing.thresholdCredits": "Activar por debajo de (créditos)",

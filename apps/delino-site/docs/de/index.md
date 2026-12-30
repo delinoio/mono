@@ -32,7 +32,7 @@ features:
     details: Beschreiben Sie ein Ziel oder schreiben Sie einen TypeScript-Workflow. Planen Sie Ausführungen, prüfen Sie Freigaben und verfolgen Sie bei einem fehlgeschlagenen Schritt die einzelnen Ausführungsversuche zurück.
     link: https://console.delino.io/products/sandflow
   - title: DeliDev
-    details: Setzen Sie Agentensitzungen fort, prüfen Sie die Warteschlange und verwalten Sie Sandboxes – alles in einer einzigen Desktop- oder Mobil-App.
+    details: Setzen Sie Agentensitzungen fort, prüfen Sie die Warteschlange und verwalten Sie Sandboxes – alles in einer einzigen Desktop-App. Die mobilen Versionen befinden sich im internen Test.
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
     details: Verwenden Sie für jeden Dienst einen eigenen API-Schlüssel, um OwnSand-Sandboxes zu verwalten und SandRun-Entwicklungssitzungen über Ihr Terminal auszuführen.

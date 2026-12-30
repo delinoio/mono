@@ -32,7 +32,7 @@ features:
     details: Describe a goal or write a TypeScript workflow. Schedule runs, review approvals, and trace a failed step back to its attempts.
     link: https://console.delino.io/products/sandflow
   - title: DeliDev
-    details: Continue agent sessions, check the queue, and manage sandboxes from one desktop or mobile app.
+    details: Continue agent sessions, check the queue, and manage sandboxes from one desktop app. Mobile builds are in internal testing.
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
     details: Use a separate API key for each service to manage OwnSand sandboxes and run SandRun dev sessions from your terminal.

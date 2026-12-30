@@ -506,7 +506,7 @@
   "billing.subCanceled": "已安排在当前周期结束时取消订阅。",
   "billing.subResumed": "订阅已恢复。",
   "billing.subscription": "订阅",
-  "billing.subscriptionHelp": "包含每月 $10.00 的 Delino 预付额度（10,000 额度），并启用手动与自动充值。",
+  "billing.subscriptionHelp": "每月费用为 $10。每次付款最多增加 10,000 预付额度。订阅后还可使用手动和自动充值。",
   "billing.tab.account": "账户与安全",
   "billing.tab.billing": "账单与额度",
   "billing.thresholdCredits": "触发阈值 (额度)",

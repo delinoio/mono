@@ -506,7 +506,7 @@
   "billing.subCanceled": "Annulation programmée en fin de période.",
   "billing.subResumed": "Abonnement repris.",
   "billing.subscription": "Abonnement",
-  "billing.subscriptionHelp": "Inclut 10,00 $/mois de crédits prépayés Delino (10 000 crédits) et active les rechargements manuels et automatiques.",
+  "billing.subscriptionHelp": "Coûte 10 $ par mois. Chaque paiement ajoute jusqu’à 10 000 crédits prépayés. L’abonnement active aussi les rechargements manuels et automatiques.",
   "billing.tab.account": "Compte et sécurité",
   "billing.tab.billing": "Facturation et crédits",
   "billing.thresholdCredits": "Déclencher en dessous de (crédits)",

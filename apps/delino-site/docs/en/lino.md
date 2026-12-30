@@ -33,7 +33,7 @@ Turn on optional research and choose a topic, such as an upcoming trip. Lino can
 
 The iOS and Android apps let you chat, search memories, manage tasks, and read briefings. Set up the computer that runs tasks from Lino Desktop on macOS or Windows, not from your phone.
 
-To save something directly from another app, install the [Lino share page](https://lino.api.delino.io/share/) in a browser that supports sharing to installed web apps. Share a link, text, or files, then check the account and confirm what to save. Sharing never starts a task or opens a link automatically.
+To save something directly from another app, choose Lino in the share sheet of an iPhone that has the Lino app. You can also install the [Lino share page](https://lino.api.delino.io/share/) in a browser that supports sharing to installed web apps. Either way, share a link, text, or files, then check the account and confirm what to save. Sharing never starts a task or opens a link automatically.
 
 ## Works in a sandbox, not on your desktop
 

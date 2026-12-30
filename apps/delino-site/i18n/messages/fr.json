@@ -92,6 +92,6 @@
   "developers.stack.sandflowSub": "Exécutions et approbations des flux de travail",
   "developers.stack.clients": "Modes de connexion",
   "developers.stack.consoleSub": "Navigateur web",
-  "developers.stack.delidevSub": "Ordinateur et mobile",
+  "developers.stack.delidevSub": "Application de bureau",
   "developers.stack.cliSub": "Terminal"
 }

@@ -32,7 +32,7 @@ features:
     details: 目標を言葉で伝えるか、TypeScript でワークフローを記述できます。実行スケジュールの設定や承認内容の確認ができ、失敗したステップの各試行をさかのぼって調べられます。
     link: https://console.delino.io/products/sandflow
   - title: DeliDev
-    details: デスクトップでもモバイルでも、1 つのアプリでエージェントセッションの再開、キューの確認、サンドボックスの管理ができます。
+    details: 1 つのデスクトップアプリで、エージェントセッションの再開、キューの確認、サンドボックスの管理ができます。モバイル版のビルドは内部テスト中です。
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
     details: サービスごとに個別の API キーを使って、ターミナルから OwnSand のサンドボックスを管理し、SandRun の開発セッションを実行できます。

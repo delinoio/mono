@@ -92,6 +92,6 @@
   "developers.stack.sandflowSub": "워크플로 실행 및 승인",
   "developers.stack.clients": "연결 방법",
   "developers.stack.consoleSub": "웹 브라우저",
-  "developers.stack.delidevSub": "데스크톱 및 모바일",
+  "developers.stack.delidevSub": "데스크톱 앱",
   "developers.stack.cliSub": "터미널"
 }

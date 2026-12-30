@@ -32,7 +32,7 @@ features:
     details: 목표를 설명하거나 TypeScript로 워크플로를 작성하세요. 실행 일정을 설정하고 승인 요청을 검토하고 실패한 단계의 실행 시도 내역을 추적할 수 있습니다.
     link: https://console.delino.io/products/sandflow
   - title: DeliDev
-    details: 데스크톱이나 모바일에서 하나의 앱으로 에이전트 세션을 이어가고 대기열을 확인하고 샌드박스를 관리하세요.
+    details: 데스크톱 앱 하나로 에이전트 세션을 이어가고 대기열을 확인하고 샌드박스를 관리하세요. 모바일 빌드는 내부 테스트 중입니다.
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
     details: 서비스마다 별도의 API 키를 사용해 터미널에서 OwnSand 샌드박스를 관리하고 SandRun 개발 세션을 실행하세요.

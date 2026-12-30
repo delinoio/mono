@@ -506,7 +506,7 @@
   "billing.subCanceled": "Subscription cancellation scheduled at period end.",
   "billing.subResumed": "Subscription resumed.",
   "billing.subscription": "Subscription",
-  "billing.subscriptionHelp": "Includes $10.00/mo in prepaid Delino credits (10,000 credits) and unlocks manual and automatic top-ups.",
+  "billing.subscriptionHelp": "Costs $10 per month. Each payment adds up to 10,000 prepaid credits. A subscription also unlocks manual and automatic top-ups.",
   "billing.tab.account": "Account & security",
   "billing.tab.billing": "Billing & credits",
   "billing.thresholdCredits": "Trigger below (credits)",

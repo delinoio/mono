@@ -92,6 +92,6 @@
   "developers.stack.sandflowSub": "工作流运行和审批",
   "developers.stack.clients": "连接方式",
   "developers.stack.consoleSub": "Web 浏览器",
-  "developers.stack.delidevSub": "桌面端和移动端",
+  "developers.stack.delidevSub": "桌面应用",
   "developers.stack.cliSub": "终端"
 }

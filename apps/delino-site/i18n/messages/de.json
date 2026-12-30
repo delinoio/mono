@@ -92,6 +92,6 @@
   "developers.stack.sandflowSub": "Workflow-Ausführungen und Genehmigungen",
   "developers.stack.clients": "Verbindungsmöglichkeiten",
   "developers.stack.consoleSub": "Webbrowser",
-  "developers.stack.delidevSub": "Desktop und Mobilgeräte",
+  "developers.stack.delidevSub": "Desktop-App",
   "developers.stack.cliSub": "Terminal"
 }

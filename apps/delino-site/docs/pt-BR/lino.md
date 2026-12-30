@@ -33,7 +33,7 @@ Ative o recurso opcional de pesquisa e escolha um tema, como uma viagem que voc�
 
 Os aplicativos para iOS e Android permitem conversar, pesquisar memórias, gerenciar tarefas e ler resumos. Configure o computador que executa as tarefas pelo Lino Desktop no macOS ou no Windows, não pelo celular.
 
-Para salvar algo diretamente de outro aplicativo, instale a [página de compartilhamento do Lino](https://lino.api.delino.io/share/) em um navegador compatível com o compartilhamento com aplicativos web instalados. Compartilhe um link, um texto ou arquivos, confira a conta e confirme o que deseja salvar. O compartilhamento nunca inicia uma tarefa nem abre um link automaticamente.
+Para salvar algo diretamente de outro aplicativo, selecione o Lino no menu de compartilhamento de um iPhone que tenha o app Lino. Você também pode instalar a [página de compartilhamento do Lino](https://lino.api.delino.io/share/) em um navegador compatível com o compartilhamento com aplicativos web instalados. Nos dois casos, compartilhe um link, um texto ou arquivos, confira a conta e confirme o que deseja salvar. O compartilhamento nunca inicia uma tarefa nem abre um link automaticamente.
 
 ## Trabalha em um sandbox, não na sua área de trabalho
 
