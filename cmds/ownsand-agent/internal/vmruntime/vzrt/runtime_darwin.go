@@ -352,18 +352,9 @@ func copyFileStream(ctx context.Context, src, dst string) error {
 	return ctx.Err()
 }
 
-// growFile enlarges a disk image to size bytes; the guest grows its file
-// system at boot. A smaller size keeps the image.
-func growFile(path string, size int64) error {
-	st, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if size <= st.Size() {
-		return nil
-	}
-	return os.Truncate(path, size)
-}
+// growFile keeps the entry point used by the native disk preparation fixtures.
+// Remove this alias when the fixtures call vmruntime.GrowDiskImage.
+var growFile = vmruntime.GrowDiskImage
 
 // Create boots a VM for the sandbox.
 func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM, error) {
