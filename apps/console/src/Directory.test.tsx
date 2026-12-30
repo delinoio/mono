@@ -411,7 +411,7 @@ test("creates an organization from Members and opens its Members page", async ()
     .spyOn(window.location, "replace")
     .mockImplementation(() => {});
   mount("/orgs/studio/settings/members", {
-    listOrganizationMembers: () => ({ members: [] }),
+    listOrganizationMembers: () => ({ members: [owner] }),
     createOrganization: (request) => ({
       organization: {
         ...team,
@@ -704,6 +704,7 @@ test("targets the member and product independently of organization role", async 
   mount("/orgs/studio/settings/permissions", {
     listOrganizationMembers: () => ({
       members: [
+        owner,
         {
           userId: "user",
           membershipId: "new-member",
@@ -850,6 +851,7 @@ test("asks to confirm member and organization changes in accessible AlertDialogs
   mount("/orgs/studio/settings/members", {
     listOrganizationMembers: () => ({
       members: [
+        owner,
         {
           userId: "user",
           membershipId: "new-member",
@@ -916,6 +918,7 @@ test("names member role and action controls with their target member", async () 
   mount("/orgs/studio/settings/members", {
     listOrganizationMembers: () => ({
       members: [
+        owner,
         {
           userId: "first-user",
           membershipId: "first-member",
@@ -968,6 +971,7 @@ for (const action of [
       mount("/orgs/studio/settings/members", {
         listOrganizationMembers: () => ({
           members: [
+            owner,
             {
               userId: "user",
               membershipId: "new-member",
@@ -2337,6 +2341,7 @@ test("explains at the email field that the inviter is already a member", async (
 test("closes a transfer confirmation whose target left the roster", async () => {
   const transfers: unknown[] = [];
   let roster = [
+    owner,
     {
       userId: "alice",
       membershipId: "alice-member",
@@ -2369,7 +2374,7 @@ test("closes a transfer confirmation whose target left the roster", async () => 
   ).toBeTruthy();
 
   // Another client removes the target before the viewer confirms.
-  roster = roster.slice(0, 1);
+  roster = [roster[0]!, roster[1]!];
   await act(() => client.invalidateQueries({ queryKey: ["directory"] }));
 
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
@@ -2391,7 +2396,7 @@ test("closes a delete confirmation after the viewer stops owning the organizatio
     listOrganizations: () => ({
       organizations: [personal, { ...team, membership: viewer }],
     }),
-    listOrganizationMembers: () => ({ members: [owner] }),
+    listOrganizationMembers: () => ({ members: [viewer] }),
     deleteOrganization: (request) => {
       deleted.push(request);
       return {};
@@ -2433,6 +2438,12 @@ test("does not report a confirmed transfer as a stale confirmation while the dir
       if (transferred) membersReads += 1;
       return {
         members: [
+          {
+            ...owner,
+            role: transferred
+              ? OrganizationRole.MEMBER
+              : OrganizationRole.OWNER,
+          },
           {
             userId: "alice",
             membershipId: "alice-member",
