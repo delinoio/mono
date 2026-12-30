@@ -561,6 +561,11 @@ export function ConsoleTopBar({
   const { t } = useI18n();
   const isCompact = useMediaQuery("(max-width: 900px)");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  useEffect(() => {
+    if (!isCompact) {
+      setAccountMenuOpen(false);
+    }
+  }, [isCompact]);
   const homeHref = currentOrg
     ? `/${encodeURIComponent(currentOrg.slug)}/`
     : "/";
