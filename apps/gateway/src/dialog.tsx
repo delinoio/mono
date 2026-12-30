@@ -57,6 +57,14 @@ interface Confirmation {
   method: "config.apply" | "config.rollback" | "backup.restore";
   params: Values;
 }
+
+interface CredentialRotation {
+  provider: string;
+  name: string;
+  /** The binding when the source reports it. An empty string means no account. */
+  account?: string;
+}
+
 export type DialogView =
   | { row: Values; page: Page }
   | {
@@ -64,6 +72,7 @@ export type DialogView =
       initial?: Record<string, string>;
       choices?: Record<string, Choice[]>;
       locked?: string[];
+      credentialRotation?: CredentialRotation;
       // Called with the submitted input after the request succeeds, for page
       // state that a workspace refresh does not load again.
       onSuccess?: (params: Values) => void;
@@ -214,12 +223,14 @@ function Input({
 /** `initial.OwnAccount` asks for the confirmation of a person's own account. */
 function CredentialForm({
   initial,
+  rotation,
   pending,
   statusFeedback,
   onCancel,
   onSubmitParams,
 }: {
   initial?: Record<string, string>;
+  rotation?: CredentialRotation;
   pending: boolean;
   statusFeedback: React.ReactNode;
   onCancel: () => void;
@@ -235,6 +246,11 @@ function CredentialForm({
       const formData = new FormData(event.currentTarget);
       if (sourceMode === "secret") formData.delete("Ref?");
       else formData.delete("Secret?");
+      if (rotation) {
+        formData.set("Provider", rotation.provider);
+        formData.set("Name", rotation.name);
+        formData.delete("Account?");
+      }
       const params = inputFor(operationFor("credential.set"), formData);
       if (initial?.OwnAccount) params.OwnAccount = true;
       onSubmitParams(params);
@@ -253,9 +269,14 @@ function CredentialForm({
       <div className="form-grid-2">
         <Input
           field={["Provider", "field.providerName"]}
-          initial={initial?.Provider}
+          initial={rotation?.provider ?? initial?.Provider}
+          readOnly={Boolean(rotation)}
         />
-        <Input field={["Name", "common.name"]} initial={initial?.Name} />
+        <Input
+          field={["Name", "common.name"]}
+          initial={rotation?.name ?? initial?.Name}
+          readOnly={Boolean(rotation)}
+        />
       </div>
       {!getHost() && (
         <div
@@ -312,10 +333,22 @@ function CredentialForm({
         <summary>{t("credentialForm.optionalAccountQuotaGroupAnd")}</summary>
         <div className="section-stack">
           <div className="form-grid-2">
-            <Input
-              field={["Account?", "field.upstreamAccount"]}
-              initial={initial?.["Account?"]}
-            />
+            {!rotation && (
+              <Input
+                field={["Account?", "field.upstreamAccount"]}
+                initial={initial?.["Account?"]}
+              />
+            )}
+            {rotation?.account !== undefined && (
+              <label>
+                <span>{t("field.upstreamAccount")}</span>
+                <input
+                  value={rotation.account}
+                  placeholder={t("config.none")}
+                  readOnly
+                />
+              </label>
+            )}
             <Input
               field={["QuotaGroup?", "field.sharedQuotaGroup"]}
               initial={initial?.["QuotaGroup?"]}
@@ -775,6 +808,7 @@ export function OperationDialog({
           ) : view.action === "credential.set" ? (
             <CredentialForm
               initial={view.initial}
+              rotation={view.credentialRotation}
               pending={pending}
               statusFeedback={statusFeedback}
               onCancel={() => dialog.current?.close()}

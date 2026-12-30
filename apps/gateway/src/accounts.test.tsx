@@ -798,12 +798,15 @@ test("an account of an uncurated provider reconnects with a provider key", async
   });
   fireEvent.click(await screen.findByRole("button", { name: /^Reconnect/ }));
   screen.getByRole("heading", { name: "Save provider key" });
-  expect(
-    (screen.getByLabelText("Provider name") as HTMLInputElement).value,
-  ).toBe("custom");
-  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe(
-    "own-1",
-  );
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.click(dialog.getByText(/^Optional account, quota group/));
+  expect(dialog.queryByLabelText(/^Upstream account/)).toBeNull();
+  const provider = dialog.getByLabelText<HTMLInputElement>("Provider name");
+  const name = dialog.getByLabelText<HTMLInputElement>("Name");
+  expect(provider.value).toBe("custom");
+  expect(name.value).toBe("own-1");
+  expect(provider.readOnly).toBe(true);
+  expect(name.readOnly).toBe(true);
   // The gateway rejects a new key after a password recovery without it.
   const own = screen.getByLabelText(/^This is my own account/);
   expect((own as HTMLInputElement).required).toBe(true);
