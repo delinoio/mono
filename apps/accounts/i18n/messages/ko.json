@@ -178,6 +178,7 @@
   "usage.caption": "서비스, 조직, 측정 항목별 사용량",
   "usage.column.service": "서비스",
   "usage.column.organization": "조직",
+  "usage.organizationNamesUnavailable": "조직 이름을 불러오지 못했습니다. 조직 ID로 사용량을 계속 확인할 수 있습니다.",
   "usage.column.meter": "측정 항목",
   "usage.column.quantity": "수량",
   "usage.column.cost": "비용",

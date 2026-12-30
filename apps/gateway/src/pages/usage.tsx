@@ -104,6 +104,9 @@ export function UsagePage({
   const [groupBy, setGroupBy] = useState<UsageDimension>("model");
   const report = usage?.report;
   const appliedQuery = report?.query;
+  const hasAppliedFilters = Boolean(
+    appliedQuery?.from || appliedQuery?.to || appliedQuery?.provider,
+  );
   const records = report?.records ?? asArray<Values>(data);
   const unapplied =
     from !== (appliedQuery?.from ?? "") ||
@@ -399,8 +402,16 @@ export function UsagePage({
 
             {breakdownRows.length === 0 ? (
               <EmptyState
-                title={t("usage.noUsageRecordedYet")}
-                description={t("usage.usageBreakdownsAppearHereOnce")}
+                title={t(
+                  hasAppliedFilters
+                    ? "usage.noMatchingUsageRecords"
+                    : "usage.noUsageRecordedYet",
+                )}
+                description={t(
+                  hasAppliedFilters
+                    ? "usage.changeOrClearFilters"
+                    : "usage.usageBreakdownsAppearHereOnce",
+                )}
               />
             ) : (
               <article className="table-card">

@@ -178,6 +178,7 @@
   "usage.caption": "按服务、组织和计量项统计的用量",
   "usage.column.service": "服务",
   "usage.column.organization": "组织",
+  "usage.organizationNamesUnavailable": "无法加载组织名称。仍可通过组织 ID 查看用量。",
   "usage.column.meter": "计量项",
   "usage.column.quantity": "用量",
   "usage.column.cost": "费用",

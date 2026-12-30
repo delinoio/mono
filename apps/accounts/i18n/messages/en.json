@@ -200,6 +200,7 @@
   "usage.caption": "Usage by service, organization and meter",
   "usage.column.service": "Service",
   "usage.column.organization": "Organization",
+  "usage.organizationNamesUnavailable": "Organization names could not be loaded. Usage is still available by organization ID.",
   "usage.column.meter": "Meter",
   "usage.column.quantity": "Quantity",
   "usage.column.cost": "Cost",

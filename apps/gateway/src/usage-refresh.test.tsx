@@ -190,6 +190,46 @@ function deferred() {
   return { promise, resolve };
 }
 
+test("an applied provider with no matches shows the filtered Usage empty state", async () => {
+  openUsage([
+    record("r1", "openai"),
+    record("r2", "anthropic"),
+    record("r3", "anthropic"),
+  ]);
+  await screen.findByRole("region", { name: "Usage records table" });
+  showBreakdown();
+  const table = { name: "Usage breakdown table" };
+  expect(screen.getByRole("region", table)).toBeTruthy();
+
+  applyProvider("unlisted");
+  const noMatches = "No usage records match the applied filters";
+  expect(await screen.findByText(noMatches)).toBeTruthy();
+  expect(screen.queryByText("No usage recorded yet")).toBeNull();
+
+  setProvider("");
+  expect(screen.getByText(noMatches)).toBeTruthy();
+  expect(screen.getByText(unapplied)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(await screen.findByRole("region", table)).toBeTruthy();
+  expect(screen.queryByText(noMatches)).toBeNull();
+});
+
+test("an empty Usage breakdown uses first-use guidance until a filter is applied", async () => {
+  openUsage([]);
+  await screen.findByText("No usage records");
+  showBreakdown();
+  const firstUse = "No usage recorded yet";
+  expect(screen.getByText(firstUse)).toBeTruthy();
+
+  setPeriod("2026-11-01T00:00", "");
+  expect(screen.getByText(firstUse)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(
+    await screen.findByText("No usage records match the applied filters"),
+  ).toBeTruthy();
+  expect(screen.queryByText(firstUse)).toBeNull();
+});
+
 test("refresh replaces only the applied Usage scope when both replies arrive", async () => {
   const outsideScope = [
     record("r2", "anthropic", "estimated"),

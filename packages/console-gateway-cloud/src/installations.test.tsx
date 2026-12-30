@@ -95,6 +95,17 @@ test("the state never shows an old or revoked report as serving", () => {
   expect(label({})).toBe("Serving");
   expect(label({ revoked: true })).toBe("Revoked");
   expect(label({ status: undefined, reportedUnix: 0n })).toBe("Not connected");
+  expect(
+    label({
+      status: {
+        ...serving,
+        syncFailed: true,
+        serving: false,
+        lastSyncUnix: 0n,
+        expiresUnix: 0n,
+      },
+    }),
+  ).toBe("Not connected");
   expect(label({ status: { ...serving, expiresUnix: now - 1n } })).toBe(
     "Lease expired",
   );

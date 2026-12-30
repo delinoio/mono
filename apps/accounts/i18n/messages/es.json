@@ -178,6 +178,7 @@
   "usage.caption": "Consumo por servicio, organización y medidor",
   "usage.column.service": "Servicio",
   "usage.column.organization": "Organización",
+  "usage.organizationNamesUnavailable": "No se pudieron cargar los nombres de las organizaciones. El uso sigue disponible mediante el ID de la organización.",
   "usage.column.meter": "Medidor",
   "usage.column.quantity": "Cantidad",
   "usage.column.cost": "Coste",

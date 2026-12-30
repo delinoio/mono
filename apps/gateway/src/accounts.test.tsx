@@ -239,6 +239,45 @@ test("Accounts reports unpriced requests when the list value is unavailable", as
   );
 });
 
+test.each([
+  ["0", ""],
+  ["10", "2.0× at list price (partial) · "],
+])(
+  "Used vs. paid totals unpriced requests across periods with a $%s fee",
+  async (fee, ratioCaption) => {
+    openAccounts({
+      "account.usage": {
+        Accounts: [
+          account("free-cycle", {
+            Pools: [],
+            Details: details({
+              FeeUSD: "0",
+              RenewsAt: "2099-01-04T12:00:00Z",
+              ListValueUSD: "7",
+              UnpricedRequests: 1,
+            }),
+          }),
+          account("rolling-period", {
+            Pools: [],
+            Details: details({
+              FeeUSD: fee,
+              ListValueUSD: "13",
+              UnpricedRequests: 2,
+            }),
+          }),
+        ],
+      },
+    });
+
+    await screen.findByText("$7 (partial) used of $0 paid");
+    const summary = within(
+      screen.getByText("Used vs. paid").closest("article")!,
+    );
+    summary.getByText(`$20 (partial) / $${fee}`);
+    summary.getByText(`${ratioCaption}3 requests without a list price`);
+  },
+);
+
 test("the page shows what is left in each account", async () => {
   const waiting = four[2] as { Until: string; Details: Values };
   waiting.Until = (waiting.Details.Windows as Values[])[0].ResetsAt as string;
@@ -291,6 +330,56 @@ test("the page shows what is left in each account", async () => {
   );
   expect(within(row("kimi-1")).queryByRole("meter")).toBeNull();
 });
+
+test("used vs. paid shows a known zero subscription fee without a ratio", async () => {
+  openAccounts({
+    "account.usage": {
+      Accounts: [
+        account("free-plan", {
+          Pools: [],
+          Details: details({ FeeUSD: "0", ListValueUSD: "7" }),
+        }),
+      ],
+      Pools: [],
+    },
+  });
+
+  await screen.findByText("$7 used of $0 paid");
+  expect(card("Used vs. paid")).toBe("Used vs. paid$7 / $0");
+});
+
+test.each([
+  [null, " in the last 30 days"],
+  ["2099-01-04T12:00:00Z", ""],
+])(
+  "used vs. paid includes a free plan with renewal %s alongside paid plans",
+  async (RenewsAt, period) => {
+    openAccounts({
+      "account.usage": {
+        Accounts: [
+          account("free-plan", {
+            Pools: [],
+            Details: details({ FeeUSD: "0.00", ListValueUSD: "7", RenewsAt }),
+          }),
+          account("paid-plan", {
+            Pools: [],
+            Details: details({ FeeUSD: "10", ListValueUSD: "13" }),
+          }),
+          account("unknown-fee", {
+            Pools: [],
+            Details: details({ ListValueUSD: "9" }),
+          }),
+        ],
+        Pools: [],
+      },
+    });
+
+    await screen.findByText("$13 used of $10 paid");
+    expect(card("Used vs. paid")).toBe(
+      `Used vs. paid$20 / $102.0× at list price${period} · 1 without a known fee or value`,
+    );
+  },
+);
 
 test("an account explains why it needs its person", async () => {
   const broken = (Key: string, more: Values = {}) =>

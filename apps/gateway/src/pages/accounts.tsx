@@ -107,7 +107,9 @@ function markPartial(value: string, unpriced: number) {
 
 function usedVersusPaid(accounts: Account[]) {
   const compared = accounts.flatMap(({ Details }) =>
-    Details?.ListValueUSD && Number(Details.FeeUSD) > 0 ? [Details] : [],
+    Details?.ListValueUSD && Details.FeeUSD && Number(Details.FeeUSD) >= 0
+      ? [Details]
+      : [],
   );
   if (compared.length === 0)
     return { value: "—", caption: t("accounts.noAccountHasAKnown") };
@@ -117,16 +119,19 @@ function usedVersusPaid(accounts: Account[]) {
     (sum, d) => sum + (d.UnpricedRequests ?? 0),
     0,
   );
-  const period = compared.some((details) => details.RenewsAt)
-    ? "accounts.valueThisCycle"
-    : "accounts.valueLast30Days";
+  const renewalCount = compared.filter(({ RenewsAt }) => RenewsAt).length;
+  let ratioLabel: MessageKey = "accounts.valueAtListPrice";
+  if (renewalCount === 0) ratioLabel = "accounts.valueLast30Days";
+  else if (renewalCount === compared.length)
+    ratioLabel = "accounts.valueThisCycle";
   const missing = accounts.length - compared.length;
   const amount = markPartial(formatMoney(used), unpriced);
-  const ratio = t(period, { ratio: formatDecimal(used / paid, 1) });
+  const ratio =
+    paid > 0 && t(ratioLabel, { ratio: formatDecimal(used / paid, 1) });
   return {
     value: `${amount} / ${formatMoney(paid)}`,
     caption: [
-      markPartial(ratio, unpriced),
+      ratio && markPartial(ratio, unpriced),
       unpriced > 0 && plural("accounts.requestsWithoutListPrice", unpriced),
       missing && t("accounts.withoutFeeOrValue", { count: missing }),
     ]
