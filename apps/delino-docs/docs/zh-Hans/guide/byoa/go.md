@@ -13,10 +13,10 @@ Go 程序可以直接运行智能体，无需使用 `byoa` 命令。这些包位
 
 ## 安装
 
-该模块没有 Go 可用的版本标签。请使用发布版本对应的提交。以下是 `byoa@0.2.6` 对应的提交：
+该模块没有 Go 可用的版本标签。请使用发布版本对应的提交。以下是 `byoa@0.3.0` 对应的提交：
 
 ```sh
-go get github.com/delinoio/mono/go/byoa/claude@768da4eb3ddd978bdd4bb7fbdc9cc5e330fa6ddd
+go get github.com/delinoio/mono/go/byoa/claude@f47a754bd2b1e132e4176856b0690074a22e1ef8
 ```
 
 需要 Go 1.26.1 或更高版本。这些包可能会在后续提交中发生变更，恕不另行通知，因此请在更新前查看变更内容。
