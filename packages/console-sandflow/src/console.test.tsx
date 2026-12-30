@@ -386,6 +386,33 @@ test.each([
   },
 );
 
+test("trims surrounding spaces from an event name before saving", async () => {
+  const events: string[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    saveWorkflow: ({ workflow }) => {
+      events.push(workflow?.eventName ?? "");
+      throw new ConnectError("not saved", Code.Unavailable);
+    },
+  });
+  await screen.findByText("Linux dev");
+  enter(messages.name, "Release check");
+  enter(messages.goal, "Check the branch");
+  enter(messages.profile, "linux");
+  enter(messages.eventName, "  release  ");
+
+  const input = screen.getByLabelText(messages.eventName) as HTMLInputElement;
+  expect(input.value).toBe("  release  ");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+
+  await screen.findByText(/not saved/);
+  expect(events).toEqual(["release"]);
+  expect(input.value).toBe("  release  ");
+});
+
 test("requires a listed profile when the saved profile is no longer available", async () => {
   const saved: string[] = [];
   const workflow = create(WorkflowSchema, {
