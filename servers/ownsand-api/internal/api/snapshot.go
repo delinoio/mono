@@ -34,8 +34,7 @@ type snapshotRow struct {
 	pb      *ownsandv1.Snapshot
 	lineage string
 	// exportCommandID is the command ID of the latest export attempt; it is
-	// also the attempt ID in the part keys. It is empty for snapshots that
-	// predate attempt IDs or were never exported.
+	// also the attempt ID in the part keys. An empty ID cannot address exported parts.
 	exportCommandID string
 	// exportChannelID is the ID of the agent channel that received the
 	// command of the latest export attempt.
@@ -45,16 +44,6 @@ type snapshotRow struct {
 	// original device (pb.DeviceId) when the attempt runs on an imported
 	// copy. It is empty for rows that no attempt named an owner device for.
 	exportDeviceID string
-}
-
-// exportOwnerDevice returns the device that owns the latest export attempt.
-// Rows without a stored owner device (migration 0024 leaves the column NULL
-// for them) were exported by the device that held the original.
-func (sn *snapshotRow) exportOwnerDevice() string {
-	if sn.exportDeviceID != "" {
-		return sn.exportDeviceID
-	}
-	return sn.pb.GetDeviceId()
 }
 
 func scanSnapshot(row pgx.Row, extraDest ...any) (*snapshotRow, error) {
