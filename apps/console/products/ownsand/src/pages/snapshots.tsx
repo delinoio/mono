@@ -192,7 +192,8 @@ export function SnapshotsPage() {
   }
   const snapshotLabel = (snapshotId: string) => {
     const shortId = shortIdText(snapshotId);
-    return snapshotIdByAbbreviation.get(shortId) === snapshotId
+    const knownId = snapshotIdByAbbreviation.get(shortId);
+    return knownId === undefined || knownId === snapshotId
       ? shortId
       : snapshotId;
   };
@@ -422,6 +423,9 @@ export function SnapshotsPage() {
                 <ul className="list" aria-label={t("templates.list")}>
                   {templates.rows.map((template) => {
                     const label = templateIdLabels.get(template.templateId);
+                    const sourceSnapshotLabel = snapshotLabel(
+                      template.snapshotId,
+                    );
                     return (
                       <li key={template.templateId} className="list-row">
                         <div className="list-main">
@@ -429,9 +433,15 @@ export function SnapshotsPage() {
                           <span className="muted">
                             {label !== undefined
                               ? i18n.rich("templates.rowDetailsWithId", {
-                                  snapshot: (
-                                    <ShortId id={template.snapshotId} />
-                                  ),
+                                  snapshot:
+                                    sourceSnapshotLabel ===
+                                    shortIdText(template.snapshotId) ? (
+                                      <ShortId id={template.snapshotId} />
+                                    ) : (
+                                      <code className="id">
+                                        {sourceSnapshotLabel}
+                                      </code>
+                                    ),
                                   time: formatTime(template.createTime, lang),
                                   template:
                                     label ===
@@ -442,9 +452,15 @@ export function SnapshotsPage() {
                                     ),
                                 })
                               : i18n.rich("templates.rowDetails", {
-                                  snapshot: (
-                                    <ShortId id={template.snapshotId} />
-                                  ),
+                                  snapshot:
+                                    sourceSnapshotLabel ===
+                                    shortIdText(template.snapshotId) ? (
+                                      <ShortId id={template.snapshotId} />
+                                    ) : (
+                                      <code className="id">
+                                        {sourceSnapshotLabel}
+                                      </code>
+                                    ),
                                   time: formatTime(template.createTime, lang),
                                 })}
                           </span>
@@ -457,11 +473,11 @@ export function SnapshotsPage() {
                               ? t("templates.deleteNamedWithId", {
                                   name: template.name,
                                   template: label,
-                                  id: shortIdText(template.snapshotId),
+                                  id: sourceSnapshotLabel,
                                 })
                               : t("templates.deleteNamed", {
                                   name: template.name,
-                                  id: shortIdText(template.snapshotId),
+                                  id: sourceSnapshotLabel,
                                 })
                           }
                           onClick={(event) => {

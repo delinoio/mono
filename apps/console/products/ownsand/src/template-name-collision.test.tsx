@@ -8,7 +8,11 @@ import {
   test,
 } from "@rstest/core";
 import { createClient, type Transport } from "@connectrpc/connect";
-import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
+import {
+  SnapshotService,
+  type ListSnapshotsResponse,
+  type ListTemplatesResponse,
+} from "@delino/ownsand-protos/v1/snapshot_pb";
 import {
   act,
   cleanup,
@@ -236,5 +240,66 @@ describe("templates whose names differ", () => {
     await screen.findByRole("alertdialog", {
       name: "Delete the template Other image?",
     });
+  });
+
+  test("shows colliding source snapshot IDs on Templates and in Delete names", async () => {
+    const snapshotIds = [
+      "01900000-0000-7000-8010-000000001234",
+      "01900000-0000-7000-8011-000000001234",
+    ] as const;
+    const mock = createMockTransport();
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...rest) {
+        const response = await mock.unary(method, ...rest);
+        if (method.name === "ListSnapshots") {
+          const page = response.message as ListSnapshotsResponse;
+          const original = page.snapshots[0]!;
+          page.snapshots = snapshotIds.map((snapshotId) => ({
+            ...original,
+            snapshotId,
+          }));
+        }
+        if (method.name === "ListTemplates") {
+          const page = response.message as ListTemplatesResponse;
+          page.templates = page.templates
+            .filter((template) => template.name.startsWith("Collision source "))
+            .map((template) => ({
+              ...template,
+              snapshotId:
+                template.name === "Collision source A"
+                  ? snapshotIds[0]
+                  : snapshotIds[1],
+            }));
+        }
+        return response;
+      },
+    };
+    const client = createClient(SnapshotService, transport);
+    for (const name of ["Collision source A", "Collision source B"]) {
+      await client.createTemplate({
+        organizationId: MOCK_IDS.acme,
+        snapshotId: MOCK_IDS.snapshot,
+        name,
+      });
+    }
+
+    renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots`, { transport });
+    const snapshots = await screen.findByRole("list", { name: "Snapshots" });
+    for (const snapshotId of snapshotIds) {
+      expect(within(snapshots).getByText(snapshotId)).toBeTruthy();
+    }
+
+    await press(screen.getByRole("radio", { name: /^Templates \(/ }));
+    const templates = await screen.findByRole("list", { name: "Templates" });
+    for (const snapshotId of snapshotIds) {
+      const row = within(templates).getByText(snapshotId).closest("li");
+      expect(row).toBeTruthy();
+      expect(
+        within(row!).getByRole("button", {
+          name: new RegExp(`from snapshot ${snapshotId}$`),
+        }),
+      ).toBeTruthy();
+    }
   });
 });
