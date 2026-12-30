@@ -440,6 +440,7 @@
   "models.filterByProvider": "제공업체로 필터",
   "models.selected": "{count}개 선택됨",
   "models.compareSelected": "선택 항목 비교({count})",
+  "models.compareLimit": "비교할 모델은 최대 32개까지 선택할 수 있습니다.",
   "models.clear": "선택 해제",
   "models.modelsWithCount.one": "모델 {count}개",
   "models.modelsWithCount.other": "모델 {count}개",

@@ -441,6 +441,7 @@
   "models.filterByProvider": "Filter by provider",
   "models.selected": "{count} selected",
   "models.compareSelected": "Compare selected ({count})",
+  "models.compareLimit": "Select up to 32 models to compare.",
   "models.clear": "Clear",
   "models.modelsWithCount.one": "{count} model",
   "models.modelsWithCount.other": "{count} models",

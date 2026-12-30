@@ -440,6 +440,7 @@
   "models.filterByProvider": "按提供商筛选",
   "models.selected": "已选择 {count} 个",
   "models.compareSelected": "比较所选（{count}）",
+  "models.compareLimit": "请您最多选择 32 个模型进行比较。",
   "models.clear": "清除",
   "models.modelsWithCount.one": "{count} 个模型",
   "models.modelsWithCount.other": "{count} 个模型",

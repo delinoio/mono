@@ -119,6 +119,33 @@ test("the header checkbox keeps and compares hidden selections", async () => {
   ]);
 });
 
+test("comparison selection stays within the 32-model API limit", async () => {
+  const models = Array.from({ length: 33 }, (_, index) => ({
+    Provider: "provider",
+    ID: `m${index + 1}`,
+  }));
+  const compared = await openCatalog(
+    models.map((model) => model.Provider),
+    models.map((model) => model.ID),
+    models,
+  );
+
+  fireEvent.click(header());
+  selected(33);
+  const compare = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Compare selected (33)",
+  });
+  expect(compare.disabled).toBe(true);
+  expect(screen.getByText("Select up to 32 models to compare.")).toBeTruthy();
+
+  fireEvent.click(box("Select m33 from provider for comparison"));
+  selected(32);
+  expect(compare.disabled).toBe(false);
+  fireEvent.click(compare);
+  await waitFor(() => expect(compared).toHaveLength(1));
+  expect(compared[0].Models).toHaveLength(32);
+});
+
 test("clearing the header checkbox clears only the visible rows", async () => {
   await openCatalog();
   fireEvent.click(header());
