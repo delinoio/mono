@@ -9067,7 +9067,7 @@ describe("notification click routing in the router", () => {
     ]);
   });
 
-  test("a worker of an earlier release commits without a protocol and the tab navigates at once", async () => {
+  test("a commit without a protocol cannot navigate the tab", async () => {
     window.history.replaceState(null, "", SETTINGS);
     render(
       <RouterProvider>
@@ -9078,13 +9078,12 @@ describe("notification click routing in the router", () => {
     const { port, events } = deliver(CHAT);
     await tick();
     expect(window.location.pathname).toBe(SETTINGS);
-    // The earlier worker sends no protocol and waits for `committed`; it never
-    // sends `go`.
     port.postMessage({ commit: true });
+    port.postMessage({ go: true });
     await tick();
-    expect(window.location.pathname).toBe(CHAT);
-    expect(window.history.length).toBe(before + 1);
-    expect(events).toEqual([{ ready: true, protocol: 2 }, { committed: true }]);
+    expect(window.location.pathname).toBe(SETTINGS);
+    expect(window.history.length).toBe(before);
+    expect(events).toEqual([{ ready: true, protocol: 2 }]);
   });
 
   // The console embed mounts the router, so the tab shows `/{slug}/sandcrew/…`
@@ -9119,7 +9118,7 @@ describe("notification click routing in the router", () => {
       {
         name: "a commit without a protocol",
         messages: [{ commit: true }],
-        answers: [{ committed: true }],
+        answers: [],
       },
     ])(
       "a tab that already shows the chat adds no history entry after $name",

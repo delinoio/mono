@@ -258,19 +258,13 @@ describe("push language preference", () => {
     expect(idb.data.get("languageGeneration")).toBe(0);
   });
 
-  it("replaces a legacy value that has no generation", async () => {
+  it("reads a language only with a valid generation", async () => {
     idb.data.set("language", "ko");
-    await persistPushLanguage("en", 0);
-    expect(idb.data.get("language")).toBe("en");
-    idb.data.set("language", "ko");
-    await persistPushLanguage("fr", 5);
-    expect(idb.data.get("language")).toBe("fr");
-    expect(idb.data.get("languageGeneration")).toBe(5);
-  });
-
-  it("reads the stored language as a plain string", async () => {
-    idb.data.set("language", "ko");
-    expect(await readPushLanguage()).toBe("ko");
+    expect(await readPushLanguage()).toBeUndefined();
+    idb.data.set("languageGeneration", NaN);
+    expect(await readPushLanguage()).toBeUndefined();
+    await persistPushLanguage("fr", 0);
+    expect(await readPushLanguage()).toBe("fr");
     idb.data.delete("language");
     expect(await readPushLanguage()).toBeUndefined();
   });
