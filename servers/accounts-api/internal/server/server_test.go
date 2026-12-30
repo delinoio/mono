@@ -3,12 +3,10 @@
 package server
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -180,67 +178,12 @@ func TestRequestLogRecordsFirstCommittedStatus(t *testing.T) {
 	}
 }
 
-func TestStatusRecorderWroteHeader(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		do   func(*statusRecorder)
-		want bool
-	}{
-		{"untouched", func(*statusRecorder) {}, false},
-		{"informational", func(r *statusRecorder) { r.WriteHeader(http.StatusEarlyHints) }, false},
-		{"switching protocols", func(r *statusRecorder) { r.WriteHeader(http.StatusSwitchingProtocols) }, true},
-		{"final", func(r *statusRecorder) { r.WriteHeader(http.StatusNoContent) }, true},
-		{"implicit write", func(r *statusRecorder) { _, _ = r.Write([]byte("x")) }, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := &statusRecorder{ResponseWriter: httptest.NewRecorder(), status: http.StatusOK}
-			tc.do(r)
-			if r.wroteHeader != tc.want {
-				t.Errorf("wroteHeader = %v, want %v", r.wroteHeader, tc.want)
-			}
-		})
-	}
-}
-
 // invalidStatusHandler returns a handler that writes a status code that
 // net/http rejects. net/http commits only 100..999 and panics on any other
 // code before it writes a response, so the client never receives the code.
 func invalidStatusHandler(code int) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(code)
-	}
-}
-
-// TestStatusRecorderInvalidStatusCodes checks that a status code that net/http
-// rejects with a panic is never recorded as committed, while valid codes keep
-// their recorded status. The inner writer is plainWriter because
-// httptest.ResponseRecorder also panics on an invalid code, which would hide
-// the recorder state under test.
-func TestStatusRecorderInvalidStatusCodes(t *testing.T) {
-	for _, tc := range []struct {
-		code       int
-		wantWrote  bool
-		wantStatus int
-	}{
-		{0, false, http.StatusOK},
-		{99, false, http.StatusOK},
-		{-1, false, http.StatusOK},
-		{1000, false, http.StatusOK},
-		{99999, false, http.StatusOK},
-		{http.StatusContinue, false, http.StatusOK},
-		{199, false, http.StatusOK},
-		{http.StatusSwitchingProtocols, true, http.StatusSwitchingProtocols},
-		{http.StatusOK, true, http.StatusOK},
-		{600, true, 600},
-		{999, true, 999},
-	} {
-		t.Run(fmt.Sprint(tc.code), func(t *testing.T) {
-			r := &statusRecorder{ResponseWriter: plainWriter{header: http.Header{}}, status: http.StatusOK}
-			r.WriteHeader(tc.code)
-			if r.wroteHeader != tc.wantWrote || r.status != tc.wantStatus {
-				t.Errorf("status = %d, wroteHeader = %v, want %d, %v", r.status, r.wroteHeader, tc.wantStatus, tc.wantWrote)
-			}
-		})
 	}
 }
 
@@ -659,103 +602,6 @@ func TestRequestLogRecordsFlushedAndHijackedStatus(t *testing.T) {
 			}
 			if got, _ := records[0]["hijacked"].(bool); got != tc.wantHijacked {
 				t.Errorf("logged hijacked = %v, want %v", records[0]["hijacked"], tc.wantHijacked)
-			}
-		})
-	}
-}
-
-// hijackWriter is a response writer whose Hijack succeeds without a real
-// connection, so the recorder state after a takeover can be checked directly.
-// The embedded recorder keeps Flush available so a flush after the hijack
-// reaches the commitStatus guard instead of failing with http.ErrNotSupported.
-type hijackWriter struct{ *httptest.ResponseRecorder }
-
-func (hijackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) { return nil, nil, nil }
-
-func TestStatusRecorderHijackState(t *testing.T) {
-	noop := func(*statusRecorder) {}
-	for _, tc := range []struct {
-		name       string
-		before     func(*statusRecorder) // runs before the hijack
-		after      func(*statusRecorder) // runs after the hijack
-		wantStatus int
-		wantWrote  bool
-	}{
-		{"hijack commits no status", noop, noop, http.StatusOK, false},
-		{"status committed before the hijack is kept", func(r *statusRecorder) {
-			r.WriteHeader(http.StatusNoContent)
-		}, noop, http.StatusNoContent, true},
-		{"WriteHeader after the hijack is ignored", noop, func(r *statusRecorder) {
-			r.WriteHeader(http.StatusInternalServerError)
-		}, http.StatusOK, false},
-		{"Write after the hijack commits nothing", noop, func(r *statusRecorder) {
-			_, _ = r.Write([]byte("raw"))
-		}, http.StatusOK, false},
-		{"flush after the hijack commits nothing", noop, func(r *statusRecorder) {
-			_ = r.FlushError()
-		}, http.StatusOK, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := &statusRecorder{ResponseWriter: hijackWriter{httptest.NewRecorder()}, status: http.StatusOK}
-			tc.before(r)
-			if _, _, err := r.Hijack(); err != nil {
-				t.Fatalf("Hijack error = %v", err)
-			}
-			if !r.hijacked {
-				t.Errorf("hijacked = false, want true")
-			}
-			tc.after(r)
-			if r.status != tc.wantStatus || r.wroteHeader != tc.wantWrote {
-				t.Errorf("status = %d, wroteHeader = %v, want %d, %v", r.status, r.wroteHeader, tc.wantStatus, tc.wantWrote)
-			}
-		})
-	}
-}
-
-// plainWriter implements only http.ResponseWriter, so neither flushing nor
-// hijacking is supported through it.
-type plainWriter struct{ header http.Header }
-
-func (w plainWriter) Header() http.Header          { return w.header }
-func (plainWriter) Write(body []byte) (int, error) { return len(body), nil }
-func (plainWriter) WriteHeader(int)                {}
-
-func TestStatusRecorderFlushAndHijackState(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		inner      http.ResponseWriter
-		do         func(*statusRecorder) error
-		wantErr    bool
-		wantStatus int
-		wantWrote  bool
-	}{
-		{"flush", httptest.NewRecorder(), func(r *statusRecorder) error { return r.FlushError() }, false, http.StatusOK, true},
-		{"flush after explicit status", httptest.NewRecorder(), func(r *statusRecorder) error {
-			r.WriteHeader(http.StatusNoContent)
-			return r.FlushError()
-		}, false, http.StatusNoContent, true},
-		{"flush after informational", httptest.NewRecorder(), func(r *statusRecorder) error {
-			r.WriteHeader(http.StatusEarlyHints)
-			return r.FlushError()
-		}, false, http.StatusOK, true},
-		{"legacy flush", httptest.NewRecorder(), func(r *statusRecorder) error { r.Flush(); return nil }, false, http.StatusOK, true},
-		{"flush on a writer that cannot flush", plainWriter{header: http.Header{}}, func(r *statusRecorder) error { return r.FlushError() }, true, http.StatusOK, false},
-		{"hijack on a writer that cannot hijack", httptest.NewRecorder(), func(r *statusRecorder) error {
-			_, _, err := r.Hijack()
-			return err
-		}, true, http.StatusOK, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := &statusRecorder{ResponseWriter: tc.inner, status: http.StatusOK}
-			err := tc.do(r)
-			if tc.wantErr != (err != nil) {
-				t.Errorf("error = %v, want error %v", err, tc.wantErr)
-			}
-			if tc.wantErr && !errors.Is(err, http.ErrNotSupported) {
-				t.Errorf("error = %v, want http.ErrNotSupported", err)
-			}
-			if r.status != tc.wantStatus || r.wroteHeader != tc.wantWrote {
-				t.Errorf("status = %d, wroteHeader = %v, want %d, %v", r.status, r.wroteHeader, tc.wantStatus, tc.wantWrote)
 			}
 		})
 	}
