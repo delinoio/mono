@@ -126,10 +126,6 @@ func (b *Starter) start(ctx context.Context, cur *Session) (sandrun.ExecStream, 
 	}
 	req := bridgeExec(cur.GuestOS, cur.WorkspacePath, cur.ID, cred, selected)
 	retryID := unconfirmedExecID(cur)
-	if retryID != "" && !cur.Runtime.AuthenticatedInputs {
-		delete(req.Env, pb.BridgeControlKeyEnv)
-		delete(req.Env, pb.BridgeStartDigestEnv)
-	}
 	oversized := func() (sandrun.ExecStream, error) {
 		s.tooLarge(ctx, cur.Attrs(), phase, execSize(req), cred, selected)
 		return nil, b.fail(ctx, cur)
@@ -142,16 +138,14 @@ func (b *Starter) start(ctx context.Context, cur *Session) (sandrun.ExecStream, 
 		return nil, err
 	}
 	defer clear(key)
-	if key != nil {
-		if b.provisioned != id {
-			if err := b.provision(ctx, cur, cred, phase == metrics.ExecStart); err != nil {
-				return nil, err
-			}
-			b.provisioned = id
+	if b.provisioned != id {
+		if err := b.provision(ctx, cur, cred, phase == metrics.ExecStart); err != nil {
+			return nil, err
 		}
-		req.Env[pb.BridgeControlKeyEnv] = base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
-		req.Env[pb.BridgeStartDigestEnv] = b.startDigest
+		b.provisioned = id
 	}
+	req.Env[pb.BridgeControlKeyEnv] = base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
+	req.Env[pb.BridgeStartDigestEnv] = b.startDigest
 	req.OrganizationId, req.DevSessionId, req.ExecId = cur.OrganizationID, cur.DevSessionID, id
 	stream, err := s.SandRun.ExecDevSession(ctx, cur.OwnerUserID, req)
 	if err != nil {
@@ -207,15 +201,13 @@ func unconfirmedExecID(cur *Session) string {
 }
 
 // execID stores the exec ID before the exec, so that a restarted server
-// attaches to it. A retry keeps the input format of the original request.
+// attaches to it. A retry uses the signing key of the original exec.
 func (b *Starter) execID(ctx context.Context, cur *Session, retryID string) (string, ed25519.PrivateKey, error) {
 	if retryID != "" {
-		if !cur.Runtime.AuthenticatedInputs {
-			// Older servers provisioned the legacy bridge before recording its
-			// exec ID. A delayed request can still launch those files.
-			return retryID, nil, nil
-		}
 		key, err := b.Svc.bridgeControlKey(ctx, cur)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", nil, fatal{errors.New("missing bridge approval key")}
+		}
 		return retryID, key, err
 	}
 	id, err := uuidv7.NewString()
@@ -235,7 +227,6 @@ func (b *Starter) execID(ctx context.Context, cur *Session, retryID string) (str
 		}
 		t.BridgeExecID, t.StdoutOffset = &id, 0
 		t.Runtime.BridgeStarted, t.Runtime.StdoutPartial = false, false
-		t.Runtime.AuthenticatedInputs = true
 		t.Runtime.AcceptedPermissionMode = nil
 		if _, err := t.Exec(ctx, `INSERT INTO bridge_control_keys(exec_id,session_id,key_id,ciphertext) VALUES($1,$2,$3,$4)
 ON CONFLICT (session_id) DO UPDATE SET exec_id=excluded.exec_id,key_id=excluded.key_id,ciphertext=excluded.ciphertext`, id, cur.ID, sealed.KeyID, sealed.Ciphertext); err != nil {

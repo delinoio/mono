@@ -99,28 +99,26 @@ func TestInitialPermissionIdentity(t *testing.T) {
 	})
 }
 
-func TestReadOnlyRejectsOlderBridgeBeforePrompt(t *testing.T) {
+func TestAllModesRequireAuthenticatedBridgeBeforePrompt(t *testing.T) {
 	e := newEnv(t).setup()
 	bridges := e.manual()
-	for _, restricted := range []bool{true, false} {
+	for _, permission := range []pb.PermissionMode{
+		pb.PermissionMode_PERMISSION_MODE_READ_ONLY,
+		pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE,
+		pb.PermissionMode_PERMISSION_MODE_ASK,
+	} {
 		s := e.create(alice, "hello", func(req *pb.CreateSessionRequest) {
-			if restricted {
-				req.PermissionMode = pb.PermissionMode_PERMISSION_MODE_READ_ONLY
-			}
+			req.PermissionMode = permission
 		})
 		m := e.next(bridges)
 		old := hello(1)
-		old.GetHello().ProtocolVersion.Minor = 1
+		old.GetHello().ProtocolVersion.Minor = pb.BridgeControlMinor - 1
 		m.emit(old, activity(idle))
-		if restricted {
-			if got := e.reason(s.SessionId); got != pb.SessionEndReason_SESSION_END_REASON_BRIDGE_UNSUPPORTED {
-				t.Fatal(got)
-			}
-			if files := m.g.Files(".sandcrew/inbox"); len(files) != 0 {
-				t.Fatal(files)
-			}
-		} else if got := m.g.TakeInput(t.Context()).GetPrompt().GetText(); got != "hello" {
-			t.Fatal(got)
+		if got := e.reason(s.SessionId); got != pb.SessionEndReason_SESSION_END_REASON_BRIDGE_UNSUPPORTED {
+			t.Fatal(permission, got)
+		}
+		if files := m.g.Files(".sandcrew/inbox"); len(files) != 0 {
+			t.Fatal(permission, files)
 		}
 	}
 }
@@ -143,5 +141,13 @@ func TestRestartUsesInitialPermission(t *testing.T) {
 	}).Session
 	if next.PermissionMode != pb.PermissionMode_PERMISSION_MODE_ASK {
 		t.Fatal(next.PermissionMode)
+	}
+	e.exec(`UPDATE sessions SET runtime=(runtime::jsonb-'start_permission')::json WHERE session_id=$1`, s.SessionId)
+	before := len(e.fake.Calls("CreateDevSession"))
+	fails(t, connect.CodeFailedPrecondition, e.as(alice).RestartSessionFromTranscript, &pb.RestartSessionFromTranscriptRequest{
+		OrganizationId: e.org, SessionId: s.SessionId, ClientRequestId: dbtest.ID(t), FirstMessage: "continue",
+	})
+	if len(e.fake.Calls("CreateDevSession")) != before {
+		t.Fatal("created a dev session without the original permission mode")
 	}
 }

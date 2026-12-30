@@ -94,7 +94,7 @@ SandCrew : ACP sessions, transcripts, chat UI
 - The public API is SandCrew's own Connect RPC API in the protobuf package `delino.sandcrew.v1`. The [protos contract](protos-sandcrew-api-contract.md) owns every service, message and enum, including the bridge event and input schema.
 - Public RPCs are unary or server-streaming, like the [SandRun rule](project-sandrun.md#protocol-and-api), so that browser clients can call them. The console uses React Query with `@connectrpc/connect-query`.
 - The bridge and the control plane exchange only the bridge event and input schema of the protos contract: events as JSON lines on the stdout of one long-running dev session exec and in an append-only guest log, and input as files in a guest inbox directory. The bridge never connects to the control plane and holds no SandCrew credential.
-- The bridge sends its protocol version in its first event. Only an incompatible change of the event or input schema gets a new protocol major version. The control plane supports every protocol major version that a live session uses. SandCrew never replaces the bridge or the agent of an existing session.
+- The bridge sends its protocol version in its first event. Only an incompatible change of the event or input schema gets a new protocol major version. The control plane requires protocol major 1 and minor 3 or later for authenticated approval inputs. Each new exec uses the bundled bridge.
 - Vendors without ACP are wrapped by the bridge (headless CLI mode), so the control plane knows only one protocol.
 
 ### Identity and access

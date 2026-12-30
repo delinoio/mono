@@ -157,6 +157,12 @@ func (c *Collector) collect(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if cur.UnsupportedBridge() {
+			_, err := c.Svc.Mutate(ctx, c.ID, func(t *sessions.Tx) error {
+				return t.End(ctx, pb.SessionEndReason_SESSION_END_REASON_BRIDGE_UNSUPPORTED)
+			})
+			return err
+		}
 		if cur.BridgeExecID == nil {
 			if err := c.start(ctx, cur); err != nil {
 				return err
@@ -589,7 +595,7 @@ func (c *Collector) store(ctx context.Context, batch []*parsed, source metrics.S
 			case ev.Sequence > t.LastSequence+1:
 				gap = true
 			case ev.Sequence == t.LastSequence+1:
-				if unsupportedHello(ev, t.PermissionMode) {
+				if v := ev.GetHello().GetProtocolVersion(); ev.GetHello() != nil && !sessions.SupportedBridge(v.GetMajor(), v.GetMinor()) {
 					unsupported = true
 					break
 				}
