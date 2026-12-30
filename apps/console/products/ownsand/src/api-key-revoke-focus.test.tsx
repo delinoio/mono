@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// Focus after a confirmed API key revoke whose Revoke button is removed by the
-// refresh that follows, or by a later refresh when that one failed.
+// Focus when a refresh removes the Revoke button after an API key is revoked.
 import { afterEach, describe, expect, test } from "@rstest/core";
-import { Code, ConnectError, type Transport } from "@connectrpc/connect";
+import {
+  Code,
+  ConnectError,
+  createClient,
+  type Transport,
+} from "@connectrpc/connect";
+import { ApiKeyService } from "@delino/ownsand-protos/v1/api_key_pb";
 import {
   act,
   cleanup,
@@ -12,8 +17,14 @@ import {
   within,
 } from "@testing-library/react";
 import { toast } from "delino-ui/toast";
+import { invalidateServices } from "./api.ts";
 import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
-import { TEST_SETUP_MS, renderConsole, settle } from "./test-support.tsx";
+import {
+  TEST_SETUP_MS,
+  holdingTransport,
+  renderConsole,
+  settle,
+} from "./test-support.tsx";
 
 /** The longest wait for one condition; a loaded CI runner needs more than one second. */
 const WAIT = { timeout: 10_000 };
@@ -46,10 +57,10 @@ function revokeRefreshTransport({ failRefresh }: { failRefresh: boolean }) {
   return transport;
 }
 
-/** Revokes the first active key with its focused button, as a keyboard user does. */
-async function revokeFirstKey(failRefresh: boolean) {
-  renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, {
-    transport: revokeRefreshTransport({ failRefresh }),
+/** Opens the confirmation for the first active key from its focused button. */
+async function openRevokeConfirmation(transport: Transport) {
+  const { queryClient } = renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, {
+    transport,
   });
   const list = await screen.findByRole("list", { name: "API keys" }, WAIT);
   const opener = within(list).getAllByRole("button", {
@@ -61,8 +72,16 @@ async function revokeFirstKey(failRefresh: boolean) {
     fireEvent.click(opener);
   });
   const dialog = await screen.findByRole("alertdialog", {}, WAIT);
+  const confirm = within(dialog).getByRole("button", { name: "Revoke key" });
+  return { queryClient, opener, row, confirm };
+}
+
+async function revokeFirstKey(failRefresh: boolean) {
+  const { opener, row, confirm } = await openRevokeConfirmation(
+    revokeRefreshTransport({ failRefresh }),
+  );
   await act(async () => {
-    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke key" }));
+    fireEvent.click(confirm);
   });
   await waitFor(
     () => expect(screen.queryByRole("alertdialog")).toBeNull(),
@@ -127,6 +146,43 @@ describe("focus after a confirmed API key revoke", () => {
       const { opener, row } = await revokeFirstKey(false);
 
       await expectRevokedRow(opener, row);
+      await waitFor(() => expect(document.activeElement).toBe(heading()), WAIT);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe("API key revoked in another session", () => {
+  test.each(["refresh", "confirm before render"] as const)(
+    "retires the obsolete confirmation on %s",
+    async (scenario) => {
+      const mock = createMockTransport();
+      const { transport, seen } = holdingTransport([], () => false, mock);
+      const { queryClient, opener, row, confirm } =
+        await openRevokeConfirmation(transport);
+      const otherSession = createClient(ApiKeyService, mock);
+      const organizationId = MOCK_IDS.acme;
+      const { apiKeys } = await otherSession.listApiKeys({ organizationId });
+      await otherSession.revokeApiKey({
+        organizationId,
+        apiKeyId: apiKeys[0]!.apiKeyId,
+      });
+
+      await act(async () => {
+        await invalidateServices(queryClient, ApiKeyService);
+        if (scenario === "confirm before render") {
+          // The refresh has reached the cache while the old action is visible.
+          expect(opener.isConnected).toBe(true);
+          fireEvent.click(confirm);
+        }
+      });
+
+      await expectRevokedRow(opener, row);
+      expect(seen.RevokeApiKey ?? 0).toBe(0);
+      await waitFor(
+        () => expect(screen.queryByRole("alertdialog")).toBeNull(),
+        WAIT,
+      );
       await waitFor(() => expect(document.activeElement).toBe(heading()), WAIT);
     },
     TEST_TIMEOUT_MS,

@@ -6,7 +6,11 @@ import {
   useMutation,
   useTransport,
 } from "@connectrpc/connect-query";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import {
@@ -18,6 +22,7 @@ import { ApiKeyState } from "@delino/ownsand-protos/v1/common_pb";
 import {
   type ApiKey,
   ApiKeyService,
+  type ListApiKeysResponse,
 } from "@delino/ownsand-protos/v1/api_key_pb";
 import { useMemo, useState } from "react";
 import { invalidateServices } from "../api.ts";
@@ -63,6 +68,19 @@ interface NameError {
 enum KeyScope {
   Personal = "personal",
   Organization = "organization",
+}
+
+function keyRows(data: InfiniteData<ListApiKeysResponse> | undefined) {
+  return uniqueRows(
+    data?.pages.map((page) => page.apiKeys) ?? [],
+    (key) => key.apiKeyId,
+  );
+}
+
+function isKeyInactive(keys: readonly ApiKey[], apiKeyId: string): boolean {
+  return keys.some(
+    (key) => key.apiKeyId === apiKeyId && key.state !== ApiKeyState.ACTIVE,
+  );
 }
 
 // Connect Query keys lists by transport. Reuse the personal wrapper across
@@ -211,10 +229,7 @@ function KeyList({
   });
   const pages = useFollowAllPages(list);
   const { apiKeys, collidingIds } = useMemo(() => {
-    const apiKeys = uniqueRows(
-      list.data?.pages.map((page) => page.apiKeys) ?? [],
-      (key) => key.apiKeyId,
-    );
+    const apiKeys = keyRows(list.data);
     const firstIdByNameAndPrefix = new Map<string, string>();
     const collidingIds = new Set<string>();
     for (const key of apiKeys) {
@@ -262,7 +277,10 @@ function KeyList({
   const [revokeOpener, setRevokeOpener] = useState<HTMLElement | null>(null);
   const openerRemovalFocus = useOpenerRemovalFocus(organizationId);
 
-  if (isTerminalError(pages.error) && revoking !== undefined) {
+  if (
+    revoking !== undefined &&
+    (isTerminalError(pages.error) || isKeyInactive(apiKeys, revoking.apiKeyId))
+  ) {
     setRevoking(undefined);
   }
 
@@ -466,12 +484,12 @@ function KeyList({
         onConfirm={async (opening) => {
           if (!revoking) return false;
           // A list response can update the cache before this handler re-renders.
-          // A terminal error retires the confirmation and drops the selection.
+          const current = queryClient.getQueryState<
+            InfiniteData<ListApiKeysResponse>
+          >(listOptions(organizationId).queryKey);
           if (
-            isTerminalError(
-              queryClient.getQueryState(listOptions(organizationId).queryKey)
-                ?.error,
-            )
+            isTerminalError(current?.error) ||
+            isKeyInactive(keyRows(current?.data), revoking.apiKeyId)
           ) {
             setRevoking(undefined);
             return false;
