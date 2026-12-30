@@ -198,6 +198,58 @@ test("every tab controls the panel that shows the selected tab", async () => {
   expect(panel.textContent).toContain("Compare shadow traffic");
 });
 
+test("the selected Requests tab is brought into view on initial and restored routes", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "scrollIntoView",
+  );
+  const scrolled: HTMLElement[] = [];
+  const scrollOptions: ScrollIntoViewOptions[] = [];
+  const scrollIntoView = function (
+    this: HTMLElement,
+    options?: ScrollIntoViewOptions,
+  ) {
+    scrolled.push(this);
+    scrollOptions.push(options ?? {});
+  };
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    value: scrollIntoView,
+  });
+
+  try {
+    openRequests("#!/requests/shadow");
+    await screen.findByRole("tab", {
+      name: "Shadow comparison",
+      selected: true,
+    });
+    expect(scrollOptions.at(-1)).toEqual({
+      block: "nearest",
+      inline: "nearest",
+    });
+    expect(scrolled.at(-1)).toBe(tab("Shadow comparison"));
+
+    fireEvent.click(tab("Request log"));
+    await screen.findByRole("tab", { name: "Request log", selected: true });
+    window.history.back();
+    await screen.findByRole("tab", {
+      name: "Shadow comparison",
+      selected: true,
+    });
+    expect(scrolled.at(-1)).toBe(tab("Shadow comparison"));
+  } finally {
+    if (descriptor) {
+      Object.defineProperty(
+        HTMLElement.prototype,
+        "scrollIntoView",
+        descriptor,
+      );
+    } else {
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    }
+  }
+});
+
 function playgroundForm() {
   return {
     aliases: screen.getByLabelText("Model aliases, comma-separated"),

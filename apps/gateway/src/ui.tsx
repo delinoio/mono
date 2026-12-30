@@ -3,6 +3,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type ReactNode,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -70,10 +71,18 @@ export function SubTabs<T extends string>({
   const panelId = `${baseId}-panel`;
   const tabId = (id: T) => `${baseId}-tab-${id}`;
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  const selectedButton = useRef<HTMLButtonElement | null>(null);
   // While focus is in the list, the tab stop follows it. Otherwise the Tab key
   // would move from an unselected tab to the selected tab after it.
   const [focused, setFocused] = useState<T>();
   const tabStop = tabs.some((tab) => tab.id === focused) ? focused : active;
+
+  useEffect(() => {
+    selectedButton.current?.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+    });
+  }, [active]);
 
   if (hideSingle && tabs.length < 2) return <>{children}</>;
 
@@ -122,6 +131,7 @@ export function SubTabs<T extends string>({
               key={tab.id}
               ref={(button) => {
                 buttons.current[index] = button;
+                if (selected) selectedButton.current = button;
               }}
               type="button"
               role="tab"
