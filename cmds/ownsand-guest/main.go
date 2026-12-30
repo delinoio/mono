@@ -63,7 +63,7 @@ func main() {
 		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := runWithHooks(ctx, os.Args[1:], nil, runHooks{stdout: processStdout()})
+	code := runWithHooks(ctx, os.Args[1:], nil, runHooks{stdout: processStdout(), initChild: takeInitChildConfig()})
 	stop()
 	os.Exit(code)
 }
@@ -77,6 +77,7 @@ const growStopTimeout = 5 * time.Second
 // runHooks holds the optional seams of run. The zero value selects the
 // production behavior.
 type runHooks struct {
+	initChild initChildConfig
 	// ready is called once, after the listener and the state directory are
 	// owned and before the service starts to serve. It is not called when
 	// run returns earlier. The Windows service reports Running when it
@@ -103,6 +104,12 @@ type runHooks struct {
 	// stderr replaces os.Stderr for the report of a failed --version write
 	// (tests).
 	stderr io.Writer
+}
+
+// initChildConfig describes the descriptors supplied by Linux PID 1.
+type initChildConfig struct {
+	started    bool
+	tunnelPort uint32
 }
 
 // Fixed configuration diagnostics. They name the setting and its accepted
@@ -205,7 +212,7 @@ func runWithHooks(ctx context.Context, args []string, openLog func(stateDir stri
 	// own its address must not touch the state of the one that does. The
 	// state directory lock in guest.New then keeps a second helper on
 	// another listener from cleaning the snapshots of a running one.
-	l, err := listenGuest(opts.listen)
+	l, err := listenGuest(opts.listen, hooks.initChild.started)
 	if err != nil {
 		logger.Error("listen failed", "error", err)
 		return 1
@@ -223,10 +230,13 @@ func runWithHooks(ctx context.Context, args []string, openLog func(stateDir stri
 	// The network tunnel of the Hyper-V runtime lives in the helper that
 	// the init process of a Linux guest restarts, so a failed relay comes
 	// back with the helper: a terminal tunnel error ends the helper with
-	// a failure status (see serve). A tunnel setup failure only logs.
-	tunnelFatal, err := startTunnel(logger)
+	// a failure status (see serve). If init could not prepare the tunnel,
+	// the helper serves RPC without one.
+	tunnelFatal, err := startTunnel(hooks.initChild.tunnelPort, logger)
 	if err != nil {
+		l.Close()
 		logger.Error("network tunnel failed", "error", err)
+		return 1
 	}
 	if opts.growDisk {
 		grow := hooks.growDisk

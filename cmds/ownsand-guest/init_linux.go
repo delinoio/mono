@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -23,24 +24,33 @@ import (
 // started.
 const envInitChild = "OWNSAND_GUEST_INIT_CHILD"
 
-const initChildWithTunnel = "tunnel"
-
 // ExtraFiles maps its entries to descriptors starting at 3.
 const (
 	initRPCFD = 3 + iota
 	initTunnelFD
+	initTapFD
 )
 
 // isInit reports whether the helper runs as PID 1 of a Linux guest (the
 // Linux base image boots it as /sbin/init).
 func isInit() bool {
-	return os.Getpid() == 1 && os.Getenv(envInitChild) == ""
+	return os.Getpid() == 1
 }
 
-// isInitChild reports whether the helper is the child that the init process
-// started.
-func isInitChild() bool {
-	return os.Getenv(envInitChild) != ""
+// takeInitChildConfig consumes the descriptor handoff for this process. Match
+// the creating parent's PID and clear the marker before the helper can pass
+// its environment to a sandbox command.
+func takeInitChildConfig() initChildConfig {
+	parent, portText, ok := strings.Cut(os.Getenv(envInitChild), ":")
+	if !ok || parent != strconv.Itoa(os.Getppid()) {
+		return initChildConfig{}
+	}
+	port, err := strconv.ParseUint(portText, 10, 32)
+	if err != nil || port == unix.VMADDR_PORT_ANY {
+		return initChildConfig{}
+	}
+	os.Unsetenv(envInitChild)
+	return initChildConfig{started: true, tunnelPort: uint32(port)}
 }
 
 func defaultLinuxGuestHome(home string) string {
@@ -93,7 +103,7 @@ func runInit(args []string) int {
 	if err != nil {
 		slog.Error("network tunnel failed", "error", err)
 	}
-	superviseInitHelper(args, initRPCPort(args), tunnel.port, initRestartDelay, func() bool { return true })
+	superviseInitHelper(args, initRPCPort(args), tunnel, systemTunnelDeps(), initRestartDelay, func() bool { return true })
 	return 0
 }
 
@@ -113,30 +123,37 @@ func initRPCPort(args []string) uint32 {
 }
 
 // superviseInitHelper holds successful binds across helper starts and exits.
-// A failed RPC bind prevents starting a helper. A failed tunnel bind allows a
-// helper to serve RPC, and init retries the tunnel bind at the next start.
-func superviseInitHelper(args []string, rpcPort, tunnelPort uint32, delay time.Duration, again func() bool) {
-	var rpc, tunnel *os.File
+// A failed RPC bind prevents starting a helper. A failed tunnel setup allows a
+// helper to serve RPC, and init retries the setup at the next start.
+func superviseInitHelper(args []string, rpcPort uint32, spec tunnelSpec, deps tunnelDeps, delay time.Duration, again func() bool) {
+	var rpc *os.File
+	var tunnel initTunnel
 	defer func() {
-		for _, file := range []*os.File{rpc, tunnel} {
-			if file != nil {
-				file.Close()
-			}
+		if rpc != nil {
+			rpc.Close()
 		}
+		tunnel.close()
 	}()
 	superviseHelper(func() (*os.Process, error) {
 		if rpcPort != 0 && rpc == nil {
 			var err error
-			rpc, err = guestlisten.ListenVsockFile(rpcPort)
+			rpc, err = guestlisten.ListenVsockFile(rpcPort, nil)
 			if err != nil {
 				return nil, fmt.Errorf("listen for RPC: %w", err)
 			}
 		}
-		if tunnelPort != 0 && tunnel == nil {
+		if tunnel.tap != nil {
+			if err := deps.checkTap(tunnel.tap); err != nil {
+				slog.Warn("network tunnel TAP unavailable; replacing tunnel", "error", err)
+				tunnel.close()
+				tunnel = initTunnel{}
+			}
+		}
+		if spec.port != 0 && tunnel.tap == nil {
 			var err error
-			tunnel, err = guestlisten.ListenVsockFile(tunnelPort)
+			tunnel, err = openInitTunnel(spec, deps)
 			if err != nil {
-				slog.Error("network tunnel failed", "error", fmt.Errorf("tunnel: listen: %w", err))
+				slog.Error("network tunnel failed", "error", err)
 			}
 		}
 		cmd := initChildCommand(args, rpc, tunnel)
@@ -147,8 +164,8 @@ func superviseInitHelper(args []string, rpcPort, tunnelPort uint32, delay time.D
 	}, delay, again)
 }
 
-func listenGuest(address string) (net.Listener, error) {
-	if isInitChild() {
+func listenGuest(address string, startedByInit bool) (net.Listener, error) {
+	if startedByInit {
 		spec, err := guestlisten.Parse(address)
 		if err != nil {
 			return nil, err
@@ -232,21 +249,19 @@ const selfExecutable = "/proc/self/exe"
 // launches the helper through selfExecutable and not through the path that
 // os.Executable resolved once, because that path can be stale when the
 // restart loop runs again.
-func initChildCommand(args []string, rpc, tunnel *os.File) *exec.Cmd {
+func initChildCommand(args []string, rpc *os.File, tunnel initTunnel) *exec.Cmd {
 	cmd := exec.Command(selfExecutable, args...)
 	if len(os.Args) > 0 {
 		cmd.Args[0] = os.Args[0]
 	}
-	mode := "1"
-	if tunnel != nil {
-		mode = initChildWithTunnel
+	if tunnel.listener != nil {
 		// A nil RPC entry keeps the tunnel at initTunnelFD even when RPC
 		// uses a non-vsock test listener.
-		cmd.ExtraFiles = []*os.File{rpc, tunnel}
+		cmd.ExtraFiles = []*os.File{rpc, tunnel.listener, tunnel.tap}
 	} else if rpc != nil {
 		cmd.ExtraFiles = []*os.File{rpc}
 	}
-	cmd.Env = append(os.Environ(), envInitChild+"="+mode)
+	cmd.Env = append(os.Environ(), fmt.Sprintf("%s=%d:%d", envInitChild, os.Getpid(), tunnel.port))
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd
 }

@@ -20,10 +20,20 @@ import (
 var admitVsockPeer = func(cid uint32) bool { return cid == unix.VMADDR_CID_HOST }
 
 // ListenVsockFile binds a vsock port for init to keep open and pass to its
-// helper children. The caller owns the file.
-func ListenVsockFile(port uint32) (*os.File, error) {
+// helper children. If prepare is set, it must succeed before the socket
+// starts listening. The caller owns the returned file.
+func ListenVsockFile(port uint32, prepare func() error) (*os.File, error) {
 	fd, err := bindVsock(port)
 	if err != nil {
+		return nil, err
+	}
+	if prepare != nil {
+		if err := prepare(); err != nil {
+			unix.Close(fd)
+			return nil, err
+		}
+	}
+	if err := startVsockListener(fd); err != nil {
 		return nil, err
 	}
 	return os.NewFile(uintptr(fd), "vsock-listener"), nil

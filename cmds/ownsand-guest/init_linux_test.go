@@ -55,23 +55,41 @@ func TestInitRetainsVsockListeners(t *testing.T) {
 		parts := strings.Split(spec, ",")
 		rpc := parseInitFixturePort(t, parts[0])
 		tunnel := parseInitFixturePort(t, parts[1])
-		if isInitChild() {
-			checkInitChildListeners(t, rpc, tunnel)
+		if child := takeInitChildConfig(); child.started {
+			checkInitChildListeners(t, child, rpc, tunnel)
 			fmt.Println(served)
 			return
 		}
+		tap, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tap.Close()
+		defer writer.Close()
+		setups := 0
+		deps := fakeInitTunnelDeps(tap)
+		deps.openTap = func(string) (*os.File, error) {
+			setups++
+			return tap, nil
+		}
 		starts := 0
-		superviseInitHelper([]string{runFlag, "-test.v"}, rpc, tunnel, 0, func() bool {
+		superviseInitHelper([]string{runFlag, "-test.v"}, rpc, tunnelSpec{port: tunnel}, deps, 0, func() bool {
 			if starts > 0 {
-				// The helper has exited, including its copies of both descriptors.
+				// The helper has exited, including its copies of the listeners and TAP.
 				requireVsockBindError(t, rpc, unix.EADDRINUSE)
 				requireVsockBindError(t, tunnel, unix.EADDRINUSE)
+				if _, err := tap.Stat(); err != nil {
+					t.Fatalf("init lost the TAP after a helper exit: %v", err)
+				}
 			}
 			starts++
 			return starts <= 2
 		})
 		requireVsockBindError(t, rpc, nil)
 		requireVsockBindError(t, tunnel, nil)
+		if setups != 1 {
+			t.Fatalf("TAP setups = %d, want 1", setups)
+		}
 		return
 	}
 
@@ -91,17 +109,20 @@ func TestInitRetainsVsockListeners(t *testing.T) {
 }
 
 func TestStandaloneGuestBindsVsock(t *testing.T) {
-	t.Setenv(envInitChild, "")
 	probe := reserveInitFixtureVsock(t)
 	port := initFixtureVsockPort(t, probe)
 	probe.Close()
 
-	l, err := listenGuest(fmt.Sprintf("vsock://:%d", port))
-	if err != nil {
-		t.Fatal(err)
+	for _, inheritedMarker := range []string{"1", "tunnel", fmt.Sprintf("%d:1025", os.Getpid())} {
+		t.Setenv(envInitChild, inheritedMarker)
+		child := takeInitChildConfig()
+		l, err := listenGuest(fmt.Sprintf("vsock://:%d", port), child.started)
+		if err != nil {
+			t.Fatalf("standalone listen with stale marker %q: %v", inheritedMarker, err)
+		}
+		requireVsockBindError(t, port, unix.EADDRINUSE)
+		l.Close()
 	}
-	defer l.Close()
-	requireVsockBindError(t, port, unix.EADDRINUSE)
 }
 
 func parseInitFixturePort(t *testing.T, port string) uint32 {
@@ -115,7 +136,7 @@ func parseInitFixturePort(t *testing.T, port string) uint32 {
 
 func reserveInitFixtureVsock(t *testing.T) *os.File {
 	t.Helper()
-	file, err := guestlisten.ListenVsockFile(unix.VMADDR_PORT_ANY)
+	file, err := guestlisten.ListenVsockFile(unix.VMADDR_PORT_ANY, nil)
 	switch {
 	case errors.Is(err, unix.EAFNOSUPPORT), errors.Is(err, unix.ENODEV),
 		errors.Is(err, unix.EPROTONOSUPPORT), errors.Is(err, unix.EPERM), errors.Is(err, unix.EACCES):
@@ -138,7 +159,7 @@ func initFixtureVsockPort(t *testing.T, file *os.File) uint32 {
 
 func requireVsockBindError(t *testing.T, port uint32, want error) {
 	t.Helper()
-	file, err := guestlisten.ListenVsockFile(port)
+	file, err := guestlisten.ListenVsockFile(port, nil)
 	if file != nil {
 		file.Close()
 	}
@@ -147,33 +168,32 @@ func requireVsockBindError(t *testing.T, port uint32, want error) {
 	}
 }
 
-func checkInitChildListeners(t *testing.T, rpcPort, tunnelPort uint32) {
+func checkInitChildListeners(t *testing.T, child initChildConfig, rpcPort, tunnelPort uint32) {
 	t.Helper()
-	if os.Getenv(envInitChild) != initChildWithTunnel {
-		t.Fatal("child was started without the inherited tunnel marker")
+	if child.tunnelPort != tunnelPort || os.Getenv(envInitChild) != "" {
+		t.Fatalf("handed-off tunnel port = %d, want %d and consumed marker", child.tunnelPort, tunnelPort)
 	}
-	rpc, err := listenGuest(fmt.Sprintf("vsock://:%d", rpcPort))
+	rpc, err := listenGuest(fmt.Sprintf("vsock://:%d", rpcPort), child.started)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rpc.Close()
-	tunnel, err := guestlisten.InheritVsock(initTunnelFD, tunnelPort)
-	if err != nil {
-		t.Fatal(err)
+	fatal, err := startTunnel(child.tunnelPort, testLogger())
+	if err != nil || fatal == nil {
+		t.Fatalf("start relay over the inherited tunnel: %v", err)
 	}
-	defer tunnel.Close()
 
 	out, err := exec.Command("ls", "-l", "/proc/self/fd").CombinedOutput()
 	if err != nil {
 		t.Fatalf("list child descriptors: %v\n%s", err, out)
 	}
-	for _, fd := range []int{initRPCFD, initTunnelFD} {
+	for _, fd := range []int{initRPCFD, initTunnelFD, initTapFD} {
 		target, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", fd))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if strings.Contains(string(out), target) {
-			t.Errorf("exec inherited the listener at fd %d (%s):\n%s", fd, target, out)
+			t.Errorf("exec inherited the descriptor at fd %d (%s):\n%s", fd, target, out)
 		}
 	}
 }
@@ -354,7 +374,7 @@ func TestInitChildCommandSurvivesExecutableMove(t *testing.T) {
 }
 
 func runInitSupervisorFixture(t *testing.T, dir string) {
-	if os.Getenv(envInitChild) != "" {
+	if takeInitChildConfig().started {
 		// The child of the fixture: report that it ran and exit.
 		os.Stdout.WriteString("init-child-ran\n")
 		return
@@ -367,7 +387,7 @@ func runInitSupervisorFixture(t *testing.T, dir string) {
 		t.Fatalf("move the running executable: %v", err)
 	}
 	for i := 0; i < 2; i++ {
-		cmd := initChildCommand([]string{"-test.run=^TestInitChildCommandSurvivesExecutableMove$", "-test.v"}, nil, nil)
+		cmd := initChildCommand([]string{"-test.run=^TestInitChildCommandSurvivesExecutableMove$", "-test.v"}, nil, initTunnel{})
 		if err := cmd.Run(); err != nil {
 			t.Fatalf("start %d after the move: %v", i, err)
 		}

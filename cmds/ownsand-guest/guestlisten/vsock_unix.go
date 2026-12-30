@@ -78,7 +78,7 @@ func createCloexec(create func() (int, error), mark func(int) error) (int, error
 	return fd, nil
 }
 
-// bindVsock creates a non-blocking, close-on-exec listener socket.
+// bindVsock creates and binds a non-blocking, close-on-exec socket.
 func bindVsock(port uint32) (int, error) {
 	fd, err := socketCloexec()
 	if err != nil {
@@ -96,11 +96,16 @@ func bindVsock(port uint32) (int, error) {
 		unix.Close(fd)
 		return -1, fmt.Errorf("guestlisten: vsock bind port %d: %w", port, err)
 	}
+	return fd, nil
+}
+
+// startVsockListener starts listening on a bound socket and closes it on error.
+func startVsockListener(fd int) error {
 	if err := unix.Listen(fd, 128); err != nil {
 		unix.Close(fd)
-		return -1, fmt.Errorf("guestlisten: vsock listen: %w", err)
+		return fmt.Errorf("guestlisten: vsock listen: %w", err)
 	}
-	return fd, nil
+	return nil
 }
 
 // listenVsock listens on port. Port vsockPortAny asks the kernel to choose a
@@ -109,6 +114,9 @@ func bindVsock(port uint32) (int, error) {
 func listenVsock(port uint32) (net.Listener, error) {
 	fd, err := bindVsock(port)
 	if err != nil {
+		return nil, err
+	}
+	if err := startVsockListener(fd); err != nil {
 		return nil, err
 	}
 	if port == vsockPortAny {

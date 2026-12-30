@@ -196,7 +196,7 @@ func TestInheritedVsockPeerAdmissionAcrossRestart(t *testing.T) {
 	}
 
 	requireVsockLoopback(t)
-	file, err := ListenVsockFile(vsockPortAny)
+	file, err := ListenVsockFile(vsockPortAny, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
