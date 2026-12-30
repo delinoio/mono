@@ -42,7 +42,7 @@ const JANUARY = timestampFromMs(JANUARY_MS);
  * `state.failUsage` is set. The first usage cost differs by month so a test
  * can tell the responses apart.
  */
-function clockTransport() {
+function clockTransport(firstUsageGate?: Promise<void>) {
   const mock = createMockTransport();
   const state = { usageCalls: 0, failUsage: false };
   const transport: Transport = {
@@ -50,12 +50,13 @@ function clockTransport() {
     async unary(method, ...rest) {
       if (method.name !== "GetBillingUsage") return mock.unary(method, ...rest);
       state.usageCalls += 1;
+      const inJanuary = Date.now() >= JANUARY_MS;
+      if (state.usageCalls === 1) await firstUsageGate;
       if (state.failUsage) {
         throw new ConnectError("usage is unavailable", Code.Unavailable);
       }
       const response = await mock.unary(method, ...rest);
       const message = response.message as GetBillingUsageResponse;
-      const inJanuary = Date.now() >= JANUARY_MS;
       const monthStart: Timestamp = inJanuary ? JANUARY : DECEMBER;
       return {
         ...response,
@@ -145,6 +146,40 @@ describe("the billing usage at a UTC month boundary", () => {
         .map((row) => within(row).getAllByRole("cell").at(-1)!.textContent);
       expect(januaryCosts).toHaveLength(decemberCosts.length);
       for (const cost of januaryCosts) expect(cost).toMatch(/^0 credits$/);
+    },
+    3 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "loads current-month usage after the initial pre-boundary read finishes",
+    async () => {
+      freezeClockBeforeBoundary();
+      let releaseFirstUsage!: () => void;
+      const firstUsageGate = new Promise<void>((resolve) => {
+        releaseFirstUsage = resolve;
+      });
+      const { transport, state } = clockTransport(firstUsageGate);
+      renderConsole(SETTINGS, { transport });
+      const content = within(await billing());
+      await waitFor(() => expect(state.usageCalls).toBe(1), WAIT);
+
+      crossBoundary();
+      // The rollover timer fires while the first query is still pending.
+      await new Promise((resolve) => setTimeout(resolve, LEAD_MS + 250));
+      expect(state.usageCalls).toBe(1);
+      releaseFirstUsage();
+
+      await content.findByRole(
+        "table",
+        { name: "Usage in December 2026 (UTC)" },
+        WAIT,
+      );
+      await waitFor(() => expect(state.usageCalls).toBe(2), WAIT);
+      await content.findByRole(
+        "table",
+        { name: "Usage in January 2027 (UTC)" },
+        WAIT,
+      );
     },
     3 * WAIT.timeout + TEST_SETUP_MS,
   );
