@@ -311,17 +311,15 @@ func (s *Service) prepare(ctx context.Context, c *Creation, id string) (*creatio
 			return nil, nil, err
 		}
 	}
-	// A legacy-only credential must fail before a SandRun profile lookup.
-	// Keep profile validation first for the other credential outcomes.
-	cred, credentialErr := s.selectCredential(ctx, c.OrganizationID, c.UserID, r.Vendor)
-	if errors.Is(credentialErr, errLegacyCredential) {
-		return nil, nil, credentialErr
-	}
 	if err := s.checkProfile(ctx, c, r); err != nil {
 		return nil, nil, err
 	}
-	if credentialErr != nil {
-		return nil, nil, credentialErr
+	cred, err := s.loadCredential(ctx, c.OrganizationID, c.UserID, r.Vendor, "")
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, errNoCredential
+	}
+	if err != nil {
+		return nil, nil, err
 	}
 	if err := cred.open(s.Keys, c.OrganizationID); err != nil {
 		return nil, nil, err
