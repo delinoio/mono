@@ -577,6 +577,9 @@ export function CreateSandboxDialog({
       title={t("sandboxes.createDialog.title")}
       wide
       description={t("sandboxes.createDialog.description")}
+      errorResetKey={
+        attempt?.status === CreateStatus.Pending ? undefined : shownKey
+      }
       submitLabel={
         recovering ? t("sandboxes.createDialog.retry") : t("common.create")
       }
