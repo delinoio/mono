@@ -1707,6 +1707,67 @@ describe("chat view", () => {
     await app.screenshot("chat-view");
   });
 
+  test("wraps a long permission choice within its card at 320 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const longOption = "p".repeat(240);
+    await browser.setViewport({ width: 320, height: 960 });
+    await openConsole(
+      { app, screen },
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+    );
+    const request = screen.getByRole(
+      "article",
+      "Permission request for go test ./...",
+    );
+    await expect(request).toBeVisible();
+    await browser.evaluate((label) => {
+      const button = document.querySelector<HTMLButtonElement>(
+        ".chat-permission-options .dui-button",
+      )!;
+      if (!button) throw new Error("Permission option button was not rendered");
+      button.textContent = label;
+      return null;
+    }, longOption);
+
+    const layout = await browser.evaluate((label) => {
+      const button = document.querySelector<HTMLButtonElement>(
+        ".chat-permission-options .dui-button",
+      )!;
+      const card = button.closest<HTMLElement>(".chat-permission")!;
+      const range = document.createRange();
+      range.selectNodeContents(button);
+      const lines = Array.from(range.getClientRects());
+      const buttonBounds = button.getBoundingClientRect();
+      const cardBounds = card.getBoundingClientRect();
+      return {
+        labelMatches: button.textContent === label,
+        lineCount: new Set(lines.map((line) => line.top)).size,
+        textFitsButton: lines.every(
+          (line) =>
+            line.left >= buttonBounds.left && line.right <= buttonBounds.right,
+        ),
+        buttonFitsCard:
+          buttonBounds.left >= cardBounds.left &&
+          buttonBounds.right <= cardBounds.right,
+        cardFitsViewport:
+          cardBounds.right <= document.documentElement.clientWidth,
+        pageOverflow:
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
+      };
+    }, longOption);
+
+    expect(layout.labelMatches).toBe(true);
+    expect(layout.lineCount).toBeGreaterThan(1);
+    expect(layout.textFitsButton).toBe(true);
+    expect(layout.buttonFitsCard).toBe(true);
+    expect(layout.cardFitsViewport).toBe(true);
+    expect(layout.pageOverflow).toBe(0);
+  });
+
   test("clears the sign-in notice after a permission retry without a session", async ({
     app,
     browser,

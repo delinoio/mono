@@ -619,7 +619,11 @@ h2 {
 
   .chat-permission-options .dui-button {
     min-height: 44px;
+    min-width: 0;
+    max-width: 100%;
     padding: 0 14px;
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 }
 
