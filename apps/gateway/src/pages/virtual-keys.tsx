@@ -374,6 +374,7 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                               <button
                                 type="button"
                                 className="link"
+                                aria-label={`${t("common.rotate")} ${name} (${id})`}
                                 onClick={() =>
                                   open({
                                     action: "key.rotate",
@@ -390,6 +391,7 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                               <button
                                 type="button"
                                 className="link"
+                                aria-label={`${t("common.edit")} ${name} (${id})`}
                                 onClick={() =>
                                   open({
                                     action: "key.update",
@@ -403,7 +405,7 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                           <button
                             type="button"
                             className="link"
-                            aria-label={t("keys.inspect", { name })}
+                            aria-label={`${t("keys.inspect", { name })} (${id})`}
                             onClick={() => open({ row, page: "Virtual keys" })}
                           >
                             {t("common.inspect")}
@@ -412,6 +414,7 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                             <button
                               type="button"
                               className="danger-subtle small"
+                              aria-label={`${t("common.revoke")} ${name} (${id})`}
                               onClick={() =>
                                 open({
                                   action: "key.revoke",
