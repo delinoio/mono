@@ -143,7 +143,7 @@ func TestChannelSendQueueOverflowEndsBlockedStream(t *testing.T) {
 	})
 
 	isCapabilityReport := func(e *ownsandv1.AgentEnvelope) bool { return e.GetCapabilityReport() != nil }
-	isStateReport := func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil }
+	isStateReport := func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil }
 	_, firstCapability := h.wait(0, "capability report of the first channel", isCapabilityReport)
 	_, firstState := h.wait(firstCapability+1, "state report of the first channel", isStateReport)
 
@@ -345,7 +345,7 @@ func (s *reconnectStream) Receive(dst any) error {
 			return io.EOF
 		}
 		dst.(*ownsandv1.ChannelResponse).Envelope = &ownsandv1.AgentEnvelope{
-			Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{}},
+			Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{StateReportPaging: &ownsandv1.StateReportPaging{MaxPageBytes: maxStateReportPageBytes, MaxPages: 16, MaxSnapshots: 200_000}}},
 		}
 		s.replied = true
 		return nil

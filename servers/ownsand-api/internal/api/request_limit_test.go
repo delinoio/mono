@@ -349,7 +349,7 @@ func TestAgentChannelMessageLimit(t *testing.T) {
 		seq := uint64(1000 + i)
 		report := stateReportOf(t, agent, seq, 5000)
 		total += proto.Size(report)
-		agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: report}})
+		agent.Send(stateReportEnvelope(report))
 		agent.WaitFor(fmt.Sprintf("ack of state report %d", seq), func(e *ownsandv1.AgentEnvelope) bool {
 			return e.GetStateAck().GetStateReport().GetReportSequence() == seq
 		})
@@ -365,7 +365,7 @@ func TestAgentChannelMessageLimit(t *testing.T) {
 
 	// One message over the limit: the stream ends, and the end carries the code.
 	huge := &ownsandv1.StateReport{ReportSequence: 9999, StateEpoch: strings.Repeat("e", api.MaxRequestBytes+1)}
-	agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: huge}})
+	agent.Send(stateReportEnvelope(huge))
 	select {
 	case <-agent.Closed():
 	case <-time.After(10 * time.Second):
@@ -425,9 +425,7 @@ func TestAgentChannelStartupReadLimit(t *testing.T) {
 
 			if oversized {
 				report := &ownsandv1.StateReport{StateEpoch: strings.Repeat("e", api.MaxRequestBytes+1)}
-				req := &ownsandv1.ChannelRequest{Envelope: &ownsandv1.AgentEnvelope{
-					Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: report},
-				}}
+				req := &ownsandv1.ChannelRequest{Envelope: stateReportEnvelope(report)}
 				if err := stream.Send(req); err != nil && !errors.Is(err, io.EOF) {
 					t.Fatalf("send oversized frame: %v", err)
 				}

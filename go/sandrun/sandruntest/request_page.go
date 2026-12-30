@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -81,13 +80,6 @@ func compareListRequests(a, b *sandrunv1.Request) int {
 // boundary and misplace the next page. The prefix names this payload shape.
 const activeRequestTokenPrefix = "q2:"
 
-// legacyActiveRequestTokenPrefix marks the earlier token shape
-// "<priority>,<unix nanoseconds>,<id>", which the fake no longer emits. It stays
-// accepted so that a caller that holds a token from an earlier version can
-// resume. Its nanosecond count is only exact inside the int64 range, so a
-// legacy token resumes after the same boundary as it did before.
-const legacyActiveRequestTokenPrefix = "q1:"
-
 func activeRequestToken(r *sandrunv1.Request) string {
 	queued := ""
 	if t := r.GetQueuedAt(); t != nil {
@@ -98,80 +90,63 @@ func activeRequestToken(r *sandrunv1.Request) string {
 }
 
 // parseActiveRequestToken returns a synthetic open request that carries the
-// sort key of the last row of the previous page. ok is false for a token that
-// is not a sort-key token.
-func parseActiveRequestToken(token string) (boundary *sandrunv1.Request, ok bool, err error) {
-	raw, decodeErr := base64.RawURLEncoding.DecodeString(token)
-	if decodeErr != nil {
-		return nil, false, nil
+// sort key of the last row of the previous page.
+func parseActiveRequestToken(token string) (*sandrunv1.Request, error) {
+	invalid := connect.NewError(connect.CodeInvalidArgument, errors.New("invalid page token"))
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		return nil, invalid
 	}
 	value, found := strings.CutPrefix(string(raw), activeRequestTokenPrefix)
-	legacy := false
 	if !found {
-		value, found = strings.CutPrefix(string(raw), legacyActiveRequestTokenPrefix)
-		legacy = true
+		return nil, invalid
 	}
-	if !found {
-		return nil, false, nil
-	}
-	invalid := connect.NewError(connect.CodeInvalidArgument, errors.New("invalid page token"))
 	// Split off only the priority and queued_at fields: the request ID is
 	// caller-seeded and may itself contain commas, so the remainder is the ID.
 	parts := strings.SplitN(value, ",", 3)
 	if len(parts) != 3 {
-		return nil, true, invalid
+		return nil, invalid
 	}
 	priority, queued, id := parts[0], parts[1], parts[2]
 	p, perr := strconv.ParseInt(priority, 10, 32)
 	if perr != nil || id == "" {
-		return nil, true, invalid
+		return nil, invalid
 	}
-	boundary = &sandrunv1.Request{
+	boundary := &sandrunv1.Request{
 		RequestId: id,
 		State:     sandrunv1.RequestState_REQUEST_STATE_QUEUED,
 		Priority:  sandrunv1.Priority(p),
 	}
-	if queued != "" && legacy {
-		n, nerr := strconv.ParseInt(queued, 10, 64)
-		if nerr != nil {
-			return nil, true, invalid
-		}
-		boundary.QueuedAt = timestamppb.New(time.Unix(0, n).UTC())
-	} else if queued != "" {
+	if queued != "" {
 		seconds, nanos, split := strings.Cut(queued, ":")
 		if !split {
-			return nil, true, invalid
+			return nil, invalid
 		}
 		sec, serr := strconv.ParseInt(seconds, 10, 64)
 		nsec, nerr := strconv.ParseInt(nanos, 10, 32)
 		if serr != nil || nerr != nil {
-			return nil, true, invalid
+			return nil, invalid
 		}
 		queuedAt := &timestamppb.Timestamp{Seconds: sec, Nanos: int32(nsec)}
 		if queuedAt.CheckValid() != nil {
-			return nil, true, invalid
+			return nil, invalid
 		}
 		boundary.QueuedAt = queuedAt
 	}
-	return boundary, true, nil
+	return boundary, nil
 }
 
 // pageActiveRequests pages a sorted active-only request list. A sort-key
 // token resumes after the last returned row even when that row has since left
 // the list, so a request that ends between pages neither shifts nor skips the
-// rows after it. A numeric offset token stays accepted, like the production
-// legacy offset token.
+// rows after it.
 func pageActiveRequests(items []*sandrunv1.Request, size int32, token string) ([]*sandrunv1.Request, string, error) {
 	if token == "" {
 		return pageActiveRequestsFrom(items, size)
 	}
-	boundary, ok, err := parseActiveRequestToken(token)
+	boundary, err := parseActiveRequestToken(token)
 	if err != nil {
 		return nil, "", err
-	}
-	if !ok {
-		// Not a sort-key token: page rejects anything but a numeric offset.
-		return page(items, size, token)
 	}
 	start := sort.Search(len(items), func(i int) bool {
 		return compareListRequests(items[i], boundary) > 0

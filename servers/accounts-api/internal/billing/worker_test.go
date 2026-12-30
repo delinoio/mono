@@ -5,15 +5,18 @@ package billing
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
@@ -34,6 +37,165 @@ func TestRunWorkerSkipsPreCanceledStartup(t *testing.T) {
 	if logs.Len() != 0 {
 		t.Errorf("worker logs after canceled startup = %q, want no logs", logs.String())
 	}
+}
+
+func TestRunOnceLogsPassDeadline(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		beforeStart bool
+		shutdown    bool
+	}{
+		{name: "during the first task"},
+		{name: "before the first task", beforeStart: true},
+		{name: "shutdown during the first task", shutdown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var logs bytes.Buffer
+				s := New(Config{Logger: slog.New(slog.NewJSONHandler(&logs, nil))})
+				// Block the first task at its reconciliation slot so the
+				// test can stop the pass before it needs a database.
+				s.subscriptionCancellationRun <- struct{}{}
+				parent, stop := context.WithCancel(t.Context())
+				defer stop()
+				pass, cancel := context.WithTimeout(parent, time.Second)
+				defer cancel()
+				if tc.beforeStart {
+					<-pass.Done()
+				}
+				if tc.shutdown {
+					go func() {
+						synctest.Wait()
+						stop()
+					}()
+				}
+				s.RunOnce(pass)
+
+				if tc.shutdown {
+					if logs.Len() != 0 {
+						t.Fatalf("logs during shutdown = %s", &logs)
+					}
+					return
+				}
+				want := workerLogRecord{
+					Message: "billing_worker_pass_timed_out",
+					Level:   "WARN",
+				}
+				for _, task := range s.tasks() {
+					want.Skipped = append(want.Skipped, task.name)
+				}
+				if !tc.beforeStart {
+					want.Interrupted = "reconcile_pending_subscription_cancellations"
+					want.Skipped = want.Skipped[1:]
+				}
+				if got := readWorkerLogRecords(t, &logs); !reflect.DeepEqual(got, []workerLogRecord{want}) {
+					t.Fatalf("pass logs = %+v, want %+v", got, want)
+				}
+			})
+		})
+	}
+}
+
+func TestRunWorkerLogsWakeDeadline(t *testing.T) {
+	t.Parallel()
+	for _, shutdown := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shutdown=%t", shutdown), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var logs bytes.Buffer
+				s := New(Config{Logger: slog.New(slog.NewJSONHandler(&logs, nil))})
+				// Let the startup pass expire at the first task so a
+				// queued wake runs without using a database.
+				s.subscriptionCancellationRun <- struct{}{}
+				s.Wake()
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				s.elapsed = func() time.Time {
+					if !shutdown {
+						// Wake processing reads the clock before it
+						// checks its context or starts any claim.
+						time.Sleep(workerRunTimeout + time.Second)
+					}
+					stop()
+					return time.Now()
+				}
+				s.RunWorker(ctx, time.Hour)
+
+				var failures []workerLogRecord
+				for _, record := range readWorkerLogRecords(t, &logs) {
+					if record.Message == "billing_worker_task_failed" {
+						failures = append(failures, record)
+					}
+				}
+				var want []workerLogRecord
+				if !shutdown {
+					want = []workerLogRecord{{
+						Message: "billing_worker_task_failed",
+						Level:   "ERROR",
+						Task:    "process_auto_top_ups",
+						Error:   context.DeadlineExceeded.Error(),
+					}}
+				}
+				if !reflect.DeepEqual(failures, want) {
+					t.Fatalf("wake failures = %+v, want %+v", failures, want)
+				}
+			})
+		})
+	}
+}
+
+func TestDeliverWorkerNotificationsLogsInsufficientPassTime(t *testing.T) {
+	t.Parallel()
+	for _, shutdown := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shutdown=%t", shutdown), func(t *testing.T) {
+			var logs bytes.Buffer
+			s := New(Config{Logger: slog.New(slog.NewJSONHandler(&logs, nil))})
+			pass, cancel := context.WithTimeout(t.Context(), workerMetricsReserve)
+			defer cancel()
+			if shutdown {
+				cancel()
+			}
+			if err := s.deliverWorkerNotifications(pass); err != nil {
+				t.Fatal(err)
+			}
+			var want []workerLogRecord
+			if !shutdown {
+				want = []workerLogRecord{{
+					Message: "billing_worker_task_skipped",
+					Level:   "WARN",
+					Task:    "deliver_notifications",
+					Reason:  "insufficient_pass_time",
+				}}
+			}
+			if got := readWorkerLogRecords(t, &logs); !reflect.DeepEqual(got, want) {
+				t.Fatalf("delivery logs = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+type workerLogRecord struct {
+	Message     string   `json:"msg"`
+	Level       string   `json:"level"`
+	Task        string   `json:"task"`
+	Error       string   `json:"error"`
+	Reason      string   `json:"reason"`
+	Interrupted string   `json:"interrupted_task"`
+	Skipped     []string `json:"skipped_tasks"`
+}
+
+func readWorkerLogRecords(t *testing.T, logs *bytes.Buffer) []workerLogRecord {
+	t.Helper()
+	decoder := json.NewDecoder(logs)
+	var records []workerLogRecord
+	for decoder.More() {
+		var record workerLogRecord
+		if err := decoder.Decode(&record); err != nil {
+			t.Fatal(err)
+		}
+		records = append(records, record)
+	}
+	return records
 }
 
 func TestRunOnceRefreshesMetricsWithDueNotifications(t *testing.T) {

@@ -17,7 +17,7 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
-func TestCreateIdempotencyLegacyDigest(t *testing.T) {
+func TestCreateIdempotencyCanonicalDigest(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	env := testenv.New(t)
@@ -27,8 +27,8 @@ func TestCreateIdempotencyLegacyDigest(t *testing.T) {
 	canonical := createReq(org.ID)
 	canonical.IdempotencyKey = "01900000-0000-7000-8000-abcdefabcdef"
 	canonical.Placement = &ownsandv1.Placement{DeviceId: proto.String(device.ID)}
-	legacy := proto.CloneOf(canonical)
-	legacy.IdempotencyKey = "01900000-0000-7000-8000-aBcDeFaBcDeF"
+	mixedCase := proto.CloneOf(canonical)
+	mixedCase.IdempotencyKey = "01900000-0000-7000-8000-aBcDeFaBcDeF"
 
 	digest := func(req *ownsandv1.CreateSandboxRequest) []byte {
 		t.Helper()
@@ -39,7 +39,7 @@ func TestCreateIdempotencyLegacyDigest(t *testing.T) {
 		sum := sha256.Sum256(data)
 		return sum[:]
 	}
-	created, err := client.CreateSandbox(ctx, connect.NewRequest(legacy))
+	created, err := client.CreateSandbox(ctx, connect.NewRequest(mixedCase))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,18 +65,18 @@ func TestCreateIdempotencyLegacyDigest(t *testing.T) {
 		t.Fatal("new reservation did not store the canonical digest")
 	}
 	checkReplay(canonical)
+	checkReplay(mixedCase)
 
-	// Simulate upgrading while a reservation from the previous server is live.
+	// A noncanonical digest must never match, even for its original spelling.
 	tag, err := env.DB.Pool.Exec(ctx, "UPDATE sandbox_create_keys SET request_sha256 = $3 WHERE organization_id = $1 AND idempotency_key = $2",
-		org.ID, canonical.GetIdempotencyKey(), digest(legacy))
+		org.ID, canonical.GetIdempotencyKey(), digest(mixedCase))
 	if err != nil || tag.RowsAffected() != 1 {
-		t.Fatalf("seed legacy digest: %v, %v", tag, err)
+		t.Fatalf("seed noncanonical digest: %v, %v", tag, err)
 	}
-	checkReplay(legacy)
 
-	changed := proto.CloneOf(legacy)
+	changed := proto.CloneOf(mixedCase)
 	changed.Resources.VcpuCount = 1
-	for _, req := range []*ownsandv1.CreateSandboxRequest{changed, canonical} {
+	for _, req := range []*ownsandv1.CreateSandboxRequest{changed, canonical, mixedCase} {
 		if _, err := client.CreateSandbox(ctx, connect.NewRequest(req)); testenv.Code(err) != connect.CodeAlreadyExists {
 			t.Fatalf("conflicting create = %v, want already_exists", err)
 		}

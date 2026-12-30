@@ -35,11 +35,10 @@ func loadOwnerUnlink(ctx context.Context, q db.Querier, orgID string) (ownerUnli
 
 // PrepareOwnerUnlinkTx reuses an existing intent or records a new one for
 // the owner's current link. The caller must hold the organization lock and
-// commit before sending the unlink. An empty ID selects the legacy path
-// during rollout, when creation of new intents is disabled.
+// commit before sending the unlink.
 func (s *Statuses) PrepareOwnerUnlinkTx(ctx context.Context, tx pgx.Tx, orgID, accountID, id string) (string, error) {
 	op, err := loadOwnerUnlink(ctx, tx, orgID)
-	if err != nil || op.id != "" || !s.writeOwnerUnlinks {
+	if err != nil || op.id != "" {
 		return op.id, err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO billing_owner_unlinks (organization_id, billing_account_id, unlink_id, next_attempt_time)

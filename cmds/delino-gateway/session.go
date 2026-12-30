@@ -63,8 +63,7 @@ func (o options) identify(ctx context.Context, token string) (account, error) {
 		Users      []struct{ ID, Email string }
 		Workspaces []struct{ ID string }
 		Services   []struct {
-			ID, Name string
-			// Older servers do not report an expiry.
+			ID, Name  string
 			ExpiresAt time.Time
 		}
 	}

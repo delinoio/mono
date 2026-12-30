@@ -402,6 +402,35 @@ test("a link alone is saved without starting work and retries keep the request I
   expect(calls[1]).toEqual(calls[0]);
 });
 
+test("Enter used to commit a WebKit IME composition does not submit the chat", async () => {
+  const calls: string[] = [];
+  mount((method) => {
+    if (method === "GetHome") return home;
+    calls.push(method);
+    return {};
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Chat" }));
+  const input = await screen.findByLabelText(source["chat.prompt"]);
+  fireEvent.input(input, { target: { value: "日本語" } });
+
+  fireEvent.compositionStart(input);
+  fireEvent.keyDown(input, {
+    key: "Enter",
+    keyCode: 13,
+    isComposing: false,
+  });
+
+  expect(calls).toEqual([]);
+  expect((input as HTMLTextAreaElement).value).toBe("日本語");
+
+  fireEvent.compositionEnd(input);
+  fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+  expect(calls).toEqual([]);
+
+  fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+  await waitFor(() => expect(calls).toEqual(["SendMessage"]));
+});
+
 test("a dropped original is saved before a message and the same reference survives retry", async () => {
   const sent: Call["message"][] = [];
   mount((method, message) => {

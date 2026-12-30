@@ -69,7 +69,7 @@ func TestRemovalWaitsForSnapshotExportToReleaseItsArchive(t *testing.T) {
 	release := sync.OnceFunc(func() { close(hold.release) })
 	t.Cleanup(release)
 	h := startAgent(t, cp, st, id, a)
-	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 
 	sandboxID, _ := uuidv7.NewString()
 	if res := h.command(createCommand(sandboxID)); res.GetError() != nil {

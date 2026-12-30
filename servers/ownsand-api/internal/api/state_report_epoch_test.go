@@ -5,9 +5,6 @@ package api_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +26,7 @@ var invalidStateEpochs = []struct {
 }
 
 func stateReportEnvelope(report *ownsandv1.StateReport) *ownsandv1.AgentEnvelope {
-	return &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: report}}
+	return &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateReportPage{StateReportPage: &ownsandv1.StateReportPage{Report: report, FinalPage: true}}}
 }
 
 // stateReportPageEnvelope wraps the first page of a paged initial report that
@@ -88,34 +85,14 @@ func requireRejectedStateEpochLog(t *testing.T, logs, deviceID, epoch string) {
 	t.Fatalf("missing agent_state_report_rejected log: %s", logs)
 }
 
-// rejectedStreamEndError reports why the end of a rejected channel stream
-// does not match the wire contract, or nil when it does. wantCode is zero when
-// the stream must end normally (EOF). Otherwise the stream must end with that
-// status: a clean EOF without a status does not satisfy the contract.
-func rejectedStreamEndError(err error, wantCode connect.Code) error {
-	if errors.Is(err, io.EOF) {
-		if wantCode == 0 {
-			return nil
-		}
-		return fmt.Errorf("rejected channel ended with EOF and no status, want wire status %v", wantCode)
-	}
-	if wantCode != 0 && testenv.Code(err) == wantCode {
-		return nil
-	}
-	return fmt.Errorf("receive on rejected channel: %w, want wire status %v", err, wantCode)
-}
-
 func TestInvalidInitialStateEpochClosesChannel(t *testing.T) {
 	t.Parallel()
 	for _, format := range []struct {
 		name     string
 		envelope func(*ownsandv1.StateReport) *ownsandv1.AgentEnvelope
-		// wantCode is the wire status the rejected stream ends with: zero for
-		// the normal end of an unpaged stream.
-		wantCode connect.Code
 	}{
-		{name: "unpaged", envelope: stateReportEnvelope},
-		{name: "page zero", envelope: stateReportPageEnvelope, wantCode: connect.CodeInvalidArgument},
+		{name: "single page", envelope: stateReportEnvelope},
+		{name: "page zero", envelope: stateReportPageEnvelope},
 	} {
 		for _, tc := range invalidStateEpochs {
 			t.Run(format.name+"/"+tc.name, func(t *testing.T) {
@@ -142,8 +119,8 @@ func TestInvalidInitialStateEpochClosesChannel(t *testing.T) {
 				for {
 					reply, err := stream.Receive()
 					if err != nil {
-						if endErr := rejectedStreamEndError(err, format.wantCode); endErr != nil {
-							t.Fatal(endErr)
+						if testenv.Code(err) != connect.CodeInvalidArgument {
+							t.Fatalf("rejected stream ended with %v, want invalid_argument", err)
 						}
 						break
 					}

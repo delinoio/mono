@@ -193,31 +193,27 @@ func (resolver *Resolver) load(ctx context.Context, c *Connection, kind Kind, ad
 		resolver.unsaved[key] = secret
 	}
 	if !time.Now().Before(secret.ExpiresAt) {
-		if secret.refreshBlocked || secret.unsavedFrom != nil {
+		if secret.unsavedFrom != nil {
 			return errCloudSignIn
 		}
 		if !secret.ExpiresAt.IsZero() {
 			return errors.New("the saved login expired. Sign in again with --save")
 		}
 	}
-	if secret.unsavedFrom == nil && !secret.refreshBlocked {
+	if secret.unsavedFrom == nil {
 		delete(resolver.unsaved, key)
 	}
 	c.URL, c.Token, c.Source = r.URL, secret.Token, Saved
 	c.Account, c.AccountID = r.Account, r.AccountID
-	c.ExpiresAt, c.Renews = secret.ExpiresAt, secret.RefreshToken != "" && !secret.refreshBlocked
+	c.ExpiresAt, c.Renews = secret.ExpiresAt, secret.RefreshToken != ""
 	if c.Workspace == "" {
 		c.Workspace = r.Workspace
 	}
 	return nil
 }
 
-// refreshDue reports when to re-read the login under the refresh lock. For a
-// blocked refresh, the access token stays usable until its actual expiry.
+// refreshDue reports when to re-read the login under the refresh lock.
 func (s savedSecret) refreshDue(now time.Time) bool {
-	if s.refreshBlocked {
-		return !now.Before(s.ExpiresAt)
-	}
 	return s.RefreshToken != "" && !now.Before(s.ExpiresAt.Add(-refreshMargin))
 }
 
@@ -225,8 +221,11 @@ func (s savedSecret) refreshDue(now time.Time) bool {
 // subsequently saved with the same refresh token. It reports whether either
 // case resolved the lookup without another exchange.
 func (s savedSecret) selectSecret(l Login, stored savedSecret, now time.Time) (savedSecret, bool, error) {
+	if stored.refreshBlocked {
+		return savedSecret{}, false, errCloudSignIn
+	}
 	previous := s.unsavedFrom
-	if previous == nil || stored.refreshBlocked || previous.secret.RefreshToken != stored.RefreshToken {
+	if previous == nil || previous.secret.RefreshToken != stored.RefreshToken {
 		return stored, false, nil
 	}
 	if stored.Token != "" && stored.ExpiresAt.After(now) &&
@@ -280,7 +279,7 @@ func (s *Store) refresh(ctx context.Context, l Login, unsaved savedSecret) (upda
 	// Recheck under the lock before sending a refresh token.
 	now := time.Now()
 	secret, resolvedLookup, err := unsaved.selectSecret(r.Login, secret, now)
-	if err != nil || resolvedLookup || !secret.refreshDue(now) || secret.refreshBlocked {
+	if err != nil || resolvedLookup || !secret.refreshDue(now) {
 		return r, secret, err
 	}
 	// Finish saving any rotation even for commands that normally exit on a

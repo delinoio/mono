@@ -491,9 +491,6 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 	}
 	plan.next.KeyID, result.KeyID = key.id, key.id
 	plan.next.Workspace, result.Workspace = key.workspace, key.workspace
-	if args.issueKey && key.value == "" && key.id != "" && key.workspace == "" && workspace != "" {
-		result.Notes = append(result.Notes, fmt.Sprintf("The setup record has no workspace for the stored key. Setup cannot verify it belongs to the requested workspace %q.", workspace))
-	}
 	if args.dryRun {
 		return result, nil
 	}
@@ -720,12 +717,18 @@ type setupCredential struct {
 
 // setupKey leaves the value empty when the stored key stays in use.
 func setupKey(ctx context.Context, in io.Reader, args setupOptions, base, workspace string, stored *setupState, resolve loginResolver) (setupCredential, error) {
+	reuse := func() (setupCredential, error) {
+		if stored.KeyID != "" && strings.TrimSpace(stored.Workspace) == "" {
+			return setupCredential{}, fmt.Errorf("the stored key has no recorded workspace. Run delino-gateway setup %s --undo and revoke the stored key with rpc key.revoke before issuing another key", args.client)
+		}
+		if args.issueKey && workspace != "" && workspace != stored.Workspace {
+			return setupCredential{}, fmt.Errorf("the stored key belongs to workspace %q. You requested workspace %q. Run delino-gateway setup %s --undo and revoke the stored key with rpc key.revoke before issuing another key", stored.Workspace, workspace, args.client)
+		}
+		return setupCredential{id: stored.KeyID, workspace: stored.Workspace}, nil
+	}
 	if args.issueKey {
 		if stored != nil && stored.KeyID != "" {
-			if workspace != "" && stored.Workspace != "" && workspace != stored.Workspace {
-				return setupCredential{}, fmt.Errorf("the stored key belongs to workspace %q. You requested workspace %q. Run delino-gateway setup %s --undo and revoke the stored key with rpc key.revoke before issuing another key", stored.Workspace, workspace, args.client)
-			}
-			return setupCredential{id: stored.KeyID, workspace: stored.Workspace}, nil
+			return reuse()
 		}
 		// The address selects the token, so that no other gateway gets it.
 		request := login.Request{Kind: login.Installation, URL: base, Workspace: workspace}
@@ -759,7 +762,7 @@ func setupKey(ctx context.Context, in io.Reader, args setupOptions, base, worksp
 	}
 	if key == "" {
 		if stored != nil {
-			return setupCredential{id: stored.KeyID, workspace: stored.Workspace}, nil
+			return reuse()
 		}
 		if args.dryRun {
 			return setupCredential{}, nil

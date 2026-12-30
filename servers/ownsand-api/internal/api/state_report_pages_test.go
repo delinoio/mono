@@ -41,7 +41,10 @@ func TestStateReportAssembly(t *testing.T) {
 			Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: start},
 		}, code: connect.CodeInvalidArgument},
 		{name: "missing start on replacement channel", last: reportPageEnvelope(1, true, continuation), code: connect.CodeInvalidArgument},
-		{name: "already reconciled", reconciled: true, last: reportPageEnvelope(0, true, start), code: connect.CodeInvalidArgument},
+		{name: "unpaged report", last: &ownsandv1.AgentEnvelope{
+			Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: start},
+		}, code: connect.CodeInvalidArgument},
+		{name: "already reconciled", reconciled: true, last: reportPageEnvelope(0, false, start), code: connect.CodeInvalidArgument},
 		{name: "too many snapshots", last: reportPageEnvelope(0, true, &ownsandv1.StateReport{
 			StateEpoch: epoch, Snapshots: make([]*ownsandv1.SnapshotStateEntry, maxStateReportSnapshots+1),
 		}), code: connect.CodeResourceExhausted},
@@ -65,7 +68,7 @@ func TestStateReportAssembly(t *testing.T) {
 				}
 				return
 			}
-			report := env.GetStateReport()
+			report := env.GetStateReportPage().GetReport()
 			if err != nil || report.GetReportSequence() != 7 || report.GetStateEpoch() != epoch ||
 				len(report.GetSnapshots()) != 1 || report.GetSnapshots()[0].GetSnapshotId() != epoch {
 				t.Fatalf("assembled report = %v, error %v", report, err)
@@ -111,7 +114,7 @@ func TestStateReportAssemblyPageLimit(t *testing.T) {
 						t.Fatalf("too many pages returned envelope %v, error %v", env, err)
 					}
 				default:
-					full := env.GetStateReport()
+					full := env.GetStateReportPage().GetReport()
 					if err != nil || full.GetReportSequence() != 7 || full.GetStateEpoch() != epoch {
 						t.Fatalf("assembled report = %v, error %v", full, err)
 					}
