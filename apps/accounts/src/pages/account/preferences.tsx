@@ -190,7 +190,18 @@ export function PreferencesSection() {
         selectedLanguage !== lang &&
         (latest.language === undefined || latest.language === selectedLanguage)
       ) {
-        await setLanguage(selectedLanguage);
+        try {
+          await setLanguage(selectedLanguage);
+        } catch {
+          const languageLabel =
+            locales.find((locale) => locale.lang === selectedLanguage)?.label ??
+            selectedLanguage;
+          toast.error(
+            currentI18n.current.t("common.languageLoadFailed", {
+              language: languageLabel,
+            }),
+          );
+        }
       }
       setDraft((current) => ({
         language:
