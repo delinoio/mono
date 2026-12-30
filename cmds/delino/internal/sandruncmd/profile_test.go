@@ -85,7 +85,7 @@ func TestProfileUpdateMask(t *testing.T) {
 		{
 			name:  "vCPU and disk with image",
 			flags: []string{"--vcpu", "8", "--disk-gib", "96", "--image", "linux"},
-			paths: []string{"source", "resources.vcpu_count", "resources.disk_gib"},
+			paths: []string{"base_image", "resources.vcpu_count", "resources.disk_gib"},
 			profile: &sandrunv1.RunnerProfile{
 				Resources: &sandrunv1.Resources{VcpuCount: 8, DiskGib: 96},
 				Source:    &sandrunv1.RunnerProfile_BaseImage{BaseImage: sandrunv1.GuestOs_GUEST_OS_LINUX},
@@ -100,7 +100,7 @@ func TestProfileUpdateMask(t *testing.T) {
 		{
 			name:  "all resources with template",
 			flags: []string{"--template", "tpl", "--vcpu", "2", "--memory-mib", "4096", "--disk-gib", "32"},
-			paths: []string{"source", "resources"},
+			paths: []string{"ownsand_template_id", "resources"},
 			profile: &sandrunv1.RunnerProfile{
 				Resources: &sandrunv1.Resources{VcpuCount: 2, MemoryMib: 4096, DiskGib: 32},
 				Source:    &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: "tpl"},

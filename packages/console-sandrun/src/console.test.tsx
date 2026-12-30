@@ -6284,13 +6284,25 @@ describe("runner profiles", () => {
       profiles.updateRunnerProfile({
         ...target,
         profile: { source: { case: "ownsandTemplateId", value } },
-        updateMask: { paths: ["source"] },
+        updateMask: { paths: ["ownsand_template_id"] },
       });
     const list = () => profiles.listRunnerProfiles(organization);
     const history = () => audit.listAuditEvents(organization);
     const before = structuredClone(await list());
     const auditBefore = structuredClone(await history());
     const valid = "0193A000-0000-7000-8000-0000000000C9";
+
+    for (const paths of [["source"], ["ownsand_template_id", "source"]]) {
+      await expect(
+        profiles.updateRunnerProfile({
+          ...target,
+          profile: { source: { case: "ownsandTemplateId", value: valid } },
+          updateMask: { paths },
+        }),
+      ).rejects.toMatchObject({ code: Code.InvalidArgument });
+      expect(await list()).toEqual(before);
+      expect(await history()).toEqual(auditBefore);
+    }
 
     for (const save of [createProfile, updateProfile]) {
       for (const invalid of [
