@@ -1026,7 +1026,10 @@ export function createMockTransport(): Transport {
       }
       if (method.name === "GetDevice") {
         const name = sessionStorage.getItem("ownsand-e2e-device-name");
-        if (name !== null) {
+        const agentVersion = sessionStorage.getItem(
+          "ownsand-e2e-agent-version",
+        );
+        if (name !== null || agentVersion !== null) {
           const response = await base.unary(
             method,
             signal,
@@ -1039,7 +1042,14 @@ export function createMockTransport(): Transport {
           if (device?.deviceId === MOCK_IDS.buildBox) {
             return {
               ...response,
-              message: { ...response.message, device: { ...device, name } },
+              message: {
+                ...response.message,
+                device: {
+                  ...device,
+                  ...(name === null ? {} : { name }),
+                  ...(agentVersion === null ? {} : { agentVersion }),
+                },
+              },
             };
           }
           return response;
