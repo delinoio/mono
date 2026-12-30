@@ -32,6 +32,7 @@ account.grants = [
 
 window.history.replaceState(null, "", `/billing/${ACCOUNT_ID}`);
 const initial = await loadInitialLanguage();
+api.accountPreferences.language = initial.lang;
 createRoot(document.getElementById("root")!).render(
   <I18nProvider initial={initial}>
     <AuthContextProvider

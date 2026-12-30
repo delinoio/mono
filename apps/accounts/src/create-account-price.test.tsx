@@ -57,7 +57,9 @@ test.each([
       "delino.language.selection",
       JSON.stringify({ lang, generation: 1 }),
     );
-    await renderAppWithI18n("/billing");
+    const api = createFakeApi();
+    api.accountPreferences.language = lang;
+    await renderAppWithI18n("/billing", { api });
     const price = formatUsd(DEFAULT_SUBSCRIPTION_PRICE_USD_MICROS, lang);
     // The button label is translated, so the first button of the empty-state
     // or header action is found by the dialog it opens.
