@@ -3,6 +3,8 @@ import {
   type ReactNode,
   useEffect,
   useId,
+  useLayoutEffect,
+  useRef,
   useState,
   type SubmitEvent,
 } from "react";
@@ -313,7 +315,11 @@ export function PoolForm({
   const [strategy, setStrategy] = useState(
     stored.Strategy ?? PoolStrategy.ResetSoonest,
   );
-  // Members keep their order. The other accounts of the person follow.
+  const ordered = strategy === PoolStrategy.Ordered;
+  const memberId = useId();
+  const memberCheckboxes = useRef(new Map<string, HTMLInputElement>());
+  const pendingFocus = useRef<string | null>(null);
+  // Start with the stored member order, followed by the owner's other accounts.
   const [choices, setChoices] = useState(() => {
     const members = stored.Members ?? [];
     return [
@@ -327,7 +333,17 @@ export function PoolForm({
         .map((Key) => ({ Key, Tier: "0", selected: false })),
     ];
   });
-  const selectedCount = choices.filter((choice) => choice.selected).length;
+  const selectedIndices = choices.flatMap((choice, index) =>
+    choice.selected ? [index] : [],
+  );
+  const selectedCount = selectedIndices.length;
+
+  useLayoutEffect(() => {
+    const key = pendingFocus.current;
+    if (key === null) return;
+    pendingFocus.current = null;
+    memberCheckboxes.current.get(key)?.focus();
+  }, [choices]);
 
   function change(index: number, patch: Partial<(typeof choices)[number]>) {
     setChoices((current) =>
@@ -335,10 +351,19 @@ export function PoolForm({
     );
   }
 
+  function moveMember(index: number, target: number | undefined) {
+    if (target === undefined) return;
+    pendingFocus.current = choices[index].Key;
+    setChoices((current) => {
+      const next = [...current];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  }
+
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (choices.filter((choice) => choice.selected).length > maxPoolMembers)
-      return;
+    if (selectedCount > maxPoolMembers) return;
     const Members: PoolMember[] = choices
       .filter((choice) => choice.selected)
       .map(({ Key, Tier }) => ({ Key, Tier: Number(Tier) }));
@@ -374,37 +399,78 @@ export function PoolForm({
         {choices.length === 0 && (
           <p className="caption">{t("accounts.youHaveNoAccountsTo")}</p>
         )}
-        {choices.map(({ Key, Tier, selected }, index) => (
-          <div className="pool-member" key={Key}>
-            <label className="field-check">
-              <span>{Key}</span>
-              <input
-                type="checkbox"
-                checked={selected}
-                disabled={!selected && selectedCount >= maxPoolMembers}
-                onChange={(event) =>
-                  change(index, { selected: event.target.checked })
-                }
-              />
-            </label>
-            <label>
-              <span>{t("accounts.tier")}</span>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                step={1}
-                required
-                aria-label={t("accounts.tierOf", { key: Key })}
-                disabled={!selected}
-                value={Tier}
-                onChange={(event) =>
-                  change(index, { Tier: event.target.value })
-                }
-              />
-            </label>
-          </div>
-        ))}
+        {choices.map(({ Key, Tier, selected }, index) => {
+          const position = selectedIndices.indexOf(index);
+          const previous = selectedIndices[position - 1];
+          const next = selectedIndices[position + 1];
+          const nameId = `${memberId}-${index}`;
+          const upId = `${nameId}-up`;
+          const downId = `${nameId}-down`;
+          return (
+            <div
+              className={
+                ordered ? "pool-member pool-member-ordered" : "pool-member"
+              }
+              key={Key}
+            >
+              <label className="field-check">
+                <span id={nameId}>{Key}</span>
+                <input
+                  ref={(element) => {
+                    if (element) memberCheckboxes.current.set(Key, element);
+                    else memberCheckboxes.current.delete(Key);
+                  }}
+                  type="checkbox"
+                  checked={selected}
+                  disabled={!selected && selectedCount >= maxPoolMembers}
+                  onChange={(event) =>
+                    change(index, { selected: event.target.checked })
+                  }
+                />
+              </label>
+              <label>
+                <span>{t("accounts.tier")}</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={1}
+                  required
+                  aria-label={t("accounts.tierOf", { key: Key })}
+                  disabled={!selected}
+                  value={Tier}
+                  onChange={(event) =>
+                    change(index, { Tier: event.target.value })
+                  }
+                />
+              </label>
+              {ordered && selected && (
+                <div className="row">
+                  <button
+                    id={upId}
+                    aria-labelledby={`${upId} ${nameId}`}
+                    type="button"
+                    className="ghost small"
+                    disabled={pending || previous === undefined}
+                    onClick={() => moveMember(index, previous)}
+                  >
+                    {t("common.moveUp")}
+                  </button>
+                  <button
+                    id={downId}
+                    aria-labelledby={`${downId} ${nameId}`}
+                    type="button"
+                    className="ghost small"
+                    disabled={pending || next === undefined}
+                    onClick={() => moveMember(index, next)}
+                  >
+                    {t("common.moveDown")}
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
       </fieldset>
       {statusFeedback}
       <div className="dialog-footer">
