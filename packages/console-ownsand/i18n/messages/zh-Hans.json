@@ -498,6 +498,7 @@
   "agentPolicy.title": "代理程序版本策略",
   "agentPolicy.description": "决定此组织的设备安装哪个代理程序版本。",
   "agentPolicy.loading": "正在加载代理程序版本策略",
+  "agentPolicy.unavailable": "无法获取代理程序版本策略的详细信息。",
   "agentPolicy.mode": "更新模式",
   "agentPolicy.pinnedVersion": "锁定的版本",
   "agentPolicy.lastChanged": "上次更改：{time}",

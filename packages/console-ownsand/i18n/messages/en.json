@@ -500,6 +500,7 @@
   "agentPolicy.title": "Agent version policy",
   "agentPolicy.description": "Controls which agent version this organization's devices install.",
   "agentPolicy.loading": "Loading the agent version policy",
+  "agentPolicy.unavailable": "Agent version policy details are unavailable.",
   "agentPolicy.mode": "Update mode",
   "agentPolicy.pinnedVersion": "Pinned version",
   "agentPolicy.lastChanged": "Last changed {time}",
