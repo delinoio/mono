@@ -116,7 +116,7 @@
   "permissionUpdated": "Produktberechtigung aktualisiert.",
   "billingDescription": "Abrechnungskonten, Guthaben und Rechnungen werden zentral in Delino Accounts verwaltet.",
   "billingCardTitle": "Abrechnung in Delino Accounts verwalten",
-  "billingCardDescription": "Delino Console speichert keine Zahlungsmethoden. Öffnen Sie Delino Accounts, um gemeinsame Abrechnungskonten, monatliche Nutzung und Zahlungsmethoden für {name} zu verwalten.",
+  "billingCardDescription": "Delino Console speichert keine Zahlungsmethoden. Öffnen Sie Delino Accounts, um gemeinsame Abrechnungskonten und die monatliche Nutzung anzusehen sowie Abonnements und Credits für {name} zu verwalten.",
   "openAccountsBilling": "Delino Accounts Abrechnung öffnen",
   "opensAccountsUrl": "Öffnet https://accounts.delino.io/billing",
   "billingWhereTitle": "Wo Abrechnungseinstellungen verwaltet werden",

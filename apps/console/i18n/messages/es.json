@@ -116,7 +116,7 @@
   "permissionUpdated": "Permiso de producto actualizado.",
   "billingDescription": "Las cuentas de facturación, los saldos de créditos y las facturas se administran de forma centralizada en Delino Accounts.",
   "billingCardTitle": "Administrar facturación en Delino Accounts",
-  "billingCardDescription": "Delino Console no almacena métodos de pago. Abra Delino Accounts para ver las cuentas de facturación compartidas, revisar el uso mensual y administrar los métodos de pago de {name}.",
+  "billingCardDescription": "Delino Console no almacena métodos de pago. Abra Delino Accounts para ver las cuentas de facturación compartidas, revisar el uso mensual y administrar las suscripciones y los créditos de {name}.",
   "openAccountsBilling": "Abrir facturación de Delino Accounts",
   "opensAccountsUrl": "Abre https://accounts.delino.io/billing",
   "billingWhereTitle": "Dónde administrar la configuración de facturación",

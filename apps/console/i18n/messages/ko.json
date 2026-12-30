@@ -116,7 +116,7 @@
   "permissionUpdated": "제품 권한을 업데이트했습니다.",
   "billingDescription": "결제 계정, 크레딧 잔액, 청구서는 Delino Accounts에서 통합 관리합니다.",
   "billingCardTitle": "Delino Accounts에서 결제 관리",
-  "billingCardDescription": "Delino Console은 결제 수단을 저장하지 않습니다. {name}의 공유 결제 계정, 월별 사용량, 결제 수단은 Delino Accounts에서 관리하세요.",
+  "billingCardDescription": "Delino Console은 결제 수단을 저장하지 않습니다. {name}의 공유 결제 계정, 월별 사용량, 구독, 크레딧은 Delino Accounts에서 관리하세요.",
   "openAccountsBilling": "Delino Accounts 결제 열기",
   "opensAccountsUrl": "https://accounts.delino.io/billing 페이지로 이동합니다",
   "billingWhereTitle": "결제 설정 관리 위치",

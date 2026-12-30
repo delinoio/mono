@@ -116,7 +116,7 @@
   "permissionUpdated": "产品权限已更新。",
   "billingDescription": "结算账户、额度余额和发票均在 Delino Accounts 中统一管理。",
   "billingCardTitle": "在 Delino Accounts 中管理计费",
-  "billingCardDescription": "Delino Console 不存储付款方式。请打开 Delino Accounts 查看共享结算账户、查看月度用量并管理 {name} 的付款方式。",
+  "billingCardDescription": "Delino Console 不存储付款方式。请打开 Delino Accounts 查看共享结算账户、查看月度用量并管理 {name} 的订阅和额度。",
   "openAccountsBilling": "打开 Delino Accounts 计费",
   "opensAccountsUrl": "将打开 https://accounts.delino.io/billing",
   "billingWhereTitle": "计费设置管理位置",

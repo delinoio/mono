@@ -116,7 +116,7 @@
   "permissionUpdated": "製品権限を更新しました。",
   "billingDescription": "請求先アカウント、クレジット残高、請求書は Delino Accounts で一元管理されます。",
   "billingCardTitle": "Delino Accounts で請求を管理",
-  "billingCardDescription": "Delino Console は支払い方法を保存しません。Delino Accounts を開いて、{name} の共有請求先アカウント、月次利用状況、支払い方法を管理してください。",
+  "billingCardDescription": "Delino Console は支払い方法を保存しません。Delino Accounts を開いて、{name} の共有請求先アカウント、月次利用状況、サブスクリプション、クレジットを管理してください。",
   "openAccountsBilling": "Delino Accounts の請求を開く",
   "opensAccountsUrl": "https://accounts.delino.io/billing を開きます",
   "billingWhereTitle": "請求設定の管理場所",

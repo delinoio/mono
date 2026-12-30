@@ -116,7 +116,7 @@
   "permissionUpdated": "Product permission updated.",
   "billingDescription": "Billing accounts, credit balances, and invoices are managed centrally in Delino Accounts.",
   "billingCardTitle": "Manage billing in Delino Accounts",
-  "billingCardDescription": "Delino Console does not store payment methods. Open Delino Accounts to view shared billing accounts, review monthly usage, and manage payment methods for {name}.",
+  "billingCardDescription": "Delino Console does not store payment methods. Open Delino Accounts to view shared billing accounts, review monthly usage, and manage subscriptions and credit for {name}.",
   "openAccountsBilling": "Open Delino Accounts Billing",
   "opensAccountsUrl": "Opens https://accounts.delino.io/billing",
   "billingWhereTitle": "Where to manage billing settings",
