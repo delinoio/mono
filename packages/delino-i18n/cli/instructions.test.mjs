@@ -30,6 +30,17 @@ test("the instructions name the polite form of each language", () => {
   }
 });
 
+test("Korean instructions include every contracted form of address", () => {
+  const instructions = translationInstructions(
+    { sourceLang: "en" },
+    { lang: "ko", label: "한국어" },
+  );
+
+  for (const form of ["합니다", "-습니까", "-시겠습니까", "-세요", "해요"]) {
+    assert.ok(instructions.includes(form), form);
+  }
+});
+
 test("a language without a defined form still gets the general rule", () => {
   const instructions = translationInstructions(
     { sourceLang: "en" },

@@ -20,14 +20,10 @@ func TestArchiveStorage(t *testing.T) {
 	obj := &archiveFixture{loseReply: true}
 	member, org, other := id(t), id(t), id(t)
 	s := &Service{DB: d, Archive: obj, Access: &directoryFixture{member: member, organization: org}}
-	insert := func(organization string, status v1.Status, shared, archived bool) {
+	insert := func(organization string, status v1.Status, archived bool) {
 		t.Helper()
 		workflow, run := id(t), id(t)
-		var membershipID *string
-		if shared {
-			membershipID = &member
-		}
-		if _, err := d.Pool.Exec(ctx, "INSERT INTO workflows(workflow_id,owner_id,definition,membership_id) VALUES($1,'owner','',$2)", workflow, membershipID); err != nil {
+		if _, err := d.Pool.Exec(ctx, "INSERT INTO workflows(workflow_id,owner_id,definition,membership_id) VALUES($1,'owner','',$2)", workflow, member); err != nil {
 			t.Fatal(err)
 		}
 		raw, err := proto.Marshal(&v1.Run{RunId: run, WorkflowId: workflow, OrganizationId: organization, Status: status})
@@ -35,8 +31,8 @@ func TestArchiveStorage(t *testing.T) {
 			t.Fatal(err)
 		}
 		if archived {
-			_, err = d.Pool.Exec(ctx, `INSERT INTO runs(run_id,workflow_id,summary,archive_sha256,archive_size,archive_after)
- VALUES($1,$2,$3,$4,1048576,NULL)`, run, workflow, raw, make([]byte, 32))
+			_, err = d.Pool.Exec(ctx, `INSERT INTO runs(run_id,workflow_id,summary,archive_sha256,archive_size,archive_after,archive_organization_id)
+ VALUES($1,$2,$3,$4,1048576,NULL,$5)`, run, workflow, raw, make([]byte, 32), organization)
 		} else {
 			_, err = d.Pool.Exec(ctx, "INSERT INTO runs(run_id,workflow_id,summary,state) VALUES($1,$2,$3,$4)", run, workflow, raw, []byte("run"))
 		}
@@ -44,7 +40,7 @@ func TestArchiveStorage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	insert(org, v1.Status_STATUS_SUCCEEDED, true, false)
+	insert(org, v1.Status_STATUS_SUCCEEDED, false)
 	if err := s.archiveNext(ctx); err == nil {
 		t.Fatal("expected ambiguous upload")
 	}
@@ -69,14 +65,16 @@ func TestArchiveStorage(t *testing.T) {
 	if err := s.archiveNext(ctx); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal("archived twice", err)
 	}
-	// Previously verified histories acquire the payer from their summaries.
-	insert(org, v1.Status_STATUS_CANCELLED, true, true)
-	insert(org, v1.Status_STATUS_SUCCEEDED, true, true)
-	insert(other, v1.Status_STATUS_SUCCEEDED, true, true)
-	insert(org, v1.Status_STATUS_SUCCEEDED, false, true)
-	insert(org, v1.Status_STATUS_PAUSED, true, false)
-	if _, err := s.indexArchives(ctx); err != nil {
-		t.Fatal(err)
+	// Each verified archive carries the organization pinned at run start.
+	insert(org, v1.Status_STATUS_CANCELLED, true)
+	insert(org, v1.Status_STATUS_SUCCEEDED, true)
+	insert(other, v1.Status_STATUS_SUCCEEDED, true)
+	insert(org, v1.Status_STATUS_PAUSED, false)
+	// A summary alone cannot identify a payer for the meter.
+	unassigned := id(t)
+	insert(unassigned, v1.Status_STATUS_SUCCEEDED, true)
+	if tag, err := d.Pool.Exec(ctx, "UPDATE runs SET archive_organization_id=NULL WHERE archive_organization_id=$1", unassigned); err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("could not clear archive payer: %v", err)
 	}
 	if _, err := d.Pool.Exec(ctx, "UPDATE archive_sample SET window_start=now()-interval '10 minutes'"); err != nil {
 		t.Fatal(err)

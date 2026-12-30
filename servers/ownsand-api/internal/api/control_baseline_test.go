@@ -179,8 +179,8 @@ func TestControlBaselinePrecedesChannelAdmission(t *testing.T) {
 		var pending bool
 		return env.DB.Pool.QueryRow(ctx, "SELECT delete_pending FROM sandboxes WHERE sandbox_id = $1", sandboxID).Scan(&pending) == nil && pending
 	})
-	if _, err := c.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID,
-		Limits: &ownsandv1.DeviceLimits{VcpuCount: 6, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 100}})); err != nil {
+	if _, err := c.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID,
+		Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(6), MemoryMib: i64(8192), DiskGib: i64(100), VcpuOvercommitPercent: i32(100)}})); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := control.ProcessedCursor(); ok {
@@ -210,8 +210,8 @@ func TestControlBaselinePrecedesChannelAdmission(t *testing.T) {
 	// Events after the baseline reach the connected agent without a report,
 	// a reconnect or an update: a limits change and the delete of a sandbox
 	// that was created after the reconnect.
-	if _, err := c.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID,
-		Limits: &ownsandv1.DeviceLimits{VcpuCount: 8, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 100}})); err != nil {
+	if _, err := c.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID,
+		Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(8), MemoryMib: i64(8192), DiskGib: i64(100), VcpuOvercommitPercent: i32(100)}})); err != nil {
 		t.Fatal(err)
 	}
 	connected.WaitFor("the limits committed after the baseline", func(e *ownsandv1.AgentEnvelope) bool {

@@ -25,7 +25,7 @@ func runServiceLauncher(_ config.Config, _ []string, stderr io.Writer) int {
 	return exitUsage
 }
 
-func serviceLauncherSetup(_ bool, _, stderr io.Writer) int {
+func serviceLauncherSetup(_, stderr io.Writer) int {
 	fmt.Fprintln(stderr, "ownsand-agent: service launcher setup is available only on Windows")
 	return exitUsage
 }

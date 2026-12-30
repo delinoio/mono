@@ -55,8 +55,8 @@ func TestPrintFieldsIntegersUseDecimalForm(t *testing.T) {
 		},
 		{
 			"nested fields",
-			&ownsandv1.Device{Limits: &ownsandv1.DeviceLimits{VcpuCount: 2147483647, VcpuOvercommitPercent: 100}, EffectiveVcpuLimit: 2147483647, EffectiveVcpuLimitCount: 2147483648},
-			[]string{"effective_vcpu_limit: 2147483647", "effective_vcpu_limit_count: 2147483648", "limits.vcpu_count: 2147483647", "limits.vcpu_overcommit_percent: 100"},
+			&ownsandv1.Device{Limits: &ownsandv1.DeviceLimits{VcpuCount: 2147483647, VcpuOvercommitPercent: 100}, EffectiveVcpuLimitCount: 2147483648},
+			[]string{"effective_vcpu_limit_count: 2147483648", "limits.vcpu_count: 2147483647", "limits.vcpu_overcommit_percent: 100"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

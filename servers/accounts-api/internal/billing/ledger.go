@@ -259,9 +259,8 @@ type grantTelemetry struct {
 
 // addGrant creates the credit grant of a verified purchase and its ledger
 // entry, then applies the pending adjustments of the purchase. It returns
-// telemetry only for a new grant. A purchase that already has a grant still
-// applies its pending adjustments, because a release that predates the
-// pending adjustment table creates grants without draining it. A zero amount
+// telemetry only for a new grant. A repeat delivery can apply pending
+// reversals after a chargeback arrives. A zero amount
 // reconciles an existing grant and skips creation.
 // A webhook caller holds the purchase lock (lockPurchase) before the lock of
 // acct.

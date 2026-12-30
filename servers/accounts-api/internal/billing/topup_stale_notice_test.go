@@ -101,27 +101,6 @@ func TestStaleTopUpFailureNoticeIsSuppressedOnRetry(t *testing.T) {
 	}
 }
 
-// A notification queued by a release that did not record the top-up ID in its
-// details still names the top-up in its deduplication key.
-func TestStaleTopUpFailureNoticeWithoutTopUpIDDetail(t *testing.T) {
-	t.Parallel()
-	f, _, noticeID, complete := failedManualTopUp(t)
-	if _, err := f.db.Pool.Exec(ctx(), `UPDATE billing_notifications SET details = details - 'top_up_id' WHERE notification_id = $1`, noticeID); err != nil {
-		t.Fatal(err)
-	}
-	complete()
-
-	if err := f.s.DeliverNotifications(ctx()); err != nil {
-		t.Fatal(err)
-	}
-	if msgs := f.email.Messages(); len(msgs) != 0 {
-		t.Fatalf("emails = %+v, want none", msgs)
-	}
-	if st := f.noticeState(noticeID); !st.Abandoned {
-		t.Fatalf("state = %+v, want abandoned", st)
-	}
-}
-
 func TestManualTopUpFailureNoticeChecksForLateCompletionBeforeSend(t *testing.T) {
 	t.Parallel()
 	f, _, noticeID, complete := failedManualTopUp(t)

@@ -5,7 +5,6 @@ package billing
 import (
 	"errors"
 	"net/http"
-	"slices"
 	"testing"
 	"time"
 
@@ -128,26 +127,6 @@ func TestManualTopUpReplayAfterUnknownResultStaysUnavailable(t *testing.T) {
 	wantConnectCode(t, "replay after the timeout", f.manualTopUp(acct, topUpKey), connect.CodeUnavailable)
 	if n := len(f.paddle.Charges()); n != 1 {
 		t.Fatalf("charges = %d, want 1", n)
-	}
-}
-
-// A row that timed out before the provider_accept_time column existed has no
-// evidence of acceptance.
-func TestManualTopUpReplayOfLegacyTimedOutRowIsUnavailable(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	acct := f.account()
-	sub := f.activate(acct)
-	now := f.clock.Now()
-	if _, err := f.db.Pool.Exec(ctx(), `INSERT INTO top_ups (top_up_id, billing_account_id, kind, idempotency_key, actor_user_id,
-			amount_usd_micros, status, failure_reason, paddle_subscription_id, create_time, update_time)
-		VALUES ('01900000-0000-7000-8000-0000000000d1', $1, 'manual', $2, 'admin-user', $3, 'failed', 'timed_out', $4, $5, $5)`,
-		acct, topUpKey, 25*usd, sub, now); err != nil {
-		t.Fatal(err)
-	}
-	wantConnectCode(t, "replay of the legacy row", f.manualTopUp(acct, topUpKey), connect.CodeUnavailable)
-	if n := len(f.paddle.Charges()); n != 0 {
-		t.Fatalf("charges = %d, want none", n)
 	}
 }
 
@@ -282,68 +261,26 @@ func TestManualTopUpReplayAfterTimedOutPaymentFails(t *testing.T) {
 	}
 }
 
-func TestLegacyManualTopUpFailureNoticeWaitsForVerification(t *testing.T) {
+func TestTopUpFailureNoticeRequiresTopUpID(t *testing.T) {
 	t.Parallel()
-	for _, event := range []string{paddle.EventTransactionPaymentFailed, paddle.EventTransactionCompleted} {
-		t.Run(event, func(t *testing.T) {
-			f := newFixture(t)
-			acct := f.account()
-			f.activate(acct)
-			f.paddle.FailCharges(&paddletest.Failure{Status: http.StatusBadGateway})
-			wantConnectCode(t, "first CreateTopUp", f.manualTopUp(acct, topUpKey), connect.CodeUnavailable)
-			charge := f.paddle.Charges()[0]
-			f.timeOutTopUps()
+	f, acct, noticeID, _ := failedManualTopUp(t)
+	if _, err := f.db.Pool.Exec(ctx(), `UPDATE billing_notifications SET details = details - 'top_up_id' WHERE notification_id = $1`, noticeID); err != nil {
+		t.Fatal(err)
+	}
 
-			key := topUpNotificationPrefix + paddletest.ChargeTopUpID(charge)
-			// Reproduce a legacy notice without the top-up ID in its details.
-			const noticeID = "01900000-0000-7000-8000-0000000000d1"
-			f.execResendSQL(`INSERT INTO billing_notifications (notification_id, billing_account_id, kind, dedup_key, details, create_time, next_attempt_time)
-				VALUES ($1, $2, 'payment_failed', $3,
-					'{"scope":"top_up","top_up_kind":"manual","amount_usd_micros":"25000000","reason":"timed_out"}', $4, $4)
-				ON CONFLICT (dedup_key) DO UPDATE SET details = EXCLUDED.details`, noticeID, acct, key, f.clock.Now())
-			var id string
-			if err := f.db.Pool.QueryRow(ctx(), `SELECT notification_id::text FROM billing_notifications WHERE dedup_key = $1`, key).Scan(&id); err != nil {
-				t.Fatal(err)
-			}
-			admin, owner := f.resendRecipients(acct)
-			f.execResendSQL(`INSERT INTO billing_notification_deliveries (notification_id, user_id, send_time) VALUES ($1, $2, $3)`,
-				id, admin, f.clock.Now())
-
-			if err := f.s.DeliverNotifications(ctx()); err != nil {
-				t.Fatal(err)
-			}
-			if st := f.noticeState(id); !st.Abandoned || st.Sent || len(f.email.Messages()) != 0 || !slices.Equal(st.Recipients, []string{admin}) {
-				t.Fatalf("unresolved legacy notice state = %+v, email count = %d", st, len(f.email.Messages()))
-			}
-			data := paddletest.Transaction(paddletest.TransactionData{
-				ID: f.paddle.NewID("txn"), Origin: paddle.OriginSubscriptionCharge,
-				TopUpID: paddletest.ChargeTopUpID(charge), SubtotalCents: 2500,
-			})
-			for range 2 {
-				if code := f.webhook(event, data); code != http.StatusOK {
-					t.Fatalf("verified webhook status = %d, want 200", code)
-				}
-				if err := f.s.DeliverNotifications(ctx()); err != nil {
-					t.Fatal(err)
-				}
-			}
-			msgs, st := f.email.Messages(), f.noticeState(id)
-			if event == paddle.EventTransactionCompleted {
-				f.wantCredit(acct, 1, 1)
-				if !st.Abandoned || st.Sent || len(msgs) != 0 {
-					t.Fatalf("completed top-up notice = %+v, email count = %d", st, len(msgs))
-				}
-				return
-			}
-			if st.Abandoned || !st.Sent || len(msgs) != 1 || msgs[0].IdempotencyKey != key+"/"+owner ||
-				!slices.Equal(st.Recipients, []string{admin, owner}) {
-				t.Fatalf("verified failure notice = %+v, email count = %d, want only the remaining recipient to receive it", st, len(msgs))
-			}
-		})
+	wantConnectCode(t, "replay after failure", f.manualTopUp(acct, topUpKey), connect.CodeFailedPrecondition)
+	if err := f.s.DeliverNotifications(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	if msgs := f.email.Messages(); len(msgs) != 0 {
+		t.Fatalf("emails = %+v, want none", msgs)
+	}
+	if st := f.noticeState(noticeID); !st.Abandoned {
+		t.Fatalf("state = %+v, want abandoned", st)
 	}
 }
 
-func TestManualTopUpReplayAfterLegacyChargeTimesOut(t *testing.T) {
+func TestManualTopUpTimeoutDoesNotInferAcceptance(t *testing.T) {
 	t.Parallel()
 	for _, status := range []TopUpStatus{TopUpCharged, TopUpUnknown, TopUpCharging} {
 		t.Run(string(status), func(t *testing.T) {
@@ -371,23 +308,14 @@ func TestManualTopUpReplayAfterLegacyChargeTimesOut(t *testing.T) {
 				t.Fatalf("replay sent %d charges, want none", n)
 			}
 			f.wantCredit(acct, 0, 0)
-			if status != TopUpCharged {
-				if accepted != nil {
-					t.Fatalf("acceptance time = %v, want nil", accepted)
-				}
-				wantConnectCode(t, "replay without acceptance", replayErr, connect.CodeUnavailable)
-				return
+			if accepted != nil {
+				t.Fatalf("acceptance time = %v, want nil without recorded acceptance", accepted)
 			}
-			if accepted == nil || !accepted.Equal(updated) {
-				t.Fatalf("acceptance time = %v, want %v", accepted, updated)
-			}
-			if replayErr != nil {
-				t.Fatalf("replay after legacy acceptance: %v", replayErr)
-			}
+			wantConnectCode(t, "replay without acceptance", replayErr, connect.CodeUnavailable)
 			err := f.s.CreateTopUp(ctx(), acct, "admin-user", topUpKey, 50*usd, TopUpNewCharge, func(pgx.Tx) error { return nil }, nil, nil)
 			wantConnectCode(t, "replay with another amount", err, connect.CodeInvalidArgument)
 
-			body := paddletest.Event("evt_legacy_top_up", paddle.EventTransactionCompleted, f.clock.Now(),
+			body := paddletest.Event("evt_late_top_up", paddle.EventTransactionCompleted, f.clock.Now(),
 				paddletest.Transaction(paddletest.TransactionData{
 					ID: f.paddle.NewID("txn"), Origin: paddle.OriginSubscriptionCharge, TopUpID: id,
 					SubtotalCents: 2500,

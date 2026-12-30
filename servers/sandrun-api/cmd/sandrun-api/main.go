@@ -35,7 +35,6 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/github"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/link"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 )
 
@@ -157,9 +156,8 @@ func run(ctx context.Context, stop context.CancelFunc, quiescedV9Upgrade bool) (
 		Metrics:           tel.MeterProvider,
 		TracerProvider:    tel.TracerProvider,
 		Extensions: layers.Extensions(layers.Options{
-			OwnSand:        ownSand,
-			OwnSandRemoval: link.RemovalOptions{ReclaimLegacy: cfg.ReclaimLegacyOwnSandRemovals},
-			GitHub:         gh,
+			OwnSand: ownSand,
+			GitHub:  gh,
 		}, &layers.Layers{}),
 	})
 	if err != nil {

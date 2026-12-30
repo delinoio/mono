@@ -377,8 +377,5 @@
   "browser.open": "ブラウザで開く",
   "browser.continue": "ここで続ける",
   "browser.help": "ページが開かない場合は、アプリのメニューから「ブラウザで開く」を選択してください。",
-  "chat.actions": "セッション操作",
-  "credentials.addPersonalCodex": "組織の Codex 用 auth.json は使用されなくなりました。ご自身の Codex 認証情報を追加してください。",
-  "credentials.legacyOrganizationCodex": "新しいセッションでは使用されなくなりました。API キーに置き換えるか、削除してください。",
-  "credentials.deleteLegacyCodexDescription": "新しいセッションでは、すでに別の Codex 認証情報が必要です。開始済みのセッションでは、受け取ったファイルがそのまま保持されます。"
+  "chat.actions": "セッション操作"
 }

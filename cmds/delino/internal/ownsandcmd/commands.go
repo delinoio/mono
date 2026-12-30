@@ -50,6 +50,20 @@ func idArg(field, v string) error {
 	return nil
 }
 
+// nonEmptyStringVar checks each occurrence so a later value cannot hide an
+// empty one. Omitting the flag leaves its value empty.
+func nonEmptyStringVar(fs *flag.FlagSet, name, usage string) *string {
+	var value string
+	fs.Func(name, "`string` "+usage, func(s string) error {
+		if s == "" {
+			return errors.New("must not be empty")
+		}
+		value = s
+		return nil
+	})
+	return &value
+}
+
 // int32Flag is a flag.Value for an int32 option. The standard int flag parses
 // into a 64-bit int, so a value such as 4294967297 would wrap to 1 when it is
 // narrowed to the int32 request field. This type rejects values that do not
@@ -561,23 +575,13 @@ func (a *app) memberRemove(ctx context.Context, name string, args []string) erro
 
 // ---- device ----
 
-// allocatedVCPU returns the exact allocated vCPUs. A server that predates
-// vcpu_total_count leaves it unset, and the int32 vcpu_count, which is capped
-// at 2147483647 for a larger total, is then the best value.
-func allocatedVCPU(a *ownsandv1.DeviceAllocation) int64 {
-	if a != nil && a.VcpuTotalCount != nil {
-		return a.GetVcpuTotalCount()
-	}
-	return int64(a.GetVcpuCount())
-}
-
 func deviceRows(ds []*ownsandv1.Device) [][]string {
 	var rows [][]string
 	for _, d := range ds {
 		l := d.GetLimits()
 		rows = append(rows, []string{
 			d.GetDeviceId(), d.GetName(), protoview.EnumName(d.GetState()), protoview.EnumName(d.GetHostOs()) + "/" + protoview.EnumName(d.GetArch()),
-			fmt.Sprintf("%d/%d vCPU %d/%d MiB %d/%d GiB", allocatedVCPU(d.GetAllocation()), d.GetEffectiveVcpuLimitCount(), d.GetAllocation().GetMemoryMib(), l.GetMemoryMib(), d.GetAllocation().GetDiskGib(), l.GetDiskGib()),
+			fmt.Sprintf("%d/%d vCPU %d/%d MiB %d/%d GiB", d.GetAllocation().GetVcpuTotalCount(), d.GetEffectiveVcpuLimitCount(), d.GetAllocation().GetMemoryMib(), l.GetMemoryMib(), d.GetAllocation().GetDiskGib(), l.GetDiskGib()),
 			d.GetAgentVersion(),
 		})
 	}

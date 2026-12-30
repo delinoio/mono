@@ -46,7 +46,7 @@ func TestGetAutoTopUpSettingsWithNoSettingsRow(t *testing.T) {
 	if _, err := env.DB.Pool.Exec(ctx(), `INSERT INTO top_ups
 		(top_up_id, billing_account_id, kind, status, amount_usd_micros, create_time, update_time, cap_time, idempotency_key)
 		VALUES
-		('01900000-0000-7000-8000-0000000000a1', $1, 'auto', 'completed', $2, $3, $3, NULL, NULL),
+		('01900000-0000-7000-8000-0000000000a1', $1, 'auto', 'completed', $2, $3, $3, $3, NULL),
 		('01900000-0000-7000-8000-0000000000a2', $1, 'auto', 'failed', $2, $3, $3, $3, NULL),
 		('01900000-0000-7000-8000-0000000000a3', $1, 'manual', 'completed', $2, $3, $3, NULL, '01900000-0000-7000-8000-0000000000b3'),
 		('01900000-0000-7000-8000-0000000000a4', $1, 'auto', 'completed', $2, $4, $4, $4, NULL)`,
@@ -172,6 +172,50 @@ func TestUpdateAutoTopUpSettingsUsesMonthAfterAccountLock(t *testing.T) {
 				t.Fatalf("settings time = %s, audit time = %s, want lock acquisition time %s for both", settingsTime, auditTime, tc.releaseTime)
 			}
 		})
+	}
+}
+
+func TestDisableAutoTopUpWithMissingCapTime(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	f := newFixture(t, env)
+	owner := env.Credit(f.Owner.ID)
+	if _, err := updateAutoTopUp(ctx(), owner, f.AccountID, 100*usd); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.DB.Pool.Exec(ctx(), `INSERT INTO top_ups
+		(top_up_id, billing_account_id, kind, status, amount_usd_micros, create_time, update_time, cap_time)
+		VALUES
+		('01900000-0000-7000-8000-0000000000a1', $1, 'auto', 'completed', $2, $3, $3, NULL),
+		('01900000-0000-7000-8000-0000000000a2', $1, 'auto', 'completed', $2, $3, $3, $3)`,
+		f.AccountID, 25*usd, env.Clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	before := readBusinessState(t, env, f.AccountID)
+	res, err := owner.UpdateAutoTopUpSettings(ctx(), connect.NewRequest(&accountsv1.UpdateAutoTopUpSettingsRequest{
+		BillingAccountId: f.AccountID, Settings: &accountsv1.AutoTopUpSettings{Enabled: false},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &accountsv1.AutoTopUpSettings{MonthToDateUsdMicros: 25 * usd}
+	if got := res.Msg.GetSettings(); !proto.Equal(got, want) {
+		t.Fatalf("disable response = %v, want %v", got, want)
+	}
+	if _, err := updateAutoTopUp(ctx(), owner, f.AccountID, 100*usd); err == nil {
+		t.Fatal("enabled automatic top-ups with an unknown reservation month")
+	}
+	read, err := owner.GetAutoTopUpSettings(ctx(), connect.NewRequest(&accountsv1.GetAutoTopUpSettingsRequest{
+		BillingAccountId: f.AccountID,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := read.Msg.GetSettings(); !proto.Equal(got, want) {
+		t.Fatalf("saved settings = %v, want %v", got, want)
+	}
+	if after := readBusinessState(t, env, f.AccountID); after.AuditEvents != before.AuditEvents+1 {
+		t.Fatalf("audit events = %d, want %d", after.AuditEvents, before.AuditEvents+1)
 	}
 }
 

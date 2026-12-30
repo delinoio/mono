@@ -215,7 +215,7 @@ func TestSubscriptionCreditSkippedOnReplayStillReconcilesAdjustment(t *testing.T
 	acct := f.account()
 	const txnID = "txn_existing"
 	at := f.clock.Now()
-	oldReleaseGrant(t, f.db, acct, txnID, 10*usd, at)
+	insertPurchaseGrant(t, f.db, acct, txnID, 10*usd, at)
 	insertPending(t, f.db, "adj_pending", txnID, "refund", 4*usd, at)
 	payment := paddletest.Transaction(paddletest.TransactionData{
 		ID: txnID, Origin: paddle.OriginWeb, BillingAccountID: acct, PriceID: priceID,

@@ -80,7 +80,6 @@ type notification struct {
 	DedupKey          string
 	Details           map[string]string
 	Attempts          int
-	SaveExpiryAmount  bool
 	ResumeAfterUserID *string
 }
 
@@ -121,12 +120,12 @@ func (s *Service) claimNotification(ctx context.Context) (notification, bool, er
 		var details []byte
 		var kind string
 		err := tx.QueryRow(ctx, `SELECT notification_id::text, billing_account_id::text, kind, dedup_key, details, attempts,
-			expiry_next_attempt_time IS NOT NULL, resume_after_user_id
+			resume_after_user_id
 			FROM billing_notifications
 			WHERE send_time IS NULL AND abandon_time IS NULL
 				AND COALESCE(expiry_next_attempt_time, next_attempt_time) <= $1
 			ORDER BY COALESCE(expiry_next_attempt_time, next_attempt_time) LIMIT 1 FOR UPDATE SKIP LOCKED`, now).Scan(
-			&n.ID, &n.BillingAccountID, &kind, &n.DedupKey, &details, &n.Attempts, &n.SaveExpiryAmount, &n.ResumeAfterUserID)
+			&n.ID, &n.BillingAccountID, &kind, &n.DedupKey, &details, &n.Attempts, &n.ResumeAfterUserID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -277,11 +276,6 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 				recipientErr = err
 			}
 		}
-		// Only notices that the updated worker queued save an amount. A notice
-		// queued by an older worker keeps its queued amount for all
-		// recipients until it drains, because the older worker could have
-		// called Resend before it recorded a receipt or retry.
-		saveExpiryAmount := grantID != "" && n.SaveExpiryAmount && lookupErr == nil && user.PrimaryEmail != ""
 		if recipientErr == nil {
 			// Use the same committed snapshot for deletion, membership and
 			// account notification opt-out preference. The statement holds no
@@ -308,7 +302,7 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 				continue
 			}
 		}
-		if recipientErr == nil && saveExpiryAmount {
+		if recipientErr == nil && grantID != "" && user.PrimaryEmail != "" {
 			// Commit the amount before the provider call. A retry after a
 			// possibly accepted send reuses it with the same Resend key.
 			var amount int64
@@ -467,42 +461,14 @@ func (s *Service) organizationNoticeSuppressionReason(ctx context.Context, n not
 	if err != nil {
 		return "", fmt.Errorf("read organization block period: %w", err)
 	}
-	if blockedSince.UnixMicro() != blockStart {
-		return "organization_block_not_current", nil
-	}
-	// A block that follows a recovery of the link at a lower clock sample can
-	// have the same block start as the earlier block, so the recovery sequence
-	// identifies the block period together with the block start.
-	if lastAllowed == recovery {
-		return "", nil
-	}
-	if recovery != 0 {
-		return "organization_block_not_current", nil
-	}
-	// A key without a sequence on a link that has recovered is either a notice
-	// that an older version queued for this block (it wrote no sequence), or the
-	// notice of an earlier block with the same block start. Only the second
-	// kind has a successor: the notice of the current block exists under the key
-	// with the sequence. Without that successor the notice is the current one.
-	//
-	// Workaround for pending notices that were queued before the recovery
-	// sequence joined the key. Remove it once no deployment can still hold such
-	// a pending notice, that is when every notice without a sequence on a
-	// recovered link was sent or abandoned.
-	successor := organizationNoticeKey(n.Kind, linkID, blockedSince, lastAllowed)
-	var successorQueued bool
-	if err := s.db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM billing_notifications
-		WHERE dedup_key = $1 AND billing_account_id = $2)`, successor, n.BillingAccountID).Scan(&successorQueued); err != nil {
-		return "", fmt.Errorf("read organization notice of the current block: %w", err)
-	}
-	if successorQueued {
+	if blockedSince.UnixMicro() != blockStart || lastAllowed != recovery {
 		return "organization_block_not_current", nil
 	}
 	return "", nil
 }
 
 // parseOrganizationNoticeKey reads the link ID, the block start in Unix
-// microseconds and the recovery sequence (0 when the key has none) from the
+// microseconds and the recovery sequence from the
 // deduplication key of a blocked or suspended notice. It accepts only the
 // canonical forms that organizationNoticeKey writes.
 func parseOrganizationNoticeKey(kind NotificationKind, dedupKey string) (linkID string, blockStart, recovery int64, ok bool) {
@@ -511,18 +477,14 @@ func parseOrganizationNoticeKey(kind NotificationKind, dedupKey string) (linkID 
 	if !hasKind || !hasStart || !uuidv7.Valid(linkID) {
 		return "", 0, 0, false
 	}
-	start, recoveryText, hasRecovery := strings.Cut(rest, "/")
+	start, recoveryText, _ := strings.Cut(rest, "/")
 	blockStart, err := strconv.ParseInt(start, 10, 64)
 	if err != nil || strconv.FormatInt(blockStart, 10) != start {
 		return "", 0, 0, false
 	}
-	if hasRecovery {
-		recovery, err = strconv.ParseInt(recoveryText, 10, 64)
-		// The key of a block without a recovery has no sequence, so a sequence
-		// of 0 or a non-canonical number is invalid.
-		if err != nil || recovery <= 0 || strconv.FormatInt(recovery, 10) != recoveryText {
-			return "", 0, 0, false
-		}
+	recovery, err = strconv.ParseInt(recoveryText, 10, 64)
+	if err != nil || recovery < 0 || strconv.FormatInt(recovery, 10) != recoveryText {
+		return "", 0, 0, false
 	}
 	return linkID, blockStart, recovery, true
 }
@@ -560,8 +522,7 @@ func (s *Service) resumeCreditExpiryNotice(ctx context.Context, tx pgx.Tx, obser
 	err := tx.QueryRow(ctx, `UPDATE billing_notifications n
 		SET abandon_time = NULL, attempts = 0, resume_after_user_id = NULL,
 			details = n.details || jsonb_build_object($4::text, g.remaining_usd_micros::text),
-			next_attempt_time = CASE WHEN n.expiry_next_attempt_time IS NULL THEN $3::timestamptz ELSE n.next_attempt_time END,
-			expiry_next_attempt_time = CASE WHEN n.expiry_next_attempt_time IS NOT NULL THEN $3::timestamptz END
+			next_attempt_time = 'infinity', expiry_next_attempt_time = $3::timestamptz
 		FROM credit_grants g
 		WHERE n.dedup_key = $1 AND n.billing_account_id = $2 AND n.kind = $5
 			AND n.abandon_time IS NOT NULL AND n.send_time IS NULL
@@ -590,12 +551,6 @@ func (s *Service) resumeCreditExpiryNotice(ctx context.Context, tx pgx.Tx, obser
 // notification; the top-up ID follows it.
 const topUpNotificationPrefix = "payment_failed/top_up/"
 
-// notifyDetailAwaitingPaymentOutcome marks a legacy notice suppressed while
-// a timed-out manual top-up awaits verification. Remove this marker and the
-// reactivation path once any remaining notices from older releases can no
-// longer receive a late payment-failure webhook.
-const notifyDetailAwaitingPaymentOutcome = "awaiting_payment_outcome"
-
 func (s *Service) enqueueTopUpFailure(ctx context.Context, tx pgx.Tx, observations *TxObservations, t topUp, reason FailureReason, now time.Time) error {
 	return s.enqueue(ctx, tx, observations, t.BillingAccountID, NotifyPaymentFailed, topUpNotificationPrefix+t.ID, map[string]string{
 		notifyDetailPaymentScope: notifyScopeTopUp,
@@ -606,86 +561,38 @@ func (s *Service) enqueueTopUpFailure(ctx context.Context, tx pgx.Tx, observatio
 	}, now)
 }
 
-// notifyVerifiedTopUpFailure resumes a suppressed notice for a timed-out
-// manual top-up or queues its first notice. Preserve existing deliveries and
-// the Resend idempotency keys. The caller holds the top-up row lock.
-func (s *Service) notifyVerifiedTopUpFailure(ctx context.Context, tx pgx.Tx, observations *TxObservations, t topUp, now time.Time) error {
-	tag, err := tx.Exec(ctx, `UPDATE billing_notifications
-		SET abandon_time = NULL, next_attempt_time = $2, details = details - $3::text
-		WHERE dedup_key = $1 AND abandon_time IS NOT NULL AND send_time IS NULL AND details ? $3::text`,
-		topUpNotificationPrefix+t.ID, now, notifyDetailAwaitingPaymentOutcome)
-	if err != nil || tag.RowsAffected() > 0 {
-		return err
-	}
-	return s.enqueueTopUpFailure(ctx, tx, observations, t, FailurePaymentFailed, now)
-}
-
-// topUpNotificationID returns the ID of the top-up that a payment-failed
-// top-up notification reports, or "" for any other notification. A
-// notification queued before the details carried the ID has it only in its
-// deduplication key.
-//
-// Workaround scope: the deduplication key fallback exists for rows that are
-// already queued. Remove it once no queued row without notifyDetailTopUpID
-// can exist (all such rows are sent or abandoned after a release that writes
-// the detail).
-func topUpNotificationID(n notification) string {
-	if n.Kind != NotifyPaymentFailed || n.Details[notifyDetailPaymentScope] != notifyScopeTopUp {
-		return ""
-	}
-	if id := n.Details[notifyDetailTopUpID]; id != "" {
-		return id
-	}
-	return strings.TrimPrefix(n.DedupKey, topUpNotificationPrefix)
-}
-
-// checkTopUpFailure stops delivery for a completed top-up or an unresolved
-// manual timeout. Lock an unresolved row until the suppression is recorded
-// so a concurrent failure webhook can reactivate the notice in order.
-// The check releases the lock before any email call.
+// checkTopUpFailure stops delivery when a late webhook completed the top-up.
 func (s *Service) checkTopUpFailure(ctx context.Context, n notification, lastStarted *string) (bool, error) {
-	id := topUpNotificationID(n)
+	if n.Kind != NotifyPaymentFailed || n.Details[notifyDetailPaymentScope] != notifyScopeTopUp {
+		return false, nil
+	}
+	id := n.Details[notifyDetailTopUpID]
 	if !uuidv7.Valid(id) {
-		return false, nil
+		return true, s.abandonNotification(ctx, n)
 	}
-	var completed bool
-	err := s.db.Pool.QueryRow(ctx, `WITH suppressed_top_up AS (
-			SELECT status = 'completed' AS completed FROM top_ups
-			WHERE top_up_id = $1::uuid AND billing_account_id = $2
-				AND (status = 'completed' OR (kind = 'manual' AND status = 'failed' AND failure_reason = 'timed_out'))
-			FOR SHARE
-		)
-		UPDATE billing_notifications n
-		SET abandon_time = $4, resume_after_user_id = NULL,
-			details = CASE WHEN completed THEN n.details
-				ELSE n.details || jsonb_build_object($5::text, 'true'::text) END
-		FROM suppressed_top_up
-		WHERE n.notification_id = $3
-		RETURNING completed`, id, n.BillingAccountID, n.ID, s.timestamp(), notifyDetailAwaitingPaymentOutcome).Scan(&completed)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
+	tag, err := s.db.Pool.Exec(ctx, `UPDATE billing_notifications
+		SET abandon_time = $4, resume_after_user_id = NULL
+		WHERE notification_id = $3 AND EXISTS (
+			SELECT 1 FROM top_ups WHERE top_up_id = $1 AND billing_account_id = $2 AND status = 'completed'
+		)`, id, n.BillingAccountID, n.ID, s.timestamp())
 	if err != nil {
 		if ctx.Err() != nil {
 			return true, s.deferNotification(ctx, n, lastStarted)
 		}
 		return true, err
 	}
-	reason := "top_up_payment_unresolved"
-	if completed {
-		reason = "top_up_completed"
+	if tag.RowsAffected() == 0 {
+		return false, nil
 	}
 	s.logger.InfoContext(ctx, "billing_notification_suppressed",
 		slog.String("billing_account_id", n.BillingAccountID),
 		slog.String("kind", string(n.Kind)),
 		slog.String("notification_id", n.ID),
 		slog.String("top_up_id", id),
-		slog.String("reason", reason))
+		slog.String("reason", "top_up_completed"))
 	return true, nil
 }
 
-// The transaction ID follows this prefix, including in notices queued
-// before the details carried the subscription ID.
 const subscriptionFailureNotificationPrefix = "payment_failed/subscription/"
 
 // checkSubscriptionFailure stops delivery after a committed payment, a
@@ -721,18 +628,6 @@ func (s *Service) checkSubscriptionFailure(ctx context.Context, n notification, 
 }
 
 func (s *Service) subscriptionFailureSuppressionReason(ctx context.Context, n notification) (string, error) {
-	var reason string
-	// Legacy notices lack the original subscription ID. Their transaction
-	// IDs identify a payment but cannot reliably identify its subscription.
-	if subscriptionID, ok := n.Details[notifyDetailSubscriptionID]; ok {
-		sub, err := LoadSubscription(ctx, s.db.Pool, n.BillingAccountID, false)
-		if err != nil {
-			return "", fmt.Errorf("read current subscription: %w", err)
-		}
-		if subscriptionID == "" || sub.PaddleSubscriptionID != subscriptionID {
-			reason = "subscription_not_current"
-		}
-	}
 	if transactionID, ok := strings.CutPrefix(n.DedupKey, subscriptionFailureNotificationPrefix); ok && transactionID != "" {
 		completed, err := hasSubscriptionPaymentCompleted(ctx, s.db.Pool, n.BillingAccountID, transactionID)
 		if err != nil {
@@ -742,7 +637,18 @@ func (s *Service) subscriptionFailureSuppressionReason(ctx context.Context, n no
 			return "subscription_payment_completed", nil
 		}
 	}
-	return reason, nil
+	subscriptionID := n.Details[notifyDetailSubscriptionID]
+	if subscriptionID == "" {
+		return "subscription_not_current", nil
+	}
+	sub, err := LoadSubscription(ctx, s.db.Pool, n.BillingAccountID, false)
+	if err != nil {
+		return "", fmt.Errorf("read current subscription: %w", err)
+	}
+	if sub.PaddleSubscriptionID != subscriptionID {
+		return "subscription_not_current", nil
+	}
+	return "", nil
 }
 
 // interruptedOr defers n when err is the effect of a pass context that ended,
@@ -874,8 +780,6 @@ func noticeLines(n notification) []string {
 			fmt.Sprintf("Your recorded balance fell to %s, below the alert threshold of %s.", amount(notifyDetailBalance), amount(notifyDetailThreshold)),
 			"Check your current balance and add credit with a top-up if you still need it.",
 		}
-	case NotifyCreditExpiry:
-		return creditExpiryLines(n.Details[notifyDetailExpireTime], amount(notifyDetailAmount))
 	case NotifyOrganizationBlocked, NotifyOrganizationSuspended:
 		return organizationLines(n)
 	default:

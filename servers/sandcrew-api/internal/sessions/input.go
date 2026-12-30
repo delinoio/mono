@@ -266,19 +266,17 @@ func (s *Service) Deliver(ctx context.Context, id string) error {
 			return err
 		}
 		name := input + ".json"
-		if cur.Runtime.AuthenticatedInputs {
-			var message pb.BridgeInput
-			if err := protojson.Unmarshal(encoded, &message); err != nil {
+		var message pb.BridgeInput
+		if err := protojson.Unmarshal(encoded, &message); err != nil {
+			return err
+		}
+		if message.RequiresControlSignature() {
+			key, err := s.bridgeControlKey(ctx, cur)
+			if err != nil {
 				return err
 			}
-			if message.RequiresControlSignature() {
-				key, err := s.bridgeControlKey(ctx, cur)
-				if err != nil {
-					return err
-				}
-				name = input + "." + pb.BridgeControlSignature(key, encoded) + ".json"
-				clear(key)
-			}
+			name = input + "." + pb.BridgeControlSignature(key, encoded) + ".json"
+			clear(key)
 		}
 		if err := sandrun.WriteFile(ctx, s.SandRun, cur.Dev(), cur.statePath("inbox", name), encoded, 0o600); err != nil {
 			return err
@@ -298,7 +296,7 @@ WHERE pending_inputs.session_id=active_exec.session_id AND input_id=$1`, input, 
 
 // Deliverable reports whether the bridge accepts inbox files now.
 func (s *Session) Deliverable() bool {
-	return s.State == pb.SessionState_SESSION_STATE_RUNNING || s.State == pb.SessionState_SESSION_STATE_WAITING_FOR_INPUT
+	return !s.UnsupportedBridge() && (s.State == pb.SessionState_SESSION_STATE_RUNNING || s.State == pb.SessionState_SESSION_STATE_WAITING_FOR_INPUT)
 }
 
 // HasUndelivered reports whether an input waits for its first write.

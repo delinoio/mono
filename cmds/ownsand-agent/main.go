@@ -63,8 +63,6 @@ Commands:
   service print  Print the service definition for this host OS.
   service install
                  Install the service definition for this host OS.
-  service migrate
-                 Move an existing Windows service to the recovery launcher.
   version        Print the agent version.
 
 Flags common to every command:
@@ -293,8 +291,8 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 		return servicePrint(explicitStateDir, stdout, stderr)
 	case "service install":
 		return serviceInstall(explicitStateDir, stdout, stderr)
-	case "service migrate", "service prepare":
-		return serviceLauncherSetup(cmd == "service migrate", stdout, stderr)
+	case "service prepare":
+		return serviceLauncherSetup(stdout, stderr)
 	}
 	fmt.Fprint(stderr, usage)
 	return exitUsage
@@ -386,11 +384,7 @@ func runAgent(ctx context.Context, cfg config.Config) int {
 // runAgentOutcome runs the agent until ctx ends and returns the exit code
 // and whether the agent installed an update and stops so that the service
 // manager starts the new executable.
-func runAgentOutcome(ctx context.Context, cfg config.Config) (code int, updated bool) {
-	return runAgentWithInstaller(ctx, cfg, nil)
-}
-
-func runAgentWithInstaller(ctx context.Context, cfg config.Config, installer update.Installer, processors ...sdklog.Processor) (code int, updated bool) {
+func runAgentOutcome(ctx context.Context, cfg config.Config, processors ...sdklog.Processor) (code int, updated bool) {
 	logger, shutdown := runtimelog.New(os.Stderr, cfg.LogLevel, runtimelog.Agent, processors...)
 	defer shutdown()
 	if cfg.Runtime != config.RuntimeKindProcess && cfg.Runtime != config.RuntimeKindUnspecified {
@@ -469,10 +463,7 @@ func runAgentWithInstaller(ctx context.Context, cfg config.Config, installer upd
 		logger.Error("sandbox runtime unavailable", "runtime", cfg.Runtime.String(), "error", err)
 		return exitError, false
 	}
-	if installer == nil {
-		exe, _ := os.Executable()
-		installer = update.ExecutableInstaller{Path: exe}
-	}
+	exe, _ := os.Executable()
 	a, err := agent.New(ctx, agent.Options{
 		Store: st, Identity: id, Control: cp, Runtime: rt, Logger: logger,
 		NewDataPath: newDataPath,
@@ -481,7 +472,7 @@ func runAgentWithInstaller(ctx context.Context, cfg config.Config, installer upd
 			Keys:        cfg.ReleasePublicKeys,
 			Platform:    sysinfo.Platform(),
 			Running:     version.Version,
-			Installer:   installer,
+			Installer:   update.ExecutableInstaller{Path: exe},
 		},
 	})
 	if err != nil {
@@ -809,7 +800,7 @@ func servicePrint(stateDir string, stdout, stderr io.Writer) int {
 // flagsOnlyCommand reports whether the command accepts flags and no operands.
 func flagsOnlyCommand(cmd string) bool {
 	switch cmd {
-	case "enroll", "run", "reset", "image build", "image install", "status", "impact", "service print", "service install", "service migrate", "service prepare", "version":
+	case "enroll", "run", "reset", "image build", "image install", "status", "impact", "service print", "service install", "service prepare", "version":
 		return true
 	}
 	return false

@@ -47,8 +47,31 @@ pub(crate) fn prompt_json_size(value: &Json) -> usize {
     prompt_json_string(value).len()
 }
 
+const EVIDENCE_LIMIT: usize = 128 << 10;
+const RESULT_LIMIT: usize = 16 << 10;
+
 fn evidence_budget_size(items: &[ManagerEvidence]) -> usize {
-    prompt_json_size(&encode(json!({"latest_results_newest_first": items})))
+    // Measure the same raw JSON we send. Converting results to Value can
+    // round large numbers and change the byte count.
+    #[derive(Serialize)]
+    struct Evidence<'a> {
+        latest_results_newest_first: &'a [ManagerEvidence],
+    }
+    prompt_json_size(&encode(Evidence {
+        latest_results_newest_first: items,
+    }))
+}
+
+impl ManagerEvidence {
+    fn placeholder(s: &Step) -> Self {
+        Self {
+            kind: s.kind,
+            name: s.name.clone(),
+            result: encode(()),
+            owner_supplied: s.latest().manual,
+            name_truncated: false,
+        }
+    }
 }
 
 fn bounded_name(name: &str, limit: usize) -> (String, bool) {
@@ -284,121 +307,70 @@ impl Run {
     }
 
     pub fn prompt(&self) -> String {
-        let mut latest = vec![];
-        let mut size = 0;
-        let mut all = vec![];
-        let mut latest_batch = vec![];
-        let mut seen_batch = false;
-        for s in self.steps.iter().rev().skip(1) {
-            if s.kind == Kind::Manager {
-                seen_batch = true;
-                if !self.manager_session_id.is_empty() {
-                    break;
+        let history = &self.steps[..self.steps.len().saturating_sub(1)];
+        let batch_start = history
+            .iter()
+            .rposition(|s| s.kind == Kind::Manager)
+            .map_or(0, |i| i + 1);
+        let (earlier, batch) = history.split_at(batch_start);
+        let mut latest: Vec<_> = batch
+            .iter()
+            .rev()
+            .map(ManagerEvidence::placeholder)
+            .collect();
+        // Reserve space for every result in the latest batch before adding
+        // earlier evidence to a fresh manager session.
+        let null_size = "null".len();
+        if !latest.is_empty() {
+            let minimum = encode(json!({"preview":"","note":"Result truncated."}))
+                .get()
+                .len();
+            let name_budget = EVIDENCE_LIMIT.saturating_sub((minimum - null_size) * latest.len());
+            fit_evidence_names(&mut latest, name_budget);
+            let mut remaining = EVIDENCE_LIMIT.saturating_sub(evidence_budget_size(&latest))
+                + latest.len() * null_size;
+            // Fit small results first. Return their unused shares to the
+            // larger results without changing the order in the prompt.
+            let mut results: Vec<_> = latest.iter_mut().zip(batch.iter().rev()).collect();
+            results.sort_by_cached_key(|(_, step)| {
+                step.result
+                    .as_ref()
+                    .map_or(null_size, |r| prompt_json_size(r).min(RESULT_LIMIT))
+            });
+            let count = results.len();
+            for (i, (item, step)) in results.into_iter().enumerate() {
+                let limit = (remaining / (count - i)).min(RESULT_LIMIT);
+                if let Some(result) = &step.result {
+                    item.result = bounded_result(result, limit).unwrap_or_else(|| encode(()));
                 }
-                continue;
-            }
-            let result = s.result.clone().unwrap_or_else(|| encode(()));
-            let full_item = ManagerEvidence {
-                kind: s.kind,
-                name: s.name.clone(),
-                result: result.clone(),
-                owner_supplied: s.latest().manual,
-                name_truncated: false,
-            };
-            let mut legacy_result = result.clone();
-            if legacy_result.get().len() > 16384 {
-                legacy_result = encode(json!({
-                    "preview": String::from_utf8_lossy(&legacy_result.get().as_bytes()[..16384]),
-                    "note": "Result truncated."
-                }));
-            }
-            let item = ManagerEvidence {
-                kind: s.kind,
-                name: s.name.clone(),
-                result: legacy_result.clone(),
-                owner_supplied: s.latest().manual,
-                name_truncated: false,
-            };
-            all.push(full_item.clone());
-            if !seen_batch {
-                latest_batch.push(full_item);
-            }
-            size += legacy_result.get().len() + s.name.len();
-            if size <= 128 << 10 {
-                latest.push(item);
+                remaining -= prompt_json_size(&item.result);
             }
         }
         let mut data = std::collections::BTreeMap::new();
-        if latest.len() < all.len() || evidence_budget_size(&latest) > 128 << 10 {
-            let mut base = latest_batch.clone();
-            for item in &mut base {
-                item.result = encode(());
-            }
-            let minimum_preview = prompt_json_size(&encode(json!({
-                "preview": "",
-                "note": "Result truncated."
-            })));
-            if !base.is_empty() {
-                let name_budget = (128 << 10) - (minimum_preview - 4) * base.len();
-                fit_evidence_names(&mut base, name_budget);
-            }
-            let base_size = evidence_budget_size(&base);
-            let mut per_result = 4usize;
-            if !latest_batch.is_empty() && base_size <= 128 << 10 {
-                per_result += ((128 << 10) - base_size) / latest_batch.len();
-            }
-            per_result = per_result.min(16 << 10);
-            latest.clear();
-            for (mut item, original) in base.into_iter().zip(latest_batch.iter()) {
-                item.result =
-                    bounded_result(&original.result, per_result).unwrap_or_else(|| encode(()));
+        if self.manager_session_id.is_empty() {
+            let mut remaining = EVIDENCE_LIMIT.saturating_sub(evidence_budget_size(&latest));
+            let mut older = earlier.iter().rev().filter(|s| s.kind != Kind::Manager);
+            while let Some(step) = older.next() {
+                let mut item = ManagerEvidence::placeholder(step);
+                let overhead =
+                    prompt_json_size(&encode(&item)) - null_size + usize::from(!latest.is_empty());
+                let limit = remaining.saturating_sub(overhead).min(RESULT_LIMIT);
+                let Some(result) =
+                    bounded_result(step.result.as_ref().unwrap_or(&item.result), limit)
+                else {
+                    data.insert("omitted_earlier_results", encode(1 + older.count()));
+                    break;
+                };
+                remaining -= overhead + prompt_json_size(&result);
+                item.result = result;
                 latest.push(item);
             }
-            let mut omitted_earlier = 0;
-            if self.manager_session_id.is_empty() {
-                let older = &all[latest_batch.len()..];
-                let mut included = 0;
-                for mut item in older.iter().cloned() {
-                    let result = item.result.clone();
-                    let mut base = latest.clone();
-                    item.result = encode(());
-                    item.name_truncated = false;
-                    base.push(item.clone());
-                    let base_size = evidence_budget_size(&base);
-                    if base_size > 128 << 10 {
-                        break;
-                    }
-                    let limit = (4 + (128 << 10) - base_size).min(16 << 10);
-                    let Some(result) = bounded_result(&result, limit) else {
-                        break;
-                    };
-                    item.result = result;
-                    let mut candidate = latest.clone();
-                    candidate.push(item);
-                    if evidence_budget_size(&candidate) > 128 << 10 {
-                        break;
-                    }
-                    latest = candidate;
-                    included += 1;
-                }
-                omitted_earlier = older.len() - included;
-            }
-            data.insert("latest_results_newest_first", encode(latest));
-            if omitted_earlier > 0 {
-                data.insert("omitted_earlier_results", encode(omitted_earlier));
-            }
-        } else {
-            data.insert(
-                "latest_results_newest_first",
-                encode((!latest.is_empty()).then_some(latest)),
-            );
-        }
-        if self.manager_session_id.is_empty() {
             data.insert("goal", encode(&self.definition.source));
             data.insert("constraints", encode(&self.definition.constraints));
             data.insert("workflow_memory", encode(&self.memory));
             data.insert("input", self.input.clone());
         }
+        data.insert("latest_results_newest_first", encode(latest));
         // SandCrew matches prompts byte for byte, including Go HTML escaping.
         let context = prompt_json_string(&encode(data));
         format!("{}{context}", include_str!("manager.txt"))
@@ -409,28 +381,24 @@ fn bounded_result(result: &Json, limit: usize) -> Option<Json> {
     if prompt_json_size(result) <= limit {
         return Some(result.clone());
     }
-    if limit
-        < encode(json!({"preview":"","note":"Result truncated."}))
-            .get()
-            .len()
-    {
-        return None;
-    }
     let raw = result.get();
-    let mut end = raw.len().min(limit);
-    while end > 0 {
-        while !raw.is_char_boundary(end) {
-            end -= 1;
-        }
+    let mut low = 0;
+    let mut high = raw.len().min(limit);
+    let mut best = None;
+    while low <= high {
+        let mid = low + (high - low) / 2;
         let preview = encode(json!({
-            "preview": &raw[..end],
+            "preview": &raw[..raw.floor_char_boundary(mid)],
             "note": "Result truncated."
         }));
-        let size = prompt_json_size(&preview);
-        if size <= limit {
-            return Some(preview);
+        if prompt_json_size(&preview) <= limit {
+            best = Some(preview);
+            low = mid + 1;
+        } else if mid == 0 {
+            break;
+        } else {
+            high = mid - 1;
         }
-        end = end.saturating_sub(size - limit).saturating_sub(1);
     }
-    None
+    best
 }

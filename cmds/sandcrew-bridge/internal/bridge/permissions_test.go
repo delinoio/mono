@@ -397,7 +397,7 @@ exit 7
 				t.Fatalf("bridge exit code %d", code)
 			}
 			events := h.events()
-			if got := events[len(events)-1].GetAgentExited(); got == nil || got.GetExitCode() != 7 {
+			if got := events[len(events)-1].GetAgentExited(); got == nil || got.GetExitCodeUnsigned() != 7 {
 				t.Fatalf("expected a final agent_exited with exit code 7: %v", kinds(events))
 			}
 			for i, event := range events[turnEnded:] {

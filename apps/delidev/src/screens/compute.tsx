@@ -22,12 +22,7 @@ import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { type Request, WorkService } from "@delino/sandrun-protos/v1/work_pb";
-import {
-  useInfiniteQuery,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import {
   AlertDialog,
   AlertDialogActions,
@@ -49,7 +44,6 @@ import {
 import { EmptyState } from "delino-ui/empty-state";
 import { NumberInput } from "delino-ui/number-input";
 import { PageHeader } from "delino-ui/page-header";
-import { PasswordInput } from "delino-ui/password-input";
 import { Select, SelectOption } from "delino-ui/select";
 import { StatCard, StatGrid, StatTone } from "delino-ui/stat-card";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "delino-ui/tabs";
@@ -62,7 +56,7 @@ import { type MessageKey, useI18n } from "../i18n.ts";
 import { Failure } from "../ui/failure.tsx";
 import { LoadingList, SectionCard } from "../ui/screen.tsx";
 
-enum ComputeTab {
+export enum ComputeTab {
   Requests = "requests",
   Runners = "runners",
   DevSessions = "dev-sessions",
@@ -87,12 +81,10 @@ const requestStates: MessageKey[] = [
   "enum.requestState.resuming",
 ];
 
-const workloadKinds: MessageKey[] = [
-  "enum.unknown",
-  "enum.workloadKind.githubJob",
-  "enum.workloadKind.agentSession",
-  "enum.workloadKind.devSession",
-];
+const workloadKinds: Partial<Record<WorkloadKind, MessageKey>> = {
+  [WorkloadKind.GITHUB_JOB]: "enum.workloadKind.githubJob",
+  [WorkloadKind.DEV_SESSION]: "enum.workloadKind.devSession",
+};
 
 const guestOsNames: Record<number, string> = {
   [GuestOs.LINUX]: "Linux",
@@ -147,7 +139,6 @@ export function ComputeWorkspace({
 }) {
   const { t, lang } = useI18n();
   const transport = useTransport();
-  const queryClient = useQueryClient();
 
   const validTab = Object.values(ComputeTab).includes(initialTab as ComputeTab)
     ? (initialTab as ComputeTab)
@@ -522,10 +513,6 @@ export function ComputeWorkspace({
                         [
                           WorkloadKind.GITHUB_JOB,
                           t("enum.workloadKind.githubJob"),
-                        ],
-                        [
-                          WorkloadKind.AGENT_SESSION,
-                          t("enum.workloadKind.agentSession"),
                         ],
                         [
                           WorkloadKind.DEV_SESSION,
@@ -939,15 +926,8 @@ export function ComputeWorkspace({
             </SectionCard>
 
             <OwnSandLinkCard
-              key={organizationId}
-              organizationId={organizationId}
               currentLink={ownsandLink.data ?? null}
               isLoading={ownsandLink.isPending}
-              onChanged={() =>
-                void queryClient.invalidateQueries({
-                  queryKey: ["compute-ownsand-link", organizationId],
-                })
-              }
             />
           </div>
         </TabsPanel>
@@ -1057,63 +1037,16 @@ export function ComputeWorkspace({
 }
 
 function OwnSandLinkCard({
-  organizationId,
   currentLink,
   isLoading,
-  onChanged,
 }: {
-  organizationId: string;
   currentLink: {
-    ownsandLinkId: string;
     ownsandOrganizationId: string;
     state: OwnSandLinkState;
-    credentialSet: boolean;
   } | null;
   isLoading: boolean;
-  onChanged: () => void;
 }) {
   const { t } = useI18n();
-  const transport = useTransport();
-  const linkService = useMemo(
-    () => createClient(OwnSandLinkService, transport),
-    [transport],
-  );
-  // In shared-directory mode, SandRun provisions the same-organization link
-  // automatically without a stored API key (credentialSet === false) and
-  // rejects manual SetOwnSandLink / RemoveOwnSandLink calls.
-  const isManaged = currentLink !== null && !currentLink.credentialSet;
-  const [ownsandOrgId, setOwnsandOrgId] = useState(
-    currentLink?.ownsandOrganizationId ?? organizationId,
-  );
-  const [apiKey, setApiKey] = useState("");
-
-  const save = useMutation({
-    mutationFn: () =>
-      linkService.setOwnSandLink({
-        organizationId,
-        ownsandOrganizationId: ownsandOrgId.trim(),
-        ownsandApiKey: apiKey.trim(),
-      }),
-    onSuccess: () => {
-      setApiKey("");
-      toast.success(t("compute.linkSaved"));
-      onChanged();
-    },
-    onError: () => toast.error(t("error.internal")),
-  });
-
-  const remove = useMutation({
-    mutationFn: () =>
-      linkService.removeOwnSandLink({
-        organizationId,
-        expectedOwnsandLinkId: currentLink?.ownsandLinkId,
-      }),
-    onSuccess: () => {
-      toast.success(t("compute.linkRemoved"));
-      onChanged();
-    },
-  });
-
   if (isLoading) {
     return (
       <SectionCard title="OwnSand Link">
@@ -1122,7 +1055,7 @@ function OwnSandLinkCard({
     );
   }
 
-  if (isManaged) {
+  if (currentLink) {
     return (
       <SectionCard
         title="OwnSand Link"
@@ -1153,45 +1086,7 @@ function OwnSandLinkCard({
 
   return (
     <SectionCard title="OwnSand Link">
-      <form
-        className="form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (ownsandOrgId.trim() && apiKey.trim()) save.mutate();
-        }}
-      >
-        <TextField
-          label={t("compute.ownsandOrgId")}
-          value={ownsandOrgId}
-          onValueChange={setOwnsandOrgId}
-          required
-        />
-        <PasswordInput
-          label={t("compute.ownsandApiKey")}
-          value={apiKey}
-          onValueChange={setApiKey}
-          placeholder="osk_..."
-          required
-        />
-        <div className="form-actions">
-          {currentLink ? (
-            <Button
-              type="button"
-              variant={ButtonVariant.Danger}
-              disabled={remove.isPending}
-              onClick={() => remove.mutate()}
-            >
-              {t("common.remove")}
-            </Button>
-          ) : null}
-          <Button
-            type="submit"
-            disabled={save.isPending || !ownsandOrgId.trim() || !apiKey.trim()}
-          >
-            {t("common.save")}
-          </Button>
-        </div>
-      </form>
+      <EmptyState title={t("compute.notConnected")} />
     </SectionCard>
   );
 }

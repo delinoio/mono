@@ -568,8 +568,8 @@ func deviceLimitsInput(l *ownsandv1.DeviceLimitsInput, preserveOvercommit bool) 
 	return limits, nil
 }
 
-// DeviceLimits checks the four device limits of the legacy
-// UpdateDeviceLimits: vcpu_count, memory_mib and disk_gib are present and not negative (zero
+// DeviceLimits checks the resolved limits after the presence checks.
+// vcpu_count, memory_mib and disk_gib must be nonnegative (zero
 // makes the device ineligible for new sandboxes, like a new device), and
 // vcpu_overcommit_percent is 100 to 400 in steps of 25.
 func DeviceLimits(l *ownsandv1.DeviceLimits) error {

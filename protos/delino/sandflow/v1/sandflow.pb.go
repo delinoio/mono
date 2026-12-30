@@ -1024,11 +1024,12 @@ func (x *ListWorkflowsResponse) GetNextPageToken() string {
 }
 
 type StartRunRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	WorkflowId    string                 `protobuf:"bytes,1,opt,name=workflow_id,json=workflowId,proto3" json:"workflow_id,omitempty"`
-	InputJson     string                 `protobuf:"bytes,2,opt,name=input_json,json=inputJson,proto3" json:"input_json,omitempty"`
-	EventName     string                 `protobuf:"bytes,3,opt,name=event_name,json=eventName,proto3" json:"event_name,omitempty"`
-	RequestId     string                 `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	WorkflowId string                 `protobuf:"bytes,1,opt,name=workflow_id,json=workflowId,proto3" json:"workflow_id,omitempty"`
+	InputJson  string                 `protobuf:"bytes,2,opt,name=input_json,json=inputJson,proto3" json:"input_json,omitempty"`
+	EventName  string                 `protobuf:"bytes,3,opt,name=event_name,json=eventName,proto3" json:"event_name,omitempty"`
+	// Use a canonical lowercase UUID v7 for each delivery.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1761,7 +1762,7 @@ func (x *RunnerProfile) GetName() string {
 
 type ListRunnerProfilesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Omit to list organizations. Supply an ID to list its Linux dev profiles.
+	// Required. Must match the selected organization in the request header.
 	OrganizationId string `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
 	PageToken      string `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields  protoimpl.UnknownFields
@@ -1813,10 +1814,13 @@ func (x *ListRunnerProfilesRequest) GetPageToken() string {
 }
 
 type ListRunnerProfilesResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Organizations []*Organization        `protobuf:"bytes,1,rep,name=organizations,proto3" json:"organizations,omitempty"`
-	Profiles      []*RunnerProfile       `protobuf:"bytes,2,rep,name=profiles,proto3" json:"profiles,omitempty"`
-	NextPageToken string                 `protobuf:"bytes,3,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Unused. Discover organizations through Accounts.
+	//
+	// Deprecated: Marked as deprecated in delino/sandflow/v1/sandflow.proto.
+	Organizations []*Organization  `protobuf:"bytes,1,rep,name=organizations,proto3" json:"organizations,omitempty"`
+	Profiles      []*RunnerProfile `protobuf:"bytes,2,rep,name=profiles,proto3" json:"profiles,omitempty"`
+	NextPageToken string           `protobuf:"bytes,3,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1851,6 +1855,7 @@ func (*ListRunnerProfilesResponse) Descriptor() ([]byte, []int) {
 	return file_delino_sandflow_v1_sandflow_proto_rawDescGZIP(), []int{24}
 }
 
+// Deprecated: Marked as deprecated in delino/sandflow/v1/sandflow.proto.
 func (x *ListRunnerProfilesResponse) GetOrganizations() []*Organization {
 	if x != nil {
 		return x.Organizations
@@ -2007,9 +2012,9 @@ const file_delino_sandflow_v1_sandflow_proto_rawDesc = "" +
 	"\x19ListRunnerProfilesRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x02 \x01(\tR\tpageToken\"\xcb\x01\n" +
-	"\x1aListRunnerProfilesResponse\x12F\n" +
-	"\rorganizations\x18\x01 \x03(\v2 .delino.sandflow.v1.OrganizationR\rorganizations\x12=\n" +
+	"page_token\x18\x02 \x01(\tR\tpageToken\"\xcf\x01\n" +
+	"\x1aListRunnerProfilesResponse\x12J\n" +
+	"\rorganizations\x18\x01 \x03(\v2 .delino.sandflow.v1.OrganizationB\x02\x18\x01R\rorganizations\x12=\n" +
 	"\bprofiles\x18\x02 \x03(\v2!.delino.sandflow.v1.RunnerProfileR\bprofiles\x12&\n" +
 	"\x0fnext_page_token\x18\x03 \x01(\tR\rnextPageToken*@\n" +
 	"\x04Mode\x12\x14\n" +

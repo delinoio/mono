@@ -255,7 +255,7 @@ func TestIncrementalDeletingProgressDoesNotRedispatch(t *testing.T) {
 			return e.GetHeartbeatAck().GetSequence() == sequence
 		})
 	}
-	checkAllocation := func(want int32) {
+	checkAllocation := func(want int64) {
 		t.Helper()
 		dev, err := org.OwnerClient.Device.GetDevice(t.Context(), connect.NewRequest(&ownsandv1.GetDeviceRequest{
 			OrganizationId: org.ID, DeviceId: device.ID,
@@ -263,7 +263,7 @@ func TestIncrementalDeletingProgressDoesNotRedispatch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := dev.Msg.GetDevice().GetAllocation().GetVcpuCount(); got != want {
+		if got := dev.Msg.GetDevice().GetAllocation().GetVcpuTotalCount(); got != want {
 			t.Fatalf("allocated vCPUs = %d, want %d", got, want)
 		}
 	}

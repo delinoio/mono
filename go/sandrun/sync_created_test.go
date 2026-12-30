@@ -3,6 +3,7 @@
 package sandrun
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -530,6 +533,59 @@ func TestCreatedRecordEncoding(t *testing.T) {
 	}
 	if got := record.size(); got != int64(len(record.encode())) {
 		t.Errorf("size = %d, encoded %d", got, len(record.encode()))
+	}
+}
+
+func TestParseCreatedRecordRejectsManySeparatorsWithoutAllocatingThem(t *testing.T) { //nolint:paralleltest // Not parallel: measures process-wide TotalAlloc.
+	body := bytes.Repeat([]byte{0}, 1<<20)
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := parseCreatedRecord(body, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, errInvalidCreatedRecord) {
+		t.Fatalf("parseCreatedRecord error = %v, want invalid record", err)
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated >= 1<<20 {
+		t.Fatalf("parseCreatedRecord allocated %d bytes for an invalid record with many separators, want less than 1 MiB", allocated)
+	}
+}
+
+func TestParseCreatedRecordRejectsMissingDigestBeforeAllocatingEntries(t *testing.T) { //nolint:paralleltest // Not parallel: measures process-wide TotalAlloc.
+	const entries = 12_000
+	digest := strings.Repeat("a", sha256HexLength)
+	var input bytes.Buffer
+	for i := range entries {
+		input.WriteString("path-")
+		input.WriteString(strconv.Itoa(i))
+		input.WriteByte(0)
+		input.WriteString(digest)
+		input.WriteByte(0)
+	}
+	input.WriteString("missing-digest\x00")
+
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := parseCreatedRecord(input.Bytes(), sandrunv1.GuestOs_GUEST_OS_LINUX)
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, errInvalidCreatedRecord) {
+		t.Fatalf("parseCreatedRecord error = %v, want invalid record", err)
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated >= 512<<10 {
+		t.Fatalf("parseCreatedRecord allocated %d bytes before rejecting a missing digest, want less than 512 KiB", allocated)
+	}
+}
+
+func TestInspectResultLineCountDoesNotAllocateForSeparators(t *testing.T) { //nolint:paralleltest // AllocsPerRun requires a non-parallel test.
+	result := strings.Repeat("\n", 1<<20)
+	want := 1 << 20
+	var got int
+	if allocations := testing.AllocsPerRun(10, func() { got = inspectResultLineCount(result) }); allocations != 0 {
+		t.Fatalf("inspectResultLineCount allocated %.2f times for separator-heavy output", allocations)
+	}
+	if got != want {
+		t.Fatalf("inspectResultLineCount = %d, want %d", got, want)
 	}
 }
 

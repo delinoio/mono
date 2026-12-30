@@ -22,9 +22,6 @@ import (
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/transcripts"
 )
 
-// supportedMajors are the bridge protocol major versions of this server.
-var supportedMajors = []uint32{1}
-
 var errLong = errors.New("the stored event is over the line limit")
 
 // transcriptEvent copies the envelope explicitly, because the time fields of
@@ -218,7 +215,7 @@ func (c *Collector) apply(ctx context.Context, t *sessions.Tx, ev *pb.BridgeEven
 			keepMode(r, agent())
 		}
 		if change := r.AcceptedPermissionMode; change != nil && change.Mode == v.ModeChanged.PermissionMode &&
-			(change.InputID == v.ModeChanged.PermissionInputId || !r.AuthenticatedInputs && v.ModeChanged.PermissionInputId == "") {
+			change.InputID == v.ModeChanged.PermissionInputId {
 			if t.PermissionMode != pb.PermissionMode_PERMISSION_MODE_READ_ONLY {
 				t.PermissionMode = change.Mode
 			}
@@ -327,18 +324,6 @@ func takeInput(ctx context.Context, t *sessions.Tx, id string) (*pb.BridgeInput,
 	t.Wake()
 	in := new(pb.BridgeInput)
 	return in, decoder.Unmarshal(encoded, in)
-}
-
-func unsupportedHello(ev *pb.BridgeEvent, mode pb.PermissionMode) bool {
-	if ev.GetHello() == nil {
-		return false
-	}
-	version := ev.GetHello().GetProtocolVersion()
-	if !slices.Contains(supportedMajors, version.GetMajor()) {
-		return true
-	}
-	// A 1.0 or 1.1 bridge cannot enforce the restricted start policy.
-	return mode == pb.PermissionMode_PERMISSION_MODE_READ_ONLY && version.GetMinor() < 2
 }
 
 func age(now time.Time, ev *pb.BridgeEvent) time.Duration {

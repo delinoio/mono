@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
 )
 
@@ -33,13 +34,51 @@ const (
 
 var errAccountDeletionReconcileBudgetSpent = errors.New("account deletion reconcile budget spent")
 
-// ErrAccountDeletionBlocked reports that a pending account deletion cannot
-// finish because the user still owns a live billing account.
-var ErrAccountDeletionBlocked = errors.New("account deletion blocked by owned billing account")
+// ErrAccountDeletionBlocked reports that ownership or a personal product
+// billing link prevents a pending account deletion from finishing.
+var ErrAccountDeletionBlocked = errors.New("account deletion blocked")
+
+// LockAccountOrganizations serializes account deletion with organization
+// ownership and billing link changes. Call it before locking billing accounts.
+func LockAccountOrganizations(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx, `SELECT organization_id FROM organizations
+		WHERE organization_id IN (
+			SELECT organization_id FROM organization_members WHERE user_id = $1
+			UNION ALL
+			SELECT organization_id FROM organizations WHERE personal_user_id = $1
+		)
+		ORDER BY organization_id FOR UPDATE`, userID)
+	return err
+}
+
+// AccountOrganizationBlockers describes why a user's organizations can
+// prevent account deletion.
+type AccountOrganizationBlockers struct {
+	OwnsTeam              bool
+	PersonalBillingLinked bool
+}
+
+// ReadAccountOrganizationBlockers reads the blockers from one snapshot. For
+// deletion, read them in a new statement after LockAccountOrganizations so
+// changes committed during the lock wait are visible.
+func ReadAccountOrganizationBlockers(ctx context.Context, tx pgx.Tx, userID string) (AccountOrganizationBlockers, error) {
+	var blockers AccountOrganizationBlockers
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM organizations o JOIN organization_members m USING (organization_id)
+			WHERE m.user_id = $1 AND m.role = $2 AND o.personal_user_id IS NULL AND o.delete_time IS NULL
+		), EXISTS (
+			SELECT 1 FROM organizations o JOIN organization_links l ON l.organization_id = o.organization_id::text
+			WHERE o.personal_user_id = $1 AND o.delete_time IS NULL AND l.service = ANY($3) AND l.unlink_time IS NULL
+		)`, userID, accountsv1.OrganizationRole_ORGANIZATION_ROLE_OWNER, SharedProductBillingServices()).
+		Scan(&blockers.OwnsTeam, &blockers.PersonalBillingLinked)
+	return blockers, err
+}
 
 // CompleteAccountDeletion finishes the local cleanup for a persisted pending
-// account_deletions record: removes non-owner billing memberships (writing
-// member_removed billing audit events), revokes the user's pending invitations
+// account_deletions record after Logto confirms deletion or absence. It retires
+// the personal organization, removes organization and non-owner billing
+// memberships (writing member_removed billing audit events for billing),
+// revokes the user's pending invitations
 // in those accounts, deletes profile, preferences and export rows, records the
 // account_deleted audit event and stamps complete_time.
 // It is idempotent when the deletion is already complete or absent.
@@ -62,7 +101,21 @@ func (s *Service) CompleteAccountDeletion(ctx context.Context, userID string) er
 			return fmt.Errorf("read account deletion: %w", err)
 		}
 
-		// Lock live billing accounts in deterministic ID order first, then
+		if err := LockAccountOrganizations(ctx, tx, userID); err != nil {
+			return fmt.Errorf("lock account organizations: %w", err)
+		}
+		blockers, err := ReadAccountOrganizationBlockers(ctx, tx, userID)
+		if err != nil {
+			return fmt.Errorf("read organization deletion blockers: %w", err)
+		}
+		if blockers.OwnsTeam {
+			return fmt.Errorf("%w: owned team", ErrAccountDeletionBlocked)
+		}
+		if blockers.PersonalBillingLinked {
+			return fmt.Errorf("%w: live personal product billing link", ErrAccountDeletionBlocked)
+		}
+
+		// Lock live billing accounts in deterministic ID order, then
 		// re-read memberships in a second statement so PostgreSQL READ
 		// COMMITTED sees committed ownership changes.
 		lockRows, err := tx.Query(ctx, `SELECT ba.billing_account_id::text
@@ -122,13 +175,19 @@ func (s *Service) CompleteAccountDeletion(ctx context.Context, userID string) er
 			return fmt.Errorf("iterate memberships: %w", err)
 		}
 		if hasOwned {
-			return ErrAccountDeletionBlocked
+			return fmt.Errorf("%w: owned billing account", ErrAccountDeletionBlocked)
 		}
 		if hasUnlocked {
 			return errors.New("billing account memberships changed during account deletion")
 		}
 
 		now := s.timestamp()
+		if _, err := tx.Exec(ctx, `UPDATE organizations SET delete_time = $2 WHERE personal_user_id = $1 AND delete_time IS NULL`, userID, now); err != nil {
+			return fmt.Errorf("retire personal organization: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM organization_members WHERE user_id = $1`, userID); err != nil {
+			return fmt.Errorf("remove organization memberships: %w", err)
+		}
 		auditDetails, err := json.Marshal(map[string]string{"reason": "account_deleted"})
 		if err != nil {
 			return err
@@ -272,34 +331,32 @@ func (s *Service) ReconcilePendingAccountDeletions(ctx context.Context) error {
 			return firstErr
 		}
 		attempted++
-		if deleter, ok := s.directory.(directory.UserDeleter); ok {
-			callCtx, callCancel := context.WithTimeout(reconcileCtx, callTimeout)
-			err := deleter.DeleteUser(callCtx, userID)
-			callCancel()
-			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				failed++
-				s.logger.WarnContext(ctx, "account_deletion_reconcile_logto_failed",
-					slog.String("user_id", userID),
-					slog.Any("error", err))
-				if firstErr == nil {
-					firstErr = err
-				}
-				if reconcileCtx.Err() != nil {
-					s.logger.WarnContext(ctx, "account_deletion_reconcile_budget_spent",
-						slog.Int64("elapsed_ms", s.elapsed().Sub(started).Milliseconds()),
-						slog.Int64("budget_ms", budget.Milliseconds()),
-						slog.Int("attempted", attempted),
-						slog.Int("failed", failed))
-					return firstErr
-				}
-				continue
+		callCtx, callCancel := context.WithTimeout(reconcileCtx, callTimeout)
+		err := directory.DeleteUser(callCtx, s.directory, userID)
+		callCancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
 			}
+			failed++
+			s.logger.WarnContext(ctx, "account_deletion_reconcile_logto_failed",
+				slog.String("user_id", userID),
+				slog.Any("error", err))
+			if firstErr == nil {
+				firstErr = err
+			}
+			if reconcileCtx.Err() != nil {
+				s.logger.WarnContext(ctx, "account_deletion_reconcile_budget_spent",
+					slog.Int64("elapsed_ms", s.elapsed().Sub(started).Milliseconds()),
+					slog.Int64("budget_ms", budget.Milliseconds()),
+					slog.Int("attempted", attempted),
+					slog.Int("failed", failed))
+				return firstErr
+			}
+			continue
 		}
 		settleCtx, settleCancel := context.WithTimeout(context.WithoutCancel(ctx), accountDeletionSettleTimeout)
-		err := s.CompleteAccountDeletion(settleCtx, userID)
+		err = s.CompleteAccountDeletion(settleCtx, userID)
 		settleCancel()
 		if err != nil {
 			failed++

@@ -178,7 +178,7 @@ func (g *Guest) TakeInput(ctx context.Context) *crew.BridgeInput {
 			if id != in.InputId {
 				panic("invalid inbox file name")
 			}
-			if envKey != "" && in.RequiresControlSignature() {
+			if in.RequiresControlSignature() {
 				key, err := base64.RawURLEncoding.DecodeString(envKey)
 				if !signed || err != nil || !crew.VerifyBridgeControlSignature(key, data, signature) {
 					continue

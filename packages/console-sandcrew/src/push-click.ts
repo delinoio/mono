@@ -6,22 +6,13 @@ export const OPEN_CHAT_MESSAGE_TYPE = "open-chat";
 /** How long the worker waits for a tab to confirm that it opened the chat. */
 export const OPEN_CHAT_ACK_TIMEOUT_MS = 1500;
 
-/**
- * Version of the claim-and-go handshake. A tab declares it in its `ready`
- * answer and the worker repeats it in `commit`. A page and a service worker of
- * different releases can run side by side, because an updated worker waits
- * while the previous one controls clients. Each side therefore uses the claim
- * and go steps only when the other side declared this version, and otherwise
- * falls back to the earlier two-step protocol: `commit`, then navigate and
- * `committed`.
- */
+/** Both the tab and the worker must declare the claim-and-go protocol. */
 export const OPEN_CHAT_PROTOCOL = 2;
 
 /** Message that the worker posts on the channel to the tab it selected. */
 export interface OpenChatCommit {
   commit: true;
-  /** Present only when the tab declared the claim-and-go protocol. */
-  protocol?: typeof OPEN_CHAT_PROTOCOL;
+  protocol: typeof OPEN_CHAT_PROTOCOL;
 }
 
 /** Message that the worker posts to a tab that answered `claimed`. */
@@ -58,31 +49,23 @@ export function isOpenChatMessage(data: unknown): data is OpenChatMessage {
   );
 }
 
-/** A tab that answered ready, with the protocol it declared. */
-interface ReadyTab {
-  port: MessagePort;
-  /** `OPEN_CHAT_PROTOCOL` when declared; `undefined` for an earlier tab. */
-  protocol: number | undefined;
-}
-
 /**
  * One tab's probe of the notification handshake. `ready` resolves with the
- * channel port when the tab answered `{ ready: true }` within the shared
+ * channel port when the tab declared the protocol and answered ready within the shared
  * discovery budget, and with `undefined` otherwise (the port is closed then).
  * `cancel` closes the port in every state, so a tab that the worker did not
  * choose can no longer receive a commit.
  */
 interface TabProbe {
-  ready: Promise<ReadyTab | undefined>;
+  ready: Promise<MessagePort | undefined>;
   cancel(): void;
 }
 
 /**
  * Offers `url` to one tab over a private `MessageChannel` without asking it to
- * navigate. The tab answers `{ ready: true }` and waits. The worker decides
- * later whether this tab is the destination: only a `{ commit: true }` message
- * makes the tab navigate. A tab that answers after the timeout, or after the
- * worker chose another destination, finds a closed port and never receives the
+ * navigate. A ready tab declares the protocol and waits for the worker to
+ * select it. A tab that answers after the timeout, or after the worker chose
+ * another destination, finds a closed port and never receives the
  * commit, so it keeps its route and history. The tab navigates inside the
  * console, so the client URL that the browser reports (the URL at load time for
  * some browsers) does not matter.
@@ -93,16 +76,16 @@ function probeTab(
   timeoutMs: number,
 ): TabProbe {
   const channel = new MessageChannel();
-  let settle: (tab: ReadyTab | undefined) => void = () => {};
-  const ready = new Promise<ReadyTab | undefined>((resolve) => {
+  let settle: (tab: MessagePort | undefined) => void = () => {};
+  const ready = new Promise<MessagePort | undefined>((resolve) => {
     settle = resolve;
   });
   const timer = setTimeout(() => finish(false), timeoutMs);
-  function finish(isReady: boolean, protocol?: number) {
+  function finish(isReady: boolean) {
     clearTimeout(timer);
     channel.port1.onmessage = null;
     if (isReady) {
-      settle({ port: channel.port1, protocol });
+      settle(channel.port1);
     } else {
       channel.port1.close();
       settle(undefined);
@@ -110,10 +93,7 @@ function probeTab(
   }
   channel.port1.onmessage = (event) => {
     const data = event.data as { ready?: unknown; protocol?: unknown } | null;
-    finish(
-      data?.ready === true,
-      data?.protocol === OPEN_CHAT_PROTOCOL ? OPEN_CHAT_PROTOCOL : undefined,
-    );
+    finish(data?.ready === true && data.protocol === OPEN_CHAT_PROTOCOL);
   };
   try {
     const message: OpenChatMessage = { type: OPEN_CHAT_MESSAGE_TYPE, url };
@@ -134,8 +114,7 @@ function probeTab(
 
 /**
  * Claims one tab for the chat in two steps, so that the worker never moves on
- * to another tab after the first one may have navigated. This applies to a tab
- * that declared `OPEN_CHAT_PROTOCOL`; see `commitToEarlierTab` for the others.
+ * to another tab after the first one may have navigated.
  *
  * 1. The worker sends `{ commit: true, protocol }` and waits up to `timeoutMs`
  *    for the tab's `{ claimed: true }`. The tab answers without navigating, so
@@ -196,41 +175,6 @@ function commitToTab(port: MessagePort, timeoutMs: number): Promise<boolean> {
 }
 
 /**
- * Commits a tab of an earlier release, which did not declare a protocol. Such a
- * tab navigates as soon as it receives `{ commit: true }` and then answers
- * `{ committed: true }`. It cannot claim first, so the worker keeps the earlier
- * rule: no `committed` within `timeoutMs` makes the attempt fail and the caller
- * continues with another tab. Only this fallback can still open a second
- * destination when such a tab confirms late. Remove it when no earlier release
- * can remain installed. Closes the port in every case.
- */
-function commitToEarlierTab(
-  port: MessagePort,
-  timeoutMs: number,
-): Promise<boolean> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => finish(false), timeoutMs);
-    function finish(committed: boolean) {
-      clearTimeout(timer);
-      port.onmessage = null;
-      port.close();
-      resolve(committed);
-    }
-    port.onmessage = (event) => {
-      if ((event.data as { committed?: unknown } | null)?.committed === true) {
-        finish(true);
-      }
-    };
-    const commit: OpenChatCommit = { commit: true };
-    try {
-      port.postMessage(commit);
-    } catch {
-      finish(false);
-    }
-  });
-}
-
-/**
  * Shows the chat at `rawUrl` after a notification click in three phases.
  *
  * 1. Discovery: the worker offers the URL to every same-origin tab at once. A
@@ -248,10 +192,7 @@ function commitToEarlierTab(
  *    worker never continues with another tab or opens a window, also when the
  *    confirmation is late, because that tab may already show the chat.
  *
- * A tab that did not declare `OPEN_CHAT_PROTOCOL` in its `ready` answer (an
- * earlier release) gets the earlier protocol instead: `commit` without a
- * protocol, then the wait for `committed`.
- *
+ * Only a tab that declares `OPEN_CHAT_PROTOCOL` is ready.
  * The worker closes the channel of every tab that it did not choose, so those
  * tabs never receive `commit`. When no tab succeeds, one new window opens at
  * the URL; a rejection of `openWindow` (a browser denial) is not caught.
@@ -273,7 +214,7 @@ export async function openNotifiedChat(
   try {
     // `then` callbacks run in the order the promises settle, so this queue keeps
     // the reply order, also for replies that arrive while another tab is tried.
-    const answered: { entry: (typeof probes)[number]; tab: ReadyTab }[] = [];
+    const answered: { entry: (typeof probes)[number]; tab: MessagePort }[] = [];
     let unanswered = probes.length;
     let wake = () => {};
     for (const entry of probes) {
@@ -298,11 +239,7 @@ export async function openNotifiedChat(
         entry.probe.cancel();
         continue;
       }
-      const committed =
-        tab.protocol === OPEN_CHAT_PROTOCOL
-          ? await commitToTab(tab.port, timeoutMs)
-          : await commitToEarlierTab(tab.port, timeoutMs);
-      if (committed) return;
+      if (await commitToTab(tab, timeoutMs)) return;
     }
   } finally {
     for (const { probe } of probes) probe.cancel();

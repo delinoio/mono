@@ -1399,7 +1399,7 @@ func TestLinkOrganizationFirstNonpaymentStartsAtLinkTime(t *testing.T) {
 		WHERE billing_account_id = $1 AND kind = $2`, accountID, string(billing.NotifyOrganizationBlocked)).Scan(&key, &suspendDetail); err != nil {
 		t.Fatal(err)
 	}
-	if want := fmt.Sprintf("/%d", linkTime.UnixMicro()); !strings.HasSuffix(key, want) {
+	if want := fmt.Sprintf("/%d/0", linkTime.UnixMicro()); !strings.HasSuffix(key, want) {
 		t.Errorf("notice key %q does not end in %q", key, want)
 	}
 	if want := suspend.UTC().Format(time.RFC3339Nano); suspendDetail != want {

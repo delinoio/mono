@@ -48,8 +48,8 @@ func connectAgent(t *testing.T, env *testenv.Env, org *testenv.Org, dev *testenv
 	if limits == nil {
 		limits = &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 100}
 	}
-	if _, err := org.OwnerClient.Device.UpdateDeviceLimits(context.Background(), connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
-		OrganizationId: org.ID, DeviceId: dev.ID, Limits: limits,
+	if _, err := org.OwnerClient.Device.ReplaceDeviceLimits(context.Background(), connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{
+		OrganizationId: org.ID, DeviceId: dev.ID, Limits: limitsInput(limits),
 	})); err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestSandboxLifecycleOverTheAgentChannel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get device: %v", err)
 	}
-	if d.Msg.GetDevice().GetAllocation().GetVcpuCount() != 2 || d.Msg.GetDevice().GetState() != ownsandv1.DeviceState_DEVICE_STATE_ONLINE {
+	if d.Msg.GetDevice().GetAllocation().GetVcpuTotalCount() != 2 || d.Msg.GetDevice().GetState() != ownsandv1.DeviceState_DEVICE_STATE_ONLINE {
 		t.Fatalf("device = %v", d.Msg.GetDevice())
 	}
 
@@ -581,7 +581,7 @@ func TestCreateRejectedByAgent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get device: %v", err)
 	}
-	if d.Msg.GetDevice().GetAllocation().GetVcpuCount() != 0 {
+	if d.Msg.GetDevice().GetAllocation().GetVcpuTotalCount() != 0 {
 		t.Fatalf("reservation not released: %v", d.Msg.GetDevice().GetAllocation())
 	}
 }
@@ -870,8 +870,8 @@ func TestConfigurationPushAndAgentUpdates(t *testing.T) {
 	if up.GetTargetVersion() != "1.1.0" || up.GetRevocationRecovery() {
 		t.Fatalf("update = %v", up)
 	}
-	if _, err := org.OwnerClient.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID,
-		Limits: &ownsandv1.DeviceLimits{VcpuCount: 6, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 200}})); err != nil {
+	if _, err := org.OwnerClient.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID,
+		Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(6), MemoryMib: i64(8192), DiskGib: i64(100), VcpuOvercommitPercent: i32(200)}})); err != nil {
 		t.Fatal(err)
 	}
 	agent.WaitFor("new configuration", func(e *ownsandv1.AgentEnvelope) bool { return e.GetConfiguration().GetLimits().GetVcpuCount() == 6 })
@@ -1001,8 +1001,8 @@ func TestHoldWithdrawsQueuedAgentUpdate(t *testing.T) { //nolint:paralleltest //
 	var settleN int32
 	settle := func(t *testing.T, org *testenv.Org, dev *testenv.Device, agent *testenv.FakeAgent) {
 		settleN++
-		if _, err := org.OwnerClient.Device.UpdateDeviceLimits(context.Background(), connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID,
-			Limits: &ownsandv1.DeviceLimits{VcpuCount: 10 + settleN, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 200}})); err != nil {
+		if _, err := org.OwnerClient.Device.ReplaceDeviceLimits(context.Background(), connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID,
+			Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(10 + settleN), MemoryMib: i64(8192), DiskGib: i64(100), VcpuOvercommitPercent: i32(200)}})); err != nil {
 			t.Fatal(err)
 		}
 		agent.WaitFor("new configuration", func(e *ownsandv1.AgentEnvelope) bool {
@@ -1433,8 +1433,8 @@ func TestPinEqualToRunningVersionDropsQueuedUpdate(t *testing.T) {
 	settle := func(t *testing.T, org *testenv.Org, dev *testenv.Device, agent *testenv.FakeAgent) {
 		t.Helper()
 		settleN++
-		if _, err := org.OwnerClient.Device.UpdateDeviceLimits(context.Background(), connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID,
-			Limits: &ownsandv1.DeviceLimits{VcpuCount: 10 + settleN, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 200}})); err != nil {
+		if _, err := org.OwnerClient.Device.ReplaceDeviceLimits(context.Background(), connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID,
+			Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(10 + settleN), MemoryMib: i64(8192), DiskGib: i64(100), VcpuOvercommitPercent: i32(200)}})); err != nil {
 			t.Fatal(err)
 		}
 		agent.WaitFor("new configuration", func(e *ownsandv1.AgentEnvelope) bool {
@@ -2530,7 +2530,7 @@ func TestImportWaitExpiryFailsCreate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Msg.GetDevice().GetAllocation().GetVcpuCount() != 0 {
+	if d.Msg.GetDevice().GetAllocation().GetVcpuTotalCount() != 0 {
 		t.Fatalf("reservation not released: %v", d.Msg.GetDevice().GetAllocation())
 	}
 	// Read the command while the hook is still held past the import expiry.
@@ -2762,8 +2762,8 @@ func TestAggregateVCPUAllocationAboveInt32(t *testing.T) {
 	}
 	for name, d := range map[string]*ownsandv1.Device{"get": got.Msg.GetDevice(), "list": list.Msg.GetDevices()[0]} {
 		a := d.GetAllocation()
-		if a.VcpuTotalCount == nil || a.GetVcpuTotalCount() != total || a.GetVcpuCount() != math.MaxInt32 {
-			t.Errorf("%s allocation = %v, want total %d and a capped count", name, a, total)
+		if a.VcpuTotalCount == nil || a.GetVcpuTotalCount() != total {
+			t.Errorf("%s allocation = %v, want total %d", name, a, total)
 		}
 	}
 	// The effective limit is 8589934588, so a sandbox of 2 vCPUs fits.
@@ -2776,9 +2776,9 @@ func TestAggregateVCPUAllocationAboveInt32(t *testing.T) {
 	// exact total (4294967294 + 2 = 4294967296, rejected), so the rejection
 	// only happens when placement uses the exact 64-bit sum. A 100% limit
 	// (2147483647) would reject both totals and could not tell them apart.
-	if _, err := c.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
+	if _, err := c.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{
 		OrganizationId: org.ID, DeviceId: dev.ID,
-		Limits: &ownsandv1.DeviceLimits{VcpuCount: math.MaxInt32, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 150},
+		Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(math.MaxInt32), MemoryMib: i64(8192), DiskGib: i64(100), VcpuOvercommitPercent: i32(150)},
 	})); err != nil {
 		t.Fatal(err)
 	}

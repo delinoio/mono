@@ -35,9 +35,15 @@ import (
 func TestGetCapacityEffectiveVCPULimit(t *testing.T) {
 	t.Parallel()
 	w := newWorkWorld(t, devsession.Timing{})
+	// A nonzero value at retired tag 11 must not override a zero limit.
+	obsolete := &ownsandv1.Device{}
+	if err := proto.Unmarshal([]byte{11 << 3, 16}, obsolete); err != nil {
+		t.Fatal(err)
+	}
+	obsolete.DeviceId = "legacy-limit"
 	w.fake.SetDevices(w.osOrg,
-		&ownsandv1.Device{DeviceId: "legacy-limit", EffectiveVcpuLimit: 16},
-		&ownsandv1.Device{DeviceId: "exact-limit", EffectiveVcpuLimit: math.MaxInt32, EffectiveVcpuLimitCount: math.MaxInt32 + 1},
+		obsolete,
+		&ownsandv1.Device{DeviceId: "exact-limit", EffectiveVcpuLimitCount: math.MaxInt32 + 1},
 		&ownsandv1.Device{DeviceId: "zero-limit"},
 	)
 	work := w.env.User(w.org.Member).Work
@@ -45,7 +51,7 @@ func TestGetCapacityEffectiveVCPULimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]int64{"legacy-limit": 16, "exact-limit": math.MaxInt32 + 1, "zero-limit": 0}
+	want := map[string]int64{"legacy-limit": 0, "exact-limit": math.MaxInt32 + 1, "zero-limit": 0}
 	if len(resp.Msg.GetDevices()) != len(want) {
 		t.Fatalf("GetCapacity returned %d devices, want %d", len(resp.Msg.GetDevices()), len(want))
 	}
@@ -128,7 +134,7 @@ func TestGetCapacityRunnerCounts(t *testing.T) {
 		&ownsandv1.Device{DeviceId: "device-0", Name: "linux-box", State: ownsandv1.DeviceState_DEVICE_STATE_ONLINE,
 			HostOs: ownsandv1.HostOs_HOST_OS_LINUX, Arch: ownsandv1.Arch_ARCH_AMD64, EffectiveVcpuLimitCount: 24,
 			Limits:     &ownsandv1.DeviceLimits{VcpuCount: 16, MemoryMib: 32768, DiskGib: 500, VcpuOvercommitPercent: 150},
-			Allocation: &ownsandv1.DeviceAllocation{VcpuCount: 4, MemoryMib: 8192, DiskGib: 100}},
+			Allocation: &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(4), MemoryMib: 8192, DiskGib: 100}},
 		&ownsandv1.Device{DeviceId: "device-1", Name: "mac-box", State: ownsandv1.DeviceState_DEVICE_STATE_OFFLINE,
 			HostOs: ownsandv1.HostOs_HOST_OS_MACOS, Arch: ownsandv1.Arch_ARCH_ARM64,
 			Allocation: &ownsandv1.DeviceAllocation{MacosGuestCount: 2}})

@@ -52,7 +52,7 @@ func TestUnenrolledAgentBridgesStartupError(t *testing.T) {
 	defer func() { os.Stderr = prev }()
 
 	processor := &failingLogProcessor{}
-	code, updated := runAgentWithInstaller(context.Background(), config.Config{StateDir: t.TempDir()}, nil, processor)
+	code, updated := runAgentOutcome(context.Background(), config.Config{StateDir: t.TempDir()}, processor)
 	if code != exitNotEnrolled || updated {
 		t.Fatalf("run returned (%d, %t), want (%d, false)", code, updated, exitNotEnrolled)
 	}

@@ -503,7 +503,7 @@ func TestConcurrentPlacementReservesCapacityAcrossDevices(t *testing.T) {
 			t.Fatal(err)
 		}
 		allocation := response.Msg.GetDevice().GetAllocation()
-		if allocation.GetVcpuCount() != limits.GetVcpuCount() || allocation.GetMemoryMib() != limits.GetMemoryMib() || allocation.GetDiskGib() != limits.GetDiskGib() {
+		if allocation.GetVcpuTotalCount() != int64(limits.GetVcpuCount()) || allocation.GetMemoryMib() != limits.GetMemoryMib() || allocation.GetDiskGib() != limits.GetDiskGib() {
 			t.Fatalf("%s device allocation = %v, want 2 vCPU, 1024 MiB, 10 GiB", call.name, allocation)
 		}
 	}

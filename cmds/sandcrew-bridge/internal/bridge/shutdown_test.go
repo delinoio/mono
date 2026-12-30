@@ -148,9 +148,6 @@ func TestAgentExitEndsTheBridge(t *testing.T) {
 			t.Fatalf("ordinary exit emitted a bridge error: %v", event.GetBridgeError())
 		}
 	}
-	if code := h.events()[exited].GetAgentExited().GetExitCode(); code != 7 {
-		t.Fatalf("agent exit code %d", code)
-	}
 	if got := h.events()[exited].GetAgentExited(); got.ExitCodeUnsigned == nil || got.GetExitCodeUnsigned() != 7 {
 		t.Fatalf("agent exit code unsigned = %v, want 7", got)
 	}
@@ -208,7 +205,7 @@ func TestBridgeWaitsForGroupShutdownAfterAdapterExit(t *testing.T) {
 		t.Fatalf("bridge exit code = %d, want %d", code, ExitAgentExited)
 	}
 	events := h.events()
-	if exit := events[len(events)-1].GetAgentExited(); exit == nil || exit.GetExitCode() != 7 {
+	if exit := events[len(events)-1].GetAgentExited(); exit == nil || exit.GetExitCodeUnsigned() != 7 {
 		t.Fatalf("expected final agent_exited with adapter exit code 7: %v", kinds(events))
 	}
 	h.checkLog()
@@ -362,7 +359,7 @@ exit 7
 			if got := events[len(events)-2].GetTurnEnded().GetStopReason(); got != tc.want {
 				t.Fatalf("stop reason = %s, want %s", got, tc.want)
 			}
-			if got := events[len(events)-1].GetAgentExited().GetExitCode(); got != 7 {
+			if got := events[len(events)-1].GetAgentExited().GetExitCodeUnsigned(); got != 7 {
 				t.Fatalf("adapter exit code = %d, want 7", got)
 			}
 			h.checkLog()
@@ -571,7 +568,7 @@ exit 7
 				}
 			}
 			events := h.events()
-			if got := events[len(events)-1].GetAgentExited(); got == nil || got.GetExitCode() != 7 {
+			if got := events[len(events)-1].GetAgentExited(); got == nil || got.GetExitCodeUnsigned() != 7 {
 				t.Fatalf("expected a final agent_exited with exit code 7: %v", kinds(events))
 			}
 			exits, requests, responses, protocolErrors := 0, 0, 0, 0
@@ -611,8 +608,7 @@ exit 7
 }
 
 // A Windows process can end with an exit code above math.MaxInt32, for
-// example 0xC0000005. The event keeps the wrapped legacy exit_code and
-// carries the full code in exit_code_unsigned, also in the logged JSON.
+// example 0xC0000005. The logged JSON must preserve the full value.
 func TestAgentExitWithAWindowsStatusCodeKeepsTheUnsignedCode(t *testing.T) {
 	t.Parallel()
 
@@ -632,10 +628,9 @@ func TestAgentExitWithAWindowsStatusCodeKeepsTheUnsignedCode(t *testing.T) {
 	if exited.ExitCodeUnsigned == nil || exited.GetExitCodeUnsigned() != 3221225477 {
 		t.Fatalf("exit_code_unsigned = %v, want 3221225477", exited)
 	}
-	if exited.GetExitCode() != -1073741819 {
-		t.Fatalf("legacy exit_code = %d, want -1073741819", exited.GetExitCode())
+	if exited.GetResult() != nil {
+		t.Fatalf("unexpected second exit result: %v", exited)
 	}
-	// The logged line decodes to the same values.
 	_, logLines := h.loggedLines()
 	decoded, err := eventlog.Decode([]byte(logLines[len(logLines)-1]))
 	if err != nil {
@@ -657,18 +652,17 @@ func TestAgentExitedEvent(t *testing.T) {
 	tests := []struct {
 		name         string
 		exit         agent.Exit
-		wantCode     int32
 		wantSignal   string
 		wantUnsigned *uint32
 	}{
-		{name: "zero", exit: agent.Exit{Code: 0}, wantCode: 0, wantUnsigned: unsigned(0)},
-		{name: "small code", exit: agent.Exit{Code: 7}, wantCode: 7, wantUnsigned: unsigned(7)},
-		{name: "largest signed code", exit: agent.Exit{Code: 2147483647}, wantCode: 2147483647, wantUnsigned: unsigned(2147483647)},
-		{name: "smallest wrapped code", exit: agent.Exit{Code: 2147483648}, wantCode: -2147483648, wantUnsigned: unsigned(2147483648)},
-		{name: "windows access violation", exit: agent.Exit{Code: 3221225477}, wantCode: -1073741819, wantUnsigned: unsigned(3221225477)},
-		{name: "largest unsigned code", exit: agent.Exit{Code: 4294967295}, wantCode: -1, wantUnsigned: unsigned(4294967295)},
+		{name: "zero", exit: agent.Exit{Code: 0}, wantUnsigned: unsigned(0)},
+		{name: "small code", exit: agent.Exit{Code: 7}, wantUnsigned: unsigned(7)},
+		{name: "largest signed code", exit: agent.Exit{Code: 2147483647}, wantUnsigned: unsigned(2147483647)},
+		{name: "first code above signed range", exit: agent.Exit{Code: 2147483648}, wantUnsigned: unsigned(2147483648)},
+		{name: "windows access violation", exit: agent.Exit{Code: 3221225477}, wantUnsigned: unsigned(3221225477)},
+		{name: "largest unsigned code", exit: agent.Exit{Code: 4294967295}, wantUnsigned: unsigned(4294967295)},
 		{name: "signal", exit: agent.Exit{Code: -1, Signal: "terminated"}, wantSignal: "terminated"},
-		{name: "negative code without a signal", exit: agent.Exit{Code: -1}, wantCode: -1},
+		{name: "negative code without a signal", exit: agent.Exit{Code: -1}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -679,13 +673,10 @@ func TestAgentExitedEvent(t *testing.T) {
 				if event.GetSignal() != tc.wantSignal || event.GetResult() == nil || event.ExitCodeUnsigned != nil {
 					t.Fatalf("event = %v, want only signal %q", event, tc.wantSignal)
 				}
-				if _, isCode := event.GetResult().(*sandcrewv1.AgentExited_ExitCode); isCode {
-					t.Fatalf("a signal exit sets exit_code: %v", event)
-				}
 				return
 			}
-			if _, isCode := event.GetResult().(*sandcrewv1.AgentExited_ExitCode); !isCode || event.GetExitCode() != tc.wantCode {
-				t.Fatalf("exit_code = %v, want %d", event, tc.wantCode)
+			if event.GetResult() != nil {
+				t.Fatalf("unexpected exit result: %v", event)
 			}
 			if tc.wantUnsigned == nil {
 				if event.ExitCodeUnsigned != nil {

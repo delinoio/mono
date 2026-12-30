@@ -58,8 +58,7 @@ export function CommandPalette({
         label: t("nav.newSession"),
         group: t("palette.group.actions"),
         hint: "SandCrew",
-        run: () =>
-          go(orgId ? hrefOf("sessions", orgId, "new") : hrefOf("sessions")),
+        run: () => go(orgId ? hrefOf("sessions", "new") : hrefOf("sessions")),
       },
       {
         id: "nav-inbox",

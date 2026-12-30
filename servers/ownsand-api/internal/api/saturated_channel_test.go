@@ -292,9 +292,9 @@ func TestSaturatedChannelDoesNotBlockOtherDevices(t *testing.T) {
 	saturate(t, env, stalled)
 	update := func(deviceID string, vcpu int32) {
 		t.Helper()
-		if _, err := org.OwnerClient.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
+		if _, err := org.OwnerClient.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{
 			OrganizationId: org.ID, DeviceId: deviceID,
-			Limits: &ownsandv1.DeviceLimits{VcpuCount: vcpu, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 100},
+			Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(vcpu), MemoryMib: i64(8192), DiskGib: i64(100), VcpuOvercommitPercent: i32(100)},
 		})); err != nil {
 			t.Fatal(err)
 		}
@@ -345,7 +345,7 @@ func assertImportCreateFailed(t *testing.T, org *testenv.Org, sandboxID, deviceI
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := d.Msg.GetDevice().GetAllocation().GetVcpuCount(); got != 0 {
+	if got := d.Msg.GetDevice().GetAllocation().GetVcpuTotalCount(); got != 0 {
 		t.Fatalf("reservation not released: %v", d.Msg.GetDevice().GetAllocation())
 	}
 }

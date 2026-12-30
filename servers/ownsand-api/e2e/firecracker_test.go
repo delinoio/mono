@@ -27,7 +27,7 @@ func firecrackerRuntimeSkip(goos string) string {
 // agent's Firecracker integration test name the Firecracker binary, the
 // guest kernel and a root file system built with
 // cmds/ownsand-agent/images/linux/build-rootfs.sh. It needs /dev/kvm
-// access but no root.
+// access and a root agent with the Firecracker jail capabilities.
 func TestLifecycleFirecracker(t *testing.T) {
 	t.Parallel()
 	requireE2E(t)
