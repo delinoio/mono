@@ -174,8 +174,8 @@ func (m *Manager) ImportDir(id string) (string, error) {
 }
 
 // AddImportedSnapshot records an imported snapshot as ready after its
-// content was verified and extracted into ImportDir(id)/content. It flushes
-// the content before it locks mu for the removal check, staging and
+// content was verified, flushed and extracted into ImportDir(id)/content.
+// It flushes the directories before it locks mu for the removal check, staging and
 // publication. Startup ignores abandoned staging even if the caller cannot
 // remove the directory. Once promoted, the record is also installed in memory.
 func (m *Manager) AddImportedSnapshot(ctx context.Context, entry *ownsandv1.SnapshotStateEntry) (*ownsandv1.SnapshotStateEntry, error) {
@@ -196,7 +196,7 @@ func (m *Manager) AddImportedSnapshot(ctx context.Context, entry *ownsandv1.Snap
 		SizeBytes:          entry.GetSizeBytes(),
 		MacOSHardwareModel: entry.GetMacosHardwareModel(),
 	}}
-	flushErr := m.syncSnapshotContent(ctx, snap.dir)
+	flushErr := m.syncSnapshotContent(ctx, snap.dir, true)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.removing {

@@ -13,10 +13,11 @@ import (
 	"syscall"
 )
 
-// SyncSnapshotContent flushes an unpublished snapshot's regular files. On
-// Linux it then flushes the directories from the leaves to the snapshot
-// directory. The caller owns the tree and removes it if the flush fails.
-func SyncSnapshotContent(ctx context.Context, content string, beforeSync func(path string) error) error {
+// SyncSnapshotContent flushes any regular files that the producer did not
+// already flush. On Linux it then flushes the directories from the leaves to
+// the snapshot directory. The caller owns the unpublished tree and removes it
+// if the flush fails.
+func SyncSnapshotContent(ctx context.Context, content string, filesSynced bool, beforeSync func(path string) error) error {
 	var dirs []snapshotSyncEntry
 	err := filepath.WalkDir(content, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -28,7 +29,10 @@ func SyncSnapshotContent(ctx context.Context, content string, beforeSync func(pa
 		if path == content && !d.IsDir() {
 			return fmt.Errorf("store: snapshot content %s is not a directory", path)
 		}
-		if !d.IsDir() && !d.Type().IsRegular() {
+		if filesSynced && runtime.GOOS != "linux" {
+			return fs.SkipDir
+		}
+		if !d.IsDir() && (filesSynced || !d.Type().IsRegular()) {
 			return nil
 		}
 		info, err := d.Info()

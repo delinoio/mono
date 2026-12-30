@@ -435,7 +435,7 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 		SizeBytes:          info.SizeBytes,
 		MacOSHardwareModel: info.MacOSHardwareModel,
 	}}
-	flushErr := m.syncSnapshotContent(ctx, snap.dir)
+	flushErr := m.syncSnapshotContent(ctx, snap.dir, info.FilesSynced)
 	saveErr := flushErr
 	if saveErr == nil {
 		saveErr = m.st.StageSnapshot(id, snap.rec)
@@ -757,11 +757,11 @@ func (m *Manager) SetSnapshotSyncHookForTest(hook func(path string) error) {
 	m.snapshotSyncHook = hook
 }
 
-func (m *Manager) syncSnapshotContent(ctx context.Context, content string) error {
+func (m *Manager) syncSnapshotContent(ctx context.Context, content string, filesSynced bool) error {
 	m.hookMu.Lock()
 	hook := m.snapshotSyncHook
 	m.hookMu.Unlock()
-	return store.SyncSnapshotContent(ctx, content, hook)
+	return store.SyncSnapshotContent(ctx, content, filesSynced, hook)
 }
 
 // SetSnapshotImportWaiterHookForTest installs a hook that runs after an

@@ -293,7 +293,7 @@ func TestCopyTreeContextStopsWhenCanceled(t *testing.T) {
 	// hard-coding them, so the test follows the buffer size of the copy.
 	const walkCallsOfRootAndA = 2
 	probe := &errAfterContext{Context: context.Background(), left: 1 << 20}
-	if err := copyFile(probe, filepath.Join(src, "a"), filepath.Join(t.TempDir(), "probe"), perm); err != nil {
+	if err := copyFile(probe, filepath.Join(src, "a"), filepath.Join(t.TempDir(), "probe"), perm, nil); err != nil {
 		t.Fatal(err)
 	}
 	if probe.calls == 0 {
@@ -579,7 +579,7 @@ func TestReadTarStopsOnRootLinkPanic(t *testing.T) {
 		}
 		// Other platforms receive the same error from the simulated operation.
 		return fmt.Errorf("%w: %s", ErrTarRootPanic, detail)
-	})
+	}, nil)
 	if !errors.Is(err, ErrTarRootPanic) || !strings.Contains(err.Error(), detail) {
 		t.Fatalf("readTarIntoRoot error = %v, want ErrTarRootPanic with detail", err)
 	}

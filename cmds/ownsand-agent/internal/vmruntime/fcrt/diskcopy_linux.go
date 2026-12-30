@@ -20,7 +20,11 @@ import (
 // boundary once ctx ends. A failed or canceled copy removes its partial
 // destination file.
 func copyDisk(ctx context.Context, src, dst string) error {
-	return copyDiskWith(ctx, src, dst, cloneDisk, nil)
+	return copyDiskWith(ctx, src, dst, cloneDisk, nil, nil)
+}
+
+func copySnapshotDisk(ctx context.Context, src, dst string) error {
+	return copyDiskWith(ctx, src, dst, cloneDisk, nil, (*os.File).Sync)
 }
 
 // cloneDisk reflinks in into out. It fails where the file system has no
@@ -31,8 +35,9 @@ func cloneDisk(out, in *os.File) error {
 
 // copyDiskWith is copyDisk with the reflink step and a per-chunk hook
 // injected, so that tests force the chunked path and observe its progress.
-// afterChunk, when set, runs after each chunk is written to the destination.
-func copyDiskWith(ctx context.Context, src, dst string, clone func(out, in *os.File) error, afterChunk func()) (err error) {
+// afterChunk runs after each chunk is written. syncFile flushes the original
+// destination descriptor for snapshot copies before it closes.
+func copyDiskWith(ctx context.Context, src, dst string, clone func(out, in *os.File) error, afterChunk func(), syncFile func(*os.File) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -50,12 +55,18 @@ func copyDiskWith(ctx context.Context, src, dst string, clone func(out, in *os.F
 			os.Remove(dst)
 		}
 	}()
-	if clone(out, in) == nil {
-		return out.Close()
+	if clone(out, in) != nil {
+		if err := copyExtents(ctx, out, in, afterChunk); err != nil {
+			_ = out.Close()
+			return err
+		}
 	}
-	if err := copyExtents(ctx, out, in, afterChunk); err != nil {
-		out.Close()
-		return err
+	if syncFile != nil {
+		if err := ctx.Err(); err != nil {
+			_ = out.Close()
+			return err
+		}
+		return errors.Join(syncFile(out), out.Close())
 	}
 	return out.Close()
 }

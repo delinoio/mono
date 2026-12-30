@@ -1676,3 +1676,45 @@ func TestImportKeepsTheLocalWriteErrorWhenTheBodyAlsoFails(t *testing.T) {
 		}
 	})
 }
+
+func TestImportReportsExtractedFileSyncError(t *testing.T) {
+	for _, cause := range []error{syscall.ENOSPC, syscall.EDQUOT, syscall.EIO} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			const data = "snapshot disk"
+			b, parts := storeSnapshot(t, data, 4096)
+			tempDir := t.TempDir()
+			content := filepath.Join(t.TempDir(), "content")
+			var flushed *os.File
+			tr := &Transfer{
+				HTTP: b.srv.Client(), URLs: b, Logger: quietLogger(), TempDir: tempDir,
+				syncImportFile: func(f *os.File) error {
+					flushed = f
+					info, err := f.Stat()
+					if err != nil || info.Size() != int64(len(data)) || filepath.Base(f.Name()) != "disk" {
+						t.Errorf("flush descriptor = (%v, %v), want the written disk", info, err)
+					}
+					return cause
+				},
+			}
+			err := tr.Import(t.Context(), "snap", parts, content)
+			var local *LocalError
+			if !errors.Is(err, cause) || !errors.As(err, &local) || IsOutOfSpace(err) != (cause != syscall.EIO) {
+				t.Fatalf("import error = %v, want a local %v", err, cause)
+			}
+			if flushed == nil {
+				t.Fatal("import did not flush the extracted file")
+			}
+			if _, err := flushed.Stat(); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("flush descriptor remained open: %v", err)
+			}
+			for _, path := range []string{content, content + ".importing"} {
+				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("failed extraction left %s: %v", path, err)
+				}
+			}
+			if left, err := os.ReadDir(tempDir); err != nil || len(left) != 0 {
+				t.Errorf("failed extraction left temporary files: %v, %v", left, err)
+			}
+		})
+	}
+}

@@ -28,7 +28,7 @@ func TestSyncSnapshotContentRestoresRestrictedModes(t *testing.T) {
 	if err := os.Chmod(nested, 0o400); err != nil {
 		t.Fatal(err)
 	}
-	if err := SyncSnapshotContent(t.Context(), content, func(path string) error {
+	if err := SyncSnapshotContent(t.Context(), content, false, func(path string) error {
 		var want os.FileMode
 		switch path {
 		case file:
@@ -58,7 +58,7 @@ func TestSyncSnapshotContentStopsBetweenFiles(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var paths []string
-	err := SyncSnapshotContent(ctx, content, func(path string) error {
+	err := SyncSnapshotContent(ctx, content, false, func(path string) error {
 		paths = append(paths, filepath.Base(path))
 		cancel()
 		return nil

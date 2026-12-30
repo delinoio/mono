@@ -15,7 +15,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
-func TestSnapshotContentFlushedBeforeRecord(t *testing.T) {
+func TestSnapshotDirectoriesFlushedBeforeRecord(t *testing.T) {
 	f := newImportFixtureWithSource(t, nil, nil, func(root string) {
 		dir := filepath.Join(root, "subdir")
 		if err := os.Mkdir(dir, 0o750); err != nil {
@@ -69,7 +69,7 @@ func TestSnapshotContentFlushedBeforeRecord(t *testing.T) {
 			if err != nil || entry.GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
 				t.Fatalf("%s = (%v, %v), want READY", name, entry, err)
 			}
-			wantPaths := []string{"content/disk/subdir/readonly", "content/disk/subdir/writable", "content/disk/subdir", "content/disk", "content", "."}
+			wantPaths := []string{"content/disk/subdir", "content/disk", "content", "."}
 			if !slices.Equal(paths, wantPaths) {
 				t.Errorf("flushed paths = %v, want %v", paths, wantPaths)
 			}

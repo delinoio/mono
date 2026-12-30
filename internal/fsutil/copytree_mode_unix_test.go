@@ -521,7 +521,7 @@ func TestCopyFilePreservesModeUnderUmask(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := filepath.Join(t.TempDir(), "dst")
-	if err := copyFile(context.Background(), src, dst, 0o664); err != nil {
+	if err := copyFile(context.Background(), src, dst, 0o664, nil); err != nil {
 		t.Fatal(err)
 	}
 	requireMode(t, dst, 0o664)

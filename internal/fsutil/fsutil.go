@@ -51,6 +51,12 @@ type dirMode struct {
 // before the copy creates any directory: the walk would otherwise visit the
 // new directory in dst and copy it into itself without end.
 func CopyTreeContext(ctx context.Context, src, dst string) error {
+	return CopyTreeWithFileSync(ctx, src, dst, nil)
+}
+
+// CopyTreeWithFileSync is CopyTreeContext with an optional flush of each
+// regular file after its mode is set and before its writer is closed.
+func CopyTreeWithFileSync(ctx context.Context, src, dst string, syncFile func(*os.File) error) error {
 	if err := rejectDestinationInsideSource(src, dst); err != nil {
 		return err
 	}
@@ -85,7 +91,7 @@ func CopyTreeContext(ctx context.Context, src, dst string) error {
 			}
 			return copySymlink(link, target, info)
 		case info.Mode().IsRegular():
-			return copyFile(ctx, path, target, info.Mode().Perm())
+			return copyFile(ctx, path, target, info.Mode().Perm(), syncFile)
 		}
 		// Sockets, devices and pipes are not part of a snapshot.
 		return nil
@@ -256,7 +262,7 @@ func MkdirAllWithOwnerAccess(path string, perm fs.FileMode) error {
 // copyFile copies one regular file. The copy has the permission bits perm
 // whatever the umask of the process is. It stops with the context error at the
 // next chunk once ctx is done.
-func copyFile(ctx context.Context, src, dst string, perm fs.FileMode) error {
+func copyFile(ctx context.Context, src, dst string, perm fs.FileMode, syncFile func(*os.File) error) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -277,7 +283,18 @@ func copyFile(ctx context.Context, src, dst string, perm fs.FileMode) error {
 		out.Close()
 		return err
 	}
-	return out.Close()
+	return syncAndCloseOutput(ctx, out, syncFile)
+}
+
+func syncAndCloseOutput(ctx context.Context, f *os.File, syncFile func(*os.File) error) error {
+	if syncFile == nil {
+		return f.Close()
+	}
+	if err := ctx.Err(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return errors.Join(syncFile(f), f.Close())
 }
 
 // RemoveAll removes path and the tree below it like os.RemoveAll. A tree that
@@ -539,15 +556,21 @@ func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 // file once ctx is done. The files that it extracted before the stop stay in
 // dir; the caller removes them.
 func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
+	return ReadTarWithFileSync(ctx, r, dir, nil)
+}
+
+// ReadTarWithFileSync is ReadTarContext with an optional flush of each
+// regular file after its mode is set and before its writer is closed.
+func ReadTarWithFileSync(ctx context.Context, r io.Reader, dir string, syncFile func(*os.File) error) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	return readTarIntoRoot(ctx, r, root, root.Symlink)
+	return readTarIntoRoot(ctx, r, root, root.Symlink, syncFile)
 }
 
-func readTarIntoRoot(ctx context.Context, r io.Reader, root *os.Root, symlink func(target, name string) error) error {
+func readTarIntoRoot(ctx context.Context, r io.Reader, root *os.Root, symlink func(target, name string) error, syncFile func(*os.File) error) error {
 	tr := tar.NewReader(ctxReader{ctx: ctx, r: r})
 	// links holds the names of the symbolic links that the archive created.
 	// A later entry can turn a path component of an earlier link into
@@ -615,7 +638,7 @@ func readTarIntoRoot(ctx context.Context, r io.Reader, root *os.Root, symlink fu
 					return err
 				}
 			}
-			if err := f.Close(); err != nil {
+			if err := syncAndCloseOutput(ctx, f, syncFile); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:

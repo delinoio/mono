@@ -63,6 +63,9 @@ type Spec struct {
 type SnapshotInfo struct {
 	HasMemoryState bool
 	SizeBytes      int64
+	// FilesSynced means the runtime flushed all regular files, including
+	// their final modes, before it returned. Only directory flushes remain.
+	FilesSynced bool
 	// MacOSHardwareModel is the opaque Virtualization.framework hardware
 	// model of a macOS guest snapshot, and nil for other guests.
 	MacOSHardwareModel []byte
