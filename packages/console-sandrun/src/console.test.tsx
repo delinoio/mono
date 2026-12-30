@@ -13307,6 +13307,12 @@ describe("dev sessions quick start", () => {
     expect(profilesLink.getAttribute("href")).toBe(
       `/orgs/${MOCK_IDS.acme}/profiles`,
     );
+    const apiKeyLink = within(quickStart).getByRole("link", {
+      name: "Create a personal API key",
+    });
+    expect(apiKeyLink.getAttribute("href")).toBe(
+      `/orgs/${MOCK_IDS.acme}/api-keys`,
+    );
   });
 });
 
