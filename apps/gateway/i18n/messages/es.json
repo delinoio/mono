@@ -701,6 +701,8 @@
   "usage.allSettled": "Todo liquidado",
   "usage.noUsageRecordedYet": "Aún no se ha registrado consumo",
   "usage.usageBreakdownsAppearHereOnce": "Los desgloses de consumo aparecen aquí cuando se procesan solicitudes del espacio de trabajo.",
+  "usage.noMatchingUsageRecords": "Ningún registro de consumo coincide con los filtros aplicados",
+  "usage.changeOrClearFilters": "Cambie o borre los filtros para ver otros registros de consumo.",
   "usage.groups.one": "Grupos: {count}",
   "usage.groups.other": "Grupos: {count}",
   "usage.usageBreakdownTable": "Tabla de desglose de consumo",

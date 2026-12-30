@@ -701,6 +701,8 @@
   "usage.allSettled": "すべて確定済み",
   "usage.noUsageRecordedYet": "使用状況はまだ記録されていません",
   "usage.usageBreakdownsAppearHereOnce": "ワークスペースのリクエストが処理されると、使用状況の内訳がここに表示されます。",
+  "usage.noMatchingUsageRecords": "適用したフィルターに一致する使用レコードはありません",
+  "usage.changeOrClearFilters": "ほかの使用レコードを表示するには、フィルターを変更するか解除してください。",
   "usage.groups.one": "{count}グループ",
   "usage.groups.other": "{count}グループ",
   "usage.usageBreakdownTable": "使用状況の内訳表",

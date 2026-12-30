@@ -701,6 +701,8 @@
   "usage.allSettled": "Alles abgerechnet",
   "usage.noUsageRecordedYet": "Noch keine Nutzung erfasst",
   "usage.usageBreakdownsAppearHereOnce": "Aufschlüsselungen der Nutzung erscheinen hier, sobald Anfragen des Arbeitsbereichs verarbeitet wurden.",
+  "usage.noMatchingUsageRecords": "Keine Nutzungseinträge entsprechen den angewendeten Filtern",
+  "usage.changeOrClearFilters": "Ändern oder entfernen Sie die Filter, um andere Nutzungseinträge anzuzeigen.",
   "usage.groups.one": "{count} Gruppe",
   "usage.groups.other": "{count} Gruppen",
   "usage.usageBreakdownTable": "Tabelle der Nutzungsaufschlüsselung",

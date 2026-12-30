@@ -702,6 +702,8 @@
   "usage.allSettled": "All settled",
   "usage.noUsageRecordedYet": "No usage recorded yet",
   "usage.usageBreakdownsAppearHereOnce": "Usage breakdowns appear here once workspace requests are processed.",
+  "usage.noMatchingUsageRecords": "No usage records match the applied filters",
+  "usage.changeOrClearFilters": "Change or clear the filters to see other usage records.",
   "usage.groups.one": "{count} group",
   "usage.groups.other": "{count} groups",
   "usage.usageBreakdownTable": "Usage breakdown table",
