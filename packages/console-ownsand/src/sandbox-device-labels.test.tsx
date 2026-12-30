@@ -98,6 +98,7 @@ function duplicateNameFixture(
     splitPages?: boolean;
     state?: DeviceState;
     literalName?: string;
+    name?: string;
   } = {},
 ) {
   const mock = createMockTransport();
@@ -133,6 +134,10 @@ function duplicateNameFixture(
       const buildBox = devices.find((d) => d.deviceId === MOCK_IDS.buildBox)!;
       const duplicate = clone(DeviceSchema, buildBox);
       duplicate.deviceId = DUPLICATE_ID;
+      if (options.name !== undefined) {
+        buildBox.name = options.name;
+        duplicate.name = options.name;
+      }
       duplicate.state = options.state ?? buildBox.state;
       const firstPage = devices.filter((d) => d.deviceId !== DUPLICATE_ID);
       const extra = [duplicate];
@@ -367,6 +372,24 @@ describe("create sandbox device options", () => {
       expect(fixture.createRequests.map((r) => r.placement?.deviceId)).toEqual([
         DUPLICATE_ID,
       ]);
+    },
+    TEST_BUDGET_MS,
+  );
+
+  test(
+    "keeps a differentiating ID and state at the start of a long selected name",
+    async () => {
+      const longName = "device-".repeat(35);
+      const fixture = duplicateNameFixture({ name: longName });
+      const dialog = await openForm(fixture.transport);
+      const picker = within(dialog).getByRole("combobox", { name: "Device" });
+      await openUntil(picker, `${longName} (Online) (${DUPLICATE_ID})`);
+      await chooseOption(`${longName} (Online) (${DUPLICATE_ID})`);
+
+      expect(picker.textContent).toContain(longName);
+      expect(
+        within(dialog).getByText(`${DUPLICATE_ID.slice(-8)} · Online`),
+      ).toBeTruthy();
     },
     TEST_BUDGET_MS,
   );
