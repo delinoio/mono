@@ -2,6 +2,7 @@
 import gatewayStyles from "@apps/gateway/console.css?inline";
 import { setHost, Workspace } from "@apps/gateway/embed";
 import { useHostLanguage } from "delino-i18n/react";
+import { HostLanguageBanner } from "delino-ui/app-shell";
 import { useEffect, useRef, useState } from "react";
 import { HOSTED_ACTIONS } from "./actions.ts";
 import { ACCOUNTS_URL } from "./config.ts";
@@ -11,6 +12,8 @@ import styles from "./embed.css?inline";
 
 type Props = {
   organizationId: string;
+  organizationName?: string;
+  organizationPath?: string;
   origin: string;
   token(): Promise<string | undefined>;
   onSignOut(): void;
@@ -29,20 +32,13 @@ function Pages({ lang, onSignOut, onReset }: Props) {
   return (
     <>
       {host.failed && (
-        <div className="notice host-language-failed" role="alert">
-          <span>
-            {language.t("common.languageLoadFailed", {
-              language: failedLabel ?? lang,
-            })}
-          </span>
-          <button
-            type="button"
-            className="host-language-retry"
-            onClick={() => void host.retry()}
-          >
-            {language.t("accounts.retry")}
-          </button>
-        </div>
+        <HostLanguageBanner
+          message={language.t("common.languageLoadFailed", {
+            language: failedLabel ?? lang,
+          })}
+          retryLabel={language.t("accounts.retry")}
+          onRetry={() => void host.retry()}
+        />
       )}
       <Workspace session={session} onReset={onReset} onSignOut={onSignOut} />
     </>
@@ -54,11 +50,13 @@ export default function GatewayCloud(props: Props) {
   current.current = props;
   const [initial, setInitial] =
     useState<Awaited<ReturnType<typeof loadInitialLanguage>>>();
-  const { organizationId, origin } = props;
+  const { organizationId, organizationName, organizationPath, origin } = props;
   useEffect(() => {
     let mounted = true;
     setHost({
       organizationId,
+      organizationName,
+      organizationPath,
       origin,
       token: () => current.current.token(),
       actions: HOSTED_ACTIONS,
@@ -83,7 +81,7 @@ export default function GatewayCloud(props: Props) {
       mounted = false;
       setHost(undefined);
     };
-  }, [organizationId, origin]);
+  }, [organizationId, organizationName, organizationPath, origin]);
   return initial ? (
     <LanguageProvider initial={initial}>
       <style>{gatewayStyles}</style>

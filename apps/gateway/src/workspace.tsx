@@ -34,7 +34,7 @@ import {
   type UsageQuery,
   type UsageReport,
 } from "./usage-report";
-import { Brand } from "./welcome";
+import { Brand, GatewayMark } from "./welcome";
 
 interface Snapshot {
   directory: Directory;
@@ -596,6 +596,28 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
     </button>
   );
 
+  const embeddedContextSubtitle = host?.organizationName
+    ? host.organizationPath
+      ? `${host.organizationName} · ${host.organizationPath}`
+      : host.organizationName
+    : host?.organizationPath;
+
+  const embeddedSidebarHeader = embedded ? (
+    <div className="gw-sidebar-context-header">
+      <div className="gw-sidebar-context-top">
+        <span className="gw-sidebar-context-identity">
+          <GatewayMark size={18} />
+          <span className="gw-sidebar-context-title">Gateway Cloud</span>
+        </span>
+      </div>
+      {embeddedContextSubtitle ? (
+        <div className="gw-sidebar-context-subtitle">
+          {embeddedContextSubtitle}
+        </div>
+      ) : null}
+    </div>
+  ) : null;
+
   return (
     <div
       id="shell"
@@ -664,6 +686,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
       <div className="app-body">
         {!isMobileNav && (
           <aside className="app-sidebar">
+            {embeddedSidebarHeader}
             <NavGroups page={page} onSelect={navigate} />
           </aside>
         )}
@@ -802,7 +825,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
         >
           <div className="gw-nav-drawer-panel">
             <div className="gw-nav-drawer-header">
-              <Brand compact />
+              {embeddedSidebarHeader ?? <Brand compact />}
               <button
                 ref={drawerCloseRef}
                 type="button"

@@ -500,3 +500,36 @@ test("console.css isolates element rules so none leak outside Gateway shells", (
   }
   expect(leaked).toEqual([]);
 });
+
+test("embedded mode renders Gateway Cloud sidebar context header on desktop and inside compact drawer", async () => {
+  const media = mockMatchMedia(false);
+  setHost(
+    makeHost({
+      organizationId: "org-1",
+      organizationName: "Studio",
+      organizationPath: "/orgs/studio",
+    }),
+  );
+
+  render(
+    <Workspace
+      session={{ ID: "hosted" }}
+      onReset={rs.fn()}
+      onSignOut={rs.fn()}
+    />,
+  );
+  await screen.findByText("https://api.example/v1");
+
+  const sidebar = document.querySelector("aside.app-sidebar") as HTMLElement;
+  expect(sidebar).not.toBeNull();
+  expect(within(sidebar).getByText("Gateway Cloud")).toBeTruthy();
+  expect(within(sidebar).getByText("Studio · /orgs/studio")).toBeTruthy();
+
+  act(() => media.setMatches(true));
+  act(() => {
+    window.dispatchEvent(new CustomEvent("delino:mobile-nav-toggle"));
+  });
+  const drawer = screen.getByRole("dialog", { name: "Workspace" });
+  expect(within(drawer).getByText("Gateway Cloud")).toBeTruthy();
+  expect(within(drawer).getByText("Studio · /orgs/studio")).toBeTruthy();
+});

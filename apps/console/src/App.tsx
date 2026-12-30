@@ -19,7 +19,12 @@ import {
   useSignInOnEntry,
 } from "delino-auth";
 import { secureOrigin } from "delino-auth/origin";
-import { AppShell, DelinoLogoMark, DelinoProduct } from "delino-ui/app-shell";
+import {
+  AppShell,
+  AppShellSkeleton,
+  DelinoLogoMark,
+  DelinoProduct,
+} from "delino-ui/app-shell";
 import { Banner, BannerVariant } from "delino-ui/banner";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Card } from "delino-ui/card";
@@ -325,6 +330,7 @@ function Session({
         <ProductPage
           key={product + ":" + organization.membership.membershipId}
           organizationId={organization.organizationId}
+          organizationName={organization.name}
           organizationPath={organizationPath(organization.slug)}
           userId={organization.membership.userId}
           product={product}
@@ -490,6 +496,7 @@ function ApiProvider({
 
 function ProductPage({
   product,
+  organizationName,
   organizationPath,
   userId,
   installation,
@@ -498,6 +505,7 @@ function ProductPage({
   expire,
 }: {
   product: ProductPath;
+  organizationName: string;
   organizationPath: string;
   userId: string;
   installation: Installation;
@@ -529,6 +537,7 @@ function ProductPage({
     }
   }
   const props = {
+    organizationName,
     organizationPath,
     userId,
     organizationId,
@@ -560,7 +569,12 @@ function ProductPage({
             ) : product === "sandcrew" ? (
               <SandCrew {...props} />
             ) : (
-              <SandFlow organizationId={organizationId} lang={lang} />
+              <SandFlow
+                organizationId={organizationId}
+                organizationName={organizationName}
+                organizationPath={organizationPath}
+                lang={lang}
+              />
             )}
           </ApiProvider>
         );
@@ -568,24 +582,7 @@ function ProductPage({
   }
   return (
     <ProductBoundary product={product}>
-      <Suspense
-        fallback={
-          <div
-            className="console-product-loading"
-            role="status"
-            aria-busy="true"
-            aria-label={t("loading")}
-          >
-            <Skeleton height="28px" width="220px" />
-            <div className="console-skeleton-grid">
-              <Skeleton height="104px" />
-              <Skeleton height="104px" />
-              <Skeleton height="104px" />
-            </div>
-            <Skeleton height="180px" />
-          </div>
-        }
-      >
+      <Suspense fallback={<AppShellSkeleton label={t("loading")} />}>
         {page()}
       </Suspense>
     </ProductBoundary>
