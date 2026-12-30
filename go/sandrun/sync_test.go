@@ -1540,13 +1540,15 @@ func TestSyncIgnoresUnvalidatedManifest(t *testing.T) {
 				tracked[replacement] = "old local"
 			}
 			dir := newRepo(t, tracked, nil, "")
-			for name, contents := range map[string]string{"ok.txt": "ok", replacement: "guest created", raw: "old local"} {
+			for name, contents := range map[string]string{"ok.txt": "ok", replacement: "guest created"} {
 				if err := os.WriteFile(filepath.Join(ws, name), []byte(contents), 0o644); err != nil {
-					if name == raw && (errors.Is(err, fs.ErrInvalid) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.EILSEQ)) {
-						t.Skipf("the guest file system rejected a non-UTF-8 file name: %v", err)
-					}
 					t.Fatal(err)
 				}
+			}
+			// Some filesystems reject non-UTF-8 names. Only the raw file check needs one.
+			rawErr := os.WriteFile(filepath.Join(ws, raw), []byte("old local"), 0o644)
+			if rawErr != nil && !errors.Is(rawErr, fs.ErrInvalid) && !errors.Is(rawErr, fs.ErrNotExist) && !errors.Is(rawErr, syscall.EILSEQ) {
+				t.Fatal(rawErr)
 			}
 			okHash := sha256.Sum256([]byte("ok"))
 			oldHash := sha256.Sum256([]byte("old local"))
@@ -1583,16 +1585,25 @@ func TestSyncIgnoresUnvalidatedManifest(t *testing.T) {
 			}
 			ctx := context.Background()
 			params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+			rec := &tempListRecorder{DevSessionServiceClient: c.devSessions, acknowledged: map[string]int64{}}
+			c.devSessions = rec
 			res, err := c.Sync(ctx, params)
 			if err != nil {
 				t.Fatal(err)
 			}
+			archive, inspect := rec.acknowledged[".tar"], rec.acknowledged[".inspect"]
+			if archive == 0 || inspect == 0 || res.BytesSent != archive+inspect {
+				t.Fatalf("BytesSent = %d, want %d archive + %d inspect", res.BytesSent, archive, inspect)
+			}
 			next := guestManifest(t, ds)
-			if !next.PathsValidated || next.Version != manifestVersion || next.Files["ok.txt"].Mode != modeFile {
+			if !next.PathsValidated || next.Version != manifestVersion || next.Files["ok.txt"] != m.Files["ok.txt"] {
 				t.Fatalf("updated manifest = %+v", next)
 			}
-			if res.Deleted != 0 || res.Skipped != 0 || readGuest(t, ds, raw) != "old local" {
-				t.Fatalf("sync must preserve the raw-byte guest file and reupload ok.txt: %+v", res)
+			if res.Deleted != 0 || res.Skipped != 0 || readGuest(t, ds, "ok.txt") != "ok" {
+				t.Fatalf("sync must reupload ok.txt without deleting or skipping files: %+v", res)
+			}
+			if rawErr == nil && readGuest(t, ds, raw) != "old local" {
+				t.Fatal("sync must preserve the raw-byte guest file")
 			}
 			if scenario.localHasPath {
 				if res.Uploaded != 2 || len(res.Warnings) != 0 || next.Files[replacement].Mode != modeFile ||
@@ -1611,7 +1622,7 @@ func TestSyncIgnoresUnvalidatedManifest(t *testing.T) {
 				}
 				return
 			}
-			if res.Uploaded != 1 || res.BytesSent != 2 || len(res.Warnings) != 0 || len(next.Files) != 1 ||
+			if res.Uploaded != 1 || len(res.Warnings) != 0 || len(next.Files) != 1 ||
 				readGuest(t, ds, replacement) != "guest created" {
 				t.Fatalf("sync must preserve the guest file and rebuild the manifest: %+v, manifest %+v", res, next)
 			}
