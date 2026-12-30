@@ -61,6 +61,9 @@ const (
 	// OrganizationServiceInviteOrganizationMemberProcedure is the fully-qualified name of the
 	// OrganizationService's InviteOrganizationMember RPC.
 	OrganizationServiceInviteOrganizationMemberProcedure = "/delino.accounts.v1.OrganizationService/InviteOrganizationMember"
+	// OrganizationServiceListOrganizationInvitationsProcedure is the fully-qualified name of the
+	// OrganizationService's ListOrganizationInvitations RPC.
+	OrganizationServiceListOrganizationInvitationsProcedure = "/delino.accounts.v1.OrganizationService/ListOrganizationInvitations"
 	// OrganizationServiceRevokeOrganizationInvitationProcedure is the fully-qualified name of the
 	// OrganizationService's RevokeOrganizationInvitation RPC.
 	OrganizationServiceRevokeOrganizationInvitationProcedure = "/delino.accounts.v1.OrganizationService/RevokeOrganizationInvitation"
@@ -106,6 +109,7 @@ type OrganizationServiceClient interface {
 	DeleteOrganization(context.Context, *connect.Request[v1.DeleteOrganizationRequest]) (*connect.Response[v1.DeleteOrganizationResponse], error)
 	ListOrganizationMembers(context.Context, *connect.Request[v1.ListOrganizationMembersRequest]) (*connect.Response[v1.ListOrganizationMembersResponse], error)
 	InviteOrganizationMember(context.Context, *connect.Request[v1.InviteOrganizationMemberRequest]) (*connect.Response[v1.InviteOrganizationMemberResponse], error)
+	ListOrganizationInvitations(context.Context, *connect.Request[v1.ListOrganizationInvitationsRequest]) (*connect.Response[v1.ListOrganizationInvitationsResponse], error)
 	RevokeOrganizationInvitation(context.Context, *connect.Request[v1.RevokeOrganizationInvitationRequest]) (*connect.Response[v1.RevokeOrganizationInvitationResponse], error)
 	AcceptOrganizationInvitation(context.Context, *connect.Request[v1.AcceptOrganizationInvitationRequest]) (*connect.Response[v1.AcceptOrganizationInvitationResponse], error)
 	SetOrganizationRole(context.Context, *connect.Request[v1.SetOrganizationRoleRequest]) (*connect.Response[v1.SetOrganizationRoleResponse], error)
@@ -174,6 +178,12 @@ func NewOrganizationServiceClient(httpClient connect.HTTPClient, baseURL string,
 			connect.WithSchema(organizationServiceMethods.ByName("InviteOrganizationMember")),
 			connect.WithClientOptions(opts...),
 		),
+		listOrganizationInvitations: connect.NewClient[v1.ListOrganizationInvitationsRequest, v1.ListOrganizationInvitationsResponse](
+			httpClient,
+			baseURL+OrganizationServiceListOrganizationInvitationsProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("ListOrganizationInvitations")),
+			connect.WithClientOptions(opts...),
+		),
 		revokeOrganizationInvitation: connect.NewClient[v1.RevokeOrganizationInvitationRequest, v1.RevokeOrganizationInvitationResponse](
 			httpClient,
 			baseURL+OrganizationServiceRevokeOrganizationInvitationProcedure,
@@ -229,6 +239,7 @@ type organizationServiceClient struct {
 	deleteOrganization            *connect.Client[v1.DeleteOrganizationRequest, v1.DeleteOrganizationResponse]
 	listOrganizationMembers       *connect.Client[v1.ListOrganizationMembersRequest, v1.ListOrganizationMembersResponse]
 	inviteOrganizationMember      *connect.Client[v1.InviteOrganizationMemberRequest, v1.InviteOrganizationMemberResponse]
+	listOrganizationInvitations   *connect.Client[v1.ListOrganizationInvitationsRequest, v1.ListOrganizationInvitationsResponse]
 	revokeOrganizationInvitation  *connect.Client[v1.RevokeOrganizationInvitationRequest, v1.RevokeOrganizationInvitationResponse]
 	acceptOrganizationInvitation  *connect.Client[v1.AcceptOrganizationInvitationRequest, v1.AcceptOrganizationInvitationResponse]
 	setOrganizationRole           *connect.Client[v1.SetOrganizationRoleRequest, v1.SetOrganizationRoleResponse]
@@ -277,6 +288,12 @@ func (c *organizationServiceClient) ListOrganizationMembers(ctx context.Context,
 // InviteOrganizationMember calls delino.accounts.v1.OrganizationService.InviteOrganizationMember.
 func (c *organizationServiceClient) InviteOrganizationMember(ctx context.Context, req *connect.Request[v1.InviteOrganizationMemberRequest]) (*connect.Response[v1.InviteOrganizationMemberResponse], error) {
 	return c.inviteOrganizationMember.CallUnary(ctx, req)
+}
+
+// ListOrganizationInvitations calls
+// delino.accounts.v1.OrganizationService.ListOrganizationInvitations.
+func (c *organizationServiceClient) ListOrganizationInvitations(ctx context.Context, req *connect.Request[v1.ListOrganizationInvitationsRequest]) (*connect.Response[v1.ListOrganizationInvitationsResponse], error) {
+	return c.listOrganizationInvitations.CallUnary(ctx, req)
 }
 
 // RevokeOrganizationInvitation calls
@@ -328,6 +345,7 @@ type OrganizationServiceHandler interface {
 	DeleteOrganization(context.Context, *connect.Request[v1.DeleteOrganizationRequest]) (*connect.Response[v1.DeleteOrganizationResponse], error)
 	ListOrganizationMembers(context.Context, *connect.Request[v1.ListOrganizationMembersRequest]) (*connect.Response[v1.ListOrganizationMembersResponse], error)
 	InviteOrganizationMember(context.Context, *connect.Request[v1.InviteOrganizationMemberRequest]) (*connect.Response[v1.InviteOrganizationMemberResponse], error)
+	ListOrganizationInvitations(context.Context, *connect.Request[v1.ListOrganizationInvitationsRequest]) (*connect.Response[v1.ListOrganizationInvitationsResponse], error)
 	RevokeOrganizationInvitation(context.Context, *connect.Request[v1.RevokeOrganizationInvitationRequest]) (*connect.Response[v1.RevokeOrganizationInvitationResponse], error)
 	AcceptOrganizationInvitation(context.Context, *connect.Request[v1.AcceptOrganizationInvitationRequest]) (*connect.Response[v1.AcceptOrganizationInvitationResponse], error)
 	SetOrganizationRole(context.Context, *connect.Request[v1.SetOrganizationRoleRequest]) (*connect.Response[v1.SetOrganizationRoleResponse], error)
@@ -392,6 +410,12 @@ func NewOrganizationServiceHandler(svc OrganizationServiceHandler, opts ...conne
 		connect.WithSchema(organizationServiceMethods.ByName("InviteOrganizationMember")),
 		connect.WithHandlerOptions(opts...),
 	)
+	organizationServiceListOrganizationInvitationsHandler := connect.NewUnaryHandler(
+		OrganizationServiceListOrganizationInvitationsProcedure,
+		svc.ListOrganizationInvitations,
+		connect.WithSchema(organizationServiceMethods.ByName("ListOrganizationInvitations")),
+		connect.WithHandlerOptions(opts...),
+	)
 	organizationServiceRevokeOrganizationInvitationHandler := connect.NewUnaryHandler(
 		OrganizationServiceRevokeOrganizationInvitationProcedure,
 		svc.RevokeOrganizationInvitation,
@@ -452,6 +476,8 @@ func NewOrganizationServiceHandler(svc OrganizationServiceHandler, opts ...conne
 			organizationServiceListOrganizationMembersHandler.ServeHTTP(w, r)
 		case OrganizationServiceInviteOrganizationMemberProcedure:
 			organizationServiceInviteOrganizationMemberHandler.ServeHTTP(w, r)
+		case OrganizationServiceListOrganizationInvitationsProcedure:
+			organizationServiceListOrganizationInvitationsHandler.ServeHTTP(w, r)
 		case OrganizationServiceRevokeOrganizationInvitationProcedure:
 			organizationServiceRevokeOrganizationInvitationHandler.ServeHTTP(w, r)
 		case OrganizationServiceAcceptOrganizationInvitationProcedure:
@@ -505,6 +531,10 @@ func (UnimplementedOrganizationServiceHandler) ListOrganizationMembers(context.C
 
 func (UnimplementedOrganizationServiceHandler) InviteOrganizationMember(context.Context, *connect.Request[v1.InviteOrganizationMemberRequest]) (*connect.Response[v1.InviteOrganizationMemberResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.accounts.v1.OrganizationService.InviteOrganizationMember is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) ListOrganizationInvitations(context.Context, *connect.Request[v1.ListOrganizationInvitationsRequest]) (*connect.Response[v1.ListOrganizationInvitationsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.accounts.v1.OrganizationService.ListOrganizationInvitations is not implemented"))
 }
 
 func (UnimplementedOrganizationServiceHandler) RevokeOrganizationInvitation(context.Context, *connect.Request[v1.RevokeOrganizationInvitationRequest]) (*connect.Response[v1.RevokeOrganizationInvitationResponse], error) {

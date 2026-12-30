@@ -10,6 +10,7 @@ import (
 	"connectrpc.com/connect"
 
 	v1 "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
@@ -278,5 +279,116 @@ func TestOrganizationSelfInvitation(t *testing.T) {
 	env.Directory.SetErr(errors.New("directory down"))
 	if err := invite("alice@example.org"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestListOrganizationInvitations(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	ctx := t.Context()
+	owner := env.Organizations("alice")
+	admin := env.Organizations("bob")
+	member := env.Organizations("carol")
+	createTeam := func(slug string) string {
+		t.Helper()
+		created, err := owner.CreateOrganization(ctx, connect.NewRequest(&v1.CreateOrganizationRequest{Slug: slug, Name: "Acme"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created.Msg.Organization.OrganizationId
+	}
+	id := createTeam("acme")
+	otherID := createTeam("other-team")
+	invite := func(client accountsv1connect.OrganizationServiceClient, orgID, email string) *v1.InviteOrganizationMemberResponse {
+		t.Helper()
+		created, err := client.InviteOrganizationMember(ctx, connect.NewRequest(&v1.InviteOrganizationMemberRequest{OrganizationId: orgID, Email: email}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created.Msg
+	}
+	join := func(client accountsv1connect.OrganizationServiceClient, user string) string {
+		t.Helper()
+		email := user + "@example.org"
+		env.Directory.Set(user, directory.User{PrimaryEmail: email, EmailVerified: true})
+		invitation := invite(owner, id, email)
+		joined, err := client.AcceptOrganizationInvitation(ctx, connect.NewRequest(&v1.AcceptOrganizationInvitationRequest{InvitationId: invitation.InvitationId}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return joined.Msg.Organization.Membership.MembershipId
+	}
+	adminID := join(admin, "bob")
+	join(member, "carol")
+	setRole := func(role v1.OrganizationRole) {
+		t.Helper()
+		_, err := owner.SetOrganizationRole(ctx, connect.NewRequest(&v1.SetOrganizationRoleRequest{OrganizationId: id, MembershipId: adminID, Role: role}))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	setRole(v1.OrganizationRole_ORGANIZATION_ROLE_ADMIN)
+	expired := invite(owner, id, "expired@example.org")
+	env.Clock.Set(expired.ExpireTime.AsTime())
+	adminInvitation := invite(admin, id, "admin-invite@example.org")
+	invite(owner, otherID, "other-team@example.org")
+	first := invite(owner, id, "First@Example.org")
+	second := invite(owner, id, "second@example.org")
+	list := func(client accountsv1connect.OrganizationServiceClient, orgID, token string) (*connect.Response[v1.ListOrganizationInvitationsResponse], error) {
+		return client.ListOrganizationInvitations(ctx, connect.NewRequest(&v1.ListOrganizationInvitationsRequest{OrganizationId: orgID, PageSize: 1, PageToken: token}))
+	}
+	page, err := list(owner, id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Msg.Invitations) != 1 || page.Msg.NextPageToken == "" {
+		t.Fatalf("first page = %v", page.Msg)
+	}
+	byID := map[string]struct {
+		email   string
+		expires time.Time
+	}{
+		first.InvitationId:  {"first@example.org", first.ExpireTime.AsTime()},
+		second.InvitationId: {"second@example.org", second.ExpireTime.AsTime()},
+	}
+	checkInvitation := func(invitation *v1.OrganizationInvitation) {
+		t.Helper()
+		want, ok := byID[invitation.InvitationId]
+		if !ok || invitation.Email != want.email || !invitation.ExpireTime.AsTime().Equal(want.expires) {
+			t.Fatalf("unexpected invitation %v", invitation)
+		}
+		delete(byID, invitation.InvitationId)
+	}
+	cursor := page.Msg.NextPageToken
+	entry := page.Msg.Invitations[0]
+	checkInvitation(entry)
+	_, err = list(admin, id, cursor)
+	assertCode(t, err, connect.CodeInvalidArgument)
+	_, err = list(owner, otherID, cursor)
+	assertCode(t, err, connect.CodeInvalidArgument)
+	_, err = list(member, id, "")
+	assertCode(t, err, connect.CodePermissionDenied)
+	_, err = list(env.Organizations("outsider"), id, "")
+	assertCode(t, err, connect.CodeNotFound)
+	_, err = owner.RevokeOrganizationInvitation(ctx, connect.NewRequest(&v1.RevokeOrganizationInvitationRequest{OrganizationId: id, InvitationId: entry.InvitationId}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err = list(owner, id, cursor)
+	if err != nil || len(page.Msg.Invitations) != 1 || page.Msg.NextPageToken != "" {
+		t.Fatalf("second page after revoking cursor = %v, err = %v", page, err)
+	}
+	checkInvitation(page.Msg.Invitations[0])
+	page, err = list(admin, id, "")
+	if err != nil || len(page.Msg.Invitations) != 1 || page.Msg.Invitations[0].InvitationId != adminInvitation.InvitationId || page.Msg.NextPageToken != "" {
+		t.Fatalf("admin invitations = %v, err = %v", page, err)
+	}
+	setRole(v1.OrganizationRole_ORGANIZATION_ROLE_MEMBER)
+	_, err = list(admin, id, "")
+	assertCode(t, err, connect.CodePermissionDenied)
+	setRole(v1.OrganizationRole_ORGANIZATION_ROLE_ADMIN)
+	page, err = list(admin, id, "")
+	if err != nil || len(page.Msg.Invitations) != 0 {
+		t.Fatalf("invitations after demotion and promotion = %v, err = %v", page, err)
 	}
 }

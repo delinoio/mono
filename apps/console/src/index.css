@@ -604,6 +604,10 @@ a:where(:not(.dui-button)):focus-visible {
   font-weight: 500;
 }
 
+.console-invite-callout-title {
+  overflow-wrap: anywhere;
+}
+
 .console-invite-callout-row {
   display: flex;
   flex-wrap: wrap;

@@ -65,6 +65,7 @@ function directory() {
   return createRouterTransport((router) =>
     router.service(OrganizationService, {
       ensurePersonalOrganization: () => ({ organization: personal }),
+      listOrganizationInvitations: () => ({}),
       listOrganizationMembers: () => ({
         members: [
           membership,
