@@ -374,7 +374,15 @@ export function AliasRouteBuilder({
           const rank = ranks.get(route.id) ?? index;
           const weight = weights.get(route.id);
           return (
-            <fieldset className="route-builder-card" key={route.id}>
+            <fieldset
+              className="route-builder-card"
+              key={route.id}
+              aria-label={
+                rank === 0
+                  ? t("common.n1Primary")
+                  : t("aliasForm.fallback", { number: rank + 1 })
+              }
+            >
               <div className="route-builder-head">
                 <div className="row">
                   <Badge

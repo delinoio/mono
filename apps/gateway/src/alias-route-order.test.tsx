@@ -144,6 +144,8 @@ test("the edit form labels the routes in the order the gateway tries them", asyn
       .map((m) => (m as HTMLInputElement).value),
   ).toEqual(["a", "b"]);
   expect(labels()).toEqual(["2 · Fallback", "1 · Primary"]);
+  expect(dialog.getByRole("group", { name: "1 · Primary" })).toBeTruthy();
+  expect(dialog.getByRole("group", { name: "2 · Fallback" })).toBeTruthy();
 
   // The label follows the Priority that the operator types.
   fireEvent.change(
@@ -153,6 +155,8 @@ test("the edit form labels the routes in the order the gateway tries them", asyn
     },
   );
   expect(labels()).toEqual(["1 · Primary", "2 · Fallback"]);
+  expect(dialog.getByRole("group", { name: "1 · Primary" })).toBeTruthy();
+  expect(dialog.getByRole("group", { name: "2 · Fallback" })).toBeTruthy();
 });
 
 test("the edit form labels every candidate in a weighted tier", async () => {
