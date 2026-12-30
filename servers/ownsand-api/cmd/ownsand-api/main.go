@@ -185,7 +185,6 @@ func run() (runErr error) {
 		SnapshotPartSizeBytes: cfg.SnapshotPartSizeBytes,
 		UsageClient:           usageClient,
 		BillingUnlinkContext:  billingUnlinkCtx,
-		WriteOwnerUnlinks:     cfg.Accounts.WriteOwnerUnlinks,
 
 		AllowTestRuntimePlacement: cfg.AllowTestRuntimePlacement,
 
