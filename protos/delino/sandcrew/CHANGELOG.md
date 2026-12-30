@@ -1,5 +1,11 @@
 # @delino/sandcrew-protos
 
+## 0.1.0
+
+### Minor Changes
+
+- 832bdf5: Regenerate clients for the production v1 APIs. Use SandRun dev sessions and remove references to SandCrew's signed exit code and unused network eligibility value and the Accounts top-up payment URL. Use `ReplaceDeviceLimits`, the exact 64-bit vCPU counts and paged state reports in OwnSand. An empty `AgentEnvelope` can still open the channel, but it cannot interrupt a paged report. Remove checks for the optional TTL capability.
+
 ## 0.0.7
 
 ### Patch Changes

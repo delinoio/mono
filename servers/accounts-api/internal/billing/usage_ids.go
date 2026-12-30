@@ -15,7 +15,7 @@ import (
 
 // SharedProductBillingServices returns the service keys linked by Accounts.
 func SharedProductBillingServices() []string {
-	return []string{"sandrun", "sandflow", "gateway"}
+	return []string{"sandrun", "sandflow", "gateway", "ownsand"}
 }
 
 // ServiceKey returns the stable identifier of a service (its enum name

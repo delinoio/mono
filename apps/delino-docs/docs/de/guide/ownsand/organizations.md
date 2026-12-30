@@ -18,7 +18,7 @@ Der Inhaber hat Administratorzugriff auf alle Produkte. Alle anderen, auch Admin
 | API-Schlüssel der Organisation erstellen und widerrufen                 | Ja      | Ja            | Nein     | Nein          |
 | Eigene persönliche API-Schlüssel erstellen und widerrufen               | Ja      | Ja            | Ja       | Nein          |
 | Kontostand und Nutzung einsehen                                         | Ja      | Ja            | Nein     | Nein          |
-| Abrechnungskonto verknüpfen und Verknüpfung aufheben                    | Ja      | Nein          | Nein     | Nein          |
+| Abrechnungskonto verknüpfen                                             | Ja      | Nein          | Nein     | Nein          |
 | Inhaberschaft übertragen, Organisation löschen                          | Ja      | Nein          | Nein     | Nein          |
 
 Sandboxes, Snapshots und Vorlagen gehören der Organisation, nicht der Person, die sie erstellt hat. Alle mit Zugriff auf OwnSand und alle API-Schlüssel können sie verwenden und löschen. Eine Ausnahme sind die Sandboxes, die [SandRun](/de/guide/sandrun) für seine Runner und Entwicklungssitzungen erstellt: Auf sie kann nur SandRun zugreifen. Wenn Personen die Sandboxes der anderen nicht sehen dürfen, verwenden Sie separate Organisationen.
@@ -75,7 +75,7 @@ Sie können einen widerrufenen Schlüssel nicht wiederherstellen.
 
 Unter **Einstellungen** → **Mitglieder** kann der Inhaber das Team an ein anderes Mitglied übertragen. Der bisherige Inhaber wird Administrator der Organisation. Prüfen Sie anschließend die Produktzugriffe.
 
-**Warnung:** Beim Übertragen der Inhaberschaft wird die Verknüpfung mit dem Abrechnungskonto aufgehoben. Die Organisation bleibt gesperrt, bis der neue Inhaber ein Abrechnungskonto verknüpft. Wird die Verknüpfung mit einem Abrechnungskonto weniger als 30 Tage nach der letzten Aufhebung erneut aufgehoben, wird die Organisation sofort ausgesetzt. Andernfalls hat eine Organisation mit aktiver Abrechnung 72 Stunden Zeit, bevor sie ausgesetzt wird. Setzt OwnSand die Organisation aus, pausiert es laufende Sandboxes und lehnt Befehle und Dateiübertragungen ab.
+**Warnung:** Heben Sie die Verknüpfung mit dem Abrechnungskonto auf, bevor Sie ein Team übertragen oder löschen. Die Organisation bleibt gesperrt, bis der neue Inhaber ein Abrechnungskonto verknüpft. Wird die Verknüpfung mit einem Abrechnungskonto weniger als 30 Tage nach der letzten Aufhebung erneut aufgehoben, wird die Organisation sofort ausgesetzt. Andernfalls hat eine Organisation mit aktiver Abrechnung 72 Stunden Zeit, bevor sie ausgesetzt wird. Setzt OwnSand die Organisation aus, pausiert es laufende Sandboxes und lehnt Befehle und Dateiübertragungen ab.
 
 ### Organisation löschen
 

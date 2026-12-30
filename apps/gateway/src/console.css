@@ -2391,6 +2391,10 @@ strong.value {
   gap: 0.85rem;
 }
 
+.pool-member-ordered {
+  grid-template-columns: minmax(0, 1fr) 6rem minmax(0, 12rem);
+}
+
 .help-link {
   justify-self: start;
   color: var(--gw-accent-text);

@@ -51,7 +51,7 @@
 OwnSand 조직에는 처음부터 결제 계정이 필요합니다. 결제 계정이 없으면 OwnSand에서 새 기기 등록과 샌드박스 및 스냅샷 생성을 거부합니다. 다음과 같이 결제 계정을 준비하세요.
 
 1. [Delino Accounts](https://accounts.delino.io)에서 결제 계정을 생성하고 구독을 시작하세요.
-2. OwnSand 콘솔에서 **설정**을 열고 **결제 및 사용량**으로 이동한 다음 **결제 계정 연결**을 선택하세요.
+2. Delino Accounts의 결제 계정에서 **조직**을 여세요. 조직 슬러그를 입력하고 **서비스 연결**을 선택하세요.
 
 전체 절차는 [계정 및 결제](/ko/guide/accounts-billing#set-up-billing)를 참조하세요.
 

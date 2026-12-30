@@ -23,6 +23,7 @@ export async function newUser(
     accessToken: string;
     items: string[][];
     billingAccountName?: string;
+    billingControl?: string;
     organizationId?: string;
   };
 }

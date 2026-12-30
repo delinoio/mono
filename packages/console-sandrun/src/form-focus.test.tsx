@@ -126,7 +126,7 @@ const PAGES: FormPage[] = [
 
 async function firstEditButton(list: string) {
   const rows = await screen.findByRole("list", { name: list });
-  return within(rows).getAllByRole("button", { name: "Edit" })[0]!;
+  return within(rows).getAllByRole("button", { name: /^Edit / })[0]!;
 }
 
 describe.each(PAGES)("$page form focus", (form) => {
@@ -227,7 +227,9 @@ describe.each(PAGES)("$page form focus", (form) => {
   test("focuses the page heading after a deleted record removes its delete button", async () => {
     renderPage(form.page);
     const rows = await screen.findByRole("list", { name: form.list });
-    const opener = within(rows).getAllByRole("button", { name: "Delete" })[0]!;
+    const opener = within(rows).getAllByRole("button", {
+      name: /^Delete /,
+    })[0]!;
     await press(opener);
     const dialog = await screen.findByRole("alertdialog");
     await press(within(dialog).getByRole("button", { name: "Delete profile" }));

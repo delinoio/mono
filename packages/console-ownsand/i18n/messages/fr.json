@@ -608,5 +608,6 @@
   "billing.credits.one": "{count} crédit",
   "billing.credits.other": "{count} crédits",
   "sandboxes.empty.partialTitle": "Aucune correspondance dans les bacs à sable chargés",
-  "sandboxes.search.partial": "La recherche est partielle. Elle porte uniquement sur les bacs à sable chargés jusqu’à présent."
+  "sandboxes.search.partial": "La recherche est partielle. Elle porte uniquement sur les bacs à sable chargés jusqu’à présent.",
+  "billing.organizationSlug": "Slug de l’organisation"
 }

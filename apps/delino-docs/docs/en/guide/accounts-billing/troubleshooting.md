@@ -61,13 +61,11 @@ If billing does not allow an action, OwnSand rejects it with one of these messag
 | `The linked billing account has no active subscription or no balance.` | `billing blocked`                           | The subscription is not active, or the balance is 0 credits or less. | [Recover the billing account](/guide/accounts-billing/non-payment#recover).                                                    |
 | `This organization is suspended`                                       | `billing suspended`                         | The organization was blocked for 3 days.                             | [Recover the billing account](/guide/accounts-billing/non-payment#recover). OwnSand then resumes the sandboxes that it paused. |
 
-These messages can appear when you link a billing account in the console:
+When you link an organization in Delino Accounts, check the following message.
 
-| Message                                                      | Cause                                              | Solution                                                 |
-| ------------------------------------------------------------ | -------------------------------------------------- | -------------------------------------------------------- |
-| `You are not an owner or admin of any billing account.`      | You have no billing account that you can link.     | Create a billing account, or ask for the **Admin** role. |
-| `the organization is linked to another billing account`      | Each organization has at most one billing account. | Unlink the current billing account first.                |
-| `OwnSand is not available right now. Try again in a moment.` | OwnSand could not confirm the link.                | Wait a minute and link the same billing account again.   |
+| Message                                                 | Cause                                              | Solution                                  |
+| ------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------- |
+| `the organization is linked to another billing account` | Each organization has at most one billing account. | Unlink the current billing account first. |
 
 If you cannot find the usage of an organization, check the month (UTC) and wait 10 minutes. Usage from before you linked the billing account does not appear, and you do not pay for it.
 

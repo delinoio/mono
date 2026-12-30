@@ -1,5 +1,11 @@
 # delino-i18n
 
+## 0.2.0
+
+### Minor Changes
+
+- 6b32813: Use only the saved language record that contains both the language and its generation. If your browser has only the older plain language setting, select your language again. Existing complete records still work.
+
 ## 0.1.10
 
 ### Patch Changes

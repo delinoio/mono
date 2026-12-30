@@ -1,5 +1,15 @@
 # delino-gateway
 
+## 0.10.0
+
+### Minor Changes
+
+- 6b32813: Use only the saved language record that contains both the language and its generation. If your browser has only the older plain language setting, select your language again. Existing complete records still work.
+
+### Patch Changes
+
+- 547143f: Mark loopback provider presets as unavailable in Gateway Cloud and require a supported public HTTPS endpoint.
+
 ## 0.9.0
 
 ### Minor Changes

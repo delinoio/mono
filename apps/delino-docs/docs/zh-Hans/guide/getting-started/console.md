@@ -23,6 +23,6 @@
 
 ## 管理成员和结算
 
-组织管理员可以邀请和移除普通成员。所有者还可以更改角色、转让所有权、重命名团队或删除团队。如果您是团队所有者，请在离开团队前转让所有权。请先了解[对 OwnSand 结算的影响](/zh-Hans/guide/ownsand/organizations)。如果 SandRun、SandFlow 和 Gateway Cloud 已关联到结算账户，请在转让所有权或删除团队之前[取消关联](/zh-Hans/guide/accounts-billing#change-link)。
+组织管理员可以邀请和移除普通成员。所有者还可以更改角色、转让所有权、重命名团队或删除团队。如果您是团队所有者，请在离开团队前转让所有权。请先了解[对 OwnSand 结算的影响](/zh-Hans/guide/ownsand/organizations)。如果 OwnSand、SandRun、SandFlow 和 Gateway Cloud 已关联到结算账户，请在转让所有权或删除团队之前[取消关联](/zh-Hans/guide/accounts-billing#change-link)。
 
 请使用 [Delino Accounts](https://accounts.delino.io) 管理您的个人账户和结算账户。团队邀请并非[结算邀请](/zh-Hans/guide/accounts-billing/members)。仅打开结算设置并不会[关联结算账户](/zh-Hans/guide/accounts-billing#set-up-billing)。

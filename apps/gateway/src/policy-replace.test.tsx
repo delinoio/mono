@@ -60,7 +60,11 @@ function record(extra: Values = {}): Values {
 }
 
 /** Serves `policy.get` from the stored records and records each `policy.set`. */
-async function openForm(stored: { workspace: Values; keys?: Values }) {
+async function openForm(stored: {
+  workspace: Values;
+  keys?: Values;
+  replacementError?: Response;
+}) {
   const sent: Values[] = [];
   const reads: string[] = [];
   const results: Values = {
@@ -84,6 +88,7 @@ async function openForm(stored: { workspace: Values; keys?: Values }) {
     // The gateway returns the policy that it stored.
     if (action === "policy.set") {
       sent.push(input);
+      if (stored.replacementError) return stored.replacementError;
       result = input;
     }
     if (action === "policy.get") {
@@ -255,6 +260,48 @@ test("a different target needs a new confirmation", async () => {
   ).toBeTruthy();
   expect(form.sent).toEqual([]);
 });
+
+test.each(["blur", "submit"])(
+  "changing the policy target on %s clears the previous replacement error",
+  async (event) => {
+    const workspace = record();
+    const form = await openForm({
+      workspace,
+      keys: {
+        "key-a": record({
+          Key: "key-a",
+          Limits: { ...(workspace.Limits as Values), Budget: 1000000 },
+        }),
+      },
+      replacementError: Response.json(
+        { code: "unavailable", requestId: "workspace-replacement-1" },
+        { status: 503 },
+      ),
+    });
+    form.type("Requests / min (RPM)", "90");
+    await form.submit();
+    const error = (await form.dialog.findByRole("alert")).textContent;
+    expect(error).toContain("Request ID workspace-replacement-1");
+
+    await form.enterKey(" ");
+    expect(form.alert()).toBe(error);
+
+    if (event === "blur") {
+      await form.enterKey("key-a");
+    } else {
+      form.type(
+        "Virtual key ID (optional — blank for workspace policy)",
+        "key-a",
+      );
+      fireEvent.submit(screen.getByRole("dialog").querySelector("form")!);
+    }
+    await waitFor(() =>
+      expect(form.field("Budget (micro-USD)").value).toBe("1000000"),
+    );
+    expect(form.alert()).toBeUndefined();
+    expect(form.sent).toHaveLength(1);
+  },
+);
 
 test("a policy that cannot be read cannot be replaced", async () => {
   const form = await openForm({ workspace: record(), keys: {} });

@@ -1,5 +1,18 @@
 # ownsand-sdk
 
+## 0.3.0
+
+### Minor Changes
+
+- 82a5c82: Remove organization creation, deletion, ownership transfer and membership management from OwnSand and SandRun. Use Delino Console to manage teams and invitations. Remove manual OwnSand link setup from SandRun scripts. SandRun uses the same organization without an OwnSand API key. The hosted APIs return `unimplemented` for retired RPCs.
+
+### Patch Changes
+
+- 832bdf5: Regenerate clients for the production v1 APIs. Use SandRun dev sessions and remove references to SandCrew's signed exit code and unused network eligibility value and the Accounts top-up payment URL. Use `ReplaceDeviceLimits`, the exact 64-bit vCPU counts and paged state reports in OwnSand. An empty `AgentEnvelope` can still open the channel, but it cannot interrupt a paged report. Remove checks for the optional TTL capability.
+- Updated dependencies [5046ae2]
+- Updated dependencies [832bdf5]
+  - @delino/ownsand-protos@0.5.0
+
 ## 0.2.0
 
 ### Minor Changes

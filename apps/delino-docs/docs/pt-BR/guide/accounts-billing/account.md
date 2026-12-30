@@ -66,7 +66,7 @@ Antes de excluir sua conta, faça o seguinte:
 
 - Transfira ou exclua cada conta de faturamento da qual você é o proprietário. Consulte [Membros e funções](/pt-BR/guide/accounts-billing/members#transfer).
 - Transfira ou exclua cada organização de equipe da qual você é o proprietário no [Delino Console](https://console.delino.io), em **Configurações** → **Membros**.
-- Se o SandRun, o SandFlow e o Gateway Cloud estiverem vinculados à sua organização pessoal, desvincule-os. Na conta de faturamento, abra **Organizações**, insira o slug da sua organização pessoal e selecione **Desvincular serviços**. Se você não puder gerenciar essa conta de faturamento, peça ao proprietário ou a um administrador que faça isso.
+- Se o OwnSand, o SandRun, o SandFlow e o Gateway Cloud estiverem vinculados à sua organização pessoal, desvincule-os. Na conta de faturamento, abra **Organizações**, insira o slug da sua organização pessoal e selecione **Desvincular serviços**. Se você não puder gerenciar essa conta de faturamento, peça ao proprietário ou a um administrador que faça isso.
 
 Depois, em **Zona de perigo**, selecione **Excluir conta**, digite `DELETE` e confirme.
 

@@ -18,7 +18,7 @@ The owner has admin access to every product. Everyone else, including organizati
 | Create and revoke organization API keys                     | Yes   | Yes   | No     | No      |
 | Create and revoke your own personal API keys                | Yes   | Yes   | Yes    | No      |
 | See the balance and usage                                   | Yes   | Yes   | No     | No      |
-| Link and unlink a billing account                           | Yes   | No    | No     | No      |
+| Link a billing account                                      | Yes   | No    | No     | No      |
 | Transfer ownership, delete the organization                 | Yes   | No    | No     | No      |
 
 Sandboxes, snapshots and templates belong to the organization, not to the person who created them. Everyone with access to OwnSand, and every API key, can use and delete them. The exception is the sandboxes that [SandRun](/guide/sandrun) creates for its runners and dev sessions, which only SandRun can reach. If people must not see each other's sandboxes, use separate organizations.
@@ -75,7 +75,7 @@ You cannot restore a revoked key.
 
 Under **Settings** → **Members**, the owner can transfer the team to another member. The former owner becomes an organization admin. Check product access after the transfer.
 
-**Warning:** Transferring ownership unlinks the billing account. The organization is blocked until the new owner links a billing account. Removing another billing link less than 30 days after the last removal suspends the organization immediately. Otherwise, an organization in good standing has 72 hours before suspension. When OwnSand suspends the organization, it pauses running sandboxes and rejects commands and file transfers.
+**Warning:** Unlink the billing account before you transfer or delete a team. The organization is blocked until the new owner links a billing account. Removing another billing link less than 30 days after the last removal suspends the organization immediately. Otherwise, an organization in good standing has 72 hours before suspension. When OwnSand suspends the organization, it pauses running sandboxes and rejects commands and file transfers.
 
 ### Delete the organization
 

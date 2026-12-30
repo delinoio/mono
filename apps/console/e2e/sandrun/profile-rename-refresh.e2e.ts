@@ -21,7 +21,7 @@ describe("runner profile rename followed by a failed list refresh", () => {
     await screen
       .getByRole("listitem")
       .filter({ hasText: "linux-build ·" })
-      .getByRole("button", "Edit")
+      .getByRole("button", "Edit linux-build")
       .tap();
     const dialog = screen.getByRole("dialog", "Edit linux-build");
     await dialog.getByLabel("Name").fill("linux-renamed");
@@ -41,7 +41,7 @@ describe("runner profile rename followed by a failed list refresh", () => {
     ).toBeHidden();
     await app.screenshot("profile-rename-card-after-failed-refresh");
 
-    await card.getByRole("button", "Edit").tap();
+    await card.getByRole("button", "Edit linux-renamed").tap();
     const reopened = screen.getByRole("dialog", "Edit linux-renamed");
     await expect(reopened.getByLabel("Name")).toHaveValue("linux-renamed");
     await app.screenshot("profile-rename-edit-after-failed-refresh");

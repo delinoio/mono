@@ -114,9 +114,10 @@ describe("transient token refresh failure through the app transport", () => {
     expect(
       await screen.findByRole("link", { name: /Acme Robotics/ }),
     ).toBeTruthy();
-    // The read retried twice, which the policy allows, and sent one request.
-    expect(attempts).toBe(3);
-    expect(apiRequests).toEqual(["Bearer token"]);
+    // Preferences and billing reads overlap token refresh; the billing read
+    // still succeeds after its two permitted retry attempts.
+    expect(attempts).toBe(4);
+    expect(apiRequests).toEqual(["Bearer token", "Bearer token"]);
     expect(screen.queryByText(SESSION_ENDED)).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Sign in with Delino" }),
@@ -137,8 +138,8 @@ describe("transient token refresh failure through the app transport", () => {
       },
     });
     expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
-    // One try and the two retries that the read policy allows.
-    expect(attempts).toBe(3);
+    // Preferences and billing reads overlap token refresh while each retrying.
+    expect(attempts).toBe(6);
     expect(apiRequests).toEqual([]);
     expect(screen.queryByText(SESSION_ENDED)).toBeNull();
     expect(
@@ -336,6 +337,7 @@ describe("the real Logto SDK with an unreachable token endpoint", () => {
           { timeout: SDK_WAIT_MS },
         ),
       ).toBeTruthy();
+      await settle();
       expect(apiRequests).toEqual(["Bearer fresh"]);
     },
     2 * SDK_WAIT_MS + 5_000,
@@ -406,8 +408,9 @@ describe("the real Logto SDK with an unreachable token endpoint", () => {
         await queryClient.refetchQueries({ type: "active" });
       });
       await settle();
-      // One try and the two retries that the read policy allows.
-      expect(refreshes).toBe(3);
+      // Preferences and billing refetch together. The read under test retries
+      // while the other active query shares the token endpoint.
+      expect(refreshes).toBe(5);
       expect(apiRequests).toHaveLength(requestsBefore);
       expect(screen.getByRole("link", { name: /Acme Robotics/ })).toBeTruthy();
       const notice = document.querySelector(".notice-error") as HTMLElement;

@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useSignInOnEntry } from "delino-auth";
+import { useQuery } from "@connectrpc/connect-query";
 import type { Transport } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
+import {
+  AccountAppearance,
+  AccountService,
+} from "@delino/accounts-protos/v1/account_pb";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ToastRegion } from "delino-ui/toast";
 import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { createApiTransport, createQueryClient } from "./api.ts";
@@ -27,9 +34,10 @@ import {
   SignInUnavailableNotice,
 } from "./components/ui.tsx";
 import type { AccountsConfig } from "./config.ts";
-import { useI18n } from "./i18n.ts";
+import { useCurrentI18n, useI18n } from "./i18n.ts";
 import { pendingInvitation } from "./invitation.ts";
 import { type Checkout, CheckoutProvider } from "./checkout.tsx";
+import { applyAppearance } from "./theme.ts";
 import {
   type LogtoAccountClient,
   LogtoAccountProvider,
@@ -42,6 +50,7 @@ import { HomePage } from "./pages/home.tsx";
 import { InvitationPage } from "./pages/invitation.tsx";
 import {
   Link,
+  AccountSection,
   isInvitationFlowRoute,
   parseRoute,
   type Route,
@@ -192,7 +201,11 @@ function Routes({ config }: { config: AccountsConfig }) {
   }
   switch (route.id) {
     case RouteId.Home:
-      return <HomePage configured={configured} />;
+      return auth.isAuthenticated ? (
+        <AuthenticatedRoutes route={route} configured={configured} />
+      ) : (
+        <HomePage configured={configured} />
+      );
     case RouteId.BillingInvitation:
       return <InvitationPage configured={configured} />;
     case RouteId.NotFound:
@@ -210,7 +223,83 @@ function Routes({ config }: { config: AccountsConfig }) {
   if (!auth.isAuthenticated) {
     return <SignIn configured={configured} />;
   }
+  return <AuthenticatedRoutes route={route} configured={configured} />;
+}
+
+function AuthenticatedRoutes({
+  route,
+  configured,
+}: {
+  route: Route;
+  configured: boolean;
+}) {
+  const preferencesPage =
+    route.id === RouteId.Account &&
+    route.section === AccountSection.Preferences;
+  return (
+    <>
+      <SavedAccountPreferencesSync preferencesPage={preferencesPage} />
+      {renderAuthenticatedRoute(route, configured)}
+    </>
+  );
+}
+
+function SavedAccountPreferencesSync({
+  preferencesPage,
+}: {
+  preferencesPage: boolean;
+}) {
+  const query = useQuery(AccountService.method.getPreferences, {});
+  const i18n = useI18n();
+  const currentI18n = useCurrentI18n(i18n);
+  const lastSyncedRef = useRef<string | undefined>(undefined);
+  const initialSnapshotHandledRef = useRef(false);
+  const selectedWhileInitialReadRef = useRef(false);
+  useLayoutEffect(() => {
+    if (i18n.pendingLanguage !== null) {
+      selectedWhileInitialReadRef.current = true;
+    }
+  }, [i18n.pendingLanguage]);
+  useEffect(() => {
+    const saved = query.data?.preferences;
+    if (!saved) return;
+    const syncKey = `${saved.language ?? ""}|${saved.appearance}|${saved.updateTime?.seconds ?? ""}:${saved.updateTime?.nanos ?? ""}`;
+    const initialSnapshot = !initialSnapshotHandledRef.current;
+    initialSnapshotHandledRef.current = true;
+    if (preferencesPage) {
+      // PreferencesSection owns synchronization while its draft and preview
+      // are active. Remember each snapshot there so leaving the page does not
+      // apply the same saved language over a later top-bar selection.
+      lastSyncedRef.current = syncKey;
+      return;
+    }
+    if (lastSyncedRef.current === syncKey) return;
+    lastSyncedRef.current = syncKey;
+
+    if (
+      saved.appearance !== undefined &&
+      saved.appearance !== AccountAppearance.UNSPECIFIED
+    ) {
+      applyAppearance(saved.appearance);
+    }
+    if (
+      saved.language &&
+      !(initialSnapshot && selectedWhileInitialReadRef.current) &&
+      saved.language !== currentI18n.current.lang &&
+      currentI18n.current.locales.some((item) => item.lang === saved.language)
+    ) {
+      void currentI18n.current.setLanguage(saved.language).catch(() => {
+        // Keep the active catalog if the saved language chunk cannot be loaded.
+      });
+    }
+  }, [currentI18n, preferencesPage, query.data]);
+  return null;
+}
+
+function renderAuthenticatedRoute(route: Route, configured: boolean) {
   switch (route.id) {
+    case RouteId.Home:
+      return <HomePage configured={configured} />;
     case RouteId.Account:
       return <AccountPage section={route.section} />;
     case RouteId.Billing:

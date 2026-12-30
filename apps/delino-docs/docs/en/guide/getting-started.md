@@ -51,7 +51,7 @@ An organization has one member list across products. OwnSand manages devices and
 An OwnSand organization needs a billing account from the start. Without one, OwnSand rejects new devices, sandboxes and snapshots. To prepare it:
 
 1. In [Delino Accounts](https://accounts.delino.io), create a billing account and start the subscription.
-2. In the OwnSand console, open **Settings**, then **Billing & Usage**, and select **Link a billing account**.
+2. In Delino Accounts, open **Organizations** in the billing account. Enter the organization slug and select **Link services**.
 
 See [Accounts and billing](/guide/accounts-billing#set-up-billing) for the full procedure.
 

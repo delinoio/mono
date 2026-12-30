@@ -58,7 +58,7 @@ type StatusOptions struct {
 	// Ownership samples the lease epoch and held state together. A nil
 	// function means the instance always holds the same lease period.
 	Ownership func() (epoch uint64, held bool)
-	// WhileHeld captures the lease period for a presence scan.
+	// WhileHeld captures the lease period for background link checks.
 	WhileHeld func(func(*lease.Period)) bool
 	// Client is the Delino Accounts UsageService client. Without it, the
 	// poll and the pending unlinks stay idle, and the RPCs that need
@@ -293,11 +293,30 @@ func pageCursor(after int64, statuses []*accountsv1.OrganizationBillingStatus) i
 	return highest
 }
 
+// statusPage validates the cursor before either reader uses the page.
+func (s *Statuses) statusPage(ctx context.Context, after int64) (*accountsv1.ListBillingStatusChangesResponse, error) {
+	resp, err := s.client.ListBillingStatusChanges(ctx, connect.NewRequest(&accountsv1.ListBillingStatusChangesRequest{
+		Service: ServiceID, AfterSequence: after, PageSize: StatusPageSize,
+	}))
+	if err != nil {
+		return nil, err
+	}
+	if len(resp.Msg.GetStatuses()) > 0 && resp.Msg.GetNextSequence() <= after {
+		return nil, connect.NewError(connect.CodeDataLoss, fmt.Errorf("billing status page returned next sequence %d after %d", resp.Msg.GetNextSequence(), after))
+	}
+	// A cursor beyond the page would skip statuses for good.
+	if want := pageCursor(after, resp.Msg.GetStatuses()); resp.Msg.GetNextSequence() != want {
+		return nil, connect.NewError(connect.CodeDataLoss, fmt.Errorf("billing status page returned next sequence %d, want %d after %d",
+			resp.Msg.GetNextSequence(), want, after))
+	}
+	return resp.Msg, nil
+}
+
 // Poll reads the statuses after the stored cursor and checkpoints the
 // results it handles. A status for a first link that can still finalize
 // ends the pass.
-// Only a complete pass refreshes the sync time of every linked organization.
-// The feed omits closed links, which the presence scan checks separately.
+// A complete pass refreshes legacy links. The feed omits closed links,
+// so directory organizations need an explicit confirmation.
 func (s *Statuses) Poll(ctx context.Context) error {
 	if s.client == nil {
 		return ErrReportingDisabled
@@ -312,22 +331,7 @@ func (s *Statuses) Poll(ctx context.Context) error {
 	}
 	handled := 0
 	for {
-		resp, err := s.client.ListBillingStatusChanges(ctx, connect.NewRequest(&accountsv1.ListBillingStatusChangesRequest{
-			Service: ServiceID, AfterSequence: after, PageSize: StatusPageSize,
-		}))
-		if err == nil && len(resp.Msg.GetStatuses()) > 0 && resp.Msg.GetNextSequence() <= after {
-			err = connect.NewError(connect.CodeDataLoss, fmt.Errorf("billing status page returned next sequence %d after %d", resp.Msg.GetNextSequence(), after))
-		}
-		if err == nil {
-			// The contract sets next_sequence to the highest returned sequence,
-			// or to after_sequence on an empty page. A cursor beyond the page
-			// would skip statuses for good, so the page is rejected before any
-			// status is applied or the cursor and poll time move.
-			if want := pageCursor(after, resp.Msg.GetStatuses()); resp.Msg.GetNextSequence() != want {
-				err = connect.NewError(connect.CodeDataLoss, fmt.Errorf("billing status page returned next sequence %d, want %d after %d",
-					resp.Msg.GetNextSequence(), want, after))
-			}
-		}
+		page, err := s.statusPage(ctx, after)
 		if err != nil {
 			if ctx.Err() != nil {
 				return err
@@ -339,7 +343,7 @@ func (s *Statuses) Poll(ctx context.Context) error {
 		}
 		var deferredStatus *accountsv1.OrganizationBillingStatus
 		next := after
-		for _, r := range resp.Msg.GetStatuses() {
+		for _, r := range page.GetStatuses() {
 			deferred, err := s.applyRemote(ctx, r, SourcePoll)
 			if err != nil {
 				s.logger.WarnContext(ctx, "billing_status_apply_failed", slog.String("organization_id", r.GetOrganizationId()),
@@ -354,7 +358,7 @@ func (s *Statuses) Poll(ctx context.Context) error {
 			handled++
 		}
 		if deferredStatus == nil {
-			next = resp.Msg.GetNextSequence()
+			next = page.GetNextSequence()
 		}
 		if next > after {
 			if _, err := s.db.Pool.Exec(ctx, "UPDATE billing_status_cursor SET after_sequence = $1 WHERE singleton AND after_sequence < $1", next); err != nil {
@@ -368,12 +372,13 @@ func (s *Statuses) Poll(ctx context.Context) error {
 				slog.Int64("sequence", deferredStatus.GetSequence()), slog.Int64("after_sequence", after))
 			return nil
 		}
-		if len(resp.Msg.GetStatuses()) < StatusPageSize {
+		if len(page.GetStatuses()) < StatusPageSize {
 			break
 		}
 	}
 	if _, err := s.db.Pool.Exec(ctx, `UPDATE organization_billing SET status_sync_time = $1
-		WHERE billing_account_id IS NOT NULL AND (status_sync_time IS NULL OR status_sync_time < $1)`, start); err != nil {
+		WHERE billing_account_id IS NOT NULL AND (status_sync_time IS NULL OR status_sync_time < $1)
+		AND NOT EXISTS (SELECT 1 FROM directory_organizations d WHERE d.organization_id=organization_billing.organization_id)`, start); err != nil {
 		return err
 	}
 	if _, err := s.db.Pool.Exec(ctx, `UPDATE billing_status_cursor SET poll_time = $1
@@ -715,6 +720,7 @@ func (s *Statuses) Run(ctx context.Context) {
 	if s.client != nil {
 		if !s.manualPoll {
 			workers.Go(func() { s.runPolls(ctx) })
+			workers.Go(func() { s.runDirectoryApprovals(ctx) })
 		}
 		if !s.manualPresence {
 			workers.Go(func() { s.runLinkPresence(ctx) })

@@ -951,6 +951,7 @@ export function createFakeApi({
       },
       async getPreferences(req) {
         record("GetPreferences", req);
+        await api.gates.get("GetPreferences");
         return { preferences: api.accountPreferences };
       },
       async updatePreferences(req) {
