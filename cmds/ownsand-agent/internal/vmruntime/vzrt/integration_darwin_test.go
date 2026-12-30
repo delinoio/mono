@@ -104,7 +104,7 @@ func (e *env) requireCanceledRestore(t *testing.T, snapshotID string, guestOS ow
 		t.Fatal("snapshot content missing")
 	}
 	if !snapshot.GetHasMemoryState() {
-		t.Skip("snapshot has no memory state")
+		t.Fatal("snapshot record is missing the expected memory state")
 	}
 	var fallback atomic.Bool
 	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{
@@ -449,14 +449,21 @@ func TestVirtualizationIntegration(t *testing.T) {
 	if fi, err := os.Stat(consoleLog); err != nil || fi.Size() != vmruntime.ConsoleLogLimit {
 		t.Fatalf("console.log %v %v, want exactly %d bytes", fi, err, vmruntime.ConsoleLogLimit)
 	}
+	memoryUnavailable := snapshotMemoryUnavailable(t)
 	snapID, _ := uuidv7.NewString()
 	snap, err := m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: sb.GetSandboxId()})
 	if err != nil {
 		t.Fatalf("snapshot %v %v", snap, err)
 	}
+	eligiblePath, err := snapshotRestorePath(snap, memoryUnavailable)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Logf("snapshot has memory state: %v", snap.GetHasMemoryState())
-	if snap.GetHasMemoryState() {
+	if memoryUnavailable == "" {
 		e.requireCanceledSnapshot(sb.GetSandboxId(), "vm.state", "disk.img")
+	} else {
+		t.Logf("skipping memory capture cancellation and corrupt-state fallback: %s", memoryUnavailable)
 	}
 	e.requireCanceledSnapshot(sb.GetSandboxId(), "disk.img", "")
 	if out, ex := e.exec(sb.GetSandboxId(), "/bin/cat", "/root/marker"); out != "state\n" || !execSucceeded(ex) {
@@ -465,8 +472,8 @@ func TestVirtualizationIntegration(t *testing.T) {
 	start = time.Now()
 	restored := e.create(snapID, 512, ownsandv1.NetworkMode_NETWORK_MODE_NONE, true)
 	t.Logf("restore from snapshot took %v (%v)", time.Since(start), restored.GetRestorePath())
-	if snap.GetHasMemoryState() && restored.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE {
-		t.Fatalf("restore path %v", restored.GetRestorePath())
+	if got := restored.GetRestorePath(); got != eligiblePath {
+		t.Fatalf("matching-resource restore path %v, want %v", got, eligiblePath)
 	}
 	out, ex = e.exec(restored.GetSandboxId(), "/bin/cat", "/root/marker")
 	if err := checkMacOSMarker("after matching-resource restore", out, ex); err != nil {
@@ -485,13 +492,8 @@ func TestVirtualizationIntegration(t *testing.T) {
 	}
 	ids := []string{sb.GetSandboxId(), cold.GetSandboxId()}
 
-	t.Run("cancel-during-restored-readiness", func(t *testing.T) {
-		e.requireCanceledRestore(t, snapID, ownsandv1.GuestOs_GUEST_OS_LINUX)
-	})
-	t.Run("restored-clock", func(t *testing.T) {
-		e.checkRestoreClock(t, snapID, ownsandv1.GuestOs_GUEST_OS_LINUX)
-	})
-	if snap.GetHasMemoryState() {
+	e.checkSnapshotMemoryRestore(snapID, ownsandv1.GuestOs_GUEST_OS_LINUX, memoryUnavailable)
+	if memoryUnavailable == "" {
 		e.invalidateMemoryState(snapID)
 		fallback := e.create(snapID, 512, ownsandv1.NetworkMode_NETWORK_MODE_NONE, true)
 		if fallback.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT {

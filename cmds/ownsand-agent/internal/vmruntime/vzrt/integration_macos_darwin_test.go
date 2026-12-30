@@ -263,18 +263,25 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
+	memoryUnavailable := snapshotMemoryUnavailable(t)
 	snapID, _ := uuidv7.NewString()
 	start := time.Now()
 	snap, err := m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: sb.GetSandboxId()})
 	if err != nil {
 		t.Fatalf("snapshot %v %v", snap, err)
 	}
+	eligiblePath, err := snapshotRestorePath(snap, memoryUnavailable)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Logf("snapshot took %v, memory state %v", time.Since(start), snap.GetHasMemoryState())
 	if len(snap.GetMacosHardwareModel()) == 0 {
 		t.Fatal("macOS snapshot has no hardware model")
 	}
-	if snap.GetHasMemoryState() {
+	if memoryUnavailable == "" {
 		e.requireCanceledSnapshot(sb.GetSandboxId(), "vm.state", images.MacOSDisk)
+	} else {
+		t.Logf("skipping memory capture cancellation and corrupt-state fallback: %s", memoryUnavailable)
 	}
 	e.requireCanceledSnapshot(sb.GetSandboxId(), images.MacOSDisk, images.MacOSAuxStorage)
 	if out, ex := e.exec(sb.GetSandboxId(), "/bin/cat", "/var/root/marker"); out != "state\n" || !execSucceeded(ex) {
@@ -298,19 +305,10 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 	for _, id := range []string{sb.GetSandboxId(), cold.GetSandboxId()} {
 		deleteSandbox(id)
 	}
-	t.Run("cancel-during-restored-readiness", func(t *testing.T) {
-		e.requireCanceledRestore(t, snapID, ownsandv1.GuestOs_GUEST_OS_MACOS)
-	})
-	t.Run("restored-clock", func(t *testing.T) {
-		e.checkRestoreClock(t, snapID, ownsandv1.GuestOs_GUEST_OS_MACOS)
-	})
+	e.checkSnapshotMemoryRestore(snapID, ownsandv1.GuestOs_GUEST_OS_MACOS, memoryUnavailable)
 	// With the source gone, the memory state restores with the snapshot's
 	// identifier.
 	coldPath := ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT
-	eligiblePath := coldPath
-	if snap.GetHasMemoryState() {
-		eligiblePath = ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE
-	}
 	checkRestore := func(memoryRestore bool, want ownsandv1.SandboxRestorePath) {
 		t.Helper()
 		restored := e.mustCreateMacOS(snapID, ownsandv1.NetworkMode_NETWORK_MODE_NONE, memoryRestore)
@@ -395,7 +393,7 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 	}
 	t.Log("invalid snapshot VM configuration rejected by Virtualization.framework")
 
-	if snap.GetHasMemoryState() {
+	if memoryUnavailable == "" {
 		t.Log("restore after invalidating memory state")
 		e.invalidateMemoryState(snapID)
 		checkRestore(true, coldPath)
