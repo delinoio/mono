@@ -7,7 +7,7 @@ Una ejecución es un turno de un agente: una instrucción, los eventos del agent
 Una ejecución necesita un agente, una instrucción y un directorio de trabajo. En React, use [`useRun`](/es/guide/byoa/react-hooks#use-run). En una terminal, use [`byoa run`](/es/guide/byoa/command-line#run-a-prompt).
 
 - El agente debe estar instalado, tener una versión lo suficientemente reciente y tener la sesión iniciada.
-- En una aplicación, el directorio de trabajo debe ser una ruta absoluta dentro de un directorio que permita la [política](/es/guide/byoa/tauri#set-the-policy). `byoa` resuelve los enlaces simbólicos antes de comparar las rutas. Un enlace en un directorio permitido no otorga permiso para acceder a su destino.
+- En una aplicación, el directorio de trabajo debe ser una ruta absoluta dentro de un directorio que permita la [política](/es/guide/byoa/tauri#set-the-policy). `byoa` resuelve los enlaces simbólicos antes de comparar las rutas. Un enlace en un directorio permitido no otorga permiso para acceder a su destino. En Windows, las versiones de `byoa` posteriores a la 0.2.6 también resuelven las uniones (junctions).
 - La instrucción no puede estar vacía.
 - El modelo es opcional. Si no se especifica, el agente usa su modelo predeterminado. Los nombres de los modelos los proporciona el agente. Si el nombre es desconocido, la ejecución falla con `INVALID_REQUEST`.
 
@@ -22,11 +22,11 @@ Una ejecución tiene uno de estos dos modos:
 
 Una solicitud de permiso consta de estas partes:
 
-| Parte                 | Significado                                                               |
-| --------------------- | ------------------------------------------------------------------------- |
-| Llamada a herramienta | El tipo de acción, su título, el comando, las rutas y los cambios.        |
-| Motivo                | El motivo que indica el agente. Puede estar vacío.                        |
-| Opciones              | Las respuestas posibles. Cada opción tiene un ID, una etiqueta y un tipo. |
+| Parte                 | Significado                                                                                                                       |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Llamada a herramienta | El tipo de acción, su título, el comando, las rutas y los cambios. En un comando, también puede incluir el directorio de trabajo. |
+| Motivo                | El motivo que indica el agente. Puede estar vacío.                                                                                |
+| Opciones              | Las respuestas posibles. Cada opción tiene un ID, una etiqueta y un tipo.                                                         |
 
 El agente decide qué opciones ofrece cada solicitud. Los tipos son:
 

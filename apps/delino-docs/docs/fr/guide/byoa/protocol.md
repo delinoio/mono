@@ -2,7 +2,7 @@
 
 `byoa serve --stdio` communique avec une application via l’entrée et la sortie standard. Utilisez directement le protocole si vous n’utilisez pas Tauri, par exemple dans Electron, dans une extension d’éditeur ou dans un programme écrit dans un autre langage.
 
-La version du protocole est `1.1`. Le nom du paquet des messages est `delino.byoa.v1`. Les [définitions des messages](https://github.com/delinoio/mono/tree/byoa%400.2.6/protos/delino/byoa/v1) sont des fichiers Protocol Buffers.
+La version du protocole est `1.1`. `byoa` 0.2.6 et les versions antérieures utilisent `1.0`. Le nom du paquet des messages est `delino.byoa.v1`. Les [définitions des messages](https://github.com/delinoio/mono/tree/byoa%400.2.6/protos/delino/byoa/v1) sont des fichiers Protocol Buffers.
 
 ## Démarrer le serveur
 
@@ -101,6 +101,8 @@ Chaque `runEvent` contient un numéro `sequence`, qui commence à 1 et progresse
 | `permissionResolved` | La demande est close. `optionId` est omis si elle a été close sans réponse.                              |
 
 Un événement `toolCall` contient `toolCallId`, `title`, `kind`, `status`, `command`, `paths`, `diffs` (`path` et `unifiedDiff`), `output` et `truncated`.
+
+Depuis le protocole `1.1`, un `toolCall` de type `TOOL_KIND_EXECUTE` peut aussi contenir `workingDirectory` et `workingDirectoryOutsideRun`. Les pilotes de Grok Build, d’Antigravity CLI et d’OpenCode les renseignent lorsque l’agent signale un emplacement. `workingDirectoryOutsideRun` vaut `true` lorsque le répertoire est situé hors du répertoire d’exécution ou que `byoa` ne peut pas le résoudre.
 
 - `kind` : `TOOL_KIND_READ`, `TOOL_KIND_EDIT`, `TOOL_KIND_SEARCH`, `TOOL_KIND_EXECUTE`, `TOOL_KIND_FETCH` ou `TOOL_KIND_OTHER`
 - `status` : `TOOL_CALL_STATUS_PENDING`, `TOOL_CALL_STATUS_IN_PROGRESS`, `TOOL_CALL_STATUS_COMPLETED` ou `TOOL_CALL_STATUS_FAILED`
