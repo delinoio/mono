@@ -1256,6 +1256,31 @@ test("keeps a rename made elsewhere until the owner edits the name", async () =>
   await waitFor(() => expect(field.value).toBe("Studio Guild"));
 });
 
+test("shows the rename success toast in the language active when it completes", async () => {
+  let completeRename!: () => void;
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    renameOrganization: () =>
+      new Promise((resolve) => {
+        completeRename = () => resolve({});
+      }),
+  });
+
+  const field = (await screen.findByLabelText(
+    messages.name,
+  )) as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "Studio Labs" } });
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() => expect(completeRename).toBeTypeOf("function"));
+
+  fireEvent.click(screen.getByRole("combobox", { name: messages.language }));
+  fireEvent.click(await screen.findByRole("option", { name: "한국어" }));
+  await screen.findByRole("heading", { name: ko.organizationProfile });
+
+  await act(async () => completeRename());
+  expect(await screen.findByText(ko.organizationRenamed)).toBeTruthy();
+});
+
 test.each(["   ", ""])(
   "explains the blank organization name %j without sending it",
   async (blank) => {
