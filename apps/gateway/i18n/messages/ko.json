@@ -520,6 +520,7 @@
   "aliasForm.replacesExistingAlias": "{name} 별칭이 이미 있습니다. 설정하면 해당 별칭의 모든 라우트와 설정이 이 양식의 내용으로 바뀝니다. 확인하려면 별칭 바꾸기를 선택하거나 이름을 변경해 주세요.",
   "aliasForm.replaceAlias": "별칭 바꾸기",
   "aliasForm.fallback": "{number} · 폴백",
+  "aliasForm.weightedCandidate": "우선순위 단계 {tier}, 목록의 후보 {candidate}, 가중치 {weight}",
   "aliasForm.moveUp": "위로 이동",
   "aliasForm.moveDown": "아래로 이동",
   "aliasForm.remove": "제거",

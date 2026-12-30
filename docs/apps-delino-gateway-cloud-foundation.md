@@ -26,7 +26,7 @@ The console calls the [Gateway Cloud API](servers-gateway-api-contract.md) at it
 
 On **Provider keys**, update each row and the active credential count when `Block.Until` passes while the page is open. The overview uses the same active credential count.
 
-In the alias editor, each route group has an accessible name that identifies its position as the primary route or a numbered fallback.
+In the alias editor, each unweighted route group is named as the primary route or a numbered fallback. Each weighted group is named by its priority tier, listed candidate position and effective weight.
 
 In the hosted **Provider presets** catalog, local loopback defaults are unavailable. Their endpoint must be replaced with a supported public HTTPS endpoint before registration.
 

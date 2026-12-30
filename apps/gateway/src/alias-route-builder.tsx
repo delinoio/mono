@@ -132,7 +132,10 @@ function wholeNumber(value: string): number | null | undefined {
  */
 function attemptRanks(drafts: RouteDraft[]): {
   ranks: Map<number, number>;
-  weights: Map<number, number>;
+  weightedCandidates: Map<
+    number,
+    { tier: number; candidate: number; weight: number }
+  >;
 } {
   const ranked = drafts.map((draft) => ({
     id: draft.id,
@@ -145,14 +148,31 @@ function attemptRanks(drafts: RouteDraft[]): {
     Weight: draft.Target === RouteTarget.Provider ? draft.hidden.Weight : 0,
   }));
   const ordered = attemptOrder(ranked);
+  const weightedCandidates = new Map<
+    number,
+    { tier: number; candidate: number; weight: number }
+  >();
+  const candidateCounts = new Map<string, number>();
+  let tier = 0;
+  let previousTier = "";
+  for (const item of ordered) {
+    const tierKey = JSON.stringify([
+      Number(item.Priority ?? 0),
+      Number(item.KeyPriority ?? 0),
+    ]);
+    if (tierKey !== previousTier) {
+      tier += 1;
+      previousTier = tierKey;
+    }
+    const weight = candidateWeight(item, ranked);
+    if (weight === null) continue;
+    const candidate = (candidateCounts.get(tierKey) ?? 0) + 1;
+    candidateCounts.set(tierKey, candidate);
+    weightedCandidates.set(item.id, { tier, candidate, weight });
+  }
   return {
     ranks: new Map(ordered.map((item, rank) => [item.id, rank])),
-    weights: new Map(
-      ranked.flatMap((item) => {
-        const weight = candidateWeight(item, ranked);
-        return weight === null ? [] : [[item.id, weight]];
-      }),
-    ),
+    weightedCandidates,
   };
 }
 
@@ -213,7 +233,7 @@ export function AliasRouteBuilder({
         validatedRoute.Target !== RouteTarget.Provider) ||
       (invalidField === "Pool" && validatedRoute.Target !== RouteTarget.Pool));
 
-  const { ranks, weights } = attemptRanks(routes);
+  const { ranks, weightedCandidates } = attemptRanks(routes);
 
   const confirmsReplacement = warnedName !== "" && warnedName === name.trim();
 
@@ -372,28 +392,32 @@ export function AliasRouteBuilder({
       <div className="route-builder-list">
         {routes.map((route, index) => {
           const rank = ranks.get(route.id) ?? index;
-          const weight = weights.get(route.id);
+          const weightedCandidate = weightedCandidates.get(route.id);
           return (
             <fieldset
               className="route-builder-card"
               key={route.id}
               aria-label={
-                rank === 0
-                  ? t("common.n1Primary")
-                  : t("aliasForm.fallback", { number: rank + 1 })
+                weightedCandidate
+                  ? t("aliasForm.weightedCandidate", weightedCandidate)
+                  : rank === 0
+                    ? t("common.n1Primary")
+                    : t("aliasForm.fallback", { number: rank + 1 })
               }
             >
               <div className="route-builder-head">
                 <div className="row">
                   <Badge
                     tone={
-                      weight === undefined && rank === 0
+                      weightedCandidate === undefined && rank === 0
                         ? BadgeTone.Accent
                         : BadgeTone.Neutral
                     }
                   >
-                    {weight !== undefined
-                      ? t("aliases.weight", { weight })
+                    {weightedCandidate !== undefined
+                      ? t("aliases.weight", {
+                          weight: weightedCandidate.weight,
+                        })
                       : rank === 0
                         ? t("common.n1Primary")
                         : t("aliasForm.fallback", { number: rank + 1 })}

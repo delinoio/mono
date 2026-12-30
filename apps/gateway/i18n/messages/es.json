@@ -520,6 +520,7 @@
   "aliasForm.replacesExistingAlias": "Ya existe un alias llamado {name}. Al vincularlo se sustituyen todas sus rutas y ajustes por este formulario. Seleccione «Sustituir alias» para confirmar o cambie el nombre.",
   "aliasForm.replaceAlias": "Sustituir alias",
   "aliasForm.fallback": "{number} · Respaldo",
+  "aliasForm.weightedCandidate": "Nivel de prioridad {tier}, candidato {candidate} en la lista, peso {weight}",
   "aliasForm.moveUp": "Subir",
   "aliasForm.moveDown": "Bajar",
   "aliasForm.remove": "Quitar",

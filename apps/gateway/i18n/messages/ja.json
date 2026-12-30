@@ -520,6 +520,7 @@
   "aliasForm.replacesExistingAlias": "{name}という名前のエイリアスは既に存在します。バインドすると、そのルートと設定がすべてこのフォームの内容に置き換わります。確認するには「エイリアスを置き換える」を選択するか、名前を変更してください。",
   "aliasForm.replaceAlias": "エイリアスを置き換える",
   "aliasForm.fallback": "{number} · フォールバック",
+  "aliasForm.weightedCandidate": "優先度ティア {tier}、一覧上の候補 {candidate}、重み {weight}",
   "aliasForm.moveUp": "上へ移動",
   "aliasForm.moveDown": "下へ移動",
   "aliasForm.remove": "削除",

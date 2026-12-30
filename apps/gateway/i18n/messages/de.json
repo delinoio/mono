@@ -520,6 +520,7 @@
   "aliasForm.replacesExistingAlias": "Ein Alias mit dem Namen {name} ist bereits vorhanden. Das Binden ersetzt alle seine Routen und Einstellungen durch dieses Formular. Wählen Sie „Alias ersetzen“ zur Bestätigung oder ändern Sie den Namen.",
   "aliasForm.replaceAlias": "Alias ersetzen",
   "aliasForm.fallback": "{number} · Fallback",
+  "aliasForm.weightedCandidate": "Prioritätsstufe {tier}, Kandidat {candidate} in Listenreihenfolge, Gewicht {weight}",
   "aliasForm.moveUp": "Nach oben",
   "aliasForm.moveDown": "Nach unten",
   "aliasForm.remove": "Entfernen",

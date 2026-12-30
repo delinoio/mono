@@ -159,13 +159,76 @@ test("the edit form labels the routes in the order the gateway tries them", asyn
   expect(dialog.getByRole("group", { name: "2 · Fallback" })).toBeTruthy();
 });
 
-test("the edit form labels every candidate in a weighted tier", async () => {
-  const { labels } = await editLabels([
-    route("a", { Weight: 0 }),
-    route("b", { Weight: 6 }),
-    route("c", { Priority: 1 }),
+test("the edit form names weighted candidates by tier and effective weight", async () => {
+  const { dialog, labels } = await editLabels([
+    route("primary"),
+    route("a", { Priority: 1, Weight: 0 }),
+    route("b", { Priority: 1, Weight: 6 }),
+    route("c", { Priority: 2, Weight: 1 }),
+    route("d", { Priority: 2, Weight: 6 }),
+    route("fallback", { Priority: 3 }),
   ]);
-  expect(labels()).toEqual(["1 weight", "6 weight", "3 · Fallback"]);
+  expect(labels()).toEqual([
+    "1 · Primary",
+    "1 weight",
+    "6 weight",
+    "1 weight",
+    "6 weight",
+    "6 · Fallback",
+  ]);
+  expect(
+    dialog.getByRole("group", {
+      name: "Priority tier 2, listed candidate 1, weight 1",
+    }),
+  ).toBeTruthy();
+  expect(
+    dialog.getByRole("group", {
+      name: "Priority tier 2, listed candidate 2, weight 6",
+    }),
+  ).toBeTruthy();
+  expect(dialog.getByRole("group", { name: "1 · Primary" })).toBeTruthy();
+  expect(
+    dialog.getByRole("group", {
+      name: "Priority tier 3, listed candidate 1, weight 1",
+    }),
+  ).toBeTruthy();
+  expect(
+    dialog.getByRole("group", {
+      name: "Priority tier 3, listed candidate 2, weight 6",
+    }),
+  ).toBeTruthy();
+  expect(dialog.getByRole("group", { name: "6 · Fallback" })).toBeTruthy();
+});
+
+test("moving a weighted candidate updates its unique group name", async () => {
+  const { dialog } = await editLabels([
+    route("primary"),
+    route("a", { Priority: 1, Weight: 1 }),
+    route("b", { Priority: 1, Weight: 6 }),
+  ]);
+  fireEvent.click(
+    within(
+      dialog.getByRole("group", {
+        name: "Priority tier 2, listed candidate 2, weight 6",
+      }),
+    ).getByRole("button", { name: "Move up" }),
+  );
+
+  expect(
+    dialog.getByRole("group", {
+      name: "Priority tier 2, listed candidate 1, weight 6",
+    }),
+  ).toBeTruthy();
+  expect(
+    dialog.getByRole("group", {
+      name: "Priority tier 2, listed candidate 2, weight 1",
+    }),
+  ).toBeTruthy();
+  expect(
+    dialog
+      .getAllByLabelText("Upstream model")
+      .map((model) => (model as HTMLInputElement).value),
+  ).toEqual(["primary", "b", "a"]);
 });
 
 test("the edit form shows Priority and Key priority and submits them", async () => {
