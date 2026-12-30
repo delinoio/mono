@@ -4,6 +4,7 @@ package vzrt_test
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -167,12 +168,85 @@ func TestCheckMacOSMarker(t *testing.T) {
 	}
 }
 
-func checkMacOSNoneInterfaces(out string, exited *ownsandv1.ExecExited, guestMAC string) error {
+var (
+	macOSInterfaceHeader = regexp.MustCompile(`^([[:alnum:]_]+):[ \t]+flags=[[:xdigit:]]+<[^>]*>([[:space:]]|$)`)
+	macOSEthernetName    = regexp.MustCompile(`^en[0-9]+$`)
+)
+
+func checkMacOSNoneInterfaces(out string, exited *ownsandv1.ExecExited) error {
 	if !execSucceeded(exited) {
 		return fmt.Errorf("NONE sandbox ifconfig -a failed: terminal event %q, output %q", exited, out)
 	}
-	if strings.Contains(out, guestMAC) {
-		return fmt.Errorf("NONE sandbox has a network device: %q", out)
+	var interfaceName string
+	var sawLoopback bool
+	for line := range strings.SplitSeq(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if line[0] == ' ' || line[0] == '\t' {
+			if interfaceName == "" {
+				return fmt.Errorf("NONE sandbox ifconfig -a has a detail before any interface header: %q (output %q)", line, out)
+			}
+			if fields[0] == "ether" {
+				return fmt.Errorf("NONE sandbox has Ethernet interface %s: %q", interfaceName, out)
+			}
+			continue
+		}
+		header := macOSInterfaceHeader.FindStringSubmatch(line)
+		if header == nil {
+			return fmt.Errorf("NONE sandbox ifconfig -a has an invalid interface header: %q (output %q)", line, out)
+		}
+		interfaceName = header[1]
+		// The enN name identifies an Ethernet device even when ifconfig omits ether.
+		if macOSEthernetName.MatchString(interfaceName) {
+			return fmt.Errorf("NONE sandbox has Ethernet interface %s: %q", interfaceName, out)
+		}
+		sawLoopback = sawLoopback || interfaceName == "lo0"
+	}
+	if !sawLoopback {
+		return fmt.Errorf("NONE sandbox ifconfig -a is missing the lo0 interface: %q", out)
 	}
 	return nil
+}
+
+func TestCheckMacOSNoneInterfaces(t *testing.T) {
+	const guestMAC = "02:6f:73:6e:64:01"
+	const loopback = "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n" +
+		"\tinet 127.0.0.1 netmask 0xff000000\n"
+	const ethernet = "en0: flags=8822<BROADCAST,SMART,SIMPLEX,MULTICAST> mtu 1500\n"
+	const tunnels = "gif0: flags=8010<POINTOPOINT,MULTICAST> mtu 1280\n" +
+		"stf0: flags=0<> mtu 1280\n" +
+		"utun0: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1500\n" +
+		"\tinet6 fe80::1%utun0 prefixlen 64 scopeid 0x4\n"
+	success := &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}}
+	failure := &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 1}}
+	for _, tc := range []struct {
+		name   string
+		out    string
+		exited *ownsandv1.ExecExited
+		wantOK bool
+	}{
+		{name: "loopback", out: loopback, exited: success, wantOK: true},
+		{name: "system tunnels", out: loopback + tunnels, exited: success, wantOK: true},
+		{name: "empty output", exited: success},
+		{name: "blank output", out: "\t \n", exited: success},
+		{name: "missing listing", out: "ifconfig: no output\n", exited: success},
+		{name: "missing loopback", out: tunnels, exited: success},
+		{name: "malformed interface header", out: loopback + "en0: flags=\n", exited: success},
+		{name: "detail before header", out: "\tinet 127.0.0.1 netmask 0xff000000\n" + loopback, exited: success},
+		{name: "configured MAC", out: loopback + ethernet + "\tether " + guestMAC + "\n", exited: success},
+		{name: "different MAC", out: loopback + ethernet + "\tether 02:00:00:00:00:02\n", exited: success},
+		{name: "Ethernet without address", out: loopback + ethernet + "\tstatus: inactive\n", exited: success},
+		{name: "Ethernet under another name", out: loopback + "bridge0: flags=8863<UP,BROADCAST,RUNNING> mtu 1500\n\tether 02:00:00:00:00:02\n", exited: success},
+		{name: "nonzero exit", out: loopback, exited: failure},
+		{name: "missing terminal event", out: loopback},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkMacOSNoneInterfaces(tc.out, tc.exited)
+			if (err == nil) != tc.wantOK {
+				t.Errorf("checkMacOSNoneInterfaces() error = %v, want success = %t", err, tc.wantOK)
+			}
+		})
+	}
 }

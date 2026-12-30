@@ -243,10 +243,9 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 		"s=$(diskutil info -plist / | plutil -extract APFSContainerSize raw -); [ \"$s\" -gt "+strconv.FormatInt(e.macOSSizing.originalDiskBytes, 10)+" ] && echo grown $s || echo small $s"); err != nil {
 		t.Fatalf("APFS container did not grow: %v", err)
 	}
-	// A NONE sandbox has no virtio network device, which would carry the
-	// macOS guest MAC address.
+	// A NONE sandbox has no virtio network device.
 	out, ex = e.exec(sb.GetSandboxId(), "/sbin/ifconfig", "-a")
-	if err := checkMacOSNoneInterfaces(out, ex, vzrt.MacOSGuestMAC.String()); err != nil {
+	if err := checkMacOSNoneInterfaces(out, ex); err != nil {
 		t.Fatal(err)
 	}
 	if err := checkPauseResumeLifecycle(
