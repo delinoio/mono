@@ -789,6 +789,25 @@ test("creates a SandRun runner profile from the Compute workspace", async () => 
   );
 });
 
+test("labels the action of a Compute audit event", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+    ListAuditEvents: () => ({
+      events: [
+        {
+          auditEventId: "audit-1",
+          action: "AUDIT_ACTION_MEMBER_JOINED",
+          actorUserId: "user-1",
+          targetId: "target-1",
+        },
+      ],
+    }),
+  });
+  renderApp(backend, "#/compute/org/audit");
+  expect(await screen.findByText("Member joined")).toBeTruthy();
+});
+
 test("passes expectedOwnsandLinkId when removing a standalone OwnSand link", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),
