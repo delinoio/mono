@@ -6,6 +6,25 @@ import { waitForCompactTopBar } from "./compact-top-bar.ts";
 const path = "/acme/settings/permissions";
 
 describe("Organization permissions", () => {
+  test("name each permission editor with its member and product", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    for (const width of [901, 760]) {
+      await browser.setViewport({ width, height: 844 });
+      await app.open(path);
+      if (width <= 900) await waitForCompactTopBar(browser);
+
+      await expect(
+        screen.getByRole("combobox", "mock-user-member, OwnSand"),
+      ).toHaveCount(1);
+      await expect(
+        screen.getByRole("combobox", "mock-user-member, Gateway Cloud"),
+      ).toHaveCount(1);
+    }
+  });
+
   test("keep horizontal overflow inside the permission matrix", async ({
     app,
     browser,

@@ -541,7 +541,7 @@ export function Settings({
                                 <Select
                                   label={
                                     <span className="visually-hidden">
-                                      {item.name}
+                                      {member.userId}, {item.name}
                                     </span>
                                   }
                                   value={String(currentRole)}
@@ -688,7 +688,7 @@ export function Settings({
                                 <Select
                                   label={
                                     <span className="visually-hidden">
-                                      {item.name}
+                                      {member.userId}, {item.name}
                                     </span>
                                   }
                                   value={String(currentRole)}
