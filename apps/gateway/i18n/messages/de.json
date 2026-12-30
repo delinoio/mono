@@ -440,6 +440,7 @@
   "models.filterByProvider": "Nach Anbieter filtern",
   "models.selected": "{count} ausgewählt",
   "models.compareSelected": "Auswahl vergleichen ({count})",
+  "models.compareLimit": "Wählen Sie bis zu 32 Modelle zum Vergleichen aus.",
   "models.clear": "Leeren",
   "models.modelsWithCount.one": "{count} Modell",
   "models.modelsWithCount.other": "{count} Modelle",

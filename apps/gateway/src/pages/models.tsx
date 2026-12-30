@@ -33,6 +33,8 @@ enum SyncStatusKind {
   SyncFailed = "models.lastSyncFailed",
 }
 
+const MODEL_COMPARISON_LIMIT = 32;
+
 type SyncStatus =
   | { kind: SyncStatusKind.Pending }
   | { kind: SyncStatusKind.LookupFailed; error: unknown }
@@ -141,7 +143,7 @@ export function ModelsPage({
   }
 
   async function runCompare() {
-    if (selected.length < 2) return;
+    if (selected.length < 2 || selected.length > MODEL_COMPARISON_LIMIT) return;
     const controller = new AbortController();
     compareAbort.current = controller;
     setComparing(true);
@@ -387,7 +389,11 @@ export function ModelsPage({
                         <button
                           type="button"
                           className="primary small"
-                          disabled={selected.length < 2 || comparing}
+                          disabled={
+                            selected.length < 2 ||
+                            selected.length > MODEL_COMPARISON_LIMIT ||
+                            comparing
+                          }
                           onClick={() => void runCompare()}
                         >
                           {comparing
@@ -411,6 +417,11 @@ export function ModelsPage({
                     )}
                   </div>
                 </div>
+                {selected.length > MODEL_COMPARISON_LIMIT ? (
+                  <p className="caption" role="status">
+                    {t("models.compareLimit")}
+                  </p>
+                ) : null}
 
                 <div
                   className="scroll"

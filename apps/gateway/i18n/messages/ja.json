@@ -440,6 +440,7 @@
   "models.filterByProvider": "プロバイダーで絞り込み",
   "models.selected": "{count}件を選択中",
   "models.compareSelected": "選択項目を比較 ({count})",
+  "models.compareLimit": "比較するモデルは32個まで選択してください。",
   "models.clear": "クリア",
   "models.modelsWithCount.one": "{count}モデル",
   "models.modelsWithCount.other": "{count}モデル",
