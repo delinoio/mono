@@ -76,6 +76,12 @@ test("a model edit sends only what the person changed", () => {
     },
   );
 });
+test("a model context limit cannot be set to zero", () => {
+  assert.throws(
+    () => form("model.set", { Provider: "p", ID: "m", "Context?": "0" }),
+    /Enter a whole number for Context limit\./,
+  );
+});
 test("a preset keeps its documented headers only for its own endpoint", () => {
   const initial = {
     BaseURL: "https://plan.example.org",
