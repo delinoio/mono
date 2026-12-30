@@ -199,6 +199,7 @@ export function BillingSection() {
     });
   }, [queryClient, organizationId, linked]);
   const previousAccount = useRef({ organizationId, billingAccountId });
+  const rolloverRefetchPending = useRef(false);
   const { isStale, isFetching, refetch } = usage;
   useEffect(() => {
     const previous = previousAccount.current;
@@ -219,7 +220,25 @@ export function BillingSection() {
   // The usage query has no other time trigger, so a view that stays open
   // across the UTC month boundary would keep the previous month. A failed
   // read keeps the previous response, which still names its own month.
-  useUtcMonthRollover(linked === true, () => void refetch());
+  useUtcMonthRollover(linked === true, () => {
+    if (isFetching) {
+      // A refetch during the first request joins it, so wait for its response
+      // before requesting the month that started at this boundary.
+      rolloverRefetchPending.current = true;
+      return;
+    }
+    void refetch();
+  });
+  useEffect(() => {
+    if (!rolloverRefetchPending.current) return;
+    if (linked !== true) {
+      rolloverRefetchPending.current = false;
+      return;
+    }
+    if (isFetching) return;
+    rolloverRefetchPending.current = false;
+    void refetch();
+  }, [linked, isFetching, refetch]);
   const usageAccountMismatch =
     Boolean(billingAccountId) &&
     usage.data !== undefined &&
