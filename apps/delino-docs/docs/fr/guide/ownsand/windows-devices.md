@@ -45,7 +45,7 @@ Effectuez toutes les étapes dans PowerShell en tant qu’administrateur.
    Rename-Item .\ownsand-agent-windows-amd64.exe ownsand-agent.exe
    ```
 
-5. Dans la console, ouvrez **Jetons d’inscription** et sélectionnez **Créer un jeton**. Lancez ensuite l’inscription de l’appareil, collez le jeton et appuyez sur Entrée :
+5. Exécutez cette commande et laissez le terminal ouvert. Ouvrez le lien sur votre téléphone ou votre ordinateur dans les 10 minutes. Connectez-vous, sélectionnez l’organisation, vérifiez le nom de l’appareil et saisissez le code affiché dans le terminal pour approuver l’inscription :
 
    ```powershell
    .\ownsand-agent.exe enroll

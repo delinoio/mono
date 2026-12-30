@@ -383,7 +383,7 @@ export function EnrollmentTokensPage() {
         label={t("enrollmentTokens.secret.label")}
         secret={token}
         hint={t("enrollmentTokens.secret.hint", {
-          command: ENROLL_COMMAND,
+          command: ENROLL_COMMAND + " --token-stdin",
         })}
         onClose={() => setToken(undefined)}
       />

@@ -75,14 +75,14 @@ Essa imagem pequena inclui um shell e os comandos básicos do BusyBox, mas não 
 
 ## 5. Registre o dispositivo {#enroll-the-device}
 
-1. No console, abra **Tokens de registro** e selecione **Criar token**. Escolha quando o token expira, selecione **Criar token** novamente e copie o token. O console o exibe apenas uma vez.
-2. No dispositivo, inicie o registro:
+1. Abra um terminal no dispositivo. Você pode usar SSH.
+2. Inicie o registro e mantenha o terminal aberto:
 
    ```sh
    sudo ownsand-agent enroll
    ```
 
-3. Cole o token e pressione Enter. O comando exibe `Enrolled device <device-id> in organization <organization-id>`.
+3. Abra o link no celular ou no computador em até 10 minutos. Entre na sua conta, selecione a organização e confira o nome do dispositivo. Insira o código exibido no terminal e aprove o dispositivo. Aprove apenas as solicitações que você iniciou. O comando exibe `Enrolled device <device-id> in organization <organization-id>`.
 4. Instale a imagem base e o serviço:
 
    ```sh

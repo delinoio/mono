@@ -28,7 +28,7 @@ Vous n’avez besoin ni de Firecracker ni d’un autre hyperviseur.
 
    La première commande affiche `ownsand-agent-darwin-arm64: OK`. Le fichier porte une signature Developer ID et a été notarié par Apple. Ne le signez pas à nouveau, car la signature contient l’autorisation de démarrer des machines virtuelles.
 
-4. Dans la console, ouvrez **Jetons d’inscription**, puis sélectionnez **Créer un jeton**. Pour inscrire le Mac, exécutez ensuite la commande suivante, collez le jeton et appuyez sur Entrée :
+4. Exécutez cette commande et gardez le terminal ouvert. Ouvrez le lien sur votre téléphone ou votre ordinateur dans les 10 minutes. Connectez-vous, sélectionnez l’organisation, vérifiez le nom du Mac et saisissez le code affiché dans le terminal pour approuver l’inscription :
 
    ```sh
    sudo ownsand-agent enroll

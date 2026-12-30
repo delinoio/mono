@@ -28,7 +28,7 @@ You do not need Firecracker or another hypervisor.
 
    The first command prints `ownsand-agent-darwin-arm64: OK`. The file has a Developer ID signature and is notarized. Do not sign it again, because the signature carries the permission to start virtual machines.
 
-4. In the console, open **Enrollment tokens**, and select **Create token**. Then enroll the Mac, paste the token, and press Enter:
+4. Run this command and keep the terminal open. Open the link on your phone or computer within 10 minutes. Sign in, select the organization, check the Mac name and enter the code from the terminal to approve enrollment:
 
    ```sh
    sudo ownsand-agent enroll

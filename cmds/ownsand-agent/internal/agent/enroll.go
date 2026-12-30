@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 	"time"
@@ -68,8 +69,12 @@ func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, na
 }
 
 // EnrollForOrganization binds desktop enrollment to the selected organization.
-// CLI enrollment leaves the expected organization empty.
+// Token-based CLI enrollment can also resume a pending organization.
 func EnrollForOrganization(ctx context.Context, st *store.Store, cp *cpclient.Client, token, name, expected string, logger *slog.Logger) (*store.Identity, error) {
+	return enroll(ctx, st, cp, token, name, expected, nil, logger)
+}
+
+func enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, name, expected string, browser io.Writer, logger *slog.Logger) (*store.Identity, error) {
 	lctx, lcancel := context.WithTimeout(ctx, enrollLockWait)
 	unlock, err := st.LockEnrollment(lctx)
 	lcancel()
@@ -142,6 +147,17 @@ func EnrollForOrganization(ctx context.Context, st *store.Store, cp *cpclient.Cl
 	key, err := identity.FromSeed(id.PrivateKeySeed)
 	if err != nil {
 		return nil, err
+	}
+	if browser != nil {
+		token, expected, err = browserApproval(ctx, cp, key.PublicKey(), name, expected, browser)
+		if err != nil {
+			return nil, err
+		}
+		// Bind recovery to the approved organization before spending the token.
+		id.PendingOrganizationID = expected
+		if err := st.SaveIdentityDurable(id); err != nil {
+			return nil, err
+		}
 	}
 	rctx, cancel := cp.EnrollContext(ctx)
 	defer cancel()

@@ -102,6 +102,35 @@ function mount(
   );
 }
 
+test("an enrollment link survives login and lists only OwnSand administrators", async () => {
+  const path = "/ownsand/enroll/ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  sessionStorage.setItem("console.return", path);
+  expect(callbackTarget()).toBe(path);
+  mount(path, {
+    listOrganizations: () => ({
+      organizations: [
+        personal,
+        team,
+        {
+          ...team,
+          organizationId: "other",
+          name: "Member only",
+          slug: "other",
+          membership: {
+            ...owner,
+            role: OrganizationRole.MEMBER,
+            grants: [{ product: Product.OWNSAND, role: ProductRole.MEMBER }],
+          },
+        },
+      ],
+    }),
+  });
+  const choice = await screen.findByRole("link", { name: /Studio/ });
+  expect(choice.getAttribute("href")).toBe("/orgs/studio" + path);
+  expect(screen.getByRole("link", { name: /Personal/ })).toBeTruthy();
+  expect(screen.queryByText(/Member only/)).toBeNull();
+});
+
 test("a session link resolves the selected team and its current user", async () => {
   mount(
     "/orgs/studio/sandcrew/sessions/chat",

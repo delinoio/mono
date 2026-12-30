@@ -14,6 +14,8 @@ Keep a failed Console language selection available after the compact account dra
 
 ## Users and Operators
 
+Opening `/ownsand/enroll/{linkCode}` preserves the link across sign-in. Show only organizations where the signed-in user has the OwnSand administrator role, including owners. Selecting one opens its OwnSand approval page. The link alone never approves a device.
+
 Opening `/invite/{id}` requires explicit acceptance when `id` is a UUID v7. A malformed invitation ID shows the access-denied page and does not offer acceptance.
 
 Users sign in once. Operators register one Logto SPA with the callback at `/callback` and allow the console origin on each API. Keep personal account and billing account management at `https://accounts.delino.io`.

@@ -75,14 +75,14 @@ Esta imagen pequeña incluye un intérprete de comandos y los comandos básicos 
 
 ## 5. Registrar el dispositivo {#enroll-the-device}
 
-1. En la consola, abra **Tokens de registro** y seleccione **Crear token**. Elija cuándo caducará, vuelva a seleccionar **Crear token** y copie el token. La consola solo lo muestra una vez.
-2. En el dispositivo, inicie el registro:
+1. Abra un terminal en el dispositivo. Puede utilizar SSH.
+2. Inicie el registro y mantenga abierto el terminal:
 
    ```sh
    sudo ownsand-agent enroll
    ```
 
-3. Pegue el token y pulse Intro. El comando muestra `Enrolled device <device-id> in organization <organization-id>`.
+3. Abra el enlace en su teléfono o equipo en un plazo de 10 minutos. Inicie sesión, seleccione la organización y compruebe el nombre del dispositivo. Introduzca el código que aparece en el terminal y apruebe el dispositivo. Apruebe únicamente las solicitudes que haya iniciado usted. El comando muestra `Enrolled device <device-id> in organization <organization-id>`.
 4. Instale la imagen base y el servicio:
 
    ```sh

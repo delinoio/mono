@@ -45,7 +45,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
    Rename-Item .\ownsand-agent-windows-amd64.exe ownsand-agent.exe
    ```
 
-5. 在控制台中打开**注册令牌**，然后选择**创建令牌**。接着运行以下命令注册设备，粘贴令牌并按 Enter 键：
+5. 运行以下命令，并保持终端打开。在 10 分钟内用手机或计算机打开链接。登录后，选择组织，核对设备名称，然后输入终端中显示的代码以批准注册：
 
    ```powershell
    .\ownsand-agent.exe enroll

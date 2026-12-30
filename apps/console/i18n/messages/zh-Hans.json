@@ -142,5 +142,7 @@
   "openMenu": "打开导航菜单",
   "closeMenu": "关闭导航菜单",
   "accountMenu": "账号与语言",
-  "confirmationClosed": "成员列表或您的角色已更改，因此已关闭确认。请检查页面后重试。"
+  "confirmationClosed": "成员列表或您的角色已更改，因此已关闭确认。请检查页面后重试。",
+  "enroll.title": "为此设备选择组织",
+  "enroll.hint": "选择要将您的 OwnSand 设备注册到的组织。您可以在批准前查看设备信息。"
 }

@@ -25,6 +25,7 @@ export enum RouteId {
   Devices = "devices",
   Device = "device",
   Members = "members",
+  Enrollment = "enroll",
   EnrollmentTokens = "enrollment-tokens",
   ApiKeys = "api-keys",
   Snapshots = "snapshots",
@@ -49,6 +50,7 @@ export type Route =
       organizationId: string;
     }
   | { id: RouteId.Sandbox; organizationId: string; sandboxId: string }
+  | { id: RouteId.Enrollment; organizationId: string; linkCode?: string }
   | { id: RouteId.Device; organizationId: string; deviceId: string };
 
 /**
@@ -97,6 +99,12 @@ export function parseRoute(pathname: string): Route {
     return { id: RouteId.Callback };
   if (parts[0] === "orgs" && parts.length >= 3) {
     const organizationId = parts[1]!;
+    if (parts[2] === "enroll") {
+      if (parts.length === 3) return { id: RouteId.Enrollment, organizationId };
+      if (parts.length === 4 && /^[A-Z2-7]{26,64}$/.test(parts[3]!))
+        return { id: RouteId.Enrollment, organizationId, linkCode: parts[3]! };
+      return { id: RouteId.NotFound };
+    }
     const section = ORG_SECTIONS.get(parts[2]!);
     if (section === undefined) return { id: RouteId.NotFound };
     if (parts.length === 3) {
@@ -125,6 +133,11 @@ export function routePath(route: Route): string {
       return "/callback";
     case RouteId.Sandbox:
       return `/orgs/${e(route.organizationId)}/sandboxes/${e(route.sandboxId)}`;
+    case RouteId.Enrollment:
+      return (
+        `/orgs/${e(route.organizationId)}/enroll` +
+        (route.linkCode ? "/" + e(route.linkCode) : "")
+      );
     case RouteId.Device:
       return `/orgs/${e(route.organizationId)}/devices/${e(route.deviceId)}`;
     default:

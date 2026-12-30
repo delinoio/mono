@@ -1274,3 +1274,24 @@ a:where(:not(.dui-button)):focus-visible {
     transition: none;
   }
 }
+
+.console-enroll-choice {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 14px;
+  border: 1px solid var(--dui-color-border);
+  border-radius: 12px;
+  color: var(--dui-color-text);
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.console-enroll-choice span {
+  color: var(--dui-color-text-muted);
+  font-weight: 400;
+}
+.console-enroll-choice:hover {
+  background: var(--dui-color-surface);
+}

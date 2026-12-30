@@ -75,14 +75,14 @@ This small image has a shell and the basic BusyBox commands, but no package mana
 
 ## 5. Enroll the device {#enroll-the-device}
 
-1. In the console, open **Enrollment tokens**, and select **Create token**. Choose when it expires, select **Create token** again, and copy the token. The console shows it only once.
-2. On the device, start enrollment:
+1. Open a terminal on the device. You can use SSH.
+2. Start enrollment and keep the terminal open:
 
    ```sh
    sudo ownsand-agent enroll
    ```
 
-3. Paste the token, and press Enter. The command prints `Enrolled device <device-id> in organization <organization-id>`.
+3. Open the link on your phone or computer within 10 minutes. Sign in, select the organization and check the device name. Enter the code from the terminal and approve the device. Only approve requests you started. The command prints `Enrolled device <device-id> in organization <organization-id>`.
 4. Install the base image and the service:
 
    ```sh

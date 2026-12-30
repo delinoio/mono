@@ -348,6 +348,56 @@ export function Directory({
     }
   }
 
+  if (
+    root === "ownsand" &&
+    key === "enroll" &&
+    path.length === 1 &&
+    /^[A-Z2-7]{26,64}$/.test(path[0]!)
+  ) {
+    const choices = directory.data.filter(
+      (item) =>
+        item.membership &&
+        access(item.membership, Product.OWNSAND) === ProductRole.ADMIN,
+    );
+    return (
+      <AppShell
+        narrow
+        topBar={
+          <ConsoleTopBar
+            minimal
+            languageInTopBar
+            showAccountActions={Boolean(onSignOut)}
+            onSignOut={onSignOut}
+          />
+        }
+        belowTopBar={logoutBanner}
+      >
+        <div className="console-centered-stage">
+          {choices.length === 0 ? (
+            <AccessDenied backHref="/" backLabel={t("backToOrganizations")} />
+          ) : (
+            <Card className="console-invite-card">
+              <h1 className="console-invite-title">{t("enroll.title")}</h1>
+              <p className="console-invite-description">{t("enroll.hint")}</p>
+              {choices.map((item) => (
+                <a
+                  key={item.organizationId}
+                  className="console-enroll-choice"
+                  href={productTarget(item, ["ownsand", "enroll", path[0]!])}
+                >
+                  {item.name} <span>/{item.slug}</span>
+                </a>
+              ))}
+              <a href="/" className="console-invite-back">
+                {t("backToOrganizations")}
+              </a>
+            </Card>
+          )}
+        </div>
+      </AppShell>
+    );
+  }
+
   if (window.location.pathname === "/github/setup") {
     const target = directory.data.find(
       (item) => item.organizationId === installationOrganization,

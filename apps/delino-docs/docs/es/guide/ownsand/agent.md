@@ -6,7 +6,7 @@ En esta página se enumeran los comandos, los ajustes, los archivos y los códig
 
 | Comando                         | Finalidad                                                                                                |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `ownsand-agent enroll`          | Añadir el dispositivo a una organización con un token de registro de un solo uso                         |
+| `ownsand-agent enroll`          | Añadir el dispositivo mediante aprobación en el navegador o un token de un solo uso                      |
 | `ownsand-agent run`             | Ejecutar el agente. El servicio utiliza este comando                                                     |
 | `ownsand-agent status`          | Mostrar el registro, la conexión, las comprobaciones, los sandboxes, las instantáneas y la actualización |
 | `ownsand-agent impact`          | Enumerar en formato JSON los sandboxes y los datos locales afectados por una eliminación                 |
@@ -21,11 +21,15 @@ Todos los comandos admiten `--state-dir <directory>` y `--no-color`. La variable
 
 ### enroll
 
-| Opción         | Valor predeterminado                  | Significado                       |
-| -------------- | ------------------------------------- | --------------------------------- |
-| `--token-file` | Leer una línea de la entrada estándar | Archivo que contiene el token     |
-| `--name`       | Nombre de host del equipo             | Nombre del dispositivo en OwnSand |
-| `--api-url`    | `https://ownsand-relay.api.delino.io` | Dirección del plano de control    |
+Ejecute `ownsand-agent enroll` en un terminal. Abra el enlace en un dispositivo de confianza, inicie sesión y elija la organización. Compruebe el nombre y la plataforma del dispositivo. Introduzca el código del terminal y apruebe la solicitud en un plazo de 10 minutos. Apruebe únicamente las solicitudes que haya iniciado usted. Si el enlace caduca, vuelva a ejecutar el comando.
+
+Para usar SSH sin terminal, utilice `--browser` para mostrar el enlace. Para automatizar el proceso, cree un token de un solo uso en **Tokens de registro** y páselo al comando mediante una canalización, o utilice `--token-file`. Para pegar un token en un terminal, utilice `--token-stdin`.
+
+| Opción         | Valor predeterminado                                                                                   | Significado                       |
+| -------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------- |
+| `--token-file` | Aprobación en el navegador si se usa un terminal; una línea de la entrada redirigida en caso contrario | Archivo que contiene el token     |
+| `--name`       | Nombre de host del equipo                                                                              | Nombre del dispositivo en OwnSand |
+| `--api-url`    | `https://ownsand-relay.api.delino.io`                                                                  | Dirección del plano de control    |
 
 No puede pasar el token como argumento, ya que otros usuarios locales pueden leer los argumentos de un proceso. Si la red falla durante el registro, vuelva a ejecutar el comando con el mismo token. Cada token permite añadir un dispositivo.
 

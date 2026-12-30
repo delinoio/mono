@@ -75,14 +75,14 @@ Dieses kleine Image enthält eine Shell und die grundlegenden Befehle von BusyBo
 
 ## 5. Gerät registrieren {#enroll-the-device}
 
-1. Öffnen Sie in der Konsole **Registrierungstoken** und wählen Sie **Token erstellen**. Legen Sie fest, wann das Token abläuft, wählen Sie erneut **Token erstellen** und kopieren Sie das Token. Die Konsole zeigt es nur einmal an.
-2. Starten Sie die Registrierung auf dem Gerät:
+1. Öffnen Sie ein Terminal auf dem Gerät. Sie können dazu SSH verwenden.
+2. Starten Sie die Registrierung und lassen Sie das Terminal geöffnet:
 
    ```sh
    sudo ownsand-agent enroll
    ```
 
-3. Fügen Sie das Token ein und drücken Sie die Eingabetaste. Der Befehl gibt `Enrolled device <device-id> in organization <organization-id>` aus.
+3. Öffnen Sie den Link innerhalb von 10 Minuten auf Ihrem Smartphone oder Computer. Melden Sie sich an, wählen Sie die Organisation aus und überprüfen Sie den Gerätenamen. Geben Sie den Code aus dem Terminal ein und genehmigen Sie das Gerät. Genehmigen Sie nur Anfragen, die Sie selbst gestartet haben. Der Befehl gibt `Enrolled device <device-id> in organization <organization-id>` aus.
 4. Installieren Sie das Basis-Image und den Dienst:
 
    ```sh

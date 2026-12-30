@@ -23,6 +23,7 @@ import {
   Code,
   ConnectError,
   createClient,
+  createRouterTransport,
   type Transport,
 } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
@@ -5458,5 +5459,87 @@ describe("enrollment token expiry", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^Snapshots \(/ }));
     await screen.findByRole("list", { name: "Snapshots" });
     expect(window.location.search).toBe("");
+  });
+});
+
+describe("browser enrollment", () => {
+  test("opens the interactive setup and keeps unattended tokens available", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/devices`);
+    fireEvent.click(await screen.findByRole("link", { name: "Add a device" }));
+    expect(await screen.findByText("sudo ownsand-agent enroll")).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Setup guide" }).getAttribute("href"),
+    ).toContain("/guide/ownsand/");
+    expect(
+      screen
+        .getAllByRole("link", { name: "Enrollment tokens" })
+        .some((link) =>
+          link.getAttribute("href")?.endsWith("/enrollment-tokens"),
+        ),
+    ).toBe(true);
+  });
+  test("requires the terminal code and opens device limits only after registration", async () => {
+    const linkCode = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const mock = createMockTransport();
+    let approved = false;
+    let enrolled = false;
+    const queryClient = new QueryClient();
+    const codes: string[] = [];
+    const browser = createRouterTransport((router) =>
+      router.service(DeviceService, {
+        getEnrollmentSession: () => ({
+          name: "SSH runner",
+          approved,
+          deviceId: enrolled ? MOCK_IDS.buildBox : "",
+          expireTime: timestampFromDate(new Date(Date.now() + 600000)),
+        }),
+        approveEnrollment: (request) => {
+          codes.push(request.verificationCode);
+          if (request.verificationCode !== "ABCD2345")
+            throw new ConnectError("wrong", Code.InvalidArgument);
+          approved =
+            request.organizationId === MOCK_IDS.acme &&
+            request.linkCode === linkCode;
+          return {};
+        },
+      }),
+    );
+    const transport: Transport = {
+      ...mock,
+      unary: (method, ...args) =>
+        method.name === "GetEnrollmentSession" ||
+        method.name === "ApproveEnrollment"
+          ? browser.unary(method, ...args)
+          : mock.unary(method, ...args),
+    };
+    renderConsole("/orgs/acme/ownsand/enroll/" + linkCode, {
+      queryClient,
+      transport,
+      mount: { organizationId: MOCK_IDS.acme, organizationPath: "/orgs/acme" },
+    });
+    expect(await screen.findByText("SSH runner")).toBeTruthy();
+    const input = screen.getByRole("textbox", { name: "Verification code" });
+    const submit = screen.getByRole("button", { name: "Enroll device" });
+    expect((submit as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.input(input, { target: { value: "WRONGABC" } });
+    fireEvent.click(submit);
+    await screen.findByText("Check the code in the terminal and try again.");
+    expect(approved).toBe(false);
+    fireEvent.input(input, { target: { value: "abcd-2345" } });
+    fireEvent.click(submit);
+    await screen.findByText(
+      "Approved. Waiting for the agent to finish enrollment…",
+    );
+    expect(window.location.pathname).toContain("/enroll/");
+    enrolled = true;
+    await act(async () => {
+      await queryClient.refetchQueries({ type: "active" });
+    });
+    await waitFor(() =>
+      expect(window.location.pathname).toBe(
+        "/orgs/acme/ownsand/devices/" + MOCK_IDS.buildBox,
+      ),
+    );
+    expect(codes).toEqual(["WRONGABC", "ABCD2345"]);
   });
 });

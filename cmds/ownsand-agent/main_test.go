@@ -155,6 +155,27 @@ func TestCommandUsageOmitsServiceManagerFlag(t *testing.T) {
 	}
 }
 
+func TestCLIEnrollmentOptions(t *testing.T) {
+	clearAgentEnv(t)
+	for _, args := range [][]string{
+		{"enroll", "--browser", "--token-stdin"},
+		{"enroll", "--browser", "--token-file", "unused"},
+		{"enroll", "--token-stdin", "--token-file", "unused"},
+	} {
+		var stderr bytes.Buffer
+		if code := run(args, nil, io.Discard, &stderr); code != exitUsage || !strings.Contains(stderr.String(), "choose only one") {
+			t.Fatalf("conflicting options %v: %d %s", args, code, stderr.String())
+		}
+	}
+	requireTrustedStatusFixture(t)
+	t.Setenv(config.EnvStateDir, t.TempDir())
+	cp := testcp.New(t)
+	var out, stderr bytes.Buffer
+	if code := run([]string{"enroll", "--token-stdin", "--api-url", cp.URL}, strings.NewReader(testcp.Token+"\n"), &out, &stderr); code != exitOK || !strings.Contains(out.String(), "Enrolled device") {
+		t.Fatalf("token input: %d %s", code, stderr.String())
+	}
+}
+
 func TestCLIEnrollStatusReset(t *testing.T) {
 	// enroll opens the state store, which on Windows rejects a state directory
 	// that a standard user owns; skip before the fixture runs it.

@@ -142,5 +142,7 @@
   "openMenu": "Abrir menu de navegação",
   "closeMenu": "Fechar menu de navegação",
   "accountMenu": "Conta e idioma",
-  "confirmationClosed": "A lista de membros ou a sua função mudou, por isso a confirmação foi fechada. Revise a página e tente novamente."
+  "confirmationClosed": "A lista de membros ou a sua função mudou, por isso a confirmação foi fechada. Revise a página e tente novamente.",
+  "enroll.title": "Escolha uma organização para este dispositivo",
+  "enroll.hint": "Selecione onde registrar seu dispositivo OwnSand. Você pode revisar os dados do dispositivo antes de aprovar o registro."
 }
