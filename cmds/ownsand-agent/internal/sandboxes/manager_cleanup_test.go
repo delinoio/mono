@@ -267,7 +267,7 @@ func TestRestartReusesSuccessfulDeleteForFailedCreateMarker(t *testing.T) {
 			var id string
 			if live {
 				id = e.create(time.Hour, time.Hour).GetSandboxId()
-				if err := e.st.SaveSandboxCleanup(id, struct{}{}); err != nil {
+				if err := e.st.SaveSandboxCleanup(id, allocationOf(&e.m.sandboxes[id].rec)); err != nil {
 					t.Fatal(err)
 				}
 			} else {

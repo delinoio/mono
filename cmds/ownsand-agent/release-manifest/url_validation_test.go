@@ -93,7 +93,7 @@ func TestNewReleaseKeepsValidURLPrefixes(t *testing.T) {
 // query.
 func TestDecodeManifestChecksArtifactURLs(t *testing.T) {
 	manifestWith := func(url string) []byte {
-		return []byte(`{"schema":1,"releases":[{"version":"1.2.3","default":true,"artifacts":[{"platform":"linux-amd64","url":"` + url + `","sha256":"` + strings.Repeat("a", 64) + `"}]}],"revoked_versions":[]}`)
+		return []byte(`{"schema":1,"sequence":1,"releases":[{"version":"1.2.3","default":true,"artifacts":[{"platform":"linux-amd64","url":"` + url + `","sha256":"` + strings.Repeat("a", 64) + `"}]}],"revoked_versions":[]}`)
 	}
 	bad := []string{
 		"",
