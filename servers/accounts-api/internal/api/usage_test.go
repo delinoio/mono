@@ -1492,6 +1492,27 @@ func TestLinkOrganizationLogsCommittedChanges(t *testing.T) {
 		t.Errorf("same-account relink logs = %+v, want none", got)
 	}
 
+	env.Clock.Advance(billing.SuspendAfter)
+	offset = len(env.Logs.String())
+	if st := link(t, env, accountID, org, owner.ID, "Renamed").GetStatus(); st.GetStatus() != accountsv1.BillingStatus_BILLING_STATUS_SUSPENDED {
+		t.Fatalf("status after due repeated link = %v, want SUSPENDED", st)
+	}
+	logs = env.Logs.String()[offset:]
+	if got := strings.Count(logs, `"msg":"billing_suspend_due"`); got != 1 {
+		t.Fatalf("due repeated link logged %d billing_suspend_due summaries, want 1", got)
+	}
+	for _, want := range []string{`"service":""`, `"filtered_accounts":1`, `"accounts":1`, `"batches":1`, `"complete":true`} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("billing_suspend_due log %s lacks %s", logs, want)
+		}
+	}
+
+	offset = len(env.Logs.String())
+	link(t, env, accountID, org, owner.ID, "Renamed")
+	if got := strings.Count(env.Logs.String()[offset:], `"msg":"billing_suspend_due"`); got != 0 {
+		t.Errorf("repeated suspended link logged %d summaries, want 0", got)
+	}
+
 	offset = len(env.Logs.String())
 	unlink(t, env, org)
 	wantUnlink := organizationLinkLog{
@@ -1511,6 +1532,43 @@ func TestLinkOrganizationLogsCommittedChanges(t *testing.T) {
 	unlink(t, env, org)
 	if got := organizationLinkLogs(t, env.Logs.String()[offset:]); len(got) != 0 {
 		t.Errorf("repeated unlink logs = %+v, want none", got)
+	}
+}
+
+func TestLinkOrganizationDoesNotLogRolledBackDueSuspension(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := newPerson(env, "owner")
+	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
+	org := newOrg(t)
+	link(t, env, accountID, org, owner.ID, "Org")
+	env.Clock.Advance(billing.SuspendAfter)
+	if _, err := env.DB.Pool.Exec(ctx(), `CREATE FUNCTION fail_link_status() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'forced link status failure'; END $$`); err != nil {
+		t.Fatalf("create failure function: %v", err)
+	}
+	if _, err := env.DB.Pool.Exec(ctx(), `CREATE CONSTRAINT TRIGGER fail_link_status AFTER UPDATE
+		ON organization_links DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+		WHEN (OLD.billing_status IS DISTINCT FROM NEW.billing_status AND NEW.billing_status = 'suspended')
+		EXECUTE FUNCTION fail_link_status()`); err != nil {
+		t.Fatalf("create failure trigger: %v", err)
+	}
+
+	offset := len(env.Logs.String())
+	_, err := env.Service().LinkOrganization(ctx(), connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+		Service: ownsand, OrganizationId: org, BillingAccountId: accountID, UserId: owner.ID, OrganizationName: "Org",
+	}))
+	wantCode(t, err, connect.CodeInternal)
+	logs := env.Logs.String()[offset:]
+	if got := strings.Count(logs, `"msg":"billing_suspend_due"`); got != 0 {
+		t.Errorf("rolled-back due suspension logged %d summaries, want 0", got)
+	}
+	if got := strings.Count(logs, `"msg":"billing_organization_suspended"`); got != 0 {
+		t.Errorf("rolled-back due suspension logged %d transition records, want 0", got)
+	}
+	st, found, err := billing.CurrentStatus(ctx(), env.DB.Pool, "ownsand", org)
+	if err != nil || !found || st.Status != billing.StatusBlocked {
+		t.Errorf("stored status after rollback = %v, found %t, err %v; want BLOCKED", st.Status, found, err)
 	}
 }
 
