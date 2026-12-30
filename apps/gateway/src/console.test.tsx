@@ -1469,6 +1469,7 @@ test("removing an alias route hides its validation feedback", async () => {
 
   fireEvent.click(dialog.getAllByRole("button", { name: "Remove" })[0]);
   expect(dialog.queryByText(/req-removed-provider/)).toBeNull();
+  expect(document.activeElement).toBe(dialog.getByLabelText("Route to"));
 });
 
 test("a new alias stores only the entered fields", async () => {

@@ -8,9 +8,16 @@ import { AnswerRetryProvider } from "./answer-retry.tsx";
 import { OrgPage } from "./App.tsx";
 import { AuthContextProvider, NOT_CONFIGURED } from "./auth.tsx";
 import { OrgShell } from "./components/shell.tsx";
+import { PageHeader } from "./components/ui.tsx";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
 import { NewSessionDraftProvider } from "./new-session-draft.tsx";
-import { type Mount, RouterProvider, useRouter } from "./router.tsx";
+import {
+  Link,
+  type Mount,
+  RouteId,
+  RouterProvider,
+  useRouter,
+} from "./router.tsx";
 import "./index.css";
 
 type Props = Mount & {
@@ -21,12 +28,44 @@ type Props = Mount & {
   onReset(): void;
 };
 
-function Pages({ lang }: Props) {
+function Pages({ lang, slug, organizationId }: Props) {
   const { route } = useRouter();
   const language = useI18n();
   const host = useHostLanguage(language, lang);
-  if (!("organizationId" in route))
+  if (!("organizationId" in route) && route.id !== RouteId.NotFound)
     return <p role="alert">{language.t("notFound.title")}</p>;
+  if (route.id === RouteId.NotFound) {
+    return (
+      <>
+        {host.failed && (
+          <Banner
+            variant={BannerVariant.Danger}
+            role="alert"
+            className="host-language-failed"
+            actions={
+              <Button
+                variant={ButtonVariant.Secondary}
+                size={ButtonSize.Small}
+                pendingAnnouncement={language.t("common.loading")}
+                onClick={host.retry}
+              >
+                {language.t("common.tryAgain")}
+              </Button>
+            }
+          >
+            {language.t("language.failed")}
+          </Banner>
+        )}
+        <ToastRegion aria-label={language.t("common.notifications")} />
+        <OrgShell organizationId={organizationId}>
+          <div className="content content-narrow">
+            <PageHeader title={language.t("notFound.title")} />
+            <Link to={`/${slug}/sandcrew`}>{language.t("nav.sessions")}</Link>
+          </div>
+        </OrgShell>
+      </>
+    );
+  }
   return (
     <>
       {host.failed && (

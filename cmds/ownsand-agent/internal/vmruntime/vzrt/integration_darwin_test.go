@@ -270,15 +270,10 @@ func (e *env) execContext(ctx context.Context, sandboxID string, cmd ...string) 
 	return out.String(), exited, nil
 }
 
-// waitFor polls cond until it holds or 30 seconds passed.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(100 * time.Millisecond)
+	if err := waitForCondition(what, cond); err != nil {
+		t.Fatal(err)
 	}
 }
 

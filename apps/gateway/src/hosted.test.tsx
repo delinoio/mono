@@ -319,6 +319,51 @@ test("a page needs every action behind its tabs", async () => {
   expect(screen.queryByRole("button", { name: "Requests" })).toBeNull();
 });
 
+test("reselecting Requests keeps the Playground draft in the current workspace", async () => {
+  setHost({ ...getHost()!, organizationId: "org-1" });
+  results["identity.list"] = {
+    ...directory,
+    Workspaces: [...directory.Workspaces, { ID: "other", Name: "Other" }],
+    Permissions: { ...directory.Permissions, other: ["view", "use"] },
+  };
+  open("#!/requests/playground");
+  await screen.findByRole("tab", { name: "Playground", selected: true });
+  const aliases = "Model aliases, comma-separated";
+  fireEvent.change(screen.getByLabelText(aliases), {
+    target: { value: "coding-primary" },
+  });
+  fireEvent.change(screen.getByLabelText("Input"), {
+    target: { value: "Explain this example" },
+  });
+
+  const nav = screen.getByRole("navigation", { name: "Workspace" });
+  const requests = within(nav).getByRole("button", { name: "Requests" });
+  expect(requests.getAttribute("aria-current")).toBe("page");
+  results["request.list"] = [{ ID: "refreshed-request" }];
+  fireEvent.click(requests);
+  await screen.findByText("refreshed-request");
+  expect(
+    screen.getByRole("tab", { name: "Request log", selected: true }),
+  ).toBeTruthy();
+  expect(location.hash).toBe("#!/requests");
+  fireEvent.click(screen.getByRole("tab", { name: "Playground" }));
+  expect(screen.getByLabelText(aliases)).toHaveProperty(
+    "value",
+    "coding-primary",
+  );
+  expect(screen.getByLabelText("Input")).toHaveProperty(
+    "value",
+    "Explain this example",
+  );
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Workspace" }), {
+    target: { value: "other" },
+  });
+  await screen.findByRole("tab", { name: "Playground", selected: true });
+  expect(screen.getByLabelText(aliases)).toHaveProperty("value", "");
+  expect(screen.getByLabelText("Input")).toHaveProperty("value", "");
+});
+
 test("Overview links only to the pages that the host offers", async () => {
   open();
   await screen.findByRole("button", { name: "Open Playground" });

@@ -286,6 +286,22 @@ test("the shared organization manages devices without a manual OwnSand key", asy
   expect(screen.queryByRole("link", { name: "Members" })).toBeNull();
 });
 
+test("a missing mounted product path keeps local navigation", async () => {
+  renderConsole("/acme/sandrun/none", {
+    mount: { slug: "acme", organizationId: MOCK_IDS.acme },
+  });
+
+  expect(
+    await screen.findByRole("heading", { name: "Page not found" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("main")).toBeTruthy();
+  expect(
+    within(screen.getByRole("main"))
+      .getByRole("link", { name: "Overview" })
+      .getAttribute("href"),
+  ).toBe("/acme/sandrun");
+});
+
 test("changing the embedded Integrations category replaces the history entry", async () => {
   const path = "/studio/sandrun/integrations";
   renderConsole(`${path}?tab=github&from=overview#details`, {
@@ -6398,6 +6414,42 @@ describe("runner profiles", () => {
       expect(saves[0]!.profile?.maxTtl).toBeUndefined();
     },
   );
+
+  test("rechecks a blank maximum TTL after changing a submitted create form to a dev session", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`);
+    await click(
+      await screen.findByRole("button", { name: "Create runner profile" }),
+    );
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Create a runner profile",
+    });
+    const form = within(dialog);
+    await type(form.getByRole("textbox", { name: "Name" }), "optional-ttl");
+    const maximumTtl = form.getByLabelText<HTMLInputElement>(
+      "Maximum TTL (hours)",
+    );
+    await type(maximumTtl, "");
+    await click(form.getByRole("button", { name: "Create profile" }));
+
+    expect(maximumTtl.getAttribute("aria-invalid")).toBe("true");
+    expect(
+      form.getByText("Enter a maximum TTL greater than zero."),
+    ).toBeTruthy();
+
+    await click(form.getByRole("combobox", { name: "Workload kind" }));
+    await click(await screen.findByRole("option", { name: "Dev session" }));
+
+    expect(maximumTtl.getAttribute("aria-invalid")).not.toBe("true");
+    expect(
+      form.queryByText("Enter a maximum TTL greater than zero."),
+    ).toBeNull();
+    expect(
+      form.getByText(
+        "Leave this field empty for dev sessions without a maximum lifetime.",
+      ),
+    ).toBeTruthy();
+  });
 
   test("keeps a saved duration and the update mask when its displayed text is retyped", async () => {
     const mock = createMockTransport();

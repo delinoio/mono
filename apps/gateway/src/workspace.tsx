@@ -214,6 +214,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const restoreFocusOnCloseRef = useRef(false);
+  const focusDesktopNavOnCloseRef = useRef(false);
   // The workspace that the person last saw. Only the person moves the page to
   // another workspace after that, also when the workspace is no longer listed.
   const [restored] = useState(() => restoreWorkspace(window));
@@ -248,10 +249,10 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
     setRevision((n) => n + 1);
   }
 
-  function loadPage(next: Route) {
+  function loadPage(next: Route, { keepSnapshot = false } = {}) {
     setRoute(next);
     setUsageQuery(undefined);
-    setSnapshot(undefined);
+    if (!keepSnapshot) setSnapshot(undefined);
     setDialog(undefined);
     refresh();
   }
@@ -259,7 +260,9 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   function navigate(next: Page, options?: PageNavigateOptions) {
     const target = offeredRoute({ page: next, ...options });
     pushRoute(target.page, target.tab);
-    loadPage(target);
+    loadPage(target, {
+      keepSnapshot: page === "Requests" && target.page === page && !options,
+    });
   }
 
   function setTab(next: string) {
@@ -373,8 +376,12 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   }, [session, page, method, revision, usageQuery]);
 
   useEffect(() => {
-    if (!isMobileNav) setMobileNavOpen(false);
-  }, [isMobileNav]);
+    if (!isMobileNav && mobileNavOpen) {
+      restoreFocusOnCloseRef.current = true;
+      focusDesktopNavOnCloseRef.current = true;
+      setMobileNavOpen(false);
+    }
+  }, [isMobileNav, mobileNavOpen]);
 
   useEffect(() => {
     if (!embedded) {
@@ -471,7 +478,12 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
       if (node.open) node.close();
       if (restoreFocusOnCloseRef.current) {
         restoreFocusOnCloseRef.current = false;
-        const target = navTriggerRef.current ?? previousFocusRef.current;
+        const target = focusDesktopNavOnCloseRef.current
+          ? (document.querySelector<HTMLElement>(
+              '.app-sidebar [aria-current="page"]',
+            ) ?? document.getElementById("title"))
+          : (navTriggerRef.current ?? previousFocusRef.current);
+        focusDesktopNavOnCloseRef.current = false;
         if (target?.isConnected) target.focus();
       }
     };

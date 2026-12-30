@@ -190,7 +190,7 @@ function Routes({ config }: { config: ConsoleConfig }) {
       !isInvitationFlowRoute(route),
   );
   if (signingIn) return <Loading label={t("callback.signingIn")} />;
-  if (mount && !("organizationId" in route))
+  if (mount && !("organizationId" in route) && route.id !== RouteId.NotFound)
     return <p role="alert">{t("notFound.title")}</p>;
   if (route.id === RouteId.Callback) {
     if (auth.storageUnavailable) return <SignIn configured={false} />;
@@ -222,6 +222,18 @@ function Routes({ config }: { config: ConsoleConfig }) {
     case RouteId.Organizations:
       return <OrganizationsPage />;
     case RouteId.NotFound:
+      if (mount !== undefined) {
+        return (
+          <OrgShell organizationId={mount.organizationId}>
+            <div className="content content-narrow">
+              <PageHeader title={t("notFound.title")} />
+              <Link to={`/orgs/${mount.organizationId}`}>
+                {t("nav.sandboxes")}
+              </Link>
+            </div>
+          </OrgShell>
+        );
+      }
       return (
         <>
           <TopBar />
