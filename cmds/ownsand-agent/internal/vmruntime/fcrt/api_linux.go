@@ -16,7 +16,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// apiRequestTimeout bounds an API request that writes no guest memory.
+// apiRequestTimeout is the default API timeout. Snapshot memory requests add
+// time based on the guest memory size.
 const apiRequestTimeout = 60 * time.Second
 
 // apiResponseLimit bounds the response body that the client reads. The answers
