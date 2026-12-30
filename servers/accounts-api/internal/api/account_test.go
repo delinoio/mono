@@ -94,8 +94,9 @@ func TestAccountProfileLifecycle(t *testing.T) {
 	env.Directory.Set("usr_charlie", directory.User{
 		PrimaryEmail:  "charlie@delino.io",
 		EmailVerified: true,
-		Name:          "Charlie",
+		Name:          "  Charlie  ",
 		Username:      "charlielogto",
+		Avatar:        "http://cdn.example.test/charlie.png",
 	})
 	charlie := env.AccountClient(env.Issuer.UserToken(t, "usr_charlie"))
 	charlieGot, err := charlie.GetProfile(ctx, connect.NewRequest(&accountsv1.GetProfileRequest{}))
@@ -104,6 +105,9 @@ func TestAccountProfileLifecycle(t *testing.T) {
 	}
 	if charlieGot.Msg.Profile.Username != "" {
 		t.Fatalf("expected conflicting hydrated username to be cleared, got %q", charlieGot.Msg.Profile.Username)
+	}
+	if charlieGot.Msg.Profile.DisplayName != "Charlie" || charlieGot.Msg.Profile.AvatarUrl != "" {
+		t.Fatalf("unexpected hydrated profile after username conflict: %+v", charlieGot.Msg.Profile)
 	}
 	if _, err := charlie.UpdateProfile(ctx, connect.NewRequest(&accountsv1.UpdateProfileRequest{
 		DisplayName: "Charlie Updated",
@@ -150,6 +154,73 @@ func TestAccountProfileLifecycle(t *testing.T) {
 			t.Parallel()
 			_, err := alex.UpdateProfile(ctx, connect.NewRequest(tc.req))
 			assertCode(t, err, connect.CodeInvalidArgument)
+		})
+	}
+}
+
+func TestAccountProfileHydratesValidatedDirectoryFields(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		name            string
+		userID          string
+		directoryName   string
+		directoryAvatar string
+		wantName        string
+		wantAvatar      string
+	}{
+		{
+			name:            "overlong name and HTTP avatar",
+			userID:          "usr_overlong",
+			directoryName:   strings.Repeat("界", 101),
+			directoryAvatar: "http://cdn.example.test/avatar.png",
+		},
+		{
+			name:            "control character and unsupported data URI",
+			userID:          "usr_control",
+			directoryName:   "Alex\nKim",
+			directoryAvatar: "data:image/svg+xml;base64,PHN2Zz4=",
+		},
+		{
+			name:            "valid trimmed name and HTTPS avatar",
+			userID:          "usr_valid",
+			directoryName:   "  Alex Kim  ",
+			directoryAvatar: "  https://cdn.example.test/avatar.png  ",
+			wantName:        "Alex Kim",
+			wantAvatar:      "https://cdn.example.test/avatar.png",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env.Directory.Set(tc.userID, directory.User{Name: tc.directoryName, Avatar: tc.directoryAvatar})
+			client := env.AccountClient(env.Issuer.UserToken(t, tc.userID))
+			got, err := client.GetProfile(ctx, connect.NewRequest(&accountsv1.GetProfileRequest{}))
+			if err != nil {
+				t.Fatalf("GetProfile: %v", err)
+			}
+			profile := got.Msg.Profile
+			if profile.DisplayName != tc.wantName || profile.AvatarUrl != tc.wantAvatar {
+				t.Errorf("GetProfile returned name %q and avatar %q, want %q and %q", profile.DisplayName, profile.AvatarUrl, tc.wantName, tc.wantAvatar)
+			}
+			var storedName, storedAvatar string
+			if err := env.DB.Pool.QueryRow(ctx, `SELECT display_name, avatar_url FROM account_profiles WHERE user_id = $1`, tc.userID).
+				Scan(&storedName, &storedAvatar); err != nil {
+				t.Fatalf("read stored profile: %v", err)
+			}
+			if storedName != tc.wantName || storedAvatar != tc.wantAvatar {
+				t.Errorf("stored name %q and avatar %q, want %q and %q", storedName, storedAvatar, tc.wantName, tc.wantAvatar)
+			}
+			updated, err := client.UpdateProfile(ctx, connect.NewRequest(&accountsv1.UpdateProfileRequest{
+				DisplayName: "New Name",
+				AvatarUrl:   profile.AvatarUrl,
+			}))
+			if err != nil {
+				t.Fatalf("UpdateProfile reusing hydrated avatar: %v", err)
+			}
+			if updated.Msg.Profile.DisplayName != "New Name" || updated.Msg.Profile.AvatarUrl != tc.wantAvatar {
+				t.Fatalf("unexpected updated profile: %+v", updated.Msg.Profile)
+			}
 		})
 	}
 }
@@ -807,6 +878,20 @@ func TestAccountWritesRejectedOnceDeletionRecorded(t *testing.T) {
 
 	assertCode(t, <-profileErrCh, connect.CodeFailedPrecondition)
 	assertCode(t, <-prefErrCh, connect.CodeFailedPrecondition)
+
+	// A stale directory profile can still be returned after deletion.
+	env.Directory.Set("usr_alex", directory.User{
+		Name:     "Alex\nGone",
+		Username: "alexgone",
+		Avatar:   "  https://cdn.example.test/alex.png  ",
+	})
+	got, err := alexAccount.GetProfile(ctx, connect.NewRequest(&accountsv1.GetProfileRequest{}))
+	if err != nil {
+		t.Fatalf("GetProfile after deletion: %v", err)
+	}
+	if profile := got.Msg.Profile; profile.DisplayName != "" || profile.Username != "" || profile.AvatarUrl != "https://cdn.example.test/alex.png" {
+		t.Fatalf("unexpected profile after deletion: %+v", profile)
+	}
 
 	// Subsequent writes with an unexpired JWT must also be rejected.
 	_, err = alexAccount.UpdateProfile(ctx, connect.NewRequest(&accountsv1.UpdateProfileRequest{
