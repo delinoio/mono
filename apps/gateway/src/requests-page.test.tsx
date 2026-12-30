@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { Console } from "./console";
 import { rememberSession, type Values } from "./operations";
@@ -278,4 +279,29 @@ test("the Playground charge consent ends when the aliases change", async () => {
   fireEvent.click(tab("Request log"));
   fireEvent.click(tab("Playground"));
   expect(playgroundForm().consent.checked).toBe(false);
+});
+
+test("Estimate cost copies the Playground alias and prompt, not its token", async () => {
+  openRequests("#!/requests/playground");
+  await screen.findByRole("tab", { name: "Playground", selected: true });
+  fireEvent.change(screen.getByLabelText("Virtual API key"), {
+    target: { value: "secret-token" },
+  });
+  fireEvent.change(screen.getByLabelText("Model aliases, comma-separated"), {
+    target: { value: "coding-primary" },
+  });
+  fireEvent.change(screen.getByLabelText("Input"), {
+    target: { value: "Explain this example" },
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Estimate cost" }));
+
+  const estimate = within(screen.getByRole("dialog"));
+  expect(
+    (estimate.getByLabelText("Model alias") as HTMLInputElement).value,
+  ).toBe("coding-primary");
+  expect((estimate.getByLabelText("Input") as HTMLTextAreaElement).value).toBe(
+    "Explain this example",
+  );
+  expect(estimate.queryByDisplayValue("secret-token")).toBeNull();
 });

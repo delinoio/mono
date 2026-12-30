@@ -16,7 +16,7 @@ rs.mock("./App.tsx", () => ({
   OrgPage: () => <input aria-label="Draft" />,
 }));
 rs.mock("./components/shell.tsx", () => ({
-  OrgShell: ({ children }: { children: ReactNode }) => children,
+  OrgShell: ({ children }: { children: ReactNode }) => <main>{children}</main>,
 }));
 
 // Catalog downloads fail while the network is down.
@@ -90,6 +90,21 @@ test("a failed translation keeps the workspace and can be retried", async () => 
   expect(screen.getByRole("textbox", { name: "Draft" })).toBe(draft);
   expect(draft.value).toBe("unsent");
   expect(onReset).not.toHaveBeenCalled();
+});
+
+test("a missing embedded path keeps product navigation and recovery", async () => {
+  window.history.replaceState(null, "", "/acme/sandcrew/misc");
+  network.offline = false;
+
+  render(embed("en"));
+
+  expect(
+    await screen.findByRole("heading", { name: "Page not found" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("main")).toBeTruthy();
+  expect(
+    screen.getByRole("link", { name: "Sessions" }).getAttribute("href"),
+  ).toBe("/acme/sandcrew");
 });
 
 test("a translation that fails on the first load keeps the session", async () => {

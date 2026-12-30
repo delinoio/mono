@@ -394,6 +394,14 @@ function InstallationDialog({
                 name="name"
                 required
                 pattern=".*\S.*"
+                onChange={(event) => {
+                  const name = event.currentTarget.value.trim();
+                  const tooLong =
+                    new TextEncoder().encode(name).length > NAME_LIMIT;
+                  event.currentTarget.setCustomValidity(
+                    tooLong ? t("cloud.installationNameTooLong") : "",
+                  );
+                }}
                 spellCheck={false}
                 placeholder="edge-seoul"
               />

@@ -573,7 +573,12 @@ export function RequestsPage({
                 <button
                   type="button"
                   className="small"
-                  onClick={() => open({ action: "estimate" })}
+                  onClick={() =>
+                    open({
+                      action: "estimate",
+                      initial: { Model: pgModels, Text: pgText },
+                    })
+                  }
                 >
                   {t("common.estimateCost")}
                 </button>
