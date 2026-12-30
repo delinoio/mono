@@ -553,6 +553,74 @@ index 9df2d7441d75ae35189ae86b111a30b9da35566b..7e55b0c8b113d4dbdd99fb3b0a6ac362
              unname?.();
              unbind();
            };
+diff --git a/dist/foundation/color/parse.js b/dist/foundation/color/parse.js
+index 67dac03a15f21a719cd4d6d13eaedcc344fc216c..91eb5e1d45623b1e784d8fcb5f80cc0c945685bb 100644
+--- a/dist/foundation/color/parse.js
++++ b/dist/foundation/color/parse.js
+@@ -110,7 +110,7 @@ function parseFunction(name, body) {
+   if (name === "color") {
+     const [channels2, alphaText2, extra2] = body.split("/").map((part) => part.trim());
+     const [spaceName, ...texts] = channels2.split(/\s+/);
+-    if (extra2 !== void 0 || !Object.hasOwn(predefined, spaceName)) {
++    if (extra2 !== void 0 || !Object.prototype.hasOwnProperty.call(predefined, spaceName)) {
+       return null;
+     }
+     return readChannels(
+@@ -121,7 +121,7 @@ function parseFunction(name, body) {
+     );
+   }
+   const legacyName = name === "rgba" || name === "hsla" ? name.slice(0, 3) : name;
+-  if (!Object.hasOwn(functions, legacyName)) {
++  if (!Object.prototype.hasOwnProperty.call(functions, legacyName)) {
+     return null;
+   }
+   const definition = functions[legacyName];
+diff --git a/dist/foundation/kernel/controller.js b/dist/foundation/kernel/controller.js
+index f75e5076459ce46db25693529a890718aeee017b..1b4cb602e426e89c1f58d651ca1a5a18b886add2 100644
+--- a/dist/foundation/kernel/controller.js
++++ b/dist/foundation/kernel/controller.js
+@@ -50,7 +50,7 @@ function createController() {
+     const value = read(key);
+     return typeof value === "function" ? forward(key) : value;
+   };
+-  const isMember = (key) => key !== "internal" && !!current && Object.hasOwn(current, key);
++  const isMember = (key) => key !== "internal" && !!current && Object.prototype.hasOwnProperty.call(current, key);
+   return new Proxy(/* @__PURE__ */ Object.create(null), {
+     get(_, key) {
+       if (key === attach) {
+diff --git a/dist/foundation/kernel/selects.js b/dist/foundation/kernel/selects.js
+index 5d055d6946bfda40023ef6a019785c07ac0171a6..1eb3c47bf74831ab7e68b2424e820ad60b4208e6 100644
+--- a/dist/foundation/kernel/selects.js
++++ b/dist/foundation/kernel/selects.js
+@@ -118,12 +118,12 @@ function eachMoved(before, after, notify) {
+   }
+   if (isRecord(before) && isRecord(after)) {
+     for (const name in before) {
+-      if (!Object.hasOwn(after, name) || !Object.is(before[name], after[name])) {
++      if (!Object.prototype.hasOwnProperty.call(after, name) || !Object.is(before[name], after[name])) {
+         notify(name);
+       }
+     }
+     for (const name in after) {
+-      if (!Object.hasOwn(before, name)) {
++      if (!Object.prototype.hasOwnProperty.call(before, name)) {
+         notify(name);
+       }
+     }
+diff --git a/dist/foundation/kernel/store.js b/dist/foundation/kernel/store.js
+index 1400a72bd0b8c28259e18cc361368519415b95ac..1091d0d1fc56bfd0f0159cf688adc72a15482937 100644
+--- a/dist/foundation/kernel/store.js
++++ b/dist/foundation/kernel/store.js
+@@ -180,7 +180,8 @@ function createStore(initial, live) {
+     const run = (listener) => listener(liveOnly, delivered, changed);
+     listeners.forEach(run);
+     for (const [skip, group] of skipping) {
+-      if (!changed.length || changed.some((key) => !Object.hasOwn(skip, key))) {
++      // Keep this check compatible with iOS 15.0 until the SDK supports its WebKit.
++      if (!changed.length || changed.some((key) => !Object.prototype.hasOwnProperty.call(skip, key))) {
+         group.forEach(run);
+       }
+     }
 diff --git a/dist/foundation/number/steps.js b/dist/foundation/number/steps.js
 index 418cafe84ee281a7c530c771b14dbf85c5533882..352f3c0fc0ad6fdb8124d0b26a3dc2481db519d7 100644
 --- a/dist/foundation/number/steps.js
