@@ -398,7 +398,7 @@ export function AliasRouteBuilder({
                       className="ghost small"
                       onClick={() => moveRoute(index, -1)}
                     >
-                      {t("aliasForm.moveUp")}
+                      {t("common.moveUp")}
                     </button>
                   )}
                   {index < routes.length - 1 && (
@@ -407,7 +407,7 @@ export function AliasRouteBuilder({
                       className="ghost small"
                       onClick={() => moveRoute(index, 1)}
                     >
-                      {t("aliasForm.moveDown")}
+                      {t("common.moveDown")}
                     </button>
                   )}
                   {routes.length > 1 && (
