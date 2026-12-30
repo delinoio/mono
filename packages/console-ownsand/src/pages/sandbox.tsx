@@ -164,6 +164,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     },
   });
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
 
   // A sandbox that finishes creation or deletion changes its device
   // allocation, so refresh the device queries when it leaves a settling state.
@@ -306,8 +307,10 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   const copySandboxId = async () => {
     try {
       await navigator.clipboard.writeText(s.sandboxId);
+      setCopyFailed(false);
       toast.success(t("secret.copied"));
     } catch {
+      setCopyFailed(true);
       toast.error(t("secret.copyFailed"));
     }
   };
@@ -421,6 +424,11 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
           </div>
         }
       />
+      {copyFailed ? (
+        <p className="muted" role="status">
+          {s.sandboxId}
+        </p>
+      ) : null}
       {signInError ? <ErrorNotice error={signInError} /> : null}
       <div className="detail-cards-grid">
         <section
