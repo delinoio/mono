@@ -661,6 +661,8 @@ The installation waits at least five minutes after each UTC hour ends on its clo
 
 If sync fails, changes may be delayed until connectivity returns. The last valid policy permits calls only within its validity window. Expiry blocks new requests. The installation owner can check `hybrid.status`, restore connectivity and verify the active version before resuming. Investigate held items before `hybrid.replay` with the original `ID`. The receiver must deduplicate acknowledged events.
 
+If you remove `WebhookURL` and restart the gateway, the first Hybrid flush discards pending and held webhook reports. `hybrid.status` and new Cloud status reports then exclude those entries. Pending and held Cloud usage and status events are retained. With a configured URL, held webhook reports remain available for replay.
+
 Cloud stores a limited number of event IDs for each installation. At that capacity it rejects new events with `resource_exhausted`, and the installation holds them after `MaxAttempts`. Policy renewals continue. A held status report also stops newer reports to the same destination. After the Cloud operator raises the capacity, replay each held ID that `hybrid.status` names.
 
 ## Backup, upgrade and rollback

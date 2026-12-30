@@ -1155,6 +1155,39 @@ func TestWriteTarContextStopsBeforeTheFirstEntry(t *testing.T) {
 	}
 }
 
+func TestCopyContext(t *testing.T) {
+	const chunk = 32 << 10
+	source := append(bytes.Repeat([]byte{1, 2, 3}, chunk), 4, 5, 6, 7, 8)
+	t.Run("copies the full stream", func(t *testing.T) {
+		var dst bytes.Buffer
+		n, err := CopyContext(context.Background(), &dst, bytes.NewReader(source))
+		if err != nil || n != int64(len(source)) || !bytes.Equal(dst.Bytes(), source) {
+			t.Fatalf("copy returned (%d, %v) and wrote %d bytes, want the %d source bytes", n, err, dst.Len(), len(source))
+		}
+	})
+	t.Run("canceled before reading", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		var dst bytes.Buffer
+		n, err := CopyContext(ctx, &dst, bytes.NewReader(source))
+		if !errors.Is(err, context.Canceled) || n != 0 || dst.Len() != 0 {
+			t.Fatalf("copy returned (%d, %v) and wrote %d bytes, want cancellation with no bytes written", n, err, dst.Len())
+		}
+	})
+	t.Run("canceled during the first read", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		reader := io.MultiReader(bytes.NewReader(source[:chunk]), bytes.NewReader(source[chunk:]))
+		src := &cancelAfterReader{r: reader, cancel: cancel, limit: chunk}
+		var dst bytes.Buffer
+		dst.Grow(chunk)
+		n, err := CopyContext(ctx, &dst, src)
+		if !errors.Is(err, context.Canceled) || n != chunk || !bytes.Equal(dst.Bytes(), source[:chunk]) {
+			t.Fatalf("copy returned (%d, %v) and wrote %d bytes, want cancellation after copying the first %d bytes", n, err, dst.Len(), chunk)
+		}
+	})
+}
+
 // cancelAfterReader cancels the context after it served limit bytes of r.
 type cancelAfterReader struct {
 	r      io.Reader

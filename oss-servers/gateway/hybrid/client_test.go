@@ -120,6 +120,7 @@ type peer struct {
 	webhook              int
 	cloudNow             time.Time
 	statusReports        int
+	status               *v1.HybridStatus
 	offline, loseReceipt bool
 }
 
@@ -181,6 +182,7 @@ func (p *peer) Deliver(_ context.Context, r *connect.Request[v1.HybridEvent]) (*
 		p.t.Error("expected status")
 	} else {
 		p.statusReports++
+		p.status = event.GetStatus()
 	}
 	return connect.NewResponse(&v1.HybridReceipt{InstallationId: "customer", EventId: id}), nil
 }
@@ -384,6 +386,80 @@ func TestRestartBackoffAndReplay(t *testing.T) {
 	defer p.mu.Unlock()
 	if !slices.Equal(p.sent, []string{id, id, id}) || p.charges != 50 || p.webhook != 1 {
 		t.Errorf("deliveries %v, charges %d, webhooks %d", p.sent, p.charges, p.webhook)
+	}
+}
+
+func TestFlushDropsDisabledWebhookDeliveries(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		lastReport time.Time
+		reportDue  bool
+	}{
+		{name: "status due", lastReport: epoch.Add(-time.Minute), reportDue: true},
+		{name: "status throttled", lastReport: epoch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := epoch
+			configured, p := fixture(t, &now)
+			cfg := configured.cfg
+			cfg.WebhookURL = ""
+			c, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.now = configured.now
+			heldUsage := Delivery{ID: "held-usage", Hour: now.Add(-time.Hour).Unix(), Totals: Totals{Requests: 2}, Attempts: cfg.MaxAttempts, Held: true}
+			pendingUsage := Delivery{ID: "pending-usage", Hour: now.Add(-time.Hour).Unix(), Totals: Totals{Requests: 1}, Attempts: 1, Next: now.Add(time.Minute)}
+			s := State{InstallationID: cfg.InstallationID, LastReport: tc.lastReport, Outbox: map[string]Delivery{
+				"pending-webhook": {ID: "pending-webhook", Webhook: true, Status: &Report{}},
+				"held-webhook":    {ID: "held-webhook", Webhook: true, Status: &Report{}, Attempts: cfg.MaxAttempts, Held: true},
+				heldUsage.ID:      heldUsage,
+				pendingUsage.ID:   pendingUsage,
+			}}
+			if err := c.Flush(t.Context(), func(f func(*State) error) error { return f(&s) }); err != nil {
+				t.Errorf("Flush returned %v", err)
+			}
+			if len(s.Outbox) != 2 || s.Outbox[heldUsage.ID] != heldUsage || s.Outbox[pendingUsage.ID] != pendingUsage {
+				t.Errorf("outbox = %+v, want only the original Cloud usage entries", s.Outbox)
+			}
+			status := s.Status(now)
+			if status.Held != 1 || !slices.Equal(status.HeldIDs, []string{heldUsage.ID}) || status.Pending != 1 {
+				t.Errorf("status = %+v, want only the held and pending Cloud usage", status)
+			}
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if (p.status != nil) != tc.reportDue {
+				t.Errorf("Cloud status = %v, want report due %t", p.status, tc.reportDue)
+			}
+			if p.status != nil && p.status.Held != 1 {
+				t.Errorf("Cloud held count = %d, want 1", p.status.Held)
+			}
+		})
+	}
+}
+
+func TestFlushKeepsConfiguredWebhookDeliveryReplayable(t *testing.T) {
+	now := epoch
+	c, p := fixture(t, &now)
+	held := Delivery{ID: "held-webhook", Webhook: true, Status: &Report{}, Attempts: c.cfg.MaxAttempts, Held: true}
+	s := State{InstallationID: c.cfg.InstallationID, LastReport: now, Outbox: map[string]Delivery{held.ID: held}}
+	update := func(f func(*State) error) error { return f(&s) }
+	if err := c.Flush(t.Context(), update); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Outbox[held.ID]; got != held {
+		t.Fatalf("held webhook = %+v, want %+v", got, held)
+	}
+	if err := s.Replay(held.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Flush(t.Context(), update); err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.webhook != 1 || len(s.Outbox) != 0 {
+		t.Errorf("replayed webhook deliveries = %d, outbox = %+v", p.webhook, s.Outbox)
 	}
 }
 
