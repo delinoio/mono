@@ -306,6 +306,13 @@ export function Settings({
   });
   const invitationErrorCode =
     invitations.error && ConnectError.from(invitations.error).code;
+  const memberErrorCode =
+    members.error && ConnectError.from(members.error).code;
+  const membersAccessLost =
+    memberErrorCode === Code.Unauthenticated ||
+    memberErrorCode === Code.PermissionDenied ||
+    memberErrorCode === Code.NotFound ||
+    memberErrorCode === Code.FailedPrecondition;
   const invitationAccessLost =
     invitationErrorCode === Code.Unauthenticated ||
     invitationErrorCode === Code.PermissionDenied ||
@@ -398,20 +405,22 @@ export function Settings({
     );
   }
 
-  if (members.isError && isPermissions) {
+  if (members.isError && (isPermissions || membersAccessLost)) {
     return (
       <Banner
         variant={BannerVariant.Danger}
         role="alert"
         actions={
-          <Button
-            onClick={() => {
-              focusMembersHeadingAfterRetry.current = true;
-              void members.refetch();
-            }}
-          >
-            {t("retry")}
-          </Button>
+          !membersAccessLost ? (
+            <Button
+              onClick={() => {
+                focusMembersHeadingAfterRetry.current = true;
+                void members.refetch();
+              }}
+            >
+              {t("retry")}
+            </Button>
+          ) : undefined
         }
       >
         {t("failed")}

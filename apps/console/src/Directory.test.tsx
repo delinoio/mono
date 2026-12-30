@@ -1593,6 +1593,46 @@ test("keeps a successful rename visible when the roster refresh fails", async ()
   expect(screen.getByRole("button", { name: messages.retry })).toBeTruthy();
 });
 
+test("hides cached members and settings controls when roster access is lost", async () => {
+  let name = team.name;
+  let memberReads = 0;
+  const peer = {
+    membershipId: "peer",
+    userId: "peer-user",
+    role: OrganizationRole.MEMBER,
+  };
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: () => ({ organizations: [{ ...team, name }] }),
+    listOrganizationMembers: () => {
+      memberReads += 1;
+      if (memberReads > 1)
+        throw new ConnectError("access revoked", Code.PermissionDenied);
+      return { members: [owner, peer] };
+    },
+    renameOrganization: ({ name: nextName }) => {
+      name = nextName;
+      return {};
+    },
+  });
+
+  const field = (await screen.findByLabelText(
+    messages.name,
+  )) as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "Studio Labs" } });
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+
+  expect(
+    (await screen.findAllByText(messages.organizationRenamed)).length,
+  ).toBeGreaterThan(0);
+  await waitFor(() => expect(memberReads).toBe(2));
+  expect((await screen.findAllByText(messages.failed)).length).toBeGreaterThan(
+    0,
+  );
+  expect(screen.queryByText("peer-user")).toBeNull();
+  expect(screen.queryByLabelText(messages.name)).toBeNull();
+  expect(screen.queryByRole("button", { name: messages.retry })).toBeNull();
+});
+
 test.each(["   ", ""])(
   "explains the blank organization name %j without sending it",
   async (blank) => {
