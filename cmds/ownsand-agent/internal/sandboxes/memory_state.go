@@ -372,6 +372,7 @@ func (m *Manager) restoreMemoryState(ctx context.Context, sb *sandbox) (*ownsand
 		return m.canPublishPauseResumeLocked(sb, m.now())
 	}, func(r *Record) {
 		r.State = ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
+		r.RestorePath = ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE
 		r.IdleDeadline = m.now().Add(r.IdleTTL)
 		r.MemoryStateSaved, r.MemoryStateBytes = false, 0
 		sb.pauseResumeSavePending = true

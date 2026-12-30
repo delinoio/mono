@@ -34,16 +34,7 @@ func TestLifecycleFirecracker(t *testing.T) {
 	if reason := firecrackerRuntimeSkip(runtime.GOOS); reason != "" {
 		t.Skip(reason)
 	}
-	binary, kernel, rootfs := os.Getenv("OWNSAND_FC_TEST_BINARY"), os.Getenv("OWNSAND_FC_TEST_KERNEL"), os.Getenv("OWNSAND_FC_TEST_ROOTFS")
-	if binary == "" || kernel == "" || rootfs == "" {
-		t.Skip("OWNSAND_FC_TEST_BINARY, OWNSAND_FC_TEST_KERNEL and OWNSAND_FC_TEST_ROOTFS are not set; skipping the Firecracker lifecycle")
-	}
-	s := newStack(t, stackOptions{agentEnv: []string{
-		"OWNSAND_AGENT_RUNTIME=firecracker",
-		"OWNSAND_AGENT_FIRECRACKER_BINARY=" + binary,
-		"OWNSAND_AGENT_LINUX_KERNEL=" + kernel,
-		"OWNSAND_AGENT_LINUX_ROOTFS=" + rootfs,
-	}})
+	s := newStack(t, stackOptions{agentEnv: firecrackerAgentEnv(t)})
 	for _, tr := range transports {
 		// The restored sandbox has the vCPU count, memory, disk and network
 		// mode of the snapshot, so the runtime must restore the memory state;
@@ -51,5 +42,19 @@ func TestLifecycleFirecracker(t *testing.T) {
 		t.Run(tr.String(), func(t *testing.T) {
 			sdkLifecycle(t, s, tr, ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE)
 		})
+	}
+}
+
+func firecrackerAgentEnv(t *testing.T) []string {
+	t.Helper()
+	binary, kernel, rootfs := os.Getenv("OWNSAND_FC_TEST_BINARY"), os.Getenv("OWNSAND_FC_TEST_KERNEL"), os.Getenv("OWNSAND_FC_TEST_ROOTFS")
+	if binary == "" || kernel == "" || rootfs == "" {
+		t.Skip("Firecracker needs OWNSAND_FC_TEST_BINARY, OWNSAND_FC_TEST_KERNEL and OWNSAND_FC_TEST_ROOTFS")
+	}
+	return []string{
+		"OWNSAND_AGENT_RUNTIME=firecracker",
+		"OWNSAND_AGENT_FIRECRACKER_BINARY=" + binary,
+		"OWNSAND_AGENT_LINUX_KERNEL=" + kernel,
+		"OWNSAND_AGENT_LINUX_ROOTFS=" + rootfs,
 	}
 }
