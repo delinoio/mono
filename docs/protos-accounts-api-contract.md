@@ -140,6 +140,14 @@ The server is the Logto API resource `https://accounts.api.delino.io`. Each serv
 
 Paddle keeps the payer details supplied at checkout. A membership or ownership change in Delino does not change the payer.
 
+### Personal data exports
+
+- `RequestDataExport` returns `unavailable` while a pending export has an active delivery lease, even if the primary email has changed.
+- The server reads the primary email after acquiring the export lock. A retry within the rate limit window reuses the pending export ID and payload when the address matches the pending recipient. The comparison ignores ASCII letter case. After an unconfirmed provider response, the server checks the primary email again before replaying the same message. A changed or unavailable address leaves the send unconfirmed.
+- After committing the export request, the server checks the primary email again immediately before sending. An address change returns `unavailable`. A lookup failure also stops the send. If a previous attempt had an unconfirmed outcome, the export stays pending for a later request.
+- If the address has changed, the server marks the previous export as failed and clears its recipient and payload. The old request continues to count toward the rate limit until its window expires because the provider may have accepted it. If capacity remains, the server creates a replacement in the same transaction and sends a new summary to the current primary email with a new export ID. At capacity the server still clears the old delivery data and returns `resource_exhausted`.
+- If a provider response arrives after another request has replaced the export, the original call returns `unavailable`.
+
 ### Subscription checkout
 
 - `StartSubscription` creates the Paddle checkout transaction for the $10/month subscription and sets the billing account ID in its custom data. The response returns the transaction ID for Paddle.js. The `checkout_url` field opens `<WEB_ORIGIN>/checkout?_ptxn=<transaction ID>&account=<billing account ID>`. This Accounts page loads Paddle.js for browser and desktop clients.
