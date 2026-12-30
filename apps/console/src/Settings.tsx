@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import { create } from "@bufbuild/protobuf";
 import type { Client } from "@connectrpc/connect";
 import {
+  OrganizationInvitationSchema,
   OrganizationKind,
   OrganizationRole,
   type OrganizationService,
   ProductRole,
   type Organization,
+  type OrganizationInvitation,
   type OrganizationMember,
 } from "@delino/accounts-protos/v1/organization_pb";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertDialog,
   AlertDialogActions,
@@ -85,9 +87,92 @@ function confirmationAvailable(
   );
 }
 
-interface ActiveInvitation {
-  id: string;
-  expireTime?: Timestamp;
+enum ClipboardStatus {
+  Copied = "copied",
+  Failed = "failed",
+}
+
+function InvitationLink({
+  invitation,
+  revokingDisabled,
+  onRevoke,
+}: {
+  invitation: OrganizationInvitation;
+  revokingDisabled: boolean;
+  onRevoke: () => void;
+}) {
+  const { t, lang } = useI18n();
+  const link = useRef<HTMLInputElement>(null);
+  const [clipboardStatus, setClipboardStatus] = useState<ClipboardStatus>();
+  const url = `${window.location.origin}/invite/${invitation.invitationId}`;
+  const expiry = formatTimestamp(invitation.expireTime, lang);
+
+  useEffect(() => {
+    if (clipboardStatus !== ClipboardStatus.Copied) return;
+    const timeout = window.setTimeout(
+      () => setClipboardStatus(undefined),
+      2000,
+    );
+    return () => window.clearTimeout(timeout);
+  }, [clipboardStatus]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url);
+      // The row can disappear if the invitation is replaced or revoked.
+      if (!link.current) return;
+      setClipboardStatus(ClipboardStatus.Copied);
+      toast({ title: t("inviteLinkCopied") });
+    } catch {
+      if (link.current) setClipboardStatus(ClipboardStatus.Failed);
+    }
+  }
+
+  return (
+    <section className="console-invite-callout" aria-label={invitation.email}>
+      <div className="console-invite-callout-header">
+        <span className="console-invite-callout-title">{invitation.email}</span>
+        {expiry ? (
+          <span className="console-invite-callout-expiry">
+            · {t("inviteLinkExpires", { date: expiry })}
+          </span>
+        ) : null}
+      </div>
+      <div className="console-invite-callout-row">
+        <input
+          ref={link}
+          readOnly
+          aria-label={t("inviteLink")}
+          className="dui-text-field-input console-invite-url-input"
+          value={url}
+          onFocus={(event) => event.currentTarget.select()}
+        />
+        <Button
+          variant={ButtonVariant.Secondary}
+          size={ButtonSize.Small}
+          className="console-copy-button"
+          onClick={() => void copy()}
+        >
+          {clipboardStatus === ClipboardStatus.Copied
+            ? t("copied")
+            : t("copyLink")}
+        </Button>
+        <Button
+          variant={ButtonVariant.Secondary}
+          size={ButtonSize.Small}
+          disabled={revokingDisabled}
+          onClick={onRevoke}
+        >
+          {t("revoke")}
+        </Button>
+      </div>
+      {clipboardStatus === ClipboardStatus.Failed ? (
+        <Banner variant={BannerVariant.Danger} role="alert">
+          {t("copyLinkFailed")}
+        </Banner>
+      ) : null}
+    </section>
+  );
 }
 
 function SettingsSkeleton() {
@@ -122,9 +207,14 @@ export function Settings({
   page: string;
   onCreateOrganization?: () => void;
 }) {
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const isCompactTable = useMediaQuery("(max-width: 760px)");
   const { organizationId, membership } = org;
+  const isTeam = org.kind === OrganizationKind.TEAM;
+  const isOwner = membership?.role === OrganizationRole.OWNER;
+  const isAdmin = membership?.role === OrganizationRole.ADMIN;
+  const isPermissions = page === "permissions";
+  const canInvite = isTeam && (isOwner || isAdmin);
   const [inviteEmail, setInviteEmail] = useState("");
   // Workaround: after a rejected submit, the UI SDK Field keeps showing the
   // browser's message until its form is reset, so emptying the field after a
@@ -135,17 +225,6 @@ export function Settings({
   const [alreadyMemberEmail, setAlreadyMemberEmail] = useState<string | null>(
     null,
   );
-  const [invitation, setInvitation] = useState<ActiveInvitation | null>(null);
-  // The invitation whose link was copied, or whose copy failed. A copy that
-  // finishes after another invitation replaced its own must not mark the new
-  // one, so each outcome names its invitation.
-  const [copiedInvitationId, setCopiedInvitationId] = useState<string | null>(
-    null,
-  );
-  const [copyFailedInvitationId, setCopyFailedInvitationId] = useState<
-    string | null
-  >(null);
-  const currentInvitationId = useRef<string | null>(null);
   // Null until the owner edits the field, so that it follows a rename made
   // elsewhere and Save cannot revert that rename.
   const [orgNameDraft, setOrgNameDraft] = useState<string | null>(null);
@@ -166,6 +245,7 @@ export function Settings({
   // refresh is not an outside change to the confirmation.
   const [confirmationExecuting, setConfirmationExecuting] = useState(false);
   const change = useChange();
+  const cache = useQueryClient();
 
   const members = useQuery({
     queryKey: ["directory", membership?.userId, organizationId, "members"],
@@ -184,6 +264,38 @@ export function Settings({
       return result;
     },
   });
+
+  const invitationsKey = [
+    "directory",
+    membership?.userId,
+    organizationId,
+    "invitations",
+    membership?.membershipId,
+  ];
+  const invitations = useQuery({
+    queryKey: invitationsKey,
+    enabled: page === "members" && canInvite,
+    queryFn: async ({ signal }) => {
+      const result: OrganizationInvitation[] = [];
+      let pageToken = "";
+      do {
+        const list = await api.listOrganizationInvitations(
+          { organizationId, pageSize: 200, pageToken },
+          { signal },
+        );
+        result.push(...list.invitations);
+        pageToken = list.nextPageToken;
+      } while (pageToken);
+      return result;
+    },
+  });
+  const invitationErrorCode =
+    invitations.error && ConnectError.from(invitations.error).code;
+  const invitationAccessLost =
+    invitationErrorCode === Code.Unauthenticated ||
+    invitationErrorCode === Code.PermissionDenied ||
+    invitationErrorCode === Code.NotFound ||
+    invitationErrorCode === Code.FailedPrecondition;
 
   const roster = members.data;
   const confirmationStale =
@@ -285,44 +397,6 @@ export function Settings({
   }
 
   if (!members.data) return <SettingsSkeleton />;
-
-  const isTeam = org.kind === OrganizationKind.TEAM;
-  const isOwner = membership.role === OrganizationRole.OWNER;
-  const isAdmin = membership.role === OrganizationRole.ADMIN;
-  const isPermissions = page === "permissions";
-
-  currentInvitationId.current = invitation?.id ?? null;
-  const copied = copiedInvitationId === invitation?.id;
-  const copyFailed = copyFailedInvitationId === invitation?.id;
-  const invitationUrl = invitation
-    ? `${window.location.origin}/invite/${invitation.id}`
-    : "";
-  const invitationExpiry = formatTimestamp(invitation?.expireTime, lang);
-
-  async function copyInvitationLink() {
-    if (!invitation || !invitationUrl) return;
-    const id = invitation.id;
-    try {
-      await navigator.clipboard.writeText(invitationUrl);
-      // The copy can finish after another invitation replaced this one. The
-      // new invitation was not copied, so it shows and announces nothing.
-      if (currentInvitationId.current !== id) return;
-      setCopyFailedInvitationId(null);
-      setCopiedInvitationId(id);
-      toast({ title: t("inviteLinkCopied") });
-      window.setTimeout(
-        () =>
-          setCopiedInvitationId((current) => (current === id ? null : current)),
-        2000,
-      );
-    } catch {
-      // The browser denied the write or has no Clipboard API. The person can
-      // still copy the link from its field.
-      if (currentInvitationId.current !== id) return;
-      setCopiedInvitationId(null);
-      setCopyFailedInvitationId(id);
-    }
-  }
 
   async function executeConfirmation() {
     // A click can reach the action before the effect closes a stale dialog.
@@ -766,7 +840,7 @@ export function Settings({
         </Banner>
       ) : null}
 
-      {isTeam && (isOwner || isAdmin) ? (
+      {canInvite ? (
         <Card aria-labelledby="invite-member-heading">
           <h2 id="invite-member-heading" className="console-card-subheading">
             {t("inviteSectionTitle")}
@@ -793,12 +867,25 @@ export function Settings({
                   setAlreadyMemberEmail(email);
                   return;
                 }
-                setInvitation({
-                  id: res.invitationId,
+                await cache.cancelQueries({ queryKey: invitationsKey });
+                // Match Accounts' comparison of invitation addresses.
+                const emailKey = email.replace(/[A-Z]/g, (letter) =>
+                  letter.toLowerCase(),
+                );
+                const invitation = create(OrganizationInvitationSchema, {
+                  email: emailKey,
+                  invitationId: res.invitationId,
                   expireTime: res.expireTime,
                 });
-                setCopiedInvitationId(null);
-                setCopyFailedInvitationId(null);
+                cache.setQueryData<OrganizationInvitation[]>(
+                  invitationsKey,
+                  (previous) => [
+                    invitation,
+                    ...(previous ?? []).filter(
+                      (item) => item.email !== emailKey,
+                    ),
+                  ],
+                );
                 setInviteEmail("");
                 setInviteFieldKey((key) => key + 1);
               });
@@ -833,59 +920,51 @@ export function Settings({
             </Button>
           </form>
 
-          {invitation ? (
-            <div className="console-invite-callout">
-              <div className="console-invite-callout-header">
-                <span className="console-invite-callout-title">
-                  {t("inviteLink")}
-                </span>
-                {invitationExpiry ? (
-                  <span className="console-invite-callout-expiry">
-                    · {t("inviteLinkExpires", { date: invitationExpiry })}
-                  </span>
-                ) : null}
-              </div>
-              <div className="console-invite-callout-row">
-                <input
-                  readOnly
-                  aria-label={t("inviteLink")}
-                  className="dui-text-field-input console-invite-url-input"
-                  value={invitationUrl}
-                  onFocus={(event) => event.currentTarget.select()}
-                />
-                <Button
-                  variant={ButtonVariant.Secondary}
-                  size={ButtonSize.Small}
-                  className="console-copy-button"
-                  onClick={() => void copyInvitationLink()}
-                >
-                  {copied ? t("copied") : t("copyLink")}
+          {invitations.isPending ? <p role="status">{t("loading")}</p> : null}
+          {invitations.isError ? (
+            <Banner
+              variant={BannerVariant.Danger}
+              role="alert"
+              actions={
+                <Button onClick={() => void invitations.refetch()}>
+                  {t("retry")}
                 </Button>
-                <Button
-                  variant={ButtonVariant.Secondary}
-                  size={ButtonSize.Small}
-                  disabled={change.isPending}
-                  onClick={() =>
-                    change.mutate(async () => {
+              }
+            >
+              {t("failed")}
+            </Banner>
+          ) : null}
+          {!invitationAccessLost &&
+            invitations.data?.map((invitation) => (
+              <InvitationLink
+                key={invitation.invitationId}
+                invitation={invitation}
+                revokingDisabled={change.isPending}
+                onRevoke={() =>
+                  change.mutate(async () => {
+                    const { invitationId } = invitation;
+                    try {
                       await api.revokeOrganizationInvitation({
                         organizationId,
-                        invitationId: invitation.id,
+                        invitationId,
                       });
-                      setInvitation(null);
                       toast({ title: t("inviteRevoked") });
-                    })
-                  }
-                >
-                  {t("revoke")}
-                </Button>
-              </div>
-              {copyFailed ? (
-                <Banner variant={BannerVariant.Danger} role="alert">
-                  {t("copyLinkFailed")}
-                </Banner>
-              ) : null}
-            </div>
-          ) : null}
+                    } catch (error) {
+                      if (ConnectError.from(error).code !== Code.NotFound)
+                        throw error;
+                    }
+                    await cache.cancelQueries({ queryKey: invitationsKey });
+                    cache.setQueryData<OrganizationInvitation[]>(
+                      invitationsKey,
+                      (previous) =>
+                        previous?.filter(
+                          (item) => item.invitationId !== invitationId,
+                        ),
+                    );
+                  })
+                }
+              />
+            ))}
         </Card>
       ) : null}
 

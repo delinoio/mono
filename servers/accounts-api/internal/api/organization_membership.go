@@ -146,6 +146,65 @@ func (handler *OrganizationHandler) InviteOrganizationMember(ctx context.Context
 	})
 }
 
+func (handler *OrganizationHandler) ListOrganizationInvitations(ctx context.Context, req *connect.Request[v1.ListOrganizationInvitationsRequest]) (*connect.Response[v1.ListOrganizationInvitationsResponse], error) {
+	user, err := callerUserID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := normalizeID("organization_id", req.Msg.OrganizationId)
+	if err != nil {
+		return nil, err
+	}
+	out := new(v1.ListOrganizationInvitationsResponse)
+	err = handler.db.InReadSnapshot(ctx, func(tx pgx.Tx) error {
+		org, err := findOrganization(ctx, tx, user, id, "")
+		if err != nil {
+			return err
+		}
+		if org.Kind != v1.OrganizationKind_ORGANIZATION_KIND_TEAM {
+			return failedPrecondition("personal organization membership is fixed")
+		}
+		member := org.Membership
+		if member.Role != orgOwner && member.Role != orgAdmin {
+			return permissionDenied("admin required")
+		}
+		token, limit, err := orgPage(req.Msg.PageToken, "ListOrganizationInvitations", id+":"+member.MembershipId, req.Msg.PageSize)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT invitation_id::text,email_key,expire_time
+FROM organization_invitations WHERE organization_id=$1 AND inviter_id=$2 AND expire_time>$3
+  AND ($4::text='' OR invitation_id<NULLIF($4,'')::uuid)
+ORDER BY invitation_id DESC LIMIT $5`, id, member.MembershipId, handler.timestamp(), token.After, limit+1)
+		if err != nil {
+			return err
+		}
+		items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*v1.OrganizationInvitation, error) {
+			invitation := new(v1.OrganizationInvitation)
+			var expires time.Time
+			if err := row.Scan(&invitation.InvitationId, &invitation.Email, &expires); err != nil {
+				return nil, err
+			}
+			invitation.ExpireTime = timestamppb.New(expires)
+			return invitation, nil
+		})
+		if err != nil {
+			return err
+		}
+		if len(items) > limit {
+			items = items[:limit]
+			token.After = items[limit-1].InvitationId
+			out.NextPageToken = encodePageToken(token)
+		}
+		out.Invitations = items
+		return nil
+	})
+	if err != nil {
+		return nil, handler.internal(ctx, "list_organization_invitations", err)
+	}
+	return connect.NewResponse(out), nil
+}
+
 func (handler *OrganizationHandler) RevokeOrganizationInvitation(ctx context.Context, req *connect.Request[v1.RevokeOrganizationInvitationRequest]) (*connect.Response[v1.RevokeOrganizationInvitationResponse], error) {
 	invitation, err := normalizeID("invitation_id", req.Msg.InvitationId)
 	if err != nil {
