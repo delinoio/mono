@@ -4,6 +4,7 @@
   "newWorkflow": "Nuevo flujo de trabajo",
   "name": "Nombre del flujo",
   "nameRequired": "Introduzca un nombre para el flujo.",
+  "sourceRequired": "Introduzca un objetivo o código fuente TypeScript.",
   "nameTooLong": "El nombre supera los 200 bytes en UTF-8. Acórtelo y vuelva a guardar.",
   "eventNameTooLong": "El nombre del evento supera los 200 bytes en UTF-8. Acórtelo y vuelva a guardar.",
   "saveUncertain": "Se desconoce el resultado del guardado, por lo que es posible que el flujo de trabajo ya exista. Revise la lista de flujos de trabajo antes de volver a guardar.",

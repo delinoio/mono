@@ -678,6 +678,33 @@ test("brings a blank name or a failed save into view", async () => {
   }
 });
 
+test("rejects a goal that contains only whitespace and focuses the goal field", async () => {
+  let saves = 0;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    saveWorkflow: () => {
+      saves += 1;
+      throw new Error("whitespace-only goal reached SaveWorkflow");
+    },
+  });
+  await screen.findByText("Linux dev");
+  enter(messages.name, "Release check");
+  enter(messages.goal, "    ");
+  enter(messages.profile, "linux");
+
+  const input = screen.getByLabelText(messages.goal) as HTMLTextAreaElement;
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+
+  const error = await screen.findByText(messages.sourceRequired);
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(input.getAttribute("aria-describedby")).toBe(error.id);
+  expect(document.activeElement).toBe(input);
+  expect(saves).toBe(0);
+});
+
 test("reopens the editor on the current revision after a save conflict", async () => {
   let head = create(WorkflowSchema, {
     workflowId: "one",

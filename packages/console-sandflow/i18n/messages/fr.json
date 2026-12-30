@@ -4,6 +4,7 @@
   "newWorkflow": "Nouveau flux de travail",
   "name": "Nom du flux",
   "nameRequired": "Saisissez un nom de flux.",
+  "sourceRequired": "Saisissez un objectif ou du code source TypeScript.",
   "nameTooLong": "Le nom dépasse 200 octets en UTF-8. Raccourcissez-le et enregistrez à nouveau.",
   "eventNameTooLong": "Le nom de l’événement dépasse 200 octets en UTF-8. Raccourcissez-le et enregistrez à nouveau.",
   "saveUncertain": "Le résultat de l’enregistrement est inconnu : le flux de travail existe peut-être déjà. Vérifiez la liste des flux de travail avant d’enregistrer à nouveau.",
