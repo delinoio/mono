@@ -8,7 +8,7 @@ This contract owns the Lino desktop and mobile frontend in `apps/lino/`, includi
 
 TypeScript and React 19 run inside Tauri. Rsbuild bundles the frontend into the app, so it needs no separate site. The interface uses Delino UI colors, system fonts, light and dark schemes, and the shared language selection and catalog rules. Navigation stays accessible in a narrow window.
 
-Lino supports the system webview on iOS 15.0 and macOS 13.0. Sign-in, RPCs, Chat, Tasks and Briefing work with the WebKit versions included in those releases.
+Lino supports the system webview on iOS 15.0 and macOS 13.0. Sign-in, RPCs, Chat, Tasks and Briefing work with the WebKit versions included in those releases. The interface keeps its theme and control styles on these versions.
 
 ## Users and Operators
 
@@ -59,7 +59,7 @@ Log failures by operation and machine-readable code. Exclude request bodies, mes
 
 For a physical device, run `pnpm --filter @apps/lino tauri ios dev` or `pnpm --filter @apps/lino tauri android dev`. Rsbuild binds to the LAN address the Tauri CLI supplies in `TAURI_DEV_HOST`. The Turbo `dev` task passes this variable through. If it is unset or empty, Rsbuild binds to `localhost`. In both cases the server requires port 1420.
 
-Use `pnpm --filter @apps/lino dev` for the webview frontend and `pnpm --filter @apps/lino tauri dev` for the native app. The development origin matches the shell's dev URL. Run the package's `typecheck`, `test` and `build` scripts. Unit tests use Rstest and Happy DOM. `rsbuild.config.ts` imports `apps/delidev/third-party-licenses.mjs`, which reads `apps/delidev/license-texts/`. `turbo.json` of the package declares the script as a `build` and `typecheck` input and the license texts as `build` inputs, so a change to them does not restore a cached result. Run `pnpm --filter @servers/lino-api test:launcher` for the phone share client. On a supported phone, install the share target, send a file and a link, check the owner after sign-in and test cancellation before saving. Validate the native browser sign-in, tray, file picker, installation and removal on each supported platform before distribution.
+Use `pnpm --filter @apps/lino dev` for the webview frontend and `pnpm --filter @apps/lino tauri dev` for the native app. The development origin matches the shell's dev URL. Run the package's `typecheck`, `test` and `build` scripts. Unit tests use Rstest and Happy DOM. The webview compatibility test also builds the production assets. `rsbuild.config.ts` imports `apps/delidev/third-party-licenses.mjs`, which reads `apps/delidev/license-texts/`. The app's `turbo.json` lists the script as an input to `build`, `typecheck` and `test`, and the license texts as inputs to `build` and `test`. Changes to these files invalidate the corresponding cached results. Run `pnpm --filter @servers/lino-api test:launcher` for the phone share client. On a supported phone, install the share target, send a file and a link, check the owner after sign-in and test cancellation before saving. Validate the native browser sign-in, tray, file picker, installation and removal on each supported platform before distribution.
 
 ## Dependencies and Integrations
 

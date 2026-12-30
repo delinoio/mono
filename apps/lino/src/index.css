@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
+@import "delino-ui/styles.css";
+
 /* Layout and surface styling for Lino in the Delino UI visual system
    (cool neutral canvas, elevated white cards, restrained blue accents,
    accessible focus rings, and responsive narrow-window layouts). */
