@@ -35,6 +35,12 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// AgentServiceStartEnrollmentProcedure is the fully-qualified name of the AgentService's
+	// StartEnrollment RPC.
+	AgentServiceStartEnrollmentProcedure = "/delino.ownsand.v1.AgentService/StartEnrollment"
+	// AgentServicePollEnrollmentProcedure is the fully-qualified name of the AgentService's
+	// PollEnrollment RPC.
+	AgentServicePollEnrollmentProcedure = "/delino.ownsand.v1.AgentService/PollEnrollment"
 	// AgentServiceEnrollProcedure is the fully-qualified name of the AgentService's Enroll RPC.
 	AgentServiceEnrollProcedure = "/delino.ownsand.v1.AgentService/Enroll"
 	// AgentServiceCreateChallengeProcedure is the fully-qualified name of the AgentService's
@@ -52,6 +58,10 @@ const (
 
 // AgentServiceClient is a client for the delino.ownsand.v1.AgentService service.
 type AgentServiceClient interface {
+	// Start an interactive enrollment. Only the agent receives the secret and code.
+	StartEnrollment(context.Context, *connect.Request[v1.StartEnrollmentRequest]) (*connect.Response[v1.StartEnrollmentResponse], error)
+	// Wait for browser approval before submitting the token to Enroll.
+	PollEnrollment(context.Context, *connect.Request[v1.PollEnrollmentRequest]) (*connect.Response[v1.PollEnrollmentResponse], error)
 	// Exchange an enrollment token and the device public key for a device_id.
 	Enroll(context.Context, *connect.Request[v1.EnrollRequest]) (*connect.Response[v1.EnrollResponse], error)
 	// Return a one-time nonce for the device. Stateless on the server.
@@ -78,6 +88,18 @@ func NewAgentServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 	baseURL = strings.TrimRight(baseURL, "/")
 	agentServiceMethods := v1.File_delino_ownsand_v1_agent_proto.Services().ByName("AgentService").Methods()
 	return &agentServiceClient{
+		startEnrollment: connect.NewClient[v1.StartEnrollmentRequest, v1.StartEnrollmentResponse](
+			httpClient,
+			baseURL+AgentServiceStartEnrollmentProcedure,
+			connect.WithSchema(agentServiceMethods.ByName("StartEnrollment")),
+			connect.WithClientOptions(opts...),
+		),
+		pollEnrollment: connect.NewClient[v1.PollEnrollmentRequest, v1.PollEnrollmentResponse](
+			httpClient,
+			baseURL+AgentServicePollEnrollmentProcedure,
+			connect.WithSchema(agentServiceMethods.ByName("PollEnrollment")),
+			connect.WithClientOptions(opts...),
+		),
 		enroll: connect.NewClient[v1.EnrollRequest, v1.EnrollResponse](
 			httpClient,
 			baseURL+AgentServiceEnrollProcedure,
@@ -113,11 +135,23 @@ func NewAgentServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 
 // agentServiceClient implements AgentServiceClient.
 type agentServiceClient struct {
+	startEnrollment *connect.Client[v1.StartEnrollmentRequest, v1.StartEnrollmentResponse]
+	pollEnrollment  *connect.Client[v1.PollEnrollmentRequest, v1.PollEnrollmentResponse]
 	enroll          *connect.Client[v1.EnrollRequest, v1.EnrollResponse]
 	createChallenge *connect.Client[v1.CreateChallengeRequest, v1.CreateChallengeResponse]
 	authenticate    *connect.Client[v1.AuthenticateRequest, v1.AuthenticateResponse]
 	confirmRemoval  *connect.Client[v1.ConfirmRemovalRequest, v1.ConfirmRemovalResponse]
 	channel         *connect.Client[v1.ChannelRequest, v1.ChannelResponse]
+}
+
+// StartEnrollment calls delino.ownsand.v1.AgentService.StartEnrollment.
+func (c *agentServiceClient) StartEnrollment(ctx context.Context, req *connect.Request[v1.StartEnrollmentRequest]) (*connect.Response[v1.StartEnrollmentResponse], error) {
+	return c.startEnrollment.CallUnary(ctx, req)
+}
+
+// PollEnrollment calls delino.ownsand.v1.AgentService.PollEnrollment.
+func (c *agentServiceClient) PollEnrollment(ctx context.Context, req *connect.Request[v1.PollEnrollmentRequest]) (*connect.Response[v1.PollEnrollmentResponse], error) {
+	return c.pollEnrollment.CallUnary(ctx, req)
 }
 
 // Enroll calls delino.ownsand.v1.AgentService.Enroll.
@@ -147,6 +181,10 @@ func (c *agentServiceClient) Channel(ctx context.Context) *connect.BidiStreamFor
 
 // AgentServiceHandler is an implementation of the delino.ownsand.v1.AgentService service.
 type AgentServiceHandler interface {
+	// Start an interactive enrollment. Only the agent receives the secret and code.
+	StartEnrollment(context.Context, *connect.Request[v1.StartEnrollmentRequest]) (*connect.Response[v1.StartEnrollmentResponse], error)
+	// Wait for browser approval before submitting the token to Enroll.
+	PollEnrollment(context.Context, *connect.Request[v1.PollEnrollmentRequest]) (*connect.Response[v1.PollEnrollmentResponse], error)
 	// Exchange an enrollment token and the device public key for a device_id.
 	Enroll(context.Context, *connect.Request[v1.EnrollRequest]) (*connect.Response[v1.EnrollResponse], error)
 	// Return a one-time nonce for the device. Stateless on the server.
@@ -169,6 +207,18 @@ type AgentServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewAgentServiceHandler(svc AgentServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	agentServiceMethods := v1.File_delino_ownsand_v1_agent_proto.Services().ByName("AgentService").Methods()
+	agentServiceStartEnrollmentHandler := connect.NewUnaryHandler(
+		AgentServiceStartEnrollmentProcedure,
+		svc.StartEnrollment,
+		connect.WithSchema(agentServiceMethods.ByName("StartEnrollment")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentServicePollEnrollmentHandler := connect.NewUnaryHandler(
+		AgentServicePollEnrollmentProcedure,
+		svc.PollEnrollment,
+		connect.WithSchema(agentServiceMethods.ByName("PollEnrollment")),
+		connect.WithHandlerOptions(opts...),
+	)
 	agentServiceEnrollHandler := connect.NewUnaryHandler(
 		AgentServiceEnrollProcedure,
 		svc.Enroll,
@@ -201,6 +251,10 @@ func NewAgentServiceHandler(svc AgentServiceHandler, opts ...connect.HandlerOpti
 	)
 	return "/delino.ownsand.v1.AgentService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case AgentServiceStartEnrollmentProcedure:
+			agentServiceStartEnrollmentHandler.ServeHTTP(w, r)
+		case AgentServicePollEnrollmentProcedure:
+			agentServicePollEnrollmentHandler.ServeHTTP(w, r)
 		case AgentServiceEnrollProcedure:
 			agentServiceEnrollHandler.ServeHTTP(w, r)
 		case AgentServiceCreateChallengeProcedure:
@@ -219,6 +273,14 @@ func NewAgentServiceHandler(svc AgentServiceHandler, opts ...connect.HandlerOpti
 
 // UnimplementedAgentServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedAgentServiceHandler struct{}
+
+func (UnimplementedAgentServiceHandler) StartEnrollment(context.Context, *connect.Request[v1.StartEnrollmentRequest]) (*connect.Response[v1.StartEnrollmentResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.ownsand.v1.AgentService.StartEnrollment is not implemented"))
+}
+
+func (UnimplementedAgentServiceHandler) PollEnrollment(context.Context, *connect.Request[v1.PollEnrollmentRequest]) (*connect.Response[v1.PollEnrollmentResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.ownsand.v1.AgentService.PollEnrollment is not implemented"))
+}
 
 func (UnimplementedAgentServiceHandler) Enroll(context.Context, *connect.Request[v1.EnrollRequest]) (*connect.Response[v1.EnrollResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.ownsand.v1.AgentService.Enroll is not implemented"))

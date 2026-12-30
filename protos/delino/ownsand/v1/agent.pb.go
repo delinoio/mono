@@ -4390,6 +4390,248 @@ func (x *RelayGrantRelease) GetGrantId() string {
 	return ""
 }
 
+type StartEnrollmentRequest struct {
+	state                  protoimpl.MessageState `protogen:"open.v1"`
+	PublicKey              []byte                 `protobuf:"bytes,1,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
+	Name                   string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	HostOs                 HostOs                 `protobuf:"varint,3,opt,name=host_os,json=hostOs,proto3,enum=delino.ownsand.v1.HostOs" json:"host_os,omitempty"`
+	Arch                   Arch                   `protobuf:"varint,4,opt,name=arch,proto3,enum=delino.ownsand.v1.Arch" json:"arch,omitempty"`
+	AgentVersion           string                 `protobuf:"bytes,5,opt,name=agent_version,json=agentVersion,proto3" json:"agent_version,omitempty"`
+	ExpectedOrganizationId string                 `protobuf:"bytes,6,opt,name=expected_organization_id,json=expectedOrganizationId,proto3" json:"expected_organization_id,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *StartEnrollmentRequest) Reset() {
+	*x = StartEnrollmentRequest{}
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartEnrollmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartEnrollmentRequest) ProtoMessage() {}
+
+func (x *StartEnrollmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartEnrollmentRequest.ProtoReflect.Descriptor instead.
+func (*StartEnrollmentRequest) Descriptor() ([]byte, []int) {
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *StartEnrollmentRequest) GetPublicKey() []byte {
+	if x != nil {
+		return x.PublicKey
+	}
+	return nil
+}
+
+func (x *StartEnrollmentRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *StartEnrollmentRequest) GetHostOs() HostOs {
+	if x != nil {
+		return x.HostOs
+	}
+	return HostOs_HOST_OS_UNSPECIFIED
+}
+
+func (x *StartEnrollmentRequest) GetArch() Arch {
+	if x != nil {
+		return x.Arch
+	}
+	return Arch_ARCH_UNSPECIFIED
+}
+
+func (x *StartEnrollmentRequest) GetAgentVersion() string {
+	if x != nil {
+		return x.AgentVersion
+	}
+	return ""
+}
+
+func (x *StartEnrollmentRequest) GetExpectedOrganizationId() string {
+	if x != nil {
+		return x.ExpectedOrganizationId
+	}
+	return ""
+}
+
+type StartEnrollmentResponse struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	LinkCode         string                 `protobuf:"bytes,1,opt,name=link_code,json=linkCode,proto3" json:"link_code,omitempty"`
+	VerificationCode string                 `protobuf:"bytes,2,opt,name=verification_code,json=verificationCode,proto3" json:"verification_code,omitempty"`
+	// Secret. Never display or log. Inactive until approval.
+	EnrollmentToken string `protobuf:"bytes,3,opt,name=enrollment_token,json=enrollmentToken,proto3" json:"enrollment_token,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *StartEnrollmentResponse) Reset() {
+	*x = StartEnrollmentResponse{}
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartEnrollmentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartEnrollmentResponse) ProtoMessage() {}
+
+func (x *StartEnrollmentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartEnrollmentResponse.ProtoReflect.Descriptor instead.
+func (*StartEnrollmentResponse) Descriptor() ([]byte, []int) {
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *StartEnrollmentResponse) GetLinkCode() string {
+	if x != nil {
+		return x.LinkCode
+	}
+	return ""
+}
+
+func (x *StartEnrollmentResponse) GetVerificationCode() string {
+	if x != nil {
+		return x.VerificationCode
+	}
+	return ""
+}
+
+func (x *StartEnrollmentResponse) GetEnrollmentToken() string {
+	if x != nil {
+		return x.EnrollmentToken
+	}
+	return ""
+}
+
+type PollEnrollmentRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	LinkCode        string                 `protobuf:"bytes,1,opt,name=link_code,json=linkCode,proto3" json:"link_code,omitempty"`
+	EnrollmentToken string                 `protobuf:"bytes,2,opt,name=enrollment_token,json=enrollmentToken,proto3" json:"enrollment_token,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *PollEnrollmentRequest) Reset() {
+	*x = PollEnrollmentRequest{}
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PollEnrollmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PollEnrollmentRequest) ProtoMessage() {}
+
+func (x *PollEnrollmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PollEnrollmentRequest.ProtoReflect.Descriptor instead.
+func (*PollEnrollmentRequest) Descriptor() ([]byte, []int) {
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *PollEnrollmentRequest) GetLinkCode() string {
+	if x != nil {
+		return x.LinkCode
+	}
+	return ""
+}
+
+func (x *PollEnrollmentRequest) GetEnrollmentToken() string {
+	if x != nil {
+		return x.EnrollmentToken
+	}
+	return ""
+}
+
+type PollEnrollmentResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Empty while the session awaits approval.
+	OrganizationId string `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *PollEnrollmentResponse) Reset() {
+	*x = PollEnrollmentResponse{}
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PollEnrollmentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PollEnrollmentResponse) ProtoMessage() {}
+
+func (x *PollEnrollmentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PollEnrollmentResponse.ProtoReflect.Descriptor instead.
+func (*PollEnrollmentResponse) Descriptor() ([]byte, []int) {
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *PollEnrollmentResponse) GetOrganizationId() string {
+	if x != nil {
+		return x.OrganizationId
+	}
+	return ""
+}
+
 var File_delino_ownsand_v1_agent_proto protoreflect.FileDescriptor
 
 const file_delino_ownsand_v1_agent_proto_rawDesc = "" +
@@ -4717,12 +4959,31 @@ const file_delino_ownsand_v1_agent_proto_rawDesc = "" +
 	"\x06result\x18\x02 \x01(\x0e2#.delino.ownsand.v1.RelayGrantResultR\x06result\x12*\n" +
 	"\x11replaced_grant_id\x18\x03 \x01(\tR\x0freplacedGrantId\".\n" +
 	"\x11RelayGrantRelease\x12\x19\n" +
-	"\bgrant_id\x18\x01 \x01(\tR\agrantId*~\n" +
+	"\bgrant_id\x18\x01 \x01(\tR\agrantId\"\x8b\x02\n" +
+	"\x16StartEnrollmentRequest\x12\x1d\n" +
+	"\n" +
+	"public_key\x18\x01 \x01(\fR\tpublicKey\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x122\n" +
+	"\ahost_os\x18\x03 \x01(\x0e2\x19.delino.ownsand.v1.HostOsR\x06hostOs\x12+\n" +
+	"\x04arch\x18\x04 \x01(\x0e2\x17.delino.ownsand.v1.ArchR\x04arch\x12#\n" +
+	"\ragent_version\x18\x05 \x01(\tR\fagentVersion\x128\n" +
+	"\x18expected_organization_id\x18\x06 \x01(\tR\x16expectedOrganizationId\"\x8e\x01\n" +
+	"\x17StartEnrollmentResponse\x12\x1b\n" +
+	"\tlink_code\x18\x01 \x01(\tR\blinkCode\x12+\n" +
+	"\x11verification_code\x18\x02 \x01(\tR\x10verificationCode\x12)\n" +
+	"\x10enrollment_token\x18\x03 \x01(\tR\x0fenrollmentToken\"_\n" +
+	"\x15PollEnrollmentRequest\x12\x1b\n" +
+	"\tlink_code\x18\x01 \x01(\tR\blinkCode\x12)\n" +
+	"\x10enrollment_token\x18\x02 \x01(\tR\x0fenrollmentToken\"A\n" +
+	"\x16PollEnrollmentResponse\x12'\n" +
+	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId*~\n" +
 	"\x12SignedUrlOperation\x12$\n" +
 	" SIGNED_URL_OPERATION_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bSIGNED_URL_OPERATION_UPLOAD\x10\x01\x12!\n" +
-	"\x1dSIGNED_URL_OPERATION_DOWNLOAD\x10\x022\xe5\x03\n" +
-	"\fAgentService\x12M\n" +
+	"\x1dSIGNED_URL_OPERATION_DOWNLOAD\x10\x022\xb6\x05\n" +
+	"\fAgentService\x12h\n" +
+	"\x0fStartEnrollment\x12).delino.ownsand.v1.StartEnrollmentRequest\x1a*.delino.ownsand.v1.StartEnrollmentResponse\x12e\n" +
+	"\x0ePollEnrollment\x12(.delino.ownsand.v1.PollEnrollmentRequest\x1a).delino.ownsand.v1.PollEnrollmentResponse\x12M\n" +
 	"\x06Enroll\x12 .delino.ownsand.v1.EnrollRequest\x1a!.delino.ownsand.v1.EnrollResponse\x12h\n" +
 	"\x0fCreateChallenge\x12).delino.ownsand.v1.CreateChallengeRequest\x1a*.delino.ownsand.v1.CreateChallengeResponse\x12_\n" +
 	"\fAuthenticate\x12&.delino.ownsand.v1.AuthenticateRequest\x1a'.delino.ownsand.v1.AuthenticateResponse\x12e\n" +
@@ -4742,7 +5003,7 @@ func file_delino_ownsand_v1_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_delino_ownsand_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_delino_ownsand_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 59)
+var file_delino_ownsand_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 63)
 var file_delino_ownsand_v1_agent_proto_goTypes = []any{
 	(SignedUrlOperation)(0),            // 0: delino.ownsand.v1.SignedUrlOperation
 	(*EnrollRequest)(nil),              // 1: delino.ownsand.v1.EnrollRequest
@@ -4804,34 +5065,38 @@ var file_delino_ownsand_v1_agent_proto_goTypes = []any{
 	(*RelayGrant)(nil),                 // 57: delino.ownsand.v1.RelayGrant
 	(*RelayGrantAck)(nil),              // 58: delino.ownsand.v1.RelayGrantAck
 	(*RelayGrantRelease)(nil),          // 59: delino.ownsand.v1.RelayGrantRelease
-	(HostOs)(0),                        // 60: delino.ownsand.v1.HostOs
-	(Arch)(0),                          // 61: delino.ownsand.v1.Arch
-	(*timestamppb.Timestamp)(nil),      // 62: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),        // 63: google.protobuf.Duration
-	(AgentUpdateState)(0),              // 64: delino.ownsand.v1.AgentUpdateState
-	(*DeviceCapabilities)(nil),         // 65: delino.ownsand.v1.DeviceCapabilities
-	(SandboxState)(0),                  // 66: delino.ownsand.v1.SandboxState
-	(SandboxEndReason)(0),              // 67: delino.ownsand.v1.SandboxEndReason
-	(*SandboxRevision)(nil),            // 68: delino.ownsand.v1.SandboxRevision
-	(SandboxRestorePath)(0),            // 69: delino.ownsand.v1.SandboxRestorePath
-	(SnapshotState)(0),                 // 70: delino.ownsand.v1.SnapshotState
-	(GuestOs)(0),                       // 71: delino.ownsand.v1.GuestOs
-	(*Resources)(nil),                  // 72: delino.ownsand.v1.Resources
-	(NetworkMode)(0),                   // 73: delino.ownsand.v1.NetworkMode
-	(BaseImage)(0),                     // 74: delino.ownsand.v1.BaseImage
-	(*DeviceLimits)(nil),               // 75: delino.ownsand.v1.DeviceLimits
-	(*ErrorDetail)(nil),                // 76: delino.ownsand.v1.ErrorDetail
-	(*Principal)(nil),                  // 77: delino.ownsand.v1.Principal
-	(RelayOperationKind)(0),            // 78: delino.ownsand.v1.RelayOperationKind
-	(RelayGrantResult)(0),              // 79: delino.ownsand.v1.RelayGrantResult
+	(*StartEnrollmentRequest)(nil),     // 60: delino.ownsand.v1.StartEnrollmentRequest
+	(*StartEnrollmentResponse)(nil),    // 61: delino.ownsand.v1.StartEnrollmentResponse
+	(*PollEnrollmentRequest)(nil),      // 62: delino.ownsand.v1.PollEnrollmentRequest
+	(*PollEnrollmentResponse)(nil),     // 63: delino.ownsand.v1.PollEnrollmentResponse
+	(HostOs)(0),                        // 64: delino.ownsand.v1.HostOs
+	(Arch)(0),                          // 65: delino.ownsand.v1.Arch
+	(*timestamppb.Timestamp)(nil),      // 66: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),        // 67: google.protobuf.Duration
+	(AgentUpdateState)(0),              // 68: delino.ownsand.v1.AgentUpdateState
+	(*DeviceCapabilities)(nil),         // 69: delino.ownsand.v1.DeviceCapabilities
+	(SandboxState)(0),                  // 70: delino.ownsand.v1.SandboxState
+	(SandboxEndReason)(0),              // 71: delino.ownsand.v1.SandboxEndReason
+	(*SandboxRevision)(nil),            // 72: delino.ownsand.v1.SandboxRevision
+	(SandboxRestorePath)(0),            // 73: delino.ownsand.v1.SandboxRestorePath
+	(SnapshotState)(0),                 // 74: delino.ownsand.v1.SnapshotState
+	(GuestOs)(0),                       // 75: delino.ownsand.v1.GuestOs
+	(*Resources)(nil),                  // 76: delino.ownsand.v1.Resources
+	(NetworkMode)(0),                   // 77: delino.ownsand.v1.NetworkMode
+	(BaseImage)(0),                     // 78: delino.ownsand.v1.BaseImage
+	(*DeviceLimits)(nil),               // 79: delino.ownsand.v1.DeviceLimits
+	(*ErrorDetail)(nil),                // 80: delino.ownsand.v1.ErrorDetail
+	(*Principal)(nil),                  // 81: delino.ownsand.v1.Principal
+	(RelayOperationKind)(0),            // 82: delino.ownsand.v1.RelayOperationKind
+	(RelayGrantResult)(0),              // 83: delino.ownsand.v1.RelayGrantResult
 }
 var file_delino_ownsand_v1_agent_proto_depIdxs = []int32{
-	60,  // 0: delino.ownsand.v1.EnrollRequest.host_os:type_name -> delino.ownsand.v1.HostOs
-	61,  // 1: delino.ownsand.v1.EnrollRequest.arch:type_name -> delino.ownsand.v1.Arch
-	62,  // 2: delino.ownsand.v1.CreateChallengeResponse.expire_time:type_name -> google.protobuf.Timestamp
-	62,  // 3: delino.ownsand.v1.DeviceSession.expire_time:type_name -> google.protobuf.Timestamp
-	63,  // 4: delino.ownsand.v1.DeviceSession.expires_in:type_name -> google.protobuf.Duration
-	62,  // 5: delino.ownsand.v1.RemovalNotice.remove_time:type_name -> google.protobuf.Timestamp
+	64,  // 0: delino.ownsand.v1.EnrollRequest.host_os:type_name -> delino.ownsand.v1.HostOs
+	65,  // 1: delino.ownsand.v1.EnrollRequest.arch:type_name -> delino.ownsand.v1.Arch
+	66,  // 2: delino.ownsand.v1.CreateChallengeResponse.expire_time:type_name -> google.protobuf.Timestamp
+	66,  // 3: delino.ownsand.v1.DeviceSession.expire_time:type_name -> google.protobuf.Timestamp
+	67,  // 4: delino.ownsand.v1.DeviceSession.expires_in:type_name -> google.protobuf.Duration
+	66,  // 5: delino.ownsand.v1.RemovalNotice.remove_time:type_name -> google.protobuf.Timestamp
 	6,   // 6: delino.ownsand.v1.AuthenticateResponse.session:type_name -> delino.ownsand.v1.DeviceSession
 	7,   // 7: delino.ownsand.v1.AuthenticateResponse.removal_notice:type_name -> delino.ownsand.v1.RemovalNotice
 	13,  // 8: delino.ownsand.v1.ChannelRequest.envelope:type_name -> delino.ownsand.v1.AgentEnvelope
@@ -4853,28 +5118,28 @@ var file_delino_ownsand_v1_agent_proto_depIdxs = []int32{
 	58,  // 24: delino.ownsand.v1.AgentEnvelope.relay_grant_ack:type_name -> delino.ownsand.v1.RelayGrantAck
 	59,  // 25: delino.ownsand.v1.AgentEnvelope.relay_grant_release:type_name -> delino.ownsand.v1.RelayGrantRelease
 	21,  // 26: delino.ownsand.v1.AgentEnvelope.state_report_page:type_name -> delino.ownsand.v1.StateReportPage
-	64,  // 27: delino.ownsand.v1.Heartbeat.update_state:type_name -> delino.ownsand.v1.AgentUpdateState
+	68,  // 27: delino.ownsand.v1.Heartbeat.update_state:type_name -> delino.ownsand.v1.AgentUpdateState
 	14,  // 28: delino.ownsand.v1.Heartbeat.host_load:type_name -> delino.ownsand.v1.HostLoad
-	60,  // 29: delino.ownsand.v1.CapabilityReport.host_os:type_name -> delino.ownsand.v1.HostOs
-	61,  // 30: delino.ownsand.v1.CapabilityReport.arch:type_name -> delino.ownsand.v1.Arch
-	65,  // 31: delino.ownsand.v1.CapabilityReport.capabilities:type_name -> delino.ownsand.v1.DeviceCapabilities
+	64,  // 29: delino.ownsand.v1.CapabilityReport.host_os:type_name -> delino.ownsand.v1.HostOs
+	65,  // 30: delino.ownsand.v1.CapabilityReport.arch:type_name -> delino.ownsand.v1.Arch
+	69,  // 31: delino.ownsand.v1.CapabilityReport.capabilities:type_name -> delino.ownsand.v1.DeviceCapabilities
 	14,  // 32: delino.ownsand.v1.CapabilityReport.host_load:type_name -> delino.ownsand.v1.HostLoad
-	66,  // 33: delino.ownsand.v1.SandboxStateEntry.state:type_name -> delino.ownsand.v1.SandboxState
-	67,  // 34: delino.ownsand.v1.SandboxStateEntry.end_reason:type_name -> delino.ownsand.v1.SandboxEndReason
-	62,  // 35: delino.ownsand.v1.SandboxStateEntry.idle_deadline:type_name -> google.protobuf.Timestamp
-	68,  // 36: delino.ownsand.v1.SandboxStateEntry.revision:type_name -> delino.ownsand.v1.SandboxRevision
-	69,  // 37: delino.ownsand.v1.SandboxStateEntry.restore_path:type_name -> delino.ownsand.v1.SandboxRestorePath
-	70,  // 38: delino.ownsand.v1.SnapshotStateEntry.state:type_name -> delino.ownsand.v1.SnapshotState
-	71,  // 39: delino.ownsand.v1.SnapshotStateEntry.guest_os:type_name -> delino.ownsand.v1.GuestOs
-	72,  // 40: delino.ownsand.v1.SnapshotStateEntry.resources:type_name -> delino.ownsand.v1.Resources
-	73,  // 41: delino.ownsand.v1.SnapshotStateEntry.network_mode:type_name -> delino.ownsand.v1.NetworkMode
+	70,  // 33: delino.ownsand.v1.SandboxStateEntry.state:type_name -> delino.ownsand.v1.SandboxState
+	71,  // 34: delino.ownsand.v1.SandboxStateEntry.end_reason:type_name -> delino.ownsand.v1.SandboxEndReason
+	66,  // 35: delino.ownsand.v1.SandboxStateEntry.idle_deadline:type_name -> google.protobuf.Timestamp
+	72,  // 36: delino.ownsand.v1.SandboxStateEntry.revision:type_name -> delino.ownsand.v1.SandboxRevision
+	73,  // 37: delino.ownsand.v1.SandboxStateEntry.restore_path:type_name -> delino.ownsand.v1.SandboxRestorePath
+	74,  // 38: delino.ownsand.v1.SnapshotStateEntry.state:type_name -> delino.ownsand.v1.SnapshotState
+	75,  // 39: delino.ownsand.v1.SnapshotStateEntry.guest_os:type_name -> delino.ownsand.v1.GuestOs
+	76,  // 40: delino.ownsand.v1.SnapshotStateEntry.resources:type_name -> delino.ownsand.v1.Resources
+	77,  // 41: delino.ownsand.v1.SnapshotStateEntry.network_mode:type_name -> delino.ownsand.v1.NetworkMode
 	18,  // 42: delino.ownsand.v1.StateReport.sandboxes:type_name -> delino.ownsand.v1.SandboxStateEntry
 	19,  // 43: delino.ownsand.v1.StateReport.snapshots:type_name -> delino.ownsand.v1.SnapshotStateEntry
-	74,  // 44: delino.ownsand.v1.StateReport.built_base_images:type_name -> delino.ownsand.v1.BaseImage
+	78,  // 44: delino.ownsand.v1.StateReport.built_base_images:type_name -> delino.ownsand.v1.BaseImage
 	20,  // 45: delino.ownsand.v1.StateReportPage.report:type_name -> delino.ownsand.v1.StateReport
 	18,  // 46: delino.ownsand.v1.SandboxUpdate.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
 	25,  // 47: delino.ownsand.v1.StateReportAck.sandboxes:type_name -> delino.ownsand.v1.SandboxUpdateAck
-	68,  // 48: delino.ownsand.v1.SandboxUpdateAck.revision:type_name -> delino.ownsand.v1.SandboxRevision
+	72,  // 48: delino.ownsand.v1.SandboxUpdateAck.revision:type_name -> delino.ownsand.v1.SandboxRevision
 	24,  // 49: delino.ownsand.v1.StateAck.state_report:type_name -> delino.ownsand.v1.StateReportAck
 	25,  // 50: delino.ownsand.v1.StateAck.sandbox_update:type_name -> delino.ownsand.v1.SandboxUpdateAck
 	28,  // 51: delino.ownsand.v1.AgentCommand.create_sandbox:type_name -> delino.ownsand.v1.CreateSandboxCommand
@@ -4889,16 +5154,16 @@ var file_delino_ownsand_v1_agent_proto_depIdxs = []int32{
 	37,  // 60: delino.ownsand.v1.AgentCommand.delete_snapshot:type_name -> delino.ownsand.v1.DeleteSnapshotCommand
 	40,  // 61: delino.ownsand.v1.AgentCommand.withdraw_agent_update:type_name -> delino.ownsand.v1.WithdrawAgentUpdateCommand
 	32,  // 62: delino.ownsand.v1.AgentCommand.fence_resume:type_name -> delino.ownsand.v1.FenceResumeCommand
-	74,  // 63: delino.ownsand.v1.CreateSandboxCommand.base_image:type_name -> delino.ownsand.v1.BaseImage
-	72,  // 64: delino.ownsand.v1.CreateSandboxCommand.resources:type_name -> delino.ownsand.v1.Resources
-	73,  // 65: delino.ownsand.v1.CreateSandboxCommand.network_mode:type_name -> delino.ownsand.v1.NetworkMode
-	71,  // 66: delino.ownsand.v1.CreateSandboxCommand.guest_os:type_name -> delino.ownsand.v1.GuestOs
-	63,  // 67: delino.ownsand.v1.CreateSandboxCommand.idle_ttl:type_name -> google.protobuf.Duration
-	63,  // 68: delino.ownsand.v1.CreateSandboxCommand.max_ttl:type_name -> google.protobuf.Duration
-	62,  // 69: delino.ownsand.v1.CreateSandboxCommand.create_time:type_name -> google.protobuf.Timestamp
-	62,  // 70: delino.ownsand.v1.CreateSandboxCommand.max_deadline:type_name -> google.protobuf.Timestamp
-	75,  // 71: delino.ownsand.v1.CreateSandboxCommand.limits:type_name -> delino.ownsand.v1.DeviceLimits
-	67,  // 72: delino.ownsand.v1.DeleteSandboxCommand.end_reason:type_name -> delino.ownsand.v1.SandboxEndReason
+	78,  // 63: delino.ownsand.v1.CreateSandboxCommand.base_image:type_name -> delino.ownsand.v1.BaseImage
+	76,  // 64: delino.ownsand.v1.CreateSandboxCommand.resources:type_name -> delino.ownsand.v1.Resources
+	77,  // 65: delino.ownsand.v1.CreateSandboxCommand.network_mode:type_name -> delino.ownsand.v1.NetworkMode
+	75,  // 66: delino.ownsand.v1.CreateSandboxCommand.guest_os:type_name -> delino.ownsand.v1.GuestOs
+	67,  // 67: delino.ownsand.v1.CreateSandboxCommand.idle_ttl:type_name -> google.protobuf.Duration
+	67,  // 68: delino.ownsand.v1.CreateSandboxCommand.max_ttl:type_name -> google.protobuf.Duration
+	66,  // 69: delino.ownsand.v1.CreateSandboxCommand.create_time:type_name -> google.protobuf.Timestamp
+	66,  // 70: delino.ownsand.v1.CreateSandboxCommand.max_deadline:type_name -> google.protobuf.Timestamp
+	79,  // 71: delino.ownsand.v1.CreateSandboxCommand.limits:type_name -> delino.ownsand.v1.DeviceLimits
+	71,  // 72: delino.ownsand.v1.DeleteSandboxCommand.end_reason:type_name -> delino.ownsand.v1.SandboxEndReason
 	19,  // 73: delino.ownsand.v1.ImportSnapshotCommand.snapshot:type_name -> delino.ownsand.v1.SnapshotStateEntry
 	34,  // 74: delino.ownsand.v1.ImportSnapshotCommand.parts:type_name -> delino.ownsand.v1.SnapshotPart
 	18,  // 75: delino.ownsand.v1.CreateSandboxResult.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
@@ -4907,48 +5172,54 @@ var file_delino_ownsand_v1_agent_proto_depIdxs = []int32{
 	34,  // 78: delino.ownsand.v1.ExportSnapshotResult.parts:type_name -> delino.ownsand.v1.SnapshotPart
 	19,  // 79: delino.ownsand.v1.ImportSnapshotResult.snapshot:type_name -> delino.ownsand.v1.SnapshotStateEntry
 	18,  // 80: delino.ownsand.v1.FenceResumeResult.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
-	76,  // 81: delino.ownsand.v1.AgentCommandResult.error:type_name -> delino.ownsand.v1.ErrorDetail
+	80,  // 81: delino.ownsand.v1.AgentCommandResult.error:type_name -> delino.ownsand.v1.ErrorDetail
 	41,  // 82: delino.ownsand.v1.AgentCommandResult.create_sandbox:type_name -> delino.ownsand.v1.CreateSandboxResult
 	42,  // 83: delino.ownsand.v1.AgentCommandResult.sandbox:type_name -> delino.ownsand.v1.SandboxCommandResult
 	43,  // 84: delino.ownsand.v1.AgentCommandResult.create_snapshot:type_name -> delino.ownsand.v1.CreateSnapshotResult
 	44,  // 85: delino.ownsand.v1.AgentCommandResult.export_snapshot:type_name -> delino.ownsand.v1.ExportSnapshotResult
 	45,  // 86: delino.ownsand.v1.AgentCommandResult.import_snapshot:type_name -> delino.ownsand.v1.ImportSnapshotResult
 	46,  // 87: delino.ownsand.v1.AgentCommandResult.fence_resume:type_name -> delino.ownsand.v1.FenceResumeResult
-	75,  // 88: delino.ownsand.v1.AgentConfiguration.limits:type_name -> delino.ownsand.v1.DeviceLimits
+	79,  // 88: delino.ownsand.v1.AgentConfiguration.limits:type_name -> delino.ownsand.v1.DeviceLimits
 	22,  // 89: delino.ownsand.v1.AgentConfiguration.state_report_paging:type_name -> delino.ownsand.v1.StateReportPaging
-	77,  // 90: delino.ownsand.v1.SignalingOffer.principal:type_name -> delino.ownsand.v1.Principal
-	62,  // 91: delino.ownsand.v1.SignalingOffer.expire_time:type_name -> google.protobuf.Timestamp
-	63,  // 92: delino.ownsand.v1.SignalingOffer.expires_in:type_name -> google.protobuf.Duration
-	76,  // 93: delino.ownsand.v1.SignalingAnswer.error:type_name -> delino.ownsand.v1.ErrorDetail
+	81,  // 90: delino.ownsand.v1.SignalingOffer.principal:type_name -> delino.ownsand.v1.Principal
+	66,  // 91: delino.ownsand.v1.SignalingOffer.expire_time:type_name -> google.protobuf.Timestamp
+	67,  // 92: delino.ownsand.v1.SignalingOffer.expires_in:type_name -> google.protobuf.Duration
+	80,  // 93: delino.ownsand.v1.SignalingAnswer.error:type_name -> delino.ownsand.v1.ErrorDetail
 	49,  // 94: delino.ownsand.v1.SignalingMessage.offer:type_name -> delino.ownsand.v1.SignalingOffer
 	50,  // 95: delino.ownsand.v1.SignalingMessage.answer:type_name -> delino.ownsand.v1.SignalingAnswer
 	0,   // 96: delino.ownsand.v1.SignedUrlRequest.operation:type_name -> delino.ownsand.v1.SignedUrlOperation
-	62,  // 97: delino.ownsand.v1.SignedPartUrl.expire_time:type_name -> google.protobuf.Timestamp
+	66,  // 97: delino.ownsand.v1.SignedPartUrl.expire_time:type_name -> google.protobuf.Timestamp
 	0,   // 98: delino.ownsand.v1.SignedUrlGrant.operation:type_name -> delino.ownsand.v1.SignedUrlOperation
 	55,  // 99: delino.ownsand.v1.SignedUrlGrant.part_urls:type_name -> delino.ownsand.v1.SignedPartUrl
-	76,  // 100: delino.ownsand.v1.SignedUrlGrant.error:type_name -> delino.ownsand.v1.ErrorDetail
-	78,  // 101: delino.ownsand.v1.RelayGrant.operation_kind:type_name -> delino.ownsand.v1.RelayOperationKind
-	77,  // 102: delino.ownsand.v1.RelayGrant.principal:type_name -> delino.ownsand.v1.Principal
-	62,  // 103: delino.ownsand.v1.RelayGrant.expire_time:type_name -> google.protobuf.Timestamp
-	62,  // 104: delino.ownsand.v1.RelayGrant.stream_deadline:type_name -> google.protobuf.Timestamp
-	63,  // 105: delino.ownsand.v1.RelayGrant.expires_in:type_name -> google.protobuf.Duration
-	63,  // 106: delino.ownsand.v1.RelayGrant.stream_deadline_in:type_name -> google.protobuf.Duration
-	79,  // 107: delino.ownsand.v1.RelayGrantAck.result:type_name -> delino.ownsand.v1.RelayGrantResult
-	1,   // 108: delino.ownsand.v1.AgentService.Enroll:input_type -> delino.ownsand.v1.EnrollRequest
-	3,   // 109: delino.ownsand.v1.AgentService.CreateChallenge:input_type -> delino.ownsand.v1.CreateChallengeRequest
-	5,   // 110: delino.ownsand.v1.AgentService.Authenticate:input_type -> delino.ownsand.v1.AuthenticateRequest
-	9,   // 111: delino.ownsand.v1.AgentService.ConfirmRemoval:input_type -> delino.ownsand.v1.ConfirmRemovalRequest
-	11,  // 112: delino.ownsand.v1.AgentService.Channel:input_type -> delino.ownsand.v1.ChannelRequest
-	2,   // 113: delino.ownsand.v1.AgentService.Enroll:output_type -> delino.ownsand.v1.EnrollResponse
-	4,   // 114: delino.ownsand.v1.AgentService.CreateChallenge:output_type -> delino.ownsand.v1.CreateChallengeResponse
-	8,   // 115: delino.ownsand.v1.AgentService.Authenticate:output_type -> delino.ownsand.v1.AuthenticateResponse
-	10,  // 116: delino.ownsand.v1.AgentService.ConfirmRemoval:output_type -> delino.ownsand.v1.ConfirmRemovalResponse
-	12,  // 117: delino.ownsand.v1.AgentService.Channel:output_type -> delino.ownsand.v1.ChannelResponse
-	113, // [113:118] is the sub-list for method output_type
-	108, // [108:113] is the sub-list for method input_type
-	108, // [108:108] is the sub-list for extension type_name
-	108, // [108:108] is the sub-list for extension extendee
-	0,   // [0:108] is the sub-list for field type_name
+	80,  // 100: delino.ownsand.v1.SignedUrlGrant.error:type_name -> delino.ownsand.v1.ErrorDetail
+	82,  // 101: delino.ownsand.v1.RelayGrant.operation_kind:type_name -> delino.ownsand.v1.RelayOperationKind
+	81,  // 102: delino.ownsand.v1.RelayGrant.principal:type_name -> delino.ownsand.v1.Principal
+	66,  // 103: delino.ownsand.v1.RelayGrant.expire_time:type_name -> google.protobuf.Timestamp
+	66,  // 104: delino.ownsand.v1.RelayGrant.stream_deadline:type_name -> google.protobuf.Timestamp
+	67,  // 105: delino.ownsand.v1.RelayGrant.expires_in:type_name -> google.protobuf.Duration
+	67,  // 106: delino.ownsand.v1.RelayGrant.stream_deadline_in:type_name -> google.protobuf.Duration
+	83,  // 107: delino.ownsand.v1.RelayGrantAck.result:type_name -> delino.ownsand.v1.RelayGrantResult
+	64,  // 108: delino.ownsand.v1.StartEnrollmentRequest.host_os:type_name -> delino.ownsand.v1.HostOs
+	65,  // 109: delino.ownsand.v1.StartEnrollmentRequest.arch:type_name -> delino.ownsand.v1.Arch
+	60,  // 110: delino.ownsand.v1.AgentService.StartEnrollment:input_type -> delino.ownsand.v1.StartEnrollmentRequest
+	62,  // 111: delino.ownsand.v1.AgentService.PollEnrollment:input_type -> delino.ownsand.v1.PollEnrollmentRequest
+	1,   // 112: delino.ownsand.v1.AgentService.Enroll:input_type -> delino.ownsand.v1.EnrollRequest
+	3,   // 113: delino.ownsand.v1.AgentService.CreateChallenge:input_type -> delino.ownsand.v1.CreateChallengeRequest
+	5,   // 114: delino.ownsand.v1.AgentService.Authenticate:input_type -> delino.ownsand.v1.AuthenticateRequest
+	9,   // 115: delino.ownsand.v1.AgentService.ConfirmRemoval:input_type -> delino.ownsand.v1.ConfirmRemovalRequest
+	11,  // 116: delino.ownsand.v1.AgentService.Channel:input_type -> delino.ownsand.v1.ChannelRequest
+	61,  // 117: delino.ownsand.v1.AgentService.StartEnrollment:output_type -> delino.ownsand.v1.StartEnrollmentResponse
+	63,  // 118: delino.ownsand.v1.AgentService.PollEnrollment:output_type -> delino.ownsand.v1.PollEnrollmentResponse
+	2,   // 119: delino.ownsand.v1.AgentService.Enroll:output_type -> delino.ownsand.v1.EnrollResponse
+	4,   // 120: delino.ownsand.v1.AgentService.CreateChallenge:output_type -> delino.ownsand.v1.CreateChallengeResponse
+	8,   // 121: delino.ownsand.v1.AgentService.Authenticate:output_type -> delino.ownsand.v1.AuthenticateResponse
+	10,  // 122: delino.ownsand.v1.AgentService.ConfirmRemoval:output_type -> delino.ownsand.v1.ConfirmRemovalResponse
+	12,  // 123: delino.ownsand.v1.AgentService.Channel:output_type -> delino.ownsand.v1.ChannelResponse
+	117, // [117:124] is the sub-list for method output_type
+	110, // [110:117] is the sub-list for method input_type
+	110, // [110:110] is the sub-list for extension type_name
+	110, // [110:110] is the sub-list for extension extendee
+	0,   // [0:110] is the sub-list for field type_name
 }
 
 func init() { file_delino_ownsand_v1_agent_proto_init() }
@@ -5027,7 +5298,7 @@ func file_delino_ownsand_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_ownsand_v1_agent_proto_rawDesc), len(file_delino_ownsand_v1_agent_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   59,
+			NumMessages:   63,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

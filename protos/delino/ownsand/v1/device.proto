@@ -13,6 +13,10 @@ option go_package = "github.com/delinoio/mono/protos/delino/ownsand/v1;ownsandv1
 // DeviceService manages enrollment tokens, devices, device limits and the
 // agent version policy.
 service DeviceService {
+  // Inspect the device and follow its registration after approval.
+  rpc GetEnrollmentSession(GetEnrollmentSessionRequest) returns (GetEnrollmentSessionResponse);
+  // Approve a device with the code shown in the terminal.
+  rpc ApproveEnrollment(ApproveEnrollmentRequest) returns (ApproveEnrollmentResponse);
   // Create a one-time enrollment token with an expiry. Returns the secret once.
   rpc CreateEnrollmentToken(CreateEnrollmentTokenRequest) returns (CreateEnrollmentTokenResponse);
   // List enrollment tokens without secrets.
@@ -243,3 +247,26 @@ message UpdateAgentVersionPolicyRequest {
 message UpdateAgentVersionPolicyResponse {
   AgentVersionPolicy policy = 1;
 }
+
+message GetEnrollmentSessionRequest {
+  string organization_id = 1;
+  string link_code = 2;
+}
+
+message GetEnrollmentSessionResponse {
+  string name = 1;
+  HostOs host_os = 2;
+  Arch arch = 3;
+  google.protobuf.Timestamp expire_time = 4;
+  bool approved = 5;
+  // Set when the agent has completed Enroll.
+  string device_id = 6;
+}
+
+message ApproveEnrollmentRequest {
+  string organization_id = 1;
+  string link_code = 2;
+  string verification_code = 3;
+}
+
+message ApproveEnrollmentResponse {}

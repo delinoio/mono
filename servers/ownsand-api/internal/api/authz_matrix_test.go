@@ -106,6 +106,14 @@ func matrixCases(env *testenv.Env, org *testenv.Org) []rpcCase {
 			_, err := c.APIKey.RevokeApiKey(ctx, connect.NewRequest(&ownsandv1.RevokeApiKeyRequest{OrganizationId: o, ApiKeyId: nonexistent}))
 			return err
 		}, connect.CodeNotFound, connect.CodeNotFound, deny, deny},
+		{"GetEnrollmentSession", func(ctx context.Context, c *testenv.Clients, o string) error {
+			_, err := c.Device.GetEnrollmentSession(ctx, connect.NewRequest(&ownsandv1.GetEnrollmentSessionRequest{OrganizationId: o}))
+			return err
+		}, connect.CodeNotFound, connect.CodeNotFound, deny, deny},
+		{"ApproveEnrollment", func(ctx context.Context, c *testenv.Clients, o string) error {
+			_, err := c.Device.ApproveEnrollment(ctx, connect.NewRequest(&ownsandv1.ApproveEnrollmentRequest{OrganizationId: o}))
+			return err
+		}, connect.CodeNotFound, connect.CodeNotFound, deny, deny},
 		{"CreateEnrollmentToken", func(ctx context.Context, c *testenv.Clients, o string) error {
 			_, err := c.Device.CreateEnrollmentToken(ctx, connect.NewRequest(&ownsandv1.CreateEnrollmentTokenRequest{OrganizationId: o, Ttl: durationpb.New(time.Hour)}))
 			return err

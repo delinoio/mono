@@ -31,6 +31,7 @@ var wantClasses = map[string]map[string]RPCClass{
 		"ListMembers": RPCClassB, "UpdateMemberRole": RPCClassA, "RemoveMember": RPCClassA,
 	},
 	"DeviceService": {
+		"ApproveEnrollment": RPCClassA, "GetEnrollmentSession": RPCClassB,
 		"CreateEnrollmentToken": RPCClassA, "ListEnrollmentTokens": RPCClassB, "RevokeEnrollmentToken": RPCClassA,
 		"ListDevices": RPCClassB, "GetDevice": RPCClassB, "ReplaceDeviceLimits": RPCClassA,
 		"RemoveDevice": RPCClassA, "GetAgentVersionPolicy": RPCClassB, "UpdateAgentVersionPolicy": RPCClassA,
@@ -48,6 +49,7 @@ var wantClasses = map[string]map[string]RPCClass{
 	"DataPathService": {"GetIceServers": RPCClassB, "OpenSession": RPCClassA, "AuthorizeRelay": RPCClassA},
 	"RelayService":    {"Exec": RPCClassA, "AttachExec": RPCClassA, "ReadFile": RPCClassA, "WriteFile": RPCClassA},
 	"AgentService": {
+		"StartEnrollment": RPCClassNotBilled, "PollEnrollment": RPCClassNotBilled,
 		"Enroll": RPCClassA, "CreateChallenge": RPCClassNotBilled, "Authenticate": RPCClassNotBilled,
 		"ConfirmRemoval": RPCClassNotBilled, "Channel": RPCClassNotBilled,
 	},

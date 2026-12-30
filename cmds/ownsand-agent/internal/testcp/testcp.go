@@ -74,6 +74,7 @@ func (c *Channel) enqueue(env *ownsandv1.AgentEnvelope) bool {
 
 // Server is the fake control plane.
 type Server struct {
+	ownsandv1connect.UnimplementedAgentServiceHandler
 	URL      string
 	t        testing.TB
 	srv      *httptest.Server
