@@ -331,6 +331,7 @@
   "accounts.valueThisCycle": "{ratio}× au tarif public sur ce cycle",
   "accounts.valueLast30Days": "{ratio}× au tarif public sur les 30 derniers jours",
   "accounts.valueAtListPrice": "{ratio}× au tarif public",
+  "accounts.mixedUsagePeriods": "Inclut les cycles de facturation en cours et les 30 derniers jours",
   "accounts.withoutFeeOrValue": "Sans frais ni valeur connus : {count}",
   "accounts.partialValue": "{value} (partiel)",
   "accounts.requestsWithoutListPrice.one": "{count} requête sans tarif public",

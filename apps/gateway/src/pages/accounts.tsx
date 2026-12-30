@@ -120,6 +120,7 @@ function usedVersusPaid(accounts: Account[]) {
     0,
   );
   const renewalCount = compared.filter(({ RenewsAt }) => RenewsAt).length;
+  const mixedPeriods = renewalCount > 0 && renewalCount < compared.length;
   let ratioLabel: MessageKey = "accounts.valueAtListPrice";
   if (renewalCount === 0) ratioLabel = "accounts.valueLast30Days";
   else if (renewalCount === compared.length)
@@ -132,6 +133,7 @@ function usedVersusPaid(accounts: Account[]) {
     value: `${amount} / ${formatMoney(paid)}`,
     caption: [
       ratio && markPartial(ratio, unpriced),
+      mixedPeriods && t("accounts.mixedUsagePeriods"),
       unpriced > 0 && plural("accounts.requestsWithoutListPrice", unpriced),
       missing && t("accounts.withoutFeeOrValue", { count: missing }),
     ]

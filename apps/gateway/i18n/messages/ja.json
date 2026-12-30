@@ -331,6 +331,7 @@
   "accounts.valueThisCycle": "今サイクルは定価換算で{ratio}×",
   "accounts.valueLast30Days": "直近30日間は定価換算で{ratio}×",
   "accounts.valueAtListPrice": "定価換算で{ratio}×",
+  "accounts.mixedUsagePeriods": "現在の請求サイクルと直近30日間の利用分を含みます",
   "accounts.withoutFeeOrValue": "料金または価値が不明 {count}件",
   "accounts.partialValue": "{value}（一部のみ）",
   "accounts.requestsWithoutListPrice.one": "定価が不明なリクエスト {count} 件",

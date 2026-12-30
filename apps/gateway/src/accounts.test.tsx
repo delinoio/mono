@@ -308,7 +308,9 @@ test.each([
       screen.getByText("Used vs. paid").closest("article")!,
     );
     summary.getByText(`$20 (partial) / $${fee}`);
-    summary.getByText(`${ratioCaption}3 requests without a list price`);
+    summary.getByText(
+      `${ratioCaption}Includes current billing cycles and the last 30 days · 3 requests without a list price`,
+    );
   },
 );
 
@@ -383,8 +385,44 @@ test("used vs. paid shows a known zero subscription fee without a ratio", async 
 });
 
 test.each([
+  ["10", "$20", "1.5× at list price · "],
+  ["0", "$0", ""],
+])(
+  "used vs. paid names both periods with a fee of %s",
+  async (FeeUSD, paid, ratio) => {
+    openAccounts({
+      "account.usage": {
+        Accounts: [
+          account("rolling", {
+            Pools: [],
+            Details: details({ FeeUSD, ListValueUSD: "20" }),
+          }),
+          account("renewing", {
+            Pools: [],
+            Details: details({
+              FeeUSD,
+              ListValueUSD: "10",
+              RenewsAt: "2099-01-04T12:00:00Z",
+            }),
+          }),
+        ],
+        Pools: [],
+      },
+    });
+
+    await screen.findByText(`$20 used of $${FeeUSD} paid`);
+    expect(card("Used vs. paid")).toBe(
+      `Used vs. paid$30 / ${paid}${ratio}Includes current billing cycles and the last 30 days`,
+    );
+  },
+);
+
+test.each([
   [null, " in the last 30 days"],
-  ["2099-01-04T12:00:00Z", ""],
+  [
+    "2099-01-04T12:00:00Z",
+    " · Includes current billing cycles and the last 30 days",
+  ],
 ])(
   "used vs. paid includes a free plan with renewal %s alongside paid plans",
   async (RenewsAt, period) => {
