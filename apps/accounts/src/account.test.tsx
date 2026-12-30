@@ -963,6 +963,40 @@ describe("account management pages", () => {
     ).toBe("ko");
   });
 
+  test.each(["/billing", "/account"] as const)(
+    "keeps an explicit language selection after leaving Preferences for %s",
+    async (destination) => {
+      const api = createFakeApi();
+      api.accountPreferences.language = "en";
+      await renderAppWithI18n("/account/preferences", { api });
+
+      fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+      fireEvent.click(await screen.findByRole("option", { name: "한국어" }));
+      await waitFor(() => expect(document.documentElement.lang).toBe("ko"));
+
+      fireEvent.click(document.querySelector(`a[href="${destination}"]`)!);
+      await waitFor(() => expect(window.location.pathname).toBe(destination));
+      expect(document.documentElement.lang).toBe("ko");
+      expect(
+        JSON.parse(window.localStorage.getItem("delino.language.selection")!)
+          .lang,
+      ).toBe("ko");
+    },
+  );
+
+  test("applies a genuine saved-language update on authenticated pages", async () => {
+    const api = createFakeApi();
+    api.accountPreferences.language = "en";
+    const { queryClient } = await renderAppWithI18n("/billing", { api });
+    await waitFor(() => expect(document.documentElement.lang).toBe("en"));
+
+    api.accountPreferences.language = "ko";
+    await act(async () => {
+      await queryClient.refetchQueries({ type: "active" });
+    });
+    await waitFor(() => expect(document.documentElement.lang).toBe("ko"));
+  });
+
   test("does not read account preferences on an unauthenticated Home page", async () => {
     const api = createFakeApi();
     await renderAppWithI18n("/", { api, signedIn: false });

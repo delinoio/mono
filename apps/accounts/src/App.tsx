@@ -253,10 +253,16 @@ function SavedAccountPreferencesSync({
   const currentI18n = useCurrentI18n(i18n);
   const lastSyncedRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (preferencesPage) return;
     const saved = query.data?.preferences;
     if (!saved) return;
     const syncKey = `${saved.language ?? ""}|${saved.appearance}|${saved.updateTime?.seconds ?? ""}:${saved.updateTime?.nanos ?? ""}`;
+    if (preferencesPage) {
+      // PreferencesSection owns synchronization while its draft and preview
+      // are active. Remember each snapshot there so leaving the page does not
+      // apply the same saved language over a later top-bar selection.
+      lastSyncedRef.current = syncKey;
+      return;
+    }
     if (lastSyncedRef.current === syncKey) return;
     lastSyncedRef.current = syncKey;
 
