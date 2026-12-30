@@ -611,5 +611,10 @@
   "billing.credits.other": "{count} クレジット",
   "sandboxes.empty.partialTitle": "読み込んだサンドボックスに一致するものはありません",
   "sandboxes.search.partial": "検索は一部のみが対象です。これまでに読み込んだサンドボックスだけを検索しています。",
-  "billing.organizationSlug": "組織のスラッグ"
+  "billing.organizationSlug": "組織のスラッグ",
+  "labels.restorePath.unspecified": "不明",
+  "labels.restorePath.baseImage": "ベースイメージから起動",
+  "labels.restorePath.diskColdBoot": "スナップショットのディスクからコールドブートしました。メモリ状態は復元されていません",
+  "labels.restorePath.memoryState": "メモリ状態を復元しました",
+  "sandbox.details.restoreOutcome": "復元結果"
 }

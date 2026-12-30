@@ -25,6 +25,7 @@ import {
   NetworkMode,
   Role,
   SandboxEndReason,
+  SandboxRestorePath,
   SandboxState,
   SnapshotExportState,
   SnapshotState,
@@ -72,6 +73,12 @@ export const labels = {
     [SandboxEndReason.LOST_ON_DEVICE]: "labels.endReason.lostOnDevice",
     [SandboxEndReason.RESTORE_FAILED]: "labels.endReason.restoreFailed",
   } satisfies Record<SandboxEndReason, MessageKey>,
+  restorePath: {
+    [SandboxRestorePath.UNSPECIFIED]: "labels.restorePath.unspecified",
+    [SandboxRestorePath.BASE_IMAGE]: "labels.restorePath.baseImage",
+    [SandboxRestorePath.DISK_COLD_BOOT]: "labels.restorePath.diskColdBoot",
+    [SandboxRestorePath.MEMORY_STATE]: "labels.restorePath.memoryState",
+  } satisfies Record<SandboxRestorePath, MessageKey>,
   deviceState: {
     [DeviceState.UNSPECIFIED]: "labels.deviceState.unspecified",
     [DeviceState.ONLINE]: "labels.deviceState.online",
