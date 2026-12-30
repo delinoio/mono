@@ -522,6 +522,7 @@
   "aliasForm.replacesExistingAlias": "Un alias nommé {name} existe déjà. L’association remplace toutes ses routes et tous ses paramètres par ce formulaire. Sélectionnez « Remplacer l’alias » pour confirmer, ou changez le nom.",
   "aliasForm.replaceAlias": "Remplacer l’alias",
   "aliasForm.fallback": "{number} · Repli",
+  "aliasForm.weightedCandidate": "Niveau de priorité {tier}, candidat {candidate} dans la liste, poids {weight}",
   "aliasForm.remove": "Retirer",
   "aliasForm.routeTo": "Router vers",
   "aliasForm.accountPool": "Pool de comptes",

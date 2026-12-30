@@ -523,6 +523,7 @@
   "aliasForm.replacesExistingAlias": "An alias named {name} already exists. Binding replaces all of its routes and settings with this form. Select Replace alias to confirm, or change the name.",
   "aliasForm.replaceAlias": "Replace alias",
   "aliasForm.fallback": "{number} · Fallback",
+  "aliasForm.weightedCandidate": "Priority tier {tier}, listed candidate {candidate}, weight {weight}",
   "aliasForm.remove": "Remove",
   "aliasForm.routeTo": "Route to",
   "aliasForm.accountPool": "Account pool",

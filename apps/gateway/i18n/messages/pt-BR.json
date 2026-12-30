@@ -522,6 +522,7 @@
   "aliasForm.replacesExistingAlias": "Já existe um alias chamado {name}. A vinculação substitui todas as rotas e configurações dele por este formulário. Selecione “Substituir alias” para confirmar ou altere o nome.",
   "aliasForm.replaceAlias": "Substituir alias",
   "aliasForm.fallback": "{number} · Fallback",
+  "aliasForm.weightedCandidate": "Faixa de prioridade {tier}, candidato {candidate} na lista, peso {weight}",
   "aliasForm.remove": "Remover",
   "aliasForm.routeTo": "Rotear para",
   "aliasForm.accountPool": "Pool de contas",

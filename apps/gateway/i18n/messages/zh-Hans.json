@@ -522,6 +522,7 @@
   "aliasForm.replacesExistingAlias": "名为 {name} 的别名已存在。绑定会用此表单替换它的所有路由和设置。选择“替换别名”确认，或更改名称。",
   "aliasForm.replaceAlias": "替换别名",
   "aliasForm.fallback": "{number} · 备用路由",
+  "aliasForm.weightedCandidate": "优先级层级 {tier}，列表中的候选项 {candidate}，权重 {weight}",
   "aliasForm.remove": "移除",
   "aliasForm.routeTo": "路由目标",
   "aliasForm.accountPool": "账号池",

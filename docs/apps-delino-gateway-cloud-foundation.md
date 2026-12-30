@@ -26,6 +26,8 @@ The console calls the [Gateway Cloud API](servers-gateway-api-contract.md) at it
 
 On **Provider keys**, treat each credential's `Provider` and `Endpoints` as supported providers for search, filtering and provider counts. Update each row and the active credential count when `Block.Until` passes while the page is open. The overview uses the same active credential count.
 
+In the alias editor, each unweighted route group is named as the primary route or a numbered fallback. Each weighted group is named by its priority tier, listed candidate position and effective weight.
+
 On **Models**, show an unknown context capacity until a positive token limit is available. Treat zero, missing and invalid context values as unknown in both the model list and the edit form; do not prefill an unknown limit as zero.
 
 In the hosted **Provider presets** catalog, local loopback defaults are unavailable. Their endpoint must be replaced with a supported public HTTPS endpoint before registration.
