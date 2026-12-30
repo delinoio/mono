@@ -81,9 +81,6 @@ func providerOrigin(raw string) bool {
 // case. A non-ASCII destination never matches, because case folding can equate
 // different host names.
 func (s store) approves(destination string) error {
-	if s.Origin == "" {
-		return ErrOriginMissing
-	}
 	u, err := url.Parse(destination)
 	if err != nil || u.Host == "" {
 		return ErrOriginMismatch
@@ -95,13 +92,11 @@ func (s store) approves(destination string) error {
 	return nil
 }
 
-// valid accepts a provider entry without an Origin, so that one entry from an
-// earlier release does not disable the others. approves refuses its use.
 func (s store) valid() bool {
 	if s.Workspace == "" || !component.MatchString(s.Ref) || (s.Purpose != provider && s.Purpose != delivery) {
 		return false
 	}
-	if s.Purpose == provider && s.Origin != "" && !providerOrigin(s.Origin) {
+	if s.Purpose == provider && !providerOrigin(s.Origin) {
 		return false
 	}
 	if s.Backend != awsStore || s.TokenEnv != "" {
@@ -149,6 +144,9 @@ func lookup(workspace, ref string, p purpose) (store, error) {
 	seen := make(map[[2]string]bool)
 	for _, s := range stores {
 		id := [2]string{s.Workspace, s.Ref}
+		if s.Purpose == provider && s.Origin == "" && s.Workspace == workspace && s.Ref == ref && p == provider {
+			return store{}, ErrOriginMissing
+		}
 		if !s.valid() || seen[id] {
 			return store{}, ErrInvalid
 		}
