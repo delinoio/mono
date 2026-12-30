@@ -177,36 +177,6 @@ h2 {
   justify-content: space-between;
 }
 
-/* Sidebar organization header */
-
-.sidenav-org-header {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  min-width: 0;
-}
-
-.sidenav-org {
-  margin: 0;
-  font-size: 0.9375rem;
-  font-weight: 700;
-  color: var(--dui-color-text);
-  overflow-wrap: anywhere;
-}
-
-.sidenav a {
-  color: var(--dui-color-text);
-}
-
-.sidenav a:hover {
-  text-decoration: none;
-}
-
-.sidenav a[aria-current="page"] {
-  color: var(--dui-color-accent-graphic);
-}
-
 /* Main content containers */
 
 .content {
@@ -1385,9 +1355,4 @@ h2 {
     display: inline-flex;
     align-items: center;
   }
-}
-
-/* The embedded page's translation failure notice. See src/embed.tsx. */
-.host-language-failed {
-  margin: 16px 16px 0;
 }

@@ -186,37 +186,7 @@ h2 {
   justify-content: space-between;
 }
 
-/* Sidebar organization header & footer */
-
-.sidenav-org {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  min-width: 0;
-  margin: 0;
-  font-weight: 700;
-  overflow-wrap: anywhere;
-}
-
-.sidenav-org-name {
-  font-size: 0.9375rem;
-  font-weight: 700;
-  color: var(--dui-color-text);
-  overflow-wrap: anywhere;
-}
-
-.sidenav a {
-  color: var(--dui-color-text);
-}
-
-.sidenav a:hover {
-  text-decoration: none;
-}
-
-.sidenav a[aria-current="page"] {
-  color: var(--dui-color-accent-graphic);
-}
+/* Sidebar footer */
 
 .sidenav-footer {
   margin: 0;
@@ -1133,9 +1103,4 @@ h2 {
   .chat-page > .page-header {
     padding: 16px;
   }
-}
-
-/* The embedded page's translation failure notice. See src/embed.tsx. */
-.host-language-failed {
-  margin: 16px 16px 0;
 }

@@ -154,26 +154,6 @@ h3 {
   border-color: var(--dui-color-border-subtle);
 }
 
-.sidenav-org {
-  margin: 0;
-  padding: 0 12px 6px;
-  font-size: 0.875rem;
-  font-weight: 700;
-  overflow-wrap: anywhere;
-}
-
-.sidenav a {
-  color: var(--dui-color-text);
-}
-
-.sidenav a:hover {
-  text-decoration: none;
-}
-
-.sidenav a[aria-current="page"] {
-  color: var(--dui-color-accent-text, var(--dui-color-accent-graphic));
-}
-
 .content {
   min-width: 0;
 }
@@ -1223,9 +1203,4 @@ h2[tabindex="-1"]:focus {
   align-items: center;
   gap: 8px 16px;
   font-weight: 600;
-}
-
-/* The embedded page's translation failure notice. See src/embed.tsx. */
-.host-language-failed {
-  margin: 16px 16px 0;
 }
