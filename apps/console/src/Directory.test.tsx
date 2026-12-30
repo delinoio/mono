@@ -553,6 +553,9 @@ test("names a taken organization URL at its field until the URL changes", async 
   const dialog = await submitCreateOrganization("Acme");
   const taken = messages.slugTaken.replace("{slug}", "acme");
   expect((await within(dialog).findByRole("alert")).textContent).toBe(taken);
+  expect(document.activeElement).toBe(
+    within(dialog).getByLabelText(messages.slug),
+  );
   expect(within(dialog).queryByText(messages.failed)).toBeNull();
   const slug = within(dialog).getByLabelText(messages.slug);
   expect(slug.getAttribute("aria-invalid")).toBe("true");
@@ -577,6 +580,9 @@ test("keeps the general message for another creation failure", async () => {
   const dialog = await submitCreateOrganization("Acme");
   expect((await within(dialog).findByRole("alert")).textContent).toBe(
     messages.failed,
+  );
+  expect(document.activeElement).toBe(
+    within(dialog).getByText(messages.failed).closest("[role=alert]"),
   );
   expect(
     within(dialog).getByLabelText(messages.slug).getAttribute("aria-invalid"),

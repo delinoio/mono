@@ -1071,6 +1071,8 @@ export function CreateOrganizationDialog({
   onSubmit,
 }: CreateOrganizationDialogProps) {
   const { t } = useI18n();
+  const formRef = useRef<HTMLFormElement>(null);
+  const errorBannerRef = useRef<HTMLElement>(null);
   const [name, setName] = useState("");
   const [nameBlank, setNameBlank] = useState(false);
   const [slug, setSlug] = useState("");
@@ -1081,6 +1083,16 @@ export function CreateOrganizationDialog({
   // The Accounts API keeps this prefix for personal organizations. A team name
   // such as "Personal Team" fills the URL with it.
   const slugReserved = slug.trim().startsWith("personal-");
+
+  useEffect(() => {
+    if (!error) return;
+    if (slugTaken) {
+      const field = formRef.current?.elements.namedItem("slug");
+      if (field instanceof HTMLInputElement) field.focus();
+      return;
+    }
+    errorBannerRef.current?.focus();
+  }, [error, slugTaken]);
 
   function handleOpenChange(next: boolean) {
     if (!next) {
@@ -1101,12 +1113,15 @@ export function CreateOrganizationDialog({
           <Banner
             variant={BannerVariant.Danger}
             role="alert"
+            tabIndex={-1}
+            ref={errorBannerRef}
             className="console-dialog-banner"
           >
             {t("failed")}
           </Banner>
         ) : null}
         <form
+          ref={formRef}
           className="console-dialog-form"
           onSubmit={(event) => {
             event.preventDefault();
