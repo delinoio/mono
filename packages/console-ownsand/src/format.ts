@@ -462,15 +462,27 @@ export function errorMessage(
       return text.t("errors.notFound");
     case Code.AlreadyExists:
       return error.rawMessage || text.t("errors.alreadyExists");
-    case Code.Unavailable:
+    case Code.Unavailable: {
+      const message = error.rawMessage;
+      // Resume capacity refusals carry the resource shortage in the server
+      // message. Keep that actionable reason visible without treating other
+      // unavailable errors as capacity refusals.
+      if (
+        message.startsWith(
+          "the device has no free capacity to resume the sandbox: ",
+        )
+      ) {
+        return message;
+      }
       // The refusal created no sandbox, so say that instead of the general
       // text, and show the reason of the control plane.
       if (isNoDeviceAvailable(error)) {
         return text.t("errors.noDeviceAvailable", {
-          message: error.rawMessage,
+          message,
         });
       }
       return text.t("errors.unavailable");
+    }
     case Code.ResourceExhausted:
       // A billing rejection is terminal: its text names the reason and links
       // to the billing site.

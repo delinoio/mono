@@ -31,6 +31,10 @@ import { Badge, EmptyState, KpiCard } from "../ui";
 import type { DialogView } from "../dialog";
 import type { PageContext } from "./types";
 
+function normalizedBaseURL(value: string) {
+  return value.replace(/\/+$/, "").replace(/\/v1$/, "");
+}
+
 const statusBadges: Record<
   AccountStatus,
   [label: MessageKey, tone: BadgeTone] | undefined
@@ -411,8 +415,12 @@ export function AccountsPage({
     const base = extras?.providers.find((item) => item.Name === name)?.BaseURL;
     const presets = extras?.presets.filter((item) => item.Kind) ?? [];
     const preset =
-      presets.find((item) => base && item.BaseURL === base) ??
-      presets.find((item) => !base && item.ID === name);
+      presets.find(
+        (item) =>
+          typeof base === "string" &&
+          typeof item.BaseURL === "string" &&
+          normalizedBaseURL(item.BaseURL) === normalizedBaseURL(base),
+      ) ?? presets.find((item) => !base && item.ID === name);
     return preset && servicePreset(presets, preset);
   }
 

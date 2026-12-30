@@ -165,22 +165,22 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   });
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  // A sandbox that leaves `CREATING` or `DELETING` changes the allocation of
-  // its device, so the device queries are stale from that moment.
-  const polledState = query.data?.sandbox?.state;
-  const previousState = useRef(polledState);
+  // A sandbox that finishes creation or deletion changes its device
+  // allocation, so refresh the device queries when it leaves a settling state.
+  const polledSandbox = query.data?.sandbox;
+  const previousSandbox = useRef(polledSandbox);
   useEffect(() => {
-    const before = previousState.current;
-    previousState.current = polledState;
+    const before = previousSandbox.current;
+    previousSandbox.current = polledSandbox;
     if (
       before !== undefined &&
-      polledState !== undefined &&
-      sandboxSettling({ state: before }) &&
-      !sandboxSettling({ state: polledState })
+      polledSandbox !== undefined &&
+      sandboxSettling(before) &&
+      !sandboxSettling(polledSandbox)
     ) {
       void invalidateServices(queryClient, DeviceService);
     }
-  }, [polledState, queryClient]);
+  }, [polledSandbox, queryClient]);
 
   if (query.isPending) return <Loading label={t("sandbox.loading")} />;
   const showError = query.data === undefined || showsFullError(query);
