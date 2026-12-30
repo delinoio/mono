@@ -259,6 +259,10 @@ export function SandboxesPage() {
   // The query keeps the rejected error while the restart is in flight.
   const rejectionShown = rejection !== null && !isTerminalError(list.error);
   const repeatedShown = repeatedContinuation && !isTerminalError(list.error);
+  // List statistics summarize only loaded pages. A rejected or repeated
+  // continuation also leaves the inventory incomplete after hiding Show more.
+  const statisticsPartial =
+    list.hasNextPage || rejection !== null || repeatedContinuation;
   // Search filters only the loaded rows. While another page is not loaded (not
   // requested yet, failed or rejected) or a repeated token ended paging, a
   // missing match says nothing about the rest of the list.
@@ -313,6 +317,11 @@ export function SandboxesPage() {
       ) : null}
       {!list.isPending && !list.error && sandboxes.length > 0 ? (
         <div className="kpi-strip">
+          {statisticsPartial ? (
+            <div className="muted search-partial-status" role="status">
+              {t("sandboxes.kpi.partial")}
+            </div>
+          ) : null}
           <StatGrid>
             <StatCard
               label={t("sandboxes.kpi.running")}

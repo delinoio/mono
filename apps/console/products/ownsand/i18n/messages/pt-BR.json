@@ -151,6 +151,7 @@
   "common.language": "Idioma",
   "common.notifications": "Notificações",
   "common.goToOrganizations": "Ir para suas organizações",
+  "sandboxes.kpi.partial": "A contagem inclui apenas os sandboxes carregados até agora.",
   "signIn.failed": "Não foi possível iniciar o login. Verifique sua conexão e tente novamente.",
   "errors.refreshFailed": "A última atualização falhou, então esta página pode estar desatualizada. {error}",
   "morePages.organizations.notShown": "Algumas organizações ainda não foram exibidas.",

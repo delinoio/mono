@@ -151,6 +151,7 @@
   "common.language": "Langue",
   "common.notifications": "Notifications",
   "common.goToOrganizations": "Accéder à vos organisations",
+  "sandboxes.kpi.partial": "Le total inclut uniquement les environnements isolés chargés jusqu’ici.",
   "signIn.failed": "La connexion n’a pas pu être lancée. Vérifiez votre connexion réseau et réessayez.",
   "errors.refreshFailed": "La dernière actualisation a échoué. Cette page n’est peut-être pas à jour. {error}",
   "morePages.organizations.notShown": "Certaines organisations ne sont pas encore affichées.",

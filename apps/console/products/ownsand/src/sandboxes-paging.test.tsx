@@ -104,8 +104,29 @@ async function search(value: string) {
 
 const PARTIAL =
   "The search is partial. It covers only the sandboxes loaded so far.";
+const PARTIAL_COUNTS = "Counts include only the sandboxes loaded so far.";
 
 describe("sandboxes page against the mock paging", () => {
+  test(
+    "marks sandbox statistics partial until the final page loads",
+    async () => {
+      const mock = createMockTransport({ extraSandboxes: 48 });
+      renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, { transport: mock });
+
+      await screen.findByRole("button", { name: "Show more" }, WAIT);
+      expect(screen.getByText(PARTIAL_COUNTS).getAttribute("role")).toBe(
+        "status",
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+      });
+      await waitFor(() => expect(rows()).toHaveLength(51), WAIT);
+      expect(screen.queryByText(PARTIAL_COUNTS)).toBeNull();
+    },
+    WAIT.timeout + TEST_SETUP_MS,
+  );
+
   test(
     "a search stays partial until the page that holds the only match loads",
     async () => {

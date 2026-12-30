@@ -151,6 +151,7 @@
   "common.language": "语言",
   "common.notifications": "通知",
   "common.goToOrganizations": "前往您的组织",
+  "sandboxes.kpi.partial": "统计仅包含目前已加载的沙箱。",
   "signIn.failed": "未能启动登录。请检查网络连接后重试。",
   "errors.refreshFailed": "上次刷新失败，此页面的信息可能已过时。{error}",
   "morePages.organizations.notShown": "部分组织尚未显示。",
