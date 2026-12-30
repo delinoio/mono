@@ -19,6 +19,7 @@ type fakeMacOSInstallation struct {
 	progressCanceled bool
 	closed           bool
 	stopVM           bool
+	onClose          func()
 	closeErr         error
 }
 
@@ -33,6 +34,9 @@ func (i *fakeMacOSInstallation) cancel() {
 func (i *fakeMacOSInstallation) close(stopVM bool) error {
 	i.closed = true
 	i.stopVM = stopVM
+	if i.onClose != nil {
+		i.onClose()
+	}
 	return i.closeErr
 }
 
@@ -127,6 +131,40 @@ func TestMacOSInstallReturnsNativeResult(t *testing.T) {
 				t.Errorf("installation error = %v, want %v", err, tc.err)
 			}
 			if !installation.closed || installation.stopVM != (tc.err == nil) || installation.cancelRequests != 0 {
+				t.Errorf("closed = %t, stop VM = %t, cancellation requests = %d",
+					installation.closed, installation.stopVM, installation.cancelRequests)
+			}
+		})
+	}
+}
+
+func TestMacOSInstallCancellationDuringCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		closeErr error
+	}{
+		{name: "successful stop"},
+		{name: "unconfirmed stop", closeErr: vzrt.ErrVMMayRun},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			installation := &fakeMacOSInstallation{
+				done:     make(chan error, 1),
+				onClose:  cancel,
+				closeErr: tc.closeErr,
+			}
+			installation.done <- nil
+			err := runMacOSInstall(ctx, func(context.Context) (macOSInstallation, error) {
+				return installation, nil
+			}, slog.New(slog.DiscardHandler))
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("installation error = %v, want context.Canceled", err)
+			}
+			if tc.closeErr != nil && !errors.Is(err, tc.closeErr) {
+				t.Errorf("installation error = %v, want stop error %v", err, tc.closeErr)
+			}
+			if !installation.closed || !installation.stopVM || installation.cancelRequests != 0 {
 				t.Errorf("closed = %t, stop VM = %t, cancellation requests = %d",
 					installation.closed, installation.stopVM, installation.cancelRequests)
 			}

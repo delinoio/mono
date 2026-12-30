@@ -29,7 +29,11 @@ func runMacOSInstall(ctx context.Context, start func(context.Context) (macOSInst
 	}
 	stopVM := false
 	defer func() {
-		if closeErr := installation.close(stopVM); closeErr != nil {
+		closeErr := installation.close(stopVM)
+		if stopVM && err == nil {
+			err = ctx.Err()
+		}
+		if closeErr != nil {
 			err = errors.Join(err, closeErr)
 		}
 	}()
