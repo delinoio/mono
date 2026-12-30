@@ -4,4 +4,4 @@
 "delino-gateway": patch
 ---
 
-Show the current upstream account as read-only when rotating a provider key.
+Keep the selected provider key and its upstream account binding when you rotate or reconnect it.

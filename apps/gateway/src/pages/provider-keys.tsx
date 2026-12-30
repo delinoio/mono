@@ -394,10 +394,12 @@ export function ProviderKeysPage({
                                 onClick={() =>
                                   open({
                                     action: "credential.set",
-                                    rotationAccount: String(safe.Account ?? ""),
+                                    credentialRotation: {
+                                      provider,
+                                      name,
+                                      account: String(safe.Account ?? ""),
+                                    },
                                     initial: {
-                                      Provider: provider,
-                                      Name: name,
                                       // The owner confirms their own account
                                       // again with each new key.
                                       ...(ownsKey && {

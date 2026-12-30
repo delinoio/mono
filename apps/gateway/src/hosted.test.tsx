@@ -983,6 +983,10 @@ test("provider keys accept a secret and no reference", async () => {
   );
   expect(screen.queryByRole("button", { name: "Secret reference" })).toBeNull();
   expect(screen.getByLabelText("New secret")).toBeTruthy();
+  expect(
+    screen.getByLabelText<HTMLInputElement>("Provider name").readOnly,
+  ).toBe(false);
+  expect(screen.getByLabelText<HTMLInputElement>("Name").readOnly).toBe(false);
   const account = screen.getByLabelText<HTMLInputElement>(
     "Upstream account (optional)",
   );
@@ -993,20 +997,30 @@ test.each([
   { binding: "assigned", fields: { Account: "test-team" }, value: "test-team" },
   { binding: "unassigned", fields: {}, value: "" },
 ])(
-  "rotation keeps the $binding upstream account",
+  "rotation keeps the selected key and its $binding upstream account",
   async ({ fields, value }) => {
     results["credential.list"] = [
       { Provider: "openai", Name: "shared", ...fields },
+      { Provider: "anthropic", Name: "another", Account: "other-team" },
     ];
     open("#!/provider-keys");
-    fireEvent.click(await screen.findByRole("button", { name: "Rotate" }));
+    const row = await screen.findByRole("row", { name: /shared/ });
+    fireEvent.click(within(row).getByRole("button", { name: "Rotate" }));
     const dialog = within(screen.getByRole("dialog"));
+    const provider = dialog.getByLabelText<HTMLInputElement>("Provider name");
+    const name = dialog.getByLabelText<HTMLInputElement>("Name");
+    expect(provider.value).toBe("openai");
+    expect(name.value).toBe("shared");
+    expect(provider.readOnly).toBe(true);
+    expect(name.readOnly).toBe(true);
     fireEvent.click(dialog.getByText(/^Optional account, quota group/));
     const account =
       dialog.getByLabelText<HTMLInputElement>(/^Upstream account/);
     expect(account.value).toBe(value);
     expect(account.readOnly).toBe(true);
 
+    fireEvent.change(provider, { target: { value: "anthropic" } });
+    fireEvent.change(name, { target: { value: "another" } });
     fireEvent.change(dialog.getByLabelText("New secret"), {
       target: { value: "new-key" },
     });

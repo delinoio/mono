@@ -444,11 +444,11 @@ export function AccountsPage({
       // `account.connect` knows only catalog services.
       return show({
         action: "credential.set",
-        initial: {
-          Provider: account.Providers?.[0] ?? "",
-          Name: account.Key,
-          OwnAccount: "true",
+        credentialRotation: {
+          provider: account.Providers?.[0] ?? "",
+          name: account.Key,
         },
+        initial: { OwnAccount: "true" },
       });
     show({
       action: "account.connect",
