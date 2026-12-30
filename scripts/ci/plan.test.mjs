@@ -331,6 +331,7 @@ test("skill and rule changes select only their tooling tests", (t) => {
     "scripts/ci/imported-skills.test.mjs",
     "scripts/ci/plan.test.mjs",
     "scripts/ci/repository-rules.test.mjs",
+    "scripts/ci/workspace-node.test.mjs",
   ]);
   t.mock.method(console, "log", () => {});
   for (const event of ["pull_request", MAIN_PUSH_EVENT]) {
@@ -390,7 +391,7 @@ test("files that tooling tests read select those tests", async (t) => {
     ["oss-servers/gateway/packaging/dependencies.test.mjs", [planner]],
     [
       "scripts/ci/repository-rules.mjs",
-      [planner, "scripts/ci/repository-rules.test.mjs"],
+      [planner, "scripts/ci/repository-rules.test.mjs", workspaceNode],
     ],
     ["cmds/ownsand-agent/images/linux/kernelcache_test.go", [planner]],
     [
