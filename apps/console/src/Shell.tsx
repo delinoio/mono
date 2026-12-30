@@ -674,7 +674,10 @@ export function ConsoleTopBar({
                                 <span className="console-menu-org-name">
                                   {item.name}
                                 </span>
-                                <span className="console-menu-org-slug">
+                                <span
+                                  className="console-menu-org-slug"
+                                  title={`/${item.slug}`}
+                                >
                                   /{item.slug}
                                 </span>
                               </span>
@@ -713,7 +716,10 @@ export function ConsoleTopBar({
                                   <span className="console-menu-org-name">
                                     {item.name}
                                   </span>
-                                  <span className="console-menu-org-slug">
+                                  <span
+                                    className="console-menu-org-slug"
+                                    title={`/${item.slug}`}
+                                  >
                                     /{item.slug}
                                   </span>
                                 </span>
