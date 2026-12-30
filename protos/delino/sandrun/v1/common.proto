@@ -32,19 +32,10 @@ enum WorkloadKind {
   WORKLOAD_KIND_UNSPECIFIED = 0;
   // One queued GitHub Actions job.
   WORKLOAD_KIND_GITHUB_JOB = 1;
-  // Historical requests and runners only. New profiles reject this value.
-  WORKLOAD_KIND_AGENT_SESSION = 2;
+  reserved 2;
+  reserved "WORKLOAD_KIND_AGENT_SESSION";
   // One dev session that a SandRun user asks for.
   WORKLOAD_KIND_DEV_SESSION = 3;
-}
-
-// Retained for the retired AgentIntegrationService wire format.
-enum AgentVendor {
-  AGENT_VENDOR_UNSPECIFIED = 0;
-  AGENT_VENDOR_CLAUDE_CODE = 1;
-  AGENT_VENDOR_CURSOR = 2;
-  AGENT_VENDOR_OPENAI_CODEX = 3;
-  AGENT_VENDOR_DEVIN = 4;
 }
 
 // Operating system of a runner guest.
@@ -74,7 +65,7 @@ enum NetworkMode {
 enum RequestState {
   REQUEST_STATE_UNSPECIFIED = 0;
   REQUEST_STATE_QUEUED = 1;
-  // A runner was assigned to an agent session or dev session request and is
+  // A runner was assigned to a dev session request and is
   // not yet BUSY. GITHUB_JOB requests go from QUEUED to RUNNING directly.
   REQUEST_STATE_STARTING = 2;
   REQUEST_STATE_RUNNING = 3;

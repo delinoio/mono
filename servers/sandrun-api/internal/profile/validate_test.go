@@ -561,7 +561,7 @@ func TestWindowsGuestCheckedBeforeOtherFields(t *testing.T) {
 	for name, mutate := range map[string]func(*Profile){
 		"invalid name":     func(p *Profile) { p.Name = "Not Kebab" },
 		"invalid kind":     func(p *Profile) { p.Kind = sandrunv1.WorkloadKind_WORKLOAD_KIND_UNSPECIFIED },
-		"retired workload": func(p *Profile) { p.Kind = sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION },
+		"retired workload": func(p *Profile) { p.Kind = sandrunv1.WorkloadKind(2) },
 	} {
 		p := devProfile()
 		p.GuestOS, p.BaseImage, p.WorkspacePath = windows, windows, `C:\work`

@@ -135,7 +135,7 @@ func TestCreateSandboxWithoutMaxTTLValidation(t *testing.T) {
 	}
 }
 
-func TestCreateSandboxIgnoresOptionalMaxTTLFlag(t *testing.T) {
+func TestCreateSandboxPlacesWithAndWithoutMaxTTL(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	org := env.NewOrg("alice")
@@ -147,7 +147,6 @@ func TestCreateSandboxIgnoresOptionalMaxTTLFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := env.NewFakeAgentT(t, dev)
-	agent.Capabilities.OptionalMaxTtlSupported = false
 	agent.Connect()
 
 	for _, req := range []*ownsandv1.CreateSandboxRequest{createReqWithoutMaxTTL(org.ID, time.Hour), createReq(org.ID)} {

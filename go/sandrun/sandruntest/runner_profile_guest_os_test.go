@@ -71,8 +71,6 @@ func TestCreateRunnerProfileGuestOS(t *testing.T) {
 				return names
 			}
 
-			agentIntegration := profile("windows-agent", devSession, windows)
-			agentIntegration.AgentIntegrationId = "integration"
 			// The guest OS check runs before the checks of the other fields.
 			for _, rejected := range []*sandrunv1.RunnerProfile{
 				profile("windows-dev", devSession, windows),
@@ -81,7 +79,7 @@ func TestCreateRunnerProfileGuestOS(t *testing.T) {
 				profile("", devSession, windows),
 				profile("windows-kind", sandrunv1.WorkloadKind_WORKLOAD_KIND_UNSPECIFIED, windows),
 				profile("windows-unknown-kind", sandrunv1.WorkloadKind(99), windows),
-				agentIntegration,
+				profile("windows-retired-kind", sandrunv1.WorkloadKind(2), windows),
 			} {
 				err := create(rejected)
 				var rpcErr *connect.Error

@@ -354,8 +354,7 @@ func (s *Service) selections(ctx context.Context, session string) ([]string, err
 }
 
 // Ineligibility returns why SandCrew cannot use a runner profile. SandRun
-// offers only the OUTBOUND network mode, so its profiles carry no mode and
-// NETWORK_NOT_OUTBOUND does not occur.
+// offers only the OUTBOUND network mode, so its profiles carry no mode.
 func Ineligibility(p *sandrunv1.DevSessionProfile) []pb.ProfileIneligibility {
 	var out []pb.ProfileIneligibility
 	if p.MaxTtl != nil {

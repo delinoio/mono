@@ -1043,9 +1043,8 @@ func TestFailedEntitlementReportIsPermanent(t *testing.T) {
 	}
 }
 
-func TestPlacementIgnoresOptionalMaxTTLFlag(t *testing.T) {
+func TestPlacementRequiresCapabilityReport(t *testing.T) {
 	a, b := linuxDevice("a"), linuxDevice("b")
-	b.Capabilities.OptionalMaxTtlSupported = true
 	req := linuxRequest()
 	if d, err := Place(req, []Device{a, b}, now); err != nil || d.DeviceID != "a" {
 		t.Fatalf("placement = %v, %v, want device a", d, err)

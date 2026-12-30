@@ -84,7 +84,11 @@ if [[ "$subcommand" == "breaking" ]]; then
   if [[ ! -f "$against/delino/gateway/v1/gen_pb.ts" ]]; then
     comparison_fixture_error "missing Gateway package in the comparison tree"
   fi
-  if ! cmp -s "$FAKE_GO_BASE_SCHEMA" "$against/${schemaPath}"; then
+  if [[ "\${FAKE_GO_EXPECT_REMOVED:-}" == "1" ]]; then
+    if [[ -e "$against/${schemaPath}" ]]; then
+      comparison_fixture_error "retired file is still in the comparison tree"
+    fi
+  elif ! cmp -s "$FAKE_GO_BASE_SCHEMA" "$against/${schemaPath}"; then
     comparison_fixture_error "archived schema differs from the base schema"
   fi
   if [[ "\${FAKE_GO_FAIL:-}" == "breaking" ]]; then
@@ -190,6 +194,7 @@ function fixture(t, scratchName, relativeScratch = false) {
   env.PATH = `${bin}${delimiter}${env.PATH}`;
   env.TMPDIR = relativeScratch ? scratchName : scratch;
   delete env.FAKE_GO_FAIL;
+  delete env.FAKE_GO_EXPECT_REMOVED;
 
   mkdirSync(repo);
   mkdirSync(scratch, { recursive: true });
@@ -473,3 +478,75 @@ for (const command of ["generate", "check", "breaking"]) {
     },
   );
 }
+
+test(
+  "breaking removes only a listed file with an exact match in the base",
+  { skip },
+  (t) => {
+    const f = breakingFixture(t, "deleted schema");
+    const schema = join(f.repo, "protos", schemaPath);
+    const list = join(f.repo, "protos", "production-v1-removals.txt");
+    const before = execFileSync(
+      "git",
+      ["rev-parse", f.baseSha + ":protos/" + schemaPath],
+      { cwd: f.repo, env: f.env, encoding: "utf8" },
+    ).trim();
+    write(list, schemaPath + " " + before + " deleted\n");
+    const success = { status: 0, stderr: /^$/ };
+    assertRun(f, ["breaking", f.baseSha], {}, success);
+    rmSync(schema);
+    assertRun(
+      f,
+      ["breaking", f.baseSha],
+      { FAKE_GO_EXPECT_REMOVED: "1" },
+      success,
+    );
+    write(f.env.FAKE_GO_BASE_SCHEMA, headSchema);
+    assertRun(f, ["breaking", "HEAD"], {}, success);
+    write(list, "delino/sandrun/v1/other.proto " + before + " deleted\n");
+    write(f.env.FAKE_GO_BASE_SCHEMA, baseSchema);
+    assertRun(f, ["breaking", f.baseSha], {}, success);
+  },
+);
+
+test(
+  "breaking accepts only the first exact production schema transition",
+  { skip },
+  (t) => {
+    const f = breakingFixture(t, "production baseline");
+    const schema = join(f.repo, "protos", schemaPath);
+    const list = join(f.repo, "protos", "production-v1-removals.txt");
+    const hash = (file) =>
+      execFileSync("git", ["hash-object", "--no-filters", file], {
+        cwd: f.repo,
+        env: f.env,
+        encoding: "utf8",
+      }).trim();
+    const approved =
+      schemaPath +
+      " " +
+      hash(f.env.FAKE_GO_BASE_SCHEMA) +
+      " " +
+      hash(schema) +
+      "\n";
+    write(list, approved);
+    const compare = (base, expected) => {
+      write(f.env.FAKE_GO_BASE_SCHEMA, expected);
+      assertRun(f, ["breaking", base], {}, { status: 0, stderr: /^$/ });
+    };
+    compare(f.baseSha, headSchema);
+    write(schema, headSchema + "// unreviewed edit\n");
+    compare(f.baseSha, baseSchema);
+    write(schema, headSchema);
+    write(
+      list,
+      approved.replace(hash(f.env.FAKE_GO_BASE_SCHEMA), hash(schema)),
+    );
+    compare(f.baseSha, baseSchema);
+    write(list, approved);
+    write(schema, baseSchema);
+    commitFixture(f.repo, f.env, "baseline includes the production list");
+    write(schema, headSchema);
+    compare("HEAD", baseSchema);
+  },
+);

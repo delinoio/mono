@@ -84,9 +84,9 @@ type BillingAccountServiceClient interface {
 	CreateBillingAccount(context.Context, *connect.Request[v1.CreateBillingAccountRequest]) (*connect.Response[v1.CreateBillingAccountResponse], error)
 	// Read one billing account. Every member may call it.
 	GetBillingAccount(context.Context, *connect.Request[v1.GetBillingAccountRequest]) (*connect.Response[v1.GetBillingAccountResponse], error)
-	// List the caller's live billing accounts. New traversals order by stored
-	// create_time, then billing_account_id, both ascending. An ID-only page
-	// token continues in ascending billing_account_id order.
+	// List the caller's live billing accounts by create_time and then
+	// billing_account_id, both ascending. A token without a creation time
+	// fails with `invalid_argument`.
 	ListBillingAccounts(context.Context, *connect.Request[v1.ListBillingAccountsRequest]) (*connect.Response[v1.ListBillingAccountsResponse], error)
 	// Rename a billing account. Owner and admin only.
 	UpdateBillingAccount(context.Context, *connect.Request[v1.UpdateBillingAccountRequest]) (*connect.Response[v1.UpdateBillingAccountResponse], error)
@@ -105,10 +105,8 @@ type BillingAccountServiceClient interface {
 	// `already_exists` while a pending invitation for the same email address
 	// exists in the billing account.
 	CreateInvitation(context.Context, *connect.Request[v1.CreateInvitationRequest]) (*connect.Response[v1.CreateInvitationResponse], error)
-	// List the pending invitations of a billing account. New traversals order
-	// by stored create_time descending (newest first), then invitation_id
-	// descending. An ID-only page token continues in descending invitation_id
-	// order. Owner and admin only.
+	// List pending invitations by create_time and then invitation_id,
+	// both descending. Owner and admin only.
 	ListInvitations(context.Context, *connect.Request[v1.ListInvitationsRequest]) (*connect.Response[v1.ListInvitationsResponse], error)
 	// Revoke a pending invitation. Owner and admin only. Fails with
 	// `failed_precondition` when the invitation is not pending.
@@ -323,9 +321,9 @@ type BillingAccountServiceHandler interface {
 	CreateBillingAccount(context.Context, *connect.Request[v1.CreateBillingAccountRequest]) (*connect.Response[v1.CreateBillingAccountResponse], error)
 	// Read one billing account. Every member may call it.
 	GetBillingAccount(context.Context, *connect.Request[v1.GetBillingAccountRequest]) (*connect.Response[v1.GetBillingAccountResponse], error)
-	// List the caller's live billing accounts. New traversals order by stored
-	// create_time, then billing_account_id, both ascending. An ID-only page
-	// token continues in ascending billing_account_id order.
+	// List the caller's live billing accounts by create_time and then
+	// billing_account_id, both ascending. A token without a creation time
+	// fails with `invalid_argument`.
 	ListBillingAccounts(context.Context, *connect.Request[v1.ListBillingAccountsRequest]) (*connect.Response[v1.ListBillingAccountsResponse], error)
 	// Rename a billing account. Owner and admin only.
 	UpdateBillingAccount(context.Context, *connect.Request[v1.UpdateBillingAccountRequest]) (*connect.Response[v1.UpdateBillingAccountResponse], error)
@@ -344,10 +342,8 @@ type BillingAccountServiceHandler interface {
 	// `already_exists` while a pending invitation for the same email address
 	// exists in the billing account.
 	CreateInvitation(context.Context, *connect.Request[v1.CreateInvitationRequest]) (*connect.Response[v1.CreateInvitationResponse], error)
-	// List the pending invitations of a billing account. New traversals order
-	// by stored create_time descending (newest first), then invitation_id
-	// descending. An ID-only page token continues in descending invitation_id
-	// order. Owner and admin only.
+	// List pending invitations by create_time and then invitation_id,
+	// both descending. Owner and admin only.
 	ListInvitations(context.Context, *connect.Request[v1.ListInvitationsRequest]) (*connect.Response[v1.ListInvitationsResponse], error)
 	// Revoke a pending invitation. Owner and admin only. Fails with
 	// `failed_precondition` when the invitation is not pending.
