@@ -63,28 +63,15 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 	vcpu := int32Var(fs, "vcpu", 0, "vCPU count (required)")
 	memory := fs.Int64("memory", 0, "memory in MiB (required)")
 	disk := fs.Int64("disk", 0, "disk in GiB (required)")
-	device := fs.String("device", "", "device ID")
-	hostOS := fs.String("os", "", "use only a device with this host OS: linux, macos or windows")
-	arch := fs.String("arch", "", "use only a device with this architecture: amd64 or arm64")
-	network := fs.String("network", "", "network mode: outbound (default) or none; Windows sources (--image windows, or a Windows-backed --snapshot or --template) require an explicit --network none")
+	device := nonEmptyStringVar(fs, "device", "device ID")
+	hostOS := nonEmptyStringVar(fs, "os", "use only a device with this host OS: linux, macos or windows")
+	arch := nonEmptyStringVar(fs, "arch", "use only a device with this architecture: amd64 or arm64")
+	network := nonEmptyStringVar(fs, "network", "network mode: outbound (default) or none; Windows sources (--image windows, or a Windows-backed --snapshot or --template) require an explicit --network none")
 	wait := fs.Bool("wait", true, "wait until the sandbox is running, paused, failed or deleted")
 	labels := &multiFlag{name: "label"}
 	fs.Var(labels, "label", "label key=value (repeatable; never put secrets in labels)")
 	if _, err := a.positional(fs, args); err != nil {
 		return err
-	}
-	for _, option := range []struct {
-		name  string
-		value string
-	}{
-		{"network", *network},
-		{"device", *device},
-		{"os", *hostOS},
-		{"arch", *arch},
-	} {
-		if err := rejectEmptyFlag(fs, option.name, option.value); err != nil {
-			return err
-		}
 	}
 	sources := 0
 	p := ownsand.CreateSandboxParams{Labels: labels.m, SnapshotID: *snapshot, TemplateID: *template, DeviceID: *device}

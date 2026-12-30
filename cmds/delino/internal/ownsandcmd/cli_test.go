@@ -1306,30 +1306,52 @@ func TestDeviceSetLimitsSendsExplicitZero(t *testing.T) {
 }
 
 func TestSandboxRejectsEmptyFlags(t *testing.T) {
-	for _, name := range []string{"network", "device", "os", "arch", "timeout"} {
-		t.Run(name, func(t *testing.T) {
-			r := newRunner(t)
-			flag := "--" + name
-			args := []string{"sandbox", "create", "--image", "linux", "--idle-ttl", "30m",
-				"--vcpu", "1", "--memory", "1024", "--disk", "10", flag + "="}
-			if name == "timeout" {
-				args = []string{"sandbox", "exec", flag + "=", r.f.sb, "--", "true"}
-			}
-			res := r.run(args...)
-			if res.code != ExitUsage || !strings.Contains(res.stderr, flag+" must not be empty") {
-				t.Errorf("exit %d, stderr %q, want exit %d and an empty %s diagnostic", res.code, res.stderr, ExitUsage, flag)
-			}
-			if calls := r.f.callNames(); len(calls) != 0 {
-				t.Errorf("sent requests %v, want none", calls)
-			}
-		})
+	for _, option := range []struct {
+		name  string
+		valid string
+	}{
+		{"network", "none"},
+		{"device", newID(t)},
+		{"os", "linux"},
+		{"arch", "amd64"},
+		{"timeout", "0"},
+	} {
+		flag := "--" + option.name
+		for _, form := range []struct {
+			name  string
+			flags []string
+		}{
+			{"equals", []string{flag + "="}},
+			{"separate", []string{flag, ""}},
+			{"empty_first", []string{flag + "=", flag, option.valid}},
+			{"empty_last", []string{flag, option.valid, flag, ""}},
+		} {
+			t.Run(option.name+"/"+form.name, func(t *testing.T) {
+				r := newRunner(t)
+				args := []string{"sandbox", "create", "--image", "linux", "--idle-ttl", "30m",
+					"--vcpu", "1", "--memory", "1024", "--disk", "10"}
+				args = append(args, form.flags...)
+				if option.name == "timeout" {
+					args = append([]string{"sandbox", "exec"}, form.flags...)
+					args = append(args, r.f.sb, "--", "true")
+				}
+				res := r.run(args...)
+				wantDiagnostic := `invalid value "" for flag -` + option.name + ": must not be empty"
+				if res.code != ExitUsage || !strings.Contains(res.stderr, wantDiagnostic) {
+					t.Errorf("exit %d, stderr %q, want exit %d and diagnostic %q", res.code, res.stderr, ExitUsage, wantDiagnostic)
+				}
+				if calls := r.f.callNames(); len(calls) != 0 {
+					t.Errorf("sent requests %v, want none", calls)
+				}
+			})
+		}
 	}
 }
 
 func TestSandboxCreateWaitsAndSendsFlags(t *testing.T) {
 	r := newRunner(t)
 	res := r.run("--output", "json", "sandbox", "create", "--image", "linux", "--idle-ttl", "30m", "--max-ttl", "7d",
-		"--vcpu", "2", "--memory", "2048", "--disk", "20", "--network", "none", "--os", "linux", "--arch", "amd64", "--label", "team=ci")
+		"--vcpu", "2", "--memory", "2048", "--disk", "20", "--network", "outbound", "--network", "none", "--os", "linux", "--arch", "amd64", "--label", "team=ci")
 	if res.code != 0 || !strings.Contains(res.stdout, `"state":"SANDBOX_STATE_RUNNING"`) {
 		t.Fatalf("%+v", res)
 	}
@@ -2294,7 +2316,7 @@ func TestExecArgumentForms(t *testing.T) {
 		{args: []string{"sandbox", "exec", r.f.sb, "--", "echo", "-n", "x"}},
 		{args: []string{"sandbox", "exec", "--timeout", "0", r.f.sb, "echo", "-n", "x"}},
 		{
-			args:    []string{"sandbox", "exec", "--timeout", "1m", r.f.sb, "echo", "-n", "x"},
+			args:    []string{"sandbox", "exec", "--timeout", "2m", "--timeout", "1m", r.f.sb, "echo", "-n", "x"},
 			timeout: durationpb.New(time.Minute),
 		},
 		{
