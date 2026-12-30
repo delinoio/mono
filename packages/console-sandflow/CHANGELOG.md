@@ -1,5 +1,18 @@
 # @apps/sandflow
 
+## 0.2.0
+
+### Minor Changes
+
+- 6b32813: Use only the saved language record that contains both the language and its generation. If your browser has only the older plain language setting, select your language again. Existing complete records still work.
+
+### Patch Changes
+
+- 7611b3f: Open settings and switch products in the same organization without reloading Console or repeating the initial organization requests. Remove each product's styles when leaving it.
+- 55307f2: Show workflow source and constraints size limits before saving oversized drafts.
+- Updated dependencies [6b32813]
+  - delino-i18n@0.2.0
+
 ## 0.1.7
 
 ### Patch Changes

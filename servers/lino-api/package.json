@@ -1,6 +1,6 @@
 {
   "name": "@servers/lino-api",
-  "version": "0.0.7",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "license": "FSL-1.1-ALv2",

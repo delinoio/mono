@@ -1,5 +1,11 @@
 # @servers/accounts-api
 
+## 0.4.1
+
+### Patch Changes
+
+- 71c16a0: Use the recorded Paddle payment to detect subscription replays. Apply early cancellations when the subscription binds and remove the worker for checkouts written by previous releases.
+
 ## 0.4.0
 
 ### Minor Changes

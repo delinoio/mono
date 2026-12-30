@@ -1,5 +1,11 @@
 # @servers/lino-api
 
+## 0.1.0
+
+### Minor Changes
+
+- 6b32813: Use only the saved language record that contains both the language and its generation. If your browser has only the older plain language setting, select your language again. Existing complete records still work.
+
 ## 0.0.7
 
 ### Patch Changes
