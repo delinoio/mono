@@ -141,6 +141,41 @@ test("a cooldown expires in the row and active count without another interaction
   expect(active()).toBe("Active credentials2None in cooldown");
 });
 
+test("an expired cooldown completes the overview credential step without another interaction", async () => {
+  const now = Date.parse("2026-12-30T00:00:00Z");
+  rs.useFakeTimers({ now, toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const results: Values = {
+    "identity.list": {
+      Actor: "owner",
+      Workspaces: [{ ID: "w", Name: "Workspace one" }],
+      Permissions: { w: ["view", "manage_keys"] },
+    },
+    "credential.list": [
+      {
+        ...key("cooling", true, attempted),
+        CooldownUntil: new Date(now + 2000).toISOString(),
+      },
+    ],
+  };
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
+    const { action } = JSON.parse(String(options?.body));
+    return Response.json({ resultJson: JSON.stringify(results[action] ?? []) });
+  });
+  rememberSession(window, { ID: "local" });
+  await act(async () => {
+    render(<Console />);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  });
+
+  expect(
+    screen.queryByRole("button", { name: /1 active credential/ }),
+  ).toBeNull();
+  act(() => rs.advanceTimersByTime(2000));
+  expect(
+    screen.getByRole("button", { name: /1 active credential/ }),
+  ).toBeTruthy();
+});
+
 test("an account that needs its owner shows Reconnect needed", async () => {
   await openKeys([
     {
