@@ -487,6 +487,7 @@
   "templates.createDialog.submit": "Crear plantilla",
   "templates.createDialog.name": "Nombre de la plantilla",
   "templates.createDialog.nameRequired": "Introduzca un nombre de plantilla.",
+  "templates.createDialog.nameControlCharacters": "Elimine los caracteres de control del nombre.",
   "templates.createDialog.sourceUnavailable": "La instantánea de origen ya no se puede usar para crear plantillas.",
   "templates.deleteDialog.title": "¿Eliminar la plantilla {name}?",
   "templates.deleteDialog.titleWithId": "¿Eliminar la plantilla {name} ({template})?",
