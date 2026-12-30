@@ -7,7 +7,7 @@ A run is one turn of an agent: one prompt, the agent's events and one result. Th
 A run needs an agent, a prompt and a working directory. In React, use [`useRun`](/guide/byoa/react-hooks#use-run). In a terminal, use [`byoa run`](/guide/byoa/command-line#run-a-prompt).
 
 - The agent must be installed, new enough and logged in.
-- In an application, the working directory must be an absolute path in a directory that the [policy](/guide/byoa/tauri#set-the-policy) allows. `byoa` resolves symbolic links before it compares the paths, so a link in a permitted directory does not make its target permitted.
+- In an application, the working directory must be an absolute path in a directory that the [policy](/guide/byoa/tauri#set-the-policy) allows. `byoa` resolves symbolic links before it compares the paths, so a link in a permitted directory does not make its target permitted. On Windows, versions of `byoa` later than 0.2.6 also resolve junctions.
 - The prompt cannot be empty.
 - The model is optional. Without it, the agent uses its default model. The model names come from the agent. An unknown name fails with `INVALID_REQUEST`.
 
@@ -22,11 +22,11 @@ A run has one of two modes:
 
 A permission request has these parts:
 
-| Part      | Meaning                                                              |
-| --------- | -------------------------------------------------------------------- |
-| Tool call | The action's kind and title, the command, the paths and the changes. |
-| Reason    | The reason that the agent gives. It can be empty.                    |
-| Options   | The possible answers. Each option has an ID, a label and a kind.     |
+| Part      | Meaning                                                                                                                        |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Tool call | The action's kind and title, the command, the paths and the changes. For a command, it can also include the working directory. |
+| Reason    | The reason that the agent gives. It can be empty.                                                                              |
+| Options   | The possible answers. Each option has an ID, a label and a kind.                                                               |
 
 The agent decides which options a request has. The kinds are:
 
@@ -41,7 +41,6 @@ When you build your own interface:
 
 - Show the command or the title, all paths, the changes and the reason. The user bases the decision on this information.
 - For execute calls, show the reported working directory and warn when it is outside the run directory. Remove control and direction-changing characters from the path before rendering it.
-- Show the reported working directory for execute calls and warn when it is outside the run directory. Remove control and direction-changing characters from the path before rendering it.
 - When `truncated` is true, tell the user that the action is longer than the part shown.
 - Show the text as text and never as HTML.
 - Do not select an option for the user, and do not move the focus to **Allow** when a request appears.

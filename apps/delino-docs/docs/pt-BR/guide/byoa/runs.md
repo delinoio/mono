@@ -7,7 +7,7 @@ Uma execução corresponde a um turno de um agente: um prompt, os eventos do age
 Uma execução precisa de um agente, um prompt e um diretório de trabalho. No React, use [`useRun`](/pt-BR/guide/byoa/react-hooks#use-run). No terminal, use [`byoa run`](/pt-BR/guide/byoa/command-line#run-a-prompt).
 
 - O agente deve estar instalado, ter uma versão suficientemente recente e estar autenticado.
-- Em um aplicativo, o diretório de trabalho deve ser um caminho absoluto dentro de um diretório permitido pela [política](/pt-BR/guide/byoa/tauri#set-the-policy). O `byoa` resolve os links simbólicos antes de comparar os caminhos. A permissão de um diretório não se estende ao destino de um link que está nele.
+- Em um aplicativo, o diretório de trabalho deve ser um caminho absoluto dentro de um diretório permitido pela [política](/pt-BR/guide/byoa/tauri#set-the-policy). O `byoa` resolve os links simbólicos antes de comparar os caminhos. A permissão de um diretório não se estende ao destino de um link que está nele. No Windows, as versões do `byoa` posteriores à 0.2.6 também resolvem junções.
 - O prompt não pode estar vazio.
 - O modelo é opcional. Se você não especificar um modelo, o agente usará o modelo padrão. Os nomes dos modelos são fornecidos pelo agente. Um nome desconhecido gera o erro `INVALID_REQUEST`.
 
@@ -22,11 +22,11 @@ Uma execução tem um de dois modos:
 
 Uma solicitação de permissão tem os seguintes elementos:
 
-| Elemento              | Significado                                                        |
-| --------------------- | ------------------------------------------------------------------ |
-| Chamada de ferramenta | O tipo de ação, o título, o comando, os caminhos e as alterações.  |
-| Motivo                | O motivo apresentado pelo agente. Pode estar vazio.                |
-| Opções                | As respostas possíveis. Cada opção tem um ID, um rótulo e um tipo. |
+| Elemento              | Significado                                                                                                                       |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Chamada de ferramenta | O tipo de ação, o título, o comando, os caminhos e as alterações. Em um comando, ela também pode incluir o diretório de trabalho. |
+| Motivo                | O motivo apresentado pelo agente. Pode estar vazio.                                                                               |
+| Opções                | As respostas possíveis. Cada opção tem um ID, um rótulo e um tipo.                                                                |
 
 O agente decide quais opções cada solicitação oferece. Os tipos são:
 

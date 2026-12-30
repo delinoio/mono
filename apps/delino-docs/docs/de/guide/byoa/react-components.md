@@ -147,6 +147,7 @@ Die Komponente zeigt folgende Elemente an:
 - Den Text des Agenten und seine Überlegungen im eingeklappten Abschnitt **Reasoning**.
 - Jeden Werkzeugaufruf mit Status, Änderungen und Ausgabe. Pfade innerhalb des Arbeitsverzeichnisses werden relativ angegeben.
 - Jede offene Berechtigungsanfrage mit dem Befehl oder den Dateien, den Änderungen, der Begründung und den vom Agenten angebotenen Optionen. Nach der Beantwortung verschwindet die Anfrage.
+- In Versionen des Pakets nach 0.1.5 das Arbeitsverzeichnis eines Befehls, wenn `byoa` es meldet, mit einer Warnung, wenn es außerhalb des Ausführungsverzeichnisses liegt.
 - Den Status der Ausführung, eine Erklärung bei einer fehlgeschlagenen Ausführung und die Schaltfläche **Stop**, solange die Ausführung aktiv ist.
 
 **Warnung:** Der Text eines Agenten ist nicht vertrauenswürdig. Er kann Inhalte aus Dateien und Webseiten enthalten. Wenn Sie `renderMessage` mit Markdown verwenden, lassen Sie kein unverarbeitetes HTML zu oder bereinigen Sie das Ergebnis.
