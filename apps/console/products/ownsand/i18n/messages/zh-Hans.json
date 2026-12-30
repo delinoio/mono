@@ -290,7 +290,7 @@
   "sandboxes.createDialog.unconfirmedExpired": "沙箱可能已创建，但重试期限已过。请先查看沙箱列表，再创建新的沙箱。",
   "sandboxes.createDialog.unconfirmedRetry": "沙箱可能已创建。请重试原始请求以找回该沙箱。",
   "sandboxes.createDialog.retryNoDevice": "由于没有可以运行沙箱的设备，最近一次重试被拒绝。服务器消息：{message}",
-  "sandboxes.createDialog.reviewEarlier": "查看之前的请求",
+  "sandboxes.createDialog.reviewEarlier": "查看之前的请求 {requestId}",
   "sandboxes.createDialog.earlierUnconfirmed": "之前的请求（{source}，发送时间：{time}）尚未确认结果。沙箱可能已创建。",
   "sandboxes.createDialog.earlierExpired": "之前的请求（{source}，发送时间：{time}）可能已创建沙箱，但重试期限已过。请先查看沙箱列表，再创建新的沙箱。",
   "devices.loading": "正在加载设备",
@@ -635,5 +635,6 @@
   "enroll.expires": "链接过期时间",
   "enroll.pending": "已批准。正在等待代理程序完成注册…",
   "enroll.closed": "此链接已过期或不适用于此组织。请核对组织或在设备上重新发起注册。",
-  "forms.labels.duplicateKey": "每个标签键只能使用一次。"
+  "forms.labels.duplicateKey": "每个标签键只能使用一次。",
+  "sandboxes.createDialog.earlierDetails": "标签：{labels}。请求 ID：{requestId}。"
 }

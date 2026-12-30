@@ -110,7 +110,12 @@ async function openForm() {
 
 async function click(dialog: ReturnType<typeof within>, name: string) {
   await act(async () => {
-    fireEvent.click(dialog.getByRole("button", { name }));
+    fireEvent.click(
+      dialog.getByRole("button", {
+        name:
+          name === "Review earlier request" ? /Review earlier request/ : name,
+      }),
+    );
   });
 }
 
@@ -144,6 +149,57 @@ const EARLIER = /The result of an earlier request .* was never confirmed/;
 const EARLIER_EXPIRED = /An earlier request .* its retry window has ended/;
 
 describe("create sandbox recovery after dismissal", () => {
+  test("distinguishes two unresolved requests with the same source and send time", async () => {
+    const api = holdCreateReplies();
+    const wallStart = Date.now();
+    const wall = rs.spyOn(Date, "now").mockReturnValue(wallStart);
+    try {
+      renderConsole(SANDBOXES, { transport: api.transport });
+
+      let dialog = await openForm();
+      await typeLabels(dialog, "team=first");
+      await click(dialog, "Create");
+      await settle();
+      await end(api.replies[0], lost());
+      await cancel(dialog);
+
+      dialog = await openForm();
+      await typeLabels(dialog, "team=second");
+      await click(dialog, "Create");
+      await settle();
+      await end(api.replies[1], lost());
+      await cancel(dialog);
+
+      dialog = await openForm();
+      const firstId = api.requests[0]!.idempotencyKey;
+      const secondId = api.requests[1]!.idempotencyKey;
+      expect(firstId).not.toBe(secondId);
+      expect(
+        dialog.getByText(`Labels: team=first. Request ID: ${firstId}.`),
+      ).toBeTruthy();
+      expect(
+        dialog.getByText(`Labels: team=second. Request ID: ${secondId}.`),
+      ).toBeTruthy();
+      expect(
+        dialog.getByRole("button", {
+          name: `Review earlier request ${firstId}`,
+        }),
+      ).toBeTruthy();
+      expect(
+        dialog.getByRole("button", {
+          name: `Review earlier request ${secondId}`,
+        }),
+      ).toBeTruthy();
+
+      await click(dialog, `Review earlier request ${firstId}`);
+      expect(dialog.getByLabelText<HTMLTextAreaElement>("Labels").value).toBe(
+        "team=first",
+      );
+    } finally {
+      wall.mockRestore();
+    }
+  });
+
   test("replays the original request and key after the reply was lost", async () => {
     const api = holdCreateReplies();
     renderConsole(SANDBOXES, { transport: api.transport });
@@ -373,7 +429,7 @@ describe("create sandbox recovery after dismissal", () => {
         const dialog = await openForm();
         expect(dialog.getByText(EARLIER_EXPIRED)).toBeTruthy();
         expect(
-          dialog.queryByRole("button", { name: "Review earlier request" }),
+          dialog.queryByRole("button", { name: /Review earlier request/ }),
         ).toBeNull();
         expect(
           dialog.queryByRole("button", { name: "Retry original request" }),
