@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code } from "@connectrpc/connect";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { useQuery } from "@connectrpc/connect-query";
 import { LinoService, type Memory } from "@delino/lino-protos/v1/lino_pb";
 import { Badge, BadgeVariant } from "delino-ui/badge";
@@ -237,6 +237,16 @@ function sameLinks(a: string[], b: string[]) {
   return a.length === b.length && a.every((id) => b.includes(id));
 }
 
+function mergeRelatedIds(loaded: string[], draft: string[], fresh: string[]) {
+  const related = new Set(
+    fresh.filter((id) => !loaded.includes(id) || draft.includes(id)),
+  );
+  for (const id of draft) {
+    if (!loaded.includes(id)) related.add(id);
+  }
+  return [...related];
+}
+
 function Detail({
   memory,
   bytes,
@@ -259,7 +269,9 @@ function Detail({
     setPrevious(memory);
     if (title === previous.title) setTitle(memory.title);
     if (note === previous.userNote) setNote(memory.userNote);
-    if (sameLinks(related, previous.relatedIds)) setRelated(memory.relatedIds);
+    setRelated(
+      mergeRelatedIds(previous.relatedIds, related, memory.relatedIds),
+    );
   }
   const { memoryId } = memory;
   const changed =
@@ -346,14 +358,21 @@ function Detail({
           className="lino-stack"
           onSubmit={(e) => {
             e.preventDefault();
-            action.mutate(() =>
-              client.updateMemory({
+            action.mutate(async () => {
+              const { memory: fresh } = await client.getMemory({ memoryId });
+              if (!fresh)
+                throw new ConnectError("Memory not found", Code.NotFound);
+              return client.updateMemory({
                 memoryId,
-                title,
-                text: note,
-                relatedIds: related,
-              }),
-            );
+                title: title === memory.title ? fresh.title : title,
+                text: note === memory.userNote ? fresh.userNote : note,
+                relatedIds: mergeRelatedIds(
+                  memory.relatedIds,
+                  related,
+                  fresh.relatedIds,
+                ),
+              });
+            });
           }}
         >
           <label className="lino-field">
