@@ -1187,9 +1187,9 @@ func TestDeleteBillingAccountTopUpStates(t *testing.T) {
 		{name: "queued automatic", status: billing.TopUpPending},
 		{name: "charging", status: billing.TopUpCharging, want: connect.CodeFailedPrecondition},
 		{name: "unknown", status: billing.TopUpUnknown, want: connect.CodeFailedPrecondition},
-		{name: "legacy charged automatic", status: billing.TopUpCharged, want: connect.CodeFailedPrecondition},
-		{name: "legacy charged automatic timed out by current worker", status: billing.TopUpCharged, timeout: true, want: connect.CodeFailedPrecondition},
-		{name: "legacy timed out automatic", status: billing.TopUpFailed, reason: billing.FailureTimedOut},
+		{name: "charged automatic", status: billing.TopUpCharged, want: connect.CodeFailedPrecondition},
+		{name: "charged automatic timed out by current worker", status: billing.TopUpCharged, timeout: true, want: connect.CodeFailedPrecondition},
+		{name: "timed out automatic without acceptance", status: billing.TopUpFailed, reason: billing.FailureTimedOut},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1198,8 +1198,8 @@ func TestDeleteBillingAccountTopUpStates(t *testing.T) {
 			now := env.Clock.Now()
 			topUpID := newKey(t)
 			if _, err := env.DB.Pool.Exec(ctx(), `INSERT INTO top_ups
-				(top_up_id, billing_account_id, kind, amount_usd_micros, status, failure_reason, create_time, update_time)
-				VALUES ($1, $2, 'auto', $3, $4, NULLIF($5, ''), $6, $6)`,
+				(top_up_id, billing_account_id, kind, amount_usd_micros, status, failure_reason, create_time, update_time, cap_time, provider_accept_time)
+				VALUES ($1, $2, 'auto', $3, $4, NULLIF($5, ''), $6, $6, $6, CASE WHEN $4 = 'charged' THEN $6::timestamptz END)`,
 				topUpID, f.AccountID, 25*usd, tc.status, tc.reason, now); err != nil {
 				t.Fatal(err)
 			}
@@ -1210,8 +1210,7 @@ func TestDeleteBillingAccountTopUpStates(t *testing.T) {
 				}
 				// The delete code alone cannot tell a timed out row from a row the
 				// worker skipped, because a charged row also blocks the delete.
-				// Read the row so the test proves the worker timed out the legacy
-				// charged row and kept the acceptance evidence from update_time.
+				// Verify that the timeout kept the recorded acceptance time.
 				var (
 					status   billing.TopUpStatus
 					reason   *billing.FailureReason

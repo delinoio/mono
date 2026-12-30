@@ -83,7 +83,7 @@ type SyncResult struct {
 //  1. The file list is `git ls-files --cached --others --exclude-standard`
 //     in LocalDir; submodules and nested repositories are skipped.
 //  2. The guest manifest <workspace_path>.sandrun-sync.json lists the synced
-//     paths with size, SHA-256 and mode; a missing or unreadable manifest
+//     paths with size, SHA-256 and mode; a missing, unvalidated or unreadable manifest
 //     counts as empty unless it exceeds the manifest size limit. If the
 //     lock command finds a missing workspace, sync replans against an
 //     empty manifest. Sync ignores a manifest path that is not a relative
@@ -93,8 +93,6 @@ type SyncResult struct {
 //     Manifest paths no longer listed are deleted. Guest files that are
 //     not in the manifest stay, except regular files that an unsuccessful
 //     earlier sync created and that still match the content it uploaded.
-//     With an older manifest that lacks UTF-8 validation, sync leaves an
-//     absent path with U+FFFD on the guest and drops its entry with a warning.
 //  4. A changed file above 100 MiB or changed files above 2 GiB in total
 //     fail the sync before any upload (*LimitError). A guest or candidate
 //     manifest or pending update list above 256 MiB fails with failed_precondition.
@@ -229,7 +227,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	// Check the encoded manifest before taking the lock or uploading anything.
 	// Apply can only make it smaller by leaving out failed Windows links.
-	next, body, err := candidateManifest(local, plan.kept, plan.keptAmbiguous, metadataLimit)
+	next, body, err := candidateManifest(local, plan.kept, metadataLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -285,13 +283,13 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	if err != nil {
 		return nil, err
 	}
-	if workspaceMissing || len(pending) > 0 || cur.PathsValidated != old.PathsValidated || !maps.Equal(cur.Files, old.Files) {
+	if workspaceMissing || len(pending) > 0 || !maps.Equal(cur.Files, old.Files) {
 		c.logger.DebugContext(ctx, "sandrun sync replanning under the lock", "dev_session_id", s.GetDevSessionId(), "workspace_missing", workspaceMissing)
 		if plan, err = planSync(local, cur, pending, osys); err != nil {
 			return nil, err
 		}
 		// The carried entries come from the manifest read under the lock.
-		if next, body, err = candidateManifest(local, plan.kept, plan.keptAmbiguous, metadataLimit); err != nil {
+		if next, body, err = candidateManifest(local, plan.kept, metadataLimit); err != nil {
 			return nil, err
 		}
 	}
@@ -310,7 +308,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		return nil, err
 	}
 	plan.recovered = created.recovered
-	if plan.empty() && !workspaceMissing && len(pending) == 0 {
+	if !plan.hasFileChanges() && !workspaceMissing && len(pending) == 0 {
 		cleanupOnError = false
 		res := plan.res
 		// Evidence of a path that the guest could not verify survives the sync,
@@ -540,9 +538,6 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	isSkipped := func(rel string) bool { return skipped[rel] }
 	res.Deleted = len(slices.DeleteFunc(slices.Clone(deleted), isSkipped)) +
 		distinctPaths(slices.DeleteFunc(slices.Clone(plan.recovered), isSkipped), syncPathKey(s.GetGuestOs()))
-	for _, rel := range plan.ambiguousDeletes {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("%q: skipped deletion because an older SDK may have replaced invalid UTF-8 bytes when it recorded this path", rel))
-	}
 	cleanupOnError = false
 
 	// Only confirmed manifest publication allows cleanup of pending updates

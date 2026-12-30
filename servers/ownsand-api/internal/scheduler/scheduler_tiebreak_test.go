@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -34,8 +36,8 @@ func TestPlaceTieBreaksOnLowestDeviceID(t *testing.T) {
 			name: "equal non-zero shares",
 			build: func() map[string]Device {
 				a, b := linuxDevice("a-device"), linuxDevice("b-device")
-				a.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: 1}
-				b.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: 1}
+				a.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(1)}
+				b.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(1)}
 				return map[string]Device{"a-device": a, "b-device": b}
 			},
 			want:   "a-device",
@@ -45,9 +47,9 @@ func TestPlaceTieBreaksOnLowestDeviceID(t *testing.T) {
 			name: "lower share outranks lower ID",
 			build: func() map[string]Device {
 				a, b, c := linuxDevice("a-device"), linuxDevice("b-device"), linuxDevice("c-device")
-				a.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: 2}
-				b.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: 1}
-				c.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: 1}
+				a.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(2)}
+				b.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(1)}
+				c.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(1)}
 				return map[string]Device{"a-device": a, "b-device": b, "c-device": c}
 			},
 			want:   "b-device",

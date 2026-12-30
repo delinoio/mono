@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -103,7 +102,7 @@ func encode(e execution) ([]byte, []byte, error) {
 }
 
 // The caller holds the workflow lock.
-func start(ctx context.Context, tx pgx.Tx, w *v1.Workflow, requestID *string, event, input string, now time.Time) (*v1.Run, error) {
+func start(ctx context.Context, tx pgx.Tx, w *v1.Workflow, requestID string, event, input string, now time.Time) (*v1.Run, error) {
 	fingerprint := deliveryFingerprint(event, input)
 	if event != "" && event != w.EventName {
 		return nil, rpcError(connect.CodeFailedPrecondition, "event does not match the workflow")
@@ -148,8 +147,8 @@ func deliveryFingerprint(event, input string) [sha256.Size]byte {
 
 func (s *Service) StartRun(ctx context.Context, r *connect.Request[v1.StartRunRequest]) (*connect.Response[v1.StartRunResponse], error) {
 	m := r.Msg
-	request, err := uuid.Parse(m.RequestId)
-	if err != nil || request == uuid.Nil || request.String() != m.RequestId || !validText(m.EventName, 200) || len(m.InputJson) > 64<<10 || m.InputJson != "" && !json.Valid([]byte(m.InputJson)) {
+	request, err := uuidv7.Parse(m.RequestId)
+	if err != nil || request.String() != m.RequestId || !validText(m.EventName, 200) || len(m.InputJson) > 64<<10 || m.InputJson != "" && !json.Valid([]byte(m.InputJson)) {
 		return nil, invalid("invalid request ID, event or JSON input")
 	}
 	var run *v1.Run
@@ -178,7 +177,7 @@ func (s *Service) StartRun(ctx context.Context, r *connect.Request[v1.StartRunRe
 		if gate != nil {
 			return rpcError(connect.CodeFailedPrecondition, gate.Error())
 		}
-		run, err = start(ctx, tx, w, &m.RequestId, m.EventName, m.InputJson, time.Now().UTC())
+		run, err = start(ctx, tx, w, m.RequestId, m.EventName, m.InputJson, time.Now().UTC())
 		return err
 	})
 	if err != nil {

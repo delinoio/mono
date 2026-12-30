@@ -38,6 +38,8 @@ func (p *stubPolicy) Allows(addr netip.Addr) bool {
 	return !p.denied[addr]
 }
 
+func (p *stubPolicy) AllowsDial(addr netip.Addr) bool { return p.Allows(addr) }
+
 func (p *stubPolicy) Changed() <-chan struct{} {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -311,11 +313,13 @@ func TestPolicyRefreshClosesBlockedRelayFlowsEndToEnd(t *testing.T) {
 
 	routes := []netpolicy.Route{{Prefix: netip.MustParsePrefix("0.0.0.0/0"), Interface: "en0"}}
 	var routesMu sync.Mutex
+	var inventoryErr error
+	var links []netip.Prefix
 	filter := netpolicy.NewFilter(logger)
 	filter.SetRoutesForTest(func() ([]netpolicy.Route, []netip.Prefix, error) {
 		routesMu.Lock()
 		defer routesMu.Unlock()
-		return append([]netpolicy.Route(nil), routes...), nil, nil
+		return append([]netpolicy.Route(nil), routes...), links, inventoryErr
 	})
 	if err := filter.Refresh(); err != nil {
 		t.Fatal(err)
@@ -374,6 +378,21 @@ func TestPolicyRefreshClosesBlockedRelayFlowsEndToEnd(t *testing.T) {
 	}
 	if tcpUse, udpUse := n.limiter.inUse(TransportTCP), n.limiter.inUse(TransportUDP); tcpUse != 2 || udpUse != 2 {
 		t.Fatalf("slots before the refresh: tcp=%d udp=%d, want 2 and 2", tcpUse, udpUse)
+	}
+
+	// An interface gained a global address since the last refresh. Both
+	// transports must check the live address list before a host dial.
+	routesMu.Lock()
+	links = []netip.Prefix{netip.MustParsePrefix("192.0.2.8/24")}
+	routesMu.Unlock()
+	tcpBefore, udpBefore := rd.tcp.Load(), rd.udp.Load()
+	live, liveErr := g.dial(ctx, "192.0.2.8:80")
+	requireTCPReset(t, "new host address", live, liveErr)
+	if echoed(t, g.dialUDP(t, "192.0.2.9:9000"), 500*time.Millisecond) {
+		t.Fatal("UDP reached the new host network")
+	}
+	if rd.tcp.Load() != tcpBefore || rd.udp.Load() != udpBefore {
+		t.Fatal("a new host or on-link address reached the host dialer")
 	}
 
 	// A new host route blocks 203.0.113.0/24.
@@ -440,4 +459,28 @@ func TestPolicyRefreshClosesBlockedRelayFlowsEndToEnd(t *testing.T) {
 	if len(closedFlows) != 2 || !closedFlows["tcp "+blockedHost] || !closedFlows["udp "+blockedHost] {
 		t.Fatalf("closed flow records = %v, want the TCP and UDP flows of %s", closedFlows, blockedHost)
 	}
+
+	// Losing the route inventory revokes the remaining flows. Once a
+	// complete inventory returns, a new public connection can succeed.
+	routesMu.Lock()
+	inventoryErr = errors.New("unavailable routes")
+	routesMu.Unlock()
+	if err := filter.Refresh(); err == nil {
+		t.Fatal("missing inventory error")
+	}
+	waitFor(t, "all flows to close on inventory failure", func() bool {
+		return n.limiter.inUse(TransportTCP) == 0 && n.limiter.inUse(TransportUDP) == 0
+	})
+	if echoed(t, keptUDP, 500*time.Millisecond) {
+		t.Fatal("UDP flow survived a failed refresh")
+	}
+	c, err = g.dial(ctx, keptHost+":80")
+	requireTCPReset(t, "new connection without a route inventory", c, err)
+	routesMu.Lock()
+	inventoryErr = nil
+	routesMu.Unlock()
+	if err := filter.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	relayed(keptHost + ":80")
 }

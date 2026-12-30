@@ -18,7 +18,7 @@ The package is `delino.sandflow.v1`. The application imports `@delino/sandflow-p
 
 ## Storage
 
-Send one `Delino-Organization-Id` header with the selected organization UUID v7 on every request. Workflow saves and runner profile queries must specify the same organization in the message. Discover available organizations through Accounts.
+Send one `Delino-Organization-Id` header with the selected organization UUID v7 on every request. Workflow saves and runner profile queries must specify the same organization in the message. Discover available organizations through Accounts. `ListRunnerProfiles` returns Linux profiles for the selected organization. The deprecated `organizations` field stays empty. Use a unique lowercase UUID v7 as the `StartRun` request ID and reuse it only for retries of that delivery.
 
 The client cannot select a storage namespace. The service scopes persisted identifiers to the authenticated subject.
 

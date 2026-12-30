@@ -83,11 +83,17 @@ export function uuidV7(now = Date.now()): string {
 // separate action. A successful action always consumes its ID.
 export function useRequestIds() {
   const ids = useRef(new Map<string, string>());
+  function forAttempt(key: string) {
+    const previous = ids.current.get(key);
+    if (previous) return { id: previous, replayOnly: true };
+    const id = uuidV7();
+    ids.current.set(key, id);
+    return { id, replayOnly: false };
+  }
   return {
+    forAttempt,
     forInput(key: string) {
-      const id = ids.current.get(key) ?? uuidV7();
-      ids.current.set(key, id);
-      return id;
+      return forAttempt(key).id;
     },
     done(key: string) {
       ids.current.delete(key);

@@ -11,10 +11,12 @@ import {
   type ReactNode,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useI18n } from "./i18n.ts";
 import { isRateLimited, native } from "./ipc.ts";
 
@@ -372,36 +374,37 @@ export function Confirm({
   title,
   description,
   action,
+  opener,
   close,
   confirm,
 }: {
   title: string;
   description?: ReactNode;
   action: string;
+  opener: HTMLElement;
   close: () => void;
   confirm: () => void;
 }) {
   const { t } = useI18n();
   const ref = useRef<HTMLDialogElement>(null);
+  const nativeModal =
+    typeof HTMLDialogElement !== "undefined" &&
+    typeof HTMLDialogElement.prototype.showModal === "function";
   useEffect(() => {
-    const dialog = ref.current!;
+    const dialog = ref.current;
+    if (!dialog) return;
     dialog.showModal();
     return () => dialog.close();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      className="lino-dialog"
-      aria-label={title}
-      onCancel={close}
-    >
+  }, [nativeModal]);
+  const content = (
+    <>
       <h2 className="dui-dialog-title">{title}</h2>
       {description && <p className="dui-dialog-description">{description}</p>}
       <div className="dui-dialog-actions">
         <Button
           type="button"
           variant={ButtonVariant.Secondary}
-          autoFocus
+          autoFocus={nativeModal}
           onClick={close}
         >
           {t("common.cancel")}
@@ -417,6 +420,98 @@ export function Confirm({
           {action}
         </Button>
       </div>
+    </>
+  );
+  if (!nativeModal) {
+    return (
+      <LegacyConfirm title={title} opener={opener} close={close}>
+        {content}
+      </LegacyConfirm>
+    );
+  }
+  return (
+    <dialog
+      ref={ref}
+      className="lino-dialog"
+      aria-label={title}
+      onCancel={close}
+    >
+      {content}
     </dialog>
+  );
+}
+
+// iOS 15.0 has neither showModal nor inert. Remove this fallback when the
+// minimum system webview supports the native modal dialog.
+function LegacyConfirm({
+  title,
+  opener,
+  close,
+  children,
+}: {
+  title: string;
+  opener: HTMLElement;
+  close: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    const doc = dialog.ownerDocument;
+    const root = doc.getElementById("root");
+    const hidden = root?.getAttribute("aria-hidden");
+    const overflow = doc.body.style.overflow;
+    const focusInside = (event: FocusEvent) => {
+      if (!dialog.contains(event.target as Node))
+        dialog.querySelector("button")?.focus();
+    };
+    dialog.querySelector("button")?.focus();
+    root?.setAttribute("aria-hidden", "true");
+    doc.body.style.overflow = "hidden";
+    doc.addEventListener("focusin", focusInside);
+    return () => {
+      doc.removeEventListener("focusin", focusInside);
+      doc.body.style.overflow = overflow;
+      if (hidden == null) root?.removeAttribute("aria-hidden");
+      else root?.setAttribute("aria-hidden", hidden);
+      // WebKit can activate the opener without moving focus to it first.
+      if (opener.isConnected) opener.focus();
+    };
+  }, [opener]);
+
+  return createPortal(
+    <div className="lino-dialog-overlay">
+      <div
+        ref={ref}
+        className="lino-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            close();
+          } else if (event.key === "Tab") {
+            const dialog = event.currentTarget;
+            const buttons = dialog.querySelectorAll<HTMLButtonElement>(
+              "button:not(:disabled)",
+            );
+            const first = buttons[0];
+            const last = buttons[buttons.length - 1];
+            if (
+              dialog.ownerDocument.activeElement ===
+              (event.shiftKey ? first : last)
+            ) {
+              event.preventDefault();
+              (event.shiftKey ? last : first)?.focus();
+            }
+          }
+        }}
+      >
+        {children}
+      </div>
+    </div>,
+    document.body,
   );
 }

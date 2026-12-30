@@ -21,9 +21,6 @@ const removalDBTimeout = 10 * time.Second
 
 // RemovalOptions configures the link removal lease.
 type RemovalOptions struct {
-	// ReclaimLegacy permits takeover of marks written before link removal
-	// leases existed. Enable it after all such servers and requests drain.
-	ReclaimLegacy bool
 	// LeaseDuration overrides the production duration in tests.
 	LeaseDuration time.Duration
 }
@@ -75,26 +72,26 @@ func (l *Links) claimRemoval(ctx context.Context, orgID, token string, expectedI
 	defer cancel()
 
 	claim := RemovalClaim{orgID: orgID, token: token}
-	var wasRemoving, legacy bool
+	var wasRemoving bool
 	claimRow := func(q db.Querier) error {
 		// Lock before evaluating expiry so a waiter uses the current claim and
-		// database time. Keep removing set through the entire takeover.
+		// database time. A mark without an expiry must keep blocking teardown.
 		return q.QueryRow(claimCtx, `WITH locked AS MATERIALIZED (
 		SELECT ownsand_link_id, removing, removal_token, removal_expires_at,
-			($5::uuid IS NULL OR ownsand_link_id = $5) AS matches
+			($4::uuid IS NULL OR ownsand_link_id = $4) AS matches
 		FROM ownsand_links WHERE organization_id = $1 FOR UPDATE
 	), claimed AS (
 		UPDATE ownsand_links AS link SET removing = true, removal_token = $2,
-			removal_expires_at = clock_timestamp() + $3::interval, organization_deletion_attempt_id = NULL
+			removal_expires_at = clock_timestamp() + $3::interval
 		FROM locked
 		WHERE link.ownsand_link_id = locked.ownsand_link_id AND locked.matches
-			AND (NOT locked.removing OR locked.removal_expires_at <= clock_timestamp()
-				OR ($4 AND locked.removal_token IS NULL))
+			AND (NOT locked.removing OR (locked.removal_token IS NOT NULL
+				AND locked.removal_expires_at <= clock_timestamp()))
 		RETURNING link.ownsand_link_id
 	)
-	SELECT COALESCE((SELECT ownsand_link_id::text FROM claimed), ''), removing, removal_token IS NULL
+	SELECT COALESCE((SELECT ownsand_link_id::text FROM claimed), ''), removing
 	FROM locked WHERE matches`,
-			orgID, token, l.removalInterval(), l.removal.ReclaimLegacy, expectedID).Scan(&claim.linkID, &wasRemoving, &legacy)
+			orgID, token, l.removalInterval(), expectedID).Scan(&claim.linkID, &wasRemoving)
 	}
 	var err, denied error
 	if authorize == nil {
@@ -126,7 +123,7 @@ func (l *Links) claimRemoval(ctx context.Context, orgID, token string, expectedI
 		return RemovalClaim{}, api.ErrPrecondition("the OwnSand link is being removed")
 	}
 	if wasRemoving {
-		l.svc.Logger.InfoContext(ctx, "ownsand_link_removal_taken_over", slog.String("organization_id", orgID), slog.Bool("legacy", legacy))
+		l.svc.Logger.InfoContext(ctx, "ownsand_link_removal_taken_over", slog.String("organization_id", orgID))
 	}
 	return claim, nil
 }

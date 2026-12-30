@@ -29,10 +29,7 @@ const SCOPES: &str = "openid offline_access accounts:organizations accounts:bill
 /// GitHub App installation, and Account Center fallback).
 const ALLOWED_EXTERNAL_HOSTS: &[&str] = &[
     "accounts.delino.io",
-    "billing.stripe.com",
-    "buy.stripe.com",
     "github.com",
-    "invoice.stripe.com",
     "paddle-production-invoice-service-pdfs.s3.amazonaws.com",
 ];
 
@@ -165,14 +162,7 @@ impl Product {
             | "/delino.sandrun.v1.GitHubService/ListGitHubRunnerGroups"
             | "/delino.sandrun.v1.GitHubService/UpdateGitHubInstallation"
             | "/delino.sandrun.v1.GitHubService/UnlinkGitHubInstallation"
-            | "/delino.sandrun.v1.OwnSandLinkService/SetOwnSandLink"
             | "/delino.sandrun.v1.OwnSandLinkService/GetOwnSandLink"
-            | "/delino.sandrun.v1.OwnSandLinkService/RemoveOwnSandLink"
-            | "/delino.sandrun.v1.AgentIntegrationService/CreateAgentIntegration"
-            | "/delino.sandrun.v1.AgentIntegrationService/GetAgentIntegration"
-            | "/delino.sandrun.v1.AgentIntegrationService/ListAgentIntegrations"
-            | "/delino.sandrun.v1.AgentIntegrationService/UpdateAgentIntegration"
-            | "/delino.sandrun.v1.AgentIntegrationService/DeleteAgentIntegration"
             | "/delino.sandrun.v1.ApiKeyService/CreateApiKey"
             | "/delino.sandrun.v1.ApiKeyService/ListApiKeys"
             | "/delino.sandrun.v1.ApiKeyService/RevokeApiKey"
@@ -186,7 +176,6 @@ impl Product {
             | "/delino.ownsand.v1.DeviceService/RevokeEnrollmentToken"
             | "/delino.ownsand.v1.DeviceService/ListDevices"
             | "/delino.ownsand.v1.DeviceService/GetDevice"
-            | "/delino.ownsand.v1.DeviceService/UpdateDeviceLimits"
             | "/delino.ownsand.v1.DeviceService/ReplaceDeviceLimits"
             | "/delino.ownsand.v1.DeviceService/RemoveDevice"
             | "/delino.ownsand.v1.DeviceService/GetAgentVersionPolicy"
@@ -621,6 +610,16 @@ mod tests {
             Product::procedure("/delino.sandrun.v1.WorkService/ListRequests").unwrap(),
             Product::SandRun
         );
+        for path in [
+            "/delino.sandrun.v1.GitHubService/CreateGitHubInstallUrl",
+            "/delino.sandrun.v1.OwnSandLinkService/GetOwnSandLink",
+        ] {
+            assert_eq!(Product::procedure(path).unwrap(), Product::SandRun);
+        }
+        assert_eq!(
+            Product::procedure("/delino.ownsand.v1.DeviceService/ReplaceDeviceLimits").unwrap(),
+            Product::OwnSand
+        );
         assert_eq!(
             Product::procedure("/delino.ownsand.v1.SandboxService/CreateSandbox").unwrap(),
             Product::OwnSand
@@ -641,7 +640,6 @@ mod tests {
             "https://accounts.delino.io/checkout?_ptxn=txn_test",
             "https://paddle-production-invoice-service-pdfs.s3.amazonaws.com/invoice.pdf",
             "https://github.com/apps/delino-sandrun/installations/new",
-            "https://invoice.stripe.com/i/acct_123",
             "https://accounts.delino.io/billing",
         ] {
             assert!(
@@ -650,6 +648,9 @@ mod tests {
             );
         }
         for rejected in [
+            "https://invoice.stripe.com/i/acct_123",
+            "https://billing.stripe.com/",
+            "https://buy.stripe.com/",
             "http://accounts.delino.io/checkout",
             "https://other.s3.amazonaws.com/invoice.pdf",
             "https://paddle-production-invoice-service-pdfs.s3.amazonaws.com.example.org/",

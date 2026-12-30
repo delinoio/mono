@@ -21,7 +21,7 @@ func laterEpoch(t *testing.T) string {
 	return epochAt(t, time.Now().Add(48*time.Hour).UnixMilli())
 }
 
-func deviceAllocatedVCPUs(t *testing.T, f *stateReportLockFixture) int32 {
+func deviceAllocatedVCPUs(t *testing.T, f *stateReportLockFixture) int64 {
 	t.Helper()
 	dev, err := f.org.OwnerClient.Device.GetDevice(context.Background(), connect.NewRequest(&ownsandv1.GetDeviceRequest{
 		OrganizationId: f.org.ID, DeviceId: f.dev.ID,
@@ -29,7 +29,7 @@ func deviceAllocatedVCPUs(t *testing.T, f *stateReportLockFixture) int32 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dev.Msg.GetDevice().GetAllocation().GetVcpuCount()
+	return dev.Msg.GetDevice().GetAllocation().GetVcpuTotalCount()
 }
 
 // storeSandboxRevision makes the stored revision of the fixture sandbox look

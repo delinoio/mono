@@ -49,7 +49,7 @@ func newPublicationFixture(t *testing.T) *publicationFixture {
 	t.Helper()
 	requireOrphanCleanupPrerequisites(t)
 	vms := t.TempDir()
-	r, err := newRuntime(Options{Binary: helperBinary(t), VMsDir: vms, Logger: quiet()}, func() error { return nil })
+	r, err := newTestRuntime(Options{Binary: helperBinary(t), VMsDir: vms, Logger: quiet()}, func() error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

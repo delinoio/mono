@@ -17,6 +17,10 @@ import {
 } from "react";
 import { API_RESOURCE, type LogtoSettings } from "./config.ts";
 import { useI18n } from "./i18n.ts";
+import {
+  AccountsLogtoClient,
+  readAccountsLogtoSession,
+} from "./logto-client.ts";
 
 /** The signed-in state that the pages need, independent of the provider. */
 export interface Auth {
@@ -244,8 +248,8 @@ const STORAGE_UNAVAILABLE: Auth = {
 
 /**
  * Logto single-page application sign-in. The SDK requests access tokens for
- * the accounts-api resource with the scope `accounts:billing`; the app never
- * stores tokens itself.
+ * the accounts-api resource with the scope `accounts:billing` and persists
+ * credentials through the Accounts session storage adapter.
  */
 export function LogtoAuthProvider({
   settings,
@@ -267,6 +271,10 @@ export function LogtoAuthProvider({
     }),
     [settings],
   );
+  const readSession = useMemo(
+    () => () => readAccountsLogtoSession(settings.appId),
+    [settings.appId],
+  );
   if (!canRestoreSession) {
     return (
       <AuthContextProvider value={STORAGE_UNAVAILABLE}>
@@ -275,8 +283,10 @@ export function LogtoAuthProvider({
     );
   }
   return (
-    <LogtoProvider config={config}>
-      <LogtoBridge logtoEndpoint={settings.endpoint}>{children}</LogtoBridge>
+    <LogtoProvider config={config} LogtoClientClass={AccountsLogtoClient}>
+      <LogtoBridge logtoEndpoint={settings.endpoint} readSession={readSession}>
+        {children}
+      </LogtoBridge>
     </LogtoProvider>
   );
 }
@@ -287,14 +297,17 @@ export function LogtoAuthProvider({
  */
 export function LogtoBridge({
   logtoEndpoint,
+  readSession,
   children,
 }: {
   logtoEndpoint?: string;
+  readSession?: () => string | null;
   children: ReactNode;
 }) {
   const {
     isAuthenticated,
     isLoading: sdkLoading,
+    getIdToken,
     getIdTokenClaims,
     getAccessTokenOrThrow,
     signInOrThrow,
@@ -326,17 +339,58 @@ export function LogtoBridge({
       setUserLabel(undefined);
       return;
     }
+    let active = true;
+    let resolvedUserId: string | undefined;
     void getIdTokenClaims().then((claims) => {
-      setUserId(claims?.sub);
+      if (!active) return;
+      resolvedUserId = claims?.sub;
+      setUserId(resolvedUserId);
       const label =
         claims?.email || claims?.name || claims?.username || undefined;
       setUserLabel(
         typeof label === "string" && label !== "" ? label : undefined,
       );
     });
-  }, [isAuthenticated, getIdTokenClaims]);
-  const value: Auth = useMemo(
-    () => ({
+
+    // Logto shares its stored session across tabs. Reload on an identity
+    // change to discard the old tab's in-memory tokens and account data.
+    function handleStorage(event: StorageEvent) {
+      if (!active || !resolvedUserId || !event.key?.startsWith("logto:"))
+        return;
+      void getIdToken().then(async (idToken) => {
+        // Reading claims without a stored token sets the SDK's error state.
+        if (!active || !idToken) return;
+        const claims = await getIdTokenClaims();
+        if (!active || !claims?.sub || claims.sub === resolvedUserId) return;
+        active = false;
+        window.location.reload();
+      });
+    }
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      active = false;
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, [isAuthenticated, getIdToken, getIdTokenClaims]);
+  const value: Auth = useMemo(() => {
+    const getToken = async (resource?: string) => {
+      try {
+        const session = readSession?.();
+        if (
+          readSession &&
+          userId &&
+          (!(await getIdToken()) || (await getIdTokenClaims())?.sub !== userId)
+        )
+          return undefined;
+        // The patched SDK exposes the refresh rejection for this operation.
+        const token = await getAccessTokenOrThrow(resource);
+        return session === readSession?.() ? (token ?? undefined) : undefined;
+      } catch (error) {
+        if (isTransientTokenError(error)) throw new TokenRefreshError(error);
+        return undefined;
+      }
+    };
+    return {
       isLoading: sdkLoading && !initialized,
       isAuthenticated,
       userId,
@@ -374,48 +428,27 @@ export function LogtoBridge({
         return activeSignOut.current;
       },
       signOutFailed,
-      getAccessToken: async () => {
-        try {
-          // The pinned SDK patch exposes the refresh rejection of this call.
-          // The plain `getAccessToken` hides it and returns `undefined`,
-          // which the API transport reads as an ended session. Remove the
-          // patch use when the SDK exposes an operation-specific token
-          // result.
-          return (await getAccessTokenOrThrow(API_RESOURCE)) ?? undefined;
-        } catch (error) {
-          if (isTransientTokenError(error)) {
-            throw new TokenRefreshError(error);
-          }
-          return undefined;
-        }
-      },
-      getAccountAccessToken: async () => {
-        try {
-          return (await getAccessTokenOrThrow()) ?? undefined;
-        } catch (error) {
-          if (isTransientTokenError(error)) {
-            throw new TokenRefreshError(error);
-          }
-          return undefined;
-        }
-      },
+      getAccessToken: () => getToken(API_RESOURCE),
+      getAccountAccessToken: () => getToken(),
       logtoEndpoint,
-    }),
-    [
-      sdkLoading,
-      initialized,
-      isAuthenticated,
-      userId,
-      userLabel,
-      signInPending,
-      signInFailed,
-      lang,
-      signInOrThrow,
-      signOutFailed,
-      signOutOrThrow,
-      getAccessTokenOrThrow,
-      logtoEndpoint,
-    ],
-  );
+    };
+  }, [
+    sdkLoading,
+    initialized,
+    isAuthenticated,
+    userId,
+    userLabel,
+    signInPending,
+    signInFailed,
+    lang,
+    signInOrThrow,
+    signOutFailed,
+    signOutOrThrow,
+    readSession,
+    getIdToken,
+    getIdTokenClaims,
+    getAccessTokenOrThrow,
+    logtoEndpoint,
+  ]);
   return <AuthContextProvider value={value}>{children}</AuthContextProvider>;
 }

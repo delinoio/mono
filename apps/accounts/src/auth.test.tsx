@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { LogtoProvider } from "@logto/react";
-import { afterEach, describe, expect, test } from "@rstest/core";
+import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import { act, cleanup, render } from "@testing-library/react";
 import { TokenRefreshError } from "delino-auth";
 import { useEffect } from "react";
@@ -79,6 +79,7 @@ describe("isTransientTokenError", () => {
  * behavior of `tokenRequests`, so a test scripts overlapping requests.
  */
 let tokenRequests: Array<() => Promise<string | undefined>> = [];
+let storedUserId: string | undefined = "user-a";
 
 class FakeLogtoClient {
   isAuthenticated = async () => true;
@@ -87,12 +88,15 @@ class FakeLogtoClient {
     if (next === undefined) throw new Error("unexpected token request");
     return next();
   };
-  getIdTokenClaims = async () => ({ sub: "user-1" });
+  getIdTokenClaims = async () => {
+    if (storedUserId === undefined) throw namedError("LogtoClientError");
+    return { sub: storedUserId };
+  };
   getRefreshToken = async () => undefined;
   getAccessTokenClaims = async () => ({});
   getOrganizationToken = async () => undefined;
   getOrganizationTokenClaims = async () => ({});
-  getIdToken = async () => undefined;
+  getIdToken = async () => storedUserId;
   signIn = async () => {};
   signOut = async () => {};
   fetchUserInfo = async () => ({});
@@ -102,11 +106,15 @@ class FakeLogtoClient {
 
 afterEach(() => {
   cleanup();
+  rs.restoreAllMocks();
   tokenRequests = [];
+  storedUserId = "user-a";
 });
 
 /** Renders the bridge and returns the `Auth` that it provides. */
-async function renderBridge(): Promise<() => Auth> {
+async function renderBridge(
+  readSession?: () => string | null,
+): Promise<() => Auth> {
   let current: Auth | undefined;
   function Probe() {
     const auth = useAuth();
@@ -121,7 +129,7 @@ async function renderBridge(): Promise<() => Auth> {
         config={{ endpoint: "https://logto.test", appId: "app" }}
         LogtoClientClass={FakeLogtoClient as never}
       >
-        <LogtoBridge>
+        <LogtoBridge readSession={readSession}>
           <Probe />
         </LogtoBridge>
       </LogtoProvider>,
@@ -132,6 +140,87 @@ async function renderBridge(): Promise<() => Auth> {
     return current;
   };
 }
+
+describe("LogtoBridge cross-tab session", () => {
+  const idTokenKey = "logto:app:idToken";
+  test.each([
+    {
+      name: "another user signs in",
+      userId: "user-b",
+      keys: [idTokenKey, "logto:app:refreshToken"],
+      reloads: 1,
+    },
+    {
+      name: "the same user refreshes",
+      userId: "user-a",
+      keys: [idTokenKey],
+      reloads: 0,
+    },
+    {
+      name: "the stored claims disappear",
+      userId: undefined,
+      keys: [idTokenKey],
+      reloads: 0,
+    },
+    {
+      name: "an unrelated key changes",
+      userId: "user-b",
+      keys: ["delino.language.selection"],
+      reloads: 0,
+    },
+  ])("handles storage events when $name", async ({ userId, keys, reloads }) => {
+    const sdkError = rs.spyOn(console, "error").mockImplementation(() => {});
+    const reload = rs
+      .spyOn(window.location, "reload")
+      .mockImplementation(() => {});
+    const auth = await renderBridge();
+    expect(auth().userId).toBe("user-a");
+
+    storedUserId = userId;
+    await act(async () => {
+      for (const key of keys) {
+        window.dispatchEvent(new StorageEvent("storage", { key }));
+      }
+    });
+
+    expect(reload).toHaveBeenCalledTimes(reloads);
+    expect(sdkError).not.toHaveBeenCalled();
+  });
+
+  test.each(["getAccessToken", "getAccountAccessToken"] as const)(
+    "%s uses the session of the rendered identity",
+    async (method) => {
+      let session = "first-session";
+      const auth = await renderBridge(() => session);
+      let start!: () => void;
+      const started = new Promise<void>((resolve) => {
+        start = resolve;
+      });
+      let finish!: (token: string) => void;
+      const pending = new Promise<string>((resolve) => {
+        finish = resolve;
+      });
+      tokenRequests = [
+        async () => {
+          start();
+          return pending;
+        },
+      ];
+
+      await act(async () => {
+        const result = auth()[method]?.();
+        await started;
+        storedUserId = "user-b";
+        session = "second-session";
+        finish("token-from-old-session");
+        expect(await result).toBeUndefined();
+        tokenRequests = [async () => "token-from-new-session"];
+        expect(await auth()[method]?.()).toBeUndefined();
+        expect(tokenRequests).toHaveLength(1);
+      });
+    },
+  );
+});
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

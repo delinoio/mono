@@ -21,8 +21,8 @@ import (
 // and cannot be edited after it reached `main`. At Read Committed, a reversal
 // that the previous release commits between the two statements is deleted
 // without being copied. At Repeatable Read it is invisible to both statements
-// and stays in pending_credit_adjustments, which the current release still
-// drains. A concurrent change to a row that a migration writes fails the
+// and stays in pending_credit_adjustments. Production starts with no such
+// pre-release writer. A concurrent change to a row that a migration writes fails the
 // migration with a serialization error, so the next start runs it again.
 //
 // Its scope is every migration of the run, which all use the same session.

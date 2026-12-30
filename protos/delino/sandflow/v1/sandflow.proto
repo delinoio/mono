@@ -140,6 +140,7 @@ message StartRunRequest {
   string workflow_id = 1;
   string input_json = 2;
   string event_name = 3;
+  // Use a canonical lowercase UUID v7 for each delivery.
   string request_id = 4;
 }
 message StartRunResponse {
@@ -197,13 +198,14 @@ message RunnerProfile {
 }
 
 message ListRunnerProfilesRequest {
-  // Omit to list organizations. Supply an ID to list its Linux dev profiles.
+  // Required. Must match the selected organization in the request header.
   string organization_id = 1;
   string page_token = 2;
 }
 
 message ListRunnerProfilesResponse {
-  repeated Organization organizations = 1;
+  // Unused. Discover organizations through Accounts.
+  repeated Organization organizations = 1 [deprecated = true];
   repeated RunnerProfile profiles = 2;
   string next_page_token = 3;
 }

@@ -232,6 +232,19 @@ async function interceptSwitcherAccounts(
 }
 
 describe("billing account switcher layout", () => {
+  test("includes the visible current account name in the switcher's accessible name", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await interceptSwitcherAccounts(browser, app.baseUrl, {});
+    await app.open(ACCOUNT_PATH);
+
+    await expect(
+      screen.getByRole("button", `${ACCOUNT_NAME}, Switch billing account`),
+    ).toBeVisible();
+  });
+
   test("wraps a long billing account name inside the menu at 320px", async ({
     app,
     browser,
@@ -242,7 +255,9 @@ describe("billing account switcher layout", () => {
     });
     await browser.setViewport({ width: 320, height: 640 });
     await app.open(ACCOUNT_PATH);
-    await screen.getByRole("button", "Switch billing account").click();
+    await screen
+      .getByRole("button", `${ACCOUNT_NAME}, Switch billing account`)
+      .click();
     const item = screen.getByRole("menuitem", LONG_SWITCHER_NAME);
     await expect(item).toBeVisible();
 
@@ -287,7 +302,10 @@ describe("billing account switcher keyboard focus", () => {
         });
         await browser.setViewport({ width, height: 844 });
         await app.open(ACCOUNT_PATH);
-        const trigger = screen.getByRole("button", "Switch billing account");
+        const trigger = screen.getByRole(
+          "button",
+          `${ACCOUNT_NAME}, Switch billing account`,
+        );
         const loading = screen.getByRole(
           "menuitem",
           "Loading billing accounts",
@@ -330,8 +348,14 @@ describe("billing account switcher keyboard focus", () => {
       held: true,
     });
     await app.open(ACCOUNT_PATH);
-    const trigger = screen.getByRole("button", "Switch billing account");
-    const menu = screen.getByRole("menu", "Switch billing account");
+    const trigger = screen.getByRole(
+      "button",
+      `${ACCOUNT_NAME}, Switch billing account`,
+    );
+    const menu = screen.getByRole(
+      "menu",
+      `${ACCOUNT_NAME}, Switch billing account`,
+    );
     const language = screen.getByRole("combobox", "Language");
     await trigger.focus();
     await browser.keyboard.press("Enter");
@@ -369,9 +393,15 @@ describe("billing account switcher keyboard focus", () => {
       failFirst: true,
     });
     await app.open(ACCOUNT_PATH);
-    const trigger = screen.getByRole("button", "Switch billing account");
+    const trigger = screen.getByRole(
+      "button",
+      `${ACCOUNT_NAME}, Switch billing account`,
+    );
     const retry = screen.getByRole("menuitem", "Try again");
-    const menu = screen.getByRole("menu", "Switch billing account");
+    const menu = screen.getByRole(
+      "menu",
+      `${ACCOUNT_NAME}, Switch billing account`,
+    );
     await trigger.focus();
     await browser.keyboard.press("Enter");
     try {
@@ -405,7 +435,10 @@ describe("billing account switcher keyboard focus", () => {
       failContinuation: true,
     });
     await app.open(ACCOUNT_PATH);
-    const trigger = screen.getByRole("button", "Switch billing account");
+    const trigger = screen.getByRole(
+      "button",
+      `${ACCOUNT_NAME}, Switch billing account`,
+    );
     const current = screen.getByRole("menuitem", ACCOUNT_NAME);
     const retry = screen.getByRole("menuitem", "Try again");
     await trigger.focus();

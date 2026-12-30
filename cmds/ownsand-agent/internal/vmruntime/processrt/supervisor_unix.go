@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/version"
 	"github.com/delinoio/mono/internal/procgroup"
 	"golang.org/x/sys/unix"
 )
@@ -31,7 +32,7 @@ const (
 // re-exec here so that both those binaries and ownsand-agent use the same
 // supervisor.
 func init() {
-	if len(os.Args) < 3 || os.Args[1] != supervisorArg {
+	if !version.IsDevelopment() || len(os.Args) < 3 || os.Args[1] != supervisorArg {
 		return
 	}
 	control := os.NewFile(controlFD, "guest-helper-control")

@@ -64,6 +64,7 @@ const team = {
   membership: owner,
   kind: OrganizationKind.TEAM,
 };
+const invitationId = "018f0c1a-2b3c-7d4e-8f90-123456789abc";
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 });
@@ -941,7 +942,7 @@ test("renders standalone invitation acceptance without leaking organization name
     .spyOn(window.location, "replace")
     .mockImplementation(() => {});
   const accepted: unknown[] = [];
-  mount("/invite/inv-123", {
+  mount(`/invite/${invitationId}`, {
     acceptOrganizationInvitation: (request) => {
       accepted.push(request);
       return { organization: team };
@@ -954,8 +955,22 @@ test("renders standalone invitation acceptance without leaking organization name
 
   fireEvent.click(screen.getByRole("button", { name: messages.accept }));
   await waitFor(() => expect(accepted).toHaveLength(1));
-  expect(accepted[0]).toMatchObject({ invitationId: "inv-123" });
+  expect(accepted[0]).toMatchObject({ invitationId });
   expect(replace).toHaveBeenCalledWith("/studio/");
+});
+
+test("rejects a malformed invitation ID before showing acceptance", async () => {
+  const accepted: unknown[] = [];
+  mount("/invite/not-a-real-invitation", {
+    acceptOrganizationInvitation: (request) => {
+      accepted.push(request);
+      return { organization: team };
+    },
+  });
+
+  await screen.findByText(messages.missing);
+  expect(screen.queryByRole("button", { name: messages.accept })).toBeNull();
+  expect(accepted).toHaveLength(0);
 });
 
 test("explains the required email verification and lets the user retry the invitation", async () => {
@@ -971,7 +986,7 @@ test("explains the required email verification and lets the user retry the invit
       ),
     )
     .mockResolvedValueOnce({ organization: team });
-  mount("/invite/inv-123", {
+  mount(`/invite/${invitationId}`, {
     acceptOrganizationInvitation: acceptInvitation,
   });
 
@@ -996,7 +1011,7 @@ test.each([
   ["invitation not found", Code.NotFound],
   ["account deletion is in progress", Code.FailedPrecondition],
 ])("shows a general invitation error for %s", async (message, code) => {
-  mount("/invite/inv-123", {
+  mount(`/invite/${invitationId}`, {
     acceptOrganizationInvitation: () => {
       throw new ConnectError(message, code);
     },
@@ -1036,18 +1051,36 @@ test("shows the Console logo in the home link and sign-in configuration notice",
 });
 
 test("uses compact single-row top bar, navigation drawer, and account drawer at <= 900px", async () => {
+  let compact = true;
+  const mediaQueryListeners = new Set<EventListener>();
   using _matchMedia = rs
     .spyOn(window, "matchMedia")
     .mockImplementation((query: string) => ({
-      matches: query === "(max-width: 900px)" || query === "(max-width: 760px)",
+      get matches() {
+        return query === "(max-width: 900px)"
+          ? compact
+          : query === "(max-width: 760px)";
+      },
       media: query,
       onchange: null,
       addListener: () => {},
       removeListener: () => {},
-      addEventListener: () => {},
+      addEventListener: (
+        _type: string,
+        listener: EventListenerOrEventListenerObject,
+      ) => {
+        mediaQueryListeners.add(listener as EventListener);
+      },
       removeEventListener: () => {},
       dispatchEvent: () => false,
     }));
+
+  function resizeToCompact(next: boolean) {
+    compact = next;
+    for (const listener of mediaQueryListeners) {
+      listener(new Event("change"));
+    }
+  }
 
   const signedOut: number[] = [];
   window.history.replaceState(null, "", "/studio/");
@@ -1083,7 +1116,7 @@ test("uses compact single-row top bar, navigation drawer, and account drawer at 
   });
   fireEvent.click(accountButton);
 
-  const signOutButton = await screen.findByRole("button", {
+  await screen.findByRole("button", {
     name: messages.signOut,
   });
   expect(
@@ -1092,7 +1125,22 @@ test("uses compact single-row top bar, navigation drawer, and account drawer at 
   expect(
     screen.getByRole("link", { name: /Delino Accounts/ }).getAttribute("href"),
   ).toBe("https://accounts.delino.io");
-  fireEvent.click(signOutButton);
+
+  // Leaving compact layout dismisses an open drawer. Returning must not reopen it.
+  resizeToCompact(false);
+  await screen.findByRole("button", { name: messages.signOut });
+  resizeToCompact(true);
+  expect(
+    (
+      await screen.findByRole("button", { name: messages.accountMenu })
+    ).getAttribute("aria-expanded"),
+  ).toBe("false");
+  expect(screen.queryByRole("button", { name: messages.cancel })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: messages.accountMenu }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: messages.signOut }),
+  );
   expect(signedOut).toHaveLength(1);
 
   // Navigation menu button opens the grouped Console sidebar drawer.
@@ -1117,7 +1165,7 @@ test("keeps the language menu in the invitation top bar at <= 900px", async () =
       dispatchEvent: () => false,
     }));
 
-  window.history.replaceState(null, "", "/invite/inv-123");
+  window.history.replaceState(null, "", `/invite/${invitationId}`);
   const transport = createRouterTransport((router) =>
     router.service(OrganizationService, {
       ensurePersonalOrganization: () => ({ organization: personal }),

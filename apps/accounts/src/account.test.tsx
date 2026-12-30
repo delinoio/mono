@@ -65,6 +65,7 @@ describe("account management pages", () => {
   });
 
   test("Profile: rejects avatars whose base64 data URI exceeds the 512 KiB API limit", async () => {
+    rs.spyOn(HTMLImageElement.prototype, "decode").mockResolvedValue();
     const api = createFakeApi();
     renderApp("/account", { api });
 
@@ -120,7 +121,14 @@ describe("account management pages", () => {
       rs.restoreAllMocks();
     });
 
-    async function openProfile(savedAvatar = "") {
+    async function openProfile(savedAvatar = "", rejectDecode = false) {
+      const decode = rs
+        .spyOn(HTMLImageElement.prototype, "decode")
+        .mockImplementation(() =>
+          rejectDecode
+            ? Promise.reject(new DOMException("corrupt image", "EncodingError"))
+            : Promise.resolve(),
+        );
       const readers = new Map<Blob, FileReader>();
       rs.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(
         function (this: FileReader, file: Blob) {
@@ -131,7 +139,7 @@ describe("account management pages", () => {
       api.accountProfile.avatarUrl = savedAvatar;
       renderApp("/account", { api });
       await screen.findByRole("button", { name: "Upload photo" });
-      return { api, readers };
+      return { api, decode, readers };
     }
 
     function selectPhoto(file: File) {
@@ -254,6 +262,28 @@ describe("account management pages", () => {
       expect(
         screen.getByText("Choose a PNG, JPG, or WebP image."),
       ).toBeTruthy();
+    });
+
+    test("rejects an undecodable image and keeps the current photo", async () => {
+      const { api, decode, readers } = await openProfile(secondPreview, true);
+
+      const corrupt = new File([new Uint8Array(460)], "corrupt.png", {
+        type: "image/png",
+      });
+      selectPhoto(corrupt);
+      await completeRead(readers.get(corrupt)!, "data:image/png;base64,AA==");
+
+      expect(
+        await screen.findByText("Could not read the selected image."),
+      ).toBeTruthy();
+      expect(decode).toHaveBeenCalledTimes(1);
+      expect(preview()).toBe(secondPreview);
+      expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() =>
+        expect(api.accountProfile.avatarUrl).toBe(secondPreview),
+      );
     });
 
     test("keeps the photo removed after a pending read finishes", async () => {
@@ -668,7 +698,7 @@ describe("account management pages", () => {
 
     expect(
       await screen.findByText(
-        "Manage signed-in devices and authorized applications in your Delino sign-in settings.",
+        "Couldn’t load your signed-in devices or authorized applications. Manage them in your Delino sign-in settings.",
       ),
     ).toBeTruthy();
     expect(screen.queryByText("No active sessions found.")).toBeNull();
@@ -725,7 +755,7 @@ describe("account management pages", () => {
 
     expect(
       await screen.findByText(
-        "Manage connected sign-in accounts in your Delino sign-in settings.",
+        "Couldn’t load your connected sign-in accounts. Manage them in your Delino sign-in settings.",
       ),
     ).toBeTruthy();
     expect(screen.queryByText("Not connected")).toBeNull();

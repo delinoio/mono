@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -1101,14 +1100,19 @@ func TestGetCapacityAllocatedVCPU(t *testing.T) {
 	t.Parallel()
 	w := newWorkWorld(t, devsession.Timing{})
 	work := w.env.User(w.org.Member).Work
+	// A nonzero value at retired tag 1 must not contribute to allocation.
+	obsolete := &ownsandv1.DeviceAllocation{}
+	if err := proto.Unmarshal([]byte{1 << 3, 12}, obsolete); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name       string
 		allocation *ownsandv1.DeviceAllocation
 		want       int64
 	}{
-		{"above int32", &ownsandv1.DeviceAllocation{VcpuCount: math.MaxInt32, VcpuTotalCount: proto.Int64(4294967294)}, 4294967294},
-		{"legacy count", &ownsandv1.DeviceAllocation{VcpuCount: 12}, 12},
-		{"explicit zero", &ownsandv1.DeviceAllocation{VcpuCount: 12, VcpuTotalCount: proto.Int64(0)}, 0},
+		{"above int32", &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(4294967294)}, 4294967294},
+		{"ignore obsolete count", obsolete, 0},
+		{"explicit zero", &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(0)}, 0},
 		{"missing allocation", nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
