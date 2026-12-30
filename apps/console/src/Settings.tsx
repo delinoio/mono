@@ -94,11 +94,13 @@ enum ClipboardStatus {
 
 function InvitationLink({
   invitation,
-  revokingDisabled,
+  isRevoking,
+  revokeDisabled,
   onRevoke,
 }: {
   invitation: OrganizationInvitation;
-  revokingDisabled: boolean;
+  isRevoking: boolean;
+  revokeDisabled: boolean;
   onRevoke: () => void;
 }) {
   const { t, lang } = useI18n();
@@ -119,12 +121,14 @@ function InvitationLink({
   async function copy() {
     try {
       await navigator.clipboard.writeText(url);
-      // The row can disappear if the invitation is replaced or revoked.
-      if (!link.current) return;
+      // The invitation can start revoking or disappear while the copy completes.
+      if (!link.current || link.current.disabled) return;
       setClipboardStatus(ClipboardStatus.Copied);
       toast({ title: t("inviteLinkCopied") });
     } catch {
-      if (link.current) setClipboardStatus(ClipboardStatus.Failed);
+      if (link.current && !link.current.disabled) {
+        setClipboardStatus(ClipboardStatus.Failed);
+      }
     }
   }
 
@@ -142,31 +146,33 @@ function InvitationLink({
         <input
           ref={link}
           readOnly
+          disabled={isRevoking}
           aria-label={t("inviteLink")}
           className="dui-text-field-input console-invite-url-input"
-          value={url}
+          value={isRevoking ? "" : url}
           onFocus={(event) => event.currentTarget.select()}
         />
         <Button
           variant={ButtonVariant.Secondary}
           size={ButtonSize.Small}
           className="console-copy-button"
+          disabled={isRevoking}
           onClick={() => void copy()}
         >
-          {clipboardStatus === ClipboardStatus.Copied
+          {!isRevoking && clipboardStatus === ClipboardStatus.Copied
             ? t("copied")
             : t("copyLink")}
         </Button>
         <Button
           variant={ButtonVariant.Secondary}
           size={ButtonSize.Small}
-          disabled={revokingDisabled}
+          disabled={revokeDisabled || isRevoking}
           onClick={onRevoke}
         >
           {t("revoke")}
         </Button>
       </div>
-      {clipboardStatus === ClipboardStatus.Failed ? (
+      {!isRevoking && clipboardStatus === ClipboardStatus.Failed ? (
         <Banner variant={BannerVariant.Danger} role="alert">
           {t("copyLinkFailed")}
         </Banner>
@@ -217,6 +223,9 @@ export function Settings({
   const isPermissions = page === "permissions";
   const canInvite = isTeam && (isOwner || isAdmin);
   const [inviteEmail, setInviteEmail] = useState("");
+  const [revokingInvitationId, setRevokingInvitationId] = useState<
+    string | null
+  >(null);
   // Workaround: after a rejected submit, the UI SDK Field keeps showing the
   // browser's message until its form is reset, so emptying the field after a
   // success would show "required". Changing this key remounts the invitation
@@ -976,30 +985,35 @@ export function Settings({
               <InvitationLink
                 key={invitation.invitationId}
                 invitation={invitation}
-                revokingDisabled={change.isPending}
-                onRevoke={() =>
-                  change.mutate(async () => {
-                    const { invitationId } = invitation;
-                    try {
-                      await api.revokeOrganizationInvitation({
-                        organizationId,
-                        invitationId,
-                      });
-                      toast({ title: t("inviteRevoked") });
-                    } catch (error) {
-                      if (ConnectError.from(error).code !== Code.NotFound)
-                        throw error;
-                    }
-                    await cache.cancelQueries({ queryKey: invitationsKey });
-                    cache.setQueryData<OrganizationInvitation[]>(
-                      invitationsKey,
-                      (previous) =>
-                        previous?.filter(
-                          (item) => item.invitationId !== invitationId,
-                        ),
-                    );
-                  })
-                }
+                isRevoking={revokingInvitationId === invitation.invitationId}
+                revokeDisabled={change.isPending}
+                onRevoke={() => {
+                  const { invitationId } = invitation;
+                  setRevokingInvitationId(invitationId);
+                  change.mutate(
+                    async () => {
+                      try {
+                        await api.revokeOrganizationInvitation({
+                          organizationId,
+                          invitationId,
+                        });
+                        toast({ title: t("inviteRevoked") });
+                      } catch (error) {
+                        if (ConnectError.from(error).code !== Code.NotFound)
+                          throw error;
+                      }
+                      await cache.cancelQueries({ queryKey: invitationsKey });
+                      cache.setQueryData<OrganizationInvitation[]>(
+                        invitationsKey,
+                        (previous) =>
+                          previous?.filter(
+                            (item) => item.invitationId !== invitationId,
+                          ),
+                      );
+                    },
+                    { onSettled: () => setRevokingInvitationId(null) },
+                  );
+                }}
               />
             ))}
         </Card>

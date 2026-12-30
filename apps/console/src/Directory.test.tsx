@@ -1840,6 +1840,85 @@ test("says how to copy the invitation link when the clipboard refuses", async ()
   );
 });
 
+test.each([
+  { outcome: "success", errorCode: undefined },
+  { outcome: "missing invitation", errorCode: Code.NotFound },
+  { outcome: "retryable failure", errorCode: Code.Unavailable },
+])(
+  "pauses sharing during invitation revocation ($outcome)",
+  async ({ errorCode }) => {
+    const first = {
+      email: "first@example.test",
+      invitationId: "first-invitation",
+    };
+    const second = {
+      email: "second@example.test",
+      invitationId: "second-invitation",
+    };
+    let invitations = [first, second];
+    let finishRevoke = () => {};
+    const pendingRevoke = new Promise<void>((resolve) => {
+      finishRevoke = resolve;
+    });
+    const revokeInvitation = rs.fn(async () => {
+      await pendingRevoke;
+      if (errorCode !== Code.Unavailable) invitations = [second];
+      if (errorCode) throw new ConnectError("revoke failed", errorCode);
+      return {};
+    });
+    using write = rs
+      .spyOn(navigator.clipboard, "writeText")
+      .mockResolvedValue();
+    mount("/orgs/studio/settings/members", {
+      listOrganizationMembers: () => ({ members: [owner] }),
+      listOrganizationInvitations: () => ({ invitations }),
+      revokeOrganizationInvitation: revokeInvitation,
+    });
+
+    const region = await screen.findByRole("region", { name: first.email });
+    const row = within(region);
+    const link = row.getByRole<HTMLInputElement>("textbox", {
+      name: messages.inviteLink,
+    });
+    const copy = row.getByRole<HTMLButtonElement>("button", {
+      name: messages.copyLink,
+    });
+    const revoke = row.getByRole<HTMLButtonElement>("button", {
+      name: messages.revoke,
+    });
+    const otherRow = within(screen.getByRole("region", { name: second.email }));
+    const otherCopy = otherRow.getByRole<HTMLButtonElement>("button", {
+      name: messages.copyLink,
+    });
+    const url = `${window.location.origin}/invite/${first.invitationId}`;
+    expect(copy.disabled).toBe(false);
+    expect(link.value).toBe(url);
+
+    fireEvent.click(revoke);
+    await waitFor(() => expect(revokeInvitation).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(revoke.disabled).toBe(true));
+    expect(copy.disabled).toBe(true);
+    expect(link.disabled).toBe(true);
+    expect(link.value).toBe("");
+    expect(otherCopy.disabled).toBe(false);
+    fireEvent.click(copy);
+    expect(write).not.toHaveBeenCalled();
+
+    await act(async () => finishRevoke());
+    if (errorCode === Code.Unavailable) {
+      await waitFor(() => expect(copy.disabled).toBe(false));
+      expect(link.disabled).toBe(false);
+      expect(link.value).toBe(url);
+      fireEvent.click(copy);
+      await row.findByRole("button", { name: messages.copied });
+      expect(write).toHaveBeenCalledWith(url);
+    } else {
+      await waitFor(() => expect(region.isConnected).toBe(false));
+    }
+    expect(otherCopy.disabled).toBe(false);
+  },
+);
+
 test("confirms a slow copy only for the invitation that was copied", async () => {
   let finishCopy = () => {};
   using write = rs.spyOn(navigator.clipboard, "writeText").mockImplementation(
