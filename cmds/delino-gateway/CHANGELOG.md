@@ -1,5 +1,20 @@
 # delino-gateway
 
+## 0.9.0
+
+### Minor Changes
+
+- 46f9dd8: Use a verified directory membership for managed Gateway calls. Embedding servers must use `ExecuteMember` and `InferMember` and create a team explicitly. The self-hosted server still manages identities locally.
+- 504c205: Check routing, account and monitoring data before starting Gateway. Correct incomplete records before upgrading. Restore only archives with ledger data and usage records by ID. Reconcile outstanding requests before upgrading.
+- 6a94d57: Run `cloud login --save` again if the CLI cannot verify the saved Logto destination. Setup refuses to reuse an issued key without a recorded workspace. Run `setup CLIENT --undo` and revoke that key before issuing a new one.
+- 504c205: Set an approved origin on every provider entry in `SECRET_STORES`. Gateway refuses to use the registry if any provider entry lacks an origin.
+- 504c205: Read credential cooldowns from `Block.Until` in `credential.list`. The shared console now uses the current quota, revision, import, usage and retirement fields.
+
+### Patch Changes
+
+- c91dd5f: Clear the optional plan, fee and renewal date when switching subscriptions in Connect account.
+- 0a1f0c3: Close the mobile navigation drawer when browser history restores another route.
+
 ## 0.8.0
 
 ### Minor Changes

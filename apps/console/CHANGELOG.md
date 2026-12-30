@@ -1,5 +1,46 @@
 # @apps/console
 
+## 0.2.0
+
+### Minor Changes
+
+- 904a034: Move Console organization pages to `/orgs/{slug}/`. Update bookmarks and shared links to include `/orgs`. Top-level slug links no longer open an organization.
+
+### Patch Changes
+
+- 13dd76b: Restore focus to the relevant error after organization creation fails.
+- a77f075: Reject malformed invitation IDs before showing the acceptance flow.
+- c91dd5f: Clear the optional plan, fee and renewal date when switching subscriptions in Connect account.
+- 697fe0c: Close the account drawer when the viewport leaves the compact breakpoint.
+- 5ec6f70: OwnSand no longer accepts `UpdateDeviceLimits`. Use `ReplaceDeviceLimits` with explicit capacities, including zeros. In Go, use `DeviceService.ReplaceLimits`. In TypeScript, use `client.devices.replaceDeviceLimits`.
+
+  Read `effective_vcpu_limit_count` and `allocation.vcpu_total_count` in device responses and CLI output. The server no longer fills the 32-bit fields. The console uses revisions to order limits and agent policy changes.
+
+- 8d66ab4: Start a new session for any bridge older than protocol 1.3. Every permission mode now requires authenticated approval inputs. Use the unsigned exit status for agent exits and specify the type of each agent configuration option.
+- eda127f: Require a tab to claim a SandCrew notification before it opens a chat. Ignore stored push languages without a generation.
+- cc3e1b9: SandCrew excludes organization Codex sign-in files from credential lists and bridge starts. Save a personal sign-in file or set a shared API key before starting a new session.
+- ef82335: Use a lowercase UUID v7 for each SandFlow delivery. Update custom clients that send random UUIDs. Select the organization in Console to list its Linux profiles. Console shows the complete JSON for results that do not match the command or agent format.
+
+  Finish active runs before you update the worker. The worker now sends manager evidence as an array and limits each result to 16 KiB. A command or agent attempt fails if the executor returns no result. The archive meter counts only verified archives with a stored organization ID.
+
+- 21ebf72: Use `base_image` or `ownsand_template_id` in runner profile update masks. SandRun rejects the oneof name `source`.
+- Updated dependencies [904a034]
+- Updated dependencies [53d055a]
+- Updated dependencies [fbc6d36]
+- Updated dependencies [5ec6f70]
+- Updated dependencies [8d66ab4]
+- Updated dependencies [eda127f]
+- Updated dependencies [cc3e1b9]
+- Updated dependencies [ef82335]
+- Updated dependencies [21ebf72]
+  - @console/ownsand@0.3.10
+  - @console/sandrun@0.4.6
+  - @console/sandcrew@0.1.13
+  - delino-i18n@0.1.10
+  - delino-ui@0.0.9
+  - @console/sandflow@0.1.7
+  - @console/gateway-cloud@0.3.10
+
 ## 0.1.8
 
 ### Patch Changes

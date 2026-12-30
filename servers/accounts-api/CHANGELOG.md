@@ -1,5 +1,23 @@
 # @servers/accounts-api
 
+## 0.4.0
+
+### Minor Changes
+
+- 9a83348: Billing account, manageable billing account, invitation and ledger lists now reject page tokens that contain only an ID. Restart these lists from the first page if a saved token lacks the creation time.
+- f22328b: Usage summaries now require a recognized meter for the specified service. Restart pagination with an empty page token if a saved token contains an invalid meter. A page with a malformed stored key fails until the data is corrected. The usage table identifies each row by service, organization and meter.
+
+### Patch Changes
+
+- cdb7962: Log which billing tasks a worker pass deadline interrupts or skips, including notification delivery when the remaining time is too short. Log automatic top-up wake failures caused by deadlines.
+- 16f7ae5: Require the recorded payment and block identifiers before sending billing notices. Save the current credit amount for each recipient before the first expiry email.
+- ed4a5c0: Process Paddle reversals from their own queue. Restore credit only for recorded chargebacks on the same transaction and keep refunds separate.
+- ed4a5c0: Use the recorded cap month for automatic top-ups. Allow disabling automatic top-ups when a reservation has no cap month while keeping charges blocked. Preserve Paddle acceptance on timeout without treating an update timestamp as payment evidence.
+- ca17d71: Require Logto to confirm a user is missing before completing local account deletion after an HTTP 404 response.
+- 4b16d5b: Send retried personal data exports to the current primary email. When the address changes, clear the previous recipient and payload, retain the previous request's rate limit slot, and create a replacement when the rate limit allows it.
+- 0f82335: Validate Logto display names and avatars when initializing Delino profiles. Trim valid values and use an empty string for each invalid field.
+- af02c59: Follow a Logto Management API redirect whose port is the configured one written with leading zeros. The same-origin redirect check is now shared with OwnSand, which does not change behavior.
+
 ## 0.3.6
 
 ### Patch Changes

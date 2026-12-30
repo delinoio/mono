@@ -1,5 +1,22 @@
 # ownsand-agent
 
+## 0.5.0
+
+### Minor Changes
+
+- 43c53a4: Use the saved control plane URL without rewriting it. Set `OWNSAND_AGENT_API_URL` to the relay origin if needed. Require a positive sequence in existing release manifests and a valid allocation in cleanup records. Leave unmarked process socket directories intact.
+- b7e9d81: The guest helper now accepts only version 4 write records. It leaves staging files from unsupported records untouched. Read markers record only the presence of a snapshot.
+- 3a80fcf: Require state report pages on the agent channel. The agent waits for the channel limits and sends a final page even for a small inventory. The control plane rejects unpaged reports.
+- e50ca90: Require the recovery launcher for Windows services. Remove `service migrate` and reject direct agent service commands before setup changes the installation.
+- 5cf5cfd: Released agents reject the unisolated `process` runtime. Unset `OWNSAND_AGENT_RUNTIME=process` to use the host's VM runtime. For local end-to-end tests that require the process runtime, build the agent from source with the default development version.
+- 5cf5cfd: Require a per-VM jail for every Linux Firecracker sandbox, including guests without networking. Unprivileged direct launch is no longer available. Run the agent as a root service with the documented jail capabilities and reserved VM identities. The launcher also sets `no_new_privs` before starting Firecracker.
+
+### Patch Changes
+
+- cfc7659: Scale Firecracker snapshot capture and restore timeouts with guest memory size.
+- 5cf5cfd: On macOS and Windows, recheck host addresses and directly connected networks before opening a sandbox connection. If the network policy refresh fails, close forwarded connections and block new ones until the next successful refresh.
+- aaf6e8d: Report `MEMORY_STATE` after a successful resume from saved memory so callers can distinguish it from a cold boot.
+
 ## 0.4.4
 
 ### Patch Changes

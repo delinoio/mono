@@ -1,5 +1,15 @@
 # @delino/sandrun-protos
 
+## 0.3.0
+
+### Minor Changes
+
+- 21ebf72: Use `base_image` or `ownsand_template_id` in runner profile update masks. SandRun rejects the oneof name `source`.
+
+### Patch Changes
+
+- f1bf2ce: Accept an optional UUID v7 when creating a SandRun dev session. Retries with the same owner, organization, profile and label return the existing session. SandCrew and SandFlow send stable IDs. The CLI and MCP tool accept caller-supplied IDs.
+
 ## 0.2.3
 
 ### Patch Changes

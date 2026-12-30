@@ -1,5 +1,11 @@
 # delino-ui
 
+## 0.0.9
+
+### Patch Changes
+
+- fbc6d36: Fix sign-in restore, assistant requests, and the Chat, Tasks and Briefing views on older iOS and macOS system webviews. Preserve the interface theme, confirmation prompts and focus restoration on iOS 15.0–15.3.
+
 ## 0.0.8
 
 ### Patch Changes
