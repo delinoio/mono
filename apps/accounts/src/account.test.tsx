@@ -941,6 +941,37 @@ describe("account management pages", () => {
     ).toHaveLength(1);
   });
 
+  test("keeps an explicit language selection when returning from Home to Billing", async () => {
+    const api = createFakeApi();
+    api.accountPreferences.language = "en";
+    await renderAppWithI18n("/billing", { api });
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+    fireEvent.click(await screen.findByRole("option", { name: "한국어" }));
+    await waitFor(() => expect(document.documentElement.lang).toBe("ko"));
+
+    fireEvent.click(document.querySelector('a[href="/"]')!);
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+    expect(document.documentElement.lang).toBe("ko");
+
+    fireEvent.click(document.querySelector('a[href="/billing"]')!);
+    await waitFor(() => expect(window.location.pathname).toBe("/billing"));
+    expect(document.documentElement.lang).toBe("ko");
+    expect(
+      JSON.parse(window.localStorage.getItem("delino.language.selection")!)
+        .lang,
+    ).toBe("ko");
+  });
+
+  test("does not read account preferences on an unauthenticated Home page", async () => {
+    const api = createFakeApi();
+    await renderAppWithI18n("/", { api, signedIn: false });
+    await settle();
+    expect(
+      api.calls.filter((call) => call.method === "GetPreferences"),
+    ).toHaveLength(0);
+  });
+
   const leavePreferences = async () => {
     fireEvent.click(screen.getByRole("link", { name: "Profile" }));
     await screen.findByRole("heading", { name: "Profile", level: 1 });

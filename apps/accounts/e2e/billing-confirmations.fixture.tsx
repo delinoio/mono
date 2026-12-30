@@ -228,6 +228,7 @@ if (checkoutMode !== null) {
   }
 }
 const initialLanguage = await loadInitialLanguage();
+api.accountPreferences.language = initialLanguage.lang;
 const root = createRoot(document.getElementById("root")!);
 function render(userId: string | undefined) {
   root.render(

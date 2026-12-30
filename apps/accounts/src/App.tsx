@@ -200,7 +200,11 @@ function Routes({ config }: { config: AccountsConfig }) {
   }
   switch (route.id) {
     case RouteId.Home:
-      return <HomePage configured={configured} />;
+      return auth.isAuthenticated ? (
+        <AuthenticatedRoutes route={route} configured={configured} />
+      ) : (
+        <HomePage configured={configured} />
+      );
     case RouteId.BillingInvitation:
       return <InvitationPage configured={configured} />;
     case RouteId.NotFound:
@@ -218,17 +222,23 @@ function Routes({ config }: { config: AccountsConfig }) {
   if (!auth.isAuthenticated) {
     return <SignIn configured={configured} />;
   }
-  return <AuthenticatedRoutes route={route} />;
+  return <AuthenticatedRoutes route={route} configured={configured} />;
 }
 
-function AuthenticatedRoutes({ route }: { route: Route }) {
+function AuthenticatedRoutes({
+  route,
+  configured,
+}: {
+  route: Route;
+  configured: boolean;
+}) {
   const preferencesPage =
     route.id === RouteId.Account &&
     route.section === AccountSection.Preferences;
   return (
     <>
       <SavedAccountPreferencesSync preferencesPage={preferencesPage} />
-      {renderAuthenticatedRoute(route)}
+      {renderAuthenticatedRoute(route, configured)}
     </>
   );
 }
@@ -269,8 +279,10 @@ function SavedAccountPreferencesSync({
   return null;
 }
 
-function renderAuthenticatedRoute(route: Route) {
+function renderAuthenticatedRoute(route: Route, configured: boolean) {
   switch (route.id) {
+    case RouteId.Home:
+      return <HomePage configured={configured} />;
     case RouteId.Account:
       return <AccountPage section={route.section} />;
     case RouteId.Billing:
