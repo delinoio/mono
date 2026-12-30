@@ -290,7 +290,7 @@
   "sandboxes.createDialog.unconfirmedExpired": "Es posible que se haya creado el sandbox, pero el plazo para reintentar la solicitud ha terminado. Revise la lista de sandboxes antes de crear otro.",
   "sandboxes.createDialog.unconfirmedRetry": "Es posible que se haya creado el sandbox. Reintente la solicitud original para recuperar el sandbox.",
   "sandboxes.createDialog.retryNoDevice": "Se rechazó el último reintento porque ningún dispositivo podía ejecutar el sandbox. Mensaje del servidor: {message}",
-  "sandboxes.createDialog.reviewEarlier": "Revisar la solicitud anterior",
+  "sandboxes.createDialog.reviewEarlier": "Revisar la solicitud anterior {requestId}",
   "sandboxes.createDialog.earlierUnconfirmed": "No se ha confirmado el resultado de una solicitud anterior ({source}, enviada el {time}). Es posible que se haya creado el sandbox.",
   "sandboxes.createDialog.earlierExpired": "Es posible que una solicitud anterior ({source}, enviada el {time}) haya creado un sandbox, pero el plazo para reintentarla ha terminado. Revise la lista de sandboxes antes de crear otro.",
   "devices.loading": "Cargando dispositivos",
@@ -635,5 +635,6 @@
   "enroll.expires": "El enlace caduca",
   "enroll.pending": "Solicitud aprobada. Esperando a que el agente finalice el registro…",
   "enroll.closed": "Este enlace ha caducado o no está disponible para esta organización. Compruebe la organización o vuelva a iniciar el registro en el dispositivo.",
-  "forms.labels.duplicateKey": "Usa cada clave de etiqueta una sola vez."
+  "forms.labels.duplicateKey": "Usa cada clave de etiqueta una sola vez.",
+  "sandboxes.createDialog.earlierDetails": "Etiquetas: {labels}. ID de solicitud: {requestId}."
 }

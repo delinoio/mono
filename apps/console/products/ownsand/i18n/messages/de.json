@@ -290,7 +290,7 @@
   "sandboxes.createDialog.unconfirmedExpired": "Die Sandbox wurde möglicherweise erstellt, aber die Frist zum Wiederholen der Anfrage ist abgelaufen. Prüfen Sie die Sandbox-Liste, bevor Sie eine weitere Sandbox erstellen.",
   "sandboxes.createDialog.unconfirmedRetry": "Die Sandbox wurde möglicherweise erstellt. Wiederholen Sie die ursprüngliche Anfrage, um die Sandbox abzurufen.",
   "sandboxes.createDialog.retryNoDevice": "Der letzte Wiederholungsversuch wurde abgelehnt, weil kein Gerät die Sandbox ausführen konnte. Servermeldung: {message}",
-  "sandboxes.createDialog.reviewEarlier": "Frühere Anfrage prüfen",
+  "sandboxes.createDialog.reviewEarlier": "Frühere Anfrage {requestId} prüfen",
   "sandboxes.createDialog.earlierUnconfirmed": "Das Ergebnis einer früheren Anfrage ({source}, gesendet am {time}) wurde nicht bestätigt. Die Sandbox wurde möglicherweise erstellt.",
   "sandboxes.createDialog.earlierExpired": "Eine frühere Anfrage ({source}, gesendet am {time}) hat möglicherweise eine Sandbox erstellt, aber die Frist zum Wiederholen ist abgelaufen. Prüfen Sie die Sandbox-Liste, bevor Sie eine weitere Sandbox erstellen.",
   "devices.loading": "Geräte werden geladen",
@@ -635,5 +635,6 @@
   "enroll.expires": "Link läuft ab",
   "enroll.pending": "Genehmigt. Warten auf den Abschluss der Registrierung durch den Agenten…",
   "enroll.closed": "Dieser Link ist abgelaufen oder für diese Organisation nicht verfügbar. Überprüfen Sie die Organisation oder starten Sie die Registrierung auf dem Gerät erneut.",
-  "forms.labels.duplicateKey": "Verwenden Sie jeden Label-Schlüssel nur einmal."
+  "forms.labels.duplicateKey": "Verwenden Sie jeden Label-Schlüssel nur einmal.",
+  "sandboxes.createDialog.earlierDetails": "Labels: {labels}. Anfrage-ID: {requestId}."
 }

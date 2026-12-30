@@ -811,13 +811,22 @@ export function CreateSandboxDialog({
                     ? t("sandboxes.createDialog.earlierExpired", values)
                     : t("sandboxes.createDialog.earlierUnconfirmed", values)}
                 </p>
+                <p>
+                  {t("sandboxes.createDialog.earlierDetails", {
+                    labels:
+                      item.form.labelText.replace(/\s+/g, " ").trim() || "—",
+                    requestId: item.key,
+                  })}
+                </p>
                 {lapsed ? null : (
                   <Button
                     type="button"
                     variant={ButtonVariant.Secondary}
                     onClick={() => review(item)}
                   >
-                    {t("sandboxes.createDialog.reviewEarlier")}
+                    {t("sandboxes.createDialog.reviewEarlier", {
+                      requestId: item.key,
+                    })}
                   </Button>
                 )}
               </div>

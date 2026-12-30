@@ -70,7 +70,7 @@ describe("sandbox create recovery after dismissal", () => {
         .toBe(0);
       await app.screenshot(`sandbox-create-recovery-offer-${colorScheme}`);
 
-      await dialog.getByRole("button", "Review earlier request").tap();
+      await dialog.getByRole("button", /Review earlier request/).tap();
       await expect(labels).toHaveValue("team=dismissed-create");
       await expect(labels).toBeDisabled();
       await expect(dialog.getByLabel("vCPUs")).toHaveValue("3");

@@ -290,7 +290,7 @@
   "sandboxes.createDialog.unconfirmedExpired": "Le bac à sable a peut-être été créé, mais le délai pour réessayer est écoulé. Vérifiez la liste des bacs à sable avant d’en créer un autre.",
   "sandboxes.createDialog.unconfirmedRetry": "Le bac à sable a peut-être été créé. Réessayez la requête initiale pour le récupérer.",
   "sandboxes.createDialog.retryNoDevice": "La dernière tentative a été refusée, car aucun appareil ne pouvait exécuter le bac à sable. Message du serveur : {message}",
-  "sandboxes.createDialog.reviewEarlier": "Examiner la requête précédente",
+  "sandboxes.createDialog.reviewEarlier": "Examiner la requête précédente {requestId}",
   "sandboxes.createDialog.earlierUnconfirmed": "Le résultat d’une requête précédente ({source}, envoyée le {time}) n’a pas été confirmé. Le bac à sable a peut-être été créé.",
   "sandboxes.createDialog.earlierExpired": "Une requête précédente ({source}, envoyée le {time}) a peut-être créé un bac à sable, mais le délai pour la réessayer est écoulé. Vérifiez la liste des bacs à sable avant d’en créer un autre.",
   "devices.loading": "Chargement des appareils",
@@ -635,5 +635,6 @@
   "enroll.expires": "Expiration du lien",
   "enroll.pending": "Demande approuvée. En attente de la fin de l’inscription par l’agent…",
   "enroll.closed": "Ce lien a expiré ou n’est pas disponible pour cette organisation. Vérifiez l’organisation ou recommencez l’inscription sur l’appareil.",
-  "forms.labels.duplicateKey": "Utilisez chaque clé de libellé une seule fois."
+  "forms.labels.duplicateKey": "Utilisez chaque clé de libellé une seule fois.",
+  "sandboxes.createDialog.earlierDetails": "Libellés : {labels}. ID de requête : {requestId}."
 }
