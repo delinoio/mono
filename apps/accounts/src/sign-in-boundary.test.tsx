@@ -2,6 +2,7 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
 import { QueryClient } from "@tanstack/react-query";
+import { StrictMode } from "react";
 import {
   act,
   cleanup,
@@ -13,9 +14,11 @@ import {
 import * as actual from "@logto/react" with { rstest: "importActual" };
 import { Accounts } from "./App.tsx";
 import { type Auth, LogtoAuthProvider, useAuth } from "./auth.tsx";
+import { I18nProvider } from "./i18n.ts";
 import { createFakeApi } from "./testing/fake-api.ts";
 import { seedLogtoIdToken } from "./testing/logto-session.ts";
 import { TEST_CONFIG } from "./testing/render.tsx";
+import source from "../i18n/messages/en.json";
 
 /**
  * Counts the calls that reach the sign-in boundary: the `signInOrThrow` that
@@ -52,6 +55,10 @@ const APP_URL = "http://localhost:3000/";
 const SIGN_IN = "Sign in with Delino";
 
 const realFetch = globalThis.fetch;
+const localStorageDescriptor = Object.getOwnPropertyDescriptor(
+  window,
+  "localStorage",
+);
 let discoveryRequests = 0;
 let discoveryGate: Promise<void> | undefined;
 
@@ -81,6 +88,12 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   globalThis.fetch = realFetch;
+  rs.restoreAllMocks();
+  if (localStorageDescriptor) {
+    Object.defineProperty(window, "localStorage", localStorageDescriptor);
+  } else {
+    Reflect.deleteProperty(window, "localStorage");
+  }
 });
 
 let auth!: Auth;
@@ -90,21 +103,24 @@ function AuthProbe() {
   return null;
 }
 
-function renderAt(path: string, api = createFakeApi()) {
+function renderAt(path: string, api = createFakeApi(), strict = false) {
   window.history.replaceState(null, "", path);
-  render(
-    <LogtoAuthProvider settings={SETTINGS}>
-      <AuthProbe />
-      <Accounts
-        config={TEST_CONFIG}
-        transport={api.transport}
-        checkout={undefined}
-        queryClient={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      />
-    </LogtoAuthProvider>,
+  const app = (
+    <I18nProvider initial={{ lang: "en", messages: source }}>
+      <LogtoAuthProvider settings={SETTINGS}>
+        <AuthProbe />
+        <Accounts
+          config={TEST_CONFIG}
+          transport={api.transport}
+          checkout={undefined}
+          queryClient={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        />
+      </LogtoAuthProvider>
+    </I18nProvider>
   );
+  render(strict ? <StrictMode>{app}</StrictMode> : app);
 }
 
 function press() {
@@ -191,4 +207,43 @@ test.each([
     expect(boundary.signInCalls).toBe(2);
   },
   TEST_TIMEOUT_MS,
+);
+
+test.each([
+  { route: "/", failure: "blocked getter" },
+  { route: "/", failure: "blocked token read" },
+  { route: "/billing", failure: "blocked getter" },
+  { route: "/billing", failure: "blocked token read" },
+])(
+  "shows storage recovery on $route after a $failure under StrictMode without API calls",
+  async ({ route, failure }) => {
+    if (failure === "blocked getter") {
+      Object.defineProperty(window, "localStorage", {
+        configurable: true,
+        get() {
+          throw new DOMException("Storage is blocked", "SecurityError");
+        },
+      });
+    } else {
+      const storage = window.localStorage;
+      const getItem = storage.getItem.bind(storage);
+      rs.spyOn(storage, "getItem").mockImplementation((key) => {
+        if (key === `logto:${SETTINGS.appId}:idToken`) {
+          throw new DOMException("Storage is blocked", "SecurityError");
+        }
+        return getItem(key);
+      });
+    }
+
+    const api = createFakeApi();
+    renderAt(route, api, true);
+
+    expect(
+      screen.getByText(
+        "Sign-in is unavailable because your browser blocks local storage.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+    expect(api.calls).toHaveLength(0);
+  },
 );
