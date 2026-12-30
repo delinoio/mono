@@ -315,7 +315,9 @@ export function SandboxesPage() {
           </div>
         </div>
       ) : null}
-      {!list.isPending && !list.error && sandboxes.length > 0 ? (
+      {!list.isPending &&
+      (!list.error || nextPageFailed || rejectionShown || repeatedShown) &&
+      sandboxes.length > 0 ? (
         <div className="kpi-strip">
           {statisticsPartial ? (
             <div className="muted search-partial-status" role="status">
