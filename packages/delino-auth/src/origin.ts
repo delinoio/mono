@@ -42,3 +42,19 @@ export function resolveOrigin(
   }
   return url.origin;
 }
+
+/**
+ * Returns the normalized origin of a value written as an HTTPS origin or a
+ * loopback HTTP origin, without surrounding whitespace or user information.
+ */
+export function secureOrigin(value: string): string {
+  const url = new URL(value);
+  if (
+    !/^https?:\/\/[^@/?#\\\s]+\/?$/i.test(value) ||
+    (url.protocol !== "https:" &&
+      !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
+  ) {
+    throw new Error("Configure an HTTPS origin or a loopback address");
+  }
+  return url.origin;
+}
