@@ -14,6 +14,7 @@ import {
 import {
   type InfiniteData,
   type QueryClient,
+  type QueryState,
   useInfiniteQuery,
 } from "@tanstack/react-query";
 import { useMemo } from "react";
@@ -29,6 +30,7 @@ import {
 } from "./pagination.ts";
 
 type ListSurface = "management" | "picker";
+type SnapshotListData = InfiniteData<ListSnapshotsResponse>;
 
 export const LIST_SURFACES: readonly ListSurface[] = ["management", "picker"];
 
@@ -98,17 +100,46 @@ export function useSnapshots(
       ),
     [data],
   );
-  const isComplete =
-    query.isSuccess && query.fetchStatus === "idle" && !pages.isIncomplete;
   return {
     rows,
     boundary,
     pages,
-    isComplete,
+    isComplete: isCompleteSnapshotList(query),
     hasNextPage: query.hasNextPage,
     isRefreshPaused: query.fetchStatus === "paused",
     fetchNextPage: query.fetchNextPage,
   };
+}
+
+function isCompleteSnapshotList(
+  query:
+    | Pick<QueryState<SnapshotListData>, "status" | "fetchStatus" | "data">
+    | undefined,
+): boolean {
+  // A last page with a token, new or repeated, leaves the list incomplete.
+  return (
+    query?.status === "success" &&
+    query.fetchStatus === "idle" &&
+    query.data?.pages.at(-1)?.nextPageToken === ""
+  );
+}
+
+export function cacheRulesOutSnapshotDeletion(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+  snapshotId: string,
+): boolean {
+  const query = queryClient.getQueryState<SnapshotListData>(
+    snapshotListOptions(transport, organizationId, "management").queryKey,
+  );
+  return (
+    isTerminalError(query?.error) ||
+    (isCompleteSnapshotList(query) &&
+      !query?.data?.pages.some((page) =>
+        page.snapshots.some((snapshot) => snapshot.snapshotId === snapshotId),
+      ))
+  );
 }
 
 /**
@@ -124,7 +155,7 @@ export function cacheRulesOutTemplateSource(
   organizationId: string,
   snapshotId: string,
 ): boolean {
-  const query = queryClient.getQueryState<InfiniteData<ListSnapshotsResponse>>(
+  const query = queryClient.getQueryState<SnapshotListData>(
     snapshotListOptions(transport, organizationId, "management").queryKey,
   );
   const pages = query?.data?.pages ?? [];
@@ -133,12 +164,7 @@ export function cacheRulesOutTemplateSource(
     (snapshot) => snapshot.snapshotId,
   ).find((snapshot) => snapshot.snapshotId === snapshotId);
   if (row) return row.state !== SnapshotState.READY;
-  // A last page with a token, new or repeated, leaves the list incomplete.
-  return (
-    query?.status === "success" &&
-    query.fetchStatus === "idle" &&
-    pages.at(-1)?.nextPageToken === ""
-  );
+  return isCompleteSnapshotList(query);
 }
 
 export function templateListOptions(
