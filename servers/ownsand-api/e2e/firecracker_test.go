@@ -34,7 +34,7 @@ func TestLifecycleFirecracker(t *testing.T) {
 	if reason := firecrackerRuntimeSkip(runtime.GOOS); reason != "" {
 		t.Skip(reason)
 	}
-	s := newStack(t, stackOptions{agentEnv: firecrackerAgentEnv(t)})
+	s := newStack(t, stackOptions{agent: agentRuntime{env: firecrackerAgentEnv(t)}})
 	for _, tr := range transports {
 		// The restored sandbox has the vCPU count, memory, disk and network
 		// mode of the snapshot, so the runtime must restore the memory state;

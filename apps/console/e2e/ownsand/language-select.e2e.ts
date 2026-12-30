@@ -10,6 +10,14 @@ const frenchCatalog = "**/*i18n_messages_fr_json.js";
 const failedMessage = "The language could not be loaded. Try again.";
 const acmeSandboxes = "/orgs/0193a000-0000-7000-8000-000000000001/sandboxes";
 
+function storedLanguage(browser: Browser) {
+  return browser.evaluate(
+    () =>
+      JSON.parse(localStorage.getItem("delino.language.selection") ?? "null")
+        ?.lang ?? null,
+  );
+}
+
 async function waitForKoreanCatalogToSettle(browser: Browser) {
   await expect(
     browser.locator('script[src$="i18n_messages_ko_json.js"]'),
@@ -54,8 +62,6 @@ describe("language selection", () => {
     await app.open("/");
     const menu = screen.getByRole("combobox", "Language");
     const html = browser.locator("html");
-    const storedLanguage = () =>
-      browser.evaluate(() => localStorage.getItem("delino.language"));
 
     try {
       await menu.click();
@@ -65,7 +71,7 @@ describe("language selection", () => {
 
       await menu.click();
       await screen.getByRole("option", "English").click();
-      await expect.poll(storedLanguage).toBe("en");
+      await expect.poll(() => storedLanguage(browser)).toBe("en");
 
       const response = browser.waitForResponse(koreanCatalog);
       releaseKorean();
@@ -76,7 +82,7 @@ describe("language selection", () => {
         screen.getByRole("button", "Sign in with Delino"),
       ).toBeVisible();
       await expect(html).toHaveAttribute("lang", "en");
-      expect(await storedLanguage()).toBe("en");
+      expect(await storedLanguage(browser)).toBe("en");
       await app.screenshot("english-after-korean-catalog");
     } finally {
       releaseKorean();
@@ -123,9 +129,7 @@ describe("language selection", () => {
       await expect(screen.getByRole("combobox", "언어")).toHaveText("한국어");
       await expect(screen.getByRole("button", "Delino로 로그인")).toBeVisible();
       await expect(html).toHaveAttribute("lang", "ko");
-      expect(
-        await browser.evaluate(() => localStorage.getItem("delino.language")),
-      ).toBe("ko");
+      expect(await storedLanguage(browser)).toBe("ko");
       await app.screenshot("korean-after-failed-french-catalog");
     } finally {
       releaseFrench();
@@ -147,7 +151,10 @@ describe("language selection", () => {
     });
 
     await browser.addInitScript(() =>
-      localStorage.setItem("delino.language", "en"),
+      localStorage.setItem(
+        "delino.language.selection",
+        JSON.stringify({ lang: "en", generation: 1 }),
+      ),
     );
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
@@ -155,8 +162,6 @@ describe("language selection", () => {
     const organization = screen.getByRole("combobox", "Organization");
     const menu = screen.getByRole("combobox", "Language");
     const html = browser.locator("html");
-    const storedLanguage = () =>
-      browser.evaluate(() => localStorage.getItem("delino.language"));
     const frenchScript = browser.locator(
       'script[src$="i18n_messages_fr_json.js"]',
     );
@@ -173,7 +178,7 @@ describe("language selection", () => {
       // The original import is still pending in the same document.
       await expect(frenchScript).toHaveCount(1);
       await expect(html).toHaveAttribute("lang", "en");
-      expect(await storedLanguage()).toBe("en");
+      expect(await storedLanguage(browser)).toBe("en");
       await menu.click();
       await screen.getByRole("option", "한국어").click();
       await expect(html).toHaveAttribute("lang", "ko");
@@ -185,7 +190,7 @@ describe("language selection", () => {
       await expect(
         screen.getByRole("heading", "샌드박스", { level: 1 }),
       ).toBeVisible();
-      expect(await storedLanguage()).toBe("ko");
+      expect(await storedLanguage(browser)).toBe("ko");
       await app.screenshot(
         "korean-after-organization-switch-and-failed-french-catalog",
       );
@@ -200,7 +205,10 @@ describe("language selection", () => {
     screen,
   }) => {
     await browser.addInitScript(() =>
-      localStorage.setItem("delino.language", "en"),
+      localStorage.setItem(
+        "delino.language.selection",
+        JSON.stringify({ lang: "en", generation: 1 }),
+      ),
     );
     await browser.route(frenchCatalog, (route) => route.abort());
     await app.open("/");
@@ -221,9 +229,7 @@ describe("language selection", () => {
       screen.getByRole("button", "Sign in with Delino"),
     ).toBeVisible();
     await expect(browser.locator("html")).toHaveAttribute("lang", "en");
-    expect(
-      await browser.evaluate(() => localStorage.getItem("delino.language")),
-    ).toBe("en");
+    expect(await storedLanguage(browser)).toBe("en");
     await app.screenshot("retry-after-failed-current-catalog");
 
     // Observe each failure on its own. The first toast expires after 5 s, so a

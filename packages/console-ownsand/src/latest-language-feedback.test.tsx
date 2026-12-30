@@ -30,7 +30,7 @@ import {
 // Feedback that follows an awaited request uses the language that is active
 // when the request completes, not the language of the click or submit.
 
-const STORAGE_KEY = "delino.language";
+const RECORD_KEY = "delino.language.selection";
 const WAIT = { timeout: 10_000 };
 const ACCOUNT_NAME = "Acme Robotics billing";
 
@@ -42,7 +42,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   toast.dismiss();
-  window.localStorage.removeItem(STORAGE_KEY);
+  window.localStorage.removeItem(RECORD_KEY);
   document.documentElement.lang = "en";
 });
 

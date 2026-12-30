@@ -33,7 +33,7 @@ import { holdingTransport, renderConsole, settle } from "./test-support.tsx";
 // uses the language active at that moment, and a newer failure that is not
 // about sign-in keeps an older authentication failure from showing the notice.
 
-const STORAGE_KEY = "delino.language";
+const RECORD_KEY = "delino.language.selection";
 const SESSION_ENDED = "Your session ended. Sign in again.";
 const UNAVAILABLE =
   "OwnSand is not available right now. Try again in a moment.";
@@ -66,7 +66,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   toast.dismiss();
-  window.localStorage.removeItem(STORAGE_KEY);
+  window.localStorage.removeItem(RECORD_KEY);
   document.documentElement.lang = "en";
 });
 

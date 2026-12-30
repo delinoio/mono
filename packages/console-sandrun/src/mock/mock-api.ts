@@ -2986,8 +2986,6 @@ function validateProfile(p: RunnerProfile): RunnerProfile["source"] {
   checkGuestOs(p.guestOs);
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p.name) || p.name.length > 40)
     fail("name must be lowercase kebab-case with 1 to 40 characters");
-  if (p.agentIntegrationId)
-    fail("invalid agent_integration_id: must be absent");
   if (p.workloadKind === WorkloadKind.UNSPECIFIED)
     fail("workload_kind is required");
   if (

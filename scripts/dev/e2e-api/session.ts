@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { expect } from "e2e";
+
 export function requiredEnv(name: string): string {
   const value = process.env[name];
   if (!value)
@@ -48,25 +50,32 @@ export async function signIn(
   );
 }
 
-/** Exercise the wire-compatible rejection of obsolete product RPCs. */
-export async function productError(
+export function productRequest(
   product: "sandrun" | "ownsand",
   accessToken: string,
   method: string,
   body: object,
 ) {
-  const response = await fetch(
-    `${requiredEnv("E2E_API_URL")}/delino.${product}.v1.${method}`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Connect-Protocol-Version": "1",
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify(body),
+  return fetch(`${requiredEnv("E2E_API_URL")}/delino.${product}.v1.${method}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Connect-Protocol-Version": "1",
+      Authorization: `Bearer ${accessToken}`,
     },
+    body: JSON.stringify(body),
+  });
+}
+
+export async function expectUnregisteredProductMethod(
+  product: "sandrun" | "ownsand",
+  accessToken: string,
+  method: string,
+) {
+  const response = await productRequest(product, accessToken, method, {});
+  // A registered RPC can also return 404, but its Connect error is JSON.
+  expect(response.status).toBe(404);
+  expect(response.headers.get("content-type")?.split(";")[0]).toBe(
+    "text/plain",
   );
-  if (response.ok) throw new Error(`${method} unexpectedly succeeded`);
-  return ((await response.json()) as { code: string }).code;
 }

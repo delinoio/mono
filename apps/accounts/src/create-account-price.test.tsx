@@ -53,7 +53,10 @@ test.each([
 ])(
   "shows the default price formatted for $lang in the create-account dialog",
   async ({ lang, button, intro }) => {
-    window.localStorage.setItem("delino.language", lang);
+    window.localStorage.setItem(
+      "delino.language.selection",
+      JSON.stringify({ lang, generation: 1 }),
+    );
     await renderAppWithI18n("/billing");
     const price = formatUsd(DEFAULT_SUBSCRIPTION_PRICE_USD_MICROS, lang);
     // The button label is translated, so the first button of the empty-state

@@ -26,8 +26,6 @@ import (
 // DeviceHandler serves DeviceService.
 type DeviceHandler struct {
 	*Service
-	// The v1 descriptor still declares the retired UpdateDeviceLimits RPC.
-	ownsandv1connect.UnimplementedDeviceServiceHandler
 }
 
 var _ ownsandv1connect.DeviceServiceHandler = DeviceHandler{}

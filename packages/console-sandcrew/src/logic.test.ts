@@ -818,10 +818,7 @@ describe("transcript", () => {
       events(
         { case: "agentExited", value: { exitCodeUnsigned: 3221225477 } },
         { case: "agentExited", value: { exitCodeUnsigned: 7 } },
-        {
-          case: "agentExited",
-          value: { result: { case: "exitCode", value: -1073741819 } },
-        },
+        { case: "agentExited", value: {} },
         { case: "agentExited", value: { exitCodeUnsigned: 0 } },
         {
           case: "agentExited",

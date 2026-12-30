@@ -24,13 +24,31 @@ const cancel = byId("cancel");
 const preview = byId("draft");
 const catalog = await json("./messages.json");
 const { locales, messages } = catalog;
-const preferred = [
-  localStorage.getItem("delino.language"),
-  ...navigator.languages,
-].filter(Boolean);
+const selectionKey = "delino.language.selection";
+
+// The server serves this page without the React runtime. Keep its record
+// format and generation order in sync with delino-i18n.
+function readSelection() {
+  try {
+    const selection = JSON.parse(localStorage.getItem(selectionKey));
+    if (
+      typeof selection?.lang === "string" &&
+      Number.isSafeInteger(selection.generation) &&
+      selection.generation > 0
+    )
+      return selection;
+  } catch {
+    // Storage may be blocked or contain malformed JSON.
+  }
+  return null;
+}
+
+const saved = readSelection()?.lang.toLowerCase();
+const stored = locales.find(({ lang }) => lang.toLowerCase() === saved);
 for (const { lang, label } of locales) language.add(new Option(label, lang));
 language.value =
-  preferred
+  stored?.lang ??
+  navigator.languages
     .map(
       (value) =>
         locales.find(
@@ -38,10 +56,23 @@ language.value =
             lang === value || lang.split("-")[0] === value.split("-")[0],
         )?.lang,
     )
-    .find(Boolean) ?? "en";
+    .find(Boolean) ??
+  "en";
 language.hidden = false;
 language.onchange = () => {
-  localStorage.setItem("delino.language", language.value);
+  const previous = readSelection()?.generation ?? 0;
+  const generation = Math.min(
+    Number.MAX_SAFE_INTEGER,
+    Math.max(Date.now(), previous + 1),
+  );
+  try {
+    localStorage.setItem(
+      selectionKey,
+      JSON.stringify({ lang: language.value, generation }),
+    );
+  } catch {
+    // The selected language still applies to this page.
+  }
   render();
 };
 

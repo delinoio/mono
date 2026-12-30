@@ -159,7 +159,10 @@ describe("billing enum labels", () => {
       await browser.addInitScript(
         ({ origin, language }) => {
           if (location.origin === origin) {
-            localStorage.setItem("delino.language", language);
+            localStorage.setItem(
+              "delino.language.selection",
+              JSON.stringify({ lang: language, generation: 1 }),
+            );
           }
         },
         { origin: app.baseUrl, language },

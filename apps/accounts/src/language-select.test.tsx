@@ -77,7 +77,9 @@ test("the language menu of the top bar switches the language and keeps it", asyn
   );
   expect(screen.queryByRole("link", { name: "Billing" })).toBeNull();
   expect(screen.getByRole("combobox", { name: "언어" })).toBeTruthy();
-  expect(window.localStorage.getItem("delino.language")).toBe("ko");
+  expect(
+    JSON.parse(window.localStorage.getItem("delino.language.selection")!).lang,
+  ).toBe("ko");
   expect(document.documentElement.lang).toBe("ko");
 });
 
@@ -103,7 +105,7 @@ test("a language whose catalog cannot load keeps the current language and says s
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe("Could not load 日本語.");
     expect(screen.getByRole("link", { name: "Billing" })).toBeTruthy();
-    expect(window.localStorage.getItem("delino.language")).toBeNull();
+    expect(window.localStorage.getItem("delino.language.selection")).toBeNull();
     expect(document.documentElement.lang).toBe("en");
 
     // The menu still accepts a selection, including the same language again.
@@ -125,7 +127,10 @@ test("a language whose catalog cannot load keeps the current language and says s
       expect(screen.getByRole("link", { name: "결제" })).toBeTruthy(),
     );
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(window.localStorage.getItem("delino.language")).toBe("ko");
+    expect(
+      JSON.parse(window.localStorage.getItem("delino.language.selection")!)
+        .lang,
+    ).toBe("ko");
   } finally {
     spy.mockRestore();
   }

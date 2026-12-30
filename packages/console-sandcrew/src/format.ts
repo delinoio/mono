@@ -78,8 +78,6 @@ export const labels = {
     [ProfileIneligibility.UNSPECIFIED]: UNKNOWN,
     [ProfileIneligibility.HAS_MAXIMUM_LIFETIME]:
       "enum.ineligibility.hasMaximumLifetime",
-    [ProfileIneligibility.NETWORK_NOT_OUTBOUND]:
-      "enum.ineligibility.networkNotOutbound",
     [ProfileIneligibility.GUEST_OS_UNSUPPORTED]:
       "enum.ineligibility.guestOsUnsupported",
   },

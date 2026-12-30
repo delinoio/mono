@@ -86,15 +86,6 @@ type Service struct {
 	pendingReconcileRun    chan struct{}
 	pendingReconcileCursor *string
 
-	// subscriptionCancellationRun serializes the reconciliation of saved
-	// subscription cancellations so that its runs share a cursor. The budget
-	// bounds the time that one run starts new attempts, and the timeout bounds
-	// one attempt. They are fields so that tests can shorten them.
-	subscriptionCancellationRun     chan struct{}
-	subscriptionCancellationCursor  *string
-	subscriptionCancellationBudget  time.Duration
-	subscriptionCancellationTimeout time.Duration
-
 	// accountDeletionReconcileBudget bounds how long one worker pass spends
 	// reconciling pending account deletions, and accountDeletionCallTimeout
 	// bounds one Logto DeleteUser call. They are fields so tests can shorten
@@ -145,10 +136,6 @@ func New(cfg Config) *Service {
 		wake:                        make(chan struct{}, 1),
 
 		pendingReconcileRun: make(chan struct{}, 1),
-
-		subscriptionCancellationRun:     make(chan struct{}, 1),
-		subscriptionCancellationBudget:  subscriptionCancellationBudget,
-		subscriptionCancellationTimeout: subscriptionCancellationTimeout,
 
 		accountDeletionReconcileBudget: accountDeletionReconcileBudget,
 		accountDeletionCallTimeout:     accountDeletionCallTimeout,

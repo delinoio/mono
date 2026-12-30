@@ -4,7 +4,6 @@ package billing
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"time"
 )
@@ -32,7 +31,6 @@ type workerTask struct {
 
 func (s *Service) tasks() []workerTask {
 	return []workerTask{
-		{"reconcile_pending_subscription_cancellations", s.reconcilePendingSubscriptionCancellations},
 		{"reconcile_pending_account_deletions", s.ReconcilePendingAccountDeletions},
 		{"process_auto_top_ups", s.ProcessAutoTopUps},
 		{"time_out_top_ups", s.TimeOutTopUps},
@@ -70,7 +68,10 @@ func (s *Service) deliverWorkerNotifications(ctx context.Context) error {
 // RunOnce runs the background tasks until the context ends or every task has
 // run once. It logs task failures and reports which work the deadline stops.
 func (s *Service) RunOnce(ctx context.Context) {
-	tasks := s.tasks()
+	s.runOnce(ctx, s.tasks())
+}
+
+func (s *Service) runOnce(ctx context.Context, tasks []workerTask) {
 	for i, task := range tasks {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			if ctxErr == context.DeadlineExceeded {
@@ -79,19 +80,14 @@ func (s *Service) RunOnce(ctx context.Context) {
 			return
 		}
 		if err := task.run(ctx); err != nil {
-			ctxErr := ctx.Err()
-			interrupted := ctxErr != nil && isContextErr(err)
-			var cancellations *subscriptionCancellationFailures
-			if !interrupted || errors.As(err, &cancellations) {
-				s.logger.ErrorContext(ctx, "billing_worker_task_failed",
-					slog.String("task", task.name), slog.Any("error", err))
-			}
-			if interrupted {
+			if ctxErr := ctx.Err(); ctxErr != nil && isContextErr(err) {
 				if ctxErr == context.DeadlineExceeded {
 					s.logWorkerPassTimeout(ctx, task.name, tasks[i+1:])
 				}
 				return
 			}
+			s.logger.ErrorContext(ctx, "billing_worker_task_failed",
+				slog.String("task", task.name), slog.Any("error", err))
 		}
 	}
 }
@@ -113,6 +109,10 @@ func (s *Service) logWorkerPassTimeout(ctx context.Context, interrupted string, 
 // may run it at the same time: every task locks what it changes. It returns
 // after the step in progress has finished.
 func (s *Service) RunWorker(ctx context.Context, interval time.Duration) {
+	s.runWorker(ctx, interval, s.tasks())
+}
+
+func (s *Service) runWorker(ctx context.Context, interval time.Duration, tasks []workerTask) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -127,14 +127,15 @@ func (s *Service) RunWorker(ctx context.Context, interval time.Duration) {
 		defer cancel()
 		fn(runCtx)
 	}
-	run(s.RunOnce)
+	pass := func(ctx context.Context) { s.runOnce(ctx, tasks) }
+	run(pass)
 	for {
 		select {
 		case <-ctx.Done():
 			s.logger.Info("billing_worker_stopped")
 			return
 		case <-ticker.C:
-			run(s.RunOnce)
+			run(pass)
 		case <-s.wake:
 			run(func(ctx context.Context) {
 				if err := s.ProcessAutoTopUps(ctx); err != nil && !(isContextErr(err) && ctx.Err() == context.Canceled) {

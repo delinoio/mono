@@ -45,23 +45,6 @@ func (a *app) orgList(ctx context.Context, name string, args []string) error {
 	return a.printList(&sandrunv1.ListOrganizationsResponse{Organizations: orgs}, []string{"", "id", "name", "role"}, rows)
 }
 
-func (a *app) orgCreate(ctx context.Context, name string, args []string) error {
-	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args)
-	if err != nil {
-		return err
-	}
-	c, err := a.sdk()
-	if err != nil {
-		return err
-	}
-	res, err := c.Organizations().CreateOrganization(ctx, connect.NewRequest(&sandrunv1.CreateOrganizationRequest{Name: rest[0]}))
-	if err != nil {
-		return err
-	}
-	return a.printMessage(res.Msg.GetOrganization())
-}
-
 func (a *app) orgUse(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
 	rest, err := a.positional(fs, args)
@@ -75,35 +58,16 @@ func (a *app) orgUse(ctx context.Context, name string, args []string) error {
 	}
 	// With Logto tokens, check that the organization exists for the user.
 	// A personal API key cannot read organizations.
-	checkDeparture := func(string) error { return nil }
 	if a.getenv(EnvAPIKey) == "" {
 		c, err := a.sdk()
 		if err != nil {
 			return err
 		}
-		// A delete or leave of this organization can finish while the lookup
-		// runs, which holds no lock. Read its record before the lookup and
-		// compare it again when saving.
-		before, err := a.departureOf(rest[0])
-		if err != nil {
-			return err
-		}
-		checkDeparture = func(dir string) error {
-			d, err := loadDepartures(dir)
-			if err != nil {
-				return err
-			}
-			if d.Organizations[strings.ToLower(rest[0])] != before {
-				a.logger.Debug("delino sandrun org use discarded a lookup older than a departure", "organization_id", rest[0])
-				return errDeparted
-			}
-			return nil
-		}
 		if _, err := c.Organizations().GetOrganization(ctx, connect.NewRequest(&sandrunv1.GetOrganizationRequest{OrganizationId: rest[0]})); err != nil {
 			return err
 		}
 	}
-	if err := a.saveSelection(rest[0], checkDeparture); err != nil {
+	if err := a.saveSelection(rest[0]); err != nil {
 		return err
 	}
 	fmt.Fprintf(a.env.Stderr, "Saved the organization %s as the default.\n", rest[0])
@@ -112,24 +76,6 @@ func (a *app) orgUse(ctx context.Context, name string, args []string) error {
 	if override := a.getenv(EnvOrganization); override != "" && !strings.EqualFold(override, rest[0]) {
 		fmt.Fprintf(a.env.Stderr, "%s is set, so commands without --org use the organization %s.\n", EnvOrganization, override)
 	}
-	return nil
-}
-
-func (a *app) orgDelete(ctx context.Context, name string, args []string) error {
-	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args)
-	if err != nil {
-		return err
-	}
-	c, err := a.sdk()
-	if err != nil {
-		return err
-	}
-	if _, err := c.Organizations().DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: rest[0]})); err != nil {
-		return err
-	}
-	fmt.Fprintf(a.env.Stderr, "Deleted the organization %s.\n", rest[0])
-	a.forgetOrganization(rest[0])
 	return nil
 }
 

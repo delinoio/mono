@@ -40,15 +40,14 @@ error: logto: the tenant endpoint and the application ID are required (DELINO_LO
 
 Verwenden Sie für diese Aufgaben die [Konsole](https://console.delino.io/products/sandrun):
 
-| Befehle                                | Seite in der Konsole                                        |
-| -------------------------------------- | ----------------------------------------------------------- |
-| `org create`, `org list`, `org delete` | Organisationsauswahl und **Einstellungen** → **Mitglieder** |
-| `org-settings`                         | **SandRun** → **Einstellungen**                             |
-| `member`                               | **Einstellungen** → **Mitglieder**                          |
-| `github`                               | **Integrationen**                                           |
-| `profile`                              | **Runner-Profile**                                          |
-| `request`, `runner`, `status`          | **Anfragen**, **Runner**, **Übersicht**                     |
-| `api-key`                              | **API-Schlüssel**                                           |
+| Befehle                       | Seite in der Konsole                                        |
+| ----------------------------- | ----------------------------------------------------------- |
+| `org list`                    | Organisationsauswahl und **Einstellungen** → **Mitglieder** |
+| `org-settings`                | **SandRun** → **Einstellungen**                             |
+| `github`                      | **Integrationen**                                           |
+| `profile`                     | **Runner-Profile**                                          |
+| `request`, `runner`, `status` | **Anfragen**, **Runner**, **Übersicht**                     |
+| `api-key`                     | **API-Schlüssel**                                           |
 
 ## Organisation auswählen
 

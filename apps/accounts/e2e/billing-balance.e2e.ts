@@ -214,7 +214,10 @@ describe("localized billing navigation", () => {
       await browser.addInitScript(
         ({ origin, lang }) => {
           if (location.origin === origin) {
-            localStorage.setItem("delino.language", lang);
+            localStorage.setItem(
+              "delino.language.selection",
+              JSON.stringify({ lang, generation: 1 }),
+            );
           }
         },
         { origin: app.baseUrl, lang },

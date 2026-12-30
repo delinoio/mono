@@ -545,10 +545,6 @@ const (
 	ProfileIneligibility_PROFILE_INELIGIBILITY_UNSPECIFIED ProfileIneligibility = 0
 	// The profile has a maximum lifetime (`max_ttl`).
 	ProfileIneligibility_PROFILE_INELIGIBILITY_HAS_MAXIMUM_LIFETIME ProfileIneligibility = 1
-	// Reserved and never returned. SandRun gives every DEV_SESSION runner
-	// profile the OUTBOUND network mode, so SandCrew does not check it. The value
-	// stays for wire compatibility.
-	ProfileIneligibility_PROFILE_INELIGIBILITY_NETWORK_NOT_OUTBOUND ProfileIneligibility = 2
 	// SandCrew does not support the guest OS of the profile.
 	ProfileIneligibility_PROFILE_INELIGIBILITY_GUEST_OS_UNSUPPORTED ProfileIneligibility = 3
 )
@@ -558,13 +554,11 @@ var (
 	ProfileIneligibility_name = map[int32]string{
 		0: "PROFILE_INELIGIBILITY_UNSPECIFIED",
 		1: "PROFILE_INELIGIBILITY_HAS_MAXIMUM_LIFETIME",
-		2: "PROFILE_INELIGIBILITY_NETWORK_NOT_OUTBOUND",
 		3: "PROFILE_INELIGIBILITY_GUEST_OS_UNSUPPORTED",
 	}
 	ProfileIneligibility_value = map[string]int32{
 		"PROFILE_INELIGIBILITY_UNSPECIFIED":          0,
 		"PROFILE_INELIGIBILITY_HAS_MAXIMUM_LIFETIME": 1,
-		"PROFILE_INELIGIBILITY_NETWORK_NOT_OUTBOUND": 2,
 		"PROFILE_INELIGIBILITY_GUEST_OS_UNSUPPORTED": 3,
 	}
 )
@@ -657,12 +651,11 @@ const file_delino_sandcrew_v1_common_proto_rawDesc = "" +
 	"\x16CredentialUpdateSource\x12(\n" +
 	"$CREDENTIAL_UPDATE_SOURCE_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dCREDENTIAL_UPDATE_SOURCE_USER\x10\x01\x12*\n" +
-	"&CREDENTIAL_UPDATE_SOURCE_AGENT_REFRESH\x10\x02*\xcd\x01\n" +
+	"&CREDENTIAL_UPDATE_SOURCE_AGENT_REFRESH\x10\x02*\xcf\x01\n" +
 	"\x14ProfileIneligibility\x12%\n" +
 	"!PROFILE_INELIGIBILITY_UNSPECIFIED\x10\x00\x12.\n" +
 	"*PROFILE_INELIGIBILITY_HAS_MAXIMUM_LIFETIME\x10\x01\x12.\n" +
-	"*PROFILE_INELIGIBILITY_NETWORK_NOT_OUTBOUND\x10\x02\x12.\n" +
-	"*PROFILE_INELIGIBILITY_GUEST_OS_UNSUPPORTED\x10\x03B?Z=github.com/delinoio/mono/protos/delino/sandcrew/v1;sandcrewv1b\x06proto3"
+	"*PROFILE_INELIGIBILITY_GUEST_OS_UNSUPPORTED\x10\x03\"\x04\b\x02\x10\x02**PROFILE_INELIGIBILITY_NETWORK_NOT_OUTBOUNDB?Z=github.com/delinoio/mono/protos/delino/sandcrew/v1;sandcrewv1b\x06proto3"
 
 var (
 	file_delino_sandcrew_v1_common_proto_rawDescOnce sync.Once

@@ -46,7 +46,7 @@ The Logto SPA uses authorization code with PKCE, a one-time state and the redire
 
 ## Storage
 
-The service keeps conversation state and originals under the signed-in owner. The webview keeps draft files in memory until sent, discarded or signed out. Language selection uses `delino.language`. Computer settings follow the setup contract.
+The service keeps conversation state and originals under the signed-in owner. The webview keeps draft files in memory until sent, discarded or signed out. The webview and the share page each store the selected language and its generation in one `delino.language.selection` record on their own origin. If the record is missing or invalid, each uses the browser languages, then English. A storage failure does not prevent a language change on the current page. Computer settings follow the setup contract.
 
 ## Security
 

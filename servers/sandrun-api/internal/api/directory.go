@@ -5,7 +5,6 @@ package api
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -13,7 +12,6 @@ import (
 
 	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
 	pb "github.com/delinoio/mono/protos/delino/sandrun/v1"
-	rpc "github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
@@ -25,15 +23,6 @@ type Directory interface {
 	List(context.Context, string, int32, string) ([]productaccess.Grant, string, error)
 	Membership(context.Context, string, string) (productaccess.Membership, error)
 	Activate(context.Context, string, string) error
-}
-
-func directoryProcedure(procedure string) bool {
-	switch procedure {
-	case rpc.OwnSandLinkServiceSetOwnSandLinkProcedure, rpc.OwnSandLinkServiceRemoveOwnSandLinkProcedure,
-		rpc.OrganizationServiceCreateOrganizationProcedure, rpc.OrganizationServiceDeleteOrganizationProcedure, rpc.OrganizationServiceTransferOwnershipProcedure:
-		return true
-	}
-	return strings.HasPrefix(procedure, "/"+rpc.MemberServiceName+"/")
 }
 
 func productRole(grant productaccess.Grant) pb.Role {

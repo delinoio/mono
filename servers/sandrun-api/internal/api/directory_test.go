@@ -52,8 +52,11 @@ func TestSharedRunDirectory(t *testing.T) {
 	env := testenv.New(t, func(options *app.Options) { options.Directory = directory; options.SandCrewClientID = "crew" })
 	env.StopBackground()
 	client := env.User("viewer").Organization
-	if _, err := client.CreateOrganization(ctx, connect.NewRequest(&pb.CreateOrganizationRequest{Name: "local"})); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+	if _, err := client.CreateOrganization(ctx, connect.NewRequest(&pb.CreateOrganizationRequest{Name: "local"})); connect.CodeOf(err) != connect.CodeUnimplemented {
 		t.Fatalf("local create: %v", err)
+	}
+	if _, err := env.User("viewer").Member.ListMembers(ctx, connect.NewRequest(&pb.ListMembersRequest{})); connect.CodeOf(err) != connect.CodeUnimplemented {
+		t.Fatalf("local membership: %v", err)
 	}
 	page, err := client.ListOrganizations(ctx, connect.NewRequest(&pb.ListOrganizationsRequest{}))
 	if err != nil || len(page.Msg.Organizations) != 1 || page.Msg.NextPageToken != "next" || page.Msg.Organizations[0].CallerRole != pb.Role_ROLE_ADMIN {

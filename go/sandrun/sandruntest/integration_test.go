@@ -69,3 +69,18 @@ func TestRemoveOwnSandLinkRemovesOnlyItsKey(t *testing.T) {
 		t.Errorf("control key after target removal = %q, %t, want the fixture key", key, ok)
 	}
 }
+
+func TestAddOwnSandLink(t *testing.T) {
+	t.Parallel()
+	s := New()
+	t.Cleanup(s.Close)
+	org := s.AddOrganization("test").GetOrganizationId()
+	if s.AddOwnSandLink("unknown") || !s.AddOwnSandLink(org) || s.AddOwnSandLink(org) {
+		t.Fatal("expected only the first link for a known organization to succeed")
+	}
+	link, key := s.OwnSandLink(org)
+	if link.GetOwnsandOrganizationId() != org || link.GetState() != sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE ||
+		link.GetCredentialSet() || link.GetCredentialSetAt() != nil || key != "" {
+		t.Fatalf("expected an active link to the same organization without a credential, got %v", link)
+	}
+}

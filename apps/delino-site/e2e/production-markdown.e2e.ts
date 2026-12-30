@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, test } from "@e2e-dev/web";
 import registry from "../i18n/locales.json" with { type: "json" };
-import { notFoundReferenceProblems } from "./not-found-references";
-import { rspressBin } from "./rspress-bin";
+import { notFoundReferenceProblems } from "../../../scripts/dev/rspress-e2e/not-found-references.ts";
+import { rspressBin } from "../../../scripts/dev/rspress-e2e/rspress-bin.ts";
 
 // Production origin: Rspress derives every absolute URL from `siteOrigin`.
 const siteOrigin = "https://delino.io";
@@ -855,7 +855,7 @@ describe("production Markdown discovery", () => {
     try {
       await run(
         process.execPath,
-        [rspressBin(), "build", "--config", configPath],
+        [rspressBin(appDirectory), "build", "--config", configPath],
         {
           cwd: appDirectory,
           env: { ...process.env, DELINO_SITE_ARTIFACT_TEST_OUT_DIR: outDir },

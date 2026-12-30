@@ -8,10 +8,8 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
-	"google.golang.org/protobuf/types/dynamicpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
@@ -346,51 +344,35 @@ func TestBridgeEventCasePayloadsDecodeAsTranscriptEvents(t *testing.T) {
 	}
 }
 
-// A reader of protocol 1.0 has no AgentExited.exit_code_unsigned. It must
-// still read the fields that it knows from an event of a newer minor version.
-func TestAgentExitedReadsWithTheOriginalSchema(t *testing.T) {
+func TestAgentExitedResults(t *testing.T) {
 	t.Parallel()
-
-	file := protodesc.ToFileDescriptorProto(sandcrewv1.File_delino_sandcrew_v1_bridge_proto)
-	removed := false
-	for _, message := range file.GetMessageType() {
-		if message.GetName() != "AgentExited" {
-			continue
+	d := (&sandcrewv1.AgentExited{}).ProtoReflect().Descriptor()
+	if !d.ReservedRanges().Has(1) || !d.ReservedNames().Has("exit_code") {
+		t.Fatal("AgentExited must reserve exit_code and field 1")
+	}
+	for _, event := range []*sandcrewv1.AgentExited{
+		{},
+		{ExitCodeUnsigned: proto.Uint32(0)},
+		{ExitCodeUnsigned: proto.Uint32(0xC0000005)},
+		{Result: &sandcrewv1.AgentExited_Signal{Signal: "SIGKILL"}},
+	} {
+		wire, err := proto.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
 		}
-		fields := message.Field[:0]
-		for _, field := range message.GetField() {
-			if field.GetName() == "exit_code_unsigned" {
-				removed = true
-				// The synthetic oneof of the optional field goes with it.
-				message.OneofDecl = message.OneofDecl[:field.GetOneofIndex()]
-				continue
-			}
-			fields = append(fields, field)
+		var decoded sandcrewv1.AgentExited
+		if err := proto.Unmarshal(wire, &decoded); err != nil {
+			t.Fatal(err)
 		}
-		message.Field = fields
+		if !proto.Equal(event, &decoded) {
+			t.Errorf("decoded %v, want %v", &decoded, event)
+		}
 	}
-	if !removed {
-		t.Fatal("AgentExited has no exit_code_unsigned field")
-	}
-	original, err := protodesc.NewFile(file, protoregistry.GlobalFiles)
-	if err != nil {
-		t.Fatal(err)
-	}
-	descriptor := original.Messages().ByName("AgentExited")
+}
 
-	unsigned := uint32(3221225477)
-	data, err := proto.Marshal(&sandcrewv1.AgentExited{
-		Result:           &sandcrewv1.AgentExited_ExitCode{ExitCode: -1073741819},
-		ExitCodeUnsigned: &unsigned,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	decoded := dynamicpb.NewMessage(descriptor)
-	if err := proto.Unmarshal(data, decoded); err != nil {
-		t.Fatal(err)
-	}
-	if got := decoded.Get(descriptor.Fields().ByName("exit_code")).Int(); got != -1073741819 {
-		t.Fatalf("exit_code = %d, want -1073741819", got)
+func TestRemovedNetworkRequirementStaysReserved(t *testing.T) {
+	d := sandcrewv1.ProfileIneligibility(0).Descriptor()
+	if !d.ReservedRanges().Has(2) || !d.ReservedNames().Has("PROFILE_INELIGIBILITY_NETWORK_NOT_OUTBOUND") {
+		t.Error("ProfileIneligibility must reserve NETWORK_NOT_OUTBOUND and value 2")
 	}
 }

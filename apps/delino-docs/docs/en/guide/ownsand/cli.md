@@ -98,27 +98,15 @@ Each command accepts `--help`. Use the full IDs that the CLI and the console sho
 
 Manage team members in [Delino Console](https://console.delino.io) under **Settings** → **Members**. Only the owner can appoint admins or transfer ownership. An admin can remove ordinary members. The owner has admin access to every product. For everyone else, including organization admins, the owner grants access to each product under **Settings** → **Permissions**.
 
-The `member` commands and `org create`, `org transfer` and `org delete` work only with standalone deployments, not on hosted Delino.
-
-| Command                                                   | Access  | Flags                                                  |
-| --------------------------------------------------------- | ------- | ------------------------------------------------------ |
-| `delino ownsand billing status`                           | API key | With an API key, it does not show the balance or usage |
-| `delino ownsand org list`                                 | user    | `--page-size`, `--page-token`                          |
-| `delino ownsand org create`                               | user    | `--name` (required)                                    |
-| `delino ownsand org get`                                  | user    |                                                        |
-| `delino ownsand org transfer <user-id>`                   | user    |                                                        |
-| `delino ownsand org delete`                               | user    |                                                        |
-| `delino ownsand member list`                              | user    | `--page-size`, `--page-token`                          |
-| `delino ownsand member invite`                            | user    | `--role` (`member` or `admin`, default `member`)       |
-| `delino ownsand member invitations`                       | user    | `--page-size`, `--page-token`                          |
-| `delino ownsand member revoke-invitation <invitation-id>` | user    |                                                        |
-| `delino ownsand member accept`                            | user    | `--secret-file` (default: standard input)              |
-| `delino ownsand member set-role <user-id>`                | user    | `--role` (required)                                    |
-| `delino ownsand member remove <user-id>`                  | user    |                                                        |
-| `delino ownsand api-key create`                           | user    | `--name` (required)                                    |
-| `delino ownsand api-key list`                             | user    | `--page-size`, `--page-token`                          |
-| `delino ownsand api-key revoke <api-key-id>`              | user    |                                                        |
-| `delino login`, `delino logout`                           |         | See [Sign in](#sign-in)                                |
+| Command                                      | Access  | Flags                                                  |
+| -------------------------------------------- | ------- | ------------------------------------------------------ |
+| `delino ownsand billing status`              | API key | With an API key, it does not show the balance or usage |
+| `delino ownsand org list`                    | user    | `--page-size`, `--page-token`                          |
+| `delino ownsand org get`                     | user    |                                                        |
+| `delino ownsand api-key create`              | user    | `--name` (required)                                    |
+| `delino ownsand api-key list`                | user    | `--page-size`, `--page-token`                          |
+| `delino ownsand api-key revoke <api-key-id>` | user    |                                                        |
+| `delino login`, `delino logout`              |         | See [Sign in](#sign-in)                                |
 
 **Warning:** The commands `delete`, `remove` and `revoke` do not ask for confirmation.
 

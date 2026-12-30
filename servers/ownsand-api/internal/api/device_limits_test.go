@@ -389,27 +389,3 @@ func TestDeviceLimitsRevisionOrdersWrites(t *testing.T) {
 		t.Fatalf("revision after a rejected save = %d, want %d", got, second)
 	}
 }
-
-func TestUpdateDeviceLimitsIsUnimplemented(t *testing.T) {
-	t.Parallel()
-	env := testenv.New(t)
-	org := env.NewOrg("alice")
-	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
-	events, audits := deviceWriteCounts(t, env, org.ID, dev.ID)
-	for _, client := range []ownsandv1connect.DeviceServiceClient{org.OwnerClient.Device, env.JSONDeviceClient(testenv.UserToken(org.Owner))} {
-		_, err := client.UpdateDeviceLimits(t.Context(), connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
-			OrganizationId: org.ID, DeviceId: dev.ID,
-			Limits: &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 150},
-		}))
-		if testenv.Code(err) != connect.CodeUnimplemented {
-			t.Fatalf("UpdateDeviceLimits: %v, want unimplemented", err)
-		}
-	}
-	got, err := org.OwnerClient.Device.GetDevice(t.Context(), connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID}))
-	if err != nil || got.Msg.GetDevice().GetLimitsRevision() != 0 || got.Msg.GetDevice().GetLimits().GetVcpuCount() != 0 {
-		t.Fatalf("unexpected limits after rejected writes: %v, %v", got, err)
-	}
-	if e, a := deviceWriteCounts(t, env, org.ID, dev.ID); e != events || a != audits {
-		t.Fatalf("events = %d, audits = %d, want %d, %d", e, a, events, audits)
-	}
-}

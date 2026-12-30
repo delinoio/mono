@@ -137,7 +137,6 @@ type Client struct {
 	httpClient *http.Client
 
 	organizations ownsandv1connect.OrganizationServiceClient
-	members       ownsandv1connect.MemberServiceClient
 	devices       ownsandv1connect.DeviceServiceClient
 	apiKeys       ownsandv1connect.ApiKeyServiceClient
 	sandboxes     ownsandv1connect.SandboxServiceClient
@@ -242,7 +241,6 @@ func New(opts Options) (*Client, error) {
 
 	interceptors := connect.WithInterceptors(&authInterceptor{client: c})
 	c.organizations = ownsandv1connect.NewOrganizationServiceClient(c.httpClient, base, interceptors)
-	c.members = ownsandv1connect.NewMemberServiceClient(c.httpClient, base, interceptors)
 	c.devices = ownsandv1connect.NewDeviceServiceClient(c.httpClient, base, interceptors)
 	c.apiKeys = ownsandv1connect.NewApiKeyServiceClient(c.httpClient, base, interceptors)
 	c.sandboxes = ownsandv1connect.NewSandboxServiceClient(c.httpClient, base, interceptors)

@@ -56,6 +56,7 @@ const (
 type stack struct {
 	t        *testing.T
 	bins     string
+	agentBin string
 	apiURL   string
 	stunAddr string
 	key      *ecdsa.PrivateKey
@@ -729,15 +730,28 @@ func startProcessEnvironFor(t, owner *testing.T, logs *logSink, name string, env
 	return p
 }
 
+// agentRuntime carries the environment and any executable override together.
+type agentRuntime struct {
+	env    []string
+	binary string
+}
+
+func (a agentRuntime) executable(bins string) string {
+	if a.binary != "" {
+		return a.binary
+	}
+	return filepath.Join(bins, "ownsand-agent")
+}
+
 // stackOptions configures newStack.
 type stackOptions struct {
 	// agents is the number of enrolled devices; zero means one.
 	agents int
 	// objects runs the fake S3 store and configures snapshot export.
 	objects bool
-	// agentEnv selects the agent runtime; nil means the runtime that
+	// agent selects the agent runtime; a nil environment means the runtime that
 	// defaultLinuxGuestRuntime selects for the host.
-	agentEnv []string
+	agent agentRuntime
 	// noSandboxes marks a test that creates no sandbox, so it runs with the
 	// process runtime on Linux and macOS hosts and is skipped on other
 	// hosts (see noSandboxProcessRuntimeSkip).
@@ -775,8 +789,8 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 	if o.agents == 0 {
 		o.agents = 1
 	}
-	runtimeEnv := o.agentEnv
-	if runtimeEnv == nil && o.noSandboxes {
+	agent := o.agent
+	if agent.env == nil && o.noSandboxes {
 		// Skip before buildBinaries and the test database, which the agent
 		// build or startup failure on an unsupported host would otherwise
 		// waste.
@@ -784,11 +798,11 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 			t.Skip(reason)
 		}
 	}
-	if runtimeEnv == nil && !o.noSandboxes {
+	if agent.env == nil && !o.noSandboxes {
 		kernel, rootfs := os.Getenv(envVZKernel), os.Getenv(envVZRootfs)
 		switch kind, reason := defaultLinuxGuestRuntime(runtime.GOOS, kernel, rootfs); kind {
 		case linuxGuestRuntimeVirtualization:
-			runtimeEnv = virtualizationAgentEnv(t, kernel, rootfs)
+			agent = virtualizationAgent(t, kernel, rootfs)
 		case linuxGuestRuntimeUnavailable:
 			t.Skip(reason)
 		}
@@ -803,7 +817,7 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 		removeWorkOnCleanup(t, work)
 	}
 
-	s := &stack{t: t, bins: bins, userSub: "e2e-user-" + randomSuffix(t), logs: logs}
+	s := &stack{t: t, bins: bins, agentBin: agent.executable(bins), userSub: "e2e-user-" + randomSuffix(t), logs: logs}
 	apiEnv := append(s.fixtureLogtoEnv(work),
 		// The e2e clients connect to the server directly, so the TCP peer is
 		// the client address for rate limits.
@@ -844,12 +858,12 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 	}
 	user := s.userClient(ownsand.TransportAuto)
 
-	if runtimeEnv == nil {
-		runtimeEnv = processRuntimeEnv(bins)
+	if agent.env == nil {
+		agent.env = processRuntimeEnv(bins)
 		s.processRuntime = true
 	}
 	for i := range o.agents {
-		s.agents = append(s.agents, s.startAgent(ctx, user, work, i, runtimeEnv))
+		s.agents = append(s.agents, s.startAgent(ctx, user, work, i, agent.env))
 	}
 	s.deviceID = s.agents[0].deviceID
 	k, err := user.APIKeys().Create(ctx, &ownsandv1.CreateApiKeyRequest{OrganizationId: s.orgID, Name: "e2e"})
@@ -969,13 +983,13 @@ func (s *stack) startAgent(ctx context.Context, user *ownsand.Client, work strin
 	}
 	stateDir := filepath.Join(work, fmt.Sprintf("agent-%d", i))
 	agentEnv := agentBaseEnv(stateDir, s.apiURL, runtimeEnv)
-	enroll := exec.CommandContext(ctx, filepath.Join(s.bins, "ownsand-agent"), "enroll", "--api-url", s.apiURL, "--name", fmt.Sprintf("e2e-device-%d", i))
+	enroll := exec.CommandContext(ctx, s.agentBin, "enroll", "--api-url", s.apiURL, "--name", fmt.Sprintf("e2e-device-%d", i))
 	enroll.Env = append(os.Environ(), agentEnv...)
 	enroll.Stdin = strings.NewReader(tok.GetEnrollmentToken() + "\n")
 	if out, err := enroll.CombinedOutput(); err != nil {
 		t.Fatalf("ownsand-agent enroll: %v\n%s", err, out)
 	}
-	agent := startProcess(t, s.logs, fmt.Sprintf("agent%d", i), agentEnv, filepath.Join(s.bins, "ownsand-agent"), "run")
+	agent := startProcess(t, s.logs, fmt.Sprintf("agent%d", i), agentEnv, s.agentBin, "run")
 
 	known := map[string]bool{}
 	for _, a := range s.agents {
@@ -1011,7 +1025,7 @@ func (s *stack) killAgent(t *testing.T, i int) {
 func (s *stack) restartAgent(t *testing.T, i int) {
 	t.Helper()
 	a := &s.agents[i]
-	a.proc = startProcessFor(t, s.t, s.logs, fmt.Sprintf("agent%d-restarted", i), a.env, filepath.Join(s.bins, "ownsand-agent"), "run")
+	a.proc = startProcessFor(t, s.t, s.logs, fmt.Sprintf("agent%d-restarted", i), a.env, s.agentBin, "run")
 }
 
 // killAPI kills the control plane, as a crash does.

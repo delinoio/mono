@@ -7,8 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/descriptorpb"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
@@ -97,7 +100,21 @@ func isProhibitedResponseField(field protoreflect.FieldDescriptor) bool {
 }
 
 func TestResponseFieldCredentialClassification(t *testing.T) {
-	codex := (&sandrunv1.OpenAiCodexCredentials{}).ProtoReflect().Descriptor()
+	// A synthetic message exercises prohibited string fields without exposing
+	// any of them in the public schema.
+	credentials := &descriptorpb.DescriptorProto{Name: proto.String("Credentials")}
+	for i, name := range []string{"api_key", "environment_key", "webhook_secret"} {
+		credentials.Field = append(credentials.Field, &descriptorpb.FieldDescriptorProto{
+			Name: proto.String(name), Number: proto.Int32(int32(i + 1)), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+		})
+	}
+	file, err := protodesc.NewFile(&descriptorpb.FileDescriptorProto{
+		Name: proto.String("credentials.proto"), Syntax: proto.String("proto3"), MessageType: []*descriptorpb.DescriptorProto{credentials},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := file.Messages().Get(0)
 	createAPIKey := (&sandrunv1.CreateApiKeyResponse{}).ProtoReflect().Descriptor()
 	revokeAPIKey := (&sandrunv1.RevokeApiKeyResponse{}).ProtoReflect().Descriptor()
 	createInvitation := (&sandrunv1.CreateInvitationResponse{}).ProtoReflect().Descriptor()
@@ -111,9 +128,9 @@ func TestResponseFieldCredentialClassification(t *testing.T) {
 		wantCredential bool
 		wantException  bool
 	}{
-		{codex, "api_key", true, false},
-		{codex, "environment_key", true, false},
-		{codex, "webhook_secret", true, false},
+		{fixture, "api_key", true, false},
+		{fixture, "environment_key", true, false},
+		{fixture, "webhook_secret", true, false},
 		{createAPIKey, "api_key", false, false},
 		{revokeAPIKey, "api_key", false, false},
 		{createAPIKey, "secret", true, true},
@@ -195,4 +212,31 @@ func validateRPCOrganizationID(method protoreflect.MethodDescriptor) error {
 		return fmt.Errorf("%s: organization_id must be a singular string (got %s %s)", name, field.Cardinality(), field.Kind())
 	}
 	return nil
+}
+
+func TestAgentIntegrationReservations(t *testing.T) {
+	if _, err := protoregistry.GlobalFiles.FindDescriptorByName(packageName + ".AgentIntegrationService"); err != protoregistry.NotFound {
+		t.Errorf("lookup of removed AgentIntegrationService returned %v", err)
+	}
+	profile := (&sandrunv1.RunnerProfile{}).ProtoReflect().Descriptor()
+	if !profile.ReservedRanges().Has(5) || !profile.ReservedNames().Has("agent_integration_id") {
+		t.Error("RunnerProfile must reserve agent_integration_id and tag 5")
+	}
+	for _, value := range []struct {
+		enum   protoreflect.Enum
+		number protoreflect.EnumNumber
+		name   protoreflect.Name
+	}{
+		{sandrunv1.WorkloadKind(0), 2, "WORKLOAD_KIND_AGENT_SESSION"},
+		{sandrunv1.AuditTargetKind(0), 6, "AUDIT_TARGET_KIND_AGENT_INTEGRATION"},
+		{sandrunv1.AuditAction(0), 14, "AUDIT_ACTION_AGENT_INTEGRATION_CREATED"},
+		{sandrunv1.AuditAction(0), 15, "AUDIT_ACTION_AGENT_INTEGRATION_UPDATED"},
+		{sandrunv1.AuditAction(0), 16, "AUDIT_ACTION_AGENT_INTEGRATION_CREDENTIALS_REPLACED"},
+		{sandrunv1.AuditAction(0), 17, "AUDIT_ACTION_AGENT_INTEGRATION_DELETED"},
+	} {
+		d := value.enum.Descriptor()
+		if !d.ReservedRanges().Has(value.number) || !d.ReservedNames().Has(value.name) {
+			t.Errorf("%s must reserve %s and value %d", d.FullName(), value.name, value.number)
+		}
+	}
 }

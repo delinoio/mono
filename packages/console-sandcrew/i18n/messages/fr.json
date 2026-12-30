@@ -28,7 +28,6 @@
   "enum.credentialKind.claudeOauthToken": "Jeton Claude Code",
   "enum.credentialKind.codexAuthJson": "Fichier auth.json de Codex",
   "enum.ineligibility.hasMaximumLifetime": "Le profil a une durée de vie maximale",
-  "enum.ineligibility.networkNotOutbound": "Le mode réseau ne se limite pas au trafic sortant",
   "enum.ineligibility.guestOsUnsupported": "SandCrew ne prend pas encore en charge ce système d’exploitation invité",
   "enum.toolKind.read": "Lire",
   "enum.toolKind.edit": "Modifier",

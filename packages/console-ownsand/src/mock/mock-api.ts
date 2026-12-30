@@ -721,7 +721,6 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
         freeDiskBytes: 900n * 1024n ** 3n,
         guestOses: [GuestOs.LINUX],
         builtBaseImages: [BaseImage.LINUX],
-        optionalMaxTtlSupported: true,
       },
       limits: {
         vcpuCount: 16,
@@ -754,7 +753,6 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
         guestOses: [GuestOs.LINUX, GuestOs.MACOS],
         builtBaseImages: [BaseImage.LINUX, BaseImage.MACOS],
         macosGuestsSupported: true,
-        optionalMaxTtlSupported: true,
       },
       limits: {
         vcpuCount: 8,

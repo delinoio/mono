@@ -98,27 +98,15 @@ O comando `device get --output json` mostra as verificações do hipervisor de u
 
 Gerencie os membros da equipe no [Delino Console](https://console.delino.io) em **Configurações** → **Membros**. Só o proprietário pode nomear administradores ou transferir a propriedade. Um administrador pode remover membros comuns. O proprietário administra todos os produtos. Em **Configurações** → **Permissões**, ele concede acesso por produto aos demais membros, inclusive aos administradores da organização.
 
-Os comandos `member` e `org create`, `org transfer` e `org delete` só funcionam em instalações independentes, não no serviço hospedado pela Delino.
-
-| Comando                                                   | Acesso       | Opções                                             |
-| --------------------------------------------------------- | ------------ | -------------------------------------------------- |
-| `delino ownsand billing status`                           | Chave de API | Com uma chave de API, não mostra o saldo nem o uso |
-| `delino ownsand org list`                                 | usuário      | `--page-size`, `--page-token`                      |
-| `delino ownsand org create`                               | usuário      | `--name` (obrigatória)                             |
-| `delino ownsand org get`                                  | usuário      |                                                    |
-| `delino ownsand org transfer <user-id>`                   | usuário      |                                                    |
-| `delino ownsand org delete`                               | usuário      |                                                    |
-| `delino ownsand member list`                              | usuário      | `--page-size`, `--page-token`                      |
-| `delino ownsand member invite`                            | usuário      | `--role` (`member` ou `admin`, padrão: `member`)   |
-| `delino ownsand member invitations`                       | usuário      | `--page-size`, `--page-token`                      |
-| `delino ownsand member revoke-invitation <invitation-id>` | usuário      |                                                    |
-| `delino ownsand member accept`                            | usuário      | `--secret-file` (padrão: entrada padrão)           |
-| `delino ownsand member set-role <user-id>`                | usuário      | `--role` (obrigatória)                             |
-| `delino ownsand member remove <user-id>`                  | usuário      |                                                    |
-| `delino ownsand api-key create`                           | usuário      | `--name` (obrigatória)                             |
-| `delino ownsand api-key list`                             | usuário      | `--page-size`, `--page-token`                      |
-| `delino ownsand api-key revoke <api-key-id>`              | usuário      |                                                    |
-| `delino login`, `delino logout`                           |              | Consulte [Entrar](#sign-in)                        |
+| Comando                                      | Acesso       | Opções                                             |
+| -------------------------------------------- | ------------ | -------------------------------------------------- |
+| `delino ownsand billing status`              | Chave de API | Com uma chave de API, não mostra o saldo nem o uso |
+| `delino ownsand org list`                    | usuário      | `--page-size`, `--page-token`                      |
+| `delino ownsand org get`                     | usuário      |                                                    |
+| `delino ownsand api-key create`              | usuário      | `--name` (obrigatória)                             |
+| `delino ownsand api-key list`                | usuário      | `--page-size`, `--page-token`                      |
+| `delino ownsand api-key revoke <api-key-id>` | usuário      |                                                    |
+| `delino login`, `delino logout`              |              | Consulte [Entrar](#sign-in)                        |
 
 **Aviso:** Os comandos `delete`, `remove` e `revoke` não pedem confirmação.
 

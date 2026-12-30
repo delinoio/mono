@@ -1,5 +1,19 @@
 # @apps/ownsand
 
+## 0.3.10
+
+### Patch Changes
+
+- 904a034: Move Console organization pages to `/orgs/{slug}/`. Update bookmarks and shared links to include `/orgs`. Top-level slug links no longer open an organization.
+- 5ec6f70: OwnSand no longer accepts `UpdateDeviceLimits`. Use `ReplaceDeviceLimits` with explicit capacities, including zeros. In Go, use `DeviceService.ReplaceLimits`. In TypeScript, use `client.devices.replaceDeviceLimits`.
+
+  Read `effective_vcpu_limit_count` and `allocation.vcpu_total_count` in device responses and CLI output. The server no longer fills the 32-bit fields. The console uses revisions to order limits and agent policy changes.
+
+- Updated dependencies [53d055a]
+- Updated dependencies [fbc6d36]
+  - delino-i18n@0.1.10
+  - delino-ui@0.0.9
+
 ## 0.3.9
 
 ### Patch Changes

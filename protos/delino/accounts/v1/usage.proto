@@ -174,11 +174,9 @@ service UsageService {
   // a link succeeds and changes nothing. Usage of earlier windows stays
   // attributed to the former billing account.
   rpc UnlinkOrganization(UnlinkOrganizationRequest) returns (UnlinkOrganizationResponse);
-  // List the billing accounts in which a user is owner or admin. New
-  // traversals sort by ascending create_time, then by ascending
-  // billing_account_id. Older ID-only tokens continue in ascending
-  // billing_account_id order. Restart from the first page after a rollback
-  // to a release that ignores the creation time in a token.
+  // List the billing accounts in which the user is an owner or admin by
+  // create_time and then billing_account_id, both ascending. A token
+  // without a creation time fails with `invalid_argument`.
   rpc ListManageableBillingAccounts(ListManageableBillingAccountsRequest) returns (ListManageableBillingAccountsResponse);
   // Read the billing of one linked organization: the billing account, its
   // balance, the status and the usage of the current UTC calendar month. An
@@ -195,8 +193,11 @@ service BillingUsageService {
   // List the organizations that are linked to the billing account now,
   // ordered by link time.
   rpc ListLinkedOrganizations(ListLinkedOrganizationsRequest) returns (ListLinkedOrganizationsResponse);
-  // Summarize the usage that was charged to the billing account in one UTC
-  // calendar month, by service, organization and meter.
+  // Summarize the usage that the billing account paid for in one UTC
+  // calendar month, by service, organization and meter. A page token
+  // must identify a known service, a printable ASCII organization ID
+  // of 1 to 128 bytes and a meter of that service. Invalid tokens fail
+  // with `invalid_argument`. Invalid stored rows fail with `internal`.
   rpc ListUsageSummary(ListUsageSummaryRequest) returns (ListUsageSummaryResponse);
 }
 
@@ -302,9 +303,7 @@ message LinkedOrganization {
 message UsageSummaryRow {
   ServiceId service = 1;
   string organization_id = 2;
-  // Meter of the row. METER_UNSPECIFIED when the stored meter identifier of an
-  // older usage report is not a known meter; such a row still carries the
-  // summed quantity and amount of that stored identifier.
+  // The meter must belong to the service of the row.
   Meter meter = 3;
   // Sum of the quantities, in the unit of the meter. A sum above
   // 9223372036854775807 is returned as 9223372036854775807.

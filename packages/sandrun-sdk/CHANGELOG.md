@@ -1,5 +1,14 @@
 # sandrun-sdk
 
+## 0.2.3
+
+### Patch Changes
+
+- f1bf2ce: Accept an optional UUID v7 when creating a SandRun dev session. Retries with the same owner, organization, profile and label return the existing session. SandCrew and SandFlow send stable IDs. The CLI and MCP tool accept caller-supplied IDs.
+- Updated dependencies [21ebf72]
+- Updated dependencies [f1bf2ce]
+  - @delino/sandrun-protos@0.3.0
+
 ## 0.2.2
 
 ### Patch Changes

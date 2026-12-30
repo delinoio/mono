@@ -351,7 +351,7 @@ func applyField(p *Profile, in *sandrunv1.RunnerProfile, path string) error {
 		p.MaxQueueWait, err = durationField("max_queue_wait", in.GetMaxQueueWait())
 	case "warm_count":
 		p.WarmCount = in.GetWarmCount()
-	case "workload_kind", "agent_integration_id":
+	case "workload_kind":
 		return api.ErrInvalidf("invalid update_mask: %s cannot change after creation", path)
 	default:
 		return api.ErrInvalidf("invalid update_mask: unknown path %q", path)
@@ -465,9 +465,6 @@ func (h *Handler) CreateRunnerProfile(ctx context.Context, req *connect.Request[
 	// the caller sees the guest OS guidance first.
 	if err := ps.rules.CheckGuestOS(in.GetGuestOs()); err != nil {
 		return nil, err
-	}
-	if in.GetAgentIntegrationId() != "" {
-		return nil, api.ErrInvalidf("invalid agent_integration_id: must be absent")
 	}
 	p := &Profile{OrganizationID: c.OrganizationID, Kind: in.GetWorkloadKind()}
 	applySource(p, in)

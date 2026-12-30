@@ -89,7 +89,10 @@ test("a failed translation keeps the workspace and can be retried", async () => 
 test("a translation that fails on the first load keeps the session", async () => {
   onReset.mockClear();
   rs.spyOn(console, "error").mockImplementation(() => {});
-  localStorage.setItem("delino.language", "ko");
+  localStorage.setItem(
+    "delino.language.selection",
+    JSON.stringify({ lang: "ko", generation: 1 }),
+  );
   render(embed("ko"));
   expect(
     await screen.findByText("Could not load 한국어.", { exact: false }),

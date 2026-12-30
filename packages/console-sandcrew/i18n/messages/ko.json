@@ -28,7 +28,6 @@
   "enum.credentialKind.claudeOauthToken": "Claude Code 토큰",
   "enum.credentialKind.codexAuthJson": "Codex auth.json",
   "enum.ineligibility.hasMaximumLifetime": "프로필에 최대 수명이 설정되어 있음",
-  "enum.ineligibility.networkNotOutbound": "네트워크 모드가 아웃바운드 전용이 아님",
   "enum.ineligibility.guestOsUnsupported": "SandCrew에서 아직 이 게스트 OS를 지원하지 않음",
   "enum.toolKind.read": "읽기",
   "enum.toolKind.edit": "편집",

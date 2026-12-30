@@ -117,11 +117,12 @@ func Register(r *app.Registry, factory ownsandclient.Factory, m *metrics.Metrics
 		lookups: make(map[string]*clientLookups),
 	}
 	handler := &Handler{links: l}
-	var service sandrunv1connect.OwnSandLinkServiceHandler = handler
 	if l.svc.Fixture != nil && fixture != nil {
-		service = fixture(handler)
+		r.Handle(sandrunv1connect.NewOwnSandLinkServiceHandler(fixture(handler), r.HandlerOptions()...))
+	} else {
+		_, links := sandrunv1connect.NewOwnSandLinkServiceHandler(handler, r.HandlerOptions()...)
+		r.Handle(sandrunv1connect.OwnSandLinkServiceGetOwnSandLinkProcedure, links)
 	}
-	r.Handle(sandrunv1connect.NewOwnSandLinkServiceHandler(service, r.HandlerOptions()...))
 	r.OnOrganizationDeletion(api.OrganizationDeletionHook{
 		Name: "ownsand_link",
 		Prepare: func(_ context.Context, d api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {

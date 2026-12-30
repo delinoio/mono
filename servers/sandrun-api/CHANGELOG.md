@@ -1,5 +1,23 @@
 # @servers/sandrun-api
 
+## 0.6.0
+
+### Minor Changes
+
+- ff82e5e: SandRun no longer takes over OwnSand link removals without a lease. Before upgrading, drain instances and requests that predate removal leases. Use the previous release to finish any removals without a lease, then remove `RECLAIM_LEGACY_OWNSAND_REMOVALS` from the environment.
+- 6567d43: Require Delino Accounts for hosted organization access, delegated work and applicable billing checks. Configure the Accounts endpoint and machine credentials before upgrading. Manage teams and grants in Console and remove manual SandRun to OwnSand link setup. Self-hosted Gateway remains independent.
+- 21ebf72: Use `base_image` or `ownsand_template_id` in runner profile update masks. SandRun rejects the oneof name `source`.
+- 0c212c1: SandRun accepts offset tokens only for lists of ended requests. Restart open or mixed lists with an empty token if a client has an old offset.
+
+### Patch Changes
+
+- 5ec6f70: OwnSand no longer accepts `UpdateDeviceLimits`. Use `ReplaceDeviceLimits` with explicit capacities, including zeros. In Go, use `DeviceService.ReplaceLimits`. In TypeScript, use `client.devices.replaceDeviceLimits`.
+
+  Read `effective_vcpu_limit_count` and `allocation.vcpu_total_count` in device responses and CLI output. The server no longer fills the 32-bit fields. The console uses revisions to order limits and agent policy changes.
+
+- 6538ec0: Map OwnSand device listing errors to SandRun capacity errors. A proxy authentication failure now reports that OwnSand is unavailable.
+- f1bf2ce: Accept an optional UUID v7 when creating a SandRun dev session. Retries with the same owner, organization, profile and label return the existing session. SandCrew and SandFlow send stable IDs. The CLI and MCP tool accept caller-supplied IDs.
+
 ## 0.5.7
 
 ### Patch Changes

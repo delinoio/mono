@@ -28,13 +28,6 @@ import {
   ListGitHubInstallationsRequestSchema,
 } from "@delino/sandrun-protos/v1/github_pb";
 import {
-  type Invitation,
-  ListInvitationsRequestSchema,
-  ListMembersRequestSchema,
-  type Member,
-  MemberService,
-} from "@delino/sandrun-protos/v1/member_pb";
-import {
   ListOrganizationsRequestSchema,
   type Organization,
   OrganizationService,
@@ -98,14 +91,6 @@ export interface SandRunIterators {
     request?: PageRequest<typeof ListOrganizationsRequestSchema>,
     options?: CallOptions,
   ): AsyncGenerator<Organization, void, undefined>;
-  invitations(
-    request: PageRequest<typeof ListInvitationsRequestSchema>,
-    options?: CallOptions,
-  ): AsyncGenerator<Invitation, void, undefined>;
-  members(
-    request: PageRequest<typeof ListMembersRequestSchema>,
-    options?: CallOptions,
-  ): AsyncGenerator<Member, void, undefined>;
   gitHubInstallations(
     request: PageRequest<typeof ListGitHubInstallationsRequestSchema>,
     options?: CallOptions,
@@ -142,9 +127,14 @@ export interface SandRunIterators {
 
 /** The service clients of `delino.sandrun.v1` on one transport. */
 export interface SandRunServices {
-  readonly organizations: Client<typeof OrganizationService>;
-  readonly members: Client<typeof MemberService>;
-  readonly ownSandLink: Client<typeof OwnSandLinkService>;
+  readonly organizations: Pick<
+    Client<typeof OrganizationService>,
+    "getOrganization" | "listOrganizations" | "updateOrganizationSettings"
+  >;
+  readonly ownSandLink: Pick<
+    Client<typeof OwnSandLinkService>,
+    "getOwnSandLink"
+  >;
   readonly gitHub: Client<typeof GitHubService>;
   readonly runnerProfiles: Client<typeof RunnerProfileService>;
   readonly work: Client<typeof WorkService>;
@@ -156,10 +146,16 @@ export interface SandRunServices {
 
 /** Creates a client for every public service on a transport. */
 export function createSandRunServices(transport: Transport): SandRunServices {
+  const { getOrganization, listOrganizations, updateOrganizationSettings } =
+    createClient(OrganizationService, transport);
+  const { getOwnSandLink } = createClient(OwnSandLinkService, transport);
   return {
-    organizations: createClient(OrganizationService, transport),
-    members: createClient(MemberService, transport),
-    ownSandLink: createClient(OwnSandLinkService, transport),
+    organizations: {
+      getOrganization,
+      listOrganizations,
+      updateOrganizationSettings,
+    },
+    ownSandLink: { getOwnSandLink },
     gitHub: createClient(GitHubService, transport),
     runnerProfiles: createClient(RunnerProfileService, transport),
     work: createClient(WorkService, transport),
@@ -181,22 +177,6 @@ export function createSandRunIterators(
         (r, o) => s.organizations.listOrganizations(r, o),
         request,
         (res) => res.organizations,
-        options,
-      ),
-    invitations: (request, options) =>
-      paginate(
-        ListInvitationsRequestSchema,
-        (r, o) => s.members.listInvitations(r, o),
-        request,
-        (res) => res.invitations,
-        options,
-      ),
-    members: (request, options) =>
-      paginate(
-        ListMembersRequestSchema,
-        (r, o) => s.members.listMembers(r, o),
-        request,
-        (res) => res.members,
         options,
       ),
     gitHubInstallations: (request, options) =>
@@ -275,9 +255,8 @@ export function createSandRunIterators(
  */
 export class SandRunClient implements SandRunServices {
   readonly origin: string;
-  readonly organizations: Client<typeof OrganizationService>;
-  readonly members: Client<typeof MemberService>;
-  readonly ownSandLink: Client<typeof OwnSandLinkService>;
+  readonly organizations: SandRunServices["organizations"];
+  readonly ownSandLink: SandRunServices["ownSandLink"];
   readonly gitHub: Client<typeof GitHubService>;
   readonly runnerProfiles: Client<typeof RunnerProfileService>;
   readonly work: Client<typeof WorkService>;
@@ -303,7 +282,6 @@ export class SandRunClient implements SandRunServices {
     });
     const services = createSandRunServices(transport);
     this.organizations = services.organizations;
-    this.members = services.members;
     this.ownSandLink = services.ownSandLink;
     this.gitHub = services.gitHub;
     this.runnerProfiles = services.runnerProfiles;

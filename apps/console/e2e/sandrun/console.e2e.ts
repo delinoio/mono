@@ -1320,7 +1320,10 @@ describe("organization layout", () => {
     // German has some of the longest top bar labels; a stored selection
     // applies on the next load.
     await browser.evaluate(() => {
-      localStorage.setItem("delino.language", "de");
+      localStorage.setItem(
+        "delino.language.selection",
+        JSON.stringify({ lang: "de", generation: 1 }),
+      );
       return null;
     });
     await app.open(`/orgs/${ACME}/members`);
@@ -3708,7 +3711,7 @@ describe("keyboard scrolling in tables", () => {
   }
 
   for (const { path, tableName, action, empty } of workTables) {
-    test(`tabs from the ${tableName} region to its first row action`, async ({
+    test(`tabs through ${tableName} IDs to its first row action`, async ({
       app,
       browser,
       screen,
@@ -3724,6 +3727,38 @@ describe("keyboard scrolling in tables", () => {
         .first();
       await expect(firstAction).toBeVisible();
       await tabToTableRegion({ browser, screen }, regionName);
+      const summaries = browser.locator(
+        `table[aria-label="${tableName}"] tbody details.short-id > summary`,
+      );
+      const idCount = await browser.evaluate(
+        ({ tableName }) => {
+          const table = document.querySelector(
+            `table[aria-label="${tableName}"]`,
+          );
+          const firstAction = table?.querySelector("tbody button");
+          if (!firstAction) throw new Error("Expected the first row action");
+          return [
+            ...(table?.querySelectorAll("tbody details.short-id > summary") ??
+              []),
+          ].filter((summary) =>
+            Boolean(
+              summary.compareDocumentPosition(firstAction) &
+              Node.DOCUMENT_POSITION_FOLLOWING,
+            ),
+          ).length;
+        },
+        { tableName },
+      );
+      expect(idCount).toBeGreaterThan(0);
+      for (let index = 0; index < idCount; index += 1) {
+        const summary = summaries.nth(index);
+        const id = await summary.getAttribute("aria-label");
+        expect(id).toBeTruthy();
+        await browser.keyboard.press("Tab");
+        await expect(summary).toBeFocused();
+        await browser.keyboard.press("Enter");
+        await expect(screen.getByText(id!, { exact: true })).toBeVisible();
+      }
       await browser.keyboard.press("Tab");
       await expect(firstAction).toBeFocused();
     });
@@ -3740,6 +3775,21 @@ describe("keyboard scrolling in tables", () => {
       ).toHaveCount(0);
     });
   }
+
+  test("reveals a full request ID on a mobile card with touch", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await browser.setViewport({ width: 375, height: 844 });
+    await app.open("/acme/sandrun/requests");
+
+    const id = MOCK_IDS.queuedJob;
+    const shortId = `${id.slice(0, 8)}…${id.slice(-4)}`;
+    await screen.getByText(shortId, { exact: true }).tap();
+    await expect(screen.getByText(id, { exact: true })).toBeVisible();
+  });
 
   test("omits the table regions on empty overview and audit pages", async ({
     app,

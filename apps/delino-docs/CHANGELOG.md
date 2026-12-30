@@ -1,5 +1,14 @@
 # @apps/delino-docs
 
+## 0.5.11
+
+### Patch Changes
+
+- e50ca90: Require the recovery launcher for Windows services. Remove `service migrate` and reject direct agent service commands before setup changes the installation.
+- cc3e1b9: SandCrew excludes organization Codex sign-in files from credential lists and bridge starts. Save a personal sign-in file or set a shared API key before starting a new session.
+- Updated dependencies [fbc6d36]
+  - delino-ui@0.0.9
+
 ## 0.5.10
 
 ### Patch Changes

@@ -457,3 +457,49 @@ test("the redesigned share shell updates status attributes and item classes", as
   fields.cancel.onclick();
   assert.equal(fields.shell.dataset.status, "canceled");
 });
+
+test("the share page restores and updates one language selection record", async (t) => {
+  const key = "delino.language.selection";
+  const generation = Number.MAX_SAFE_INTEGER - 1;
+  const storage = new Map([[key, JSON.stringify({ lang: "ko", generation })]]);
+  const language = { add() {}, setAttribute() {} };
+  installBrowser(t, {
+    location: { origin, hash: "", search: "" },
+    history: { replaceState() {} },
+    navigator: { languages: ["fr"] },
+    localStorage: {
+      getItem: (name) => storage.get(name) ?? null,
+      setItem: (name, value) => storage.set(name, value),
+    },
+    Option: class {},
+    document: {
+      documentElement: {},
+      getElementById: (id) =>
+        id === "language" ? language : { replaceChildren() {} },
+    },
+    window: new EventTarget(),
+  });
+  const catalog = await asset("messages.json");
+  t.mock.method(globalThis, "fetch", async () => Response.json(catalog));
+
+  await import("./assets/share.js?language");
+  assert.equal(document.documentElement.lang, "ko");
+  language.value = "ja";
+  language.onchange();
+  assert.equal(document.documentElement.lang, "ja");
+  assert.equal(storage.size, 1);
+  assert.deepEqual(JSON.parse(storage.get(key)), {
+    lang: "ja",
+    generation: generation + 1,
+  });
+
+  storage.set(key, "not json");
+  await import("./assets/share.js?invalid-language");
+  assert.equal(document.documentElement.lang, "fr");
+  t.mock.method(localStorage, "setItem", () => {
+    throw new Error("quota");
+  });
+  language.value = "ko";
+  language.onchange();
+  assert.equal(document.documentElement.lang, "ko");
+});

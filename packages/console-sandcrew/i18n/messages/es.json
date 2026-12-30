@@ -28,7 +28,6 @@
   "enum.credentialKind.claudeOauthToken": "Token de Claude Code",
   "enum.credentialKind.codexAuthJson": "auth.json de Codex",
   "enum.ineligibility.hasMaximumLifetime": "El perfil tiene una duración máxima",
-  "enum.ineligibility.networkNotOutbound": "El modo de red no está limitado a conexiones salientes",
   "enum.ineligibility.guestOsUnsupported": "SandCrew aún no admite este sistema operativo invitado",
   "enum.toolKind.read": "Leer",
   "enum.toolKind.edit": "Editar",

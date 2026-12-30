@@ -189,12 +189,6 @@ func TestMutationConfirmation(t *testing.T) {
 		// wantBody is a value that the request body must carry unchanged.
 		wantBody string
 	}{
-		{[]string{"org", "delete"}, ownsandv1connect.OrganizationServiceDeleteOrganizationProcedure, "Deleted organization " + org + ".\n", org},
-		{[]string{"org", "transfer", "fixture-user"}, ownsandv1connect.OrganizationServiceTransferOwnershipProcedure, "Transferred ownership.\n", "fixture-user"},
-		{[]string{"member", "remove", "fixture-user"}, ownsandv1connect.MemberServiceRemoveMemberProcedure, "Removed member fixture-user.\n", "fixture-user"},
-		// A line feed in the ID must not forge a second confirmation line. The
-		// request keeps the exact ID; only the confirmation escapes it.
-		{[]string{"member", "remove", "ABC\nforged"}, ownsandv1connect.MemberServiceRemoveMemberProcedure, "Removed member ABC\\nforged.\n", "ABC\nforged"},
 		{[]string{"snapshot", "delete", resource}, ownsandv1connect.SnapshotServiceDeleteSnapshotProcedure, "Deleted snapshot " + resource + ".\n", resource},
 		{[]string{"template", "delete", resource}, ownsandv1connect.SnapshotServiceDeleteTemplateProcedure, "Deleted template " + resource + ".\n", resource},
 	} {
@@ -967,7 +961,6 @@ func TestSecretShortWriteFailsCommand(t *testing.T) {
 		secret string
 	}{
 		{"api-key create", []string{"api-key", "create", "--name", "ci"}, "osk_newsecretvalue"},
-		{"member invite", []string{"member", "invite", "--role", "admin"}, "osi_abcdefsecret"},
 		{"enrollment-token create", []string{"enrollment-token", "create"}, "ose_newsecretvalue"},
 	} {
 		t.Run(tc.name+" text", func(t *testing.T) {
@@ -1283,5 +1276,16 @@ func TestLogHandlerEscapesRecordText(t *testing.T) {
 		if rest := out[loc[1]:]; rest != wantRest {
 			t.Errorf("color=%t: after the time prefix got %q, want %q", color, rest, wantRest)
 		}
+	}
+}
+
+func TestConfirmationEscapesLineBreaks(t *testing.T) {
+	var stderr bytes.Buffer
+	a := app{env: Env{Stderr: &stderr}, fmt: FormatText}
+	if err := a.printDone(&ownsandv1.DeleteSnapshotResponse{}, "Deleted snapshot ABC\nforged."); err != nil {
+		t.Fatal(err)
+	}
+	if got := stderr.String(); got != "Deleted snapshot ABC\\nforged.\n" {
+		t.Fatalf("unexpected confirmation: %q", got)
 	}
 }

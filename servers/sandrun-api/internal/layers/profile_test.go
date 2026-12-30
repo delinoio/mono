@@ -429,13 +429,9 @@ func TestRunnerProfiles(t *testing.T) {
 	_, err = w.env.User(w.org.Member).Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: base()}))
 	wantCode(t, "member creates", err, connect.CodePermissionDenied)
 	agent := base()
-	agent.Name, agent.WorkloadKind, agent.WorkspacePath, agent.AgentIntegrationId = "agent", sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION, "", api.NewID()
+	agent.Name, agent.WorkloadKind, agent.WorkspacePath = "agent", sandrunv1.WorkloadKind(2), ""
 	_, err = admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: agent}))
 	wantCode(t, "retired workload", err, connect.CodeInvalidArgument)
-	invalid := base()
-	invalid.AgentIntegrationId = api.NewID()
-	_, err = admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: invalid}))
-	wantCode(t, "retired integration field", err, connect.CodeInvalidArgument)
 
 	// List with a kind filter; members read.
 	list, err := w.env.User(w.org.Member).Profile.ListRunnerProfiles(ctx, connect.NewRequest(&sandrunv1.ListRunnerProfilesRequest{OrganizationId: w.org.ID, WorkloadKind: sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION}))
@@ -562,8 +558,7 @@ func TestRunnerProfileWindowsGuestRejectedBeforeOtherChecks(t *testing.T) {
 	badName.Name = "Not Kebab"
 	retiredProfile := proto.CloneOf(windows)
 	retiredProfile.Name = "agent"
-	retiredProfile.WorkloadKind = sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION
-	retiredProfile.AgentIntegrationId = api.NewID()
+	retiredProfile.WorkloadKind = sandrunv1.WorkloadKind(2)
 	retiredProfile.WorkspacePath = ""
 	for name, p := range map[string]*sandrunv1.RunnerProfile{
 		"valid":            windows,

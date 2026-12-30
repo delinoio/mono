@@ -1,5 +1,23 @@
 # @apps/lino
 
+## 0.1.13
+
+### Patch Changes
+
+- cf3e352: Keep IME confirmation Enter keystrokes from submitting Chat messages in WebKit.
+- 2364dd5: Apply memory edits to the latest saved record so that saving a draft preserves newer notes, inferences and related links that the user did not edit.
+- fbc6d36: Fix sign-in restore, assistant requests, and the Chat, Tasks and Briefing views on older iOS and macOS system webviews. Preserve the interface theme, confirmation prompts and focus restoration on iOS 15.0–15.3.
+- 406ed26: Update the Rust crates `zbus` (5.19.1 to 5.19.2, and 6.9.0 to 6.10.0) and `zvariant` (5.15.1 to 5.15.2) in DeliDev and Lino for Linux (RUSTSEC-2026-0740, RUSTSEC-2026-0741).
+- Updated dependencies [53d055a]
+- Updated dependencies [fbc6d36]
+- Updated dependencies [afed486]
+- Updated dependencies [21ebf72]
+- Updated dependencies [f1bf2ce]
+  - delino-i18n@0.1.10
+  - delino-ui@0.0.9
+  - @delino/sandcrew-protos@0.0.7
+  - @delino/sandrun-protos@0.3.0
+
 ## 0.1.12
 
 ### Patch Changes

@@ -37,8 +37,8 @@ message RunnerProfile {
   string name = 3;
   // Cannot change after creation.
   WorkloadKind workload_kind = 4;
-  // Retired. Must be absent on new profiles.
-  string agent_integration_id = 5;
+  reserved 5;
+  reserved "agent_integration_id";
   // Required for DEV_SESSION, absent otherwise. An absolute guest path in the
   // syntax of guest_os.
   string workspace_path = 6;
@@ -118,8 +118,7 @@ message UpdateRunnerProfileRequest {
   string organization_id = 1;
   string runner_profile_id = 2;
   RunnerProfile profile = 3;
-  // Paths of RunnerProfile to change. `workload_kind` and
-  // `agent_integration_id` are rejected with `invalid_argument`.
+  // Paths of RunnerProfile to change. `workload_kind` cannot change.
   // Use `base_image` or `ownsand_template_id` to replace the source. If the
   // mask names either member, the profile must select a member named in the
   // mask. The oneof name `source` is not a field path.

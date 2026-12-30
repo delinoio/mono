@@ -70,9 +70,6 @@ func unaryNoOrg[Req, Res any](ctx context.Context, fn func(context.Context, *con
 // Organizations returns the OrganizationService wrapper.
 func (c *Client) Organizations() *OrganizationService { return &OrganizationService{c} }
 
-// Members returns the MemberService wrapper.
-func (c *Client) Members() *MemberService { return &MemberService{c} }
-
 // Devices returns the DeviceService wrapper.
 func (c *Client) Devices() *DeviceService { return &DeviceService{c} }
 
@@ -97,11 +94,6 @@ func (c *Client) Billing() *BillingService { return &BillingService{c} }
 // OrganizationService wraps delino.ownsand.v1.OrganizationService.
 type OrganizationService struct{ c *Client }
 
-// Create creates an organization; the caller becomes its owner.
-func (s *OrganizationService) Create(ctx context.Context, req *ownsandv1.CreateOrganizationRequest) (*ownsandv1.CreateOrganizationResponse, error) {
-	return unaryNoOrg(ctx, s.c.organizations.CreateOrganization, req)
-}
-
 // Get reads one organization.
 func (s *OrganizationService) Get(ctx context.Context, req *ownsandv1.GetOrganizationRequest) (*ownsandv1.GetOrganizationResponse, error) {
 	return unary(ctx, s.c, s.c.organizations.GetOrganization, req)
@@ -110,54 +102,6 @@ func (s *OrganizationService) Get(ctx context.Context, req *ownsandv1.GetOrganiz
 // List lists the organizations of the signed-in user.
 func (s *OrganizationService) List(ctx context.Context, req *ownsandv1.ListOrganizationsRequest) (*ownsandv1.ListOrganizationsResponse, error) {
 	return unaryNoOrg(ctx, s.c.organizations.ListOrganizations, req)
-}
-
-// Delete deletes the organization.
-func (s *OrganizationService) Delete(ctx context.Context, req *ownsandv1.DeleteOrganizationRequest) (*ownsandv1.DeleteOrganizationResponse, error) {
-	return unary(ctx, s.c, s.c.organizations.DeleteOrganization, req)
-}
-
-// TransferOwnership makes another member the owner.
-func (s *OrganizationService) TransferOwnership(ctx context.Context, req *ownsandv1.TransferOwnershipRequest) (*ownsandv1.TransferOwnershipResponse, error) {
-	return unary(ctx, s.c, s.c.organizations.TransferOwnership, req)
-}
-
-// MemberService wraps delino.ownsand.v1.MemberService.
-type MemberService struct{ c *Client }
-
-// CreateInvitation creates a one-time invitation and returns its secret once.
-func (s *MemberService) CreateInvitation(ctx context.Context, req *ownsandv1.CreateInvitationRequest) (*ownsandv1.CreateInvitationResponse, error) {
-	return unary(ctx, s.c, s.c.members.CreateInvitation, req)
-}
-
-// ListInvitations lists pending invitations.
-func (s *MemberService) ListInvitations(ctx context.Context, req *ownsandv1.ListInvitationsRequest) (*ownsandv1.ListInvitationsResponse, error) {
-	return unary(ctx, s.c, s.c.members.ListInvitations, req)
-}
-
-// RevokeInvitation revokes a pending invitation.
-func (s *MemberService) RevokeInvitation(ctx context.Context, req *ownsandv1.RevokeInvitationRequest) (*ownsandv1.RevokeInvitationResponse, error) {
-	return unary(ctx, s.c, s.c.members.RevokeInvitation, req)
-}
-
-// AcceptInvitation joins the organization of an invitation secret.
-func (s *MemberService) AcceptInvitation(ctx context.Context, req *ownsandv1.AcceptInvitationRequest) (*ownsandv1.AcceptInvitationResponse, error) {
-	return unaryNoOrg(ctx, s.c.members.AcceptInvitation, req)
-}
-
-// List lists members.
-func (s *MemberService) List(ctx context.Context, req *ownsandv1.ListMembersRequest) (*ownsandv1.ListMembersResponse, error) {
-	return unary(ctx, s.c, s.c.members.ListMembers, req)
-}
-
-// UpdateRole changes a member role.
-func (s *MemberService) UpdateRole(ctx context.Context, req *ownsandv1.UpdateMemberRoleRequest) (*ownsandv1.UpdateMemberRoleResponse, error) {
-	return unary(ctx, s.c, s.c.members.UpdateMemberRole, req)
-}
-
-// Remove removes a member.
-func (s *MemberService) Remove(ctx context.Context, req *ownsandv1.RemoveMemberRequest) (*ownsandv1.RemoveMemberResponse, error) {
-	return unary(ctx, s.c, s.c.members.RemoveMember, req)
 }
 
 // DeviceService wraps delino.ownsand.v1.DeviceService.

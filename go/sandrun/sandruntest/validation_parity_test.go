@@ -130,7 +130,7 @@ func TestCreateRunnerProfileRequiredEnums(t *testing.T) {
 		guestOS sandrunv1.GuestOs
 		wantErr string
 	}{
-		{"retired workload kind", sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION, linux, "invalid workload_kind: must be GITHUB_JOB or DEV_SESSION"},
+		{"retired workload kind", 2, linux, "invalid workload_kind: must be a defined WorkloadKind value"},
 		{"undefined workload kind", 99, linux, "invalid workload_kind: must be a defined WorkloadKind value"},
 		{"negative workload kind", -1, linux, "invalid workload_kind: must be a defined WorkloadKind value"},
 		{"undefined guest OS", dev, 99, "invalid guest_os: must be a defined GuestOs value"},

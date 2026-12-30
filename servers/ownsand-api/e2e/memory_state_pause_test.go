@@ -15,25 +15,27 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
-// memoryStateAgentEnv selects the requested Firecracker runtime or the default Linux guest runtime with the
+// memoryStateAgent selects the requested Firecracker runtime or the default Linux guest runtime with the
 // memory-state pause switched on.
-func memoryStateAgentEnv(t *testing.T) (env []string, processRuntime bool) {
+func memoryStateAgent(t *testing.T) (agent agentRuntime, processRuntime bool) {
 	t.Helper()
 	requireE2E(t)
 	if runtime.GOOS == "linux" && os.Getenv("OWNSAND_FC_TEST_BINARY") != "" {
-		return append(firecrackerAgentEnv(t), "OWNSAND_AGENT_MEMORY_STATE_PAUSE=true"), false
+		agent.env = firecrackerAgentEnv(t)
+	} else {
+		kernel, rootfs := os.Getenv(envVZKernel), os.Getenv(envVZRootfs)
+		kind, reason := defaultLinuxGuestRuntime(runtime.GOOS, kernel, rootfs)
+		switch kind {
+		case linuxGuestRuntimeUnavailable:
+			t.Skip(reason)
+		case linuxGuestRuntimeVirtualization:
+			agent = virtualizationAgent(t, kernel, rootfs)
+		default:
+			agent.env, processRuntime = processRuntimeEnv(buildBinaries(t)), true
+		}
 	}
-	kernel, rootfs := os.Getenv(envVZKernel), os.Getenv(envVZRootfs)
-	kind, reason := defaultLinuxGuestRuntime(runtime.GOOS, kernel, rootfs)
-	switch kind {
-	case linuxGuestRuntimeUnavailable:
-		t.Skip(reason)
-	case linuxGuestRuntimeVirtualization:
-		env = virtualizationAgentEnv(t, kernel, rootfs)
-	default:
-		env, processRuntime = processRuntimeEnv(buildBinaries(t)), true
-	}
-	return append(env, "OWNSAND_AGENT_MEMORY_STATE_PAUSE=true"), processRuntime
+	agent.env = append(agent.env, "OWNSAND_AGENT_MEMORY_STATE_PAUSE=true")
+	return agent, processRuntime
 }
 
 // TestMemoryStatePause runs the memory-state pause through the control plane,
@@ -42,8 +44,8 @@ func memoryStateAgentEnv(t *testing.T) (env []string, processRuntime bool) {
 // damaged state ends it with RESTORE_FAILED.
 func TestMemoryStatePause(t *testing.T) {
 	t.Parallel()
-	agentEnv, processRuntime := memoryStateAgentEnv(t)
-	s := newStack(t, stackOptions{agentEnv: agentEnv})
+	agent, processRuntime := memoryStateAgent(t)
+	s := newStack(t, stackOptions{agent: agent})
 	ctx := s.ctx(5 * time.Minute)
 	c, user := s.apiKeyClient(ownsand.TransportAuto), s.userClient(ownsand.TransportAuto)
 

@@ -4,6 +4,7 @@ package sandruntest_test
 
 import (
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/delinoio/mono/go/sandrun"
 	"github.com/delinoio/mono/go/sandrun/sandruntest"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
 
 func TestOwnSandLinkLifecycle(t *testing.T) {
@@ -24,9 +26,9 @@ func TestOwnSandLinkLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	links := client.OwnSandLinks()
+	links := sandrunv1connect.NewOwnSandLinkServiceClient(http.DefaultClient, server.URL, fixtureAuth(server))
 	get := func(id string) (*connect.Response[sandrunv1.GetOwnSandLinkResponse], error) {
-		return links.GetOwnSandLink(t.Context(), connect.NewRequest(&sandrunv1.GetOwnSandLinkRequest{
+		return client.OwnSandLinks().GetOwnSandLink(t.Context(), connect.NewRequest(&sandrunv1.GetOwnSandLinkRequest{
 			OrganizationId: id,
 		}))
 	}
@@ -166,11 +168,7 @@ func TestOwnSandLinkCreateOnly(t *testing.T) {
 	server := sandruntest.New()
 	t.Cleanup(server.Close)
 	orgID := server.AddOrganization("test").GetOrganizationId()
-	client, err := sandrun.New(sandrun.Options{BaseURL: server.URL, APIKey: server.AccessToken})
-	if err != nil {
-		t.Fatal(err)
-	}
-	links := client.OwnSandLinks()
+	links := sandrunv1connect.NewOwnSandLinkServiceClient(http.DefaultClient, server.URL, fixtureAuth(server))
 	const ownsandOrgID = "018f0000-0000-7000-8000-0000000000a1"
 	set := func(key string, createOnly bool, expectedID *string) (*connect.Response[sandrunv1.SetOwnSandLinkResponse], error) {
 		return links.SetOwnSandLink(t.Context(), connect.NewRequest(&sandrunv1.SetOwnSandLinkRequest{

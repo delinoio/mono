@@ -39,6 +39,16 @@ func TestRunWorkerSkipsPreCanceledStartup(t *testing.T) {
 	}
 }
 
+// Block the first task until the pass ends, without using a database.
+func tasksWithBlockedFirstTask(s *Service) []workerTask {
+	tasks := s.tasks()
+	tasks[0].run = func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return tasks
+}
+
 func TestRunOnceLogsPassDeadline(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -54,9 +64,6 @@ func TestRunOnceLogsPassDeadline(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var logs bytes.Buffer
 				s := New(Config{Logger: slog.New(slog.NewJSONHandler(&logs, nil))})
-				// Block the first task at its reconciliation slot so the
-				// test can stop the pass before it needs a database.
-				s.subscriptionCancellationRun <- struct{}{}
 				parent, stop := context.WithCancel(t.Context())
 				defer stop()
 				pass, cancel := context.WithTimeout(parent, time.Second)
@@ -70,7 +77,7 @@ func TestRunOnceLogsPassDeadline(t *testing.T) {
 						stop()
 					}()
 				}
-				s.RunOnce(pass)
+				s.runOnce(pass, tasksWithBlockedFirstTask(s))
 
 				if tc.shutdown {
 					if logs.Len() != 0 {
@@ -86,7 +93,7 @@ func TestRunOnceLogsPassDeadline(t *testing.T) {
 					want.Skipped = append(want.Skipped, task.name)
 				}
 				if !tc.beforeStart {
-					want.Interrupted = "reconcile_pending_subscription_cancellations"
+					want.Interrupted = "reconcile_pending_account_deletions"
 					want.Skipped = want.Skipped[1:]
 				}
 				if got := readWorkerLogRecords(t, &logs); !reflect.DeepEqual(got, []workerLogRecord{want}) {
@@ -104,9 +111,6 @@ func TestRunWorkerLogsWakeDeadline(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var logs bytes.Buffer
 				s := New(Config{Logger: slog.New(slog.NewJSONHandler(&logs, nil))})
-				// Let the startup pass expire at the first task so a
-				// queued wake runs without using a database.
-				s.subscriptionCancellationRun <- struct{}{}
 				s.Wake()
 				ctx, stop := context.WithCancel(t.Context())
 				defer stop()
@@ -119,7 +123,7 @@ func TestRunWorkerLogsWakeDeadline(t *testing.T) {
 					stop()
 					return time.Now()
 				}
-				s.RunWorker(ctx, time.Hour)
+				s.runWorker(ctx, time.Hour, tasksWithBlockedFirstTask(s))
 
 				var failures []workerLogRecord
 				for _, record := range readWorkerLogRecords(t, &logs) {
