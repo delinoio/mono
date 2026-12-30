@@ -21,7 +21,7 @@ Delino에서 호스팅하는 모든 서비스에 하나의 Delino 계정을 사�
 | SandRun                     | SandRun 러너에서 시작되는 CI 작업당 5크레딧입니다. OwnSand 요금은 별도로 부과됩니다.                                               |
 | SandCrew 및 SandFlow        | 성공적으로 실행된 SandFlow 명령 또는 에이전트 단계당 1크레딧입니다. OwnSand 및 모델 제공업체 요금도 부과될 수 있습니다.            |
 | Gateway Cloud               | 성공한 [모델 요청](/ko/guide/gateway/cloud)당 0.1크레딧입니다. 제공업체에는 직접 요금을 지불합니다.                                |
-| SandFlow 실행 기록          | R2에 보관된 완료 및 취소된 실행 기록에 대해 GiB당 월 30크레딧이 부과됩니다.                                                        |
+| SandFlow 실행 기록          | R2에 보관된 성공 및 취소된 실행 기록에 대해 GiB당 월 30크레딧이 부과됩니다.                                                        |
 | Delino Gateway, 자체 호스팅 | 요금이 없습니다. 결제 계정이 필요하지 않습니다.                                                                                    |
 
 [DeliDev](/ko/guide/delidev)는 선택한 조직의 서비스를 사용합니다. [Lino 컴퓨터 설정](/ko/guide/lino/computer)에도 OwnSand가 사용됩니다. 작업을 시작하기 전에 조직을 확인하세요. 앱마다 별도의 결제 계정을 만들 필요는 없습니다.
@@ -46,7 +46,7 @@ Delino 계정이 필요합니다. 조직을 연결하려면 해당 조직의 소
 
 조직에 **이 조직은 차단되었습니다**라는 메시지가 표시되면 결제 계정에 활성 구독이 없거나 크레딧이 없는 것입니다. [크레딧 소진 시](/ko/guide/accounts-billing/non-payment)를 참고하세요.
 
-## 연결 변경 또는 해제
+## 연결 변경 또는 해제 {#change-link}
 
 SandRun, SandFlow, Gateway Cloud의 경우 Delino Accounts에서 **조직**을 여세요. 팀을 이전하거나 삭제하기 전에 조직 슬러그를 입력하고 **서비스 연결 해제**를 선택하세요. 요금을 지불하는 계정을 변경하려면 새 결제 계정에서 서비스를 연결하세요.
 

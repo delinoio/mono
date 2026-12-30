@@ -57,7 +57,7 @@ Verwenden Sie BYOA von Delino („Bring Your Own Agent“), wenn Sie eine Deskto
 
 Ein Team verfügt über einen Linux-Server und zwei Macs. Es möchte die Geräte für CI, Coding-Agenten und Tests einer Desktop-App nutzen.
 
-1. Der Inhaber erstellt in der Delino Console ein Team, verknüpft in OwnSand ein Abrechnungskonto und fügt die drei Computer hinzu. Dabei legt er für jeden Computer Limits fest.
+1. Der Inhaber erstellt in der Delino Console ein Team, [verknüpft ein Abrechnungskonto](/de/guide/accounts-billing#set-up-billing) für OwnSand und SandRun und fügt die drei Computer hinzu. Dabei legt er für jeden Computer Limits fest.
 2. Der Inhaber gewährt einem Teammitglied Administratorzugriff auf SandRun. Der Administrator verbindet GitHub mit derselben Organisation.
 3. Der Administrator erstellt Runner-Profile, beispielsweise `linux-build` mit hoher Priorität und `mac-test` mit niedrigerer Priorität.
 4. Ein Entwickler pusht einen Commit. Der Workflow verwendet das Label `sandrun-linux-build`, daher erstellt SandRun eine Sandbox auf dem Linux-Server und führt den Job darin aus.
@@ -65,7 +65,7 @@ Ein Team verfügt über einen Linux-Server und zwei Macs. Es möchte die Geräte
 6. Die Macs sind ausgelastet, daher warten die nächsten Anfragen in derselben Warteschlange. SandRun startet zuerst die Anfrage mit der höchsten Priorität.
 7. Das Team betreibt außerdem Delino Gateway auf einem eigenen Server. Die Coding-Agenten rufen einen gemeinsamen Modellalias auf, und der Administrator legt ein Budget für sie fest. SandRun und OwnSand benötigen das Gateway nicht, und das Gateway benötigt weder SandRun noch OwnSand.
 
-Am Monatsende zeigt das Abrechnungskonto die OwnSand-Nutzung für all diese Arbeiten an. OwnSand berechnet keine Gebühren für Geräte, Mitglieder oder die Laufzeit von Sandboxes. Siehe [Preise und Nutzung](/de/guide/accounts-billing/prices).
+Am Monatsende zeigt das Abrechnungskonto die OwnSand-Nutzung für all diese Arbeiten und die SandRun-Gebühren für CI-Jobs an. OwnSand berechnet keine Gebühren für Geräte, Mitglieder oder die Laufzeit von Sandboxes. Siehe [Preise und Nutzung](/de/guide/accounts-billing/prices).
 
 ## Wo Ihre Daten bleiben
 

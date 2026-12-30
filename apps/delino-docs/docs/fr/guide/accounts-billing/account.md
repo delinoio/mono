@@ -66,6 +66,7 @@ Avant de supprimer votre compte, effectuez les opérations suivantes :
 
 - Transférez ou supprimez chaque compte de facturation dont vous êtes propriétaire. Consultez [Membres et rôles](/fr/guide/accounts-billing/members#transfer).
 - Transférez ou supprimez chaque organisation d’équipe dont vous êtes propriétaire dans [Delino Console](https://console.delino.io), sous **Paramètres** → **Membres**.
+- Si SandRun, SandFlow et Gateway Cloud sont associés à votre organisation personnelle, dissociez-les. Dans le compte de facturation, ouvrez **Organisations**, saisissez le slug de votre organisation personnelle et sélectionnez **Dissocier les services**. Si vous ne pouvez pas gérer ce compte de facturation, demandez à son propriétaire ou à un administrateur de le faire.
 
 Ensuite, dans **Zone de danger**, sélectionnez **Supprimer le compte**, saisissez `DELETE` et confirmez.
 

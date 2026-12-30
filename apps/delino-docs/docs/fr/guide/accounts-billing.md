@@ -21,7 +21,7 @@ Un compte de facturation peut prendre en charge les frais de plusieurs organisat
 | SandRun                            | 5 crédits par tâche CI qui démarre sur un exécuteur SandRun. Les frais OwnSand sont facturés séparément.                                                      |
 | SandCrew et SandFlow               | 1 crédit par commande SandFlow ou étape d’agent exécutée avec succès. Des frais OwnSand et des frais du fournisseur de modèles peuvent également s’appliquer. |
 | Gateway Cloud                      | 0,1 crédit par [requête adressée à un modèle](/fr/guide/gateway/cloud) qui aboutit. Vous payez directement les fournisseurs.                                  |
-| Historique des exécutions SandFlow | 30 crédits par Gio et par mois pour les exécutions terminées et annulées archivées dans R2.                                                                   |
+| Historique des exécutions SandFlow | 30 crédits par Gio et par mois pour les exécutions réussies et annulées archivées dans R2.                                                                    |
 | Delino Gateway, auto-hébergé       | Aucuns frais. Aucun compte de facturation n’est nécessaire.                                                                                                   |
 
 [DeliDev](/fr/guide/delidev) utilise les services de l’organisation sélectionnée. La [configuration d’un ordinateur pour Lino](/fr/guide/lino/computer) utilise également OwnSand. Vérifiez l’organisation sélectionnée avant de commencer à travailler. Vous n’avez pas besoin d’un compte de facturation distinct pour chaque application.
@@ -46,7 +46,7 @@ La page **Facturation et utilisation** affiche désormais le statut **Actif**, l
 
 Si le message **Cette organisation est bloquée** s’affiche, le compte de facturation n’a pas d’abonnement actif ou n’a plus de crédit. Consultez la page [Lorsque le crédit est épuisé](/fr/guide/accounts-billing/non-payment).
 
-## Modifier ou supprimer l’association
+## Modifier ou supprimer l’association {#change-link}
 
 Pour SandRun, SandFlow et Gateway Cloud, ouvrez **Organisations** dans Delino Accounts. Saisissez le slug de l’organisation et sélectionnez **Dissocier les services** avant de transférer ou de supprimer une équipe. Pour changer de compte payeur, associez les services depuis le nouveau compte de facturation.
 

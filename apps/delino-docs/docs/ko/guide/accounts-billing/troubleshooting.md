@@ -49,7 +49,7 @@
 | `the caller's role in the billing account does not allow this action` | 역할이 바뀌었거나, 현재 역할로는 이 작업을 할 수 없습니다. | 소유자 또는 관리자에게 문의하세요. [역할](/ko/guide/accounts-billing/members#roles)을 참조하세요. |
 | `This item was not found, or you no longer have access to it.`        | 결제 계정이 삭제되었거나, 더 이상 멤버가 아닙니다.         | 소유자 또는 관리자에게 초대를 요청하세요.                                                         |
 | `a billing account that owes $0.01 or more cannot be deleted`         | 결제 계정에 미납액이 있습니다.                             | 미납액이 $0.01(10크레딧) 미만이 될 때까지 크레딧을 충전하세요.                                    |
-| `a billing account with linked organizations cannot be deleted`       | 아직 연결된 조직이 있습니다.                               | OwnSand 콘솔에서 각 조직의 연결을 해제하세요.                                                     |
+| `a billing account with linked organizations cannot be deleted`       | 아직 연결된 조직이 있습니다.                               | [각 조직의 연결을 해제하세요](/ko/guide/accounts-billing#change-link).                            |
 | `a top-up payment is still awaiting confirmation`                     | Polar가 아직 충전 결제를 확인하지 않았습니다.              | 결제가 확인될 때까지 기다린 후 다시 시도하세요.                                                   |
 
 ## OwnSand 조직

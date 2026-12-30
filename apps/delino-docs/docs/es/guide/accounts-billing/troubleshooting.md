@@ -49,7 +49,7 @@ En esta página se enumeran los mensajes de Delino Accounts y los mensajes de fa
 | `the caller's role in the billing account does not allow this action` | Su rol cambió o no permite esta acción.                               | Consulte al propietario o a un administrador. Consulte [Roles](/es/guide/accounts-billing/members#roles). |
 | `This item was not found, or you no longer have access to it.`        | La cuenta de facturación se eliminó o usted ya no es miembro de ella. | Pida una invitación a un propietario o administrador.                                                     |
 | `a billing account that owes $0.01 or more cannot be deleted`         | La cuenta de facturación tiene una deuda.                             | Añada crédito hasta que la deuda sea inferior a 0,01 USD (10 créditos).                                   |
-| `a billing account with linked organizations cannot be deleted`       | Todavía hay una organización vinculada.                               | Desvincule cada organización en la consola de OwnSand.                                                    |
+| `a billing account with linked organizations cannot be deleted`       | Todavía hay una organización vinculada.                               | [Desvincule cada organización](/es/guide/accounts-billing#change-link).                                   |
 | `a top-up payment is still awaiting confirmation`                     | Polar aún no ha confirmado una recarga.                               | Espere la confirmación y vuelva a intentarlo.                                                             |
 
 ## Organizaciones de OwnSand

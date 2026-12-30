@@ -21,7 +21,7 @@ Una cuenta de facturación puede cubrir los gastos de varias organizaciones y ca
 | SandRun                              | 5 créditos por cada trabajo de CI que se inicie en un ejecutor de SandRun. OwnSand se cobra por separado.                                                        |
 | SandCrew y SandFlow                  | 1 crédito por cada comando de SandFlow o paso de un agente que se complete correctamente. También pueden aplicarse cargos de OwnSand y del proveedor de modelos. |
 | Gateway Cloud                        | 0,1 créditos por cada [solicitud a un modelo](/es/guide/gateway/cloud) que se complete correctamente. Usted paga directamente a los proveedores.                 |
-| Historial de ejecuciones de SandFlow | 30 créditos por GiB al mes por las ejecuciones completadas y canceladas que se archiven en R2.                                                                   |
+| Historial de ejecuciones de SandFlow | 30 créditos por GiB al mes por las ejecuciones correctas y canceladas que se archiven en R2.                                                                     |
 | Delino Gateway, autoalojado          | Ninguno. No necesita una cuenta de facturación.                                                                                                                  |
 
 [DeliDev](/es/guide/delidev) utiliza los servicios de la organización seleccionada. La [configuración del equipo de Lino](/es/guide/lino/computer) también utiliza OwnSand. Compruebe la organización antes de empezar a trabajar. No necesita una cuenta de facturación distinta para cada aplicación.
@@ -46,7 +46,7 @@ Ahora, en **Facturación y uso** se muestran el estado **Activa**, el nombre de 
 
 Si en la organización aparece el mensaje **Esta organización está bloqueada**, la cuenta de facturación no tiene una suscripción activa o no dispone de crédito. Consulte [Cuando se agota el crédito](/es/guide/accounts-billing/non-payment).
 
-## Cambiar o eliminar la vinculación
+## Cambiar o eliminar la vinculación {#change-link}
 
 Para SandRun, SandFlow y Gateway Cloud, abra **Organizaciones** en Delino Accounts. Introduzca el slug de la organización y seleccione **Desvincular servicios** antes de transferir o eliminar un equipo. Para cambiar la cuenta que cubre los gastos, vincule los servicios desde la nueva cuenta de facturación.
 

@@ -23,6 +23,6 @@
 
 ## 멤버 및 결제 관리하기
 
-조직 관리자는 일반 멤버를 초대하거나 삭제할 수 있습니다. 소유자는 역할 변경, 소유권 이전, 팀 이름 변경 및 팀 삭제도 할 수 있습니다. 팀 소유자라면 팀을 떠나기 전에 소유권을 이전하세요. 먼저 [OwnSand 결제에 미치는 영향](/ko/guide/ownsand/organizations)을 확인하세요.
+조직 관리자는 일반 멤버를 초대하거나 삭제할 수 있습니다. 소유자는 역할 변경, 소유권 이전, 팀 이름 변경 및 팀 삭제도 할 수 있습니다. 팀 소유자라면 팀을 떠나기 전에 소유권을 이전하세요. 먼저 [OwnSand 결제에 미치는 영향](/ko/guide/ownsand/organizations)을 확인하세요. SandRun, SandFlow, Gateway Cloud가 결제 계정에 연결되어 있다면 소유권을 이전하거나 팀을 삭제하기 전에 [연결을 해제하세요](/ko/guide/accounts-billing#change-link).
 
 개인 계정과 결제 계정은 [Delino Accounts](https://accounts.delino.io)에서 관리하세요. 팀 초대는 [결제 계정 초대](/ko/guide/accounts-billing/members)와 다릅니다. 결제 설정을 여는 것만으로는 [결제 계정이 연결되지 않습니다](/ko/guide/accounts-billing#set-up-billing).

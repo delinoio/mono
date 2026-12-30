@@ -21,7 +21,7 @@ Ein Abrechnungskonto kann die Kosten für mehrere Organisationen übernehmen. Je
 | SandRun                         | 5 Credits pro CI-Job, der auf einem SandRun-Runner startet. OwnSand wird separat abgerechnet.                                           |
 | SandCrew und SandFlow           | 1 Credit pro erfolgreichem SandFlow-Befehl oder Agentenschritt. Zusätzlich können Gebühren für OwnSand und den Modellanbieter anfallen. |
 | Gateway Cloud                   | 0,1 Credits pro erfolgreicher [Modellanfrage](/de/guide/gateway/cloud). Sie bezahlen die Anbieter direkt.                               |
-| SandFlow-Ausführungsverlauf     | 30 Credits pro GiB und Monat für abgeschlossene und abgebrochene Ausführungen, die in R2 archiviert sind.                               |
+| SandFlow-Ausführungsverlauf     | 30 Credits pro GiB und Monat für erfolgreiche und abgebrochene Ausführungen, die in R2 archiviert sind.                                 |
 | Delino Gateway, selbst gehostet | Keine. Ein Abrechnungskonto ist nicht erforderlich.                                                                                     |
 
 [DeliDev](/de/guide/delidev) nutzt die Dienste der ausgewählten Organisation. Auch die [Einrichtung eines Computers für Lino](/de/guide/lino/computer) nutzt OwnSand. Prüfen Sie vor Arbeitsbeginn, welche Organisation ausgewählt ist. Sie benötigen nicht für jede App ein eigenes Abrechnungskonto.
@@ -46,7 +46,7 @@ Unter **Abrechnung und Nutzung** sehen Sie jetzt den Status **Aktiv**, den Namen
 
 Wenn für die Organisation die Meldung **Diese Organisation ist gesperrt** angezeigt wird, hat das Abrechnungskonto kein aktives Abonnement oder kein Guthaben. Siehe [Wenn das Guthaben aufgebraucht ist](/de/guide/accounts-billing/non-payment).
 
-## Verknüpfung ändern oder entfernen
+## Verknüpfung ändern oder entfernen {#change-link}
 
 Öffnen Sie für SandRun, SandFlow und Gateway Cloud den Bereich **Organisationen** in Delino Accounts. Geben Sie den Slug der Organisation ein und wählen Sie **Verknüpfung der Dienste aufheben**, bevor Sie ein Team übertragen oder löschen. Um das zahlende Abrechnungskonto zu wechseln, verknüpfen Sie die Dienste vom neuen Abrechnungskonto aus.
 

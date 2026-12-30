@@ -21,7 +21,7 @@ Uma conta de faturamento pode pagar pelo uso de mais de uma organização, e cad
 | SandRun                            | 5 créditos por tarefa de CI iniciada em um executor do SandRun. O uso do OwnSand é cobrado separadamente.                                              |
 | SandCrew e SandFlow                | 1 crédito por comando do SandFlow ou etapa de agente concluídos com sucesso. Também podem ser aplicadas cobranças do OwnSand e do provedor de modelos. |
 | Gateway Cloud                      | 0,1 crédito por [solicitação de modelo](/pt-BR/guide/gateway/cloud) bem-sucedida. Você paga diretamente aos provedores.                                |
-| Histórico de execuções do SandFlow | 30 créditos por GiB por mês pelas execuções concluídas e canceladas arquivadas no R2.                                                                  |
+| Histórico de execuções do SandFlow | 30 créditos por GiB por mês pelas execuções bem-sucedidas e canceladas arquivadas no R2.                                                               |
 | Delino Gateway auto-hospedado      | Nenhuma. Não requer uma conta de faturamento.                                                                                                          |
 
 O [DeliDev](/pt-BR/guide/delidev) usa os serviços da organização selecionada. A [configuração do computador do Lino](/pt-BR/guide/lino/computer) também usa o OwnSand. Verifique a organização antes de começar a trabalhar. Você não precisa de uma conta de faturamento separada para cada aplicativo.
@@ -46,7 +46,7 @@ Agora, **Faturamento e uso** mostra o status **Ativa**, o nome da conta de fatur
 
 Se a organização exibir a mensagem **Esta organização está bloqueada**, a conta de faturamento não tem uma assinatura ativa ou está sem créditos. Consulte [Quando os créditos acabam](/pt-BR/guide/accounts-billing/non-payment).
 
-## Alterar ou remover o vínculo
+## Alterar ou remover o vínculo {#change-link}
 
 Para o SandRun, o SandFlow e o Gateway Cloud, abra **Organizações** no Delino Accounts. Digite o slug da organização e selecione **Desvincular serviços** antes de transferir ou excluir uma equipe. Para alterar a conta pagadora, vincule os serviços a partir da nova conta de faturamento.
 

@@ -49,7 +49,7 @@ This page lists the Delino Accounts messages and the OwnSand billing messages, w
 | `the caller's role in the billing account does not allow this action` | Your role changed or does not allow this action.                | Ask the owner or an admin. See [Roles](/guide/accounts-billing/members#roles). |
 | `This item was not found, or you no longer have access to it.`        | The billing account was deleted, or you are no longer a member. | Ask an owner or admin for an invitation.                                       |
 | `a billing account that owes $0.01 or more cannot be deleted`         | The billing account has debt.                                   | Add credit until it owes less than $0.01 (10 credits).                         |
-| `a billing account with linked organizations cannot be deleted`       | An organization is still linked.                                | Unlink each organization in the OwnSand console.                               |
+| `a billing account with linked organizations cannot be deleted`       | An organization is still linked.                                | [Unlink each organization](/guide/accounts-billing#change-link).               |
 | `a top-up payment is still awaiting confirmation`                     | Polar did not confirm a top-up yet.                             | Wait for the confirmation, and try again.                                      |
 
 ## OwnSand organizations

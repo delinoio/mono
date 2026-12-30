@@ -57,7 +57,7 @@ Delino 托管控制平面，负责为每个沙箱选择设备并控制访问权�
 
 一个团队有一台 Linux 服务器和两台 Mac，希望用它们运行 CI 作业和编程智能体，以及测试桌面应用。
 
-1. 所有者在 Delino Console 中创建团队，在 OwnSand 中关联结算账户，然后添加这三台计算机，并分别为其设置资源限制。
+1. 所有者在 Delino Console 中创建团队，为 OwnSand 和 SandRun [关联结算账户](/zh-Hans/guide/accounts-billing#set-up-billing)，然后添加这三台计算机，并分别为其设置资源限制。
 2. 所有者授予一名团队成员 SandRun 管理员权限。该管理员在同一组织中连接 GitHub。
 3. 管理员创建运行器配置文件，例如优先级较高的 `linux-build` 和优先级较低的 `mac-test`。
 4. 一名开发者推送了一次提交。由于工作流使用了 `sandrun-linux-build` 标签，SandRun 会在 Linux 服务器上创建沙箱，并在其中运行作业。
@@ -65,7 +65,7 @@ Delino 托管控制平面，负责为每个沙箱选择设备并控制访问权�
 6. 两台 Mac 都处于忙碌状态，因此后续请求会在同一个队列中等待。SandRun 会优先处理优先级最高的请求。
 7. 团队还在自己的服务器上运行 Delino Gateway。编程智能体通过同一个模型别名调用模型，管理员为这些智能体设置预算。SandRun 和 OwnSand 不依赖网关，网关也不依赖它们。
 
-月底，结算账户会显示上述所有工作产生的 OwnSand 用量。OwnSand 不按设备数量、成员数量或沙箱运行时长收费。请参阅[价格与用量](/zh-Hans/guide/accounts-billing/prices)。
+月底，结算账户会显示上述所有工作产生的 OwnSand 用量，以及 CI 作业的 SandRun 费用。OwnSand 不按设备数量、成员数量或沙箱运行时长收费。请参阅[价格与用量](/zh-Hans/guide/accounts-billing/prices)。
 
 ## 数据存放位置
 

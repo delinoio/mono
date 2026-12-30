@@ -31,6 +31,16 @@ Ce tableau indique ce que vous pouvez faire à chaque phase :
 
 SandRun ne peut pas démarrer d’exécuteurs pendant ces phases. Les nouvelles demandes restent dans la file d’attente et démarrent une fois le problème de facturation résolu, sauf si leur délai d’attente maximal expire entre-temps.
 
+## SandRun, SandFlow et Gateway Cloud {#shared-services}
+
+Ces services utilisent leur propre [association à un compte de facturation](/fr/guide/accounts-billing#set-up-billing). Tant que ce compte est bloqué ou suspendu, ou si aucun compte n’est associé, ils ne lancent aucun nouveau travail payant :
+
+- SandRun n’enregistre aucun nouvel exécuteur GitHub Actions. Les exécuteurs déjà enregistrés peuvent encore accepter des tâches.
+- SandFlow refuse les nouvelles exécutions et diffère l’exécution.
+- Gateway Cloud refuse les nouvelles requêtes de modèles hébergés.
+
+Vous pouvez toujours consulter les résultats et l’historique, annuler des travaux et faire le ménage.
+
 ## Vérifier l’état
 
 - **Console OwnSand :** tous les membres voient une bannière indiquant le motif ainsi que la date et l’heure de la suspension.

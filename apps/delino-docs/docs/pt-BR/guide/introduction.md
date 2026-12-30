@@ -57,7 +57,7 @@ Use o BYOA by Delino ("Bring Your Own Agent", ou "Traga seu próprio agente") ao
 
 Uma equipe tem um servidor Linux e dois Macs. Ela quer usá-los para CI, agentes de programação e testes de um aplicativo para desktop.
 
-1. O proprietário cria uma equipe no Delino Console, vincula uma conta de faturamento no OwnSand e adiciona os três computadores, definindo limites para cada um.
+1. O proprietário cria uma equipe no Delino Console, [vincula uma conta de faturamento](/pt-BR/guide/accounts-billing#set-up-billing) para o OwnSand e o SandRun e adiciona os três computadores, definindo limites para cada um.
 2. O proprietário concede a um membro da equipe acesso de administrador ao SandRun. O administrador conecta o GitHub na mesma organização.
 3. O administrador cria perfis de executor, por exemplo, `linux-build` com prioridade alta e `mac-test` com prioridade mais baixa.
 4. Um desenvolvedor envia um commit. O fluxo de trabalho usa o rótulo `sandrun-linux-build`, então o SandRun cria um sandbox no servidor Linux e executa o job nele.
@@ -65,7 +65,7 @@ Uma equipe tem um servidor Linux e dois Macs. Ela quer usá-los para CI, agentes
 6. Os Macs estão ocupados, então as próximas solicitações aguardam na mesma fila. O SandRun inicia primeiro a solicitação de maior prioridade.
 7. A equipe também executa o Delino Gateway em um servidor próprio. Os agentes de programação usam um único alias de modelo nas chamadas, e o administrador define um orçamento para eles. O SandRun e o OwnSand não precisam do gateway, e o gateway não precisa deles.
 
-No fim do mês, a conta de faturamento mostra o uso do OwnSand referente a todo esse trabalho. O OwnSand não cobra por dispositivos, membros nem pelo tempo de execução dos sandboxes. Consulte [Preços e uso](/pt-BR/guide/accounts-billing/prices).
+No fim do mês, a conta de faturamento mostra o uso do OwnSand referente a todo esse trabalho e as cobranças do SandRun pelos trabalhos de CI. O OwnSand não cobra por dispositivos, membros nem pelo tempo de execução dos sandboxes. Consulte [Preços e uso](/pt-BR/guide/accounts-billing/prices).
 
 ## Onde ficam seus dados
 

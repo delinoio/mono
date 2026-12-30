@@ -49,7 +49,7 @@
 | `the caller's role in the billing account does not allow this action` | 您的角色已变更，或当前角色不允许此操作。   | 请联系所有者或管理员。参阅[角色](/zh-Hans/guide/accounts-billing/members#roles)。 |
 | `This item was not found, or you no longer have access to it.`        | 结算账户已删除，或您已不再是该账户的成员。 | 请所有者或管理员向您发送邀请。                                                    |
 | `a billing account that owes $0.01 or more cannot be deleted`         | 结算账户有欠款。                           | 充值，直至欠款少于 $0.01（10 点额度）。                                           |
-| `a billing account with linked organizations cannot be deleted`       | 仍有关联的组织。                           | 在 OwnSand 控制台中逐一解除各组织的关联。                                         |
+| `a billing account with linked organizations cannot be deleted`       | 仍有关联的组织。                           | [逐一解除各组织的关联](/zh-Hans/guide/accounts-billing#change-link)。             |
 | `a top-up payment is still awaiting confirmation`                     | Polar 尚未确认一笔充值付款。               | 等待付款确认后重试。                                                              |
 
 ## OwnSand 组织

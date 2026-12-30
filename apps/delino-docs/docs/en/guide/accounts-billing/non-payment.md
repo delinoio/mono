@@ -31,6 +31,16 @@ This table shows what you can do in each phase:
 
 SandRun cannot start runners in these phases. New requests stay in the queue and start after you fix the billing problem, unless their maximum queue wait ends first.
 
+## SandRun, SandFlow and Gateway Cloud {#shared-services}
+
+These services use their own [link to a billing account](/guide/accounts-billing#set-up-billing). While that account is blocked or suspended, or when no account is linked, they start no new paid work:
+
+- SandRun registers no new GitHub Actions runners. Runners that are already registered can still accept jobs.
+- SandFlow rejects new runs and defers execution.
+- Gateway Cloud rejects new hosted model requests.
+
+You can still read results and history, cancel work and clean up.
+
 ## Check the status
 
 - **OwnSand console:** All members see a banner with the reason and the suspension time.
