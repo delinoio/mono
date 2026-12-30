@@ -316,6 +316,22 @@ test("a policy that cannot be read cannot be replaced", async () => {
   expect(form.sent).toEqual([]);
 });
 
+test("a failed target lookup keeps the workspace draft when returning", async () => {
+  const form = await openForm({ workspace: record(), keys: {} });
+  form.type("Budget (micro-USD)", "128900");
+
+  await form.enterKey("unknown");
+  expect((await form.dialog.findByRole("alert")).textContent).toContain(
+    "Access denied",
+  );
+
+  await form.enterKey(" ");
+  await waitFor(() =>
+    expect(form.field("Budget (micro-USD)").value).toBe("128900"),
+  );
+  expect(form.sent).toEqual([]);
+});
+
 test("guided edits show in the advanced mode and reach a submission there", async () => {
   const stored = record();
   const form = await openForm({ workspace: stored });
