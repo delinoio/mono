@@ -1009,7 +1009,9 @@ export function Settings({
                     <div className="console-inline-select">
                       <Select
                         label={
-                          <span className="visually-hidden">{t("role")}</span>
+                          <span className="visually-hidden">
+                            {t("roleForMember", { user: member.userId })}
+                          </span>
                         }
                         value={String(member.role)}
                         disabled={change.isPending}
@@ -1049,6 +1051,9 @@ export function Settings({
 
                   {editable ? (
                     <Button
+                      aria-label={t("transferForMember", {
+                        user: member.userId,
+                      })}
                       variant={ButtonVariant.Secondary}
                       size={ButtonSize.Small}
                       disabled={change.isPending}
@@ -1062,6 +1067,10 @@ export function Settings({
 
                   {canRemove ? (
                     <Button
+                      aria-label={t(
+                        isSelf ? "leaveForMember" : "removeForMember",
+                        { user: member.userId },
+                      )}
                       variant={ButtonVariant.Secondary}
                       size={ButtonSize.Small}
                       disabled={change.isPending}
