@@ -323,6 +323,43 @@ test("organization switcher switches organizations and opens the create dialog",
   expect(replace).toHaveBeenCalledWith("/acme-labs/");
 });
 
+test("organization switcher exposes full slugs for similar long team names", async () => {
+  const prefix = "northwind-" + "a".repeat(52);
+  const first = `${prefix}x`;
+  const second = `${prefix}y`;
+  mount("/studio/", {
+    listOrganizations: () => ({
+      organizations: [
+        personal,
+        team,
+        {
+          ...team,
+          organizationId: "first",
+          name: "Northwind Team",
+          slug: first,
+        },
+        {
+          ...team,
+          organizationId: "second",
+          name: "Northwind Team",
+          slug: second,
+        },
+      ],
+    }),
+  });
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Organization: Studio" }),
+  );
+
+  expect((await screen.findByText(`/${first}`)).getAttribute("title")).toBe(
+    `/${first}`,
+  );
+  expect(screen.getByText(`/${second}`).getAttribute("title")).toBe(
+    `/${second}`,
+  );
+});
+
 async function submitCreateOrganization(name: string) {
   fireEvent.click(screen.getAllByRole("button", { name: messages.create })[0]);
   const dialog = await screen.findByRole("dialog");
@@ -883,6 +920,56 @@ test("renders standalone invitation acceptance without leaking organization name
   await waitFor(() => expect(accepted).toHaveLength(1));
   expect(accepted[0]).toMatchObject({ invitationId: "inv-123" });
   expect(replace).toHaveBeenCalledWith("/studio/");
+});
+
+test("explains the required email verification and lets the user retry the invitation", async () => {
+  using replace = rs
+    .spyOn(window.location, "replace")
+    .mockImplementation(() => {});
+  const acceptInvitation = rs
+    .fn()
+    .mockRejectedValueOnce(
+      new ConnectError(
+        "verify your email before joining",
+        Code.FailedPrecondition,
+      ),
+    )
+    .mockResolvedValueOnce({ organization: team });
+  mount("/invite/inv-123", {
+    acceptOrganizationInvitation: acceptInvitation,
+  });
+
+  const accept = await screen.findByRole("button", { name: messages.accept });
+  const guidance =
+    "Verify your primary email address, then try accepting the invitation again.";
+  fireEvent.click(accept);
+  await waitFor(() =>
+    expect(
+      screen.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toContain(guidance),
+  );
+  expect(replace).not.toHaveBeenCalled();
+
+  fireEvent.click(accept);
+  await waitFor(() => expect(replace).toHaveBeenCalledWith("/studio/"));
+  expect(acceptInvitation).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(guidance)).toBeNull();
+});
+
+test.each([
+  ["invitation not found", Code.NotFound],
+  ["account deletion is in progress", Code.FailedPrecondition],
+])("shows a general invitation error for %s", async (message, code) => {
+  mount("/invite/inv-123", {
+    acceptOrganizationInvitation: () => {
+      throw new ConnectError(message, code);
+    },
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: messages.accept }));
+  expect(
+    (await screen.findByText(messages.failed)).closest('[role="alert"]'),
+  ).toBeTruthy();
 });
 
 test("renders billing settings handoff linking to Delino Accounts", async () => {

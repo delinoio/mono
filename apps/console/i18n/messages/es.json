@@ -132,6 +132,7 @@
   "inviteDescription": "Ha recibido una invitación para unirse a una organización en Delino Console. Acepte la invitación abajo para unirse.",
   "signedInAs": "Sesión iniciada como",
   "inviteConsent": "Si acepta, su cuenta pasará a ser miembro de la organización. Puede salir de las organizaciones de equipo en cualquier momento desde Configuración.",
+  "inviteVerifyPrimaryEmail": "Verifique su dirección de correo electrónico principal y vuelva a intentar aceptar la invitación.",
   "signInTitle": "Iniciar sesión en Delino Console",
   "signInSubtitle": "Acceda en un solo lugar a sus organizaciones y a OwnSand, SandRun, SandCrew, SandFlow y Gateway Cloud.",
   "sessionEnded": "Su sesión ha finalizado. Inicie sesión de nuevo para continuar.",

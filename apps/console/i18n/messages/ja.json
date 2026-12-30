@@ -132,6 +132,7 @@
   "inviteDescription": "Delino Console の組織に招待されました。参加するには、下の招待を承諾してください。",
   "signedInAs": "ログイン中のアカウント",
   "inviteConsent": "承諾すると、お使いのアカウントがこの組織のメンバーになります。チーム組織はいつでも設定から退出できます。",
+  "inviteVerifyPrimaryEmail": "メインのメールアドレスを確認してから、もう一度招待を承諾してください。",
   "signInTitle": "Delino Console にログイン",
   "signInSubtitle": "組織と OwnSand、SandRun、SandCrew、SandFlow、Gateway Cloud に 1 か所からアクセスできます。",
   "sessionEnded": "セッションが終了しました。続行するにはもう一度ログインしてください。",
