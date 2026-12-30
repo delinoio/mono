@@ -109,6 +109,8 @@ h2 {
   flex-wrap: wrap;
   row-gap: 0;
   padding-block: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .account-switcher-current-dot {

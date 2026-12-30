@@ -25,6 +25,7 @@ const ACCOUNT_ID = "0193a1b2-0000-7000-8000-000000000001";
 const ACCOUNT_PATH = `/billing/${ACCOUNT_ID}`;
 const ACCOUNT_NAME = "Acme Robotics";
 const READ_ERROR = "Something went wrong. Try again.";
+const LONG_SWITCHER_NAME = `QA Demo ${"Z".repeat(92)}`;
 
 async function interceptAccount(
   browser: Browser,
@@ -146,7 +147,13 @@ async function interceptSwitcherAccounts(
     held = false,
     failFirst = false,
     failContinuation = false,
-  }: { held?: boolean; failFirst?: boolean; failContinuation?: boolean },
+    longSecondName = false,
+  }: {
+    held?: boolean;
+    failFirst?: boolean;
+    failContinuation?: boolean;
+    longSecondName?: boolean;
+  },
 ) {
   await seedFixtureSession(browser, appOrigin);
   await captureFixtureRequestBytes(browser, appOrigin, [
@@ -160,7 +167,10 @@ async function interceptSwitcherAccounts(
   const tokens: string[] = [];
   const billingAccounts = [
     { billingAccountId: ACCOUNT_ID, name: ACCOUNT_NAME },
-    { billingAccountId: OTHER_ACCOUNT_ID, name: OTHER_ACCOUNT_NAME },
+    {
+      billingAccountId: OTHER_ACCOUNT_ID,
+      name: longSecondName ? LONG_SWITCHER_NAME : OTHER_ACCOUNT_NAME,
+    },
   ].map((account) => ({ ...account, callerRole: BillingAccountRole.OWNER }));
   await browser.route(`${API_ORIGIN}/**`, async (route) => {
     const headers = {
@@ -220,6 +230,49 @@ async function interceptSwitcherAccounts(
   });
   return { tokens, reads: () => tokens.length, release };
 }
+
+describe("billing account switcher layout", () => {
+  test("wraps a long billing account name inside the menu at 320px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await interceptSwitcherAccounts(browser, app.baseUrl, {
+      longSecondName: true,
+    });
+    await browser.setViewport({ width: 320, height: 640 });
+    await app.open(ACCOUNT_PATH);
+    await screen.getByRole("button", "Switch billing account").click();
+    const item = screen.getByRole("menuitem", LONG_SWITCHER_NAME);
+    await expect(item).toBeVisible();
+
+    const layout = await browser.evaluate((name) => {
+      const item = [
+        ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ].find((candidate) => candidate.textContent?.includes(name));
+      if (item === undefined)
+        throw new Error("Long account menu item was not found");
+      const range = document.createRange();
+      range.selectNodeContents(item);
+      const menu = item.closest<HTMLElement>("[role='menu']");
+      if (menu === null) throw new Error("Account menu was not found");
+      return {
+        itemWidth: item.clientWidth,
+        itemScrollWidth: item.scrollWidth,
+        itemRight: item.getBoundingClientRect().right,
+        menuRight: menu.getBoundingClientRect().right,
+        viewportWidth: document.documentElement.clientWidth,
+        textLines: range.getClientRects().length,
+        pageWidth: document.documentElement.scrollWidth,
+      };
+    }, LONG_SWITCHER_NAME);
+    expect(layout.textLines).toBeGreaterThan(1);
+    expect(layout.itemScrollWidth).toBeLessThanOrEqual(layout.itemWidth);
+    expect(layout.itemRight).toBeLessThanOrEqual(layout.viewportWidth);
+    expect(layout.menuRight).toBeLessThanOrEqual(layout.viewportWidth);
+    expect(layout.pageWidth).toBe(layout.viewportWidth);
+  });
+});
 
 describe("billing account switcher keyboard focus", () => {
   for (const width of [375, 1280]) {
