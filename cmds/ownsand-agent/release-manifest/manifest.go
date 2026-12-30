@@ -157,14 +157,10 @@ func decodeManifest(b []byte) (*manifest, error) {
 	if err := m.validate(); err != nil {
 		return nil, err
 	}
-	return &m, nil
-}
-
-func (m *manifest) requireSequence() error {
 	if m.Sequence == 0 {
-		return errManifestNoSequence
+		return nil, errManifestNoSequence
 	}
-	return nil
+	return &m, nil
 }
 
 func (m *manifest) validate() error {
@@ -381,7 +377,7 @@ func hashArtifact(in releaseInput, p Platform, prefix, name string) (artifact, e
 // addRelease adds r to m and makes it the only default release. It is
 // idempotent: when m already lists r with the same artifacts (a rerun of the
 // publish job), it only restores the default flags. It advances the sequence
-// when the manifest changes or has no sequence yet. It fails when m lists the
+// when the manifest changes. It fails when m lists the
 // version with other artifacts, lists a newer version or revokes the
 // version, so a rerun of an old run never replaces a newer default.
 func addRelease(m *manifest, r release) error {
@@ -406,7 +402,7 @@ func addRelease(m *manifest, r release) error {
 			index = i
 		}
 	}
-	changed := index < 0 || m.Sequence == 0
+	changed := index < 0
 	if index < 0 {
 		m.Releases = append(m.Releases, r)
 		index = len(m.Releases) - 1

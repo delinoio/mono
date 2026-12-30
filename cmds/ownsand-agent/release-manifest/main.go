@@ -381,7 +381,6 @@ func runAddRelease(args []string, logger *slog.Logger) error {
 			return errManifestTooLong
 		}
 		// Verify the current signature before extending the manifest.
-		// A signed legacy manifest can supply the first sequenced manifest.
 		if err := verifySignature(currentBytes, sigText, keys); err != nil {
 			return err
 		}
@@ -442,11 +441,7 @@ func runSign(args []string, getenv func(string) string, logger *slog.Logger) err
 	if err != nil {
 		return err
 	}
-	m, err := decodeManifest(manifestBytes)
-	if err != nil {
-		return err
-	}
-	if err := m.requireSequence(); err != nil {
+	if _, err := decodeManifest(manifestBytes); err != nil {
 		return err
 	}
 	if len(manifestBytes) > maxManifestBytes {
@@ -511,9 +506,6 @@ func runVerify(args []string, logger *slog.Logger) error {
 	}
 	m, err := decodeManifest(manifestBytes)
 	if err != nil {
-		return err
-	}
-	if err := m.requireSequence(); err != nil {
 		return err
 	}
 	logger.Info("release manifest verified", "releases", len(m.Releases), "revoked_versions", len(m.RevokedVersions))

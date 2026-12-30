@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -161,24 +162,21 @@ func TestPendingFailedCreateWithLiveRecordCountsOnce(t *testing.T) {
 	}
 }
 
-// TestEmptyCleanupMarkerTakesAllocationFromRecord covers a marker that an
-// earlier agent wrote without content.
-func TestEmptyCleanupMarkerTakesAllocationFromRecord(t *testing.T) {
+func TestRejectCleanupMarkerWithoutAllocation(t *testing.T) {
 	e := newEnv(t)
 	cmd := e.createCmd(4, time.Hour, time.Hour)
 	id := cmd.GetSandboxId()
-	entry := e.retainingCreate(cmd)
-	marker := e.st.Path(store.SandboxesDir, id+".cleanup")
-	if err := store.WriteFileAtomic(marker, nil, 0o600); err != nil {
+	e.retainingCreate(cmd)
+	if err := e.closeForRestart(); err != nil {
 		t.Fatal(err)
 	}
-	e.restart()
-	e.requireExhausted(e.createCmd(1, time.Hour, time.Hour), "device vCPU limit reached")
-	var saved allocation
-	if err := e.st.LoadSandboxCleanup(id, &saved); err != nil || saved.VCPUCount != 4 {
-		t.Fatalf("rewritten marker = %+v, %v", saved, err)
+	marker := e.st.Path(store.SandboxesDir, id+".cleanup")
+	for _, content := range []string{"", "{}"} {
+		if err := store.WriteFileAtomic(marker, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := New(t.Context(), Options{Store: e.st, Runtime: e.rt, Logger: e.logger}); err == nil || !strings.Contains(err.Error(), "load pending cleanup "+id) {
+			t.Fatalf("restart with marker %q: %v", content, err)
+		}
 	}
-	e.m.AckSandboxUpdate(&ownsandv1.SandboxUpdateAck{SandboxId: id, Revision: entry.GetRevision()})
-	e.restart()
-	e.requireExhausted(e.createCmd(1, time.Hour, time.Hour), "device vCPU limit reached")
 }

@@ -2286,6 +2286,9 @@ func testFailedCreateSocketDirectoryCleanup(t *testing.T, cancelRestore, blockRe
 				t.Fatalf("socket record after failed %s = %q, %v; want %q", operation, data, err, socketDir)
 			}
 			mustExist(t, socketDir)
+			if data, err := os.ReadFile(filepath.Join(socketDir, socketOwnerFile)); err != nil || string(data) != spec.SandboxID {
+				t.Fatalf("owner marker after failed %s = %q, %v", operation, data, err)
+			}
 		}
 		assertRetained("Create")
 		if err := fresh.Delete(ctx, spec.SandboxID); !errors.Is(err, os.ErrPermission) {
