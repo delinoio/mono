@@ -10,13 +10,14 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
 )
 
 const (
 	polarOwnerLockKey          = `hashtextextended('polar_owner_sync:' || $1::text, 0)`
-	polarCheckoutOwnerLockWait = time.Second
+	polarCheckoutLockTimeoutMS = 1000
 	polarOwnerSyncBudget       = 20 * time.Second
 	polarOwnerAttemptTimeout   = 15 * time.Second
 	polarOwnerDirectoryTimeout = 4 * time.Second
@@ -51,14 +52,34 @@ func tryPolarOwnerLock(ctx context.Context, tx pgx.Tx, accountID string) (bool, 
 func lockCheckoutPolarOwner(ctx context.Context, tx pgx.Tx, accountID string) error {
 	// PostgreSQL can grant the billing account row lock while the preceding
 	// checkout is still releasing its advisory lock at commit. Wait for that
-	// handoff and bound the time the account row can be held behind owner sync.
-	lockCtx, cancel := context.WithTimeout(ctx, polarCheckoutOwnerLockWait)
-	defer cancel()
-	_, err := tx.Exec(lockCtx, `SELECT pg_advisory_xact_lock(`+polarOwnerLockKey+`)`, accountID)
-	if err != nil && lockCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
-		return unavailable("the payment account is being updated; try again later")
+	// handoff with a server-side limit so the wait ends even if PostgreSQL
+	// does not receive a cancellation request from the client.
+	var previousTimeoutMS int
+	if err := tx.QueryRow(ctx, `SELECT setting::integer FROM pg_settings WHERE name = 'lock_timeout'`).Scan(&previousTimeoutMS); err != nil {
+		return err
 	}
-	return err
+	setTimeout := previousTimeoutMS == 0 || previousTimeoutMS > polarCheckoutLockTimeoutMS
+	if setTimeout {
+		if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, strconv.Itoa(polarCheckoutLockTimeoutMS)); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+polarOwnerLockKey+`)`, accountID); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+			return unavailable("the payment account is being updated; try again later")
+		}
+		return err
+	}
+	if setTimeout {
+		// On error the transaction rolls back, which restores the setting.
+		_, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, strconv.Itoa(previousTimeoutMS))
+		return err
+	}
+	return nil
 }
 
 // ErrPolarOwnerTrackingReset asks the checkout caller to commit the reset of
