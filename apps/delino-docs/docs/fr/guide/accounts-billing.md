@@ -11,7 +11,7 @@ Vous utilisez un seul compte Delino pour tous les services hébergés de Delino 
 
 Un compte de facturation dispose de ses propres membres et rôles, distincts de ceux des organisations. Les membres de votre équipe ne peuvent voir le compte de facturation qu’une fois que vous les y avez invités.
 
-Un compte de facturation peut prendre en charge les frais de plusieurs organisations, et chaque organisation peut avoir un compte payeur pour OwnSand et un autre pour les autres services.
+Un compte de facturation peut couvrir plusieurs organisations. Chaque organisation associe les quatre services à un seul compte.
 
 ## Ce qui est payant
 
@@ -38,9 +38,11 @@ Vous devez disposer d’un compte Delino. Pour associer une organisation, vous d
 2. Sélectionnez **Créer un compte de facturation**, saisissez un nom et sélectionnez **Créer**. La page du nouveau compte de facturation s’ouvre et vous en êtes propriétaire.
 3. Dans **Vue d’ensemble**, sélectionnez **Souscrire un abonnement**. Finalisez le paiement sur la page de paiement de Paddle.
 4. Attendez que l’abonnement affiche le statut **Actif**. La page se met à jour lorsque Paddle confirme le paiement. Le crédit apparaît dans **Solde**, parfois peu après le changement de statut.
-5. Pour SandRun, SandFlow et Gateway Cloud, ouvrez **Organisations** dans le compte de facturation. Saisissez le slug de l’organisation et sélectionnez **Associer les services**. Cette opération associe les trois services en même temps. Pour lancer de nouvelles tâches payantes, vous devez disposer d’un abonnement actif et de crédit.
-6. Pour OwnSand, associez l’organisation séparément. Dans la [console OwnSand](https://console.delino.io/products/ownsand), ouvrez l’organisation, puis **Paramètres** et enfin **Facturation et utilisation**. Les liens vers les produits ouvrent votre organisation personnelle. Pour travailler avec une équipe, sélectionnez d’abord son organisation dans Delino Console, puis ouvrez le produit depuis cette organisation.
-7. Sélectionnez **Associer un compte de facturation**, choisissez le compte de facturation et sélectionnez **Associer**.
+5. Pour OwnSand, SandRun, SandFlow et Gateway Cloud, ouvrez **Organisations** dans le compte de facturation. Saisissez le slug de l’organisation et sélectionnez **Associer les services**. Cette opération associe les quatre services en même temps. Pour lancer de nouvelles tâches payantes, vous devez disposer d’un abonnement actif et de crédit.
+
+Si seuls certains services sont associés, répétez l’étape 5 pour ajouter les autres. Si un autre compte paie un service, demandez d’abord à son propriétaire ou à un administrateur de le dissocier.
+
+Dans la [console OwnSand](https://console.delino.io/products/ownsand), ouvrez l’organisation, puis **Paramètres** et enfin **Facturation et utilisation**. Les liens vers les produits ouvrent votre organisation personnelle. Pour travailler avec une équipe, sélectionnez d’abord son organisation dans Delino Console, puis ouvrez le produit depuis cette organisation.
 
 La page **Facturation et utilisation** affiche désormais le statut **Actif**, le nom du compte de facturation et le solde. Dans Delino Accounts, l’organisation apparaît dans **Organisations**.
 
@@ -48,17 +50,15 @@ Si le message **Cette organisation est bloquée** s’affiche, le compte de fact
 
 ## Modifier ou supprimer l’association {#change-link}
 
-Pour SandRun, SandFlow et Gateway Cloud, ouvrez **Organisations** dans Delino Accounts. Saisissez le slug de l’organisation et sélectionnez **Dissocier les services** avant de transférer ou de supprimer une équipe. Pour changer de compte payeur, associez les services depuis le nouveau compte de facturation.
+Pour OwnSand, SandRun, SandFlow et Gateway Cloud, ouvrez **Organisations** dans Delino Accounts. Saisissez le slug de l’organisation et sélectionnez **Dissocier les services** avant de transférer ou de supprimer une équipe. Pour changer de compte payeur, associez les services depuis le nouveau compte de facturation.
 
-Pour changer le compte de facturation d’OwnSand :
+Le propriétaire ou un administrateur du compte de facturation peut dissocier l’organisation. Cette action supprime toutes ses associations à ce compte.
 
-1. Dans la console OwnSand, ouvrez **Paramètres**, puis **Facturation et utilisation**.
-2. Sélectionnez **Dissocier le compte de facturation** et confirmez. OwnSand bloque immédiatement l’organisation. Si un compte de facturation est de nouveau dissocié moins de 30 jours après la dernière dissociation, l’organisation est immédiatement suspendue. Dans les autres cas, une organisation à jour de ses paiements dispose de 72 heures avant la suspension.
-3. Sélectionnez **Associer un compte de facturation** et choisissez le nouveau compte de facturation. Si ce compte dispose d’un abonnement actif et de crédit, OwnSand débloque l’organisation.
+OwnSand bloque immédiatement l’organisation. Si un compte de facturation est de nouveau dissocié moins de 30 jours après la dernière dissociation, l’organisation est immédiatement suspendue. Dans les autres cas, une organisation à jour de ses paiements dispose de 72 heures avant la suspension.
 
 L’utilisation antérieure au changement reste imputée à l’ancien compte de facturation.
 
-Le transfert de propriété de l’organisation OwnSand supprime également son association au compte de facturation. Le nouveau propriétaire doit associer un compte de facturation dont il est propriétaire ou administrateur.
+Le nouveau propriétaire doit associer un compte de facturation dont il est propriétaire ou administrateur.
 
 ## Pages de cette section
 

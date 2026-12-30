@@ -4,6 +4,7 @@ import { AgentVersionPolicyMode } from "@delino/ownsand-protos/v1/common_pb";
 import { describe, test, type Browser } from "@e2e-dev/web";
 import { useModuleFixture } from "../mock/module.ts";
 import { expect, type Locator, type Screen } from "e2e";
+import { mockBillingPath, useBillingDialogFixture } from "./billing-fixture.ts";
 import { waitForDialogExit } from "../../../../packages/console-ownsand/e2e/dialog-exit.ts";
 
 // Seed data comes from the ownsand mock API.
@@ -1066,33 +1067,26 @@ describe("member removal", () => {
 });
 
 describe("billing", () => {
-  const billingListErrorKey = "ownsand-e2e-billing-list-error";
-  const acmeBillingId = "0193a000-0000-7000-8000-0000000000e1";
-  const labBillingId = "0193a000-0000-7000-8000-0000000000e2";
-
-  function billingLinkRequests() {
-    return JSON.parse(
-      sessionStorage.getItem("ownsand-e2e-billing-link-requests") ?? "[]",
-    ) as string[];
-  }
-
-  function submitBillingForm() {
-    document
-      .querySelector<HTMLFormElement>('[role="dialog"] form')!
-      .requestSubmit();
-    return true;
-  }
-
-  async function openBillingLinkDialog(screen: Screen, browser: Browser) {
-    await screen.getByRole("button", "Unlink billing account").tap();
-    const confirm = screen.getByRole("alertdialog");
-    await confirm.getByRole("button", "Unlink billing account").tap();
-    await expect(confirm).toBeHidden();
-    // The closing unlink modal's backdrop swallows the next tap until its exit ends.
-    await waitForDialogExit(browser);
-    await screen.getByRole("button", "Link a billing account").tap();
-    return screen.getByRole("dialog", "Link a billing account");
-  }
+  test("sends an unlinked owner to Accounts to link the organization", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await browser.evaluate(() => {
+      sessionStorage.setItem("ownsand-e2e-billing-status-seed", "blocked");
+      return true;
+    });
+    await app.open("/orgs/acme/ownsand/settings?tab=billing");
+    const section = screen.getByRole("region", "Billing");
+    await expect(
+      section.getByRole("link", "Link a billing account"),
+    ).toHaveAttribute("href", "https://accounts.delino.io/billing");
+    await expect(
+      section.getByRole("button", "Link a billing account"),
+    ).toHaveCount(0);
+    await expect(section).toContainText("Organization slug acme");
+  });
 
   test("shows the suspension banner to a member", async ({ app, screen }) => {
     await app.open("/");
@@ -1110,7 +1104,7 @@ describe("billing", () => {
     );
     await expect(
       banner.getByRole("link", "Manage billing at accounts.delino.io"),
-    ).toHaveAttribute("href", "https://accounts.delino.io");
+    ).toHaveAttribute("href", "https://accounts.delino.io/billing");
   });
 
   // The mock derives the month in its usage response from Date.now(). Each
@@ -1156,6 +1150,13 @@ describe("billing", () => {
 
       const section = screen.getByRole("region", "Billing");
       await expect(section).toContainText("Acme Robotics billing");
+      await expect(section).toContainText("Organization slug acme");
+      await expect(
+        section.getByRole("link", "Manage billing at accounts.delino.io →"),
+      ).toHaveAttribute("href", "https://accounts.delino.io/billing");
+      await expect(
+        section.getByRole("button", "Unlink billing account"),
+      ).toHaveCount(0);
       await expect(section).toContainText(`Cost in ${month} (UTC)`);
       // The table is named for the same month as the cost label.
       await expect(
@@ -1172,13 +1173,43 @@ describe("billing", () => {
       ).toBeHidden();
     });
   }
+});
+
+describe("billing link dialogs", () => {
+  useBillingDialogFixture();
+  const billingListErrorKey = "ownsand-e2e-billing-list-error";
+  const acmeBillingId = "0193a000-0000-7000-8000-0000000000e1";
+  const labBillingId = "0193a000-0000-7000-8000-0000000000e2";
+
+  function billingLinkRequests() {
+    return JSON.parse(
+      sessionStorage.getItem("ownsand-e2e-billing-link-requests") ?? "[]",
+    ) as string[];
+  }
+
+  function submitBillingForm() {
+    document
+      .querySelector<HTMLFormElement>('[role="dialog"] form')!
+      .requestSubmit();
+    return true;
+  }
+
+  async function openBillingLinkDialog(screen: Screen, browser: Browser) {
+    await screen.getByRole("button", "Unlink billing account").tap();
+    const confirm = screen.getByRole("alertdialog");
+    await confirm.getByRole("button", "Unlink billing account").tap();
+    await expect(confirm).toBeHidden();
+    // The closing unlink modal's backdrop swallows the next tap until its exit ends.
+    await waitForDialogExit(browser);
+    await screen.getByRole("button", "Link a billing account").tap();
+    return screen.getByRole("dialog", "Link a billing account");
+  }
 
   test("shows the sorted first page of linkable billing accounts", async ({
     app,
     screen,
     browser,
   }) => {
-    await app.open("/");
     await browser.evaluate(() => {
       sessionStorage.setItem(
         "ownsand-e2e-paged-list",
@@ -1186,7 +1217,7 @@ describe("billing", () => {
       );
       return null;
     });
-    await app.open("/orgs/acme/ownsand/settings?tab=billing");
+    await app.open(mockBillingPath);
     const dialog = await openBillingLinkDialog(screen, browser);
     await expect(dialog.getByRole("radio").first()).toBeVisible();
     await app.screenshot("linkable-billing-accounts-first-page");
@@ -1212,7 +1243,7 @@ describe("billing", () => {
       screen,
       browser,
     }) => {
-      await app.open("/orgs/acme/ownsand/settings?tab=billing");
+      await app.open(mockBillingPath);
       const dialog = await openBillingLinkDialog(screen, browser);
       const link = dialog.getByRole("button", "Link");
       const acme = dialog.getByRole("radio", "Acme Robotics billing · Owner");
@@ -1281,7 +1312,7 @@ describe("billing", () => {
     screen,
     browser,
   }) => {
-    await app.open("/orgs/acme/ownsand/settings?tab=billing");
+    await app.open(mockBillingPath);
     const dialog = await openBillingLinkDialog(screen, browser);
     const acme = dialog.getByRole("radio", "Acme Robotics billing · Owner");
     await acme.tap();

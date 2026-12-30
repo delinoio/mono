@@ -66,7 +66,7 @@ Before you delete your account, do these tasks:
 
 - Transfer or delete each billing account that you own. See [Members and roles](/guide/accounts-billing/members#transfer).
 - Transfer or delete each team organization that you own, in [Delino Console](https://console.delino.io) under **Settings** → **Members**.
-- If SandRun, SandFlow and Gateway Cloud are linked for your personal organization, unlink them. In the billing account, open **Organizations**, enter the slug of your personal organization and select **Unlink services**. If you cannot manage that billing account, ask its owner or an admin to do this.
+- If OwnSand, SandRun, SandFlow and Gateway Cloud are linked for your personal organization, unlink them. In the billing account, open **Organizations**, enter the slug of your personal organization and select **Unlink services**. If you cannot manage that billing account, ask its owner or an admin to do this.
 
 Then, in **Danger zone**, select **Delete account**, type `DELETE` and confirm.
 

@@ -608,5 +608,6 @@
   "billing.credits.one": "{count}크레딧",
   "billing.credits.other": "{count}크레딧",
   "sandboxes.empty.partialTitle": "불러온 샌드박스에는 일치하는 항목이 없습니다",
-  "sandboxes.search.partial": "부분 검색입니다. 지금까지 불러온 샌드박스만 검색합니다."
+  "sandboxes.search.partial": "부분 검색입니다. 지금까지 불러온 샌드박스만 검색합니다.",
+  "billing.organizationSlug": "조직 슬러그"
 }

@@ -93,12 +93,12 @@ func (s *Service) checkBilling(ctx context.Context, q db.Querier, orgID string, 
 func billingMessage(reason ownsandv1.BillingReason, linked bool) string {
 	switch reason {
 	case ownsandv1.BillingReason_BILLING_REASON_ACCOUNT_REQUIRED:
-		return "billing account required: the organization has no linked billing account; the organization owner can link one in the organization settings; manage billing at " + billing.AccountsWebURL
+		return "billing account required: the organization has no linked billing account; the organization owner can link one in Delino Accounts; manage billing at " + billing.AccountsWebURL
 	case ownsandv1.BillingReason_BILLING_REASON_BLOCKED:
 		return "billing blocked: the linked billing account has no active subscription or a balance of 0 or less; manage billing at " + billing.AccountsWebURL
 	case ownsandv1.BillingReason_BILLING_REASON_SUSPENDED:
 		if !linked {
-			return "billing suspended: the organization has no linked billing account; running sandboxes are paused and the data path is blocked; the organization owner can link one in the organization settings; manage billing at " + billing.AccountsWebURL
+			return "billing suspended: the organization has no linked billing account; running sandboxes are paused and the data path is blocked; the organization owner can link one in Delino Accounts; manage billing at " + billing.AccountsWebURL
 		}
 		return "billing suspended: the organization is suspended for non-payment; running sandboxes are paused and the data path is blocked; manage billing at " + billing.AccountsWebURL
 	}
@@ -184,6 +184,9 @@ func (h BillingHandler) GetBillingStatus(ctx context.Context, req *connect.Reque
 	statuses, err := h.statuses()
 	if err != nil {
 		return nil, err
+	}
+	if h.Directory != nil {
+		statuses.RefreshDirectoryLink(ctx, orgID)
 	}
 	st, _, err := statuses.Enforced(ctx, h.DB.Pool, orgID)
 	if errors.Is(err, billing.ErrOrganizationNotFound) {
@@ -705,7 +708,9 @@ func (h BillingHandler) finishOwnerUnlink(ctx context.Context, orgID, intentID s
 // and whether an unlink is pending; after the commit, finishBillingUnlink
 // sends it.
 func (s *Service) removeBillingLinkTx(ctx context.Context, tx pgx.Tx, orgID, source string) (billing.Change, bool, error) {
-	if s.Billing == nil {
+	// Accounts requires an unlink before transfer or deletion. A delayed
+	// reconciliation must never unlink the new owner's account.
+	if s.Billing == nil || s.Directory != nil {
 		return billing.Change{}, false, nil
 	}
 	now := s.now()

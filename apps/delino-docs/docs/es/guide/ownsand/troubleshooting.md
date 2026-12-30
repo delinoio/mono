@@ -165,7 +165,7 @@ Causas habituales:
 | `billing blocked`          | La suscripción no está activa o el saldo es igual o inferior a 0                                                                                                    | El mismo efecto                                                                                                             |
 | `billing suspended`        | Una de estas causas ha persistido durante 3 días, o se volvió a desvincular una cuenta de facturación antes de que pasaran 30 días desde la desvinculación anterior | OwnSand también pone en pausa los sandboxes en ejecución y rechaza los comandos y las operaciones con archivos              |
 
-Para solucionarlo, vincule una cuenta de facturación en **Configuración**, **Facturación y uso**, o renueve la suscripción y recargue el saldo en [Delino Accounts](https://accounts.delino.io). OwnSand detecta el cambio al cabo de un minuto aproximadamente. A continuación, reanuda los sandboxes que puso en pausa, siempre que no hayan alcanzado su TTL máximo. Las lecturas y las eliminaciones siempre funcionan. No vuelva a intentar una solicitud rechazada hasta que se haya solucionado el problema de facturación.
+En [Delino Accounts](https://accounts.delino.io), vincule la organización o renueve la suscripción y recargue el saldo. OwnSand detecta el cambio al cabo de un minuto aproximadamente. A continuación, reanuda los sandboxes que puso en pausa, siempre que no hayan alcanzado su TTL máximo. Las lecturas y las eliminaciones siempre funcionan. No vuelva a intentar una solicitud rechazada hasta que se haya solucionado el problema de facturación.
 
 `delino ownsand billing status` muestra el estado actual.
 

@@ -6,7 +6,7 @@ Inicie sesión en [Delino Console](https://console.delino.io). Su organización 
 
 El propietario administra todos los productos. En **Configuración** → **Permisos**, el propietario concede acceso a cada producto a los demás miembros, incluidos los administradores de la organización.
 
-1. Añada un dispositivo y vincule una cuenta de facturación en OwnSand. Consulte el [inicio rápido de OwnSand](/es/guide/ownsand/quickstart) y [Cuentas y facturación](/es/guide/accounts-billing).
+1. Vincule la cuenta de facturación en Delino Accounts y añada un dispositivo en OwnSand. Consulte el [inicio rápido de OwnSand](/es/guide/ownsand/quickstart) y [Cuentas y facturación](/es/guide/accounts-billing).
 2. Abra **SandRun** → **Vista general** y compruebe el grupo de dispositivos.
 
 ## Cómo usa SandRun los dispositivos

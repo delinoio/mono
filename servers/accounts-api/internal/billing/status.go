@@ -963,12 +963,13 @@ func (s *Service) LinkedOrganizations(ctx context.Context, accountID string, aft
 					return err
 				}
 			}
-			// Only shared links use directory UUIDs. OwnSand organization
-			// identifiers are opaque, even when one happens to look like a UUID.
+			// Legacy organization IDs can be arbitrary text. Only canonical
+			// directory IDs can resolve to a slug.
 			rows, err := tx.Query(ctx, `SELECT `+statusColumns+`, COALESCE(o.slug, '')
 				FROM organization_links l
 				LEFT JOIN organizations o ON o.organization_id = CASE
-					WHEN l.service IN ('sandrun', 'sandflow', 'gateway') THEN l.organization_id::uuid END
+					WHEN l.organization_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+					THEN l.organization_id::uuid END
 				WHERE l.billing_account_id = $1 AND l.unlink_time IS NULL
 					AND ($2 = false OR (l.link_time, l.organization_link_id) > ($3, $4::uuid))
 				ORDER BY l.link_time, l.organization_link_id LIMIT $5`, accountID, after, afterTime, afterID, limit)

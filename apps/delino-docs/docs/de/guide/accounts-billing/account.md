@@ -66,7 +66,7 @@ Erledigen Sie vor dem Löschen Ihres Kontos Folgendes:
 
 - Übertragen oder löschen Sie jedes Abrechnungskonto, dessen Inhaber Sie sind. Siehe [Mitglieder und Rollen](/de/guide/accounts-billing/members#transfer).
 - Übertragen oder löschen Sie jede Team-Organisation, deren Inhaber Sie sind, in der [Delino Console](https://console.delino.io) unter **Einstellungen** → **Mitglieder**.
-- Wenn SandRun, SandFlow und Gateway Cloud für Ihre persönliche Organisation verknüpft sind, heben Sie die Verknüpfung auf. Öffnen Sie im Abrechnungskonto **Organisationen**, geben Sie den Slug Ihrer persönlichen Organisation ein und wählen Sie **Verknüpfung der Dienste aufheben**. Wenn Sie dieses Abrechnungskonto nicht verwalten können, bitten Sie dessen Inhaber oder einen Administrator darum.
+- Wenn OwnSand, SandRun, SandFlow und Gateway Cloud für Ihre persönliche Organisation verknüpft sind, heben Sie die Verknüpfung auf. Öffnen Sie im Abrechnungskonto **Organisationen**, geben Sie den Slug Ihrer persönlichen Organisation ein und wählen Sie **Verknüpfung der Dienste aufheben**. Wenn Sie dieses Abrechnungskonto nicht verwalten können, bitten Sie dessen Inhaber oder einen Administrator darum.
 
 Wählen Sie dann unter **Gefahrenbereich** die Option **Konto löschen**, geben Sie `DELETE` ein und bestätigen Sie.
 

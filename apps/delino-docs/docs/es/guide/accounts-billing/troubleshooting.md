@@ -61,13 +61,11 @@ Si la facturación no permite una acción, OwnSand la rechaza con uno de estos m
 | `The linked billing account has no active subscription or no balance.` | `billing blocked`                           | La suscripción no está activa o el saldo es de 0 créditos o menos. | [Recupere la cuenta de facturación](/es/guide/accounts-billing/non-payment#recover).                                                                  |
 | `This organization is suspended`                                       | `billing suspended`                         | La organización estuvo bloqueada durante 3 días.                   | [Recupere la cuenta de facturación](/es/guide/accounts-billing/non-payment#recover). A continuación, OwnSand reanuda los sandboxes que había pausado. |
 
-Estos mensajes pueden aparecer al vincular una cuenta de facturación en la consola:
+Al vincular una organización en Delino Accounts, compruebe el siguiente mensaje.
 
-| Mensaje                                                      | Causa                                                                | Solución                                                               |
-| ------------------------------------------------------------ | -------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `You are not an owner or admin of any billing account.`      | Usted no tiene ninguna cuenta de facturación que pueda vincular.     | Cree una cuenta de facturación o solicite el rol de **Administrador**. |
-| `the organization is linked to another billing account`      | Cada organización puede tener como máximo una cuenta de facturación. | Desvincule primero la cuenta de facturación actual.                    |
-| `OwnSand is not available right now. Try again in a moment.` | OwnSand no pudo confirmar la vinculación.                            | Espere un minuto y vuelva a vincular la misma cuenta de facturación.   |
+| Mensaje                                                 | Causa                                                                | Solución                                            |
+| ------------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------- |
+| `the organization is linked to another billing account` | Cada organización puede tener como máximo una cuenta de facturación. | Desvincule primero la cuenta de facturación actual. |
 
 Si no encuentra los datos de uso de una organización, compruebe el mes (UTC) y espere 10 minutos. El uso anterior a la vinculación de la cuenta de facturación no aparece y no se le cobra.
 

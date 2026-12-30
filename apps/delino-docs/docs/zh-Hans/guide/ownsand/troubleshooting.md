@@ -165,7 +165,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 | `billing blocked`          | 订阅未生效，或余额小于或等于 0                                        | 影响同上                                                     |
 | `billing suspended`        | 上述任一情况持续了 3 天，或者距上次解除不到 30 天又解除了结算账户关联 | OwnSand 还会暂停正在运行的沙箱，并拒绝命令和文件操作         |
 
-要解决此问题，请在**设置**的**计费与用量**中关联结算账户，或在 [Delino Accounts](https://accounts.delino.io) 中续订并充值。OwnSand 会在大约一分钟后检测到变更。随后，它会恢复由它暂停且尚未达到最大 TTL 的沙箱。读取和删除操作始终可用。在计费问题解决之前，请勿重试被拒绝的请求。
+请在 [Delino Accounts](https://accounts.delino.io) 中关联组织，或续订并充值。 OwnSand 会在大约一分钟后检测到变更。随后，它会恢复由它暂停且尚未达到最大 TTL 的沙箱。读取和删除操作始终可用。在计费问题解决之前，请勿重试被拒绝的请求。
 
 `delino ownsand billing status` 会显示当前状态。
 

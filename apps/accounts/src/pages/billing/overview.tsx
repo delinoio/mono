@@ -26,7 +26,7 @@ import {
   RefetchNotice,
   Loading,
 } from "../../components/ui.tsx";
-import { formatDate, labels } from "../../format.ts";
+import { formatDate, labels, serviceName } from "../../format.ts";
 import {
   CreditService,
   type Subscription,
@@ -616,7 +616,8 @@ function LinkedOrganizationsPreview() {
       refetchOnWindowFocus: false,
     },
   );
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const preview = orgs.data?.linkedOrganizations ?? [];
   // The first read and a loaded empty list show no section, also when a later
   // refetch of the empty list fails. A retry of a failed first read is pending
@@ -661,9 +662,7 @@ function LinkedOrganizationsPreview() {
                       ? org.organizationName
                       : org.organizationId}
                   </span>
-                  {org.service === ServiceId.OWNSAND ? (
-                    <Badge>OwnSand</Badge>
-                  ) : null}
+                  <Badge>{serviceName(org.service, i18n)}</Badge>
                   <Badge
                     variant={
                       status === BillingStatus.ALLOWED

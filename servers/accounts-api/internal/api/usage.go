@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/delinoio/mono/go/uuidv7"
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	"github.com/delinoio/mono/servers/accounts-api/internal/auth"
@@ -288,6 +289,24 @@ func (h *UsageHandler) ListBillingStatusChanges(ctx context.Context, req *connec
 	return connect.NewResponse(resp), nil
 }
 
+// Only legacy OwnSand IDs outside the directory can still use machine writes.
+// Directory IDs remain reserved after deletion. Never cast opaque IDs to UUIDs.
+func (h *UsageHandler) requireLegacyLink(ctx context.Context, service, orgID string) error {
+	if service == "ownsand" {
+		if !uuidv7.Valid(orgID) {
+			return nil
+		}
+		var shared bool
+		if err := h.db.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM organizations WHERE organization_id=$1)", orgID).Scan(&shared); err != nil {
+			return h.internal(ctx, "check_directory_link", err)
+		}
+		if !shared {
+			return nil
+		}
+	}
+	return permissionDenied("use product billing in Accounts")
+}
+
 // LinkOrganization links an organization of the service to a billing
 // account for a user who is owner or admin of it.
 func (h *UsageHandler) LinkOrganization(ctx context.Context, req *connect.Request[accountsv1.LinkOrganizationRequest]) (*connect.Response[accountsv1.LinkOrganizationResponse], error) {
@@ -295,9 +314,6 @@ func (h *UsageHandler) LinkOrganization(ctx context.Context, req *connect.Reques
 	service, err := serviceField("service", m.GetService())
 	if err != nil {
 		return nil, err
-	}
-	if slices.Contains(sharedServices, service) {
-		return nil, permissionDenied("use product billing in Accounts")
 	}
 	orgID, err := organizationIDField("organization_id", m.GetOrganizationId())
 	if err != nil {
@@ -316,6 +332,9 @@ func (h *UsageHandler) LinkOrganization(ctx context.Context, req *connect.Reques
 		return nil, err
 	}
 	if _, err := h.usageClient(ctx, m.GetService()); err != nil {
+		return nil, err
+	}
+	if err := h.requireLegacyLink(ctx, service, orgID); err != nil {
 		return nil, err
 	}
 	var account billingAccount
@@ -450,15 +469,15 @@ func (h *UsageHandler) UnlinkOrganization(ctx context.Context, req *connect.Requ
 	if err != nil {
 		return nil, err
 	}
-	if slices.Contains(sharedServices, service) {
-		return nil, permissionDenied("use product billing in Accounts")
-	}
 	orgID, err := organizationIDField("organization_id", req.Msg.GetOrganizationId())
 	if err != nil {
 		return nil, err
 	}
 	clientID, err := h.usageClient(ctx, req.Msg.GetService())
 	if err != nil {
+		return nil, err
+	}
+	if err := h.requireLegacyLink(ctx, service, orgID); err != nil {
 		return nil, err
 	}
 	current, ok, err := billing.CurrentStatus(ctx, h.db.Pool, service, orgID)

@@ -33,7 +33,7 @@ SandRun no puede iniciar ejecutores durante estas fases. Las nuevas solicitudes 
 
 ## SandRun, SandFlow y Gateway Cloud {#shared-services}
 
-Estos servicios usan su propia [vinculación con una cuenta de facturación](/es/guide/accounts-billing#set-up-billing). Mientras esa cuenta esté bloqueada o suspendida, o si no hay ninguna cuenta vinculada, no inician nuevos trabajos de pago:
+Estos servicios comparten con OwnSand la misma [vinculación con una cuenta de facturación](/es/guide/accounts-billing#set-up-billing). Mientras esa cuenta esté bloqueada o suspendida, o si no hay ninguna cuenta vinculada, no inician nuevos trabajos de pago:
 
 - SandRun no registra nuevos ejecutores de GitHub Actions. Los ejecutores ya registrados pueden seguir aceptando trabajos.
 - SandFlow rechaza las ejecuciones nuevas y aplaza la ejecución.
@@ -80,7 +80,7 @@ A continuación, OwnSand retira las restricciones y reanuda los sandboxes que pu
 - Active la [recarga automática](/es/guide/accounts-billing/credit#automatic-top-up) con un límite mensual superior a su consumo habitual.
 - Si no utiliza la recarga automática, configure la alerta de saldo bajo con un umbral equivalente al coste de unos días de uso.
 - Añada a otra persona como administradora de la cuenta de facturación para que más de una persona reciba los correos y pueda pagar.
-- Antes de transferir la propiedad de una organización, prepare una cuenta de facturación para el nuevo propietario. La transferencia elimina la vinculación.
+- Antes de transferir la propiedad de una organización, prepare una cuenta de facturación para el nuevo propietario. Desvincule la cuenta de facturación antes de transferir o eliminar un equipo.
 
 ## Siguientes pasos
 

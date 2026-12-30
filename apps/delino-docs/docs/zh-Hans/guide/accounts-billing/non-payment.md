@@ -33,7 +33,7 @@ OwnSand 组织需要关联一个订阅有效且余额高于 0 点额度 的结�
 
 ## SandRun、SandFlow 和 Gateway Cloud {#shared-services}
 
-这些服务使用各自的[结算账户关联](/zh-Hans/guide/accounts-billing#set-up-billing)。当该账户处于阻止或暂停状态，或者未关联任何账户时，这些服务不会启动新的付费工作：
+这些服务与 OwnSand 共用同一[结算账户关联](/zh-Hans/guide/accounts-billing#set-up-billing)。当该账户处于阻止或暂停状态，或者未关联任何账户时，这些服务不会启动新的付费工作：
 
 - SandRun 不再注册新的 GitHub Actions 运行器。已注册的运行器仍可接收作业。
 - SandFlow 拒绝新的运行，并推迟执行。
@@ -80,7 +80,7 @@ billing account: linked
 - 启用[自动充值](/zh-Hans/guide/accounts-billing/credit#automatic-top-up)，并将每月上限设为高于平时用量的金额。
 - 如果不使用自动充值，请将低余额提醒阈值设为几天的用量费用。
 - 再添加一名结算账户管理员，以便有多人可以收到电子邮件并付款。
-- 转让组织所有权之前，请为新所有者准备好结算账户。转让会解除关联。
+- 转让组织所有权之前，请为新所有者准备好结算账户。转让或删除团队前，请先取消与结算账户的关联。
 
 ## 后续步骤
 

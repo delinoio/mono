@@ -30,8 +30,7 @@ Exécutez cette vérification en tant que root. Si rien ne s’affiche, activez 
 Toute nouvelle organisation est bloquée tant qu’aucun compte de facturation ne lui est associé. Tant qu’elle est bloquée, vous ne pouvez pas créer de jetons d’inscription ni de bacs à sable.
 
 1. Préparez un [compte de facturation](/fr/guide/accounts-billing) disposant d’un abonnement actif et de crédit.
-2. Dans la console OwnSand, ouvrez **Paramètres**, puis **Facturation et consommation**.
-3. Sélectionnez **Associer un compte de facturation**, choisissez le compte, puis sélectionnez **Associer**.
+2. Dans Delino Accounts, ouvrez **Organisations** dans le compte de facturation. Saisissez le slug de l’organisation et sélectionnez **Associer les services**.
 
 Le message de blocage en haut de la console disparaît.
 

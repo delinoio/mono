@@ -51,7 +51,7 @@
 OwnSand 组织从一开始就需要结算账户。如果没有结算账户，OwnSand 将拒绝添加新设备、创建沙箱和创建快照。请按以下步骤设置结算账户：
 
 1. 在 [Delino Accounts](https://accounts.delino.io) 中创建结算账户并开通订阅。
-2. 在 OwnSand 控制台中打开**设置**，然后打开**结算与用量**，选择**关联结算账户**。
+2. 在 Delino Accounts 的结算账户中打开**组织**，输入组织短标识符（slug），然后选择**关联服务**。
 
 完整操作步骤请参阅[账户与结算](/zh-Hans/guide/accounts-billing#set-up-billing)。
 

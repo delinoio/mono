@@ -61,13 +61,11 @@ Wenn die Abrechnung eine Aktion nicht zulässt, lehnt OwnSand sie mit einer der 
 | `The linked billing account has no active subscription or no balance.` | `billing blocked`                           | Das Abonnement ist nicht aktiv oder der Kontostand beträgt 0 Credits oder weniger. | [Stellen Sie das Abrechnungskonto wieder her](/de/guide/accounts-billing/non-payment#recover).                                                                     |
 | `This organization is suspended`                                       | `billing suspended`                         | Die Organisation war 3 Tage lang gesperrt.                                         | [Stellen Sie das Abrechnungskonto wieder her](/de/guide/accounts-billing/non-payment#recover). OwnSand setzt anschließend die Sandboxes fort, die es pausiert hat. |
 
-Beim Verknüpfen eines Abrechnungskontos in der Konsole können folgende Meldungen angezeigt werden:
+Prüfen Sie beim Verknüpfen einer Organisation in Delino Accounts die folgende Meldung.
 
-| Meldung                                                      | Ursache                                                                     | Lösung                                                                             |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `You are not an owner or admin of any billing account.`      | Sie haben kein Abrechnungskonto, das Sie verknüpfen können.                 | Erstellen Sie ein Abrechnungskonto oder bitten Sie um die Rolle **Administrator**. |
-| `the organization is linked to another billing account`      | Jede Organisation kann mit höchstens einem Abrechnungskonto verknüpft sein. | Heben Sie zuerst die Verknüpfung mit dem aktuellen Abrechnungskonto auf.           |
-| `OwnSand is not available right now. Try again in a moment.` | OwnSand konnte die Verknüpfung nicht bestätigen.                            | Warten Sie eine Minute und verknüpfen Sie dasselbe Abrechnungskonto erneut.        |
+| Meldung                                                 | Ursache                                                                     | Lösung                                                                   |
+| ------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `the organization is linked to another billing account` | Jede Organisation kann mit höchstens einem Abrechnungskonto verknüpft sein. | Heben Sie zuerst die Verknüpfung mit dem aktuellen Abrechnungskonto auf. |
 
 Wenn Sie die Nutzungsdaten einer Organisation nicht finden können, überprüfen Sie den Monat (UTC) und warten Sie 10 Minuten. Die Nutzung vor der Verknüpfung des Abrechnungskontos wird nicht angezeigt und Ihnen nicht in Rechnung gestellt.
 

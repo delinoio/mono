@@ -39,10 +39,7 @@ fn resource(path: &str) -> Option<&'static str> {
         ("delino.lino.v1.LinoService", "ConfigureExecution") => Some(LINO),
         #[cfg(any(target_os = "macos", windows))]
         ("delino.ownsand.v1.OrganizationService", "ListOrganizations")
-        | (
-            "delino.ownsand.v1.BillingService",
-            "GetBillingStatus" | "ListLinkableBillingAccounts" | "LinkBillingAccount",
-        )
+        | ("delino.ownsand.v1.BillingService", "GetBillingStatus")
         | (
             "delino.ownsand.v1.DeviceService",
             "GetDevice" | "ReplaceDeviceLimits" | "CreateEnrollmentToken",

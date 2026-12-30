@@ -510,8 +510,10 @@ export const BillingAccountRoleSchema: GenEnum<BillingAccountRole> = /*@__PURE__
   enumDesc(file_delino_ownsand_v1_billing, 2);
 
 /**
- * BillingService shows the billing of an organization and links it to a
- * Delino Accounts billing account. Every RPC takes an organization_id and
+ * BillingService shows the billing of an organization. Manage directory
+ * links through SetProductBilling in Delino Accounts. The legacy link,
+ * unlink and list operations return failed_precondition in the directory.
+ * Every RPC takes an organization_id and
  * needs a membership in the organization (`not_found` otherwise), except that
  * GetBillingStatus also accepts an API key of the organization. Every other
  * RPC keeps its own member-role requirement below, and an API key gets
@@ -525,8 +527,8 @@ export const BillingAccountRoleSchema: GenEnum<BillingAccountRole> = /*@__PURE__
 export const BillingService: GenService<{
   /**
    * Read the billing phase of the organization. Every member and API key of
-   * the organization may call it. It reads only the control plane's status
-   * cache.
+   * the organization may call it. For directory organizations the control
+   * plane refreshes the link and falls back to its cache on lookup failure.
    *
    * @generated from rpc delino.ownsand.v1.BillingService.GetBillingStatus
    */
@@ -549,7 +551,7 @@ export const BillingService: GenService<{
     output: typeof GetBillingUsageResponseSchema;
   },
   /**
-   * List the billing accounts in which the caller is owner or admin, for the
+   * Legacy organizations only. List the billing accounts in which the caller is owner or admin, for the
    * link flow. Organization owner only; API keys get `permission_denied`.
    *
    * @generated from rpc delino.ownsand.v1.BillingService.ListLinkableBillingAccounts
@@ -560,7 +562,7 @@ export const BillingService: GenService<{
     output: typeof ListLinkableBillingAccountsResponseSchema;
   },
   /**
-   * Link the organization to a billing account. The caller must be the
+   * Legacy organizations only. Link the organization to a billing account. The caller must be the
    * organization owner and an owner or admin of the billing account
    * (`permission_denied` otherwise); API keys get `permission_denied`. An
    * unknown billing account, or one in which the caller has no membership,
@@ -576,7 +578,7 @@ export const BillingService: GenService<{
     output: typeof LinkBillingAccountResponseSchema;
   },
   /**
-   * Remove the organization's billing link. Only the organization owner
+   * Legacy organizations only. Remove the organization's billing link. Only the organization owner
    * can unlink. API keys get `permission_denied`.
    * If the request includes `expected_billing_account_id`, a missing local
    * link or a link to a different account returns `failed_precondition`
