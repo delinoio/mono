@@ -80,6 +80,8 @@ var guestOwnerUID, guestOwnerGID = 0, 0
 // runTool runs a host tool and returns its standard output.
 var runTool hostRunner = runHostTool
 
+var openDiskForDetach diskAttachmentOpener = openMacOSDiskAttachment
+
 // plutilPath is the host tool that converts a property list to JSON. Tests
 // replace it with a stand-in converter.
 var plutilPath = "/usr/bin/plutil"
@@ -149,7 +151,7 @@ func dataVolume(ctx context.Context, wholeDisk string) (string, error) {
 // Data volume of the installed disk and marks the Setup Assistant as done,
 // so the guest boots without interaction.
 func provisionMacOSDisk(ctx context.Context, build, disk, guestBinary string, logger *slog.Logger) error {
-	return withAttachedDisk(ctx, runTool, disk, logger, func(whole string) error {
+	return withAttachedDisk(ctx, runTool, openDiskForDetach, disk, logger, func(whole string) error {
 		data, err := dataVolume(ctx, whole)
 		if err != nil {
 			return err
