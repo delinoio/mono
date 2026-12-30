@@ -812,6 +812,88 @@ test("a failed refresh after saving does not make confirmed memory edits dirty a
   );
 });
 
+test("an immediate refresh after saving adopts the newer title for the next save", async () => {
+  let memory = { memoryId: "y", title: "Trip", userNote: "Initial note" };
+  const updates: Call["message"][] = [];
+  mount((method, message) => {
+    if (method === "GetHome") return home;
+    if (method === "ListMemories") return { memories: [memory] };
+    if (method !== "UpdateMemory") return { memory };
+    updates.push(message);
+    const saved = {
+      ...memory,
+      title: message.title as string,
+      userNote: message.text as string,
+    };
+    memory =
+      updates.length === 1 ? { ...saved, title: "Other device title" } : saved;
+    return { memory: saved };
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Memories" }));
+  fireEvent.click(await screen.findByText("Trip"));
+  fireEvent.input(await screen.findByLabelText("Title"), {
+    target: { value: "Saved title" },
+  });
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+  fireEvent.click(save);
+  await screen.findByRole("heading", { name: "Other device title" });
+  fireEvent.input(screen.getByLabelText("Your note"), {
+    target: { value: "New note" },
+  });
+  await waitFor(() => expect(save.disabled).toBe(false));
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(updates).toEqual([
+      { memoryId: "y", title: "Saved title", text: "Initial note" },
+      { memoryId: "y", title: "Other device title", text: "New note" },
+    ]),
+  );
+});
+
+test("unlinking during a pending memory save stays in the draft after a failed refresh", async () => {
+  let memory = { memoryId: "y", title: "Trip", relatedIds: [] as string[] };
+  const linked = { memoryId: "a", title: "Local link" };
+  const pending = Promise.withResolvers<{ memory: typeof memory }>();
+  const updates: Call["message"][] = [];
+  let failRefresh = false;
+  mount((method, message) => {
+    if (method === "GetHome") return home;
+    if (method === "ListMemories") return { memories: [memory, linked] };
+    if (method === "GetMemory" && failRefresh) {
+      failRefresh = false;
+      throw { code: "unavailable" };
+    }
+    if (method === "UpdateMemory") {
+      updates.push(message);
+      if (updates.length === 1) return pending.promise;
+      memory = { ...memory, relatedIds: [] };
+    }
+    return { memory };
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Memories" }));
+  fireEvent.click(await screen.findByText("Trip"));
+  fireEvent.change(await screen.findByLabelText("Link another memory"), {
+    target: { value: "a" },
+  });
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+  fireEvent.click(save);
+  await waitFor(() => expect(updates).toHaveLength(1));
+  fireEvent.click(screen.getByRole("button", { name: "Unlink" }));
+  memory = { ...memory, relatedIds: ["a"] };
+  failRefresh = true;
+  pending.resolve({ memory });
+
+  await waitFor(() => expect(save.disabled).toBe(false));
+  expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(updates).toEqual([
+      { memoryId: "y", title: "Trip", relatedIds: ["a"] },
+      { memoryId: "y", title: "Trip" },
+    ]),
+  );
+});
+
 test("Refresh replaces saved settings and keeps only unsaved fields on the next save", async () => {
   let settings: Call["message"] = home.settings;
   const saves: unknown[] = [];
