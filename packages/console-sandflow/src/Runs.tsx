@@ -170,12 +170,7 @@ export function Runs({
           </aside>
         )}
         {runId ? (
-          <Timeline
-            key={runId}
-            runId={runId}
-            organizationId={workflow.organizationId}
-            visible={visible}
-          />
+          <Timeline key={runId} runId={runId} visible={visible} />
         ) : (
           <p role="status">{t(list.isPending ? "loading" : "noRuns")}</p>
         )}
@@ -295,11 +290,9 @@ interface Controls {
 
 export function Timeline({
   runId,
-  organizationId,
   visible = true,
 }: {
   runId: string;
-  organizationId: string;
   visible?: boolean;
 }) {
   const { t } = useI18n();
@@ -345,7 +338,7 @@ export function Timeline({
       action.mutate({ runId, action: actionType, stepId, valueJson });
   };
   const controls = {
-    organizationId: run.organizationId || organizationId,
+    organizationId: run.organizationId,
     send,
     pending: action.isPending,
     status: run.status,
@@ -618,7 +611,7 @@ function AttemptRow({
         </small>
       )}
       {attempt.sessionId &&
-        (chat ? (
+        (chat && organizationId ? (
           <a
             href={
               "/orgs/" +
@@ -666,7 +659,8 @@ function Output({ json }: { json: string }) {
     hasOnlyKeys(value, ["stdout", "stderr", "exitCode"]) &&
     typeof value.stdout === "string" &&
     typeof value.stderr === "string" &&
-    typeof value.exitCode === "number"
+    typeof value.exitCode === "number" &&
+    Number.isSafeInteger(value.exitCode)
   ) {
     return (
       <pre>
@@ -682,6 +676,7 @@ function Output({ json }: { json: string }) {
     typeof value === "object" &&
     value !== null &&
     hasOnlyKeys(value, ["sessionId", "text"]) &&
+    typeof value.sessionId === "string" &&
     typeof value.text === "string"
   ) {
     return <pre>{value.text}</pre>;
