@@ -352,10 +352,6 @@ func copyFileStream(ctx context.Context, src, dst string) error {
 	return ctx.Err()
 }
 
-// growFile keeps the entry point used by the native disk preparation fixtures.
-// Remove this alias when the fixtures call vmruntime.GrowDiskImage.
-var growFile = vmruntime.GrowDiskImage
-
 // Create boots a VM for the sandbox.
 func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM, error) {
 	return r.createVM(ctx, spec, r.createOps())
@@ -364,7 +360,7 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 func (r *Runtime) createOps() vmCreateOps {
 	return vmCreateOps{
 		cloneFile: unix.Clonefile,
-		growFile:  growFile,
+		growFile:  vmruntime.GrowDiskImage,
 		fitGPT:    gpt.Fit,
 		setClock: func(ctx context.Context, v *vm, now time.Time) error {
 			return guestclient.SetClockOnce(ctx, v.Dial, now)
@@ -1175,13 +1171,9 @@ func (r *Runtime) saveSnapshotMemory(ctx context.Context, v *vm, path string) (b
 	return true, nil
 }
 
-// restoreMemory creates the VM of v with the snapshot's machine identifier
-// and restores its saved state, then resumes it and waits for the guest
-// helper.
-func (r *Runtime) restoreMemory(ctx context.Context, v *vm, spec vmruntime.Spec) error {
-	return r.restoreMemoryWithWaitReady(ctx, v, spec, r.waitGuest)
-}
-
+// restoreMemoryWithWaitReady creates the VM of v with the snapshot's machine
+// identifier and restores its saved state, then resumes it and waits for the
+// guest helper with waitReady.
 func (r *Runtime) restoreMemoryWithWaitReady(ctx context.Context, v *vm, spec vmruntime.Spec, waitReady func(context.Context, *vm) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
