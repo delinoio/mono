@@ -20,7 +20,7 @@ With all four settings absent, the API logs a warning and keeps new histories in
 
 ### Shared directory
 
-Require the [Accounts and machine settings](repository-environment-contract.md#required-hosted-product-settings) in the API and worker. Drain older workers before rollout. Switch the console, SandRun and SandCrew execution organizations together. Do not mix replicas with different directory settings. Grant `accounts:product-access` and register the client as `sandflow` in Accounts. Records without a membership remain stored but cannot be read or scheduled.
+Require the [Accounts and machine settings](repository-environment-contract.md#required-hosted-product-settings) in the API and worker. Use the selected organization for Console, SandRun and SandCrew. Grant `accounts:product-access` and register the client as `sandflow` in Accounts. Records without a membership remain stored but cannot be read or scheduled.
 
 Check the selected organization and authenticated subject with Accounts on each request. Use the current membership ID and owner together for private definitions, history and memory. Even a product administrator cannot read another user's workflows. Do not reuse a previous membership on rejoin. The profile list and definition must use the selected organization. Recheck the saved membership before each scheduled start and execution turn. On failure do not dispatch work. Retry a blocked timer after one minute and a blocked claim after lease expiry. Never hold a database transaction while waiting for Accounts.
 
@@ -36,7 +36,7 @@ The [Connect contract](protos-sandflow-api-contract.md) defines `WorkflowService
 
 - ListRunnerProfiles requires the selected organization ID and lists its Linux dev session profiles. The service forwards the SandRun page token. SandCrew checks eligibility before it creates a session.
 - SaveWorkflow creates a workflow or replaces a specified revision. Choose a TypeScript module or a goal, constraints, an organization, a runner profile and an agent vendor. Unattended delegation needs explicit opt-in. Edits affect future runs. ListWorkflows returns the owner's definitions.
-- StartRun accepts a manual request or an authenticated event matching the workflow's event name. The caller supplies a unique request UUID per delivery. Retrying that delivery returns the original run. An interval from 60 seconds to 365 days enables scheduled runs. A delayed scheduler coalesces missed intervals into one run. Manual starts remain available.
+- StartRun accepts a manual request or an authenticated event matching the workflow's event name. The caller supplies a unique lowercase UUID v7 per delivery. Retrying that delivery returns the original run. An interval from 60 seconds to 365 days enables scheduled runs. A delayed scheduler coalesces missed intervals into one run. Manual starts remain available.
 - ListRuns returns recent summaries. GetRun returns the complete execution history. It accepts run UUIDs in any letter case and returns the same history before and after archival. Intervene targets a run and, where required, a specific step. Retry, manual resolution of paused commands or agents, approval, rejection, event delivery and cancellation follow the engine's state machine. A worker currently advancing a step may briefly prevent an intervention.
 - ListMemory returns revisions newest first and supports PostgreSQL full-text search. SaveMemory replaces the current Markdown document at the expected revision. An empty document deletes the revision history and leaves an empty revision marker. Runs pin their starting memory. A successful manager can publish a nonempty replacement for the revision the run started from. Only an owner edit can delete history. Deleting memory does not erase evidence already included in a run.
 
@@ -44,7 +44,7 @@ ListWorkflows, ListRuns and ListMemory return up to 20 entries per page, newest 
 
 ## Storage
 
-PlanetScale Postgres stores definitions, memory revisions, run summaries and the full state of runs that can still advance. New workflow and run IDs use UUID v7. Client delivery UUIDs also support random browser UUIDs. A run stores the exact definition and execution settings needed after restart. Serialized state uses binary columns to preserve JSON values without PostgreSQL numeric conversion. A transaction creates a scheduled run and advances its due time. Workers claim due runs with expiring, fenced leases and save the engine state after each turn. A crash releases a run for recovery when its lease expires. The worker never holds a database transaction across an external call.
+PlanetScale Postgres stores definitions, memory revisions, run summaries and the full state of runs that can still advance. New workflow and run IDs use UUID v7. A run stores the exact definition and execution settings needed after restart. Serialized state uses binary columns to preserve JSON values without PostgreSQL numeric conversion. A transaction creates a scheduled run and advances its due time. Workers claim due runs with expiring, fenced leases and save the engine state after each turn. A crash releases a run for recovery when its lease expires. The worker never holds a database transaction across an external call.
 
 ### Completed run histories
 
