@@ -68,6 +68,7 @@ func resolveProfile(ctx context.Context, c *sandrun.Client, org, name string) (*
 
 func (a *app) sessionCreate(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
+	requestID := fs.String("client-request-id", "", "UUID v7 to reuse when retrying this creation")
 	label := fs.String("label", "", "label for display (at most 100 characters)")
 	var wait stringFlag
 	fs.Var(&wait, "wait", "wait up to this positive duration for the session to run or end, for example 10m")
@@ -87,7 +88,7 @@ func (a *app) sessionCreate(ctx context.Context, name string, args []string) err
 	if err != nil {
 		return err
 	}
-	res, err := c.DevSessions().CreateDevSession(ctx, connect.NewRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: org, RunnerProfileId: prof.GetRunnerProfileId(), Label: *label}))
+	res, err := c.DevSessions().CreateDevSession(ctx, connect.NewRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: org, RunnerProfileId: prof.GetRunnerProfileId(), Label: *label, ClientRequestId: *requestID}))
 	if err != nil {
 		return err
 	}

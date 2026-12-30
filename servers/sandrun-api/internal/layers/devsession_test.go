@@ -386,14 +386,22 @@ func TestDevSessionPerUserLimit(t *testing.T) {
 	}
 	member := w.env.User(w.org.Member)
 	s1 := w.createSession(t, member, profileID)
-	_, err := member.DevSession.CreateDevSession(ctx, connect.NewRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: w.org.ID, RunnerProfileId: profileID}))
+	retry := &sandrunv1.CreateDevSessionRequest{OrganizationId: w.org.ID, RunnerProfileId: profileID, ClientRequestId: api.NewID()}
+	_, err := member.DevSession.CreateDevSession(ctx, connect.NewRequest(retry))
 	wantCode(t, "second session", err, connect.CodeResourceExhausted)
 	// Other users have their own count.
 	w.createSession(t, w.env.User(w.org.Admin), profileID)
 	if _, err := member.DevSession.DeleteDevSession(ctx, connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s1.GetDevSessionId()})); err != nil {
 		t.Fatal(err)
 	}
-	w.createSession(t, member, profileID)
+	created, err := member.DevSession.CreateDevSession(ctx, connect.NewRequest(retry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := member.DevSession.CreateDevSession(ctx, connect.NewRequest(retry))
+	if err != nil || replayed.Msg.DevSession.DevSessionId != created.Msg.DevSession.DevSessionId {
+		t.Fatalf("retry at quota = %v, %v", replayed, err)
+	}
 	for name, req := range map[string]*sandrunv1.CreateDevSessionRequest{
 		"long label":   {OrganizationId: w.org.ID, RunnerProfileId: profileID, Label: strings.Repeat("l", 101)},
 		"bad profile":  {OrganizationId: w.org.ID, RunnerProfileId: "x"},
@@ -1970,4 +1978,86 @@ func TestStartFailureAfterProfileDeletion(t *testing.T) {
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = nil })
 	newProfileID := w.createProfile(t, devProfileProto("linux-dev-2", 0, 0))
 	w.createSession(t, member, newProfileID)
+}
+
+func TestDevSessionCreationKey(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	ctx := t.Context()
+	profile := w.createProfile(t, devProfileProto("keyed", 0, 0))
+	member := w.env.User(w.org.Member).DevSession
+	request := &sandrunv1.CreateDevSessionRequest{OrganizationId: w.org.ID, RunnerProfileId: profile, Label: "exact label", ClientRequestId: api.NewID()}
+	// A committed response can be lost. All concurrent callers must observe
+	// the same admission even if the dispatcher has already started it.
+	type result struct {
+		res *connect.Response[sandrunv1.CreateDevSessionResponse]
+		err error
+	}
+	results := make(chan result, 8)
+	for range cap(results) {
+		go func() {
+			res, err := member.CreateDevSession(ctx, connect.NewRequest(proto.CloneOf(request)))
+			results <- result{res, err}
+		}()
+	}
+	var first string
+	for range cap(results) {
+		got := <-results
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		id := got.res.Msg.DevSession.DevSessionId
+		if id == "" || first != "" && first != id {
+			t.Fatalf("created %q and %q", first, id)
+		}
+		first = id
+	}
+	w.waitState(t, first, sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+	request.ClientRequestId = strings.ToUpper(request.ClientRequestId)
+	request.RunnerProfileId = strings.ToUpper(profile)
+	replay, err := member.CreateDevSession(ctx, connect.NewRequest(request))
+	if err != nil || replay.Msg.DevSession.DevSessionId != first || replay.Msg.DevSession.State != sandrunv1.RequestState_REQUEST_STATE_RUNNING {
+		t.Fatalf("retry = %v, %v", replay, err)
+	}
+	if n := len(w.fake.Sandboxes(w.osOrg)); n != 1 {
+		t.Fatalf("created %d sandboxes", n)
+	}
+	var audits int
+	if err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE organization_id=$1 AND action=$2", w.org.ID, int16(sandrunv1.AuditAction_AUDIT_ACTION_DEV_SESSION_CREATED)).Scan(&audits); err != nil || audits != 1 {
+		t.Fatalf("creation audits = %d, %v", audits, err)
+	}
+	for _, change := range []func(*sandrunv1.CreateDevSessionRequest){
+		func(r *sandrunv1.CreateDevSessionRequest) { r.Label += " " },
+		func(r *sandrunv1.CreateDevSessionRequest) { r.RunnerProfileId = api.NewID() },
+		func(r *sandrunv1.CreateDevSessionRequest) { r.ClientRequestId = "bad" },
+		func(r *sandrunv1.CreateDevSessionRequest) { r.ClientRequestId = "0193a000-0000-4000-8000-000000000001" },
+	} {
+		bad := proto.CloneOf(request)
+		change(bad)
+		_, err := member.CreateDevSession(ctx, connect.NewRequest(bad))
+		wantCode(t, "invalid key or mismatch", err, connect.CodeInvalidArgument)
+	}
+	other, err := w.env.User(w.org.Admin).DevSession.CreateDevSession(ctx, connect.NewRequest(request))
+	if err != nil || other.Msg.DevSession.DevSessionId == first || other.Msg.DevSession.OwnerUserId != w.org.Admin {
+		t.Fatalf("second user = %v, %v", other, err)
+	}
+	// Ending a session frees quota but keeps the key until request retention.
+	if _, err := member.DeleteDevSession(ctx, connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: first})); err != nil {
+		t.Fatal(err)
+	}
+	ended, err := member.CreateDevSession(ctx, connect.NewRequest(request))
+	if err != nil || ended.Msg.DevSession.DevSessionId != first || ended.Msg.DevSession.State != sandrunv1.RequestState_REQUEST_STATE_ENDED {
+		t.Fatalf("retry after deletion = %v, %v", ended, err)
+	}
+	second := w.env.NewOrg(w.org.Member)
+	request.OrganizationId = second.ID
+	p, err := w.env.User(w.org.Member).Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: second.ID, Profile: devProfileProto("keyed", 0, 0)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.RunnerProfileId = p.Msg.Profile.RunnerProfileId
+	other, err = member.CreateDevSession(ctx, connect.NewRequest(request))
+	if err != nil || other.Msg.DevSession.DevSessionId == first || other.Msg.DevSession.OrganizationId != second.ID {
+		t.Fatalf("second organization = %v, %v", other, err)
+	}
 }

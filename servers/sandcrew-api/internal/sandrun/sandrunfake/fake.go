@@ -259,7 +259,7 @@ func (f *Fake) CreateDevSession(ctx context.Context, r *connect.Request[v1.Creat
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("runner profile not found"))
 	}
 	p := f.profiles[c.Org][i]
-	g := &Guest{f: f, files: map[string][]byte{}, execs: map[string]*Exec{}, dev: &v1.DevSession{
+	g := &Guest{f: f, clientRequestID: r.Msg.ClientRequestId, files: map[string][]byte{}, execs: map[string]*Exec{}, dev: &v1.DevSession{
 		DevSessionId: newID(), OrganizationId: c.Org, RunnerProfileId: p.RunnerProfileId, OwnerUserId: c.User, Label: r.Msg.Label,
 		GuestOs: p.GuestOs, WorkspacePath: p.WorkspacePath, State: v1.RequestState_REQUEST_STATE_QUEUED, QueuedAt: timestamppb.Now()}}
 	if f.autoRun {

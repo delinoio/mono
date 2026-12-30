@@ -215,7 +215,8 @@ func (c *Client) APIKeys() sandrunv1connect.ApiKeyServiceClient { return c.apiKe
 // Audit returns the AuditService client.
 func (c *Client) Audit() sandrunv1connect.AuditServiceClient { return c.audit }
 
-// DevSessions returns the DevSessionService client. Prefer Exec, AttachExec,
+// DevSessions returns the DevSessionService client. To retry CreateDevSession,
+// reuse its UUID v7 ClientRequestId, profile ID and label. Prefer Exec, AttachExec,
 // WaitDevSession, Sync and Download for commands, readiness and transfers.
 func (c *Client) DevSessions() sandrunv1connect.DevSessionServiceClient { return c.devSessions }
 
