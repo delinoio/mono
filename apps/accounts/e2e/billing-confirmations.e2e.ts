@@ -47,7 +47,7 @@ describe("billing confirmations after a role refresh", () => {
     },
     {
       tab: "Members",
-      launch: "Remove",
+      launch: "Remove Vera Viewer",
       title: "Remove Vera Viewer?",
       rpc: "RemoveMember",
       path: FIXTURE,
@@ -57,7 +57,7 @@ describe("billing confirmations after a role refresh", () => {
     },
     {
       tab: "Members",
-      launch: "Make owner",
+      launch: "Make owner Vera Viewer",
       title: "Make Vera Viewer the owner?",
       rpc: "TransferOwnership",
       path: `${FIXTURE}?owner`,
