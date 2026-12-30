@@ -68,6 +68,8 @@ export interface CreateAttempt {
   readonly replayRefusal?: string;
   readonly sourceLabel: string;
   readonly deviceLabel: string | undefined;
+  /** The selected duplicate device's state and ID suffix at submission. */
+  readonly deviceSelectionSummary: string | undefined;
 }
 
 const NONE: readonly CreateAttempt[] = [];

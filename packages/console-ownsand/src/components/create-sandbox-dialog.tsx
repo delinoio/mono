@@ -488,28 +488,21 @@ export function CreateSandboxDialog({
     [devices, i18n],
   );
   const selectedDevice = devices.find((item) => item.deviceId === shown.device);
-  const submittedDeviceLabel =
-    selectedDevice &&
-    attempt?.request.placement?.deviceId === selectedDevice.deviceId
-      ? attempt.deviceLabel
-      : selectedDevice
-        ? deviceOptionLabels.get(selectedDevice.deviceId)
-        : undefined;
-  const deviceIdSuffix = selectedDevice
-    ? ` (${selectedDevice.deviceId})`
+  const selectedDeviceLabel = selectedDevice
+    ? deviceOptionLabels.get(selectedDevice.deviceId)
     : undefined;
-  const selectedDeviceState =
-    submittedDeviceLabel &&
-    deviceIdSuffix &&
-    submittedDeviceLabel.endsWith(deviceIdSuffix)
-      ? submittedDeviceLabel
-          .slice(0, -deviceIdSuffix.length)
-          .match(/\(([^()]*)\)$/)?.[1]
+  const liveDeviceSelectionSummary =
+    selectedDevice &&
+    selectedDeviceLabel?.endsWith(` (${selectedDevice.deviceId})`)
+      ? `${selectedDevice.deviceId.slice(-8)} · ${enumText(
+          i18n,
+          labels.deviceState,
+          selectedDevice.state,
+        )}`
       : undefined;
-  const deviceSelectionSummary =
-    selectedDeviceState && selectedDevice
-      ? `${selectedDevice.deviceId.slice(-8)} · ${selectedDeviceState}`
-      : undefined;
+  const deviceSelectionSummary = attempt
+    ? attempt.deviceSelectionSummary
+    : liveDeviceSelectionSummary;
   const deviceUnavailable = shown.device !== ALL && !selectedDevice;
   const retryAttempt =
     attempt?.status === CreateStatus.Unconfirmed ? attempt : undefined;
@@ -673,6 +666,7 @@ export function CreateSandboxDialog({
             deviceLabel: selectedDevice
               ? deviceOptionLabels.get(selectedDevice.deviceId)
               : undefined,
+            deviceSelectionSummary: liveDeviceSelectionSummary,
             request: {
               organizationId,
               idempotencyKey: key,
