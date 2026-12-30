@@ -143,7 +143,7 @@ describe("mobile CSS cascade and responsive layout", () => {
       /@media \(max-width: 760px\) \{[\s\S]*?\.code-block,\s*\.diff-lines \{[\s\S]*?max-height:\s*260px;[\s\S]*?overflow:\s*auto;/,
     );
     expect(css).toMatch(
-      /@media \(max-width: 760px\), \(pointer: coarse\) \{[\s\S]*?\.chat-permission-options \.dui-button \{[\s\S]*?min-height:\s*44px;/,
+      /@media \(max-width: 760px\), \(pointer: coarse\) \{[\s\S]*?\.chat-permission-options \.dui-button \{[\s\S]*?min-height:\s*44px;[\s\S]*?min-width:\s*0;[\s\S]*?max-width:\s*100%;[\s\S]*?overflow-wrap:\s*anywhere;[\s\S]*?white-space:\s*normal;/,
     );
   });
 
