@@ -258,6 +258,7 @@ export function Workflows({
                   ) : item === View.Memory ? (
                     <MemoryPanel
                       workflowId={active.workflowId}
+                      mode={active.mode}
                       visible={visible}
                     />
                   ) : (

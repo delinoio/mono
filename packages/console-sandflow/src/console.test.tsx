@@ -793,6 +793,26 @@ test("keeps the drafts of one workflow across views and never gives them to anot
   await screen.findByDisplayValue("Other notes");
 });
 
+test("explains that TypeScript workflows do not receive workflow memory", async () => {
+  const workflow = {
+    ...savedWorkflow("typescript", "TypeScript workflow"),
+    mode: Mode.TYPESCRIPT,
+    source: "export default async function run() {}",
+  };
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [workflow] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    listMemory: () => ({ memories: [] }),
+  });
+
+  await screen.findByRole("heading", { name: "TypeScript workflow" });
+  tab(messages.memory);
+  expect(await screen.findByText(messages.typescriptMemoryHint)).toBeTruthy();
+});
+
 test.each([messages.edit, messages.memory])(
   "keeps a rejected save available to retry after leaving %s while it is pending",
   async (editor) => {
@@ -1329,7 +1349,7 @@ test("shows the entire proposed batch before approval and sends JSON only to the
 
 test("searching earlier memory never changes the base revision of an edit", async () => {
   let saved: SaveMemoryRequest | undefined;
-  mount(<MemoryPanel workflowId="workflow" />, {
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
     listMemory: ({ query }) => ({
       memories: query
         ? [{ revision: 1, markdown: "Yesterday" }]
@@ -1800,7 +1820,7 @@ test("confirms memory deletion with AlertDialog instead of window.confirm", asyn
     return true;
   };
   const saved: SaveMemoryRequest[] = [];
-  mount(<MemoryPanel workflowId="workflow" />, {
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
     listMemory: () => ({
       memories: [{ revision: 3, markdown: "Important notes" }],
     }),
@@ -1850,7 +1870,7 @@ test("confirms memory deletion with AlertDialog instead of window.confirm", asyn
 test("drops the cached results of earlier searches when the memory is deleted", async () => {
   let head = { revision: 2, markdown: "Current notes" };
   let deleted = false;
-  mount(<MemoryPanel workflowId="workflow" />, {
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
     listMemory: ({ query }) => {
       // After the deletion, a search read fails like a slow or lost request.
       if (query && deleted) throw new ConnectError("offline", Code.Unavailable);
@@ -1896,7 +1916,7 @@ test("drops the cached results of earlier searches when the memory is deleted", 
 
 test("keeps the memory deletion prompt closed after its document disappears and returns", async () => {
   let head = { revision: 1, markdown: "Notes" };
-  mount(<MemoryPanel workflowId="workflow" />, {
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
     listMemory: () => ({ memories: [head] }),
   });
   await screen.findByDisplayValue("Notes");
@@ -1923,7 +1943,7 @@ test("keeps the memory deletion prompt closed after its document disappears and 
 test("closes the memory deletion prompt when another client saves a newer revision", async () => {
   let head = { revision: 2, markdown: "Reviewed notes" };
   const saved: SaveMemoryRequest[] = [];
-  mount(<MemoryPanel workflowId="workflow" />, {
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
     listMemory: () => ({ memories: [head] }),
     saveMemory: (request) => {
       saved.push(request);
@@ -1964,7 +1984,7 @@ test("closes the memory deletion prompt when another client saves a newer revisi
 test("disables the memory deletion while the draft shows an older revision", async () => {
   let head = { revision: 1, markdown: "Reviewed notes" };
   const saved: SaveMemoryRequest[] = [];
-  mount(<MemoryPanel workflowId="workflow" />, {
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
     listMemory: () => ({ memories: [head] }),
     saveMemory: (request) => {
       saved.push(request);
@@ -1992,7 +2012,7 @@ test("disables the memory deletion while the draft shows an older revision", asy
 
 test("does not save a memory document over 64 KiB of UTF-8", async () => {
   const saved: SaveMemoryRequest[] = [];
-  mount(<MemoryPanel workflowId="workflow" />, {
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
     listMemory: () => ({ memories: [{ revision: 1, markdown: "Notes" }] }),
     saveMemory: (request) => {
       saved.push(request);
@@ -2037,7 +2057,7 @@ test("suppresses autoFocus on compact or coarse-pointer viewports in Editor and 
   expect(document.activeElement).not.toBe(nameInput);
 
   cleanup();
-  mount(<MemoryPanel workflowId="workflow" />, {
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
     listMemory: () => ({ memories: [{ revision: 1, markdown: "Notes" }] }),
   });
   const markdownInput = await screen.findByLabelText("Markdown");
@@ -2083,7 +2103,7 @@ test("places inline Start and Event validation errors cleanly below the input ro
 });
 
 test("discarding a rejected memory draft clears its error and restores the saved document", async () => {
-  mount(<MemoryPanel workflowId="workflow" />, {
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
     listMemory: () => ({ memories: [{ revision: 1, markdown: "beta" }] }),
     saveMemory: () => {
       throw new ConnectError("invalid memory document", Code.InvalidArgument);
@@ -2101,7 +2121,7 @@ test("discarding a rejected memory draft clears its error and restores the saved
 test("discarding a conflicting memory draft shows the newer revision and saves against it", async () => {
   let head = { revision: 1, markdown: "revision A" };
   const revisions: number[] = [];
-  mount(<MemoryPanel workflowId="workflow" />, {
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
     listMemory: () => ({ memories: [head] }),
     saveMemory: ({ revision, markdown }) => {
       revisions.push(revision);
@@ -2133,7 +2153,7 @@ test.each(["processed update", ""])(
   async (markdown) => {
     let head = { revision: 1, markdown: "test fresh" };
     let offline = false;
-    mount(<MemoryPanel workflowId="workflow" />, {
+    mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
       listMemory: () => {
         if (offline) throw new ConnectError("offline", Code.Unavailable);
         return { memories: [head] };
@@ -2180,7 +2200,7 @@ test.each(["processed update", ""])(
 
 test("reports an over-limit or failed memory search without an empty result", async () => {
   const queries: string[] = [];
-  mount(<MemoryPanel workflowId="workflow" />, {
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
     listMemory: ({ query }) => {
       queries.push(query);
       if (query === "broken")
