@@ -115,7 +115,7 @@ Si le bac à sable se retrouve dans l’état `failed`, consultez la page [Dépa
 ## Différences par rapport à un système installé
 
 - `systemd` ne s’exécute pas. Les commandes telles que `systemctl` échouent et les paquets ne démarrent pas leurs services. Démarrez chaque service avec sa propre commande.
-- `HOME` vaut `/`. Si un programme a besoin du répertoire personnel de root, utilisez `--env HOME=/root`.
+- `HOME` vaut `/root`. Un assistant invité de la version 0.4.3 de l’agent ou d’une version antérieure lui donne la valeur `/`. Avec un tel assistant, utilisez `--env HOME=/root` si un programme a besoin du répertoire personnel de root.
 - Les commandes s’exécutent en tant que `root`. Pour exécuter un programme sous un autre compte utilisateur, créez ce compte dans le Dockerfile et utilisez une commande telle que `runuser`.
 - Le noyau reste le même qu’auparavant et ne comporte aucun module. Docker, les systèmes de fichiers FUSE et les logiciels VPN qui nécessitent un module du noyau ne fonctionnent pas.
 - `/tmp` réside en mémoire et peut occuper au maximum la moitié de la mémoire du bac à sable. Pour les fichiers temporaires volumineux, faites pointer `TMPDIR` vers un répertoire sur le disque, tel que `/var/tmp`.

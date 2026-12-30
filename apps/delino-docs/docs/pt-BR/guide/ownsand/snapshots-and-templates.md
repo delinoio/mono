@@ -88,7 +88,7 @@ Um novo snapshot fica no dispositivo que o criou. Somente esse dispositivo pode 
 Antes de exportar, considere estes pontos:
 
 - Um snapshot exportado só funciona em dispositivos com o mesmo sistema operacional e a mesma arquitetura do dispositivo de origem. Um snapshot do macOS também exige um Mac compatível com o modelo de hardware do snapshot.
-- O tamanho da exportação corresponde ao tamanho total do disco, não apenas à parte usada. Um snapshot de um sandbox com um disco de 20 GiB ocupa pelo menos 20 GiB. Você paga pelo [armazenamento](/pt-BR/guide/accounts-billing/prices) até excluir o snapshot. Para modelos que você pretende exportar, use um disco pequeno.
+- O tamanho da exportação corresponde ao tamanho total do disco, não apenas à parte usada. Um snapshot de um sandbox com um disco de 20 GiB ocupa pelo menos 20 GiB. Você paga pelo [armazenamento](/pt-BR/guide/accounts-billing/prices) até excluir o snapshot, e por no mínimo 24 horas a cada exportação. Para modelos que você pretende exportar, use um disco pequeno.
 - O dispositivo precisa de espaço livre em disco para uma cópia temporária durante a exportação ou o download.
 - Um snapshot exportado é mantido quando o dispositivo de origem é removido. Um snapshot local é perdido com a remoção do dispositivo.
 

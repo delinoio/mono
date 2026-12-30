@@ -77,7 +77,7 @@ async function chooseSnapshot(dialog: ReturnType<typeof within>) {
 const REQUIRES =
   "This snapshot holds memory state. A sandbox restores it only on the device that took the snapshot, with these settings: ";
 const MISMATCH =
-  "The current settings or device do not match, so the sandbox boots cold from the snapshot disk and does not restore memory state.";
+  "The current settings or device do not match, so the sandbox starts from the snapshot disk and does not restore memory state.";
 
 test("a memory snapshot shows the settings that restore it and warns about the form defaults", async () => {
   const dialog = await openForm(transportWithLargeSnapshot());

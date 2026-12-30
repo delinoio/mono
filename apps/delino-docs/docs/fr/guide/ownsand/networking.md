@@ -27,6 +27,7 @@ OwnSand bloque les destinations suivantes pour chaque bac à sable :
 - les réseaux privés et locaux, tels que `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `127.0.0.0/8` et `169.254.0.0/16`,
 - les plages d’adresses de multidiffusion et les plages réservées, ainsi que les plages privées et locales d’IPv6,
 - tous les réseaux auxquels l’appareil accède directement ou par une route autre que sa route par défaut. Cela inclut le réseau local et les réseaux derrière un VPN,
+- sur un appareil Linux dont la version de l’agent est postérieure à la 0.4.3, chaque destination qu’une règle de routage IPv4 (`ip rule`) désigne et envoie vers une autre table de routage dotée de sa propre route par défaut,
 - tous les autres bacs à sable.
 
 Le blocage couvre également les adresses des services de métadonnées cloud telles que `169.254.169.254`. Si les routes de l’appareil changent, OwnSand adapte les règles. Il vérifie les routes toutes les 30 secondes.

@@ -74,7 +74,7 @@ Use o mesmo valor em todos os comandos do agente que você executar depois, como
 Para sandboxes com acesso de saída à rede, o agente:
 
 - cria um dispositivo de rede para cada sandbox. O nome começa com `osb-`.
-- habilita o encaminhamento de pacotes IPv4.
+- habilita o encaminhamento de pacotes IPv4, se estiver desativado, enquanto sandboxes com acesso de saída estão em execução e depois restaura a configuração anterior. Enquanto o agente o mantém ativado, ele bloqueia novos roteamentos entre as outras interfaces de rede do dispositivo. Se o dispositivo precisar rotear tráfego, por exemplo para uma VPN ou um runtime de contêineres, defina `net.ipv4.ip_forward=1` de forma permanente antes de criar sandboxes.
 - gerencia uma tabela do `nftables` chamada `inet ownsand`. A tabela permite que os sandboxes acessem a internet e bloqueia o acesso ao dispositivo e a redes privadas. O agente não altera outras tabelas.
 - encaminha as consultas DNS dos sandboxes para o primeiro servidor de nomes listado no arquivo `/etc/resolv.conf` do dispositivo.
 

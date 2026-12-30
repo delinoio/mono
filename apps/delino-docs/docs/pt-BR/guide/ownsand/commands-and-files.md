@@ -43,7 +43,7 @@ Outros usuários do seu computador que podem listar processos conseguem ver os v
 ### Recursos disponíveis para um comando
 
 - **Usuário:** `root` em sandboxes Linux e macOS e `LocalSystem` em sandboxes Windows.
-- **Ambiente:** em um sandbox Linux, `PATH` contém os diretórios habituais do sistema e `HOME` é `/`. Use `--env HOME=/root` para programas que armazenam arquivos no diretório pessoal.
+- **Ambiente:** em um sandbox Linux, `PATH` contém os diretórios habituais do sistema e `HOME` é `/root`. Em uma imagem cujo auxiliar convidado vem da versão 0.4.3 do agente ou de uma anterior, `HOME` é `/`. Nesse caso, use `--env HOME=/root` para programas que armazenam arquivos no diretório pessoal.
 - **Entrada:** um comando não recebe entrada padrão nem tem um terminal. Programas que fazem perguntas não funcionam. Use as opções desses programas para fornecer respostas automáticas, como `apt-get install -y`.
 - **Tamanho:** o comando, suas variáveis de ambiente e seu diretório de trabalho, juntos, podem ocupar no máximo 256 KiB. Grave scripts mais longos em um arquivo primeiro.
 

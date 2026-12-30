@@ -127,7 +127,7 @@ Get-WindowsImage -ImagePath D:\sources\install.wim
 
 Un sandbox de Windows ejecuta los comandos como `LocalSystem`. Un sandbox creado a partir de una imagen de una edición de cliente de Windows necesita al menos 2 vCPU y 4096 MiB de memoria.
 
-**Advertencia:** Los sandboxes de Windows no tienen acceso a la red en esta versión. Seleccione siempre **Sin red** en la consola o utilice `--network none` en la CLI. OwnSand rechaza los sandboxes de Windows con acceso saliente a la red.
+**Advertencia:** Los sandboxes de Windows no tienen acceso a la red en esta versión. En la consola, el formulario **Crear un sandbox** selecciona **Sin red** para la imagen base de Windows y las instantáneas de Windows. Para una plantilla de un sandbox de Windows, seleccione usted **Sin red**. En la CLI, utilice `--network none`. OwnSand rechaza los sandboxes de Windows con acceso saliente a la red.
 
 ## Servicio {#service}
 

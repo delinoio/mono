@@ -127,7 +127,7 @@ Get-WindowsImage -ImagePath D:\sources\install.wim
 
 Windows 沙箱以 `LocalSystem` 身份运行命令。使用 Windows 客户端版本镜像创建的沙箱至少需要 2 个 vCPU 和 4096 MiB 内存。
 
-**警告：** 当前版本的 Windows 沙箱无法访问网络。请务必在控制台中选择**无网络**，或在 CLI 中使用 `--network none`。OwnSand 会拒绝创建允许出站访问的 Windows 沙箱。
+**警告：** 当前版本的 Windows 沙箱无法访问网络。在控制台中，**创建沙箱**表单会为 Windows 基础映像和 Windows 快照选择**无网络**。对于由 Windows 沙箱制作的模板，请自行选择**无网络**。在 CLI 中，请使用 `--network none`。OwnSand 会拒绝创建允许出站访问的 Windows 沙箱。
 
 ## 服务 {#service}
 

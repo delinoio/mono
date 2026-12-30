@@ -88,7 +88,7 @@ Ein neuer Snapshot bleibt auf dem Gerät, das ihn erstellt hat. Nur dieses Gerä
 Beachten Sie vor dem Export folgende Punkte:
 
 - Ein exportierter Snapshot lässt sich nur auf Geräten mit demselben Betriebssystem und derselben Architektur wie das ursprüngliche Gerät ausführen. Ein macOS-Snapshot benötigt außerdem einen Mac, der sein Hardwaremodell unterstützt.
-- Die Größe des Exports entspricht der gesamten Festplattengröße, nicht nur dem belegten Speicherplatz. Ein Snapshot einer Sandbox mit einer 20-GiB-Festplatte belegt mindestens 20 GiB. Sie bezahlen für den [Speicherplatz](/de/guide/accounts-billing/prices), bis Sie den Snapshot löschen. Verwenden Sie für Vorlagen, die Sie exportieren, eine kleine Festplatte.
+- Die Größe des Exports entspricht der gesamten Festplattengröße, nicht nur dem belegten Speicherplatz. Ein Snapshot einer Sandbox mit einer 20-GiB-Festplatte belegt mindestens 20 GiB. Sie bezahlen für den [Speicherplatz](/de/guide/accounts-billing/prices), bis Sie den Snapshot löschen, und bei jedem Export mindestens für 24 Stunden. Verwenden Sie für Vorlagen, die Sie exportieren, eine kleine Festplatte.
 - Das Gerät benötigt während eines Exports oder Downloads freien Speicherplatz auf der Festplatte für eine temporäre Kopie.
 - Ein exportierter Snapshot bleibt erhalten, wenn sein Gerät entfernt wird. Ein lokaler Snapshot geht mit seinem Gerät verloren.
 

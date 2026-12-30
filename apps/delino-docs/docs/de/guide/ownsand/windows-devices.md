@@ -127,7 +127,7 @@ Get-WindowsImage -ImagePath D:\sources\install.wim
 
 Eine Windows-Sandbox führt Befehle als `LocalSystem` aus. Eine Sandbox auf Basis eines Images einer Windows-Clientedition benötigt mindestens 2 vCPUs und 4096 MiB Arbeitsspeicher.
 
-**Warnung:** Windows-Sandboxen haben in dieser Version keinen Netzwerkzugriff. Wählen Sie in der Konsole immer **Kein Netzwerk** aus oder verwenden Sie in der CLI `--network none`. OwnSand lehnt Windows-Sandboxen mit ausgehendem Netzwerkzugriff ab.
+**Warnung:** Windows-Sandboxen haben in dieser Version keinen Netzwerkzugriff. In der Konsole wählt das Formular **Sandbox erstellen** für das Windows-Basis-Image und für Windows-Snapshots **Kein Netzwerk** aus. Bei einer Vorlage aus einer Windows-Sandbox wählen Sie **Kein Netzwerk** selbst aus. Verwenden Sie in der CLI `--network none`. OwnSand lehnt Windows-Sandboxen mit ausgehendem Netzwerkzugriff ab.
 
 ## Dienst {#service}
 

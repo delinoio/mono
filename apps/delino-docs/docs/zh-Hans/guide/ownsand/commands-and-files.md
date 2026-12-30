@@ -43,7 +43,7 @@ delino ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 ### 命令的运行条件
 
 - **用户：** Linux 和 macOS 沙箱中为 `root`，Windows 沙箱中为 `LocalSystem`。
-- **环境：** 在 Linux 沙箱中，`PATH` 包含常用的系统目录，`HOME` 为 `/`。对于在主目录中存放文件的程序，请使用 `--env HOME=/root`。
+- **环境：** 在 Linux 沙箱中，`PATH` 包含常用的系统目录，`HOME` 为 `/root`。如果映像中的访客辅助程序来自 0.4.3 或更早版本的代理，`HOME` 为 `/`。此时，对于在主目录中存放文件的程序，请使用 `--env HOME=/root`。
 - **输入：** 命令没有标准输入，也没有终端。会向用户提问的程序无法正常运行。请使用程序提供的自动应答选项，例如 `apt-get install -y`。
 - **大小：** 命令、环境变量和工作目录的总大小不能超过 256 KiB。较长的脚本请先写入文件。
 

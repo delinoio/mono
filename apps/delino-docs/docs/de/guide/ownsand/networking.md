@@ -27,6 +27,7 @@ OwnSand blockiert für jede Sandbox folgende Ziele:
 - private und lokale Netzwerke wie `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `127.0.0.0/8` und `169.254.0.0/16`,
 - Multicast- und reservierte Adressbereiche sowie die privaten und lokalen IPv6-Adressbereiche,
 - alle Netzwerke, die das Gerät direkt oder über eine andere Route als die Standardroute erreicht. Dazu gehören das lokale Netzwerk und Netzwerke hinter einem VPN,
+- auf einem Linux-Gerät mit einer Agent-Version nach 0.4.3 jedes Ziel, das eine IPv4-Routingregel (`ip rule`) nennt und an eine andere Routingtabelle mit eigener Standardroute weiterleitet,
 - alle anderen Sandboxes.
 
 Die Sperre gilt auch für Cloud-Metadatenadressen wie `169.254.169.254`. Wenn sich die Routen des Geräts ändern, passt OwnSand die Regeln an. OwnSand überprüft die Routen alle 30 Sekunden.

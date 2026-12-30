@@ -43,7 +43,7 @@ Les autres utilisateurs de votre ordinateur qui peuvent afficher la liste des pr
 ### Ressources accessibles à une commande
 
 - **Utilisateur :** `root` dans les bacs à sable Linux et macOS, et `LocalSystem` dans les bacs à sable Windows.
-- **Environnement :** dans un bac à sable Linux, `PATH` contient les répertoires système habituels et `HOME` vaut `/`. Utilisez `--env HOME=/root` pour les programmes qui conservent des fichiers dans le répertoire personnel.
+- **Environnement :** dans un bac à sable Linux, `PATH` contient les répertoires système habituels et `HOME` vaut `/root`. Dans une image dont l’assistant invité provient de la version 0.4.3 de l’agent ou d’une version antérieure, `HOME` vaut `/`. Utilisez alors `--env HOME=/root` pour les programmes qui conservent des fichiers dans le répertoire personnel.
 - **Entrée :** une commande ne dispose ni d’une entrée standard ni d’un terminal. Les programmes qui posent des questions ne fonctionnent pas. Utilisez leurs options de réponse automatique, comme `apt-get install -y`.
 - **Taille :** la taille totale de la commande, de ses variables d’environnement et de son répertoire de travail ne peut pas dépasser 256 Kio. Si le script est plus long, écrivez-le d’abord dans un fichier.
 

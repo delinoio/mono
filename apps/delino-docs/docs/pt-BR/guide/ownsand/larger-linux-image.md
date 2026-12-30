@@ -115,7 +115,7 @@ Se o sandbox terminar no estado `failed`, consulte [Solução de problemas](/pt-
 ## Diferenças em relação a um sistema instalado
 
 - O `systemd` não é executado. Comandos como `systemctl` falham, e os pacotes não iniciam seus serviços. Para iniciar um serviço, use o comando próprio dele.
-- O valor de `HOME` é `/`. Se um programa precisar do diretório pessoal do usuário root, use `--env HOME=/root`.
+- O valor de `HOME` é `/root`. Um auxiliar convidado da versão 0.4.3 do agente ou de uma anterior define esse valor como `/`. Com um auxiliar desses, use `--env HOME=/root` se um programa precisar do diretório pessoal do usuário root.
 - Os comandos são executados como `root`. Para executar um programa como outro usuário, crie o usuário no Dockerfile e use um comando como `runuser`.
 - O kernel continua o mesmo de antes e não tem módulos. O Docker, os sistemas de arquivos FUSE e os programas de VPN que precisam de um módulo do kernel não funcionam.
 - O diretório `/tmp` fica na memória e pode ocupar no máximo metade da memória do sandbox. Para arquivos temporários grandes, defina `TMPDIR` como um diretório no disco, por exemplo, `/var/tmp`.
