@@ -341,6 +341,32 @@ test("selecting the active sidebar link again adds no history entry", async () =
   expect(window.location.pathname).toBe(`/orgs/${MOCK_IDS.acme}`);
 });
 
+test("selecting the active mounted Requests sidebar link keeps Back on the previous page", async () => {
+  const overview = "/orgs/acme/sandrun";
+  const requests = `${overview}/requests`;
+  renderConsole(overview, {
+    mount: {
+      organizationPath: "/orgs/acme",
+      organizationId: MOCK_IDS.acme,
+    },
+  });
+  const nav = await screen.findByRole("navigation", { name: "Organization" });
+  await click(within(nav).getByRole("link", { name: "Requests" }));
+  await screen.findByRole("heading", { level: 1, name: "Requests" });
+  const entries = window.history.length;
+
+  await click(within(nav).getByRole("link", { name: "Requests" }));
+  await click(within(nav).getByRole("link", { name: "Requests" }));
+
+  expect(window.location.pathname).toBe(requests);
+  expect(window.history.length).toBe(entries);
+  await act(async () => {
+    window.history.back();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(window.location.pathname).toBe(overview);
+});
+
 async function settle(ms = 40) {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, ms));
