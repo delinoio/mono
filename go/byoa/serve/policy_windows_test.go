@@ -10,6 +10,7 @@ import (
 
 	"github.com/delinoio/mono/go/byoa/agent"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
+	"golang.org/x/sys/windows"
 )
 
 func TestRunPolicyWindowsJunctions(t *testing.T) {
@@ -170,5 +171,30 @@ func TestWindowsDirectoryPaths(t *testing.T) {
 		if err != nil || got != test.want {
 			t.Errorf("%q: got (%+v, %v), want (%+v, nil)", test.finalPath, got, err, test.want)
 		}
+	}
+}
+
+func TestWindowsDirectoryResolutionUsesVolumeGUIDWhenDOSPathIsMissing(t *testing.T) {
+	const volume = `\\?\Volume{27cfe145-3685-4b73-a738-8cb5dd9ed67b}\`
+	const otherVolume = `\\?\Volume{8c761c1e-4d9c-42af-bfa8-d88a14d6543b}\`
+	const path = `\\?\Volume{27cfe145-3685-4b73-a738-8cb5dd9ed67b}\Work`
+	calls := 0
+	got, err := resolveWindowsDirectoryPaths(path, func(mode uint32) (string, error) {
+		calls++
+		switch {
+		case calls == 1 && mode == normalizedDOSPath:
+			return "", windows.ERROR_PATH_NOT_FOUND
+		case calls == 2 && mode == normalizedGUIDPath:
+			return path, nil
+		default:
+			t.Fatalf("unexpected final path call %d with flags %#x", calls, mode)
+			return "", nil
+		}
+	})
+	if err != nil || got != (resolvedDirectory{canonical: path, driverPath: path}) {
+		t.Fatalf("got (%+v, %v), want the final GUID path %q", got, err, path)
+	}
+	if !containsDirectory(volume, got.canonical) || containsDirectory(otherVolume, got.canonical) {
+		t.Fatalf("incorrect volume containment for %q", got.canonical)
 	}
 }
