@@ -402,6 +402,11 @@ export function Directory({
   // Standalone focused invitation acceptance flow (never reveals org name before acceptance).
   if (invitation) {
     const viewerUserId = personal.data?.membership?.userId;
+    // Accounts also uses FailedPrecondition when account deletion is in progress.
+    const needsEmailVerification =
+      change.error instanceof ConnectError &&
+      change.error.code === Code.FailedPrecondition &&
+      change.error.rawMessage === "verify your email before joining";
     return (
       <>
         <ToastRegion aria-label={t("notifications")} />
@@ -449,8 +454,7 @@ export function Directory({
                   className="console-invite-alert"
                 >
                   {t(
-                    ConnectError.from(change.error).code ===
-                      Code.FailedPrecondition
+                    needsEmailVerification
                       ? "inviteVerifyPrimaryEmail"
                       : "failed",
                   )}

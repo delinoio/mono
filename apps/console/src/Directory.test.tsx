@@ -883,10 +883,13 @@ test("explains the required email verification and lets the user retry the invit
   expect(screen.queryByText(guidance)).toBeNull();
 });
 
-test("shows a general invitation error when the invitation is not found", async () => {
+test.each([
+  ["invitation not found", Code.NotFound],
+  ["account deletion is in progress", Code.FailedPrecondition],
+])("shows a general invitation error for %s", async (message, code) => {
   mount("/invite/inv-123", {
     acceptOrganizationInvitation: () => {
-      throw new ConnectError("invitation not found", Code.NotFound);
+      throw new ConnectError(message, code);
     },
   });
 
