@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useLayoutEffect, useRef, useState, type SubmitEvent } from "react";
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SubmitEvent,
+} from "react";
 import { ConnectAccountForm, OwnAccountCheck, PoolForm } from "./account-forms";
 import { AliasRouteBuilder } from "./alias-route-builder";
 import {
@@ -11,6 +17,7 @@ import {
 } from "./format";
 import {
   canOperate,
+  canAccess,
   changedModel,
   modelIdentity,
   confirmationAction,
@@ -25,6 +32,7 @@ import {
   pageLabel,
   presetProvider,
   type Action,
+  type Directory,
   type Field,
   type Page,
   type Result,
@@ -44,6 +52,7 @@ import {
 } from "./virtual-key-lifecycle";
 
 type Method = Action | "config.apply";
+type Choice = { value: string; label: string };
 interface Confirmation {
   method: "config.apply" | "config.rollback" | "backup.restore";
   params: Values;
@@ -53,6 +62,8 @@ export type DialogView =
   | {
       action: Action;
       initial?: Record<string, string>;
+      choices?: Record<string, Choice[]>;
+      locked?: string[];
       // Called with the submitted input after the request succeeds, for page
       // state that a workspace refresh does not load again.
       onSuccess?: (params: Values) => void;
@@ -118,11 +129,17 @@ function isWide(view: DialogView) {
 function Input({
   field: [key, label, kind = "text", preset],
   initial,
+  choices,
   readOnly,
+  selectedValue,
+  onSelectedValueChange,
 }: {
   field: Field;
   initial?: string;
+  choices?: Choice[];
   readOnly?: boolean;
+  selectedValue?: string;
+  onSelectedValueChange?: (value: string) => void;
 }) {
   const optional = key.endsWith("?");
   const title = optional ? t("form.optional", { label: t(label) }) : t(label);
@@ -148,7 +165,28 @@ function Input({
   return (
     <label>
       <span>{title}</span>
-      {Array.isArray(kind) ? (
+      {choices ? (
+        <select
+          name={key}
+          required={!optional}
+          spellCheck={false}
+          {...(selectedValue === undefined
+            ? { defaultValue: props.defaultValue }
+            : { value: selectedValue })}
+          onChange={
+            onSelectedValueChange
+              ? (event) => onSelectedValueChange(event.currentTarget.value)
+              : undefined
+          }
+        >
+          <option value="">—</option>
+          {choices.map(({ value, label }) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      ) : Array.isArray(kind) ? (
         <select {...props}>
           {kind.map((value) => (
             <option key={value}>{value}</option>
@@ -490,6 +528,8 @@ function title(view: DialogView) {
 interface Props {
   view: DialogView;
   session: Session;
+  directory: Directory;
+  directoryFresh: boolean;
   virtualKeys?: readonly Values[];
   // The names of the aliases that exist, when the page lists them.
   aliasNames?: readonly string[];
@@ -508,6 +548,8 @@ interface PendingOperation {
 export function OperationDialog({
   view,
   session,
+  directory,
+  directoryFresh,
   virtualKeys,
   aliasNames,
   permissions,
@@ -519,10 +561,54 @@ export function OperationDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const active = useRef<PendingOperation | null>(null);
   const [notice, setNotice] = useState<string | ManagementError>("");
+  const [selectedScopeParent, setSelectedScopeParent] = useState("");
   const [pendingOperation, setPendingOperation] =
     useState<PendingOperation | null>(null);
   const pending = pendingOperation !== null;
   const confirmation = "result" in view && view.confirmation;
+  const scopeParentField =
+    "action" in view
+      ? view.action === "team.create"
+        ? "Organization"
+        : view.action === "workspace.create"
+          ? "Team"
+          : undefined
+      : undefined;
+  const scopeParentLocked = Boolean(
+    scopeParentField &&
+    "action" in view &&
+    view.locked?.includes(scopeParentField),
+  );
+  const scopeParentChoices = useMemo(() => {
+    if (!scopeParentField || scopeParentLocked) return undefined;
+    const scopes =
+      scopeParentField === "Organization"
+        ? (directory.Organizations ?? [])
+        : (directory.Teams ?? []);
+    return scopes
+      .filter((scope) => directory.Permissions?.[scope.ID]?.includes("manage"))
+      .map(({ ID, Name }) => ({
+        value: ID,
+        label: `${Name || ID} · ${ID}`,
+      }));
+  }, [directory, scopeParentField, scopeParentLocked]);
+
+  useLayoutEffect(() => {
+    setSelectedScopeParent(
+      scopeParentField && "action" in view
+        ? (view.initial?.[scopeParentField] ?? "")
+        : "",
+    );
+  }, [view]);
+
+  useLayoutEffect(() => {
+    if (!scopeParentChoices) return;
+    setSelectedScopeParent((current) =>
+      scopeParentChoices.some((choice) => choice.value === current)
+        ? current
+        : "",
+    );
+  }, [scopeParentChoices]);
 
   useLayoutEffect(() => {
     const node = dialog.current!;
@@ -595,6 +681,17 @@ export function OperationDialog({
     try {
       const form = new FormData(event.currentTarget);
       const params = inputFor(op, form);
+      if (
+        (view.action === "team.create" || view.action === "workspace.create") &&
+        (!directoryFresh ||
+          !canAccess(view.action, directory) ||
+          !directory.Permissions?.[
+            String(params.Organization ?? params.Team ?? "")
+          ]?.includes("manage"))
+      ) {
+        setNotice(t("form.accessDeniedAskAWorkspace"));
+        return;
+      }
       void perform(
         op.action ?? view.action,
         view.action === "model.set" && view.initial
@@ -734,7 +831,25 @@ export function OperationDialog({
                   key={field[0]}
                   field={field}
                   initial={view.initial?.[field[0]]}
-                  readOnly={editsModel && modelIdentity.includes(field[0])}
+                  choices={
+                    field[0] === scopeParentField && scopeParentChoices
+                      ? scopeParentChoices
+                      : view.choices?.[field[0]]
+                  }
+                  selectedValue={
+                    field[0] === scopeParentField && scopeParentChoices
+                      ? selectedScopeParent
+                      : undefined
+                  }
+                  onSelectedValueChange={
+                    field[0] === scopeParentField && scopeParentChoices
+                      ? setSelectedScopeParent
+                      : undefined
+                  }
+                  readOnly={
+                    (editsModel && modelIdentity.includes(field[0])) ||
+                    view.locked?.includes(field[0])
+                  }
                 />
               ))}
               {statusFeedback}

@@ -152,6 +152,20 @@ export function AccessPage({
       label: t("access.team", { name: team.Name || team.ID }),
     })),
   ];
+  const manageableOrganizations = orgs.filter((org) =>
+    directory.Permissions?.[org.ID]?.includes("manage"),
+  );
+  const manageableTeams = teams.filter((team) =>
+    directory.Permissions?.[team.ID]?.includes("manage"),
+  );
+  const organizationOptions = manageableOrganizations.map((org) => ({
+    value: org.ID,
+    label: `${org.Name || org.ID} · ${org.ID}`,
+  }));
+  const teamOptions = manageableTeams.map((team) => ({
+    value: team.ID,
+    label: `${team.Name || team.ID} · ${team.ID}`,
+  }));
 
   // `Held` is only the count of held deliveries. `HeldIDs` names them.
   const heldHybrid = asArray<string>(hybrid?.HeldIDs);
@@ -427,7 +441,16 @@ export function AccessPage({
                 <button
                   type="button"
                   className="small"
-                  onClick={() => open({ action: "team.create" })}
+                  onClick={() =>
+                    open({
+                      action: "team.create",
+                      initial:
+                        manageableOrganizations.length === 1
+                          ? { Organization: manageableOrganizations[0].ID }
+                          : undefined,
+                      choices: { Organization: organizationOptions },
+                    })
+                  }
                 >
                   {t("access.createTeam")}
                 </button>
@@ -436,7 +459,16 @@ export function AccessPage({
                 <button
                   type="button"
                   className="small"
-                  onClick={() => open({ action: "workspace.create" })}
+                  onClick={() =>
+                    open({
+                      action: "workspace.create",
+                      initial:
+                        manageableTeams.length === 1
+                          ? { Team: manageableTeams[0].ID }
+                          : undefined,
+                      choices: { Team: teamOptions },
+                    })
+                  }
                 >
                   {t("access.createWorkspace")}
                 </button>
@@ -469,20 +501,26 @@ export function AccessPage({
                               </Badge>
                             ))}
                           </div>
-                          {canAccess("team.create", directory) && (
-                            <button
-                              type="button"
-                              className="link"
-                              onClick={() =>
-                                open({
-                                  action: "team.create",
-                                  initial: { Organization: org.ID },
-                                })
-                              }
-                            >
-                              {t("access.teamNew")}
-                            </button>
-                          )}
+                          {canAccess("team.create", directory) &&
+                            directory.Permissions?.[org.ID]?.includes(
+                              "manage",
+                            ) && (
+                              <button
+                                type="button"
+                                className="link"
+                                onClick={() =>
+                                  open({
+                                    action: "team.create",
+                                    initial: {
+                                      Organization: org.ID,
+                                    },
+                                    locked: ["Organization"],
+                                  })
+                                }
+                              >
+                                {t("access.teamNew")}
+                              </button>
+                            )}
                         </div>
                       </div>
                     );
@@ -515,20 +553,26 @@ export function AccessPage({
                               </Badge>
                             ))}
                           </div>
-                          {canAccess("workspace.create", directory) && (
-                            <button
-                              type="button"
-                              className="link"
-                              onClick={() =>
-                                open({
-                                  action: "workspace.create",
-                                  initial: { Team: team.ID },
-                                })
-                              }
-                            >
-                              {t("access.workspace")}
-                            </button>
-                          )}
+                          {canAccess("workspace.create", directory) &&
+                            directory.Permissions?.[team.ID]?.includes(
+                              "manage",
+                            ) && (
+                              <button
+                                type="button"
+                                className="link"
+                                onClick={() =>
+                                  open({
+                                    action: "workspace.create",
+                                    initial: {
+                                      Team: team.ID,
+                                    },
+                                    locked: ["Team"],
+                                  })
+                                }
+                              >
+                                {t("access.workspace")}
+                              </button>
+                            )}
                         </div>
                       </div>
                     );

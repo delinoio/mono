@@ -36,6 +36,8 @@ The management service exposes `Execute` at `/delino.gateway.v1.ManagementServic
 
 Derive each schema from the type that the handler decodes. An optional list, map or pointer also accepts `null`, which means that it has no value. For a policy list, `null` sets no restriction and an empty list denies everything. A required field does not accept `null`. The settings that `config.get` returns are valid for the document schema. Add an action with one entry in `actionDocs`. Tests fail for a missing entry, a field that the handler does not decode or an example that is not valid.
 
+`team.create` takes `Name` and `Organization`. `workspace.create` takes `Name` and `Team`. The server generates the ID for each created scope; callers do not supply a child ID.
+
 ### Input problems
 
 An error for an input that the caller can correct also sets `message`, `field` and `hint` in `Failure`. The three fields are empty when the server cannot explain the failure or must not. The error code and the Connect code do not depend on them.

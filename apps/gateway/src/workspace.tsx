@@ -255,6 +255,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
   }
 
   function refresh() {
+    setLoading(true);
     setRevision((n) => n + 1);
   }
 
@@ -359,7 +360,8 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
           : method === "identity.list"
             ? directory
             : (await execute(current, method, {}, signal)).data;
-        if (!signal.aborted)
+        if (!signal.aborted) {
+          setStale(false);
           setSnapshot({
             directory,
             session: current,
@@ -367,6 +369,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
             usageReport,
             updated: new Date(),
           });
+        }
       } catch (error) {
         if (signal.aborted) return;
         if (error instanceof ManagementError) {
@@ -831,6 +834,10 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
         <OperationDialog
           view={dialog}
           session={snapshot.session}
+          directory={snapshot.directory}
+          directoryFresh={
+            Boolean(snapshot.updated) && !loading && !stale && !problem
+          }
           virtualKeys={
             page === "Virtual keys" ? asArray(snapshot.data) : undefined
           }
