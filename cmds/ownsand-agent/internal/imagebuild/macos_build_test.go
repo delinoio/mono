@@ -297,7 +297,7 @@ func TestFinishMacOSImageAfterCancelDuringDiskCleanup(t *testing.T) {
 					return nil, nil
 				}
 				// Provisioning itself succeeds; only the cleanup crosses the end of the build.
-				err := withAttachedDisk(ctx, run, disk, discardLogger(), func(string) error {
+				err := withAttachedDisk(ctx, run, openFakeDiskAttachment, disk, discardLogger(), func(string) error {
 					return withMountedDataVolume(ctx, run, data, mnt, func() error { return nil })
 				})
 				if tc.unmountErr == nil && err != nil {

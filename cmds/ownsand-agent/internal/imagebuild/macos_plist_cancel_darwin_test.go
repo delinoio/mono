@@ -129,9 +129,10 @@ func buildThroughProvisioning(ctx context.Context, t *testing.T, host *plistHost
 	if err := images.WriteMetadata(dir, images.Metadata{GuestOS: ownsandv1.GuestOs_GUEST_OS_MACOS, GuestVersion: "previous"}); err != nil {
 		t.Fatal(err)
 	}
-	original := runTool
-	t.Cleanup(func() { runTool = original })
+	originalRunner, originalOpen := runTool, openDiskForDetach
+	t.Cleanup(func() { runTool, openDiskForDetach = originalRunner, originalOpen })
 	runTool = host.run
+	openDiskForDetach = openFakeDiskAttachment
 	bootCalls := 0
 	noMounts := func() ([]string, error) { return nil, nil }
 	err = withMacOSBuildDir(ctx, dir, Options{}, discardLogger(), host.run, noMounts, func(build string) error {

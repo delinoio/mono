@@ -22,6 +22,35 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 )
 
+type fakeDiskAttachment struct {
+	detachFunc func(context.Context, bool) error
+	closeFunc  func()
+}
+
+func (disk fakeDiskAttachment) detach(ctx context.Context, force bool) error {
+	return disk.detachFunc(ctx, force)
+}
+
+func (disk fakeDiskAttachment) Close() error {
+	if disk.closeFunc != nil {
+		disk.closeFunc()
+	}
+	return nil
+}
+
+// Keep the command record used by the existing cleanup fixtures. These
+// commands go only to the test's fake runner.
+func openFakeDiskAttachment(run hostRunner, whole string) (openDiskAttachment, error) {
+	return fakeDiskAttachment{detachFunc: func(ctx context.Context, force bool) error {
+		args := []string{"detach"}
+		if force {
+			args = append(args, "-force")
+		}
+		_, err := run(ctx, hdiutilPath, append(args, "/dev/"+whole)...)
+		return err
+	}}, nil
+}
+
 const attachPlist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -277,7 +306,7 @@ func TestWithAttachedDiskDetachesAfterUse(t *testing.T) {
 			disk := stagedDisk(t)
 			f := &fakeHdiutil{attachOut: tc.out, detachErrs: tc.detachErrs, disk: disk}
 			var used []string
-			err := withAttachedDisk(context.Background(), f.run, disk, discardLogger(), func(whole string) error {
+			err := withAttachedDisk(context.Background(), f.run, openFakeDiskAttachment, disk, discardLogger(), func(whole string) error {
 				used = append(used, whole)
 				return tc.use
 			})
@@ -311,7 +340,7 @@ func TestWithAttachedDiskDetachesAfterUse(t *testing.T) {
 func TestWithAttachedDiskNoDetachWithoutAttach(t *testing.T) {
 	attachErr := errors.New("hdiutil: attach failed")
 	f := &fakeHdiutil{attachErr: attachErr}
-	err := withAttachedDisk(context.Background(), f.run, "/build/disk.img", discardLogger(), func(string) error {
+	err := withAttachedDisk(context.Background(), f.run, openFakeDiskAttachment, "/build/disk.img", discardLogger(), func(string) error {
 		t.Fatal("use called after a failed attach")
 		return nil
 	})
@@ -351,10 +380,10 @@ func TestWithAttachedDiskRecoversMissingDevice(t *testing.T) {
 		wantCalls              [][]string
 		wantDiagnostic         string
 	}{
-		{name: "unique device", inventory: withAnotherImage(otherDisk, otherDev), wantCalls: [][]string{info, detach}},
-		{name: "alternate path to staged image", inventory: diskInfoPlist(alternatePath, dev), wantCalls: [][]string{info, detach}},
-		{name: "confirmed forced retry", inventory: matched, retry: matched, detachErr: busy, wantCalls: [][]string{info, detach, info, force}},
-		{name: "device reassigned before forced retry", inventory: matched, retry: diskInfoPlistEntries(diskInfoPlistEntry(otherDisk, dev), diskInfoPlistEntry(disk, otherDev)), detachErr: busy, wantCalls: [][]string{info, detach, info}, wantDiagnostic: "device busy"},
+		{name: "unique device", inventory: withAnotherImage(otherDisk, otherDev), wantCalls: [][]string{info, info, detach}},
+		{name: "alternate path to staged image", inventory: diskInfoPlist(alternatePath, dev), wantCalls: [][]string{info, info, detach}},
+		{name: "confirmed forced retry", inventory: matched, retry: matched, detachErr: busy, wantCalls: [][]string{info, info, detach, info, force}},
+		{name: "device reassigned before forced retry", inventory: matched, retry: diskInfoPlistEntries(diskInfoPlistEntry(otherDisk, dev), diskInfoPlistEntry(disk, otherDev)), detachErr: busy, wantCalls: [][]string{info, info, detach, info}, wantDiagnostic: "device busy"},
 		{name: "absent image", inventory: empty, wantCalls: [][]string{info}, wantDiagnostic: "does not list the staged image"},
 		{name: "unrelated attachment only", inventory: diskInfoPlist(otherDisk, dev), wantCalls: [][]string{info}, wantDiagnostic: "does not list the staged image"},
 		{name: "partition only", inventory: diskInfoPlist(disk, dev+"s1"), wantCalls: [][]string{info}, wantDiagnostic: "names no whole-disk device"},
@@ -393,11 +422,10 @@ func TestWithAttachedDiskRecoversMissingDevice(t *testing.T) {
 				}
 				switch args[0] {
 				case "info":
-					out := inventory
-					inventory = tc.retry
-					return []byte(out), tc.infoErr
+					return []byte(inventory), tc.infoErr
 				case "detach":
 					if len(args) == 2 {
+						inventory = tc.retry
 						return nil, tc.detachErr
 					}
 					return nil, nil
@@ -407,7 +435,7 @@ func TestWithAttachedDiskRecoversMissingDevice(t *testing.T) {
 				}
 			}
 			logger := discardLogger()
-			err := withAttachedDisk(ctx, run, disk, logger, func(string) error {
+			err := withAttachedDisk(ctx, run, openFakeDiskAttachment, disk, logger, func(string) error {
 				t.Fatal("use called without a device in the attach output")
 				return nil
 			})
@@ -489,7 +517,7 @@ func TestWithAttachedDiskPreservesInterruptedHostError(t *testing.T) {
 			return nil, nil
 		}
 	}
-	err := withAttachedDisk(ctx, run, disk, discardLogger(), func(string) error {
+	err := withAttachedDisk(ctx, run, openFakeDiskAttachment, disk, discardLogger(), func(string) error {
 		t.Fatal("use called after a failed attach")
 		return nil
 	})
@@ -588,6 +616,7 @@ func TestWithAttachedDiskRecoversInterruptedAttach(t *testing.T) {
 		{name: "device already gone", output: attachPlist, inventories: []string{absent}, wantCalls: [][]string{info}},
 		{name: "device now belongs to an unrelated image", output: attachPlist, inventories: []string{reused}, wantCalls: [][]string{info}},
 		{name: "same device reported by two images", output: attachPlist, inventories: []string{doubleAssociation}, wantCalls: [][]string{info}},
+		{name: "partition attributed to another image", output: attachPlist, inventories: []string{diskInfoPlistEntries(diskInfoPlistEntry(disk, device), diskInfoPlistEntry(otherFile, device+"s1"))}, wantCalls: [][]string{info}},
 		{name: "whole-disk device missing from inventory", output: attachPlist, inventories: []string{diskInfoPlist(disk, device+"s1")}, wantCalls: [][]string{info}},
 		{name: "inventory lookup fails with output", output: attachPlist, inventories: []string{matched}, infoErr: errors.New("info failed"), wantCalls: [][]string{info}},
 		{name: "inventory is incomplete", output: attachPlist, inventories: []string{strings.TrimSuffix(matched, "</plist>")}, wantCalls: [][]string{info}},
@@ -637,7 +666,7 @@ func TestWithAttachedDiskRecoversInterruptedAttach(t *testing.T) {
 					return nil, nil
 				}
 			}
-			err := withAttachedDisk(ctx, run, disk, discardLogger(), func(string) error {
+			err := withAttachedDisk(ctx, run, openFakeDiskAttachment, disk, discardLogger(), func(string) error {
 				t.Fatal("use called after a failed attach")
 				return nil
 			})
@@ -660,7 +689,7 @@ func TestWithAttachedDiskDetachesAfterCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	disk := stagedDisk(t)
 	f := &fakeHdiutil{attachOut: attachPlist, disk: disk}
-	err := withAttachedDisk(ctx, f.run, disk, discardLogger(), func(string) error {
+	err := withAttachedDisk(ctx, f.run, openFakeDiskAttachment, disk, discardLogger(), func(string) error {
 		cancel()
 		return ctx.Err()
 	})
@@ -731,7 +760,7 @@ func TestDataVolumeUnmountBeforeDetach(t *testing.T) {
 					return nil, nil
 				}
 				provisionErr := errors.New("enable ownership: context canceled")
-				err := withAttachedDisk(ctx, run, disk, discardLogger(), func(string) error {
+				err := withAttachedDisk(ctx, run, openFakeDiskAttachment, disk, discardLogger(), func(string) error {
 					return withMountedDataVolume(ctx, run, data, mnt, func() error {
 						if tc.cancelBuild {
 							cancel()
@@ -751,7 +780,7 @@ func TestDataVolumeUnmountBeforeDetach(t *testing.T) {
 				}
 				want := [][]string{
 					{diskutilPath, "mount", "-mountPoint", mnt, data},
-					{diskutilPath, "unmount", data},
+					{diskutilPath, "unmount", mnt},
 					{hdiutilPath, "info", "-plist"},
 					{hdiutilPath, "detach", "/dev/disk4"},
 				}
@@ -766,10 +795,76 @@ func TestDataVolumeUnmountBeforeDetach(t *testing.T) {
 	}
 }
 
-// TestWithAttachedDiskChecksOwnershipBeforeEachDetach covers the cleanup after
-// a successful attach: a fresh inventory lookup precedes the normal detach and
-// the forced detach, and only a unique association with the original whole
-// disk permits the command.
+// The inventory can be accurate when it returns even if the device name
+// identifies a different attachment when cleanup acts.
+func TestWithAttachedDiskPreservesReassignedDeviceAtDispatch(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"normal", "forced"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			disk := stagedDisk(t)
+			unrelated := stagedDisk(t)
+			const dev = "/dev/disk4"
+			owner := disk
+			unrelatedAttached := true
+			var attempts, handles int
+			gone := errors.New("the opened attachment was removed")
+			run := func(_ context.Context, tool string, args ...string) ([]byte, error) {
+				if tool != hdiutilPath {
+					t.Fatalf("unexpected tool %s %v", tool, args)
+				}
+				switch args[0] {
+				case "attach":
+					return []byte(attachPlist), nil
+				case "info":
+					if handles != 1 {
+						t.Fatalf("inventory has %d open handles, want exactly one", handles)
+					}
+					return []byte(diskInfoPlist(owner, dev)), nil
+				default:
+					t.Fatalf("unexpected command %v", args)
+					return nil, nil
+				}
+			}
+			open := func(_ hostRunner, whole string) (openDiskAttachment, error) {
+				if whole != "disk4" || handles != 0 {
+					t.Fatalf("open %s with %d existing handles", whole, handles)
+				}
+				openedOwner := owner
+				handles++
+				return fakeDiskAttachment{
+					closeFunc: func() { handles-- },
+					detachFunc: func(_ context.Context, force bool) error {
+						attempts++
+						if name == "forced" && !force {
+							return errors.New("staged disk is busy")
+						}
+						// Change the name's owner after verification. The
+						// opened handle still identifies the old attachment.
+						owner = unrelated
+						if openedOwner == unrelated {
+							unrelatedAttached = false
+						}
+						return gone
+					},
+				}, nil
+			}
+			err := withAttachedDisk(t.Context(), run, open, disk, discardLogger(), func(string) error { return nil })
+			t.Logf("dispatch=%s attempts=%d unrelated_attached=%t open_handles=%d error=%v", name, attempts, unrelatedAttached, handles, err)
+			if !unrelatedAttached || handles != 0 {
+				t.Fatalf("cleanup left unrelated_attached=%t and open_handles=%d", unrelatedAttached, handles)
+			}
+			if name == "normal" && (attempts != 1 || err != nil) {
+				t.Fatalf("normal cleanup made %d attempts and returned %v, want one attempt and confirmed absence", attempts, err)
+			}
+			if name == "forced" && (attempts != 2 || !errors.Is(err, gone) || !errors.Is(err, errDiskDetachUnconfirmed)) {
+				t.Fatalf("forced cleanup made %d attempts and returned %v, want two attempts and unconfirmed detach", attempts, err)
+			}
+		})
+	}
+}
+
+// A unique inventory match with the original whole disk permits each detach.
 func TestWithAttachedDiskChecksOwnershipBeforeEachDetach(t *testing.T) {
 	t.Parallel()
 	disk := stagedDisk(t)
@@ -791,11 +886,14 @@ func TestWithAttachedDiskChecksOwnershipBeforeEachDetach(t *testing.T) {
 		name       string
 		infos      []fakeInfo
 		detachErrs []error
+		openErr    error
 		wantCalls  [][]string
 		wantUnconf string // empty means cleanup must finish without error
 	}{
 		{name: "normal check matches", infos: []fakeInfo{{out: match}}, wantCalls: [][]string{info, detach}},
 		{name: "normal check finds the image absent", infos: []fakeInfo{{out: absent}}, wantCalls: [][]string{info}},
+		{name: "absent image with no device to open", infos: []fakeInfo{{out: absent}}, openErr: os.ErrNotExist, wantCalls: [][]string{info}},
+		{name: "matching image with no device to open", infos: []fakeInfo{{out: match}}, openErr: os.ErrNotExist, wantCalls: [][]string{info}, wantUnconf: "open the guest disk"},
 		{name: "normal check finds an empty inventory", infos: []fakeInfo{{out: "<plist><dict><key>images</key><array/></dict></plist>"}}, wantCalls: [][]string{info}},
 		{name: "normal check finds another device", infos: []fakeInfo{{out: otherDevice}}, wantCalls: [][]string{info}, wantUnconf: "associates the staged image with disk5"},
 		{name: "normal check finds the device shared with another image", infos: []fakeInfo{{out: sharedDevice}}, wantCalls: [][]string{info}, wantUnconf: "another image"},
@@ -826,7 +924,13 @@ func TestWithAttachedDiskChecksOwnershipBeforeEachDetach(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 				f := &fakeHdiutil{attachOut: attachPlist, disk: disk, infos: tc.infos, detachErrs: tc.detachErrs, detachDelay: normalDetachDelay}
-				err := withAttachedDisk(context.Background(), f.run, disk, discardLogger(), func(string) error {
+				open := func(run hostRunner, whole string) (openDiskAttachment, error) {
+					if tc.openErr != nil {
+						return nil, tc.openErr
+					}
+					return openFakeDiskAttachment(run, whole)
+				}
+				err := withAttachedDisk(context.Background(), f.run, open, disk, discardLogger(), func(string) error {
 					if provisioningFails {
 						return useErr
 					}

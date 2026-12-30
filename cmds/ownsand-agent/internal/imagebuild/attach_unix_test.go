@@ -163,7 +163,7 @@ func TestWithAttachedDiskRealProcesses(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			err := withAttachedDisk(ctx, run, disk, discardLogger(), func(string) error {
+			err := withAttachedDisk(ctx, run, openFakeDiskAttachment, disk, discardLogger(), func(string) error {
 				if tc.failAttach {
 					t.Fatal("use called after a failed attach process")
 				}
@@ -259,7 +259,7 @@ esac
 			ctx := t.Context()
 			logger := discardLogger()
 			provisionErr := errors.New("provisioning failed")
-			err := withAttachedDisk(ctx, run, disk, logger, func(string) error {
+			err := withAttachedDisk(ctx, run, openFakeDiskAttachment, disk, logger, func(string) error {
 				return withMountedDataVolume(ctx, run, "disk5s1", mnt, func() error {
 					if err := os.WriteFile(filepath.Join(mnt, "sentinel"), []byte("guest sentinel"), 0o600); err != nil {
 						t.Fatal(err)
