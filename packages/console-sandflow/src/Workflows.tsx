@@ -372,7 +372,7 @@ function Editor({
       : undefined;
   const nameErrorId = useId();
   const eventNameTooLong =
-    new TextEncoder().encode(draft.eventName).length > nameByteLimit;
+    new TextEncoder().encode(draft.eventName.trim()).length > nameByteLimit;
   // Counts the submissions that the event name stopped.
   const [eventNameRejections, rejectEventName] = useState(0);
   const eventNameErrorId = useId();
@@ -423,6 +423,7 @@ function Editor({
       {
         workflow: {
           ...draft,
+          eventName: draft.eventName.trim(),
           constraints: goal ? draft.constraints : "",
           allowDelegation: goal && draft.allowDelegation,
         },
