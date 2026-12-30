@@ -269,6 +269,21 @@ describe("billing accounts", () => {
     expect(link.getAttribute("href")).toBe(ACCOUNT_PATH);
   });
 
+  test("searches equivalent Unicode names and collapsed white space", async () => {
+    const api = createFakeApi();
+    api.accounts.get(ACCOUNT_ID)!.name = "Café   Roasters";
+    addBillingAccounts(api, 1);
+    renderApp("/billing", { api });
+
+    expect(await screen.findByRole("link", { name: /Café/ })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Search billing accounts"), {
+      target: { value: "  Cafe\u0301 Roasters  " },
+    });
+
+    expect(screen.getByRole("link", { name: /Café/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Account 0001/ })).toBeNull();
+  });
+
   test("an outsider sees the empty state", async () => {
     const api = createFakeApi();
     api.userId = OUTSIDER;
