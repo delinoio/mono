@@ -185,6 +185,27 @@ function renderConsole(
   return { signIns };
 }
 
+test("the organization error link returns to the catalog in the current document", async () => {
+  renderConsole("/orgs/acme/ownsand", {
+    mount: {
+      organizationPath: "/orgs/acme",
+      organizationId: "0193a000-0000-7000-8000-000000000099",
+    },
+  });
+  const link = await screen.findByRole("link", {
+    name: "Go to your organizations",
+  });
+  using assign = rs
+    .spyOn(window.location, "assign")
+    .mockImplementation(() => {});
+  const visit = rs.fn();
+  window.addEventListener("popstate", visit, { once: true });
+  fireEvent.click(link);
+  expect(assign).not.toHaveBeenCalled();
+  expect(window.location.pathname).toBe("/orgs/acme/");
+  expect(visit).toHaveBeenCalledTimes(1);
+});
+
 test("a missing mounted product path keeps local navigation", async () => {
   renderConsole("/orgs/acme/ownsand/not-here", {
     mount: { organizationPath: "/orgs/acme", organizationId: MOCK_IDS.acme },

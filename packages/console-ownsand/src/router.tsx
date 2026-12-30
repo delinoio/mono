@@ -231,12 +231,9 @@ export function RouterProvider({
     (path: string, options: { replace?: boolean } = {}) => {
       const from = mountedRoute(window.location.pathname, mount);
       const url = new URL(mountedPath(path, mount), window.location.origin);
-      if (mount && url.pathname === `${mount.organizationPath}/`) {
-        window.location.assign(url.href);
-        return;
-      }
+      const catalog = mount && url.pathname === `${mount.organizationPath}/`;
       const to = mountedRoute(url.pathname, mount);
-      onNavigate?.(from, to);
+      if (!catalog) onNavigate?.(from, to);
       const target = url.pathname + url.search + url.hash;
       // Opening the URL that is already shown adds no history entry, so Back
       // still leaves for the preceding distinct page.
@@ -251,7 +248,9 @@ export function RouterProvider({
         window.history.pushState(null, "", target);
       }
       const samePathname = url.pathname === activeVisit.current.pathname;
-      updateVisit(url.pathname, url.search, to);
+      // The shell owns the catalog. Its popstate also runs our listener.
+      if (catalog) window.dispatchEvent(new PopStateEvent("popstate"));
+      else updateVisit(url.pathname, url.search, to);
       if (!samePathname || !options.replace) {
         window.scrollTo?.(0, 0);
       }
