@@ -321,6 +321,7 @@ func (h *UsageHandler) LinkOrganization(ctx context.Context, req *connect.Reques
 	var account billingAccount
 	var status billing.OrganizationStatus
 	var created bool
+	var dueSuspension bool
 	audit := &auditLog{}
 	err = h.billing.InObservedTx(ctx, func(tx pgx.Tx, observations *billing.TxObservations) error {
 		account, err = loadAccess(ctx, tx, accountID, userID, lockAccount)
@@ -353,6 +354,7 @@ func (h *UsageHandler) LinkOrganization(ctx context.Context, req *connect.Reques
 			return errors.New("the new link has no status")
 		}
 		status = st
+		dueSuspension = observations.HasDueSuspension()
 		return nil
 	})
 	if err != nil {
@@ -362,6 +364,16 @@ func (h *UsageHandler) LinkOrganization(ctx context.Context, req *connect.Reques
 		h.logger.LogAttrs(ctx, slog.LevelInfo, "billing_organization_linked",
 			slog.String("billing_account_id", accountID), slog.String("service", service),
 			slog.String("organization_id", orgID), slog.String("actor_user_id", userID))
+	}
+	if dueSuspension {
+		// LinkOrganization recomputes the full billing account in one
+		// transaction. Emit its summary only after InObservedTx has committed.
+		h.logger.LogAttrs(ctx, slog.LevelInfo, "billing_suspend_due",
+			slog.String("service", ""),
+			slog.Int("filtered_accounts", 1),
+			slog.Int("accounts", 1),
+			slog.Int("batches", 1),
+			slog.Bool("complete", true))
 	}
 	h.flushAudit(ctx, audit)
 	return connect.NewResponse(&accountsv1.LinkOrganizationResponse{Status: status.Proto(), BillingAccountName: account.Name}), nil

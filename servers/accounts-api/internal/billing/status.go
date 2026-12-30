@@ -338,6 +338,9 @@ func (s *Service) syncStatuses(ctx context.Context, tx pgx.Tx, observations *TxO
 			WHERE organization_link_id = $1`, cur.LinkID, string(status), string(reason), blocked, suspend, seq, now, lastAllowed); err != nil {
 			return err
 		}
+		if cur.Status == StatusBlocked && status == StatusSuspended {
+			observations.dueSuspension = true
+		}
 		next := cur
 		next.Status, next.Reason, next.BlockedSince, next.SuspendTime, next.Sequence = status, reason, blocked, suspend, seq
 		next.LastAllowedSequence = lastAllowed

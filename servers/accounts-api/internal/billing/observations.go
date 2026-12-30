@@ -11,7 +11,14 @@ import (
 // TxObservations holds telemetry for one transaction attempt.
 // Its zero value is ready to use.
 type TxObservations struct {
-	pending []func()
+	pending       []func()
+	dueSuspension bool
+}
+
+// HasDueSuspension reports whether the transaction attempt recorded a due
+// suspension. Callers should emit its summary only after the transaction commits.
+func (o *TxObservations) HasDueSuspension() bool {
+	return o.dueSuspension
 }
 
 // Flush emits the observations in the order they were collected and clears
