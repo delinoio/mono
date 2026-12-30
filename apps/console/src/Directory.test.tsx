@@ -323,6 +323,43 @@ test("organization switcher switches organizations and opens the create dialog",
   expect(replace).toHaveBeenCalledWith("/acme-labs/");
 });
 
+test("organization switcher exposes full slugs for similar long team names", async () => {
+  const prefix = "northwind-" + "a".repeat(52);
+  const first = `${prefix}x`;
+  const second = `${prefix}y`;
+  mount("/studio/", {
+    listOrganizations: () => ({
+      organizations: [
+        personal,
+        team,
+        {
+          ...team,
+          organizationId: "first",
+          name: "Northwind Team",
+          slug: first,
+        },
+        {
+          ...team,
+          organizationId: "second",
+          name: "Northwind Team",
+          slug: second,
+        },
+      ],
+    }),
+  });
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Organization: Studio" }),
+  );
+
+  expect((await screen.findByText(`/${first}`)).getAttribute("title")).toBe(
+    `/${first}`,
+  );
+  expect(screen.getByText(`/${second}`).getAttribute("title")).toBe(
+    `/${second}`,
+  );
+});
+
 async function submitCreateOrganization(name: string) {
   fireEvent.click(screen.getAllByRole("button", { name: messages.create })[0]);
   const dialog = await screen.findByRole("dialog");

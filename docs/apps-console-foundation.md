@@ -24,6 +24,8 @@ In organization settings, the Organization name field shows the current name fro
 
 The home link in the top bar and the sign-in, loading and authentication error cards show the Delino Console logo. The product switcher and catalog show each product’s own logo. Each catalog shortcut shows “Open”, and its accessible name also contains the product name, so the links list tells the shortcuts apart.
 
+The organization switcher shows each organization’s name and full slug. Long slugs wrap in the menu so their distinguishing suffix remains visible before switching.
+
 Users can install Delino Console from the browser’s install or Add to Home Screen menu. All Console routes share one app identity and the Console logo. The home screen icon opens a standalone window at `/`, even when the user installed the app from a product or invitation link. The app requires a network connection and follows the usual sign-in and organization selection rules.
 
 When a product cannot load or render, Console keeps the top bar with its organization and product navigation. The content area shows a failure message with a retry action that loads the current page as a new document. A new document does not keep the GitHub installation parameters that `/github/setup` captured, so the user starts that setup again.
