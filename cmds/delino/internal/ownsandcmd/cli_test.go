@@ -1124,29 +1124,17 @@ func TestDeviceSetLimitsValidatesBeforeSetup(t *testing.T) {
 }
 
 func TestDeviceSetLimitsSurfacesRejectedPreservation(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		legacy  bool
-		percent int32
-		want    string
-	}{
-		{"invalid stored percentage", false, 0, "limits.vcpu_overcommit_percent: must be 100 to 400 in steps of 25"},
-		{"older API", true, 150, "limits.vcpu_overcommit_percent: is required"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newRunner(t)
-			r.f.mu.Lock()
-			r.f.deviceLimits.VcpuOvercommitPercent = tc.percent
-			r.f.legacyLimitsAPI = tc.legacy
-			r.f.mu.Unlock()
-			res := r.run("device", "set-limits", r.f.dev, "--vcpu", "4", "--memory", "1", "--disk", "1")
-			if res.code != ExitError || !strings.Contains(res.stderr, tc.want) {
-				t.Errorf("expected an API error containing %q: %+v", tc.want, res)
-			}
-			if calls := r.f.callNames(); !slices.Equal(calls, []string{"ReplaceDeviceLimits"}) {
-				t.Errorf("calls %v, want only ReplaceDeviceLimits", calls)
-			}
-		})
+	r := newRunner(t)
+	r.f.mu.Lock()
+	r.f.deviceLimits.VcpuOvercommitPercent = 0
+	r.f.mu.Unlock()
+	res := r.run("device", "set-limits", r.f.dev, "--vcpu", "4", "--memory", "1", "--disk", "1")
+	const want = "limits.vcpu_overcommit_percent: must be 100 to 400 in steps of 25"
+	if res.code != ExitError || !strings.Contains(res.stderr, want) {
+		t.Errorf("expected an API error containing %q: %+v", want, res)
+	}
+	if calls := r.f.callNames(); !slices.Equal(calls, []string{"ReplaceDeviceLimits"}) {
+		t.Errorf("calls %v, want only ReplaceDeviceLimits", calls)
 	}
 }
 
@@ -1245,16 +1233,15 @@ func TestDeviceLimitsPersistAcrossCLIInvocations(t *testing.T) {
 	initial := &ownsandv1.DeviceLimits{VcpuCount: 9, MemoryMib: 16384, DiskGib: 200, VcpuOvercommitPercent: 175}
 	updated := &ownsandv1.DeviceLimits{VcpuCount: 1500000000, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 175}
 	for _, step := range []struct {
-		name      string
-		args      []string
-		limits    *ownsandv1.DeviceLimits
-		effective int32
-		exact     int64
+		name   string
+		args   []string
+		limits *ownsandv1.DeviceLimits
+		exact  int64
 	}{
-		{"replace all limits", []string{"set-limits", r.f.dev, "--vcpu", "9", "--memory", "16384", "--disk", "200", "--vcpu-overcommit", "175"}, initial, 15, 15},
-		{"read replacement", []string{"get", r.f.dev}, initial, 15, 15},
-		{"replace capacities", []string{"set-limits", r.f.dev, "--vcpu", "1500000000", "--memory", "8192", "--disk", "100"}, updated, 2147483647, 2625000000},
-		{"read preserved percentage", []string{"get", r.f.dev}, updated, 2147483647, 2625000000},
+		{"replace all limits", []string{"set-limits", r.f.dev, "--vcpu", "9", "--memory", "16384", "--disk", "200", "--vcpu-overcommit", "175"}, initial, 15},
+		{"read replacement", []string{"get", r.f.dev}, initial, 15},
+		{"replace capacities", []string{"set-limits", r.f.dev, "--vcpu", "1500000000", "--memory", "8192", "--disk", "100"}, updated, 2625000000},
+		{"read preserved percentage", []string{"get", r.f.dev}, updated, 2625000000},
 	} {
 		res := r.run(append([]string{"--output", "json", "device"}, step.args...)...)
 		if res.code != 0 {
@@ -1264,11 +1251,10 @@ func TestDeviceLimitsPersistAcrossCLIInvocations(t *testing.T) {
 		if err := protojson.Unmarshal([]byte(res.stdout), &device); err != nil {
 			t.Fatalf("%s: decode device: %v", step.name, err)
 		}
-		if !proto.Equal(device.GetLimits(), step.limits) || device.GetEffectiveVcpuLimit() != step.effective || device.GetEffectiveVcpuLimitCount() != step.exact {
-			t.Fatalf("%s: limits %v, effective vCPU %d (%d exact), want %v, %d (%d exact)",
-				step.name, device.GetLimits(), device.GetEffectiveVcpuLimit(), device.GetEffectiveVcpuLimitCount(), step.limits, step.effective, step.exact)
+		if !proto.Equal(device.GetLimits(), step.limits) || device.GetEffectiveVcpuLimitCount() != step.exact {
+			t.Fatalf("%s: limits %v, effective vCPU %d, want %v, %d",
+				step.name, device.GetLimits(), device.GetEffectiveVcpuLimitCount(), step.limits, step.exact)
 		}
-		t.Logf("%s: %v, effective vCPU %d (%d exact)", step.name, device.GetLimits(), device.GetEffectiveVcpuLimit(), device.GetEffectiveVcpuLimitCount())
 	}
 }
 
@@ -2565,7 +2551,7 @@ func TestDeviceSetLimitsPrintsLargeIntegersInFull(t *testing.T) {
 	if res.code != ExitOK {
 		t.Fatalf("%+v", res)
 	}
-	for _, want := range []string{"limits.vcpu_count: 2147483647\n", "effective_vcpu_limit: 2147483647\n"} {
+	for _, want := range []string{"limits.vcpu_count: 2147483647\n", "effective_vcpu_limit_count: 2147483647\n"} {
 		if !strings.Contains(res.stdout, want) {
 			t.Errorf("stdout misses %q:\n%s", want, res.stdout)
 		}
@@ -2577,7 +2563,7 @@ func TestDeviceSetLimitsPrintsLargeIntegersInFull(t *testing.T) {
 	if res.code != ExitOK {
 		t.Fatalf("%+v", res)
 	}
-	for _, want := range []string{`"vcpu_count":2147483647`, `"effective_vcpu_limit":2147483647`} {
+	for _, want := range []string{`"vcpu_count":2147483647`, `"effective_vcpu_limit_count":"2147483647"`} {
 		if !strings.Contains(res.stdout, want) {
 			t.Errorf("JSON stdout misses %q:\n%s", want, res.stdout)
 		}

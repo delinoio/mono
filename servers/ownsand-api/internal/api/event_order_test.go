@@ -54,8 +54,8 @@ func TestDelayedDeleteEventIsDeliveredAfterALaterCommit(t *testing.T) {
 	}
 
 	// A later event commits and is processed while the delete is open.
-	if _, err := c.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev2.ID,
-		Limits: &ownsandv1.DeviceLimits{VcpuCount: 6, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 200}})); err != nil {
+	if _, err := c.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev2.ID,
+		Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(6), MemoryMib: i64(8192), DiskGib: i64(100), VcpuOvercommitPercent: i32(200)}})); err != nil {
 		t.Fatal(err)
 	}
 	// The limits event has committed. Read its delivery ID and wait until the
@@ -107,8 +107,8 @@ func TestRolledBackEventDoesNotStallTheEventLoop(t *testing.T) {
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := org.OwnerClient.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID,
-		Limits: &ownsandv1.DeviceLimits{VcpuCount: 6, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 200}})); err != nil {
+	if _, err := org.OwnerClient.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID,
+		Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(6), MemoryMib: i64(8192), DiskGib: i64(100), VcpuOvercommitPercent: i32(200)}})); err != nil {
 		t.Fatal(err)
 	}
 	// As above, the configuration alone does not identify its event. Wait until

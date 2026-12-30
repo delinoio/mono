@@ -26,9 +26,9 @@ var (
 func macAgent(t *testing.T, env *testenv.Env, org *testenv.Org, models ...[]byte) (*testenv.Device, *testenv.FakeAgent) {
 	t.Helper()
 	dev := env.EnrollDeviceT(t, org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64)
-	if _, err := org.OwnerClient.Device.UpdateDeviceLimits(context.Background(), connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
+	if _, err := org.OwnerClient.Device.ReplaceDeviceLimits(context.Background(), connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{
 		OrganizationId: org.ID, DeviceId: dev.ID,
-		Limits: &ownsandv1.DeviceLimits{VcpuCount: 16, MemoryMib: 65536, DiskGib: 400, VcpuOvercommitPercent: 100},
+		Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(16), MemoryMib: i64(65536), DiskGib: i64(400), VcpuOvercommitPercent: i32(100)},
 	})); err != nil {
 		t.Fatal(err)
 	}

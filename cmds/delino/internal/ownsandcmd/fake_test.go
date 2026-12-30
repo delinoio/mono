@@ -69,11 +69,9 @@ type fakeServer struct {
 	// replacement of the file.
 	readSnapshots map[string][]byte
 	// replacement captures the request, including optional field presence.
-	replacement *ownsandv1.ReplaceDeviceLimitsRequest
-	// legacyLimitsAPI ignores the preservation flag, as an older API does.
-	legacyLimitsAPI bool
-	deviceLimits    *ownsandv1.DeviceLimits
-	creat           []*ownsandv1.CreateSandboxRequest
+	replacement  *ownsandv1.ReplaceDeviceLimitsRequest
+	deviceLimits *ownsandv1.DeviceLimits
+	creat        []*ownsandv1.CreateSandboxRequest
 	// createState and createEndReason, when set before a command, are the state
 	// and end reason of the CreateSandbox reply, as an idempotent replay of an
 	// ended sandbox returns them. The default state is CREATING.
@@ -305,23 +303,15 @@ func (h *fakeDevices) GetDevice(context.Context, *connect.Request[ownsandv1.GetD
 	return connect.NewResponse(&ownsandv1.GetDeviceResponse{Device: h.deviceWithLimits(limits)}), nil
 }
 
-// ReplaceDeviceLimits is the only limits RPC that the fake implements, so a
-// CLI that called the legacy UpdateDeviceLimits would fail with unimplemented.
 func (h *fakeDevices) ReplaceDeviceLimits(_ context.Context, r *connect.Request[ownsandv1.ReplaceDeviceLimitsRequest]) (*connect.Response[ownsandv1.ReplaceDeviceLimitsResponse], error) {
 	h.f.mu.Lock()
 	defer h.f.mu.Unlock()
 	h.f.replacement = r.Msg
-	check := validate.ReplaceDeviceLimitsInput
-	if h.f.legacyLimitsAPI {
-		check = func(req *ownsandv1.ReplaceDeviceLimitsRequest) (*ownsandv1.DeviceLimits, error) {
-			return validate.DeviceLimitsInput(req.GetLimits())
-		}
-	}
-	limits, err := check(r.Msg)
+	limits, err := validate.ReplaceDeviceLimitsInput(r.Msg)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	if !h.f.legacyLimitsAPI && r.Msg.GetPreserveVcpuOvercommit() {
+	if r.Msg.GetPreserveVcpuOvercommit() {
 		limits.VcpuOvercommitPercent = h.f.deviceLimits.GetVcpuOvercommitPercent()
 		if err := validate.DeviceLimits(limits); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
@@ -332,14 +322,10 @@ func (h *fakeDevices) ReplaceDeviceLimits(_ context.Context, r *connect.Request[
 }
 
 func (h *fakeDevices) deviceWithLimits(limits *ownsandv1.DeviceLimits) *ownsandv1.Device {
-	// The control plane derives the effective limit from the limits and caps
-	// the int32 field at its largest value.
-	exact := validate.EffectiveVCPULimit(limits)
 	return &ownsandv1.Device{
 		DeviceId:                h.f.dev,
 		Limits:                  limits,
-		EffectiveVcpuLimit:      int32(min(exact, math.MaxInt32)),
-		EffectiveVcpuLimitCount: exact,
+		EffectiveVcpuLimitCount: validate.EffectiveVCPULimit(limits),
 	}
 }
 

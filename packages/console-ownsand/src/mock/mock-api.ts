@@ -106,11 +106,7 @@ import {
   TemplateSchema,
 } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { ACCOUNTS_URL } from "../config.ts";
-import {
-  deviceAllocatedVcpu,
-  effectiveVcpuLimit,
-  MAX_INT32,
-} from "../format.ts";
+import { deviceAllocatedVcpu, effectiveVcpuLimit } from "../format.ts";
 import {
   isDisplayNameTooLong,
   MAX_DISPLAY_NAME_BYTES,
@@ -733,11 +729,9 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
         diskGib: 500n,
         vcpuOvercommitPercent: 150,
       },
-      effectiveVcpuLimit: 24,
       effectiveVcpuLimitCount: 24n,
       limitsRevision: 0n,
       allocation: {
-        vcpuCount: 10,
         vcpuTotalCount: 10n,
         memoryMib: 20480n,
         diskGib: 80n,
@@ -768,11 +762,9 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
         diskGib: 200n,
         vcpuOvercommitPercent: 100,
       },
-      effectiveVcpuLimit: 8,
       effectiveVcpuLimitCount: 8n,
       limitsRevision: 0n,
       allocation: {
-        vcpuCount: 2,
         vcpuTotalCount: 2n,
         memoryMib: 4096n,
         diskGib: 20n,
@@ -1439,7 +1431,6 @@ function adjustDeviceAllocation(
   const allocation = device.allocation;
   device.allocation = create(DeviceAllocationSchema, {
     vcpuTotalCount: cpus,
-    vcpuCount: Number(cpus > BigInt(MAX_INT32) ? BigInt(MAX_INT32) : cpus),
     memoryMib: (allocation?.memoryMib ?? 0n) + direction * memory,
     diskGib: (allocation?.diskGib ?? 0n) + direction * resources.diskGib,
     macosGuestCount:
@@ -1784,20 +1775,13 @@ function createMockTransportFor(
     copy.lastKnownState = underlying;
     return copy;
   };
-  // Shared by the legacy and the strict limits RPC: the numeric rules and the
-  // derived effective vCPU limit of the server.
   const applyDeviceLimits = (
     org: OrgState,
     deviceId: string,
-    l: DeviceLimits | undefined,
-    preserveVcpuOvercommit = false,
+    l: DeviceLimits,
+    preserveVcpuOvercommit: boolean,
   ) => {
-    if (
-      l === undefined ||
-      l.vcpuCount < 0 ||
-      l.memoryMib < 0n ||
-      l.diskGib < 0n
-    ) {
+    if (l.vcpuCount < 0 || l.memoryMib < 0n || l.diskGib < 0n) {
       throw new ConnectError(
         "limits must not be negative",
         Code.InvalidArgument,
@@ -1820,12 +1804,8 @@ function createMockTransportFor(
       throw new ConnectError("device not found", Code.NotFound);
     }
     device.limits = { ...l, vcpuOvercommitPercent: p };
-    // Like the server: the exact int64 value, and the int32 field capped.
-    const effective = effectiveVcpuLimit(l.vcpuCount, p);
-    device.effectiveVcpuLimitCount = BigInt(effective);
-    device.effectiveVcpuLimit = Math.min(effective, MAX_INT32);
-    // Like the server: every save increments the ordering token of the limits.
-    device.limitsRevision = (device.limitsRevision ?? 0n) + 1n;
+    device.effectiveVcpuLimitCount = BigInt(effectiveVcpuLimit(l.vcpuCount, p));
+    device.limitsRevision = device.limitsRevision! + 1n;
     return device;
   };
   // Snapshot IDs are stored in canonical lowercase; like the server, match a
@@ -2217,13 +2197,6 @@ function createMockTransportFor(
         requireUuidV7(req.deviceId, "device_id");
         return { device: findDevice(org, req.deviceId) };
       },
-      updateDeviceLimits(req) {
-        // Legacy RPC: a missing value reads as zero.
-        const { org, role } = membership(req.organizationId);
-        requireAdmin(role);
-        requireUuidV7(req.deviceId, "device_id");
-        return { device: applyDeviceLimits(org, req.deviceId, req.limits) };
-      },
       replaceDeviceLimits(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
@@ -2283,8 +2256,7 @@ function createMockTransportFor(
           createTime: previous.createTime,
           state: DeviceState.REMOVED,
           limits: { vcpuOvercommitPercent: 100 },
-          // Like the server, the scrub keeps the revision of the row.
-          limitsRevision: previous.limitsRevision,
+          limitsRevision: 0n,
           allocation: { vcpuTotalCount: 0n },
         });
         org.devices[org.devices.indexOf(previous)] = device;
@@ -2378,7 +2350,7 @@ function createMockTransportFor(
           ),
           updatedBy: { kind: PrincipalKind.USER, id: userId },
           // Like the server: every save increments the ordering token.
-          revision: (org.policy.revision ?? 0n) + 1n,
+          revision: org.policy.revision! + 1n,
         });
         return { policy: org.policy };
       },

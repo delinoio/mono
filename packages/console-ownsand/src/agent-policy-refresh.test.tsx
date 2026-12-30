@@ -48,7 +48,7 @@ afterEach(() => {
   rs.useRealTimers();
 });
 
-function controlPlane({ revisions = true } = {}) {
+function controlPlane() {
   const mock = createMockTransport();
   const server = createClient(DeviceService, mock);
   const state = {
@@ -73,21 +73,6 @@ function controlPlane({ revisions = true } = {}) {
       const response = await mock.unary(method, ...rest);
       if (method.name === "UpdateAgentVersionPolicy" && state.holdSaves) {
         await state.holdSaves;
-      }
-      if (!revisions) {
-        // Only the two policy responses have a policy to strip.
-        const { policy } = response.message as {
-          policy?: { revision?: bigint };
-        };
-        if (policy !== undefined) {
-          return {
-            ...response,
-            message: {
-              ...response.message,
-              policy: { ...policy, revision: undefined },
-            },
-          };
-        }
       }
       return response;
     },
@@ -330,20 +315,13 @@ describe("agent version policy during a refresh", () => {
   // The server never moves `update_time` back, so two commits can share it. A
   // frozen clock gives the mock the same time for both.
   test.each([
-    { name: "a later update time", sameTime: false, revisions: true },
-    { name: "the same update time", sameTime: true, revisions: true },
-    {
-      name: "a later update time from an older server",
-      sameTime: false,
-      revisions: false,
-    },
+    { name: "a later update time", sameTime: false },
+    { name: "the same update time", sameTime: true },
   ])(
     "keeps a newer cached policy with $name when a delayed save response arrives",
-    async ({ sameTime, revisions }) => {
+    async ({ sameTime }) => {
       if (sameTime) rs.useFakeTimers({ toFake: ["Date"] });
-      const { render, refresh, serverChange, state } = controlPlane({
-        revisions,
-      });
+      const { render, refresh, serverChange, state } = controlPlane();
       render();
       await screen.findByRole("radio", { name: DEFAULT }, WAIT);
       await selectMode(PIN);

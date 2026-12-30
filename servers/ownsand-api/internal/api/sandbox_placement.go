@@ -103,7 +103,7 @@ func (s *Service) placementDevices(ctx context.Context, tx pgx.Tx, orgID string,
 				return scheduler.Device{}, err
 			}
 		}
-		setAllocationVCPU(alloc, vcpuTotal)
+		alloc.VcpuTotalCount = &vcpuTotal
 		d.Limits, d.Allocation = limits, alloc
 		d.UpdateState = ownsandv1.AgentUpdateState(update)
 		d.MachineIdentifierReserved = reserved
