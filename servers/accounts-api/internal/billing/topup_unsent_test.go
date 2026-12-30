@@ -8,72 +8,67 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
-	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/go/uuidv7"
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 )
 
-// errPolarDialRefused is the dial failure that refusePolarConnections
+// errPaddleDialRefused is the dial failure that refusePaddleConnections
 // injects.
-var errPolarDialRefused = errors.New("injected polar dial failure")
+var errPaddleDialRefused = errors.New("injected paddle dial failure")
 
-// refusePolarConnections makes every charge fail to connect and write no
+// refusePaddleConnections makes every charge fail to connect and write no
 // request byte. The fixture owns the transport: its dialer reports the failed
 // connect through the httptrace ConnectDone hook, as the real dialer does,
 // and returns without a socket, so the outcome never depends on a loopback
 // port or on a local listener.
-func (f *fixture) refusePolarConnections() {
-	f.s.polar = polar.New(polar.Config{
-		BaseURL:     "http://polar.invalid",
-		AccessToken: polartest.AccessToken,
+func (f *fixture) refusePaddleConnections() {
+	f.s.paddle = paddle.New(paddle.Config{
+		BaseURL: "http://paddle.invalid",
+		APIKey:  paddletest.APIKey,
 		Client: &http.Client{Transport: &http.Transport{
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				if trace := httptrace.ContextClientTrace(ctx); trace != nil && trace.ConnectDone != nil {
-					trace.ConnectDone(network, addr, errPolarDialRefused)
+					trace.ConnectDone(network, addr, errPaddleDialRefused)
 				}
-				return nil, errPolarDialRefused
+				return nil, errPaddleDialRefused
 			},
 		}},
 	})
 }
 
-// dropPolarResponses delivers the charge to the fake and then fails the
+// dropPaddleResponses delivers every request to the fake and then fails the
 // call before any response header reaches the service, as a connection that
-// closes after Polar read the whole request. The fake records the charge and
+// closes after Paddle read the whole request. The fake records the charge and
 // the transport fires its write hooks, so the service cannot prove that
 // nothing was sent.
-func (f *fixture) dropPolarResponses() { f.dropPolarResponsesOf("/finalize") }
-
-// dropPolarResponsesOf drops the answers of the requests whose path ends with
-// suffix.
-func (f *fixture) dropPolarResponsesOf(suffix string) {
+func (f *fixture) dropPaddleResponses() {
 	f.t.Helper()
 	base := http.DefaultTransport.(*http.Transport).Clone()
 	f.t.Cleanup(base.CloseIdleConnections)
-	f.s.polar = polar.New(polar.Config{
-		BaseURL:     f.polar.URL,
-		AccessToken: polartest.AccessToken,
+	f.s.paddle = paddle.New(paddle.Config{
+		BaseURL: f.paddle.URL,
+		APIKey:  paddletest.APIKey,
 		Client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			resp, err := base.RoundTrip(req)
-			if err != nil || !strings.HasSuffix(req.URL.Path, suffix) {
-				return resp, err
+			if err != nil {
+				return nil, err
 			}
 			// Discard the answer without reading it: the service never sees it.
 			_ = resp.Body.Close()
-			return nil, errPolarConnectionClosed
+			return nil, errPaddleConnectionClosed
 		})},
 	})
 }
 
-// errPolarConnectionClosed is the transport error that dropPolarResponses
+// errPaddleConnectionClosed is the transport error that dropPaddleResponses
 // injects after the fake received the request.
-var errPolarConnectionClosed = errors.New("injected paddle connection closed before the response headers")
+var errPaddleConnectionClosed = errors.New("injected paddle connection closed before the response headers")
 
 // roundTripFunc is an http.RoundTripper that calls a function.
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -92,10 +87,10 @@ func TestManualTopUpRefusedConnectionCanBeRetried(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	working := f.s.polar
-	f.refusePolarConnections()
+	working := f.s.paddle
+	f.refusePaddleConnections()
 
-	_, err = f.s.CreateTopUp(ctx(), acct, "owner-1", key, 25*usd, TopUpNewCharge, authorize, nil, nil)
+	err = f.s.CreateTopUp(ctx(), acct, "owner-1", key, 25*usd, TopUpNewCharge, authorize, nil, nil)
 	if connect.CodeOf(err) != connect.CodeUnavailable {
 		t.Fatalf("CreateTopUp with a refused connection = %v, want unavailable", err)
 	}
@@ -103,11 +98,11 @@ func TestManualTopUpRefusedConnectionCanBeRetried(t *testing.T) {
 		t.Fatalf("top-ups after the refused connection = %v, want none", got)
 	}
 
-	f.s.polar = working
-	if _, err := f.s.CreateTopUp(ctx(), acct, "owner-1", key, 25*usd, TopUpNewCharge, authorize, nil, nil); err != nil {
+	f.s.paddle = working
+	if err := f.s.CreateTopUp(ctx(), acct, "owner-1", key, 25*usd, TopUpNewCharge, authorize, nil, nil); err != nil {
 		t.Fatalf("retry with the same key = %v", err)
 	}
-	if n := len(f.polar.Charges()); n != 1 {
+	if n := len(f.paddle.Charges()); n != 1 {
 		t.Fatalf("charges after the retry = %d, want 1", n)
 	}
 }
@@ -120,7 +115,7 @@ func TestAutoTopUpRefusedConnectionDoesNotCountTowardShutoff(t *testing.T) {
 	acct := f.account()
 	f.activate(acct)
 	f.enableAutoTopUp(acct, 10*usd, 25*usd, 100*usd)
-	f.refusePolarConnections()
+	f.refusePaddleConnections()
 
 	for i := 0; i < 3; i++ {
 		f.deduct(acct, usd)
@@ -149,7 +144,7 @@ func TestManualTopUpBrokenAfterWriteStaysUnknown(t *testing.T) {
 	f := newFixture(t)
 	acct := f.account()
 	f.activate(acct)
-	f.polar.FailCharges(&polartest.Failure{Status: http.StatusInternalServerError, Code: "internal_error"})
+	f.paddle.FailCharges(&paddletest.Failure{Status: http.StatusInternalServerError, Code: "internal_error"})
 
 	err := f.manualTopUp(acct, topUpKey)
 	if connect.CodeOf(err) != connect.CodeUnavailable {
@@ -158,7 +153,7 @@ func TestManualTopUpBrokenAfterWriteStaysUnknown(t *testing.T) {
 	wantStatuses(t, "after the 5xx", f.topUpStatuses(acct), "unknown")
 }
 
-// A connection that closes after Polar read the whole charge request, before
+// A connection that closes after Paddle read the whole charge request, before
 // any response header, may have charged: the manual top-up keeps its
 // unknown-outcome reservation, and the same key charges nothing again.
 func TestManualTopUpConnectionClosedBeforeHeadersStaysUnknown(t *testing.T) {
@@ -166,26 +161,26 @@ func TestManualTopUpConnectionClosedBeforeHeadersStaysUnknown(t *testing.T) {
 	f := newFixture(t)
 	acct := f.account()
 	f.activate(acct)
-	f.dropPolarResponses()
+	f.dropPaddleResponses()
 
 	err := f.manualTopUp(acct, topUpKey)
 	if connect.CodeOf(err) != connect.CodeUnavailable {
 		t.Fatalf("CreateTopUp = %v, want unavailable", err)
 	}
 	wantStatuses(t, "after the closed connection", f.topUpStatuses(acct), "unknown")
-	if n := len(f.polar.Charges()); n != 1 {
+	if n := len(f.paddle.Charges()); n != 1 {
 		t.Fatalf("charges after the closed connection = %d, want 1", n)
 	}
 
 	// Replay with the same key, even over a working connection, finds the
 	// unknown top-up and sends no second charge until reconciliation.
-	f.s.polar = polar.New(polar.Config{BaseURL: f.polar.URL, AccessToken: polartest.AccessToken})
+	f.s.paddle = paddle.New(paddle.Config{BaseURL: f.paddle.URL, APIKey: paddletest.APIKey})
 	err = f.manualTopUp(acct, topUpKey)
 	if connect.CodeOf(err) != connect.CodeUnavailable {
 		t.Fatalf("replay = %v, want unavailable", err)
 	}
 	wantStatuses(t, "after the replay", f.topUpStatuses(acct), "unknown")
-	if n := len(f.polar.Charges()); n != 1 {
+	if n := len(f.paddle.Charges()); n != 1 {
 		t.Fatalf("charges after the replay = %d, want 1", n)
 	}
 }
@@ -199,14 +194,14 @@ func TestAutoTopUpConnectionClosedBeforeHeadersStaysUnknown(t *testing.T) {
 	acct := f.account()
 	f.activate(acct)
 	f.enableAutoTopUp(acct, 10*usd, 25*usd, 100*usd)
-	f.dropPolarResponses()
+	f.dropPaddleResponses()
 
 	f.deduct(acct, usd)
 	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 		t.Fatal(err)
 	}
 	wantStatuses(t, "after the closed connection", f.topUpStatuses(acct), "unknown")
-	if n := len(f.polar.Charges()); n != 1 {
+	if n := len(f.paddle.Charges()); n != 1 {
 		t.Fatalf("charges after the closed connection = %d, want 1", n)
 	}
 
@@ -215,31 +210,7 @@ func TestAutoTopUpConnectionClosedBeforeHeadersStaysUnknown(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantStatuses(t, "after the next run", f.topUpStatuses(acct), "unknown")
-	if n := len(f.polar.Charges()); n != 1 {
+	if n := len(f.paddle.Charges()); n != 1 {
 		t.Fatalf("charges after the next run = %d, want 1", n)
-	}
-}
-
-// A lost answer of the draft order charged nothing, so the top-up is removed
-// and the same key can charge.
-func TestManualTopUpLostDraftAnswerCanBeRetried(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	acct := f.account()
-	f.activate(acct)
-	f.dropPolarResponsesOf("/v1/orders/")
-	if err := f.manualTopUp(acct, topUpKey); connect.CodeOf(err) != connect.CodeUnavailable {
-		t.Fatalf("CreateTopUp = %v, want unavailable", err)
-	}
-	wantStatuses(t, "after the lost draft", f.topUpStatuses(acct))
-	if n := len(f.polar.Charges()); n != 0 {
-		t.Fatalf("charges = %d, want 0", n)
-	}
-	f.s.polar = polar.New(polar.Config{BaseURL: f.polar.URL, AccessToken: polartest.AccessToken})
-	if err := f.manualTopUp(acct, topUpKey); err != nil {
-		t.Fatalf("retry = %v", err)
-	}
-	if n := len(f.polar.Charges()); n != 1 {
-		t.Fatalf("charges after the retry = %d, want 1", n)
 	}
 }

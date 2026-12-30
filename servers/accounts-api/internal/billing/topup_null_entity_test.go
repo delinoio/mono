@@ -3,17 +3,15 @@
 package billing
 
 import (
-	"io"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 
 	"github.com/delinoio/mono/go/uuidv7"
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 )
 
 func wantChargeAcceptance(t *testing.T, f *fixture, acct string, want bool) {
@@ -27,42 +25,18 @@ func wantChargeAcceptance(t *testing.T, f *fixture, acct string, want bool) {
 	}
 }
 
-// unconfirmCharges answers the charge of a draft order with body, in which
-// %ID% stands for the order ID, and makes the later lookup of the order fail,
-// so the result of the charge stays unknown.
-func (f *fixture) unconfirmCharges(body string, next http.RoundTripper) {
-	f.t.Helper()
-	f.s.polar = polar.New(polar.Config{
-		BaseURL:     f.polar.URL,
-		AccessToken: polartest.AccessToken,
-		Client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			resp, err := next.RoundTrip(req)
-			if err != nil || !strings.HasSuffix(req.URL.Path, "/finalize") {
-				return resp, err
-			}
-			_ = resp.Body.Close()
-			id := strings.TrimSuffix(strings.TrimPrefix(req.URL.Path, "/v1/orders/"), "/finalize")
-			resp.Body = io.NopCloser(strings.NewReader(strings.ReplaceAll(body, "%ID%", id)))
-			resp.ContentLength = -1
-			return resp, nil
-		})},
-	})
-	f.polar.Fail("GET /v1/orders/", &polartest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
-}
-
 func TestManualTopUpRecordsUnknownForUnconfirmedChargeResponse(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, body string }{
-		{"null entity", `null`},
-		{"omitted ID", `{}`},
-		{"still a draft", `{"id":"%ID%","status":"draft"}`},
-		{"different ID", `{"id":"order_other","status":"paid"}`},
+		{"null entity", `{"data":null}`},
+		{"omitted ID", `{"data":{}}`},
+		{"different ID", `{"data":{"id":"sub_other"}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			acct := f.account()
 			f.activate(acct)
-			f.unconfirmCharges(tc.body, http.DefaultTransport)
+			f.paddle.Respond("POST /subscriptions", http.StatusOK, tc.body)
 			key, err := uuidv7.NewString()
 			if err != nil {
 				t.Fatal(err)
@@ -79,17 +53,17 @@ func TestManualTopUpRecordsUnknownForUnconfirmedChargeResponse(t *testing.T) {
 			wantConnectCode(t, "retry after timeout", f.manualTopUp(acct, key), connect.CodeUnavailable)
 			f.wantCredit(acct, 0, 0)
 
-			charges := f.polar.Charges()
+			charges := f.paddle.Charges()
 			if len(charges) != 1 {
 				t.Fatalf("charges = %d, want 1", len(charges))
 			}
 			now := f.clock.Now()
-			body := polartest.Event("evt_late_top_up", polar.EventOrderPaid, now,
-				polartest.Order(polartest.OrderData{
-					ID: f.polar.NewID(), BillingReason: polar.BillingReasonPurchase, ProductID: topUpProductID,
-					TopUpID: polartest.ChargeTopUpID(charges[0]), SubtotalCents: 2500,
+			body := paddletest.Event("evt_late_top_up", paddle.EventTransactionCompleted, now,
+				paddletest.Transaction(paddletest.TransactionData{
+					ID: f.paddle.NewID("txn"), Origin: paddle.OriginSubscriptionCharge,
+					TopUpID: paddletest.ChargeTopUpID(charges[0]), SubtotalCents: 2500,
 				}))
-			signature := polartest.SignatureHeaders(whSecret, now, body)
+			signature := paddle.SignatureHeaderValue(whSecret, now, body)
 			for range 2 {
 				if code := f.deliver(body, signature); code != http.StatusOK {
 					t.Fatalf("webhook status = %d, want 200", code)
@@ -104,7 +78,7 @@ func TestManualTopUpRecordsUnknownForUnconfirmedChargeResponse(t *testing.T) {
 	}
 }
 
-func TestManualTopUpRecordsAcceptanceForMatchingOrder(t *testing.T) {
+func TestManualTopUpRecordsAcceptanceForMatchingSubscription(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
@@ -117,7 +91,7 @@ func TestManualTopUpRecordsAcceptanceForMatchingOrder(t *testing.T) {
 	f.wantCredit(acct, 0, 0)
 }
 
-func TestAutoTopUpKeepsUnknownForMismatchedOrder(t *testing.T) {
+func TestAutoTopUpKeepsUnknownForMismatchedSubscription(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
@@ -127,7 +101,7 @@ func TestAutoTopUpKeepsUnknownForMismatchedOrder(t *testing.T) {
 	if res := f.deduct(acct, 25*usd); !res.AutoTopUpQueued {
 		t.Fatal("a deduction below the threshold queued no top-up")
 	}
-	f.unconfirmCharges(`{"id":"order_other","status":"paid"}`, http.DefaultTransport)
+	f.paddle.Respond("POST /subscriptions", http.StatusOK, `{"data":{"id":"sub_other"}}`)
 
 	for range 2 {
 		if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
@@ -136,7 +110,7 @@ func TestAutoTopUpKeepsUnknownForMismatchedOrder(t *testing.T) {
 		wantStatuses(t, "after the worker run", f.topUpStatuses(acct), "unknown")
 		wantChargeAcceptance(t, f, acct, false)
 	}
-	if n := len(f.polar.Charges()); n != 1 {
+	if n := len(f.paddle.Charges()); n != 1 {
 		t.Fatalf("charges = %d, want 1", n)
 	}
 }
@@ -144,13 +118,13 @@ func TestAutoTopUpKeepsUnknownForMismatchedOrder(t *testing.T) {
 func TestTopUpOutcomeKeepsFinalizedTopUpForUnconfirmedChargeResponse(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, body string }{
-		{"null entity", `null`},
-		{"different ID", `{"id":"order_other","status":"paid"}`},
+		{"null entity", `{"data":null}`},
+		{"different ID", `{"data":{"id":"sub_other"}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, acct, lock := outcomeFixture(t, outcomeTestLockHold, outcomeTestOutcomeBudget, string(TopUpCompleted))
-			f.polar.FailCharges(nil)
-			f.unconfirmCharges(tc.body, lock)
+			f, acct, _ := outcomeFixture(t, outcomeTestLockHold, outcomeTestOutcomeBudget, string(TopUpCompleted))
+			f.paddle.FailCharges(nil)
+			f.paddle.Respond("POST /subscriptions", http.StatusOK, tc.body)
 
 			wantConnectCode(t, "CreateTopUp", f.manualTopUp(acct, topUpKey), connect.CodeUnavailable)
 			wantStatuses(t, "after the finalization", f.topUpStatuses(acct), "completed")

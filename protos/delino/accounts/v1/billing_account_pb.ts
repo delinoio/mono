@@ -869,7 +869,7 @@ export const BillingAccountService: GenService<{
    * while the balance is -10,000 micro-USD (a debt of $0.01) or lower, an
    * organization of any service is linked
    * or a top-up is awaiting payment confirmation. Queued automatic top-ups
-   * alone do not block deletion. Deletion cancels the Polar subscription at once, forfeits the
+   * alone do not block deletion. Deletion cancels the Paddle subscription at once, forfeits the
    * remaining credit and ends every membership and pending invitation. The
    * ledger, credit grants, usage records and audit events are kept for 7
    * years.

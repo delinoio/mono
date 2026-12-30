@@ -61,7 +61,7 @@ export type LedgerEntry = Message<"delino.accounts.v1.LedgerEntry"> & {
   createTime?: Timestamp | undefined;
 
   /**
-   * Polar order of a purchase or a refund. For CHARGEBACK_REVERSAL,
+   * Paddle transaction of a purchase or a refund. For CHARGEBACK_REVERSAL,
    * the original purchase transaction whose chargeback was reversed. Empty
    * for USAGE and EXPIRY.
    *
@@ -162,7 +162,7 @@ export type CreditGrant = Message<"delino.accounts.v1.CreditGrant"> & {
   remainingUsdMicros: bigint;
 
   /**
-   * Polar order of the purchase.
+   * Paddle transaction of the purchase.
    *
    * @generated from field: string paddle_transaction_id = 5;
    */
@@ -193,7 +193,7 @@ export const CreditGrantSchema: GenMessage<CreditGrant> = /*@__PURE__*/
   messageDesc(file_delino_accounts_v1_credit, 1);
 
 /**
- * The Polar subscription of a billing account.
+ * The Paddle subscription of a billing account.
  *
  * @generated from message delino.accounts.v1.Subscription
  */
@@ -239,7 +239,7 @@ export const SubscriptionSchema: GenMessage<Subscription> = /*@__PURE__*/
  * threshold_usd_micros, whether or not the balance was already below it, with
  * at most one automatic top-up in flight per billing account and the monthly
  * cap counting only automatic top-ups of the current UTC calendar month. A
- * rejected Polar charge, also for a PAST_DUE subscription, counts as a
+ * rejected Paddle charge, also for a PAST_DUE subscription, counts as a
  * failure.
  *
  * @generated from message delino.accounts.v1.AutoTopUpSettings
@@ -327,7 +327,7 @@ export const AlertSettingsSchema: GenMessage<AlertSettings> = /*@__PURE__*/
   messageDesc(file_delino_accounts_v1_credit, 4);
 
 /**
- * A paid Polar order of a billing account.
+ * A completed Paddle transaction of a billing account.
  *
  * @generated from message delino.accounts.v1.Invoice
  */
@@ -515,7 +515,7 @@ export const StartSubscriptionRequestSchema: GenMessage<StartSubscriptionRequest
  */
 export type StartSubscriptionResponse = Message<"delino.accounts.v1.StartSubscriptionResponse"> & {
   /**
-   * Polar checkout ID. The field keeps its name for compatibility.
+   * Paddle transaction ID (`txn_...`) to open with Paddle.js checkout.
    *
    * @generated from field: string paddle_transaction_id = 1;
    */
@@ -527,8 +527,7 @@ export type StartSubscriptionResponse = Message<"delino.accounts.v1.StartSubscri
   subscription?: Subscription | undefined;
 
   /**
-   * Hosted Polar checkout page. Everyone who has the URL can pay the checkout,
-   * so never log it.
+   * Accounts checkout page that opens this transaction with Paddle.js.
    *
    * @generated from field: string checkout_url = 3;
    */
@@ -626,10 +625,10 @@ export type CreateTopUpRequest = Message<"delino.accounts.v1.CreateTopUpRequest"
    * A different amount returns `invalid_argument`. A rejection or a verified
    * payment failure returns `failed_precondition`, even if the initial
    * request succeeded before the failure webhook arrived. After the 1-hour
-   * timeout, replay succeeds if the server recorded Polar acceptance. An
+   * timeout, replay succeeds if the server recorded Paddle acceptance. An
    * outcome that is still unknown returns `unavailable`, including after the
    * timeout.
-   * If the server removes the top-up because Polar left the charge unapplied,
+   * If the server removes the top-up because Paddle left the charge unapplied,
    * a request with the same key and without replay_only can start a new
    * charge.
    *
@@ -689,19 +688,14 @@ export const TopUpReplayRejectionSchema: GenMessage<TopUpReplayRejection> = /*@_
   messageDesc(file_delino_accounts_v1_credit, 19);
 
 /**
- * Without payment_url, Polar accepted the charge. The credit arrives later
- * with the verified payment webhook; the ledger and ListInvoices then show the
- * order.
+ * Paddle accepted the charge. The credit arrives later with the verified
+ * payment webhook; the ledger and ListInvoices then show the transaction.
  *
  * @generated from message delino.accounts.v1.CreateTopUpResponse
  */
 export type CreateTopUpResponse = Message<"delino.accounts.v1.CreateTopUpResponse"> & {
   /**
-   * Set when the bank wants the customer to authenticate the payment, for
-   * example with 3D Secure. Nothing is charged yet: open the page, where the
-   * customer confirms the payment. The link signs the customer in to the Polar
-   * customer portal for one hour, so never log it. A repeated call with the
-   * same idempotency_key returns a new link.
+   * Legacy payment confirmation URL. Paddle leaves it empty.
    *
    * @generated from field: string payment_url = 1;
    */
@@ -950,7 +944,7 @@ export const GetInvoiceUrlRequestSchema: GenMessage<GetInvoiceUrlRequest> = /*@_
  */
 export type GetInvoiceUrlResponse = Message<"delino.accounts.v1.GetInvoiceUrlResponse"> & {
   /**
-   * Short-lived Polar link to the invoice PDF. Never log.
+   * Short-lived Paddle link to the invoice PDF. Never log.
    *
    * @generated from field: string invoice_url = 1;
    */
@@ -965,7 +959,7 @@ export const GetInvoiceUrlResponseSchema: GenMessage<GetInvoiceUrlResponse> = /*
   messageDesc(file_delino_accounts_v1_credit, 32);
 
 /**
- * Stored status of the Polar subscription of a billing account. Only ACTIVE
+ * Stored status of the Paddle subscription of a billing account. Only ACTIVE
  * can count as an active subscription for the billing status of linked
  * organizations. A confirmed cancellation at the end of the paid period makes
  * the subscription inactive for billing once current_period_end is reached,
@@ -1010,7 +1004,7 @@ export enum SubscriptionStatus {
   ACTIVE = 3,
 
   /**
-   * A renewal payment failed, and Polar retries it.
+   * A renewal payment failed, and Paddle retries it.
    *
    * @generated from enum value: SUBSCRIPTION_STATUS_PAST_DUE = 4;
    */
@@ -1081,7 +1075,7 @@ export enum LedgerEntryKind {
 
   /**
    * Removal of credit after an approved refund or an approved chargeback in
-   * Polar. Negative amount; the balance can become negative. An approved
+   * Paddle. Negative amount; the balance can become negative. An approved
    * reversal of a chargeback that restores credit is not a REFUND entry; it
    * is CHARGEBACK_REVERSAL.
    *
@@ -1090,7 +1084,7 @@ export enum LedgerEntryKind {
   REFUND = 6,
 
   /**
-   * Restoration of credit that an earlier chargeback removed, after Polar
+   * Restoration of credit that an earlier chargeback removed, after Paddle
    * decided the dispute for the seller (a `chargeback_reverse` adjustment).
    * Positive amount; it first pays off debt.
    *
@@ -1179,24 +1173,20 @@ export const CreditService: GenService<{
   },
   /**
    * Start the 10 USD per month subscription. Owner and admin only.
-   * accounts-api creates the Polar customer of the billing account when it
-   * does not exist, and a Polar checkout for the subscription product, and
-   * returns the checkout ID and URL. The caller opens the URL in the browser.
-   * Polar returns the customer to the billing account page of the web app.
-   * Either verified Polar event can activate a pending checkout: a
-   * subscription event of the recorded checkout with the status active or
-   * trialing, or order.paid of the recorded checkout with the subscription
-   * product and a subscription ID. The server posts eligible credit when it
-   * processes the payment event.
+   * accounts-api creates a Paddle checkout transaction for the subscription
+   * price with the billing account ID in its custom data and returns its ID
+   * for Paddle.js checkout. Either verified Paddle event can activate a
+   * pending checkout: subscription.created with the recorded checkout
+   * transaction ID and status active or trialing, or transaction.completed
+   * for the recorded checkout with the subscription price and a subscription
+   * ID. The server posts eligible credit when it processes the payment event.
    * While the subscription is PENDING and has a stored checkout, the call
-   * reuses the checkout if Polar confirms it is payable. If Polar confirms
-   * the checkout is expired, failed or missing, the call returns a new
-   * checkout. An inconclusive lookup returns retryable `unavailable` and
-   * preserves the pending checkout. A lookup that returns confirmed or
-   * succeeded while the subscription is still PENDING does the same. The
-   * server waits for a verified webhook that confirms the recorded checkout.
-   * Fails with `failed_precondition` when a new checkout is necessary and the
-   * caller has no primary email address, which receives the receipts.
+   * reuses the checkout if Paddle confirms it is payable. If Paddle confirms
+   * the checkout is canceled or missing, the call returns a new checkout ID.
+   * An inconclusive lookup returns retryable `unavailable` and preserves
+   * the pending checkout. A lookup that returns paid or completed while
+   * the subscription is still PENDING does the same. The server waits for
+   * a verified webhook that confirms the recorded checkout.
    * Fails with `already_exists` while the status is ACTIVE or PAST_DUE.
    *
    * @generated from rpc delino.accounts.v1.CreditService.StartSubscription
@@ -1234,7 +1224,7 @@ export const CreditService: GenService<{
   },
   /**
    * Buy credit with a one-time charge on the subscription's payment method
-   * (a Polar order that charges the saved payment method).
+   * (Paddle `POST /subscriptions/{id}/charge`, `effective_from: immediately`).
    * Owner and admin only. Starting a new charge fails with
    * `failed_precondition` unless the subscription is ACTIVE. A retry that
    * matches a recorded top-up (see CreateTopUpRequest.idempotency_key) returns
@@ -1244,8 +1234,8 @@ export const CreditService: GenService<{
    * (CreateTopUpRequest.replay_only) never starts a new charge. The credit
    * arrives with the verified payment webhook as a MANUAL_TOP_UP ledger entry
    * and credit grant,
-   * not with the response. A Polar rejection fails with `failed_precondition` and a
-   * message without payment data; Polar unavailability fails with
+   * not with the response. A Paddle rejection fails with `failed_precondition` and a
+   * message without payment data; Paddle unavailability fails with
    * `unavailable`.
    *
    * @generated from rpc delino.accounts.v1.CreditService.CreateTopUp
@@ -1296,7 +1286,7 @@ export const CreditService: GenService<{
     output: typeof UpdateAlertSettingsResponseSchema;
   },
   /**
-   * List the paid Polar orders of the billing account, newest
+   * List the completed Paddle transactions of the billing account, newest
    * first. Owner and admin only, because invoices carry the payer's address.
    *
    * @generated from rpc delino.accounts.v1.CreditService.ListInvoices
@@ -1307,11 +1297,11 @@ export const CreditService: GenService<{
     output: typeof ListInvoicesResponseSchema;
   },
   /**
-   * Return a short-lived link to the Polar invoice PDF of one order,
-   * from Polar `GET /v1/orders/{id}/invoice`. Owner and admin only. A
+   * Return a short-lived link to the Paddle invoice PDF of one transaction,
+   * from Paddle `GET /transactions/{id}/invoice`. Owner and admin only. A
    * transaction of another billing account fails with `not_found`; a
    * transaction without an invoice yet fails with `failed_precondition`;
-   * Polar unavailability fails with `unavailable`.
+   * Paddle unavailability fails with `unavailable`.
    *
    * @generated from rpc delino.accounts.v1.CreditService.GetInvoiceUrl
    */

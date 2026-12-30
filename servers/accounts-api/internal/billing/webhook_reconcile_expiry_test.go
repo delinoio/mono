@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
 )
 
 // TestReconcilePendingAdjustmentExpiresGrantDueWhileWaitingForLocks checks
@@ -19,7 +19,7 @@ func TestReconcilePendingAdjustmentExpiresGrantDueWhileWaitingForLocks(t *testin
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
-	if code := f.webhook(polar.EventOrderPaid, f.recorded(acct, purchase("txn_rec", acct, LedgerManualTopUp, 2500))); code != http.StatusOK {
+	if code := f.webhook(paddle.EventTransactionCompleted, f.recorded(acct, purchase("txn_rec", acct, LedgerManualTopUp, 2500))); code != http.StatusOK {
 		t.Fatal(code)
 	}
 	expire := f.grantExpireTime("txn_rec")

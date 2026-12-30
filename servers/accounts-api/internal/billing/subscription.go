@@ -15,21 +15,18 @@ import (
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/db"
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
 )
 
 // Subscription is the stored subscription of a billing account.
 type Subscription struct {
-	Status                 SubscriptionStatus
-	ProviderSubscriptionID string
-	// CheckoutID is the open checkout session while the status is pending.
-	CheckoutID         string
-	CancelAtPeriodEnd  bool
-	CurrentPeriodEnd   *time.Time
-	ProviderUpdateTime *time.Time
-	// CustomerID is the Polar customer of the billing account.
-	CustomerID string
-	exists     bool
+	Status                SubscriptionStatus
+	PaddleSubscriptionID  string
+	CheckoutTransactionID string
+	CancelAtPeriodEnd     bool
+	CurrentPeriodEnd      *time.Time
+	PaddleUpdateTime      *time.Time
+	exists                bool
 }
 
 // Proto returns the protobuf message.
@@ -50,9 +47,9 @@ func (s Subscription) Manageable() bool {
 	return s.Status == SubscriptionActive || s.Status == SubscriptionPastDue
 }
 
-// cancellationDue uses the paid period end of the confirmed Polar schedule.
+// cancellationDue uses the paid period end of the confirmed Paddle schedule.
 func (s Subscription) cancellationDue(now time.Time) bool {
-	return s.ProviderSubscriptionID != "" && s.CancelAtPeriodEnd &&
+	return s.PaddleSubscriptionID != "" && s.CancelAtPeriodEnd &&
 		s.CurrentPeriodEnd != nil && !s.CurrentPeriodEnd.IsZero() && !now.Before(*s.CurrentPeriodEnd)
 }
 
@@ -60,15 +57,15 @@ func (s Subscription) cancellationDue(now time.Time) bool {
 // SubscriptionNone. lock locks the row for the transaction.
 func LoadSubscription(ctx context.Context, q db.Querier, accountID string, lock bool) (Subscription, error) {
 	query := `SELECT status, COALESCE(paddle_subscription_id, ''), COALESCE(checkout_transaction_id, ''),
-			cancel_at_period_end, current_period_end, paddle_update_time, COALESCE(paddle_customer_id, '')
+			cancel_at_period_end, current_period_end, paddle_update_time
 		FROM subscriptions WHERE billing_account_id = $1`
 	if lock {
 		query += " FOR UPDATE"
 	}
 	var sub Subscription
 	var status string
-	err := q.QueryRow(ctx, query, accountID).Scan(&status, &sub.ProviderSubscriptionID, &sub.CheckoutID,
-		&sub.CancelAtPeriodEnd, &sub.CurrentPeriodEnd, &sub.ProviderUpdateTime, &sub.CustomerID)
+	err := q.QueryRow(ctx, query, accountID).Scan(&status, &sub.PaddleSubscriptionID, &sub.CheckoutTransactionID,
+		&sub.CancelAtPeriodEnd, &sub.CurrentPeriodEnd, &sub.PaddleUpdateTime)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Subscription{Status: SubscriptionNone}, nil
 	}
@@ -91,52 +88,51 @@ func saveSubscription(ctx context.Context, tx pgx.Tx, accountID string, sub Subs
 			checkout_transaction_id = EXCLUDED.checkout_transaction_id,
 			cancel_at_period_end = EXCLUDED.cancel_at_period_end, current_period_end = EXCLUDED.current_period_end,
 			paddle_update_time = EXCLUDED.paddle_update_time, update_time = EXCLUDED.update_time`,
-		accountID, string(sub.Status), sub.ProviderSubscriptionID, customerID, sub.CheckoutID,
-		sub.CancelAtPeriodEnd, sub.CurrentPeriodEnd, sub.ProviderUpdateTime, now)
+		accountID, string(sub.Status), sub.PaddleSubscriptionID, customerID, sub.CheckoutTransactionID,
+		sub.CancelAtPeriodEnd, sub.CurrentPeriodEnd, sub.PaddleUpdateTime, now)
 	return err
 }
 
-// mapPolarStatus maps a Polar subscription status. accounts-api never pauses
-// or trials subscriptions; a paused subscription is not active and counts as
-// PAST_DUE, a trialing one as ACTIVE. A subscription whose first payment did
-// not succeed yet (`incomplete`) has no local status.
-func mapPolarStatus(status polar.SubscriptionStatus) (SubscriptionStatus, bool) {
+// mapPaddleStatus maps a Paddle subscription status. accounts-api never
+// pauses or trials subscriptions; a paused subscription is not active and
+// counts as PAST_DUE, a trialing one as ACTIVE.
+func mapPaddleStatus(status string) (SubscriptionStatus, bool) {
 	switch status {
-	case polar.SubscriptionStatusActive, polar.SubscriptionStatusTrialing:
+	case paddle.SubscriptionStatusActive, paddle.SubscriptionStatusTrialing:
 		return SubscriptionActive, true
-	case polar.SubscriptionStatusPastDue, polar.SubscriptionStatusUnpaid, polar.SubscriptionStatusPaused:
+	case paddle.SubscriptionStatusPastDue, paddle.SubscriptionStatusPaused:
 		return SubscriptionPastDue, true
-	case polar.SubscriptionStatusCanceled, polar.SubscriptionStatusIncompleteExpired, polar.SubscriptionStatusTrialEnded:
+	case paddle.SubscriptionStatusCanceled:
 		return SubscriptionCanceled, true
 	default:
 		return "", false
 	}
 }
 
-// recordProviderSubscription remembers which billing account a Polar
+// recordPaddleSubscription remembers which billing account a Paddle
 // subscription belongs to.
-func recordProviderSubscription(ctx context.Context, tx pgx.Tx, providerID, accountID string, now time.Time) error {
+func recordPaddleSubscription(ctx context.Context, tx pgx.Tx, paddleID, accountID string, now time.Time) error {
 	_, err := tx.Exec(ctx, `INSERT INTO paddle_subscriptions (paddle_subscription_id, billing_account_id, create_time)
-		VALUES ($1, $2, $3) ON CONFLICT (paddle_subscription_id) DO NOTHING`, providerID, accountID, now)
+		VALUES ($1, $2, $3) ON CONFLICT (paddle_subscription_id) DO NOTHING`, paddleID, accountID, now)
 	return err
 }
 
-// lockProviderSubscription serializes webhook discovery of a subscription's
+// lockPaddleSubscription serializes webhook discovery of a subscription's
 // owner and its first binding. A payment takes its purchase lock first.
 // Both webhook paths take the subscription lock before any account lock.
-func lockProviderSubscription(ctx context.Context, tx pgx.Tx, providerID string) error {
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('paddle_subscription:' || $1::text, 0))`, providerID)
+func lockPaddleSubscription(ctx context.Context, tx pgx.Tx, paddleID string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('paddle_subscription:' || $1::text, 0))`, paddleID)
 	return err
 }
 
-func storePendingSubscriptionCancellation(ctx context.Context, tx pgx.Tx, providerID, eventID string, updateTime time.Time) error {
+func storePendingSubscriptionCancellation(ctx context.Context, tx pgx.Tx, paddleID, eventID string, updateTime time.Time) error {
 	_, err := tx.Exec(ctx, `INSERT INTO pending_subscription_cancellations (paddle_subscription_id, paddle_event_id, paddle_update_time)
 		VALUES ($1, $2, $3)
 		ON CONFLICT (paddle_subscription_id) DO UPDATE
 		SET paddle_event_id = EXCLUDED.paddle_event_id, paddle_update_time = EXCLUDED.paddle_update_time
 		WHERE pending_subscription_cancellations.paddle_update_time IS NULL
 			OR EXCLUDED.paddle_update_time >= pending_subscription_cancellations.paddle_update_time`,
-		providerID, eventID, nullTime(updateTime))
+		paddleID, eventID, nullTime(updateTime))
 	return err
 }
 
@@ -146,20 +142,20 @@ func storePendingSubscriptionCancellation(ctx context.Context, tx pgx.Tx, provid
 func reconcileCheckoutCancellation(ctx context.Context, tx pgx.Tx, next *Subscription) (bool, error) {
 	var canceledAt *time.Time
 	err := tx.QueryRow(ctx, `DELETE FROM pending_subscription_cancellations WHERE paddle_subscription_id = $1
-		RETURNING paddle_update_time`, next.ProviderSubscriptionID).Scan(&canceledAt)
+		RETURNING paddle_update_time`, next.PaddleSubscriptionID).Scan(&canceledAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if !cancellationTakesPrecedence(canceledAt, next.ProviderUpdateTime) {
+	if !cancellationTakesPrecedence(canceledAt, next.PaddleUpdateTime) {
 		return false, nil
 	}
 	next.Status = SubscriptionCanceled
 	next.CancelAtPeriodEnd = false
 	next.CurrentPeriodEnd = nil
-	next.ProviderUpdateTime = canceledAt
+	next.PaddleUpdateTime = canceledAt
 	return true, nil
 }
 
@@ -169,14 +165,14 @@ func cancellationTakesPrecedence(canceledAt, otherUpdateTime *time.Time) bool {
 	return otherUpdateTime == nil || (canceledAt != nil && !canceledAt.Before(*otherUpdateTime))
 }
 
-// applySubscription stores a Polar subscription entity (from a
+// applyPaddleSubscription stores a Paddle subscription entity (from a
 // webhook or an API response) as the subscription of the billing account,
 // which tx holds locked. It ignores an entity older than the stored one and
 // a subscription that is not the current one while the current one is
 // ACTIVE or PAST_DUE. applied reports whether the row changed. The status
 // transition log waits in observations until the transaction commits.
-func (s *Service) applySubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, entity polar.Subscription, now time.Time) (bool, error) {
-	status, ok := mapPolarStatus(entity.Status)
+func (s *Service) applyPaddleSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, entity paddle.Subscription, now time.Time) (bool, error) {
+	status, ok := mapPaddleStatus(entity.Status)
 	if !ok || entity.ID == "" {
 		return false, nil
 	}
@@ -192,20 +188,20 @@ func (s *Service) applySubscription(ctx context.Context, tx pgx.Tx, observations
 	if err != nil {
 		return false, err
 	}
-	pending := current.Status == SubscriptionPending && current.ProviderSubscriptionID == ""
-	completesCheckout := pending && current.CheckoutID != "" && entity.CheckoutID == current.CheckoutID
+	pending := current.Status == SubscriptionPending && current.PaddleSubscriptionID == ""
+	completesCheckout := pending && current.CheckoutTransactionID != "" && entity.TransactionID == current.CheckoutTransactionID
 	if completesCheckout && status == SubscriptionPastDue {
 		// The entity cannot confirm activation. Leave the ID unbound so a
 		// later cancellation without a checkout ID can be saved for reconciliation.
 		return false, nil
 	}
-	if err := recordProviderSubscription(ctx, tx, entity.ID, acct.ID, now); err != nil {
+	if err := recordPaddleSubscription(ctx, tx, entity.ID, acct.ID, now); err != nil {
 		return false, err
 	}
-	if current.ProviderSubscriptionID != "" && current.ProviderSubscriptionID != entity.ID && current.Manageable() {
+	if current.PaddleSubscriptionID != "" && current.PaddleSubscriptionID != entity.ID && current.Manageable() {
 		s.logger.WarnContext(ctx, "billing_subscription_not_current",
 			slog.String("billing_account_id", acct.ID),
-			slog.String("provider_subscription_id", entity.ID))
+			slog.String("paddle_subscription_id", entity.ID))
 		return false, nil
 	}
 	// An entity older than the stored one is ignored whether or not it
@@ -213,20 +209,20 @@ func (s *Service) applySubscription(ctx context.Context, tx pgx.Tx, observations
 	// subscription must not replace a later, canceled subscription, or the
 	// row would turn ACTIVE again and StartSubscription would fail with
 	// already_exists.
-	updateTime := nullTime(entity.UpdateTime().UTC().Truncate(time.Microsecond))
-	older := current.ProviderUpdateTime != nil && updateTime != nil && updateTime.Before(*current.ProviderUpdateTime)
-	if current.ProviderSubscriptionID == entity.ID {
+	updateTime := nullTime(entity.UpdatedAt.UTC())
+	older := current.PaddleUpdateTime != nil && updateTime != nil && updateTime.Before(*current.PaddleUpdateTime)
+	if current.PaddleSubscriptionID == entity.ID {
 		switch {
 		case status == SubscriptionCanceled:
-			older = !cancellationTakesPrecedence(updateTime, current.ProviderUpdateTime)
+			older = !cancellationTakesPrecedence(updateTime, current.PaddleUpdateTime)
 		case current.Status == SubscriptionCanceled:
-			older = cancellationTakesPrecedence(current.ProviderUpdateTime, updateTime)
+			older = cancellationTakesPrecedence(current.PaddleUpdateTime, updateTime)
 		}
 	}
 	if older {
 		s.logger.InfoContext(ctx, "billing_subscription_entity_ignored",
 			slog.String("billing_account_id", acct.ID),
-			slog.String("provider_subscription_id", entity.ID),
+			slog.String("paddle_subscription_id", entity.ID),
 			slog.String("reason", "older_than_stored_entity"))
 		return false, nil
 	}
@@ -234,24 +230,24 @@ func (s *Service) applySubscription(ctx context.Context, tx pgx.Tx, observations
 		if status == SubscriptionCanceled {
 			return false, nil
 		}
-		if current.CheckoutID != "" && (knownEarlier || entity.CheckoutID != "") {
+		if current.CheckoutTransactionID != "" && (knownEarlier || entity.TransactionID != "") {
 			// A late event for an earlier subscription or a different
 			// checkout must leave the pending checkout open.
 			s.logger.InfoContext(ctx, "billing_subscription_entity_ignored",
 				slog.String("billing_account_id", acct.ID),
-				slog.String("provider_subscription_id", entity.ID),
-				slog.String("checkout_id", current.CheckoutID))
+				slog.String("paddle_subscription_id", entity.ID),
+				slog.String("checkout_transaction_id", current.CheckoutTransactionID))
 			return false, nil
 		}
 	}
 	next := Subscription{
-		Status:                 status,
-		ProviderSubscriptionID: entity.ID,
-		CancelAtPeriodEnd:      status != SubscriptionCanceled && entity.CancelAtPeriodEnd,
-		ProviderUpdateTime:     updateTime,
+		Status:               status,
+		PaddleSubscriptionID: entity.ID,
+		CancelAtPeriodEnd:    status != SubscriptionCanceled && entity.CancelsAtPeriodEnd(),
+		PaddleUpdateTime:     updateTime,
 	}
-	if entity.CurrentPeriodEnd != nil && status != SubscriptionCanceled {
-		t := entity.CurrentPeriodEnd.UTC()
+	if entity.CurrentBillingPeriod != nil && status != SubscriptionCanceled {
+		t := entity.CurrentBillingPeriod.EndsAt.UTC()
 		next.CurrentPeriodEnd = &t
 	}
 	if completesCheckout {
@@ -261,10 +257,10 @@ func (s *Service) applySubscription(ctx context.Context, tx pgx.Tx, observations
 	}
 	if acct.Deleted && next.Status != SubscriptionCanceled {
 		// A checkout that finished after the deletion. Operators cancel it
-		// in the Polar dashboard; the log names it.
+		// in the Paddle dashboard; the log names it.
 		s.logger.WarnContext(ctx, "billing_subscription_of_deleted_account",
 			slog.String("billing_account_id", acct.ID),
-			slog.String("provider_subscription_id", entity.ID))
+			slog.String("paddle_subscription_id", entity.ID))
 	}
 	if err := saveSubscription(ctx, tx, acct.ID, next, entity.CustomerID, now); err != nil {
 		return false, err
@@ -275,7 +271,7 @@ func (s *Service) applySubscription(ctx context.Context, tx pgx.Tx, observations
 		observations.pending = append(observations.pending, func() {
 			s.logger.InfoContext(ctx, "billing_subscription_status_changed",
 				slog.String("billing_account_id", acct.ID),
-				slog.String("provider_subscription_id", entity.ID),
+				slog.String("paddle_subscription_id", entity.ID),
 				slog.String("from", string(from)),
 				slog.String("to", string(to)))
 		})
@@ -288,53 +284,52 @@ func (s *Service) applySubscription(ctx context.Context, tx pgx.Tx, observations
 // precedence over activation. While a checkout is open, only its payment
 // can update the subscription. grantExisted reports that the credit grant of
 // the transaction came from an earlier event.
-func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, eventID string, order polar.Order, grantExisted bool, now time.Time) error {
-	if order.SubscriptionID == "" {
+func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, eventID string, txn paddle.Transaction, grantExisted bool, now time.Time) error {
+	if txn.SubscriptionID == "" {
 		return nil
 	}
-	periodEnd := order.PeriodEnd()
-	if err := recordProviderSubscription(ctx, tx, order.SubscriptionID, acct.ID, now); err != nil {
+	if err := recordPaddleSubscription(ctx, tx, txn.SubscriptionID, acct.ID, now); err != nil {
 		return err
 	}
 	current, err := LoadSubscription(ctx, tx, acct.ID, true)
 	if err != nil {
 		return err
 	}
-	if current.Status == SubscriptionPending && current.ProviderSubscriptionID == "" &&
-		current.CheckoutID != "" && order.CheckoutID != current.CheckoutID {
+	if current.Status == SubscriptionPending && current.PaddleSubscriptionID == "" &&
+		current.CheckoutTransactionID != "" && txn.ID != current.CheckoutTransactionID {
 		// A late payment of an earlier subscription while a new checkout is
-		// open. Only the payment of the open checkout completes
+		// open. Only the payment of the open checkout transaction completes
 		// it. The credit grant and the recorded subscription stay.
 		s.logger.InfoContext(ctx, "billing_subscription_payment_ignored",
 			slog.String("billing_account_id", acct.ID),
-			slog.String("provider_subscription_id", order.SubscriptionID),
-			slog.String("provider_transaction_id", order.ID),
-			slog.String("checkout_id", current.CheckoutID))
+			slog.String("paddle_subscription_id", txn.SubscriptionID),
+			slog.String("paddle_transaction_id", txn.ID),
+			slog.String("checkout_transaction_id", current.CheckoutTransactionID))
 		return nil
 	}
-	if current.ProviderSubscriptionID != "" && current.ProviderSubscriptionID != order.SubscriptionID && current.Manageable() {
+	if current.PaddleSubscriptionID != "" && current.PaddleSubscriptionID != txn.SubscriptionID && current.Manageable() {
 		return nil
 	}
-	if current.ProviderSubscriptionID == order.SubscriptionID && current.Status == SubscriptionCanceled {
+	if current.PaddleSubscriptionID == txn.SubscriptionID && current.Status == SubscriptionCanceled {
 		// The payment of a subscription that has ended already, for example
 		// a webhook that arrived late. The subscription webhooks own the
 		// state.
 		return nil
 	}
-	if current.Status == SubscriptionCanceled && current.ProviderSubscriptionID != "" {
+	if current.Status == SubscriptionCanceled && current.PaddleSubscriptionID != "" {
 		// StartSubscription records a pending checkout before a new
 		// subscription can complete. Keep the canceled row here and
 		// retain the credit grant and mapping for this payment.
 		s.logger.InfoContext(ctx, "billing_subscription_payment_ignored",
 			slog.String("billing_account_id", acct.ID),
-			slog.String("provider_subscription_id", order.SubscriptionID),
-			slog.String("provider_transaction_id", order.ID),
+			slog.String("paddle_subscription_id", txn.SubscriptionID),
+			slog.String("paddle_transaction_id", txn.ID),
 			slog.String("reason", "different_canceled_subscription"))
 		return nil
 	}
-	if current.ProviderSubscriptionID == order.SubscriptionID && current.Status == SubscriptionPastDue &&
-		periodEnd != nil && current.CurrentPeriodEnd != nil &&
-		periodEnd.Before(*current.CurrentPeriodEnd) {
+	if current.PaddleSubscriptionID == txn.SubscriptionID && current.Status == SubscriptionPastDue &&
+		txn.BillingPeriod != nil && current.CurrentPeriodEnd != nil &&
+		txn.BillingPeriod.EndsAt.Before(*current.CurrentPeriodEnd) {
 		// A payment of an older billing period, for example a renewal whose
 		// webhook arrived after the newer failed renewal moved the
 		// subscription to PAST_DUE. It does not show that the current period
@@ -342,15 +337,15 @@ func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, observatio
 		// credit grant of the payment stays.
 		s.logger.InfoContext(ctx, "billing_subscription_payment_ignored",
 			slog.String("billing_account_id", acct.ID),
-			slog.String("provider_subscription_id", order.SubscriptionID),
-			slog.String("provider_transaction_id", order.ID),
+			slog.String("paddle_subscription_id", txn.SubscriptionID),
+			slog.String("paddle_transaction_id", txn.ID),
 			slog.String("reason", "older_billing_period"),
-			slog.Time("payment_period_end", periodEnd.UTC()),
+			slog.Time("payment_period_end", txn.BillingPeriod.EndsAt.UTC()),
 			slog.Time("current_period_end", current.CurrentPeriodEnd.UTC()))
 		return nil
 	}
-	if grantExisted && current.ProviderSubscriptionID == order.SubscriptionID && current.Status == SubscriptionPastDue &&
-		!paymentPeriodIsNewer(periodEnd, current) {
+	if grantExisted && current.PaddleSubscriptionID == txn.SubscriptionID && current.Status == SubscriptionPastDue &&
+		!paymentPeriodIsNewer(txn, current) {
 		// A repeated completion of a payment that was applied before the
 		// applied_subscription_payments table existed: its grant exists, but
 		// no marker row records the application. A grant alone is no proof of
@@ -364,12 +359,12 @@ func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, observatio
 		// open checkout (the status is then PENDING) still update the
 		// subscription.
 		// Remove this check when no pre-marker payment can be redelivered,
-		// that is, after the Polar webhook retry window of the release that
+		// that is, after the Paddle webhook retry window of the release that
 		// introduced the table has passed on every deployment.
 		s.logger.InfoContext(ctx, "billing_subscription_payment_ignored",
 			slog.String("billing_account_id", acct.ID),
-			slog.String("provider_subscription_id", order.SubscriptionID),
-			slog.String("provider_transaction_id", order.ID),
+			slog.String("paddle_subscription_id", txn.SubscriptionID),
+			slog.String("paddle_transaction_id", txn.ID),
 			slog.String("reason", "legacy_payment_ambiguous"))
 		return nil
 	}
@@ -377,39 +372,39 @@ func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, observatio
 	// a repeated completion of the same transaction in a new event does not
 	// update it again. A credit grant alone is no proof of an activation,
 	// because an untrusted custom-data payment adds a grant and no activation.
-	applied, err := markSubscriptionPaymentApplied(ctx, tx, acct.ID, eventID, order.ID, now)
+	applied, err := markSubscriptionPaymentApplied(ctx, tx, acct.ID, eventID, txn.ID, now)
 	if err != nil {
 		return err
 	}
 	if !applied {
 		s.logger.InfoContext(ctx, "billing_subscription_payment_ignored",
 			slog.String("billing_account_id", acct.ID),
-			slog.String("provider_subscription_id", order.SubscriptionID),
-			slog.String("provider_transaction_id", order.ID),
+			slog.String("paddle_subscription_id", txn.SubscriptionID),
+			slog.String("paddle_transaction_id", txn.ID),
 			slog.String("reason", "already_applied"))
 		return nil
 	}
 	next := current
 	next.Status = SubscriptionActive
-	next.ProviderSubscriptionID = order.SubscriptionID
-	next.CheckoutID = ""
-	if current.ProviderSubscriptionID != order.SubscriptionID {
+	next.PaddleSubscriptionID = txn.SubscriptionID
+	next.CheckoutTransactionID = ""
+	if current.PaddleSubscriptionID != txn.SubscriptionID {
 		next.CancelAtPeriodEnd = false
-		next.ProviderUpdateTime = nil
+		next.PaddleUpdateTime = nil
 	}
 	// A payment does not confirm a change to the scheduled cancellation.
-	if periodEnd != nil && !next.CancelAtPeriodEnd {
-		end := periodEnd.UTC()
+	if txn.BillingPeriod != nil && !next.CancelAtPeriodEnd {
+		end := txn.BillingPeriod.EndsAt.UTC()
 		if next.CurrentPeriodEnd == nil || end.After(*next.CurrentPeriodEnd) {
 			next.CurrentPeriodEnd = &end
 		}
 	}
-	if current.Status == SubscriptionPending && current.CheckoutID != "" && current.CheckoutID == order.CheckoutID {
+	if current.Status == SubscriptionPending && current.CheckoutTransactionID == txn.ID {
 		if _, err := reconcileCheckoutCancellation(ctx, tx, &next); err != nil {
 			return err
 		}
 	}
-	if err := saveSubscription(ctx, tx, acct.ID, next, order.CustomerID, now); err != nil {
+	if err := saveSubscription(ctx, tx, acct.ID, next, txn.CustomerID, now); err != nil {
 		return err
 	}
 	if current.Status != next.Status {
@@ -418,8 +413,8 @@ func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, observatio
 		observations.pending = append(observations.pending, func() {
 			s.logger.InfoContext(ctx, "billing_subscription_status_changed",
 				slog.String("billing_account_id", acct.ID),
-				slog.String("provider_subscription_id", order.SubscriptionID),
-				slog.String("provider_transaction_id", order.ID),
+				slog.String("paddle_subscription_id", txn.SubscriptionID),
+				slog.String("paddle_transaction_id", txn.ID),
 				slog.String("from", string(from)),
 				slog.String("to", string(to)))
 		})
@@ -430,11 +425,11 @@ func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, observatio
 // paymentPeriodIsNewer reports whether the billing period of the payment ends
 // after the current period of the subscription, which a replay of an applied
 // payment never does.
-func paymentPeriodIsNewer(periodEnd *time.Time, current Subscription) bool {
-	if periodEnd == nil {
+func paymentPeriodIsNewer(txn paddle.Transaction, current Subscription) bool {
+	if txn.BillingPeriod == nil {
 		return false
 	}
-	return current.CurrentPeriodEnd == nil || periodEnd.After(*current.CurrentPeriodEnd)
+	return current.CurrentPeriodEnd == nil || txn.BillingPeriod.EndsAt.After(*current.CurrentPeriodEnd)
 }
 
 // markSubscriptionPaymentApplied records that the payment of a transaction
@@ -452,192 +447,138 @@ func markSubscriptionPaymentApplied(ctx context.Context, tx pgx.Tx, accountID, e
 	return tag.RowsAffected() == 1, nil
 }
 
-// providerError maps a Polar failure of a user action to a Connect error.
-func providerError(err error, action string) error {
-	switch polar.Classify(err) {
-	case polar.OutcomeRejected, polar.OutcomeNotFound:
+// paddleError maps a Paddle failure of a user action to a Connect error.
+func paddleError(err error, action string) error {
+	switch paddle.Classify(err) {
+	case paddle.OutcomeRejected, paddle.OutcomeNotFound:
 		return failedPrecondition("the payment provider rejected the " + action)
 	default:
 		return unavailable("the payment provider is unavailable; try again later")
 	}
 }
 
-// pendingCheckout returns the open checkout of a pending subscription when the
-// customer can still pay it. ok is false without an error when Polar confirms
-// that the checkout expired, failed or does not exist, so it can be replaced.
-func (s *Service) pendingCheckout(ctx context.Context, accountID, checkoutID string) (checkout polar.Checkout, ok bool, err error) {
-	current, err := s.polar.GetCheckout(ctx, checkoutID)
+// pendingCheckoutPayable checks whether an existing checkout can be reused.
+// A false result without an error confirms that it can be replaced.
+func (s *Service) pendingCheckoutPayable(ctx context.Context, accountID, transactionID string) (bool, error) {
+	current, err := s.paddle.GetTransaction(ctx, transactionID)
 	if err != nil {
-		if polar.IsNotFound(err) {
-			return polar.Checkout{}, false, nil
+		if paddle.Classify(err) == paddle.OutcomeNotFound && paddle.ErrorCode(err) == paddle.CodeNotFound {
+			return false, nil
 		}
-		s.logger.WarnContext(ctx, "billing_provider_call_failed",
-			slog.String("operation", "get_checkout"),
+		s.logger.WarnContext(ctx, "billing_paddle_call_failed",
+			slog.String("operation", "get_checkout_transaction"),
 			slog.String("billing_account_id", accountID),
-			slog.String("checkout_id", checkoutID),
-			slog.String("provider_error_code", polar.ErrorCode(err)),
+			slog.String("paddle_transaction_id", transactionID),
+			slog.String("paddle_error_code", paddle.ErrorCode(err)),
 			slog.Any("error", err))
-		return polar.Checkout{}, false, unavailable("the payment provider is unavailable; try again later")
+		return false, unavailable("the payment provider is unavailable; try again later")
 	}
-	if current.ID == checkoutID {
+	if current.ID == transactionID {
 		switch current.Status {
-		case polar.CheckoutStatusExpired, polar.CheckoutStatusFailed:
-			return polar.Checkout{}, false, nil
-		case polar.CheckoutStatusConfirmed, polar.CheckoutStatusSucceeded:
-			return polar.Checkout{}, false, unavailable("the checkout payment is being confirmed; try again later")
-		case polar.CheckoutStatusOpen:
-			if current.Payable(s.timestamp()) {
-				return s.checkoutOfCurrentCustomer(ctx, accountID, current)
-			}
-			if !current.ExpiresAt.IsZero() && current.URL != "" {
-				// The checkout is past its expiry, but Polar did not change its
-				// status yet.
-				return polar.Checkout{}, false, nil
-			}
+		case paddle.TransactionStatusCanceled:
+			return false, nil
+		case paddle.TransactionStatusPaid, paddle.TransactionStatusCompleted:
+			return false, unavailable("the checkout payment is being confirmed; try again later")
+		}
+		if current.IsPayableCheckout() {
+			return true, nil
 		}
 	}
-	s.logger.WarnContext(ctx, "billing_checkout_unconfirmed",
+	s.logger.WarnContext(ctx, "billing_checkout_transaction_unconfirmed",
 		slog.String("billing_account_id", accountID),
-		slog.String("checkout_id", checkoutID))
-	return polar.Checkout{}, false, unavailable("the payment provider is unavailable; try again later")
+		slog.String("paddle_transaction_id", transactionID))
+	return false, unavailable("the payment provider is unavailable; try again later")
 }
 
-// checkoutOfCurrentCustomer reports whether an open checkout belongs to the
-// customer of the billing account. The deletion of a billing account deletes
-// the customer, and nobody can pay the checkout of a deleted customer. When a
-// later write rolls that deletion back, the checkout still looks open.
-func (s *Service) checkoutOfCurrentCustomer(ctx context.Context, accountID string, checkout polar.Checkout) (polar.Checkout, bool, error) {
-	customer, err := s.polar.GetCustomer(ctx, accountID)
-	switch {
-	case polar.IsNotFound(err):
-		return polar.Checkout{}, false, nil
-	case err != nil:
-		s.logger.WarnContext(ctx, "billing_provider_call_failed",
-			slog.String("operation", "get_customer"),
-			slog.String("billing_account_id", accountID),
-			slog.String("provider_error_code", polar.ErrorCode(err)),
-			slog.Any("error", err))
-		return polar.Checkout{}, false, unavailable("the payment provider is unavailable; try again later")
-	}
-	return checkout, checkout.CustomerID == customer.ID, nil
-}
-
-// CheckoutOwner describes the billing account for its Polar customer.
-type CheckoutOwner struct {
-	// AccountName is the name of the billing account.
-	AccountName string
-	// UserID is the ID of the caller whose email creates the Polar owner.
-	UserID string
-	// Email returns the email address that receives the receipts. It is a
-	// function because only a new checkout needs it.
-	Email func(context.Context) (string, error)
-}
-
-// StartSubscription returns the checkout of the subscription. tx holds the
-// billing account lock. With ACTIVE or PAST_DUE, the call fails with
-// already_exists. While PENDING, it reuses a checkout that Polar confirms is
-// payable and replaces one that Polar confirms is expired, failed or missing.
-// If there is no checkout, it creates the Polar customer of the billing
-// account when it does not exist, and then a checkout for the subscription
-// product. created reports whether a new checkout was created. A new checkout
-// also recomputes the link statuses of the account in tx; a reused one
-// changes nothing. The checkout created log waits in observations until the
+// StartSubscription returns the checkout transaction of the subscription.
+// tx holds the billing account lock. With ACTIVE or PAST_DUE, the call fails
+// with already_exists. While PENDING, it reuses a checkout Paddle confirms is
+// payable and replaces one Paddle confirms is canceled or missing. If there
+// is no checkout, it creates a Paddle transaction for the subscription price.
+// created reports whether a new checkout was created. A new checkout also
+// recomputes the link statuses of the account in tx; a reused one changes
+// nothing. The checkout created log waits in observations until the
 // caller's transaction commits. now is the handler clock sample taken after
 // the account lock; a new checkout and its subscription row use it as their
 // local times.
-func (s *Service) StartSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string, owner CheckoutOwner, now time.Time) (checkout polar.Checkout, sub Subscription, created bool, err error) {
+func (s *Service) StartSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string, now time.Time) (txnID string, sub Subscription, created bool, err error) {
 	sub, err = LoadSubscription(ctx, tx, accountID, true)
 	if err != nil {
-		return polar.Checkout{}, Subscription{}, false, err
+		return "", Subscription{}, false, err
 	}
 	switch sub.Status {
 	case SubscriptionActive, SubscriptionPastDue:
-		return polar.Checkout{}, Subscription{}, false, alreadyExists("the billing account already has a subscription")
+		return "", Subscription{}, false, alreadyExists("the billing account already has a subscription")
 	case SubscriptionPending:
-		if sub.CheckoutID != "" {
-			open, ok, err := s.pendingCheckout(ctx, accountID, sub.CheckoutID)
+		if sub.CheckoutTransactionID != "" {
+			payable, err := s.pendingCheckoutPayable(ctx, accountID, sub.CheckoutTransactionID)
 			if err != nil {
-				return polar.Checkout{}, Subscription{}, false, err
+				return "", Subscription{}, false, err
 			}
-			if ok {
-				return open, sub, false, nil
+			if payable {
+				return sub.CheckoutTransactionID, sub, false, nil
 			}
 		}
 	}
-	email, err := owner.Email(ctx)
+	txn, err := s.paddle.CreateCheckoutTransaction(ctx, s.priceID, paddle.CustomData{paddle.CustomDataBillingAccountID: accountID})
 	if err != nil {
-		return polar.Checkout{}, Subscription{}, false, err
-	}
-	fail := func(operation string, err error) (polar.Checkout, Subscription, bool, error) {
-		s.logger.WarnContext(ctx, "billing_provider_call_failed",
-			slog.String("operation", operation),
+		s.logger.WarnContext(ctx, "billing_paddle_call_failed",
+			slog.String("operation", "create_checkout_transaction"),
 			slog.String("billing_account_id", accountID),
-			slog.String("provider_error_code", polar.ErrorCode(err)),
+			slog.String("paddle_error_code", paddle.ErrorCode(err)),
 			slog.Any("error", err))
-		return polar.Checkout{}, Subscription{}, false, providerError(err, "checkout")
-	}
-	customer, err := s.polarCheckoutCustomer(ctx, tx, accountID, owner, email)
-	if err != nil {
-		return polar.Checkout{}, Subscription{}, false, err
-	}
-	page := s.webOrigin + "/billing/" + accountID
-	checkout, err = s.polar.CreateCheckout(ctx, polar.CheckoutRequest{
-		ProductID: s.subscriptionProductID, CustomerID: customer.ID, BillingAccountID: accountID,
-		SuccessURL: page, ReturnURL: page,
-	})
-	if err != nil {
-		return fail("create_checkout", err)
+		return "", Subscription{}, false, paddleError(err, "checkout")
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO paddle_checkouts (paddle_transaction_id, billing_account_id, create_time)
-		VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, checkout.ID, accountID, now); err != nil {
-		return polar.Checkout{}, Subscription{}, false, err
+		VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, txn.ID, accountID, now); err != nil {
+		return "", Subscription{}, false, err
 	}
-	sub = Subscription{Status: SubscriptionPending, CheckoutID: checkout.ID, CustomerID: customer.ID}
-	if err := saveSubscription(ctx, tx, accountID, sub, customer.ID, now); err != nil {
-		return polar.Checkout{}, Subscription{}, false, err
+	sub = Subscription{Status: SubscriptionPending, CheckoutTransactionID: txn.ID}
+	if err := saveSubscription(ctx, tx, accountID, sub, "", now); err != nil {
+		return "", Subscription{}, false, err
 	}
 	// SyncStatuses reads the clock again, so a deadline that passed during
-	// the Polar calls applies to this recomputation.
+	// the Paddle call applies to this recomputation.
 	if err := s.SyncStatuses(ctx, tx, observations, accountID); err != nil {
-		return polar.Checkout{}, Subscription{}, false, err
+		return "", Subscription{}, false, err
 	}
 	observations.pending = append(observations.pending, func() {
 		s.logger.InfoContext(ctx, "billing_subscription_checkout_created",
 			slog.String("billing_account_id", accountID),
-			slog.String("checkout_id", checkout.ID))
+			slog.String("paddle_transaction_id", txn.ID))
 	})
-	return checkout, sub, true, nil
+	return txn.ID, sub, true, nil
 }
 
-// changeSubscription stores the confirmed result of a Polar schedule change
+// changeSubscription stores the confirmed result of a Paddle schedule change
 // for the current subscription. tx holds the billing account and subscription
 // locks. now is the handler clock sample taken after the account lock; the
 // local update uses it, while provider timestamps stay unchanged.
-func (s *Service) changeSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID, operation string, now time.Time, sub Subscription, call func(id string) (polar.Subscription, error)) (Subscription, error) {
+func (s *Service) changeSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID, operation string, now time.Time, sub Subscription, call func(id string) (paddle.Subscription, error)) (Subscription, error) {
 	acct, err := lockAccount(ctx, tx, accountID)
 	if err != nil {
 		return Subscription{}, err
 	}
-	entity, err := call(sub.ProviderSubscriptionID)
+	entity, err := call(sub.PaddleSubscriptionID)
 	if err != nil {
-		s.logger.WarnContext(ctx, "billing_provider_call_failed",
+		s.logger.WarnContext(ctx, "billing_paddle_call_failed",
 			slog.String("operation", operation),
 			slog.String("billing_account_id", accountID),
-			slog.String("provider_subscription_id", sub.ProviderSubscriptionID),
-			slog.String("provider_error_code", polar.ErrorCode(err)),
+			slog.String("paddle_subscription_id", sub.PaddleSubscriptionID),
+			slog.String("paddle_error_code", paddle.ErrorCode(err)),
 			slog.Any("error", err))
-		return Subscription{}, providerError(err, "subscription change")
+		return Subscription{}, paddleError(err, "subscription change")
 	}
-	status, _ := mapPolarStatus(entity.Status)
-	if entity.ID != sub.ProviderSubscriptionID || entity.UpdateTime().IsZero() ||
+	status, _ := mapPaddleStatus(entity.Status)
+	if entity.ID != sub.PaddleSubscriptionID || entity.UpdatedAt.IsZero() ||
 		(status != SubscriptionActive && status != SubscriptionPastDue) {
 		s.logger.WarnContext(ctx, "billing_subscription_change_unconfirmed",
 			slog.String("operation", operation),
 			slog.String("billing_account_id", accountID),
-			slog.String("provider_subscription_id", sub.ProviderSubscriptionID))
+			slog.String("paddle_subscription_id", sub.PaddleSubscriptionID))
 		return Subscription{}, unavailable("the payment provider did not confirm the subscription change; try again later")
 	}
-	applied, err := s.applySubscription(ctx, tx, observations, acct, entity, now)
+	applied, err := s.applyPaddleSubscription(ctx, tx, observations, acct, entity, now)
 	if err != nil {
 		return Subscription{}, err
 	}
@@ -659,14 +600,14 @@ func (s *Service) CancelSubscription(ctx context.Context, tx pgx.Tx, observation
 	if err != nil {
 		return Subscription{}, false, err
 	}
-	if !sub.Manageable() || sub.ProviderSubscriptionID == "" {
+	if !sub.Manageable() || sub.PaddleSubscriptionID == "" {
 		return Subscription{}, false, failedPrecondition("the subscription is not active or past due")
 	}
 	if sub.CancelAtPeriodEnd {
 		return sub, false, nil
 	}
-	sub, err = s.changeSubscription(ctx, tx, observations, accountID, "cancel_subscription", now, sub, func(id string) (polar.Subscription, error) {
-		return s.polar.CancelSubscriptionAtPeriodEnd(ctx, id)
+	sub, err = s.changeSubscription(ctx, tx, observations, accountID, "cancel_subscription", now, sub, func(id string) (paddle.Subscription, error) {
+		return s.paddle.CancelSubscription(ctx, id, paddle.EffectiveNextBillingPeriod)
 	})
 	return sub, err == nil, err
 }
@@ -679,19 +620,19 @@ func (s *Service) ResumeSubscription(ctx context.Context, tx pgx.Tx, observation
 	if err != nil {
 		return Subscription{}, false, err
 	}
-	if !sub.Manageable() || sub.ProviderSubscriptionID == "" {
+	if !sub.Manageable() || sub.PaddleSubscriptionID == "" {
 		return Subscription{}, false, failedPrecondition("the subscription is not active or past due")
 	}
 	if !sub.CancelAtPeriodEnd {
 		return sub, false, nil
 	}
-	sub, err = s.changeSubscription(ctx, tx, observations, accountID, "resume_subscription", now, sub, func(id string) (polar.Subscription, error) {
-		return s.polar.ResumeSubscription(ctx, id)
+	sub, err = s.changeSubscription(ctx, tx, observations, accountID, "resume_subscription", now, sub, func(id string) (paddle.Subscription, error) {
+		return s.paddle.RemoveScheduledChange(ctx, id)
 	})
 	return sub, err == nil, err
 }
 
-// InvoiceURL returns the Polar invoice link of a purchase of the billing
+// InvoiceURL returns the Paddle invoice link of a purchase of the billing
 // account. A transaction of another billing account is not_found.
 func (s *Service) InvoiceURL(ctx context.Context, q db.Querier, accountID, transactionID string) (string, error) {
 	var exists bool
@@ -702,24 +643,24 @@ func (s *Service) InvoiceURL(ctx context.Context, q db.Querier, accountID, trans
 	if !exists {
 		return "", notFound("transaction not found")
 	}
-	link, err := s.polar.InvoiceURL(ctx, transactionID)
+	link, err := s.paddle.InvoiceURL(ctx, transactionID)
 	if err != nil {
-		s.logger.WarnContext(ctx, "billing_provider_call_failed",
+		s.logger.WarnContext(ctx, "billing_paddle_call_failed",
 			slog.String("operation", "get_invoice"),
 			slog.String("billing_account_id", accountID),
-			slog.String("provider_transaction_id", transactionID),
-			slog.String("provider_error_code", polar.ErrorCode(err)),
+			slog.String("paddle_transaction_id", transactionID),
+			slog.String("paddle_error_code", paddle.ErrorCode(err)),
 			slog.Any("error", err))
 		// A request timeout (408) is a transient provider condition, not a
-		// statement that the invoice does not exist. polar.Classify keeps
+		// statement that the invoice does not exist. paddle.Classify keeps
 		// treating it as a rejection because write recovery depends on that,
 		// so only this read maps it to unavailable.
-		var apiErr *polar.APIError
-		if errors.Is(err, polar.ErrInvoicePending) || (errors.As(err, &apiErr) && apiErr.Status == http.StatusRequestTimeout) {
+		var apiErr *paddle.APIError
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusRequestTimeout {
 			return "", unavailable("the payment provider is unavailable; try again later")
 		}
-		switch polar.Classify(err) {
-		case polar.OutcomeRejected, polar.OutcomeNotFound:
+		switch paddle.Classify(err) {
+		case paddle.OutcomeRejected, paddle.OutcomeNotFound:
 			return "", failedPrecondition("the transaction has no invoice yet")
 		default:
 			return "", unavailable("the payment provider is unavailable; try again later")

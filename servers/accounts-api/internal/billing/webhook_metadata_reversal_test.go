@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 )
 
 // recorded records the checkout of the order, so that the purchase matches the
@@ -16,11 +16,7 @@ import (
 // only through its metadata.
 func (f *fixture) recorded(acct string, order map[string]any) map[string]any {
 	f.t.Helper()
-	checkoutID, _ := order["checkout_id"].(string)
-	if checkoutID == "" {
-		checkoutID = fmt.Sprint("co_", order["id"])
-		order["checkout_id"] = checkoutID
-	}
+	checkoutID, _ := order["id"].(string)
 	if _, err := f.db.Pool.Exec(ctx(), `INSERT INTO paddle_checkouts (paddle_transaction_id, billing_account_id, create_time)
 		VALUES ($1, $2, $3) ON CONFLICT (paddle_transaction_id) DO NOTHING`, checkoutID, acct, f.clock.Now()); err != nil {
 		f.t.Fatal(err)
@@ -32,7 +28,7 @@ func (f *fixture) recorded(acct string, order map[string]any) map[string]any {
 func (f *fixture) buyRecorded(acct, txnID string, cents int64) {
 	f.t.Helper()
 	order := f.recorded(acct, purchase(txnID, acct, LedgerManualTopUp, cents))
-	f.wantResult(f.webhookResult(polar.EventOrderPaid, order), webhookApplied)
+	f.wantResult(f.webhookResult(paddle.EventTransactionCompleted, order), webhookApplied)
 }
 
 func (f *fixture) grantRemaining(txnID string) int64 {
@@ -50,7 +46,7 @@ func (f *fixture) grantRemaining(txnID string) int64 {
 // credit of another grant and creates no debt.
 func TestMetadataGrantReversalKeepsUnrelatedCredit(t *testing.T) {
 	t.Parallel()
-	for _, action := range []polar.AdjustmentAction{polar.AdjustmentRefund, polar.AdjustmentChargeback} {
+	for _, action := range []paddle.AdjustmentAction{paddle.AdjustmentRefund, paddle.AdjustmentChargeback} {
 		t.Run(string(action), func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
@@ -62,7 +58,7 @@ func TestMetadataGrantReversalKeepsUnrelatedCredit(t *testing.T) {
 			f.deduct(acct, 10*usd)
 
 			for range 2 {
-				f.adjust("adj", action, "approved", "txn_meta", 1000)
+				f.adjust("adj", string(action), "approved", "txn_meta", 1000)
 			}
 			if f.balance(acct) != 20*usd || f.grantRemaining("txn_own") != 20*usd || f.grantRefunded("txn_meta") != 0 {
 				t.Fatalf("balance %d, own remaining %d, refunded %d",
@@ -87,13 +83,13 @@ func TestMetadataGrantReversalRemovesOnlyRemainingCredit(t *testing.T) {
 	f.buyRecorded(acct, "txn_own", 2000)
 	f.deduct(acct, 4*usd)
 
-	f.wantResult(f.adjust("adj_cb", polar.AdjustmentChargeback, "approved", "txn_meta", 1000), webhookApplied)
-	f.wantResult(f.adjust("adj_cb", polar.AdjustmentChargeback, "approved", "txn_meta", 1000), webhookIgnored)
+	f.wantResult(f.adjust("adj_cb", paddle.AdjustmentChargeback, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_cb", paddle.AdjustmentChargeback, "approved", "txn_meta", 1000), webhookIgnored)
 	if f.balance(acct) != 20*usd || f.grantRefunded("txn_meta") != 6*usd {
 		t.Fatalf("balance %d, refunded %d", f.balance(acct), f.grantRefunded("txn_meta"))
 	}
 	// A won dispute restores only what the chargeback removed.
-	f.wantResult(f.adjust("adj_cb", polar.AdjustmentChargebackReverse, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_rev", paddle.AdjustmentChargebackReverse, "approved", "txn_meta", 1000), webhookApplied)
 	f.wantLedger(acct,
 		wantEntry{LedgerManualTopUp, 10 * usd, 10 * usd},
 		wantEntry{LedgerManualTopUp, 20 * usd, 30 * usd},
@@ -110,7 +106,7 @@ func TestMetadataGrantReversalKeepsDebt(t *testing.T) {
 	acct := f.account()
 	f.buy(acct, "txn_meta", 1000)
 	f.deduct(acct, 14*usd)
-	f.wantResult(f.adjust("adj_ref", polar.AdjustmentRefund, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_ref", paddle.AdjustmentRefund, "approved", "txn_meta", 1000), webhookApplied)
 	if f.balance(acct) != -4*usd || len(f.ledger(acct)) != 2 {
 		t.Fatalf("balance %d, entries %d", f.balance(acct), len(f.ledger(acct)))
 	}
@@ -126,9 +122,9 @@ func TestMetadataGrantCappedRefundUsesOnlyRestoredRemainingCredit(t *testing.T) 
 	f.buyRecorded(acct, "txn_own", 2000)
 	f.deduct(acct, 4*usd)
 
-	f.wantResult(f.adjust("adj_cb", polar.AdjustmentChargeback, "approved", "txn_meta", 1000), webhookApplied)
-	f.wantResult(f.adjust("adj_refund", polar.AdjustmentRefund, "approved", "txn_meta", 1000), webhookApplied)
-	f.wantResult(f.adjust("adj_cb", polar.AdjustmentChargebackReverse, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_cb", paddle.AdjustmentChargeback, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_refund", paddle.AdjustmentRefund, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_rev", paddle.AdjustmentChargebackReverse, "approved", "txn_meta", 1000), webhookApplied)
 	f.wantLedger(acct,
 		wantEntry{LedgerManualTopUp, 10 * usd, 10 * usd},
 		wantEntry{LedgerManualTopUp, 20 * usd, 30 * usd},
@@ -150,7 +146,7 @@ func TestMetadataGrantPendingReversalRemovesOnlyRemainingCredit(t *testing.T) {
 	acct := f.account()
 	f.buyRecorded(acct, "txn_own", 2000)
 	f.deduct(acct, 24*usd)
-	f.wantResult(f.adjust("adj_ref", polar.AdjustmentRefund, "approved", "txn_meta", 1000), webhookPending)
+	f.wantResult(f.adjust("adj_ref", paddle.AdjustmentRefund, "approved", "txn_meta", 1000), webhookPending)
 	f.buy(acct, "txn_meta", 1000)
 	// The purchase pays off 4 USD of debt; the refund removes the other 6.
 	if f.balance(acct) != 0 || f.grantRefunded("txn_meta") != 6*usd || f.pendingCount() != 0 {
@@ -166,12 +162,12 @@ func TestMetadataGrantShortfallKeepsUnrelatedBalance(t *testing.T) {
 	f := newFixture(t)
 	acct := f.account()
 	f.buy(acct, "txn_meta", 1000)
-	f.wantResult(f.adjust("adj_first", polar.AdjustmentChargeback, "approved", "txn_meta", 1000), webhookApplied)
-	f.wantResult(f.adjust("adj_second", polar.AdjustmentChargeback, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_first", paddle.AdjustmentChargeback, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_second", paddle.AdjustmentChargeback, "approved", "txn_meta", 1000), webhookApplied)
 	f.deduct(acct, 7*usd)
 	// The restored credit pays off the debt first, so the grant keeps 3 USD,
 	// and the second chargeback removes only those.
-	f.wantResult(f.adjust("adj_first", polar.AdjustmentChargebackReverse, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_first", paddle.AdjustmentChargebackReverse, "approved", "txn_meta", 1000), webhookApplied)
 	f.wantLedger(acct,
 		wantEntry{LedgerManualTopUp, 10 * usd, 10 * usd},
 		wantEntry{LedgerRefund, -10 * usd, 0},
@@ -191,7 +187,7 @@ func TestRecordedGrantReversalUsesOtherCredit(t *testing.T) {
 	f.clock.Advance(time.Hour)
 	f.buyRecorded(acct, "txn_second", 500)
 	f.deduct(acct, 10*usd)
-	f.wantResult(f.adjust("adj_cb", polar.AdjustmentChargeback, "approved", "txn_first", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_cb", paddle.AdjustmentChargeback, "approved", "txn_first", 1000), webhookApplied)
 	if f.balance(acct) != -5*usd || f.grantRemaining("txn_second") != 0 {
 		t.Fatalf("balance %d, other remaining %d", f.balance(acct), f.grantRemaining("txn_second"))
 	}
@@ -242,7 +238,7 @@ func (f *fixture) expirePurchase() {
 // the adjustment itself removes nothing.
 func TestMetadataGrantReversalAfterExpiryQueuesLowBalance(t *testing.T) {
 	t.Parallel()
-	for _, action := range []polar.AdjustmentAction{polar.AdjustmentRefund, polar.AdjustmentChargeback} {
+	for _, action := range []paddle.AdjustmentAction{paddle.AdjustmentRefund, paddle.AdjustmentChargeback} {
 		t.Run(string(action), func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
@@ -251,7 +247,7 @@ func TestMetadataGrantReversalAfterExpiryQueuesLowBalance(t *testing.T) {
 			f.wantLowBalance(acct, 0, false)
 
 			deliver := func() string {
-				return f.webhookResult(polartest.EventAdjustmentCreated, polartest.Adjustment("adj", action, true, "txn_meta", 500))
+				return f.webhookResult(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj", string(action), "approved", "txn_meta", 500))
 			}
 			f.wantResult(deliver(), webhookApplied)
 			f.wantLowBalanceNotice(acct, 8*usd, 10*usd)
@@ -290,7 +286,7 @@ func TestMetadataGrantReversalAfterExpiryAboveThresholdQueuesNoLowBalance(t *tes
 	f := newFixture(t)
 	acct := f.expiringPurchase(false, 1500)
 	f.expirePurchase()
-	f.wantResult(f.adjust("adj", polar.AdjustmentRefund, "approved", "txn_meta", 500), webhookApplied)
+	f.wantResult(f.adjust("adj", paddle.AdjustmentRefund, "approved", "txn_meta", 500), webhookApplied)
 	if f.balance(acct) != 15*usd {
 		t.Fatalf("balance = %d", f.balance(acct))
 	}
@@ -318,7 +314,7 @@ func TestGrantReversalRemovingCreditQueuesLowBalance(t *testing.T) {
 			if tc.expired {
 				f.expirePurchase()
 			}
-			f.wantResult(f.adjust("adj", polar.AdjustmentRefund, "approved", "txn_meta", 500), webhookApplied)
+			f.wantResult(f.adjust("adj", paddle.AdjustmentRefund, "approved", "txn_meta", 500), webhookApplied)
 			want := []wantEntry{
 				{LedgerManualTopUp, 5 * usd, 5 * usd},
 				{LedgerManualTopUp, 8 * usd, 13 * usd},
@@ -349,11 +345,11 @@ func TestMetadataGrantShortfallAfterExpiryQueuesLowBalance(t *testing.T) {
 	f.buyRecorded(acct, "txn_own", 800)
 	f.wantLowBalance(acct, 1, false)
 	// Both chargebacks find no credit of the grant to remove.
-	f.wantResult(f.adjust("adj_first", polar.AdjustmentChargeback, "approved", "txn_meta", 1000), webhookApplied)
-	f.wantResult(f.adjust("adj_second", polar.AdjustmentChargeback, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_first", paddle.AdjustmentChargeback, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_second", paddle.AdjustmentChargeback, "approved", "txn_meta", 1000), webhookApplied)
 
 	f.clock.Set(f.grantExpireTime("txn_due").Add(time.Second))
-	f.wantResult(f.adjust("adj_first", polar.AdjustmentChargebackReverse, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_first", paddle.AdjustmentChargebackReverse, "approved", "txn_meta", 1000), webhookApplied)
 	f.wantLedger(acct,
 		wantEntry{LedgerManualTopUp, 10 * usd, 10 * usd},
 		wantEntry{LedgerUsage, -10 * usd, 0},

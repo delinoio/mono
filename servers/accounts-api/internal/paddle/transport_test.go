@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-package polar_test
+package paddle_test
 
 import (
 	"context"
@@ -15,12 +15,12 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
 )
 
-func charge(t *testing.T, client *polar.Client) error {
+func charge(t *testing.T, client *paddle.Client) error {
 	t.Helper()
-	_, err := client.FinalizeOrder(context.Background(), "order_1")
+	_, err := client.CreateOneTimeCharge(context.Background(), "sub_1", paddle.Charge{ProductID: "pro", AmountCents: 2500, Description: "xx"})
 	return err
 }
 
@@ -28,12 +28,12 @@ func charge(t *testing.T, client *polar.Client) error {
 // real dialer runs and reports the failure to the client trace, but its control
 // hook fails before the connect call. A closed loopback port is not reliable
 // here, because another listener can take it before the test dials.
-func refusedDialClient() *polar.Client {
+func refusedDialClient() *paddle.Client {
 	dialer := &net.Dialer{Control: func(string, string, syscall.RawConn) error { return syscall.ECONNREFUSED }}
-	return polar.New(polar.Config{
-		BaseURL:     "http://127.0.0.1:1",
-		AccessToken: "key",
-		Client:      &http.Client{Transport: &http.Transport{DialContext: dialer.DialContext}},
+	return paddle.New(paddle.Config{
+		BaseURL: "http://127.0.0.1:1",
+		APIKey:  "key",
+		Client:  &http.Client{Transport: &http.Transport{DialContext: dialer.DialContext}},
 	})
 }
 
@@ -47,7 +47,7 @@ func TestClassifyRefusedConnectionIsNotApplied(t *testing.T) {
 	if !errors.Is(err, syscall.ECONNREFUSED) {
 		t.Fatalf("charge error = %v, want the refused connection", err)
 	}
-	if got := polar.Classify(err); got != polar.OutcomeNotApplied {
+	if got := paddle.Classify(err); got != paddle.OutcomeNotApplied {
 		t.Fatalf("Classify(refused dial) = %v, want OutcomeNotApplied (%v)", got, err)
 	}
 }
@@ -63,12 +63,12 @@ func TestClassifyResetAfterWriteIsUnknown(t *testing.T) {
 		_ = conn.Close()
 	}))
 	t.Cleanup(server.Close)
-	client := polar.New(polar.Config{BaseURL: server.URL, AccessToken: "key"})
+	client := paddle.New(paddle.Config{BaseURL: server.URL, APIKey: "key"})
 	err := charge(t, client)
 	if err == nil {
 		t.Fatal("charge with a dropped connection succeeded")
 	}
-	if got := polar.Classify(err); got != polar.OutcomeUnknown {
+	if got := paddle.Classify(err); got != paddle.OutcomeUnknown {
 		t.Fatalf("Classify(reset after write) = %v, want OutcomeUnknown (%v)", got, err)
 	}
 }
@@ -100,7 +100,7 @@ func (s *scriptedTransport) RoundTrip(req *http.Request) (*http.Response, error)
 		return &http.Response{
 			StatusCode: http.StatusOK,
 			Header:     http.Header{"Content-Type": []string{"application/json"}},
-			Body:       io.NopCloser(strings.NewReader(`{"id":"order_1","status":"paid"}`)),
+			Body:       io.NopCloser(strings.NewReader(`{"data":{"id":"sub_1","status":"active"}}`)),
 			Request:    req,
 		}, nil
 	}
@@ -135,24 +135,24 @@ func TestClassifyFailureAfterReusedConnectionIsUnknown(t *testing.T) {
 		name            string
 		reusedConn      bool
 		dialFailure     bool
-		want            polar.Outcome
+		want            paddle.Outcome
 		wantReusedConns int
 		wantDialErrors  int
 	}{
-		{name: "reused connection then failed redial", reusedConn: true, dialFailure: true, want: polar.OutcomeUnknown, wantReusedConns: 1, wantDialErrors: 1},
+		{name: "reused connection then failed redial", reusedConn: true, dialFailure: true, want: paddle.OutcomeUnknown, wantReusedConns: 1, wantDialErrors: 1},
 		// Without the redial failure nothing proves the request unsent.
-		{name: "reused connection only", reusedConn: true, want: polar.OutcomeUnknown, wantReusedConns: 1},
+		{name: "reused connection only", reusedConn: true, want: paddle.OutcomeUnknown, wantReusedConns: 1},
 		// Without the reused connection the failed dial proves the request unsent.
-		{name: "failed redial only", dialFailure: true, want: polar.OutcomeNotApplied, wantDialErrors: 1},
+		{name: "failed redial only", dialFailure: true, want: paddle.OutcomeNotApplied, wantDialErrors: 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			transport := &scriptedTransport{reusedConn: tc.reusedConn, dialFailure: tc.dialFailure}
-			client := polar.New(polar.Config{
-				BaseURL:     "http://polar.invalid",
-				AccessToken: "key",
-				Client:      &http.Client{Transport: transport},
+			client := paddle.New(paddle.Config{
+				BaseURL: "http://paddle.invalid",
+				APIKey:  "key",
+				Client:  &http.Client{Transport: transport},
 			})
 			if err := charge(t, client); err != nil {
 				t.Fatalf("first charge: %v", err)
@@ -173,7 +173,7 @@ func TestClassifyFailureAfterReusedConnectionIsUnknown(t *testing.T) {
 			if dialErrors != tc.wantDialErrors {
 				t.Fatalf("failed ConnectDone events = %d, want %d", dialErrors, tc.wantDialErrors)
 			}
-			if got := polar.Classify(err); got != tc.want {
+			if got := paddle.Classify(err); got != tc.want {
 				t.Fatalf("Classify() = %v, want %v (%v)", got, tc.want, err)
 			}
 		})

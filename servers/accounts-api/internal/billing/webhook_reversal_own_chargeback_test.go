@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 )
 
 // permutations returns every order of items.
@@ -36,7 +37,7 @@ func ownChargebackEvents(f *fixture, acct string, disputeB int64) map[string]fun
 		"purchase": func() { f.buy(acct, "txn_buy", 1000) },
 		"cb_b":     func() { f.adjust("dispute_b", "chargeback", "approved", "txn_buy", disputeB) },
 		"cb_a":     func() { f.adjust("dispute_a", "chargeback", "approved", "txn_buy", 600) },
-		"rv_a":     func() { f.adjust("dispute_a", "chargeback_reverse", "approved", "txn_buy", 600) },
+		"rv_a":     func() { f.adjust("dispute_a/won", "chargeback_reverse", "approved", "txn_buy", 600) },
 	}
 }
 
@@ -75,10 +76,10 @@ func TestReversalConsumesOnlyItsOwnChargeback(t *testing.T) {
 			f.checkInvariant(acct)
 			// The worker leaves the final state as it is, and so does a replay
 			// of each adjustment under a new event ID and under a repeated one.
-			f.replayAdjustments(acct, map[string]polartest.AdjustmentData{
-				"cb_b": polartest.Adjustment("dispute_b", "chargeback", true, "txn_buy", 300),
-				"cb_a": polartest.Adjustment("dispute_a", "chargeback", true, "txn_buy", 600),
-				"rv_a": polartest.Adjustment("dispute_a", "chargeback_reverse", true, "txn_buy", 600),
+			f.replayAdjustments(acct, map[string]map[string]any{
+				"cb_b": paddletest.Adjustment("dispute_b", "chargeback", "approved", "txn_buy", 300),
+				"cb_a": paddletest.Adjustment("dispute_a", "chargeback", "approved", "txn_buy", 600),
+				"rv_a": paddletest.Adjustment("dispute_a/won", "chargeback_reverse", "approved", "txn_buy", 600),
 			})
 		})
 	}
@@ -116,10 +117,10 @@ func TestReversalWaitsWhileAnotherChargebackHasExposure(t *testing.T) {
 		{"purchase first", func(f *fixture, acct string) {
 			f.buy(acct, "txn_buy", 1000)
 			f.wantResult(f.adjust("dispute_b", "chargeback", "approved", "txn_buy", 300), webhookApplied)
-			f.wantResult(f.adjust("dispute_a", "chargeback_reverse", "approved", "txn_buy", 600), webhookPending)
+			f.wantResult(f.adjust("dispute_a/won", "chargeback_reverse", "approved", "txn_buy", 600), webhookPending)
 		}},
 		{"reversal before the purchase", func(f *fixture, acct string) {
-			f.wantResult(f.adjust("dispute_a", "chargeback_reverse", "approved", "txn_buy", 600), webhookPending)
+			f.wantResult(f.adjust("dispute_a/won", "chargeback_reverse", "approved", "txn_buy", 600), webhookPending)
 			f.clock.Advance(time.Second)
 			f.buy(acct, "txn_buy", 1000)
 			f.clock.Advance(time.Second)
@@ -158,7 +159,7 @@ func TestReversalLargerThanItsChargebackRestoresOnlyThatChargeback(t *testing.T)
 	acct := f.account()
 	f.buy(acct, "txn_buy", 1000)
 	f.wantResult(f.adjust("dispute_a", "chargeback", "approved", "txn_buy", 400), webhookApplied)
-	f.wantResult(f.adjust("dispute_a", "chargeback_reverse", "approved", "txn_buy", 1000), webhookApplied)
+	f.wantResult(f.adjust("dispute_a/won", "chargeback_reverse", "approved", "txn_buy", 1000), webhookApplied)
 	if f.balance(acct) != 10*usd || f.removedTotal() != 4*usd || f.restoredTotal() != 4*usd || f.grantRefunded("txn_buy") != 0 {
 		t.Fatalf("balance %d, removed %d, restored %d, refunded %d", f.balance(acct)/usd, f.removedTotal()/usd,
 			f.restoredTotal()/usd, f.grantRefunded("txn_buy")/usd)
@@ -176,9 +177,9 @@ func TestReversalIgnoresTheChargebackOfAnotherDispute(t *testing.T) {
 	acct := f.account()
 	f.buy(acct, "txn_buy", 1000)
 	f.wantResult(f.adjust("dispute_b", "chargeback", "approved", "txn_buy", 300), webhookApplied)
-	event := polartest.Event("evt_orphan", polartest.EventAdjustmentUpdated, f.clock.Now(),
-		polartest.Adjustment("dispute_orphan", "chargeback_reverse", true, "txn_buy", 300))
-	if code := f.deliver(event, polartest.SignatureHeaders(whSecret, f.clock.Now(), event)); code != http.StatusOK {
+	event := paddletest.Event("evt_orphan", paddle.EventAdjustmentUpdated, f.clock.Now(),
+		paddletest.Adjustment("dispute_orphan/won", "chargeback_reverse", "approved", "txn_buy", 300))
+	if code := f.deliver(event, paddle.SignatureHeaderValue(whSecret, f.clock.Now(), event)); code != http.StatusOK {
 		t.Fatal(code)
 	}
 	f.reconcile()

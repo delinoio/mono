@@ -236,7 +236,6 @@ func (h *BillingAccountHandler) RemoveMember(ctx context.Context, req *connect.R
 		return nil, err
 	}
 	audit := &auditLog{}
-	var syncQueued bool
 	err = h.db.InTx(ctx, func(tx pgx.Tx) error {
 		account, err := loadAccess(ctx, tx, accountID, userID, lockAccount)
 		if err != nil {
@@ -267,19 +266,12 @@ func (h *BillingAccountHandler) RemoveMember(ctx context.Context, req *connect.R
 		}); err != nil {
 			return err
 		}
-		if err := billing.RevokeInviterInvitations(ctx, tx, audit, accountID, targetID, userID, now); err != nil {
-			return err
-		}
-		syncQueued, err = billing.QueuePolarOwnerSync(ctx, tx, accountID, &targetID)
-		return err
+		return billing.RevokeInviterInvitations(ctx, tx, audit, accountID, targetID, userID, now)
 	})
 	if err != nil {
 		return nil, h.internal(ctx, "remove_member", err)
 	}
 	h.flushAudit(ctx, audit)
-	if syncQueued {
-		h.billing.WakePolarOwnerSync()
-	}
 	return connect.NewResponse(&accountsv1.RemoveMemberResponse{}), nil
 }
 
@@ -306,7 +298,6 @@ func (h *BillingAccountHandler) TransferOwnership(ctx context.Context, req *conn
 	}
 	var account billingAccount
 	audit := &auditLog{}
-	var syncQueued bool
 	err = h.db.InTx(ctx, func(tx pgx.Tx) error {
 		account, err = loadAccess(ctx, tx, accountID, userID, lockAccount)
 		if err != nil {
@@ -338,21 +329,14 @@ func (h *BillingAccountHandler) TransferOwnership(ctx context.Context, req *conn
 		}
 		account.CallerRole = RoleAdmin
 		now := h.timestamp()
-		if err := h.recordAudit(ctx, tx, audit, now, auditEvent{
+		return h.recordAudit(ctx, tx, audit, now, auditEvent{
 			BillingAccountID: accountID, Kind: AuditOwnershipTransferred, ActorUserID: userID, TargetUserID: targetID,
 			Details: map[string]string{"new_owner_previous_role": string(target.Role)},
-		}); err != nil {
-			return err
-		}
-		syncQueued, err = billing.QueuePolarOwnerSync(ctx, tx, accountID, nil)
-		return err
+		})
 	})
 	if err != nil {
 		return nil, h.internal(ctx, "transfer_ownership", err)
 	}
 	h.flushAudit(ctx, audit)
-	if syncQueued {
-		h.billing.WakePolarOwnerSync()
-	}
 	return connect.NewResponse(&accountsv1.TransferOwnershipResponse{BillingAccount: account.proto()}), nil
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"sort"
 	"time"
 
@@ -15,10 +16,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/db"
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
 )
 
-// lockPurchase takes a transaction-scoped advisory lock on a Polar
+// lockPurchase takes a transaction-scoped advisory lock on a Paddle
 // transaction. The grant of a purchase and the adjustments of the
 // purchase run one after another, in either delivery order, because both
 // webhook paths take this lock first and the billing account lock second.
@@ -27,48 +28,6 @@ import (
 func lockPurchase(ctx context.Context, tx pgx.Tx, transactionID string) error {
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('paddle_credit_txn:' || $1::text, 0))`, transactionID)
 	return err
-}
-
-// onRefund applies a refund when it succeeded.
-func (s *Service) onRefund(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev polar.Event, now time.Time) (eventOutcome, error) {
-	var refund polar.Refund
-	if err := json.Unmarshal(ev.Data, &refund); err != nil || refund.ID == "" {
-		return eventOutcome{Result: webhookInvalidPayload}, nil
-	}
-	adj, ok := refund.Adjustment()
-	if !ok {
-		return eventOutcome{TransactionID: refund.OrderID, Result: webhookIgnored}, nil
-	}
-	return s.onAdjustment(ctx, tx, observations, ev, adj, now)
-}
-
-// onDispute applies a dispute: an open or lost dispute is a chargeback, and a
-// won one restores it. It also records whether the dispute is open. Open
-// disputes of recorded purchases stop new charges of the billing account.
-func (s *Service) onDispute(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev polar.Event, now time.Time) (eventOutcome, error) {
-	var dispute polar.Dispute
-	if err := json.Unmarshal(ev.Data, &dispute); err != nil || dispute.ID == "" {
-		return eventOutcome{Result: webhookInvalidPayload}, nil
-	}
-	adj, ok := dispute.Adjustment()
-	if !ok {
-		return eventOutcome{TransactionID: dispute.OrderID, Result: webhookIgnored}, nil
-	}
-	if dispute.OrderID != "" {
-		// Take the purchase lock first, like every path that touches the
-		// adjustments of a purchase. Polar does not order its deliveries, so a
-		// dispute that is decided stays decided.
-		if err := lockPurchase(ctx, tx, dispute.OrderID); err != nil {
-			return eventOutcome{}, err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO payment_disputes (dispute_id, order_id, open, update_time)
-			VALUES ($1, $2, $3, $4)
-			ON CONFLICT (dispute_id) DO UPDATE SET open = payment_disputes.open AND EXCLUDED.open,
-				update_time = EXCLUDED.update_time`, dispute.ID, dispute.OrderID, dispute.Open(), now); err != nil {
-			return eventOutcome{}, fmt.Errorf("record dispute: %w", err)
-		}
-	}
-	return s.onAdjustment(ctx, tx, observations, ev, adj, now)
 }
 
 // hasOpenDispute reports whether a purchase matched to the billing account
@@ -85,41 +44,84 @@ func hasOpenDispute(ctx context.Context, q db.Querier, accountID string) (bool, 
 }
 
 // onAdjustment removes credit for a refund or chargeback of a purchase, or
-// restores it for a won dispute. Each adjustment applies once, although Polar
+// restores it for a won dispute. Each adjustment applies once, although Paddle
 // sends several events for one refund or dispute. The amount excludes the tax
 // and is at most the credit of the purchase that is not refunded yet; the
-// balance can become negative. Polar does not order its deliveries, so an
+// balance can become negative. Paddle does not order its deliveries, so an
 // adjustment whose purchase has no credit grant yet is stored as pending, and
 // the webhook that creates the grant applies it. The removal first expires the
 // credit that is due when the purchase and account locks are held, so a grant
 // that expired while the adjustment waited for them is not consumed: its
 // expiry is an EXPIRY entry before the REFUND entry.
-func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev polar.Event, adj polar.Adjustment, now time.Time) (eventOutcome, error) {
-	out := eventOutcome{TransactionID: adj.OrderID}
-	reversal := adj.Action == polar.AdjustmentChargebackReverse
-	if adj.AmountCents < 0 {
+func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev paddle.Event, now time.Time) (eventOutcome, error) {
+	var adj paddle.Adjustment
+	if err := json.Unmarshal(ev.Data, &adj); err != nil || adj.ID == "" {
+		return eventOutcome{Result: webhookInvalidPayload}, nil
+	}
+	out := eventOutcome{TransactionID: adj.TransactionID}
+	// Paddle sends separate adjustments for a warning and its resolution.
+	// Track the hold by purchase. A late warning cannot reopen a settled hold.
+	if adj.TransactionID != "" && adj.Status == paddle.AdjustmentStatusApproved {
+		switch adj.Action {
+		case "chargeback_warning", "chargeback_warning_reverse", paddle.AdjustmentChargeback, paddle.AdjustmentChargebackReverse:
+			if err := lockPurchase(ctx, tx, adj.TransactionID); err != nil {
+				return out, err
+			}
+			_, err := tx.Exec(ctx, `INSERT INTO payment_disputes (dispute_id,order_id,open,update_time)
+ VALUES ($1,$1,$2,$3) ON CONFLICT (dispute_id) DO UPDATE
+ SET open = payment_disputes.open AND EXCLUDED.open, update_time = EXCLUDED.update_time`, adj.TransactionID, adj.Action == "chargeback_warning", now)
+			if err != nil {
+				return out, fmt.Errorf("record Paddle dispute: %w", err)
+			}
+		}
+	}
+	switch adj.Action {
+	case paddle.AdjustmentRefund, paddle.AdjustmentChargeback, paddle.AdjustmentChargebackReverse:
+	default:
+		out.Result = webhookIgnored
+		return out, nil
+	}
+	if adj.Status != paddle.AdjustmentStatusApproved {
+		out.Result = webhookIgnored
+		return out, nil
+	}
+	reversal := adj.Action == paddle.AdjustmentChargebackReverse
+	cents, err := paddle.ParseCents(adj.Totals.Subtotal)
+	if err != nil {
 		out.Result = webhookInvalidPayload
 		return out, nil
 	}
-	amount, err := CentsToMicros(adj.AmountCents)
+	if reversal {
+		// Paddle does not document the sign of the totals of a reversal, so
+		// the magnitude is the amount. math.MinInt64 has no magnitude.
+		if cents == math.MinInt64 {
+			out.Result = webhookInvalidPayload
+			return out, nil
+		}
+		cents = max(cents, -cents)
+	} else if cents < 0 {
+		out.Result = webhookInvalidPayload
+		return out, nil
+	}
+	amount, err := CentsToMicros(cents)
 	if err != nil {
 		return out, err
 	}
-	if adj.OrderID == "" {
+	if adj.TransactionID == "" {
 		s.logger.WarnContext(ctx, "billing_refund_without_grant",
-			slog.String("provider_event_id", ev.ID), slog.String("provider_adjustment_id", adj.ID))
+			slog.String("paddle_event_id", ev.EventID), slog.String("paddle_adjustment_id", adj.ID))
 		out.Result = webhookUnmatched
 		return out, nil
 	}
-	if err := lockPurchase(ctx, tx, adj.OrderID); err != nil {
+	if err := lockPurchase(ctx, tx, adj.TransactionID); err != nil {
 		return out, err
 	}
-	pendingAdj := pendingAdjustment{ID: adj.ID, TransactionID: adj.OrderID, Action: adj.Action, Amount: amount, CreateTime: now}
+	pendingAdj := pendingAdjustment{ID: adj.ID, TransactionID: adj.TransactionID, Action: adj.Action, Amount: amount, CreateTime: now}
 	var grantID, accountID string
 	err = tx.QueryRow(ctx, `SELECT credit_grant_id::text, billing_account_id::text FROM credit_grants
-		WHERE paddle_transaction_id = $1`, adj.OrderID).Scan(&grantID, &accountID)
+		WHERE paddle_transaction_id = $1`, adj.TransactionID).Scan(&grantID, &accountID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		if err := s.storePendingAdjustment(ctx, tx, observations, ev.ID, pendingAdj); err != nil {
+		if err := s.storePendingAdjustment(ctx, tx, observations, ev.EventID, pendingAdj); err != nil {
 			return out, err
 		}
 		out.Result = webhookPending
@@ -158,7 +160,7 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 	if err != nil {
 		return out, err
 	}
-	if _, err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, adj.OrderID, now); err != nil {
+	if _, err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, adj.TransactionID, now); err != nil {
 		return out, err
 	}
 	// The drain applied the incoming adjustment when its pending row is gone.
@@ -181,7 +183,7 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 		case reversalDeferred:
 			// The grant has no chargeback to reverse yet; the chargeback
 			// that it reverses can still arrive.
-			if err := s.storePendingAdjustment(ctx, tx, observations, ev.ID, pendingAdj); err != nil {
+			if err := s.storePendingAdjustment(ctx, tx, observations, ev.EventID, pendingAdj); err != nil {
 				return out, err
 			}
 			out.Result = webhookPending
@@ -211,7 +213,7 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 func (s *Service) storePendingAdjustment(ctx context.Context, tx pgx.Tx, observations *TxObservations, eventID string, adj pendingAdjustment) error {
 	var tag pgconn.CommandTag
 	var err error
-	if adj.Action == polar.AdjustmentChargebackReverse {
+	if adj.Action == paddle.AdjustmentChargebackReverse {
 		// A reversal never waits in pending_credit_adjustments, which the
 		// release before the reversal support drains as debits. A legacy row
 		// of the same adjustment (stored by the release that predates
@@ -230,9 +232,9 @@ func (s *Service) storePendingAdjustment(ctx context.Context, tx pgx.Tx, observa
 		return err
 	}
 	attrs := []slog.Attr{
-		slog.String("provider_event_id", eventID),
-		slog.String("provider_transaction_id", adj.TransactionID),
-		slog.String("provider_adjustment_id", adj.ID),
+		slog.String("paddle_event_id", eventID),
+		slog.String("paddle_transaction_id", adj.TransactionID),
+		slog.String("paddle_adjustment_id", adj.ID),
 		slog.String("action", string(adj.Action)),
 		slog.Int64("amount_usd_micros", adj.Amount),
 		slog.Bool("stored", tag.RowsAffected() > 0),
@@ -289,17 +291,17 @@ func chargebackBalances(ctx context.Context, tx pgx.Tx, grantID string) (exposur
 
 // reversalReadySQL is a SQL condition that a pending reversal can apply: the
 // grant that grantExpr names has chargeback exposure and, for the reversal of
-// a dispute (its adjustment ID ends with polar.ReversalIDSuffix), the chargeback
+// a dispute (its adjustment ID ends with paddle.ReversalIDSuffix), the chargeback
 // of the same dispute has arrived. Without the second part, a reversal would
 // apply against the exposure of another chargeback of the purchase (see
 // applyReversal). A reversal with another ID shape, which an earlier release
 // stored, has no chargeback to name and needs only the grant exposure.
 func reversalReadySQL(grantExpr, adjustmentIDExpr string) string {
 	return `(` + chargebackExposureSQL(grantExpr) + ` > 0
-		AND (right(` + adjustmentIDExpr + `, ` + fmt.Sprint(len(polar.ReversalIDSuffix)) + `) <> '` + polar.ReversalIDSuffix + `'
-			OR left(` + adjustmentIDExpr + `, -` + fmt.Sprint(len(polar.ReversalIDSuffix)) + `) = ''
+		AND (right(` + adjustmentIDExpr + `, ` + fmt.Sprint(len(paddle.ReversalIDSuffix)) + `) <> '` + paddle.ReversalIDSuffix + `'
+			OR left(` + adjustmentIDExpr + `, -` + fmt.Sprint(len(paddle.ReversalIDSuffix)) + `) = ''
 			OR EXISTS (SELECT 1 FROM credit_refunds c
-				WHERE c.paddle_adjustment_id = left(` + adjustmentIDExpr + `, -` + fmt.Sprint(len(polar.ReversalIDSuffix)) + `)
+				WHERE c.paddle_adjustment_id = left(` + adjustmentIDExpr + `, -` + fmt.Sprint(len(paddle.ReversalIDSuffix)) + `)
 				AND c.credit_grant_id = ` + grantExpr + ` AND c.action IS DISTINCT FROM 'refund')))`
 }
 
@@ -307,7 +309,7 @@ func reversalReadySQL(grantExpr, adjustmentIDExpr string) string {
 // of reversalID asked for, and whether the grant has that chargeback. The
 // caller holds the purchase lock and the grant row lock.
 func ownChargebackRequest(ctx context.Context, tx pgx.Tx, grantID, reversalID string) (requested int64, found bool, err error) {
-	chargebackID, ok := polar.ChargebackIDOfReversal(reversalID)
+	chargebackID, ok := paddle.ChargebackIDOfReversal(reversalID)
 	if !ok {
 		return 0, false, nil
 	}
@@ -324,7 +326,7 @@ func ownChargebackRequest(ctx context.Context, tx pgx.Tx, grantID, reversalID st
 // grant of its purchase. A reversal consumes at most the chargeback exposure
 // of the grant: min(amount, chargebacks not reversed yet), and at most the
 // amount that its own chargeback asked for. The own chargeback is the one of
-// the same dispute (see polar.ChargebackIDOfReversal), so a reversal that
+// the same dispute (see paddle.ChargebackIDOfReversal), so a reversal that
 // arrives before its chargeback waits for it and never consumes the exposure of
 // another chargeback of the purchase. Of the consumed
 // amount it restores the credit that chargebacks removed and it cancels the
@@ -364,7 +366,7 @@ func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *Tx
 		return reversalDuplicate, err
 	} else if found {
 		limit = min(limit, requested)
-	} else if _, linked := polar.ChargebackIDOfReversal(adj.ID); linked && adj.Amount > 0 {
+	} else if _, linked := paddle.ChargebackIDOfReversal(adj.ID); linked && adj.Amount > 0 {
 		// The chargeback of the dispute has not arrived. The exposure of
 		// another chargeback is not its to consume: a reversal that did would
 		// discard the part of its amount beyond that exposure and leave the
@@ -396,8 +398,8 @@ func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *Tx
 	attrs := []slog.Attr{
 		slog.String("billing_account_id", acct.ID),
 		slog.String("credit_grant_id", grantID),
-		slog.String("provider_transaction_id", adj.TransactionID),
-		slog.String("provider_adjustment_id", adj.ID),
+		slog.String("paddle_transaction_id", adj.TransactionID),
+		slog.String("paddle_adjustment_id", adj.ID),
 		slog.Int64("amount_usd_micros", amount),
 		slog.Int64("consumed_usd_micros", consumed),
 		slog.Int64("balance_after_usd_micros", acct.Balance),
@@ -432,17 +434,17 @@ func (s *Service) reapplyAdjustmentShortfalls(ctx context.Context, tx pgx.Tx, ob
 		return err
 	}
 	available := original - refunded
-	removed, err := s.reapplyShortfalls(ctx, tx, observations, acct, grantID, transactionID, polar.AdjustmentChargeback, min(exposure-outstanding, available), fromPending, now)
+	removed, err := s.reapplyShortfalls(ctx, tx, observations, acct, grantID, transactionID, paddle.AdjustmentChargeback, min(exposure-outstanding, available), fromPending, now)
 	if err != nil || !canReapplyRefunds {
 		return err
 	}
-	_, err = s.reapplyShortfalls(ctx, tx, observations, acct, grantID, transactionID, polar.AdjustmentRefund, available-removed, fromPending, now)
+	_, err = s.reapplyShortfalls(ctx, tx, observations, acct, grantID, transactionID, paddle.AdjustmentRefund, available-removed, fromPending, now)
 	return err
 }
 
 // reapplyShortfalls removes credit for capped adjustments of one action,
 // oldest first. It returns how much credit it removed from the budget.
-func (s *Service) reapplyShortfalls(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, action polar.AdjustmentAction, budget int64, fromPending bool, now time.Time) (int64, error) {
+func (s *Service) reapplyShortfalls(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, action paddle.AdjustmentAction, budget int64, fromPending bool, now time.Time) (int64, error) {
 	if budget <= 0 {
 		return 0, nil
 	}
@@ -487,8 +489,8 @@ func (s *Service) reapplyShortfalls(ctx context.Context, tx pgx.Tx, observations
 		attrs := []slog.Attr{
 			slog.String("billing_account_id", acct.ID),
 			slog.String("credit_grant_id", grantID),
-			slog.String("provider_transaction_id", transactionID),
-			slog.String("provider_adjustment_id", sf.AdjustmentID),
+			slog.String("paddle_transaction_id", transactionID),
+			slog.String("paddle_adjustment_id", sf.AdjustmentID),
 			slog.String("action", string(action)),
 			slog.Int64("amount_usd_micros", take),
 			slog.Int64("requested_usd_micros", sf.Requested),
@@ -508,7 +510,7 @@ func (s *Service) reapplyShortfalls(ctx context.Context, tx pgx.Tx, observations
 type pendingAdjustment struct {
 	ID            string
 	TransactionID string
-	Action        polar.AdjustmentAction
+	Action        paddle.AdjustmentAction
 	Amount        int64
 	CreateTime    time.Time
 }
@@ -563,8 +565,8 @@ func (s *Service) applyAdjustment(ctx context.Context, tx pgx.Tx, observations *
 	attrs := []slog.Attr{
 		slog.String("billing_account_id", acct.ID),
 		slog.String("credit_grant_id", grantID),
-		slog.String("provider_transaction_id", adj.TransactionID),
-		slog.String("provider_adjustment_id", adj.ID),
+		slog.String("paddle_transaction_id", adj.TransactionID),
+		slog.String("paddle_adjustment_id", adj.ID),
 		slog.String("action", string(adj.Action)),
 		slog.Int64("amount_usd_micros", amount),
 		slog.Int64("requested_usd_micros", adj.Amount),
@@ -592,7 +594,7 @@ func (s *Service) applyPendingAdjustments(ctx context.Context, tx pgx.Tx, observ
 		return 0, err
 	}
 	for _, adj := range pending {
-		if adj.Action == polar.AdjustmentChargebackReverse {
+		if adj.Action == paddle.AdjustmentChargebackReverse {
 			outcome, err := s.applyReversal(ctx, tx, observations, acct, grantID, adj, true, now)
 			if err != nil {
 				return 0, err
@@ -606,7 +608,7 @@ func (s *Service) applyPendingAdjustments(ctx context.Context, tx pgx.Tx, observ
 		// A reversal can have a row in both tables (a redelivery during the
 		// overlap with the release that stores reversals in the legacy
 		// table), so delete the adjustment ID from the tables of its kind.
-		if adj.Action == polar.AdjustmentChargebackReverse {
+		if adj.Action == paddle.AdjustmentChargebackReverse {
 			if _, err := tx.Exec(ctx, `DELETE FROM pending_credit_reversals WHERE paddle_adjustment_id = $1`, adj.ID); err != nil {
 				return 0, err
 			}
@@ -829,7 +831,7 @@ func (s *Service) reconcilePurchase(ctx context.Context, transactionID string) e
 		attrs := []slog.Attr{
 			slog.String("billing_account_id", acct.ID),
 			slog.String("credit_grant_id", grantID),
-			slog.String("provider_transaction_id", transactionID),
+			slog.String("paddle_transaction_id", transactionID),
 			slog.Int("pending_rows", cleared),
 			slog.Int64("balance_after_usd_micros", acct.Balance),
 		}

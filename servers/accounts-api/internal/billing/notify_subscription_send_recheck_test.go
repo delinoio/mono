@@ -12,8 +12,6 @@ import (
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 // waitForMembersRead blocks until a statement waits for the lock of
@@ -73,9 +71,8 @@ func TestSubscriptionFailureNoticeRechecksDuringEligibilityRead(t *testing.T) {
 			f := newFixtureOn(t, dbtest.NewWithMinPoolConns(t, 3))
 			accountID := f.account()
 			oldSub := f.activate(accountID)
-			since := f.clock.Now()
-			f.wantResult(f.webhookResult("subscription.past_due", failedRenewal(oldSub, since)), webhookApplied)
-			id := f.renewalNoticeID(oldSub, since)
+			const txnID = "txn_recovers_during_eligibility"
+			id := f.queueRenewalFailure(oldSub, txnID)
 			admin, owner := f.resendRecipients(accountID)
 
 			waitCtx, stopWaiting := context.WithTimeout(t.Context(), 30*time.Second)
@@ -126,10 +123,7 @@ func TestSubscriptionFailureNoticeRechecksDuringEligibilityRead(t *testing.T) {
 			}
 			switch change {
 			case "payment completed":
-				f.wantResult(f.webhookResult(polar.EventOrderPaid, polartest.Order(polartest.OrderData{
-					ID: "txn_recovers_during_eligibility", SubscriptionID: oldSub, BillingReason: polar.BillingReasonSubscriptionCycle,
-					ProductID: subscriptionProductID, SubtotalCents: 1000,
-				})), webhookApplied)
+				f.completeRenewal(accountID, oldSub, txnID)
 			case "subscription replaced":
 				f.completeReplacementCheckout(f.startReplacementCheckout(accountID, oldSub))
 			}

@@ -11,23 +11,23 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
 )
 
 // AccountClosure contains the subscription ID and credit forfeiture from CloseAccount.
 type AccountClosure struct {
-	ProviderSubscriptionID string
-	ForfeitedUSDMicros     int64
+	PaddleSubscriptionID string
+	ForfeitedUSDMicros   int64
 }
 
 // CloseAccount runs the billing part of DeleteBillingAccount in tx, which
 // holds the billing account lock. It returns failed_precondition if a
-// top-up awaits payment confirmation. It cancels the Polar subscription
-// at once (or closes the unpaid first checkout), expires due
+// top-up awaits payment confirmation. It cancels the Paddle subscription
+// at once (or cancels the unpaid first checkout transaction), expires due
 // credit, forfeits the remaining usable credit with EXPIRY entries, fails queued automatic top-ups
 // and turns automatic top-up off. A failed or unconfirmed cancellation
 // leaves the billing account unchanged and returns unavailable (or
-// failed_precondition when Polar rejects the cancellation). The caller
+// failed_precondition when Paddle rejects the cancellation). The caller
 // can use the returned details after tx commits.
 func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string) (AccountClosure, error) {
 	now := s.timestamp()
@@ -36,7 +36,7 @@ func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, observations *TxO
 		return AccountClosure{}, err
 	}
 	// A charge runs outside the account lock. Keep the account open while
-	// the call is in flight or Polar may still confirm the payment.
+	// the call is in flight or Paddle may still confirm the payment.
 	// After timeout, require recorded acceptance to keep deletion blocked.
 	var unsettled bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM top_ups
@@ -53,30 +53,17 @@ func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, observations *TxO
 	if err != nil {
 		return AccountClosure{}, err
 	}
-	pendingCheckout := sub.Status == SubscriptionPending && sub.ProviderSubscriptionID == "" && sub.CheckoutID != ""
-	if pendingCheckout {
-		if err := s.checkoutClosable(ctx, accountID, sub.CheckoutID); err != nil {
+	if sub.Status == SubscriptionPending && sub.PaddleSubscriptionID == "" && sub.CheckoutTransactionID != "" {
+		if err := s.closePendingCheckout(ctx, accountID, sub.CheckoutTransactionID); err != nil {
 			return AccountClosure{}, err
 		}
 	}
-	if sub.ProviderSubscriptionID != "" && sub.Status != SubscriptionCanceled {
+	if sub.PaddleSubscriptionID != "" && sub.Status != SubscriptionCanceled {
 		if err := s.cancelSubscriptionNow(ctx, tx, observations, acct, sub, now); err != nil {
 			return AccountClosure{}, err
 		}
 	}
-	// A top-up that waits for the authentication of the customer has an order
-	// that the customer can still pay.
-	var payableOrder bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM top_ups WHERE billing_account_id = $1
-		AND status = 'failed' AND failure_reason = $2)`, accountID, string(FailureActionRequired)).Scan(&payableOrder); err != nil {
-		return AccountClosure{}, fmt.Errorf("check payable top-up orders: %w", err)
-	}
-	if pendingCheckout || payableOrder {
-		if err := s.deleteCustomer(ctx, accountID); err != nil {
-			return AccountClosure{}, err
-		}
-	}
-	// The Polar calls above can take long. Sample the clock again, so that a
+	// The Paddle calls above can take long. Sample the clock again, so that a
 	// grant that became due while the cancellation was in flight expires with
 	// its own EXPIRY entry and billing_credit_expired log below, and is not
 	// counted as forfeited. The cutoff never moves back before the first
@@ -123,26 +110,26 @@ func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, observations *TxO
 		return AccountClosure{}, err
 	}
 	return AccountClosure{
-		ProviderSubscriptionID: sub.ProviderSubscriptionID,
-		ForfeitedUSDMicros:     forfeited,
+		PaddleSubscriptionID: sub.PaddleSubscriptionID,
+		ForfeitedUSDMicros:   forfeited,
 	}, nil
 }
 
-// cancelSubscriptionNow cancels the Polar subscription of sub at once and
-// returns only when the cancellation is confirmed, or when Polar does not know
+// cancelSubscriptionNow cancels the Paddle subscription of sub at once and
+// returns only when the cancellation is confirmed, or when Paddle does not know
 // the subscription any more, which counts as canceled. tx holds the billing
 // account lock.
 //
 // The cancellation cannot be rolled back, but the transaction around it can:
-// a later local write of the deletion may fail after Polar confirmed. The
+// a later local write of the deletion may fail after Paddle confirmed. The
 // local row then still shows the subscription as active, so the retry sends
-// the cancellation again. Polar answers that with a rejection, so a
+// the cancellation again. Paddle can answer that with a rejection, so a
 // rejection is checked against the subscription itself (`GET
-// /subscriptions/{id}`): a subscription that Polar already shows as canceled
+// /subscriptions/{id}`): a subscription that Paddle already shows as canceled
 // is the confirmation of the earlier attempt, and the retry completes the
 // local deletion once, without a second cancellation and without a second
 // forfeiture (the credit is forfeited in the same transaction that finally
-// commits). Polar itself is the durable record of the earlier attempt; no
+// commits). Paddle itself is the durable record of the earlier attempt; no
 // local marker is needed.
 //
 // A successful cancellation response must carry the stored subscription ID
@@ -150,57 +137,57 @@ func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, observations *TxO
 // a known status. An inconclusive response returns unavailable before local
 // changes. A lookup that confirms a non-canceled status preserves the rejection.
 func (s *Service) cancelSubscriptionNow(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, sub Subscription, now time.Time) error {
-	entity, err := s.polar.RevokeSubscription(ctx, sub.ProviderSubscriptionID)
-	switch outcome := polar.Classify(err); outcome {
-	case polar.OutcomeOK:
+	entity, err := s.paddle.CancelSubscription(ctx, sub.PaddleSubscriptionID, paddle.EffectiveImmediately)
+	switch outcome := paddle.Classify(err); outcome {
+	case paddle.OutcomeOK:
 		return s.confirmSubscriptionCanceled(ctx, tx, observations, acct, sub, entity, now, "cancel_subscription_immediately")
-	case polar.OutcomeNotFound:
-		// Only a 404 that carries the error name of Polar confirms that
-		// Polar no longer knows the subscription. An empty, plain-text,
+	case paddle.OutcomeNotFound:
+		// Only a 404 that carries Paddle's not_found error code confirms that
+		// Paddle no longer knows the subscription. An empty, plain-text,
 		// unreadable or differently coded 404 can come from a proxy or a wrong
 		// route, so it is inconclusive: the deletion fails with unavailable and
 		// the owner can retry.
-		if code := polar.ErrorCode(err); code != polar.CodeNotFound {
-			s.logger.WarnContext(ctx, "billing_provider_call_failed",
+		if code := paddle.ErrorCode(err); code != paddle.CodeNotFound {
+			s.logger.WarnContext(ctx, "billing_paddle_call_failed",
 				slog.String("operation", "cancel_subscription_immediately"),
 				slog.String("billing_account_id", acct.ID),
-				slog.String("provider_subscription_id", sub.ProviderSubscriptionID),
-				slog.String("provider_error_code", code))
+				slog.String("paddle_subscription_id", sub.PaddleSubscriptionID),
+				slog.String("paddle_error_code", code))
 			return unavailable("the payment provider is unavailable; try again later")
 		}
-		s.logger.WarnContext(ctx, "billing_subscription_missing_at_provider",
+		s.logger.WarnContext(ctx, "billing_subscription_missing_at_paddle",
 			slog.String("billing_account_id", acct.ID),
-			slog.String("provider_subscription_id", sub.ProviderSubscriptionID))
+			slog.String("paddle_subscription_id", sub.PaddleSubscriptionID))
 		return nil
 	default:
 		// A 2xx answer without a usable subscription (null or absent data, an
 		// empty or undecodable body) is an unconfirmed cancellation, as is a
-		// decoded answer that does not confirm it. Polar may have applied the
+		// decoded answer that does not confirm it. Paddle may have applied the
 		// request, so the deletion fails with unavailable before any local
 		// write. The log carries neither the error text nor the answer body.
-		if outcome == polar.OutcomeUnknown && errors.Is(err, polar.ErrInvalidResponse) {
-			s.logger.WarnContext(ctx, "billing_provider_cancel_unconfirmed",
+		if outcome == paddle.OutcomeUnknown && errors.Is(err, paddle.ErrInvalidResponse) {
+			s.logger.WarnContext(ctx, "billing_paddle_cancel_unconfirmed",
 				slog.String("operation", "cancel_subscription_immediately"),
 				slog.String("billing_account_id", acct.ID),
-				slog.String("provider_subscription_id", sub.ProviderSubscriptionID))
+				slog.String("paddle_subscription_id", sub.PaddleSubscriptionID))
 			return unavailable("the payment provider is unavailable; try again later")
 		}
-		if outcome == polar.OutcomeRejected {
-			current, getErr := s.polar.GetSubscription(ctx, sub.ProviderSubscriptionID)
+		if outcome == paddle.OutcomeRejected {
+			current, getErr := s.paddle.GetSubscription(ctx, sub.PaddleSubscriptionID)
 			if getErr != nil {
-				s.logger.WarnContext(ctx, "billing_provider_call_failed",
+				s.logger.WarnContext(ctx, "billing_paddle_call_failed",
 					slog.String("operation", "get_subscription"),
 					slog.String("billing_account_id", acct.ID),
-					slog.String("provider_subscription_id", sub.ProviderSubscriptionID),
-					slog.String("provider_error_code", polar.ErrorCode(getErr)))
+					slog.String("paddle_subscription_id", sub.PaddleSubscriptionID),
+					slog.String("paddle_error_code", paddle.ErrorCode(getErr)))
 				return unavailable("the payment provider is unavailable; try again later")
 			}
-			status, known := mapPolarStatus(current.Status)
-			if current.ID != sub.ProviderSubscriptionID || !known {
-				s.logger.WarnContext(ctx, "billing_provider_cancel_unconfirmed",
+			status, known := mapPaddleStatus(current.Status)
+			if current.ID != sub.PaddleSubscriptionID || !known {
+				s.logger.WarnContext(ctx, "billing_paddle_cancel_unconfirmed",
 					slog.String("operation", "get_subscription"),
 					slog.String("billing_account_id", acct.ID),
-					slog.String("provider_subscription_id", sub.ProviderSubscriptionID))
+					slog.String("paddle_subscription_id", sub.PaddleSubscriptionID))
 				return unavailable("the payment provider is unavailable; try again later")
 			}
 			if status == SubscriptionCanceled {
@@ -210,93 +197,123 @@ func (s *Service) cancelSubscriptionNow(ctx context.Context, tx pgx.Tx, observat
 				observations.pending = append(observations.pending, func() {
 					s.logger.InfoContext(ctx, "billing_subscription_cancellation_reconciled",
 						slog.String("billing_account_id", acct.ID),
-						slog.String("provider_subscription_id", sub.ProviderSubscriptionID),
-						slog.String("provider_error_code", polar.ErrorCode(err)))
+						slog.String("paddle_subscription_id", sub.PaddleSubscriptionID),
+						slog.String("paddle_error_code", paddle.ErrorCode(err)))
 				})
 				return nil
 			}
 		}
-		s.logger.WarnContext(ctx, "billing_provider_call_failed",
+		s.logger.WarnContext(ctx, "billing_paddle_call_failed",
 			slog.String("operation", "cancel_subscription_immediately"),
 			slog.String("billing_account_id", acct.ID),
-			slog.String("provider_subscription_id", sub.ProviderSubscriptionID),
-			slog.String("provider_error_code", polar.ErrorCode(err)),
+			slog.String("paddle_subscription_id", sub.PaddleSubscriptionID),
+			slog.String("paddle_error_code", paddle.ErrorCode(err)),
 			slog.Any("error", err))
-		return providerError(err, "cancellation")
+		return paddleError(err, "cancellation")
 	}
 }
 
 // confirmSubscriptionCanceled checks that entity confirms the cancellation of
 // sub and stores it. An unconfirmed answer fails with unavailable.
-func (s *Service) confirmSubscriptionCanceled(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, sub Subscription, entity polar.Subscription, now time.Time, operation string) error {
-	if status, ok := mapPolarStatus(entity.Status); entity.ID != sub.ProviderSubscriptionID || !ok || status != SubscriptionCanceled {
-		s.logger.WarnContext(ctx, "billing_provider_cancel_unconfirmed",
+func (s *Service) confirmSubscriptionCanceled(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, sub Subscription, entity paddle.Subscription, now time.Time, operation string) error {
+	if status, ok := mapPaddleStatus(entity.Status); entity.ID != sub.PaddleSubscriptionID || !ok || status != SubscriptionCanceled {
+		s.logger.WarnContext(ctx, "billing_paddle_cancel_unconfirmed",
 			slog.String("operation", operation),
 			slog.String("billing_account_id", acct.ID),
-			slog.String("provider_subscription_id", sub.ProviderSubscriptionID))
+			slog.String("paddle_subscription_id", sub.PaddleSubscriptionID))
 		return unavailable("the payment provider is unavailable; try again later")
 	}
-	_, err := s.applySubscription(ctx, tx, observations, acct, entity, now)
+	_, err := s.applyPaddleSubscription(ctx, tx, observations, acct, entity, now)
 	return err
 }
 
-// checkoutClosable reports whether the open checkout of a first subscription
-// can be closed. A checkout whose payment Polar confirms at this moment must
-// not be closed: the payer would lose the payment. The webhook then activates
-// the subscription, and a retry of the deletion cancels it.
-func (s *Service) checkoutClosable(ctx context.Context, accountID, checkoutID string) error {
-	current, err := s.polar.GetCheckout(ctx, checkoutID)
-	switch {
-	case polar.IsNotFound(err):
-		return nil
-	case err != nil:
-		s.logger.WarnContext(ctx, "billing_provider_call_failed",
-			slog.String("operation", "get_checkout"),
+// closePendingCheckout makes the open checkout transaction of a first
+// subscription unable to collect payment. A pending checkout has no Paddle
+// subscription, so the subscription cancellation never reaches it, and a
+// payment after the deletion would charge the payer for a subscription that
+// accounts-api ignores (see billing_subscription_of_deleted_account).
+//
+// Paddle cancels a transaction that is not completed. A transaction that
+// Paddle no longer knows counts as closed, like a missing subscription. A
+// rejection prompts a lookup. A 404 with Paddle's not_found code or a matching
+// canceled transaction confirms closure. An ambiguous 404 returns unavailable.
+// A matching transaction with a known non-canceled status preserves the
+// rejection. If the payment completed meanwhile, a retry cancels the
+// subscription once the webhook arrives. Other lookup errors and inconclusive
+// responses return unavailable. The caller changes local rows only after
+// closure succeeds.
+func (s *Service) closePendingCheckout(ctx context.Context, accountID, transactionID string) error {
+	entity, err := s.paddle.CancelTransaction(ctx, transactionID)
+	outcome := paddle.Classify(err)
+	if code := paddle.ErrorCode(err); outcome == paddle.OutcomeNotFound && code != paddle.CodeNotFound {
+		s.logger.WarnContext(ctx, "billing_paddle_call_failed",
+			slog.String("operation", "cancel_checkout_transaction"),
 			slog.String("billing_account_id", accountID),
-			slog.String("checkout_id", checkoutID),
-			slog.String("provider_error_code", polar.ErrorCode(err)),
-			slog.Any("error", err))
+			slog.String("paddle_transaction_id", transactionID),
+			slog.String("paddle_error_code", code))
 		return unavailable("the payment provider is unavailable; try again later")
 	}
-	if current.ID == checkoutID {
-		switch current.Status {
-		case polar.CheckoutStatusOpen, polar.CheckoutStatusExpired, polar.CheckoutStatusFailed:
+	if outcome == paddle.OutcomeRejected {
+		current, getErr := s.paddle.GetTransaction(ctx, transactionID)
+		switch {
+		case paddle.Classify(getErr) == paddle.OutcomeNotFound && paddle.ErrorCode(getErr) == paddle.CodeNotFound:
+			outcome = paddle.OutcomeNotFound
+		case getErr != nil:
+			s.logger.WarnContext(ctx, "billing_paddle_call_failed",
+				slog.String("operation", "get_checkout_transaction"),
+				slog.String("billing_account_id", accountID),
+				slog.String("paddle_transaction_id", transactionID),
+				slog.String("paddle_error_code", paddle.ErrorCode(getErr)))
+			return unavailable("the payment provider is unavailable; try again later")
+		case current.ID != transactionID || !isKnownCheckoutStatus(current.Status):
+			s.logger.WarnContext(ctx, "billing_paddle_cancel_unconfirmed",
+				slog.String("operation", "get_checkout_transaction"),
+				slog.String("billing_account_id", accountID),
+				slog.String("paddle_transaction_id", transactionID))
+			return unavailable("the payment provider is unavailable; try again later")
+		case current.Status == paddle.TransactionStatusCanceled:
+			s.logger.InfoContext(ctx, "billing_checkout_transaction_already_canceled",
+				slog.String("billing_account_id", accountID),
+				slog.String("paddle_transaction_id", transactionID))
 			return nil
-		case polar.CheckoutStatusConfirmed, polar.CheckoutStatusSucceeded:
-			return failedPrecondition("the checkout payment is being confirmed; try again later")
 		}
 	}
-	s.logger.WarnContext(ctx, "billing_checkout_unconfirmed",
-		slog.String("billing_account_id", accountID),
-		slog.String("checkout_id", checkoutID))
-	return unavailable("the payment provider is unavailable; try again later")
+	switch outcome {
+	case paddle.OutcomeOK:
+		if entity.ID != transactionID || entity.Status != paddle.TransactionStatusCanceled {
+			s.logger.WarnContext(ctx, "billing_paddle_cancel_unconfirmed",
+				slog.String("operation", "cancel_checkout_transaction"),
+				slog.String("billing_account_id", accountID),
+				slog.String("paddle_transaction_id", transactionID))
+			return unavailable("the payment provider is unavailable; try again later")
+		}
+		s.logger.InfoContext(ctx, "billing_checkout_transaction_canceled",
+			slog.String("billing_account_id", accountID),
+			slog.String("paddle_transaction_id", transactionID))
+		return nil
+	case paddle.OutcomeNotFound:
+		s.logger.WarnContext(ctx, "billing_checkout_transaction_missing_at_paddle",
+			slog.String("billing_account_id", accountID),
+			slog.String("paddle_transaction_id", transactionID))
+		return nil
+	default:
+		s.logger.WarnContext(ctx, "billing_paddle_call_failed",
+			slog.String("operation", "cancel_checkout_transaction"),
+			slog.String("billing_account_id", accountID),
+			slog.String("paddle_transaction_id", transactionID),
+			slog.String("paddle_error_code", paddle.ErrorCode(err)),
+			slog.Any("error", err))
+		return paddleError(err, "cancellation")
+	}
 }
 
-// deleteCustomer deletes the Polar customer of a billing account, so that
-// nobody can pay its open checkout or its unpaid top-up orders after the
-// deletion of the account. Polar has no call that closes a checkout. A
-// customer that Polar does not know counts as deleted. The caller changes
-// local rows only after the deletion is confirmed.
-func (s *Service) deleteCustomer(ctx context.Context, accountID string) error {
-	err := s.polar.DeleteCustomer(ctx, accountID)
-	switch {
-	case err == nil:
-		s.logger.InfoContext(ctx, "billing_provider_customer_deleted",
-			slog.String("billing_account_id", accountID))
-		return nil
-	case polar.IsNotFound(err):
-		s.logger.WarnContext(ctx, "billing_provider_customer_missing",
-			slog.String("billing_account_id", accountID))
-		return nil
+func isKnownCheckoutStatus(status string) bool {
+	switch status {
+	case paddle.TransactionStatusDraft, paddle.TransactionStatusReady, paddle.TransactionStatusBilled,
+		paddle.TransactionStatusPaid, paddle.TransactionStatusCompleted, paddle.TransactionStatusCanceled,
+		paddle.TransactionStatusPastDue:
+		return true
+	default:
+		return false
 	}
-	s.logger.WarnContext(ctx, "billing_provider_call_failed",
-		slog.String("operation", "delete_customer"),
-		slog.String("billing_account_id", accountID),
-		slog.String("provider_error_code", polar.ErrorCode(err)),
-		slog.Any("error", err))
-	if polar.Classify(err) == polar.OutcomeNotFound {
-		// A 404 without the error name of Polar confirms nothing.
-		return unavailable("the payment provider is unavailable; try again later")
-	}
-	return providerError(err, "deletion")
 }
