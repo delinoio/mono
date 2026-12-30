@@ -149,11 +149,11 @@ describe("create sandbox recovery after dismissal", () => {
     await end(api.replies[0], lost());
 
     const dialog = await openForm();
-    // The new draft stays untouched until the user asks for the request.
+    // The retained draft is separate from the earlier request's locked values.
     expect(dialog.getByText(EARLIER)).toBeTruthy();
     expect(dialog.queryByRole("alert")).toBeNull();
     const labels = dialog.getByLabelText<HTMLTextAreaElement>("Labels");
-    expect(labels.value).toBe("");
+    expect(labels.value).toBe("team=recover");
     expect(labels.disabled).toBe(false);
 
     await click(dialog, "Review earlier request");

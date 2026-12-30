@@ -549,8 +549,7 @@ export function CreateSandboxDialog({
     sending.current = false;
     setShownKey(undefined);
     setValidation(undefined);
-    setLabelText("");
-    // The dialog showed these, so the next opening need not repeat them.
+    // Keep the form values together so a later opening restores the full draft.
     for (const item of store.list(organizationId)) {
       if (hasLapsed(item) && !item.replaying) {
         store.remove(organizationId, item.key);
