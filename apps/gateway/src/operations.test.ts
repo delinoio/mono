@@ -130,6 +130,20 @@ test("cost estimates preserve the exact input text", () => {
     text,
   );
 });
+test("other textarea inputs keep their existing whitespace normalization", () => {
+  assert.equal(
+    form("backup.restore", { Password: "p", Archive: "  YQ==\n" }).Archive,
+    "YQ==",
+  );
+  assert.equal(
+    form("config.preview", { YAML: "  key: value\n" }).YAML,
+    "key: value",
+  );
+  assert.equal(
+    form("config.import", { YAML: "  key: value\n" }).YAML,
+    "key: value",
+  );
+});
 test("omitted grants inherit, invalid limits and ambiguous credentials fail locally", () => {
   assert.deepEqual(
     form("key.issue", { Name: "ci", "Providers?": "a, b", "MicroUSD?": "300" }),

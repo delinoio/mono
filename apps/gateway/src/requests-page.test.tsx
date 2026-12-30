@@ -22,6 +22,7 @@ afterEach(() => {
 function openRequests(
   route: string,
   shadowReplies: (Response | Promise<Response>)[] = [],
+  submittedInputs?: { action: string; input: Values }[],
 ) {
   const shadowInputs: Values[] = [];
   const results: Values = {
@@ -39,6 +40,8 @@ function openRequests(
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action, inputJson } = JSON.parse(String(options?.body));
+    if (action === "playground" || action === "estimate")
+      submittedInputs?.push({ action, input: JSON.parse(inputJson) });
     if (action === "shadow.compare") {
       shadowInputs.push(JSON.parse(inputJson));
       return shadowReplies.shift()!;
@@ -304,4 +307,47 @@ test("Estimate cost copies the Playground alias and prompt, not its token", asyn
     "Explain this example",
   );
   expect(estimate.queryByDisplayValue("secret-token")).toBeNull();
+});
+
+test("Playground and cost estimates submit the same exact prompt text", async () => {
+  const submitted: { action: string; input: Values }[] = [];
+  openRequests("#!/requests/playground", [], submitted);
+  await screen.findByRole("tab", { name: "Playground", selected: true });
+  const prompt = "  Explain this example\n  with exact spacing\n\n";
+  fireEvent.change(screen.getByLabelText("Virtual API key"), {
+    target: { value: "secret-token" },
+  });
+  fireEvent.change(screen.getByLabelText("Model aliases, comma-separated"), {
+    target: { value: "coding-primary" },
+  });
+  fireEvent.change(screen.getByLabelText("Input"), {
+    target: { value: prompt },
+  });
+  fireEvent.click(screen.getByLabelText("I authorize these calls and charges"));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Compare models" }));
+  });
+  expect(submitted.at(-1)).toEqual({
+    action: "playground",
+    input: {
+      Token: "secret-token",
+      Models: ["coding-primary"],
+      Text: prompt,
+      Confirm: true,
+    },
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Estimate cost" }));
+  const estimate = within(screen.getByRole("dialog"));
+  fireEvent.change(estimate.getByLabelText("Virtual key ID"), {
+    target: { value: "key-id" },
+  });
+  await act(async () => {
+    fireEvent.click(estimate.getByRole("button", { name: "Estimate cost" }));
+  });
+  expect(submitted.at(-1)).toEqual({
+    action: "estimate",
+    input: { Key: "key-id", Model: "coding-primary", Text: prompt },
+  });
+  expect(submitted[0].input.Text).toBe(submitted[1].input.Text);
 });
