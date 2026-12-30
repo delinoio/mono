@@ -31,7 +31,7 @@ import {
   useQuery as useReactQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { createContext, type ReactNode, useContext } from "react";
+import { createContext, type ReactNode, useContext, useEffect } from "react";
 import { useAuth } from "../auth.tsx";
 import { ACCOUNTS_URL, OWNSAND_CONSOLE_URL, suiteAppUrls } from "../config.ts";
 import { enumLabel, labels } from "../format.ts";
@@ -363,11 +363,15 @@ export function OrgShell({
   organizationId: string;
   children: ReactNode;
 }) {
-  const { route, mount } = useRouter();
+  const { route, mount, visitId } = useRouter();
   const auth = useAuth();
   const { t } = useI18n();
   const transport = useTransport();
   const queryClient = useQueryClient();
+  useEffect(() => {
+    if (visitId === 0) return;
+    document.querySelector<HTMLElement>("main h1[tabindex='-1']")?.focus();
+  }, [visitId]);
   const method = OrganizationService.method.getOrganization;
   const input = { organizationId: organizationId.toLowerCase() };
   const queryOptions = createQueryOptions(method, input, { transport });

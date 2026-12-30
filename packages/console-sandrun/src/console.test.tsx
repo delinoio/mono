@@ -6959,6 +6959,33 @@ function queueFailingAfterSnapshot(afterReconnect: boolean) {
   });
 }
 
+describe("organization navigation focus", () => {
+  test("moves focus to the destination heading after navigation and browser Back", async () => {
+    const requestsPath = `/orgs/${MOCK_IDS.acme}/requests`;
+    renderConsole(requestsPath);
+
+    await screen.findByRole("heading", { level: 1, name: "Requests" });
+    await click(screen.getByRole("link", { name: "Runners" }));
+
+    const runnersHeading = await screen.findByRole("heading", {
+      level: 1,
+      name: "Runners",
+    });
+    expect(document.activeElement).toBe(runnersHeading);
+
+    await act(async () => {
+      window.history.replaceState(null, "", requestsPath);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+    const requestsHeading = await screen.findByRole("heading", {
+      level: 1,
+      name: "Requests",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(requestsHeading));
+  });
+});
+
 describe("overview", () => {
   test.each([
     [MOCK_IDS.globex, "link an OwnSand organization", false],
