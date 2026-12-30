@@ -702,6 +702,8 @@
   "usage.allSettled": "Tudo liquidado",
   "usage.noUsageRecordedYet": "Nenhum uso registrado ainda",
   "usage.usageBreakdownsAppearHereOnce": "Os detalhamentos de uso aparecem aqui quando as requisições do espaço de trabalho são processadas.",
+  "usage.noMatchingUsageRecords": "Nenhum registro de uso corresponde aos filtros aplicados",
+  "usage.changeOrClearFilters": "Altere ou limpe os filtros para ver outros registros de uso.",
   "usage.groups.one": "{count} grupo",
   "usage.groups.other": "{count} grupos",
   "usage.usageBreakdownTable": "Tabela de detalhamento de uso",

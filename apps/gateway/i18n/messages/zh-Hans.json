@@ -702,6 +702,8 @@
   "usage.allSettled": "全部已结算",
   "usage.noUsageRecordedYet": "暂无用量记录",
   "usage.usageBreakdownsAppearHereOnce": "处理工作区请求后，用量明细将显示在此处。",
+  "usage.noMatchingUsageRecords": "没有符合已应用筛选条件的用量记录",
+  "usage.changeOrClearFilters": "请更改或清除筛选条件，以查看其他用量记录。",
   "usage.groups.one": "{count} 个分组",
   "usage.groups.other": "{count} 个分组",
   "usage.usageBreakdownTable": "用量明细表",
