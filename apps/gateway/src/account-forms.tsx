@@ -27,6 +27,8 @@ interface FormProps {
   onSubmitParams: (params: Values) => void;
 }
 
+const maxPoolMembers = 64;
+
 function names(json: string | undefined): string[] {
   return json ? JSON.parse(json) : [];
 }
@@ -325,6 +327,7 @@ export function PoolForm({
         .map((Key) => ({ Key, Tier: "0", selected: false })),
     ];
   });
+  const selectedCount = choices.filter((choice) => choice.selected).length;
 
   function change(index: number, patch: Partial<(typeof choices)[number]>) {
     setChoices((current) =>
@@ -334,6 +337,8 @@ export function PoolForm({
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (choices.filter((choice) => choice.selected).length > maxPoolMembers)
+      return;
     const Members: PoolMember[] = choices
       .filter((choice) => choice.selected)
       .map(({ Key, Tier }) => ({ Key, Tier: Number(Tier) }));
@@ -361,6 +366,11 @@ export function PoolForm({
       <fieldset className="route-builder-card">
         <legend className="caption">{t("common.accounts")}</legend>
         <p className="caption">{t("accounts.anAccountOfAHigher")}</p>
+        {selectedCount >= maxPoolMembers && (
+          <p className="caption">
+            {t("accounts.poolMemberLimit", { count: maxPoolMembers })}
+          </p>
+        )}
         {choices.length === 0 && (
           <p className="caption">{t("accounts.youHaveNoAccountsTo")}</p>
         )}
@@ -371,6 +381,7 @@ export function PoolForm({
               <input
                 type="checkbox"
                 checked={selected}
+                disabled={!selected && selectedCount >= maxPoolMembers}
                 onChange={(event) =>
                   change(index, { selected: event.target.checked })
                 }
@@ -415,7 +426,10 @@ export function PoolForm({
         >
           {t("common.cancel")}
         </button>
-        <button className="primary" disabled={pending}>
+        <button
+          className="primary"
+          disabled={pending || selectedCount > maxPoolMembers}
+        >
           {t("accounts.savePool")}
         </button>
       </div>

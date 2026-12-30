@@ -312,6 +312,7 @@
   "routing.quotaRequests": "{requests} req",
   "routing.quotaTokens": "{tokens} tok",
   "accounts.strategyResetSoonest": "リセットが近い順",
+  "accounts.poolMemberLimit": "プールに追加できるアカウントは最大{count}件です。",
   "accounts.strategyBalanced": "均等",
   "accounts.strategyOrdered": "一覧の順",
   "accounts.windowFiveHour": "5時間",

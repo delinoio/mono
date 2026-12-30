@@ -312,6 +312,7 @@
   "routing.quotaRequests": "{requests} req",
   "routing.quotaTokens": "{tokens} tok",
   "accounts.strategyResetSoonest": "Redefinição mais próxima primeiro",
+  "accounts.poolMemberLimit": "Um grupo pode ter no máximo {count} contas.",
   "accounts.strategyBalanced": "Balanceada",
   "accounts.strategyOrdered": "Ordem da lista",
   "accounts.windowFiveHour": "5 horas",

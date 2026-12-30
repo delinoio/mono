@@ -312,6 +312,7 @@
   "routing.quotaRequests": "요청 {requests}",
   "routing.quotaTokens": "토큰 {tokens}",
   "accounts.strategyResetSoonest": "초기화 빠른 순",
+  "accounts.poolMemberLimit": "풀에는 계정을 최대 {count}개까지 추가할 수 있습니다.",
   "accounts.strategyBalanced": "균등 분배",
   "accounts.strategyOrdered": "나열 순서",
   "accounts.windowFiveHour": "5시간",

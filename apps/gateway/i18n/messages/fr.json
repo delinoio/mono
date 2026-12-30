@@ -312,6 +312,7 @@
   "routing.quotaRequests": "{requests} req",
   "routing.quotaTokens": "{tokens} jetons",
   "accounts.strategyResetSoonest": "Réinitialisation la plus proche d’abord",
+  "accounts.poolMemberLimit": "Un pool peut contenir au maximum {count} comptes.",
   "accounts.strategyBalanced": "Équilibrée",
   "accounts.strategyOrdered": "Ordre de la liste",
   "accounts.windowFiveHour": "5 heures",
