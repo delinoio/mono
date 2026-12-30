@@ -43,7 +43,9 @@ function key(name: string, fields: Values = {}) {
 }
 
 function row(name: string) {
-  const inspect = screen.getByRole("button", { name: `Inspect ${name}` });
+  const inspect = screen.getByRole("button", {
+    name: `Inspect ${name} (${name})`,
+  });
   return within(inspect.closest("tr")!);
 }
 
@@ -97,7 +99,9 @@ test("the row and Active filter change at expiry without reloading or changing t
   renderKeys([key("Direct", { ExpiresAt: deadline })]);
 
   expect(row("Direct").getByText("Active")).toBeTruthy();
-  expect(row("Direct").getByRole("button", { name: "Rotate" })).toBeTruthy();
+  expect(
+    row("Direct").getByRole("button", { name: "Rotate Direct (Direct)" }),
+  ).toBeTruthy();
   expect(activeCount()).toBe("1");
 
   fireEvent.click(screen.getByRole("button", { name: "Active" }));
@@ -105,7 +109,9 @@ test("the row and Active filter change at expiry without reloading or changing t
   expect(activeCount()).toBe("1");
   act(() => rs.advanceTimersByTime(1));
   expect(activeCount()).toBe("0");
-  expect(screen.queryByRole("button", { name: "Inspect Direct" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Inspect Direct (Direct)" }),
+  ).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "All" }));
   expect(row("Direct").getByText("Expired")).toBeTruthy();
@@ -143,6 +149,34 @@ test("request caps stay exact while token caps keep their compact display", () =
   expect(row("Direct").getAllByRole("cell")[3].textContent).toBe(
     "1,500 req · 2K tok",
   );
+});
+
+test("duplicate virtual key names keep row actions distinguishable by key ID", () => {
+  const open = rs.fn();
+  const keys = [
+    key("key-1", { Name: "Valid" }),
+    key("key-2", { Name: "Valid" }),
+  ];
+  const context = { permissions, data: keys, open };
+  render(<VirtualKeysPage {...(context as unknown as PageContext)} />);
+
+  for (const label of ["Rotate Valid", "Edit Valid", "Inspect Valid"]) {
+    expect(
+      screen.getByRole("button", { name: `${label} (key-1)` }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: `${label} (key-2)` }),
+    ).toBeTruthy();
+  }
+  for (const label of ["Revoke Valid (key-1)", "Revoke Valid (key-2)"]) {
+    expect(screen.getByRole("button", { name: label })).toBeTruthy();
+  }
+
+  fireEvent.click(screen.getByRole("button", { name: "Rotate Valid (key-2)" }));
+  expect(open).toHaveBeenCalledWith({
+    action: "key.rotate",
+    initial: { KeyID: "key-2" },
+  });
 });
 
 test("the active primary inspector loses lifecycle actions as the key expires while open", () => {

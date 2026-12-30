@@ -28,7 +28,9 @@ function renderKeys(rows: Values[]) {
 }
 
 function row(name: string) {
-  const inspect = screen.getByRole("button", { name: `Inspect ${name}` });
+  const inspect = screen.getByRole("button", {
+    name: `Inspect ${name} (${name})`,
+  });
   return within(inspect.closest("tr") as HTMLElement);
 }
 
