@@ -43,7 +43,7 @@ React components -> @delino/byoa-tauri -> tauri-plugin-byoa -> byoa serve -> age
 
 ## 当前限制
 
-- `byoa` 命令的当前版本为 `0.2.6`，npm 软件包的当前版本为 `0.1.5`。
+- `byoa` 命令的当前版本为 `0.3.0`，npm 软件包的当前版本为 `0.1.6`。
 - 移动应用无法使用该插件，因为它们无法启动 `byoa`。
 - BYOA 不会安装或更新智能体。React 组件会向用户显示安装命令。
 - BYOA 没有用于填写 API 密钥的字段。已使用 API 密钥的智能体可以正常运行，BYOA 会显示其正在使用 API 密钥。
