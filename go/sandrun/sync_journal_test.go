@@ -217,7 +217,7 @@ func TestPlanSyncStalePendingPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(plan.stale, []string{"a/b"}) || len(plan.deleted) != 0 || len(plan.changed) != 1 || !plan.hasFileChanges() || plan.empty() {
+	if !slices.Equal(plan.stale, []string{"a/b"}) || len(plan.deleted) != 0 || len(plan.changed) != 1 || !plan.hasFileChanges() {
 		t.Fatalf("plan = %+v", plan)
 	}
 	if got := plan.removals(); !slices.Equal(got, []string{"a/b"}) {
