@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, rs, test } from "@rstest/core";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,6 +13,7 @@ import { rememberSession, type Values } from "./operations";
 
 afterEach(() => {
   cleanup();
+  rs.useRealTimers();
   window.history.replaceState(null, "", window.location.href.split("#")[0]);
   window.sessionStorage.clear();
   rs.restoreAllMocks();
@@ -31,7 +33,7 @@ function key(Name: string, Verified: boolean, LastAttempt: string): Values {
   };
 }
 
-async function openKeys(rows: Values[]) {
+async function openKeys(rows: Values[], useFakeTimerSetup = false) {
   const results: Values = {
     "identity.list": {
       Actor: "owner",
@@ -46,8 +48,15 @@ async function openKeys(rows: Values[]) {
   });
   rememberSession(window, { ID: "local" });
   window.history.replaceState(null, "", "#!/provider-keys");
-  render(<Console />);
-  await screen.findByRole("region", { name: "Provider keys table" });
+  if (useFakeTimerSetup) {
+    await act(async () => {
+      render(<Console />);
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    });
+  } else {
+    render(<Console />);
+    await screen.findByRole("region", { name: "Provider keys table" });
+  }
 }
 
 function status(name: string) {
@@ -106,6 +115,30 @@ test("a cooldown shows its block reason until it ends", async () => {
   expect(status("older").text).toBe("Cooldown");
   expect(status("ended").text).toBe("Active");
   expect(active()).toBe("Active credentials14 cooling down");
+});
+
+test("a cooldown expires in the row and active count without another interaction", async () => {
+  const now = Date.parse("2026-12-30T00:00:00Z");
+  rs.useFakeTimers({ now, toFake: ["Date", "setTimeout", "clearTimeout"] });
+  await openKeys(
+    [
+      {
+        ...key("cooling", true, attempted),
+        CooldownUntil: new Date(now + 2000).toISOString(),
+      },
+      key("already active", true, attempted),
+    ],
+    true,
+  );
+
+  expect(status("cooling").text).toBe("Cooldown");
+  expect(active()).toBe("Active credentials11 cooling down");
+
+  act(() => rs.advanceTimersByTime(1999));
+  expect(status("cooling").text).toBe("Cooldown");
+  act(() => rs.advanceTimersByTime(1));
+  expect(status("cooling").text).toBe("Active");
+  expect(active()).toBe("Active credentials2None in cooldown");
 });
 
 test("an account that needs its owner shows Reconnect needed", async () => {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { AccountStatus } from "../accounts";
 import {
   asArray,
@@ -74,6 +74,35 @@ export function usableKeyCount(rows: Values[], now: number): number {
   return rows.filter((row) => keyState(row, now) === KeyState.Active).length;
 }
 
+export function useCredentialClock(rows: readonly Values[] = []) {
+  const [, update] = useReducer((value: number) => value + 1, 0);
+  const now = Date.now();
+  let next = Infinity;
+  for (const row of rows) {
+    if (isZeroTime(row.CooldownUntil)) continue;
+    const deadline = Date.parse(String(row.CooldownUntil));
+    if (deadline > now && deadline < next) next = deadline;
+  }
+
+  useEffect(() => {
+    if (next === Infinity) return;
+    let timer: ReturnType<typeof setTimeout>;
+    function schedule() {
+      timer = setTimeout(
+        () => {
+          if (Date.now() >= next) update();
+          else schedule();
+        },
+        Math.min(Math.max(next - Date.now(), 0), 2 ** 31 - 1),
+      );
+    }
+    schedule();
+    return () => clearTimeout(timer);
+  }, [next]);
+
+  return now;
+}
+
 export function ProviderKeysPage({
   directory,
   permissions,
@@ -83,6 +112,7 @@ export function ProviderKeysPage({
   const [filter, setFilter] = useState("");
   const [providerFilter, setProviderFilter] = useState(ALL_PROVIDERS);
   const rows = asArray<Values>(data);
+  const now = useCredentialClock(rows);
   const canManageKeys = canOperate("credential.set", permissions);
 
   const providers = Array.from(
@@ -96,7 +126,6 @@ export function ProviderKeysPage({
   const quotaGroups = new Set(
     rows.map((r) => String(r.QuotaGroup ?? "")).filter(Boolean),
   );
-  const now = Date.now();
   const states = rows.map((row) => keyState(row, now));
   const coolingCount = states.filter((s) => s === KeyState.Cooldown).length;
   const failedCount = states.filter((s) => s === KeyState.Error).length;

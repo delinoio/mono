@@ -24,6 +24,8 @@ Before automatic sign-in, run the [in-app browser script](packages-delino-ui-fou
 
 The console calls the [Gateway Cloud API](servers-gateway-api-contract.md) at its absolute origin. `PUBLIC_GATEWAY_API_ORIGIN` replaces the default `https://gateway.api.delino.io`. The API must allow the console origin in `CORS_ORIGINS`.
 
+On **Provider keys**, update each row and the active credential count when its cooldown ends while the page is open. The overview uses the same active credential count.
+
 Offer only the management actions in `src/actions.ts`. The API must permit each of them. Agent runs, Health, Configuration, invitations, member roles, service accounts and local sessions are unavailable. In the standalone test fixture (without an organization ID), the top bar shows `Cloud` and links to [Delino Accounts](https://accounts.delino.io).
 
 On entry, [delino-auth](packages-delino-auth-foundation.md) starts Logto sign-in once if the SDK finds no session. `/callback` completes it and restores the page and tab that the user opened. A callback without a pending redirect opens the start page. A retry from the sign-in screen of a failed callback keeps the saved page and tab, also when that retry cannot start, until a successful callback restores it. A new sign-in from a page replaces the saved page, and a sign-in from a page that cannot start discards it. The sign-in screen appears after a failed attempt, a failed callback, a sign-out, an ended session on any page or denied browser storage, and offers the matching retry. A temporary failure to refresh the token keeps the console open and reports a connection problem.
