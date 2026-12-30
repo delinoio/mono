@@ -13,6 +13,7 @@
   "common.bindAlias": "绑定别名",
   "common.name": "名称",
   "common.requestsMinRpm": "每分钟请求数（RPM）",
+  "common.tokensMinTpm": "每分钟令牌数（TPM）",
   "common.unlimited": "无限制",
   "common.replacePolicy": "替换策略",
   "common.revoked": "已吊销",

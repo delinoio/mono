@@ -13,6 +13,7 @@
   "messages/common.bindAlias": "25e72649515dcdc5bbc1ff1160bf7c03c4d6d94a399b9d886268f5fb79ba4cf6",
   "messages/common.name": "dcd1d5223f73b3a965c07e3ff5dbee3eedcfedb806686a05b9b3868a2c3d6d50",
   "messages/common.requestsMinRpm": "6fee78d3d4a188cc146b08dc44f15b28d0bb0f3b656c709b3b86ee2ad2afd298",
+  "messages/common.tokensMinTpm": "4cff7b034d4d342d8f7f20851c86688d7e980202ffc62ac0bc31ac453b3ad510",
   "messages/common.unlimited": "11dde17d6c3e2098e13810f19beedb83a10fb7035853db1a054ddecf0679b99f",
   "messages/common.replacePolicy": "f2a2dae9b284e67fc3bc5a3f5ffde1a1fe75335b05538e86b3f72fe3ffc95ce5",
   "messages/common.revoked": "f6f738d043929f59fe41b1a5b414b33ea28ca9a6ddc74e682bdb7167b5a6ac6e",

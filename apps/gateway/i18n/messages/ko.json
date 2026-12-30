@@ -13,6 +13,7 @@
   "common.bindAlias": "별칭 설정",
   "common.name": "이름",
   "common.requestsMinRpm": "분당 요청 수(RPM)",
+  "common.tokensMinTpm": "분당 토큰 수(TPM)",
   "common.unlimited": "무제한",
   "common.replacePolicy": "정책 바꾸기",
   "common.revoked": "폐기됨",
