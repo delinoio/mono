@@ -134,8 +134,6 @@
   "topUp.submittedAmount": "送信したチャージ額：{amount}。",
   "topUp.pending": "チャージの応答を待っています。",
   "topUp.unresolved": "決済結果が不明です。このチャージを再試行して結果を確認してください。",
-  "topUp.confirmationNeeded": "カード発行会社が{amount}のお支払いの本人確認を求めています。決済ページで確認するまで、請求は発生しません。確認後、ここにクレジットが反映されます。",
-  "topUp.confirmPayment": "お支払いを確認",
   "topUp.expired": "安全に再試行できる期間が終了しました。別のチャージを行う前に請求書を確認してください。",
   "topUp.replayUnavailable": "このチャージは再試行できなくなりました。今回の再試行では請求は発生していません。別のチャージを行う前に請求書を確認してください。",
   "topUp.rejected": "チャージは拒否されました。",
