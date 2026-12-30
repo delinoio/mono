@@ -23,7 +23,7 @@ Each app that has e2e tests owns these paths:
 
 An app with a [real API suite](#real-api-suites) also owns `apps/<app>/e2e-api.config.ts` and `apps/<app>/e2e-api/`.
 
-- `projectId` is the app's package name, `@apps/<app>`. The Console UI has one project, `@apps/console`. Product cases live in `apps/console/e2e/<product>/`. Use the production shell and `/{slug}/{product}` routes for product flows. The same test server can mount a component fixture for states the shared directory cannot expose, such as product sign-in or an invitation before membership. Product packages retain fixture helpers and real API tests.
+- `projectId` is the app's package name, `@apps/<app>`. The Console UI has one project, `@apps/console`. Product cases live in `apps/console/e2e/<product>/`. Use the production shell and `/orgs/{slug}/{product}` routes for product flows. The same test server can mount a component fixture for states the shared directory cannot expose, such as product sign-in or an invitation before membership. Product packages retain fixture helpers and real API tests.
 - The config and the tests are part of the app's TypeScript project. Include `e2e` and `e2e.config.ts` in the app `tsconfig.json`, so `typecheck` covers them.
 - Root `pnpm test:e2e` runs the default suite of each app through Turbo. The four consoles use the real API runner. Docs and Site run `e2e run` without a backend. `pnpm test:e2e:mock` runs Accounts and the integrated Console with fake responses. `pnpm test:e2e:ui` runs `test:e2e:mock` and the two `test:e2e:site` tasks without Postgres.
 

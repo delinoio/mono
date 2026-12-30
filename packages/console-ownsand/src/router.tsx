@@ -132,11 +132,11 @@ export function routePath(route: Route): string {
   }
 }
 
-export type Mount = { slug: string; organizationId: string };
+export type Mount = { organizationPath: string; organizationId: string };
 
 export function mountedPath(path: string, mount?: Mount) {
   if (!mount) return path;
-  const prefix = `/${mount.slug}/ownsand`;
+  const prefix = `${mount.organizationPath}/ownsand`;
   const original = `/orgs/${mount.organizationId}`;
   if (
     path === original ||
@@ -145,12 +145,12 @@ export function mountedPath(path: string, mount?: Mount) {
   )
     return prefix + path.slice(original.length);
   if (path === prefix || path.startsWith(prefix + "/")) return path;
-  return `/${mount.slug}/`;
+  return `${mount.organizationPath}/`;
 }
 
 export function mountedRoute(path: string, mount?: Mount): Route {
   if (!mount) return parseRoute(path);
-  const prefix = `/${mount.slug}/ownsand`;
+  const prefix = `${mount.organizationPath}/ownsand`;
   if (path === prefix || path === prefix + "/")
     return { id: RouteId.Sandboxes, organizationId: mount.organizationId };
   if (!path.startsWith(prefix + "/")) return { id: RouteId.NotFound };
@@ -231,7 +231,7 @@ export function RouterProvider({
     (path: string, options: { replace?: boolean } = {}) => {
       const from = mountedRoute(window.location.pathname, mount);
       const url = new URL(mountedPath(path, mount), window.location.origin);
-      if (mount && url.pathname === `/${mount.slug}/`) {
+      if (mount && url.pathname === `${mount.organizationPath}/`) {
         window.location.assign(url.href);
         return;
       }

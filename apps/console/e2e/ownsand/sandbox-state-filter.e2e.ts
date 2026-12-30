@@ -8,7 +8,7 @@ describe("sandbox state filter", () => {
     browser,
     screen,
   }) => {
-    await app.open("/acme/ownsand/sandboxes");
+    await app.open("/orgs/acme/ownsand/sandboxes");
     const search = screen.getByRole("searchbox", "Search sandboxes");
     const state = screen.getByRole("combobox", "State");
     const rows = screen.getByRole("row");
@@ -43,7 +43,7 @@ describe("sandbox state filter", () => {
       sessionStorage.setItem("ownsand-e2e-paged-list", "ListSandboxes");
       return null;
     });
-    await app.open("/acme/ownsand/sandboxes");
+    await app.open("/orgs/acme/ownsand/sandboxes");
     const search = screen.getByRole("searchbox", "Search sandboxes");
     const more = screen.getByRole("button", "Show more");
     const partial = screen.getByText(
@@ -76,7 +76,7 @@ describe("sandbox state filter", () => {
     app,
     screen,
   }) => {
-    await app.open("/acme/ownsand/sandboxes");
+    await app.open("/orgs/acme/ownsand/sandboxes");
     const ended = screen.getByRole("checkbox", "Show ended sandboxes");
     await expect(screen.getByText("Paused")).toBeVisible();
     await expect(ended).not.toBeChecked();

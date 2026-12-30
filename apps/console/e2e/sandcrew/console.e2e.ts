@@ -512,7 +512,7 @@ describe("session list", () => {
     browser,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
     const list = screen.getByRole("list", "Sessions");
     await expect(list).toContainText("Fix the flaky upload test");
 
@@ -528,7 +528,9 @@ describe("session list", () => {
     });
 
     await expect(reconnecting).toBeHidden();
-    await expect(browser).toHaveURL(new RegExp(`/acme/sandcrew/sessions$`));
+    await expect(browser).toHaveURL(
+      new RegExp(`/orgs/acme/sandcrew/sessions$`),
+    );
     await expect(list).toBeVisible();
   });
 
@@ -537,7 +539,7 @@ describe("session list", () => {
     browser,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
     const list = screen.getByRole("list", "Sessions");
     await expect(list).toContainText("Fix the flaky upload test");
 
@@ -559,7 +561,9 @@ describe("session list", () => {
 
     await retry.tap();
     await expect(notice).toBeHidden();
-    await expect(browser).toHaveURL(new RegExp(`/acme/sandcrew/sessions$`));
+    await expect(browser).toHaveURL(
+      new RegExp(`/orgs/acme/sandcrew/sessions$`),
+    );
     await expect(list).toBeVisible();
     await expect(
       list.getByRole("link", "Updated before registration"),
@@ -573,7 +577,7 @@ describe("session list", () => {
     app,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
 
     const list = screen.getByRole("list", "Sessions");
     await expect(list).toContainText("Fix the flaky upload test");
@@ -590,7 +594,7 @@ describe("session list", () => {
         browser,
         screen,
       }) => {
-        const path = "/acme/sandcrew/sessions";
+        const path = "/orgs/acme/sandcrew/sessions";
         const removed = screen.getByRole("link", "Fix the flaky upload test");
         const live = screen.getByRole("link", "Updated before registration");
 
@@ -644,7 +648,7 @@ describe("session list", () => {
     browser,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
     const removed = screen.getByRole("link", "Fix the flaky upload test");
     const other = screen.getByRole("link", "Refactor the billing module");
     await expect(removed).toBeVisible();
@@ -680,7 +684,7 @@ describe("session list", () => {
       );
       return null;
     });
-    await app.open("/acme/sandcrew/sessions");
+    await app.open("/orgs/acme/sandcrew/sessions");
 
     const list = screen.getByRole("list", "Sessions");
     await expect(
@@ -697,7 +701,7 @@ describe("session list", () => {
     browser,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
     const removed = screen.getByRole("link", "Fix the flaky upload test");
     const live = screen.getByRole("link", "Updated before registration");
     await expect(removed).toBeVisible();
@@ -720,7 +724,7 @@ describe("session list", () => {
     browser,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
     const list = screen.getByRole("list", "Sessions");
     const removed = list.getByRole("link", "Fix the flaky upload test");
     await expect(removed).toBeVisible();
@@ -741,7 +745,7 @@ describe("session list", () => {
     browser,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
     const list = screen.getByRole("list", "Sessions");
     await expect(list).toBeVisible();
 
@@ -757,7 +761,7 @@ describe("session list", () => {
     screen,
   }) => {
     const label = "W".repeat(100);
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions/new");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions/new");
     await screen.getByLabel("Label (optional)").tap();
     await browser.keyboard.type(label);
     await screen.getByLabel("First message").tap();
@@ -783,7 +787,7 @@ describe("session list", () => {
   });
 
   test("shows other members' sessions as metadata", async ({ app, screen }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
     await screen.getByRole("radio", "All sessions").tap();
     await screen.getByRole("link", "Refactor the billing module").tap();
 
@@ -805,7 +809,7 @@ describe("session list", () => {
       window.sessionStorage.setItem("sandcrew.mock-response-delay-ms", "1500");
       return null;
     });
-    await app.open("/acme/sandcrew/sessions");
+    await app.open("/orgs/acme/sandcrew/sessions");
 
     await expect(
       screen.getByRole("status", "Loading the organization"),
@@ -823,7 +827,7 @@ describe("new-session form", () => {
     browser,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions/new");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions/new");
 
     await expect(screen.getByLabel("First message")).toBeFocused();
     await browser.keyboard.type("Clone the repository and run the tests");
@@ -839,7 +843,7 @@ describe("new-session form", () => {
     await screen.getByRole("button", "Start session").tap();
 
     await expect(browser).toHaveURL(
-      new RegExp(`/acme/sandcrew/sessions/[0-9a-f-]{36}$`),
+      new RegExp(`/orgs/acme/sandcrew/sessions/[0-9a-f-]{36}$`),
     );
     await expect(
       screen.getByText(
@@ -884,7 +888,7 @@ describe("new-session form", () => {
       browser,
       screen,
     }) => {
-      const path = "/acme/sandcrew/sessions/new";
+      const path = "/orgs/acme/sandcrew/sessions/new";
       await openConsole({ app, screen }, path);
       const message = screen.getByLabel("First message");
       const label = screen.getByLabel("Label (optional)");
@@ -928,7 +932,7 @@ describe("new-session form", () => {
       await screen.getByRole("option", replacement).tap();
       await start.tap();
       await expect(browser).toHaveURL(
-        new RegExp(`/acme/sandcrew/sessions/[0-9a-f-]{36}$`),
+        new RegExp(`/orgs/acme/sandcrew/sessions/[0-9a-f-]{36}$`),
       );
       await expect(
         screen.getByText("I read your message: Keep this message"),
@@ -941,7 +945,7 @@ describe("new-session form", () => {
     browser,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/settings");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/settings");
     await screen.getByRole("button", "Add secret").tap();
     await expect(screen.getByLabel("Name")).toBeFocused();
     await browser.keyboard.type("BUILD_TOKEN");
@@ -1000,7 +1004,7 @@ describe("new-session form", () => {
       window.sessionStorage.setItem("sandcrew.mock-agent-options-fail", "true");
       return null;
     });
-    await app.open("/acme/sandcrew/sessions/new");
+    await app.open("/orgs/acme/sandcrew/sessions/new");
 
     const message = screen.getByLabel("First message");
     const label = screen.getByLabel("Label (optional)");
@@ -1051,7 +1055,7 @@ describe("new-session form", () => {
     browser,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions/new");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions/new");
     const message = screen.getByLabel("First message");
     const mode = screen.getByRole("combobox", "Mode");
     const model = screen.getByRole("combobox", "Model");
@@ -1107,7 +1111,7 @@ describe("new-session form", () => {
       window.sessionStorage.setItem("sandcrew.mock-agent-options-fail", "true");
       return null;
     });
-    await app.open("/acme/sandcrew/sessions/new");
+    await app.open("/orgs/acme/sandcrew/sessions/new");
 
     await expect(screen.getByLabel("First message")).toBeFocused();
     await browser.keyboard.type("Start with agent defaults");
@@ -1135,13 +1139,13 @@ describe("new-session form", () => {
     screen,
   }) => {
     // The seeded active Claude session of Acme advertised modes and models.
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions/new");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions/new");
     await expect(screen.getByRole("combobox", "Mode")).toBeVisible();
     await expect(screen.getByRole("combobox", "Model")).toBeVisible();
     await app.screenshot("new-session-form-with-agent-options");
 
     // Globex has a Claude credential and an allowed profile, but no session.
-    await app.open("/globex/sandcrew/sessions/new");
+    await app.open("/orgs/globex/sandcrew/sessions/new");
     await expect(screen.getByLabel("First message")).toBeFocused();
     await expect(screen.getByRole("combobox", "Runner profile")).toBeVisible();
     await expect(screen.getByRole("combobox", "Mode")).toHaveCount(0);
@@ -1154,7 +1158,7 @@ describe("new-session form", () => {
     browser,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/globex/sandcrew/sessions/new");
+    await openConsole({ app, screen }, "/orgs/globex/sandcrew/sessions/new");
     await expect(screen.getByLabel("First message")).toBeFocused();
     await browser.keyboard.type("Hello");
     await screen.getByRole("button", "Start session").tap();
@@ -1170,7 +1174,7 @@ describe("new-session form", () => {
     app,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/northwind/sandcrew/sessions/new");
+    await openConsole({ app, screen }, "/orgs/northwind/sandcrew/sessions/new");
 
     await expect(
       screen.getByText(
@@ -1220,7 +1224,7 @@ describe("chat view", () => {
     await browser.setViewport({ width: 1000, height: 720 });
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
     await screen.getByRole("button", "Allow once").tap();
     const endedTurns = screen.getByText("Turn ended", { exact: true });
@@ -1351,7 +1355,7 @@ describe("chat view", () => {
     await browser.setViewport({ width: 1000, height: 720 });
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
     await screen.getByRole("button", "Allow once").tap();
     const endedTurns = screen.getByText("Turn ended", { exact: true });
@@ -1433,7 +1437,7 @@ describe("chat view", () => {
     await browser.setViewport({ width: 320, height: 960 });
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
 
     const tool = screen.getByRole(
@@ -1483,7 +1487,7 @@ describe("chat view", () => {
     await browser.setViewport({ width: 1280, height: 1280 });
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
 
     const tool = screen.getByRole("article", "Tool call: Edit line endings");
@@ -1561,7 +1565,7 @@ describe("chat view", () => {
   }) => {
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
     const update =
       '{"sessionUpdate":"usage_update","used":1200,"sampleId":9007199254740993,"limit":1e400}';
@@ -1622,7 +1626,7 @@ describe("chat view", () => {
       await browser.emulateMedia({ reducedMotion: "reduce" });
       await openConsole(
         { app, screen },
-        `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+        `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
       );
 
       const tool = screen.getByRole("article", `Tool call: ${toolTitle}`);
@@ -1644,7 +1648,7 @@ describe("chat view", () => {
     await browser.emulateMedia({ reducedMotion: "reduce" });
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
 
     const tool = screen.getByRole("article", "Tool call: go test ./...");
@@ -1689,7 +1693,7 @@ describe("chat view", () => {
   }) => {
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
     const request = screen.getByRole(
       "article",
@@ -1710,7 +1714,7 @@ describe("chat view", () => {
   }) => {
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
     const transcript = screen.getByRole("region", "Transcript");
     const allow = transcript
@@ -1743,7 +1747,7 @@ describe("chat view", () => {
   }) => {
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
     const allow = screen
       .getByRole("article", "Permission request for go test ./...")
@@ -1781,7 +1785,7 @@ describe("chat view", () => {
   }) => {
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
     await screen.getByLabel("Message").fill("Request permission");
     await screen.getByRole("button", "Send").tap();
@@ -1806,7 +1810,7 @@ describe("chat view", () => {
   test("stops a pending permission request", async ({ app, screen }) => {
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
     const request = screen.getByRole(
       "article",
@@ -1832,7 +1836,7 @@ describe("chat view", () => {
   }) => {
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
     // Resolve the seeded turn before sending a new prompt.
     await screen
@@ -1874,7 +1878,7 @@ describe("chat view", () => {
     browser,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
     const sessionLink = screen.getByRole("link", "Fix the flaky upload test");
     await sessionLink.tap();
     await screen.getByLabel("Message").tap();
@@ -1905,7 +1909,7 @@ describe("chat view", () => {
   }) => {
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
     const transcript = screen.getByRole("region", "Transcript");
     const history = transcript.getByText(/I cloned the repository/);
@@ -1983,7 +1987,7 @@ describe("chat view", () => {
   }) => {
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
     // Resolve the seeded turn before sending new prompts.
     await screen
@@ -2036,7 +2040,7 @@ describe("chat view", () => {
   }) => {
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${PAUSED_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${PAUSED_SESSION}`,
     );
     const banner = screen.getByRole("status", "Session state");
     await expect(banner).toContainText("The sandbox will be deleted on");
@@ -2052,7 +2056,7 @@ describe("chat view", () => {
   }) => {
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${PAUSED_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${PAUSED_SESSION}`,
     );
     await setChatActionFixture(browser, "hold-resume");
     const banner = screen.getByRole("status", "Session state");
@@ -2078,7 +2082,7 @@ describe("chat view", () => {
     }) => {
       await openConsole(
         { app, screen },
-        `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+        `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
       );
       await setChatActionFixture(browser, "hold-option-reply");
       await screen.getByRole("button", "Mode and model").tap();
@@ -2108,7 +2112,7 @@ describe("chat view", () => {
   }) => {
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${PAUSED_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${PAUSED_SESSION}`,
     );
     await browser.evaluate(() => {
       sessionStorage.setItem("sandcrew.mock-drop-send-response", "true");
@@ -2151,7 +2155,7 @@ describe("chat view", () => {
   }) => {
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${PAUSED_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${PAUSED_SESSION}`,
     );
 
     // Hold the mock's 400 ms lifecycle timers so the resume cannot finish
@@ -2249,7 +2253,7 @@ describe("chat view", () => {
   }) => {
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
     const composer = screen.getByRole("textbox", "Message", { exact: true });
     await expect(composer).toBeVisible();
@@ -2273,7 +2277,7 @@ describe("chat view", () => {
   }) => {
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ENDED_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ENDED_SESSION}`,
     );
     const ended = screen.getByRole("region", "Session ended");
     await expect(ended).toContainText("The agent exited.");
@@ -2298,7 +2302,7 @@ describe("chat view", () => {
     browser,
     screen,
   }) => {
-    const sessionPath = `/acme/sandcrew/sessions/${ACTIVE_SESSION}`;
+    const sessionPath = `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`;
     await openConsole({ app, screen }, sessionPath);
     await expect(browser).toHaveURL(sessionPath);
     await expect(screen.getByRole("button", "Delete session")).toBeVisible();
@@ -2308,7 +2312,7 @@ describe("chat view", () => {
       .getByRole("button", "Delete session")
       .tap();
 
-    await expect(browser).toHaveURL("/acme/sandcrew/sessions");
+    await expect(browser).toHaveURL("/orgs/acme/sandcrew/sessions");
     await expect(screen.getByRole("list", "Sessions")).not.toContainText(
       "Fix the flaky upload test",
     );
@@ -2335,7 +2339,7 @@ describe("chat view", () => {
       browser,
       screen,
     }) => {
-      const path = "/acme/sandcrew/sessions";
+      const path = "/orgs/acme/sandcrew/sessions";
       const resuming = phase === "resuming";
       await openConsole(
         { app, screen },
@@ -2434,7 +2438,7 @@ describe("chat view", () => {
   }) => {
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${DELETED_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${DELETED_SESSION}`,
     );
 
     await expect(
@@ -2450,7 +2454,7 @@ describe("chat view", () => {
     screen,
   }) => {
     await browser.setViewport({ width: 320, height: 960 });
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions/new");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions/new");
     await screen.getByLabel("Label (optional)").tap();
     await browser.keyboard.type(LONG_LABEL);
     await screen.getByLabel("First message").tap();
@@ -2470,7 +2474,7 @@ describe("chat view", () => {
     await browser.setViewport({ width: 320, height: 960 });
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${OTHER_LONG_LABEL_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${OTHER_LONG_LABEL_SESSION}`,
     );
 
     await expect(
@@ -2487,7 +2491,7 @@ describe("chat view", () => {
     browser,
     screen,
   }) => {
-    const path = `/acme/sandcrew/sessions/${ACTIVE_SESSION}`;
+    const path = `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`;
     await openConsole({ app, screen }, path);
     const composer = screen.getByLabel("Message");
     const send = screen.getByRole("button", "Send", { exact: true });
@@ -2535,7 +2539,7 @@ describe("chat view", () => {
     screen,
   }) => {
     await browser.setViewport({ width: 1024, height: 700 });
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
     await expect(
       screen.getByRole("navigation", "Organization", { exact: true }),
     ).toBeVisible();
@@ -2596,7 +2600,7 @@ describe("chat view", () => {
       screen,
     }) => {
       await browser.setViewport({ width, height: 800 });
-      const path = `/acme/sandcrew/sessions/${ACTIVE_SESSION}`;
+      const path = `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`;
       await openConsole({ app, screen }, path);
       const composer = screen.getByLabel("Message");
       const send = screen.getByRole("button", "Send", { exact: true });
@@ -2664,7 +2668,7 @@ describe("chat view", () => {
     browser,
     screen,
   }) => {
-    const path = `/acme/sandcrew/sessions/${ACTIVE_SESSION}`;
+    const path = `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`;
     await openConsole({ app, screen }, path);
     // The second reference to `note` and the first reference to `note-2`
     // would share one generated ID without unique reference IDs.
@@ -2707,7 +2711,7 @@ describe("chat view", () => {
     browser,
     screen,
   }) => {
-    const path = `/acme/sandcrew/sessions/${ACTIVE_SESSION}`;
+    const path = `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`;
     await openConsole({ app, screen }, path);
     await screen
       .getByLabel("Message")
@@ -2761,7 +2765,7 @@ describe("chat view", () => {
       await browser.setViewport({ width, height: 720 });
       await openConsole(
         { app, screen },
-        `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+        `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
       );
       await screen.getByLabel("Message").tap();
       await browser.keyboard.type(`![Wide image fixture](${imageUrl})`);
@@ -2823,7 +2827,7 @@ describe("chat view", () => {
     await browser.setViewport({ width: 320, height: 960 });
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
 
     const tool = screen.getByRole("article", "Tool call: Edit long diff path");
@@ -2889,7 +2893,7 @@ describe("chat view", () => {
     await browser.setViewport({ width: 320, height: 720 });
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
 
     const tool = screen.getByRole("article", "Tool call: Edit upload_test.go");
@@ -2961,7 +2965,7 @@ describe("chat view", () => {
     await browser.setViewport({ width: 320, height: 960 });
     await openConsole(
       { app, screen },
-      `/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
 
     const thought = screen.getByRole("button", "Thought");
@@ -3019,7 +3023,7 @@ describe("settings", () => {
   }) => {
     await openWithSingleRowPages(
       { app, browser, screen },
-      "/acme/sandcrew/settings",
+      "/orgs/acme/sandcrew/settings",
     );
     await screen.getByRole("button", "Set the Claude Code credential").tap();
     await expect(screen.getByLabel("API key")).toBeFocused();
@@ -3045,7 +3049,7 @@ describe("settings", () => {
     browser,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/settings");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/settings");
     await screen.getByRole("button", "Set the OpenAI Codex credential").tap();
     await expect(
       screen.getByRole("dialog", "Your OpenAI Codex credential"),
@@ -3137,7 +3141,7 @@ describe("settings", () => {
     browser,
     screen,
   }) => {
-    await app.open("/acme/sandcrew/sessions/new");
+    await app.open("/orgs/acme/sandcrew/sessions/new");
     const picker = screen.getByRole("combobox", "Agent");
     const message = screen.getByLabel("First message");
     const start = screen.getByRole("button", "Start session");
@@ -3194,7 +3198,7 @@ describe("settings", () => {
     browser,
     screen,
   }) => {
-    await app.open("/acme/sandcrew/settings/organization");
+    await app.open("/orgs/acme/sandcrew/settings/organization");
     await screen.getByRole("button", "Set the OpenAI Codex credential").tap();
     const dialog = screen.getByRole(
       "dialog",
@@ -3218,7 +3222,7 @@ describe("settings", () => {
   });
 
   test("deletes a shared Codex API key", async ({ app, browser, screen }) => {
-    await app.open("/acme/sandcrew/settings/organization");
+    await app.open("/orgs/acme/sandcrew/settings/organization");
     const set = screen.getByRole("button", "Set the OpenAI Codex credential");
     await set.tap();
     const dialog = screen.getByRole(
@@ -3249,7 +3253,7 @@ describe("settings", () => {
   }) => {
     await openWithSingleRowPages(
       { app, browser, screen },
-      "/acme/sandcrew/settings",
+      "/orgs/acme/sandcrew/settings",
     );
     await screen.getByRole("button", "Add secret").tap();
     const name = screen.getByLabel("Name");
@@ -3282,7 +3286,7 @@ describe("settings", () => {
     screen,
   }) => {
     const name = "W".repeat(128);
-    await openConsole({ app, screen }, "/acme/sandcrew/settings");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/settings");
     await screen.getByRole("button", "Add secret").tap();
     await expect(screen.getByLabel("Name")).toBeFocused();
     await browser.keyboard.type(name);
@@ -3331,7 +3335,7 @@ describe("settings", () => {
       browser,
       screen,
     }) => {
-      await openConsole({ app, screen }, "/acme/sandcrew/settings");
+      await openConsole({ app, screen }, "/orgs/acme/sandcrew/settings");
       if (language === "Deutsch") {
         await screen.getByRole("combobox", "Language").tap();
         await screen.getByRole("option", language).tap();
@@ -3375,14 +3379,14 @@ describe("settings", () => {
     browser,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/settings");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/settings");
     // German labels push the last categories out of the 320 px strip.
     await screen.getByRole("combobox", "Language").tap();
     await screen.getByRole("option", "Deutsch").tap();
     await browser.setViewport({ width: 320, height: 610 });
     await openConsole(
       { app, screen },
-      "/acme/sandcrew/settings?tab=notifications",
+      "/orgs/acme/sandcrew/settings?tab=notifications",
     );
     await waitForCompactTopBar(browser);
 
@@ -3416,7 +3420,7 @@ describe("settings", () => {
     screen,
   }) => {
     // Headless Chromium blocks notifications unless a test grants them.
-    await openConsole({ app, screen }, "/acme/sandcrew/settings");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/settings");
 
     await expect(
       screen.getByText(
@@ -3435,7 +3439,7 @@ describe("settings", () => {
   }) => {
     await openWithSingleRowPages(
       { app, browser, screen },
-      "/acme/sandcrew/settings",
+      "/orgs/acme/sandcrew/settings",
     );
     // Stub the permission prompt and the push service. The service worker
     // registration is real.
@@ -3603,7 +3607,7 @@ describe("settings", () => {
   }) => {
     await openConsole(
       { app, screen },
-      "/northwind/sandcrew/settings/organization",
+      "/orgs/northwind/sandcrew/settings/organization",
     );
 
     await expect(
@@ -3618,7 +3622,10 @@ describe("settings", () => {
     browser,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/settings/organization");
+    await openConsole(
+      { app, screen },
+      "/orgs/acme/sandcrew/settings/organization",
+    );
     const linux = screen.getByRole("checkbox", "Linux 4 vCPU");
     const macos = screen.getByRole("checkbox", "macOS 4 vCPU");
     await expect(linux).toBeChecked();
@@ -3659,7 +3666,7 @@ describe("settings", () => {
   test("saves the organization settings", async ({ app, browser, screen }) => {
     await openWithSingleRowPages(
       { app, browser, screen },
-      "/acme/sandcrew/settings/organization",
+      "/orgs/acme/sandcrew/settings/organization",
     );
     await expect(screen.getByText("macOS 4 vCPU")).toBeVisible();
     await expect(
@@ -3691,7 +3698,10 @@ describe("settings", () => {
     browser,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/settings/organization");
+    await openConsole(
+      { app, screen },
+      "/orgs/acme/sandcrew/settings/organization",
+    );
     const heading = screen.getByRole("heading", {
       name: "Organization settings",
     });
@@ -3707,7 +3717,9 @@ describe("settings", () => {
     // back to the link that left the page.
     await browser.evaluate(() => {
       document
-        .querySelector<HTMLElement>('nav a[href="/acme/sandcrew/settings"]')
+        .querySelector<HTMLElement>(
+          'nav a[href="/orgs/acme/sandcrew/settings"]',
+        )
         ?.focus();
       return null;
     });
@@ -3719,11 +3731,13 @@ describe("settings", () => {
       browser.evaluate(
         () => document.activeElement?.getAttribute("href") ?? null,
       );
-    expect(await focusedHref()).toBe("/acme/sandcrew/settings/organization");
+    expect(await focusedHref()).toBe(
+      "/orgs/acme/sandcrew/settings/organization",
+    );
     await browser.keyboard.press("Enter");
     await expect(heading).toBeVisible();
     expect(await browser.url()).toContain(
-      "/acme/sandcrew/settings/organization",
+      "/orgs/acme/sandcrew/settings/organization",
     );
     await app.screenshot("organization-settings-after-back");
   });
@@ -3733,7 +3747,7 @@ describe("settings", () => {
     browser,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
     await expect(
       screen.getByRole("heading", { name: "Sessions", level: 1 }),
     ).toBeVisible();
@@ -3762,7 +3776,7 @@ describe("settings", () => {
     screen,
   }) => {
     await browser.setViewport({ width: 375, height: 720 });
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
     await expect(
       screen.getByRole("heading", { name: "Sessions", level: 1 }),
     ).toBeVisible();
@@ -3789,7 +3803,7 @@ describe("settings", () => {
     browser,
     screen,
   }) => {
-    await openConsole({ app, screen }, "/acme/sandcrew/sessions");
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
     const link = screen
       .getByRole("navigation", { name: "Organization" })
       .getByRole("link", { name: "Settings", exact: true });
@@ -3822,7 +3836,7 @@ describe("session permissions", () => {
       window.sessionStorage.setItem("sandcrew.mock-response-delay-ms", "1500");
       return null;
     });
-    await app.open(`/acme/sandcrew/sessions/${OTHER_SESSION}`);
+    await app.open(`/orgs/acme/sandcrew/sessions/${OTHER_SESSION}`);
 
     await expect(
       screen.getByRole("status", "Loading the session"),

@@ -58,7 +58,7 @@ describe("runner profile source edits", () => {
         sessionStorage.setItem("sandrun.profile-update", "enabled");
         return null;
       });
-      await app.open("/acme/sandrun/profiles");
+      await app.open("/orgs/acme/sandrun/profiles");
 
       const startsWithTemplate =
         scenario.edit === "pad" ||
@@ -144,7 +144,7 @@ describe("runner profile source edits", () => {
       sessionStorage.setItem("sandrun.profile-update", "enabled");
       return null;
     });
-    await app.open("/acme/sandrun/profiles");
+    await app.open("/orgs/acme/sandrun/profiles");
     await screen
       .getByRole("listitem")
       .filter({ hasText: "linux-build ·" })
@@ -180,7 +180,7 @@ describe("runner profile source edits", () => {
       sessionStorage.setItem("sandrun.profile-update", "enabled");
       return null;
     });
-    await app.open("/acme/sandrun/profiles");
+    await app.open("/orgs/acme/sandrun/profiles");
     const row = screen
       .getByRole("listitem")
       .filter({ hasText: "windows-dev ·" });

@@ -38,7 +38,7 @@ describe("API key create dialog after a scope change", () => {
       },
       [ROLE_KEY, String(Role.ADMIN)] as const,
     );
-    await app.open("/acme/ownsand/api-keys");
+    await app.open("/orgs/acme/ownsand/api-keys");
     await screen.getByRole("button", "Create API key").tap();
     const dialog = screen.getByRole("dialog");
     await expect(dialog).toBeVisible();

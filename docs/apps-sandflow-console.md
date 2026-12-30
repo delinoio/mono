@@ -2,11 +2,11 @@
 
 ## Scope
 
-The `sandflow-console` component lives in `packages/console-sandflow/` (`@console/sandflow`). Workflow owners use https://console.delino.io/{slug}/sandflow to write a goal or a TypeScript workflow, follow live runs, and manage each workflow's memory.
+The `sandflow-console` component lives in `packages/console-sandflow/` (`@console/sandflow`). Workflow owners use https://console.delino.io/orgs/{slug}/sandflow to write a goal or a TypeScript workflow, follow live runs, and manage each workflow's memory.
 
 ## Runtime and Language
 
-`@console/sandflow/embed` is the only entry point for `/{slug}/sandflow`. The [Console contract](apps-console-foundation.md) owns navigation, shared organization management, sign-in, language and deployment.
+`@console/sandflow/embed` is the only entry point for `/orgs/{slug}/sandflow`. The [Console contract](apps-console-foundation.md) owns navigation, shared organization management, sign-in, language and deployment.
 
 The React and TypeScript module loads through [Console](apps-console-foundation.md). Reads use Connect Query and React Query. The [localization contract](repository-localization-contract.md) applies to every page.
 

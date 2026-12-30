@@ -34,7 +34,7 @@ import { Skeleton } from "delino-ui/skeleton";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
 import { useEffect, useRef, useState } from "react";
-import { access, products } from "./catalog.ts";
+import { access, organizationPath, products } from "./catalog.ts";
 import { useChange } from "./changes.ts";
 import { useI18n, useLatestTranslate } from "./i18n.ts";
 import {
@@ -1165,7 +1165,7 @@ export function Settings({
                   label={t("slug")}
                   name="slug"
                   readOnly
-                  value={`${window.location.host}/${org.slug}`}
+                  value={`${window.location.host}${organizationPath(org.slug)}`}
                 />
               </div>
               <Button
@@ -1191,7 +1191,7 @@ export function Settings({
                 <p className="console-danger-item-title">
                   {t("deleteOrganizationHeading", {
                     name: org.name,
-                    slug: org.slug,
+                    path: organizationPath(org.slug),
                   })}
                 </p>
                 <p className="console-danger-item-desc">

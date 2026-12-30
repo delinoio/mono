@@ -19,7 +19,7 @@ describe("sandbox last-known state", () => {
         );
         return true;
       }, name);
-      await app.open("/acme/ownsand/sandboxes");
+      await app.open("/orgs/acme/ownsand/sandboxes");
 
       const row = screen.getByRole("row", /0193a000…00a4/);
       const listBadge = row.getByText(label, { exact: true });
@@ -53,7 +53,7 @@ describe("sandbox last-known state", () => {
     screen,
   }) => {
     await browser.setViewport({ width: 320, height: 800 });
-    await app.open("/acme/ownsand/sandboxes");
+    await app.open("/orgs/acme/ownsand/sandboxes");
 
     const measureCard = async (expectedStatus: string) =>
       browser.evaluate(async (statusText) => {

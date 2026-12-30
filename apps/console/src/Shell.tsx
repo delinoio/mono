@@ -42,7 +42,12 @@ import {
 import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import { useEffect, useRef, useState } from "react";
-import { access, products, type ProductEntry } from "./catalog.ts";
+import {
+  access,
+  organizationPath,
+  products,
+  type ProductEntry,
+} from "./catalog.ts";
 import { type MessageKey, useI18n } from "./i18n.ts";
 
 export const ACCOUNTS_ORIGIN = "https://accounts.delino.io";
@@ -566,9 +571,7 @@ export function ConsoleTopBar({
       setAccountMenuOpen(false);
     }
   }, [isCompact]);
-  const homeHref = currentOrg
-    ? `/${encodeURIComponent(currentOrg.slug)}/`
-    : "/";
+  const homeHref = currentOrg ? `${organizationPath(currentOrg.slug)}/` : "/";
   const personalOrgs =
     organizations?.filter((item) => item.kind === OrganizationKind.PERSONAL) ??
     [];
@@ -620,7 +623,7 @@ export function ConsoleTopBar({
                     );
                     if (target && target.slug !== currentOrg?.slug) {
                       window.location.assign(
-                        `/${encodeURIComponent(target.slug)}/`,
+                        `${organizationPath(target.slug)}/`,
                       );
                     }
                   }}
@@ -681,9 +684,9 @@ export function ConsoleTopBar({
                                 </span>
                                 <span
                                   className="console-menu-org-slug"
-                                  title={`/${item.slug}`}
+                                  title={organizationPath(item.slug)}
                                 >
-                                  /{item.slug}
+                                  {organizationPath(item.slug)}
                                 </span>
                               </span>
                               {item.slug === currentOrg?.slug ? (
@@ -723,9 +726,9 @@ export function ConsoleTopBar({
                                   </span>
                                   <span
                                     className="console-menu-org-slug"
-                                    title={`/${item.slug}`}
+                                    title={organizationPath(item.slug)}
                                   >
-                                    /{item.slug}
+                                    {organizationPath(item.slug)}
                                   </span>
                                 </span>
                                 {item.slug === currentOrg?.slug ? (
@@ -763,7 +766,7 @@ export function ConsoleTopBar({
                 </span>
                 <Menu
                   onAction={(value) => {
-                    const base = `/${encodeURIComponent(currentOrg.slug)}`;
+                    const base = organizationPath(currentOrg.slug);
                     if (value === PRODUCT_OVERVIEW_VALUE) {
                       window.location.assign(`${base}/`);
                       return;
@@ -965,7 +968,7 @@ export function ConsoleSidebar({
   const { t } = useI18n();
   const membership = org.membership;
   if (!membership) return null;
-  const base = `/${encodeURIComponent(org.slug)}`;
+  const base = organizationPath(org.slug);
   const grantedProducts = products.filter((item) =>
     Boolean(access(membership, item.product)),
   );
@@ -978,7 +981,7 @@ export function ConsoleSidebar({
         <div className="console-sidebar-org">
           <div className="console-sidebar-org-text">
             <span className="console-sidebar-org-name">{org.name}</span>
-            <span className="console-sidebar-org-slug">/{org.slug}</span>
+            <span className="console-sidebar-org-slug">{base}</span>
           </div>
           <Badge
             variant={
@@ -1157,7 +1160,7 @@ export function CreateOrganizationDialog({
             pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]"
             placeholder={t("slugPlaceholder")}
             description={t("slugDescription", {
-              slug: slug || t("slugPlaceholder"),
+              path: organizationPath(slug || t("slugPlaceholder")),
             })}
             error={
               slugReserved ? (

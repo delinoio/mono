@@ -105,10 +105,14 @@ function IntegrationTabPicker({
 export function IntegrationsPage() {
   const { mount } = useRouter();
   if (!mount) return <ManualIntegrations />;
-  return <MountedIntegrations slug={mount.slug} />;
+  return <MountedIntegrations organizationPath={mount.organizationPath} />;
 }
 
-function MountedIntegrations({ slug }: { slug: string }) {
+function MountedIntegrations({
+  organizationPath,
+}: {
+  organizationPath: string;
+}) {
   const { role } = useOrg();
   const { t } = useI18n();
   const { tab, selectTab } = useIntegrationTab();
@@ -124,7 +128,7 @@ function MountedIntegrations({ slug }: { slug: string }) {
       {tab === IntegrationTab.All || tab === IntegrationTab.OwnSand ? (
         <section className="section">
           <h2>{t("overview.devices.title")}</h2>
-          <a href={`/${slug}/ownsand/devices`}>
+          <a href={`${organizationPath}/ownsand/devices`}>
             {t("overview.devices.manage")}
           </a>
         </section>

@@ -17,7 +17,7 @@ describe("sandbox template source", () => {
 
     await app.open("/");
     await setLookup("success");
-    await app.open(`/acme/ownsand/sandboxes/${MOCK_IDS.runningSandbox}`);
+    await app.open(`/orgs/acme/ownsand/sandboxes/${MOCK_IDS.runningSandbox}`);
 
     const name = screen.getByText("node-24-toolchain", { exact: true });
     await expect(name).toHaveAttribute("title", MOCK_IDS.template);

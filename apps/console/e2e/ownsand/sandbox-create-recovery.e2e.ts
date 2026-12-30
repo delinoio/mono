@@ -4,7 +4,7 @@ import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { waitForDialogExit } from "../../../../packages/console-ownsand/e2e/dialog-exit.ts";
 
-const SANDBOXES = "/acme/ownsand/sandboxes";
+const SANDBOXES = "/orgs/acme/ownsand/sandboxes";
 
 describe("sandbox create recovery after dismissal", () => {
   for (const colorScheme of ["light", "dark"] as const) {

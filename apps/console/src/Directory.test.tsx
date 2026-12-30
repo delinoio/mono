@@ -104,7 +104,7 @@ function mount(
 
 test("a session link resolves the selected team and its current user", async () => {
   mount(
-    "/studio/sandcrew/sessions/chat",
+    "/orgs/studio/sandcrew/sessions/chat",
     {},
     {
       sandcrew: (org) => (
@@ -118,8 +118,8 @@ test("a session link resolves the selected team and its current user", async () 
 });
 
 for (const path of [
-  "/studio/sandrun/profiles",
-  "/studio/ownsand/devices/abc",
+  "/orgs/studio/sandrun/profiles",
+  "/orgs/studio/ownsand/devices/abc",
 ]) {
   test("opens the resolved product at " + path, async () => {
     mount(
@@ -130,9 +130,36 @@ for (const path of [
         sandrun: (org) => <p>sandrun:{org.organizationId}</p>,
       },
     );
-    await screen.findByText(path.split("/")[2] + ":shared");
+    await screen.findByText(path.split("/")[3] + ":shared");
   });
 }
+
+test.each([
+  "/studio/",
+  "/personal-me/",
+  "/studio/settings/members",
+  "/studio/sandrun/profiles",
+])(
+  "rejects the old top-level slug route %s without redirecting",
+  async (path) => {
+    using replace = rs
+      .spyOn(window.location, "replace")
+      .mockImplementation(() => {});
+    mount(path, {}, { sandrun: () => <p>Team profiles</p> });
+    await screen.findByText(messages.missing);
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.queryByText("Team profiles")).toBeNull();
+  },
+);
+
+test("an empty organization path cannot select a team named undefined", async () => {
+  mount("/orgs/", {
+    listOrganizations: () => ({
+      organizations: [personal, { ...team, slug: "undefined" }],
+    }),
+  });
+  await screen.findByText(messages.missing);
+});
 
 test("a notification cannot fall back to another organization", async () => {
   mount("/orgs/unknown/sessions/01");
@@ -152,13 +179,13 @@ test("restores a local path once, never a different origin or callback", () => {
     sessionStorage.setItem("console.return", value);
     expect(callbackTarget()).toBe("/");
   }
-  sessionStorage.setItem("console.return", "/studio/settings/members");
-  expect(callbackTarget()).toBe("/studio/settings/members");
+  sessionStorage.setItem("console.return", "/orgs/studio/settings/members");
+  expect(callbackTarget()).toBe("/orgs/studio/settings/members");
   expect(callbackTarget()).toBe("/");
 });
 
 test("discards a directory response for a different identity", async () => {
-  mount("/studio/", {
+  mount("/orgs/studio/", {
     listOrganizations: () => ({
       organizations: [
         { ...team, membership: { ...owner, userId: "new-user" } },
@@ -178,7 +205,7 @@ test("selects the personal organization without recording activation", async () 
     screen
       .getAllByRole("link", { name: "Gateway Cloud" })[0]
       .getAttribute("href"),
-  ).toBe("/personal-me/gateway");
+  ).toBe("/orgs/personal-me/gateway");
 });
 
 test.each([
@@ -202,7 +229,7 @@ test.each([
 ])(
   "names each catalog shortcut for its product with %s",
   async (_case, membership, names) => {
-    mount("/studio/", {
+    mount("/orgs/studio/", {
       listOrganizations: () => ({
         organizations: [{ ...team, membership }],
       }),
@@ -231,11 +258,11 @@ test.each([de, messages, es, fr, ja, ko, ptBR, zhHans])(
 );
 
 test("resolves a later page and preserves the team on switches", async () => {
-  mount("/studio/ownsand");
+  mount("/orgs/studio/ownsand");
   await screen.findByRole("heading", { name: "OwnSand", level: 1 });
   expect(
     screen.getByRole("link", { name: "SandCrew" }).getAttribute("href"),
-  ).toBe("/studio/sandcrew");
+  ).toBe("/orgs/studio/sandcrew");
 });
 
 test("mounts only the selected product with a single-row breadcrumb product switcher", async () => {
@@ -243,7 +270,7 @@ test("mounts only the selected product with a single-row breadcrumb product swit
     .spyOn(window.location, "assign")
     .mockImplementation(() => {});
   mount(
-    "/studio/gateway",
+    "/orgs/studio/gateway",
     {},
     {
       gateway: (organization) => <p>Gateway: {organization.organizationId}</p>,
@@ -267,7 +294,7 @@ test("mounts only the selected product with a single-row breadcrumb product swit
     name: "SandFlow",
   });
   fireEvent.click(sandflowItem);
-  expect(assign).toHaveBeenCalledWith("/studio/sandflow");
+  expect(assign).toHaveBeenCalledWith("/orgs/studio/sandflow");
 });
 
 test("organization switcher switches organizations and opens the create dialog", async () => {
@@ -278,7 +305,7 @@ test("organization switcher switches organizations and opens the create dialog",
     .spyOn(window.location, "replace")
     .mockImplementation(() => {});
   const created: unknown[] = [];
-  mount("/studio/", {
+  mount("/orgs/studio/", {
     createOrganization: (request) => {
       created.push(request);
       return {
@@ -301,7 +328,7 @@ test("organization switcher switches organizations and opens the create dialog",
     name: /Personal/,
   });
   fireEvent.click(personalItem);
-  expect(assign).toHaveBeenCalledWith("/personal-me/");
+  expect(assign).toHaveBeenCalledWith("/orgs/personal-me/");
 
   // Reopen switcher and open the Create organization dialog.
   fireEvent.click(orgSwitcher);
@@ -315,20 +342,23 @@ test("organization switcher switches organizations and opens the create dialog",
   expect(
     (within(dialog).getByLabelText(messages.slug) as HTMLInputElement).value,
   ).toBe("acme-labs");
+  expect(
+    within(dialog).getByText(/console\.delino\.io\/orgs\/acme-labs/),
+  ).toBeTruthy();
 
   fireEvent.click(
     within(dialog).getByRole("button", { name: messages.create }),
   );
   await waitFor(() => expect(created).toHaveLength(1));
   expect(created[0]).toMatchObject({ name: "Acme Labs", slug: "acme-labs" });
-  expect(replace).toHaveBeenCalledWith("/acme-labs/");
+  expect(replace).toHaveBeenCalledWith("/orgs/acme-labs/");
 });
 
 test("organization switcher exposes full slugs for similar long team names", async () => {
   const prefix = "northwind-" + "a".repeat(52);
   const first = `${prefix}x`;
   const second = `${prefix}y`;
-  mount("/studio/", {
+  mount("/orgs/studio/", {
     listOrganizations: () => ({
       organizations: [
         personal,
@@ -353,11 +383,11 @@ test("organization switcher exposes full slugs for similar long team names", asy
     await screen.findByRole("button", { name: "Organization: Studio" }),
   );
 
-  expect((await screen.findByText(`/${first}`)).getAttribute("title")).toBe(
-    `/${first}`,
-  );
-  expect(screen.getByText(`/${second}`).getAttribute("title")).toBe(
-    `/${second}`,
+  expect(
+    (await screen.findByText(`/orgs/${first}`)).getAttribute("title"),
+  ).toBe(`/orgs/${first}`);
+  expect(screen.getByText(`/orgs/${second}`).getAttribute("title")).toBe(
+    `/orgs/${second}`,
   );
 });
 
@@ -377,7 +407,7 @@ test("creates an organization from Members and opens its Members page", async ()
   using replace = rs
     .spyOn(window.location, "replace")
     .mockImplementation(() => {});
-  mount("/studio/settings/members", {
+  mount("/orgs/studio/settings/members", {
     listOrganizationMembers: () => ({ members: [] }),
     createOrganization: (request) => ({
       organization: {
@@ -403,7 +433,7 @@ test("creates an organization from Members and opens its Members page", async ()
   );
 
   await waitFor(() =>
-    expect(replace).toHaveBeenCalledWith("/brand-new/settings/members"),
+    expect(replace).toHaveBeenCalledWith("/orgs/brand-new/settings/members"),
   );
 });
 
@@ -432,7 +462,7 @@ test.each(dismissals)(
     });
     const organizations = [personal, team];
     let requested = false;
-    mount("/studio/", {
+    mount("/orgs/studio/", {
       listOrganizations: () => ({ organizations: [...organizations] }),
       createOrganization: async (request) => {
         requested = true;
@@ -469,7 +499,7 @@ test.each(dismissals)(
   "reopening after %s discards the earlier creation error",
   async (_, dismiss) => {
     let requests = 0;
-    mount("/studio/", {
+    mount("/orgs/studio/", {
       createOrganization: () => {
         requests += 1;
         throw new ConnectError("Slug is taken", Code.AlreadyExists);
@@ -509,7 +539,7 @@ test("a dismissed pending creation leaves no state in the next dialog", async ()
     fail = () => reject(new ConnectError("Slug is taken", Code.AlreadyExists));
   });
   let requested = false;
-  mount("/studio/", {
+  mount("/orgs/studio/", {
     createOrganization: () => {
       requested = true;
       return gate;
@@ -539,7 +569,7 @@ test("names a taken organization URL at its field until the URL changes", async 
   using replace = rs
     .spyOn(window.location, "replace")
     .mockImplementation(() => {});
-  mount("/studio/", {
+  mount("/orgs/studio/", {
     createOrganization: (request) => {
       if (request.slug === "acme")
         throw new ConnectError(
@@ -564,11 +594,11 @@ test("names a taken organization URL at its field until the URL changes", async 
   fireEvent.click(
     within(dialog).getByRole("button", { name: messages.create }),
   );
-  await waitFor(() => expect(replace).toHaveBeenCalledWith("/acme-labs/"));
+  await waitFor(() => expect(replace).toHaveBeenCalledWith("/orgs/acme-labs/"));
 });
 
 test("keeps the general message for another creation failure", async () => {
-  mount("/studio/", {
+  mount("/orgs/studio/", {
     createOrganization: () => {
       throw new ConnectError("database is down", Code.Unavailable);
     },
@@ -631,7 +661,7 @@ test.each([
 );
 
 test("does not fall back to a personal product on an inaccessible route", async () => {
-  mount("/studio/ownsand", {
+  mount("/orgs/studio/ownsand", {
     listOrganizations: () => ({
       organizations: [
         personal,
@@ -650,12 +680,12 @@ test("does not fall back to a personal product on an inaccessible route", async 
   expect(screen.queryByText("OwnSand")).toBeNull();
   expect(
     screen.getByRole("link", { name: "SandRun" }).getAttribute("href"),
-  ).toBe("/studio/sandrun");
+  ).toBe("/orgs/studio/sandrun");
 });
 
 test("targets the member and product independently of organization role", async () => {
   const grants: unknown[] = [];
-  mount("/studio/settings/permissions", {
+  mount("/orgs/studio/settings/permissions", {
     listOrganizationMembers: () => ({
       members: [
         {
@@ -692,7 +722,7 @@ test("targets the member and product independently of organization role", async 
 test("resolves only a granted product under the current slug", () => {
   const org = create(OrganizationSchema, team);
   expect(productTarget(org, ["ownsand", "settings"])).toBe(
-    "/studio/ownsand/settings",
+    "/orgs/studio/ownsand/settings",
   );
   expect(productTarget(org, ["sandrun", "..", "settings"])).toBeUndefined();
   expect(productTarget(org, ["settings"])).toBeUndefined();
@@ -709,22 +739,22 @@ test("resolves only a granted product under the current slug", () => {
 });
 
 for (const [incoming, canonical] of [
-  ["/products/sandflow", "/personal-me/sandflow"],
-  ["/orgs/shared/ownsand/settings", "/studio/ownsand/settings"],
+  ["/products/sandflow", "/orgs/personal-me/sandflow"],
+  ["/orgs/shared/ownsand/settings", "/orgs/studio/ownsand/settings"],
   [
     "/orgs/shared/ownsand/settings?tab=billing",
-    "/studio/ownsand/settings?tab=billing",
+    "/orgs/studio/ownsand/settings?tab=billing",
   ],
   [
     "/orgs/shared/ownsand/snapshots?tab=templates",
-    "/studio/ownsand/snapshots?tab=templates",
+    "/orgs/studio/ownsand/snapshots?tab=templates",
   ],
   [
     "/products/ownsand/snapshots?tab=templates#list",
-    "/personal-me/ownsand/snapshots?tab=templates#list",
+    "/orgs/personal-me/ownsand/snapshots?tab=templates#list",
   ],
-  ["/orgs/shared/sessions/abc", "/studio/sandcrew/sessions/abc"],
-  ["/orgs/shared/sandcrew/sessions/abc", "/studio/sandcrew/sessions/abc"],
+  ["/orgs/shared/sessions/abc", "/orgs/studio/sandcrew/sessions/abc"],
+  ["/orgs/shared/sandcrew/sessions/abc", "/orgs/studio/sandcrew/sessions/abc"],
 ]) {
   test("resolves " + incoming + " after loading the directory", async () => {
     using replace = rs
@@ -753,10 +783,41 @@ test.each([
       }),
     });
     await waitFor(() =>
-      expect(replace).toHaveBeenCalledWith("/studio/sandrun/profiles"),
+      expect(replace).toHaveBeenCalledWith("/orgs/studio/sandrun/profiles"),
     );
   },
 );
+
+test("keeps UUID-shaped slugs separate from organization ID links", async () => {
+  const id = "018f0000-0000-7000-8000-00000000abcd";
+  const other = { ...team, slug: id };
+  expect(productTarget(create(OrganizationSchema, other), ["sandrun"])).toBe(
+    `/orgs/~${id}/sandrun`,
+  );
+  mount(
+    `/orgs/~${id}/sandrun`,
+    {
+      listOrganizations: () => ({ organizations: [personal, other] }),
+    },
+    { sandrun: (org) => <p>Runner profiles for {org.organizationId}</p> },
+  );
+  await screen.findByText("Runner profiles for shared");
+});
+
+test("does not open a slug matching an inaccessible organization ID", async () => {
+  const id = "018f0000-0000-7000-8000-00000000abcd";
+  mount(
+    `/orgs/${id}/sandrun`,
+    {
+      listOrganizations: () => ({
+        organizations: [personal, { ...team, slug: id }],
+      }),
+    },
+    { sandrun: () => <p>Team profiles</p> },
+  );
+  await screen.findByText(messages.missing);
+  expect(screen.queryByText("Team profiles")).toBeNull();
+});
 
 test("does not match organization IDs that are not UUIDs without regard to case", () => {
   expect(sameOrganizationId("Shared", "shared")).toBe(false);
@@ -770,7 +831,7 @@ test("does not match organization IDs that are not UUIDs without regard to case"
 
 test("asks to confirm member and organization changes in accessible AlertDialogs", async () => {
   const transfers: unknown[] = [];
-  mount("/studio/settings/members", {
+  mount("/orgs/studio/settings/members", {
     listOrganizationMembers: () => ({
       members: [
         {
@@ -836,7 +897,7 @@ test("asks to confirm member and organization changes in accessible AlertDialogs
 });
 
 test("names member role and action controls with their target member", async () => {
-  mount("/studio/settings/members", {
+  mount("/orgs/studio/settings/members", {
     listOrganizationMembers: () => ({
       members: [
         {
@@ -888,7 +949,7 @@ for (const action of [
       " inside the open confirmation and allows a retry",
     async () => {
       const attempts: unknown[] = [];
-      mount("/studio/settings/members", {
+      mount("/orgs/studio/settings/members", {
         listOrganizationMembers: () => ({
           members: [
             {
@@ -956,7 +1017,7 @@ test("renders standalone invitation acceptance without leaking organization name
   fireEvent.click(screen.getByRole("button", { name: messages.accept }));
   await waitFor(() => expect(accepted).toHaveLength(1));
   expect(accepted[0]).toMatchObject({ invitationId });
-  expect(replace).toHaveBeenCalledWith("/studio/");
+  expect(replace).toHaveBeenCalledWith("/orgs/studio/");
 });
 
 test("rejects a malformed invitation ID before showing acceptance", async () => {
@@ -1002,7 +1063,7 @@ test("explains the required email verification and lets the user retry the invit
   expect(replace).not.toHaveBeenCalled();
 
   fireEvent.click(accept);
-  await waitFor(() => expect(replace).toHaveBeenCalledWith("/studio/"));
+  await waitFor(() => expect(replace).toHaveBeenCalledWith("/orgs/studio/"));
   expect(acceptInvitation).toHaveBeenCalledTimes(2);
   expect(screen.queryByText(guidance)).toBeNull();
 });
@@ -1024,7 +1085,7 @@ test.each([
 });
 
 test("renders billing settings handoff linking to Delino Accounts", async () => {
-  mount("/studio/settings/billing");
+  mount("/orgs/studio/settings/billing");
   await screen.findByRole("heading", { name: messages.billing, level: 1 });
   const link = screen.getByRole("link", { name: messages.openAccountsBilling });
   expect(link.getAttribute("href")).toBe("https://accounts.delino.io/billing");
@@ -1083,7 +1144,7 @@ test("uses compact single-row top bar, navigation drawer, and account drawer at 
   }
 
   const signedOut: number[] = [];
-  window.history.replaceState(null, "", "/studio/");
+  window.history.replaceState(null, "", "/orgs/studio/");
   const transport = createRouterTransport((router) =>
     router.service(OrganizationService, {
       ensurePersonalOrganization: () => ({ organization: personal }),
@@ -1211,7 +1272,7 @@ test("renders stacked member permission cards instead of a matrix table at <= 76
     }));
 
   const grants: unknown[] = [];
-  mount("/studio/settings/permissions", {
+  mount("/orgs/studio/settings/permissions", {
     listOrganizationMembers: () => ({
       members: [
         owner,
@@ -1401,7 +1462,11 @@ test.each([
     using assign = rs
       .spyOn(window.location, "assign")
       .mockImplementation(() => {});
-    mount(`/studio/${path}/invalid`, {}, { [path]: () => <p>Missing page</p> });
+    mount(
+      `/orgs/studio/${path}/invalid`,
+      {},
+      { [path]: () => <p>Missing page</p> },
+    );
     await screen.findByText("Missing page");
     const reselect = async () => {
       fireEvent.click(
@@ -1411,10 +1476,10 @@ test.each([
     };
 
     await reselect();
-    expect(assign).toHaveBeenCalledWith(`/studio/${path}`);
+    expect(assign).toHaveBeenCalledWith(`/orgs/studio/${path}`);
 
     assign.mockClear();
-    for (const root of [`/studio/${path}`, `/studio/${path}/`]) {
+    for (const root of [`/orgs/studio/${path}`, `/orgs/studio/${path}/`]) {
       window.history.replaceState(null, "", root);
       await reselect();
     }
@@ -1425,7 +1490,7 @@ test.each([
 test("keeps a rename made elsewhere until the owner edits the name", async () => {
   let name = team.name;
   const renames: string[] = [];
-  mount("/studio/settings/members", {
+  mount("/orgs/studio/settings/members", {
     listOrganizations: () => ({ organizations: [{ ...team, name }] }),
     listOrganizationMembers: () => ({ members: [owner] }),
     renameOrganization: (request) => {
@@ -1467,7 +1532,7 @@ test("keeps a rename made elsewhere until the owner edits the name", async () =>
 
 test("shows the rename success toast in the language active when it completes", async () => {
   let completeRename!: () => void;
-  mount("/studio/settings/members", {
+  mount("/orgs/studio/settings/members", {
     listOrganizationMembers: () => ({ members: [owner] }),
     renameOrganization: () =>
       new Promise((resolve) => {
@@ -1495,7 +1560,7 @@ test.each(["   ", ""])(
   async (blank) => {
     let name = team.name;
     const renames: string[] = [];
-    mount("/studio/settings/members", {
+    mount("/orgs/studio/settings/members", {
       listOrganizations: () => ({ organizations: [{ ...team, name }] }),
       listOrganizationMembers: () => ({ members: [owner] }),
       renameOrganization: (request) => {
@@ -1528,7 +1593,7 @@ test.each(["   ", ""])(
 );
 
 test("restores pending invitations after a failed directory refresh and retry", async () => {
-  const path = "/studio/settings/members";
+  const path = "/orgs/studio/settings/members";
   const bobEmail = "bob@example.test";
   const earlier = {
     invitationId: "earlier-invitation",
@@ -1613,7 +1678,7 @@ test("restores pending invitations after a failed directory refresh and retry", 
 
 test("focuses the Members heading after retrying a failed roster refresh", async () => {
   let failRefresh = true;
-  mount("/studio/settings/members", {
+  mount("/orgs/studio/settings/members", {
     listOrganizationMembers: () => {
       if (failRefresh) throw new ConnectError("offline", Code.Unavailable);
       return { members: [owner] };
@@ -1660,7 +1725,7 @@ function invitationFixture(
 test("keeps the previous invitation when the next invitation fails", async () => {
   const revoked: string[] = [];
   mount(
-    "/studio/settings/members",
+    "/orgs/studio/settings/members",
     invitationFixture((email) => {
       if (email !== "first@example.test")
         throw new ConnectError("invalid email", Code.InvalidArgument);
@@ -1701,7 +1766,7 @@ test("keeps the previous invitation when the next invitation fails", async () =>
 });
 
 test("shows no stale email error after a successful invitation", async () => {
-  mount("/studio/settings/members", invitationFixture());
+  mount("/orgs/studio/settings/members", invitationFixture());
   const email = () => screen.getByLabelText(messages.email) as HTMLInputElement;
   const send = () =>
     fireEvent.click(
@@ -1738,7 +1803,7 @@ test("says how to copy the invitation link when the clipboard refuses", async ()
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValueOnce(new DOMException("denied", "NotAllowedError"))
     .mockResolvedValue();
-  mount("/studio/settings/members", invitationFixture());
+  mount("/orgs/studio/settings/members", invitationFixture());
   fireEvent.change(await screen.findByLabelText(messages.email), {
     target: { value: "qa@example.test" },
   });
@@ -1767,7 +1832,7 @@ test("confirms a slow copy only for the invitation that was copied", async () =>
   );
   let issued = 0;
   mount(
-    "/studio/settings/members",
+    "/orgs/studio/settings/members",
     invitationFixture(() =>
       issued++ === 0 ? "first-invitation" : "second-invitation",
     ),
@@ -1808,7 +1873,7 @@ test("confirms a slow copy only for the invitation that was copied", async () =>
 
 test("explains at the email field that the inviter is already a member", async () => {
   mount(
-    "/studio/settings/members",
+    "/orgs/studio/settings/members",
     invitationFixture((email) => {
       if (email === "me@example.test")
         throw new ConnectError("already a member", Code.AlreadyExists);
@@ -1857,7 +1922,7 @@ test("closes a transfer confirmation whose target left the roster", async () => 
       role: OrganizationRole.MEMBER,
     },
   ];
-  mount("/studio/settings/members", {
+  mount("/orgs/studio/settings/members", {
     listOrganizationMembers: () => ({ members: roster }),
     transferOrganizationOwnership: (request) => {
       transfers.push(request);
@@ -1896,7 +1961,7 @@ test("closes a transfer confirmation whose target left the roster", async () => 
 test("closes a delete confirmation after the viewer stops owning the organization", async () => {
   const deleted: unknown[] = [];
   let viewer: typeof owner = owner;
-  mount("/studio/settings/members", {
+  mount("/orgs/studio/settings/members", {
     listOrganizations: () => ({
       organizations: [personal, { ...team, membership: viewer }],
     }),
@@ -1931,7 +1996,7 @@ test("does not report a confirmed transfer as a stale confirmation while the dir
     releaseOrganizations = resolve;
   });
   let membersReads = 0;
-  mount("/studio/settings/members", {
+  mount("/orgs/studio/settings/members", {
     // The organization directory finishes after the roster, so the roster shows
     // the new owner while the confirmed action is still waiting for the refresh.
     listOrganizations: async () => {

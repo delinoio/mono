@@ -14,7 +14,7 @@ describe("SandRun organization settings", () => {
       sessionStorage.setItem("sandrun-e2e-settings-limit", "5");
       return null;
     });
-    const path = "/globex/sandrun/settings";
+    const path = "/orgs/globex/sandrun/settings";
     await app.open(path);
 
     const englishInput = screen.getByLabel("Limit per user");

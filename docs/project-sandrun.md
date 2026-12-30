@@ -26,7 +26,7 @@ Success criterion: a SandRun organization is linked to an OwnSand organization t
 Every path below exists. A new path starts as `planned` and changes to an actual path in the change that creates it, together with its workspace membership and its validation scripts.
 
 - `servers/sandrun-api/`: Go control plane on Fly.io in Ashburn, served at `https://sandrun.api.delino.io`. It owns the queue, the dispatcher and the GitHub App integration.
-- `packages/console-sandrun/`: private React module for [Console](project-console.md) (workspace package `@console/sandrun`) served at `https://console.delino.io/{slug}/sandrun`.
+- `packages/console-sandrun/`: private React module for [Console](project-console.md) (workspace package `@console/sandrun`) served at `https://console.delino.io/orgs/{slug}/sandrun`.
 - `cmds/delino/internal/sandruncmd/`, `cmds/delino/internal/mcpserver/` and `cmds/delino/internal/syncpath/`: the `delino sandrun` commands of the [`delino` command](project-delino-cli.md) and the `delino sandrun mcp` MCP server for coding agents.
 - `protos/delino/sandrun/`: the workspace package `@delino/sandrun-protos` with the Connect RPC schemas in `v1/`, the committed Go bindings and the committed TypeScript bindings.
 - `packages/sandrun-sdk/`: TypeScript SDK (workspace package `sandrun-sdk`).
@@ -46,13 +46,13 @@ The project has one hosted server deployable (the control plane on Fly.io in Ash
 
 ### Components
 
-| Component ID      | Path                        | Kind                 | Production origin or distribution          |
-| ----------------- | --------------------------- | -------------------- | ------------------------------------------ |
-| `sandrun-api`     | `servers/sandrun-api/`      | Fly Machine          | `https://sandrun.api.delino.io`            |
-| `sandrun-console` | `packages/console-sandrun/` | Console module       | `https://console.delino.io/{slug}/sandrun` |
-| `sandrun-sdk-ts`  | `packages/sandrun-sdk/`     | TypeScript package   | Private workspace package (unpublished)    |
-| `sandrun-sdk-go`  | `go/sandrun/`               | Go package           | Root Go module import path                 |
-| `sandrun-protos`  | `protos/delino/sandrun/v1/` | Schemas and bindings | Root Go module and generated TS code       |
+| Component ID      | Path                        | Kind                 | Production origin or distribution               |
+| ----------------- | --------------------------- | -------------------- | ----------------------------------------------- |
+| `sandrun-api`     | `servers/sandrun-api/`      | Fly Machine          | `https://sandrun.api.delino.io`                 |
+| `sandrun-console` | `packages/console-sandrun/` | Console module       | `https://console.delino.io/orgs/{slug}/sandrun` |
+| `sandrun-sdk-ts`  | `packages/sandrun-sdk/`     | TypeScript package   | Private workspace package (unpublished)         |
+| `sandrun-sdk-go`  | `go/sandrun/`               | Go package           | Root Go module import path                      |
+| `sandrun-protos`  | `protos/delino/sandrun/v1/` | Schemas and bindings | Root Go module and generated TS code            |
 
 ### Layering on OwnSand
 

@@ -26,7 +26,7 @@ describe("Overview running requests", () => {
         },
         { key: OVERVIEW_RUNNING_FIXTURE, scenario },
       );
-      await app.open("/acme/sandrun");
+      await app.open("/orgs/acme/sandrun");
 
       await expect(screen.getByText("No request is waiting")).toBeVisible();
       await expect(
@@ -71,7 +71,7 @@ describe("Overview running requests", () => {
         scenario: OverviewRunningScenario.Paused,
       },
     );
-    await app.open("/acme/sandrun");
+    await app.open("/orgs/acme/sandrun");
 
     const note = screen.getByText("1 request is starting or running.", {
       exact: true,
@@ -117,7 +117,7 @@ describe("Overview running requests", () => {
         scenario: OverviewRunningScenario.Mixed,
       },
     );
-    await app.open("/acme/sandrun");
+    await app.open("/orgs/acme/sandrun");
 
     const waiting = screen.getByRole("table", "Waiting requests");
     await expect(waiting.getByRole("cell", "queued-job")).toBeVisible();

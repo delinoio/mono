@@ -17,7 +17,7 @@ if (!model || !reasoningEffort)
 await using resources = new AsyncDisposableStack();
 const endpoint = await openBrowser(resources);
 const url =
-  area === "accounts" ? qa.accounts + "/billing" : qa.console + "/acme/";
+  area === "accounts" ? qa.accounts + "/billing" : qa.console + "/orgs/acme/";
 const entry =
   area === "console" || area === "accounts"
     ? ""

@@ -96,7 +96,7 @@ describe("GitHub installation rows", () => {
       sessionStorage.setItem(key, "enabled");
       return null;
     }, GITHUB_INSTALLATION_LAYOUT_FIXTURE);
-    await app.open("/acme/sandrun/integrations");
+    await app.open("/orgs/acme/sandrun/integrations");
     await expect(list.getByText(TITLE, { exact: true })).toBeVisible();
     await expect(
       row.getByRole("button", "Change runner group", { exact: true }),
@@ -180,7 +180,7 @@ describe("GitHub installation rows", () => {
     await expect(unlink).toBeHidden();
 
     // A member sees the same long login without management actions.
-    await app.open("/northwind/sandrun/integrations");
+    await app.open("/orgs/northwind/sandrun/integrations");
     await expect(list.getByText(TITLE, { exact: true })).toBeVisible();
     const member = await measure();
     expect(member.titleLines, "member: login wraps").toBeGreaterThan(1);

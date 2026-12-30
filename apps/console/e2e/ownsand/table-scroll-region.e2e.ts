@@ -69,7 +69,7 @@ describe("table scroll regions", () => {
     await app.open("/");
     // 1280 px is narrow enough for the seven sandbox columns to overflow.
     await browser.setViewport({ width: 1280, height: 800 });
-    await app.open("/acme/ownsand/sandboxes");
+    await app.open("/orgs/acme/ownsand/sandboxes");
     await expect(
       screen.getByRole("heading", "Sandboxes", { level: 1 }),
     ).toBeVisible();
@@ -168,7 +168,7 @@ describe("table scroll regions", () => {
   }) => {
     await app.open("/");
     await browser.setViewport({ width: 1280, height: 800 });
-    await app.open("/acme/ownsand/sandboxes");
+    await app.open("/orgs/acme/ownsand/sandboxes");
     await expect(screen.getByRole("region", "Sandbox list")).toBeVisible();
 
     await screen.getByRole("columnheader", "State").tap();
@@ -181,7 +181,7 @@ describe("table scroll regions", () => {
   });
 
   test("the device list is a named region", async ({ app, screen }) => {
-    await app.open("/acme/ownsand/devices");
+    await app.open("/orgs/acme/ownsand/devices");
     await expect(screen.getByRole("region", "Device list")).toBeVisible();
   });
 });
