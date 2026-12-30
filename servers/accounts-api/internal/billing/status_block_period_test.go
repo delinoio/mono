@@ -69,9 +69,8 @@ func TestStatusNoticesDistinguishBlocksWithSameStart(t *testing.T) {
 	}
 	ids, keys := f.noticeKeys(acct, NotifyOrganizationBlocked)
 	firstID, firstKey := ids[0], keys[0]
-	// The first block period keeps the key without a recovery sequence, so a
-	// notice that was queued before the sequence joined the key stays valid.
-	if want := string(NotifyOrganizationBlocked) + "/" + first.LinkID + "/" + microsText(blockedAt); firstKey != want {
+	prefix := string(NotifyOrganizationBlocked) + "/" + first.LinkID + "/" + microsText(blockedAt) + "/"
+	if want := prefix + "0"; firstKey != want {
 		t.Fatalf("first notice key = %q, want %q", firstKey, want)
 	}
 
@@ -104,8 +103,8 @@ func TestStatusNoticesDistinguishBlocksWithSameStart(t *testing.T) {
 	}
 	ids, keys = f.noticeKeys(acct, NotifyOrganizationBlocked)
 	secondID, secondKey := ids[1], keys[1]
-	if ids[0] != firstID || keys[0] != firstKey || secondKey != firstKey+"/"+strconv.FormatInt(recovered.Sequence, 10) {
-		t.Fatalf("second notice %s %q does not extend the first %s %q", secondID, secondKey, firstID, firstKey)
+	if ids[0] != firstID || keys[0] != firstKey || secondKey != prefix+strconv.FormatInt(recovered.Sequence, 10) {
+		t.Fatalf("second notice %s %q has the wrong sequence after %s %q", secondID, secondKey, firstID, firstKey)
 	}
 
 	// The worker suppresses the notice of the earlier block, which is no
@@ -192,18 +191,18 @@ func TestParseOrganizationNoticeKey(t *testing.T) {
 		wantRecovery int64
 		wantOK       bool
 	}{
-		{"first block", NotifyOrganizationBlocked, "organization_blocked/" + link + "/1700000000000001", 1700000000000001, 0, true},
+		{"first block", NotifyOrganizationBlocked, "organization_blocked/" + link + "/1700000000000001/0", 1700000000000001, 0, true},
 		{"later block", NotifyOrganizationBlocked, "organization_blocked/" + link + "/1700000000000001/42", 1700000000000001, 42, true},
 		{"later suspension", NotifyOrganizationSuspended, "organization_suspended/" + link + "/5/7", 5, 7, true},
-		{"wrong kind", NotifyOrganizationSuspended, "organization_blocked/" + link + "/5", 0, 0, false},
-		{"zero recovery", NotifyOrganizationBlocked, "organization_blocked/" + link + "/5/0", 0, 0, false},
+		{"wrong kind", NotifyOrganizationSuspended, "organization_blocked/" + link + "/5/0", 0, 0, false},
+		{"missing recovery", NotifyOrganizationBlocked, "organization_blocked/" + link + "/5", 0, 0, false},
 		{"leading zero recovery", NotifyOrganizationBlocked, "organization_blocked/" + link + "/5/07", 0, 0, false},
 		{"negative recovery", NotifyOrganizationBlocked, "organization_blocked/" + link + "/5/-1", 0, 0, false},
 		{"text recovery", NotifyOrganizationBlocked, "organization_blocked/" + link + "/5/x", 0, 0, false},
 		{"extra segment", NotifyOrganizationBlocked, "organization_blocked/" + link + "/5/7/9", 0, 0, false},
-		{"leading zero start", NotifyOrganizationBlocked, "organization_blocked/" + link + "/05", 0, 0, false},
+		{"leading zero start", NotifyOrganizationBlocked, "organization_blocked/" + link + "/05/0", 0, 0, false},
 		{"missing start", NotifyOrganizationBlocked, "organization_blocked/" + link, 0, 0, false},
-		{"invalid link", NotifyOrganizationBlocked, "organization_blocked/link/5", 0, 0, false},
+		{"invalid link", NotifyOrganizationBlocked, "organization_blocked/link/5/0", 0, 0, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -222,12 +221,7 @@ func TestParseOrganizationNoticeKey(t *testing.T) {
 	}
 }
 
-// TestLegacyNoticeOfLaterBlockIsDelivered checks that a notice that an older
-// version queued for a block after a recovery (its key has no recovery
-// sequence) is still delivered while the block is current, including the
-// recipients that earlier attempts did not reach, and that it is suppressed
-// once the block is over.
-func TestLegacyNoticeOfLaterBlockIsDelivered(t *testing.T) {
+func TestRecoveredLinkRequiresNoticeSequence(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
@@ -250,11 +244,9 @@ func TestLegacyNoticeOfLaterBlockIsDelivered(t *testing.T) {
 	if len(ids) != 2 {
 		t.Fatalf("blocked notices = %v, want one per block", keys)
 	}
-	// An older version queued the notice of the second block without the
-	// recovery sequence. The first notice is of the ended block and stays out.
-	legacyID := ids[1]
-	legacyKey := string(NotifyOrganizationBlocked) + "/" + second.LinkID + "/" + microsText(*second.BlockedSince)
-	if _, err := f.db.Pool.Exec(ctx(), `UPDATE billing_notifications SET dedup_key = $1 WHERE notification_id = $2`, legacyKey, legacyID); err != nil {
+	noticeID := ids[1]
+	missingSequence := string(NotifyOrganizationBlocked) + "/" + second.LinkID + "/" + microsText(*second.BlockedSince)
+	if _, err := f.db.Pool.Exec(ctx(), `UPDATE billing_notifications SET dedup_key = $1 WHERE notification_id = $2`, missingSequence, noticeID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -266,18 +258,15 @@ func TestLegacyNoticeOfLaterBlockIsDelivered(t *testing.T) {
 	if st := f.noticeState(ids[0]); !st.Abandoned || st.Sent {
 		t.Fatalf("notice of the ended block = %+v, want abandoned without a send", st)
 	}
-	if st := f.noticeState(legacyID); st.Abandoned || !st.Sent || len(st.Recipients) != 2 {
-		t.Fatalf("notice without a sequence = %+v, want sent to the owner and the admin", st)
+	if st := f.noticeState(noticeID); !st.Abandoned || st.Sent || len(st.Recipients) != 0 {
+		t.Fatalf("notice without a sequence = %+v, want abandoned", st)
 	}
-	if n := strings.Count(logs.String(), `"reason":"organization_block_not_current"`); n != 1 {
-		t.Fatalf("%d suppressions, want only the ended block:\n%s", n, logs)
+	if !strings.Contains(logs.String(), `"reason":"invalid_organization_notice_key"`) {
+		t.Fatalf("missing suppression for invalid key:\n%s", logs)
 	}
 }
 
-// TestLegacyNoticeOfEndedBlockIsSuppressed checks that a notice without a
-// recovery sequence whose block ended is not delivered. The same-start case is
-// covered by TestStatusNoticesDistinguishBlocksWithSameStart.
-func TestLegacyNoticeOfEndedBlockIsSuppressed(t *testing.T) {
+func TestNoticeOfEndedBlockIsSuppressed(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
@@ -292,12 +281,8 @@ func TestLegacyNoticeOfEndedBlockIsSuppressed(t *testing.T) {
 	f.wantStatus(org, StatusAllowed, ReasonNone)
 	f.clock.Advance(time.Hour)
 	f.deduct(acct, 25*usd)
-	second := f.wantStatus(org, StatusBlocked, ReasonNonPositiveBalance)
+	f.wantStatus(org, StatusBlocked, ReasonNonPositiveBalance)
 	ids, _ := f.noticeKeys(acct, NotifyOrganizationBlocked)
-	legacyKey := string(NotifyOrganizationBlocked) + "/" + second.LinkID + "/" + microsText(*second.BlockedSince)
-	if _, err := f.db.Pool.Exec(ctx(), `UPDATE billing_notifications SET dedup_key = $1 WHERE notification_id = $2`, legacyKey, ids[1]); err != nil {
-		t.Fatal(err)
-	}
 	// The link recovers again before the worker runs: the block of the notice
 	// is over.
 	f.credit(acct, 2500)

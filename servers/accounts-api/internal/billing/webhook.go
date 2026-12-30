@@ -562,7 +562,7 @@ func (s *Service) onPaymentFailed(ctx context.Context, tx pgx.Tx, observations *
 				return out, err
 			}
 			if t.Kind == TopUpManual {
-				if err := s.notifyVerifiedTopUpFailure(ctx, tx, observations, t, now); err != nil {
+				if err := s.enqueueTopUpFailure(ctx, tx, observations, t, FailurePaymentFailed, now); err != nil {
 					return out, err
 				}
 			}
