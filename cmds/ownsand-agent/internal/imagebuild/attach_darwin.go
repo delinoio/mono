@@ -46,6 +46,9 @@ func (disk *macOSDiskAttachment) detach(ctx context.Context, force bool) error {
 	if force {
 		args = append(args, "force")
 	}
+	if err := detachContextError(ctx); err != nil {
+		return err
+	}
 	if _, err := disk.run(ctx, diskutilPath, append(args, disk.dev)...); err != nil {
 		return err
 	}
@@ -53,6 +56,9 @@ func (disk *macOSDiskAttachment) detach(ctx context.Context, force bool) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("locate the disk eject helper: %w", err)
+	}
+	if err := detachContextError(ctx); err != nil {
+		return err
 	}
 	// The ioctl can block in the storage driver. Run it in a subprocess
 	// so the attempt uses the same deadline as the unmount.

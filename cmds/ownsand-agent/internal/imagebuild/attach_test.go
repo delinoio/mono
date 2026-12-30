@@ -864,6 +864,104 @@ func TestWithAttachedDiskPreservesReassignedDeviceAtDispatch(t *testing.T) {
 	}
 }
 
+func TestWithAttachedDiskBoundsDeviceOpenAndClose(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		stallAttempt   int
+		stallOpen      bool
+		wantDispatches []int
+	}{
+		{name: "normal open", stallAttempt: 1, stallOpen: true},
+		{name: "normal close", stallAttempt: 1, wantDispatches: []int{1}},
+		{name: "forced open", stallAttempt: 2, stallOpen: true, wantDispatches: []int{1}},
+		{name: "forced close", stallAttempt: 2, wantDispatches: []int{1, 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				disk := stagedDisk(t)
+				build := filepath.Dir(disk)
+				const stall = detachTimeout + time.Second
+				var opens int
+				var dispatches, closes []int
+				run := func(_ context.Context, tool string, args ...string) ([]byte, error) {
+					switch {
+					case tool == hdiutilPath && args[0] == "attach":
+						return []byte(attachPlist), nil
+					case tool == hdiutilPath && args[0] == "info":
+						return []byte(diskInfoPlist(disk, "/dev/disk4")), nil
+					default:
+						t.Errorf("unexpected host command %s %v", tool, args)
+						return nil, errors.New("unexpected host command")
+					}
+				}
+				open := func(_ hostRunner, whole string) (openDiskAttachment, error) {
+					if whole != "disk4" {
+						t.Errorf("opened %s, want disk4", whole)
+					}
+					opens++
+					id := opens
+					if id == tc.stallAttempt && tc.stallOpen {
+						time.Sleep(stall)
+					}
+					return fakeDiskAttachment{
+						detachFunc: func(ctx context.Context, force bool) error {
+							dispatches = append(dispatches, id)
+							if err := ctx.Err(); err != nil || force != (id == 2) {
+								t.Errorf("detach on handle %d used force=%t with context error %v", id, force, err)
+							}
+							if id == 1 {
+								return errors.New("disk busy")
+							}
+							return nil
+						},
+						closeFunc: func() {
+							if id == tc.stallAttempt && !tc.stallOpen {
+								time.Sleep(stall)
+							}
+							closes = append(closes, id)
+						},
+					}, nil
+				}
+
+				started := time.Now()
+				logger := discardLogger()
+				err := withAttachedDisk(t.Context(), run, open, disk, logger, func(string) error { return nil })
+				if elapsed := time.Since(started); elapsed != detachTimeout {
+					t.Errorf("cleanup returned after %v, want %v", elapsed, detachTimeout)
+				}
+				if !errors.Is(err, errDiskDetachUnconfirmed) || !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("cleanup error = %v, want unconfirmed detach and deadline exceeded", err)
+				}
+				err = cleanupFailedMacOSBuild(run, func() ([]string, error) {
+					t.Error("staging cleanup checked mounts despite unconfirmed detach")
+					return nil, nil
+				}, build, logger, err)
+				if !errors.Is(err, errDiskDetachUnconfirmed) {
+					t.Errorf("staging cleanup error = %v, want unconfirmed detach", err)
+				}
+				if _, err := os.Stat(disk); err != nil {
+					t.Errorf("staging did not retain the disk: %v", err)
+				}
+
+				// The stuck operation can finish later. Its worker must close
+				// only its own handle and avoid any further detach calls.
+				time.Sleep(stall)
+				synctest.Wait()
+				if opens != tc.stallAttempt || !reflect.DeepEqual(dispatches, tc.wantDispatches) {
+					t.Errorf("opens = %d, dispatches = %v, want %d and %v", opens, dispatches, tc.stallAttempt, tc.wantDispatches)
+				}
+				wantCloses := []int{1, 2}[:tc.stallAttempt]
+				if !reflect.DeepEqual(closes, wantCloses) {
+					t.Errorf("closed handles = %v, want %v", closes, wantCloses)
+				}
+				t.Logf("dispatches=%v closed_handles=%v staging_error=%v", dispatches, closes, err)
+			})
+		})
+	}
+}
+
 // A unique inventory match with the original whole disk permits each detach.
 func TestWithAttachedDiskChecksOwnershipBeforeEachDetach(t *testing.T) {
 	t.Parallel()

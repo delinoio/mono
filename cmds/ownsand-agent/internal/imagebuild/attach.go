@@ -168,8 +168,8 @@ var inventoryDiskEntryPattern = regexp.MustCompile(`^/dev/(disk[0-9]+)(?:s[0-9]+
 
 // findStagedDiskAttachment identifies one whole-disk entry for the staged file.
 // Partitions can reveal conflicting ownership, but cannot identify the device to detach.
-func findStagedDiskAttachment(run hostRunner, disk string) (string, error) {
-	images, err := readAttachedDiskInventory(context.Background(), run)
+func findStagedDiskAttachment(ctx context.Context, run hostRunner, disk string) (string, error) {
+	images, err := readAttachedDiskInventory(ctx, run)
 	if err != nil {
 		return "", err
 	}
@@ -237,8 +237,8 @@ func findStagedDiskAttachment(run hostRunner, disk string) (string, error) {
 // checkStagedAttachment runs a fresh bounded inventory lookup and compares the
 // result with the device that the attach reported. A diagnostic accompanies
 // attachmentUnconfirmed.
-func checkStagedAttachment(run hostRunner, disk, whole string, logger *slog.Logger) (attachmentCheck, error) {
-	current, err := findStagedDiskAttachment(run, disk)
+func checkStagedAttachment(ctx context.Context, run hostRunner, disk, whole string, logger *slog.Logger) (attachmentCheck, error) {
+	current, err := findStagedDiskAttachment(ctx, run, disk)
 	switch {
 	case errors.Is(err, errStagedImageAbsent):
 		return attachmentAbsent, nil
@@ -255,8 +255,8 @@ func checkStagedAttachment(run hostRunner, disk, whole string, logger *slog.Logg
 
 // A recovery detach requires a positive match when the attach result was
 // incomplete. A missing entry at this point leaves recovery unconfirmed.
-func checkRecoveredAttachment(run hostRunner, disk, whole string, logger *slog.Logger) (attachmentCheck, error) {
-	state, cause := checkStagedAttachment(run, disk, whole, logger)
+func checkRecoveredAttachment(ctx context.Context, run hostRunner, disk, whole string, logger *slog.Logger) (attachmentCheck, error) {
+	state, cause := checkStagedAttachment(ctx, run, disk, whole, logger)
 	if state == attachmentAbsent {
 		return attachmentUnconfirmed, errStagedImageAbsent
 	}
@@ -273,15 +273,17 @@ func withAttachedDisk(ctx context.Context, run hostRunner, open diskAttachmentOp
 	if err != nil {
 		err = fmt.Errorf("imagebuild: attach the guest disk: %w", err)
 		if whole := interruptedAttachDevice(out); whole != "" {
-			firstCheck := func() (attachmentCheck, error) {
-				state, cause := checkStagedAttachment(run, disk, whole, logger)
+			firstCheck := func(ctx context.Context) (attachmentCheck, error) {
+				state, cause := checkStagedAttachment(ctx, run, disk, whole, logger)
 				if state == attachmentUnconfirmed {
 					// The failed build still goes through staging recovery.
 					return attachmentUnrecovered, nil
 				}
 				return state, cause
 			}
-			forceCheck := func() (attachmentCheck, error) { return checkRecoveredAttachment(run, disk, whole, logger) }
+			forceCheck := func(ctx context.Context) (attachmentCheck, error) {
+				return checkRecoveredAttachment(ctx, run, disk, whole, logger)
+			}
 			if detachErr := detachDisk(run, open, whole, logger, firstCheck, forceCheck); detachErr != nil {
 				err = errors.Join(err, detachErr)
 			}
@@ -290,18 +292,22 @@ func withAttachedDisk(ctx context.Context, run hostRunner, open diskAttachmentOp
 	}
 	whole, guid := attachedWholeDisk(out)
 	if whole == "" {
-		recovered, lookupErr := findStagedDiskAttachment(run, disk)
+		recovered, lookupErr := findStagedDiskAttachment(context.Background(), run, disk)
 		if lookupErr != nil {
 			return errors.Join(errAttachDeviceMissing, fmt.Errorf("%w: %w", errDiskDetachUnconfirmed, lookupErr))
 		}
-		verify := func() (attachmentCheck, error) { return checkRecoveredAttachment(run, disk, recovered, logger) }
+		verify := func(ctx context.Context) (attachmentCheck, error) {
+			return checkRecoveredAttachment(ctx, run, disk, recovered, logger)
+		}
 		if detachErr := detachDisk(run, open, recovered, logger, verify, verify); detachErr != nil {
 			return errors.Join(errAttachDeviceMissing, detachErr)
 		}
 		return errAttachDeviceMissing
 	}
 	defer func() {
-		verify := func() (attachmentCheck, error) { return checkStagedAttachment(run, disk, whole, logger) }
+		verify := func(ctx context.Context) (attachmentCheck, error) {
+			return checkStagedAttachment(ctx, run, disk, whole, logger)
+		}
 		if detachErr := detachDisk(run, open, whole, logger, verify, verify); detachErr != nil {
 			err = errors.Join(err, detachErr)
 		}
@@ -339,23 +345,48 @@ func withMountedDataVolume(ctx context.Context, run hostRunner, data, mnt string
 
 // detachDisk opens the device before each ownership check and keeps it open
 // through that attempt. Both attempts run independently of the build context.
-func detachDisk(run hostRunner, open diskAttachmentOpener, whole string, logger *slog.Logger, verifyBeforeDetach, verifyBeforeForce func() (attachmentCheck, error)) error {
+func detachDisk(run hostRunner, open diskAttachmentOpener, whole string, logger *slog.Logger, verifyBeforeDetach, verifyBeforeForce func(context.Context) (attachmentCheck, error)) error {
 	dev := "/dev/" + whole
-	attempt := func(force bool, verify func() (attachmentCheck, error)) (attachmentCheck, error) {
-		attachment, openErr := open(run, whole)
-		if openErr == nil {
-			defer attachment.Close()
-		}
-		state, cause := verify()
-		if state != attachmentConfirmed {
-			return state, cause
-		}
-		if openErr != nil {
-			return attachmentUnconfirmed, fmt.Errorf("open the guest disk: %w", openErr)
-		}
+	attempt := func(force bool, verify func(context.Context) (attachmentCheck, error)) (attachmentCheck, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), detachTimeout)
 		defer cancel()
-		return attachmentConfirmed, attachment.detach(ctx, force)
+
+		// The Darwin storage driver can block open or close even when opened
+		// with O_NONBLOCK. Keep the handle in this worker until close returns.
+		// The caller can stop waiting without closing a descriptor in use or
+		// issuing a forced retry while the previous attempt still owns it.
+		state, cause := awaitNativeCall(ctx, func() (state attachmentCheck, cause error) {
+			if err := detachContextError(ctx); err != nil {
+				return attachmentUnconfirmed, err
+			}
+			attachment, openErr := open(run, whole)
+			if openErr == nil {
+				defer func() {
+					if err := attachment.Close(); err != nil {
+						state = attachmentUnconfirmed
+						cause = errors.Join(cause, fmt.Errorf("close the guest disk: %w", err))
+					}
+				}()
+			}
+			if err := detachContextError(ctx); err != nil {
+				return attachmentUnconfirmed, err
+			}
+			state, cause = verify(ctx)
+			if state != attachmentConfirmed {
+				return state, cause
+			}
+			if openErr != nil {
+				return attachmentUnconfirmed, fmt.Errorf("open the guest disk: %w", openErr)
+			}
+			if err := detachContextError(ctx); err != nil {
+				return attachmentUnconfirmed, err
+			}
+			return attachmentConfirmed, attachment.detach(ctx, force)
+		})
+		if err := detachContextError(ctx); err != nil {
+			return attachmentUnconfirmed, fmt.Errorf("guest disk detach attempt: %w", err)
+		}
+		return state, cause
 	}
 	state, detachErr := attempt(false, verifyBeforeDetach)
 	switch state {
@@ -381,6 +412,18 @@ func detachDisk(run hostRunner, open diskAttachmentOpener, whole string, logger 
 	}
 	if forceErr != nil {
 		return fmt.Errorf("%w for %s: detach: %w; forced detach: %w", errDiskDetachUnconfirmed, dev, detachErr, forceErr)
+	}
+	return nil
+}
+
+// A result at the deadline is too late even if the context timer has yet to
+// publish cancellation.
+func detachContextError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
 	}
 	return nil
 }
