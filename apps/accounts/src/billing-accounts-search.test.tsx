@@ -30,6 +30,50 @@ async function type(element: Element, value: string) {
 }
 
 describe("billing accounts search", () => {
+  test("waits for every page before declaring that a search has no matches", async () => {
+    const api = createFakeApi();
+    // The seeded account and 200 more make a one-row continuation page.
+    addBillingAccounts(api, 200);
+    const thirdId = "0193a1b2-0001-7000-8000-000000000200";
+    api.accounts.get(thirdId)!.name = "Third";
+
+    let requests = 0;
+    const held: Array<() => void> = [];
+    api.gates.set("ListBillingAccounts", {
+      then(resolve: () => void) {
+        requests += 1;
+        if (requests === 1) resolve();
+        else held.push(resolve);
+      },
+    } as unknown as Promise<unknown>);
+
+    renderApp("/billing", { api });
+    const firstAccount = await screen.findByRole("link", {
+      name: /Acme Robotics/,
+    });
+    expect(firstAccount).toBeTruthy();
+    await screen.findByText("Loading more");
+
+    const search = screen.getByRole("searchbox", {
+      name: "Search billing accounts",
+    });
+    await type(search, "Third");
+
+    expect(
+      screen.queryByText("No billing accounts match your search"),
+    ).toBeNull();
+    expect(screen.getByText("Loading more")).toBeTruthy();
+
+    await act(async () => {
+      for (const resolve of held.splice(0)) resolve();
+    });
+
+    expect(await screen.findByRole("link", { name: /Third/ })).toBeTruthy();
+    expect(
+      screen.queryByText("No billing accounts match your search"),
+    ).toBeNull();
+  });
+
   test("keeps the search field visible when a refresh shrinks the list to one account while a query is active", async () => {
     const api = createFakeApi();
     addBillingAccounts(api, 1);
