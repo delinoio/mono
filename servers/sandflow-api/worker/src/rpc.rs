@@ -195,6 +195,11 @@ impl Clients {
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .build()?;
+        Self::from_env(http, |key| std::env::var(key).ok())
+    }
+
+    fn from_env(http: Client, read: impl Fn(&str) -> Option<String>) -> Result<Self> {
+        let setting = |key: &str, fallback: &str| setting(read(key), fallback);
         let make = |env: &str,
                     resource: &'static str,
                     scope: &'static str,
@@ -203,7 +208,8 @@ impl Clients {
             let origin = endpoint(&setting(env, resource), true)?;
             let token_url = endpoint(&setting("LOGTO_TOKEN_ENDPOINT", ""), false)?;
             let id = setting("LOGTO_M2M_CLIENT_ID", "");
-            let secret = std::env::var("LOGTO_M2M_CLIENT_SECRET")?;
+            let secret = read("LOGTO_M2M_CLIENT_SECRET").unwrap_or_default();
+            let secret = secret.trim_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
             if id.is_empty() || secret.is_empty() {
                 return Err("missing machine identity".into());
             }
@@ -214,7 +220,7 @@ impl Clients {
                 scope,
                 token_url,
                 id,
-                secret,
+                secret: secret.to_owned(),
                 cache: Mutex::new(None),
             })
         };

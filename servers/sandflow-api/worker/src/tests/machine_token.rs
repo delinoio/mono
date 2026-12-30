@@ -7,6 +7,7 @@ use std::{
     thread,
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use sandflow_worker::{Definition, Execution, Kind, Mode, Run, encode};
 
 use super::*;
@@ -69,23 +70,33 @@ fn fixture_service(listener: &TcpListener) -> Service {
 
 fn accept_fixture_request(listener: &TcpListener) -> (String, TcpStream) {
     let (stream, _) = listener.accept().unwrap();
+    let (path, _, stream) = read_fixture_request(stream);
+    (path, stream)
+}
+
+fn read_fixture_request(stream: TcpStream) -> (String, Option<String>, TcpStream) {
     let mut request = BufReader::new(stream);
     let mut request_line = String::new();
     request.read_line(&mut request_line).unwrap();
     let path = request_line.split_whitespace().nth(1).unwrap().into();
     let mut content_length = 0;
+    let mut authorization = None;
     loop {
         let mut line = String::new();
         assert_ne!(request.read_line(&mut line).unwrap(), 0);
         if line == "\r\n" {
             break;
         }
-        if let Some(value) = line.strip_prefix("content-length: ") {
-            content_length = value.trim().parse().unwrap();
+        if let Some((name, value)) = line.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                content_length = value.trim().parse().unwrap();
+            } else if name.eq_ignore_ascii_case("authorization") {
+                authorization = Some(value.trim().to_owned());
+            }
         }
     }
     request.read_exact(&mut vec![0; content_length]).unwrap();
-    (path, request.into_inner())
+    (path, authorization, request.into_inner())
 }
 
 fn fixture_response(mut stream: TcpStream, content_type: &str, body: &[u8]) {
@@ -97,6 +108,140 @@ fn fixture_response(mut stream: TcpStream, content_type: &str, body: &[u8]) {
     )
     .unwrap();
     stream.write_all(body).unwrap();
+}
+
+#[tokio::test]
+async fn configured_machine_identity() {
+    use ExpectedToken::{Granted, Missing, Rejected};
+
+    enum ExpectedToken {
+        Granted(&'static str),
+        Missing,
+        Rejected,
+    }
+
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let http = Client::builder().no_proxy().build().unwrap();
+    let logs = Arc::new(StdMutex::new(Vec::new()));
+    let captured = logs.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_writer(move || LogWriter(captured.clone()))
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let padded = format!("\x0b {FIXTURE_SECRET}\t\n\r\x0c");
+    let unicode_edges = "\u{00a0}fixture-client-secret\u{00a0}";
+    let padded_unicode_edges = format!(" \t{unicode_edges}\n");
+    for (name, secret, outcome) in [
+        ("padded", Some(padded.as_str()), Granted(FIXTURE_SECRET)),
+        ("ASCII whitespace only", Some(" \t\n\x0b\x0c\r"), Missing),
+        ("empty", Some(""), Missing),
+        ("unset", None, Missing),
+        (
+            "interior space",
+            Some("fixture secret"),
+            Granted("fixture secret"),
+        ),
+        ("clean", Some(FIXTURE_SECRET), Granted(FIXTURE_SECRET)),
+        (
+            "non-ASCII whitespace at edges",
+            Some(padded_unicode_edges.as_str()),
+            Granted(unicode_edges),
+        ),
+        (
+            "non-ASCII whitespace only",
+            Some("\u{00a0}"),
+            Granted("\u{00a0}"),
+        ),
+        ("padded rejected", Some(padded.as_str()), Rejected),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!(
+            " http://{}/fixture-token-endpoint\t",
+            listener.local_addr().unwrap()
+        );
+        let id = format!(" {FIXTURE_ID} ");
+        let clients = Clients::from_env(http.clone(), |key| {
+            match key {
+                "LOGTO_TOKEN_ENDPOINT" => Some(endpoint.as_str()),
+                "LOGTO_M2M_CLIENT_ID" => Some(id.as_str()),
+                "LOGTO_M2M_CLIENT_SECRET" => secret,
+                _ => None,
+            }
+            .map(str::to_owned)
+        });
+        let expected = match outcome {
+            Granted(secret) => secret,
+            Rejected => FIXTURE_SECRET,
+            Missing => {
+                assert!(
+                    matches!(clients, Err(error) if error.to_string() == "missing machine identity"),
+                    "{name}: expected missing identity"
+                );
+                let listener = listener.into_std().unwrap();
+                assert!(
+                    matches!(listener.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+                );
+                assert!(logs.lock().unwrap().is_empty());
+                continue;
+            }
+        };
+        let clients =
+            clients.unwrap_or_else(|_| panic!("{name}: fixture client construction failed"));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let grant_token = matches!(outcome, Granted(_));
+        let respond = async {
+            let (stream, _) = timeout_at(deadline, listener.accept())
+                .await
+                .unwrap_or_else(|_| panic!("{name}: fixture request timed out"))
+                .unwrap();
+            tokio::task::spawn_blocking(move || {
+                let stream = stream.into_std().unwrap();
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+                let (path, authorization, mut stream) = read_fixture_request(stream);
+                assert_eq!(path, "/fixture-token-endpoint");
+                let header = format!(
+                    "Basic {}",
+                    STANDARD.encode(format!("{FIXTURE_ID}:{expected}"))
+                );
+                assert!(authorization.as_deref() == Some(header.as_str()), "{name}: unexpected Basic credential");
+                if grant_token {
+                    fixture_response(
+                        stream,
+                        "application/json",
+                        br#"{"access_token":"fixture-access-token","token_type":"Bearer","expires_in":120}"#,
+                    );
+                } else {
+                    stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                }
+            })
+            .await
+            .unwrap();
+        };
+        let (token, ()) = tokio::join!(clients.crew.token(deadline), respond);
+        let event = std::mem::take(&mut *logs.lock().unwrap());
+        if matches!(outcome, Rejected) {
+            assert!(
+                matches!(token, Err(Error::Rejected)),
+                "{name}: expected token rejection"
+            );
+            let output = std::str::from_utf8(&event).unwrap();
+            assert!(output.contains("logto_machine_token_failed"));
+            assert!(
+                !output.contains(expected),
+                "{name}: fixture credential in log"
+            );
+        } else {
+            assert!(
+                matches!(token, Ok(token) if token == FIXTURE_TOKEN),
+                "{name}: expected a fixture token"
+            );
+            assert!(event.is_empty());
+        }
+    }
 }
 
 #[tokio::test]
