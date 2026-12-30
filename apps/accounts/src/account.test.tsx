@@ -668,7 +668,7 @@ describe("account management pages", () => {
 
     expect(
       await screen.findByText(
-        "Manage signed-in devices and authorized applications in your Delino sign-in settings.",
+        "Couldn’t load your signed-in devices or authorized applications. Manage them in your Delino sign-in settings.",
       ),
     ).toBeTruthy();
     expect(screen.queryByText("No active sessions found.")).toBeNull();
@@ -725,7 +725,7 @@ describe("account management pages", () => {
 
     expect(
       await screen.findByText(
-        "Manage connected sign-in accounts in your Delino sign-in settings.",
+        "Couldn’t load your connected sign-in accounts. Manage them in your Delino sign-in settings.",
       ),
     ).toBeTruthy();
     expect(screen.queryByText("Not connected")).toBeNull();
