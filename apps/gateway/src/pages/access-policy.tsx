@@ -255,6 +255,10 @@ export function PoliciesPage({
     typeof mergedLimits.RPM === "number" && mergedLimits.RPM > 0
       ? formatNumber(mergedLimits.RPM)
       : t("common.unlimited");
+  const tpmDisplay =
+    typeof mergedLimits.TPM === "number" && mergedLimits.TPM > 0
+      ? plural("policies.tokens", mergedLimits.TPM)
+      : t("common.unlimited");
   const concurrencyDisplay =
     typeof mergedLimits.Concurrency === "number" && mergedLimits.Concurrency > 0
       ? formatNumber(mergedLimits.Concurrency)
@@ -426,6 +430,12 @@ export function PoliciesPage({
                     {t("common.requestsMinRpm")}
                   </span>
                   <strong className="stat-tile-value">{rpmDisplay}</strong>
+                </div>
+                <div className="stat-tile">
+                  <span className="stat-tile-label">
+                    {t("common.tokensMinTpm")}
+                  </span>
+                  <strong className="stat-tile-value">{tpmDisplay}</strong>
                 </div>
                 <div className="stat-tile">
                   <span className="stat-tile-label">
