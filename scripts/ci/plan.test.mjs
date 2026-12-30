@@ -542,6 +542,7 @@ test("the modules that a selected job imports select that job", () => {
 
 test("files that package tasks read outside their package select workspace tasks", () => {
   for (const path of [
+    "scripts/ci/markdown-links.mjs",
     "scripts/ci/native-version.mjs",
     "scripts/ci/repository-rules.mjs",
     "scripts/ci/source-comments.mjs",
