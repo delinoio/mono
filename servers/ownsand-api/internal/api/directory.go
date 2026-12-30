@@ -96,14 +96,6 @@ func sharedGrant(ctx context.Context) productaccess.Grant {
 }
 
 func (s *Service) prepareShared(ctx context.Context, req connect.AnyRequest) (context.Context, error) {
-	procedure := req.Spec().Procedure
-	switch procedure {
-	case rpc.OrganizationServiceCreateOrganizationProcedure, rpc.OrganizationServiceDeleteOrganizationProcedure, rpc.OrganizationServiceTransferOwnershipProcedure:
-		return ctx, errPrecondition("manage organizations in Accounts")
-	}
-	if strings.HasPrefix(procedure, "/"+rpc.MemberServiceName+"/") {
-		return ctx, errPrecondition("manage membership in Accounts")
-	}
 	p, ok := auth.PrincipalFrom(ctx)
 	if !ok || !p.IsUser() {
 		return ctx, nil

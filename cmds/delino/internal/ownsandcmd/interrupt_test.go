@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -19,7 +18,6 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	ownsand "github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
@@ -89,116 +87,6 @@ func runInterrupted(t *testing.T, r *runner, args ...string) result {
 		t.Fatal("the command did not end after the cancellation")
 	}
 	return result{}
-}
-
-func TestMemberAcceptInterruptedWhileReadingStandardInput(t *testing.T) {
-	r := newRunner(t)
-	res := runInterrupted(t, r, "--no-color", "member", "accept")
-	if res.code != ExitInterrupted {
-		t.Fatalf("exit %d, want %d (stderr %q)", res.code, ExitInterrupted, res.stderr)
-	}
-	if !strings.Contains(res.stderr, "error: interrupted") {
-		t.Fatalf("stderr %q does not say that the command was interrupted", res.stderr)
-	}
-	for _, c := range r.f.callNames() {
-		if c == "AcceptInvitation" {
-			t.Fatal("AcceptInvitation was sent after the interrupt")
-		}
-	}
-}
-
-func TestMemberAcceptDeadlineWhileReadingStandardInput(t *testing.T) {
-	r := newRunner(t)
-	stdin := blockedStdin(t)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	var out, errb bytes.Buffer
-	done := make(chan int, 1)
-	go func() {
-		done <- Run(ctx, Env{
-			Args:   []string{"--no-color", "member", "accept"},
-			Stdin:  stdin,
-			Stdout: &out,
-			Stderr: &errb,
-			LookupEnv: func(k string) (string, bool) {
-				v, ok := r.env[k]
-				return v, ok
-			},
-		})
-	}()
-	var code int
-	select {
-	case code = <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the command did not end after its deadline")
-	}
-	select {
-	case <-stdin.started:
-	default:
-		t.Fatal("the command ended without a read of standard input")
-	}
-	want := result{code: ExitError, stderr: "error: read the invitation secret: context deadline exceeded\n"}
-	if got := (result{code: code, stdout: out.String(), stderr: errb.String()}); got != want {
-		t.Fatalf("member accept after the deadline = %+v, want %+v", got, want)
-	}
-	if calls := r.f.callNames(); len(calls) != 0 {
-		t.Errorf("API received calls after the deadline: %v", calls)
-	}
-}
-
-func TestMemberAcceptRPCCancellation(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		interrupt  bool
-		wantCode   int
-		wantStderr string
-	}{
-		{"local interrupt", true, ExitInterrupted, "error: interrupted\n"},
-		{"server cancellation", false, ExitError, "error: canceled: fixture server cancellation\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-			defer cancel()
-			release := make(chan struct{})
-			defer close(release)
-			handler := connect.NewUnaryHandler(
-				ownsandv1connect.MemberServiceAcceptInvitationProcedure,
-				func(context.Context, *connect.Request[ownsandv1.AcceptInvitationRequest]) (*connect.Response[ownsandv1.AcceptInvitationResponse], error) {
-					if tc.interrupt {
-						cancel()
-						// Keep the RPC in flight until the client reports its result.
-						select {
-						case <-release:
-						case <-time.After(30 * time.Second):
-						}
-					}
-					return nil, connect.NewError(connect.CodeCanceled, errors.New("fixture server cancellation"))
-				},
-			)
-			srv := httptest.NewUnstartedServer(handler)
-			srv.Config.Protocols = new(http.Protocols)
-			srv.Config.Protocols.SetUnencryptedHTTP2(true)
-			srv.Start()
-			t.Cleanup(srv.Close)
-
-			var out, errb bytes.Buffer
-			code := Run(ctx, Env{
-				Args:   []string{"--no-color", "--api-url", srv.URL, "member", "accept"},
-				Stdin:  strings.NewReader("osi_fixture\n"),
-				Stdout: &out,
-				Stderr: &errb,
-				LookupEnv: func(key string) (string, bool) {
-					if key == ownsand.EnvAPIKey {
-						return "osk_testkey", true
-					}
-					return "", false
-				},
-			})
-			if code != tc.wantCode || out.Len() != 0 || errb.String() != tc.wantStderr {
-				t.Fatalf("exit %d, stdout %q, stderr %q; want exit %d, empty stdout, stderr %q", code, out.String(), errb.String(), tc.wantCode, tc.wantStderr)
-			}
-		})
-	}
 }
 
 func TestOrganizationListRPCCancellation(t *testing.T) {

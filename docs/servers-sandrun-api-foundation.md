@@ -1,10 +1,10 @@
 # servers-sandrun-api foundation contract
 
-Hosted clients follow the [Accounts upgrade path](project-console.md#upgrading-clients). Organization mutations and membership management belong to Accounts. The corresponding v1 calls return `failed_precondition`. SandRun also rejects manual OwnSand link changes. Descriptions of those retired operations below document historical clients and stored data only.
+Follow the [Accounts upgrade path](project-console.md#upgrading-clients). Manage organizations, members and invitations in Delino Console. SandRun registers only `GetOrganization`, `ListOrganizations` and `UpdateOrganizationSettings` on `OrganizationService` and only `GetOwnSandLink` on `OwnSandLinkService`. The hosted API does not register `MemberService`. Connect clients receive `unimplemented` for unregistered methods. The v1 schema and the descriptions of retired operations below cover historical data and test fixtures.
 
 ## Scope
 
-This contract owns the `sandrun-api` control plane of [`sandrun`](project-sandrun.md) at `servers/sandrun-api/`. The control plane is the system of record for SandRun organizations, memberships, OwnSand links, GitHub installations, runner profiles, requests, runners, personal API keys and audit events. It receives demand from GitHub and from users who ask for dev sessions, keeps one queue per organization, creates and deletes runners through the OwnSand API, and starts the runner programs in them. For dev sessions, it relays the owner's commands and file transfers to the OwnSand data path.
+This contract owns the `sandrun-api` control plane of [`sandrun`](project-sandrun.md) at `servers/sandrun-api/`. Accounts manages organizations and memberships. The control plane stores local projections and manages OwnSand links, GitHub installations, runner profiles, requests, runners, personal API keys and audit events. It receives demand from GitHub and from users who ask for dev sessions, keeps one queue per organization, creates and deletes runners through the OwnSand API, and starts the runner programs in them. For dev sessions, it relays the owner's commands and file transfers to the OwnSand data path.
 
 The control plane runs no sandbox and stores no runner output, dev session command output or dev session file contents. It is licensed under `FSL-1.1-ALv2` according to the [license contract](repository-license-contract.md).
 
@@ -132,6 +132,8 @@ A personal API key authorizes as its user in the organization of the key. The se
 - When the COMMIT of `AcceptInvitation` fails with an uncertain outcome (not a PostgreSQL rejection) after the transaction body succeeded, the server asks PostgreSQL for the final status of the transaction (`txid_status`). When the status is committed, it returns the joined organization and member, and logs `invitation_accept_commit_recovered`. When the status is aborted, nothing was stored and the invitation stays usable under its expiry and revocation rules, so it returns `UNAVAILABLE` (retryable) and logs `invitation_accept_commit_aborted`. When the status stays unknown, the transaction can still commit later, so it returns `INTERNAL` and logs `invitation_accept_commit_unknown`. A used invitation still returns `not_found` to every caller, the accepting user included.
 
 ### OwnSand link
+
+The [shared directory](#shared-directory) provisions the link automatically. The manual operations below describe historical records and test fixtures. Hosted clients can only read the link.
 
 - An admin links the SandRun organization to an OwnSand organization with `SetOwnSandLink`. The request carries the OwnSand organization ID and an OwnSand organization API key.
 - The server validates the link before it stores it: it calls OwnSand `ListDevices` for that organization with that key. A key of another organization fails there with `not_found`, so a stored link always matches its key. `SetOwnSandLink` reports that OwnSand rejected the key only for an `unauthenticated` answer that OwnSand sent (a Connect wire error). An `unauthenticated` code that the client makes from an intermediary's HTTP 401 without a Connect code returns `unavailable`, because nothing shows that OwnSand checked the key. Neither failure stores the key or changes a stored link.

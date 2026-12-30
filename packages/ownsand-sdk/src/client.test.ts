@@ -20,7 +20,6 @@ import {
   HostOs,
   SandboxState,
 } from "@delino/ownsand-protos/v1/common_pb";
-import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
 import {
@@ -171,6 +170,15 @@ describe("client construction", () => {
 });
 
 describe("organization", () => {
+  test("exposes only organization reads", () => {
+    const { client } = setup();
+    expect(Object.keys(client.organizations).sort()).toEqual([
+      "getOrganization",
+      "listOrganizations",
+    ]);
+    expect(client).not.toHaveProperty("members");
+  });
+
   test("uses OWNSAND_ORG when the client option is empty", async () => {
     const h = setup({ organizationId: "", env: { OWNSAND_ORG: ORG } });
     h.api.unary(SnapshotService, "GetSnapshot", (req) => ({
@@ -238,20 +246,24 @@ describe("organization", () => {
 
   test("fills the default organization and lets a call override it", async () => {
     const h = setup();
-    h.api.unary(MemberService, "ListMembers", () => ({}));
-    await h.client.members.listMembers({});
-    await h.client.members.listMembers({ organizationId: "other-org" });
+    h.api.unary(OrganizationService, "GetOrganization", () => ({}));
+    await h.client.organizations.getOrganization({});
+    await h.client.organizations.getOrganization({
+      organizationId: "other-org",
+    });
     expect(
       h.api
-        .callsOf("ListMembers")
+        .callsOf("GetOrganization")
         .map((c) => (c.request as any).organizationId),
     ).toEqual([ORG, "other-org"]);
   });
 
   test("fails before sending when an RPC needs an organization that is not set", async () => {
     const h = setup({ organizationId: undefined });
-    h.api.unary(MemberService, "ListMembers", () => ({}));
-    const error = await h.client.members.listMembers({}).catch((e) => e);
+    h.api.unary(OrganizationService, "GetOrganization", () => ({}));
+    const error = await h.client.organizations
+      .getOrganization({})
+      .catch((e) => e);
     expect(error).toBeInstanceOf(ConnectError);
     expect(error.code).toBe(Code.InvalidArgument);
     expect(h.api.calls).toHaveLength(0);

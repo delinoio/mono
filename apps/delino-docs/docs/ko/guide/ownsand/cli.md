@@ -98,27 +98,15 @@ delino ownsand device list
 
 [Delino Console](https://console.delino.io)의 **설정** → **멤버**에서 팀 멤버를 관리하세요. 소유자만 관리자를 지정하거나 소유권을 이전할 수 있습니다. 관리자는 일반 멤버를 제거할 수 있습니다. 소유자는 모든 제품의 관리자입니다. 조직 관리자를 포함한 다른 멤버에게는 소유자가 **설정** → **권한**에서 제품별로 접근 권한을 부여합니다.
 
-`member` 명령과 `org create`, `org transfer`, `org delete`는 독립 실행형 배포에서만 작동하며, Delino 호스팅 환경에서는 작동하지 않습니다.
-
-| 명령                                                      | 접근 권한 | 플래그                                              |
-| --------------------------------------------------------- | --------- | --------------------------------------------------- |
-| `delino ownsand billing status`                           | API 키    | API 키를 사용하면 잔액과 사용량이 표시되지 않습니다 |
-| `delino ownsand org list`                                 | 사용자    | `--page-size`, `--page-token`                       |
-| `delino ownsand org create`                               | 사용자    | `--name`(필수)                                      |
-| `delino ownsand org get`                                  | 사용자    |                                                     |
-| `delino ownsand org transfer <user-id>`                   | 사용자    |                                                     |
-| `delino ownsand org delete`                               | 사용자    |                                                     |
-| `delino ownsand member list`                              | 사용자    | `--page-size`, `--page-token`                       |
-| `delino ownsand member invite`                            | 사용자    | `--role`(`member` 또는 `admin`, 기본값 `member`)    |
-| `delino ownsand member invitations`                       | 사용자    | `--page-size`, `--page-token`                       |
-| `delino ownsand member revoke-invitation <invitation-id>` | 사용자    |                                                     |
-| `delino ownsand member accept`                            | 사용자    | `--secret-file`(기본값: 표준 입력)                  |
-| `delino ownsand member set-role <user-id>`                | 사용자    | `--role`(필수)                                      |
-| `delino ownsand member remove <user-id>`                  | 사용자    |                                                     |
-| `delino ownsand api-key create`                           | 사용자    | `--name`(필수)                                      |
-| `delino ownsand api-key list`                             | 사용자    | `--page-size`, `--page-token`                       |
-| `delino ownsand api-key revoke <api-key-id>`              | 사용자    |                                                     |
-| `delino login`, `delino logout`                           |           | [로그인](#sign-in) 참조                             |
+| 명령                                         | 접근 권한 | 플래그                                              |
+| -------------------------------------------- | --------- | --------------------------------------------------- |
+| `delino ownsand billing status`              | API 키    | API 키를 사용하면 잔액과 사용량이 표시되지 않습니다 |
+| `delino ownsand org list`                    | 사용자    | `--page-size`, `--page-token`                       |
+| `delino ownsand org get`                     | 사용자    |                                                     |
+| `delino ownsand api-key create`              | 사용자    | `--name`(필수)                                      |
+| `delino ownsand api-key list`                | 사용자    | `--page-size`, `--page-token`                       |
+| `delino ownsand api-key revoke <api-key-id>` | 사용자    |                                                     |
+| `delino login`, `delino logout`              |           | [로그인](#sign-in) 참조                             |
 
 **경고:** `delete`, `remove`, `revoke` 명령은 실행 전에 확인을 요청하지 않습니다.
 

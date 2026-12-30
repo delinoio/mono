@@ -3,14 +3,12 @@
 package ownsandcmd
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"math"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -150,16 +148,6 @@ func (a *app) orgSetup() (string, error) {
 
 // Enum flag parsers. Each accepts the lowercase value name.
 
-func parseRole(s string) (ownsandv1.Role, error) {
-	switch s {
-	case "admin":
-		return ownsandv1.Role_ROLE_ADMIN, nil
-	case "member":
-		return ownsandv1.Role_ROLE_MEMBER, nil
-	}
-	return 0, usageErr("--role must be admin or member")
-}
-
 func parseHostOS(s string) (ownsandv1.HostOs, error) {
 	switch s {
 	case "linux":
@@ -283,26 +271,6 @@ func (a *app) orgList(ctx context.Context, name string, args []string) error {
 	return a.printList(res, res.GetNextPageToken(), []string{"ID", "NAME", "ROLE", "CREATED"}, rows)
 }
 
-func (a *app) orgCreate(ctx context.Context, name string, args []string) error {
-	fs := a.newFlags(name)
-	orgName := fs.String("name", "", "organization name (required)")
-	if _, err := a.positional(fs, args); err != nil {
-		return err
-	}
-	if *orgName == "" {
-		return usageErr("--name is required")
-	}
-	c, err := a.sdk()
-	if err != nil {
-		return err
-	}
-	res, err := c.Organizations().Create(ctx, &ownsandv1.CreateOrganizationRequest{Name: *orgName})
-	if err != nil {
-		return err
-	}
-	return a.printMessage(res.GetOrganization())
-}
-
 func (a *app) orgGet(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
 	if _, err := a.positional(fs, args); err != nil {
@@ -317,39 +285,6 @@ func (a *app) orgGet(ctx context.Context, name string, args []string) error {
 		return err
 	}
 	return a.printMessage(res.GetOrganization())
-}
-
-func (a *app) orgDelete(ctx context.Context, name string, args []string) error {
-	fs := a.newFlags(name)
-	if _, err := a.positional(fs, args); err != nil {
-		return err
-	}
-	org, err := a.orgSetup()
-	if err != nil {
-		return err
-	}
-	res, err := a.client.Organizations().Delete(ctx, &ownsandv1.DeleteOrganizationRequest{OrganizationId: org})
-	if err != nil {
-		return err
-	}
-	return a.printDone(res, "Deleted organization "+org+".")
-}
-
-func (a *app) orgTransfer(ctx context.Context, name string, args []string) error {
-	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "user-id")
-	if err != nil {
-		return err
-	}
-	org, err := a.orgSetup()
-	if err != nil {
-		return err
-	}
-	res, err := a.client.Organizations().TransferOwnership(ctx, &ownsandv1.TransferOwnershipRequest{OrganizationId: org, UserId: rest[0]})
-	if err != nil {
-		return err
-	}
-	return a.printDone(res, "Transferred ownership.")
 }
 
 // printDone prints an empty response: {} in JSON, a sentence in text. The
@@ -371,206 +306,6 @@ func (a *app) printDone(res proto.Message, text string) error {
 		return io.ErrShortWrite
 	}
 	return nil
-}
-
-// ---- member ----
-
-func (a *app) memberList(ctx context.Context, name string, args []string) error {
-	fs := a.newFlags(name)
-	page := addPageFlags(fs)
-	if _, err := a.positional(fs, args); err != nil {
-		return err
-	}
-	org, err := a.orgSetup()
-	if err != nil {
-		return err
-	}
-	res, err := a.client.Members().List(ctx, &ownsandv1.ListMembersRequest{OrganizationId: org, PageSize: page.size, PageToken: page.token})
-	if err != nil {
-		return err
-	}
-	var rows [][]string
-	for _, m := range res.GetMembers() {
-		rows = append(rows, []string{m.GetUserId(), protoview.EnumName(m.GetRole()), m.GetDisplayName(), protoview.Time(m.GetJoinTime())})
-	}
-	return a.printList(res, res.GetNextPageToken(), []string{"USER", "ROLE", "NAME", "JOINED"}, rows)
-}
-
-func (a *app) memberInvite(ctx context.Context, name string, args []string) error {
-	fs := a.newFlags(name)
-	role := fs.String("role", "member", "role: admin or member")
-	if _, err := a.positional(fs, args); err != nil {
-		return err
-	}
-	r, err := parseRole(*role)
-	if err != nil {
-		return err
-	}
-	org, err := a.orgSetup()
-	if err != nil {
-		return err
-	}
-	res, err := a.client.Members().CreateInvitation(ctx, &ownsandv1.CreateInvitationRequest{OrganizationId: org, Role: r})
-	if err != nil {
-		return err
-	}
-	return a.printSecret(res.GetInvitation(), "invitation_secret", res.GetInvitationSecret())
-}
-
-func (a *app) memberInvitations(ctx context.Context, name string, args []string) error {
-	fs := a.newFlags(name)
-	page := addPageFlags(fs)
-	if _, err := a.positional(fs, args); err != nil {
-		return err
-	}
-	org, err := a.orgSetup()
-	if err != nil {
-		return err
-	}
-	res, err := a.client.Members().ListInvitations(ctx, &ownsandv1.ListInvitationsRequest{OrganizationId: org, PageSize: page.size, PageToken: page.token})
-	if err != nil {
-		return err
-	}
-	var rows [][]string
-	for _, i := range res.GetInvitations() {
-		rows = append(rows, []string{i.GetInvitationId(), protoview.EnumName(i.GetRole()), protoview.EnumName(i.GetState()), i.GetSecretPrefix(), protoview.Time(i.GetExpireTime())})
-	}
-	return a.printList(res, res.GetNextPageToken(), []string{"ID", "ROLE", "STATE", "PREFIX", "EXPIRES"}, rows)
-}
-
-func (a *app) memberRevokeInvitation(ctx context.Context, name string, args []string) error {
-	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "invitation-id")
-	if err != nil {
-		return err
-	}
-	if err := idArg("invitation-id", rest[0]); err != nil {
-		return err
-	}
-	org, err := a.orgSetup()
-	if err != nil {
-		return err
-	}
-	res, err := a.client.Members().RevokeInvitation(ctx, &ownsandv1.RevokeInvitationRequest{OrganizationId: org, InvitationId: rest[0]})
-	if err != nil {
-		return err
-	}
-	return a.printMessage(res.GetInvitation())
-}
-
-// memberAccept reads the invitation secret from standard input or from
-// --secret-file, never from an argument, because other local users can
-// read process arguments.
-func (a *app) memberAccept(ctx context.Context, name string, args []string) error {
-	fs := a.newFlags(name)
-	secretFile := fs.String("secret-file", "", "file that holds the invitation secret (default: standard input)")
-	if _, err := a.positional(fs, args); err != nil {
-		return err
-	}
-	// The empty default cannot tell an omitted flag from an explicit empty
-	// path, and an empty path would silently read standard input, where a
-	// wrapper that meant to pass a file can block. Reject it before any input
-	// handling.
-	secretFileSet := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "secret-file" {
-			secretFileSet = true
-		}
-	})
-	if secretFileSet && *secretFile == "" {
-		return usageErr("--secret-file: path must not be empty")
-	}
-	// Standard input can block without data, for example on a terminal, and a
-	// blocked read cannot observe ctx: read it through a reader that returns
-	// when ctx ends.
-	// stopped maps the end of ctx during local input: only a cancellation is an
-	// interrupt, while an expired caller deadline stays an ordinary error.
-	stopped := func(step string) error {
-		if ctx.Err() == context.Canceled {
-			return &exitError{code: ExitInterrupted, msg: "interrupted"}
-		}
-		return fmt.Errorf("%s: %w", step, ctx.Err())
-	}
-	var r io.Reader = newCtxReader(ctx, a.env.Stdin)
-	if *secretFile != "" {
-		f, err := openFileOrCancel(ctx, *secretFile, os.O_RDONLY)
-		if err != nil {
-			if ctx.Err() != nil {
-				return stopped("open the secret file")
-			}
-			return fmt.Errorf("open the secret file: %w", err)
-		}
-		defer f.Close()
-		r, err = inputFileReader(ctx, f)
-		if err != nil {
-			if ctx.Err() != nil {
-				return stopped("read the invitation secret")
-			}
-			return fmt.Errorf("read the invitation secret: %w", err)
-		}
-	}
-	line, err := bufio.NewReader(io.LimitReader(r, 4096)).ReadString('\n')
-	if ctx.Err() != nil {
-		return stopped("read the invitation secret")
-	}
-	if err != nil && err != io.EOF {
-		return fmt.Errorf("read the invitation secret: %w", err)
-	}
-	secret := strings.TrimSpace(line)
-	if secret == "" {
-		return usageErr("no invitation secret on standard input or in --secret-file")
-	}
-	c, err := a.sdk()
-	if err != nil {
-		return err
-	}
-	res, err := c.Members().AcceptInvitation(ctx, &ownsandv1.AcceptInvitationRequest{InvitationSecret: secret})
-	if err != nil {
-		if ctx.Err() == context.Canceled && errors.Is(err, context.Canceled) {
-			return &exitError{code: ExitInterrupted, msg: "interrupted"}
-		}
-		return err
-	}
-	return a.printMessage(res)
-}
-
-func (a *app) memberSetRole(ctx context.Context, name string, args []string) error {
-	fs := a.newFlags(name)
-	role := fs.String("role", "", "role: admin or member (required)")
-	rest, err := a.positional(fs, args, "user-id")
-	if err != nil {
-		return err
-	}
-	r, err := parseRole(*role)
-	if err != nil {
-		return err
-	}
-	org, err := a.orgSetup()
-	if err != nil {
-		return err
-	}
-	res, err := a.client.Members().UpdateRole(ctx, &ownsandv1.UpdateMemberRoleRequest{OrganizationId: org, UserId: rest[0], Role: r})
-	if err != nil {
-		return err
-	}
-	return a.printMessage(res.GetMember())
-}
-
-func (a *app) memberRemove(ctx context.Context, name string, args []string) error {
-	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "user-id")
-	if err != nil {
-		return err
-	}
-	org, err := a.orgSetup()
-	if err != nil {
-		return err
-	}
-	res, err := a.client.Members().Remove(ctx, &ownsandv1.RemoveMemberRequest{OrganizationId: org, UserId: rest[0]})
-	if err != nil {
-		return err
-	}
-	return a.printDone(res, "Removed member "+rest[0]+".")
 }
 
 // ---- device ----

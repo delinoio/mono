@@ -98,27 +98,15 @@ delino ownsand device list
 
 [Delino Console](https://console.delino.io) の **設定** → **メンバー** でチームのメンバーを管理してください。管理者の指定とオーナー権限の譲渡はオーナーのみ可能です。管理者は一般メンバーを削除できます。 オーナーはすべての製品の管理者です。組織の管理者を含むほかのメンバーには、オーナーが **設定** → **権限** で製品ごとにアクセス権を付与します。
 
-`member` コマンドと `org create`、`org transfer`、`org delete` はスタンドアロン環境でのみ使用でき、Delino のホスト環境では使用できません。
-
-| コマンド                                                  | アクセス | フラグ                                                     |
-| --------------------------------------------------------- | -------- | ---------------------------------------------------------- |
-| `delino ownsand billing status`                           | API キー | API キーを使用すると、残高と使用量は表示されません         |
-| `delino ownsand org list`                                 | ユーザー | `--page-size`、`--page-token`                              |
-| `delino ownsand org create`                               | ユーザー | `--name`（必須）                                           |
-| `delino ownsand org get`                                  | ユーザー |                                                            |
-| `delino ownsand org transfer <user-id>`                   | ユーザー |                                                            |
-| `delino ownsand org delete`                               | ユーザー |                                                            |
-| `delino ownsand member list`                              | ユーザー | `--page-size`、`--page-token`                              |
-| `delino ownsand member invite`                            | ユーザー | `--role`（`member` または `admin`、デフォルトは `member`） |
-| `delino ownsand member invitations`                       | ユーザー | `--page-size`、`--page-token`                              |
-| `delino ownsand member revoke-invitation <invitation-id>` | ユーザー |                                                            |
-| `delino ownsand member accept`                            | ユーザー | `--secret-file`（デフォルトは標準入力）                    |
-| `delino ownsand member set-role <user-id>`                | ユーザー | `--role`（必須）                                           |
-| `delino ownsand member remove <user-id>`                  | ユーザー |                                                            |
-| `delino ownsand api-key create`                           | ユーザー | `--name`（必須）                                           |
-| `delino ownsand api-key list`                             | ユーザー | `--page-size`、`--page-token`                              |
-| `delino ownsand api-key revoke <api-key-id>`              | ユーザー |                                                            |
-| `delino login`、`delino logout`                           |          | [ログイン](#sign-in)を参照                                 |
+| コマンド                                     | アクセス | フラグ                                             |
+| -------------------------------------------- | -------- | -------------------------------------------------- |
+| `delino ownsand billing status`              | API キー | API キーを使用すると、残高と使用量は表示されません |
+| `delino ownsand org list`                    | ユーザー | `--page-size`、`--page-token`                      |
+| `delino ownsand org get`                     | ユーザー |                                                    |
+| `delino ownsand api-key create`              | ユーザー | `--name`（必須）                                   |
+| `delino ownsand api-key list`                | ユーザー | `--page-size`、`--page-token`                      |
+| `delino ownsand api-key revoke <api-key-id>` | ユーザー |                                                    |
+| `delino login`、`delino logout`              |          | [ログイン](#sign-in)を参照                         |
 
 **警告:** `delete`、`remove`、`revoke` コマンドは、確認を求めずに実行されます。
 

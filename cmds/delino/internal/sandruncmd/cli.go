@@ -126,10 +126,6 @@ type app struct {
 	color  bool
 	logger *slog.Logger
 	client *sandrun.Client
-	// tokens is the Logto token source of client, or nil with an API key.
-	// Every caller in one invocation must use it: a second source would
-	// refresh with a refresh token that the first one already rotated.
-	tokens sandrun.TokenSource
 	// ctx is the context of the invocation that a.run received. Client
 	// setup is synchronous and has no context parameter, so it reads the
 	// invocation context here to keep the first credential read cancelable.
@@ -515,14 +511,10 @@ func init() {
 	}
 	commandTable = map[string]map[string]commandFunc{
 		"org": {
-			"list": (*app).orgList, "create": (*app).orgCreate, "use": (*app).orgUse, "delete": (*app).orgDelete,
-		},
-		"member": {
-			"list": (*app).memberList, "invite": (*app).memberInvite, "revoke-invite": (*app).memberRevokeInvite,
-			"set-role": (*app).memberSetRole, "remove": (*app).memberRemove, "leave": (*app).memberLeave,
+			"list": (*app).orgList, "use": (*app).orgUse,
 		},
 		"ownsand": {
-			"link": (*app).ownsandLink, "show": (*app).ownsandShow, "unlink": (*app).ownsandUnlink,
+			"show": (*app).ownsandShow,
 		},
 		"github": {
 			"install-url": (*app).githubInstallURL, "list": (*app).githubList, "runner-groups": (*app).githubRunnerGroups,
@@ -666,21 +658,13 @@ func (a *app) saveSettings(s settings) error {
 	})
 }
 
-// saveSelection stores org as the saved organization of 'delino sandrun org use'. It
-// writes under the store lock, so that it cannot interleave with a leave or
-// delete cleanup of the same configuration directory. check runs under the
-// same lock and receives that directory; its error stops the write. A settings
-// file that cannot be read or is not valid JSON is replaced, so that 'org use'
-// can repair it.
-func (a *app) saveSelection(org string, check func(dir string) error) error {
+// saveSelection replaces unreadable settings so that 'org use' can repair them.
+func (a *app) saveSelection(org string) error {
 	st, err := a.store()
 	if err != nil {
 		return err
 	}
 	return st.WithLock(func() error {
-		if err := check(st.Dir); err != nil {
-			return err
-		}
 		s, err := a.loadSettings()
 		if err != nil {
 			s = settings{}
@@ -688,51 +672,6 @@ func (a *app) saveSelection(org string, check func(dir string) error) error {
 		s.OrganizationID = org
 		return a.saveSettings(s)
 	})
-}
-
-// clearSavedOrganization records the departure from org for a concurrent
-// 'delino sandrun org use' and removes the saved organization when it is org, compared
-// as UUID text without regard to letter case, as 'delino sandrun org list' does. A
-// different saved organization stays, and a missing settings file stays
-// missing. It runs after a confirmed leave or deletion of org and reports a
-// failure, which the caller treats as a warning because the operation itself
-// succeeded. A settings file that cannot be read or parsed is a failure too:
-// it can still hold org, so it stays as it is.
-func (a *app) clearSavedOrganization(org string) error {
-	st, err := a.store()
-	if err != nil {
-		return err
-	}
-	return st.WithLock(func() error {
-		// Record first, so that unreadable settings cannot let an older
-		// 'org use' save org. Each step runs when the other one fails.
-		recordErr := recordDeparture(st.Dir, org)
-		return errors.Join(recordErr, a.removeSelection(org))
-	})
-}
-
-// removeSelection clears the saved organization when it is org. The caller
-// holds the store lock.
-func (a *app) removeSelection(org string) error {
-	s, err := a.loadSettings()
-	if err != nil {
-		return err
-	}
-	if s.OrganizationID == "" || !strings.EqualFold(s.OrganizationID, org) {
-		return nil
-	}
-	s.OrganizationID = ""
-	return a.saveSettings(s)
-}
-
-// forgetOrganization clears the saved selection of org after a successful
-// leave or deletion. A cleanup failure only warns: the server already applied
-// the operation, so a failing exit status would make scripts repeat it.
-func (a *app) forgetOrganization(org string) {
-	if err := a.clearSavedOrganization(org); err != nil {
-		// The warning must not change the exit status, so a failed write of it is ignored.
-		_ = a.warnf("could not clear the saved organization %s: %v", org, err)
-	}
 }
 
 // orgID returns the organization of --org, SANDRUN_ORG or 'delino sandrun org use'.
@@ -787,7 +726,7 @@ func (a *app) sdk() (*sandrun.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	a.client, a.tokens = c, src
+	a.client = c
 	return c, nil
 }
 
