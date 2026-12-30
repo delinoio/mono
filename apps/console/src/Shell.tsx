@@ -1066,6 +1066,7 @@ export function CreateOrganizationDialog({
 }: CreateOrganizationDialogProps) {
   const { t } = useI18n();
   const [name, setName] = useState("");
+  const [nameBlank, setNameBlank] = useState(false);
   const [slug, setSlug] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
   const [submittedSlug, setSubmittedSlug] = useState("");
@@ -1078,6 +1079,7 @@ export function CreateOrganizationDialog({
   function handleOpenChange(next: boolean) {
     if (!next) {
       setName("");
+      setNameBlank(false);
       setSlug("");
       setSlugTouched(false);
     }
@@ -1107,8 +1109,16 @@ export function CreateOrganizationDialog({
               (field as HTMLInputElement).focus();
               return;
             }
+            const trimmedName = name.trim();
+            if (!trimmedName) {
+              setNameBlank(true);
+              const field = event.currentTarget.elements.namedItem("name");
+              (field as HTMLInputElement).focus();
+              return;
+            }
+            setNameBlank(false);
             setSubmittedSlug(slug.trim());
-            onSubmit({ name: name.trim(), slug: slug.trim() });
+            onSubmit({ name: trimmedName, slug: slug.trim() });
           }}
         >
           <TextField
@@ -1117,11 +1127,13 @@ export function CreateOrganizationDialog({
             required
             autoFocus
             placeholder={t("namePlaceholder")}
+            error={nameBlank ? t("nameBlank") : undefined}
             value={name}
             disabled={pending}
             onChange={(event) => {
               const nextName = event.currentTarget.value;
               setName(nextName);
+              if (nextName.trim()) setNameBlank(false);
               if (!slugTouched) setSlug(slugify(nextName));
             }}
           />
