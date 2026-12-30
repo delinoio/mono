@@ -300,14 +300,14 @@ func TestWriteRecoveryTimestampRange(t *testing.T) {
 		name string
 		last time.Time
 	}{
-		{"before legacy range", time.Date(1600, 1, 1, 0, 0, 0, 123456789, time.UTC)},
+		{"before UnixNano range", time.Date(1600, 1, 1, 0, 0, 0, 123456789, time.UTC)},
 		{"below minimum", time.Unix(0, math.MinInt64).Add(-time.Nanosecond)},
 		{"minimum", time.Unix(0, math.MinInt64)},
 		{"epoch", time.Unix(0, 0)},
-		{"legacy range", time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC)},
+		{"UnixNano range", time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC)},
 		{"maximum", time.Unix(0, math.MaxInt64)},
 		{"above maximum", time.Unix(0, math.MaxInt64).Add(time.Nanosecond)},
-		{"after legacy range", time.Date(2300, 1, 1, 0, 0, 0, 123456789, time.UTC)},
+		{"after UnixNano range", time.Date(2300, 1, 1, 0, 0, 0, 123456789, time.UTC)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clock := &fakeClock{now: tc.last.Add(-3 * time.Second)}
@@ -961,7 +961,8 @@ func TestWriteRecoveryRejectsInvalidSplitTimestamp(t *testing.T) {
 	}
 	wantTime := time.Unix(10413792000, 123)
 	valid := writeRecord{
-		Version:        writeRecordVersionSplitTime,
+		Version:        writeRecordVersion,
+		Reservation:    &writeReservation{Dir: filepath.Join(dir, reservationPrefix+"test"), Workspace: &identity},
 		WriteID:        writeID,
 		TmpPath:        stage,
 		Identity:       &identity,
@@ -1058,32 +1059,19 @@ func TestWriteRecoveryDropsRecordsWithoutStagingFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(h.srv.cfg.StateDir, "writes")
-	// A legacy record that is valid in itself (it has a staging path, an
-	// identity and a timestamp) but sits under the name of another write.
-	legacyStage := tempPath(filepath.Join(t.TempDir(), "legacy"), "unrelated")
-	if err := os.WriteFile(legacyStage, []byte("partial"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	legacyIdentity, err := identityOfPath(legacyStage)
+	// Copy the complete current record under a different write ID.
+	misnamed, err := os.ReadFile(h.srv.writes.recordPath(req.GetWriteId()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacyNano := h.clock.Now().UnixNano()
-	legacy, err := json.Marshal(writeRecord{
-		Version: writeRecordVersionUnixNano, WriteID: "unrelated", TmpPath: legacyStage,
-		Identity: &legacyIdentity, LastNano: &legacyNano,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := decodeWriteRecord(legacy); err != nil {
-		t.Fatalf("legacy record is invalid before the name check: %v", err)
+	if _, err := decodeWriteRecord(misnamed); err != nil {
+		t.Fatalf("record is invalid before the name check: %v", err)
 	}
 	// An unreadable record, a record under the wrong name and the temporary
 	// file of an interrupted save.
 	for name, content := range map[string]string{
 		"broken.json":             "{not json",
-		writeRecordName("other"):  string(legacy),
+		writeRecordName("other"):  string(misnamed),
 		"interrupted.json.tmp":    "{",
 		"keep-unknown-file.txt":   "x",
 		writeRecordName("future"): `{"version":99,"write_id":"future"}`,

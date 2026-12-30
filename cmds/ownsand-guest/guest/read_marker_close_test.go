@@ -84,7 +84,7 @@ func TestReadSweepMarkerRemovalRechecksCloseAfterWaitingForBusyMarker(t *testing
 	busy := make(chan struct{})
 	m.mu.Lock()
 	m.markerBusy["busy-id"] = busy
-	m.markerQueue["busy-id"] = markerUpdate{}
+	m.markerQueue["busy-id"] = struct{}{}
 	m.mu.Unlock()
 	done := make(chan struct{})
 	go func() {
@@ -114,27 +114,18 @@ func TestReadSweepMarkerRemovalRechecksCloseAfterWaitingForBusyMarker(t *testing
 	}
 }
 
-// Close that comes between the clock read of a preparation and its marker call
+// Close that comes between copying the snapshot and admitting its marker call
 // rejects the call: no marker call starts after the fence, and no marker stays
 // without a published snapshot, so a retry snapshots again.
 func TestReadPreparationAdmitsMarkerCallAtomicallyWithClose(t *testing.T) {
 	t.Parallel()
-	var closeNow atomic.Bool
-	var m *readManager
-	m = newPreparationTestReadManager(t, func() time.Time {
-		if closeNow.CompareAndSwap(true, false) {
-			// The fence arrives after the stop check of the old code and before
-			// its marker call.
-			m.close(time.Millisecond)
-		}
-		return time.Now()
-	})
+	m := newPreparationTestReadManager(t, time.Now)
 	var touched atomic.Int32
-	m.touchMarker = func(string, time.Time, bool) error {
+	m.createMarker = func(string) error {
 		touched.Add(1)
 		return nil
 	}
-	m.copyHook = func() { closeNow.Store(true) }
+	m.copyHook = func() { m.close(time.Millisecond) }
 	e, err := m.begin("admit-id", writeMarkerSource(t))
 	if err != nil {
 		t.Fatal(err)
@@ -153,15 +144,8 @@ func TestReadPreparationAdmitsMarkerCallAtomicallyWithClose(t *testing.T) {
 // leaves no marker file behind.
 func TestReadPreparationClosedBeforeMarkerLeavesNoMarker(t *testing.T) {
 	t.Parallel()
-	var closeNow atomic.Bool
-	var m *readManager
-	m = newPreparationTestReadManager(t, func() time.Time {
-		if closeNow.CompareAndSwap(true, false) {
-			m.close(time.Millisecond)
-		}
-		return time.Now()
-	})
-	m.copyHook = func() { closeNow.Store(true) }
+	m := newPreparationTestReadManager(t, time.Now)
+	m.copyHook = func() { m.close(time.Millisecond) }
 	e, err := m.begin("no-marker", writeMarkerSource(t))
 	if err != nil {
 		t.Fatal(err)
@@ -183,7 +167,7 @@ func TestReadFailedMarkerPublicationDoesNotCleanUpAfterClose(t *testing.T) {
 	t.Parallel()
 	m := newPreparationTestReadManager(t, time.Now)
 	errInjected := errors.New("injected marker failure")
-	m.chtimesMarker = func(string, time.Time, time.Time) error {
+	m.repairMarker = func(*os.File) error {
 		m.close(time.Millisecond)
 		return errInjected
 	}
@@ -192,7 +176,7 @@ func TestReadFailedMarkerPublicationDoesNotCleanUpAfterClose(t *testing.T) {
 		removed.Add(1)
 		return os.Remove(path)
 	}
-	err := m.writeReadIDMarker("closed-cleanup", time.Now(), true, true)
+	err := m.writeReadIDMarker("closed-cleanup")
 	if !errors.Is(err, errInjected) {
 		t.Fatalf("writeReadIDMarker: %v, want the injected error", err)
 	}
