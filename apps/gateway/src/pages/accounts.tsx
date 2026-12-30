@@ -206,7 +206,7 @@ function reconnectReason(account: Account, reason = "", now: number) {
     case "credential_unavailable":
       return t("accounts.theGatewayCouldNotRead");
   }
-  return t("accounts.theProviderRejectedThisKey");
+  return `${t("accounts.statusReconnect")}.`;
 }
 
 function AccountRow({

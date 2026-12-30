@@ -265,7 +265,7 @@ test.each([
 
     await screen.findByRole("button", { name: "Reconnect needs-key" });
     const reconnecting = within(row("needs-key"));
-    reconnecting.getByText("The provider rejected this key.");
+    reconnecting.getByText("Reconnect needed");
     reconnecting.getByText(usage);
     reconnecting.getByText("3 requests without a list price");
     expect(reconnecting.queryByRole("meter")).toBeNull();
@@ -361,9 +361,8 @@ test("the page shows what is left in each account", async () => {
   within(row("glm-1")).getByText("Estimated");
   within(row("glm-1")).getByText("~90% left · resets 4h 30m");
   within(row("glm-1")).getByText("Idle for 9 days");
-  within(row("kimi-1")).getByText("Reconnect needed");
   within(row("kimi-1")).getByText(
-    "The provider rejected this key. Requests use the other accounts.",
+    "Reconnect needed. Requests use the other accounts.",
   );
   expect(within(row("kimi-1")).queryByRole("meter")).toBeNull();
 });
@@ -488,7 +487,7 @@ test("an account explains why it needs its person", async () => {
   within(row("expired")).getByText(/^This key expired\. No other account/);
   within(
     screen.getByRole("list", { name: "Accounts without a pool" }),
-  ).getByText("The provider rejected this key.");
+  ).getByText("Reconnect needed.", { selector: "p" });
   within(row("spent")).getByText("Exhausted");
   within(row("spent")).getByText(
     "The plan has no allowance left. Next try: 30m.",
@@ -498,6 +497,29 @@ test("an account explains why it needs its person", async () => {
   screen.getByText(
     "This pool has no accounts, so its routes serve no requests.",
   );
+});
+
+test("a failed pool list keeps reconnect guidance neutral", async () => {
+  openAccounts({
+    "account.usage": {
+      Accounts: [
+        account("needs-key", {
+          Pools: [],
+          Status: "reconnect_needed",
+          Details: details(),
+        }),
+      ],
+    },
+    "pool.list": new Response("", { status: 500 }),
+  });
+
+  const reconnecting = within(
+    await screen.findByRole("list", { name: "Accounts without a pool" }),
+  );
+  reconnecting.getByText("Reconnect needed.", { selector: "p" });
+  expect(
+    reconnecting.queryByText("The provider rejected this key."),
+  ).toBeNull();
 });
 
 test("a manager sees only the status of another person's account", async () => {
