@@ -331,6 +331,7 @@
   "accounts.valueThisCycle": "{ratio}× zum Listenpreis in diesem Zyklus",
   "accounts.valueLast30Days": "{ratio}× zum Listenpreis in den letzten 30 Tagen",
   "accounts.valueAtListPrice": "{ratio}× zum Listenpreis",
+  "accounts.mixedUsagePeriods": "Umfasst die aktuellen Abrechnungszyklen und die letzten 30 Tage",
   "accounts.withoutFeeOrValue": "{count} ohne bekannte Gebühr oder bekannten Wert",
   "accounts.partialValue": "{value} (unvollständig)",
   "accounts.requestsWithoutListPrice.one": "{count} Anfrage ohne Listenpreis",

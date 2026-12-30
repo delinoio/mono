@@ -331,6 +331,7 @@
   "accounts.valueThisCycle": "本周期按标价计为 {ratio}×",
   "accounts.valueLast30Days": "过去 30 天按标价计为 {ratio}×",
   "accounts.valueAtListPrice": "按标价计为 {ratio}×",
+  "accounts.mixedUsagePeriods": "包含当前计费周期和过去 30 天的用量",
   "accounts.withoutFeeOrValue": "{count} 个账号的费用或价值未知",
   "accounts.partialValue": "{value}（部分统计）",
   "accounts.requestsWithoutListPrice.one": "{count} 个请求缺少标价",
