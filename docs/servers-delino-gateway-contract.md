@@ -288,7 +288,7 @@ Run `pnpm build`, `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspac
 
 ## Operator diagnostics
 
-Project credential quota, cooldown and block reason from the routing state under the same workspace, provider, account and quota group as dispatch. Show provider and model observations separately from key failures. Keep these diagnostics on authenticated management calls. Public status uses only the configured publication fields.
+Return the active credential exclusion as `Block` with `Reason` and `Until`. Return null for an available credential. Project credential quota, cooldown and block reason from the routing state under the same workspace, provider, account and quota group as dispatch. Show provider and model observations separately from key failures. Keep these diagnostics on authenticated management calls. Public status uses only the configured publication fields.
 
 When a service publishes `availability`, `GET /status` rounds each UTC day's percentage down to two decimal places. A day with requests and no errors shows 100%. A day without requests has no percentage. The private `status.get` action returns availability at full precision.
 

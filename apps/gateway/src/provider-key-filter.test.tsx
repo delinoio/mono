@@ -30,7 +30,6 @@ function key(Name: string, Provider: string): Values {
       LastSuccess: never,
       Verified: false,
     },
-    CooldownUntil: null,
     Block: null,
   };
 }

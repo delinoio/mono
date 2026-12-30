@@ -138,7 +138,7 @@ Some providers report a remaining count without a reset time that the gateway ca
 
 #### Blocked credentials
 
-`CooldownUntil` shows when a blocked credential returns to selection. `Block` gives the same time in `Until` and the cause in `Reason`. It is null for an available credential.
+`Block` gives the time when a blocked credential returns to selection in `Until` and the cause in `Reason`. It is null for an available credential.
 
 | `Reason`       | Provider response                                                                                                                                                            | Time out of selection                                                                                                                                            |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
