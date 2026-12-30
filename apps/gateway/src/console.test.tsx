@@ -1177,25 +1177,19 @@ test("editing the features text of a route replaces its stored features", async 
   ]);
 });
 
-test("hidden route settings move with their route and a free route drops hidden rates", async () => {
+test("marking a reordered paid route as free drops its visible and hidden rates", async () => {
   const { dialog, submit } = await openAliasDialog("Edit");
   fireEvent.click(dialog.getByRole("button", { name: "Move down" }));
   const [fallbackFree] = dialog
     .getAllByRole("checkbox", { name: /This model is free/ })
     .slice(1);
   fireEvent.click(fallbackFree);
-  for (const label of [
-    "Input USD per token (optional)",
-    "Output USD per token (optional)",
-  ]) {
-    fireEvent.change(dialog.getAllByLabelText(label)[1], {
-      target: { value: "" },
-    });
-  }
   const routes = (await submit())?.Routes as Values[];
   expect(routes[0]).toMatchObject({
     Model: "small",
     Weight: 3,
+    InputUSD: "0.1",
+    OutputUSD: "0.2",
     CachedUSD: "0.01",
   });
   expect(routes[1]).toMatchObject({ Model: "large", Weight: 2, Free: true });
@@ -1212,6 +1206,34 @@ test("hidden route settings move with their route and a free route drops hidden 
   ]) {
     expect(routes[1]).not.toHaveProperty(rate);
   }
+});
+
+test("toggling a route back to paid restores its draft token rates", async () => {
+  const { dialog, submit } = await openAliasDialog("Edit");
+  const [free] = dialog.getAllByRole("checkbox", {
+    name: /This model is free/,
+  });
+  const [input] = dialog.getAllByLabelText<HTMLInputElement>(
+    "Input USD per token (optional)",
+  );
+  const [output] = dialog.getAllByLabelText<HTMLInputElement>(
+    "Output USD per token (optional)",
+  );
+  fireEvent.change(input, { target: { value: "0.3" } });
+  fireEvent.click(free);
+  expect(input.disabled).toBe(true);
+  expect(output.disabled).toBe(true);
+  expect(input.value).toBe("");
+  expect(output.value).toBe("");
+
+  fireEvent.click(free);
+  expect(input.disabled).toBe(false);
+  expect(output.disabled).toBe(false);
+  expect(input.value).toBe("0.3");
+  expect(output.value).toBe("0.2");
+  const [route] = (await submit())?.Routes as Values[];
+  expect(route).toMatchObject({ InputUSD: "0.3", OutputUSD: "0.2" });
+  expect(route).not.toHaveProperty("Free");
 });
 
 test("an edit that leaves a routing rule without its model is not submitted", async () => {
