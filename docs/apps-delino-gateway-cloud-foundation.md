@@ -26,6 +26,8 @@ The console calls the [Gateway Cloud API](servers-gateway-api-contract.md) at it
 
 On **Provider keys**, treat each credential's `Provider` and `Endpoints` as supported providers for search, filtering and provider counts. Update each row and the active credential count when `Block.Until` passes while the page is open. The overview uses the same active credential count.
 
+On **Models**, show an unknown context capacity until a positive token limit is available. Treat zero, missing and invalid context values as unknown in both the model list and the edit form; do not prefill an unknown limit as zero.
+
 In the hosted **Provider presets** catalog, local loopback defaults are unavailable. Their endpoint must be replaced with a supported public HTTPS endpoint before registration.
 
 Offer only the management actions in `src/actions.ts`. The API must permit each of them. Agent runs, Health, Configuration, invitations, member roles, service accounts and local sessions are unavailable. In the standalone test fixture (without an organization ID), the top bar shows `Cloud` and links to [Delino Accounts](https://accounts.delino.io).
