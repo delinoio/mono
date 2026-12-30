@@ -120,8 +120,10 @@ const (
 	// CodeUpdateWhenPastDue: changes and one-time charges are not allowed
 	// while the subscription is past_due.
 	CodeUpdateWhenPastDue = "subscription_update_when_past_due"
-	// CodeNextBilledAtTooSoon: changes are not allowed when the next billing
-	// period starts within 30 minutes.
+	// CodeLockedRenewal: Paddle is preparing the next renewal or has not
+	// finished one that is already due.
+	CodeLockedRenewal = "subscription_locked_renewal"
+	// CodeNextBilledAtTooSoon: a requested new billing date is too close.
 	CodeNextBilledAtTooSoon = "subscription_next_billed_at_too_soon"
 )
 

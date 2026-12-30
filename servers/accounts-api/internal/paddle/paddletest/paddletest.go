@@ -62,9 +62,8 @@ const (
 	// renewalLockWindow is how long before the next renewal Paddle locks a
 	// subscription for edits.
 	renewalLockWindow = 30 * time.Minute
-	// codeLockedRenewal is the Paddle error code of an edit to a subscription
-	// that is locked for its renewal. The production client does not
-	// distinguish it, so it lives here and not in the paddle package.
+	// Keep the wire value independent of the client to catch a mismatch
+	// between the error Paddle sends and the code the worker handles.
 	codeLockedRenewal = "subscription_locked_renewal"
 )
 

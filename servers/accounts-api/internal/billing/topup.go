@@ -441,8 +441,10 @@ func (s *Service) charge(ctx context.Context, t topUp) (paddle.Outcome, error) {
 			}
 			return s.failTopUp(ctx, tx, observations, acct, t.ID, FailureNotApplied, now)
 		default:
-			if t.Kind == TopUpAuto && outcome == paddle.OutcomeRejected && code == paddle.CodeNextBilledAtTooSoon {
-				// The renewal window can start between the claim and the charge.
+			if t.Kind == TopUpAuto && outcome == paddle.OutcomeRejected &&
+				(code == paddle.CodeLockedRenewal || code == paddle.CodeNextBilledAtTooSoon) {
+				// The lock can start after the claim or persist past the local
+				// period end while Paddle processes the renewal.
 				_, err = tx.Exec(ctx, `UPDATE top_ups SET status = 'pending', retry_after = $2, update_time = $3 WHERE top_up_id = $1 AND status = 'charging'`, t.ID, now.Add(30*time.Minute), now)
 				return err
 			}

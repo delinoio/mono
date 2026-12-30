@@ -562,18 +562,32 @@ func TestAutoTopUpTimeoutReleasesCapOnVerifiedPaymentFailure(t *testing.T) {
 
 func TestAutomaticTopUpWaitsForPaddleRenewal(t *testing.T) {
 	t.Parallel()
-	for _, raced := range []bool{false, true} {
-		t.Run(fmt.Sprint("renewal_started_during_charge_", raced), func(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		code     string
+		attempts int
+	}{
+		{"local renewal window", "", 0},
+		{"Paddle renewal lock", paddle.CodeLockedRenewal, 1},
+		{"next billing date too soon", paddle.CodeNextBilledAtTooSoon, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			acct := f.account()
-			f.activate(acct)
+			subID := f.activate(acct)
 			f.enableAutoTopUp(acct, 10*usd, 25*usd, 100*usd)
-			attempts := 0
-			if raced {
-				attempts = 1
-				f.paddle.FailCharges(&paddletest.Failure{Status: 409, Code: paddle.CodeNextBilledAtTooSoon})
-			} else if _, err := f.db.Pool.Exec(ctx(), `UPDATE subscriptions SET current_period_end=$2 WHERE billing_account_id=$1`, acct, f.clock.Now().Add(30*time.Minute)); err != nil {
-				t.Fatal(err)
+			switch tc.code {
+			case paddle.CodeLockedRenewal:
+				// The local record has no period end. Paddle still holds a lock
+				// because it has not processed the previous renewal.
+				due := time.Unix(1, 0)
+				f.paddle.SetSubscription(paddle.Subscription{ID: subID, Status: paddle.SubscriptionStatusActive, NextBilledAt: &due})
+			case paddle.CodeNextBilledAtTooSoon:
+				f.paddle.FailCharges(&paddletest.Failure{Status: http.StatusConflict, Code: tc.code})
+			default:
+				if _, err := f.db.Pool.Exec(ctx(), `UPDATE subscriptions SET current_period_end=$2 WHERE billing_account_id=$1`, acct, f.clock.Now().Add(30*time.Minute)); err != nil {
+					t.Fatal(err)
+				}
 			}
 			f.deduct(acct, usd)
 			for range 2 {
@@ -581,18 +595,22 @@ func TestAutomaticTopUpWaitsForPaddleRenewal(t *testing.T) {
 					t.Fatal(err)
 				}
 				wantStatuses(t, "during renewal", f.topUpStatuses(acct), "pending")
-				if n := len(f.paddle.Charges()); n != attempts {
-					t.Fatalf("got %d attempts, want %d", n, attempts)
+				if n := len(f.paddle.Charges()); n != tc.attempts {
+					t.Fatalf("got %d attempts, want %d", n, tc.attempts)
 				}
 			}
+			if n := f.count(`SELECT count(*) FROM billing_notifications WHERE billing_account_id = $1`, acct); n != 0 {
+				t.Fatalf("renewal lock queued %d notices", n)
+			}
 			f.clock.Advance(31 * time.Minute)
+			f.paddle.SetSubscription(paddle.Subscription{ID: subID, Status: paddle.SubscriptionStatusActive})
 			f.paddle.FailCharges(nil)
 			if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 				t.Fatal(err)
 			}
 			wantStatuses(t, "after renewal", f.topUpStatuses(acct), "charged")
-			if n := len(f.paddle.Charges()); n != attempts+1 {
-				t.Fatalf("got %d attempts, want %d", n, attempts+1)
+			if n := len(f.paddle.Charges()); n != tc.attempts+1 {
+				t.Fatalf("got %d attempts, want %d", n, tc.attempts+1)
 			}
 			st, err := loadSettings(ctx(), f.db.Pool, acct)
 			if err != nil || !st.AutoEnabled || st.ConsecutiveFailures != 0 {
