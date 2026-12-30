@@ -5,7 +5,7 @@
   "loading": "Loading…",
   "signInFailed": "Please sign in again.",
   "failed": "Something went wrong. Please try again.",
-  "config": "Logto sign-in is not configured.",
+  "config": "Sign-in is not configured for this build.",
   "storage": "Allow browser storage to sign in.",
   "retry": "Retry",
   "organization": "Organization",

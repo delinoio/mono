@@ -1,6 +1,6 @@
 # Delino 계정
 
-하나의 Delino 계정으로 [Delino Console](https://console.delino.io)와 [Delino Accounts](https://accounts.delino.io)에 로그인합니다.
+하나의 Delino 계정으로 [Delino Console](https://console.delino.io)과 [Delino Accounts](https://accounts.delino.io)에 로그인합니다.
 
 ## 계정 만들기
 

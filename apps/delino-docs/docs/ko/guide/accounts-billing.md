@@ -44,7 +44,7 @@ Delino 계정이 필요합니다. 조직을 연결하려면 해당 조직의 소
 
 이제 **결제 및 사용량**에 **활성** 상태, 결제 계정 이름 및 잔액이 표시됩니다. Delino Accounts에서는 **조직**에 해당 조직이 표시됩니다.
 
-조직에 **이 조직은 차단되었습니다**라는 메시지가 표시되면 결제 계정에 활성 구독이 없거나 크레딧이 없는 것입니다. [크레딧 소진 시](/ko/guide/accounts-billing/non-payment)를 참고하세요.
+조직에 **이 조직은 차단되었습니다**라는 메시지가 표시되면 결제 계정에 활성 구독이 없거나 크레딧이 없는 것입니다. [크레딧이 소진되면](/ko/guide/accounts-billing/non-payment)를 참고하세요.
 
 ## 연결 변경 또는 해제 {#change-link}
 
@@ -68,5 +68,5 @@ OwnSand 조직의 소유권을 이전하는 경우에도 결제 계정 연결이
 | 멤버 초대, 역할 변경, 결제 계정 소유권 이전 또는 계정 삭제 | [멤버 및 역할](/ko/guide/accounts-billing/members)           |
 | 구독 시작 또는 취소, 크레딧 충전, 청구서 열기              | [구독 및 크레딧](/ko/guide/accounts-billing/credit)          |
 | 비용 예상, 월별 사용량 확인                                | [요금 및 사용량](/ko/guide/accounts-billing/prices)          |
-| 크레딧 소진 시 중단되는 기능 및 복구 방법 확인             | [크레딧 소진 시](/ko/guide/accounts-billing/non-payment)     |
+| 크레딧 소진 시 중단되는 기능 및 복구 방법 확인             | [크레딧이 소진되면](/ko/guide/accounts-billing/non-payment)  |
 | 오류 메시지의 원인 찾기                                    | [결제 문제 해결](/ko/guide/accounts-billing/troubleshooting) |

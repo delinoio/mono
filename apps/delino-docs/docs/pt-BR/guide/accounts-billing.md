@@ -44,7 +44,7 @@ Você precisa de uma conta Delino. Para vincular uma organização, você deve s
 
 Agora, **Faturamento e uso** mostra o status **Ativa**, o nome da conta de faturamento e o saldo. No Delino Accounts, a organização aparece em **Organizações**.
 
-Se a organização exibir a mensagem **Esta organização está bloqueada**, a conta de faturamento não tem uma assinatura ativa ou está sem créditos. Consulte [Quando os créditos acabam](/pt-BR/guide/accounts-billing/non-payment).
+Se a organização exibir a mensagem **Esta organização está bloqueada**, a conta de faturamento não tem uma assinatura ativa ou está sem créditos. Consulte [Quando o crédito acaba](/pt-BR/guide/accounts-billing/non-payment).
 
 ## Alterar ou remover o vínculo {#change-link}
 
@@ -68,5 +68,5 @@ A transferência da propriedade da organização do OwnSand também remove o ví
 | Convidar pessoas, alterar funções, transferir ou excluir uma conta de faturamento         | [Membros e funções](/pt-BR/guide/accounts-billing/members)                           |
 | Iniciar ou cancelar a assinatura, adicionar créditos, abrir uma fatura                    | [Assinatura e créditos](/pt-BR/guide/accounts-billing/credit)                        |
 | Estimar um custo, consultar o uso mensal                                                  | [Preços e uso](/pt-BR/guide/accounts-billing/prices)                                 |
-| Entender o que deixa de funcionar quando os créditos acabam e como restabelecer o serviço | [Quando os créditos acabam](/pt-BR/guide/accounts-billing/non-payment)               |
+| Entender o que deixa de funcionar quando os créditos acabam e como restabelecer o serviço | [Quando o crédito acaba](/pt-BR/guide/accounts-billing/non-payment)                  |
 | Identificar a causa de uma mensagem de erro                                               | [Solução de problemas de faturamento](/pt-BR/guide/accounts-billing/troubleshooting) |

@@ -2,7 +2,7 @@
 
 # Delino
 
-Delino is the monorepo for Delino services. It contains web apps, desktop and mobile apps, Go servers, SDKs, command-line tools, Connect RPC schemas and shared tooling.
+This is the monorepo for Delino services. It contains web apps, desktop and mobile apps, Go servers, SDKs, command-line tools, Connect RPC schemas and shared tooling.
 
 [Delino Gateway](oss-servers/gateway/README.md) is a self-hosted AI gateway. Its Apache-2.0 executable includes the operator command and web console. See the [operator guide](oss-servers/gateway/OPERATIONS.md) for installation settings and compatibility.
 

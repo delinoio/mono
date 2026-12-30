@@ -5,7 +5,7 @@
   "loading": "Carregando…",
   "signInFailed": "Entre novamente.",
   "failed": "Ocorreu um erro. Tente novamente.",
-  "config": "O login do Logto não está configurado.",
+  "config": "O login não está configurado nesta compilação.",
   "storage": "Permita o armazenamento do navegador para entrar.",
   "retry": "Tentar novamente",
   "organization": "Organização",

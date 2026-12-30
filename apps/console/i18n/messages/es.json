@@ -5,7 +5,7 @@
   "loading": "Cargando…",
   "signInFailed": "Vuelva a iniciar sesión.",
   "failed": "Se ha producido un error. Inténtelo de nuevo.",
-  "config": "El inicio de sesión con Logto no está configurado.",
+  "config": "El inicio de sesión no está configurado para esta compilación.",
   "storage": "Permita el almacenamiento del navegador para iniciar sesión.",
   "retry": "Reintentar",
   "organization": "Organización",

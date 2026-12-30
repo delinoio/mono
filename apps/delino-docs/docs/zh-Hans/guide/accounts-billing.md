@@ -44,7 +44,7 @@
 
 此时，**结算与用量**会显示**有效**状态、结算账户名称和余额。在 Delino Accounts 中，该组织会出现在**组织**列表中。
 
-如果组织显示**此组织已被停用**，则表示结算账户没有有效订阅或预付额度已用完。请参阅[预付额度用完时](/zh-Hans/guide/accounts-billing/non-payment)。
+如果组织显示**此组织已被停用**，则表示结算账户没有有效订阅或预付额度已用完。请参阅[余额耗尽时](/zh-Hans/guide/accounts-billing/non-payment)。
 
 ## 更改或解除关联 {#change-link}
 
@@ -68,5 +68,5 @@
 | 邀请成员、更改角色、转让或删除结算账户             | [成员与角色](/zh-Hans/guide/accounts-billing/members)           |
 | 开始或取消订阅、充值、查看发票                     | [订阅与预付额度](/zh-Hans/guide/accounts-billing/credit)        |
 | 估算费用、查看每月用量                             | [价格与用量](/zh-Hans/guide/accounts-billing/prices)            |
-| 了解预付额度用完后哪些服务会停止，以及如何恢复服务 | [预付额度用完时](/zh-Hans/guide/accounts-billing/non-payment)   |
+| 了解预付额度用完后哪些服务会停止，以及如何恢复服务 | [余额耗尽时](/zh-Hans/guide/accounts-billing/non-payment)       |
 | 查找错误消息的原因                                 | [结算问题排查](/zh-Hans/guide/accounts-billing/troubleshooting) |

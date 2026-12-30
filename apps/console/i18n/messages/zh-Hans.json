@@ -5,7 +5,7 @@
   "loading": "正在加载…",
   "signInFailed": "请重新登录。",
   "failed": "出了点问题。请重试。",
-  "config": "尚未配置 Logto 登录。",
+  "config": "此版本未配置登录功能。",
   "storage": "请允许浏览器存储以登录。",
   "retry": "重试",
   "organization": "组织",

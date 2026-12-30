@@ -5,7 +5,7 @@
   "loading": "Wird geladen…",
   "signInFailed": "Melden Sie sich erneut an.",
   "failed": "Ein Fehler ist aufgetreten. Versuchen Sie es erneut.",
-  "config": "Die Logto-Anmeldung ist nicht konfiguriert.",
+  "config": "Die Anmeldung ist für diesen Build nicht konfiguriert.",
   "storage": "Erlauben Sie zum Anmelden den Browserspeicher.",
   "retry": "Erneut versuchen",
   "organization": "Organisation",

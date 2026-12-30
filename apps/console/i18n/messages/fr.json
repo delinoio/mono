@@ -5,7 +5,7 @@
   "loading": "Chargement…",
   "signInFailed": "Veuillez vous reconnecter.",
   "failed": "Une erreur est survenue. Réessayez.",
-  "config": "La connexion Logto n’est pas configurée.",
+  "config": "La connexion n’est pas configurée pour cette version.",
   "storage": "Autorisez le stockage du navigateur pour vous connecter.",
   "retry": "Réessayer",
   "organization": "Organisation",
