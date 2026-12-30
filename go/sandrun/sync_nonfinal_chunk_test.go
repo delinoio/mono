@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
@@ -167,6 +168,8 @@ func TestWriteGuestRecordReportsSentFinalChunk(t *testing.T) {
 	t.Parallel()
 	c, srv, _ := newTestClient(t, "")
 	// An unavailable status is retried until the retry budget of the chunk ends.
+	// The stub does no work, so a short budget is safe.
+	c.timing.retryBudget = 2 * time.Second
 	body := make([]byte, 2*ChunkSize+1)
 	for _, status := range []string{"internal", "unknown", "unavailable", "deadline_exceeded", "canceled", "aborted", "data_loss"} {
 		for _, tc := range []struct {
