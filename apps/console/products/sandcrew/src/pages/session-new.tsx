@@ -331,11 +331,13 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                     ))}
                   </Select>
                 </div>
-                {/* A failed credential read is not a missing credential: show
-                    the failure and its retry instead of the notice. */}
+                {/* A failed credential read is not a missing credential: name
+                    the failed dependency and its retry instead of the notice. */}
                 <QueryBoundary
                   query={credentials}
                   loading={t("credentials.loading")}
+                  errorTitle={t("newSession.error.credentials")}
+                  retryLabel={t("newSession.retry.credentials")}
                 >
                   {() =>
                     hasCredential ? null : (
@@ -427,7 +429,12 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                 <fieldset className="fieldset secrets-fieldset">
                   <legend>{t("secrets.title")}</legend>
                   <p className="muted">{t("newSession.secretsHelp")}</p>
-                  <QueryBoundary query={secrets} loading={t("secrets.loading")}>
+                  <QueryBoundary
+                    query={secrets}
+                    loading={t("secrets.loading")}
+                    errorTitle={t("newSession.error.secrets")}
+                    retryLabel={t("newSession.retry.secrets")}
+                  >
                     {(list) =>
                       list.length === 0 ? (
                         <p className="muted">

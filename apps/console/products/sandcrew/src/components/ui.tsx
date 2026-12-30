@@ -187,10 +187,12 @@ export function ErrorNotice({
   title,
   error,
   onRetry,
+  retryLabel,
 }: {
   title?: string;
   error: unknown;
   onRetry?: () => void;
+  retryLabel?: string;
 }) {
   const { t } = useI18n();
   if (error instanceof ConnectError && error.code === Code.Unauthenticated) {
@@ -211,6 +213,7 @@ export function ErrorNotice({
         <Button
           type="button"
           variant={ButtonVariant.Secondary}
+          aria-label={retryLabel}
           pendingAnnouncement={t("common.loading")}
           onClick={onRetry}
         >
@@ -303,12 +306,14 @@ export function QueryBoundary<T>({
   query,
   loading,
   errorTitle,
+  retryLabel,
   organizationScoped = false,
   children,
 }: {
   query: BoundaryQuery<T>;
   loading: string;
   errorTitle?: string;
+  retryLabel?: string;
   /** Set for organization-scoped reads: NotFound then leaves the organization. */
   organizationScoped?: boolean;
   children: (data: T) => ReactNode;
@@ -317,7 +322,12 @@ export function QueryBoundary<T>({
     return (
       <>
         <OrganizationLossWatcher error={query.error} />
-        <QueryBoundary query={query} loading={loading} errorTitle={errorTitle}>
+        <QueryBoundary
+          query={query}
+          loading={loading}
+          errorTitle={errorTitle}
+          retryLabel={retryLabel}
+        >
           {children}
         </QueryBoundary>
       </>
@@ -328,6 +338,7 @@ export function QueryBoundary<T>({
       <ErrorNotice
         title={errorTitle}
         error={query.error}
+        retryLabel={retryLabel}
         onRetry={() => void query.refetch()}
       />
     );
