@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Fixtures shared by the deploy script tests (`deploy-scripts.test.mjs` and
-// `vps-host-scripts.test.mjs`). This module is not a test file, so
-// `node --test scripts/ci/*.test.mjs` does not collect it.
+// Fixtures shared by the deploy script tests (`deploy-scripts.test.mjs`,
+// `deploy-provider.test.mjs` and `vps-host-scripts.test.mjs`). This module is
+// not a test file, so `node --test scripts/ci/*.test.mjs` does not collect it.
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
