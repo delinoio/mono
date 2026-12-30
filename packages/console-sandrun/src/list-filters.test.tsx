@@ -224,11 +224,14 @@ describe("list filters in the history entry", () => {
   });
 
   test("keeps the mounted path of an embedded console", async () => {
-    const mount = { slug: "acme", organizationId: MOCK_IDS.acme };
-    renderConsole("/acme/sandrun/requests", mount);
+    const mount = {
+      organizationPath: "/orgs/acme",
+      organizationId: MOCK_IDS.acme,
+    };
+    renderConsole("/orgs/acme/sandrun/requests", mount);
     await screen.findByRole("table", { name: "Requests" });
     await choose("Kind", "GitHub job");
-    expect(window.location.pathname).toBe("/acme/sandrun/requests");
+    expect(window.location.pathname).toBe("/orgs/acme/sandrun/requests");
     expect(window.location.search).toContain("kind=");
   });
 });

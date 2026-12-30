@@ -3,12 +3,12 @@ import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 const routes = [
-  { name: "sandcrew-sessions", path: "/acme/sandcrew/sessions" },
-  { name: "catalog", path: "/acme/" },
-  { name: "sandcrew-new-session", path: "/acme/sandcrew/sessions/new" },
-  { name: "ownsand", path: "/acme/ownsand" },
-  { name: "sandrun", path: "/acme/sandrun" },
-  { name: "sandflow", path: "/acme/sandflow" },
+  { name: "sandcrew-sessions", path: "/orgs/acme/sandcrew/sessions" },
+  { name: "catalog", path: "/orgs/acme/" },
+  { name: "sandcrew-new-session", path: "/orgs/acme/sandcrew/sessions/new" },
+  { name: "ownsand", path: "/orgs/acme/ownsand" },
+  { name: "sandrun", path: "/orgs/acme/sandrun" },
+  { name: "sandflow", path: "/orgs/acme/sandflow" },
 ] as const;
 
 const english = {

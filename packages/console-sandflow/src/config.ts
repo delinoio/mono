@@ -29,8 +29,9 @@ export type Config = ReturnType<typeof readConfig>;
 
 export function suiteLink(product: "accounts" | "sandrun" | "sandcrew") {
   if (product !== "accounts") {
-    const [slug, page] = window.location.pathname.slice(1).split("/");
-    if (slug && page === "sandflow") return "/" + slug + "/" + product;
+    const [root, slug, page] = window.location.pathname.slice(1).split("/");
+    if (root === "orgs" && slug && page === "sandflow")
+      return `/orgs/${slug}/${product}`;
     return "/products/" + product;
   }
   return `https://${product}.delino.${window.location.hostname.endsWith(".delino.localhost") ? "localhost" : "io"}`;

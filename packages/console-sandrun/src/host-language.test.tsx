@@ -44,7 +44,7 @@ const onReset = rs.fn();
 function embed(lang: string) {
   return (
     <SandRun
-      slug="acme"
+      organizationPath="/orgs/acme"
       organizationId="studio"
       userId="alice"
       origin="https://api.example"

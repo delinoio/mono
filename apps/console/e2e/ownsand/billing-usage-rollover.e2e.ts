@@ -2,7 +2,7 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-const settings = "/acme/ownsand/settings?tab=billing";
+const settings = "/orgs/acme/ownsand/settings?tab=billing";
 
 describe("billing usage at a UTC month boundary", () => {
   test("shows the new month after the boundary without a reload or a click", async ({

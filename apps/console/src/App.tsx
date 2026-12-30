@@ -35,7 +35,11 @@ import {
 import { flushSync } from "react-dom";
 import type { Organization } from "@delino/accounts-protos/v1/organization_pb";
 import { blocksProduct } from "./access.ts";
-import { callbackTarget, type ProductPath } from "./catalog.ts";
+import {
+  callbackTarget,
+  organizationPath,
+  type ProductPath,
+} from "./catalog.ts";
 import {
   type Config,
   gatewayResource,
@@ -321,7 +325,7 @@ function Session({
         <ProductPage
           key={product + ":" + organization.membership.membershipId}
           organizationId={organization.organizationId}
-          slug={organization.slug}
+          organizationPath={organizationPath(organization.slug)}
           userId={organization.membership.userId}
           product={product}
           installation={installation}
@@ -486,7 +490,7 @@ function ApiProvider({
 
 function ProductPage({
   product,
-  slug,
+  organizationPath,
   userId,
   installation,
   signOut,
@@ -494,7 +498,7 @@ function ProductPage({
   expire,
 }: {
   product: ProductPath;
-  slug: string;
+  organizationPath: string;
   userId: string;
   installation: Installation;
   signOut(): Promise<void>;
@@ -525,7 +529,7 @@ function ProductPage({
     }
   }
   const props = {
-    slug,
+    organizationPath,
     userId,
     organizationId,
     lang,

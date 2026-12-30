@@ -48,7 +48,7 @@ const paginationTest = test.extend<{
         if (
           method === "ListOrganizations" ||
           method === "ListMembers" ||
-          path.startsWith("/orgs/")
+          path.startsWith(`/orgs/${ACME}/`)
         ) {
           await mountModule(browser, "ownsand");
           await app.open("/");
@@ -102,7 +102,7 @@ const paginationTest = test.extend<{
 });
 
 describe("sandbox pagination errors", () => {
-  const path = "/acme/ownsand/sandboxes";
+  const path = "/orgs/acme/ownsand/sandboxes";
 
   for (const [code, message] of TERMINAL_ERRORS) {
     paginationTest(

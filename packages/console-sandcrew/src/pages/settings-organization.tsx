@@ -430,7 +430,7 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
             className="section-link"
             href={
               mount
-                ? `/${mount.slug}/sandrun/profiles`
+                ? `${mount.organizationPath}/sandrun/profiles`
                 : sandrunProfilesUrl(organizationId)
             }
             target="_blank"

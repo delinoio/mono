@@ -31,7 +31,7 @@ const pagedSources = test.extend<{
           }
           return true;
         }, options);
-        await app.open(`/acme/ownsand/${path}`);
+        await app.open(`/orgs/acme/ownsand/${path}`);
       },
       value(name) {
         return browser.evaluate(

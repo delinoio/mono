@@ -6,7 +6,7 @@ import { waitForDialogExit } from "../../../../packages/console-ownsand/e2e/dial
 
 const ACME = "0193a000-0000-7000-8000-000000000001";
 const NORTHWIND = "0193a000-0000-7000-8000-000000000002";
-const SANDBOXES = "/acme/ownsand/sandboxes";
+const SANDBOXES = "/orgs/acme/ownsand/sandboxes";
 const SANDBOX_LIST_HOLD = "ownsand-e2e-hold-sandbox-list";
 const RESERVATION_MS = 24 * 60 * 60 * 1000;
 

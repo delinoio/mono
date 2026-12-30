@@ -15,7 +15,7 @@ describe("sandbox detail labels", () => {
     const longLabel = `purpose=${"W".repeat(255)}`;
     const shortLabel = "team=ci";
     await browser.setViewport({ width: 320, height: 800 });
-    await app.open("/acme/ownsand/sandboxes");
+    await app.open("/orgs/acme/ownsand/sandboxes");
     await screen.getByRole("button", "Create sandbox").tap();
     const dialog = screen.getByRole("dialog", "Create a sandbox");
     await dialog.getByLabel("Labels").fill(`${longLabel}\n${shortLabel}`);
@@ -75,7 +75,7 @@ describe("sandbox detail labels", () => {
     const longLabel = `purpose=${"W".repeat(255)}`;
     const shortLabel = "team=mobile";
     await browser.setViewport({ width: 320, height: 800 });
-    await app.open("/acme/ownsand/sandboxes");
+    await app.open("/orgs/acme/ownsand/sandboxes");
     await screen.getByRole("button", "Create sandbox").tap();
     const dialog = screen.getByRole("dialog", "Create a sandbox");
     await dialog.getByLabel("Labels").fill(`${longLabel}\n${shortLabel}`);
@@ -83,7 +83,7 @@ describe("sandbox detail labels", () => {
     await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
 
     await screen.getByRole("link", "Go to sandboxes").tap();
-    await expect(browser).toHaveURL("/acme/ownsand/sandboxes");
+    await expect(browser).toHaveURL("/orgs/acme/ownsand/sandboxes");
     await expect(screen.getByText(longLabel)).toBeVisible();
     await expect(screen.getByText(shortLabel)).toBeVisible();
     const layout = await browser.evaluate(
@@ -131,7 +131,7 @@ describe("sandbox detail labels", () => {
   });
 
   test("shows None when the sandbox has no labels", async ({ app, screen }) => {
-    await app.open(`/acme/ownsand/sandboxes/${UNLABELED_SANDBOX}`);
+    await app.open(`/orgs/acme/ownsand/sandboxes/${UNLABELED_SANDBOX}`);
     await expect(screen.getByText("None", { exact: true })).toBeVisible();
   });
 });

@@ -34,7 +34,7 @@ import {
 import type { ReactNode } from "react";
 import { AppShellNavProvider, AppTopBar } from "delino-ui/app-shell";
 import { App } from "./App.tsx";
-import { readConfig } from "./config.ts";
+import { readConfig, suiteLink } from "./config.ts";
 import { Workflows } from "./Workflows.tsx";
 import { MemoryPanel } from "./Memory.tsx";
 import { formatJson, Timeline } from "./Runs.tsx";
@@ -2672,4 +2672,15 @@ test("does not deliver event data over 64 KiB of UTF-8", async () => {
       }),
     ]),
   );
+});
+
+test("keeps the mounted organization in workflow setup links", () => {
+  const original = window.location.href;
+  try {
+    window.history.replaceState(null, "", "/orgs/studio/sandflow");
+    expect(suiteLink("sandrun")).toBe("/orgs/studio/sandrun");
+    expect(suiteLink("sandcrew")).toBe("/orgs/studio/sandcrew");
+  } finally {
+    window.history.replaceState(null, "", original);
+  }
 });

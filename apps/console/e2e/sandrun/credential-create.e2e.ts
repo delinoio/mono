@@ -13,7 +13,7 @@ const KEY_NAME = "deploy-bot";
 const GLOBEX = "0193b000-0000-7000-8000-000000000004";
 const apiKey = {
   mode: "key",
-  path: "/acme/sandrun/api-keys",
+  path: "/orgs/acme/sandrun/api-keys",
   initialText: "claude-on-laptop · Active",
   button: "Create API key",
   form: "Create a personal API key",

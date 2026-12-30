@@ -171,7 +171,7 @@ export function OverviewPage() {
   );
   const ownSandLink = usableQueryData(link)?.link;
   const devicesUrl = mount
-    ? `/${mount.slug}/ownsand/devices`
+    ? `${mount.organizationPath}/ownsand/devices`
     : ownSandLink && ownsandDevicesUrl(ownSandLink.ownsandOrganizationId);
 
   const waiting = waitingInQueueOrder(view.requests.values());

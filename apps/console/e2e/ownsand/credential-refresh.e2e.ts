@@ -58,7 +58,7 @@ const credentialTest = test.extend<{
       await app.open(
         members
           ? "/orgs/0193a000-0000-7000-8000-000000000001/members"
-          : `/acme/ownsand/${path}`,
+          : `/orgs/acme/ownsand/${path}`,
       );
     });
   },

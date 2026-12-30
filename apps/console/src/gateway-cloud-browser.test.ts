@@ -6,7 +6,7 @@ test("offers the hosted console route before sign-in", async () => {
   const root = document.createElement("div");
   root.id = "root";
   document.body.append(root);
-  window.history.replaceState(null, "", "/studio/gateway#!/installations");
+  window.history.replaceState(null, "", "/orgs/studio/gateway#!/installations");
   using agent = rs
     .spyOn(navigator, "userAgent", "get")
     .mockReturnValue("iPhone KAKAOTALK 25.0");

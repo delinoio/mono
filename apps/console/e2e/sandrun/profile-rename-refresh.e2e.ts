@@ -16,7 +16,7 @@ describe("runner profile rename followed by a failed list refresh", () => {
       sessionStorage.setItem(key, "enabled");
       return null;
     }, PROFILE_RENAME_REFRESH_FIXTURE);
-    await app.open("/acme/sandrun/profiles");
+    await app.open("/orgs/acme/sandrun/profiles");
 
     await screen
       .getByRole("listitem")

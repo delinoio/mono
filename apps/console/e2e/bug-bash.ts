@@ -3,7 +3,7 @@ import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect, secrets } from "e2e";
 import { qa } from "./state.ts";
 
-const team = qa.console + "/acme/";
+const team = qa.console + "/orgs/acme/";
 const profileName = "qa-linux-dev";
 
 function organizationMenu(browser: Browser) {
@@ -146,7 +146,7 @@ describe("Acme Robotics", { serial: true, session: "alice" }, () => {
         app.open(team + (product === "sandrun" ? "sandrun/profiles" : product)),
       );
       await expect(
-        browser.locator('a[aria-label="Delino Console"][href="/acme/"]'),
+        browser.locator('a[aria-label="Delino Console"][href="/orgs/acme/"]'),
       ).toBeVisible();
       if (product === "sandrun") {
         const profile = screen
@@ -239,7 +239,7 @@ describe("Acme Robotics", { serial: true, session: "alice" }, () => {
   for (const product of ["gateway", "sandflow"]) {
     test("Return to the catalog from " + product, async ({ app, browser }) => {
       await app.open(team);
-      const link = browser.locator(`h3 a[href="/acme/${product}"]`);
+      const link = browser.locator(`h3 a[href="/orgs/acme/${product}"]`);
       await checkRpc(browser, product, methods[product], () => link.tap());
       await expect(browser).toHaveURL(team + product);
       await browser.back();
@@ -260,7 +260,11 @@ describe("Acme Robotics", { serial: true, session: "alice" }, () => {
     await app.clearState();
     await login(browser, "bob");
     await app.open(team);
-    await expect(browser.locator('h3 a[href="/acme/ownsand"]')).toBeVisible();
-    await expect(browser.locator('a[href="/acme/gateway"]')).toHaveCount(0);
+    await expect(
+      browser.locator('h3 a[href="/orgs/acme/ownsand"]'),
+    ).toBeVisible();
+    await expect(browser.locator('a[href="/orgs/acme/gateway"]')).toHaveCount(
+      0,
+    );
   });
 });

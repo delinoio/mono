@@ -2,7 +2,7 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-const settings = "/acme/ownsand/settings?tab=billing";
+const settings = "/orgs/acme/ownsand/settings?tab=billing";
 
 /** Lets the status query become stale, as it is after ten seconds. */
 function waitUntilStale() {

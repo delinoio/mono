@@ -8,7 +8,7 @@ describe("runner profile validation feedback", () => {
     browser,
     screen,
   }) => {
-    await app.open("/acme/sandrun/profiles");
+    await app.open("/orgs/acme/sandrun/profiles");
     await screen.getByRole("button", "Create runner profile").tap();
 
     const dialog = screen.getByRole("dialog", "Create a runner profile");
@@ -43,7 +43,7 @@ describe("runner profile validation feedback", () => {
     screen,
   }) => {
     await browser.setViewport({ width: 375, height: 720 });
-    await app.open("/acme/sandrun/profiles");
+    await app.open("/orgs/acme/sandrun/profiles");
     await screen.getByRole("button", "Create runner profile").tap();
 
     const dialog = screen.getByRole("dialog", "Create a runner profile");
@@ -84,7 +84,7 @@ describe("runner profile validation feedback", () => {
     screen,
   }) => {
     await browser.setViewport({ width: 375, height: 720 });
-    await app.open("/acme/sandrun/profiles");
+    await app.open("/orgs/acme/sandrun/profiles");
     await screen
       .getByRole("listitem")
       .filter({ hasText: "windows-dev ·" })

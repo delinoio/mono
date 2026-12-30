@@ -18,7 +18,7 @@ Paths marked `planned` do not exist yet. Create each path, its workspace members
 - `cmds/ownsand-agent/`: Go device agent that runs on each enrolled host.
 - `cmds/ownsand-guest/`: Go helper that runs inside each sandbox guest and serves exec and file requests from the device agent.
 - `cmds/delino/internal/ownsandcmd/`: the `delino ownsand` commands for people and programs, in the [`delino` command](project-delino-cli.md).
-- `packages/console-ownsand/`: private React module for [Console](project-console.md) (workspace package `@console/ownsand`) served at `https://console.delino.io/{slug}/ownsand`.
+- `packages/console-ownsand/`: private React module for [Console](project-console.md) (workspace package `@console/ownsand`) served at `https://console.delino.io/orgs/{slug}/ownsand`.
 - `protos/delino/ownsand/v1/`: Connect RPC schemas and the committed Go and TypeScript bindings.
 - `protos/delino/ownsand/`: TypeScript binding package (workspace package `@delino/ownsand-protos`, not published) that the TypeScript SDK and the web console depend on.
 - `packages/ownsand-sdk/`: TypeScript SDK (workspace package `ownsand-sdk`, not published).
@@ -47,7 +47,7 @@ The project has one hosted server deployable (the control plane on the shared VP
 | Component ID      | Path                        | Kind                 | Production origin or distribution                                         |
 | ----------------- | --------------------------- | -------------------- | ------------------------------------------------------------------------- |
 | `ownsand-api`     | `servers/ownsand-api/`      | VPS server           | `https://ownsand.api.delino.io` and `https://ownsand-relay.api.delino.io` |
-| `ownsand-console` | `packages/console-ownsand/` | Console module       | `https://console.delino.io/{slug}/ownsand`                                |
+| `ownsand-console` | `packages/console-ownsand/` | Console module       | `https://console.delino.io/orgs/{slug}/ownsand`                           |
 | `ownsand-agent`   | `cmds/ownsand-agent/`       | Host service binary  | GitHub Release, signed manifest, self-updating                            |
 | `ownsand-guest`   | `cmds/ownsand-guest/`       | Guest helper binary  | Installed into each guest image                                           |
 | `ownsand-sdk-ts`  | `packages/ownsand-sdk/`     | TypeScript package   | Private workspace package (unpublished)                                   |

@@ -50,7 +50,7 @@ describe("billing link focus", () => {
       sessionStorage.setItem("ownsand-e2e-billing-list-initial", "hold");
       return true;
     });
-    await app.open("/acme/ownsand/settings?tab=billing");
+    await app.open("/orgs/acme/ownsand/settings?tab=billing");
     const opener = screen.getByRole("button", "Link a billing account");
     await opener.tap();
     const dialog = screen.getByRole("dialog", "Link a billing account");
@@ -95,7 +95,7 @@ describe("billing link focus", () => {
       sessionStorage.setItem("ownsand-e2e-billing-status-seed", "blocked");
       return true;
     });
-    await app.open("/acme/ownsand/settings?tab=billing");
+    await app.open("/orgs/acme/ownsand/settings?tab=billing");
     await screen.getByRole("button", "Link a billing account").tap();
     const dialog = screen.getByRole("dialog", "Link a billing account");
     const first = dialog.getByRole("radio", "Acme Robotics billing · Owner");
@@ -162,7 +162,7 @@ describe("billing link focus", () => {
       sessionStorage.setItem("ownsand-e2e-billing-status-seed", "blocked");
       return true;
     });
-    await app.open("/acme/ownsand/settings");
+    await app.open("/orgs/acme/ownsand/settings");
     await screen.getByRole("link", "Link a billing account").tap();
     await screen.getByRole("button", "Link a billing account").tap();
     const dialog = screen.getByRole("dialog", "Link a billing account");
@@ -217,7 +217,7 @@ describe("billing link focus", () => {
       };
 
       // The banner link from another page.
-      await app.open("/acme/ownsand/sandboxes");
+      await app.open("/orgs/acme/ownsand/sandboxes");
       await screen.getByRole("link", "Link a billing account").tap();
       await expectRevealed("from-sandboxes");
 
@@ -230,12 +230,12 @@ describe("billing link focus", () => {
       await expectRevealed("already-shown");
 
       // The banner link from another section of Settings.
-      await app.open("/acme/ownsand/settings");
+      await app.open("/orgs/acme/ownsand/settings");
       await screen.getByRole("link", "Link a billing account").tap();
       await expectRevealed("from-settings");
 
       // The billing link of the sandbox list.
-      await app.open("/acme/ownsand/sandboxes");
+      await app.open("/orgs/acme/ownsand/sandboxes");
       await screen.getByRole("link", "View billing →").tap();
       await expectRevealed("view-billing");
     });

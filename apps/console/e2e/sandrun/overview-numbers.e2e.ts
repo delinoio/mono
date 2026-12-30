@@ -10,13 +10,13 @@ describe("Overview number formatting", () => {
     browser,
     screen,
   }) => {
-    const path = "/acme/sandrun";
+    const path = "/orgs/acme/sandrun";
     await app.open("/");
     await browser.evaluate((key) => {
       sessionStorage.setItem(key, "enabled");
       return null;
     }, OVERVIEW_NUMBERS_FIXTURE);
-    await app.open("/acme/sandrun");
+    await app.open("/orgs/acme/sandrun");
 
     const englishTable = screen.getByRole("table", "Devices");
     await expect(englishTable).toContainText(

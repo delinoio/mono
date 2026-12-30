@@ -2,7 +2,7 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-const SANDBOXES = "/acme/ownsand/sandboxes";
+const SANDBOXES = "/orgs/acme/ownsand/sandboxes";
 
 describe("sandbox restores", () => {
   for (const [kind, source] of [

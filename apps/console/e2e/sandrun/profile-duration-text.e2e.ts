@@ -11,7 +11,7 @@ describe("runner profile duration fields", () => {
     browser,
     screen,
   }) => {
-    await app.open("/acme/sandrun/profiles");
+    await app.open("/orgs/acme/sandrun/profiles");
     await screen.getByRole("button", "Create runner profile").tap();
 
     const dialog = screen.getByRole("dialog", "Create a runner profile");
@@ -90,7 +90,7 @@ describe("runner profile duration fields", () => {
       localStorage.setItem("delino.language", "de");
       return null;
     });
-    await app.open("/acme/sandrun/profiles");
+    await app.open("/orgs/acme/sandrun/profiles");
     await screen.getByRole("button", "Runner-Profil erstellen").tap();
 
     const dialog = screen.getByRole("dialog", "Runner-Profil erstellen");
