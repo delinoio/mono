@@ -40,6 +40,9 @@ import {
 } from "./ui.tsx";
 
 const methods = WorkflowService.method;
+// SaveWorkflow measures these workflow fields in UTF-8 bytes.
+const sourceByteLimit = 128 * 1024;
+const constraintsByteLimit = 16 * 1024;
 // SaveWorkflow limits a name and an event name to 200 UTF-8 bytes, not
 // characters.
 const nameByteLimit = 200;
@@ -356,6 +359,11 @@ function Editor({
     setAlternative(undefined);
   }, []);
   const goal = draft.mode === Mode.GOAL;
+  const sourceTooLong =
+    new TextEncoder().encode(draft.source).length > sourceByteLimit;
+  const constraintsTooLong =
+    goal &&
+    new TextEncoder().encode(draft.constraints).length > constraintsByteLimit;
   const nameTooLong =
     new TextEncoder().encode(draft.name).length > nameByteLimit;
   // The required attribute accepts a blank name, but SaveWorkflow does not.
@@ -392,6 +400,8 @@ function Editor({
   // so the editor flags it before Save presents the workflow as runnable.
   const entryMissing = !goal && !typescriptEntry.test(draft.source);
   const entryMissingId = useId();
+  const sourceTooLongId = useId();
+  const constraintsTooLongId = useId();
   // Save stays disabled without a profile, so the form says why.
   const profileMissing = !draft.runnerProfileId || profileUnavailable;
   const nameField = useRef<HTMLDivElement>(null);
@@ -475,7 +485,14 @@ function Editor({
       className="stack"
       onSubmit={(event) => {
         event.preventDefault();
-        if (save.isPending || conflicted || profileMissing || entryMissing)
+        if (
+          save.isPending ||
+          conflicted ||
+          profileMissing ||
+          entryMissing ||
+          sourceTooLong ||
+          constraintsTooLong
+        )
           return;
         if (nameTooLong || nameBlank) {
           // An error from an earlier attempt does not describe this draft.
@@ -538,12 +555,23 @@ function Editor({
               spellCheck={goal}
               className={goal ? "" : "code"}
               required
-              aria-invalid={entryMissing ? true : undefined}
-              aria-describedby={entryMissing ? entryMissingId : undefined}
+              aria-invalid={sourceTooLong || entryMissing ? true : undefined}
+              aria-describedby={
+                sourceTooLong
+                  ? sourceTooLongId
+                  : entryMissing
+                    ? entryMissingId
+                    : undefined
+              }
               value={draft.source}
               onChange={(e) => update({ source: e.target.value })}
             />
           </label>
+          {sourceTooLong ? (
+            <small id={sourceTooLongId} className="field-error" role="status">
+              {t("sourceTooLong")}
+            </small>
+          ) : null}
           {entryMissing && draft.source.trim() && (
             <small id={entryMissingId} className="field-error" role="status">
               {t("entryMissing")}
@@ -552,14 +580,29 @@ function Editor({
         </div>
         {goal ? (
           <>
-            <label>
-              {t("constraints")}
-              <textarea
-                rows={3}
-                value={draft.constraints}
-                onChange={(e) => update({ constraints: e.target.value })}
-              />
-            </label>
+            <div className="stack compact">
+              <label>
+                {t("constraints")}
+                <textarea
+                  rows={3}
+                  aria-invalid={constraintsTooLong ? true : undefined}
+                  aria-describedby={
+                    constraintsTooLong ? constraintsTooLongId : undefined
+                  }
+                  value={draft.constraints}
+                  onChange={(e) => update({ constraints: e.target.value })}
+                />
+              </label>
+              {constraintsTooLong ? (
+                <small
+                  id={constraintsTooLongId}
+                  className="field-error"
+                  role="status"
+                >
+                  {t("constraintsTooLong")}
+                </small>
+              ) : null}
+            </div>
             <label className="check">
               <input
                 type="checkbox"
@@ -680,7 +723,12 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
           <Button
             type="submit"
             disabled={
-              save.isPending || profileMissing || conflicted || entryMissing
+              save.isPending ||
+              profileMissing ||
+              conflicted ||
+              entryMissing ||
+              sourceTooLong ||
+              constraintsTooLong
             }
             aria-describedby={
               profileUnavailable

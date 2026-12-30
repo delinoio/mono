@@ -409,6 +409,85 @@ test("trims surrounding spaces from an event name before saving", async () => {
   expect(input.value).toBe("  release  ");
 });
 
+test.each([
+  ["a", 131_072, true],
+  ["a", 131_073, false],
+  ["é", 65_536, true],
+  ["é", 65_537, false],
+])(
+  "limits a workflow source of %j repeated %i times by UTF-8 bytes",
+  async (character, count, fits) => {
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      saveWorkflow: () => {
+        throw new Error("oversized source reached SaveWorkflow");
+      },
+    });
+    await screen.findByText("Linux dev");
+    const source = character.repeat(count);
+    enter(messages.name, "Release check");
+    enter(messages.goal, source);
+    enter(messages.profile, "linux");
+
+    const input = screen.getByLabelText(messages.goal);
+    const save = screen.getByRole("button", { name: messages.save });
+    if (fits) {
+      expect(screen.queryByText(messages.sourceTooLong)).toBeNull();
+      expect(input.getAttribute("aria-invalid")).toBeNull();
+      expect((save as HTMLButtonElement).disabled).toBe(false);
+    } else {
+      const error = screen.getByText(messages.sourceTooLong);
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      expect(input.getAttribute("aria-describedby")).toBe(error.id);
+      expect((input as HTMLTextAreaElement).value).toBe(source);
+      expect((save as HTMLButtonElement).disabled).toBe(true);
+    }
+  },
+);
+
+test.each([
+  ["a", 16_384, true],
+  ["a", 16_385, false],
+  ["한", 5_461, true],
+  ["한", 5_462, false],
+])(
+  "limits workflow constraints of %j repeated %i times by UTF-8 bytes",
+  async (character, count, fits) => {
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      saveWorkflow: () => {
+        throw new Error("oversized constraints reached SaveWorkflow");
+      },
+    });
+    await screen.findByText("Linux dev");
+    const constraints = character.repeat(count);
+    enter(messages.name, "Release check");
+    enter(messages.goal, "Check the branch");
+    enter(messages.profile, "linux");
+    enter(messages.constraints, constraints);
+
+    const input = screen.getByLabelText(messages.constraints);
+    const save = screen.getByRole("button", { name: messages.save });
+    if (fits) {
+      expect(screen.queryByText(messages.constraintsTooLong)).toBeNull();
+      expect(input.getAttribute("aria-invalid")).toBeNull();
+      expect((save as HTMLButtonElement).disabled).toBe(false);
+    } else {
+      const error = screen.getByText(messages.constraintsTooLong);
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      expect(input.getAttribute("aria-describedby")).toBe(error.id);
+      expect((input as HTMLTextAreaElement).value).toBe(constraints);
+      expect((save as HTMLButtonElement).disabled).toBe(true);
+    }
+  },
+);
+
 test("moves focus to the error after a rejected event name save", async () => {
   let finish: (() => void) | undefined;
   mount(<Workflows organizationId="studio" />, {

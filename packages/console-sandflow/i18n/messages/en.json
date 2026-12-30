@@ -14,6 +14,8 @@
   "mode": "Authoring mode",
   "goal": "Goal",
   "constraints": "Constraints",
+  "sourceTooLong": "The source is longer than 131,072 UTF-8 bytes. Shorten it to save.",
+  "constraintsTooLong": "The constraints are longer than 16,384 UTF-8 bytes. Shorten them to save.",
   "delegate": "Let the manager run commands and assign agents without my approval",
   "sdk": "Available functions",
   "replay": "Recovery replays recorded results. Keep control flow deterministic. Do not use clocks, random numbers or imports.",

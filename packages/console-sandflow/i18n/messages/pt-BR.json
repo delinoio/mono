@@ -14,6 +14,8 @@
   "mode": "Modo de criação",
   "goal": "Objetivo",
   "constraints": "Restrições",
+  "sourceTooLong": "O código-fonte ultrapassa 131.072 bytes em UTF-8. Reduza-o para salvar.",
+  "constraintsTooLong": "As restrições ultrapassam 16.384 bytes em UTF-8. Reduza-as para salvar.",
   "delegate": "Permitir que o gerente execute comandos e atribua agentes sem minha aprovação",
   "sdk": "Funções disponíveis",
   "replay": "A recuperação reproduz os resultados registrados. Mantenha o fluxo determinístico. Evite relógios, números aleatórios e importações.",
