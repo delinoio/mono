@@ -3783,7 +3783,7 @@ describe("keyboard scrolling in tables", () => {
   }) => {
     await app.open("/");
     await browser.setViewport({ width: 375, height: 844 });
-    await app.open("/acme/sandrun/requests");
+    await app.open("/orgs/acme/sandrun/requests");
 
     const id = MOCK_IDS.queuedJob;
     const shortId = `${id.slice(0, 8)}…${id.slice(-4)}`;
