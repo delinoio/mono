@@ -446,6 +446,7 @@ function Invitations() {
                   <Button
                     variant={ButtonVariant.Secondary}
                     size={ButtonSize.Small}
+                    aria-label={`${t("invitations.revoke")} ${i.email}`}
                     pendingAnnouncement={t("common.loading")}
                     onClick={async () => {
                       try {
