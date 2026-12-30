@@ -150,6 +150,7 @@
   "subscription.pastDue": "Su suscripción está en pausa o hay un pago de renovación vencido.",
   "subscription.endsOn": "Finaliza el {date}.",
   "subscription.renewsOn": "Se renueva el {date}.",
+  "subscription.paidPeriodEndedOn": "El período pagado finalizó el {date}.",
   "subscription.continueCheckout": "Continuar con el pago",
   "subscription.start": "Iniciar suscripción",
   "subscription.cancel": "Cancelar suscripción",

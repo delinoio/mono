@@ -1020,6 +1020,44 @@ describe("subscription", () => {
 
   test.each([
     {
+      scenario: "reports when the paid period ended",
+      periodEnd: new Date(2026, 6, 7, 12),
+      cancelAtPeriodEnd: false,
+      message: "The paid period ended on Jul 7, 2026.",
+    },
+    {
+      scenario: "reports the completed period with cancellation scheduled",
+      periodEnd: new Date(2026, 11, 27, 12),
+      cancelAtPeriodEnd: true,
+      message: "The paid period ended on Dec 27, 2026.",
+    },
+    {
+      scenario: "shows the scheduled end of a period still in progress",
+      periodEnd: new Date(2026, 11, 28, 12),
+      cancelAtPeriodEnd: true,
+      message: "Ends on Dec 28, 2026.",
+    },
+  ])("$scenario for a past-due subscription", async (scenario) => {
+    rs.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 27, 12) });
+    const api = createFakeApi();
+    api.accounts.get(ACCOUNT_ID)!.subscription = {
+      status: SubscriptionStatus.PAST_DUE,
+      periodEnd: scenario.periodEnd,
+      cancelAtPeriodEnd: scenario.cancelAtPeriodEnd,
+    };
+
+    await renderAccount(ADMIN, { api });
+
+    const card = await screen.findByRole("region", { name: "Subscription" });
+    await within(card).findByText(
+      "Your subscription is paused or a renewal payment is overdue.",
+    );
+    expect(within(card).getByText(scenario.message)).toBeTruthy();
+    expect(within(card).queryByText(/^Renews on /)).toBeNull();
+  });
+
+  test.each([
+    {
       scenario: "an active subscription with a period end",
       status: SubscriptionStatus.ACTIVE,
       periodEnd: new Date("2026-12-01T00:00:00Z"),
