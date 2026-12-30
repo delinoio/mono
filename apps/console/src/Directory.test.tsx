@@ -459,7 +459,7 @@ test("creates an organization from Members and opens its Members page", async ()
     .spyOn(window.location, "replace")
     .mockImplementation(() => {});
   mount("/orgs/studio/settings/members", {
-    listOrganizationMembers: () => ({ members: [] }),
+    listOrganizationMembers: () => ({ members: [owner] }),
     createOrganization: (request) => ({
       organization: {
         ...team,
@@ -752,6 +752,7 @@ test("targets the member and product independently of organization role", async 
   mount("/orgs/studio/settings/permissions", {
     listOrganizationMembers: () => ({
       members: [
+        owner,
         {
           userId: "user",
           membershipId: "new-member",
@@ -914,6 +915,7 @@ test("asks to confirm member and organization changes in accessible AlertDialogs
   mount("/orgs/studio/settings/members", {
     listOrganizationMembers: () => ({
       members: [
+        owner,
         {
           userId: "user",
           membershipId: "new-member",
@@ -980,6 +982,7 @@ test("names member role and action controls with their target member", async () 
   mount("/orgs/studio/settings/members", {
     listOrganizationMembers: () => ({
       members: [
+        owner,
         {
           userId: "first-user",
           membershipId: "first-member",
@@ -1032,6 +1035,7 @@ for (const action of [
       mount("/orgs/studio/settings/members", {
         listOrganizationMembers: () => ({
           members: [
+            owner,
             {
               userId: "user",
               membershipId: "new-member",
@@ -1637,6 +1641,324 @@ test("shows the rename success toast in the language active when it completes", 
   expect(await screen.findByText(ko.organizationRenamed)).toBeTruthy();
 });
 
+test("keeps a successful rename visible when the roster refresh fails", async () => {
+  let name = team.name;
+  let memberReads = 0;
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: () => ({ organizations: [{ ...team, name }] }),
+    listOrganizationMembers: () => {
+      memberReads += 1;
+      if (memberReads > 1) throw new ConnectError("offline", Code.Unavailable);
+      return { members: [owner] };
+    },
+    renameOrganization: ({ name: nextName }) => {
+      name = nextName;
+      return {};
+    },
+  });
+
+  const field = (await screen.findByLabelText(
+    messages.name,
+  )) as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "Studio Labs" } });
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+
+  expect(await screen.findByText(messages.organizationRenamed)).toBeTruthy();
+  await waitFor(() => expect(memberReads).toBe(2));
+  expect(screen.getByLabelText(messages.name)).toHaveProperty(
+    "value",
+    "Studio Labs",
+  );
+  expect(screen.getByText(messages.failed)).toBeTruthy();
+  expect(screen.getByRole("button", { name: messages.retry })).toBeTruthy();
+});
+
+test("hides cached members and settings controls when roster access is lost", async () => {
+  let name = team.name;
+  let memberReads = 0;
+  const peer = {
+    membershipId: "peer",
+    userId: "peer-user",
+    role: OrganizationRole.MEMBER,
+  };
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: () => ({ organizations: [{ ...team, name }] }),
+    listOrganizationMembers: () => {
+      memberReads += 1;
+      if (memberReads > 1)
+        throw new ConnectError("access revoked", Code.PermissionDenied);
+      return { members: [owner, peer] };
+    },
+    renameOrganization: ({ name: nextName }) => {
+      name = nextName;
+      return {};
+    },
+  });
+
+  const field = (await screen.findByLabelText(
+    messages.name,
+  )) as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "Studio Labs" } });
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+
+  expect(
+    (await screen.findAllByText(messages.organizationRenamed)).length,
+  ).toBeGreaterThan(0);
+  await waitFor(() => expect(memberReads).toBe(2));
+  expect((await screen.findAllByText(messages.failed)).length).toBeGreaterThan(
+    0,
+  );
+  expect(screen.queryByText("peer-user")).toBeNull();
+  expect(screen.queryByLabelText(messages.name)).toBeNull();
+  expect(screen.queryByRole("button", { name: messages.retry })).toBeNull();
+});
+
+test("keeps roster and settings hidden after access loss until a fresh roster succeeds", async () => {
+  let name = team.name;
+  let memberReads = 0;
+  const peer = {
+    membershipId: "peer",
+    userId: "peer-user",
+    role: OrganizationRole.MEMBER,
+  };
+  const memberKey = [
+    "directory",
+    owner.userId,
+    team.organizationId,
+    "members",
+    owner.membershipId,
+  ];
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: () => ({ organizations: [{ ...team, name }] }),
+    listOrganizationMembers: () => {
+      memberReads += 1;
+      if (memberReads === 2)
+        throw new ConnectError("membership missing", Code.NotFound);
+      if (memberReads === 3)
+        throw new ConnectError("directory unavailable", Code.Unavailable);
+      return { members: [owner, peer] };
+    },
+    renameOrganization: ({ name: nextName }) => {
+      name = nextName;
+      return {};
+    },
+  });
+
+  const field = (await screen.findByLabelText(
+    messages.name,
+  )) as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "Studio Labs" } });
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+
+  expect(
+    (await screen.findAllByText(messages.organizationRenamed)).length,
+  ).toBeGreaterThan(0);
+  await waitFor(() => expect(memberReads).toBe(2));
+  expect(screen.queryByText("peer-user")).toBeNull();
+  expect(screen.queryByLabelText(messages.name)).toBeNull();
+  expect(screen.queryByRole("button", { name: messages.retry })).toBeNull();
+
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: memberKey });
+  });
+  await waitFor(() => expect(memberReads).toBe(3));
+  expect(screen.queryByText("peer-user")).toBeNull();
+  expect(screen.queryByLabelText(messages.name)).toBeNull();
+  expect(screen.queryByRole("button", { name: messages.retry })).toBeNull();
+
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: memberKey });
+  });
+  await waitFor(() => expect(memberReads).toBe(4));
+  expect(await screen.findByText("peer-user")).toBeTruthy();
+  expect(screen.getByLabelText(messages.name)).toHaveProperty(
+    "value",
+    "Studio Labs",
+  );
+});
+
+test.each(["demotion", "missing viewer", "changed membership ID"])(
+  "keeps settings hidden after a successful %s roster mismatch and a transient error",
+  async (mismatch) => {
+    let memberReads = 0;
+    const peer = {
+      membershipId: "peer",
+      userId: "peer-user",
+      role: OrganizationRole.MEMBER,
+    };
+    const memberKey = [
+      "directory",
+      owner.userId,
+      team.organizationId,
+      "members",
+      owner.membershipId,
+    ];
+    mount("/orgs/studio/settings/members", {
+      listOrganizationMembers: () => {
+        memberReads += 1;
+        if (memberReads === 1) return { members: [owner, peer] };
+        if (memberReads === 2) {
+          const currentViewer =
+            mismatch === "demotion"
+              ? { ...owner, role: OrganizationRole.MEMBER }
+              : mismatch === "changed membership ID"
+                ? { ...owner, membershipId: "rejoined-owner" }
+                : undefined;
+          return {
+            members: currentViewer ? [currentViewer, peer] : [peer],
+          };
+        }
+        if (memberReads === 3)
+          throw new ConnectError("directory unavailable", Code.Unavailable);
+        return { members: [owner, peer] };
+      },
+    });
+
+    await screen.findByLabelText(messages.name);
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: memberKey });
+    });
+    await waitFor(() => expect(memberReads).toBe(2));
+    expect(screen.queryByText("peer-user")).toBeNull();
+    expect(screen.queryByLabelText(messages.name)).toBeNull();
+    expect(screen.queryByRole("button", { name: messages.retry })).toBeNull();
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: memberKey });
+    });
+    await waitFor(() => expect(memberReads).toBe(3));
+    expect(screen.queryByText("peer-user")).toBeNull();
+    expect(screen.queryByLabelText(messages.name)).toBeNull();
+    expect(screen.queryByRole("button", { name: messages.retry })).toBeNull();
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: memberKey });
+    });
+    await waitFor(() => expect(memberReads).toBe(4));
+    expect(await screen.findByText("peer-user")).toBeTruthy();
+    expect(screen.getByLabelText(messages.name)).toBeTruthy();
+  },
+);
+
+test("keeps access loss after the Members page is unmounted for five minutes", async () => {
+  rs.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout"],
+    shouldAdvanceTime: true,
+  });
+  try {
+    let memberReads = 0;
+    const peer = {
+      membershipId: "peer",
+      userId: "peer-user",
+      role: OrganizationRole.MEMBER,
+    };
+    const memberKey = [
+      "directory",
+      owner.userId,
+      team.organizationId,
+      "members",
+      owner.membershipId,
+    ];
+    mount("/orgs/studio/settings/members", {
+      listOrganizationMembers: () => {
+        memberReads += 1;
+        if (memberReads === 2)
+          throw new ConnectError("membership missing", Code.NotFound);
+        if (memberReads === 3)
+          throw new ConnectError("directory unavailable", Code.Unavailable);
+        return { members: [owner, peer] };
+      },
+    });
+
+    await screen.findByLabelText(messages.name);
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: memberKey });
+    });
+    await waitFor(() => expect(memberReads).toBe(2));
+    expect(screen.queryByText("peer-user")).toBeNull();
+
+    fireEvent.click(screen.getByRole("link", { name: messages.overview }));
+    await waitFor(() => expect(window.location.pathname).toBe("/orgs/studio/"));
+    expect(screen.queryByLabelText(messages.name)).toBeNull();
+    await act(async () => {
+      await rs.advanceTimersByTimeAsync(5 * 60 * 1000);
+    });
+
+    window.history.pushState(null, "", "/orgs/studio/settings/members");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => expect(memberReads).toBe(3));
+    expect(screen.queryByText("peer-user")).toBeNull();
+    expect(screen.queryByLabelText(messages.name)).toBeNull();
+    expect(screen.queryByRole("button", { name: messages.retry })).toBeNull();
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("keeps rejoined member controls hidden until the directory membership matches the roster", async () => {
+  let memberReads = 0;
+  const rejoined = {
+    membershipId: "rejoined-membership",
+    userId: owner.userId,
+    role: OrganizationRole.MEMBER,
+    grants: [],
+  };
+  const rejoinedTeam = { ...team, membership: rejoined, activations: [] };
+  const peer = {
+    membershipId: "peer",
+    userId: "peer-user",
+    role: OrganizationRole.MEMBER,
+    grants: [],
+  };
+  const memberKey = [
+    "directory",
+    owner.userId,
+    team.organizationId,
+    "members",
+    owner.membershipId,
+  ];
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: () => ({ organizations: [personal, team] }),
+    listOrganizationMembers: () => {
+      memberReads += 1;
+      if (memberReads === 1) return { members: [owner, peer] };
+      if (memberReads === 2)
+        throw new ConnectError("membership missing", Code.NotFound);
+      return { members: [rejoined, peer] };
+    },
+  });
+
+  await screen.findByLabelText(messages.name);
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: memberKey });
+  });
+  await waitFor(() => expect(memberReads).toBe(2));
+  expect(screen.queryByLabelText(messages.name)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: messages.deleteOrganization }),
+  ).toBeNull();
+
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: memberKey });
+  });
+  await waitFor(() => expect(memberReads).toBe(3));
+  expect(screen.queryByText("peer-user")).toBeNull();
+  expect(screen.queryByLabelText(messages.name)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: messages.deleteOrganization }),
+  ).toBeNull();
+
+  await act(async () => {
+    client.setQueryData(["directory", owner.userId], [personal, rejoinedTeam]);
+  });
+  await waitFor(() => expect(memberReads).toBe(4));
+  expect(await screen.findByText("peer-user")).toBeTruthy();
+  expect(screen.queryByLabelText(messages.name)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: messages.deleteOrganization }),
+  ).toBeNull();
+});
+
 test.each(["   ", ""])(
   "explains the blank organization name %j without sending it",
   async (blank) => {
@@ -2146,6 +2468,7 @@ test("explains at the email field that the inviter is already a member", async (
 test("closes a transfer confirmation whose target left the roster", async () => {
   const transfers: unknown[] = [];
   let roster = [
+    owner,
     {
       userId: "alice",
       membershipId: "alice-member",
@@ -2178,7 +2501,7 @@ test("closes a transfer confirmation whose target left the roster", async () => 
   ).toBeTruthy();
 
   // Another client removes the target before the viewer confirms.
-  roster = roster.slice(0, 1);
+  roster = [roster[0]!, roster[1]!];
   await act(() => client.invalidateQueries({ queryKey: ["directory"] }));
 
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
@@ -2200,7 +2523,7 @@ test("closes a delete confirmation after the viewer stops owning the organizatio
     listOrganizations: () => ({
       organizations: [personal, { ...team, membership: viewer }],
     }),
-    listOrganizationMembers: () => ({ members: [owner] }),
+    listOrganizationMembers: () => ({ members: [viewer] }),
     deleteOrganization: (request) => {
       deleted.push(request);
       return {};
@@ -2242,6 +2565,12 @@ test("does not report a confirmed transfer as a stale confirmation while the dir
       if (transferred) membersReads += 1;
       return {
         members: [
+          {
+            ...owner,
+            role: transferred
+              ? OrganizationRole.MEMBER
+              : OrganizationRole.OWNER,
+          },
           {
             userId: "alice",
             membershipId: "alice-member",

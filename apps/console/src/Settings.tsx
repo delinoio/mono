@@ -37,7 +37,7 @@ import { Select, SelectOption } from "delino-ui/select";
 import { Skeleton } from "delino-ui/skeleton";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { access, organizationPath, products } from "./catalog.ts";
 import { useDirectoryMutation } from "./changes.ts";
 import { useI18n, useLatestTranslate } from "./i18n.ts";
@@ -272,6 +272,16 @@ export function Settings({
   const [confirmationExecuting, setConfirmationExecuting] = useState(false);
   const membersHeading = useRef<HTMLHeadingElement>(null);
   const focusMembersHeadingAfterRetry = useRef(false);
+  const membersAccessLostKey = useMemo(
+    () => [
+      "directory",
+      membership?.userId,
+      organizationId,
+      membership?.membershipId,
+      "members-access-lost",
+    ],
+    [membership?.membershipId, membership?.userId, organizationId],
+  );
   const cache = useQueryClient();
 
   const needsRoster = page === "members" || isPermissions;
@@ -302,6 +312,13 @@ export function Settings({
       } while (pageToken);
       return result;
     },
+  });
+  const membersAccessMarker = useQuery({
+    queryKey: membersAccessLostKey,
+    enabled: false,
+    gcTime: Infinity,
+    initialData: false,
+    queryFn: () => false,
   });
   useEffect(() => {
     if (
@@ -385,13 +402,58 @@ export function Settings({
   });
   const invitationErrorCode =
     invitations.error && ConnectError.from(invitations.error).code;
+  const memberErrorCode =
+    members.error && ConnectError.from(members.error).code;
+  const membersAccessDenied =
+    memberErrorCode === Code.Unauthenticated ||
+    memberErrorCode === Code.PermissionDenied ||
+    memberErrorCode === Code.NotFound ||
+    memberErrorCode === Code.FailedPrecondition;
+  const currentMember = members.data?.find(
+    (member) => member.userId === membership?.userId,
+  );
+  const membersMembershipConfirmed = Boolean(
+    membership &&
+    currentMember &&
+    currentMember.membershipId === membership.membershipId &&
+    currentMember.role === membership.role,
+  );
+  const membersMembershipMismatch =
+    members.isSuccess && !membersMembershipConfirmed;
+  const membersAccessLost =
+    membersAccessDenied ||
+    membersAccessMarker.data ||
+    membersMembershipMismatch;
   const invitationAccessLost =
     invitationErrorCode === Code.Unauthenticated ||
     invitationErrorCode === Code.PermissionDenied ||
     invitationErrorCode === Code.NotFound ||
     invitationErrorCode === Code.FailedPrecondition;
+  useEffect(() => {
+    if (
+      (membersAccessDenied || membersMembershipMismatch) &&
+      !membersAccessMarker.data
+    ) {
+      cache.setQueryData(membersAccessLostKey, true);
+    } else if (
+      members.isSuccess &&
+      membersMembershipConfirmed &&
+      membersAccessMarker.data
+    ) {
+      cache.setQueryData(membersAccessLostKey, false);
+    }
+  }, [
+    cache,
+    members.isSuccess,
+    membersMembershipConfirmed,
+    membersMembershipMismatch,
+    membersAccessDenied,
+    membersAccessMarker.data,
+    membersAccessLostKey,
+  ]);
 
   const roster = members.data;
+  const memberList = members.data ?? [];
   const confirmationStale =
     confirmation !== null &&
     !confirmationExecuting &&
@@ -476,20 +538,22 @@ export function Settings({
     );
   }
 
-  if (members.isError) {
+  if (membersAccessLost || (members.isError && isPermissions)) {
     return (
       <Banner
         variant={BannerVariant.Danger}
         role="alert"
         actions={
-          <Button
-            onClick={() => {
-              focusMembersHeadingAfterRetry.current = true;
-              void members.refetch();
-            }}
-          >
-            {t("retry")}
-          </Button>
+          !membersAccessLost ? (
+            <Button
+              onClick={() => {
+                focusMembersHeadingAfterRetry.current = true;
+                void members.refetch();
+              }}
+            >
+              {t("retry")}
+            </Button>
+          ) : undefined
         }
       >
         {t("failed")}
@@ -497,7 +561,7 @@ export function Settings({
     );
   }
 
-  if (!members.data) return <SettingsSkeleton />;
+  if (!members.data && members.isPending) return <SettingsSkeleton />;
 
   async function executeConfirmation() {
     // A click can reach the action before the effect closes a stale dialog.
@@ -574,7 +638,7 @@ export function Settings({
 
         {isCompactTable ? (
           <div className="console-permission-cards">
-            {members.data.map((member) => {
+            {memberList.map((member) => {
               const target = {
                 organizationId,
                 membershipId: member.membershipId,
@@ -707,7 +771,7 @@ export function Settings({
               );
             })}
             <p className="console-permission-cards-footer">
-              {t("permissionsFooter", { count: String(members.data.length) })}
+              {t("permissionsFooter", { count: String(memberList.length) })}
             </p>
           </div>
         ) : (
@@ -730,7 +794,7 @@ export function Settings({
                 </tr>
               </thead>
               <tbody>
-                {members.data.map((member) => {
+                {memberList.map((member) => {
                   const target = {
                     organizationId,
                     membershipId: member.membershipId,
@@ -854,7 +918,7 @@ export function Settings({
               </tbody>
             </table>
             <div className="console-table-footer">
-              {t("permissionsFooter", { count: String(members.data.length) })}
+              {t("permissionsFooter", { count: String(memberList.length) })}
             </div>
           </DataTableRegion>
         )}
@@ -910,6 +974,25 @@ export function Settings({
             : t("personalMembersDescription")
         }
       />
+
+      {members.isError ? (
+        <Banner
+          variant={BannerVariant.Danger}
+          role="alert"
+          actions={
+            <Button
+              onClick={() => {
+                focusMembersHeadingAfterRetry.current = true;
+                void members.refetch();
+              }}
+            >
+              {t("retry")}
+            </Button>
+          }
+        >
+          {t("failed")}
+        </Banner>
+      ) : null}
 
       {change.isError ? (
         <Banner variant={BannerVariant.Danger} role="alert">
@@ -1056,128 +1139,137 @@ export function Settings({
         </Card>
       ) : null}
 
-      <Card aria-labelledby="members-list-heading">
-        <h2 id="members-list-heading" className="console-card-subheading">
-          {t("organizationMembers", { count: String(members.data.length) })}
-        </h2>
-        <ul className="console-member-list" role="list">
-          {members.data.map((member) => {
-            const target = {
-              organizationId,
-              membershipId: member.membershipId,
-            };
-            const isSelf = member.membershipId === membership.membershipId;
-            const editable = isOwner && member.role !== OrganizationRole.OWNER;
-            const canRemove =
-              isTeam &&
-              member.role !== OrganizationRole.OWNER &&
-              (isSelf ||
-                isOwner ||
-                (isAdmin && member.role === OrganizationRole.MEMBER));
-            return (
-              <li key={member.membershipId} className="console-member-row">
-                <div className="console-member-identity">
-                  <Avatar
-                    alt=""
-                    fallback={userInitials(member.userId)}
-                    size={AvatarSize.Medium}
-                  />
-                  <div className="console-member-row-text">
-                    <span className="console-member-id">{member.userId}</span>
-                    {isSelf ? (
-                      <Badge variant={BadgeVariant.AccentSubtle}>
-                        {t("you")}
+      {members.data ? (
+        <Card aria-labelledby="members-list-heading">
+          <h2 id="members-list-heading" className="console-card-subheading">
+            {t("organizationMembers", { count: String(memberList.length) })}
+          </h2>
+          <ul className="console-member-list" role="list">
+            {memberList.map((member) => {
+              const target = {
+                organizationId,
+                membershipId: member.membershipId,
+              };
+              const isSelf = member.membershipId === membership.membershipId;
+              const editable =
+                isOwner && member.role !== OrganizationRole.OWNER;
+              const canRemove =
+                isTeam &&
+                member.role !== OrganizationRole.OWNER &&
+                (isSelf ||
+                  isOwner ||
+                  (isAdmin && member.role === OrganizationRole.MEMBER));
+              return (
+                <li key={member.membershipId} className="console-member-row">
+                  <div className="console-member-identity">
+                    <Avatar
+                      alt=""
+                      fallback={userInitials(member.userId)}
+                      size={AvatarSize.Medium}
+                    />
+                    <div className="console-member-row-text">
+                      <span className="console-member-id">{member.userId}</span>
+                      {isSelf ? (
+                        <Badge variant={BadgeVariant.AccentSubtle}>
+                          {t("you")}
+                        </Badge>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="console-member-actions">
+                    {editable ? (
+                      <div className="console-inline-select">
+                        <Select
+                          label={
+                            <span className="visually-hidden">
+                              {t("roleForMember", { user: member.userId })}
+                            </span>
+                          }
+                          value={String(member.role)}
+                          disabled={change.isPending}
+                          onValueChange={(next) => {
+                            if (next === null) return;
+                            const role = Number(next) as OrganizationRole;
+                            if (role === member.role) return;
+                            change.mutate(
+                              () =>
+                                api.setOrganizationRole({ ...target, role }),
+                              {
+                                onSuccess: () => {
+                                  toast({ title: t("roleUpdated") });
+                                },
+                              },
+                            );
+                          }}
+                        >
+                          <SelectOption value={String(OrganizationRole.MEMBER)}>
+                            {t("member")}
+                          </SelectOption>
+                          <SelectOption value={String(OrganizationRole.ADMIN)}>
+                            {t("admin")}
+                          </SelectOption>
+                        </Select>
+                      </div>
+                    ) : (
+                      <Badge
+                        variant={
+                          member.role === OrganizationRole.OWNER
+                            ? BadgeVariant.AccentSubtle
+                            : BadgeVariant.Neutral
+                        }
+                      >
+                        {t(orgRoleKey(member.role))}
                       </Badge>
+                    )}
+
+                    {editable ? (
+                      <Button
+                        aria-label={t("transferForMember", {
+                          user: member.userId,
+                        })}
+                        variant={ButtonVariant.Secondary}
+                        size={ButtonSize.Small}
+                        disabled={change.isPending}
+                        onClick={() =>
+                          setConfirmation({
+                            kind: ConfirmKind.Transfer,
+                            member,
+                          })
+                        }
+                      >
+                        {t("transfer")}
+                      </Button>
+                    ) : null}
+
+                    {canRemove ? (
+                      <Button
+                        aria-label={t(
+                          isSelf ? "leaveForMember" : "removeForMember",
+                          { user: member.userId },
+                        )}
+                        variant={ButtonVariant.Secondary}
+                        size={ButtonSize.Small}
+                        disabled={change.isPending}
+                        onClick={() =>
+                          setConfirmation({
+                            kind: isSelf
+                              ? ConfirmKind.Leave
+                              : ConfirmKind.Remove,
+                            member,
+                          })
+                        }
+                      >
+                        {isSelf ? t("leave") : t("remove")}
+                      </Button>
                     ) : null}
                   </div>
-                </div>
-
-                <div className="console-member-actions">
-                  {editable ? (
-                    <div className="console-inline-select">
-                      <Select
-                        label={
-                          <span className="visually-hidden">
-                            {t("roleForMember", { user: member.userId })}
-                          </span>
-                        }
-                        value={String(member.role)}
-                        disabled={change.isPending}
-                        onValueChange={(next) => {
-                          if (next === null) return;
-                          const role = Number(next) as OrganizationRole;
-                          if (role === member.role) return;
-                          change.mutate(
-                            () => api.setOrganizationRole({ ...target, role }),
-                            {
-                              onSuccess: () => {
-                                toast({ title: t("roleUpdated") });
-                              },
-                            },
-                          );
-                        }}
-                      >
-                        <SelectOption value={String(OrganizationRole.MEMBER)}>
-                          {t("member")}
-                        </SelectOption>
-                        <SelectOption value={String(OrganizationRole.ADMIN)}>
-                          {t("admin")}
-                        </SelectOption>
-                      </Select>
-                    </div>
-                  ) : (
-                    <Badge
-                      variant={
-                        member.role === OrganizationRole.OWNER
-                          ? BadgeVariant.AccentSubtle
-                          : BadgeVariant.Neutral
-                      }
-                    >
-                      {t(orgRoleKey(member.role))}
-                    </Badge>
-                  )}
-
-                  {editable ? (
-                    <Button
-                      aria-label={t("transferForMember", {
-                        user: member.userId,
-                      })}
-                      variant={ButtonVariant.Secondary}
-                      size={ButtonSize.Small}
-                      disabled={change.isPending}
-                      onClick={() =>
-                        setConfirmation({ kind: ConfirmKind.Transfer, member })
-                      }
-                    >
-                      {t("transfer")}
-                    </Button>
-                  ) : null}
-
-                  {canRemove ? (
-                    <Button
-                      aria-label={t(
-                        isSelf ? "leaveForMember" : "removeForMember",
-                        { user: member.userId },
-                      )}
-                      variant={ButtonVariant.Secondary}
-                      size={ButtonSize.Small}
-                      disabled={change.isPending}
-                      onClick={() =>
-                        setConfirmation({
-                          kind: isSelf ? ConfirmKind.Leave : ConfirmKind.Remove,
-                          member,
-                        })
-                      }
-                    >
-                      {isSelf ? t("leave") : t("remove")}
-                    </Button>
-                  ) : null}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      </Card>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      ) : null}
 
       {isOwner && isTeam ? (
         <>

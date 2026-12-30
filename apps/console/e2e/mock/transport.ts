@@ -62,34 +62,39 @@ function directory() {
     name: "Northwind Labs",
     membership: { ...membership, membershipId: "northwind" },
   };
+  const organizations = [
+    personal,
+    acme,
+    northwind,
+    {
+      ...acme,
+      organizationId: sandrunIds.globex,
+      slug: "globex",
+      name: "Globex",
+      membership: { ...membership, membershipId: "globex" },
+    },
+  ];
   return createRouterTransport((router) =>
     router.service(OrganizationService, {
       ensurePersonalOrganization: () => ({ organization: personal }),
       listOrganizationInvitations: () => ({}),
-      listOrganizationMembers: () => ({
-        members: [
-          membership,
-          {
-            membershipId: "member",
-            userId: "mock-user-member",
-            role: OrganizationRole.MEMBER,
-          },
-        ],
-      }),
-      listOrganizations: () => ({
-        organizations: [
-          personal,
-          acme,
-          northwind,
-          {
-            ...acme,
-            organizationId: sandrunIds.globex,
-            slug: "globex",
-            name: "Globex",
-            membership: { ...membership, membershipId: "globex" },
-          },
-        ],
-      }),
+      listOrganizationMembers: ({ organizationId }) => {
+        const organization = organizations.find(
+          (entry) => entry.organizationId === organizationId,
+        );
+        if (!organization) return { members: [] };
+        return {
+          members: [
+            organization.membership,
+            {
+              membershipId: "member",
+              userId: "mock-user-member",
+              role: OrganizationRole.MEMBER,
+            },
+          ],
+        };
+      },
+      listOrganizations: () => ({ organizations }),
     }),
   );
 }
