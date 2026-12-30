@@ -112,7 +112,9 @@ afterEach(() => {
 });
 
 /** Renders the bridge and returns the `Auth` that it provides. */
-async function renderBridge(): Promise<() => Auth> {
+async function renderBridge(
+  readSession?: () => string | null,
+): Promise<() => Auth> {
   let current: Auth | undefined;
   function Probe() {
     const auth = useAuth();
@@ -127,7 +129,7 @@ async function renderBridge(): Promise<() => Auth> {
         config={{ endpoint: "https://logto.test", appId: "app" }}
         LogtoClientClass={FakeLogtoClient as never}
       >
-        <LogtoBridge>
+        <LogtoBridge readSession={readSession}>
           <Probe />
         </LogtoBridge>
       </LogtoProvider>,
@@ -184,6 +186,40 @@ describe("LogtoBridge cross-tab session", () => {
     expect(reload).toHaveBeenCalledTimes(reloads);
     expect(sdkError).not.toHaveBeenCalled();
   });
+
+  test.each(["getAccessToken", "getAccountAccessToken"] as const)(
+    "%s uses the session of the rendered identity",
+    async (method) => {
+      let session = "first-session";
+      const auth = await renderBridge(() => session);
+      let start!: () => void;
+      const started = new Promise<void>((resolve) => {
+        start = resolve;
+      });
+      let finish!: (token: string) => void;
+      const pending = new Promise<string>((resolve) => {
+        finish = resolve;
+      });
+      tokenRequests = [
+        async () => {
+          start();
+          return pending;
+        },
+      ];
+
+      await act(async () => {
+        const result = auth()[method]?.();
+        await started;
+        storedUserId = "user-b";
+        session = "second-session";
+        finish("token-from-old-session");
+        expect(await result).toBeUndefined();
+        tokenRequests = [async () => "token-from-new-session"];
+        expect(await auth()[method]?.()).toBeUndefined();
+        expect(tokenRequests).toHaveLength(1);
+      });
+    },
+  );
 });
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
