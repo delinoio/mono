@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
@@ -139,7 +138,7 @@ func prepareNewWindowsService(m *mgr.Mgr, dir, source string) error {
 	switch {
 	case err == nil:
 		s.Close()
-		return errors.New("the service already exists; stop it and run ownsand-agent service migrate")
+		return errors.New("the ownsand-agent service already exists")
 	case !errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST):
 		return err
 	default:
@@ -147,21 +146,17 @@ func prepareNewWindowsService(m *mgr.Mgr, dir, source string) error {
 	}
 }
 
-func serviceLauncherSetup(migrate bool, stdout, stderr io.Writer) int {
-	if err := configureWindowsLauncher(migrate); err != nil {
+func serviceLauncherSetup(stdout, stderr io.Writer) int {
+	if err := configureWindowsLauncher(); err != nil {
 		slog.New(slog.NewJSONHandler(stderr, nil)).Error("service launcher setup failed", "error", err)
 		fmt.Fprintln(stderr, "ownsand-agent:", err)
 		return exitError
 	}
-	if migrate {
-		fmt.Fprintf(stdout, "The %s service uses the recovery launcher. Start it with:\n  sc.exe start %s\n", service.Name, service.Name)
-	} else {
-		fmt.Fprintln(stdout, "Prepared the Windows service launcher.")
-	}
+	fmt.Fprintln(stdout, "Prepared the Windows service launcher.")
 	return exitOK
 }
 
-func configureWindowsLauncher(migrate bool) error {
+func configureWindowsLauncher() error {
 	source, err := os.Executable()
 	if err != nil {
 		return err
@@ -176,49 +171,5 @@ func configureWindowsLauncher(migrate bool) error {
 		return err
 	}
 	defer unlock()
-	if !migrate {
-		return prepareNewWindowsService(m, dir, source)
-	}
-	s, err := m.OpenService(service.Name)
-	if err != nil {
-		return err
-	}
-	defer s.Close()
-	cfg, err := s.Config()
-	if err != nil {
-		return err
-	}
-	path, alreadyMigrated, err := migratedWindowsServicePath(cfg.BinaryPathName, launcherPath(dir))
-	if err != nil || alreadyMigrated {
-		return err
-	}
-	status, err := s.Query()
-	if err != nil {
-		return err
-	}
-	if status.State != svc.Stopped {
-		return errors.New("stop the ownsand-agent service before migrating it")
-	}
-	if err := prepareWindowsLauncher(dir, source); err != nil {
-		return err
-	}
-	// Change only ImagePath. Leave the service account, environment and
-	// recovery settings in place, including settings installed by an operator.
-	return windows.ChangeServiceConfig(s.Handle, windows.SERVICE_NO_CHANGE, windows.SERVICE_NO_CHANGE, windows.SERVICE_NO_CHANGE,
-		path, nil, nil, nil, nil, nil, nil)
-}
-
-func migratedWindowsServicePath(old, launcher string) (path *uint16, alreadyMigrated bool, err error) {
-	args, err := windows.DecomposeCommandLine(old)
-	if err != nil {
-		return nil, false, err
-	}
-	if len(args) >= 4 && strings.EqualFold(args[0], launcher) && args[1] == "service" && args[2] == "launch" && args[3] == "run" {
-		return nil, true, nil
-	}
-	if len(args) < 2 || args[1] != "run" {
-		return nil, false, errors.New("the existing service executable must use the ownsand-agent run command")
-	}
-	path, err = windows.UTF16PtrFromString(windows.ComposeCommandLine(append([]string{launcher, "service", "launch"}, args[1:]...)))
-	return path, false, err
+	return prepareNewWindowsService(m, dir, source)
 }
