@@ -130,7 +130,7 @@ function createBackend(baseUrl: string) {
       return createRouterTransport((router) =>
         router.service(WorkflowService, {
           listWorkflows: () => ({ workflows: [] }),
-          listRunnerProfiles: () => ({ organizations: [] }),
+          listRunnerProfiles: () => ({ profiles: [] }),
         }),
       );
     default:

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// Package engine advances a SandFlow run by one durable turn. The caller
-// commits the returned state before invoking Advance again.
+// Package engine creates SandFlow runs and applies owner interventions to
+// the execution state shared with the Rust worker.
 package engine
 
 import (
-	"context"
 	"encoding/json"
 	"time"
 )
@@ -103,28 +102,4 @@ type Attempt struct {
 	EndedAt                        *time.Time
 	Output                         json.RawMessage `json:",omitempty"`
 	State                          json.RawMessage `json:",omitempty"`
-}
-
-// Executor is scoped to an authenticated owner and the pinned execution
-// settings. Execute may return Pending for asynchronous operations. It must
-// use AttemptID for idempotent submission and State for subsequent polls.
-type Executor interface {
-	Execute(context.Context, Request) (Response, error)
-}
-
-type Request struct {
-	RunID, StepID, AttemptID, SessionID, DeviceID string
-	Kind                                          Kind
-	Payload                                       json.RawMessage
-	State                                         json.RawMessage
-	PreviousState                                 json.RawMessage
-}
-
-type Response struct {
-	Pending             bool
-	SessionID, DeviceID string
-	State, Output       json.RawMessage
-	// Error is a public diagnostic. Transport errors returned by Execute
-	// are not safe to store in the run or present to the user.
-	Error string
 }

@@ -10,10 +10,6 @@
   font: 15px/1.55 var(--dui-font-family);
   color: var(--dui-color-text);
 }
-.sandflow-root.sandflow-standalone {
-  min-height: 100vh;
-  background: var(--dui-color-canvas);
-}
 .sandflow-root :where(h1, h2, h3, p, ol, fieldset, pre) {
   margin: 0;
 }
@@ -151,13 +147,6 @@
   overflow-x: auto;
   overflow-wrap: normal;
 }
-.sandflow-root .notice {
-  margin: 15vh auto;
-  max-width: 420px;
-  text-align: center;
-  display: grid;
-  gap: 18px;
-}
 .sandflow-root .workspace {
   min-height: 0;
 }
@@ -179,8 +168,7 @@
   max-width: none;
 }
 .sandflow-root .library,
-.sandflow-root .main,
-.sandflow-root .notice {
+.sandflow-root .main {
   background: var(--dui-color-surface);
   border-radius: var(--dui-radius-panel);
   padding: 22px;
@@ -428,9 +416,6 @@
   .sandflow-root .steps .steps .step {
     padding: 0;
     border: 0;
-  }
-  .sandflow-root .sandflow-standalone-topbar select {
-    max-width: 124px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

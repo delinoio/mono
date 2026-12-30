@@ -111,3 +111,14 @@ func TestOrganizationAccess(t *testing.T) {
 		t.Fatalf("rejoined member started old workflow: %v", err)
 	}
 }
+
+func TestStartRequiresV7DeliveryID(t *testing.T) {
+	t.Parallel()
+	c := client(t, &Service{DB: database(t)})
+	w := create(t, c)
+	for _, requestID := range []string{"0191baab-7179-45ec-a104-9cc1645730ca", "0191BAAB-7179-75EC-A104-9CC1645730CA"} {
+		if _, err := c.StartRun(t.Context(), request(&v1.StartRunRequest{WorkflowId: w.WorkflowId, RequestId: requestID})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Fatalf("accepted noncanonical delivery ID %q: %v", requestID, err)
+		}
+	}
+}

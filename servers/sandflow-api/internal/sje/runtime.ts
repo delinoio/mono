@@ -16,13 +16,11 @@ function __sandflowCall(kind, name, payload, options = {}) {
     step: { ordinal, kind, name, payload, retries, group, parent },
   });
   const previous = __sandflowData.history[ordinal - 1];
-  if (!previous || previous.pending) return new Promise(() => {});
+  if (!previous) return new Promise(() => {});
   // A sibling may need several microtasks to reach its first SDK call.
   // Releasing a result sooner could move the next call ahead of that sibling.
-  return new Promise((resolve, reject) => {
-    __sandflowBatch.push(() =>
-      previous.failed ? reject(previous.result) : resolve(previous.result),
-    );
+  return new Promise((resolve) => {
+    __sandflowBatch.push(() => resolve(previous.result));
     if (!previous.moreInBatch) {
       const batch = __sandflowBatch.splice(0);
       queueMicrotask(() => batch.forEach((finish) => finish()));
