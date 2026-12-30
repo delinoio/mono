@@ -55,6 +55,7 @@ export type DialogView =
       action: Action;
       initial?: Record<string, string>;
       choices?: Record<string, Choice[]>;
+      locked?: string[];
       // Called with the submitted input after the request succeeds, for page
       // state that a workspace refresh does not load again.
       onSuccess?: (params: Values) => void;
@@ -748,7 +749,10 @@ export function OperationDialog({
                   field={field}
                   initial={view.initial?.[field[0]]}
                   choices={view.choices?.[field[0]]}
-                  readOnly={editsModel && modelIdentity.includes(field[0])}
+                  readOnly={
+                    (editsModel && modelIdentity.includes(field[0])) ||
+                    view.locked?.includes(field[0])
+                  }
                 />
               ))}
               {statusFeedback}

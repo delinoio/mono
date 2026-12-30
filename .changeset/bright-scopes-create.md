@@ -3,4 +3,4 @@
 "@apps/gateway": patch
 ---
 
-Require scope IDs in team and workspace creation dialogs.
+Limit team and workspace creation to manageable parents.

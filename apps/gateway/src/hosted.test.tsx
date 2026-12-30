@@ -448,58 +448,96 @@ test("Access keeps the team and workspace actions and drops the rest", async () 
   expect(screen.queryByRole("tab")).toBeNull();
 });
 
-test("top-level scope creation asks for IDs and offers available parents", async () => {
+test("top-level scope creation offers available parents and submits only accepted fields", async () => {
   open("#!/access/scopes");
   fireEvent.click(await screen.findByRole("button", { name: "+ Create team" }));
   let form = within(screen.getByRole("dialog", { name: "Create team" }));
-  expect(form.getByLabelText("ID")).toHaveProperty("value", "");
+  expect(form.queryByLabelText("ID")).toBeNull();
   expect(form.getByLabelText("Organization ID")).toHaveProperty(
     "value",
     "org-1",
   );
-  fireEvent.click(form.getByRole("button", { name: "Cancel" }));
+  fireEvent.change(form.getByLabelText("Name"), {
+    target: { value: "New team" },
+  });
+  fireEvent.click(form.getByRole("button", { name: "Create team" }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.action === "team.create")?.input).toEqual({
+      Name: "New team",
+      Organization: "org-1",
+    }),
+  );
 
   fireEvent.click(
     await screen.findByRole("button", { name: "+ Create workspace" }),
   );
   form = within(screen.getByRole("dialog", { name: "Create workspace" }));
-  expect(form.getByLabelText("ID")).toHaveProperty("value", "");
+  expect(form.queryByLabelText("ID")).toBeNull();
   expect(form.getByLabelText("Team ID")).toHaveProperty("value", "team-1");
+  fireEvent.change(form.getByLabelText("Name"), {
+    target: { value: "New workspace" },
+  });
+  fireEvent.click(form.getByRole("button", { name: "Create workspace" }));
+  await waitFor(() =>
+    expect(
+      calls.find((call) => call.action === "workspace.create")?.input,
+    ).toEqual({ Name: "New workspace", Team: "team-1" }),
+  );
 });
 
-test("scope row actions supply a UUID and their parent ID", async () => {
+test("scope row actions keep the parent fixed and submit no child ID", async () => {
   open("#!/access/scopes");
   fireEvent.click(await screen.findByRole("button", { name: "+ Team" }));
   let form = within(screen.getByRole("dialog", { name: "Create team" }));
-  expect(form.getByLabelText<HTMLInputElement>("ID").value).toMatch(
-    /^[0-9a-f-]{36}$/,
+  expect(form.queryByLabelText("ID")).toBeNull();
+  expect(
+    form.getByLabelText<HTMLInputElement>("Organization ID").readOnly,
+  ).toBe(true);
+  fireEvent.change(form.getByLabelText("Name"), {
+    target: { value: "Row team" },
+  });
+  fireEvent.click(form.getByRole("button", { name: "Create team" }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.action === "team.create")?.input).toEqual({
+      Name: "Row team",
+      Organization: "org-1",
+    }),
   );
-  expect(form.getByLabelText("Organization ID")).toHaveProperty(
-    "value",
-    "org-1",
-  );
-  fireEvent.click(form.getByRole("button", { name: "Cancel" }));
 
   fireEvent.click(await screen.findByRole("button", { name: "+ Workspace" }));
   form = within(screen.getByRole("dialog", { name: "Create workspace" }));
-  expect(form.getByLabelText<HTMLInputElement>("ID").value).toMatch(
-    /^[0-9a-f-]{36}$/,
+  expect(form.queryByLabelText("ID")).toBeNull();
+  expect(form.getByLabelText<HTMLInputElement>("Team ID").readOnly).toBe(true);
+  fireEvent.change(form.getByLabelText("Name"), {
+    target: { value: "Row workspace" },
+  });
+  fireEvent.click(form.getByRole("button", { name: "Create workspace" }));
+  await waitFor(() =>
+    expect(
+      calls.find((call) => call.action === "workspace.create")?.input,
+    ).toEqual({ Name: "Row workspace", Team: "team-1" }),
   );
-  expect(form.getByLabelText("Team ID")).toHaveProperty("value", "team-1");
 });
 
-test("top-level scope creation offers every visible parent", async () => {
+test("top-level scope creation offers only manageable parents", async () => {
   results["identity.list"] = {
     ...directory,
     Organizations: [
       ...directory.Organizations,
       { ID: "org-2", Name: "Second org" },
+      { ID: "org-3", Name: "Read only org" },
     ],
-    Teams: [...directory.Teams, { ID: "team-2", Name: "Second team" }],
+    Teams: [
+      ...directory.Teams,
+      { ID: "team-2", Name: "Second team" },
+      { ID: "team-3", Name: "Read only team" },
+    ],
     Permissions: {
       ...directory.Permissions,
-      "org-2": ["manage_roles"],
-      "team-2": ["manage_roles"],
+      "org-2": ["manage", "manage_roles"],
+      "org-3": ["view", "manage_roles"],
+      "team-2": ["manage", "manage_roles"],
+      "team-3": ["view", "manage_roles"],
     },
   };
   open("#!/access/scopes");
@@ -507,7 +545,12 @@ test("top-level scope creation offers every visible parent", async () => {
   let form = within(screen.getByRole("dialog", { name: "Create team" }));
   const organization =
     form.getByLabelText<HTMLSelectElement>("Organization ID");
-  expect(organization.options).toHaveLength(3);
+  expect([...organization.options].map((option) => option.value)).toEqual([
+    "",
+    "org-1",
+    "org-2",
+  ]);
+  expect(screen.getAllByRole("button", { name: "+ Team" })).toHaveLength(2);
   fireEvent.change(organization, { target: { value: "org-2" } });
   expect(organization.value).toBe("org-2");
   fireEvent.click(form.getByRole("button", { name: "Cancel" }));
@@ -517,9 +560,60 @@ test("top-level scope creation offers every visible parent", async () => {
   );
   form = within(screen.getByRole("dialog", { name: "Create workspace" }));
   const team = form.getByLabelText<HTMLSelectElement>("Team ID");
-  expect(team.options).toHaveLength(3);
+  expect([...team.options].map((option) => option.value)).toEqual([
+    "",
+    "team-1",
+    "team-2",
+  ]);
+  expect(screen.getAllByRole("button", { name: "+ Workspace" })).toHaveLength(
+    2,
+  );
   fireEvent.change(team, { target: { value: "team-2" } });
   expect(team.value).toBe("team-2");
+});
+
+test("top-level creation preselects the only manageable parent", async () => {
+  results["identity.list"] = {
+    ...directory,
+    Organizations: [
+      ...directory.Organizations,
+      { ID: "org-read-only", Name: "Read only org" },
+    ],
+    Teams: [
+      ...directory.Teams,
+      { ID: "team-read-only", Name: "Read only team" },
+    ],
+    Permissions: {
+      ...directory.Permissions,
+      "org-read-only": ["view", "manage_roles"],
+      "team-read-only": ["view", "manage_roles"],
+    },
+  };
+  open("#!/access/scopes");
+  fireEvent.click(await screen.findByRole("button", { name: "+ Create team" }));
+  let form = within(screen.getByRole("dialog", { name: "Create team" }));
+  expect(form.getByLabelText<HTMLSelectElement>("Organization ID").value).toBe(
+    "org-1",
+  );
+  expect(
+    [...form.getByLabelText<HTMLSelectElement>("Organization ID").options].map(
+      (option) => option.value,
+    ),
+  ).toEqual(["", "org-1"]);
+  fireEvent.click(form.getByRole("button", { name: "Cancel" }));
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "+ Create workspace" }),
+  );
+  form = within(screen.getByRole("dialog", { name: "Create workspace" }));
+  expect(form.getByLabelText<HTMLSelectElement>("Team ID").value).toBe(
+    "team-1",
+  );
+  expect(
+    [...form.getByLabelText<HTMLSelectElement>("Team ID").options].map(
+      (option) => option.value,
+    ),
+  ).toEqual(["", "team-1"]);
 });
 
 test("Usage has no statement tab without the billing actions", async () => {

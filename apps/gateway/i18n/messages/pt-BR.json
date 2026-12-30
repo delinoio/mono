@@ -1253,7 +1253,6 @@
   "field.permissionsCommaSeparated": "Permissões, separadas por vírgula",
   "field.destinationTeamId": "ID da equipe de destino",
   "field.sourceTeamId": "ID da equipe de origem",
-  "field.id": "ID",
   "field.idToken": "Token de ID",
   "field.sessionId": "ID da sessão",
   "field.configuration": "Configuração",

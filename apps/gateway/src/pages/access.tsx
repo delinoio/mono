@@ -152,11 +152,17 @@ export function AccessPage({
       label: t("access.team", { name: team.Name || team.ID }),
     })),
   ];
-  const organizationOptions = orgs.map((org) => ({
+  const manageableOrganizations = orgs.filter((org) =>
+    directory.Permissions?.[org.ID]?.includes("manage"),
+  );
+  const manageableTeams = teams.filter((team) =>
+    directory.Permissions?.[team.ID]?.includes("manage"),
+  );
+  const organizationOptions = manageableOrganizations.map((org) => ({
     value: org.ID,
     label: `${org.Name || org.ID} · ${org.ID}`,
   }));
-  const teamOptions = teams.map((team) => ({
+  const teamOptions = manageableTeams.map((team) => ({
     value: team.ID,
     label: `${team.Name || team.ID} · ${team.ID}`,
   }));
@@ -439,8 +445,8 @@ export function AccessPage({
                     open({
                       action: "team.create",
                       initial:
-                        orgs.length === 1
-                          ? { Organization: orgs[0].ID }
+                        manageableOrganizations.length === 1
+                          ? { Organization: manageableOrganizations[0].ID }
                           : undefined,
                       choices: { Organization: organizationOptions },
                     })
@@ -457,7 +463,9 @@ export function AccessPage({
                     open({
                       action: "workspace.create",
                       initial:
-                        teams.length === 1 ? { Team: teams[0].ID } : undefined,
+                        manageableTeams.length === 1
+                          ? { Team: manageableTeams[0].ID }
+                          : undefined,
                       choices: { Team: teamOptions },
                     })
                   }
@@ -493,7 +501,9 @@ export function AccessPage({
                               </Badge>
                             ))}
                           </div>
-                          {canAccess("team.create", directory) && (
+                          {directory.Permissions?.[org.ID]?.includes(
+                            "manage",
+                          ) && (
                             <button
                               type="button"
                               className="link"
@@ -501,9 +511,9 @@ export function AccessPage({
                                 open({
                                   action: "team.create",
                                   initial: {
-                                    ID: crypto.randomUUID(),
                                     Organization: org.ID,
                                   },
+                                  locked: ["Organization"],
                                 })
                               }
                             >
@@ -542,7 +552,9 @@ export function AccessPage({
                               </Badge>
                             ))}
                           </div>
-                          {canAccess("workspace.create", directory) && (
+                          {directory.Permissions?.[team.ID]?.includes(
+                            "manage",
+                          ) && (
                             <button
                               type="button"
                               className="link"
@@ -550,9 +562,9 @@ export function AccessPage({
                                 open({
                                   action: "workspace.create",
                                   initial: {
-                                    ID: crypto.randomUUID(),
                                     Team: team.ID,
                                   },
+                                  locked: ["Team"],
                                 })
                               }
                             >

@@ -1253,7 +1253,6 @@
   "field.permissionsCommaSeparated": "Berechtigungen, kommagetrennt",
   "field.destinationTeamId": "ID des Zielteams",
   "field.sourceTeamId": "ID des Quellteams",
-  "field.id": "ID",
   "field.idToken": "ID-Token",
   "field.sessionId": "Sitzungs-ID",
   "field.configuration": "Konfiguration",

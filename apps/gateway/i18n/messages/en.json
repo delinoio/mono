@@ -1254,7 +1254,6 @@
   "field.permissionsCommaSeparated": "Permissions, comma-separated",
   "field.destinationTeamId": "Destination team ID",
   "field.sourceTeamId": "Source team ID",
-  "field.id": "ID",
   "field.idToken": "ID token",
   "field.sessionId": "Session ID",
   "field.configuration": "Configuration",

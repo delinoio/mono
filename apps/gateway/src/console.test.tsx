@@ -610,6 +610,45 @@ test("personal actions remain available without a workspace and self-revocation 
   expect(restoreSession(window)).toBeNull();
 });
 
+test("self-hosted scope creation sends only the name and parent ID", async () => {
+  const calls = mockGateway();
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(
+    null,
+    "",
+    window.location.pathname + "#!/access/scopes",
+  );
+  render(<Console />);
+  await screen.findByRole("button", { name: "+ Create team" });
+
+  fireEvent.click(await screen.findByRole("button", { name: "+ Create team" }));
+  let form = within(screen.getByRole("dialog", { name: "Create team" }));
+  fireEvent.change(form.getByLabelText("Name"), {
+    target: { value: "Self-hosted team" },
+  });
+  fireEvent.click(form.getByRole("button", { name: "Create team" }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.action === "team.create")?.input).toEqual({
+      Name: "Self-hosted team",
+      Organization: "org-1",
+    }),
+  );
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "+ Create workspace" }),
+  );
+  form = within(screen.getByRole("dialog", { name: "Create workspace" }));
+  fireEvent.change(form.getByLabelText("Name"), {
+    target: { value: "Self-hosted workspace" },
+  });
+  fireEvent.click(form.getByRole("button", { name: "Create workspace" }));
+  await waitFor(() =>
+    expect(
+      calls.find((call) => call.action === "workspace.create")?.input,
+    ).toEqual({ Name: "Self-hosted workspace", Team: "team-1" }),
+  );
+});
+
 test("grouped navigation covers every page and overview setup and copy work", async () => {
   mockGateway({ "provider.list": [] });
   const writeText = rs.fn(async () => {});

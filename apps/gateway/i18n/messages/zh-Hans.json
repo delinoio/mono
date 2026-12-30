@@ -1253,7 +1253,6 @@
   "field.permissionsCommaSeparated": "权限，以逗号分隔",
   "field.destinationTeamId": "目标团队 ID",
   "field.sourceTeamId": "源团队 ID",
-  "field.id": "ID",
   "field.idToken": "ID 令牌",
   "field.sessionId": "会话 ID",
   "field.configuration": "配置",
