@@ -31,6 +31,7 @@ import {
   MorePagesNotice,
   PageHeader,
   QueryBoundary,
+  showsFullError,
   ShortId,
   isTerminalError,
   shortIdText,
@@ -257,7 +258,7 @@ export function SnapshotsPage() {
             {`${t("snapshots.title")} (${snapshots.rows.length})`}
           </SegmentedControlItem>
           <SegmentedControlItem value={SnapshotsView.Templates}>
-            {`${t("templates.title")} (${templates.rows.length})`}
+            {`${t("templates.title")} (${showsFullError(templates.boundary) ? "—" : templates.rows.length})`}
           </SegmentedControlItem>
         </SegmentedControl>
       </div>
