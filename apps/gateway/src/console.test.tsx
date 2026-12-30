@@ -88,6 +88,33 @@ function enter(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
+test("a model without known context capacity stays unknown in the list and editor", async () => {
+  mockGateway({
+    "model.list": [
+      {
+        Provider: "manual",
+        ID: "custom-model",
+        Context: 0,
+        Stale: false,
+      },
+    ],
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+
+  fireEvent.click(within(screen.getByRole("navigation")).getByText("Models"));
+  const model = await screen.findByText("custom-model");
+  expect(model.closest("tr")?.children[3].textContent).toBe("Unknown");
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Edit custom-model from manual" }),
+  );
+  expect(
+    (screen.getByLabelText(/Context limit/) as HTMLInputElement).value,
+  ).toBe("");
+});
+
 test("local sign-in modes, password visibility toggle, and sign-out clear the tab session", async () => {
   const calls = mockGateway();
   render(<Console />);
