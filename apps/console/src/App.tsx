@@ -18,6 +18,7 @@ import {
   TokenRefreshError,
   useSignInOnEntry,
 } from "delino-auth";
+import { secureOrigin } from "delino-auth/origin";
 import { AppShell, DelinoLogoMark, DelinoProduct } from "delino-ui/app-shell";
 import { Banner, BannerVariant } from "delino-ui/banner";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
@@ -38,7 +39,6 @@ import { callbackTarget, type ProductPath } from "./catalog.ts";
 import {
   type Config,
   gatewayResource,
-  origin as apiOrigin,
   ownsandResource,
   resource,
   sandcrewResource,
@@ -514,7 +514,7 @@ function ProductPage({
     readonly [string, string | undefined]
   >;
   const [audience, override] = endpoints[product];
-  const origin = apiOrigin(override?.trim() || audience);
+  const origin = secureOrigin(override?.trim() || audience);
   async function token() {
     try {
       return await getAccessTokenOrThrow(audience);

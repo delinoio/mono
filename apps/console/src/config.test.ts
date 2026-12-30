@@ -19,3 +19,16 @@ test("requests a separate SandFlow audience even with a local Accounts API", () 
   expect(config.logto?.scopes).toContain("sandflow:use");
   expect(config.logto?.resources).not.toContain(config.apiOrigin);
 });
+
+test.each(["PUBLIC_API_ORIGIN", "PUBLIC_LOGTO_ENDPOINT"])(
+  "rejects a %s that is neither HTTPS nor loopback",
+  (name) => {
+    expect(() =>
+      readConfig({
+        PUBLIC_LOGTO_ENDPOINT: "https://identity.example.org",
+        PUBLIC_LOGTO_APP_ID: "console",
+        [name]: "http://unsecured.example.org",
+      }),
+    ).toThrow("Configure an HTTPS origin or a loopback address");
+  },
+);

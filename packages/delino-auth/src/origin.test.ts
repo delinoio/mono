@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "@rstest/core";
-import { resolveOrigin } from "./origin.ts";
+import { resolveOrigin, secureOrigin } from "./origin.ts";
 
 const FALLBACK = "https://fallback.example.test";
 const resolve = (value: string | undefined) =>
@@ -42,5 +42,39 @@ describe("resolveOrigin", () => {
     ["https://api.test:", "must specify a port after the colon"],
   ])("rejects %j and names the setting", (value, reason) => {
     expect(() => resolve(value)).toThrow(`SETTING ${reason}`);
+  });
+});
+
+describe("secureOrigin", () => {
+  it.each([
+    ["https://api.example.test", "https://api.example.test"],
+    ["HTTPS://API.example.test:443/", "https://api.example.test"],
+    ["http://127.0.0.1:8080", "http://127.0.0.1:8080"],
+    ["http://localhost", "http://localhost"],
+    ["http://[::1]:3000/", "http://[::1]:3000"],
+  ])("accepts %j", (value, origin) => {
+    expect(secureOrigin(value)).toBe(origin);
+  });
+
+  it.each([
+    "http://api.example.test",
+    "http://localhost.example.test",
+    "ftp://localhost",
+    "https://user@api.example.test",
+    "https://@api.example.test",
+    "https://api.example.test/path",
+    "https://api.example.test?query",
+    "https://api.example.test#fragment",
+    "https:\\\\api.example.test",
+    "https:api.example.test",
+    " https://api.example.test",
+  ])("rejects %j", (value) => {
+    expect(() => secureOrigin(value)).toThrow(
+      "Configure an HTTPS origin or a loopback address",
+    );
+  });
+
+  it("rejects a value that is not a URL", () => {
+    expect(() => secureOrigin("api.example.test")).toThrow(TypeError);
   });
 });
