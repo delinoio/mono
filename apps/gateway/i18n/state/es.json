@@ -322,6 +322,7 @@
   "messages/accounts.providerLimit": "751a948d91a4135fc9d003615bf7bd6f5d134c21a90eb36f8bdd978e2b50f3b5",
   "messages/accounts.valueThisCycle": "4ac9eacfc08261477a4d87106e094ba215bc8c237282f924f533539264a3f48c",
   "messages/accounts.valueLast30Days": "58b10b6f9977a31f5edff20fdaff9b9c0ffc53c241b7b786cdfe56da9c73538c",
+  "messages/accounts.valueAtListPrice": "6a60f01e94e5a5d93e60f48dc69d52d21efaf1eba2bb42b24af5147baa00808b",
   "messages/accounts.withoutFeeOrValue": "616d36716bba699a88bdfbb12065c35d0c4669e473f3e5f61155d43a9ffcf3db",
   "messages/accounts.percentLeft": "6ae3f6ed28cc3dcd007c2a887db11b30583a5ae51ac6b7b0b413b72d35b9178d",
   "messages/accounts.percentLeftEstimated": "c59db97f77fa581e832005bc99ab6858234c65a03f3984b6b447b6d5725acc9a",

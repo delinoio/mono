@@ -328,6 +328,7 @@
   "accounts.providerLimit": "Anbieterlimit",
   "accounts.valueThisCycle": "{ratio}× zum Listenpreis in diesem Zyklus",
   "accounts.valueLast30Days": "{ratio}× zum Listenpreis in den letzten 30 Tagen",
+  "accounts.valueAtListPrice": "{ratio}× zum Listenpreis",
   "accounts.withoutFeeOrValue": "{count} ohne bekannte Gebühr oder bekannten Wert",
   "accounts.percentLeft": "{percent} % übrig",
   "accounts.percentLeftEstimated": "~{percent} % übrig",

@@ -56,7 +56,7 @@ On Provider keys, a key with an active `CooldownUntil` shows `Cooldown` and the 
 
 On Accounts, show the pools and accounts of `account.usage`:
 
-- The cards cover only the accounts of the signed-in person, which are the accounts with `Details`. **Available accounts** counts `active` and `unknown`, and its caption counts the others by status. **Next reset** is the soonest end of a wait or reset of a window with allowance. **Used vs. paid** compares only accounts with a known fee and list value, and its caption counts the others.
+- The cards cover only the accounts of the signed-in person, which are the accounts with `Details`. **Available accounts** counts `active` and `unknown`, and its caption counts the others by status. **Next reset** is the soonest end of a wait or reset of a window with allowance. **Used vs. paid** compares only accounts with a known fee and list value, including accounts whose fee is zero. Its caption counts the other accounts and shows a ratio only when the total fees are positive. The ratio omits the period label when the comparison combines billing-cycle usage with usage from the last 30 days.
 - Each pool has a card with one row for each account. Accounts without a pool have their own card. For the account of another person, show the status and no plan, use or idle time.
 - A bar shows the used part of a plan window. The text gives the remaining percentage and the reset. Mark an estimate with `Estimated` and `~`. A window without a known use has no bar. Show 0% only when nothing remains.
 - `provider.list` and `catalog.search` supply the name of the service, and `pool.list` the order of the accounts and the reason for a reconnection. If one of them fails, keep the page and report it.
