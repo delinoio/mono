@@ -43,6 +43,29 @@ const auth: Auth = {
 };
 
 const chatPath = `/orgs/${MOCK_IDS.acme}/sessions/${MOCK_IDS.activeSession}`;
+const originalMatchMedia = window.matchMedia;
+
+function stubMatchMedia(matcher: (query: string) => boolean) {
+  window.matchMedia = ((query: string) =>
+    ({
+      matches: matcher(query),
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }) as MediaQueryList) as typeof window.matchMedia;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
 
 // The sequences lie beyond the seeded transcript, so the live watch replays
 // nothing over them.
@@ -75,7 +98,7 @@ interface Page {
 }
 
 /** Answers ListSessionEvents with the given pages in turn. */
-function paged(pages: Array<Page | Error>) {
+function paged(pages: Array<Page | Error | Promise<Page | Error>>) {
   const base = createMockTransport({ agentStepMs: 5 });
   const requested: bigint[] = [];
   const transport: Transport = {
@@ -93,10 +116,11 @@ function paged(pages: Array<Page | Error>) {
       requested.push((input as { afterSequence: bigint }).afterSequence);
       const page = pages.shift();
       if (!page) throw new Error("unexpected history page read");
-      if (page instanceof Error) throw page;
+      const resolvedPage = await page;
+      if (resolvedPage instanceof Error) throw resolvedPage;
       return {
         ...response,
-        message: create(ListSessionEventsResponseSchema, page),
+        message: create(ListSessionEventsResponseSchema, resolvedPage),
       } as never;
     },
   };
@@ -113,6 +137,7 @@ beforeEach(() => {
 afterEach(async () => {
   cleanup();
   await queryClients.dispose();
+  window.matchMedia = originalMatchMedia;
 });
 
 async function click(element: HTMLElement) {
@@ -246,5 +271,38 @@ describe("a history cursor that stops advancing", () => {
         screen.getByRole("textbox", { name: "Message" }).matches(":disabled"),
       ).toBe(false);
     });
+  });
+
+  test("auto-focuses the composer after the first successful desktop history load", async () => {
+    stubMatchMedia(() => false);
+    const firstPage = deferred<Page | Error>();
+    const { transport } = paged([firstPage.promise]);
+    renderChat(transport);
+
+    const composer = await screen.findByRole("textbox", { name: "Message" });
+    expect(composer.matches(":disabled")).toBe(true);
+    firstPage.resolve({ events: [], nextSequence: 0n });
+
+    await waitFor(() => expect(document.activeElement).toBe(composer));
+  });
+
+  test("keeps user focus when history finishes loading on a desktop", async () => {
+    stubMatchMedia(() => false);
+    const firstPage = deferred<Page | Error>();
+    const { transport } = paged([firstPage.promise]);
+    renderChat(transport);
+
+    const otherControl = await screen.findByRole("button", {
+      name: "Mode and model",
+    });
+    otherControl.focus();
+    firstPage.resolve({ events: [], nextSequence: 0n });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Send" }).matches(":disabled"),
+      ).toBe(false),
+    );
+    expect(document.activeElement).toBe(otherControl);
   });
 });

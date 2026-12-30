@@ -726,6 +726,25 @@ function Composer({
   const { t } = useI18n();
   const [text, setText] = useState("");
   const [error, setError] = useState<MessageKey>();
+  const historyLoadedAtRender = useRef(historyLoaded);
+  const focusMovedWhileLoading = useRef(false);
+  useEffect(() => {
+    if (historyLoaded) return;
+    const focusAtStart = document.activeElement;
+    const noteFocusMove = (event: FocusEvent) => {
+      if (event.target !== focusAtStart) focusMovedWhileLoading.current = true;
+    };
+    document.addEventListener("focusin", noteFocusMove);
+    return () => document.removeEventListener("focusin", noteFocusMove);
+  }, [historyLoaded]);
+  useEffect(() => {
+    const justLoaded = !historyLoadedAtRender.current && historyLoaded;
+    historyLoadedAtRender.current = historyLoaded;
+    if (!justLoaded || !shouldAutoFocus() || focusMovedWhileLoading.current) {
+      return;
+    }
+    ref.current?.querySelector("textarea")?.focus();
+  }, [historyLoaded, ref]);
   // The IDs of the sends that did not succeed, keyed by message text. The API
   // stores a message before the resume that can fail, so a message stays
   // pending after its send fails, even when another message is sent next. A
