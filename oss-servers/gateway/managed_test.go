@@ -16,10 +16,27 @@ import (
 	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 )
 
+func testMember(subject string) identity.DirectoryMember {
+	return identity.DirectoryMember{Subject: subject, Membership: "member-" + subject, Organization: "org-" + subject, Role: identity.Admin}
+}
+
+func addTestTeam(s *identity.State, member identity.DirectoryMember, now time.Time) (string, error) {
+	actor, err := s.DirectoryActor(member)
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(map[string]string{"Name": "Studio", "Organization": member.Organization})
+	if err != nil {
+		return "", err
+	}
+	_, err = s.Execute(actor, "team.create", raw, now)
+	return actor, err
+}
+
 func TestManagedBoundary(t *testing.T) {
 	t.Parallel()
 	approved := func(url string) bool { return url == "https://api.openai.com" }
-	c := externalCaller{subject: "subject", approved: approved}
+	c := externalCaller{member: testMember("subject"), approved: approved}
 	for _, tc := range []struct {
 		action, input string
 		want          bool
@@ -52,20 +69,20 @@ func TestManagedBoundary(t *testing.T) {
 		{"provider.set", `{"BaseURL":"https://api.openai.com.example.org","RequiresKey":true}`, false},
 		{"provider.set", `{"BaseURL":"https://api.openai.com","RequiresKey":true}`, true},
 	} {
-		for _, c := range []externalCaller{c, {token: "service", approved: approved}} {
+		for _, c := range []externalCaller{c, {member: testMember("subject"), token: "service", approved: approved}} {
 			if c.permits(tc.action, "workspace", json.RawMessage(tc.input)) != tc.want {
 				t.Errorf("unexpected permission for %s with %s", tc.action, tc.input)
 			}
 		}
 	}
 	for _, action := range []string{"team.create", "workspace.create", "service.create", "service.revoke"} {
-		if !c.permits(action, "", nil) || (externalCaller{token: "service", approved: approved}).permits(action, "", nil) {
+		if !c.permits(action, "", nil) || (externalCaller{member: testMember("subject"), token: "service", approved: approved}).permits(action, "", nil) {
 			t.Errorf("unexpected permission for %s", action)
 		}
 	}
-	for _, c := range []externalCaller{{approved: approved}, {subject: "subject", token: "service", approved: approved}} {
+	for _, c := range []externalCaller{{approved: approved}, {token: "unbound", approved: approved}} {
 		if c.permits("identity.list", "", nil) {
-			t.Error("accepted an ambiguous caller")
+			t.Error("accepted a caller without a directory identity")
 		}
 	}
 	if c.permits("audit.list", "", nil) {
@@ -171,12 +188,12 @@ func TestUnknownServiceTokenLeavesNoAudit(t *testing.T) {
 		return n
 	}
 	req := connect.NewRequest(&v1.ExecuteRequest{Action: "identity.list"})
-	if _, err := m.ExecuteService(ctx, identity.ServiceTokenPrefix+"unknown", req); connect.CodeOf(err) != connect.CodeUnauthenticated || audited() != 0 {
+	if _, err := m.ServiceMember(ctx, identity.ServiceTokenPrefix+"unknown"); !errors.Is(err, identity.ErrUnauthenticated) || audited() != 0 {
 		t.Fatalf("unknown token returned %v and left %d audit entries", err, audited())
 	}
 	var issued identity.IssuedService
 	if err := g.db.Update(ctx, func(s *state) error {
-		actor, err := s.Identity.ExternalActor("alice", true, time.Now())
+		actor, err := addTestTeam(&s.Identity, testMember("alice"), time.Now())
 		if err != nil {
 			return err
 		}
@@ -192,7 +209,11 @@ func TestUnknownServiceTokenLeavesNoAudit(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.ExecuteService(ctx, issued.Token, req); err != nil || audited() != 1 {
+	owner, err := m.ServiceMember(ctx, issued.Token)
+	if err != nil || owner.Membership != testMember("alice").Membership {
+		t.Fatalf("wrong service owner: %+v, %v", owner, err)
+	}
+	if _, err := m.ExecuteMember(ctx, testMember("alice"), issued.Token, req); err != nil || audited() != 1 {
 		t.Fatalf("service call returned %v and left %d audit entries", err, audited())
 	}
 }
@@ -201,18 +222,22 @@ func TestExternalDirectory(t *testing.T) {
 	t.Parallel()
 	var s identity.State
 	now := time.Now()
-	if _, err := s.ExternalActor("alice", false, now); err == nil {
-		t.Fatal("provisioned on a workspace call")
+	if _, err := s.DirectoryActor(identity.DirectoryMember{Subject: "alice"}); !errors.Is(err, identity.ErrDenied) {
+		t.Fatal("accepted a subject without membership")
 	}
-	a, err := s.ExternalActor("alice", true, now)
+	alice := testMember("alice")
+	a, err := s.DirectoryActor(alice)
+	if err != nil || a != alice.Membership || len(s.Workspaces) != 0 || len(s.Teams) != 0 {
+		t.Fatal("directory lookup provisioned a workspace", err)
+	}
+	if _, err := addTestTeam(&s, alice, now); err != nil {
+		t.Fatal(err)
+	}
+	b, err := addTestTeam(&s, testMember("bob"), now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := s.ExternalActor("bob", true, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	again, err := s.ExternalActor("alice", true, now)
+	again, err := s.DirectoryActor(alice)
 	if err != nil || again != a || a == b || len(s.Workspaces) != 2 || len(s.Sessions) != 0 || s.Owner != "" {
 		t.Fatal("unexpected identity state")
 	}

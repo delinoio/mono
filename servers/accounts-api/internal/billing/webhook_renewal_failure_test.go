@@ -173,7 +173,7 @@ func TestWebhookIgnoresFailedSubscriptionUpdate(t *testing.T) {
 
 func TestFailedRenewalDeliveryRechecksSubscription(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"before attempt", "during lookup", "between attempts", "legacy"} {
+	for _, name := range []string{"before attempt", "during lookup", "between attempts", "missing subscription ID"} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			accountID := f.account()
@@ -214,7 +214,7 @@ func TestFailedRenewalDeliveryRechecksSubscription(t *testing.T) {
 				}
 				f.s.email = f.email
 				replace()
-			case "legacy":
+			case "missing subscription ID":
 				if _, err := f.db.Pool.Exec(ctx(), `UPDATE billing_notifications
 					SET details = details - 'paddle_subscription_id' WHERE notification_id = $1`, id); err != nil {
 					t.Fatal(err)
@@ -226,12 +226,6 @@ func TestFailedRenewalDeliveryRechecksSubscription(t *testing.T) {
 			f.s.RunOnce(ctx())
 			after := f.noticeState(id)
 			sends := len(f.email.Messages())
-			if name == "legacy" {
-				if !after.Sent || after.Abandoned || len(after.Recipients) != 2 || sends != 2 {
-					t.Fatalf("legacy notice: state %+v, sends %d", after, sends)
-				}
-				return
-			}
 			if !after.Abandoned || after.Sent || after.Attempts != prior.Attempts ||
 				!slices.Equal(after.Recipients, prior.Recipients) || sends != len(prior.Recipients) {
 				t.Fatalf("stale notice: state %+v, sends %d, prior state %+v", after, sends, prior)

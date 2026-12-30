@@ -149,10 +149,6 @@ func TestCreditExpiryNotificationKeepsAttemptedAmount(t *testing.T) {
 			f.deduct(acct, spend)
 			f.s.directory = f.dir
 			f.clock.Advance(time.Minute)
-			if n := f.count(`SELECT count(*) FROM billing_notifications
-				WHERE send_time IS NULL AND abandon_time IS NULL AND next_attempt_time <= $1`, f.clock.Now()); n != 0 {
-				t.Fatal("previous worker could claim the notice")
-			}
 			if err := f.s.DeliverNotifications(ctx()); err != nil {
 				t.Fatal(err)
 			}
@@ -244,41 +240,6 @@ func TestCreditExpiryNotificationSavesAmountAtFirstEligibleSend(t *testing.T) {
 		if want == "" || !strings.Contains(msg.Text, "Expiring balance: "+want) {
 			t.Fatalf("email to %q should show %q: %s", msg.To, want, msg.Text)
 		}
-	}
-}
-
-func TestCreditExpiryNotificationLegacyAmount(t *testing.T) {
-	t.Parallel()
-	for _, spend := range []int64{4 * usd, 10 * usd} {
-		t.Run(FormatUSD(spend), func(t *testing.T) {
-			f, acct, _, id := expiryAmountFixture(t)
-			// Recreate the old row format. A worker could have sent from
-			// this row with attempts still zero and without a receipt.
-			f.execResendSQL(`UPDATE billing_notifications SET next_attempt_time = expiry_next_attempt_time,
-				expiry_next_attempt_time = NULL WHERE notification_id = $1`, id)
-			f.deduct(acct, spend)
-			if err := f.s.DeliverNotifications(ctx()); err != nil {
-				t.Fatal(err)
-			}
-			st, msgs := f.noticeState(id), f.email.Messages()
-			if spend == 10*usd {
-				if !st.Abandoned || st.Sent || len(msgs) != 0 {
-					t.Fatalf("spent legacy grant: state %+v, got %d sends", st, len(msgs))
-				}
-				return
-			}
-			if !st.Sent || st.Abandoned || len(msgs) != 2 {
-				t.Fatalf("usable legacy grant: state %+v, got %d sends", st, len(msgs))
-			}
-			for _, msg := range msgs {
-				if !strings.Contains(msg.Text, "10,000 credits") {
-					t.Fatalf("legacy email changed its queued amount: %s", msg.Text)
-				}
-			}
-			if n := f.count(`SELECT count(*) FROM billing_notification_expiry_amounts WHERE notification_id = $1`, id); n != 0 {
-				t.Fatal("legacy notice should use its queued amount")
-			}
-		})
 	}
 }
 

@@ -121,22 +121,32 @@ func parseCreatedRecord(body []byte, osys sandrunv1.GuestOs) (createdRecord, err
 	if body[len(body)-1] != 0 {
 		return nil, errInvalidCreatedRecord
 	}
-	fields := bytes.Split(body[:len(body)-1], []byte{0})
-	if len(fields)%2 != 0 {
+	fields := body[:len(body)-1]
+	if bytes.Count(fields, []byte{0})%2 == 0 {
 		return nil, errInvalidCreatedRecord
 	}
-	for i := 0; i < len(fields); i += 2 {
-		// validGuestRelPath only checks the path shape and tolerates invalid
-		// UTF-8, so reject a path that is not valid UTF-8 here. The SDK
-		// writes only valid UTF-8 paths, so such a record is corrupt.
-		if !utf8.Valid(fields[i]) {
-			return nil, errInvalidCreatedRecord
+	var path []byte
+	havePath := false
+	for field := range bytes.SplitSeq(fields, []byte{0}) {
+		if !havePath {
+			// validGuestRelPath only checks the path shape and tolerates invalid
+			// UTF-8, so reject a path that is not valid UTF-8 here. The SDK
+			// writes only valid UTF-8 paths, so such a record is corrupt.
+			if !utf8.Valid(field) || !validGuestRelPath(string(field), osys) {
+				return nil, errInvalidCreatedRecord
+			}
+			path, havePath = field, true
+			continue
 		}
-		rel, digest := string(fields[i]), string(fields[i+1])
-		if !validGuestRelPath(rel, osys) || !validSHA256Hex(digest) {
+		rel, digest := string(path), string(field)
+		if !validSHA256Hex(digest) {
 			return nil, errInvalidCreatedRecord
 		}
 		record.add(rel, digest)
+		path, havePath = nil, false
+	}
+	if havePath {
+		return nil, errInvalidCreatedRecord
 	}
 	return record, nil
 }
@@ -197,6 +207,14 @@ type inspectedPath struct {
 	digest string
 }
 
+func inspectResultLineCount(result string) int {
+	lineCount := strings.Count(result, "\n")
+	if len(result) > 0 && !strings.HasSuffix(result, "\n") {
+		lineCount++
+	}
+	return lineCount
+}
+
 // inspectGuest asks the guest what it holds at paths, which are workspace-relative.
 // hash lists the paths for which it also needs the SHA-256 of a regular file;
 // the others get an existence check. The command never follows a symbolic
@@ -237,12 +255,14 @@ func (c *Client) inspectGuest(ctx context.Context, s *sandrunv1.DevSession, sync
 	if _, err := c.readGuestFile(ctx, s, result, limit, &b, nil); err != nil {
 		return nil, sent, fmt.Errorf("read sync inspect result: %w", err)
 	}
-	lines := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
-	if b.Len() == 0 {
-		lines = nil
+	resultText := b.String()
+	lineCount := inspectResultLineCount(resultText)
+	if lineCount != len(paths) {
+		return nil, sent, localError(connect.CodeInternal, fmt.Errorf("sandrun: the guest inspect command reported %d results for %d paths", lineCount, len(paths)))
 	}
-	if len(lines) != len(paths) {
-		return nil, sent, localError(connect.CodeInternal, fmt.Errorf("sandrun: the guest inspect command reported %d results for %d paths", len(lines), len(paths)))
+	lines := strings.Split(strings.TrimSuffix(resultText, "\n"), "\n")
+	if len(resultText) == 0 {
+		lines = nil
 	}
 	out := make(map[string]inspectedPath, len(paths))
 	for i, line := range lines {

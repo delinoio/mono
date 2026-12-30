@@ -24,13 +24,20 @@ func TestStoredResourceUsage(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/v1/responses", "/v1/responses/sync", "/v1/responses/sync/cancel", "/v1/responses/streamed":
+		case "/v1/responses", "/v1/responses/sync", "/v1/responses/sync/cancel", "/v1/responses/streamed", "/v1/responses/late":
 			raw, err := io.ReadAll(r.Body)
 			if err != nil {
 				t.Error(err)
 				return
 			}
+			if strings.Contains(string(raw), `"input":"late"`) {
+				io.WriteString(w, `{"id":"late","status":"completed"}`)
+				return
+			}
 			id := "sync"
+			if r.URL.Path == "/v1/responses/late" {
+				id = "late"
+			}
 			if strings.Contains(string(raw), `"stream":true`) || r.URL.Path == "/v1/responses/streamed" {
 				id = "streamed"
 			}
@@ -146,18 +153,11 @@ func TestStoredResourceUsage(t *testing.T) {
 	check(get(streamPath+"?stream=true"), noUsage)
 	check(get(streamPath), noUsage)
 
-	// An unmarked stored record has the same state as one from before upgrade.
-	if err := g.db.Update(t.Context(), func(s *state) error {
-		id := strings.TrimPrefix(streamPath, response+"/")
-		r := s.Resources.Records[id]
-		r.Metered = false
-		s.Resources.Records[id] = r
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	check(get(streamPath+"?stream=true"), 8)
-	check(get(streamPath), noUsage)
+	// A provider can return the first usage on a later retrieval.
+	late := post(response, `{"input":"late"}`)
+	latePath := response + "/" + idOf(late.Body.Bytes())
+	check(get(latePath+"?stream=true"), 8)
+	check(get(latePath), noUsage)
 
 	videoCreated := post(video, `{"model":"default","prompt":"clip"}`)
 	job := video + "/" + idOf(videoCreated.Body.Bytes())

@@ -504,18 +504,12 @@ func (s *Store) SaveSandboxCleanup(id string, v any) error {
 	return s.syncSandboxCleanupDirectory()
 }
 
-// LoadSandboxCleanup reads the content of a cleanup marker into v. An empty
-// marker leaves v unchanged: earlier agents wrote markers without content.
+// LoadSandboxCleanup reads the allocation from a cleanup marker.
 func (s *Store) LoadSandboxCleanup(id string, v any) error {
 	if err := validID(id); err != nil {
 		return err
 	}
-	path := s.Path(SandboxesDir, id+sandboxCleanupSuffix)
-	data, err := os.ReadFile(path)
-	if err == nil && len(data) == 0 {
-		return nil
-	}
-	return decodeJSON(path, data, err, v)
+	return s.readJSON(s.Path(SandboxesDir, id+sandboxCleanupSuffix), v)
 }
 
 // DeleteSandboxCleanup removes the marker after runtime Delete succeeds.

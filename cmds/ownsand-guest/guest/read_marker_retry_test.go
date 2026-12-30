@@ -304,7 +304,7 @@ func failedPublicationRead(t *testing.T, readID, src string) (*readManager, *fla
 	rm.fail.Store(true)
 	m.removeMarker = rm.remove
 	errInjected := errors.New("injected marker failure")
-	m.chtimesMarker = func(string, time.Time, time.Time) error { return errInjected }
+	m.repairMarker = func(*os.File) error { return errInjected }
 	e, err := m.begin(readID, src)
 	if err != nil {
 		t.Fatal(err)
@@ -326,7 +326,7 @@ func failedPublicationRead(t *testing.T, readID, src string) (*readManager, *fla
 	if got := pendingMarkerCount(m); got != 1 {
 		t.Fatalf("pending markers after the failed rollback: %d, want 1", got)
 	}
-	m.chtimesMarker = nil
+	m.repairMarker = nil
 	return m, rm
 }
 

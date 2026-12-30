@@ -178,7 +178,7 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (inf
 		return vmruntime.SnapshotInfo{}, err
 	}
 	if v.network == ownsandv1.NetworkMode_NETWORK_MODE_NONE {
-		if err := v.captureSnapshot(ctx, v.api, dir); err != nil {
+		if err := v.captureSnapshot(ctx, dir); err != nil {
 			return vmruntime.SnapshotInfo{}, err
 		}
 		info.HasMemoryState = true

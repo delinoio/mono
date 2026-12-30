@@ -90,7 +90,7 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 	env := &multiFlag{name: "env"}
 	fs.Var(env, "env", "environment variable KEY=VALUE (repeatable)")
 	cwd := fs.String("cwd", "", "working directory")
-	timeout := fs.String("timeout", "", "exec timeout, for example 10m")
+	timeout := nonEmptyStringVar(fs, "timeout", "exec timeout, for example 10m")
 	binary := fs.Bool("binary", false, "with --output json, encode output as base64")
 	// Set before parsing: the implicit help of fs prints it.
 	a.operands = " <sandbox-id> [--] <command> [arguments]"

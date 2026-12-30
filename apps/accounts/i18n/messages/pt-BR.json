@@ -134,8 +134,6 @@
   "topUp.submittedAmount": "Recarga enviada: {amount}.",
   "topUp.pending": "Aguardando a resposta da recarga.",
   "topUp.unresolved": "O resultado do pagamento é desconhecido. Tente esta recarga novamente para verificar o resultado.",
-  "topUp.confirmationNeeded": "Seu banco pede que você confirme o pagamento de {amount}. Nada é cobrado até você confirmar na página de pagamento. Depois disso, o crédito aparece aqui.",
-  "topUp.confirmPayment": "Confirmar pagamento",
   "topUp.expired": "O prazo para tentar novamente com segurança terminou. Confira suas faturas antes de fazer outra recarga.",
   "topUp.replayUnavailable": "Não é mais possível tentar esta recarga novamente, e a nova tentativa não iniciou nenhuma cobrança. Confira suas faturas antes de fazer outra recarga.",
   "topUp.rejected": "A recarga foi recusada.",

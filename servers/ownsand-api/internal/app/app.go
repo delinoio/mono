@@ -109,8 +109,6 @@ type Options struct {
 	// BillingUnlinkContext controls immediate post-commit unlinks. A nil
 	// context gives those attempts only their own timeout.
 	BillingUnlinkContext context.Context
-	// WriteOwnerUnlinks enables durable intent creation after reader rollout.
-	WriteOwnerUnlinks bool
 	// BillingTiming overrides the metering intervals (tests).
 	BillingTiming *billing.Timing
 	// BillingStatusTiming overrides the billing status worker intervals
@@ -241,7 +239,7 @@ func build(opts Options, setup func(*api.Service)) (*App, error) {
 	svc.Lease = l
 	statuses := billing.NewStatuses(billing.StatusOptions{
 		DB: opts.DB, Logger: opts.Logger, Now: opts.Now, Ownership: l.Ownership, WhileHeld: l.WhileHeld, Client: opts.UsageClient,
-		Metrics: opts.Metrics, Timing: opts.BillingStatusTiming, WriteOwnerUnlinks: opts.WriteOwnerUnlinks,
+		Metrics: opts.Metrics, Timing: opts.BillingStatusTiming,
 		ManualLinkPresence: opts.ManualBillingLinkPresence, ManualPoll: opts.ManualBillingStatusPoll,
 		ManualUnlinkRetry: opts.ManualBillingUnlinkRetry,
 	})

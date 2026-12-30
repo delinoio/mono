@@ -450,32 +450,40 @@ func TestDuplicateExportPartNumbersFailTheExport(t *testing.T) {
 	}
 }
 
-// TestLegacyInterruptedExportCleansPartsPrefix checks that an EXPORTING
-// snapshot that migration 0004 left without an export command ID, and that a
-// replacement channel abandons, gets a clean-up job for the legacy parts/
-// prefix, never the malformed attempts// prefix, and that the sweep leaves
-// the objects of the retry's attempt alone.
-func TestLegacyInterruptedExportCleansPartsPrefix(t *testing.T) {
+func TestInterruptedExportWithoutAttemptID(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	org := env.NewOrg("alice")
-	c := org.OwnerClient
 	snapID, agent := exportingSnapshot(t, env, org)
 	waitExportCommands(t, agent, 1)
-	if _, err := env.DB.Pool.Exec(context.Background(),
-		"UPDATE snapshots SET export_command_id = NULL, export_channel_id = NULL WHERE snapshot_id = $1", snapID); err != nil {
+	if _, err := env.DB.Pool.Exec(t.Context(),
+		"UPDATE snapshots SET export_command_id = NULL WHERE snapshot_id = $1", snapID); err != nil {
 		t.Fatal(err)
 	}
-
+	requestUploadURLs(agent, snapID, "missing-attempt")
+	requireDenied(t, waitGrant(agent, "missing-attempt"))
 	reconnect(agent)
-	waitExportState(t, c, org.ID, snapID, ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED)
-	legacy := snapshotPrefixOf(org.ID, snapID) + "parts/"
-	jobs := cleanupJobs(t, env)
-	if _, ok := jobs[legacy]; !ok || len(jobs) != 1 {
-		t.Fatalf("clean-up jobs = %v, want only %s", jobs, legacy)
+	waitExportState(t, org.OwnerClient, org.ID, snapID, ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED)
+	if jobs := cleanupJobs(t, env); len(jobs) != 0 {
+		t.Fatalf("scheduled cleanup without an attempt ID: %v", jobs)
 	}
-	env.App.Control.RunCleanupOnce(context.Background())
-	if got := env.Objects.DeletedPrefixes(); len(got) != 1 || got[0] != legacy {
-		t.Fatalf("sweeps = %v, want only %s", got, legacy)
+}
+
+func TestExportRequiresExplicitOwner(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org := env.NewOrg("alice")
+	snapID, agent := exportingSnapshot(t, env, org)
+	commandID := waitExportCommands(t, agent, 1)[0]
+	if _, err := env.DB.Pool.Exec(t.Context(), "UPDATE snapshots SET export_device_id = NULL WHERE snapshot_id = $1", snapID); err != nil {
+		t.Fatal(err)
 	}
+	requestUploadURLs(agent, snapID, "missing-owner")
+	requireDenied(t, waitGrant(agent, "missing-owner"))
+	sendExportResult(agent, commandID, nil)
+	testenv.Eventually(t, "unowned result rejected", func() bool {
+		return len(snapshotExportLogs(env, snapID, "export_result_stale")) == 1
+	})
+	exportSnapshotRPC(t, org.OwnerClient, org.ID, snapID)
+	waitExportCommands(t, agent, 2)
 }

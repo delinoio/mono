@@ -156,8 +156,6 @@
   "topUp.submittedAmount": "Submitted top-up: {amount}.",
   "topUp.pending": "Waiting for the top-up response.",
   "topUp.unresolved": "The payment result is unknown. Retry this top-up to check its result.",
-  "topUp.confirmationNeeded": "Your bank wants you to confirm the {amount} payment. Nothing is charged until you confirm it on the payment page. After that, the credit appears here.",
-  "topUp.confirmPayment": "Confirm payment",
   "topUp.expired": "The safe retry period has ended. Check your invoices before making another top-up.",
   "topUp.replayUnavailable": "This top-up can no longer be retried, and the retry started no charge. Check your invoices before making another top-up.",
   "topUp.rejected": "The top-up was rejected.",

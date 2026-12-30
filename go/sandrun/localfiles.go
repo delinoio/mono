@@ -65,6 +65,8 @@ type manifestEntry struct {
 // not a valid manifest: an unreadable manifest counts as empty. A manifest
 // that is not valid UTF-8 is unreadable, because json.Unmarshal would
 // silently replace each invalid byte with U+FFFD and so alias distinct paths.
+// A manifest without the UTF-8 validation marker cannot establish which
+// guest files the client owns. Treat it as empty to avoid deleting them.
 // It drops each entry whose path is not valid on a guest with osys and returns
 // the number of dropped entries.
 func parseManifest(b []byte, osys sandrunv1.GuestOs) (manifest, int) {
@@ -72,7 +74,7 @@ func parseManifest(b []byte, osys sandrunv1.GuestOs) (manifest, int) {
 	if !utf8.Valid(b) {
 		return manifest{Version: manifestVersion, Files: map[string]manifestEntry{}}, 0
 	}
-	if err := json.Unmarshal(b, &m); err != nil || m.Version != manifestVersion || m.Files == nil {
+	if err := json.Unmarshal(b, &m); err != nil || m.Version != manifestVersion || !m.PathsValidated || m.Files == nil {
 		return manifest{Version: manifestVersion, Files: map[string]manifestEntry{}}, 0
 	}
 	dropped := 0

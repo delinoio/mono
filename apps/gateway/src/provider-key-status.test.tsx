@@ -28,7 +28,6 @@ function key(Name: string, Verified: boolean, LastAttempt: string): Values {
     Name,
     Provider: "openai",
     Status: { Mask: "********", LastAttempt, LastSuccess: never, Verified },
-    CooldownUntil: null,
     Block: null,
   };
 }
@@ -78,7 +77,10 @@ test("a failed key shows Error and does not count as active", async () => {
     key("failed", false, attempted),
     key("verified", true, attempted),
     key("new", false, never),
-    { ...key("cooling", false, attempted), CooldownUntil: later },
+    {
+      ...key("cooling", false, attempted),
+      Block: { Reason: "throttled", Until: later },
+    },
   ]);
   expect(status("failed")).toEqual({
     text: "Error",
@@ -90,31 +92,30 @@ test("a failed key shows Error and does not count as active", async () => {
     tone: "badge badge-success",
   });
   expect(status("cooling")).toEqual({
-    text: "Cooldown",
+    text: "CooldownToo many requests",
     tone: "badge badge-warning",
   });
   expect(active()).toBe("Active credentials21 cooling down · 1 failed");
 });
 
 test("a cooldown shows its block reason until it ends", async () => {
-  const blocked = (Reason: string, CooldownUntil = later) => ({
-    ...key(Reason || "older", true, attempted),
-    CooldownUntil,
-    Block: Reason ? { Reason, Until: CooldownUntil } : null,
+  const blocked = (Reason: string, Until = later) => ({
+    ...key(Reason, true, attempted),
+    Block: { Reason, Until },
   });
   await openKeys([
     blocked("throttled"),
     blocked("unauthorized"),
     blocked("exhausted"),
-    blocked(""),
+    { ...key("no-block", true, attempted), CooldownUntil: later },
     { ...blocked("throttled", attempted), Name: "ended" },
   ]);
   expect(status("throttled").text).toBe("CooldownToo many requests");
   expect(status("unauthorized").text).toBe("CooldownRejected by the provider");
   expect(status("exhausted").text).toBe("CooldownQuota or balance used up");
-  expect(status("older").text).toBe("Cooldown");
+  expect(status("no-block").text).toBe("Active");
   expect(status("ended").text).toBe("Active");
-  expect(active()).toBe("Active credentials14 cooling down");
+  expect(active()).toBe("Active credentials23 cooling down");
 });
 
 test("a cooldown expires in the row and active count without another interaction", async () => {
@@ -124,18 +125,21 @@ test("a cooldown expires in the row and active count without another interaction
     [
       {
         ...key("cooling", true, attempted),
-        CooldownUntil: new Date(now + 2000).toISOString(),
+        Block: {
+          Reason: "throttled",
+          Until: new Date(now + 2000).toISOString(),
+        },
       },
       key("already active", true, attempted),
     ],
     true,
   );
 
-  expect(status("cooling").text).toBe("Cooldown");
+  expect(status("cooling").text).toBe("CooldownToo many requests");
   expect(active()).toBe("Active credentials11 cooling down");
 
   act(() => rs.advanceTimersByTime(1999));
-  expect(status("cooling").text).toBe("Cooldown");
+  expect(status("cooling").text).toBe("CooldownToo many requests");
   act(() => rs.advanceTimersByTime(1));
   expect(status("cooling").text).toBe("Active");
   expect(active()).toBe("Active credentials2None in cooldown");
@@ -153,7 +157,10 @@ test("an expired cooldown completes the overview credential step without another
     "credential.list": [
       {
         ...key("cooling", true, attempted),
-        CooldownUntil: new Date(now + 2000).toISOString(),
+        Block: {
+          Reason: "throttled",
+          Until: new Date(now + 2000).toISOString(),
+        },
       },
     ],
   };
@@ -185,7 +192,6 @@ test("an account that needs its owner shows Reconnect needed", async () => {
     {
       ...key("blocked", true, attempted),
       AccountStatus: "reconnect_needed",
-      CooldownUntil: later,
       Block: { Reason: "unauthorized", Until: later },
     },
     { ...key("unread", false, attempted), AccountStatus: "reconnect_needed" },
@@ -238,11 +244,20 @@ test("an exhausted counter shows 0 and a missing counter shows nothing", async (
   });
   await openKeys([
     quota("tokens-out", { Requests: null, Tokens: 0 }),
-    quota("both-out", { Requests: 0, Tokens: 0 }),
+    quota("both-out", {
+      Requests: 0,
+      Tokens: 0,
+      RemainingRequests: 99,
+      RemainingTokens: 99,
+    }),
     quota("requests-only", { Requests: 5, Tokens: null }),
     quota("unprobed", { Requests: null, Tokens: null }),
     quota("few-tokens", { Requests: null, Tokens: 7 }),
-    quota("cooling", { Requests: null, Tokens: 0 }, { CooldownUntil: later }),
+    quota(
+      "cooling",
+      { Requests: null, Tokens: 0 },
+      { Block: { Reason: "throttled", Until: later } },
+    ),
   ]);
   const cell = (name: string) =>
     within(screen.getByText(name).closest("tr")!).getAllByRole("cell")[3]

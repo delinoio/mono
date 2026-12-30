@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -11,6 +11,34 @@ use crate::{Json, Run, decision::Operation, encode, state::present};
 static ENTRY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:(?:\s+|//[^\n]*\n|/\*(?s:.*?)\*/))*export\s+default\s+(async\b)").unwrap()
 });
+
+static SURROGATE_ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?x)
+        \\\\ |
+        \\u(?i:d[89ab][0-9a-f]{2})\\u(?i:d[c-f][0-9a-f]{2}) |
+        (?P<unpaired>\\u(?i:d[89a-f][0-9a-f]{2}))",
+    )
+    .unwrap()
+});
+
+fn normalize_surrogates(json: &str) -> Cow<'_, str> {
+    let mut unpaired = SURROGATE_ESCAPES
+        .captures_iter(json)
+        .filter_map(|captures| captures.name("unpaired"));
+    let Some(first) = unpaired.next() else {
+        return Cow::Borrowed(json);
+    };
+    let mut normalized = String::with_capacity(json.len());
+    let mut offset = 0;
+    for escape in std::iter::once(first).chain(unpaired) {
+        normalized.push_str(&json[offset..escape.start()]);
+        normalized.push_str(r"\ufffd");
+        offset = escape.end();
+    }
+    normalized.push_str(&json[offset..]);
+    Cow::Owned(normalized)
+}
 
 pub fn program(run: &Run) -> Option<String> {
     let source = &run.definition.source;
@@ -61,7 +89,7 @@ pub fn decode(run: &Run, stdout: &[u8]) -> Option<Json> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Entry {
-        step: Option<Operation>,
+        step: Option<Json>,
         #[serde(default, deserialize_with = "present")]
         output: Option<Json>,
     }
@@ -79,7 +107,12 @@ pub fn decode(run: &Run, stdout: &[u8]) -> Option<Json> {
             return None;
         }
         let entry: Entry = serde_json::from_str(line.trim().strip_prefix("sandflow:")?).ok()?;
-        match (entry.step, entry.output) {
+        let step = entry
+            .step
+            .map(|raw| serde_json::from_str::<Operation>(&normalize_surrogates(raw.get())))
+            .transpose()
+            .ok()?;
+        match (step, entry.output) {
             (None, Some(value)) => output = Some(value),
             (Some(op), None) if op.ordinal == i + 1 && op.valid() => {
                 if let Some(s) = history.next() {
@@ -115,7 +148,12 @@ pub fn decode(run: &Run, stdout: &[u8]) -> Option<Json> {
 
 // Valid SDK payloads contain one string, string array or bounded integer.
 // Go may escape HTML characters when saving the same payload.
-fn same_payload(a: &RawValue, b: &RawValue) -> bool {
-    let parse = |v: &RawValue| serde_json::from_str::<serde_json::Value>(v.get()).ok();
-    parse(a) == parse(b)
+fn same_payload(recorded: &RawValue, current: &RawValue) -> bool {
+    let Ok(recorded) =
+        serde_json::from_str::<serde_json::Value>(&normalize_surrogates(recorded.get()))
+    else {
+        return false;
+    };
+    serde_json::from_str::<serde_json::Value>(current.get())
+        .is_ok_and(|current| current == recorded)
 }

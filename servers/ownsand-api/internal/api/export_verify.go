@@ -42,6 +42,8 @@ type ExportVerifyReason string
 
 // The reasons of the export_verification_failed log.
 const (
+	// ExportVerifyMissingAttempt means the export has no addressable parts.
+	ExportVerifyMissingAttempt ExportVerifyReason = "missing_attempt"
 	// ExportVerifyMissingPart means that a manifest part has no object.
 	ExportVerifyMissingPart ExportVerifyReason = "missing_part"
 	// ExportVerifySizeMismatch means that an object has another size than the
@@ -80,7 +82,7 @@ type exportVerifyJob struct {
 }
 
 func (job exportVerifyJob) partsPrefix() string {
-	return exportedPartsPrefix(job.orgID, job.snapshotID, job.commandID)
+	return attemptPrefix(job.orgID, job.snapshotID, job.commandID)
 }
 
 // runExportVerifier verifies the exports while the instance holds the lease.
@@ -171,9 +173,13 @@ func (c *Control) RunExportVerifyOnce(parent context.Context) {
 		if ctx.Err() != nil || !stillHeld() {
 			return
 		}
-		listCtx, cancelList := context.WithTimeout(ctx, exportVerifyListTimeout)
-		objects, err := s.Objects.ListPrefix(listCtx, job.partsPrefix())
-		cancelList()
+		var objects []objectstore.Object
+		var err error
+		if job.commandID != "" {
+			listCtx, cancelList := context.WithTimeout(ctx, exportVerifyListTimeout)
+			objects, err = s.Objects.ListPrefix(listCtx, job.partsPrefix())
+			cancelList()
+		}
 		if ctx.Err() != nil || !stillHeld() {
 			return
 		}
@@ -522,6 +528,9 @@ func conflictingListedKey(objects []objectstore.Object) (string, bool) {
 // empty reason when the keys equal the manifest's part keys and every size
 // matches.
 func compareExport(job exportVerifyJob, objects []objectstore.Object) (ExportVerifyReason, string) {
+	if job.commandID == "" {
+		return ExportVerifyMissingAttempt, ""
+	}
 	sizes := make(map[string]int64, len(objects))
 	for _, o := range objects {
 		sizes[o.Key] = o.Size
@@ -664,8 +673,10 @@ func (s *Service) applyExportVerification(ctx context.Context, period *lease.Per
 			if _, err := tx.Exec(ctx, "DELETE FROM snapshot_parts WHERE snapshot_id = $1", job.snapshotID); err != nil {
 				return err
 			}
-			if err := s.startCleanupJobTx(ctx, tx, job.orgID, job.partsPrefix(), job.snapshotID); err != nil {
-				return err
+			if job.commandID != "" {
+				if err := s.startCleanupJobTx(ctx, tx, job.orgID, job.partsPrefix(), job.snapshotID); err != nil {
+					return err
+				}
 			}
 			// A snapshot with a device keeps its original copy there.
 			if detached {

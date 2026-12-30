@@ -5,6 +5,23 @@ import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 
+export function listenForShutdown(controller: AbortController) {
+  const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
+  if (process.platform !== "win32") signals.push("SIGHUP");
+  const stop = () => controller.abort(new Error("Interrupted"));
+  // A closed terminal can report write errors while cleanup is still running.
+  // Abort on the first failure and preserve that reason throughout cleanup.
+  const outputError = (error: Error) => controller.abort(error);
+  for (const signal of signals) process.on(signal, stop);
+  process.stdout.on("error", outputError);
+  process.stderr.on("error", outputError);
+  return () => {
+    for (const signal of signals) process.off(signal, stop);
+    process.stdout.off("error", outputError);
+    process.stderr.off("error", outputError);
+  };
+}
+
 export async function reservePort(resources: AsyncDisposableStack) {
   const server = createServer((socket) => socket.destroy());
   server.listen(0, "127.0.0.1");

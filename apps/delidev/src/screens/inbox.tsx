@@ -380,7 +380,7 @@ export function Inbox({
           return;
         }
         if (selected.category === InboxFilter.Permissions) {
-          navigate(hrefOf("sessions", organizationId, selected.sessionId));
+          navigate(hrefOf("sessions", selected.sessionId));
         } else if (selected.category === InboxFilter.Approvals) {
           navigate(hrefOf("workflows", selected.workflowId));
         } else {
@@ -410,7 +410,7 @@ export function Inbox({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [visibleItems, selected, organizationId, intervene]);
+  }, [visibleItems, selected, intervene]);
 
   const permissionsError =
     hasSandCrew && waitingSessions.isError ? waitingSessions.error : undefined;
@@ -601,11 +601,7 @@ export function Inbox({
                         </Button>
                       ) : null}
                       <Link
-                        to={hrefOf(
-                          "sessions",
-                          organizationId,
-                          selected.sessionId,
-                        )}
+                        to={hrefOf("sessions", selected.sessionId)}
                         className="dui-button"
                         data-variant="primary"
                         data-size="medium"

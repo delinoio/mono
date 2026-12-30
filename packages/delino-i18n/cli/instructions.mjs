@@ -5,7 +5,7 @@ import { glossary } from "./glossary.mjs";
 // The polite form for each registered language. The table under "Form of
 // address" in docs/repository-localization-contract.md owns these choices.
 const politeForms = {
-  ko: 'use "합니다" endings for statements and "-세요" for requests; never use plain or casual speech',
+  ko: 'use "합니다" endings for statements, "-습니까" or "-시겠습니까" for questions, and "-세요" for requests; never use "해요", plain, or casual speech',
   ja: "use です/ます endings; never use plain form for complete sentences",
   "zh-Hans": 'address the reader as "您", never "你"',
   es: 'address the reader as "usted", never "tú", also in imperatives ("Seleccione", not "Selecciona")',

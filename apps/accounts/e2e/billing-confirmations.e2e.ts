@@ -1130,39 +1130,16 @@ describe("subscription Resume pending announcement", () => {
   }
 });
 
-describe("top-up payment confirmation", () => {
-  test("opens the payment page in a new tab and accepts the retry", async ({
+describe("direct top-up", () => {
+  test("accepts the charge after one request and closes the dialog", async ({
     app,
     browser,
     screen,
   }) => {
-    const pages = [
-      "https://payments.test/pay/1",
-      "https://payments.test/pay/2",
-    ];
     await app.open(FIXTURE);
-    await browser.evaluate(
-      (pages) => window.billingConfirmations.confirmTopUpsAt(pages),
-      pages,
-    );
     const dialog = screen.getByRole("dialog", "Top up credit");
-    const link = dialog.getByRole("link", "Confirm payment");
-    const retry = dialog.getByRole("button", "Retry top-up");
     await screen.getByRole("button", "Top up", { exact: true }).click();
     await dialog.getByRole("button", "Top up", { exact: true }).click();
-    await expect(
-      dialog.getByText("Your bank wants you to confirm the $25.00 payment.", {
-        exact: false,
-      }),
-    ).toBeVisible();
-    await expect(link).toHaveAttribute("href", pages[0]!);
-    await expect(link).toHaveAttribute("target", "_blank");
-    await expect(link).toHaveAttribute("rel", "noopener noreferrer");
-    await app.screenshot("top-up-confirm-payment");
-
-    await retry.click();
-    await expect(link).toHaveAttribute("href", pages[1]!);
-    await retry.click();
     await expect(dialog).toBeHidden();
     await expect(
       screen
@@ -1171,11 +1148,9 @@ describe("top-up payment confirmation", () => {
           exact: false,
         }),
     ).toBeVisible();
-    const keys = (
-      await browser.evaluate(() => window.billingConfirmations.topUpRequests())
-    ).map(({ key }) => key);
-    expect(keys).toHaveLength(3);
-    expect(new Set(keys).size).toBe(1);
+    expect(
+      await browser.evaluate(() => window.billingConfirmations.topUpRequests()),
+    ).toHaveLength(1);
   });
 });
 

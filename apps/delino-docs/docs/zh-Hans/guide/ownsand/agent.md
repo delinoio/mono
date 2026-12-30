@@ -15,7 +15,6 @@
 | `ownsand-agent reset --yes`     | 删除所有本地数据和设备密钥                                  |
 | `ownsand-agent service print`   | 输出服务定义，不做任何更改                                  |
 | `ownsand-agent service install` | 安装服务定义                                                |
-| `ownsand-agent service migrate` | 仅限 Windows：将旧版代理程序的服务迁移到当前版本使用的形式  |
 | `ownsand-agent version`         | 输出版本号                                                  |
 
 所有命令都接受 `--state-dir <directory>` 和 `--no-color` 参数。设置 `NO_COLOR` 变量也可以关闭彩色输出。

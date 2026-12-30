@@ -308,8 +308,11 @@ export function SessionsSection() {
               return;
             }
             throw error;
+          } finally {
+            await queryClient.invalidateQueries({
+              queryKey: SESSIONS_QUERY_KEY,
+            });
           }
-          await queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY });
           toast.success(
             currentI18n.current.t("account.sessions.signedOutOthers"),
           );

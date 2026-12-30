@@ -57,7 +57,6 @@ func billingEnvWith(t *testing.T, extra ...testenv.Option) (*testenv.Env, *accou
 	clock := testenv.NewClock()
 	fake := accountstest.New(t, clock.Now)
 	opts := append([]testenv.Option{testenv.WithAccounts(fake), func(o *app.Options) {
-		o.WriteOwnerUnlinks = true
 		o.BillingStatusTiming = &billing.StatusTiming{Poll: time.Hour, Tick: time.Hour, UnlinkBackoffMin: time.Second, UnlinkBackoffMax: 5 * time.Minute}
 		o.ManualBillingEnforcement = true
 		// No usage report in the background: its statuses would refresh the

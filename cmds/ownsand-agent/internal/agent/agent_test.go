@@ -294,8 +294,8 @@ func TestChannelLifecycleCommandsAndRemoval(t *testing.T) {
 	if caps.GetHostOs() == 0 || caps.GetCapabilities().GetLogicalCpuCount() < 1 || len(caps.GetCapabilities().GetGuestOses()) == 0 || !caps.GetCapabilities().GetOptionalMaxTtlSupported() {
 		t.Fatalf("capability report %v", caps)
 	}
-	report, _ := h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
-	if report.GetStateReport().GetStateEpoch() == "" {
+	report, _ := h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
+	if report.GetStateReportPage().GetReport().GetStateEpoch() == "" {
 		t.Fatal("state report without epoch")
 	}
 	h.wait(0, "heartbeat", func(e *ownsandv1.AgentEnvelope) bool { return e.GetHeartbeat().GetSequence() > 2 })
@@ -339,7 +339,7 @@ func TestChannelLifecycleCommandsAndRemoval(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	h.wait(cursor, "state report after reconnect", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	h.wait(cursor, "state report after reconnect", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 
 	res = h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_DeleteSandbox{DeleteSandbox: &ownsandv1.DeleteSandboxCommand{SandboxId: sandboxID}}})
 	if res.GetSandbox().GetSandbox().GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
@@ -522,7 +522,7 @@ func TestFreeDiskCapabilityAndAdmission(t *testing.T) {
 			if got := env.GetCapabilityReport().GetCapabilities().GetFreeDiskBytes(); got != tc.free {
 				t.Fatalf("reported free disk = %d, want %d", got, tc.free)
 			}
-			h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+			h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 
 			sandboxID, _ := uuidv7.NewString()
 			create := h.command(createCommand(sandboxID))
@@ -938,7 +938,7 @@ func TestDeviceRemovalFencesDispatchedCreate(t *testing.T) {
 				confirm.AgentServiceClient = o.Control.Agent
 				o.Control.Agent = &confirm
 			})
-			h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+			h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 			admittedID, _ := uuidv7.NewString()
 			if res := h.command(createCommand(admittedID)); res.GetCreateSandbox().GetSandbox().GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 				t.Fatalf("create before removal: %v", res)
@@ -1053,7 +1053,7 @@ func TestRemovalCleansUpHostNetwork(t *testing.T) {
 				o.Runtime = rt
 				o.Logger = slog.New(rec)
 			})
-			h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+			h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 			cp.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{Limits: limits}}})
 			sandboxID, _ := uuidv7.NewString()
 			if res := h.command(createCommand(sandboxID)); res.GetCreateSandbox().GetSandbox().GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
@@ -1169,7 +1169,7 @@ func TestRemovalRetriesFailedSandboxDeletion(t *testing.T) {
 		rt = &failFirstDeleteRuntime{Runtime: o.Runtime}
 		o.Runtime = rt
 	})
-	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 	cp.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{Limits: limits}}})
 	sandboxID, _ := uuidv7.NewString()
 	if res := h.command(createCommand(sandboxID)); res.GetCreateSandbox().GetSandbox().GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
@@ -1412,7 +1412,7 @@ func TestSnapshotExportImport(t *testing.T) {
 	// reach the control plane as the same DATA_LOSS status.
 	rec := newRecordingHandler()
 	h := startWith(t, cp, st, id, func(o *Options) { o.Logger = slog.New(rec) })
-	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 	sandboxID, _ := uuidv7.NewString()
 	if res := h.command(createCommand(sandboxID)); res.GetError() != nil {
 		t.Fatal(res.GetError())
@@ -1532,7 +1532,7 @@ func newImportFixtureWithSource(t *testing.T, hook func(r *http.Request) int, tw
 		})
 	}
 	h := startWith(t, cp, st, id, tweak)
-	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 	sandboxID, _ := uuidv7.NewString()
 	if res := h.command(createCommand(sandboxID)); res.GetError() != nil {
 		t.Fatal(res.GetError())
@@ -2466,7 +2466,7 @@ func TestUpdateWaitsForSnapshotExportCleanup(t *testing.T) {
 				from := f.h.cp.Received()
 				f.h.cp.Current().Close()
 				f.h.wait(from, "state report after channel cancellation", func(e *ownsandv1.AgentEnvelope) bool {
-					return e.GetStateReport() != nil
+					return e.GetStateReportPage().GetReport() != nil
 				})
 			} else {
 				resumeUpload()
@@ -2887,7 +2887,7 @@ func testSandboxFenceAcrossAgentChannels(t *testing.T, pause bool) {
 	from := cp.Received()
 	cp.Current().Close()
 	h.wait(from, "replacement channel's pre-command state report", func(e *ownsandv1.AgentEnvelope) bool {
-		for _, entry := range e.GetStateReport().GetSandboxes() {
+		for _, entry := range e.GetStateReportPage().GetReport().GetSandboxes() {
 			if entry.GetSandboxId() == sandboxID && entry.GetState() == before {
 				return true
 			}
@@ -2961,7 +2961,7 @@ func startGated(t *testing.T) (*harness, *gateRuntime, string, *testcp.Server) {
 		gate = newGateRuntime(o.Runtime)
 		o.Runtime = gate
 	})
-	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 	cp.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{Limits: limits}}})
 
 	sandboxID, _ := uuidv7.NewString()
@@ -2994,7 +2994,7 @@ func startBlockedCreate(t *testing.T) (*harness, *gateRuntime, string, *testcp.S
 		time.Sleep(20 * time.Millisecond)
 	}
 	h.wait(from, "state report listing the create", func(e *ownsandv1.AgentEnvelope) bool {
-		for _, s := range e.GetStateReport().GetSandboxes() {
+		for _, s := range e.GetStateReportPage().GetReport().GetSandboxes() {
 			if s.GetSandboxId() == sandboxID && s.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
 				return true
 			}
@@ -3008,7 +3008,7 @@ func reportsSandboxState(e *ownsandv1.AgentEnvelope, sandboxID string, match fun
 	if u := e.GetSandboxUpdate().GetSandbox(); u != nil && u.GetSandboxId() == sandboxID && match(u) {
 		return true
 	}
-	for _, s := range e.GetStateReport().GetSandboxes() {
+	for _, s := range e.GetStateReportPage().GetReport().GetSandboxes() {
 		if s.GetSandboxId() == sandboxID && match(s) {
 			return true
 		}
@@ -3051,7 +3051,7 @@ func TestReconnectReportsCreateBeforeRegistration(t *testing.T) {
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	h := start(t, cp, st, id)
-	h.wait(0, "initial state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	h.wait(0, "initial state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 
 	gate := createAdmissionGate{entered: make(chan struct{}), resume: make(chan struct{}), finished: make(chan struct{})}
 	h.agent.Sandboxes.SetCreateGate(gate)
@@ -3073,8 +3073,8 @@ func TestReconnectReportsCreateBeforeRegistration(t *testing.T) {
 
 	from := cp.Received()
 	cp.Current().Close()
-	env, _ := h.wait(from, "replacement state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
-	report := env.GetStateReport()
+	env, _ := h.wait(from, "replacement state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
+	report := env.GetStateReportPage().GetReport()
 	if entries := report.GetSandboxes(); len(entries) != 1 ||
 		entries[0].GetSandboxId() != sandboxID || entries[0].GetState() != ownsandv1.SandboxState_SANDBOX_STATE_CREATING ||
 		entries[0].GetRevision().GetEpoch() != report.GetStateEpoch() || entries[0].GetRevision().GetCounter() != 0 {
@@ -3225,7 +3225,7 @@ func TestSnapshotCanceledBeforeCapture(t *testing.T) {
 		rt.Runtime = o.Runtime
 		o.Runtime = rt
 	})
-	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 	cp.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{Limits: limits}}})
 	sandboxID, err := uuidv7.NewString()
 	if err != nil {
@@ -3284,7 +3284,7 @@ func TestSnapshotRemovalFencesCapturesAfterLookup(t *testing.T) {
 		rt.Runtime = o.Runtime
 		o.Runtime = rt
 	})
-	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 	sandboxID, _ := uuidv7.NewString()
 	if res := h.command(createCommand(sandboxID)); res.GetError() != nil {
 		t.Fatalf("create sandbox: %v", res)
@@ -3367,7 +3367,7 @@ func TestSnapshotCaptureEndsWithItsChannel(t *testing.T) {
 		rt.Runtime = o.Runtime
 		o.Runtime = rt
 	})
-	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 	cp.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{Limits: limits}}})
 	sandboxID, err := uuidv7.NewString()
 	if err != nil {
@@ -3457,7 +3457,7 @@ func TestProcessSnapshotCopyCanceledByChannelClose(t *testing.T) {
 	})
 	release := sync.OnceFunc(func() { close(gate.release) })
 	defer release()
-	isStateReport := func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil }
+	isStateReport := func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil }
 	h.wait(0, "initial state report", isStateReport)
 	sandboxID, _ := uuidv7.NewString()
 	if res := h.command(createCommand(sandboxID)); res.GetError() != nil {
@@ -3503,7 +3503,7 @@ func TestProcessSnapshotCopyCanceledByChannelClose(t *testing.T) {
 		t.Fatalf("expected a partial disk copy at cancellation, got %v, %v", partial, err)
 	}
 	reconnected, _ := h.wait(from, "state report after reconnect", isStateReport)
-	if snapshots := reconnected.GetStateReport().GetSnapshots(); len(snapshots) != 0 {
+	if snapshots := reconnected.GetStateReportPage().GetReport().GetSnapshots(); len(snapshots) != 0 {
 		t.Fatalf("reconnect reported the in-flight snapshot: %v", snapshots)
 	}
 	release()
@@ -3525,7 +3525,7 @@ func TestProcessSnapshotCopyCanceledByChannelClose(t *testing.T) {
 	from = cp.Received()
 	cp.Current().Close()
 	report, _ := h.wait(from, "state report with the ready snapshot", isStateReport)
-	snapshots := report.GetStateReport().GetSnapshots()
+	snapshots := report.GetStateReportPage().GetReport().GetSnapshots()
 	if len(snapshots) != 1 || snapshots[0].GetSnapshotId() != readyID {
 		t.Fatalf("reported snapshots: %v, want only %s", snapshots, readyID)
 	}
@@ -3543,7 +3543,7 @@ func TestSnapshotCanceledAfterStagingWithFailedCleanup(t *testing.T) {
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	h := start(t, cp, st, id)
-	isReport := func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil }
+	isReport := func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil }
 	h.wait(0, "initial state report", isReport)
 
 	sandboxID, _ := uuidv7.NewString()
@@ -3622,7 +3622,7 @@ func TestSnapshotCanceledAfterStagingWithFailedCleanup(t *testing.T) {
 			}
 		}
 	}
-	checkReport(reconnected.GetStateReport(), false)
+	checkReport(reconnected.GetStateReportPage().GetReport(), false)
 	// The replacement channel is open and the capture context has ended.
 	release()
 	if res := h.result(commandID); res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_ABORTED || res.GetCreateSnapshot() != nil {
@@ -3662,7 +3662,7 @@ func TestSnapshotCanceledAfterStagingWithFailedCleanup(t *testing.T) {
 	from = cp.Received()
 	restarted := start(t, cp, st, id)
 	report, _ := restarted.wait(from, "first state report after restart", isReport)
-	checkReport(report.GetStateReport(), false)
+	checkReport(report.GetStateReportPage().GetReport(), false)
 	checkUnavailable(restarted)
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("canceled capture directory after restart: %v, want absent", err)
@@ -3856,7 +3856,7 @@ func TestFailedCreateRetainedVMIsStoppedByRunningAgent(t *testing.T) {
 	// Release the blocked Delete before the harness waits for the agent to exit.
 	t.Cleanup(release)
 
-	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 	cp.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{Limits: limits}}})
 	sandboxID, _ := uuidv7.NewString()
 	res := h.command(createCommand(sandboxID))

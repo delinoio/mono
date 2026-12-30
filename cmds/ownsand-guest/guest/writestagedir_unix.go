@@ -293,26 +293,19 @@ func (m *writeManager) retireStaging(e *writeEntry, dir *os.File) error {
 }
 
 // moveStagingAside moves the entry name of parent to moved in a private
-// directory on the same file system and returns the open directory. A write
-// with a reservation uses it, so the record leads a later cleanup to an entry
-// that an interrupted removal left there. A legacy write has no reservation.
-// It, and a write whose reservation is no longer private, use a private
-// workspace.
+// directory on the same file system and returns the open directory. If
+// the reservation is no longer private, use a private workspace instead.
 func (m *writeManager) moveStagingAside(e *writeEntry, parent int, name, moved string) (int, error) {
-	if e.reservation != nil {
-		private, err := e.openPrivateReservation(parent)
-		switch {
-		case err == nil:
-			return private, moveStagingInto(private, parent, name, moved)
-		case !errors.Is(err, errUnverifiedStaging):
-			return -1, err
-		}
+	private, err := e.openPrivateReservation(parent)
+	switch {
+	case err == nil:
+		return private, moveStagingInto(private, parent, name, moved)
+	case !errors.Is(err, errUnverifiedStaging):
+		return -1, err
 	}
 	dir, _ := splitTarget(e.tmp)
-	var err error
 	// The state workspace cannot take an entry of another mount.
 	for _, workspace := range m.retireWorkspaces(dir) {
-		var private int
 		if private, err = openRetireWorkspace(workspace); err != nil {
 			break
 		}
@@ -336,12 +329,9 @@ func (m *writeManager) removeFallbackStaging(e *writeEntry) error {
 	if e.identity == nil {
 		return nil
 	}
-	if e.reservation != nil {
-		// Without the reservation file, another file can have the identity.
-		owned, err := e.ownsStaging()
-		if err != nil || !owned {
-			return err
-		}
+	owned, err := e.ownsStaging()
+	if err != nil || !owned {
+		return err
 	}
 	dir, _ := splitTarget(e.tmp)
 	for _, workspace := range m.retireWorkspaces(dir) {

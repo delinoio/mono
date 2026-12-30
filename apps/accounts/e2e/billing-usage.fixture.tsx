@@ -54,27 +54,27 @@ const fixture = {
     account.usage.length = 0;
     addUsageRows(account, 201, 1_000_000n);
   },
-  seedLegacyMeters() {
+  seedOrganizationMeters() {
     account.usage.length = 0;
     addUsageRows(account, 199);
     account.usage.push(
       {
         service: ServiceId.OWNSAND,
-        organizationId: "usage-org-legacy",
-        meter: Meter.UNSPECIFIED,
+        organizationId: "usage-org-shared",
+        meter: Meter.OWNSAND_CLASS_A_RPC,
         quantity: 11n,
         amountUsdMicros: 1_100n,
       },
       {
         service: ServiceId.OWNSAND,
-        organizationId: "usage-org-legacy",
-        meter: Meter.UNSPECIFIED,
+        organizationId: "usage-org-shared",
+        meter: Meter.OWNSAND_CLASS_B_RPC,
         quantity: 13n,
         amountUsdMicros: 1_300n,
       },
     );
   },
-  async refreshLegacyMeters() {
+  async refreshOrganizationMeters() {
     account.usage = [
       {
         service: ServiceId.OWNSAND,

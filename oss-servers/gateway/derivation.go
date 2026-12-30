@@ -82,7 +82,7 @@ func (g *gateway) prepareArchive(ctx context.Context, caller *externalCaller, h 
 	}
 	allowed := false
 	if err := g.db.View(ctx, func(s *state) error {
-		actor, err := managementCaller(s, caller, h, action, time.Now().UTC())
+		actor, err := managementCaller(s, caller, h, time.Now().UTC())
 		allowed = err == nil && authorizeManagement(s, actor, ws, action) == nil
 		return nil
 	}); err != nil {

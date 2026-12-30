@@ -131,9 +131,9 @@ func (f *fixture) queueRenewalFailure(subID, txnID string) string {
 func TestPaidRenewalNotificationSuppression(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ payment, name string }{
-		{"paid", "before attempt"}, {"paid", "during second lookup"}, {"paid", "between attempts"}, {"paid", "legacy notice"},
+		{"paid", "before attempt"}, {"paid", "during second lookup"}, {"paid", "between attempts"}, {"paid", "missing subscription ID"},
 		{"zero-dollar", "before attempt"}, {"zero-dollar", "during second lookup"},
-		{"zero-dollar", "between attempts"}, {"zero-dollar", "legacy notice"},
+		{"zero-dollar", "between attempts"}, {"zero-dollar", "missing subscription ID"},
 	} {
 		name := tc.name
 		t.Run(tc.payment+" "+name, func(t *testing.T) {
@@ -182,7 +182,7 @@ func TestPaidRenewalNotificationSuppression(t *testing.T) {
 				f.s.email = f.email
 				f.clock.Advance(2 * time.Minute)
 				pay()
-			case "legacy notice":
+			case "missing subscription ID":
 				if _, err := f.db.Pool.Exec(ctx(), `UPDATE billing_notifications
 					SET details = details - 'paddle_subscription_id' WHERE notification_id = $1`, id); err != nil {
 					t.Fatal(err)

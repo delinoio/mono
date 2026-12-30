@@ -733,7 +733,7 @@ func (h handler) UnlinkOrganization(_ context.Context, req *connect.Request[acco
 }
 
 // manageablePageToken binds the last returned account's sort position to the
-// RPC and user. An ID-only token retains the previous fixture's ID order.
+// RPC and user.
 type manageablePageToken struct {
 	RPC       string `json:"rpc"`
 	Scope     string `json:"scope"`
@@ -758,7 +758,7 @@ func decodeManageablePageToken(userID, token string) (manageablePageToken, error
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(token)
 	var t manageablePageToken
-	if err != nil || json.Unmarshal(raw, &t) != nil || t.RPC != MethodListManageableBillingAccounts || t.Scope != userID || t.After == "" {
+	if err != nil || json.Unmarshal(raw, &t) != nil || t.RPC != MethodListManageableBillingAccounts || t.Scope != userID || t.After == "" || t.AfterTime == nil {
 		return manageablePageToken{}, errInvalidPageToken()
 	}
 	return t, nil
@@ -782,7 +782,6 @@ func (h handler) ListManageableBillingAccounts(_ context.Context, req *connect.R
 	if err != nil {
 		return nil, err
 	}
-	legacy := token.After != "" && token.AfterTime == nil
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -793,10 +792,7 @@ func (h handler) ListManageableBillingAccounts(_ context.Context, req *connect.R
 			continue
 		}
 		if token.After != "" {
-			position := cmp.Compare(a.id, token.After)
-			if token.AfterTime != nil {
-				position = cmp.Or(cmp.Compare(a.createTime.UnixMicro(), *token.AfterTime), position)
-			}
+			position := cmp.Or(cmp.Compare(a.createTime.UnixMicro(), *token.AfterTime), cmp.Compare(a.id, token.After))
 			if position <= 0 {
 				continue
 			}
@@ -804,9 +800,6 @@ func (h handler) ListManageableBillingAccounts(_ context.Context, req *connect.R
 		manageable = append(manageable, a)
 	}
 	slices.SortFunc(manageable, func(a, b *account) int {
-		if legacy {
-			return cmp.Compare(a.id, b.id)
-		}
 		return cmp.Or(a.createTime.Compare(b.createTime), cmp.Compare(a.id, b.id))
 	})
 
@@ -814,11 +807,8 @@ func (h handler) ListManageableBillingAccounts(_ context.Context, req *connect.R
 	if len(manageable) > size {
 		manageable = manageable[:size]
 		last := manageable[size-1]
-		next := manageablePageToken{RPC: MethodListManageableBillingAccounts, Scope: userID, After: last.id}
-		if !legacy {
-			afterTime := last.createTime.UnixMicro()
-			next.AfterTime = &afterTime
-		}
+		afterTime := last.createTime.UnixMicro()
+		next := manageablePageToken{RPC: MethodListManageableBillingAccounts, Scope: userID, After: last.id, AfterTime: &afterTime}
 		response.NextPageToken = encodeManageablePageToken(next)
 	}
 	for _, a := range manageable {
