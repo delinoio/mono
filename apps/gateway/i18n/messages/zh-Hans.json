@@ -312,6 +312,7 @@
   "routing.quotaRequests": "{requests} 次请求",
   "routing.quotaTokens": "{tokens} Token",
   "accounts.strategyResetSoonest": "最快重置者优先",
+  "accounts.poolMemberLimit": "池中最多可添加 {count} 个账户。",
   "accounts.strategyBalanced": "均衡",
   "accounts.strategyOrdered": "按列表顺序",
   "accounts.windowFiveHour": "5 小时",

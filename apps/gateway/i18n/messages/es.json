@@ -312,6 +312,7 @@
   "routing.quotaRequests": "{requests} sol.",
   "routing.quotaTokens": "{tokens} tok",
   "accounts.strategyResetSoonest": "Primero el restablecimiento más próximo",
+  "accounts.poolMemberLimit": "Una agrupación puede tener como máximo {count} cuentas.",
   "accounts.strategyBalanced": "Equilibrada",
   "accounts.strategyOrdered": "Orden de la lista",
   "accounts.windowFiveHour": "5 horas",

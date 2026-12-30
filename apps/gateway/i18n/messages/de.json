@@ -312,6 +312,7 @@
   "routing.quotaRequests": "{requests} Anfr.",
   "routing.quotaTokens": "{tokens} Tok.",
   "accounts.strategyResetSoonest": "Früheste Zurücksetzung zuerst",
+  "accounts.poolMemberLimit": "Ein Pool kann höchstens {count} Konten enthalten.",
   "accounts.strategyBalanced": "Ausgewogen",
   "accounts.strategyOrdered": "Listenreihenfolge",
   "accounts.windowFiveHour": "5 Stunden",

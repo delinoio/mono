@@ -851,6 +851,27 @@ test("Edit pool starts from the current pool and keeps its models", async () => 
   );
 });
 
+test("Edit pool prevents selecting more than 64 accounts", async () => {
+  const accounts = Array.from({ length: 65 }, (_, i) =>
+    account(`account-${i}`),
+  );
+  const Members = accounts.slice(0, 64).map(({ Key }) => ({ Key }));
+  openAccounts({
+    "account.usage": { Accounts: accounts, Pools: [pool] },
+    "pool.list": [{ ...pool, Members, Accounts: [] }],
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit pool coding-pool" }),
+  );
+  await screen.findByRole("button", { name: "Save pool" });
+
+  const sixtyFifth = screen.getByLabelText("account-64") as HTMLInputElement;
+  expect(sixtyFifth.disabled).toBe(true);
+  expect(screen.getByText("A pool can have at most 64 accounts.")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("account-0"));
+  expect(sixtyFifth.disabled).toBe(false);
+});
+
 test("Delete pool asks for a confirmation", async () => {
   const { calls } = openAccounts({
     "account.usage": { Accounts: [], Pools: [pool] },
