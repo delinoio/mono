@@ -850,16 +850,10 @@ func (r *Runtime) waitGuest(ctx context.Context, v *vm) error {
 	if v.guestOS == ownsandv1.GuestOs_GUEST_OS_MACOS {
 		timeout = macOSReadyTimeout
 	}
-	rctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	client := guestclient.New(v.Dial)
-	defer client.Close()
-	done := make(chan error, 1)
-	go func() {
-		_, err := client.WaitReady(rctx, 100*time.Millisecond)
-		done <- err
-	}()
-	return waitGuestResult(done, v.Exited())
+	return guestclient.WaitBoot(ctx, v.Dial, v.Exited(), timeout, guestclient.BootErrors{
+		NotReady: "vzrt: guest helper not ready",
+		Exited:   errors.New("vzrt: the VM stopped during boot"),
+	})
 }
 
 func (r *Runtime) lookup(id string) (*vm, error) {

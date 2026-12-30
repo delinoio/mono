@@ -657,7 +657,8 @@ func (r *Runtime) startSandbox(ctx context.Context, v *vm) error {
 		_, err := client.WaitReady(readyCtx, 50*time.Millisecond)
 		readyDone <- err
 	}()
-	if err := waitReadyResult(readyDone, v.completion()); err != nil {
+	boot := guestclient.BootErrors{NotReady: "processrt: guest helper not ready", Exited: errHelperExitedDuringStart}
+	if err := guestclient.BootResult(readyDone, v.completion(), boot); err != nil {
 		r.deleteAfterFailedStart(v)
 		return err
 	}
@@ -666,27 +667,6 @@ func (r *Runtime) startSandbox(ctx context.Context, v *vm) error {
 }
 
 var errHelperExitedDuringStart = errors.New("processrt: guest helper exited during start")
-
-func waitReadyResult(ready <-chan error, exited <-chan struct{}) error {
-	select {
-	case err := <-ready:
-		if err != nil {
-			return fmt.Errorf("processrt: guest helper not ready: %w", err)
-		}
-		return checkHelperExit(exited)
-	case <-exited:
-		return errHelperExitedDuringStart
-	}
-}
-
-func checkHelperExit(exited <-chan struct{}) error {
-	select {
-	case <-exited:
-		return errHelperExitedDuringStart
-	default:
-		return nil
-	}
-}
 
 // abandonStart settles the sandbox of a start that failed, and returns the
 // error of the file removal that the proof allows. The start error itself
