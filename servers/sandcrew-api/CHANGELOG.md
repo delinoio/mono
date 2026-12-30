@@ -1,5 +1,18 @@
 # @servers/sandcrew-api
 
+## 0.2.0
+
+### Minor Changes
+
+- 6567d43: Require Delino Accounts for hosted organization access, delegated work and applicable billing checks. Configure the Accounts endpoint and machine credentials before upgrading. Manage teams and grants in Console and remove manual SandRun to OwnSand link setup. Self-hosted Gateway remains independent.
+- 8d66ab4: Start a new session for any bridge older than protocol 1.3. Every permission mode now requires authenticated approval inputs. Use the unsigned exit status for agent exits and specify the type of each agent configuration option.
+- cc3e1b9: SandCrew excludes organization Codex sign-in files from credential lists and bridge starts. Save a personal sign-in file or set a shared API key before starting a new session.
+
+### Patch Changes
+
+- afed486: Let session owners pause an idle session immediately. Allow workflow delegates to pause and delete their own sessions and select the owner's session secrets for sessions that allow them.
+- f1bf2ce: Accept an optional UUID v7 when creating a SandRun dev session. Retries with the same owner, organization, profile and label return the existing session. SandCrew and SandFlow send stable IDs. The CLI and MCP tool accept caller-supplied IDs.
+
 ## 0.1.8
 
 ### Patch Changes

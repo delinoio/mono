@@ -1,5 +1,13 @@
 # ownsand-sdk
 
+## 0.2.0
+
+### Minor Changes
+
+- 5ec6f70: OwnSand no longer accepts `UpdateDeviceLimits`. Use `ReplaceDeviceLimits` with explicit capacities, including zeros. In Go, use `DeviceService.ReplaceLimits`. In TypeScript, use `client.devices.replaceDeviceLimits`.
+
+  Read `effective_vcpu_limit_count` and `allocation.vcpu_total_count` in device responses and CLI output. The server no longer fills the 32-bit fields. The console uses revisions to order limits and agent policy changes.
+
 ## 0.1.8
 
 ### Patch Changes

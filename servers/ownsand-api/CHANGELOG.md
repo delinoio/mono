@@ -1,5 +1,21 @@
 # @servers/ownsand-api
 
+## 0.8.0
+
+### Minor Changes
+
+- fc6d7f9: Use only the canonical UUID digest for sandbox creation and lookup. Require agents to accept create commands without a maximum lifetime.
+- 3a80fcf: Require state report pages on the agent channel. The agent waits for the channel limits and sends a final page even for a small inventory. The control plane rejects unpaged reports.
+- eeae19e: Require an explicit export owner, attempt ID and part size limit. Use only the successful attempt's objects for remote snapshot restores.
+- 6567d43: Require Delino Accounts for hosted organization access, delegated work and applicable billing checks. Configure the Accounts endpoint and machine credentials before upgrading. Manage teams and grants in Console and remove manual SandRun to OwnSand link setup. Self-hosted Gateway remains independent.
+- 5ec6f70: OwnSand no longer accepts `UpdateDeviceLimits`. Use `ReplaceDeviceLimits` with explicit capacities, including zeros. In Go, use `DeviceService.ReplaceLimits`. In TypeScript, use `client.devices.replaceDeviceLimits`.
+
+  Read `effective_vcpu_limit_count` and `allocation.vcpu_total_count` in device responses and CLI output. The server no longer fills the 32-bit fields. The console uses revisions to order limits and agent policy changes.
+
+### Patch Changes
+
+- 93bbbf2: Always record an owner unlink before contacting Accounts so a worker can finish it after a lost reply or restart. Remove the rollout setting `BILLING_WRITE_OWNER_UNLINKS`.
+
 ## 0.7.0
 
 ### Minor Changes

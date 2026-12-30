@@ -1,5 +1,27 @@
 # @apps/delidev
 
+## 0.5.0
+
+### Minor Changes
+
+- 45076a0: Remove retired agent integrations and workload filters from Compute. Show the OwnSand connection that Accounts manages without offering manual changes.
+  Use the current OwnSand device limits API and show exact vCPU totals. Use the generic SandCrew profile message for unsupported eligibility reasons.
+- 6c812a3: Use Paddle for direct top-ups and remove Stripe links and bank confirmation prompts. Retry unresolved charges with the original idempotency key in replay-only mode. If Accounts cannot replay a charge, check your invoices before starting a separate top-up.
+- 19b7fe3: Use the Accounts organization switcher across DeliDev. Use `#/compute` for SandRun and omit organization IDs from workspace links. Open runner profiles in Compute when a session has no eligible profile.
+
+### Patch Changes
+
+- 406ed26: Update the Rust crates `zbus` (5.19.1 to 5.19.2, and 6.9.0 to 6.10.0) and `zvariant` (5.15.1 to 5.15.2) in DeliDev and Lino for Linux (RUSTSEC-2026-0740, RUSTSEC-2026-0741).
+- Updated dependencies [fbc6d36]
+- Updated dependencies [afed486]
+- Updated dependencies [ef82335]
+- Updated dependencies [21ebf72]
+- Updated dependencies [f1bf2ce]
+  - delino-ui@0.0.9
+  - @delino/sandcrew-protos@0.0.7
+  - @delino/sandflow-protos@0.0.2
+  - @delino/sandrun-protos@0.3.0
+
 ## 0.4.1
 
 ### Patch Changes

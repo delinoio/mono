@@ -1,5 +1,15 @@
 # @apps/gateway-cloud
 
+## 0.3.10
+
+### Patch Changes
+
+- Updated dependencies [c91dd5f]
+- Updated dependencies [53d055a]
+- Updated dependencies [504c205]
+  - @apps/gateway@0.5.0
+  - delino-i18n@0.1.10
+
 ## 0.3.9
 
 ### Patch Changes

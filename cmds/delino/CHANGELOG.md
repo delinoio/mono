@@ -1,5 +1,22 @@
 # delino-cli
 
+## 0.2.0
+
+### Minor Changes
+
+- 5ec6f70: OwnSand no longer accepts `UpdateDeviceLimits`. Use `ReplaceDeviceLimits` with explicit capacities, including zeros. In Go, use `DeviceService.ReplaceLimits`. In TypeScript, use `client.devices.replaceDeviceLimits`.
+
+  Read `effective_vcpu_limit_count` and `allocation.vcpu_total_count` in device responses and CLI output. The server no longer fills the 32-bit fields. The console uses revisions to order limits and agent policy changes.
+
+- 5a3a624: SandRun sync treats a manifest without validated paths as empty. It uploads the selected files again and never uses that manifest to delete guest files.
+
+### Patch Changes
+
+- 8e550aa: Reject empty network and placement flags for `delino ownsand sandbox create` and an empty timeout flag for `delino ownsand sandbox exec`.
+- 21ebf72: Use `base_image` or `ownsand_template_id` in runner profile update masks. SandRun rejects the oneof name `source`.
+- f1bf2ce: Accept an optional UUID v7 when creating a SandRun dev session. Retries with the same owner, organization, profile and label return the existing session. SandCrew and SandFlow send stable IDs. The CLI and MCP tool accept caller-supplied IDs.
+- 14007c8: Reject malformed SandRun guest sync results without allocating a slice for every separator.
+
 ## 0.1.8
 
 ### Patch Changes

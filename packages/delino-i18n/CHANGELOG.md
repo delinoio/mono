@@ -1,5 +1,11 @@
 # delino-i18n
 
+## 0.1.10
+
+### Patch Changes
+
+- 53d055a: Pass the full Korean form-of-address rule to translation prompts.
+
 ## 0.1.9
 
 ### Patch Changes

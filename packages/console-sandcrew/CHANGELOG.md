@@ -1,5 +1,20 @@
 # @apps/sandcrew
 
+## 0.1.13
+
+### Patch Changes
+
+- 904a034: Move Console organization pages to `/orgs/{slug}/`. Update bookmarks and shared links to include `/orgs`. Top-level slug links no longer open an organization.
+- 8d66ab4: Start a new session for any bridge older than protocol 1.3. Every permission mode now requires authenticated approval inputs. Use the unsigned exit status for agent exits and specify the type of each agent configuration option.
+- eda127f: Require a tab to claim a SandCrew notification before it opens a chat. Ignore stored push languages without a generation.
+- cc3e1b9: SandCrew excludes organization Codex sign-in files from credential lists and bridge starts. Save a personal sign-in file or set a shared API key before starting a new session.
+- Updated dependencies [53d055a]
+- Updated dependencies [fbc6d36]
+- Updated dependencies [afed486]
+  - delino-i18n@0.1.10
+  - delino-ui@0.0.9
+  - @delino/sandcrew-protos@0.0.7
+
 ## 0.1.12
 
 ### Patch Changes

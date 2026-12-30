@@ -1,5 +1,20 @@
 # @apps/sandrun
 
+## 0.4.6
+
+### Patch Changes
+
+- 904a034: Move Console organization pages to `/orgs/{slug}/`. Update bookmarks and shared links to include `/orgs`. Top-level slug links no longer open an organization.
+- 21ebf72: Use `base_image` or `ownsand_template_id` in runner profile update masks. SandRun rejects the oneof name `source`.
+- Updated dependencies [53d055a]
+- Updated dependencies [fbc6d36]
+- Updated dependencies [21ebf72]
+- Updated dependencies [f1bf2ce]
+  - delino-i18n@0.1.10
+  - delino-ui@0.0.9
+  - @delino/sandrun-protos@0.3.0
+  - sandrun-sdk@0.2.3
+
 ## 0.4.5
 
 ### Patch Changes

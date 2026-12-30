@@ -1,5 +1,22 @@
 # @apps/accounts
 
+## 0.2.14
+
+### Patch Changes
+
+- 09b6460: Use the saved subscription payment method for manual top-ups. Remove the extra confirmation link.
+- f22328b: Usage summaries now require a recognized meter for the specified service. Restart pagination with an empty page token if a saved token contains an invalid meter. A page with a malformed stored key fails until the data is corrected. The usage table identifies each row by service, organization and meter.
+- 7bedfb0: Clarify which account details could not load and where to manage them.
+- a0bfa94: Include the current billing account name in the switcher's accessible name.
+- d77069a: Continue signing out other devices after an individual failure unless verification is required, and refresh the session list after the operation.
+- 6f0e91b: Reload signed-in Accounts tabs when another tab signs in as a different user so each tab loads the current user's account data.
+  Keep pending token refreshes from replacing a newer sign-in or restoring a signed-out session.
+- 0d3103f: Reject profile photo files that cannot be decoded as images, keeping the current photo preview and saved value.
+- Updated dependencies [53d055a]
+- Updated dependencies [fbc6d36]
+  - delino-i18n@0.1.10
+  - delino-ui@0.0.9
+
 ## 0.2.13
 
 ### Patch Changes

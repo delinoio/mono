@@ -1,5 +1,14 @@
 # @servers/gateway-api
 
+## 0.9.0
+
+### Minor Changes
+
+- 46f9dd8: Use a verified directory membership for managed Gateway calls. Embedding servers must use `ExecuteMember` and `InferMember` and create a team explicitly. The self-hosted server still manages identities locally.
+- 504c205: Check routing, account and monitoring data before starting Gateway. Correct incomplete records before upgrading. Restore only archives with ledger data and usage records by ID. Reconcile outstanding requests before upgrading.
+- 6567d43: Require Delino Accounts for hosted organization access, delegated work and applicable billing checks. Configure the Accounts endpoint and machine credentials before upgrading. Manage teams and grants in Console and remove manual SandRun to OwnSand link setup. Self-hosted Gateway remains independent.
+- 504c205: Read credential cooldowns from `Block.Until` in `credential.list`. The shared console now uses the current quota, revision, import, usage and retirement fields.
+
 ## 0.8.0
 
 ### Minor Changes
