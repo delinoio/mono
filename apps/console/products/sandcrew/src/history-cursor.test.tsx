@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create } from "@bufbuild/protobuf";
+import { AgentActivity } from "@delino/sandcrew-protos/v1/bridge_pb";
 import { type Transport } from "@connectrpc/connect";
 import { PermissionMode } from "@delino/sandcrew-protos/v1/common_pb";
 import {
@@ -74,7 +75,7 @@ interface Page {
 }
 
 /** Answers ListSessionEvents with the given pages in turn. */
-function paged(pages: Page[]) {
+function paged(pages: Array<Page | Error>) {
   const base = createMockTransport({ agentStepMs: 5 });
   const requested: bigint[] = [];
   const transport: Transport = {
@@ -92,6 +93,7 @@ function paged(pages: Page[]) {
       requested.push((input as { afterSequence: bigint }).afterSequence);
       const page = pages.shift();
       if (!page) throw new Error("unexpected history page read");
+      if (page instanceof Error) throw page;
       return {
         ...response,
         message: create(ListSessionEventsResponseSchema, page),
@@ -206,4 +208,43 @@ describe("a history cursor that stops advancing", () => {
       );
     },
   );
+
+  test("keeps turn controls unavailable until a failed continuation recovers", async () => {
+    const working = create(TranscriptEventSchema, {
+      sequence: 1n,
+      event: {
+        case: "sessionState",
+        value: { state: AgentActivity.WORKING },
+      },
+    });
+    const { transport, requested } = paged([
+      { events: [working], nextSequence: 2n },
+      new Error("history continuation failed"),
+      { events: [message(2n, "Recovered history.")], nextSequence: 0n },
+    ]);
+    renderChat(transport);
+
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(requested).toEqual([0n, 2n]);
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Send" }).matches(":disabled"),
+    ).toBe(true);
+    expect(
+      screen.getByRole("textbox", { name: "Message" }).matches(":disabled"),
+    ).toBe(true);
+
+    await click(retry);
+
+    await waitFor(() => {
+      expect(requested).toEqual([0n, 2n, 1n]);
+      expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Send" }).matches(":disabled"),
+      ).toBe(false);
+      expect(
+        screen.getByRole("textbox", { name: "Message" }).matches(":disabled"),
+      ).toBe(false);
+    });
+  });
 });

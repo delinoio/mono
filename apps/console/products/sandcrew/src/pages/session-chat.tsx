@@ -426,6 +426,7 @@ function OwnerChat({ session }: { session: Session }) {
           ref={composerRef}
           session={session}
           transcript={transcript}
+          historyLoaded={transcriptState.loaded}
           snapshotSession={transcriptState.snapshotSession}
           draftRef={composerDraft}
           onDraftSent={setSentDraft}
@@ -699,6 +700,7 @@ function Composer({
   ref,
   session,
   transcript,
+  historyLoaded,
   snapshotSession,
   draftRef,
   onDraftSent,
@@ -708,6 +710,7 @@ function Composer({
   ref: RefObject<HTMLFormElement | null>;
   session: Session;
   transcript: Transcript;
+  historyLoaded: boolean;
   snapshotSession: () => SessionSnapshot;
   /** Receives the text of the field, for the ended panel to start from. */
   draftRef: RefObject<string>;
@@ -743,13 +746,14 @@ function Composer({
   // session is WAITING_FOR_INPUT, and Stop cancels the suspended turn.
   // Paused and ended sessions have no agent to cancel.
   const running =
+    historyLoaded &&
     isTurnRunning(transcript) &&
     (session.state === SessionState.RUNNING ||
       session.state === SessionState.WAITING_FOR_INPUT);
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (send.isPending) return;
+    if (!historyLoaded || send.isPending) return;
     const message = text.trim();
     if (message === "") {
       setError("chat.composer.error");
@@ -811,6 +815,7 @@ function Composer({
         onKeyDown={onKeyDown}
         error={error === undefined ? undefined : t(error)}
         autoFocus={shouldAutoFocus()}
+        disabled={!historyLoaded}
         autoResize
         rows={2}
       />
@@ -843,7 +848,7 @@ function Composer({
             {t("chat.composer.stop")}
           </Run.CancelButton>
         ) : null}
-        <Button type="submit" disabled={send.isPending}>
+        <Button type="submit" disabled={!historyLoaded || send.isPending}>
           {session.state === SessionState.PAUSED
             ? t("chat.composer.sendAndResume")
             : t("chat.composer.send")}
