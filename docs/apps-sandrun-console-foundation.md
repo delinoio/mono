@@ -229,7 +229,7 @@ Before automatic sign-in, run the [in-app browser script](packages-delino-ui-fou
 
 The [shared sign-out flag](packages-delino-auth-foundation.md#storage) in `sessionStorage` prevents an immediate sign-in on return from Logto.
 
-Apart from the sign-out flag, the console stores nothing except the Logto SDK session state in the browser (in a mock build, the fake session of the mock API) and the selected language under the `localStorage` key `delino.language`. It never stores credentials in browser storage. After removing the GitHub `state` and `code` from the address bar, the console keeps them only in memory for the current callback visit.
+Apart from the sign-out flag, the console stores nothing except the Logto SDK session state in the browser (in a mock build, the fake session of the mock API) and the selected language under the `localStorage` key `delino.language.selection`. It never stores credentials in browser storage. After removing the GitHub `state` and `code` from the address bar, the console keeps them only in memory for the current callback visit.
 
 ## Security
 

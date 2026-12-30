@@ -41,7 +41,11 @@ test("keeps the latest language choice during a catalog load", async ({
   const menu = screen.getByRole("combobox", "Language");
   const html = browser.locator("html");
   const storedLanguage = () =>
-    browser.evaluate(() => localStorage.getItem("delino.language"));
+    browser.evaluate(
+      () =>
+        JSON.parse(localStorage.getItem("delino.language.selection") ?? "null")
+          ?.lang ?? null,
+    );
 
   try {
     await menu.click();

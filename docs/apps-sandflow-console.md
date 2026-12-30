@@ -27,7 +27,7 @@ Console runs the [in-app browser script](packages-delino-ui-foundation.md#in-app
 
 When [Console](apps-console-foundation.md) loads `@console/sandflow/embed`, it supplies a dedicated transport, query cache, language and organization. The editor requires that organization for profile lookup, new workflows and links to SandRun and SandCrew. Only Console selects the organization.
 
-React Query keeps per-session data in memory. The console keeps drafts in component state and saves the language under `delino.language`. The server owns workflow revisions and durable execution. Closing a tab does not stop a run.
+React Query keeps per-session data in memory. The console keeps drafts in component state and saves the language under `delino.language.selection`. The server owns workflow revisions and durable execution. Closing a tab does not stop a run.
 
 ## Security
 

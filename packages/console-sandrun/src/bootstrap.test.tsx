@@ -23,6 +23,7 @@ import {
 } from "./mock/mock-api.ts";
 
 const STORAGE_KEY = "delino.language";
+const RECORD_KEY = `${STORAGE_KEY}.selection`;
 const SESSION_KEY = "sandrun.mock-session";
 
 const config = {
@@ -242,7 +243,10 @@ describe("bootstrap fixture teardown", () => {
 
 describe("bootstrap entry address", () => {
   test("cleans the invitation fragment while the catalog is pending and keeps the secret", async () => {
-    window.localStorage.setItem(STORAGE_KEY, "ko");
+    window.localStorage.setItem(
+      RECORD_KEY,
+      JSON.stringify({ lang: "ko", generation: 1 }),
+    );
     const catalog = heldCatalog();
     const { root, started } = startConsole(
       `${invitationPath}#secret=${MOCK_INVITATION_SECRET}`,
@@ -276,7 +280,10 @@ describe("bootstrap entry address", () => {
   });
 
   test("cleans the GitHub setup query while the catalog is pending and keeps the callback", async () => {
-    window.localStorage.setItem(STORAGE_KEY, "ko");
+    window.localStorage.setItem(
+      RECORD_KEY,
+      JSON.stringify({ lang: "ko", generation: 1 }),
+    );
     const catalog = heldCatalog();
     const transport = createMockTransport();
     const linkRequests = spyOnLinkRequests(transport);
@@ -331,7 +338,10 @@ describe("bootstrap entry address", () => {
   ])(
     "starts the $name route in the source language after the catalog request fails",
     async ({ url, clean, secret }) => {
-      window.localStorage.setItem(STORAGE_KEY, "ko");
+      window.localStorage.setItem(
+        RECORD_KEY,
+        JSON.stringify({ lang: "ko", generation: 1 }),
+      );
       const catalog = heldCatalog();
       rstest.spyOn(console, "error").mockImplementation(() => {});
       const transport = createMockTransport();
@@ -474,7 +484,10 @@ describe("bootstrap entry address", () => {
         unary.mock.calls
           .filter(([method]) => method.localName === "acceptInvitation")
           .map(([, , , , input]) => input);
-      window.localStorage.setItem(STORAGE_KEY, "ko");
+      window.localStorage.setItem(
+        RECORD_KEY,
+        JSON.stringify({ lang: "ko", generation: 1 }),
+      );
       const catalog = heldCatalog();
       const { started } = startConsole(
         url,

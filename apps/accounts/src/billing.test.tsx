@@ -827,7 +827,10 @@ describe("list semantics", () => {
   ])(
     "linked organizations preview on Overview ($language)",
     async ({ language, name }) => {
-      window.localStorage.setItem("delino.language", language);
+      window.localStorage.setItem(
+        "delino.language.selection",
+        JSON.stringify({ lang: language, generation: 1 }),
+      );
       await renderAppWithI18n(ACCOUNT_PATH);
       expectExplicitList(await screen.findByRole("list", { name }));
     },

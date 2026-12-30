@@ -6,6 +6,11 @@ const storeName = "preferences";
 const languageKey = "language";
 const generationKey = "languageGeneration";
 
+// Generation zero identifies the browser language on startup.
+function isGeneration(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 // Without `select`, the access reads the stored language.
 function accessLanguage(
   select?: () => LanguageSelection,
@@ -54,7 +59,7 @@ function accessLanguage(
             const language = store.get(languageKey);
             transaction.oncomplete = () =>
               finish(
-                Number.isFinite(generation.result) &&
+                isGeneration(generation.result) &&
                   typeof language.result === "string"
                   ? language.result
                   : undefined,
@@ -70,12 +75,7 @@ function accessLanguage(
             generation.onsuccess = () => {
               const stored: unknown = generation.result;
               const selection = select();
-              if (
-                typeof stored === "number" &&
-                Number.isFinite(stored) &&
-                selection.generation < stored
-              )
-                return;
+              if (isGeneration(stored) && selection.generation < stored) return;
               store.put(selection.lang, languageKey);
               store.put(selection.generation, generationKey);
             };

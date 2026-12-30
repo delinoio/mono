@@ -165,7 +165,7 @@ describe("LogtoBridge cross-tab session", () => {
     {
       name: "an unrelated key changes",
       userId: "user-b",
-      keys: ["delino.language"],
+      keys: ["delino.language.selection"],
       reloads: 0,
     },
   ])("handles storage events when $name", async ({ userId, keys, reloads }) => {

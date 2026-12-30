@@ -19,6 +19,7 @@ import { labels } from "./format.ts";
 import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
 
 const STORAGE_KEY = "delino.language";
+const RECORD_KEY = `${STORAGE_KEY}.selection`;
 
 // A small fake catalog pair, so the test does not depend on generated
 // translations.
@@ -89,10 +90,16 @@ describe("push language persistence", () => {
       },
     });
     // This tab starts with Korean and a slow catalog.
-    localStorage.setItem(STORAGE_KEY, "ko");
+    localStorage.setItem(
+      RECORD_KEY,
+      JSON.stringify({ lang: "ko", generation: 1 }),
+    );
     const starting = loadInitialLanguage(["en-US"]);
     // Another tab then selects French and stores it.
-    localStorage.setItem(STORAGE_KEY, "fr");
+    localStorage.setItem(
+      RECORD_KEY,
+      JSON.stringify({ lang: "fr", generation: 2 }),
+    );
     release?.();
     expect((await starting).lang).toBe("ko");
     expect(persisted).toEqual(["fr"]);
@@ -149,7 +156,7 @@ describe("language menu", () => {
     const menu = screen.getByRole("combobox", { name: "언어" });
     expect(menu.textContent).toContain("한국어");
     expect(loads).toEqual(["ko"]);
-    expect(localStorage.getItem(STORAGE_KEY)).toBe("ko");
+    expect(JSON.parse(localStorage.getItem(RECORD_KEY)!).lang).toBe("ko");
     expect(document.documentElement.lang).toBe("ko");
   });
 
@@ -178,7 +185,7 @@ describe("language menu", () => {
       console.error = consoleError;
     }
     expect(screen.getByText("Welcome")).toBeTruthy();
-    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(localStorage.getItem(RECORD_KEY)).toBeNull();
   });
 
   test("appears on the signed-out page", () => {
@@ -226,18 +233,21 @@ async function renderSignedOutConsole() {
 
 describe("toast landmark", () => {
   beforeEach(() => {
-    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(RECORD_KEY);
   });
 
   afterEach(() => {
     cleanup();
     toast.dismiss();
-    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(RECORD_KEY);
     document.documentElement.lang = "en";
   });
 
   test("uses the stored language on the first toast", async () => {
-    localStorage.setItem(STORAGE_KEY, "ko");
+    localStorage.setItem(
+      RECORD_KEY,
+      JSON.stringify({ lang: "ko", generation: 1 }),
+    );
     toast("Fixture notice", { duration: Infinity });
     await renderSignedOutConsole();
 

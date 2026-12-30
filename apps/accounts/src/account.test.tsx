@@ -919,7 +919,10 @@ describe("account management pages", () => {
       expect(document.documentElement.dataset.theme).toBe("dark");
       expect(window.localStorage.getItem("delino.appearance")).toBe("dark");
       expect(document.documentElement.lang).toBe("ko");
-      expect(window.localStorage.getItem("delino.language")).toBe("ko");
+      expect(
+        JSON.parse(window.localStorage.getItem("delino.language.selection")!)
+          .lang,
+      ).toBe("ko");
     });
     expect(api.calls.some((call) => call.method === "UpdatePreferences")).toBe(
       false,

@@ -34,6 +34,7 @@ import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
 import { renderConsole } from "./test-support.tsx";
 
 const STORAGE_KEY = "delino.language";
+const RECORD_KEY = `${STORAGE_KEY}.selection`;
 
 const source = {
   "common.language": "Language",
@@ -122,14 +123,17 @@ describe("language menu", () => {
     await waitFor(() => expect(screen.getByText("안녕하세요")).toBeTruthy());
     expect(screen.queryByText("Hello")).toBeNull();
     expect(screen.getByRole("combobox", { name: "언어" })).toBeTruthy();
-    expect(localStorage.getItem(STORAGE_KEY)).toBe("ko");
+    expect(JSON.parse(localStorage.getItem(RECORD_KEY)!).lang).toBe("ko");
     expect(document.documentElement.lang).toBe("ko");
   });
 
   test("shows retry guidance once and keeps the current language when its replacement fails", async () => {
     const logged = rs.spyOn(console, "error").mockImplementation(() => {});
     const showError = rs.spyOn(toast, "error").mockImplementation(() => "");
-    localStorage.setItem(STORAGE_KEY, "en");
+    localStorage.setItem(
+      RECORD_KEY,
+      JSON.stringify({ lang: "en", generation: 1 }),
+    );
     await renderMenu();
 
     await choose("Language", "Français");
@@ -145,7 +149,7 @@ describe("language menu", () => {
     );
     expect(screen.getByText("Hello")).toBeTruthy();
     expect(document.documentElement.lang).toBe("en");
-    expect(localStorage.getItem(STORAGE_KEY)).toBe("en");
+    expect(JSON.parse(localStorage.getItem(RECORD_KEY)!).lang).toBe("en");
   });
 
   test("keeps Korean without a toast when the earlier French catalog fails", async () => {
@@ -170,7 +174,7 @@ describe("language menu", () => {
     expect(showError).not.toHaveBeenCalled();
     expect(screen.getByText("안녕하세요")).toBeTruthy();
     expect(document.documentElement.lang).toBe("ko");
-    expect(localStorage.getItem(STORAGE_KEY)).toBe("ko");
+    expect(JSON.parse(localStorage.getItem(RECORD_KEY)!).lang).toBe("ko");
   });
 
   test("lists every registered language by its native label", async () => {
@@ -257,18 +261,21 @@ async function renderSignedOutConsole() {
 
 describe("toast landmark", () => {
   beforeEach(() => {
-    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(RECORD_KEY);
   });
 
   afterEach(() => {
     cleanup();
     toast.dismiss();
-    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(RECORD_KEY);
     document.documentElement.lang = "en";
   });
 
   test("uses the stored language on the first toast", async () => {
-    localStorage.setItem(STORAGE_KEY, "ko");
+    localStorage.setItem(
+      RECORD_KEY,
+      JSON.stringify({ lang: "ko", generation: 1 }),
+    );
     toast("Fixture notice", { duration: Infinity });
     await renderSignedOutConsole();
 

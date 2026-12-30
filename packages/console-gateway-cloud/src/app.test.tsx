@@ -546,7 +546,9 @@ test("one language menu translates this app and the embedded console", async () 
   expect(
     screen.getByRole("button", { name: consoleKorean["page.virtualKeys"] }),
   ).toBeTruthy();
-  expect(window.localStorage.getItem("delino.language")).toBe("ko");
+  expect(
+    JSON.parse(window.localStorage.getItem("delino.language.selection")!).lang,
+  ).toBe("ko");
 });
 
 test("a failed form explains itself in the language that is selected later", async () => {

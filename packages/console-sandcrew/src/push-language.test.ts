@@ -210,7 +210,9 @@ describe("push language preference", () => {
     });
     expect(idb.data.get("language")).toBe("fr");
     expect(idb.data.get("languageGeneration")).toBe(1000);
-    expect(localStorage.getItem("delino.language")).toBe("fr");
+    expect(
+      JSON.parse(localStorage.getItem("delino.language.selection")!),
+    ).toEqual({ lang: "fr", generation: 1000 });
     localStorage.clear();
   });
 
@@ -261,8 +263,10 @@ describe("push language preference", () => {
   it("reads a language only with a valid generation", async () => {
     idb.data.set("language", "ko");
     expect(await readPushLanguage()).toBeUndefined();
-    idb.data.set("languageGeneration", NaN);
-    expect(await readPushLanguage()).toBeUndefined();
+    for (const invalid of [NaN, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      idb.data.set("languageGeneration", invalid);
+      expect(await readPushLanguage()).toBeUndefined();
+    }
     await persistPushLanguage("fr", 0);
     expect(await readPushLanguage()).toBe("fr");
     idb.data.delete("language");

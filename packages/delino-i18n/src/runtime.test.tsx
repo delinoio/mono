@@ -316,6 +316,16 @@ describe("createI18n", () => {
     localStorage.clear();
   });
 
+  const RECORD_KEY = "test.language.selection";
+
+  function saveSelection(lang: string, generation = 1) {
+    localStorage.setItem(RECORD_KEY, JSON.stringify({ lang, generation }));
+  }
+
+  function readSelection() {
+    return JSON.parse(localStorage.getItem(RECORD_KEY) ?? "null");
+  }
+
   function setup() {
     const loads: string[] = [];
     const i18n = createI18n({
@@ -334,11 +344,11 @@ describe("createI18n", () => {
   it("loads the stored language before the browser languages", async () => {
     const { i18n, loads } = setup();
     expect((await i18n.loadInitialLanguage(["ko"])).lang).toBe("ko");
-    localStorage.setItem("test.language", "ko");
+    saveSelection("ko");
     const initial = await i18n.loadInitialLanguage(["fr"]);
     expect(initial.lang).toBe("ko");
     expect(document.documentElement.lang).toBe("ko");
-    localStorage.setItem("test.language", "xx");
+    saveSelection("xx");
     // `fr` fails to load and falls back to the source language.
     expect(await i18n.loadInitialLanguage(["fr"])).toEqual({
       lang: "en",
@@ -395,7 +405,7 @@ describe("createI18n", () => {
     });
     const starting = i18n.loadInitialLanguage(["ko"]);
     // Another tab selects French and stores it while this start is slow.
-    localStorage.setItem("test.language", "fr");
+    saveSelection("fr");
     release?.();
     const initial = await starting;
     expect(initial.lang).toBe("ko");
@@ -403,7 +413,7 @@ describe("createI18n", () => {
 
     // An unchanged stored selection still persists the effective language.
     persisted.length = 0;
-    localStorage.setItem("test.language", "ko");
+    saveSelection("ko");
     const unchanged = i18n.loadInitialLanguage(["fr"]);
     release?.();
     await unchanged;
@@ -476,7 +486,7 @@ describe("createI18n", () => {
     expect(container.textContent).toBe(
       "안녕하세요 Ada 항목 2개 먼저 약관을 읽으세요.",
     );
-    expect(localStorage.getItem("test.language")).toBe("ko");
+    expect(readSelection().lang).toBe("ko");
     expect(document.documentElement.lang).toBe("ko");
 
     await act(async () => {
@@ -639,7 +649,7 @@ describe("createI18n", () => {
       englishB = tabB.api.current!.setLanguage("en");
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(localStorage.getItem("test.language")).toBe("en");
+    expect(readSelection().lang).toBe("en");
     expect(held.map((write) => write.lang)).toEqual(["ko", "en"]);
     await act(async () => {
       held[1]!.release();
@@ -659,7 +669,7 @@ describe("createI18n", () => {
       await frenchA;
     });
     expect(worker).toEqual(["en", "ko", "en"]);
-    expect(worker.at(-1)).toBe(localStorage.getItem("test.language"));
+    expect(worker.at(-1)).toBe(readSelection().lang);
     // Tab A keeps showing its own latest selection.
     expect(tabA.api.current!.lang).toBe("fr");
     await tabA.unmount();
@@ -807,7 +817,7 @@ describe("createI18n", () => {
     expect(api().lang).toBe("fr");
     expect(api().pendingLanguage).toBeNull();
     expect(document.documentElement.lang).toBe("fr");
-    expect(localStorage.getItem("test.language")).toBe("fr");
+    expect(readSelection().lang).toBe("fr");
     await act(async () => root.unmount());
   });
 
@@ -839,7 +849,7 @@ describe("createI18n", () => {
     expect(started).toEqual(["ko", "pt-BR"]);
     expect(worker).toEqual(["ko", "pt-BR"]);
     expect(api().lang).toBe("pt-BR");
-    expect(localStorage.getItem("test.language")).toBe("pt-BR");
+    expect(readSelection().lang).toBe("pt-BR");
     await act(async () => root.unmount());
   });
 
@@ -884,7 +894,7 @@ describe("createI18n", () => {
       rejectLoad!(new Error("late failure"));
       await expect(pending).resolves.toBeUndefined();
     });
-    expect(localStorage.getItem("test.language")).toBeNull();
+    expect(localStorage.getItem(RECORD_KEY)).toBeNull();
     expect(document.documentElement.lang).toBe(before);
     expect(persisted).toEqual([]);
   });
@@ -961,7 +971,7 @@ describe("createI18n", () => {
     expect(apiB!.lang).toBe("fr");
     expect(apiB!.pendingLanguage).toBeNull();
     expect(document.documentElement.lang).toBe("fr");
-    expect(localStorage.getItem("test.language")).toBe("fr");
+    expect(readSelection().lang).toBe("fr");
     expect(persisted).toEqual(["fr"]);
     await act(async () => rootB.unmount());
   });
@@ -993,7 +1003,7 @@ describe("createI18n", () => {
           observed.oldDomGone =
             container!.querySelector('[data-provider="a"]') === null;
           document.documentElement.lang = "fr";
-          localStorage.setItem("test.language", "fr");
+          saveSelection("fr");
           if (releaseFrom === "layout") {
             observed.released = true;
             release();
@@ -1048,7 +1058,7 @@ describe("createI18n", () => {
       expect(observed.oldDomGone).toBe(true);
       expect(container.textContent).toBe("Bonjour Ada");
       expect(document.documentElement.lang).toBe("fr");
-      expect(localStorage.getItem("test.language")).toBe("fr");
+      expect(readSelection().lang).toBe("fr");
       expect(persisted).toEqual([]);
       await act(async () => root.unmount());
     }
@@ -1174,7 +1184,7 @@ describe("createI18n", () => {
       expect(api!.lang).toBe("ko");
       expect(api!.pendingLanguage).toBeNull();
       expect(document.documentElement.lang).toBe("ko");
-      expect(localStorage.getItem("test.language")).toBe("ko");
+      expect(readSelection().lang).toBe("ko");
       expect(persisted).toEqual(["ko"]);
       await act(async () => root.unmount());
     });
@@ -1279,7 +1289,7 @@ describe("createI18n", () => {
     });
     expect(container.textContent).toBe("안녕하세요 Ada");
     expect(document.documentElement.lang).toBe("ko");
-    expect(localStorage.getItem("test.language")).toBe("ko");
+    expect(readSelection().lang).toBe("ko");
     expect(persisted).toEqual(["ko"]);
     await act(async () => root.unmount());
   });
@@ -1322,12 +1332,7 @@ describe("createI18n", () => {
     expect(generations[0]).toBeGreaterThan(0);
     expect(generations[1]).toBeGreaterThan(generations[0]!);
     expect(generations[2]).toBeGreaterThan(generations[1]!);
-    // One record keeps the language with its generation. The plain language
-    // key mirrors it for readers that predate the record.
-    expect(localStorage.getItem("test.language")).toBe("ko");
-    expect(
-      JSON.parse(localStorage.getItem("test.language.selection")!),
-    ).toEqual({ lang: "ko", generation: generations[2] });
+    expect(readSelection()).toEqual({ lang: "ko", generation: generations[2] });
     await act(async () => root.unmount());
   });
 
@@ -1374,17 +1379,13 @@ describe("createI18n", () => {
     });
     // Another tab selects French while the Korean catalog loads.
     const newer = { lang: "fr", generation: Date.now() + 10_000 };
-    localStorage.setItem("test.language.selection", JSON.stringify(newer));
-    localStorage.setItem("test.language", "fr");
+    localStorage.setItem(RECORD_KEY, JSON.stringify(newer));
     await act(async () => {
       releaseKorean!();
       await late;
     });
 
-    expect(
-      JSON.parse(localStorage.getItem("test.language.selection")!),
-    ).toEqual(newer);
-    expect(localStorage.getItem("test.language")).toBe("fr");
+    expect(readSelection()).toEqual(newer);
     // The persistence callback gets the newer selection, not Korean.
     expect(persisted).toEqual([["fr", newer.generation]]);
     await act(async () => root.unmount());
@@ -1456,10 +1457,7 @@ describe("createI18n", () => {
       await french$;
     });
 
-    expect(
-      JSON.parse(localStorage.getItem("test.language.selection")!),
-    ).toEqual({ lang: "fr", generation: 2000 });
-    expect(localStorage.getItem("test.language")).toBe("fr");
+    expect(readSelection()).toEqual({ lang: "fr", generation: 2000 });
     expect(persisted).toEqual([
       ["a", "ko", 1000],
       ["b", "fr", 2000],
@@ -1486,9 +1484,7 @@ describe("createI18n", () => {
       releases["a:ko"]!();
       await korean$;
     });
-    expect(
-      JSON.parse(localStorage.getItem("test.language.selection")!),
-    ).toEqual({ lang: "fr", generation: 4000 });
+    expect(readSelection()).toEqual({ lang: "fr", generation: 4000 });
     expect(persisted).toEqual([
       ["b", "fr", 4000],
       ["a", "fr", 4000],
@@ -1575,7 +1571,7 @@ describe("createI18n", () => {
       held[0]!();
       await koreanA;
     });
-    expect(localStorage.getItem("test.language")).toBe("fr");
+    expect(readSelection().lang).toBe("fr");
     expect(worker.lang).toBe("fr");
 
     // Tab A selects Korean again; its write is the newest and applies.
@@ -1589,7 +1585,7 @@ describe("createI18n", () => {
       await koreanAgain;
     });
     expect(worker.lang).toBe("ko");
-    expect(localStorage.getItem("test.language")).toBe("ko");
+    expect(readSelection().lang).toBe("ko");
     await tabA.unmount();
     await tabB.unmount();
   });
@@ -1638,9 +1634,7 @@ describe("createI18n", () => {
     using _getItem = rs
       .spyOn(localStorage, "getItem")
       .mockImplementation((key) =>
-        key === "test.language.selection" && held.length < 2
-          ? null
-          : getItem(key),
+        key === RECORD_KEY && held.length < 2 ? null : getItem(key),
       );
 
     const writes: Array<Promise<void>> = [];
@@ -1651,9 +1645,7 @@ describe("createI18n", () => {
       });
     }
     expect(held).toHaveLength(2);
-    expect(
-      JSON.parse(localStorage.getItem("test.language.selection") ?? "null"),
-    ).toMatchObject({ generation: 1000 });
+    expect(readSelection()).toMatchObject({ generation: 1000 });
 
     // The store receives French, then the earlier Korean write.
     await act(async () => {
@@ -1683,20 +1675,18 @@ describe("createI18n", () => {
     await loadInitialLanguage(["ko"]);
     // Without a stored selection, the start keeps its own values.
     expect(reads[0]!()).toEqual({ lang: "ko", generation: 0 });
-    localStorage.setItem("test.language.generation", "5");
-    localStorage.setItem("test.language", "fr");
+    saveSelection("fr", 5);
     expect(reads[0]!()).toEqual({ lang: "fr", generation: 5 });
   });
 
   it.each([
-    ["record", "pt-BR", "pt-br"],
-    ["record", "PT-BR", "pt-br"],
-    ["record", "pt-br", "pt-br"],
-    ["legacy value", "pt-BR", "pt-br"],
-    ["record", "pt-PT", "en"],
+    ["pt-BR", "pt-br"],
+    ["PT-BR", "pt-br"],
+    ["pt-br", "pt-br"],
+    ["pt-PT", "en"],
   ])(
-    "restores a saved %s %s as %s after the registry casing changes",
-    async (form, saved, expected) => {
+    "restores a saved %s as %s after the registry casing changes",
+    async (saved, expected) => {
       const persisted: Array<[string, number, unknown]> = [];
       const loaded: string[] = [];
       const { loadInitialLanguage } = createI18n({
@@ -1717,15 +1707,7 @@ describe("createI18n", () => {
           persisted.push([lang, generation, latest()]);
         },
       });
-      if (form === "record")
-        localStorage.setItem(
-          "test.language.selection",
-          JSON.stringify({ lang: saved, generation: 7 }),
-        );
-      else {
-        localStorage.setItem("test.language", saved);
-        localStorage.setItem("test.language.generation", "7");
-      }
+      saveSelection(saved, 7);
 
       const initial = await loadInitialLanguage(["en-US"]);
       // An unregistered saved language falls back to the browser languages.
@@ -1757,17 +1739,15 @@ describe("createI18n", () => {
       },
     });
 
-    // A legacy value has no generation, so the start writes generation 0.
-    localStorage.setItem("test.language", "ko");
-    let starting = loadInitialLanguage(["en"]);
+    // A browser language has no explicit selection.
+    let starting = loadInitialLanguage(["ko"]);
     release?.();
     await starting;
     expect(persisted).toEqual([["ko", 0]]);
 
     // An explicit selection keeps the generation observed at the start.
     persisted.length = 0;
-    // A legacy numeric generation still loads.
-    localStorage.setItem("test.language.generation", "7");
+    saveSelection("ko", 7);
     starting = loadInitialLanguage(["en"]);
     release?.();
     await starting;
@@ -1777,8 +1757,7 @@ describe("createI18n", () => {
     // generation, not the one observed at the start.
     persisted.length = 0;
     starting = loadInitialLanguage(["en"]);
-    localStorage.setItem("test.language", "fr");
-    localStorage.setItem("test.language.generation", "9");
+    saveSelection("fr", 9);
     release?.();
     await starting;
     expect(persisted).toEqual([["fr", 9]]);
@@ -1786,8 +1765,7 @@ describe("createI18n", () => {
     // Without a registered stored language, the browser language is not an
     // explicit selection, whatever generation the storage still holds.
     persisted.length = 0;
-    localStorage.removeItem("test.language");
-    localStorage.setItem("test.language.generation", "9");
+    saveSelection("xx", 9);
     starting = loadInitialLanguage(["ko"]);
     release?.();
     await starting;
@@ -1795,7 +1773,6 @@ describe("createI18n", () => {
   });
 
   describe("selection record", () => {
-    const RECORD_KEY = "test.language.selection";
     const OLD_GENERATION = 1700000000000;
     const NEW_GENERATION = 1700000000001;
     const portuguese = { greeting: "Olá {name}" };
@@ -1857,9 +1834,7 @@ describe("createI18n", () => {
         generation: OLD_GENERATION,
       });
       localStorage.setItem(RECORD_KEY, previous);
-      localStorage.setItem("test.language", "en");
-      // A quota that the new record exceeds by a few characters. The
-      // previous record and the mirror fit.
+      // Only the previous record fits within the quota.
       const realSetItem = localStorage.setItem.bind(localStorage);
       using setItem = rs
         .spyOn(localStorage, "setItem")
@@ -1878,7 +1853,6 @@ describe("createI18n", () => {
       expect(worker).toEqual({ lang: "pt-BR", generation: NEW_GENERATION });
       // The failed write leaves the previous pair as it was.
       expect(localStorage.getItem(RECORD_KEY)).toBe(previous);
-      expect(localStorage.getItem("test.language")).toBe("en");
 
       // A fresh start from the previous pair cannot revert the push
       // preference, because its generation is older.
@@ -1896,17 +1870,17 @@ describe("createI18n", () => {
         RECORD_KEY,
         JSON.stringify({ lang: "en", generation: OLD_GENERATION }),
       );
-      localStorage.setItem("test.language", "en");
       using now = rs.spyOn(Date, "now").mockReturnValue(NEW_GENERATION);
       const { api, root } = await mount(i18n);
+      using setItem = rs.spyOn(localStorage, "setItem").mockClear();
       await act(() => api().setLanguage("pt-BR"));
       expect(now).toHaveBeenCalled();
       expect(worker).toEqual({ lang: "pt-BR", generation: NEW_GENERATION });
-      expect(JSON.parse(localStorage.getItem(RECORD_KEY)!)).toEqual({
+      expect(readSelection()).toEqual({
         lang: "pt-BR",
         generation: NEW_GENERATION,
       });
-      expect(localStorage.getItem("test.language")).toBe("pt-BR");
+      expect(setItem).toHaveBeenCalledTimes(1);
 
       const persisted: Array<[string, number]> = [];
       const fresh = create(async (lang, generation) => {
@@ -1917,46 +1891,32 @@ describe("createI18n", () => {
       await act(async () => root.unmount());
     });
 
-    it("loads a plain language and a numeric generation of an earlier version", async () => {
+    it("reads only the selection record and falls back to the browser when it is absent or invalid", async () => {
       const persisted: Array<[string, number]> = [];
       const i18n = create(async (lang, generation) => {
         persisted.push([lang, generation]);
       });
-      localStorage.setItem("test.language", "ko");
-      expect((await i18n.loadInitialLanguage(["fr"])).lang).toBe("ko");
-      localStorage.setItem("test.language.generation", "42");
-      expect((await i18n.loadInitialLanguage(["fr"])).lang).toBe("ko");
-      // An unreadable or incomplete record counts as absent.
+      using getItem = rs.spyOn(localStorage, "getItem");
       for (const record of [
+        null,
         "not json",
         "null",
-        JSON.stringify({ lang: "fr" }),
-        JSON.stringify({ lang: "fr", generation: 0 }),
-        JSON.stringify({ lang: "fr", generation: "5" }),
+        JSON.stringify({ lang: "en" }),
+        JSON.stringify({ lang: "en", generation: 0 }),
+        JSON.stringify({ lang: "en", generation: "5" }),
+        JSON.stringify({ lang: "en", generation: Number.MAX_SAFE_INTEGER + 1 }),
+        JSON.stringify({ lang: 42, generation: 5 }),
       ]) {
-        localStorage.setItem(RECORD_KEY, record);
-        expect((await i18n.loadInitialLanguage(["en"])).lang).toBe("ko");
+        if (record !== null) localStorage.setItem(RECORD_KEY, record);
+        expect((await i18n.loadInitialLanguage(["ko"])).lang).toBe("ko");
+        expect(persisted.splice(0)).toEqual([["ko", 0]]);
       }
-      expect(persisted).toEqual([
-        ["ko", 0],
-        ["ko", 42],
-        ["ko", 42],
-        ["ko", 42],
-        ["ko", 42],
-        ["ko", 42],
-        ["ko", 42],
-      ]);
-      // A valid record wins over the legacy values.
-      localStorage.setItem(
-        RECORD_KEY,
-        JSON.stringify({ lang: "pt-BR", generation: 50 }),
+      expect(new Set(getItem.mock.calls.map(([key]) => key))).toEqual(
+        new Set([RECORD_KEY]),
       );
-      persisted.length = 0;
-      expect((await i18n.loadInitialLanguage(["en"])).lang).toBe("pt-BR");
-      expect(persisted).toEqual([["pt-BR", 50]]);
     });
 
-    it("allocates a generation after the stored record and a legacy value", async () => {
+    it("allocates a generation after the stored record", async () => {
       const calls: Array<[string, number]> = [];
       const i18n = create(async (lang, generation) => {
         calls.push([lang, generation]);
@@ -1969,10 +1929,6 @@ describe("createI18n", () => {
       const { api, root } = await mount(i18n);
       await act(() => api().setLanguage("ko"));
       expect(calls).toEqual([["ko", future + 1]]);
-      localStorage.removeItem(RECORD_KEY);
-      localStorage.setItem("test.language.generation", String(future + 10));
-      await act(() => api().setLanguage("pt-BR"));
-      expect(calls.at(-1)).toEqual(["pt-BR", future + 11]);
       await act(async () => root.unmount());
     });
 
@@ -2014,7 +1970,7 @@ describe("createI18n", () => {
         const result = await selectAfterStart(["pt-BR", "ko"]);
         expect(result.startup).toEqual({ lang: "ko", generation: MAX });
         expect(result.worker).toEqual({ lang: "ko", generation: MAX });
-        expect(JSON.parse(localStorage.getItem(RECORD_KEY)!)).toEqual({
+        expect(readSelection()).toEqual({
           lang: "ko",
           generation: MAX,
         });
@@ -2028,18 +1984,10 @@ describe("createI18n", () => {
         const result = await selectAfterStart(["pt-BR"]);
         expect(result.worker).toEqual({ lang: "pt-BR", generation: MAX });
         expect(result.lang).toBe("pt-BR");
-        expect(JSON.parse(localStorage.getItem(RECORD_KEY)!)).toEqual({
+        expect(readSelection()).toEqual({
           lang: "pt-BR",
           generation: MAX,
         });
-      });
-
-      it("keeps the worker following selections after a legacy generation at the limit", async () => {
-        localStorage.setItem("test.language", "ko");
-        localStorage.setItem("test.language.generation", String(MAX));
-        const result = await selectAfterStart(["pt-BR"]);
-        expect(result.startup).toEqual({ lang: "ko", generation: MAX });
-        expect(result.worker).toEqual({ lang: "pt-BR", generation: MAX });
       });
 
       it("keeps the worker following a selection after the initial catalog failed", async () => {
@@ -2125,7 +2073,7 @@ describe("createI18n", () => {
         </i18n.I18nProvider>,
       );
     });
-    localStorage.setItem("test.language", "fr");
+    saveSelection("fr");
     using setItem = rs.spyOn(localStorage, "setItem").mockImplementation(() => {
       throw new Error("blocked");
     });

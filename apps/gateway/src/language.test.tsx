@@ -78,7 +78,9 @@ test("the menu lists every language by its native name and applies a selection",
   await waitFor(() =>
     expect(document.title).toBe(korean["signIn.delinoGatewayConsole"]),
   );
-  expect(localStorage.getItem("delino.language")).toBe("ko");
+  expect(
+    JSON.parse(localStorage.getItem("delino.language.selection")!).lang,
+  ).toBe("ko");
 });
 
 test("the browser language selects the first language, and a stored one wins", async () => {
@@ -86,7 +88,10 @@ test("the browser language selects the first language, and a stored one wins", a
   const heading = korean["signIn.signInToDelinoGateway"];
   expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
   cleanup();
-  localStorage.setItem("delino.language", "en");
+  localStorage.setItem(
+    "delino.language.selection",
+    JSON.stringify({ lang: "en", generation: 1 }),
+  );
   await open(["ko-KR"]);
   expect(
     screen.getByRole("heading", { name: "Sign in to Delino Gateway" }),

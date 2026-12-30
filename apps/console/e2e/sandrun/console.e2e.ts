@@ -1320,7 +1320,10 @@ describe("organization layout", () => {
     // German has some of the longest top bar labels; a stored selection
     // applies on the next load.
     await browser.evaluate(() => {
-      localStorage.setItem("delino.language", "de");
+      localStorage.setItem(
+        "delino.language.selection",
+        JSON.stringify({ lang: "de", generation: 1 }),
+      );
       return null;
     });
     await app.open(`/orgs/${ACME}/members`);
