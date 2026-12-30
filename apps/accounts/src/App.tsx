@@ -13,6 +13,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -252,10 +253,19 @@ function SavedAccountPreferencesSync({
   const i18n = useI18n();
   const currentI18n = useCurrentI18n(i18n);
   const lastSyncedRef = useRef<string | undefined>(undefined);
+  const initialSnapshotHandledRef = useRef(false);
+  const selectedWhileInitialReadRef = useRef(false);
+  useLayoutEffect(() => {
+    if (i18n.pendingLanguage !== null) {
+      selectedWhileInitialReadRef.current = true;
+    }
+  }, [i18n.pendingLanguage]);
   useEffect(() => {
     const saved = query.data?.preferences;
     if (!saved) return;
     const syncKey = `${saved.language ?? ""}|${saved.appearance}|${saved.updateTime?.seconds ?? ""}:${saved.updateTime?.nanos ?? ""}`;
+    const initialSnapshot = !initialSnapshotHandledRef.current;
+    initialSnapshotHandledRef.current = true;
     if (preferencesPage) {
       // PreferencesSection owns synchronization while its draft and preview
       // are active. Remember each snapshot there so leaving the page does not
@@ -274,6 +284,7 @@ function SavedAccountPreferencesSync({
     }
     if (
       saved.language &&
+      !(initialSnapshot && selectedWhileInitialReadRef.current) &&
       saved.language !== currentI18n.current.lang &&
       currentI18n.current.locales.some((item) => item.lang === saved.language)
     ) {

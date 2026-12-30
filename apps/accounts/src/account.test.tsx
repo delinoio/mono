@@ -984,6 +984,49 @@ describe("account management pages", () => {
     },
   );
 
+  test.each(["/billing", "/account"] as const)(
+    "keeps an explicit language selection made before initial preferences load on %s",
+    async (route) => {
+      const api = createFakeApi();
+      api.accountPreferences = {
+        ...api.accountPreferences,
+        language: "en",
+        appearance: AccountAppearance.DARK,
+      };
+      let release: () => void = () => {};
+      api.gates.set(
+        "GetPreferences",
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+      );
+      await renderAppWithI18n(route, { api });
+      await waitFor(() => {
+        expect(
+          api.calls.filter((call) => call.method === "GetPreferences"),
+        ).toHaveLength(1);
+      });
+
+      fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+      fireEvent.click(await screen.findByRole("option", { name: "한국어" }));
+      await waitFor(() => expect(document.documentElement.lang).toBe("ko"));
+
+      await act(async () => {
+        release();
+      });
+      await settle();
+      await waitFor(() => {
+        expect(document.documentElement.lang).toBe("ko");
+        expect(document.documentElement.dataset.theme).toBe("dark");
+        expect(window.localStorage.getItem("delino.appearance")).toBe("dark");
+        expect(
+          JSON.parse(window.localStorage.getItem("delino.language.selection")!)
+            .lang,
+        ).toBe("ko");
+      });
+    },
+  );
+
   test("applies a genuine saved-language update on authenticated pages", async () => {
     const api = createFakeApi();
     api.accountPreferences.language = "en";
