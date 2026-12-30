@@ -1,5 +1,16 @@
 # @apps/accounts
 
+## 0.3.1
+
+### Patch Changes
+
+- 232ff9e: Include each member's name in the accessible names of roster actions.
+- c2b47f0: Link OwnSand, SandRun, SandFlow and Gateway Cloud together in Delino Accounts. Existing links keep their payer. To add a missing service, link the organization again. If different accounts pay for the services, unlink the other account first. Directory organizations can no longer change billing through the OwnSand link RPCs. OwnSand checks active approvals in batches so a slow scan of individual organizations does not interrupt paid work.
+- 716cfff: Apply saved account language and appearance on authenticated pages.
+- b560341: Include each pending invitation recipient in its revoke button's accessible name.
+- Updated dependencies [c2b47f0]
+  - @delino/accounts-protos@0.1.1
+
 ## 0.3.0
 
 ### Minor Changes

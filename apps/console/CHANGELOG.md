@@ -1,5 +1,28 @@
 # @apps/console
 
+## 0.3.1
+
+### Patch Changes
+
+- 18a6c15: Pause sharing an invitation link while its revocation is pending.
+- e79c506: Clear the previous replacement error and request ID in the Gateway policy form when the operator selects a different target.
+- cefd54f: Let pool owners reorder selected accounts when the pool uses the Listed order strategy.
+- f7271fb: Show the first-page limit in the OwnSand billing account picker when more eligible accounts exist.
+- c2b47f0: Link OwnSand, SandRun, SandFlow and Gateway Cloud together in Delino Accounts. Existing links keep their payer. To add a missing service, link the organization again. If different accounts pay for the services, unlink the other account first. Directory organizations can no longer change billing through the OwnSand link RPCs. OwnSand checks active approvals in batches so a slow scan of individual organizations does not interrupt paid work.
+- 36def97: Keep Console language load failures visible after the compact account drawer closes.
+- Updated dependencies [951bc28]
+- Updated dependencies [f7271fb]
+- Updated dependencies [c2b47f0]
+- Updated dependencies [7950b29]
+- Updated dependencies [626b135]
+- Updated dependencies [f02ebeb]
+- Updated dependencies [67d134c]
+  - @console/sandflow@0.2.1
+  - @console/ownsand@0.4.1
+  - @delino/accounts-protos@0.1.1
+  - @console/sandrun@0.5.1
+  - @console/gateway-cloud@0.4.1
+
 ## 0.3.0
 
 ### Minor Changes

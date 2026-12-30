@@ -1,5 +1,17 @@
 # @apps/ownsand
 
+## 0.4.1
+
+### Patch Changes
+
+- f7271fb: Show the first-page limit in the OwnSand billing account picker when more eligible accounts exist.
+- c2b47f0: Link OwnSand, SandRun, SandFlow and Gateway Cloud together in Delino Accounts. Existing links keep their payer. To add a missing service, link the organization again. If different accounts pay for the services, unlink the other account first. Directory organizations can no longer change billing through the OwnSand link RPCs. OwnSand checks active approvals in batches so a slow scan of individual organizations does not interrupt paid work.
+- 7950b29: Refresh billing usage for the new UTC month after a pending first read completes across the month boundary.
+- 626b135: Continue polling sandbox deletion when an offline device reports the sandbox as unreachable.
+- f02ebeb: Show the control plane's capacity message when resuming a sandbox fails.
+- Updated dependencies [c2b47f0]
+  - @delino/ownsand-protos@0.5.1
+
 ## 0.4.0
 
 ### Minor Changes

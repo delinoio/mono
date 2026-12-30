@@ -1,5 +1,15 @@
 # @servers/accounts-api
 
+## 0.5.0
+
+### Minor Changes
+
+- c2b47f0: Link OwnSand, SandRun, SandFlow and Gateway Cloud together in Delino Accounts. Existing links keep their payer. To add a missing service, link the organization again. If different accounts pay for the services, unlink the other account first. Directory organizations can no longer change billing through the OwnSand link RPCs. OwnSand checks active approvals in batches so a slow scan of individual organizations does not interrupt paid work.
+
+### Patch Changes
+
+- 1935225: Clear the recipient and payload of pending personal data exports after 25 hours when no delivery lease is active.
+
 ## 0.4.1
 
 ### Patch Changes
