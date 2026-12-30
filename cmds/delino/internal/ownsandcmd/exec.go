@@ -107,6 +107,9 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 	if err := idArg("sandbox-id", rest[0]); err != nil {
 		return err
 	}
+	if err := rejectEmptyFlag(fs, "timeout", *timeout); err != nil {
+		return err
+	}
 	d, err := parseDuration("timeout", *timeout)
 	if err != nil {
 		return err

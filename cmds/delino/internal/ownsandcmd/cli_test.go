@@ -1305,6 +1305,27 @@ func TestDeviceSetLimitsSendsExplicitZero(t *testing.T) {
 	}
 }
 
+func TestSandboxRejectsEmptyFlags(t *testing.T) {
+	for _, name := range []string{"network", "device", "os", "arch", "timeout"} {
+		t.Run(name, func(t *testing.T) {
+			r := newRunner(t)
+			flag := "--" + name
+			args := []string{"sandbox", "create", "--image", "linux", "--idle-ttl", "30m",
+				"--vcpu", "1", "--memory", "1024", "--disk", "10", flag + "="}
+			if name == "timeout" {
+				args = []string{"sandbox", "exec", flag + "=", r.f.sb, "--", "true"}
+			}
+			res := r.run(args...)
+			if res.code != ExitUsage || !strings.Contains(res.stderr, flag+" must not be empty") {
+				t.Errorf("exit %d, stderr %q, want exit %d and an empty %s diagnostic", res.code, res.stderr, ExitUsage, flag)
+			}
+			if calls := r.f.callNames(); len(calls) != 0 {
+				t.Errorf("sent requests %v, want none", calls)
+			}
+		})
+	}
+}
+
 func TestSandboxCreateWaitsAndSendsFlags(t *testing.T) {
 	r := newRunner(t)
 	res := r.run("--output", "json", "sandbox", "create", "--image", "linux", "--idle-ttl", "30m", "--max-ttl", "7d",
@@ -1370,6 +1391,9 @@ func TestSandboxCreateWithoutMaxTTL(t *testing.T) {
 	defer r.f.mu.Unlock()
 	if len(r.f.creat) != 1 || r.f.creat[0].MaxTtl != nil || r.f.creat[0].GetIdleTtl().AsDuration() != 7*24*time.Hour {
 		t.Fatalf("requests %v, want one with idle_ttl of 7 days and no max_ttl", r.f.creat)
+	}
+	if req := r.f.creat[0]; req.GetNetwork() != nil || req.GetPlacement() != nil {
+		t.Fatalf("request %v, want omitted network and placement", req)
 	}
 }
 
@@ -2268,6 +2292,7 @@ func TestExecArgumentForms(t *testing.T) {
 		org        string // Empty expects OWNSAND_ORG.
 	}{
 		{args: []string{"sandbox", "exec", r.f.sb, "--", "echo", "-n", "x"}},
+		{args: []string{"sandbox", "exec", "--timeout", "0", r.f.sb, "echo", "-n", "x"}},
 		{
 			args:    []string{"sandbox", "exec", "--timeout", "1m", r.f.sb, "echo", "-n", "x"},
 			timeout: durationpb.New(time.Minute),

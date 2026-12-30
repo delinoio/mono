@@ -73,6 +73,19 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 	if _, err := a.positional(fs, args); err != nil {
 		return err
 	}
+	for _, option := range []struct {
+		name  string
+		value string
+	}{
+		{"network", *network},
+		{"device", *device},
+		{"os", *hostOS},
+		{"arch", *arch},
+	} {
+		if err := rejectEmptyFlag(fs, option.name, option.value); err != nil {
+			return err
+		}
+	}
 	sources := 0
 	p := ownsand.CreateSandboxParams{Labels: labels.m, SnapshotID: *snapshot, TemplateID: *template, DeviceID: *device}
 	for _, s := range []string{*image, *snapshot, *template} {
