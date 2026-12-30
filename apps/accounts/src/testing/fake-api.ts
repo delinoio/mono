@@ -170,12 +170,6 @@ export interface FakeApi {
     email: string,
   ): string;
   calls: Call[];
-  /**
-   * The `payment_url` of the next successful `CreateTopUp` calls, in order: the
-   * bank wants the customer to confirm the payment. Without an entry, the
-   * charge is accepted.
-   */
-  topUpPaymentUrls: string[];
   /** Fails the next call of a method with the given error once. */
   failNext: Map<string, ConnectError>;
   /**
@@ -847,7 +841,6 @@ export function createFakeApi({
     ]),
     accounts: new Map([[ACCOUNT_ID, seedAccount()]]),
     calls: [] as Call[],
-    topUpPaymentUrls: [] as string[],
     failNext: new Map<string, ConnectError>(),
     failContinuation: new Map<string, ConnectError>(),
     billingAccountsNextToken: undefined,
@@ -1482,7 +1475,7 @@ export function createFakeApi({
           throw error;
         }
         recordTopUp();
-        return { paymentUrl: api.topUpPaymentUrls.shift() ?? "" };
+        return {};
       },
       async getAutoTopUpSettings(req) {
         record("GetAutoTopUpSettings", req);

@@ -358,11 +358,6 @@ const fixture = {
       new ConnectError("Paddle is unavailable", Code.Unavailable),
     );
   },
-  /** The bank wants a confirmation of the next top-ups, on these pages. */
-  confirmTopUpsAt(urls: string[]) {
-    api.topUpPaymentUrls = urls;
-    return null;
-  },
   holdTopUp() {
     topUps.push(deferNextCall(api, "CreateTopUp"));
     return topUps.length - 1;
