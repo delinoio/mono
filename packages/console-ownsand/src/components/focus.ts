@@ -47,16 +47,27 @@ let headingFocusPending = false;
  * when its heading mounts, through `focusPendingPageHeading`.
  */
 export function focusPageHeadingAfterNavigation(): void {
+  const heading = document.querySelector<HTMLElement>("main h1");
   // Wait only while the page has no heading; a page that has one either gets
   // the focus now or keeps what holds it.
-  headingFocusPending = document.querySelector("main h1") === null;
-  focusPageHeading();
+  headingFocusPending = heading === null;
+  focusNavigatedPageHeading(heading);
 }
 
 /** Called when a page heading mounts; completes a pending navigation focus. */
 export function focusPendingPageHeading(): void {
   if (!headingFocusPending) return;
   headingFocusPending = false;
+  focusNavigatedPageHeading(document.querySelector<HTMLElement>("main h1"));
+}
+
+/** Reveals and focuses a heading reached by navigation, if nothing else holds focus. */
+function focusNavigatedPageHeading(heading: HTMLElement | null): void {
+  if (heading && !isHoldingFocus(document.activeElement)) {
+    // Page navigation resets scroll. Focus below prevents another scroll, so
+    // reveal the target here in either direction before moving focus.
+    heading.scrollIntoView({ block: "nearest" });
+  }
   focusPageHeading();
 }
 
