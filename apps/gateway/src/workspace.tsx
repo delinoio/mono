@@ -214,6 +214,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const restoreFocusOnCloseRef = useRef(false);
+  const focusDesktopNavOnCloseRef = useRef(false);
   // The workspace that the person last saw. Only the person moves the page to
   // another workspace after that, also when the workspace is no longer listed.
   const [restored] = useState(() => restoreWorkspace(window));
@@ -373,8 +374,12 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   }, [session, page, method, revision, usageQuery]);
 
   useEffect(() => {
-    if (!isMobileNav) setMobileNavOpen(false);
-  }, [isMobileNav]);
+    if (!isMobileNav && mobileNavOpen) {
+      restoreFocusOnCloseRef.current = true;
+      focusDesktopNavOnCloseRef.current = true;
+      setMobileNavOpen(false);
+    }
+  }, [isMobileNav, mobileNavOpen]);
 
   useEffect(() => {
     if (!embedded) {
@@ -471,7 +476,12 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
       if (node.open) node.close();
       if (restoreFocusOnCloseRef.current) {
         restoreFocusOnCloseRef.current = false;
-        const target = navTriggerRef.current ?? previousFocusRef.current;
+        const target = focusDesktopNavOnCloseRef.current
+          ? (document.querySelector<HTMLElement>(
+              '.app-sidebar [aria-current="page"]',
+            ) ?? document.getElementById("title"))
+          : (navTriggerRef.current ?? previousFocusRef.current);
+        focusDesktopNavOnCloseRef.current = false;
         if (target?.isConnected) target.focus();
       }
     };
