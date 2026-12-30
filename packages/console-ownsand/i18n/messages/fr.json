@@ -609,5 +609,10 @@
   "billing.credits.other": "{count} crédits",
   "sandboxes.empty.partialTitle": "Aucune correspondance dans les bacs à sable chargés",
   "sandboxes.search.partial": "La recherche est partielle. Elle porte uniquement sur les bacs à sable chargés jusqu’à présent.",
-  "billing.organizationSlug": "Slug de l’organisation"
+  "billing.organizationSlug": "Slug de l’organisation",
+  "labels.restorePath.unspecified": "Inconnu",
+  "labels.restorePath.baseImage": "Démarrage depuis l’image de base",
+  "labels.restorePath.diskColdBoot": "Démarrage à froid depuis le disque de l’instantané ; la mémoire n’a pas été restaurée",
+  "labels.restorePath.memoryState": "État de la mémoire restauré",
+  "sandbox.details.restoreOutcome": "Résultat de la restauration"
 }

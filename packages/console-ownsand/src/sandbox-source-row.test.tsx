@@ -7,7 +7,10 @@ import { QueryClient } from "@tanstack/react-query";
 import { SandboxSourceSchema } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { create } from "@bufbuild/protobuf";
-import { BaseImage } from "@delino/ownsand-protos/v1/common_pb";
+import {
+  BaseImage,
+  SandboxRestorePath,
+} from "@delino/ownsand-protos/v1/common_pb";
 import { invalidateServices } from "./api.ts";
 import { shortIdText } from "./components/ui.tsx";
 import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
@@ -26,7 +29,11 @@ type Source = { case: "snapshotId" | "templateId"; value: string };
  */
 function sourceTransport(
   source: Source | { case: "baseImage"; value: BaseImage },
-  options: { failTemplates?: boolean; holdTemplates?: boolean } = {},
+  options: {
+    failTemplates?: boolean;
+    holdTemplates?: boolean;
+    restorePath?: SandboxRestorePath;
+  } = {},
 ) {
   const mock = createMockTransport();
   const state = {
@@ -50,12 +57,15 @@ function sourceTransport(
       }
       const response = await mock.unary(method, ...rest);
       const { sandbox } = response.message as {
-        sandbox?: { source?: unknown };
+        sandbox?: { source?: unknown; restorePath?: SandboxRestorePath };
       };
       if (method.name === "GetSandbox" && sandbox) {
         sandbox.source = create(SandboxSourceSchema, {
           source: source as never,
         });
+        if (options.restorePath !== undefined) {
+          sandbox.restorePath = options.restorePath;
+        }
       }
       return response;
     },
@@ -101,6 +111,31 @@ describe("sandbox source row", () => {
     );
     await settle();
     expect(state.listTemplates).toBe(0);
+  });
+
+  test("shows when a memory snapshot started cold without restoring memory", async () => {
+    const { transport } = sourceTransport(
+      { case: "snapshotId", value: MOCK_IDS.snapshot },
+      { restorePath: SandboxRestorePath.DISK_COLD_BOOT },
+    );
+    renderConsole(sandboxPath(), { transport });
+    const row = await sourceRow();
+
+    expect(row.textContent).toBe(`Snapshot ${shortIdText(MOCK_IDS.snapshot)}`);
+    expect(await screen.findByText("Restore outcome")).toBeTruthy();
+    expect(
+      screen.getByText("Started from snapshot disk; memory was not restored"),
+    ).toBeTruthy();
+  });
+
+  test("shows when a memory snapshot restored its memory state", async () => {
+    const { transport } = sourceTransport(
+      { case: "snapshotId", value: MOCK_IDS.snapshot },
+      { restorePath: SandboxRestorePath.MEMORY_STATE },
+    );
+    renderConsole(sandboxPath(), { transport });
+
+    expect(await screen.findByText("Memory state restored")).toBeTruthy();
   });
 
   test("shows the short ID while the templates load, then the name", async () => {

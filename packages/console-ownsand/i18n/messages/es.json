@@ -609,5 +609,10 @@
   "billing.credits.other": "{count} créditos",
   "sandboxes.empty.partialTitle": "No hay coincidencias en los sandboxes cargados",
   "sandboxes.search.partial": "La búsqueda es parcial. Solo incluye los sandboxes cargados hasta ahora.",
-  "billing.organizationSlug": "Slug de la organización"
+  "billing.organizationSlug": "Slug de la organización",
+  "labels.restorePath.unspecified": "Desconocido",
+  "labels.restorePath.baseImage": "Arranque desde la imagen base",
+  "labels.restorePath.diskColdBoot": "Inicio en frío desde el disco de la instantánea; la memoria no se restauró",
+  "labels.restorePath.memoryState": "Estado de memoria restaurado",
+  "sandbox.details.restoreOutcome": "Resultado de la restauración"
 }

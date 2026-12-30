@@ -610,7 +610,12 @@
     "messages/apiKeys.personal": "98e5132a5a598e7820efd66547a55eb1097d277bf174231365c79753d56f00f9",
     "messages/sandboxes.empty.partialTitle": "aa7c50f148cf7866d6c64ee5b4c35d63e8ad277b50ee0e477086e0a6b72dcafd",
     "messages/sandboxes.search.partial": "a0a421033f899500411d3ddc80891c9ced0c481f6ec3a5a4dc288d708ea0bcdb",
-    "messages/billing.organizationSlug": "590cc4562fdb6756d8e17583004bae3ed75231401e0717da033659ce71d2aefa"
+    "messages/billing.organizationSlug": "590cc4562fdb6756d8e17583004bae3ed75231401e0717da033659ce71d2aefa",
+    "messages/labels.restorePath.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
+    "messages/labels.restorePath.baseImage": "69b06a0d66681d359c847b3a9e101311476d235737a0266b19f64d8a527bb3ab",
+    "messages/labels.restorePath.diskColdBoot": "096b6f8ae555c2857e1f414de4c5afe55f754a674d38b8dd81f3ca67b7f2938e",
+    "messages/labels.restorePath.memoryState": "adfea3f6044c93798688b806222e58593fba5d06e0da790ad812651caf86d389",
+    "messages/sandbox.details.restoreOutcome": "7e53077d510565a3227af728582189ebecdf69a579b9bbdfe0bdf5b78e123df2"
   },
   "ja": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -1223,7 +1228,12 @@
     "messages/apiKeys.personal": "98e5132a5a598e7820efd66547a55eb1097d277bf174231365c79753d56f00f9",
     "messages/sandboxes.empty.partialTitle": "aa7c50f148cf7866d6c64ee5b4c35d63e8ad277b50ee0e477086e0a6b72dcafd",
     "messages/sandboxes.search.partial": "a0a421033f899500411d3ddc80891c9ced0c481f6ec3a5a4dc288d708ea0bcdb",
-    "messages/billing.organizationSlug": "590cc4562fdb6756d8e17583004bae3ed75231401e0717da033659ce71d2aefa"
+    "messages/billing.organizationSlug": "590cc4562fdb6756d8e17583004bae3ed75231401e0717da033659ce71d2aefa",
+    "messages/labels.restorePath.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
+    "messages/labels.restorePath.baseImage": "69b06a0d66681d359c847b3a9e101311476d235737a0266b19f64d8a527bb3ab",
+    "messages/labels.restorePath.diskColdBoot": "096b6f8ae555c2857e1f414de4c5afe55f754a674d38b8dd81f3ca67b7f2938e",
+    "messages/labels.restorePath.memoryState": "adfea3f6044c93798688b806222e58593fba5d06e0da790ad812651caf86d389",
+    "messages/sandbox.details.restoreOutcome": "7e53077d510565a3227af728582189ebecdf69a579b9bbdfe0bdf5b78e123df2"
   },
   "zh-Hans": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -1836,7 +1846,12 @@
     "messages/apiKeys.personal": "98e5132a5a598e7820efd66547a55eb1097d277bf174231365c79753d56f00f9",
     "messages/sandboxes.empty.partialTitle": "aa7c50f148cf7866d6c64ee5b4c35d63e8ad277b50ee0e477086e0a6b72dcafd",
     "messages/sandboxes.search.partial": "a0a421033f899500411d3ddc80891c9ced0c481f6ec3a5a4dc288d708ea0bcdb",
-    "messages/billing.organizationSlug": "590cc4562fdb6756d8e17583004bae3ed75231401e0717da033659ce71d2aefa"
+    "messages/billing.organizationSlug": "590cc4562fdb6756d8e17583004bae3ed75231401e0717da033659ce71d2aefa",
+    "messages/labels.restorePath.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
+    "messages/labels.restorePath.baseImage": "69b06a0d66681d359c847b3a9e101311476d235737a0266b19f64d8a527bb3ab",
+    "messages/labels.restorePath.diskColdBoot": "096b6f8ae555c2857e1f414de4c5afe55f754a674d38b8dd81f3ca67b7f2938e",
+    "messages/labels.restorePath.memoryState": "adfea3f6044c93798688b806222e58593fba5d06e0da790ad812651caf86d389",
+    "messages/sandbox.details.restoreOutcome": "7e53077d510565a3227af728582189ebecdf69a579b9bbdfe0bdf5b78e123df2"
   },
   "es": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -2449,7 +2464,12 @@
     "messages/apiKeys.personal": "98e5132a5a598e7820efd66547a55eb1097d277bf174231365c79753d56f00f9",
     "messages/sandboxes.empty.partialTitle": "aa7c50f148cf7866d6c64ee5b4c35d63e8ad277b50ee0e477086e0a6b72dcafd",
     "messages/sandboxes.search.partial": "a0a421033f899500411d3ddc80891c9ced0c481f6ec3a5a4dc288d708ea0bcdb",
-    "messages/billing.organizationSlug": "590cc4562fdb6756d8e17583004bae3ed75231401e0717da033659ce71d2aefa"
+    "messages/billing.organizationSlug": "590cc4562fdb6756d8e17583004bae3ed75231401e0717da033659ce71d2aefa",
+    "messages/labels.restorePath.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
+    "messages/labels.restorePath.baseImage": "69b06a0d66681d359c847b3a9e101311476d235737a0266b19f64d8a527bb3ab",
+    "messages/labels.restorePath.diskColdBoot": "096b6f8ae555c2857e1f414de4c5afe55f754a674d38b8dd81f3ca67b7f2938e",
+    "messages/labels.restorePath.memoryState": "adfea3f6044c93798688b806222e58593fba5d06e0da790ad812651caf86d389",
+    "messages/sandbox.details.restoreOutcome": "7e53077d510565a3227af728582189ebecdf69a579b9bbdfe0bdf5b78e123df2"
   },
   "fr": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -3062,7 +3082,12 @@
     "messages/apiKeys.personal": "98e5132a5a598e7820efd66547a55eb1097d277bf174231365c79753d56f00f9",
     "messages/sandboxes.empty.partialTitle": "aa7c50f148cf7866d6c64ee5b4c35d63e8ad277b50ee0e477086e0a6b72dcafd",
     "messages/sandboxes.search.partial": "a0a421033f899500411d3ddc80891c9ced0c481f6ec3a5a4dc288d708ea0bcdb",
-    "messages/billing.organizationSlug": "590cc4562fdb6756d8e17583004bae3ed75231401e0717da033659ce71d2aefa"
+    "messages/billing.organizationSlug": "590cc4562fdb6756d8e17583004bae3ed75231401e0717da033659ce71d2aefa",
+    "messages/labels.restorePath.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
+    "messages/labels.restorePath.baseImage": "69b06a0d66681d359c847b3a9e101311476d235737a0266b19f64d8a527bb3ab",
+    "messages/labels.restorePath.diskColdBoot": "096b6f8ae555c2857e1f414de4c5afe55f754a674d38b8dd81f3ca67b7f2938e",
+    "messages/labels.restorePath.memoryState": "adfea3f6044c93798688b806222e58593fba5d06e0da790ad812651caf86d389",
+    "messages/sandbox.details.restoreOutcome": "7e53077d510565a3227af728582189ebecdf69a579b9bbdfe0bdf5b78e123df2"
   },
   "de": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -3675,7 +3700,12 @@
     "messages/apiKeys.personal": "98e5132a5a598e7820efd66547a55eb1097d277bf174231365c79753d56f00f9",
     "messages/sandboxes.empty.partialTitle": "aa7c50f148cf7866d6c64ee5b4c35d63e8ad277b50ee0e477086e0a6b72dcafd",
     "messages/sandboxes.search.partial": "a0a421033f899500411d3ddc80891c9ced0c481f6ec3a5a4dc288d708ea0bcdb",
-    "messages/billing.organizationSlug": "590cc4562fdb6756d8e17583004bae3ed75231401e0717da033659ce71d2aefa"
+    "messages/billing.organizationSlug": "590cc4562fdb6756d8e17583004bae3ed75231401e0717da033659ce71d2aefa",
+    "messages/labels.restorePath.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
+    "messages/labels.restorePath.baseImage": "69b06a0d66681d359c847b3a9e101311476d235737a0266b19f64d8a527bb3ab",
+    "messages/labels.restorePath.diskColdBoot": "096b6f8ae555c2857e1f414de4c5afe55f754a674d38b8dd81f3ca67b7f2938e",
+    "messages/labels.restorePath.memoryState": "adfea3f6044c93798688b806222e58593fba5d06e0da790ad812651caf86d389",
+    "messages/sandbox.details.restoreOutcome": "7e53077d510565a3227af728582189ebecdf69a579b9bbdfe0bdf5b78e123df2"
   },
   "pt-BR": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -4288,6 +4318,11 @@
     "messages/apiKeys.personal": "98e5132a5a598e7820efd66547a55eb1097d277bf174231365c79753d56f00f9",
     "messages/sandboxes.empty.partialTitle": "aa7c50f148cf7866d6c64ee5b4c35d63e8ad277b50ee0e477086e0a6b72dcafd",
     "messages/sandboxes.search.partial": "a0a421033f899500411d3ddc80891c9ced0c481f6ec3a5a4dc288d708ea0bcdb",
-    "messages/billing.organizationSlug": "590cc4562fdb6756d8e17583004bae3ed75231401e0717da033659ce71d2aefa"
+    "messages/billing.organizationSlug": "590cc4562fdb6756d8e17583004bae3ed75231401e0717da033659ce71d2aefa",
+    "messages/labels.restorePath.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
+    "messages/labels.restorePath.baseImage": "69b06a0d66681d359c847b3a9e101311476d235737a0266b19f64d8a527bb3ab",
+    "messages/labels.restorePath.diskColdBoot": "096b6f8ae555c2857e1f414de4c5afe55f754a674d38b8dd81f3ca67b7f2938e",
+    "messages/labels.restorePath.memoryState": "adfea3f6044c93798688b806222e58593fba5d06e0da790ad812651caf86d389",
+    "messages/sandbox.details.restoreOutcome": "7e53077d510565a3227af728582189ebecdf69a579b9bbdfe0bdf5b78e123df2"
   }
 }
