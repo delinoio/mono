@@ -33,7 +33,7 @@ Active la función opcional de investigación y elija un tema, como un próximo 
 
 Las aplicaciones para iOS y Android le permiten chatear, buscar recuerdos, gestionar tareas y leer resúmenes. Configure el equipo que ejecuta las tareas desde Lino Desktop en macOS o Windows, no desde el teléfono.
 
-Para guardar algo directamente desde otra aplicación, instale la [página de Lino para compartir contenido](https://lino.api.delino.io/share/) en un navegador que permita compartir contenido con aplicaciones web instaladas. Comparta un enlace, texto o archivos y, a continuación, compruebe la cuenta y confirme qué quiere guardar. Al compartir contenido, nunca se inicia una tarea ni se abre un enlace automáticamente.
+Para guardar algo directamente desde otra aplicación, seleccione Lino en el menú para compartir de un iPhone que tenga la aplicación Lino. También puede instalar la [página de Lino para compartir contenido](https://lino.api.delino.io/share/) en un navegador que permita compartir contenido con aplicaciones web instaladas. En ambos casos, comparta un enlace, texto o archivos y, a continuación, compruebe la cuenta y confirme qué quiere guardar. Al compartir contenido, nunca se inicia una tarea ni se abre un enlace automáticamente.
 
 ## Trabaja en un sandbox, no en su escritorio
 

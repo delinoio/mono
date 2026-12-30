@@ -33,7 +33,7 @@ Aktivieren Sie die optionale Recherche und wählen Sie ein Thema aus, etwa eine 
 
 Mit den Apps für iOS und Android können Sie chatten, Erinnerungen durchsuchen, Aufgaben verwalten und Briefings lesen. Den Computer, der Aufgaben ausführt, richten Sie über Lino Desktop unter macOS oder Windows ein, nicht über Ihr Smartphone.
 
-Um etwas direkt aus einer anderen App zu speichern, installieren Sie die [Lino-Seite zum Teilen](https://lino.api.delino.io/share/) in einem Browser, der das Teilen von Inhalten mit installierten Web-Apps unterstützt. Teilen Sie einen Link, Text oder Dateien, prüfen Sie dann das Konto und bestätigen Sie, was Sie speichern möchten. Beim Teilen wird niemals automatisch eine Aufgabe gestartet oder ein Link geöffnet.
+Um etwas direkt aus einer anderen App zu speichern, wählen Sie auf einem iPhone mit der Lino-App im Teilen-Menü Lino aus. Sie können auch die [Lino-Seite zum Teilen](https://lino.api.delino.io/share/) in einem Browser installieren, der das Teilen von Inhalten mit installierten Web-Apps unterstützt. Teilen Sie in beiden Fällen einen Link, Text oder Dateien, prüfen Sie dann das Konto und bestätigen Sie, was Sie speichern möchten. Beim Teilen wird niemals automatisch eine Aufgabe gestartet oder ein Link geöffnet.
 
 ## Arbeitet in einer Sandbox, nicht auf Ihrem Desktop
 

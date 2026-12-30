@@ -45,7 +45,7 @@ outline: false
 
 ### DeliDev
 
-在桌面设备或移动设备上，使用同一款原生应用即可继续 SandCrew 对话、回应权限请求、查看排队中的 SandRun 作业或控制 OwnSand 沙箱。需要使用 Web 界面时，在 Delino Console 中打开同一组织下的相应产品即可。
+使用同一款原生桌面应用即可继续 SandCrew 对话、回应权限请求、批准 SandFlow 步骤、查看排队中的 SandRun 作业或控制 OwnSand 沙箱。它还可以通过 BYOA 运行您计算机上安装的编程智能体。需要使用 Web 界面时，在 Delino Console 中打开同一组织下的相应产品即可。移动版目前处于内部测试阶段。
 
 [下载适用于 Linux、macOS 或 Windows 的 DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)
 

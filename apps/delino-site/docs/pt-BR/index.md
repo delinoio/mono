@@ -32,7 +32,7 @@ features:
     details: Descreva um objetivo ou escreva um fluxo de trabalho em TypeScript. Agende execuções, revise aprovações e rastreie as tentativas de uma etapa que falhou.
     link: https://console.delino.io/products/sandflow
   - title: DeliDev
-    details: Retome sessões de agentes, consulte a fila e gerencie sandboxes em um único aplicativo para computador ou dispositivo móvel.
+    details: Retome sessões de agentes, consulte a fila e gerencie sandboxes em um único aplicativo para computador. As versões para dispositivos móveis estão em testes internos.
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
     details: Use uma chave de API diferente para cada serviço para gerenciar sandboxes do OwnSand e executar sessões de desenvolvimento do SandRun pelo terminal.

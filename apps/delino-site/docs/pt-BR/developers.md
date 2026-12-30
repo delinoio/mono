@@ -45,7 +45,7 @@ Descreva um objetivo e suas restrições em linguagem natural ou escreva um flux
 
 ### DeliDev
 
-Use um único aplicativo nativo no computador ou no celular para continuar uma conversa do SandCrew, responder a uma solicitação de permissão, consultar as tarefas na fila do SandRun ou controlar um sandbox do OwnSand. Abra o mesmo produto e a mesma organização no Delino Console quando precisar da interface web.
+Use um único aplicativo nativo para computador para continuar uma conversa do SandCrew, responder a uma solicitação de permissão, aprovar uma etapa do SandFlow, consultar as tarefas na fila do SandRun ou controlar um sandbox do OwnSand. Ele também pode executar, por meio do BYOA, agentes de programação instalados no seu computador. Abra o mesmo produto e a mesma organização no Delino Console quando precisar da interface web. As versões para dispositivos móveis estão em testes internos.
 
 [Baixar o DeliDev para Linux, macOS ou Windows](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)
 

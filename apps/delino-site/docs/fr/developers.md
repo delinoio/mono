@@ -45,7 +45,7 @@ Décrivez un objectif et ses contraintes en langage naturel ou écrivez un workf
 
 ### DeliDev
 
-Utilisez une seule application native sur ordinateur ou mobile pour poursuivre une conversation SandCrew, répondre à une demande d’autorisation, consulter les tâches SandRun en attente ou contrôler un bac à sable OwnSand. Ouvrez le même produit et la même organisation dans Delino Console lorsque vous avez besoin de l’interface web.
+Utilisez une seule application de bureau native pour poursuivre une conversation SandCrew, répondre à une demande d’autorisation, approuver une étape SandFlow, consulter les tâches SandRun en attente ou contrôler un bac à sable OwnSand. Elle peut aussi exécuter, via BYOA, les agents de programmation installés sur votre ordinateur. Ouvrez le même produit et la même organisation dans Delino Console lorsque vous avez besoin de l’interface web. Les versions mobiles sont en test interne.
 
 [Télécharger DeliDev pour Linux, macOS ou Windows](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)
 

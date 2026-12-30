@@ -32,7 +32,7 @@ features:
     details: 描述目标或编写 TypeScript 工作流。您可以安排运行时间、审核审批请求，并追溯失败步骤的每次尝试。
     link: https://console.delino.io/products/sandflow
   - title: DeliDev
-    details: 在同一个桌面或移动应用中继续智能体会话、查看队列和管理沙箱。
+    details: 在同一个桌面应用中继续智能体会话、查看队列和管理沙箱。移动版目前处于内部测试阶段。
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
     details: 为每项服务使用独立的 API 密钥，在终端中管理 OwnSand 沙箱并运行 SandRun 开发会话。

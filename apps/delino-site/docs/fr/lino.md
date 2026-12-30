@@ -33,7 +33,7 @@ Activez la fonction de recherche facultative et choisissez un sujet, par exemple
 
 Les applications iOS et Android vous permettent de discuter avec Lino, de rechercher des souvenirs, de gérer vos tâches et de lire vos synthèses. La configuration de l’ordinateur qui exécute les tâches se fait depuis Lino Desktop sous macOS ou Windows, et non depuis votre téléphone.
 
-Pour enregistrer un élément directement depuis une autre application, installez la [page de partage de Lino](https://lino.api.delino.io/share/) dans un navigateur qui prend en charge le partage vers les applications web installées. Partagez un lien, du texte ou des fichiers, puis vérifiez le compte et confirmez les éléments à enregistrer. Le partage ne lance jamais de tâche et n’ouvre jamais de lien automatiquement.
+Pour enregistrer un élément directement depuis une autre application, sélectionnez Lino dans le menu de partage d’un iPhone sur lequel l’application Lino est installée. Vous pouvez aussi installer la [page de partage de Lino](https://lino.api.delino.io/share/) dans un navigateur qui prend en charge le partage vers les applications web installées. Dans les deux cas, partagez un lien, du texte ou des fichiers, puis vérifiez le compte et confirmez les éléments à enregistrer. Le partage ne lance jamais de tâche et n’ouvre jamais de lien automatiquement.
 
 ## Lino travaille dans un bac à sable, pas sur votre bureau
 

@@ -321,7 +321,7 @@ func (w *Worker) handleError(ctx context.Context, owner string, v turn, err erro
 			if s.find(v.ID) == nil {
 				return nil
 			}
-			const reason = "A specialist requested a tool outside its read-only permissions. The request was denied."
+			const reason = "Lino asked to use a tool outside its read-only permissions. The request was denied."
 			now := w.now()
 			s.cancel(func(t turn) bool { return t.ID == v.ID }, now)
 			if t := s.task(v.TaskID); t != nil {
@@ -338,11 +338,11 @@ func (w *Worker) handleError(ctx context.Context, owner string, v turn, err erro
 		})
 	}
 	if errors.Is(err, ErrInvalid) {
-		return w.finish(ctx, owner, v, result{}, "I could not verify the specialist's result. No action was taken.")
+		return w.finish(ctx, owner, v, result{}, "I could not verify the result. No action was taken.")
 	}
 	switch connect.CodeOf(err) {
 	case connect.CodeInvalidArgument, connect.CodePermissionDenied, connect.CodeNotFound, connect.CodeFailedPrecondition:
-		return w.finish(ctx, owner, v, result{}, "Check the model credential, workspace and execution profile before retrying.")
+		return w.finish(ctx, owner, v, result{}, "Check the model credential, organization and execution profile before retrying.")
 	default:
 		return w.retry(ctx, owner, v, "I could not reach the execution service. I will try again.")
 	}

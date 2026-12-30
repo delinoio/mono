@@ -107,7 +107,7 @@ test("a plain browser gives the native launch instructions", () => {
       <App />
     </I18nProvider>,
   );
-  expect(screen.getByText(/runs in the desktop and mobile apps/)).toBeTruthy();
+  expect(screen.getByText(source["app.browser"])).toBeTruthy();
 });
 
 test("starts at Sessions with no browser console links when sign-in is unavailable", async () => {

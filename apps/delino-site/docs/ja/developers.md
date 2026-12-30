@@ -45,7 +45,7 @@ GitHub Actions のジョブと対話型の開発セッションを、優先順�
 
 ### DeliDev
 
-デスクトップでもモバイルでも、1 つのネイティブアプリで SandCrew の会話の再開、権限のリクエストへの応答、キュー内の SandRun ジョブの確認、OwnSand サンドボックスの操作ができます。ウェブインターフェースが必要なときは、Delino Console で同じ製品と組織を開けます。
+1 つのネイティブデスクトップアプリで、SandCrew の会話の再開、権限のリクエストへの応答、SandFlow のステップの承認、キュー内の SandRun ジョブの確認、OwnSand サンドボックスの操作ができます。コンピューターにインストールされたコーディングエージェントも BYOA を通じて実行できます。ウェブインターフェースが必要なときは、Delino Console で同じ製品と組織を開けます。モバイル版のビルドは内部テスト中です。
 
 [Linux、macOS、Windows 向け DeliDev をダウンロード](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)
 

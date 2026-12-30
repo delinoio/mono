@@ -32,7 +32,7 @@ features:
     details: Décrivez un objectif ou écrivez un workflow en TypeScript. Planifiez les exécutions, examinez les demandes d’approbation et retrouvez les différentes tentatives d’une étape qui a échoué.
     link: https://console.delino.io/products/sandflow
   - title: DeliDev
-    details: Reprenez vos sessions avec les agents, consultez la file d’attente et gérez vos bacs à sable depuis une seule application de bureau ou mobile.
+    details: Reprenez vos sessions avec les agents, consultez la file d’attente et gérez vos bacs à sable depuis une seule application de bureau. Les versions mobiles sont en test interne.
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
     details: Utilisez une clé API distincte pour chaque service afin de gérer vos bacs à sable OwnSand et d’exécuter vos sessions de développement SandRun depuis votre terminal.

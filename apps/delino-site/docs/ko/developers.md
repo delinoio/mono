@@ -45,7 +45,7 @@ Linux, macOS, Windows 컴퓨터를 프라이빗 샌드박스 클라우드로 활
 
 ### DeliDev
 
-데스크톱이나 모바일에서 하나의 네이티브 앱으로 SandCrew 대화를 이어가고, 권한 요청에 응답하고, 대기열에 있는 SandRun 작업을 확인하거나 OwnSand 샌드박스를 제어하세요. 웹 인터페이스가 필요할 때는 Delino Console에서 같은 제품과 조직을 여세요.
+네이티브 데스크톱 앱 하나로 SandCrew 대화를 이어가고, 권한 요청에 응답하고, SandFlow 단계를 승인하고, 대기열에 있는 SandRun 작업을 확인하거나 OwnSand 샌드박스를 제어하세요. 컴퓨터에 설치된 코딩 에이전트도 BYOA를 통해 실행할 수 있습니다. 웹 인터페이스가 필요할 때는 Delino Console에서 같은 제품과 조직을 여세요. 모바일 빌드는 내부 테스트 중입니다.
 
 [Linux, macOS 또는 Windows용 DeliDev 다운로드](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)
 
