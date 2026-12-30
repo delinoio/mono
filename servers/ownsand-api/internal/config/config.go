@@ -52,7 +52,6 @@ const (
 	EnvLogtoTokenEndpoint       = "LOGTO_TOKEN_ENDPOINT"
 	EnvAccountsM2MClientID      = "ACCOUNTS_M2M_CLIENT_ID"
 	EnvAccountsM2MClientSecret  = "ACCOUNTS_M2M_CLIENT_SECRET"
-	EnvWriteOwnerUnlinks        = "BILLING_WRITE_OWNER_UNLINKS"
 	EnvMetricsAddr              = "METRICS_ADDR"
 	EnvAllowTestRuntime         = "ALLOW_TEST_RUNTIME_PLACEMENT"
 	EnvSandRunClientID          = "SANDRUN_CLIENT_ID"
@@ -106,11 +105,10 @@ type R2 struct {
 
 // Accounts configures the organization directory and usage reporting.
 type Accounts struct {
-	WriteOwnerUnlinks bool
-	APIOrigin         string
-	TokenEndpoint     string
-	ClientID          string
-	ClientSecret      string
+	APIOrigin     string
+	TokenEndpoint string
+	ClientID      string
+	ClientSecret  string
 }
 
 // Config is the validated server configuration. It holds secrets; never log
@@ -408,14 +406,6 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 			return Config{}, fmt.Errorf("%s requires HTTPS or loopback", name)
 		}
 	}
-	if v := get(EnvWriteOwnerUnlinks); v != "" {
-		b, err := strconv.ParseBool(v)
-		if err != nil {
-			return Config{}, fmt.Errorf("%s must be true or false", EnvWriteOwnerUnlinks)
-		}
-		cfg.Accounts.WriteOwnerUnlinks = b
-	}
-
 	if v := get(EnvMetricsAddr); v != "" {
 		if err := listenaddr.Validate(EnvMetricsAddr, v); err != nil {
 			return Config{}, err

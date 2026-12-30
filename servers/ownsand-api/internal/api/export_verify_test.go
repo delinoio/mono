@@ -236,15 +236,34 @@ func TestExportVerificationPassesMatchingParts(t *testing.T) {
 	}
 }
 
-func TestLegacySnapshotExport(t *testing.T) {
+func TestExportVerificationRequiresAttempt(t *testing.T) {
+	t.Parallel()
+	f := newExportVerifyFixture(t)
+	if _, err := f.env.DB.Pool.Exec(t.Context(), "UPDATE snapshots SET export_command_id = NULL WHERE snapshot_id = $1", f.snapID); err != nil {
+		t.Fatal(err)
+	}
+	device, _ := setupAgent(t, f.env, f.org, nil)
+	_, err := f.org.OwnerClient.Sandbox.CreateSandbox(t.Context(), connect.NewRequest(importCreateReq(f.org.ID, f.snapID, device.ID)))
+	if testenv.Code(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("import without an attempt = %v, want failed_precondition", err)
+	}
+	f.run(verifyDelay)
+	if state, _, _ := f.verification(t); state != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED {
+		t.Fatalf("export state = %v, want EXPORT_FAILED", state)
+	}
+	f.wantLog(t, `"msg":"export_verification_failed"`, `"reason":"missing_attempt"`)
+	if len(f.manifest(t)) != 0 || f.env.Objects.ListCalls() != 0 || len(cleanupJobs(t, f.env)) != 0 {
+		t.Fatal("a missing attempt must clear the manifest without listing or sweeping an unknown prefix")
+	}
+}
+
+func TestSnapshotExportAttemptObjects(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
-		legacy  bool
 		missing bool
 	}{
-		{name: "retained", legacy: true},
-		{name: "retained with missing part", legacy: true, missing: true},
+		{name: "missing part", missing: true},
 		{name: "current attempt"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -282,16 +301,6 @@ func TestLegacySnapshotExport(t *testing.T) {
 			})
 			ctx := t.Context()
 			initialManifest := f.manifest(t)
-			if tc.legacy {
-				// Migration 0004 kept command IDs NULL for already exported snapshots.
-				if _, err := f.env.DB.Pool.Exec(ctx, `UPDATE snapshots SET export_command_id = NULL,
-					export_channel_id = NULL, export_verify_after = NULL WHERE snapshot_id = $1`, f.snapID); err != nil {
-					t.Fatal(err)
-				}
-				f.prefix = "organizations/" + f.org.ID + "/snapshots/" + f.snapID + "/parts/"
-				f.run(0)
-				f.wantExported(t, false)
-			}
 			// The fixture serves the bytes that the fake agent hashed at export.
 			bodies := []string{string(testenv.ExportPartBody(1)), string(testenv.ExportPartBody(2))}
 			mu.Lock()

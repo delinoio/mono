@@ -15,7 +15,6 @@
 | `ownsand-agent reset --yes`     | すべてのローカルデータとデバイスキーを削除します                                                    |
 | `ownsand-agent service print`   | 何も変更せずにサービス定義を表示します                                                              |
 | `ownsand-agent service install` | サービス定義をインストールします                                                                    |
-| `ownsand-agent service migrate` | Windows のみ：旧バージョンのエージェントのサービスを現在の形式に変更します                          |
 | `ownsand-agent version`         | バージョンを表示します                                                                              |
 
 すべてのコマンドで `--state-dir <directory>` と `--no-color` を使用できます。環境変数 `NO_COLOR` でも色付き表示を無効にできます。

@@ -56,11 +56,11 @@ Use forward-only Goose migrations at startup with a direct PostgreSQL session. T
 
 ## Storage
 
-Use a dedicated database and the same 32-byte encryption key on all replicas. The shared store initializes the versioned `delino-gateway-managed` row under an advisory lock. It encrypts the snapshot and serializes writes across all workspaces. This limits throughput. Size the preview for the retained state. Keep daily database backups and retain the key separately. Restore both together before accepting traffic. The default request, usage, audit and idempotency retention periods are 30 days, 365 days, 365 days and 24 hours respectively. The [audit log limits](servers-delino-gateway-contract.md#storage) also apply, and all users share them.
+Use a dedicated database and the same 32-byte encryption key on all replicas. Apply the [Gateway snapshot checks](servers-delino-gateway-contract.md#storage) before starting workers. The shared store initializes the versioned `delino-gateway-managed` row under an advisory lock. It encrypts the snapshot and serializes writes across all workspaces. This limits throughput. Size the preview for the retained state. Keep daily database backups and retain the key separately. Restore both together before accepting traffic. The default request, usage, audit and idempotency retention periods are 30 days, 365 days, 365 days and 24 hours respectively. The [audit log limits](servers-delino-gateway-contract.md#storage) also apply, and all users share them.
 
 ## Security
 
-Register the Logto API resource `https://gateway.api.delino.io` with the user scope `gateway:manage`. Validate each access token with the shared validator. Accept a [service token](#service-tokens) only on `ManagementService/Execute`. Reject Logto machine tokens on every call. Also reject delegated identity headers and local console sessions. Use the Logto subject as the foreign identity. Never trust an actor ID from the body.
+Register the Logto API resource `https://gateway.api.delino.io` with the user scope `gateway:manage`. Validate each access token with the shared validator. Accept a [service token](#service-tokens) only on `ManagementService/Execute`. Reject Logto machine tokens on every call. Also reject delegated identity headers and local console sessions. Use the Logto subject to verify the Accounts membership. Pass the verified member to the engine on each management call. Never trust an actor ID from the body.
 
 On Fly, the API listens on an IPv4-only TCP socket at `ADDR`. This keeps the listener off Fly's private IPv6 network. Outside Fly, `ADDR` supports both IPv4 and IPv6 bindings.
 

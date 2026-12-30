@@ -24,7 +24,7 @@ Before automatic sign-in, run the [in-app browser script](packages-delino-ui-fou
 
 The console calls the [Gateway Cloud API](servers-gateway-api-contract.md) at its absolute origin. `PUBLIC_GATEWAY_API_ORIGIN` replaces the default `https://gateway.api.delino.io`. The API must allow the console origin in `CORS_ORIGINS`.
 
-On **Provider keys**, update each row and the active credential count when its cooldown ends while the page is open. The overview uses the same active credential count.
+On **Provider keys**, update each row and the active credential count when `Block.Until` passes while the page is open. The overview uses the same active credential count.
 
 Offer only the management actions in `src/actions.ts`. The API must permit each of them. Agent runs, Health, Configuration, invitations, member roles, service accounts and local sessions are unavailable. In the standalone test fixture (without an organization ID), the top bar shows `Cloud` and links to [Delino Accounts](https://accounts.delino.io).
 

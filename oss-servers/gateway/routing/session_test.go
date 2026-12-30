@@ -109,7 +109,7 @@ func TestSessionKeepsAMappedModel(t *testing.T) {
 			t.Errorf("%s: %v %+v", name, err, p.Routes)
 		}
 	}
-	// A preference from before the field still keeps the account by its ID.
+	// A direct route has no pool model name. The account and model still match.
 	s := State{Sessions: map[string]preference{req.sessionID(): {Route: "gone", At: start, Account: add("two", "p1", "", "").accountID(), Model: "id-2"}}}
 	a.Candidates = []Candidate{add("one", "p3", "id-1", "main"), add("two", "p2", "id-2", "main")}
 	if p, err := s.Plan(req, a, nil, start); err != nil || p.Routes[0].Account != "two" {
@@ -138,18 +138,23 @@ func TestSessionExpiry(t *testing.T) {
 	}
 }
 
-func TestLegacySessionPreference(t *testing.T) {
+func TestStoredSessionRequiresAccountAndModel(t *testing.T) {
 	req, a := fixture()
-	raw, _ := json.Marshal(map[string]any{"Sessions": map[string]any{req.sessionID(): map[string]any{"Route": a.Candidates[1].routeID(), "At": start}}})
 	var s State
-	if err := json.Unmarshal(raw, &s); err != nil {
-		t.Fatal(err)
+	s.Success(req, a.Candidates[1], start)
+	if !s.ValidState() {
+		t.Fatal("rejected a current session")
 	}
-	if p, err := s.Plan(req, a, nil, start); err != nil || !p.Affinity || p.Routes[0].Provider != a.Candidates[1].Provider {
-		t.Fatal(p, err)
-	}
-	a.Candidates[1].Key = "rotated"
-	if p, err := s.Plan(req, a, nil, start); err != nil || p.Affinity {
-		t.Fatal(p, err)
+	for _, field := range []string{"Account", "Model"} {
+		p := s.Sessions[req.sessionID()]
+		if field == "Account" {
+			p.Account = ""
+		} else {
+			p.Model = ""
+		}
+		invalid := State{Sessions: map[string]preference{req.sessionID(): p}}
+		if invalid.ValidState() {
+			t.Fatal("accepted session without", field)
+		}
 	}
 }

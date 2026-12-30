@@ -181,24 +181,24 @@ func parseMixedBoundary(value string) (*requestPageBoundary, bool) {
 	return nil, false
 }
 
-// parseRequestPageToken returns either the offset of an o1 token (byOffset) or
+// parseRequestPageToken returns the offset for ended requests or
 // the boundary of a sort-key token that fits order. An empty token returns
 // neither.
-func parseRequestPageToken(token string, order requestListOrder) (byOffset bool, offset int, boundary *requestPageBoundary, err error) {
+func parseRequestPageToken(token string, order requestListOrder) (offset int, boundary *requestPageBoundary, err error) {
 	if token == "" {
-		return false, 0, nil, nil
+		return 0, nil, nil
 	}
 	invalid := api.ErrInvalidf("invalid page_token")
 	raw, decodeErr := base64.RawURLEncoding.DecodeString(token)
 	if decodeErr != nil {
-		return false, 0, nil, invalid
+		return 0, nil, invalid
 	}
-	if value, ok := strings.CutPrefix(string(raw), offsetTokenPrefix); ok {
+	if value, ok := strings.CutPrefix(string(raw), offsetTokenPrefix); ok && order == requestListEnded {
 		n, parseErr := strconv.Atoi(value)
 		if parseErr != nil || n < 0 {
-			return false, 0, nil, invalid
+			return 0, nil, invalid
 		}
-		return true, n, nil, nil
+		return n, nil, nil
 	}
 	ok := false
 	if value, found := strings.CutPrefix(string(raw), queueTokenPrefix); found && order == requestListOpen {
@@ -207,9 +207,9 @@ func parseRequestPageToken(token string, order requestListOrder) (byOffset bool,
 		boundary, ok = parseMixedBoundary(value)
 	}
 	if !ok {
-		return false, 0, nil, invalid
+		return 0, nil, invalid
 	}
-	return false, 0, boundary, nil
+	return 0, boundary, nil
 }
 
 // RequestStateFilter returns the SQL state filter for requests and dev sessions.
@@ -262,14 +262,10 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 		return nil, err
 	}
 	order := requestListOrderOf(states)
-	byOffset, offset, boundary, err := parseRequestPageToken(m.GetPageToken(), order)
+	offset, boundary, err := parseRequestPageToken(m.GetPageToken(), order)
 	if err != nil {
 		return nil, err
 	}
-	// Offsets page the ended-only lists, whose rows only gain newer ones at
-	// the front. Other lists keep the offset of an existing o1 token.
-	byOffset = byOffset || order == requestListEnded
-
 	query := "SELECT " + requestColumns + ` FROM requests
 		WHERE organization_id = $1 AND session_client='' AND ($2 = '' OR runner_profile_id::text = $2) AND ($3 = 0 OR kind = $3) AND ($4::smallint[] IS NULL OR state = ANY($4))`
 	args := []any{c.OrganizationID, profileID, int16(kind), states, limit}
@@ -278,11 +274,11 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 			CASE WHEN state NOT IN (4, 5, 6, 7) THEN priority END, CASE WHEN state NOT IN (4, 5, 6, 7) THEN queue_time END,
 			CASE WHEN state IN (4, 5, 6, 7) THEN end_time END DESC, request_id
 		LIMIT $5`
-	switch {
-	case byOffset:
+	switch order {
+	case requestListEnded:
 		query += historyOrder + " OFFSET $6"
 		args = append(args, offset)
-	case order == requestListOpen:
+	case requestListOpen:
 		if boundary != nil {
 			query += " AND (priority, queue_time, request_id) > ($6::smallint, $7::timestamptz, $8::uuid)"
 			args = append(args, boundary.priority, boundary.queueTime, boundary.requestID)
@@ -331,10 +327,10 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 	rows.Close()
 	h.e.decorateBestEffort(ctx, tx, c.OrganizationID, resp.Requests...)
 	if len(resp.Requests) == int(limit) {
-		switch {
-		case byOffset:
+		switch order {
+		case requestListEnded:
 			resp.NextPageToken = offsetToken(offset + int(limit))
-		case order == requestListOpen:
+		case requestListOpen:
 			resp.NextPageToken = queueToken(last)
 		default:
 			resp.NextPageToken = mixedToken(last)

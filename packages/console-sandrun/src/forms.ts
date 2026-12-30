@@ -762,7 +762,9 @@ export function profileUpdateMask(
     beforeSource.case !== afterSource.case ||
     beforeSource.value !== afterSource.value
   ) {
-    paths.push("source");
+    paths.push(
+      afterSource.case === "baseImage" ? "base_image" : "ownsand_template_id",
+    );
   }
   if (before.vcpuCount !== after.vcpuCount) paths.push("resources.vcpu_count");
   if (before.memoryMib !== after.memoryMib) paths.push("resources.memory_mib");

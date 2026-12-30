@@ -25,6 +25,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/login"
 	gateway "github.com/delinoio/mono/oss-servers/gateway"
+	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
 	"github.com/jackc/pgx/v5"
@@ -53,13 +54,16 @@ func runOther() bool {
 	return true
 }
 
-type managedServer struct{ engine *gateway.Managed }
+type managedServer struct {
+	engine *gateway.Managed
+	member identity.DirectoryMember
+}
 
 func (s managedServer) Execute(ctx context.Context, req *connect.Request[v1.ExecuteRequest]) (*connect.Response[v1.ExecuteResponse], error) {
 	if req.Header().Get("Authorization") != "Bearer "+managedToken {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("sign in"))
 	}
-	return s.engine.ExecuteAs(ctx, managedPerson, req)
+	return s.engine.ExecuteMember(ctx, s.member, "", req)
 }
 
 // serveManaged embeds the engine as Gateway Cloud does.
@@ -68,10 +72,18 @@ func serveManaged() error {
 	if err != nil {
 		return err
 	}
+	member := identity.DirectoryMember{Subject: managedPerson, Membership: "member", Organization: "org", Role: identity.Admin}
+	if _, err := engine.ExecuteMember(context.Background(), member, "", connect.NewRequest(&v1.ExecuteRequest{Action: "team.create", InputJson: `{"Name":"Studio","Organization":"org"}`})); err != nil {
+		return err
+	}
 	go engine.RunWorkers(context.Background())
 	mux := http.NewServeMux()
-	mux.Handle(gatewayv1connect.NewManagementServiceHandler(managedServer{engine}))
-	mux.HandleFunc("/v1/", engine.Infer)
+	mux.Handle(gatewayv1connect.NewManagementServiceHandler(managedServer{engine, member}))
+	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
+		engine.InferMember(w, r, func(owner identity.DirectoryMember) (bool, error) {
+			return owner.Membership == member.Membership && owner.Organization == member.Organization && owner.Subject == member.Subject, nil
+		})
+	})
 	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
 	listener, err := net.Listen("tcp", os.Getenv("ADDR"))
 	if err != nil {

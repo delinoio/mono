@@ -15,7 +15,6 @@ This page lists the commands, settings, files and exit codes of `ownsand-agent`.
 | `ownsand-agent reset --yes`     | Delete all local data and the device key                                      |
 | `ownsand-agent service print`   | Print the service definition without changing anything                        |
 | `ownsand-agent service install` | Install the service definition                                                |
-| `ownsand-agent service migrate` | Windows only: change a service from an old agent version to the current form  |
 | `ownsand-agent version`         | Print the version                                                             |
 
 All commands accept `--state-dir <directory>` and `--no-color`. The variable `NO_COLOR` also turns off color.

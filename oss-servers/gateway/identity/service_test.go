@@ -129,16 +129,13 @@ func TestServiceCannotManageIdentities(t *testing.T) {
 	}
 }
 
-// State from before expiries and hosted services has neither field nor map.
-func TestServiceStateCompatibility(t *testing.T) {
+func TestDirectoryServiceWithoutExpiry(t *testing.T) {
 	var s State
-	if err := json.Unmarshal([]byte(`{"Owner":"","Services":null,"ServiceTokens":null}`), &s); err != nil {
-		t.Fatal(err)
-	}
-	actor, err := s.ExternalActor("alice", true, now)
+	actor, err := s.DirectoryActor(DirectoryMember{Subject: "alice", Membership: "alice-member", Organization: "org", Role: Admin})
 	if err != nil {
 		t.Fatal(err)
 	}
+	run(t, &s, actor, "team.create", input{Name: "Studio", Organization: "org"}, nil)
 	var workspace string
 	for id := range s.Workspaces {
 		workspace = id
@@ -152,9 +149,9 @@ func TestServiceStateCompatibility(t *testing.T) {
 	if json.Unmarshal(raw, &fields) != nil || fields["ExpiresAt"] != nil {
 		t.Fatalf("service without expiry reports one: %s", raw)
 	}
-	stored := Service{}
-	if json.Unmarshal([]byte(`{"ID":"a","Name":"n","Owner":"o","Scope":"t","Permissions":["view"]}`), &stored) != nil || stored.expired(now) {
-		t.Fatal("stored service expired after an upgrade")
+	var stored Service
+	if json.Unmarshal(raw, &stored) != nil || stored.expired(now) {
+		t.Fatal("stored service without expiry expired")
 	}
 	delete(s.Accounts, actor)
 	if s.Authorize(issued.ID, workspace, View) {

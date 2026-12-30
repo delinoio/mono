@@ -351,14 +351,9 @@ func (h *BillingAccountHandler) ListInvitations(ctx context.Context, req *connec
 	if err != nil {
 		return nil, err
 	}
-	tok, err := decodePageToken(req.Msg.GetPageToken(), rpc, accountID)
+	afterTime, afterID, err := decodeTimeIDPageToken(req.Msg.GetPageToken(), rpc, accountID)
 	if err != nil {
 		return nil, err
-	}
-	if tok.After != "" {
-		if tok.After, err = normalizeID("page_token", tok.After); err != nil {
-			return nil, invalidArgument("page_token is not valid for this request")
-		}
 	}
 	account, err := loadAccess(ctx, h.db.Pool, accountID, userID, lockNone)
 	if err != nil {
@@ -371,19 +366,13 @@ func (h *BillingAccountHandler) ListInvitations(ctx context.Context, req *connec
 	const pending = `SELECT ` + invitationColumns + ` FROM billing_account_invitations
 		WHERE billing_account_id = $1 AND accept_time IS NULL AND revoke_time IS NULL AND expire_time > $2`
 	const timeOrder = ` ORDER BY create_time DESC, invitation_id DESC LIMIT $3`
-	legacy := tok.After != "" && tok.AfterTime == 0
 	var rows pgx.Rows
-	switch {
-	case tok.After == "":
+	if afterID == "" {
 		rows, err = h.db.Pool.Query(ctx, pending+timeOrder, accountID, now, size+1)
-	case legacy:
-		// An ID-only token resumes the order used by the previous release.
-		rows, err = h.db.Pool.Query(ctx, pending+`
-			AND invitation_id < $4 ORDER BY invitation_id DESC LIMIT $3`, accountID, now, size+1, tok.After)
-	default:
+	} else {
 		rows, err = h.db.Pool.Query(ctx, pending+`
 			AND (create_time, invitation_id) < ($4, $5::uuid)`+timeOrder,
-			accountID, now, size+1, time.UnixMicro(tok.AfterTime).UTC(), tok.After)
+			accountID, now, size+1, afterTime, afterID)
 	}
 	if err != nil {
 		return nil, h.internal(ctx, "list_invitations", err)
@@ -396,11 +385,7 @@ func (h *BillingAccountHandler) ListInvitations(ctx context.Context, req *connec
 	if len(invitations) > size {
 		invitations = invitations[:size]
 		last := invitations[size-1]
-		next := pageToken{RPC: rpc, Scope: accountID, After: last.ID}
-		if !legacy {
-			next.AfterTime = last.CreateTime.UnixMicro()
-		}
-		resp.NextPageToken = encodePageToken(next)
+		resp.NextPageToken = encodePageToken(pageToken{RPC: rpc, Scope: accountID, After: last.ID, AfterTime: last.CreateTime.UnixMicro()})
 	}
 	for _, i := range invitations {
 		resp.Invitations = append(resp.Invitations, i.proto(now))

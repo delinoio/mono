@@ -51,10 +51,8 @@ const blockReasons: Record<string, MessageKey | undefined> = {
 };
 
 function keyState(row: Values, now: number): KeyState {
-  if (
-    !isZeroTime(row.CooldownUntil) &&
-    Date.parse(String(row.CooldownUntil)) > now
-  )
+  const until = asRecord(row.Block).Until;
+  if (!isZeroTime(until) && Date.parse(String(until)) > now)
     return KeyState.Cooldown;
   // The gateway records an attempt each time it resolves the secret. A key
   // without an attempt has not failed.
@@ -76,7 +74,7 @@ export function usableKeyCount(rows: Values[], now: number): number {
 }
 
 export function useCredentialClock(rows: readonly Values[] = []) {
-  return useRefreshAt(rows.map((row) => deadline(row.CooldownUntil)));
+  return useRefreshAt(rows.map((row) => deadline(asRecord(row.Block).Until)));
 }
 
 export function ProviderKeysPage({
@@ -258,8 +256,8 @@ export function ProviderKeysPage({
                       ? blockReasons[String(asRecord(safe.Block).Reason)]
                       : undefined;
 
-                    const reqLeft = quota.RemainingRequests ?? quota.Requests;
-                    const tokLeft = quota.RemainingTokens ?? quota.Tokens;
+                    const reqLeft = quota.Requests;
+                    const tokLeft = quota.Tokens;
                     const models = asArray(safe.Models);
                     const keys = asArray(safe.Keys);
                     const users = asArray(safe.Users);
@@ -310,7 +308,7 @@ export function ProviderKeysPage({
                             <span className="text-warning tabular">
                               {t("providerKeys.until", {
                                 cooldownUntil: formatDateTime(
-                                  safe.CooldownUntil,
+                                  asRecord(safe.Block).Until,
                                 ),
                               })}
                             </span>

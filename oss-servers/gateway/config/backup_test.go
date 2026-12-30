@@ -11,6 +11,20 @@ import (
 	"testing"
 )
 
+func TestUsageRequiresRecordIDs(t *testing.T) {
+	s := Snapshot{Workspace: "w", Config: json.RawMessage(`{}`), Usage: json.RawMessage(`[]`)}
+	if _, err := Backup(make([]byte, 32), s); err != ErrBackup {
+		t.Fatal("accepted a usage array", err)
+	}
+	if _, err := mergeUsage(json.RawMessage(`{}`), s.Usage); err != ErrBackup {
+		t.Fatal("accepted a live usage array", err)
+	}
+	s.Usage = nil
+	if _, err := Backup(make([]byte, 32), s); err != ErrBackup {
+		t.Fatal("accepted missing usage", err)
+	}
+}
+
 func TestRestoreNeverReactivatesCredentials(t *testing.T) {
 	key := make([]byte, 32)
 	rand.Read(key)

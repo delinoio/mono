@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { access, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { appId, consoles, startIssuer } from "./e2e-api/issuer.ts";
 import { Processes, reservePort } from "./e2e-api/process.ts";
@@ -82,6 +86,89 @@ test("a service failure interrupts the runner and fixtures receive EOF", async (
   assert.equal(fixture.child.exitCode, 0);
   assert.equal(runner.child.signalCode, "SIGTERM");
 });
+
+const service = `
+  process.on("SIGTERM", () => {
+    console.log(JSON.stringify({ stopping: true }));
+    setTimeout(() => process.exit(0), 1000);
+  });
+  // Bound the service lifetime even if a broken runner never stops it.
+  setTimeout(() => process.exit(2), 12_000);
+  console.log(JSON.stringify({ pid: process.pid }));
+`;
+
+const runnerScript = `
+  import { once } from "node:events";
+  import { rm } from "node:fs/promises";
+  import { listenForShutdown, Processes } from ${JSON.stringify(new URL("./e2e-api/process.ts", import.meta.url).href)};
+
+  const processes = new Processes();
+  const unlisten = listenForShutdown(processes.controller);
+  processes.resources.defer(() => rm(process.argv[1], { recursive: true }));
+  try {
+    processes.start(process.execPath, ["-e", ${JSON.stringify(service)}], {
+      mode: "service",
+      onLog(event) {
+        if (event.stopping) {
+          process.stdout.write("Stopping service");
+          process.stderr.write("Stopping service");
+        }
+        process.send(event);
+      },
+    });
+    await once(processes.signal, "abort");
+    processes.signal.throwIfAborted();
+  } finally {
+    try {
+      await processes.resources.disposeAsync();
+    } finally {
+      unlisten();
+    }
+  }
+`;
+
+for (const { signal, repeat } of [
+  { signal: "SIGHUP" },
+  { signal: "SIGINT", repeat: true },
+  { signal: "SIGTERM" },
+]) {
+  test(
+    `${repeat ? "repeated " : ""}${signal} stops the API service and removes its temporary directory`,
+    { skip: process.platform === "win32", timeout: 10_000 },
+    async (context) => {
+      const dir = await mkdtemp(join(tmpdir(), "e2e-api-shutdown-"));
+      context.after(() => rm(dir, { recursive: true, force: true }));
+      const runner = spawn(
+        process.execPath,
+        ["--input-type=module", "-e", runnerScript, dir],
+        { stdio: ["ignore", "pipe", "pipe", "ipc"] },
+      );
+      const closed = once(runner, "close");
+      context.after(async () => {
+        if (runner.exitCode === null && runner.signalCode === null)
+          runner.kill("SIGKILL");
+        await closed;
+      });
+      const [{ pid }] = await once(runner, "message", {
+        signal: AbortSignal.timeout(4000),
+      });
+      if (signal === "SIGHUP") {
+        runner.stdout.destroy();
+        runner.stderr.destroy();
+      }
+      const stopping = once(runner, "message", {
+        signal: AbortSignal.timeout(4000),
+      });
+      assert.ok(runner.kill(signal));
+      const [event] = await stopping;
+      assert.deepEqual(event, { stopping: true });
+      if (repeat) assert.ok(runner.kill(signal));
+      assert.deepEqual(await closed, [1, null]);
+      assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+      await assert.rejects(access(dir), { code: "ENOENT" });
+    },
+  );
+}
 
 test("API suites start together and report all failures after cleanup", async () => {
   const gate = Promise.withResolvers();

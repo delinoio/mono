@@ -124,7 +124,7 @@ func TestCreateReceivedAfterDeleteIsNotCanceledOnSameChannel(t *testing.T) {
 			})
 			defer releaseDelete()
 			defer releasePause()
-			h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+			h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 			cp.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{Limits: limits}}})
 			sandboxID, _ := uuidv7.NewString()
 			if res := h.command(createCommand(sandboxID)); res.GetError() != nil {
@@ -198,7 +198,7 @@ func TestDeleteSnapshotReceiptKeepsChannelResponsiveDuringCleanup(t *testing.T) 
 		o.Logger = slog.New(gate)
 	})
 	defer releaseDelete()
-	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 	cp.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{Limits: limits}}})
 	sandboxID, _ := uuidv7.NewString()
 	if res := h.command(createCommand(sandboxID)); res.GetError() != nil {
@@ -259,7 +259,7 @@ func TestDeleteSnapshotReceivedAfterCreateCancelsCreateOnSameChannel(t *testing.
 		rt.Runtime = o.Runtime
 		o.Runtime = rt
 	})
-	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 	cp.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{Limits: limits}}})
 	sandboxID, _ := uuidv7.NewString()
 	if res := h.command(createCommand(sandboxID)); res.GetError() != nil {
@@ -318,7 +318,7 @@ func TestWaitForPauseEntryReportsResultAndTimeout(t *testing.T) {
 		rt.Runtime = o.Runtime
 		o.Runtime = rt
 	})
-	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 	unknownID, _ := uuidv7.NewString()
 	pauseID := h.sendCommand(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_PauseSandbox{PauseSandbox: &ownsandv1.PauseSandboxCommand{SandboxId: unknownID}}})
 	err := waitForPauseEntry(cp, rt.entered, pauseID, 10*time.Second)
@@ -334,7 +334,7 @@ func TestUnpublishedSnapshotAfterStagingWithFailedCleanup(t *testing.T) {
 			cp := testcp.New(t)
 			st, id := enrollDevice(t, cp)
 			h := start(t, cp, st, id)
-			isReport := func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil }
+			isReport := func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil }
 			h.wait(0, "initial state report", isReport)
 			sandboxID, _ := uuidv7.NewString()
 			snapID, _ := uuidv7.NewString()
@@ -434,7 +434,7 @@ func TestUnpublishedSnapshotAfterStagingWithFailedCleanup(t *testing.T) {
 				from := cp.Received()
 				cp.Current().Close()
 				env, _ := h.wait(from, "state report with failed capture", isReport)
-				report = env.GetStateReport()
+				report = env.GetStateReportPage().GetReport()
 			}
 			if state := reported(report, snapID); state != wantState {
 				t.Fatalf("cleanup state = %v, want %v", state, wantState)
@@ -452,7 +452,7 @@ func TestUnpublishedSnapshotAfterStagingWithFailedCleanup(t *testing.T) {
 				from := cp.Received()
 				h = start(t, cp, st, id)
 				env, _ := h.wait(from, "state report after restart", isReport)
-				if snapshots := env.GetStateReport().GetSnapshots(); len(snapshots) != 1 || reported(env.GetStateReport(), readyID) != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
+				if snapshots := env.GetStateReportPage().GetReport().GetSnapshots(); len(snapshots) != 1 || reported(env.GetStateReportPage().GetReport(), readyID) != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
 					t.Fatalf("snapshots after restart = %v, want only the ordinary READY snapshot", snapshots)
 				}
 				checkUnavailable()

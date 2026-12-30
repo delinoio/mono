@@ -48,7 +48,6 @@ func newDescribeState(t *testing.T) describeState {
 	}
 	stores, _ := json.Marshal([]map[string]string{
 		binding("delivery", "delivery", ""),
-		binding("legacy", "provider", ""),
 		binding("elsewhere", "provider", "https://other.example.test"),
 	})
 	t.Setenv("SECRET_STORES", string(stores))
@@ -316,7 +315,7 @@ func TestDescribeAvailability(t *testing.T) {
 	// The published value and the boundary of the managed installation agree. A
 	// service account differs only in the identity actions, where the denial
 	// names the caller and not the deployment.
-	person, service := externalCaller{subject: "subject", approved: approved}, externalCaller{token: "service", approved: approved}
+	person, service := externalCaller{member: testMember("subject"), approved: approved}, externalCaller{member: testMember("subject"), token: "service", approved: approved}
 	personal := []string{"team.create", "workspace.create", "service.create", "service.revoke"}
 	for action := range commands {
 		input := actionDocs[action].Example
@@ -330,6 +329,16 @@ func TestDescribeAvailability(t *testing.T) {
 		if available && slices.Contains(personal, action) && !errors.Is(service.denial(action, "", nil), identity.ErrPersonRequired) {
 			t.Errorf("%s: the denial does not name the caller", action)
 		}
+	}
+}
+
+func TestMissingProviderOrigin(t *testing.T) { //nolint:paralleltest // Changes the process environment.
+	f := newDescribeState(t)
+	t.Setenv("SECRET_STORES", `[{"Workspace":"`+f.owner.Workspace+`","Ref":"incomplete","Purpose":"provider","Backend":"vault","Endpoint":"https://vault.example.test","Mount":"kv","Secret":"s","Field":"value","TokenEnv":"DELIVERY_TOKEN"}]`)
+	_, err := f.call(t, "credential.set", `{"Name":"c","Provider":"real","Ref":"incomplete"}`)
+	var problem *schema.Error
+	if !errors.As(err, &problem) || problem.Field != "/Ref" || problem.Message != "This secret reference has no approved origin." || !strings.Contains(problem.Hint, "Origin") {
+		t.Fatal(err)
 	}
 }
 
@@ -358,7 +367,6 @@ func TestInputProblems(t *testing.T) { //nolint:paralleltest // Not parallel: th
 		{"provider.delete", `{}`, "invalid_input", "/Name", "This provider does not exist in the workspace.", "provider.list"},
 		{"credential.set", `{"Name":"c","Provider":"real"}`, "invalid_input", "/Secret", "Set exactly one of Secret and Ref.", "SECRET_STORES"},
 		{"credential.set", `{"Name":"c","Provider":"real","Ref":"absent"}`, "invalid_input", "/Ref", "This secret reference is not configured for the workspace.", "SECRET_STORES"},
-		{"credential.set", `{"Name":"c","Provider":"real","Ref":"legacy"}`, "invalid_input", "/Ref", "This secret reference has no approved origin.", "Origin"},
 		{"credential.set", `{"Name":"c","Provider":"real","Ref":"elsewhere"}`, "invalid_input", "/Ref", "This secret reference is not approved for the origin of this provider.", "Origin"},
 		{"credential.set", `{"Name":"c","Provider":"mock","Secret":"x"}`, "invalid_input", "/Provider", "A Mock provider does not use credentials.", describe},
 		{"policy.set", `{"Limits":{"Windows":[{"Period":"daily","Reset":"24:00","TimeZone":"UTC","Action":"block"}]}}`, "invalid_input", "/Limits/Windows/0/Reset", "The reset time must use the 24-hour format HH:MM.", "00:00"},
@@ -547,7 +555,7 @@ func TestManagedDenialExplainsDeployment(t *testing.T) {
 		{"provider.set", "w", `{"Name":1}`, "/Name", "Expected a string."},
 		{"secret-action", "w", "{}", "", "This action does not exist."},
 	} {
-		for _, c := range []externalCaller{{subject: "subject", approved: approved}, {token: "service", approved: approved}} {
+		for _, c := range []externalCaller{{member: testMember("subject"), approved: approved}, {member: testMember("subject"), token: "service", approved: approved}} {
 			raw := json.RawMessage(tc.input)
 			err := c.denial(tc.action, tc.ws, raw)
 			var e *schema.Error
@@ -580,7 +588,7 @@ func TestHostedMonitorFallbackMetricHintsMatchRuleKind(t *testing.T) {
 				call func() error
 			}{
 				{name: "denial", call: func() error {
-					return (externalCaller{subject: "subject"}).denial("monitor.configure", "w", raw)
+					return (externalCaller{member: testMember("subject")}).denial("monitor.configure", "w", raw)
 				}},
 				{name: "explain", call: func() error {
 					return explain("monitor.configure", raw, errDenied)
@@ -606,7 +614,7 @@ func TestHostedMonitorFallbackMetricHintsMatchRuleKind(t *testing.T) {
 	}
 	t.Run("unknown rule kind", func(t *testing.T) {
 		raw := json.RawMessage(`{"Rules":[{"Name":"r","Metric":"historical","Threshold":"50"}]}`)
-		err := (externalCaller{subject: "subject"}).denial("monitor.configure", "w", raw)
+		err := (externalCaller{member: testMember("subject")}).denial("monitor.configure", "w", raw)
 		var inputErr *schema.Error
 		if !errors.As(err, &inputErr) || inputErr.Field != "/Rules/0/Metric" {
 			t.Fatalf("unexpected metric fallback: %v", err)
@@ -622,7 +630,7 @@ func TestHostedMonitorFallbackMetricHintsMatchRuleKind(t *testing.T) {
 			call func() error
 		}{
 			{name: "denial", call: func() error {
-				return (externalCaller{subject: "subject"}).denial("monitor.configure", "w", raw)
+				return (externalCaller{member: testMember("subject")}).denial("monitor.configure", "w", raw)
 			}},
 			{name: "explain", call: func() error {
 				return explain("monitor.configure", raw, errDenied)

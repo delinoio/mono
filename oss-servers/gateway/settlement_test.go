@@ -182,6 +182,18 @@ func TestManagementReconciliationEligibility(t *testing.T) {
 	}
 }
 
+func TestMissingAttributionKeepsReservation(t *testing.T) {
+	t.Parallel()
+	f := newSettlement(t)
+	f.s.Requests["request"].Unsettled = true
+	if err := f.s.Ledger.Uncertain("request"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.g.reconcile(&f.s, "ws", json.RawMessage(`{"ID":"request","ChargeUSD":"0"}`), f.now); !errors.Is(err, errDenied) || !f.s.Ledger.Active["request"].Uncertain || len(f.s.Usage.Records["ws"]) != 0 {
+		t.Fatal("reconciled without attribution", err)
+	}
+}
+
 func TestSettlementUncertainAndReconcile(t *testing.T) {
 	t.Parallel()
 	for _, test := range []string{"uncertain", "unpriced", "lost", "blocked"} {
@@ -190,6 +202,7 @@ func TestSettlementUncertainAndReconcile(t *testing.T) {
 			switch test {
 			case "lost":
 				// Simulate recovery using only durable state, without a credential lookup.
+				f.s.Attribution = map[string]attribution{"request": {Price: f.p}}
 				raw, err := json.Marshal(f.s.Ledger)
 				if err != nil {
 					t.Fatal(err)

@@ -200,7 +200,7 @@ func TestOwnerUnlinkIntentCannotRemoveSameAccountReplacement(t *testing.T) {
 	f := newStatusFixture(t, time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC))
 	f.addOrg(t, org1)
 	f.link(t, org1, accountA)
-	writer := billing.NewStatuses(billing.StatusOptions{DB: f.db, Client: f.fake.Client(), Logger: f.logger, Now: f.clock.Now, WriteOwnerUnlinks: true})
+	writer := billing.NewStatuses(billing.StatusOptions{DB: f.db, Client: f.fake.Client(), Logger: f.logger, Now: f.clock.Now})
 	const oldID = "0190f3a4-0000-7000-8000-000000000123"
 	if err := f.db.InTx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR NO KEY UPDATE", org1); err != nil {

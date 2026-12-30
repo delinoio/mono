@@ -586,7 +586,7 @@ func (a *FakeAgent) SendStateReport() uint64 {
 	}
 	report.BuiltBaseImages = a.Capabilities.GetBuiltBaseImages()
 	a.mu.Unlock()
-	a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: report}})
+	a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateReportPage{StateReportPage: &ownsandv1.StateReportPage{Report: report, FinalPage: true}}})
 	return seq
 }
 

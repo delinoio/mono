@@ -60,7 +60,7 @@ type exportCommitPending struct {
 }
 
 // applyExportResult applies the result of an export command. Only the result
-// of the attempt that the snapshot row names (its export command ID) in the
+// of the attempt and device that the snapshot row names in the
 // EXPORTING state changes the row: a result of an earlier attempt that
 // arrives late is ignored and leaves the state and the part manifest of the
 // current attempt as they are.
@@ -81,10 +81,10 @@ func (s *Service) applyExportResult(ctx context.Context, info commandInfo, comma
 	var callbackDone bool
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		var export int16
-		var owner string
+		var owner, ownerDevice string
 		var partSizeLimit int64
-		err := tx.QueryRow(ctx, `SELECT export_state, COALESCE(export_command_id::text, ''), export_part_size_bytes
-			FROM snapshots WHERE snapshot_id = $1 FOR UPDATE`, info.snapshotID).Scan(&export, &owner, &partSizeLimit)
+		err := tx.QueryRow(ctx, `SELECT export_state, COALESCE(export_command_id::text, ''), COALESCE(export_device_id::text, ''), export_part_size_bytes
+			FROM snapshots WHERE snapshot_id = $1 FOR UPDATE`, info.snapshotID).Scan(&export, &owner, &ownerDevice, &partSizeLimit)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // deleted meanwhile; its clean-up job removes the parts
 		}
@@ -100,7 +100,7 @@ func (s *Service) applyExportResult(ctx context.Context, info commandInfo, comma
 			callbackDone = true
 			return nil
 		}
-		if state != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING || owner != commandID {
+		if state != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING || owner != commandID || ownerDevice != info.deviceID {
 			s.Logger.InfoContext(ctx, "export_result_stale", slog.String("snapshot_id", info.snapshotID), slog.String("command_id", commandID),
 				slog.String("current_command_id", owner), slog.String("export_state", ownsandv1.SnapshotExportState(export).String()))
 			return nil
@@ -108,16 +108,13 @@ func (s *Service) applyExportResult(ctx context.Context, info commandInfo, comma
 		// The row is still EXPORTING for this attempt, so an earlier commit of
 		// it with an unknown outcome was rolled back.
 		pending.outcome = nil
-		if partSizeLimit == 0 {
-			// Legacy attempts that did not record a part size can use the
-			// full R2 single-upload limit.
-			partSizeLimit = config.MaxSnapshotPartSizeBytes
-		}
 		result := res.GetExportSnapshot()
 		reason := ""
 		switch {
 		case res.GetError() != nil:
 			reason = "agent_error_" + res.GetError().GetCode().String()
+		case partSizeLimit <= 0 || partSizeLimit > config.MaxSnapshotPartSizeBytes:
+			reason = "invalid_part"
 		case result == nil || len(result.GetParts()) == 0:
 			reason = "no_parts"
 		default:
@@ -348,7 +345,7 @@ func (s *Service) releaseUnsentExport(ctx context.Context, orgID, snapshotID, co
 			return err
 		}
 		applied = true
-		return s.startCleanupJobTx(ctx, tx, orgID, exportedPartsPrefix(orgID, snapshotID, commandID), snapshotID)
+		return s.startCleanupJobTx(ctx, tx, orgID, attemptPrefix(orgID, snapshotID, commandID), snapshotID)
 	})
 	return applied && err == nil, err
 }
@@ -360,16 +357,16 @@ func (s *Service) releaseUnsentExport(ctx context.Context, orgID, snapshotID, co
 // computed after the last upload URL of the attempt was signed: the attempt
 // can sign no more URL once the row is not EXPORTING. The failed attempt's
 // objects never outlive the sweep, and a retry writes to the prefix of its
-// own attempt. An export that started before migration 0004 has no attempt
-// ID and wrote to the legacy parts/ prefix, so the job sweeps that prefix
-// (exportedPartsPrefix) and never the malformed attempts// prefix. The caller
-// logs the returned outcome after commit.
+// own attempt. The caller logs the returned outcome after commit.
 func (s *Service) failExportTx(ctx context.Context, tx pgx.Tx, orgID, snapshotID, attemptID, reason string) (*snapshotExportOutcome, error) {
 	if _, err := tx.Exec(ctx, "UPDATE snapshots SET export_state = $2 WHERE snapshot_id = $1", snapshotID, int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED)); err != nil {
 		return nil, err
 	}
-	if err := s.startCleanupJobTx(ctx, tx, orgID, exportedPartsPrefix(orgID, snapshotID, attemptID), snapshotID); err != nil {
-		return nil, err
+	// Without an attempt ID there is no safe attempt prefix to sweep.
+	if attemptID != "" {
+		if err := s.startCleanupJobTx(ctx, tx, orgID, attemptPrefix(orgID, snapshotID, attemptID), snapshotID); err != nil {
+			return nil, err
+		}
 	}
 	return &snapshotExportOutcome{snapshotID: snapshotID, commandID: attemptID, reason: reason}, nil
 }
@@ -377,15 +374,6 @@ func (s *Service) failExportTx(ctx context.Context, tx pgx.Tx, orgID, snapshotID
 // attemptPrefix is the R2 key prefix of the objects of one export attempt.
 func attemptPrefix(orgID, snapshotID, attemptID string) string {
 	return snapshotPrefix(orgID, snapshotID) + "attempts/" + attemptID + "/"
-}
-
-// exportedPartsPrefix is the R2 prefix of the parts of an EXPORTED snapshot.
-// Migration 0004 kept the command ID NULL for exports in the original layout.
-func exportedPartsPrefix(orgID, snapshotID, commandID string) string {
-	if commandID == "" {
-		return snapshotPrefix(orgID, snapshotID) + "parts/"
-	}
-	return attemptPrefix(orgID, snapshotID, commandID)
 }
 
 func partKey(prefix string, part int32) string {
@@ -467,21 +455,19 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 			return err
 		}
 		var presign func(string, time.Duration) (string, time.Time, error)
-		var prefix string
 		switch r.GetOperation() {
 		case ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_UPLOAD:
 			// The owner is the channel that received the command of the
 			// attempt: a channel that replaced it gets no URL. The owner
 			// device is the one that runs the attempt, which is not the
 			// original device when an imported copy runs the export.
-			if sn.pb.GetExportState() != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING || sn.exportOwnerDevice() != conn.DeviceID ||
-				sn.exportChannelID != conn.ID {
+			if sn.pb.GetExportState() != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING ||
+				sn.exportCommandID == "" || sn.exportDeviceID != conn.DeviceID || sn.exportChannelID != conn.ID {
 				return refuse(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "the snapshot is not being exported by this channel")
 			}
 			presign = s.Objects.PresignPut
-			prefix = attemptPrefix(conn.OrganizationID, sn.pb.GetSnapshotId(), sn.exportCommandID)
 		case ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_DOWNLOAD:
-			if sn.pb.GetExportState() != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED ||
+			if sn.pb.GetExportState() != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED || sn.exportCommandID == "" ||
 				ownsandv1.HostOs(host) != sn.pb.GetHostOs() || ownsandv1.Arch(arch) != sn.pb.GetArch() {
 				return refuse(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "the snapshot is not exported for this device")
 			}
@@ -493,10 +479,10 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 			}
 			importSnapshotID = sn.pb.GetSnapshotId()
 			presign = s.Objects.PresignGet
-			prefix = exportedPartsPrefix(conn.OrganizationID, sn.pb.GetSnapshotId(), sn.exportCommandID)
 		default:
 			return refuse(ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "invalid operation")
 		}
+		prefix := attemptPrefix(conn.OrganizationID, sn.pb.GetSnapshotId(), sn.exportCommandID)
 		var urls []*ownsandv1.SignedPartUrl
 		var latestExpiry time.Time
 		for _, n := range r.GetPartNumbers() {
@@ -602,8 +588,8 @@ func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Reques
 			// attempt and start a new one. The owner is the device that
 			// runs the attempt, which is an imported copy's device when the
 			// original is gone.
-			live := h.Hub.Live(sn.exportOwnerDevice())
-			if live == nil || live.ID == sn.exportChannelID {
+			live := h.Hub.Live(sn.exportDeviceID)
+			if sn.exportDeviceID != "" && sn.exportCommandID != "" && sn.exportChannelID != "" && (live == nil || live.ID == sn.exportChannelID) {
 				return nil
 			}
 			abandoned, err = h.failExportTx(ctx, tx, orgID, sn.pb.GetSnapshotId(), sn.exportCommandID, "owner_channel_replaced")

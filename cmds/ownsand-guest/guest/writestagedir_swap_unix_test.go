@@ -5,7 +5,6 @@
 package guest
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,37 +20,12 @@ type swapFixture struct {
 	stage string
 }
 
-// newSwapFixture starts a write in one of the three states that cleanup
-// handles: live (pinned directory), recovered (path lookup with a
-// reservation) and legacy (record without a reservation).
+// newSwapFixture starts a live write or recovers it after a restart.
 func newSwapFixture(t *testing.T, kind string) swapFixture {
 	t.Helper()
 	h := newHarness(t, nil)
 	releaseOnCleanup(t, h)
 	target := filepath.Join(t.TempDir(), "f")
-	if kind == "legacy" {
-		req := newInterruptedWrite(t, h)
-		stage := tempPath(req.GetPath(), req.GetWriteId())
-		if err := os.WriteFile(stage, []byte("partial"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		identity, err := identityOfPath(stage)
-		if err != nil {
-			t.Fatal(err)
-		}
-		seconds, nanosecond := h.clock.Now().Unix(), 0
-		data, err := json.Marshal(writeRecord{
-			Version: writeRecordVersionSplitTime, WriteID: req.GetWriteId(), TmpPath: stage,
-			Identity: &identity, LastSeconds: &seconds, LastNanosecond: &nanosecond,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(h.srv.writes.recordPath(req.GetWriteId()), data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return swapFixture{h: restart(t, h, nil), stage: stage}
-	}
 	req := writePartialTo(t, h, target)
 	if kind == "recovered" {
 		h = restart(t, h, nil)
@@ -153,7 +127,7 @@ func TestWriteExpiryKeepsEntryThatReplacesStagingDuringCleanup(t *testing.T) { /
 			},
 		},
 	}
-	for _, kind := range []string{"live", "recovered", "legacy"} {
+	for _, kind := range []string{"live", "recovered"} {
 		for name, replacement := range replacements {
 			t.Run(kind+"/"+name, func(t *testing.T) {
 				f := newSwapFixture(t, kind)
@@ -179,7 +153,7 @@ func TestWriteExpiryKeepsEntryThatReplacesStagingDuringCleanup(t *testing.T) { /
 }
 
 func TestWriteExpiryRetiresStagingThatVanishesDuringCleanup(t *testing.T) { //nolint:paralleltest // Replaces beforeStagingMove.
-	for _, kind := range []string{"live", "recovered", "legacy"} {
+	for _, kind := range []string{"live", "recovered"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newSwapFixture(t, kind)
 			onStagingMove(t, func() { f.moveAside(t) })
@@ -304,7 +278,7 @@ func TestWriteRecoveryRemovesInterruptedStagingMove(t *testing.T) {
 // the link of an interrupted removal from there, but not another file.
 func TestWriteRecoveryRemovesInterruptedFallbackStagingMove(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"live", "legacy"} {
+	for _, kind := range []string{"live", "recovered"} {
 		for _, place := range []string{"state", "sibling"} {
 			t.Run(kind+"/"+place, func(t *testing.T) {
 				t.Parallel()
