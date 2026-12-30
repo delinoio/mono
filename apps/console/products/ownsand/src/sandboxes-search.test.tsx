@@ -8,12 +8,17 @@ import {
   fireEvent,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
 import {
   DeviceSchema,
   type ListDevicesResponse,
 } from "@delino/ownsand-protos/v1/device_pb";
+import {
+  SandboxSchema,
+  type ListSandboxesResponse,
+} from "@delino/ownsand-protos/v1/sandbox_pb";
 import { renderConsole } from "./test-support.tsx";
 
 const WAIT = { timeout: 10_000 };
@@ -55,7 +60,68 @@ function transportWithSameNamedDevices(): Transport {
   };
 }
 
+function transportWithSameNamedDeviceSandboxes(): Transport {
+  const mock = transportWithSameNamedDevices();
+  return {
+    ...mock,
+    async unary(method, ...args) {
+      const response = await mock.unary(method, ...args);
+      if (method.name !== "ListSandboxes") return response;
+
+      const { sandboxes } = response.message as ListSandboxesResponse;
+      const duplicate = sandboxes.find(
+        (sandbox) => sandbox.deviceId === MOCK_IDS.buildBox,
+      );
+      if (!duplicate) return response;
+
+      const secondDeviceSandbox = clone(SandboxSchema, duplicate);
+      secondDeviceSandbox.deviceId = SECOND_DEVICE_ID;
+      return {
+        ...response,
+        message: {
+          ...response.message,
+          sandboxes: sandboxes.map((sandbox) =>
+            sandbox.sandboxId === duplicate.sandboxId
+              ? secondDeviceSandbox
+              : sandbox,
+          ),
+        },
+      } as typeof response;
+    },
+  };
+}
+
 describe("sandbox search", () => {
+  test("distinguishes same-named devices in sandbox rows", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
+      transport: transportWithSameNamedDeviceSandboxes(),
+    });
+
+    const table = await screen.findByRole("table", {}, WAIT);
+    await waitFor(() => {
+      const deviceLabels = within(table)
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => within(row).getAllByRole("cell")[2]?.textContent);
+      expect(
+        deviceLabels.filter((label) => label?.startsWith("build-box-1")),
+      ).toHaveLength(2);
+    }, WAIT);
+
+    const deviceLabels = within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell")[2]?.textContent);
+    expect(
+      new Set(deviceLabels.filter((label) => label?.startsWith("build-box-1"))),
+    ).toEqual(
+      new Set([
+        `build-box-1 (${MOCK_IDS.buildBox})`,
+        `build-box-1 (${SECOND_DEVICE_ID})`,
+      ]),
+    );
+  });
+
   test("matches a device ID when two devices have the same name", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
       transport: transportWithSameNamedDevices(),
