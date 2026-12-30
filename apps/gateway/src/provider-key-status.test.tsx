@@ -136,15 +136,25 @@ test("an account that needs its owner shows Reconnect needed", async () => {
   );
 });
 
-test("Rotate asks the owner to confirm an own account", async () => {
+test("a key manager can rotate shared keys and their own account", async () => {
   await openKeys([
     { ...key("mine", true, attempted), Owner: "owner" },
     { ...key("theirs", true, attempted), Owner: "bob" },
     key("shared", true, attempted),
   ]);
-  const rotate = screen.getAllByRole("button", { name: "Rotate" });
-  for (const [index, count] of [1, 0, 0].entries()) {
-    fireEvent.click(rotate[index]);
+  const row = (name: string) => within(screen.getByText(name).closest("tr")!);
+  const otherOwner = row("theirs");
+  expect(otherOwner.queryByRole("button", { name: "Rotate" })).toBeNull();
+  expect(
+    otherOwner.getByRole("button", { name: "Inspect theirs" }),
+  ).toBeTruthy();
+  expect(otherOwner.getByRole("button", { name: "Revoke" })).toBeTruthy();
+
+  for (const [name, count] of [
+    ["mine", 1],
+    ["shared", 0],
+  ] as const) {
+    fireEvent.click(row(name).getByRole("button", { name: "Rotate" }));
     expect(screen.queryAllByLabelText(/^This is my own account/)).toHaveLength(
       count,
     );

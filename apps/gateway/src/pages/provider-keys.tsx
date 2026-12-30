@@ -241,6 +241,10 @@ export function ProviderKeysPage({
                     const safe = redactValue(row);
                     const name = String(safe.Name ?? "");
                     const provider = String(safe.Provider ?? "");
+                    const ownsKey =
+                      Boolean(safe.Owner) && safe.Owner === directory.Actor;
+                    const canRotateKey =
+                      canManageKeys && (!safe.Owner || ownsKey);
                     const statusObj = asRecord(safe.Status);
                     const quota = asRecord(safe.Quota);
                     const state = keyState(safe, now);
@@ -374,7 +378,7 @@ export function ProviderKeysPage({
                         </td>
                         <td className="cell-actions">
                           <div className="row row-end">
-                            {canManageKeys && (
+                            {canRotateKey && (
                               <button
                                 type="button"
                                 className="link"
@@ -386,7 +390,7 @@ export function ProviderKeysPage({
                                       Name: name,
                                       // The owner confirms their own account
                                       // again with each new key.
-                                      ...(safe.Owner === directory.Actor && {
+                                      ...(ownsKey && {
                                         OwnAccount: "true",
                                       }),
                                     },
