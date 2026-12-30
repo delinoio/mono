@@ -36,12 +36,13 @@ use tokio::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-fn setting(key: &str, fallback: &str) -> String {
-    std::env::var(key)
-        .ok()
-        .map(|v| v.trim().to_owned())
+fn setting(value: Option<String>, fallback: &str) -> String {
+    value
+        .as_deref()
+        .map(str::trim)
         .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| fallback.into())
+        .unwrap_or(fallback)
+        .to_owned()
 }
 
 async fn advance(pool: &PgPool, clients: &rpc::Clients, turn_deadline: Instant) -> Result<bool> {
@@ -130,7 +131,7 @@ async fn run() -> Result<()> {
     let clients = Arc::new(rpc::Clients::new()?);
     let pool = PgPoolOptions::new()
         .max_connections(6)
-        .connect(&setting("DATABASE_URL", ""))
+        .connect(&setting(std::env::var("DATABASE_URL").ok(), ""))
         .await?;
     let mut workers = JoinSet::new();
     workers.spawn(worker(pool.clone(), clients.clone(), true));

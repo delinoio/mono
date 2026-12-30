@@ -195,6 +195,11 @@ impl Clients {
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .build()?;
+        Self::from_env(http, |key| std::env::var(key).ok())
+    }
+
+    fn from_env(http: Client, read: impl Fn(&str) -> Option<String>) -> Result<Self> {
+        let setting = |key: &str, fallback: &str| setting(read(key), fallback);
         let make = |env: &str,
                     resource: &'static str,
                     scope: &'static str,
