@@ -76,6 +76,9 @@ func TestServiceAccess(t *testing.T) {
 		}
 		return d
 	}
+	if d := directory(alice); len(d.Teams) != 0 || len(d.Workspaces) != 0 || len(d.Organizations) != 1 || d.Organizations[0].ID != testOrg {
+		t.Fatal("directory lookup must expose only the selected organization before team creation")
+	}
 	call(alice, "", "team.create", object{"Name": "Studio", "Organization": testOrg}, 0)
 	call(bob, "", "team.create", object{"Name": "Other", "Organization": otherOrg}, 0)
 	mine, theirs := directory(alice), directory(bob)

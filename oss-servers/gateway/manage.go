@@ -201,9 +201,9 @@ func managementActor(s *state, h http.Header, now time.Time) (string, error) {
 }
 
 // managementCaller authenticates the caller of an action that is not public.
-func managementCaller(s *state, caller *externalCaller, h http.Header, action string, now time.Time) (string, error) {
+func managementCaller(s *state, caller *externalCaller, h http.Header, now time.Time) (string, error) {
 	if caller != nil {
-		return caller.actor(s, action, now)
+		return caller.actor(s, now)
 	}
 	return managementActor(s, h, now)
 }
@@ -331,7 +331,7 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 			}
 		}
 		if scope != publicAction {
-			entry.Actor, rejected = managementCaller(s, caller, req.Header(), action, now)
+			entry.Actor, rejected = managementCaller(s, caller, req.Header(), now)
 			if rejected != nil {
 				return rejected
 			}
@@ -373,7 +373,7 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 				}
 				return rejected
 			}
-			if caller != nil && caller.member != nil && (action == "team.create" || action == "workspace.create") {
+			if caller != nil && (action == "team.create" || action == "workspace.create") {
 				if s.PendingActivations == nil {
 					s.PendingActivations = map[string]string{}
 				}
