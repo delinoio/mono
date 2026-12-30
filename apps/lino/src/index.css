@@ -397,6 +397,16 @@ h2 {
   background: var(--dui-color-backdrop);
 }
 
+.lino-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  background: var(--dui-color-backdrop);
+}
+
 /* Welcome & Sign-In screen */
 .lino-welcome {
   position: relative;

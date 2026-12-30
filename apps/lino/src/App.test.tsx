@@ -598,6 +598,64 @@ test("show failed checks separately and confirm stop without deleting memory", a
   );
 });
 
+test("older iOS webviews can cancel or confirm a task stop without showModal", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    HTMLDialogElement.prototype,
+    "showModal",
+  )!;
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+  try {
+    const stops: unknown[] = [];
+    mount(
+      (method, message) => {
+        if (method === "UpdateTask") {
+          stops.push(message);
+          return {};
+        }
+        return {
+          ...home,
+          tasks: [
+            {
+              taskId: "task",
+              condition: "Watch prices",
+              status: "TASK_STATUS_ACTIVE",
+            },
+          ],
+        };
+      },
+      () => null,
+      "ios",
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Tasks" }));
+    const opener = screen.getByRole("button", { name: "Stop" });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = screen.getByRole("dialog");
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    const stop = within(dialog).getByRole("button", { name: "Stop" });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(cancel, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(stop);
+    fireEvent.keyDown(stop, { key: "Tab" });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(cancel, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(stops).toHaveLength(0);
+
+    fireEvent.click(opener);
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Stop" }),
+    );
+    await waitFor(() =>
+      expect(stops).toEqual([{ taskId: "task", action: "TASK_ACTION_STOP" }]),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  } finally {
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", descriptor);
+  }
+});
+
 test("urgent alerts contain no content and are deduplicated per account", async () => {
   const alerts: unknown[] = [];
   mockIPC((name, args) => {
