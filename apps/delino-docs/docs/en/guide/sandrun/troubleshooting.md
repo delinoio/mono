@@ -18,7 +18,7 @@ Find the state or the message that you see. The **Requests** and **Runners** pag
 1. Check that the devices belong to the organization that you selected.
 2. On the **Overview** page, check the **Device pool**. A device must be **Online** and have enough free vCPUs, memory and disk for the profile. Sandboxes that SandRun did not create also use the capacity.
 3. For macOS, count the macOS sandboxes on the Mac. The limit is two. With a macOS template, only one sandbox of this origin can run, and the sandbox from which you made the template also counts. See [Runner images](/guide/sandrun/images).
-4. If a runner stays in **Creating**, check the billing status in OwnSand. Without credit or an active subscription, OwnSand rejects new sandboxes. The request continues after you fix the [billing problem](/guide/accounts-billing/non-payment).
+4. If a runner stays in **Creating**, check the billing status in OwnSand. Without credit or an active subscription, OwnSand rejects new sandboxes. The request continues after you fix the [billing problem](/guide/accounts-billing/non-payment). For a GitHub Actions job, SandRun also creates no runner unless the organization is linked to a billing account that has an active subscription and credit. See [Set up billing](/guide/accounts-billing#set-up-billing).
 5. If other requests have a higher priority, wait or change the priority in the profile. The change applies only to new requests.
 
 ## No eligible device

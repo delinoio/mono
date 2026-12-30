@@ -108,6 +108,7 @@ env_vars = ["SANDRUN_API_KEY"]
 - `timeout_seconds` 指定经过多长时间后停止命令。默认不设时限。
 - `local_path` 是相对于服务器运行目录的路径，该目录通常是项目根目录。省略此参数时，`sync` 使用该目录。
 - `exec` 返回新增输出的前 8 KiB 和后 24 KiB。`omitted` 字段给出其余输出的位置，`exec_output` 可以读取这些输出。
+- 一个会话同一时间只运行一个 `sync`。在它运行期间，对同一会话再次调用 `sync` 会以 `failed_precondition` 失败，即使指定了 `force` 也是如此。错误消息会给出正在运行的 `sync` 的 `transfer_id`，智能体可以将其传给 `transfer_status`。
 
 文件和命令的规则及限制与[开发会话](/zh-Hans/guide/sandrun/dev-sessions)相同。
 

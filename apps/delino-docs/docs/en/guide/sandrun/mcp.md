@@ -108,6 +108,7 @@ All tools use the organization of the server. A call waits at most 50 seconds. I
 - `timeout_seconds` stops the command after this time. The default is no limit.
 - `local_path` is relative to the directory in which the server runs, which is usually the root of the project. `sync` uses this directory if you omit the argument.
 - `exec` returns the first 8 KiB and the last 24 KiB of new output. The `omitted` field gives the positions of the rest, which `exec_output` can read.
+- A session runs one `sync` at a time. While one is active, another `sync` call for the session fails with `failed_precondition`, even with `force`. The error message gives the `transfer_id` of the active `sync`, which the agent can pass to `transfer_status`.
 
 The rules and limits for files and commands are the same as for [dev sessions](/guide/sandrun/dev-sessions).
 

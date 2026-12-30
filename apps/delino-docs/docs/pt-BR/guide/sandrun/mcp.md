@@ -108,6 +108,7 @@ Todas as ferramentas usam a organização do servidor. Cada chamada aguarda no m
 - `timeout_seconds` interrompe o comando após o tempo especificado. Por padrão, não há limite.
 - `local_path` é relativo ao diretório em que o servidor é executado, que geralmente é a raiz do projeto. `sync` usa esse diretório se você omitir o argumento.
 - `exec` retorna os primeiros 8 KiB e os últimos 24 KiB da nova saída. O campo `omitted` indica as posições do restante, que pode ser lido com `exec_output`.
+- Cada sessão executa apenas um `sync` por vez. Enquanto ele está ativo, outra chamada a `sync` para a mesma sessão falha com `failed_precondition`, mesmo com `force`. A mensagem de erro informa o `transfer_id` do `sync` ativo, que o agente pode passar para `transfer_status`.
 
 As regras e os limites para arquivos e comandos são os mesmos das [sessões de desenvolvimento](/pt-BR/guide/sandrun/dev-sessions).
 

@@ -57,7 +57,7 @@ Standardmäßig kann ein Mitglied beliebig viele Entwicklungssitzungen erstellen
 
 ## Audit-Ereignisse
 
-Unter **Audit-Ereignisse** sehen Sie die Änderungen in der Organisation, die neuesten zuerst. Alle Mitglieder können sie einsehen. SandRun bewahrt sie 90 Tage lang auf. Jedes Ereignis enthält den Zeitpunkt, die Aktion, die handelnde Person, das Ziel und gegebenenfalls den betroffenen Benutzer. Bei Aktionen mit einem API-Schlüssel wird auch der Schlüssel angezeigt.
+Unter **Audit-Ereignisse** sehen Sie die Änderungen in der Organisation, die neuesten zuerst. Alle Mitglieder können sie einsehen. SandRun bewahrt sie 90 Tage lang auf. Jedes Ereignis enthält den Zeitpunkt, die Aktion, die handelnde Person, das Ziel und gegebenenfalls den betroffenen Benutzer. Bei Aktionen mit einem API-Schlüssel wird auch der Schlüssel angezeigt. Wenn ein anderer Delino-Dienst wie SandCrew oder SandFlow für die Person gehandelt hat, zeigt das Ereignis auch die Client-ID dieses Dienstes.
 
 SandRun protokolliert folgende Aktionen:
 

@@ -1,6 +1,6 @@
 # Flux de travail TypeScript
 
-Choisissez TypeScript dans l’éditeur et sélectionnez un profil de session de développement Linux sur lequel SJE est installé. Utilisez un seul module qui exporte par défaut une fonction asynchrone. L’exécuteur fournit directement les fonctions et supprime les types sans les vérifier. N’importez pas de paquets et ne vous appuyez pas sur les variables globales de Node.js.
+Choisissez TypeScript dans l’éditeur et sélectionnez un profil de session de développement Linux. Son image doit contenir SJE, le moteur qui exécute le code du flux de travail, dans `/usr/local/bin/sje`. Utilisez un seul module qui exporte par défaut une fonction asynchrone. L’exécuteur fournit directement les fonctions et supprime les types sans les vérifier. N’importez pas de paquets et ne vous appuyez pas sur les variables globales de Node.js.
 
 ## Demander une approbation avant d’exécuter des commandes
 

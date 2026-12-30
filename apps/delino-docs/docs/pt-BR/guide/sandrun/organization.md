@@ -57,7 +57,7 @@ Por padrão, um membro pode criar qualquer número de sessões de desenvolviment
 
 ## Eventos de auditoria
 
-A página **Eventos de auditoria** mostra as alterações na organização, das mais recentes às mais antigas. Todos os membros podem consultar os eventos. O SandRun os mantém por 90 dias. Cada evento inclui a data e a hora, a ação, a pessoa, o alvo e, quando aplicável, o usuário afetado. Para ações realizadas com uma chave de API, também mostra a chave.
+A página **Eventos de auditoria** mostra as alterações na organização, das mais recentes às mais antigas. Todos os membros podem consultar os eventos. O SandRun os mantém por 90 dias. Cada evento inclui a data e a hora, a ação, a pessoa, o alvo e, quando aplicável, o usuário afetado. Para ações realizadas com uma chave de API, também mostra a chave. Quando outro serviço da Delino, como o SandCrew ou o SandFlow, age em nome da pessoa, o evento também mostra o ID de cliente desse serviço.
 
 O SandRun registra as seguintes ações:
 

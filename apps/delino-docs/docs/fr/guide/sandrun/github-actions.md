@@ -9,6 +9,7 @@ Vous avez besoin des éléments suivants :
 - Une organisation GitHub sur github.com et un compte GitHub disposant d’un accès administrateur à cette organisation, par exemple celui d’un propriétaire de l’organisation. SandRun ne connecte l’organisation que pour un tel compte. Les comptes personnels et GitHub Enterprise Server ne sont pas pris en charge.
 - Un accès administrateur à SandRun dans votre organisation Delino et des appareils OwnSand dans cette organisation. Consultez [Utiliser les appareils OwnSand](/fr/guide/sandrun/ownsand-link).
 - Une image qui répond aux [exigences des tâches GitHub Actions](/fr/guide/sandrun/images). L’image de base BusyBox ne répond pas à ces exigences.
+- Un compte de facturation disposant d’un abonnement actif et de crédit, auquel votre organisation Delino est associée. Chaque tâche qui démarre sur un exécuteur SandRun coûte 5 crédits. Consultez [Configurer la facturation](/fr/guide/accounts-billing#set-up-billing).
 
 ## Connecter une organisation GitHub
 

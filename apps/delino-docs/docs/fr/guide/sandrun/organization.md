@@ -57,7 +57,7 @@ Par défaut, un membre peut créer autant de sessions de développement qu’il 
 
 ## Événements d’audit
 
-La page **Événements d’audit** affiche les modifications apportées à l’organisation, des plus récentes aux plus anciennes. Tous les membres peuvent les consulter. SandRun les conserve pendant 90 jours. Chaque événement indique l’heure, l’action, son auteur, la cible et, le cas échéant, l’utilisateur concerné. Si l’action a été effectuée avec une clé API, l’événement indique également la clé utilisée.
+La page **Événements d’audit** affiche les modifications apportées à l’organisation, des plus récentes aux plus anciennes. Tous les membres peuvent les consulter. SandRun les conserve pendant 90 jours. Chaque événement indique l’heure, l’action, son auteur, la cible et, le cas échéant, l’utilisateur concerné. Si l’action a été effectuée avec une clé API, l’événement indique également la clé utilisée. Lorsqu’un autre service Delino, comme SandCrew ou SandFlow, a agi au nom de la personne, l’événement indique également l’identifiant client de ce service.
 
 SandRun enregistre les actions suivantes :
 
