@@ -31,7 +31,7 @@ func (e *env) checkRestoreClock(t *testing.T, snapshotID string, guestOS ownsand
 		t.Fatal("snapshot content missing")
 	}
 	if !snapshot.GetHasMemoryState() {
-		t.Skip("snapshot has no memory state")
+		t.Fatal("snapshot record is missing the expected memory state")
 	}
 
 	clockFailure := errors.New("injected clock RPC failure")
