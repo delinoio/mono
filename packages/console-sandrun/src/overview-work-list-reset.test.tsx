@@ -178,4 +178,39 @@ describe("live Overview updates and cached work lists", () => {
       expect(screen.queryByRole("button", { name: "Delete" })).toBeNull(),
     );
   });
+
+  test("identifies the Busy and Warm runner KPI destinations as all runners", async () => {
+    renderPage("");
+
+    await click(await screen.findByRole("button", { name: /Busy runners/ }));
+    await screen.findByRole("heading", { level: 1, name: "Runners" });
+    expect(screen.getByRole("combobox", { name: "State" }).textContent).toBe(
+      "All states",
+    );
+    expect(
+      screen.getByRole("combobox", { name: "Runner profile" }).textContent,
+    ).toBe("All profiles");
+
+    await click(screen.getByRole("link", { name: "Overview" }));
+    await click(await screen.findByRole("button", { name: /Warm runners/ }));
+    await screen.findByRole("heading", { level: 1, name: "Runners" });
+    expect(screen.getByRole("combobox", { name: "State" }).textContent).toBe(
+      "All states",
+    );
+    expect(
+      screen.getByRole("combobox", { name: "Runner profile" }).textContent,
+    ).toBe("All profiles");
+  });
+
+  test("identifies the Waiting in queue KPI destination as all requests", async () => {
+    renderPage("");
+
+    await click(
+      await screen.findByRole("button", { name: /Waiting in queue/ }),
+    );
+    await screen.findByRole("heading", { level: 1, name: "Requests" });
+    expect(screen.getByRole("combobox", { name: "State" }).textContent).toBe(
+      "All states",
+    );
+  });
 });
