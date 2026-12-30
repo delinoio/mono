@@ -103,13 +103,16 @@ describe("Acme Robotics", { serial: true, session: "alice" }, () => {
       app.open(team + "settings/members"),
     );
     await expect(screen.getByRole("button", "Invite")).toBeVisible();
-    const bob = screen.getByRole("listitem").filter({ hasText: "bob" });
+    const bobName = screen.getByText("bob", { exact: true });
+    const bob = screen.getByRole("listitem").filter({ has: bobName });
     if (!(await bob.count())) {
-      await screen.getByLabel("Email").fill("bob@example.test");
+      const bobEmail = "bob@example.test";
+      await screen.getByLabel("Email").fill(bobEmail);
       await checkRpc(browser, "accounts", "InviteOrganizationMember", () =>
         screen.getByRole("button", "Invite").tap(),
       );
       const invitation = await screen
+        .getByRole("region", bobEmail, { exact: true })
         .getByLabel("Invitation link")
         .inputValue();
       expect(invitation.startsWith(qa.console + "/invite/")).toBe(true);
@@ -125,7 +128,7 @@ describe("Acme Robotics", { serial: true, session: "alice" }, () => {
       await app.open(team + "settings/permissions");
       await screen
         .getByRole("row")
-        .filter({ hasText: "bob" })
+        .filter({ has: bobName })
         .getByRole("combobox", "OwnSand")
         .tap();
       await checkRpc(browser, "accounts", "SetProductAccess", () =>

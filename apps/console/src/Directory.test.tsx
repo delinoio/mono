@@ -1257,9 +1257,10 @@ test.each(["   ", ""])(
 
 test("restores pending invitations after a failed directory refresh and retry", async () => {
   const path = "/studio/settings/members";
+  const bobEmail = "bob@example.test";
   const earlier = {
     invitationId: "earlier-invitation",
-    email: "earlier@example.test",
+    email: "bobby@example.test",
   };
   let pending = [earlier];
   let failRefresh = false;
@@ -1295,7 +1296,7 @@ test("restores pending invitations after a failed directory refresh and retry", 
   };
   mount(path, methods);
   fireEvent.change(await screen.findByLabelText(messages.email), {
-    target: { value: "new@example.test" },
+    target: { value: bobEmail },
   });
   fireEvent.click(screen.getByRole("button", { name: messages.inviteMember }));
   const retry = await screen.findByRole("button", { name: messages.retry });
@@ -1310,24 +1311,30 @@ test("restores pending invitations after a failed directory refresh and retry", 
   failRefresh = false;
   mount(path, methods);
   const restored = await screen.findByRole("region", {
-    name: "new@example.test",
+    name: bobEmail,
   });
+  expect(
+    await screen.findByRole("region", { name: earlier.email }),
+  ).toBeTruthy();
+  expect(
+    screen.getAllByRole("textbox", { name: messages.inviteLink }),
+  ).toHaveLength(2);
+  expect(
+    screen
+      .getAllByRole("listitem")
+      .some((row) => within(row).queryByText("bob", { exact: true })),
+  ).toBe(false);
   expect(
     within(restored).getByRole<HTMLInputElement>("textbox", {
       name: messages.inviteLink,
     }).value,
   ).toBe(`${window.location.origin}/invite/new-invitation`);
-  expect(
-    await screen.findByRole("region", { name: earlier.email }),
-  ).toBeTruthy();
   fireEvent.click(
     within(restored).getByRole("button", { name: messages.revoke }),
   );
   await waitFor(() => expect(revoked).toStrictEqual(["new-invitation"]));
   await waitFor(() =>
-    expect(
-      screen.queryByRole("region", { name: "new@example.test" }),
-    ).toBeNull(),
+    expect(screen.queryByRole("region", { name: bobEmail })).toBeNull(),
   );
   expect(screen.getByRole("region", { name: earlier.email })).toBeTruthy();
 });
