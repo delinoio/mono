@@ -1460,9 +1460,20 @@ test("server packages have no check that CI skips", () => {
   }
 });
 
-function assertServerBuildOutputs(repoRoot, workflow) {
-  const build = workflowJobs(workflow).get("build-servers");
+function assertServerArtifactWiring(repoRoot, workflow) {
+  const jobs = workflowJobs(workflow);
+  const build = jobs.get("build-servers");
   assert.ok(build, "Deploy workflow has no build-servers job");
+  const deploy = jobs.get("deploy-servers");
+  assert.ok(deploy, "Deploy workflow has no deploy-servers job");
+  const selection = deploy.indexOf(
+    "run: scripts/ci/select-deploy-artifacts.sh servers",
+  );
+  const validation = deploy.indexOf(
+    "- name: Check that every server archive was downloaded",
+  );
+  assert.ok(selection >= 0 && validation > selection);
+  const steps = deploy.split(/^ {6}- /mu);
   const outputs = build.match(/^ {4}outputs:\n((?: {6}.*\n)*)/mu)?.[1] ?? "";
   const outputLines = outputs.split("\n");
   for (const { dir, manifest } of readWorkspacePackages(repoRoot)) {
@@ -1475,18 +1486,43 @@ function assertServerBuildOutputs(repoRoot, workflow) {
       ),
       `${dir}/package.json requires a build-servers artifact output for ${image}`,
     );
+    const id = `needs.build-servers.outputs['${image}']`;
+    const idLine = `          artifact-ids: \${{ ${id} }}`;
+    const downloads = steps.filter((step) => step.split("\n").includes(idLine));
+    const description = `${dir}/package.json requires an isolated artifact download for ${image}`;
+    assert.equal(downloads.length, 1, description);
+    const [download] = downloads;
+    assert.match(
+      download,
+      /^ {8}uses: actions\/download-artifact@/mu,
+      description,
+    );
+    const lines = download.split("\n");
+    for (const line of [
+      `        if: \${{ contains(fromJSON(needs.plan.outputs.servers).*.imageName, '${image}') && ${id} != '' }}`,
+      `          path: \${{ runner.temp }}/server-artifacts/${image}`,
+      "          github-token: ${{ github.token }}",
+      "          run-id: ${{ github.run_id }}",
+    ]) {
+      assert.ok(lines.includes(line), `${description} with ${line.trim()}`);
+    }
+    const position = deploy.indexOf(download);
+    assert.ok(
+      selection < position && position < validation,
+      `${description} between selection and validation`,
+    );
   }
 }
 
-test("the deploy workflow declares an artifact ID output for every server", () => {
+test("the deploy workflow wires each server artifact to an isolated download", () => {
   const workflow = readFileSync(
     join(root, ".github/workflows/deploy.yml"),
     "utf8",
   );
-  assertServerBuildOutputs(root, workflow);
+  assertServerArtifactWiring(root, workflow);
 });
 
-test("a server package without a build artifact output fails the workflow check", (t) => {
+test("a server package requires both an artifact output and a download step", (t) => {
   const repoRoot = mkdtempSync(join(tmpdir(), "server-artifact-outputs-"));
   t.after(() => rmSync(repoRoot, { recursive: true, force: true }));
   const dir = join(repoRoot, "servers", "fixture-api");
@@ -1503,8 +1539,16 @@ test("a server package without a build artifact output fails the workflow check"
     "utf8",
   );
   assert.throws(
-    () => assertServerBuildOutputs(repoRoot, workflow),
+    () => assertServerArtifactWiring(repoRoot, workflow),
     /servers\/fixture-api\/package\.json requires a build-servers artifact output for fixture-api/u,
+  );
+  const withOutput = workflow.replace(
+    /^ {6}accounts-api: .*$/mu,
+    "$&\n      fixture-api: ${{ matrix.server.imageName == 'fixture-api' && steps.server-artifact.outputs.artifact-id || '' }}",
+  );
+  assert.throws(
+    () => assertServerArtifactWiring(repoRoot, withOutput),
+    /servers\/fixture-api\/package\.json requires an isolated artifact download for fixture-api/u,
   );
 });
 
