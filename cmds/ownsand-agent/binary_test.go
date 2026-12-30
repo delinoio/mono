@@ -192,11 +192,11 @@ func stopBinaryAgent(t *testing.T, agent *processRuntimeAgent) {
 
 func (a *processRuntimeAgent) waitForReport(t *testing.T, cp *testcp.Server, from int) *ownsandv1.StateReport {
 	t.Helper()
-	env, _ := cp.WaitFor(binaryAgentTimeout, from, func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	env, _ := cp.WaitFor(binaryAgentTimeout, from, func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 	if env == nil {
 		t.Fatalf("no state report\n%s", a.logs.String())
 	}
-	return env.GetStateReport()
+	return env.GetStateReportPage().GetReport()
 }
 
 func sendProcessRuntimeCreate(t *testing.T, cp *testcp.Server, id string) string {

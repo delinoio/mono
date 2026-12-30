@@ -412,10 +412,6 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 			if err != nil {
 				var epochErr *invalidStateEpochError
 				if errors.As(err, &epochErr) {
-					// The first page of an initial report cannot be reconciled
-					// yet, so the channel closes with the same cause and
-					// diagnostics as an unpaged report. The handler still
-					// returns the invalid-argument wire error.
 					h.warnRejectedStateEpoch(conn.Context(), conn, epochErr.valueBytes)
 					conn.Close(errInitialStateReportFailed)
 				} else {
@@ -652,8 +648,8 @@ func (s *Service) handleEnvelope(ctx context.Context, conn *hub.Conn, env *ownsa
 		err = s.handleHeartbeat(ctx, conn, m.Heartbeat)
 	case *ownsandv1.AgentEnvelope_CapabilityReport:
 		err = s.handleCapabilityReport(ctx, conn, m.CapabilityReport)
-	case *ownsandv1.AgentEnvelope_StateReport:
-		err = s.handleStateReport(ctx, conn, m.StateReport)
+	case *ownsandv1.AgentEnvelope_StateReportPage:
+		err = s.handleStateReport(ctx, conn, m.StateReportPage.GetReport())
 	case *ownsandv1.AgentEnvelope_SandboxUpdate:
 		err = s.handleSandboxUpdate(ctx, conn, m.SandboxUpdate.GetSandbox())
 	case *ownsandv1.AgentEnvelope_CommandResult:

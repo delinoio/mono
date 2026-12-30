@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"maps"
 	"net"
 	"net/http"
@@ -65,11 +64,9 @@ func (m *Managed) UseModelsDev(value string) error { return m.g.configureModelsD
 // from it. Without this call, those links are relative paths.
 func (m *Managed) UsePublicOrigin(value string) error { return m.g.configurePublicOrigin(value) }
 
-func (m *Managed) Close()                                       { m.g.db.Close() }
-func (m *Managed) Ping(ctx context.Context) error               { return m.g.db.Ping(ctx) }
-func (m *Managed) RunWorkers(ctx context.Context)               { m.g.workers(ctx) }
-func (m *Managed) Infer(w http.ResponseWriter, r *http.Request) { m.g.infer(w, r) }
-
+func (m *Managed) Close()                         { m.g.db.Close() }
+func (m *Managed) Ping(ctx context.Context) error { return m.g.db.Ping(ctx) }
+func (m *Managed) RunWorkers(ctx context.Context) { m.g.workers(ctx) }
 func (m *Managed) InferMember(w http.ResponseWriter, r *http.Request, allowed func(identity.DirectoryMember) (bool, error)) {
 	var member identity.DirectoryMember
 	err := m.g.db.View(r.Context(), func(snapshot *state) error {
@@ -109,47 +106,18 @@ func (m *Managed) Serve(ctx context.Context, listener net.Listener, handler http
 	return m.g.serve(ctx, listener, handler, window)
 }
 
-// ExecuteAs accepts only the subject verified by the embedding server.
-// Request headers never select a management identity.
-func (m *Managed) ExecuteAs(ctx context.Context, subject string, req *connect.Request[v1.ExecuteRequest]) (*connect.Response[v1.ExecuteResponse], error) {
-	return m.g.execute(ctx, req, &externalCaller{subject: subject, approved: m.g.approved})
-}
-
-// ExecuteService accepts only a service token that this installation issued.
-// The embedding server must not expose any other interface to such a token.
-func (m *Managed) ExecuteService(ctx context.Context, token string, req *connect.Request[v1.ExecuteRequest]) (*connect.Response[v1.ExecuteResponse], error) {
-	// Reject an unknown token before the audited transaction. An anonymous
-	// caller must not add audit entries to the state that all users share.
-	err := m.g.db.View(ctx, func(s *state) error {
-		_, err := s.Identity.AuthenticateService(token, time.Now())
-		return err
-	})
-	if err != nil {
-		id := newID()
-		if !errors.Is(err, identity.ErrUnauthenticated) {
-			err = errManagementStore
-		}
-		slog.WarnContext(ctx, "service authentication failed", "request_id", id, "outcome", managementError(id, err).Message())
-		return nil, managementError(id, err)
-	}
-	return m.g.execute(ctx, req, &externalCaller{token: token, approved: m.g.approved})
-}
-
-// externalCaller is either a subject that the embedding server verified or the
-// bearer of a service token. Both get the same provider, credential and alert
-// restrictions. Only a subject can provision or manage identities.
+// A service token identifies a service of the verified member.
 type externalCaller struct {
-	subject, token string
-	member         *identity.DirectoryMember
-	approved       func(string) bool
+	member   identity.DirectoryMember
+	token    string
+	approved func(string) bool
 }
 
+// ExecuteMember requires the directory grant for the user or service owner.
+// The embedding server checks service tokens with ServiceMember before it
+// calls the directory. The transaction checks the owner again.
 func (m *Managed) ExecuteMember(ctx context.Context, member identity.DirectoryMember, token string, req *connect.Request[v1.ExecuteRequest]) (*connect.Response[v1.ExecuteResponse], error) {
-	caller := &externalCaller{token: token, member: &member, approved: m.g.approved}
-	if token == "" {
-		caller.subject = member.Subject
-	}
-	return m.g.execute(ctx, req, caller)
+	return m.g.execute(ctx, req, &externalCaller{member: member, token: token, approved: m.g.approved})
 }
 
 func (m *Managed) ServiceMember(ctx context.Context, token string) (identity.DirectoryMember, error) {
@@ -190,23 +158,18 @@ func (m *Managed) DeliverActivations(ctx context.Context, deliver func(context.C
 }
 
 // actor resolves the caller inside the management transaction.
-func (c externalCaller) actor(s *state, action string, now time.Time) (string, error) {
-	if c.member != nil {
-		if c.token != "" {
-			owner, err := s.Identity.ServiceMember(c.token, now)
-			if err != nil || owner.Membership != c.member.Membership || owner.Organization != c.member.Organization || owner.Subject != c.member.Subject {
-				return "", identity.ErrDenied
-			}
-		}
-		actor, err := s.Identity.DirectoryActor(*c.member)
-		if err != nil || c.token == "" {
-			return actor, err
-		}
-	}
+func (c externalCaller) actor(s *state, now time.Time) (string, error) {
 	if c.token != "" {
-		return s.Identity.AuthenticateService(c.token, now)
+		owner, err := s.Identity.ServiceMember(c.token, now)
+		if err != nil || owner.Membership != c.member.Membership || owner.Organization != c.member.Organization || owner.Subject != c.member.Subject {
+			return "", identity.ErrDenied
+		}
 	}
-	return s.Identity.ExternalActor(c.subject, action == "identity.list", now)
+	actor, err := s.Identity.DirectoryActor(c.member)
+	if err != nil || c.token == "" {
+		return actor, err
+	}
+	return s.Identity.AuthenticateService(c.token, now)
 }
 
 // managedService keeps hosted service tokens narrower than the whole
@@ -272,7 +235,7 @@ func managedAction(action string) bool {
 }
 
 func (c externalCaller) permits(action, ws string, raw json.RawMessage) bool {
-	if (c.subject == "") == (c.token == "") || !managedAction(action) {
+	if c.member.Subject == "" || !managedAction(action) {
 		return false
 	}
 	switch action {
@@ -308,7 +271,7 @@ func (c externalCaller) denial(action, ws string, raw json.RawMessage) error {
 	const describe = "Call action.describe and use an action with Available set to true."
 	scope, _ := managementGrant(action)
 	switch {
-	case (c.subject == "") == (c.token == ""):
+	case c.member.Subject == "":
 		return errDenied
 	case commands[action] == 0:
 		return unknownActionError(errDenied, action)

@@ -410,19 +410,11 @@ func TestSurvivingCopyExportSurvivesOriginalLoss(t *testing.T) {
 	}
 }
 
-// TestRemovingDeviceFailsExportOfLegacyOwner checks the device removal rule
-// for an active export whose row has no owner device (export_device_id is
-// NULL, as a claim by a release from before the column leaves it), where the
-// device that holds the original owns the export. Removing that device fails
-// the attempt (owner_device_removed) with a clean-up job although B's imported
-// copy keeps the snapshot, and the retry then runs on B. The controls keep the
-// export: an explicit owner on another device whose original is removed, and
-// the removal of an unrelated device.
-func TestRemovingDeviceFailsExportOfLegacyOwner(t *testing.T) {
+func TestRemovingDeviceFailsOnlyItsOwnExport(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
-		// owner is the export_device_id to write: "" is NULL, "A" and "B"
+		// owner is the export_device_id to write: "A" and "B"
 		// name the original's device and the copy's device.
 		owner string
 		// remove names the device to remove: "A" (the original) or "C".
@@ -430,9 +422,9 @@ func TestRemovingDeviceFailsExportOfLegacyOwner(t *testing.T) {
 		// failed is whether the removal must fail the active export.
 		failed bool
 	}{
-		{name: "legacy owner removed", owner: "", remove: "A", failed: true},
+		{name: "original owner removed", owner: "A", remove: "A", failed: true},
 		{name: "explicit copy owner, original removed", owner: "B", remove: "A", failed: false},
-		{name: "legacy owner, unrelated device removed", owner: "", remove: "C", failed: false},
+		{name: "unrelated device removed", owner: "A", remove: "C", failed: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -458,15 +450,10 @@ func TestRemovingDeviceFailsExportOfLegacyOwner(t *testing.T) {
 			}
 			// Rewrite the owner column only: the claim guard of migration 0026
 			// acts on a changed command or channel, which this update leaves.
-			var owner any
-			switch tc.owner {
-			case "A":
-				owner = f.devA.ID
-			case "B":
-				owner = f.devB.ID
-			}
-			if _, err := f.env.DB.Pool.Exec(ctx, "UPDATE snapshots SET export_device_id = $2 WHERE snapshot_id = $1", f.snapID, owner); err != nil {
-				t.Fatal(err)
+			if tc.owner == "B" {
+				if _, err := f.env.DB.Pool.Exec(ctx, "UPDATE snapshots SET export_device_id = $2 WHERE snapshot_id = $1", f.snapID, f.devB.ID); err != nil {
+					t.Fatal(err)
+				}
 			}
 			jobsBefore := cleanupJobs(t, f.env)
 
@@ -610,13 +597,13 @@ func TestStateReportOmittedOriginalKeepsSurvivingCopy(t *testing.T) {
 // TestStateReportOmittedOriginalFailsItsOwnExport checks that a retry that
 // runs on the original device fails when that device reports that it no longer
 // has the snapshot, while the imported copy keeps the snapshot and runs the
-// next retry. A row without an owner device belongs to the original.
+// next retry.
 func TestStateReportOmittedOriginalFailsItsOwnExport(t *testing.T) {
 	t.Parallel()
-	for _, legacy := range []bool{false, true} {
+	for _, missingOwner := range []bool{false, true} {
 		name := "explicit owner"
-		if legacy {
-			name = "legacy owner"
+		if missingOwner {
+			name = "missing owner"
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -631,7 +618,7 @@ func TestStateReportOmittedOriginalFailsItsOwnExport(t *testing.T) {
 			if got := f.ownerDevice(t); got != f.devA.ID {
 				t.Fatalf("export owner device = %q, want A (%s)", got, f.devA.ID)
 			}
-			if legacy {
+			if missingOwner {
 				if _, err := f.env.DB.Pool.Exec(ctx, "UPDATE snapshots SET export_device_id = NULL WHERE snapshot_id = $1", f.snapID); err != nil {
 					t.Fatal(err)
 				}

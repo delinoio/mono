@@ -386,34 +386,6 @@ func (s *State) Purge(now time.Time) {
 	s.purgeServices(now)
 }
 
-// ExternalActor resolves a subject authenticated by the embedding server.
-// Call only in a managed installation, under the installation write lock.
-func (s *State) ExternalActor(subject string, create bool, now time.Time) (string, error) {
-	if subject == "" || s.Owner != "" {
-		return "", ErrUnauthenticated
-	}
-	for _, a := range s.Accounts {
-		if a.DirectoryOrganization == "" && a.Subject == subject {
-			return a.ID, nil
-		}
-	}
-	if !create {
-		return "", schema.New(ErrDenied, "", "This account has no workspace yet.", "Call identity.list once to create it.")
-	}
-	if s.Accounts == nil {
-		s.Accounts = map[string]account{}
-		s.Organizations = map[string]Organization{}
-		s.Teams = map[string]Team{}
-		s.Workspaces = map[string]Workspace{}
-		s.Bindings = map[string]map[string]Role{}
-	}
-	actor := id(now)
-	s.Accounts[actor] = account{User: User{ID: actor}, Subject: subject}
-	org := s.organization(actor, "Default", now)
-	s.team(org.ID, "Default", now)
-	return actor, nil
-}
-
 type DirectoryMember struct {
 	Organization, Membership, Subject string
 	Role                              Role

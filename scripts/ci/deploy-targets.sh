@@ -106,7 +106,26 @@ check_plan() {
   CHANGESET_PLAN_FILE="${CHANGESET_PLAN_FILE:-}" "$guard" < /dev/null
 }
 
-# GHCR can report a freshly pushed tag as missing. Until registries guarantee
+# Prints the single manifest digest from Docker's push completion line and
+# sends the full push output to the job log.
+push_image_digest() {
+  local ref="$1" output reported status=0
+  local completion='^([^[:space:]]+): digest: (sha256:[0-9a-f]{64}) size: [0-9]+[[:space:]]*$'
+  output="$(docker push "$ref" < /dev/null)" || status=$?
+  printf '%s\n' "$output" >&2
+  if (( status != 0 )); then
+    echo "::error::Docker push failed for $ref." >&2
+    return "$status"
+  fi
+  reported="$(awk '$2 == "digest:"' <<< "$output")" || return 1
+  if [[ ! "$reported" =~ $completion || "${BASH_REMATCH[1]}" != "${ref##*:}" ]]; then
+    echo "::error::Docker push for $ref did not report exactly one valid manifest digest." >&2
+    return 1
+  fi
+  printf '%s\n' "${BASH_REMATCH[2]}"
+}
+
+# GHCR can report a freshly pushed manifest as missing. Until registries guarantee
 # immediate visibility, retry only the lookup and discard failed attempts'
 # stdout so that only a successful response reaches the digest checks.
 inspect_manifest() {
@@ -153,7 +172,7 @@ deploy_servers() {
   source "$here/changeset-plan.sh"
   validate_changeset_plan
   echo "## Servers" >> "$summary"
-  local name image_name dir version service hostnames port protocol udp_ports ref digest image origins
+  local name image_name dir version service hostnames port protocol udp_ports ref pushed digest image origins
   local env_content env_digest env_payload rows target token_key destination repository token
   rows="$(plan_rows SERVERS "$SERVERS" '.[] | [.name, .imageName, .dir, .version, .service, .hostnames, .port, .upstreamProtocol, .udpPorts, .target] | @tsv')" || exit 1
   while IFS=$'\t' read -r -u 3 name image_name dir version service hostnames port protocol udp_ports target; do
@@ -192,10 +211,10 @@ deploy_servers() {
         exit 1
       fi
     fi
-    ref="$VPS_REGISTRY/$service:$SHA"
-    docker tag "$image_name:$SHA" "$ref" < /dev/null
-    docker push --quiet "$ref" < /dev/null
     repository="$VPS_REGISTRY/$service"
+    ref="$repository:$SHA"
+    docker tag "$image_name:$SHA" "$ref" < /dev/null
+    pushed="$(push_image_digest "$ref")" || exit 1
     if [[ "$target" == fly ]]; then
       # A new GHCR package starts private. Publish the same build to the
       # app's Fly registry so its first Machine can start without GHCR access.
@@ -207,16 +226,20 @@ deploy_servers() {
       # Docker's password is the token without the HTTP authorization scheme.
       docker login registry.fly.io --username x --password-stdin <<< "${token#FlyV1 }"
       docker tag "$image_name:$SHA" "$ref" < /dev/null
-      docker push --quiet "$ref" < /dev/null
+      pushed="$(push_image_digest "$ref")" || exit 1
     fi
+    ref="$repository@$pushed"
     # Fly reports the running platform manifest. An index can also include
     # BuildKit attestations, so only a unique linux/amd64 image can match.
     digest="$(inspect_manifest "$ref" \
-      | jq -r --arg target "$target" '
-          if $target == "fly" and has("manifests") then
+      | jq -rs --arg pushed "$pushed" --arg target "$target" '
+          if length != 1 or .[0].digest != $pushed then
+            error("expected the pushed manifest digest \($pushed)")
+          else .[0] end
+          | if $target == "fly" and has("manifests") then
             [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")]
             | if length == 1 then .[0].digest else error("expected one linux/amd64 manifest") end
-          else .digest end')"
+          else $pushed end')"
     if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
       echo "::error::The registry returned no digest for $ref: ${digest:-<empty>}" >&2
       exit 1

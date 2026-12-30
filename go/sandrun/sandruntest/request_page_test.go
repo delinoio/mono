@@ -339,11 +339,13 @@ func TestListRequestsActiveCursorSurvivesEndedRows(t *testing.T) {
 			t.Fatalf("got %q, want b", id)
 		}
 	})
-	t.Run("malformed tokens are invalid", func(t *testing.T) {
+	t.Run("malformed and obsolete active tokens are invalid", func(t *testing.T) {
 		t.Parallel()
 		_, org, client := seed(t)
 		for _, token := range []string{
-			"!", "x", "-1",
+			"!", "x", "-1", "2",
+			base64.RawURLEncoding.EncodeToString([]byte("q1:" + strconv.Itoa(int(high)) + ",100000000000,a")),
+			base64.RawURLEncoding.EncodeToString([]byte("q1:" + strconv.Itoa(int(normal)) + ",,e")),
 			base64.RawURLEncoding.EncodeToString([]byte("q2:1,2")),
 			base64.RawURLEncoding.EncodeToString([]byte("q2:x,,a")),
 			base64.RawURLEncoding.EncodeToString([]byte("q2:1,x,a")),
@@ -367,30 +369,6 @@ func TestListRequestsActiveCursorSurvivesEndedRows(t *testing.T) {
 			assertInvalidListFilter(t, err, "invalid page token")
 		}
 	})
-	t.Run("legacy q1 tokens resume after the same boundary", func(t *testing.T) {
-		t.Parallel()
-		_, org, client := seed(t)
-		// The boundary is a (high priority, queued at 100 s): the first seeded
-		// row. A legacy token carries the queue time as Unix nanoseconds.
-		legacy := func(payload string) string {
-			return base64.RawURLEncoding.EncodeToString([]byte(payload))
-		}
-		if id, _ := next(t, client, org, legacy("q1:"+strconv.Itoa(int(high))+",100000000000,a")); id != "b" {
-			t.Fatalf("after a: got %q, want b", id)
-		}
-		// An empty queue time is the boundary of a request without one, so only
-		// requests that sort after it remain: here none after e.
-		res, err := client.ListRequests(t.Context(), listTestRequest(&sandrunv1.ListRequestsRequest{
-			OrganizationId: org, PageSize: pageSize,
-			PageToken: legacy("q1:" + strconv.Itoa(int(normal)) + ",,e"),
-		}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(res.Msg.GetRequests()) != 0 || res.Msg.GetNextPageToken() != "" {
-			t.Fatalf("after e: got %v and token %q, want no rows", res.Msg.GetRequests(), res.Msg.GetNextPageToken())
-		}
-	})
 	t.Run("legacy q1 tokens are invalid for listings that include ended rows", func(t *testing.T) {
 		t.Parallel()
 		_, org, client := seed(t)
@@ -409,11 +387,5 @@ func TestListRequestsActiveCursorSurvivesEndedRows(t *testing.T) {
 		}))
 		assertInvalidListFilter(t, err, "invalid page token")
 	})
-	t.Run("numeric offset tokens still work", func(t *testing.T) {
-		t.Parallel()
-		_, org, client := seed(t)
-		if id, _ := next(t, client, org, "2"); id != "c" {
-			t.Fatalf("got %q, want c", id)
-		}
-	})
+
 }

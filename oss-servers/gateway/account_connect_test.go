@@ -163,7 +163,7 @@ func TestManagedAccounts(t *testing.T) {
 	if _, err := p.call(p.alice, "account.connect", in); !errors.Is(err, errDenied) || located(err).Field != "/Service" {
 		t.Fatal("registered an unapproved provider", err)
 	}
-	c := externalCaller{token: "service", approved: approved}
+	c := externalCaller{member: testMember("subject"), token: "service", approved: approved}
 	for _, action := range []string{"account.connect", "pool.set", "pool.list", "pool.delete"} {
 		if !c.permits(action, "w", json.RawMessage(`{"Secret":"s"}`)) || !p.g.available(action) {
 			t.Error("missing on a hosted deployment", action)

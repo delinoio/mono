@@ -64,9 +64,6 @@ type StatusOptions struct {
 	// poll and the pending unlinks stay idle, and the RPCs that need
 	// Delino Accounts fail with unavailable.
 	Client accountsv1connect.UsageServiceClient
-	// WriteOwnerUnlinks allows creation of durable owner unlink intents.
-	// All instances read and retry existing intents during rollout.
-	WriteOwnerUnlinks bool
 	// Metrics provides the meter of the status metrics; nil records none.
 	Metrics metric.MeterProvider
 	// Timing overrides DefaultStatusTiming.
@@ -104,7 +101,6 @@ type Statuses struct {
 	timing    StatusTiming
 	metrics   *statusMetrics
 
-	writeOwnerUnlinks bool
 	whileHeld         func(func(*lease.Period)) bool
 	manualPresence    bool
 	manualPoll        bool
@@ -147,7 +143,7 @@ func NewStatuses(opts StatusOptions) *Statuses {
 	return &Statuses{
 		db: opts.DB, logger: opts.Logger, now: opts.Now, ownership: opts.Ownership, client: opts.Client, timing: timing,
 		metrics: newStatusMetrics(opts.Metrics), kick: make(chan struct{}, 1), staleLogged: map[string]time.Time{},
-		writeOwnerUnlinks: opts.WriteOwnerUnlinks, whileHeld: opts.WhileHeld, manualPresence: opts.ManualLinkPresence, manualPoll: opts.ManualPoll,
+		whileHeld: opts.WhileHeld, manualPresence: opts.ManualLinkPresence, manualPoll: opts.ManualPoll,
 		manualUnlinkRetry: opts.ManualUnlinkRetry,
 		run:               runSeams{now: time.Now, newTimer: newWorkerTimer},
 	}

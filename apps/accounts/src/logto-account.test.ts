@@ -32,46 +32,89 @@ describe("createLogtoAccountClient", () => {
     ]);
   });
 
-  test("revokeOtherSessions deletes only non-current sessions with revokeGrantsTarget=all", async () => {
-    const deletes: string[] = [];
-    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const url = String(input);
-      if (init?.method === "DELETE") {
-        deletes.push(url);
-        return new Response(null, { status: 204 });
-      }
-      if (url.endsWith("/api/my-account/sessions")) {
-        return new Response(
-          JSON.stringify({
-            sessions: [
-              { payload: { uid: "sess-current" }, isCurrent: true },
-              { payload: { uid: "sess-other-1" }, isCurrent: false },
-              { payload: { uid: "sess-other-2" }, isCurrent: false },
-            ],
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      if (url.endsWith("/api/my-account/grants")) {
-        return new Response(JSON.stringify({ grants: [] }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      return new Response(null, { status: 404 });
-    });
+  const networkError = new TypeError("Failed to fetch");
 
-    const client = createLogtoAccountClient(
-      "https://auth.delino.test",
-      async () => "account-token",
-    );
-    await client.revokeOtherSessions();
+  test.each([
+    { name: "all deletions succeed", results: [204, 204, 204], attempts: 3 },
+    {
+      name: "one session is already gone",
+      results: [404, 204, 204],
+      attempts: 3,
+    },
+    {
+      name: "server errors keep the first failure",
+      results: [500, 503, 204],
+      attempts: 3,
+      failure: { status: 500, requiresVerification: false },
+    },
+    {
+      name: "a network error keeps the first failure",
+      results: [networkError, 500, 204],
+      attempts: 3,
+      failure: networkError,
+    },
+    {
+      name: "403 stops revocation for verification",
+      results: [403, 204, 204],
+      attempts: 1,
+      failure: { status: 403, requiresVerification: true },
+    },
+    {
+      name: "401 takes precedence over an earlier failure",
+      results: [500, 401, 204],
+      attempts: 2,
+      failure: { status: 401, requiresVerification: true },
+    },
+  ])(
+    "revokeOtherSessions when $name",
+    async ({ results, attempts, failure }) => {
+      const deletes: string[] = [];
+      rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (init?.method === "DELETE") {
+          const result = results[deletes.length];
+          deletes.push(url);
+          if (result instanceof Error) throw result;
+          return new Response(null, { status: result });
+        }
+        if (url.endsWith("/api/my-account/sessions")) {
+          return new Response(
+            JSON.stringify({
+              sessions: [
+                { payload: { uid: "sess-other-1" }, isCurrent: false },
+                { payload: { uid: "sess-current" }, isCurrent: true },
+                { payload: { uid: "sess-other-2" }, isCurrent: false },
+                { payload: { uid: "sess-other-3" }, isCurrent: false },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      });
 
-    expect(deletes).toEqual([
-      "https://auth.delino.test/api/my-account/sessions/sess-other-1?revokeGrantsTarget=all",
-      "https://auth.delino.test/api/my-account/sessions/sess-other-2?revokeGrantsTarget=all",
-    ]);
-  });
+      const client = createLogtoAccountClient(
+        "https://auth.delino.test",
+        async () => "account-token",
+      );
+      const result = client.revokeOtherSessions();
+      if (failure instanceof Error) {
+        await expect(result).rejects.toBe(failure);
+      } else if (failure) {
+        await expect(result).rejects.toBeInstanceOf(LogtoAccountApiError);
+        await expect(result).rejects.toMatchObject(failure);
+      } else {
+        await expect(result).resolves.toBeUndefined();
+      }
+
+      const expectedDeletes = [
+        "https://auth.delino.test/api/my-account/sessions/sess-other-1?revokeGrantsTarget=all",
+        "https://auth.delino.test/api/my-account/sessions/sess-other-2?revokeGrantsTarget=all",
+        "https://auth.delino.test/api/my-account/sessions/sess-other-3?revokeGrantsTarget=all",
+      ];
+      expect(deletes).toEqual(expectedDeletes.slice(0, attempts));
+    },
+  );
 
   test("getSessions decodes nested signInContext metadata and payload.loginTs", async () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {

@@ -10,6 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
+import { toast } from "delino-ui/toast";
 import korean from "../i18n/messages/ko.json";
 import { ACCOUNT_ID, ADMIN, createFakeApi, OWNER } from "./testing/fake-api.ts";
 import {
@@ -618,6 +619,41 @@ describe("account management pages", () => {
     await waitFor(() => {
       expect(screen.queryByText("Delino CLI")).toBeNull();
     });
+  });
+
+  test("Sessions: refreshes the devices and keeps the dialog error after a partial sign-out", async () => {
+    const logtoAccount = createFakeLogtoAccountClient();
+    const getSessions = rs.fn(logtoAccount.getSessions);
+    using successToast = rs.spyOn(toast, "success");
+    renderApp("/account/sessions", {
+      logtoAccount: {
+        ...logtoAccount,
+        getSessions,
+        async revokeOtherSessions() {
+          await logtoAccount.revokeSession("sess-cli");
+          throw new Error("Logto Account API returned 500");
+        },
+      },
+    });
+
+    expect(await screen.findByText("DeliDev CLI on macOS")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sign out other devices" }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Sign out other devices" }),
+    );
+
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toBe("Something went wrong. Try again.");
+    await waitFor(() => {
+      expect(getSessions).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText("DeliDev CLI on macOS")).toBeNull();
+    });
+    expect(screen.getByText("Safari on iPhone")).toBeTruthy();
+    expect(screen.getByText("Current session")).toBeTruthy();
+    expect(successToast).not.toHaveBeenCalled();
   });
 
   test("Sessions: shows Account Center fallback without empty lists when API is unavailable", async () => {

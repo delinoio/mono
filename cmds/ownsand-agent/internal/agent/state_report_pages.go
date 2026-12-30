@@ -12,26 +12,15 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
-// The fixed decoded request limit of the legacy agent channel. A server
-// advertises the limits for the new paged format in its configuration.
-const legacyStateReportBytes = 2 << 20
-
-func stateReportRequest(report *ownsandv1.StateReport) *ownsandv1.ChannelRequest {
-	return &ownsandv1.ChannelRequest{Envelope: &ownsandv1.AgentEnvelope{
-		Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: report},
-	}}
-}
+// The transport caps each decoded ChannelRequest at 2 MiB.
+const maxStateReportPageBytes = 2 << 20
 
 func sendInitialStateReport(
 	ctx context.Context,
 	send func(*ownsandv1.ChannelRequest) error,
-	request *ownsandv1.ChannelRequest,
+	report *ownsandv1.StateReport,
 	paging <-chan *ownsandv1.StateReportPaging,
 ) error {
-	if paging == nil {
-		return send(request)
-	}
-
 	var limits *ownsandv1.StateReportPaging
 	select {
 	case <-ctx.Done():
@@ -39,9 +28,9 @@ func sendInitialStateReport(
 	case limits = <-paging:
 	}
 	if limits.GetMaxPages() == 0 || limits.GetMaxPageBytes() == 0 || limits.GetMaxSnapshots() == 0 {
-		return errors.New("the initial state report exceeds 2 MiB and this channel does not support state report paging")
+		return errors.New("missing or invalid state report paging limits")
 	}
-	pages, err := stateReportPages(request.GetEnvelope().GetStateReport(), limits)
+	pages, err := stateReportPages(report, limits)
 	if err != nil {
 		return err
 	}
@@ -61,7 +50,7 @@ func stateReportPages(report *ownsandv1.StateReport, limits *ownsandv1.StateRepo
 	if uint64(len(snapshots)) > uint64(limits.GetMaxSnapshots()) {
 		return nil, errors.New("the initial state report exceeds the channel snapshot limit")
 	}
-	limit := int(min(limits.GetMaxPageBytes(), legacyStateReportBytes))
+	limit := int(min(limits.GetMaxPageBytes(), maxStateReportPageBytes))
 	var pages []*ownsandv1.ChannelRequest
 	for index := uint32(0); index < limits.GetMaxPages(); index++ {
 		part := &ownsandv1.StateReport{}
