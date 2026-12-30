@@ -491,8 +491,8 @@ export function BillingSection() {
 }
 
 /**
- * The link flow: lists the billing accounts in which the user is owner or
- * admin and links the chosen one.
+ * Lists the first page of billing accounts in which the user is owner or
+ * admin and links the chosen account.
  */
 function LinkBillingDialog({
   open,
@@ -726,6 +726,11 @@ function LinkBillingDialog({
     >
       {accounts.error && !fullError ? (
         <RefreshFailedNotice query={accounts} />
+      ) : null}
+      {list && accounts.data?.nextPageToken ? (
+        <p className="callout" role="status">
+          {t("billing.linkDialog.firstPage", { count: list.length })}
+        </p>
       ) : null}
       {content}
     </FormDialog>

@@ -3944,6 +3944,7 @@ describe("billing settings", () => {
     });
     return {
       links,
+      listCalls: () => calls[listMethod],
       setAccounts,
       removeAcme: () => setAccounts(MOCK_BILLING_ACCOUNTS.slice(1)),
       refetch: () => {
@@ -3971,6 +3972,39 @@ describe("billing settings", () => {
       fireEvent.submit(button.form!);
     });
   }
+
+  test.each([200, 201])(
+    "discloses the first-page limit only when more billing accounts exist (%i eligible)",
+    async (total) => {
+      const fixture = renderBillingLink();
+      const firstAccount = MOCK_BILLING_ACCOUNTS[0]!;
+      fixture.setAccounts(
+        Array.from({ length: total }, (_, index) => ({
+          ...firstAccount,
+          billingAccountId: `00000000-0000-7000-8000-${String(index).padStart(12, "0")}`,
+          name: `Billing account ${index + 1}`,
+          createTimeUnixMicros:
+            firstAccount.createTimeUnixMicros + BigInt(index),
+        })),
+      );
+      const body = within(await openLinkDialog());
+      await fixture.finishListRequest(0);
+
+      await body.findByText("Billing account 200 · Owner");
+      expect(body.getAllByRole("radio")).toHaveLength(200);
+      expect(body.queryByText("Billing account 201 · Owner")).toBeNull();
+      expect(
+        body.queryByText(
+          "Only the first 200 eligible billing accounts are shown.",
+        ) !== null,
+      ).toBe(total > 200);
+      expect(fixture.listCalls()).toEqual([
+        expect.objectContaining({
+          input: { organizationId: MOCK_IDS.acme, pageSize: 200 },
+        }),
+      ]);
+    },
+  );
 
   test("focuses the first billing account after loading and on cached reopen", async () => {
     const fixture = renderBillingLink();

@@ -293,7 +293,11 @@ describe("billing account creation", () => {
           if (succeeds) {
             await expect
               .poll(billing.answered)
-              .toEqual(["CreateBillingAccount", "ListBillingAccounts"]);
+              .toEqual([
+                "GetPreferences",
+                "CreateBillingAccount",
+                "ListBillingAccounts",
+              ]);
           }
           expect(billing.isHeldListSettled()).toBe(false);
 
