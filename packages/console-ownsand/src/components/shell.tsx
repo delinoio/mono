@@ -454,8 +454,8 @@ export function OrgShell({
         aria-busy="true"
         aria-label={t("orgShell.loading")}
       >
-        <Skeleton height="28px" width="220px" />
-        <Skeleton height="16px" width="320px" />
+        <Skeleton height="28px" width="220px" style={{ maxWidth: "100%" }} />
+        <Skeleton height="16px" width="320px" style={{ maxWidth: "100%" }} />
         <div className="dui-shell-skeleton-grid">
           <Skeleton height="96px" />
           <Skeleton height="96px" />
