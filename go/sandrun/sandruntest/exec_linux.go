@@ -4,7 +4,9 @@ package sandruntest
 
 import "golang.org/x/sys/unix"
 
-func execChildExited(pid int) bool {
+func execChildStartTime(int) int64 { return 0 }
+
+func execChildExited(pid int, _ int64) bool {
 	// WNOWAIT observes an exited child without consuming Cmd.Wait's result.
 	for {
 		var info unix.Siginfo

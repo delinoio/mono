@@ -15,10 +15,11 @@ import (
 // execGroup owns the process group until the exec finishes draining its output.
 // guest.mu serializes startup and signals for an active group.
 type execGroup struct {
-	anchor   *exec.Cmd
-	hold     *os.File
-	process  *os.Process
-	signaled bool
+	anchor           *exec.Cmd
+	hold             *os.File
+	process          *os.Process
+	processStartTime int64
+	signaled         bool
 	// resolveAnchor finds the anchor program. It is nil outside tests, which
 	// use it to simulate a host without a usable anchor.
 	resolveAnchor func() (string, error)
@@ -92,6 +93,7 @@ func (group *execGroup) start(ctx context.Context, cmd *exec.Cmd) error {
 		return err
 	}
 	group.process = cmd.Process
+	group.processStartTime = execChildStartTime(cmd.Process.Pid)
 	return nil
 }
 
@@ -104,7 +106,7 @@ func (group *execGroup) cancel(deadline bool) error {
 	// A descendant can keep a pipe open after the direct child exits.
 	// Skip the deadline signal even if Wait has yet to reap the child.
 	process := group.process
-	if deadline && (errors.Is(process.Signal(syscall.Signal(0)), os.ErrProcessDone) || execChildExited(process.Pid)) {
+	if deadline && (errors.Is(process.Signal(syscall.Signal(0)), os.ErrProcessDone) || execChildExited(process.Pid, group.processStartTime)) {
 		return os.ErrProcessDone
 	}
 	// Kill the direct child first. A group signal reaches the members one at a
