@@ -882,7 +882,7 @@ export function createMockTransport(
     case: "hello",
     value: {
       bridgeVersion: "1.0.0",
-      protocolVersion: { major: 1, minor: 2 },
+      protocolVersion: { major: 1, minor: 3 },
       vendor,
       agentVersion: "2.1.0",
       adapterVersion: "0.9.0",
@@ -1210,7 +1210,7 @@ export function createMockTransport(
       },
       {
         case: "agentExited",
-        value: { result: { case: "exitCode", value: 0 }, exitCodeUnsigned: 0 },
+        value: { exitCodeUnsigned: 0 },
       },
       hello(AgentVendor.CLAUDE_CODE, GuestOs.LINUX),
       agentReady("claude-session-2"),
@@ -1309,7 +1309,7 @@ export function createMockTransport(
       { case: "turnEnded", value: { stopReason: StopReason.END_TURN } },
       {
         case: "agentExited",
-        value: { result: { case: "exitCode", value: 1 } },
+        value: { exitCodeUnsigned: 1 },
       },
     ],
   );

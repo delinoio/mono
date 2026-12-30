@@ -70,7 +70,7 @@ func TestModeOptionProjection(t *testing.T) {
 	changed := h.requireProjectedMode(config+1, "plan", 0, permission)
 
 	model := map[string]any{
-		"id": "model", "name": "Model", "category": "model", "currentValue": "fixture-model",
+		"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "fixture-model",
 		"options": []any{map[string]any{"value": "fixture-model", "name": "Fixture"}},
 	}
 	h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOptionWith("default", h.agent.modeValues...), model}})
@@ -129,7 +129,7 @@ func TestConfigRepliesRequireConfirmedOptions(t *testing.T) {
 				case "select-null-grouped-choice":
 					h.agent.reply(id, configSnapshot(selectWithNullChoice("quick", true)))
 				case "wrong-entry":
-					h.agent.reply(id, configSnapshot(map[string]any{"id": "synthetic-adapter-payload", "name": "Payload", "currentValue": 3, "options": []any{}}))
+					h.agent.reply(id, configSnapshot(map[string]any{"id": "synthetic-adapter-payload", "name": "Payload", "type": "select", "currentValue": 3, "options": []any{}}))
 				case "rejected":
 					h.agent.replyError(id, acp.CodeInvalidParams, "synthetic-adapter-payload")
 				case "populated":
@@ -205,7 +205,7 @@ func TestConfigRepliesRequireConfirmedOptions(t *testing.T) {
 
 // selectWithoutChoices returns a MODE option that would switch the mode to
 // current but carries no options array: absent, or JSON null when nullOptions
-// is set. An empty kind is the typeless default-select representation.
+// is set. An empty kind omits the required option type.
 func selectWithoutChoices(kind, current string, nullOptions bool) map[string]any {
 	option := map[string]any{"id": "mode", "name": "Mode", "category": "mode", "currentValue": current}
 	if kind != "" {
@@ -300,7 +300,7 @@ func TestMalformedSelectUpdatesPreserveConfigAndMode(t *testing.T) {
 	wantErrors := map[string]string{
 		"select without options":          "config option mode values: select options array is required",
 		"select with null options":        "config option mode values: select options array is required",
-		"typeless select without options": "config option mode values: select options array is required",
+		"typeless select without options": "config option mode has unsupported type",
 		"null choice":                     "config option mode values: choice 1 must be an object",
 		"null choice in a group":          "config option mode values: group 0: choice 1 must be an object",
 	}
@@ -425,7 +425,7 @@ func TestExplicitConfigModeSwitchAndUnrelatedSnapshots(t *testing.T) {
 		options := configSnapshot(option)
 		if params["configId"] == "model" {
 			options = configSnapshot(option, map[string]any{
-				"id": "model", "name": "Model", "category": "model", "currentValue": value,
+				"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": value,
 				"options": []any{map[string]any{"value": value, "name": "Fixture"}},
 			})
 		}
@@ -742,7 +742,7 @@ func TestHybridModeDelayedConfigRepliesMatchWireOrder(t *testing.T) {
 					h.agent.configReply = func(id json.RawMessage, params map[string]any) {
 						value, _ := params["value"].(string)
 						h.agent.reply(id, configSnapshot(modeOptionWith("default", h.agent.modeValues...), map[string]any{
-							"id": "model", "name": "Model", "category": "model", "currentValue": value,
+							"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": value,
 							"options": []any{map[string]any{"value": value, "name": "Fixture"}},
 						}))
 					}
@@ -789,7 +789,7 @@ func TestHybridModeDelayedConfigRepliesMatchWireOrder(t *testing.T) {
 				} else {
 					h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{
 						modeOptionWith("bypassPermissions", h.agent.modeValues...),
-						map[string]any{"id": "model", "name": "Model", "category": "model", "currentValue": "opus", "options": []any{map[string]any{"value": "opus", "name": "Fixture"}}},
+						map[string]any{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "opus", "options": []any{map[string]any{"value": "opus", "name": "Fixture"}}},
 					}})
 					h.waitKind(accepted+1, "config_options")
 				}
