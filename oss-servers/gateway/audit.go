@@ -84,7 +84,6 @@ func (s *state) expireAudit(before time.Time, limit int) {
 			delete(s.Refusals, action)
 		}
 	}
-	// This also applies the limits to the entries of an earlier version.
 	s.boundAudit(limit)
 }
 

@@ -62,8 +62,7 @@ type Key struct {
 type Version struct {
 	ID                            string
 	IssuedAt, LastUsed, RevokedAt time.Time
-	// Holder is the person who received the token of this version. It is empty
-	// for a version from an older release.
+	// Holder is the person who received the token of this version.
 	Holder string `json:",omitempty"`
 }
 

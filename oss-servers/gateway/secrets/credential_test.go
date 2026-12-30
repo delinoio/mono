@@ -315,11 +315,9 @@ func TestProviderOriginBinding(t *testing.T) {
 	configure(t, kelvin)
 	refused(ErrOriginMismatch, "https://\u212a.test")
 
-	// A binding from a release without Origin needs a new approval. The sealed
-	// credential works again after it.
-	legacy := approved
-	legacy.Origin = ""
-	configure(t, legacy)
+	incomplete := approved
+	incomplete.Origin = ""
+	configure(t, incomplete)
 	refused(ErrOriginMissing, testBaseURL)
 	if lookups != 0 {
 		t.Fatalf("a refused reference read the store %d times", lookups)
@@ -329,17 +327,20 @@ func TestProviderOriginBinding(t *testing.T) {
 		t.Fatalf("approved binding: %v", err)
 	}
 
-	// A legacy provider entry does not disable the other entries.
 	other := approved
 	other.Ref = "other"
-	write := legacy
+	write := incomplete
 	write.Ref, write.Purpose = "write", delivery
-	configure(t, legacy, other, write)
-	if _, err := Seal(key, "w", "id", testBaseURL, "", "other"); err != nil {
-		t.Fatal("legacy entry disabled another provider entry:", err)
+	configure(t, incomplete, other, write)
+	if _, err := Seal(key, "w", "id", testBaseURL, "", "other"); !errors.Is(err, ErrInvalid) {
+		t.Fatal("accepted an incomplete provider registry", err)
 	}
+	if err := ValidateDelivery("w", "write"); err == nil {
+		t.Fatal("accepted a delivery with an invalid registry")
+	}
+	configure(t, other, write)
 	if err := ValidateDelivery("w", "write"); err != nil {
-		t.Fatal("legacy entry disabled delivery:", err)
+		t.Fatal("delivery required a provider origin", err)
 	}
 
 	for origin, valid := range map[string]bool{

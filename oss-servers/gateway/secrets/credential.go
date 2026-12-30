@@ -98,7 +98,7 @@ func Seal(key []byte, workspace, id, destination, plaintext, ref string) (Creden
 	if ref != "" {
 		store, err := lookup(workspace, ref, provider)
 		if err != nil {
-			return Credential{}, ErrInvalid
+			return Credential{}, err
 		}
 		if err := store.approves(destination); err != nil {
 			return Credential{}, err
@@ -129,10 +129,13 @@ func Resolve(ctx context.Context, key []byte, workspace, id, destination string,
 	}
 	if m.Ref != "" {
 		store, err := lookup(workspace, m.Ref, provider)
-		if err != nil {
+		if errors.Is(err, ErrInvalid) {
 			return "", ErrUnavailable
 		}
-		if err := store.approves(destination); err != nil {
+		if err == nil {
+			err = store.approves(destination)
+		}
+		if err != nil {
 			// The operator needs this to find an entry to approve. Never log the
 			// reference or the destination.
 			slog.WarnContext(ctx, "provider secret reference refused", "workspace", workspace, "credential", id, "reason", err)

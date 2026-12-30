@@ -62,8 +62,7 @@ type Block struct {
 	Until  time.Time
 }
 
-// Block reports the active exclusion with its reason. It is nil when the
-// credential is available or an older version recorded no reason.
+// Block reports the active exclusion with its reason.
 func (s *State) Block(c Candidate, now time.Time) *Block {
 	until := s.Cooldown(c, now)
 	reason := s.KeyBlocks[c.keyID()].Reason
@@ -181,23 +180,16 @@ func (s *State) refuse(c Candidate, reason BlockReason, header http.Header, star
 	s.KeyBlockedUntil[key], s.KeyBlocks[key] = until, next
 }
 
-// recover handles a success. An attempt that was admitted before a concurrent
-// attempt established the block does not show that the limit has reset, so it
-// drops only an expired entry from an older version. A model listing succeeds
-// without balance, so a probe confirms only that the credential is accepted.
-func (s *State) recover(c Candidate, probe bool, started, now time.Time) {
+// A concurrent success cannot end a later refusal. A probe can confirm
+// acceptance of a key but cannot prove that it has a balance.
+func (s *State) recover(c Candidate, probe bool, started time.Time) {
 	key := c.keyID()
-	b, known := s.KeyBlocks[key]
-	switch {
-	case !known:
-		if !now.Before(s.KeyBlockedUntil[key]) {
-			delete(s.KeyBlockedUntil, key)
-		}
-	case !started.After(b.At), b.Reason == "", probe && b.Reason != BlockUnauthorized:
-	default:
-		delete(s.KeyBlockedUntil, key)
-		delete(s.KeyBlocks, key)
+	b := s.KeyBlocks[key]
+	if b.Reason == "" || !started.After(b.At) || probe && b.Reason != BlockUnauthorized {
+		return
 	}
+	delete(s.KeyBlockedUntil, key)
+	delete(s.KeyBlocks, key)
 }
 
 // providerWait returns the wait that the provider named, or zero.

@@ -21,6 +21,36 @@ type State struct {
 	Quotas          map[string]Quota
 }
 
+// ValidState checks persisted routing decisions before the installation starts.
+func (s *State) ValidState() bool {
+	for _, p := range s.Sessions {
+		if p.Route == "" || p.Account == "" || p.Model == "" || p.At.IsZero() {
+			return false
+		}
+	}
+	for _, h := range s.Providers {
+		if h.Unhealthy && h.NextTrial.IsZero() {
+			return false
+		}
+	}
+	for key, until := range s.KeyBlockedUntil {
+		if until.IsZero() || s.KeyBlocks[key].Reason == "" {
+			return false
+		}
+	}
+	for key, b := range s.KeyBlocks {
+		if b.Reason != "" && s.KeyBlockedUntil[key].IsZero() {
+			return false
+		}
+	}
+	for _, q := range s.Quotas {
+		if q.Requests != nil && q.RequestsReset.IsZero() || q.Tokens != nil && q.TokensReset.IsZero() {
+			return false
+		}
+	}
+	return true
+}
+
 type Outcome string
 
 const (
@@ -53,8 +83,7 @@ type Health struct {
 	// later is evidence about the model after the exclusion.
 	BlockedAt time.Time `json:",omitzero"`
 	// NextTrial is the earliest time at which one request may test an unhealthy
-	// model. It is zero for a state that an older version stored, which allows
-	// a trial at once.
+	// model.
 	NextTrial time.Time `json:",omitzero"`
 	// TrialAt is when a request took the trial. Other requests stay away until
 	// the trial reports or trialWindow passes.
@@ -184,7 +213,7 @@ func (s *State) observe(c Candidate, result Outcome, header http.Header, probe b
 	// Incremental mean avoids overflowing a running duration total.
 	h.Latency += (max(0, latency) - h.Latency) / time.Duration(h.Attempts)
 	if result == Success {
-		s.recover(c, probe, started, now)
+		s.recover(c, probe, started)
 		h.Successes++
 		h.ConsecutiveFailures = 0
 		h.ConsecutiveSuccesses++
@@ -251,13 +280,6 @@ func current(n *int64, reset, now time.Time) *int64 {
 
 func (s *State) Quota(c Candidate, now time.Time) Quota {
 	q := s.Quotas[c.quotaID()]
-	// Older versions stored a counter without a reset, which never expired.
-	if q.Requests != nil && q.RequestsReset.IsZero() {
-		q.RequestsReset, q.RequestsResetAssumed = q.ObservedAt.Add(counterWindow), true
-	}
-	if q.Tokens != nil && q.TokensReset.IsZero() {
-		q.TokensReset, q.TokensResetAssumed = q.ObservedAt.Add(counterWindow), true
-	}
 	q.Requests = current(q.Requests, q.RequestsReset, now)
 	q.Tokens = current(q.Tokens, q.TokensReset, now)
 	return q
