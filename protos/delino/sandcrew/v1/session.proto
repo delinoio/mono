@@ -28,6 +28,8 @@ service SessionService {
   rpc DeleteSession(DeleteSessionRequest) returns (DeleteSessionResponse);
   // Send a user message. Resumes a paused session.
   rpc SendMessage(SendMessageRequest) returns (SendMessageResponse);
+  // Pause a session that is waiting for input. Repeated calls are safe.
+  rpc PauseSession(PauseSessionRequest) returns (PauseSessionResponse);
   // Start the resume of a PAUSED session without new input.
   rpc ResumeSession(ResumeSessionRequest) returns (ResumeSessionResponse);
   // Answer a pending permission request. Resumes a paused session.
@@ -225,6 +227,15 @@ message SendMessageRequest {
 }
 
 message SendMessageResponse {
+  Session session = 1;
+}
+
+message PauseSessionRequest {
+  string organization_id = 1;
+  string session_id = 2;
+}
+
+message PauseSessionResponse {
   Session session = 1;
 }
 

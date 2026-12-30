@@ -883,3 +883,34 @@ func TestDelete(t *testing.T) {
 	e.eventually("the retried object deletion", func() bool { return e.count("pending_object_deletions") == 0 && len(e.store.keys(s.SessionId)) == 0 })
 	m.emit(says("ignored"))
 }
+
+func TestPauseSession(t *testing.T) {
+	e := newEnv(t).setup()
+	e.fake.Auto(true, false, false)
+	c := e.manual()
+	s := e.create(alice, "pause")
+	m := e.next(c)
+	boot(m.g, m.x)
+	m.emit(accepted(m.g.TakeInput(t.Context()).InputId), activity(working))
+	e.reach(s.SessionId, running)
+	req := &pb.PauseSessionRequest{OrganizationId: e.org, SessionId: s.SessionId}
+	pause := e.as(alice).PauseSession
+	fails(t, connect.CodeFailedPrecondition, pause, req)
+	m.emit(turnEnded(), activity(idle))
+	e.reach(s.SessionId, waiting)
+	fails(t, connect.CodeNotFound, e.as(carol).PauseSession, req)
+	for range 2 {
+		if got := call(t, pause, req).Session.State; got != pausing {
+			t.Fatal(got)
+		}
+	}
+	e.eventually("manual pause", func() bool { return m.g.State() == devPausing })
+	m.g.SetState(devPaused)
+	e.reach(s.SessionId, paused)
+	if got := call(t, pause, req).Session.State; got != paused || len(e.fake.Calls("PauseDevSession")) != 1 {
+		t.Fatal("duplicate pause", got)
+	}
+	m.g.End(devFailed, sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST)
+	e.reach(s.SessionId, ended)
+	fails(t, connect.CodeFailedPrecondition, pause, req)
+}

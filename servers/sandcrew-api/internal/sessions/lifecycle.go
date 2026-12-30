@@ -225,6 +225,22 @@ func (s *Service) applyNewer(ctx context.Context, seen *Session, dev *sandrunv1.
 	return next, applied, err
 }
 
+// PauseSession requests a pause without the idle delay. The row lock orders
+// this change with input delivery. A retry must preserve any queued resume.
+func (s *Service) PauseSession(ctx context.Context, id string) (*Session, error) {
+	return s.Mutate(ctx, id, func(t *Tx) error {
+		switch t.derive(t.Pending) {
+		case pb.SessionState_SESSION_STATE_PAUSING, pb.SessionState_SESSION_STATE_PAUSED:
+			return nil
+		case pb.SessionState_SESSION_STATE_WAITING_FOR_INPUT:
+			t.Runtime.PauseRequested, t.Runtime.ResumeAfterPause = true, false
+			return nil
+		default:
+			return precondition("Only a session waiting for input can pause.")
+		}
+	})
+}
+
 // BeginPause changes the session to PAUSING when it waited for the pause delay
 // and no input arrived. It reports whether the session is PAUSING.
 func (s *Service) BeginPause(ctx context.Context, id string) (bool, error) {

@@ -54,7 +54,7 @@ func (s sessionAPI) CreateSession(ctx context.Context, r *connect.Request[pb.Cre
 		return nil, err
 	}
 	actor := from(ctx)
-	if actor.clientID != "" && (len(m.SessionSecretIds) != 0 || actor.readOnly && m.PermissionMode != pb.PermissionMode_PERMISSION_MODE_READ_ONLY) {
+	if actor.readOnly && (len(m.SessionSecretIds) != 0 || m.PermissionMode != pb.PermissionMode_PERMISSION_MODE_READ_ONLY) {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("the delegated scope does not allow these session options"))
 	}
 	c := sessions.Creation{MembershipID: actor.memberID, DelegateClientID: actor.clientID, OrganizationID: org, UserID: user, ClientRequestID: m.ClientRequestId, Vendor: m.Vendor, RunnerProfileID: m.RunnerProfileId,
@@ -239,6 +239,18 @@ func (s sessionAPI) SendMessage(ctx context.Context, r *connect.Request[pb.SendM
 		return nil, err
 	}
 	return connect.NewResponse(&pb.SendMessageResponse{Session: out}), nil
+}
+
+func (s sessionAPI) PauseSession(ctx context.Context, r *connect.Request[pb.PauseSessionRequest]) (*connect.Response[pb.PauseSessionResponse], error) {
+	cur, err := s.session(ctx, r.Msg.OrganizationId, r.Msg.SessionId, true)
+	if err != nil {
+		return nil, err
+	}
+	next, err := s.Sessions.PauseSession(ctx, cur.ID)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&pb.PauseSessionResponse{Session: next.Proto(cur.OwnerUserID)}), nil
 }
 
 func (s sessionAPI) ResumeSession(ctx context.Context, r *connect.Request[pb.ResumeSessionRequest]) (*connect.Response[pb.ResumeSessionResponse], error) {

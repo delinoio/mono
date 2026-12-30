@@ -1434,6 +1434,102 @@ func (x *SendMessageResponse) GetSession() *Session {
 	return nil
 }
 
+type PauseSessionRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	OrganizationId string                 `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
+	SessionId      string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *PauseSessionRequest) Reset() {
+	*x = PauseSessionRequest{}
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PauseSessionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PauseSessionRequest) ProtoMessage() {}
+
+func (x *PauseSessionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PauseSessionRequest.ProtoReflect.Descriptor instead.
+func (*PauseSessionRequest) Descriptor() ([]byte, []int) {
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *PauseSessionRequest) GetOrganizationId() string {
+	if x != nil {
+		return x.OrganizationId
+	}
+	return ""
+}
+
+func (x *PauseSessionRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+type PauseSessionResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Session       *Session               `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PauseSessionResponse) Reset() {
+	*x = PauseSessionResponse{}
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PauseSessionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PauseSessionResponse) ProtoMessage() {}
+
+func (x *PauseSessionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PauseSessionResponse.ProtoReflect.Descriptor instead.
+func (*PauseSessionResponse) Descriptor() ([]byte, []int) {
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *PauseSessionResponse) GetSession() *Session {
+	if x != nil {
+		return x.Session
+	}
+	return nil
+}
+
 type ResumeSessionRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	OrganizationId string                 `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
@@ -1444,7 +1540,7 @@ type ResumeSessionRequest struct {
 
 func (x *ResumeSessionRequest) Reset() {
 	*x = ResumeSessionRequest{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[15]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1456,7 +1552,7 @@ func (x *ResumeSessionRequest) String() string {
 func (*ResumeSessionRequest) ProtoMessage() {}
 
 func (x *ResumeSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[15]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1469,7 +1565,7 @@ func (x *ResumeSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeSessionRequest.ProtoReflect.Descriptor instead.
 func (*ResumeSessionRequest) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{15}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ResumeSessionRequest) GetOrganizationId() string {
@@ -1495,7 +1591,7 @@ type ResumeSessionResponse struct {
 
 func (x *ResumeSessionResponse) Reset() {
 	*x = ResumeSessionResponse{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[16]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1507,7 +1603,7 @@ func (x *ResumeSessionResponse) String() string {
 func (*ResumeSessionResponse) ProtoMessage() {}
 
 func (x *ResumeSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[16]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1520,7 +1616,7 @@ func (x *ResumeSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeSessionResponse.ProtoReflect.Descriptor instead.
 func (*ResumeSessionResponse) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{16}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ResumeSessionResponse) GetSession() *Session {
@@ -1544,7 +1640,7 @@ type AnswerPermissionRequest struct {
 
 func (x *AnswerPermissionRequest) Reset() {
 	*x = AnswerPermissionRequest{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[17]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1556,7 +1652,7 @@ func (x *AnswerPermissionRequest) String() string {
 func (*AnswerPermissionRequest) ProtoMessage() {}
 
 func (x *AnswerPermissionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[17]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1569,7 +1665,7 @@ func (x *AnswerPermissionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerPermissionRequest.ProtoReflect.Descriptor instead.
 func (*AnswerPermissionRequest) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{17}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *AnswerPermissionRequest) GetOrganizationId() string {
@@ -1616,7 +1712,7 @@ type AnswerPermissionResponse struct {
 
 func (x *AnswerPermissionResponse) Reset() {
 	*x = AnswerPermissionResponse{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[18]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1628,7 +1724,7 @@ func (x *AnswerPermissionResponse) String() string {
 func (*AnswerPermissionResponse) ProtoMessage() {}
 
 func (x *AnswerPermissionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[18]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1641,7 +1737,7 @@ func (x *AnswerPermissionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerPermissionResponse.ProtoReflect.Descriptor instead.
 func (*AnswerPermissionResponse) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{18}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *AnswerPermissionResponse) GetSession() *Session {
@@ -1663,7 +1759,7 @@ type CancelTurnRequest struct {
 
 func (x *CancelTurnRequest) Reset() {
 	*x = CancelTurnRequest{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[19]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1675,7 +1771,7 @@ func (x *CancelTurnRequest) String() string {
 func (*CancelTurnRequest) ProtoMessage() {}
 
 func (x *CancelTurnRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[19]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1688,7 +1784,7 @@ func (x *CancelTurnRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelTurnRequest.ProtoReflect.Descriptor instead.
 func (*CancelTurnRequest) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{19}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *CancelTurnRequest) GetOrganizationId() string {
@@ -1721,7 +1817,7 @@ type CancelTurnResponse struct {
 
 func (x *CancelTurnResponse) Reset() {
 	*x = CancelTurnResponse{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[20]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1733,7 +1829,7 @@ func (x *CancelTurnResponse) String() string {
 func (*CancelTurnResponse) ProtoMessage() {}
 
 func (x *CancelTurnResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[20]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1746,7 +1842,7 @@ func (x *CancelTurnResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelTurnResponse.ProtoReflect.Descriptor instead.
 func (*CancelTurnResponse) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{20}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *CancelTurnResponse) GetSession() *Session {
@@ -1773,7 +1869,7 @@ type SetSessionModeRequest struct {
 
 func (x *SetSessionModeRequest) Reset() {
 	*x = SetSessionModeRequest{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[21]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1785,7 +1881,7 @@ func (x *SetSessionModeRequest) String() string {
 func (*SetSessionModeRequest) ProtoMessage() {}
 
 func (x *SetSessionModeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[21]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1798,7 +1894,7 @@ func (x *SetSessionModeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetSessionModeRequest.ProtoReflect.Descriptor instead.
 func (*SetSessionModeRequest) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{21}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *SetSessionModeRequest) GetOrganizationId() string {
@@ -1873,7 +1969,7 @@ type SetSessionModeResponse struct {
 
 func (x *SetSessionModeResponse) Reset() {
 	*x = SetSessionModeResponse{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[22]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1885,7 +1981,7 @@ func (x *SetSessionModeResponse) String() string {
 func (*SetSessionModeResponse) ProtoMessage() {}
 
 func (x *SetSessionModeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[22]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1898,7 +1994,7 @@ func (x *SetSessionModeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetSessionModeResponse.ProtoReflect.Descriptor instead.
 func (*SetSessionModeResponse) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{22}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *SetSessionModeResponse) GetSession() *Session {
@@ -1922,7 +2018,7 @@ type SetSessionConfigOptionRequest struct {
 
 func (x *SetSessionConfigOptionRequest) Reset() {
 	*x = SetSessionConfigOptionRequest{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[23]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1934,7 +2030,7 @@ func (x *SetSessionConfigOptionRequest) String() string {
 func (*SetSessionConfigOptionRequest) ProtoMessage() {}
 
 func (x *SetSessionConfigOptionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[23]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1947,7 +2043,7 @@ func (x *SetSessionConfigOptionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetSessionConfigOptionRequest.ProtoReflect.Descriptor instead.
 func (*SetSessionConfigOptionRequest) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{23}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *SetSessionConfigOptionRequest) GetOrganizationId() string {
@@ -1994,7 +2090,7 @@ type SetSessionConfigOptionResponse struct {
 
 func (x *SetSessionConfigOptionResponse) Reset() {
 	*x = SetSessionConfigOptionResponse{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[24]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2006,7 +2102,7 @@ func (x *SetSessionConfigOptionResponse) String() string {
 func (*SetSessionConfigOptionResponse) ProtoMessage() {}
 
 func (x *SetSessionConfigOptionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[24]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2019,7 +2115,7 @@ func (x *SetSessionConfigOptionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetSessionConfigOptionResponse.ProtoReflect.Descriptor instead.
 func (*SetSessionConfigOptionResponse) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{24}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *SetSessionConfigOptionResponse) GetSession() *Session {
@@ -2039,7 +2135,7 @@ type GetAgentOptionsRequest struct {
 
 func (x *GetAgentOptionsRequest) Reset() {
 	*x = GetAgentOptionsRequest{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[25]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2051,7 +2147,7 @@ func (x *GetAgentOptionsRequest) String() string {
 func (*GetAgentOptionsRequest) ProtoMessage() {}
 
 func (x *GetAgentOptionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[25]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2064,7 +2160,7 @@ func (x *GetAgentOptionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentOptionsRequest.ProtoReflect.Descriptor instead.
 func (*GetAgentOptionsRequest) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{25}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *GetAgentOptionsRequest) GetOrganizationId() string {
@@ -2093,7 +2189,7 @@ type GetAgentOptionsResponse struct {
 
 func (x *GetAgentOptionsResponse) Reset() {
 	*x = GetAgentOptionsResponse{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[26]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2105,7 +2201,7 @@ func (x *GetAgentOptionsResponse) String() string {
 func (*GetAgentOptionsResponse) ProtoMessage() {}
 
 func (x *GetAgentOptionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[26]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2118,7 +2214,7 @@ func (x *GetAgentOptionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentOptionsResponse.ProtoReflect.Descriptor instead.
 func (*GetAgentOptionsResponse) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{26}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *GetAgentOptionsResponse) GetAvailableModes() []*SessionMode {
@@ -2149,7 +2245,7 @@ type ListSessionEventsRequest struct {
 
 func (x *ListSessionEventsRequest) Reset() {
 	*x = ListSessionEventsRequest{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[27]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2161,7 +2257,7 @@ func (x *ListSessionEventsRequest) String() string {
 func (*ListSessionEventsRequest) ProtoMessage() {}
 
 func (x *ListSessionEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[27]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2174,7 +2270,7 @@ func (x *ListSessionEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSessionEventsRequest.ProtoReflect.Descriptor instead.
 func (*ListSessionEventsRequest) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{27}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ListSessionEventsRequest) GetOrganizationId() string {
@@ -2217,7 +2313,7 @@ type ListSessionEventsResponse struct {
 
 func (x *ListSessionEventsResponse) Reset() {
 	*x = ListSessionEventsResponse{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[28]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2229,7 +2325,7 @@ func (x *ListSessionEventsResponse) String() string {
 func (*ListSessionEventsResponse) ProtoMessage() {}
 
 func (x *ListSessionEventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[28]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2242,7 +2338,7 @@ func (x *ListSessionEventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSessionEventsResponse.ProtoReflect.Descriptor instead.
 func (*ListSessionEventsResponse) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{28}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ListSessionEventsResponse) GetEvents() []*TranscriptEvent {
@@ -2272,7 +2368,7 @@ type WatchSessionRequest struct {
 
 func (x *WatchSessionRequest) Reset() {
 	*x = WatchSessionRequest{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[29]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2284,7 +2380,7 @@ func (x *WatchSessionRequest) String() string {
 func (*WatchSessionRequest) ProtoMessage() {}
 
 func (x *WatchSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[29]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2297,7 +2393,7 @@ func (x *WatchSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchSessionRequest.ProtoReflect.Descriptor instead.
 func (*WatchSessionRequest) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{29}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *WatchSessionRequest) GetOrganizationId() string {
@@ -2330,7 +2426,7 @@ type Keepalive struct {
 
 func (x *Keepalive) Reset() {
 	*x = Keepalive{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[30]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2342,7 +2438,7 @@ func (x *Keepalive) String() string {
 func (*Keepalive) ProtoMessage() {}
 
 func (x *Keepalive) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[30]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2355,7 +2451,7 @@ func (x *Keepalive) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Keepalive.ProtoReflect.Descriptor instead.
 func (*Keepalive) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{30}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{32}
 }
 
 // Every stored event after the requested sequence was sent.
@@ -2367,7 +2463,7 @@ type CaughtUp struct {
 
 func (x *CaughtUp) Reset() {
 	*x = CaughtUp{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[31]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2379,7 +2475,7 @@ func (x *CaughtUp) String() string {
 func (*CaughtUp) ProtoMessage() {}
 
 func (x *CaughtUp) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[31]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2392,7 +2488,7 @@ func (x *CaughtUp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaughtUp.ProtoReflect.Descriptor instead.
 func (*CaughtUp) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{31}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{33}
 }
 
 type WatchSessionResponse struct {
@@ -2410,7 +2506,7 @@ type WatchSessionResponse struct {
 
 func (x *WatchSessionResponse) Reset() {
 	*x = WatchSessionResponse{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[32]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2422,7 +2518,7 @@ func (x *WatchSessionResponse) String() string {
 func (*WatchSessionResponse) ProtoMessage() {}
 
 func (x *WatchSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[32]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2435,7 +2531,7 @@ func (x *WatchSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchSessionResponse.ProtoReflect.Descriptor instead.
 func (*WatchSessionResponse) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{32}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *WatchSessionResponse) GetEvent() isWatchSessionResponse_Event {
@@ -2520,7 +2616,7 @@ type WatchSessionsRequest struct {
 
 func (x *WatchSessionsRequest) Reset() {
 	*x = WatchSessionsRequest{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[33]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2532,7 +2628,7 @@ func (x *WatchSessionsRequest) String() string {
 func (*WatchSessionsRequest) ProtoMessage() {}
 
 func (x *WatchSessionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[33]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2545,7 +2641,7 @@ func (x *WatchSessionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchSessionsRequest.ProtoReflect.Descriptor instead.
 func (*WatchSessionsRequest) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{33}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *WatchSessionsRequest) GetOrganizationId() string {
@@ -2565,7 +2661,7 @@ type SessionDeleted struct {
 
 func (x *SessionDeleted) Reset() {
 	*x = SessionDeleted{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[34]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2577,7 +2673,7 @@ func (x *SessionDeleted) String() string {
 func (*SessionDeleted) ProtoMessage() {}
 
 func (x *SessionDeleted) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[34]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2590,7 +2686,7 @@ func (x *SessionDeleted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionDeleted.ProtoReflect.Descriptor instead.
 func (*SessionDeleted) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{34}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *SessionDeleted) GetSessionId() string {
@@ -2614,7 +2710,7 @@ type WatchSessionsResponse struct {
 
 func (x *WatchSessionsResponse) Reset() {
 	*x = WatchSessionsResponse{}
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[35]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2626,7 +2722,7 @@ func (x *WatchSessionsResponse) String() string {
 func (*WatchSessionsResponse) ProtoMessage() {}
 
 func (x *WatchSessionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[35]
+	mi := &file_delino_sandcrew_v1_session_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2639,7 +2735,7 @@ func (x *WatchSessionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchSessionsResponse.ProtoReflect.Descriptor instead.
 func (*WatchSessionsResponse) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{35}
+	return file_delino_sandcrew_v1_session_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *WatchSessionsResponse) GetEvent() isWatchSessionsResponse_Event {
@@ -2814,6 +2910,12 @@ const file_delino_sandcrew_v1_session_proto_rawDesc = "" +
 	"\x11client_message_id\x18\x03 \x01(\tR\x0fclientMessageId\x12\x12\n" +
 	"\x04text\x18\x04 \x01(\tR\x04text\"L\n" +
 	"\x13SendMessageResponse\x125\n" +
+	"\asession\x18\x01 \x01(\v2\x1b.delino.sandcrew.v1.SessionR\asession\"]\n" +
+	"\x13PauseSessionRequest\x12'\n" +
+	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\"M\n" +
+	"\x14PauseSessionResponse\x125\n" +
 	"\asession\x18\x01 \x01(\v2\x1b.delino.sandcrew.v1.SessionR\asession\"^\n" +
 	"\x14ResumeSessionRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12\x1d\n" +
@@ -2894,7 +2996,7 @@ const file_delino_sandcrew_v1_session_proto_rawDesc = "" +
 	"\tkeepalive\x18\x01 \x01(\v2\x1d.delino.sandcrew.v1.KeepaliveH\x00R\tkeepalive\x127\n" +
 	"\asession\x18\x02 \x01(\v2\x1b.delino.sandcrew.v1.SessionH\x00R\asession\x12M\n" +
 	"\x0fsession_deleted\x18\x03 \x01(\v2\".delino.sandcrew.v1.SessionDeletedH\x00R\x0esessionDeletedB\a\n" +
-	"\x05event2\xd7\f\n" +
+	"\x05event2\xba\r\n" +
 	"\x0eSessionService\x12d\n" +
 	"\rCreateSession\x12(.delino.sandcrew.v1.CreateSessionRequest\x1a).delino.sandcrew.v1.CreateSessionResponse\x12\x91\x01\n" +
 	"\x1cRestartSessionFromTranscript\x127.delino.sandcrew.v1.RestartSessionFromTranscriptRequest\x1a8.delino.sandcrew.v1.RestartSessionFromTranscriptResponse\x12[\n" +
@@ -2902,7 +3004,8 @@ const file_delino_sandcrew_v1_session_proto_rawDesc = "" +
 	"GetSession\x12%.delino.sandcrew.v1.GetSessionRequest\x1a&.delino.sandcrew.v1.GetSessionResponse\x12a\n" +
 	"\fListSessions\x12'.delino.sandcrew.v1.ListSessionsRequest\x1a(.delino.sandcrew.v1.ListSessionsResponse\x12d\n" +
 	"\rDeleteSession\x12(.delino.sandcrew.v1.DeleteSessionRequest\x1a).delino.sandcrew.v1.DeleteSessionResponse\x12^\n" +
-	"\vSendMessage\x12&.delino.sandcrew.v1.SendMessageRequest\x1a'.delino.sandcrew.v1.SendMessageResponse\x12d\n" +
+	"\vSendMessage\x12&.delino.sandcrew.v1.SendMessageRequest\x1a'.delino.sandcrew.v1.SendMessageResponse\x12a\n" +
+	"\fPauseSession\x12'.delino.sandcrew.v1.PauseSessionRequest\x1a(.delino.sandcrew.v1.PauseSessionResponse\x12d\n" +
 	"\rResumeSession\x12(.delino.sandcrew.v1.ResumeSessionRequest\x1a).delino.sandcrew.v1.ResumeSessionResponse\x12m\n" +
 	"\x10AnswerPermission\x12+.delino.sandcrew.v1.AnswerPermissionRequest\x1a,.delino.sandcrew.v1.AnswerPermissionResponse\x12[\n" +
 	"\n" +
@@ -2926,7 +3029,7 @@ func file_delino_sandcrew_v1_session_proto_rawDescGZIP() []byte {
 	return file_delino_sandcrew_v1_session_proto_rawDescData
 }
 
-var file_delino_sandcrew_v1_session_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
+var file_delino_sandcrew_v1_session_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
 var file_delino_sandcrew_v1_session_proto_goTypes = []any{
 	(*AgentInfo)(nil),                            // 0: delino.sandcrew.v1.AgentInfo
 	(*Session)(nil),                              // 1: delino.sandcrew.v1.Session
@@ -2943,150 +3046,155 @@ var file_delino_sandcrew_v1_session_proto_goTypes = []any{
 	(*DeleteSessionResponse)(nil),                // 12: delino.sandcrew.v1.DeleteSessionResponse
 	(*SendMessageRequest)(nil),                   // 13: delino.sandcrew.v1.SendMessageRequest
 	(*SendMessageResponse)(nil),                  // 14: delino.sandcrew.v1.SendMessageResponse
-	(*ResumeSessionRequest)(nil),                 // 15: delino.sandcrew.v1.ResumeSessionRequest
-	(*ResumeSessionResponse)(nil),                // 16: delino.sandcrew.v1.ResumeSessionResponse
-	(*AnswerPermissionRequest)(nil),              // 17: delino.sandcrew.v1.AnswerPermissionRequest
-	(*AnswerPermissionResponse)(nil),             // 18: delino.sandcrew.v1.AnswerPermissionResponse
-	(*CancelTurnRequest)(nil),                    // 19: delino.sandcrew.v1.CancelTurnRequest
-	(*CancelTurnResponse)(nil),                   // 20: delino.sandcrew.v1.CancelTurnResponse
-	(*SetSessionModeRequest)(nil),                // 21: delino.sandcrew.v1.SetSessionModeRequest
-	(*SetSessionModeResponse)(nil),               // 22: delino.sandcrew.v1.SetSessionModeResponse
-	(*SetSessionConfigOptionRequest)(nil),        // 23: delino.sandcrew.v1.SetSessionConfigOptionRequest
-	(*SetSessionConfigOptionResponse)(nil),       // 24: delino.sandcrew.v1.SetSessionConfigOptionResponse
-	(*GetAgentOptionsRequest)(nil),               // 25: delino.sandcrew.v1.GetAgentOptionsRequest
-	(*GetAgentOptionsResponse)(nil),              // 26: delino.sandcrew.v1.GetAgentOptionsResponse
-	(*ListSessionEventsRequest)(nil),             // 27: delino.sandcrew.v1.ListSessionEventsRequest
-	(*ListSessionEventsResponse)(nil),            // 28: delino.sandcrew.v1.ListSessionEventsResponse
-	(*WatchSessionRequest)(nil),                  // 29: delino.sandcrew.v1.WatchSessionRequest
-	(*Keepalive)(nil),                            // 30: delino.sandcrew.v1.Keepalive
-	(*CaughtUp)(nil),                             // 31: delino.sandcrew.v1.CaughtUp
-	(*WatchSessionResponse)(nil),                 // 32: delino.sandcrew.v1.WatchSessionResponse
-	(*WatchSessionsRequest)(nil),                 // 33: delino.sandcrew.v1.WatchSessionsRequest
-	(*SessionDeleted)(nil),                       // 34: delino.sandcrew.v1.SessionDeleted
-	(*WatchSessionsResponse)(nil),                // 35: delino.sandcrew.v1.WatchSessionsResponse
-	(*SessionMode)(nil),                          // 36: delino.sandcrew.v1.SessionMode
-	(*ConfigOption)(nil),                         // 37: delino.sandcrew.v1.ConfigOption
-	(AgentVendor)(0),                             // 38: delino.sandcrew.v1.AgentVendor
-	(GuestOs)(0),                                 // 39: delino.sandcrew.v1.GuestOs
-	(SessionState)(0),                            // 40: delino.sandcrew.v1.SessionState
-	(SessionEndReason)(0),                        // 41: delino.sandcrew.v1.SessionEndReason
-	(PermissionMode)(0),                          // 42: delino.sandcrew.v1.PermissionMode
-	(*timestamppb.Timestamp)(nil),                // 43: google.protobuf.Timestamp
-	(*BridgeHello)(nil),                          // 44: delino.sandcrew.v1.BridgeHello
-	(*InputAccepted)(nil),                        // 45: delino.sandcrew.v1.InputAccepted
-	(*InputRejected)(nil),                        // 46: delino.sandcrew.v1.InputRejected
-	(*ContentChunk)(nil),                         // 47: delino.sandcrew.v1.ContentChunk
-	(*ToolCall)(nil),                             // 48: delino.sandcrew.v1.ToolCall
-	(*ToolCallUpdate)(nil),                       // 49: delino.sandcrew.v1.ToolCallUpdate
-	(*Plan)(nil),                                 // 50: delino.sandcrew.v1.Plan
-	(*PermissionRequest)(nil),                    // 51: delino.sandcrew.v1.PermissionRequest
-	(*PermissionResponse)(nil),                   // 52: delino.sandcrew.v1.PermissionResponse
-	(*TurnEnded)(nil),                            // 53: delino.sandcrew.v1.TurnEnded
-	(*ModeChanged)(nil),                          // 54: delino.sandcrew.v1.ModeChanged
-	(*ConfigOptions)(nil),                        // 55: delino.sandcrew.v1.ConfigOptions
-	(*AgentSessionState)(nil),                    // 56: delino.sandcrew.v1.AgentSessionState
-	(*BridgeError)(nil),                          // 57: delino.sandcrew.v1.BridgeError
-	(*AgentExited)(nil),                          // 58: delino.sandcrew.v1.AgentExited
-	(*UnknownUpdate)(nil),                        // 59: delino.sandcrew.v1.UnknownUpdate
-	(*AgentReady)(nil),                           // 60: delino.sandcrew.v1.AgentReady
-	(*ConfigOptionSelection)(nil),                // 61: delino.sandcrew.v1.ConfigOptionSelection
+	(*PauseSessionRequest)(nil),                  // 15: delino.sandcrew.v1.PauseSessionRequest
+	(*PauseSessionResponse)(nil),                 // 16: delino.sandcrew.v1.PauseSessionResponse
+	(*ResumeSessionRequest)(nil),                 // 17: delino.sandcrew.v1.ResumeSessionRequest
+	(*ResumeSessionResponse)(nil),                // 18: delino.sandcrew.v1.ResumeSessionResponse
+	(*AnswerPermissionRequest)(nil),              // 19: delino.sandcrew.v1.AnswerPermissionRequest
+	(*AnswerPermissionResponse)(nil),             // 20: delino.sandcrew.v1.AnswerPermissionResponse
+	(*CancelTurnRequest)(nil),                    // 21: delino.sandcrew.v1.CancelTurnRequest
+	(*CancelTurnResponse)(nil),                   // 22: delino.sandcrew.v1.CancelTurnResponse
+	(*SetSessionModeRequest)(nil),                // 23: delino.sandcrew.v1.SetSessionModeRequest
+	(*SetSessionModeResponse)(nil),               // 24: delino.sandcrew.v1.SetSessionModeResponse
+	(*SetSessionConfigOptionRequest)(nil),        // 25: delino.sandcrew.v1.SetSessionConfigOptionRequest
+	(*SetSessionConfigOptionResponse)(nil),       // 26: delino.sandcrew.v1.SetSessionConfigOptionResponse
+	(*GetAgentOptionsRequest)(nil),               // 27: delino.sandcrew.v1.GetAgentOptionsRequest
+	(*GetAgentOptionsResponse)(nil),              // 28: delino.sandcrew.v1.GetAgentOptionsResponse
+	(*ListSessionEventsRequest)(nil),             // 29: delino.sandcrew.v1.ListSessionEventsRequest
+	(*ListSessionEventsResponse)(nil),            // 30: delino.sandcrew.v1.ListSessionEventsResponse
+	(*WatchSessionRequest)(nil),                  // 31: delino.sandcrew.v1.WatchSessionRequest
+	(*Keepalive)(nil),                            // 32: delino.sandcrew.v1.Keepalive
+	(*CaughtUp)(nil),                             // 33: delino.sandcrew.v1.CaughtUp
+	(*WatchSessionResponse)(nil),                 // 34: delino.sandcrew.v1.WatchSessionResponse
+	(*WatchSessionsRequest)(nil),                 // 35: delino.sandcrew.v1.WatchSessionsRequest
+	(*SessionDeleted)(nil),                       // 36: delino.sandcrew.v1.SessionDeleted
+	(*WatchSessionsResponse)(nil),                // 37: delino.sandcrew.v1.WatchSessionsResponse
+	(*SessionMode)(nil),                          // 38: delino.sandcrew.v1.SessionMode
+	(*ConfigOption)(nil),                         // 39: delino.sandcrew.v1.ConfigOption
+	(AgentVendor)(0),                             // 40: delino.sandcrew.v1.AgentVendor
+	(GuestOs)(0),                                 // 41: delino.sandcrew.v1.GuestOs
+	(SessionState)(0),                            // 42: delino.sandcrew.v1.SessionState
+	(SessionEndReason)(0),                        // 43: delino.sandcrew.v1.SessionEndReason
+	(PermissionMode)(0),                          // 44: delino.sandcrew.v1.PermissionMode
+	(*timestamppb.Timestamp)(nil),                // 45: google.protobuf.Timestamp
+	(*BridgeHello)(nil),                          // 46: delino.sandcrew.v1.BridgeHello
+	(*InputAccepted)(nil),                        // 47: delino.sandcrew.v1.InputAccepted
+	(*InputRejected)(nil),                        // 48: delino.sandcrew.v1.InputRejected
+	(*ContentChunk)(nil),                         // 49: delino.sandcrew.v1.ContentChunk
+	(*ToolCall)(nil),                             // 50: delino.sandcrew.v1.ToolCall
+	(*ToolCallUpdate)(nil),                       // 51: delino.sandcrew.v1.ToolCallUpdate
+	(*Plan)(nil),                                 // 52: delino.sandcrew.v1.Plan
+	(*PermissionRequest)(nil),                    // 53: delino.sandcrew.v1.PermissionRequest
+	(*PermissionResponse)(nil),                   // 54: delino.sandcrew.v1.PermissionResponse
+	(*TurnEnded)(nil),                            // 55: delino.sandcrew.v1.TurnEnded
+	(*ModeChanged)(nil),                          // 56: delino.sandcrew.v1.ModeChanged
+	(*ConfigOptions)(nil),                        // 57: delino.sandcrew.v1.ConfigOptions
+	(*AgentSessionState)(nil),                    // 58: delino.sandcrew.v1.AgentSessionState
+	(*BridgeError)(nil),                          // 59: delino.sandcrew.v1.BridgeError
+	(*AgentExited)(nil),                          // 60: delino.sandcrew.v1.AgentExited
+	(*UnknownUpdate)(nil),                        // 61: delino.sandcrew.v1.UnknownUpdate
+	(*AgentReady)(nil),                           // 62: delino.sandcrew.v1.AgentReady
+	(*ConfigOptionSelection)(nil),                // 63: delino.sandcrew.v1.ConfigOptionSelection
 }
 var file_delino_sandcrew_v1_session_proto_depIdxs = []int32{
-	36, // 0: delino.sandcrew.v1.AgentInfo.available_modes:type_name -> delino.sandcrew.v1.SessionMode
-	37, // 1: delino.sandcrew.v1.AgentInfo.config_options:type_name -> delino.sandcrew.v1.ConfigOption
-	38, // 2: delino.sandcrew.v1.Session.vendor:type_name -> delino.sandcrew.v1.AgentVendor
-	39, // 3: delino.sandcrew.v1.Session.guest_os:type_name -> delino.sandcrew.v1.GuestOs
-	40, // 4: delino.sandcrew.v1.Session.state:type_name -> delino.sandcrew.v1.SessionState
-	41, // 5: delino.sandcrew.v1.Session.end_reason:type_name -> delino.sandcrew.v1.SessionEndReason
-	42, // 6: delino.sandcrew.v1.Session.permission_mode:type_name -> delino.sandcrew.v1.PermissionMode
-	43, // 7: delino.sandcrew.v1.Session.created_at:type_name -> google.protobuf.Timestamp
-	43, // 8: delino.sandcrew.v1.Session.started_at:type_name -> google.protobuf.Timestamp
-	43, // 9: delino.sandcrew.v1.Session.paused_at:type_name -> google.protobuf.Timestamp
-	43, // 10: delino.sandcrew.v1.Session.ended_at:type_name -> google.protobuf.Timestamp
-	43, // 11: delino.sandcrew.v1.Session.scheduled_deletion_time:type_name -> google.protobuf.Timestamp
+	38, // 0: delino.sandcrew.v1.AgentInfo.available_modes:type_name -> delino.sandcrew.v1.SessionMode
+	39, // 1: delino.sandcrew.v1.AgentInfo.config_options:type_name -> delino.sandcrew.v1.ConfigOption
+	40, // 2: delino.sandcrew.v1.Session.vendor:type_name -> delino.sandcrew.v1.AgentVendor
+	41, // 3: delino.sandcrew.v1.Session.guest_os:type_name -> delino.sandcrew.v1.GuestOs
+	42, // 4: delino.sandcrew.v1.Session.state:type_name -> delino.sandcrew.v1.SessionState
+	43, // 5: delino.sandcrew.v1.Session.end_reason:type_name -> delino.sandcrew.v1.SessionEndReason
+	44, // 6: delino.sandcrew.v1.Session.permission_mode:type_name -> delino.sandcrew.v1.PermissionMode
+	45, // 7: delino.sandcrew.v1.Session.created_at:type_name -> google.protobuf.Timestamp
+	45, // 8: delino.sandcrew.v1.Session.started_at:type_name -> google.protobuf.Timestamp
+	45, // 9: delino.sandcrew.v1.Session.paused_at:type_name -> google.protobuf.Timestamp
+	45, // 10: delino.sandcrew.v1.Session.ended_at:type_name -> google.protobuf.Timestamp
+	45, // 11: delino.sandcrew.v1.Session.scheduled_deletion_time:type_name -> google.protobuf.Timestamp
 	0,  // 12: delino.sandcrew.v1.Session.agent:type_name -> delino.sandcrew.v1.AgentInfo
-	43, // 13: delino.sandcrew.v1.TranscriptEvent.time:type_name -> google.protobuf.Timestamp
-	44, // 14: delino.sandcrew.v1.TranscriptEvent.hello:type_name -> delino.sandcrew.v1.BridgeHello
-	45, // 15: delino.sandcrew.v1.TranscriptEvent.input_accepted:type_name -> delino.sandcrew.v1.InputAccepted
-	46, // 16: delino.sandcrew.v1.TranscriptEvent.input_rejected:type_name -> delino.sandcrew.v1.InputRejected
-	47, // 17: delino.sandcrew.v1.TranscriptEvent.user_message_chunk:type_name -> delino.sandcrew.v1.ContentChunk
-	47, // 18: delino.sandcrew.v1.TranscriptEvent.agent_message_chunk:type_name -> delino.sandcrew.v1.ContentChunk
-	47, // 19: delino.sandcrew.v1.TranscriptEvent.agent_thought_chunk:type_name -> delino.sandcrew.v1.ContentChunk
-	48, // 20: delino.sandcrew.v1.TranscriptEvent.tool_call:type_name -> delino.sandcrew.v1.ToolCall
-	49, // 21: delino.sandcrew.v1.TranscriptEvent.tool_call_update:type_name -> delino.sandcrew.v1.ToolCallUpdate
-	50, // 22: delino.sandcrew.v1.TranscriptEvent.plan:type_name -> delino.sandcrew.v1.Plan
-	51, // 23: delino.sandcrew.v1.TranscriptEvent.permission_request:type_name -> delino.sandcrew.v1.PermissionRequest
-	52, // 24: delino.sandcrew.v1.TranscriptEvent.permission_response:type_name -> delino.sandcrew.v1.PermissionResponse
-	53, // 25: delino.sandcrew.v1.TranscriptEvent.turn_ended:type_name -> delino.sandcrew.v1.TurnEnded
-	54, // 26: delino.sandcrew.v1.TranscriptEvent.mode_changed:type_name -> delino.sandcrew.v1.ModeChanged
-	55, // 27: delino.sandcrew.v1.TranscriptEvent.config_options:type_name -> delino.sandcrew.v1.ConfigOptions
-	56, // 28: delino.sandcrew.v1.TranscriptEvent.session_state:type_name -> delino.sandcrew.v1.AgentSessionState
-	57, // 29: delino.sandcrew.v1.TranscriptEvent.bridge_error:type_name -> delino.sandcrew.v1.BridgeError
-	58, // 30: delino.sandcrew.v1.TranscriptEvent.agent_exited:type_name -> delino.sandcrew.v1.AgentExited
-	59, // 31: delino.sandcrew.v1.TranscriptEvent.unknown_update:type_name -> delino.sandcrew.v1.UnknownUpdate
-	60, // 32: delino.sandcrew.v1.TranscriptEvent.agent_ready:type_name -> delino.sandcrew.v1.AgentReady
-	38, // 33: delino.sandcrew.v1.CreateSessionRequest.vendor:type_name -> delino.sandcrew.v1.AgentVendor
-	61, // 34: delino.sandcrew.v1.CreateSessionRequest.config_options:type_name -> delino.sandcrew.v1.ConfigOptionSelection
-	42, // 35: delino.sandcrew.v1.CreateSessionRequest.permission_mode:type_name -> delino.sandcrew.v1.PermissionMode
+	45, // 13: delino.sandcrew.v1.TranscriptEvent.time:type_name -> google.protobuf.Timestamp
+	46, // 14: delino.sandcrew.v1.TranscriptEvent.hello:type_name -> delino.sandcrew.v1.BridgeHello
+	47, // 15: delino.sandcrew.v1.TranscriptEvent.input_accepted:type_name -> delino.sandcrew.v1.InputAccepted
+	48, // 16: delino.sandcrew.v1.TranscriptEvent.input_rejected:type_name -> delino.sandcrew.v1.InputRejected
+	49, // 17: delino.sandcrew.v1.TranscriptEvent.user_message_chunk:type_name -> delino.sandcrew.v1.ContentChunk
+	49, // 18: delino.sandcrew.v1.TranscriptEvent.agent_message_chunk:type_name -> delino.sandcrew.v1.ContentChunk
+	49, // 19: delino.sandcrew.v1.TranscriptEvent.agent_thought_chunk:type_name -> delino.sandcrew.v1.ContentChunk
+	50, // 20: delino.sandcrew.v1.TranscriptEvent.tool_call:type_name -> delino.sandcrew.v1.ToolCall
+	51, // 21: delino.sandcrew.v1.TranscriptEvent.tool_call_update:type_name -> delino.sandcrew.v1.ToolCallUpdate
+	52, // 22: delino.sandcrew.v1.TranscriptEvent.plan:type_name -> delino.sandcrew.v1.Plan
+	53, // 23: delino.sandcrew.v1.TranscriptEvent.permission_request:type_name -> delino.sandcrew.v1.PermissionRequest
+	54, // 24: delino.sandcrew.v1.TranscriptEvent.permission_response:type_name -> delino.sandcrew.v1.PermissionResponse
+	55, // 25: delino.sandcrew.v1.TranscriptEvent.turn_ended:type_name -> delino.sandcrew.v1.TurnEnded
+	56, // 26: delino.sandcrew.v1.TranscriptEvent.mode_changed:type_name -> delino.sandcrew.v1.ModeChanged
+	57, // 27: delino.sandcrew.v1.TranscriptEvent.config_options:type_name -> delino.sandcrew.v1.ConfigOptions
+	58, // 28: delino.sandcrew.v1.TranscriptEvent.session_state:type_name -> delino.sandcrew.v1.AgentSessionState
+	59, // 29: delino.sandcrew.v1.TranscriptEvent.bridge_error:type_name -> delino.sandcrew.v1.BridgeError
+	60, // 30: delino.sandcrew.v1.TranscriptEvent.agent_exited:type_name -> delino.sandcrew.v1.AgentExited
+	61, // 31: delino.sandcrew.v1.TranscriptEvent.unknown_update:type_name -> delino.sandcrew.v1.UnknownUpdate
+	62, // 32: delino.sandcrew.v1.TranscriptEvent.agent_ready:type_name -> delino.sandcrew.v1.AgentReady
+	40, // 33: delino.sandcrew.v1.CreateSessionRequest.vendor:type_name -> delino.sandcrew.v1.AgentVendor
+	63, // 34: delino.sandcrew.v1.CreateSessionRequest.config_options:type_name -> delino.sandcrew.v1.ConfigOptionSelection
+	44, // 35: delino.sandcrew.v1.CreateSessionRequest.permission_mode:type_name -> delino.sandcrew.v1.PermissionMode
 	1,  // 36: delino.sandcrew.v1.CreateSessionResponse.session:type_name -> delino.sandcrew.v1.Session
 	1,  // 37: delino.sandcrew.v1.RestartSessionFromTranscriptResponse.session:type_name -> delino.sandcrew.v1.Session
 	1,  // 38: delino.sandcrew.v1.GetSessionResponse.session:type_name -> delino.sandcrew.v1.Session
-	38, // 39: delino.sandcrew.v1.ListSessionsRequest.vendors:type_name -> delino.sandcrew.v1.AgentVendor
-	40, // 40: delino.sandcrew.v1.ListSessionsRequest.states:type_name -> delino.sandcrew.v1.SessionState
+	40, // 39: delino.sandcrew.v1.ListSessionsRequest.vendors:type_name -> delino.sandcrew.v1.AgentVendor
+	42, // 40: delino.sandcrew.v1.ListSessionsRequest.states:type_name -> delino.sandcrew.v1.SessionState
 	1,  // 41: delino.sandcrew.v1.ListSessionsResponse.sessions:type_name -> delino.sandcrew.v1.Session
 	1,  // 42: delino.sandcrew.v1.SendMessageResponse.session:type_name -> delino.sandcrew.v1.Session
-	1,  // 43: delino.sandcrew.v1.ResumeSessionResponse.session:type_name -> delino.sandcrew.v1.Session
-	1,  // 44: delino.sandcrew.v1.AnswerPermissionResponse.session:type_name -> delino.sandcrew.v1.Session
-	1,  // 45: delino.sandcrew.v1.CancelTurnResponse.session:type_name -> delino.sandcrew.v1.Session
-	42, // 46: delino.sandcrew.v1.SetSessionModeRequest.permission_mode:type_name -> delino.sandcrew.v1.PermissionMode
-	1,  // 47: delino.sandcrew.v1.SetSessionModeResponse.session:type_name -> delino.sandcrew.v1.Session
-	1,  // 48: delino.sandcrew.v1.SetSessionConfigOptionResponse.session:type_name -> delino.sandcrew.v1.Session
-	38, // 49: delino.sandcrew.v1.GetAgentOptionsRequest.vendor:type_name -> delino.sandcrew.v1.AgentVendor
-	36, // 50: delino.sandcrew.v1.GetAgentOptionsResponse.available_modes:type_name -> delino.sandcrew.v1.SessionMode
-	37, // 51: delino.sandcrew.v1.GetAgentOptionsResponse.config_options:type_name -> delino.sandcrew.v1.ConfigOption
-	2,  // 52: delino.sandcrew.v1.ListSessionEventsResponse.events:type_name -> delino.sandcrew.v1.TranscriptEvent
-	30, // 53: delino.sandcrew.v1.WatchSessionResponse.keepalive:type_name -> delino.sandcrew.v1.Keepalive
-	2,  // 54: delino.sandcrew.v1.WatchSessionResponse.transcript_event:type_name -> delino.sandcrew.v1.TranscriptEvent
-	1,  // 55: delino.sandcrew.v1.WatchSessionResponse.session:type_name -> delino.sandcrew.v1.Session
-	31, // 56: delino.sandcrew.v1.WatchSessionResponse.caught_up:type_name -> delino.sandcrew.v1.CaughtUp
-	30, // 57: delino.sandcrew.v1.WatchSessionsResponse.keepalive:type_name -> delino.sandcrew.v1.Keepalive
-	1,  // 58: delino.sandcrew.v1.WatchSessionsResponse.session:type_name -> delino.sandcrew.v1.Session
-	34, // 59: delino.sandcrew.v1.WatchSessionsResponse.session_deleted:type_name -> delino.sandcrew.v1.SessionDeleted
-	3,  // 60: delino.sandcrew.v1.SessionService.CreateSession:input_type -> delino.sandcrew.v1.CreateSessionRequest
-	5,  // 61: delino.sandcrew.v1.SessionService.RestartSessionFromTranscript:input_type -> delino.sandcrew.v1.RestartSessionFromTranscriptRequest
-	7,  // 62: delino.sandcrew.v1.SessionService.GetSession:input_type -> delino.sandcrew.v1.GetSessionRequest
-	9,  // 63: delino.sandcrew.v1.SessionService.ListSessions:input_type -> delino.sandcrew.v1.ListSessionsRequest
-	11, // 64: delino.sandcrew.v1.SessionService.DeleteSession:input_type -> delino.sandcrew.v1.DeleteSessionRequest
-	13, // 65: delino.sandcrew.v1.SessionService.SendMessage:input_type -> delino.sandcrew.v1.SendMessageRequest
-	15, // 66: delino.sandcrew.v1.SessionService.ResumeSession:input_type -> delino.sandcrew.v1.ResumeSessionRequest
-	17, // 67: delino.sandcrew.v1.SessionService.AnswerPermission:input_type -> delino.sandcrew.v1.AnswerPermissionRequest
-	19, // 68: delino.sandcrew.v1.SessionService.CancelTurn:input_type -> delino.sandcrew.v1.CancelTurnRequest
-	21, // 69: delino.sandcrew.v1.SessionService.SetSessionMode:input_type -> delino.sandcrew.v1.SetSessionModeRequest
-	23, // 70: delino.sandcrew.v1.SessionService.SetSessionConfigOption:input_type -> delino.sandcrew.v1.SetSessionConfigOptionRequest
-	25, // 71: delino.sandcrew.v1.SessionService.GetAgentOptions:input_type -> delino.sandcrew.v1.GetAgentOptionsRequest
-	27, // 72: delino.sandcrew.v1.SessionService.ListSessionEvents:input_type -> delino.sandcrew.v1.ListSessionEventsRequest
-	29, // 73: delino.sandcrew.v1.SessionService.WatchSession:input_type -> delino.sandcrew.v1.WatchSessionRequest
-	33, // 74: delino.sandcrew.v1.SessionService.WatchSessions:input_type -> delino.sandcrew.v1.WatchSessionsRequest
-	4,  // 75: delino.sandcrew.v1.SessionService.CreateSession:output_type -> delino.sandcrew.v1.CreateSessionResponse
-	6,  // 76: delino.sandcrew.v1.SessionService.RestartSessionFromTranscript:output_type -> delino.sandcrew.v1.RestartSessionFromTranscriptResponse
-	8,  // 77: delino.sandcrew.v1.SessionService.GetSession:output_type -> delino.sandcrew.v1.GetSessionResponse
-	10, // 78: delino.sandcrew.v1.SessionService.ListSessions:output_type -> delino.sandcrew.v1.ListSessionsResponse
-	12, // 79: delino.sandcrew.v1.SessionService.DeleteSession:output_type -> delino.sandcrew.v1.DeleteSessionResponse
-	14, // 80: delino.sandcrew.v1.SessionService.SendMessage:output_type -> delino.sandcrew.v1.SendMessageResponse
-	16, // 81: delino.sandcrew.v1.SessionService.ResumeSession:output_type -> delino.sandcrew.v1.ResumeSessionResponse
-	18, // 82: delino.sandcrew.v1.SessionService.AnswerPermission:output_type -> delino.sandcrew.v1.AnswerPermissionResponse
-	20, // 83: delino.sandcrew.v1.SessionService.CancelTurn:output_type -> delino.sandcrew.v1.CancelTurnResponse
-	22, // 84: delino.sandcrew.v1.SessionService.SetSessionMode:output_type -> delino.sandcrew.v1.SetSessionModeResponse
-	24, // 85: delino.sandcrew.v1.SessionService.SetSessionConfigOption:output_type -> delino.sandcrew.v1.SetSessionConfigOptionResponse
-	26, // 86: delino.sandcrew.v1.SessionService.GetAgentOptions:output_type -> delino.sandcrew.v1.GetAgentOptionsResponse
-	28, // 87: delino.sandcrew.v1.SessionService.ListSessionEvents:output_type -> delino.sandcrew.v1.ListSessionEventsResponse
-	32, // 88: delino.sandcrew.v1.SessionService.WatchSession:output_type -> delino.sandcrew.v1.WatchSessionResponse
-	35, // 89: delino.sandcrew.v1.SessionService.WatchSessions:output_type -> delino.sandcrew.v1.WatchSessionsResponse
-	75, // [75:90] is the sub-list for method output_type
-	60, // [60:75] is the sub-list for method input_type
-	60, // [60:60] is the sub-list for extension type_name
-	60, // [60:60] is the sub-list for extension extendee
-	0,  // [0:60] is the sub-list for field type_name
+	1,  // 43: delino.sandcrew.v1.PauseSessionResponse.session:type_name -> delino.sandcrew.v1.Session
+	1,  // 44: delino.sandcrew.v1.ResumeSessionResponse.session:type_name -> delino.sandcrew.v1.Session
+	1,  // 45: delino.sandcrew.v1.AnswerPermissionResponse.session:type_name -> delino.sandcrew.v1.Session
+	1,  // 46: delino.sandcrew.v1.CancelTurnResponse.session:type_name -> delino.sandcrew.v1.Session
+	44, // 47: delino.sandcrew.v1.SetSessionModeRequest.permission_mode:type_name -> delino.sandcrew.v1.PermissionMode
+	1,  // 48: delino.sandcrew.v1.SetSessionModeResponse.session:type_name -> delino.sandcrew.v1.Session
+	1,  // 49: delino.sandcrew.v1.SetSessionConfigOptionResponse.session:type_name -> delino.sandcrew.v1.Session
+	40, // 50: delino.sandcrew.v1.GetAgentOptionsRequest.vendor:type_name -> delino.sandcrew.v1.AgentVendor
+	38, // 51: delino.sandcrew.v1.GetAgentOptionsResponse.available_modes:type_name -> delino.sandcrew.v1.SessionMode
+	39, // 52: delino.sandcrew.v1.GetAgentOptionsResponse.config_options:type_name -> delino.sandcrew.v1.ConfigOption
+	2,  // 53: delino.sandcrew.v1.ListSessionEventsResponse.events:type_name -> delino.sandcrew.v1.TranscriptEvent
+	32, // 54: delino.sandcrew.v1.WatchSessionResponse.keepalive:type_name -> delino.sandcrew.v1.Keepalive
+	2,  // 55: delino.sandcrew.v1.WatchSessionResponse.transcript_event:type_name -> delino.sandcrew.v1.TranscriptEvent
+	1,  // 56: delino.sandcrew.v1.WatchSessionResponse.session:type_name -> delino.sandcrew.v1.Session
+	33, // 57: delino.sandcrew.v1.WatchSessionResponse.caught_up:type_name -> delino.sandcrew.v1.CaughtUp
+	32, // 58: delino.sandcrew.v1.WatchSessionsResponse.keepalive:type_name -> delino.sandcrew.v1.Keepalive
+	1,  // 59: delino.sandcrew.v1.WatchSessionsResponse.session:type_name -> delino.sandcrew.v1.Session
+	36, // 60: delino.sandcrew.v1.WatchSessionsResponse.session_deleted:type_name -> delino.sandcrew.v1.SessionDeleted
+	3,  // 61: delino.sandcrew.v1.SessionService.CreateSession:input_type -> delino.sandcrew.v1.CreateSessionRequest
+	5,  // 62: delino.sandcrew.v1.SessionService.RestartSessionFromTranscript:input_type -> delino.sandcrew.v1.RestartSessionFromTranscriptRequest
+	7,  // 63: delino.sandcrew.v1.SessionService.GetSession:input_type -> delino.sandcrew.v1.GetSessionRequest
+	9,  // 64: delino.sandcrew.v1.SessionService.ListSessions:input_type -> delino.sandcrew.v1.ListSessionsRequest
+	11, // 65: delino.sandcrew.v1.SessionService.DeleteSession:input_type -> delino.sandcrew.v1.DeleteSessionRequest
+	13, // 66: delino.sandcrew.v1.SessionService.SendMessage:input_type -> delino.sandcrew.v1.SendMessageRequest
+	15, // 67: delino.sandcrew.v1.SessionService.PauseSession:input_type -> delino.sandcrew.v1.PauseSessionRequest
+	17, // 68: delino.sandcrew.v1.SessionService.ResumeSession:input_type -> delino.sandcrew.v1.ResumeSessionRequest
+	19, // 69: delino.sandcrew.v1.SessionService.AnswerPermission:input_type -> delino.sandcrew.v1.AnswerPermissionRequest
+	21, // 70: delino.sandcrew.v1.SessionService.CancelTurn:input_type -> delino.sandcrew.v1.CancelTurnRequest
+	23, // 71: delino.sandcrew.v1.SessionService.SetSessionMode:input_type -> delino.sandcrew.v1.SetSessionModeRequest
+	25, // 72: delino.sandcrew.v1.SessionService.SetSessionConfigOption:input_type -> delino.sandcrew.v1.SetSessionConfigOptionRequest
+	27, // 73: delino.sandcrew.v1.SessionService.GetAgentOptions:input_type -> delino.sandcrew.v1.GetAgentOptionsRequest
+	29, // 74: delino.sandcrew.v1.SessionService.ListSessionEvents:input_type -> delino.sandcrew.v1.ListSessionEventsRequest
+	31, // 75: delino.sandcrew.v1.SessionService.WatchSession:input_type -> delino.sandcrew.v1.WatchSessionRequest
+	35, // 76: delino.sandcrew.v1.SessionService.WatchSessions:input_type -> delino.sandcrew.v1.WatchSessionsRequest
+	4,  // 77: delino.sandcrew.v1.SessionService.CreateSession:output_type -> delino.sandcrew.v1.CreateSessionResponse
+	6,  // 78: delino.sandcrew.v1.SessionService.RestartSessionFromTranscript:output_type -> delino.sandcrew.v1.RestartSessionFromTranscriptResponse
+	8,  // 79: delino.sandcrew.v1.SessionService.GetSession:output_type -> delino.sandcrew.v1.GetSessionResponse
+	10, // 80: delino.sandcrew.v1.SessionService.ListSessions:output_type -> delino.sandcrew.v1.ListSessionsResponse
+	12, // 81: delino.sandcrew.v1.SessionService.DeleteSession:output_type -> delino.sandcrew.v1.DeleteSessionResponse
+	14, // 82: delino.sandcrew.v1.SessionService.SendMessage:output_type -> delino.sandcrew.v1.SendMessageResponse
+	16, // 83: delino.sandcrew.v1.SessionService.PauseSession:output_type -> delino.sandcrew.v1.PauseSessionResponse
+	18, // 84: delino.sandcrew.v1.SessionService.ResumeSession:output_type -> delino.sandcrew.v1.ResumeSessionResponse
+	20, // 85: delino.sandcrew.v1.SessionService.AnswerPermission:output_type -> delino.sandcrew.v1.AnswerPermissionResponse
+	22, // 86: delino.sandcrew.v1.SessionService.CancelTurn:output_type -> delino.sandcrew.v1.CancelTurnResponse
+	24, // 87: delino.sandcrew.v1.SessionService.SetSessionMode:output_type -> delino.sandcrew.v1.SetSessionModeResponse
+	26, // 88: delino.sandcrew.v1.SessionService.SetSessionConfigOption:output_type -> delino.sandcrew.v1.SetSessionConfigOptionResponse
+	28, // 89: delino.sandcrew.v1.SessionService.GetAgentOptions:output_type -> delino.sandcrew.v1.GetAgentOptionsResponse
+	30, // 90: delino.sandcrew.v1.SessionService.ListSessionEvents:output_type -> delino.sandcrew.v1.ListSessionEventsResponse
+	34, // 91: delino.sandcrew.v1.SessionService.WatchSession:output_type -> delino.sandcrew.v1.WatchSessionResponse
+	37, // 92: delino.sandcrew.v1.SessionService.WatchSessions:output_type -> delino.sandcrew.v1.WatchSessionsResponse
+	77, // [77:93] is the sub-list for method output_type
+	61, // [61:77] is the sub-list for method input_type
+	61, // [61:61] is the sub-list for extension type_name
+	61, // [61:61] is the sub-list for extension extendee
+	0,  // [0:61] is the sub-list for field type_name
 }
 
 func init() { file_delino_sandcrew_v1_session_proto_init() }
@@ -3121,17 +3229,17 @@ func file_delino_sandcrew_v1_session_proto_init() {
 		(*ListSessionsRequest_OwnerUserId)(nil),
 		(*ListSessionsRequest_OwnedByCaller)(nil),
 	}
-	file_delino_sandcrew_v1_session_proto_msgTypes[21].OneofWrappers = []any{
+	file_delino_sandcrew_v1_session_proto_msgTypes[23].OneofWrappers = []any{
 		(*SetSessionModeRequest_ModeId)(nil),
 		(*SetSessionModeRequest_PermissionMode)(nil),
 	}
-	file_delino_sandcrew_v1_session_proto_msgTypes[32].OneofWrappers = []any{
+	file_delino_sandcrew_v1_session_proto_msgTypes[34].OneofWrappers = []any{
 		(*WatchSessionResponse_Keepalive)(nil),
 		(*WatchSessionResponse_TranscriptEvent)(nil),
 		(*WatchSessionResponse_Session)(nil),
 		(*WatchSessionResponse_CaughtUp)(nil),
 	}
-	file_delino_sandcrew_v1_session_proto_msgTypes[35].OneofWrappers = []any{
+	file_delino_sandcrew_v1_session_proto_msgTypes[37].OneofWrappers = []any{
 		(*WatchSessionsResponse_Keepalive)(nil),
 		(*WatchSessionsResponse_Session)(nil),
 		(*WatchSessionsResponse_SessionDeleted)(nil),
@@ -3142,7 +3250,7 @@ func file_delino_sandcrew_v1_session_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_sandcrew_v1_session_proto_rawDesc), len(file_delino_sandcrew_v1_session_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   36,
+			NumMessages:   38,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

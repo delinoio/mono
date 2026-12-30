@@ -141,6 +141,11 @@ func (w *worker) step(ctx context.Context, cur *sessions.Session) time.Duration 
 	switch {
 	case cur.Runtime.PauseRequested && cur.DevState == sandrunv1.RequestState_REQUEST_STATE_RUNNING:
 		if w.pausing.due(time.Now()) {
+			// Flush before both manual and delayed pauses. The tail retains
+			// events that R2 did not take for the next flush.
+			if w.flushOnce(ctx) != nil {
+				signal(w.flush)
+			}
 			w.pausing.done(s.Pause(ctx, cur))
 			return max(time.Until(w.pausing.at), 0)
 		}
@@ -157,11 +162,6 @@ func (w *worker) step(ctx context.Context, cur *sessions.Session) time.Duration 
 		if err == nil && wait <= 0 {
 			var pausing bool
 			if pausing, err = s.BeginPause(ctx, w.id); err == nil && pausing {
-				// The tail keeps what an unreachable R2 did not take, and the
-				// flusher repeats it.
-				if w.flushOnce(ctx) != nil {
-					signal(w.flush)
-				}
 				return 0
 			}
 			wait = t.BackoffMin
