@@ -3,7 +3,9 @@
 package fcrt
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -21,77 +23,30 @@ func TestCheckGuestExit(t *testing.T) {
 	}
 }
 
-// The exit channel is open while the select chooses the readiness result and
-// is closed only afterwards, so only the recheck in waitGuestResult can
-// report the exit. Removing that recheck makes this test fail every time.
-func TestWaitGuestResultRechecksExitAfterReadiness(t *testing.T) {
+// The shared boot wait is tested in guestclient. This test checks the errors
+// that this runtime gives to it. The VM has no vsock socket, so no guest helper
+// can answer.
+func TestWaitGuestReportsFirecrackerErrors(t *testing.T) {
 	t.Parallel()
 
-	t.Run("exit after readiness", func(t *testing.T) {
-		t.Parallel()
-		ready := make(chan error, 1)
-		ready <- nil
-		exited := make(chan struct{})
-		err := waitGuestResultWith(ready, exited, func() { close(exited) })
-		if !errors.Is(err, errFirecrackerExitedDuringBoot) {
-			t.Errorf("waitGuestResultWith() = %v, want %v", err, errFirecrackerExitedDuringBoot)
-		}
-	})
-
-	t.Run("exit still open", func(t *testing.T) {
-		t.Parallel()
-		ready := make(chan error, 1)
-		ready <- nil
-		called := false
-		err := waitGuestResultWith(ready, make(chan struct{}), func() { called = true })
-		if err != nil {
-			t.Errorf("waitGuestResultWith() = %v, want nil", err)
-		}
-		if !called {
-			t.Error("afterReady was not called after a successful readiness result")
-		}
-	})
-
-	t.Run("probe error skips the seam", func(t *testing.T) {
-		t.Parallel()
-		ready := make(chan error, 1)
-		ready <- errors.New("probe failed")
-		err := waitGuestResultWith(ready, make(chan struct{}), func() { t.Error("afterReady called after a probe error") })
-		if err == nil {
-			t.Error("waitGuestResultWith() = nil, want a probe error")
-		}
-	})
-}
-
-func TestWaitGuestResultProbeAndExit(t *testing.T) {
-	t.Parallel()
-
-	t.Run("successful probe", func(t *testing.T) {
-		t.Parallel()
-		ready := make(chan error, 1)
-		ready <- nil
-		if err := waitGuestResult(ready, make(chan struct{})); err != nil {
-			t.Errorf("waitGuestResult() = %v, want nil", err)
-		}
-	})
-
-	t.Run("probe error", func(t *testing.T) {
-		t.Parallel()
-		probeErr := errors.New("probe failed")
-		ready := make(chan error, 1)
-		ready <- probeErr
-		err := waitGuestResult(ready, make(chan struct{}))
-		if !errors.Is(err, probeErr) || err.Error() != "fcrt: guest helper not ready: probe failed" {
-			t.Errorf("waitGuestResult() = %v, want a wrapped probe error", err)
-		}
-	})
-
-	t.Run("direct exit", func(t *testing.T) {
+	t.Run("exit during boot", func(t *testing.T) {
 		t.Parallel()
 		exited := make(chan struct{})
 		close(exited)
-		if err := waitGuestResult(nil, exited); !errors.Is(err, errFirecrackerExitedDuringBoot) {
-			t.Errorf("waitGuestResult() = %v, want %v", err, errFirecrackerExitedDuringBoot)
+		v := &vm{dir: "/nonexistent", exited: exited}
+		if err := (&Runtime{}).waitGuest(context.Background(), v); !errors.Is(err, errFirecrackerExitedDuringBoot) {
+			t.Errorf("waitGuest() = %v, want %v", err, errFirecrackerExitedDuringBoot)
+		}
+	})
+
+	t.Run("guest not ready", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		v := &vm{dir: "/nonexistent", exited: make(chan struct{})}
+		err := (&Runtime{}).waitGuest(ctx, v)
+		if !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "fcrt: guest helper not ready: ") {
+			t.Errorf("waitGuest() = %v, want the not-ready error that wraps %v", err, context.Canceled)
 		}
 	})
 }

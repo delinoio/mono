@@ -10,38 +10,6 @@ import (
 	"time"
 )
 
-// waitGuestResult returns when the guest helper reports readiness or the VM
-// exits. Readiness and exit can both be pending, and select picks one of the
-// ready cases at random, so a successful readiness is checked against the
-// exit channel once more before it is reported.
-func waitGuestResult(ready <-chan error, exited <-chan struct{}) error {
-	return waitGuestResultWith(ready, exited, nil)
-}
-
-// waitGuestResultWith is waitGuestResult with a test seam. afterReady, when
-// not nil, runs after the readiness result is received and before the exit
-// recheck, so a test can make the VM exit in that window deterministically.
-// Production code passes nil.
-func waitGuestResultWith(ready <-chan error, exited <-chan struct{}, afterReady func()) error {
-	select {
-	case err := <-ready:
-		if err != nil {
-			return fmt.Errorf("vzrt: guest helper not ready: %w", err)
-		}
-		if afterReady != nil {
-			afterReady()
-		}
-		select {
-		case <-exited:
-			return errors.New("vzrt: the VM stopped during boot")
-		default:
-		}
-		return nil
-	case <-exited:
-		return errors.New("vzrt: the VM stopped during boot")
-	}
-}
-
 // syncRestoreClock returns the create context error when it ends during the
 // clock RPC. A clock failure alone does not invalidate a memory restore. The
 // call's own timeout is a clock failure also when setClock then succeeds.

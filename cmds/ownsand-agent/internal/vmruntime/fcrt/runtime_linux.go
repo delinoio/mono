@@ -785,50 +785,17 @@ func (r *Runtime) restoreMemory(ctx context.Context, v *vm, snap *vmruntime.Snap
 
 // waitGuest waits until the guest helper answers CheckReady.
 func (r *Runtime) waitGuest(ctx context.Context, v *vm) error {
-	rctx, cancel := context.WithTimeout(ctx, readyTimeout)
-	defer cancel()
-	client := guestclient.New(v.Dial)
-	defer client.Close()
-	done := make(chan error, 1)
-	go func() {
-		_, err := client.WaitReady(rctx, 100*time.Millisecond)
-		done <- err
-	}()
-	return waitGuestResult(done, v.Exited())
+	return guestclient.WaitBoot(ctx, v.Dial, v.Exited(), readyTimeout, guestclient.BootErrors{
+		NotReady: "fcrt: guest helper not ready",
+		Exited:   errFirecrackerExitedDuringBoot,
+	})
 }
 
 var errFirecrackerExitedDuringBoot = errors.New("fcrt: firecracker exited during boot")
 
-func waitGuestResult(ready <-chan error, exited <-chan struct{}) error {
-	return waitGuestResultWith(ready, exited, nil)
-}
-
-// waitGuestResultWith is waitGuestResult with a test seam. afterReady, when
-// non-nil, runs after a successful readiness result and before the exit
-// recheck, so a test can close exited at exactly that point and make the
-// recheck the only way to observe the exit. Production passes nil.
-func waitGuestResultWith(ready <-chan error, exited <-chan struct{}, afterReady func()) error {
-	select {
-	case err := <-ready:
-		if err != nil {
-			return fmt.Errorf("fcrt: guest helper not ready: %w", err)
-		}
-		if afterReady != nil {
-			afterReady()
-		}
-		return checkGuestExit(exited)
-	case <-exited:
-		return errFirecrackerExitedDuringBoot
-	}
-}
-
+// checkGuestExit reports a firecracker process that has exited.
 func checkGuestExit(exited <-chan struct{}) error {
-	select {
-	case <-exited:
-		return errFirecrackerExitedDuringBoot
-	default:
-		return nil
-	}
+	return guestclient.CheckExit(exited, errFirecrackerExitedDuringBoot)
 }
 
 func (r *Runtime) lookup(id string) (*vm, error) {
