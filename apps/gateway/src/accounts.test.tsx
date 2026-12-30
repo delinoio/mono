@@ -189,6 +189,129 @@ const four = [
   }),
 ];
 
+test("Accounts identifies the requests missing from a partial list value", async () => {
+  openAccounts({
+    "account.usage": {
+      Accounts: [
+        account("mixed-prices", {
+          Pools: [],
+          Details: details({
+            FeeUSD: "10",
+            ListValueUSD: "20",
+            UnpricedRequests: 3,
+          }),
+        }),
+      ],
+    },
+  });
+
+  await screen.findByRole("heading", { name: "mixed-prices" });
+  const mixed = within(row("mixed-prices"));
+  mixed.getByText("$20 (partial) used of $10 paid");
+  mixed.getByText("3 requests without a list price");
+  expect(card("Used vs. paid")).toBe(
+    "Used vs. paid$20 (partial) / $102.0× at list price in the last 30 days (partial) · 3 requests without a list price",
+  );
+});
+
+test("Accounts reports unpriced requests when the list value is unavailable", async () => {
+  openAccounts({
+    "account.usage": {
+      Accounts: [
+        account("no-prices", {
+          Pools: [],
+          Details: details({
+            FeeUSD: "10",
+            ListValueUSD: null,
+            UnpricedRequests: 1,
+          }),
+        }),
+      ],
+    },
+  });
+
+  await screen.findByRole("heading", { name: "no-prices" });
+  const unpriced = within(row("no-prices"));
+  unpriced.getByText("No list price for this usage");
+  unpriced.getByText("1 request without a list price");
+  expect(card("Used vs. paid")).toBe(
+    "Used vs. paid—No account has a known fee and list value",
+  );
+});
+
+test.each([
+  ["20", "$20 (partial) used of $10 paid"],
+  [null, "No list price for this usage"],
+])(
+  "Accounts reports unpriced requests while reconnecting an account with list value %s",
+  async (ListValueUSD, usage) => {
+    openAccounts({
+      "account.usage": {
+        Accounts: [
+          account("needs-key", {
+            Pools: [],
+            Status: "reconnect_needed",
+            IdleDays: 4,
+            Details: details({
+              FeeUSD: "10",
+              ListValueUSD,
+              UnpricedRequests: 3,
+              Windows: [plan("weekly", 29, after(30))],
+            }),
+          }),
+        ],
+      },
+    });
+
+    await screen.findByRole("button", { name: "Reconnect needs-key" });
+    const reconnecting = within(row("needs-key"));
+    reconnecting.getByText("The provider rejected this key.");
+    reconnecting.getByText(usage);
+    reconnecting.getByText("3 requests without a list price");
+    expect(reconnecting.queryByRole("meter")).toBeNull();
+    expect(reconnecting.queryByText("Idle for 4 days")).toBeNull();
+  },
+);
+
+test.each([
+  ["0", ""],
+  ["10", "2.0× at list price (partial) · "],
+])(
+  "Used vs. paid totals unpriced requests across periods with a $%s fee",
+  async (fee, ratioCaption) => {
+    openAccounts({
+      "account.usage": {
+        Accounts: [
+          account("free-cycle", {
+            Pools: [],
+            Details: details({
+              FeeUSD: "0",
+              RenewsAt: "2099-01-04T12:00:00Z",
+              ListValueUSD: "7",
+              UnpricedRequests: 1,
+            }),
+          }),
+          account("rolling-period", {
+            Pools: [],
+            Details: details({
+              FeeUSD: fee,
+              ListValueUSD: "13",
+              UnpricedRequests: 2,
+            }),
+          }),
+        ],
+      },
+    });
+
+    await screen.findByText("$7 (partial) used of $0 paid");
+    const summary = within(
+      screen.getByText("Used vs. paid").closest("article")!,
+    );
+    summary.getByText(`$20 (partial) / $${fee}`);
+    summary.getByText(`${ratioCaption}3 requests without a list price`);
+  },
+);
+
 test("the page shows what is left in each account", async () => {
   const waiting = four[2] as { Until: string; Details: Values };
   waiting.Until = (waiting.Details.Windows as Values[])[0].ResetsAt as string;
@@ -355,7 +478,7 @@ test("a manager sees only the status of another person's account", async () => {
   await screen.findByText("OpenCode Go · bob@example.org");
   within(row("bob-1")).getByText("Reconnect needed");
   within(row("bob-1")).getByText("Only the owner can see the plan and usage.");
-  expect(row("bob-1").textContent).not.toMatch(/used|Idle/);
+  expect(row("bob-1").textContent).not.toMatch(/used|Idle|list price/);
   expect(screen.queryByRole("button", { name: /Reconnect|Edit pool/ })).toBe(
     null,
   );
