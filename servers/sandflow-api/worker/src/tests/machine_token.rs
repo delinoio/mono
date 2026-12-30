@@ -130,10 +130,12 @@ async fn configured_machine_identity() {
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
 
-    let padded = format!(" {FIXTURE_SECRET}\t\n");
+    let padded = format!("\x0b {FIXTURE_SECRET}\t\n\r\x0c");
+    let unicode_edges = "\u{00a0}fixture-client-secret\u{00a0}";
+    let padded_unicode_edges = format!(" \t{unicode_edges}\n");
     for (name, secret, outcome) in [
         ("padded", Some(padded.as_str()), Granted(FIXTURE_SECRET)),
-        ("spaces only", Some("   "), Missing),
+        ("ASCII whitespace only", Some(" \t\n\x0b\x0c\r"), Missing),
         ("empty", Some(""), Missing),
         ("unset", None, Missing),
         (
@@ -142,6 +144,16 @@ async fn configured_machine_identity() {
             Granted("fixture secret"),
         ),
         ("clean", Some(FIXTURE_SECRET), Granted(FIXTURE_SECRET)),
+        (
+            "non-ASCII whitespace at edges",
+            Some(padded_unicode_edges.as_str()),
+            Granted(unicode_edges),
+        ),
+        (
+            "non-ASCII whitespace only",
+            Some("\u{00a0}"),
+            Granted("\u{00a0}"),
+        ),
         ("padded rejected", Some(padded.as_str()), Rejected),
     ] {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

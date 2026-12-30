@@ -12,7 +12,7 @@ The adapters run in the Rust worker. Only a SandRun guest runs a command or eval
 
 A workflow owner selects a SandRun organization and a Linux dev session profile. The profile must be eligible for SandCrew and its image must supply `/usr/local/bin/sje` for TypeScript. The owner or organization configures a vendor credential in SandCrew. Operators configure the two API origins and Logto machine credentials through Infisical.
 
-The worker trims surrounding whitespace from `LOGTO_M2M_CLIENT_SECRET` before requesting a machine token. An unset or blank secret fails startup with `missing machine identity`.
+The worker trims surrounding ASCII whitespace from `LOGTO_M2M_CLIENT_SECRET`. If the secret is unset or empty after trimming, the worker logs `sandflow_worker_stopped` and exits with status 1 before requesting a machine token.
 
 ## Interfaces and Contracts
 

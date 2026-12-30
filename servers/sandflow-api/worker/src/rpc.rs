@@ -208,7 +208,8 @@ impl Clients {
             let origin = endpoint(&setting(env, resource), true)?;
             let token_url = endpoint(&setting("LOGTO_TOKEN_ENDPOINT", ""), false)?;
             let id = setting("LOGTO_M2M_CLIENT_ID", "");
-            let secret = setting("LOGTO_M2M_CLIENT_SECRET", "");
+            let secret = read("LOGTO_M2M_CLIENT_SECRET").unwrap_or_default();
+            let secret = secret.trim_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
             if id.is_empty() || secret.is_empty() {
                 return Err("missing machine identity".into());
             }
@@ -219,7 +220,7 @@ impl Clients {
                 scope,
                 token_url,
                 id,
-                secret,
+                secret: secret.to_owned(),
                 cache: Mutex::new(None),
             })
         };
