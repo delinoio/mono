@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useReducer } from "react";
 import { asArray, isZeroTime } from "./format";
 import type { Values } from "./operations";
+import { deadline, useRefreshAt } from "./refresh-at";
 
 export enum VirtualKeyStatus {
   Active,
   Expired,
   Revoked,
   ParentUnavailable,
-}
-
-function deadline(value: unknown) {
-  return isZeroTime(value) ? Infinity : Date.parse(String(value));
 }
 
 export function isKeyVersionActive(version: Values, now: number) {
@@ -53,36 +49,12 @@ export function virtualKeysById(rows: readonly Values[]) {
 }
 
 export function useVirtualKeyClock(keys: readonly Values[] = []) {
-  const [, update] = useReducer((value: number) => value + 1, 0);
-  const now = Date.now();
-  let next = Infinity;
-  function consider(value: unknown) {
-    const time = deadline(value);
-    if (time > now && time < next) next = time;
-  }
-  for (const key of keys) {
-    consider(key.ExpiresAt);
-    for (const version of asArray<Values>(key.Versions)) {
-      consider(version.RevokedAt);
-    }
-  }
-
-  useEffect(() => {
-    if (next === Infinity) return;
-    let timer: ReturnType<typeof setTimeout>;
-    function schedule() {
-      // Browser timeouts accept at most a signed 32-bit delay.
-      timer = setTimeout(
-        () => {
-          if (Date.now() >= next) update();
-          else schedule();
-        },
-        Math.min(Math.max(next - Date.now(), 0), 2 ** 31 - 1),
-      );
-    }
-    schedule();
-    return () => clearTimeout(timer);
-  }, [next]);
-
-  return now;
+  return useRefreshAt(
+    keys.flatMap((key) => [
+      deadline(key.ExpiresAt),
+      ...asArray<Values>(key.Versions).map((version) =>
+        deadline(version.RevokedAt),
+      ),
+    ]),
+  );
 }

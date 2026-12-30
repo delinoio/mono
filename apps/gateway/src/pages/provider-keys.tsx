@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useReducer, useState } from "react";
+import { useState } from "react";
 import { AccountStatus } from "../accounts";
 import {
   asArray,
@@ -12,6 +12,7 @@ import {
   redactValue,
 } from "../format";
 import { canOperate, getHost, type Values } from "../operations";
+import { deadline, useRefreshAt } from "../refresh-at";
 import { type MessageKey, plural, t } from "../i18n";
 import { Badge, EmptyState, KpiCard, SearchInput } from "../ui";
 import type { PageContext } from "./types";
@@ -75,32 +76,7 @@ export function usableKeyCount(rows: Values[], now: number): number {
 }
 
 export function useCredentialClock(rows: readonly Values[] = []) {
-  const [, update] = useReducer((value: number) => value + 1, 0);
-  const now = Date.now();
-  let next = Infinity;
-  for (const row of rows) {
-    if (isZeroTime(row.CooldownUntil)) continue;
-    const deadline = Date.parse(String(row.CooldownUntil));
-    if (deadline > now && deadline < next) next = deadline;
-  }
-
-  useEffect(() => {
-    if (next === Infinity) return;
-    let timer: ReturnType<typeof setTimeout>;
-    function schedule() {
-      timer = setTimeout(
-        () => {
-          if (Date.now() >= next) update();
-          else schedule();
-        },
-        Math.min(Math.max(next - Date.now(), 0), 2 ** 31 - 1),
-      );
-    }
-    schedule();
-    return () => clearTimeout(timer);
-  }, [next]);
-
-  return now;
+  return useRefreshAt(rows.map((row) => deadline(row.CooldownUntil)));
 }
 
 export function ProviderKeysPage({
