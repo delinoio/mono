@@ -494,15 +494,17 @@ func TestVirtualizationIntegration(t *testing.T) {
 	if snap.GetHasMemoryState() && restored.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE {
 		t.Fatalf("restore path %v", restored.GetRestorePath())
 	}
-	if out, _ := e.exec(restored.GetSandboxId(), "/bin/cat", "/root/marker"); out != "state\n" {
-		t.Fatalf("restored sandbox %q", out)
+	out, ex = e.exec(restored.GetSandboxId(), "/bin/cat", "/root/marker")
+	if err := checkMacOSMarker("after matching-resource restore", out, ex); err != nil {
+		t.Fatal(err)
 	}
 	cold := e.create(snapID, 1024, ownsandv1.NetworkMode_NETWORK_MODE_NONE, true)
 	if cold.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT {
 		t.Fatalf("cold restore path %v", cold.GetRestorePath())
 	}
-	if out, _ := e.exec(cold.GetSandboxId(), "/bin/cat", "/root/marker"); out != "state\n" {
-		t.Fatalf("cold-booted sandbox %q", out)
+	out, ex = e.exec(cold.GetSandboxId(), "/bin/cat", "/root/marker")
+	if err := checkMacOSMarker("after cold boot", out, ex); err != nil {
+		t.Fatal(err)
 	}
 	if en, err := m.Delete(context.Background(), &ownsandv1.DeleteSandboxCommand{SandboxId: restored.GetSandboxId()}); err != nil || en.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
 		t.Fatalf("delete restored sandbox %v %v", en, err)
