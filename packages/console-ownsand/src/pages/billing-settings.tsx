@@ -262,21 +262,20 @@ export function BillingSection() {
   const statusUsable = hasUsableBillingStatus(status);
   const linkOpen = localControls && statusUsable && linking && linked !== true;
   const unlinkOpen =
-    localControls && statusUsable && unlinkTarget !== undefined;
-  // The cache can report a terminal error before the dialog has rerendered.
-  const canSubmit = () =>
-    hasUsableBillingStatus(
-      queryClient.getQueryState<GetBillingStatusResponse>(
-        statusOptions.queryKey,
-      ),
+    localControls &&
+    statusUsable &&
+    linked === true &&
+    unlinkTarget !== undefined;
+  // The cache can report a changed association or a terminal error before
+  // either dialog has rerendered.
+  const readCachedStatus = () =>
+    queryClient.getQueryState<GetBillingStatusResponse>(statusOptions.queryKey);
+  const canSubmitLink = () => {
+    const current = readCachedStatus();
+    return (
+      hasUsableBillingStatus(current) && current?.data?.billing?.linked !== true
     );
-  // The cache can also report a link before the dialog has rerendered. A
-  // second link request would then fail or replace the link that just landed,
-  // so the link dialog reads the latest cached status at submit time.
-  const canSubmitLink = () =>
-    canSubmit() &&
-    queryClient.getQueryData<GetBillingStatusResponse>(statusOptions.queryKey)
-      ?.billing?.linked !== true;
+  };
 
   if (linking && !linkOpen) setLinking(false);
   if (unlinkTarget !== undefined && !unlinkOpen) setUnlinkTarget(undefined);
@@ -487,7 +486,14 @@ export function BillingSection() {
             description={t("billing.unlinkDialog.description")}
             confirmLabel={t("billing.unlink")}
             onConfirm={async (opening) => {
-              if (!unlinkOpen || !canSubmit()) return false;
+              const current = readCachedStatus();
+              if (
+                !unlinkOpen ||
+                !hasUsableBillingStatus(current) ||
+                current?.data?.billing?.linked !== true
+              ) {
+                return false;
+              }
               try {
                 await unlink.mutateAsync({
                   organizationId,

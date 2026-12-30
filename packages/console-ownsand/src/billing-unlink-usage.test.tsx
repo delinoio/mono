@@ -243,6 +243,55 @@ describe("the unlink action without usage", () => {
     WAIT.timeout + 3 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
   );
 
+  test.each(["status refresh", "cached status and confirm click"])(
+    "an external unlink dismisses the confirmation after a %s",
+    async (update) => {
+      const mock = createMockTransport();
+      const client = createClient(BillingService, mock);
+      const { transport, seen } = holdingTransport([], undefined, mock);
+      const { queryClient } = renderConsole(SETTINGS, { transport });
+      const content = within(await billing());
+      await content.findByText("Acme Robotics billing", undefined, WAIT);
+      await click(
+        content.getByRole("button", { name: "Unlink billing account" }),
+      );
+      const dialog = await screen.findByRole("alertdialog", {
+        name: "Unlink Acme Robotics billing?",
+      });
+
+      const organization = { organizationId: MOCK_IDS.acme };
+      await client.unlinkBillingAccount(organization);
+      const statusQuery = {
+        queryKey: createConnectQueryKey({
+          schema: BillingService.method.getBillingStatus,
+          cardinality: undefined,
+        }),
+      };
+      if (update === "status refresh") {
+        await act(() => queryClient.invalidateQueries(statusQuery));
+      } else {
+        const status = await client.getBillingStatus(organization);
+        const confirm = within(dialog).getByRole("button", {
+          name: "Unlink billing account",
+        });
+        // The click reads the updated cache before React can close the dialog.
+        await act(async () => {
+          queryClient.setQueriesData(statusQuery, status);
+          fireEvent.click(confirm);
+        });
+      }
+
+      await content.findByRole(
+        "button",
+        { name: "Link a billing account" },
+        WAIT,
+      );
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(seen.UnlinkBillingAccount).toBeUndefined();
+    },
+    2 * WAIT.timeout + 3 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
+
   test(
     "relinking hides stale usage and preserves the captured unlink target",
     async () => {
