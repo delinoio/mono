@@ -91,6 +91,10 @@ const presets = [
     Kind: "subscription",
     BaseURL: "https://api.kimi.ai/coding",
     KeyURL: "https://www.kimi.ai/code/console",
+    References: {
+      Policy:
+        "https://www.kimi.com/code/docs/en/kimi-code/community-guidelines.html",
+    },
   },
   {
     ID: "openai",
@@ -433,6 +437,48 @@ test("connecting an account sends the key once and clears its input", async () =
   expect(document.body.innerHTML).not.toContain("private-key");
   expect(JSON.stringify({ ...sessionStorage })).not.toContain("private-key");
   await waitFor(() => expect(sent(calls, "account.usage")).toHaveLength(2));
+});
+
+test("connecting an account requires a new acknowledgment after changing services", async () => {
+  const { calls } = openAccounts({
+    "account.usage": { Accounts: [], Pools: [] },
+    "account.connect": { Replaced: false },
+  });
+  await screen.findByRole("heading", { name: "No accounts yet" });
+  fireEvent.click(button("+ Connect account"));
+  await screen.findByRole("option", { name: "OpenCode Go" });
+  enter("Service", "opencode-go");
+  enter("Account name", "subscription-1");
+  enter("Pool", "coding-pool");
+  enter("Key", "subscription-key");
+
+  const acknowledgment = () =>
+    screen.getByRole("checkbox", {
+      name: "This is my own account, and the provider's terms allow this use",
+    }) as HTMLInputElement;
+  fireEvent.click(acknowledgment());
+  expect(acknowledgment().checked).toBe(true);
+
+  enter("Service", "kimi-code");
+  screen.getByRole("link", { name: /^Read the terms of Kimi Code/ });
+  expect(acknowledgment().checked).toBe(false);
+  expect(acknowledgment().validity.valueMissing).toBe(true);
+  fireEvent.click(button("Connect account"));
+  expect(sent(calls, "account.connect")).toEqual([]);
+
+  fireEvent.click(acknowledgment());
+  fireEvent.click(button("Connect account"));
+  await waitFor(() =>
+    expect(sent(calls, "account.connect")).toEqual([
+      {
+        Service: "kimi-code",
+        Name: "subscription-1",
+        Pool: "coding-pool",
+        Secret: "subscription-key",
+        OwnAccount: true,
+      },
+    ]),
+  );
 });
 
 test("the dialog reports a failed service list and tries again", async () => {

@@ -268,7 +268,7 @@ export function ConnectAccountForm({
         </details>
       )}
       <div className="field-group">
-        <OwnAccountCheck />
+        <OwnAccountCheck key={service} />
         {preset && (
           <ExternalLink href={preset.References?.Policy}>
             {t("accounts.readTheTermsOf", { name: preset.Name })}
