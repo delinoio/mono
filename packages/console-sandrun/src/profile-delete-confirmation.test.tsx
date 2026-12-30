@@ -108,7 +108,9 @@ async function openDeleteConfirmation() {
   const target = profiles.find((profile) => profile.name === "linux-build")!;
   const label = await screen.findByLabelText("runs-on label of linux-build");
   await click(
-    within(label.closest("li")!).getByRole("button", { name: "Delete" }),
+    within(label.closest("li")!).getByRole("button", {
+      name: "Delete linux-build",
+    }),
   );
   await screen.findByRole("alertdialog", { name: "Delete linux-build?" });
   return {
@@ -123,6 +125,25 @@ async function openDeleteConfirmation() {
 }
 
 describe("runner profile deletion confirmation", () => {
+  test("names each profile action for its profile", async () => {
+    await openDeleteConfirmation();
+
+    const profiles = screen.getByRole("list", { name: "Runner profiles" });
+    for (const [action, name] of [
+      ["Copy ID for linux-build", "linux-build"],
+      ["Edit linux-build", "linux-build"],
+      ["Delete linux-build", "linux-build"],
+      ["Copy ID for linux-check", "linux-check"],
+      ["Edit linux-check", "linux-check"],
+      ["Delete linux-check", "linux-check"],
+    ]) {
+      expect(
+        within(profiles).getByRole("button", { name: action }),
+        `expected the action to identify ${name}`,
+      ).toBeTruthy();
+    }
+  });
+
   test("names the profile as the refreshed list has it", async () => {
     const fixture = await openDeleteConfirmation();
     await fixture.otherTab.updateRunnerProfile({

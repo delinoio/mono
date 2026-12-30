@@ -345,6 +345,9 @@ export function ProfilesPage() {
                         <Button
                           variant={ButtonVariant.Secondary}
                           size={ButtonSize.Small}
+                          aria-label={t("profiles.action.copyId", {
+                            name: p.name,
+                          })}
                           onClick={() => void copyText(p.runnerProfileId, t)}
                         >
                           {t("profiles.copyId")}
@@ -354,6 +357,9 @@ export function ProfilesPage() {
                             <Button
                               variant={ButtonVariant.Secondary}
                               size={ButtonSize.Small}
+                              aria-label={t("profiles.action.edit", {
+                                name: p.name,
+                              })}
                               onClick={(event) =>
                                 openForm(p, event.currentTarget)
                               }
@@ -363,6 +369,9 @@ export function ProfilesPage() {
                             <Button
                               variant={ButtonVariant.Danger}
                               size={ButtonSize.Small}
+                              aria-label={t("profiles.action.delete", {
+                                name: p.name,
+                              })}
                               onClick={(event) =>
                                 openDelete(
                                   p.runnerProfileId,

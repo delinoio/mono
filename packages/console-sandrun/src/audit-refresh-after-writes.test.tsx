@@ -216,7 +216,9 @@ const WRITES = [
     events: ["Runner profile updated"],
     submit: async () => {
       const card = await profileCard("linux-build");
-      await click(within(card).getByRole("button", { name: "Edit" }));
+      await click(
+        within(card).getByRole("button", { name: "Edit linux-build" }),
+      );
       await saveProfileName("Edit linux-build", "Save changes");
     },
   },
@@ -226,7 +228,9 @@ const WRITES = [
     events: ["Runner profile deleted"],
     submit: async () => {
       const card = await profileCard("linux-build");
-      await click(within(card).getByRole("button", { name: "Delete" }));
+      await click(
+        within(card).getByRole("button", { name: "Delete linux-build" }),
+      );
       const dialog = await screen.findByRole("alertdialog", {
         name: "Delete linux-build?",
       });

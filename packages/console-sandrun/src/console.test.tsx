@@ -5274,7 +5274,9 @@ describe("runner profiles", () => {
       queryClient.setQueryData(key, cached);
     }
     const profile = (await screen.findByText(/^linux-build · /)).closest("li")!;
-    await click(within(profile).getByRole("button", { name: "Delete" }));
+    await click(
+      within(profile).getByRole("button", { name: "Delete linux-build" }),
+    );
     const dialog = screen.getByRole("alertdialog", {
       name: "Delete linux-build?",
     });
@@ -5383,7 +5385,7 @@ describe("runner profiles", () => {
     const row = (await screen.findByText(new RegExp(`^${name} · `))).closest(
       "li",
     )!;
-    await click(within(row).getByRole("button", { name: "Edit" }));
+    await click(within(row).getByRole("button", { name: `Edit ${name}` }));
     return screen.getByRole("dialog", { name: `Edit ${name}` });
   }
 
@@ -5480,7 +5482,7 @@ describe("runner profiles", () => {
         "Windows runner profiles are not supported yet, so this profile cannot run work. Edit it to use Linux or macOS, or delete it.",
       ),
     ).toBeTruthy();
-    await click(within(row).getByRole("button", { name: "Edit" }));
+    await click(within(row).getByRole("button", { name: "Edit windows-dev" }));
     const dialog = screen.getByRole("dialog", { name: "Edit windows-dev" });
     const form = within(dialog);
     // The dialog does not offer Windows, so the saved guest OS shows no choice.
@@ -5507,7 +5509,9 @@ describe("runner profiles", () => {
     const repaired = (await screen.findByText(/^windows-dev · /)).closest(
       "li",
     )!;
-    await click(within(repaired).getByRole("button", { name: "Delete" }));
+    await click(
+      within(repaired).getByRole("button", { name: "Delete windows-dev" }),
+    );
     await click(
       within(
         screen.getByRole("alertdialog", { name: "Delete windows-dev?" }),
@@ -5521,7 +5525,9 @@ describe("runner profiles", () => {
   test("deletes a legacy Windows profile without editing it", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`);
     const row = (await screen.findByText(/^windows-dev · /)).closest("li")!;
-    await click(within(row).getByRole("button", { name: "Delete" }));
+    await click(
+      within(row).getByRole("button", { name: "Delete windows-dev" }),
+    );
     await click(
       within(
         screen.getByRole("alertdialog", { name: "Delete windows-dev?" }),
@@ -5549,7 +5555,9 @@ describe("runner profiles", () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, { transport });
     const label = await screen.findByLabelText("runs-on label of linux-build");
     await click(
-      within(label.closest("li")!).getByRole("button", { name: "Edit" }),
+      within(label.closest("li")!).getByRole("button", {
+        name: "Edit linux-build",
+      }),
     );
     const dialog = await screen.findByRole("dialog", {
       name: "Edit linux-build",
@@ -5621,7 +5629,9 @@ describe("runner profiles", () => {
           "runs-on label of linux-build",
         );
         const profile = label.closest("li")!;
-        await click(within(profile).getByRole("button", { name: "Edit" }));
+        await click(
+          within(profile).getByRole("button", { name: "Edit linux-build" }),
+        );
       }
       const dialog = await screen.findByRole("dialog", {
         name: creating ? "Create a runner profile" : "Edit linux-build",
@@ -5749,7 +5759,9 @@ describe("runner profiles", () => {
           "runs-on label of linux-build",
         );
         const profile = label.closest("li")!;
-        await click(within(profile).getByRole("button", { name: "Edit" }));
+        await click(
+          within(profile).getByRole("button", { name: "Edit linux-build" }),
+        );
       }
       const dialog = await screen.findByRole("dialog", {
         name: creating ? "Create a runner profile" : "Edit linux-build",
@@ -5855,7 +5867,9 @@ describe("runner profiles", () => {
         const row = (
           await screen.findByLabelText("runs-on label of linux-build")
         ).closest("li")!;
-        await click(within(row).getByRole("button", { name: "Edit" }));
+        await click(
+          within(row).getByRole("button", { name: "Edit linux-build" }),
+        );
       }
       const dialog = await screen.findByRole("dialog", {
         name: creating ? "Create a runner profile" : "Edit linux-build",
@@ -6200,7 +6214,9 @@ describe("runner profiles", () => {
         );
       } else {
         const row = (await screen.findByText(/^linux-build ·/)).closest("li")!;
-        await click(within(row).getByRole("button", { name: "Edit" }));
+        await click(
+          within(row).getByRole("button", { name: "Edit linux-build" }),
+        );
       }
       const dialog = await screen.findByRole("dialog", {
         name: creating ? "Create a runner profile" : "Edit linux-build",
@@ -6388,7 +6404,9 @@ describe("runner profiles", () => {
         const item = (
           await screen.findByText("linux-check · Dev session · Linux")
         ).closest("li")!;
-        await click(within(item).getByRole("button", { name: "Edit" }));
+        await click(
+          within(item).getByRole("button", { name: "Edit linux-check" }),
+        );
       }
       const dialog = await screen.findByRole("dialog", {
         name: creating ? "Create a runner profile" : "Edit linux-check",
@@ -6500,7 +6518,9 @@ describe("runner profiles", () => {
 
     const label = await screen.findByLabelText("runs-on label of linux-build");
     await click(
-      within(label.closest("li")!).getByRole("button", { name: "Edit" }),
+      within(label.closest("li")!).getByRole("button", {
+        name: "Edit linux-build",
+      }),
     );
     const dialog = await screen.findByRole("dialog", {
       name: "Edit linux-build",
@@ -6536,7 +6556,9 @@ describe("runner profiles", () => {
     expect(requests).toHaveLength(0);
 
     await click(
-      within(label.closest("li")!).getByRole("button", { name: "Edit" }),
+      within(label.closest("li")!).getByRole("button", {
+        name: "Edit linux-build",
+      }),
     );
     const reopened = within(
       await screen.findByRole("dialog", { name: "Edit linux-build" }),
@@ -6610,7 +6632,7 @@ describe("runner profiles", () => {
     const label = await screen.findByLabelText("runs-on label of linux-build");
     const row = within(label.closest("li")!);
     expect(row.getByText(/2 vCPU · 4,096 MiB · 32 GiB/)).toBeTruthy();
-    await click(row.getByRole("button", { name: "Edit" }));
+    await click(row.getByRole("button", { name: "Edit linux-build" }));
     const dialog = await screen.findByRole("dialog", {
       name: "Edit linux-build",
     });
@@ -6689,7 +6711,7 @@ describe("runner profiles", () => {
     const row = within(profiles)
       .getByText(/^linux-build ·/)
       .closest("li")!;
-    await click(within(row).getByRole("button", { name: "Edit" }));
+    await click(within(row).getByRole("button", { name: "Edit linux-build" }));
     const dialog = await screen.findByRole("dialog", {
       name: "Edit linux-build",
     });
@@ -6728,7 +6750,7 @@ describe("runner profiles", () => {
 
   test("an edit offers only a concrete priority", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`);
-    await click((await screen.findAllByRole("button", { name: "Edit" }))[0]!);
+    await click((await screen.findAllByRole("button", { name: /^Edit / }))[0]!);
     await settle(60);
     const edit = screen.getByRole("dialog", { name: "Edit linux-build" });
     await click(within(edit).getByRole("combobox", { name: "Priority" }));
@@ -6870,7 +6892,9 @@ describe("runner profiles", () => {
       const row = (
         await screen.findByText(/windows-dev · Dev session/)
       ).closest("li")!;
-      await click(within(row).getByRole("button", { name: "Edit" }));
+      await click(
+        within(row).getByRole("button", { name: "Edit windows-dev" }),
+      );
       const dialog = await screen.findByRole("dialog", {
         name: "Edit windows-dev",
       });
