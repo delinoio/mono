@@ -150,6 +150,7 @@
   "subscription.pastDue": "Votre abonnement est suspendu ou un paiement de renouvellement est en retard.",
   "subscription.endsOn": "Prend fin le {date}.",
   "subscription.renewsOn": "Se renouvelle le {date}.",
+  "subscription.paidPeriodEndedOn": "La période payée a pris fin le {date}.",
   "subscription.continueCheckout": "Reprendre le paiement",
   "subscription.start": "S’abonner",
   "subscription.cancel": "Résilier l’abonnement",

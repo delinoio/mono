@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
   createConnectQueryKey,
@@ -423,9 +424,12 @@ function SubscriptionCard() {
       {current && sub?.currentPeriodEnd !== undefined ? (
         <p>
           {t(
-            sub.cancelAtPeriodEnd
-              ? "subscription.endsOn"
-              : "subscription.renewsOn",
+            status === SubscriptionStatus.PAST_DUE &&
+              timestampMs(sub.currentPeriodEnd) <= Date.now()
+              ? "subscription.paidPeriodEndedOn"
+              : sub.cancelAtPeriodEnd
+                ? "subscription.endsOn"
+                : "subscription.renewsOn",
             { date: formatDate(sub.currentPeriodEnd, lang) },
           )}
         </p>

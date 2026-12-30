@@ -150,6 +150,7 @@
   "subscription.pastDue": "Ihr Abonnement ist pausiert oder eine Verlängerungszahlung ist überfällig.",
   "subscription.endsOn": "Endet am {date}.",
   "subscription.renewsOn": "Wird am {date} verlängert.",
+  "subscription.paidPeriodEndedOn": "Der bezahlte Zeitraum endete am {date}.",
   "subscription.continueCheckout": "Kaufabwicklung fortsetzen",
   "subscription.start": "Abonnement abschließen",
   "subscription.cancel": "Abonnement kündigen",

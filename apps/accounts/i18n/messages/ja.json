@@ -150,6 +150,7 @@
   "subscription.pastDue": "サブスクリプションが一時停止中か、更新のお支払いが期限を過ぎています。",
   "subscription.endsOn": "{date}に終了します。",
   "subscription.renewsOn": "{date}に更新されます。",
+  "subscription.paidPeriodEndedOn": "お支払い済みの期間は{date}に終了しました。",
   "subscription.continueCheckout": "決済手続きを再開",
   "subscription.start": "サブスクリプションを開始",
   "subscription.cancel": "サブスクリプションを解約",
