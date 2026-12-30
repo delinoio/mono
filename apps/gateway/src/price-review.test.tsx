@@ -134,6 +134,49 @@ test("an outdated proposal is replaced and asks again", async () => {
   );
 });
 
+test("a proposal accepted elsewhere is removed after reloading reviews", async () => {
+  const other = { ...review, Model: "other-model", Proposal: "p2" };
+  const { calls, results } = openModels({
+    "model.review": [review, other],
+    "model.resolve": Response.json(
+      {
+        code: "invalid_argument",
+        details: [
+          {
+            debug: {
+              code: "invalid_input",
+              field: "/ID",
+              message: "This model has no price change to decide.",
+            },
+          },
+        ],
+      },
+      { status: 400 },
+    ),
+  });
+  const accept = await screen.findByRole("button", {
+    name: "Accept new price of step-5 from opencode-go",
+  });
+  results["model.review"] = [other];
+  fireEvent.click(accept);
+
+  await screen.findByText(/^This model has no price change to decide\./);
+  await waitFor(() => {
+    expect(accept.isConnected).toBe(false);
+  });
+  expect(calls.filter((call) => call.action === "model.review")).toHaveLength(
+    2,
+  );
+  expect(
+    screen.queryByRole("button", { name: /current price of step-5/ }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("button", {
+      name: "Accept new price of other-model from opencode-go",
+    }),
+  ).toHaveProperty("disabled", false);
+});
+
 test("changes of further rates are visible", async () => {
   openModels({
     "model.review": [

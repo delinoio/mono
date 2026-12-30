@@ -191,8 +191,12 @@ export function PriceReviewCard({
       refresh();
     } catch (error) {
       setProblem(friendly(error));
-      // Another proposal replaced the one on the page. Show it.
-      if (error instanceof ManagementError && error.code === "already_exists")
+      // Reload when the proposal was replaced or the model has no open review.
+      if (
+        error instanceof ManagementError &&
+        (error.code === "already_exists" ||
+          (error.code === "invalid_argument" && error.field === "/ID"))
+      )
         setRevision((n) => n + 1);
     } finally {
       setBusy("");
