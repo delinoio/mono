@@ -5,6 +5,9 @@
     "build": {
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/assets/delino-logo*.png"]
     },
+    "typecheck": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/dev/rspress-e2e/*"]
+    },
     "dev": {
       "passThroughEnv": ["PORTLESS", "PORTLESS_*"]
     },

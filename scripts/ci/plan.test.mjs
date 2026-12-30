@@ -549,6 +549,7 @@ test("files that package tasks read outside their package select workspace tasks
     "scripts/ci/server-notices.sh",
     "scripts/dev/e2e-api/config.ts",
     "scripts/dev/e2e-api/session.ts",
+    "scripts/dev/rspress-e2e/rspress-bin.ts",
     "docs/servers-delino-gateway-contract.md",
     "LICENSE-APACHE",
     "NOTICE",
@@ -593,6 +594,19 @@ test("the logo files of the Rspress sites select their e2e suites", () => {
     assert.equal(isE2eInput(path), true, path);
   }
   assert.equal(isE2eInput("assets/image.svg"), false);
+});
+
+test("the shared support of the Rspress sites selects their e2e suites", () => {
+  for (const name of [
+    "not-found-references.ts",
+    "pages-fallback.ts",
+    "rspress-bin.ts",
+  ]) {
+    const path = `scripts/dev/rspress-e2e/${name}`;
+    assert.ok(existsSync(join(root, path)), path);
+    assert.equal(isE2eInput(path), true, path);
+    assert.equal(isE2eApiInput(path), false, path);
+  }
 });
 
 test("changesets run independently on adds, renames and deletions", (t) => {

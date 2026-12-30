@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { resolvePagesRequest } from "./pages-fallback";
-import { rspressBin } from "./rspress-bin";
+import { resolvePagesRequest } from "../../../scripts/dev/rspress-e2e/pages-fallback.ts";
+import { rspressBin } from "../../../scripts/dev/rspress-e2e/rspress-bin.ts";
 
 // The sibling site whose links keep the language of the current page.
 const siblingOrigin = "https://docs.delino.io";
@@ -204,7 +204,7 @@ describe("home feature card links", () => {
       }
       await run(
         process.execPath,
-        [rspressBin(), "build", "--config", configPath],
+        [rspressBin(appDirectory), "build", "--config", configPath],
         {
           cwd: appDirectory,
           env: {
