@@ -227,6 +227,7 @@ function AccountRow({
 }) {
   const { Key, Status, Until, Details, IdleDays } = account;
   const badge = statusBadges[Status];
+  const reconnecting = Status === AccountStatus.Reconnect;
   const windows = [...(Details?.Windows ?? [])].sort(
     (a, b) => windowOrder.indexOf(a.Kind) - windowOrder.indexOf(b.Kind),
   );
@@ -243,7 +244,7 @@ function AccountRow({
 
   let explanation = "";
   if (!Details) explanation = t("accounts.onlyTheOwnerSeesThe");
-  else if (Status === AccountStatus.Reconnect) {
+  else if (reconnecting) {
     explanation = reconnectReason(account, reason, now);
     if (peers)
       explanation +=
@@ -275,7 +276,7 @@ function AccountRow({
       </div>
       <div className="plan-windows">
         {explanation && <p className="caption">{explanation}</p>}
-        {Status !== AccountStatus.Reconnect &&
+        {!reconnecting &&
           windows.map((window) => (
             <PlanWindow
               key={window.Kind}
@@ -287,7 +288,7 @@ function AccountRow({
       </div>
       <div className="account-state">
         <Badge tone={badge?.[1]}>{badge ? t(badge[0]) : Status}</Badge>
-        {Details && Status !== AccountStatus.Reconnect && (
+        {Details && (!reconnecting || unpriced > 0) && (
           <>
             {Status === AccountStatus.Unknown ? (
               <span className="caption">{t("accounts.notUsedYet")}</span>
@@ -308,14 +309,16 @@ function AccountRow({
                 {plural("accounts.requestsWithoutListPrice", unpriced)}
               </span>
             )}
-            {Status !== AccountStatus.Unknown && IdleDays > 0 && (
-              <span className="caption">
-                {plural("accounts.idleForDaysCount", IdleDays)}
-              </span>
-            )}
+            {!reconnecting &&
+              Status !== AccountStatus.Unknown &&
+              IdleDays > 0 && (
+                <span className="caption">
+                  {plural("accounts.idleForDaysCount", IdleDays)}
+                </span>
+              )}
           </>
         )}
-        {Status === AccountStatus.Reconnect && onReconnect && (
+        {reconnecting && onReconnect && (
           <button
             type="button"
             aria-label={t("accounts.reconnect", { key: Key })}
