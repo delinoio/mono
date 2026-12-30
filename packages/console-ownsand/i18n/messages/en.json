@@ -428,6 +428,8 @@
   "apiKeys.revokeNamed": "Revoke API key {name} ({prefix})",
   "apiKeys.revokeNamedWithId": "Revoke API key {name} ({prefix}), key ID {id}",
   "apiKeys.createDialog.title": "Create an API key",
+  "apiKeys.createDialog.personalDescription": "This key belongs to you and is tied to your membership in this organization.",
+  "apiKeys.createDialog.organizationDescription": "This key belongs to the organization.",
   "apiKeys.createDialog.submit": "Create key",
   "apiKeys.createDialog.nameRequired": "Enter a name, such as the name of the program that uses the key.",
   "apiKeys.createDialog.name": "Name",

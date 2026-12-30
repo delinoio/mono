@@ -421,6 +421,8 @@
   "apiKeys.revokeNamed": "撤销 API 密钥 {name}（{prefix}）",
   "apiKeys.revokeNamedWithId": "撤销 API 密钥 {name}（{prefix}），密钥 ID：{id}",
   "apiKeys.createDialog.title": "创建 API 密钥",
+  "apiKeys.createDialog.personalDescription": "此密钥归您所有，并与您在此组织中的成员身份绑定。",
+  "apiKeys.createDialog.organizationDescription": "此密钥归组织所有。",
   "apiKeys.createDialog.submit": "创建密钥",
   "apiKeys.createDialog.nameRequired": "请输入名称，例如使用此密钥的程序名称。",
   "apiKeys.createDialog.name": "名称",

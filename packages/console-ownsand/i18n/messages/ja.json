@@ -421,6 +421,8 @@
   "apiKeys.revokeNamed": "無効にする: API キー {name}（{prefix}）",
   "apiKeys.revokeNamedWithId": "無効にする: API キー {name}（{prefix}、キー ID：{id}）",
   "apiKeys.createDialog.title": "API キーの作成",
+  "apiKeys.createDialog.personalDescription": "このキーはご自身のもので、この組織のメンバーシップに紐づいています。",
+  "apiKeys.createDialog.organizationDescription": "このキーは組織に属します。",
   "apiKeys.createDialog.submit": "キーを作成",
   "apiKeys.createDialog.nameRequired": "名前を入力してください。たとえば、このキーを使うプログラム名を指定できます。",
   "apiKeys.createDialog.name": "名前",

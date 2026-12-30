@@ -162,21 +162,28 @@ export function ApiKeysPage() {
         >
           <KeyList
             key={scope}
+            scope={scope}
             creating={creating}
             onCreatingChange={onCreatingChange}
           />
         </TransportProvider>
       ) : (
-        <KeyList creating={creating} onCreatingChange={onCreatingChange} />
+        <KeyList
+          scope={scope}
+          creating={creating}
+          onCreatingChange={onCreatingChange}
+        />
       )}
     </>
   );
 }
 
 function KeyList({
+  scope,
   creating,
   onCreatingChange,
 }: {
+  scope: KeyScope;
   creating: boolean;
   onCreatingChange: (open: boolean) => void;
 }) {
@@ -371,6 +378,11 @@ function KeyList({
           }
         }}
         title={t("apiKeys.createDialog.title")}
+        description={t(
+          scope === KeyScope.Personal
+            ? "apiKeys.createDialog.personalDescription"
+            : "apiKeys.createDialog.organizationDescription",
+        )}
         submitLabel={t("apiKeys.createDialog.submit")}
         onSubmit={async (opening) => {
           const trimmedName = name.trim();
