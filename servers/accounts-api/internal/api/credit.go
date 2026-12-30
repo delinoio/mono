@@ -349,11 +349,10 @@ func (h *CreditHandler) UpdateAutoTopUpSettings(ctx context.Context, req *connec
 			return err
 		}
 		// The lock wait can cross a UTC month boundary.
-		mtd, err := billing.MonthToDate(ctx, tx, id, h.timestamp())
+		settings, err = st.UpdatedAutoTopUpSettings(ctx, tx, id, h.timestamp())
 		if err != nil {
 			return err
 		}
-		settings = st.AutoTopUpProto(mtd)
 		return h.recordAudit(ctx, tx, audit, at, auditEvent{
 			BillingAccountID: id, Kind: AuditAutoTopUpSettingsUpdated, ActorUserID: userID,
 			Details: map[string]string{

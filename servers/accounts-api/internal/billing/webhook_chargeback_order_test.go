@@ -443,10 +443,7 @@ func TestReversalOfTheCappedChargebackStaysCapped(t *testing.T) {
 	})
 }
 
-// TestReversalOfALegacyRefundRowRestores checks that a refund row without an
-// action, which the previous release writes, still counts as removed credit
-// that a reversal can restore, like before the action was recorded.
-func TestReversalOfALegacyRefundRowRestores(t *testing.T) {
+func TestReversalRequiresRecordedChargebackAction(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
@@ -455,8 +452,9 @@ func TestReversalOfALegacyRefundRowRestores(t *testing.T) {
 	if _, err := f.db.Pool.Exec(ctx(), `UPDATE credit_refunds SET action = NULL, requested_usd_micros = NULL`); err != nil {
 		t.Fatal(err)
 	}
-	f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 10000), webhookApplied)
-	if f.balance(acct) != 100*usd || f.grantRefunded("txn_buy") != 0 || f.restoredTotal() != 100*usd {
+	f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 10000), webhookPending)
+	f.reconcile()
+	if f.balance(acct) != 0 || f.grantRefunded("txn_buy") != 100*usd || f.restoredTotal() != 0 || f.reversalQueueCount() != 1 {
 		t.Fatalf("balance %d, refunded %d, restored %d", f.balance(acct)/usd, f.grantRefunded("txn_buy")/usd, f.restoredTotal()/usd)
 	}
 	f.checkInvariant(acct)
