@@ -198,3 +198,38 @@ func TestWindowsDirectoryResolutionUsesVolumeGUIDWhenDOSPathIsMissing(t *testing
 		t.Fatalf("incorrect volume containment for %q", got.canonical)
 	}
 }
+
+func TestRunDirectoryRejectsWindowsNormalizationAccessDenied(t *testing.T) {
+	const mapped = `Z:\work`
+	const canonical = `\\workspace.invalid\share\work`
+	policy := Policy{directories: []permittedDirectory{{configured: mapped, resolved: canonical}}}
+	for _, test := range []struct {
+		path    string
+		code    byoav1.ErrorCode
+		message string
+	}{
+		{
+			mapped,
+			byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST,
+			"working directory: Windows denied access while resolving the final directory path",
+		},
+		{
+			`Z:\work-other`,
+			byoav1.ErrorCode_ERROR_CODE_DIRECTORY_NOT_ALLOWED,
+			"the host application does not permit this working directory",
+		},
+	} {
+		got, err := policy.requestDirectory(test.path, func(path string) (resolvedDirectory, error) {
+			return resolveWindowsDirectoryPaths(path, func(mode uint32) (string, error) {
+				if mode != normalizedDOSPath {
+					t.Fatalf("retried access denial with flags %#x", mode)
+				}
+				return "", windows.ERROR_ACCESS_DENIED
+			})
+		})
+		failure := agent.ProtoError(err)
+		if got != "" || failure.GetCode() != test.code || failure.GetMessage() != test.message {
+			t.Errorf("%q: got (%q, %v), want %v with %q", test.path, got, failure, test.code, test.message)
+		}
+	}
+}

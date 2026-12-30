@@ -45,6 +45,10 @@ func resolveWindowsDirectoryPaths(path string, finalPath func(uint32) (string, e
 		// Windows can name a local volume by GUID even if it has no DOS path.
 		final, err = finalPath(normalizedGUIDPath)
 	}
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		// SMB may require access to ancestor directories to report the normalized path.
+		return resolvedDirectory{}, fmt.Errorf("Windows denied access while resolving the final directory path")
+	}
 	if err != nil {
 		return resolvedDirectory{}, fmt.Errorf("the directory could not be resolved")
 	}
