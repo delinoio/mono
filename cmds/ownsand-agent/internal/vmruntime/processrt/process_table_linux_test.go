@@ -5,6 +5,7 @@ package processrt
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,18 @@ import (
 	"syscall"
 	"testing"
 )
+
+// listProcProcesses reads the process table of a directory that has the layout
+// of /proc, without the visibility checks that listProcesses applies to the
+// real one.
+func listProcProcesses(ctx context.Context, procDir string) ([]process, error) {
+	proc, err := os.Open(procDir)
+	if err != nil {
+		return nil, fmt.Errorf("open process directory: %w", err)
+	}
+	defer proc.Close()
+	return readProcProcesses(ctx, proc)
+}
 
 func TestListProcProcesses(t *testing.T) {
 	dir := t.TempDir()

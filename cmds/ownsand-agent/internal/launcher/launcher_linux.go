@@ -34,10 +34,6 @@ func thread(requests <-chan request) {
 	}
 }
 
-func start(cmd *exec.Cmd) error {
-	return StartContext(context.Background(), cmd)
-}
-
 // StartContext starts cmd bound to the agent process if ctx is still live
 // when the launcher checks it. Once submitted, wait for the launch result so
 // the caller can supervise any child that started.
