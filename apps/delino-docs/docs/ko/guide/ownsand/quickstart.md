@@ -75,14 +75,14 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 
 ## 5. 기기 등록하기 {#enroll-the-device}
 
-1. 콘솔에서 **등록 토큰**을 열고 **토큰 만들기**를 선택합니다. 만료 시점을 선택하고 **토큰 만들기**를 다시 선택한 다음 토큰을 복사합니다. 콘솔에는 토큰이 한 번만 표시됩니다.
-2. 기기에서 등록을 시작합니다.
+1. 기기에서 터미널을 여세요. SSH를 사용해도 됩니다.
+2. 등록을 시작하고 터미널을 열어 두세요.
 
    ```sh
    sudo ownsand-agent enroll
    ```
 
-3. 토큰을 붙여넣고 Enter 키를 누릅니다. 명령은 `Enrolled device <device-id> in organization <organization-id>`를 출력합니다.
+3. 10분 이내에 휴대전화나 컴퓨터에서 링크를 여세요. 로그인하고 조직을 선택한 다음 기기 이름을 확인하세요. 터미널에 표시된 코드를 입력하고 기기를 승인하세요. 직접 시작한 요청만 승인하세요. 명령은 `Enrolled device <device-id> in organization <organization-id>`를 출력합니다.
 4. 기본 이미지와 서비스를 설치합니다.
 
    ```sh

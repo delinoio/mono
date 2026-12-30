@@ -28,7 +28,7 @@ Você não precisa do Firecracker nem de outro hipervisor.
 
    O primeiro comando exibe `ownsand-agent-darwin-arm64: OK`. O arquivo tem uma assinatura Developer ID e foi notarizado pela Apple. Não o assine novamente, pois a assinatura contém a permissão para iniciar máquinas virtuais.
 
-4. No console, abra **Tokens de registro** e selecione **Criar token**. Em seguida, execute o comando para registrar o Mac, cole o token e pressione Enter:
+4. Execute este comando e mantenha o terminal aberto. Abra o link no celular ou no computador em até 10 minutos. Entre na sua conta, selecione a organização, confira o nome do Mac e insira o código exibido no terminal para aprovar o registro:
 
    ```sh
    sudo ownsand-agent enroll

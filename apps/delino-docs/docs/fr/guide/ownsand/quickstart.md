@@ -75,14 +75,14 @@ Cette petite image contient un interpréteur de commandes et les commandes de ba
 
 ## 5. Inscrire l’appareil {#enroll-the-device}
 
-1. Dans la console, ouvrez **Jetons d’inscription**, puis sélectionnez **Créer un jeton**. Choisissez sa date d’expiration, sélectionnez à nouveau **Créer un jeton**, puis copiez le jeton. La console ne l’affiche qu’une seule fois.
-2. Sur l’appareil, lancez l’inscription :
+1. Ouvrez un terminal sur l’appareil. Vous pouvez utiliser SSH.
+2. Lancez l’inscription et laissez le terminal ouvert :
 
    ```sh
    sudo ownsand-agent enroll
    ```
 
-3. Collez le jeton, puis appuyez sur Entrée. La commande affiche `Enrolled device <device-id> in organization <organization-id>`.
+3. Ouvrez le lien sur votre téléphone ou votre ordinateur dans les 10 minutes. Connectez-vous, sélectionnez l’organisation et vérifiez le nom de l’appareil. Saisissez le code affiché dans le terminal et approuvez l’appareil. N’approuvez que les demandes dont vous êtes à l’origine. La commande affiche `Enrolled device <device-id> in organization <organization-id>`.
 4. Installez l’image de base et le service :
 
    ```sh

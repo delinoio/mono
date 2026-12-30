@@ -43,7 +43,9 @@ const (
 
 func policyFor(procedure string) credentialPolicy {
 	switch procedure {
-	case ownsandv1connect.AgentServiceEnrollProcedure,
+	case ownsandv1connect.AgentServiceStartEnrollmentProcedure,
+		ownsandv1connect.AgentServicePollEnrollmentProcedure,
+		ownsandv1connect.AgentServiceEnrollProcedure,
 		ownsandv1connect.AgentServiceCreateChallengeProcedure,
 		ownsandv1connect.AgentServiceAuthenticateProcedure,
 		ownsandv1connect.AgentServiceConfirmRemovalProcedure:

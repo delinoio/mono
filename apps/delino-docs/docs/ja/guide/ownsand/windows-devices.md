@@ -45,7 +45,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
    Rename-Item .\ownsand-agent-windows-amd64.exe ownsand-agent.exe
    ```
 
-5. コンソールで **登録トークン** を開き、**トークンを作成** を選択します。次に、以下のコマンドでデバイスの登録を開始し、トークンを貼り付けて Enter キーを押します。
+5. 次のコマンドを実行し、ターミナルは開いたままにします。10 分以内にスマートフォンまたはコンピューターでリンクを開きます。ログインして組織を選択し、デバイス名を確認してから、ターミナルに表示されたコードを入力して登録を承認します。
 
    ```powershell
    .\ownsand-agent.exe enroll

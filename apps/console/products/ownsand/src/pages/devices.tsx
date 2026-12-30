@@ -166,7 +166,7 @@ export function DevicesPage() {
           can(role, Permission.ManageEnrollmentTokens) ? (
             <Link
               className="button-link"
-              to={routePath({ id: RouteId.EnrollmentTokens, organizationId })}
+              to={routePath({ id: RouteId.Enrollment, organizationId })}
             >
               {t("devices.add")}
             </Link>
@@ -186,7 +186,7 @@ export function DevicesPage() {
                   <Link
                     className="button-link"
                     to={routePath({
-                      id: RouteId.EnrollmentTokens,
+                      id: RouteId.Enrollment,
                       organizationId,
                     })}
                   >

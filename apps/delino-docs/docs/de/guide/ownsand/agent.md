@@ -6,7 +6,7 @@ Auf dieser Seite finden Sie die Befehle, Einstellungen, Dateien und Exitcodes vo
 
 | Befehl                          | Zweck                                                                                                |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `ownsand-agent enroll`          | Das Gerät mit einem einmalig verwendbaren Registrierungstoken zu einer Organisation hinzufügen       |
+| `ownsand-agent enroll`          | Gerät per Bestätigung im Browser oder mit einem Einmaltoken hinzufügen                               |
 | `ownsand-agent run`             | Den Agenten ausführen. Der Dienst verwendet diesen Befehl                                            |
 | `ownsand-agent status`          | Registrierung, Verbindung, Prüfungen, Sandboxes, Snapshots und Aktualisierungsstatus anzeigen        |
 | `ownsand-agent impact`          | Die von einer Entfernung betroffenen Sandboxes und lokalen Daten im JSON-Format auflisten            |
@@ -21,11 +21,15 @@ Alle Befehle akzeptieren `--state-dir <directory>` und `--no-color`. Auch die Va
 
 ### enroll
 
-| Option         | Standardwert                             | Bedeutung                    |
-| -------------- | ---------------------------------------- | ---------------------------- |
-| `--token-file` | Eine Zeile aus der Standardeingabe lesen | Datei, die das Token enthält |
-| `--name`       | Hostname des Computers                   | Name des Geräts in OwnSand   |
-| `--api-url`    | `https://ownsand-relay.api.delino.io`    | Adresse der Steuerungsebene  |
+Führen Sie `ownsand-agent enroll` in einem Terminal aus. Öffnen Sie den Link auf einem vertrauenswürdigen Gerät, melden Sie sich an und wählen Sie die Organisation aus. Überprüfen Sie den Gerätenamen und die Plattform. Geben Sie den Code aus dem Terminal ein und bestätigen Sie die Anfrage innerhalb von 10 Minuten. Bestätigen Sie nur Anfragen, die Sie selbst initiiert haben. Wenn der Link abläuft, führen Sie den Befehl erneut aus.
+
+Verwenden Sie bei SSH-Verbindungen ohne Terminal `--browser`, um den Link auszugeben. Erstellen Sie für die Automatisierung unter **Registrierungstoken** ein Einmaltoken und übergeben Sie es über eine Pipe an den Befehl oder verwenden Sie `--token-file`. Verwenden Sie `--token-stdin`, um ein Token in einem Terminal einzufügen.
+
+| Option         | Standardwert                                                                               | Bedeutung                    |
+| -------------- | ------------------------------------------------------------------------------------------ | ---------------------------- |
+| `--token-file` | Bestätigung im Browser bei Verwendung eines Terminals, eine Zeile bei umgeleiteter Eingabe | Datei, die das Token enthält |
+| `--name`       | Hostname des Computers                                                                     | Name des Geräts in OwnSand   |
+| `--api-url`    | `https://ownsand-relay.api.delino.io`                                                      | Adresse der Steuerungsebene  |
 
 Sie können das Token nicht als Argument übergeben, da andere lokale Benutzer die Argumente eines Prozesses lesen können. Wenn während der Registrierung die Netzwerkverbindung ausfällt, führen Sie den Befehl erneut mit demselben Token aus. Mit einem Token können Sie ein Gerät hinzufügen.
 

@@ -35,6 +35,12 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// DeviceServiceGetEnrollmentSessionProcedure is the fully-qualified name of the DeviceService's
+	// GetEnrollmentSession RPC.
+	DeviceServiceGetEnrollmentSessionProcedure = "/delino.ownsand.v1.DeviceService/GetEnrollmentSession"
+	// DeviceServiceApproveEnrollmentProcedure is the fully-qualified name of the DeviceService's
+	// ApproveEnrollment RPC.
+	DeviceServiceApproveEnrollmentProcedure = "/delino.ownsand.v1.DeviceService/ApproveEnrollment"
 	// DeviceServiceCreateEnrollmentTokenProcedure is the fully-qualified name of the DeviceService's
 	// CreateEnrollmentToken RPC.
 	DeviceServiceCreateEnrollmentTokenProcedure = "/delino.ownsand.v1.DeviceService/CreateEnrollmentToken"
@@ -65,6 +71,10 @@ const (
 
 // DeviceServiceClient is a client for the delino.ownsand.v1.DeviceService service.
 type DeviceServiceClient interface {
+	// Inspect the device and follow its registration after approval.
+	GetEnrollmentSession(context.Context, *connect.Request[v1.GetEnrollmentSessionRequest]) (*connect.Response[v1.GetEnrollmentSessionResponse], error)
+	// Approve a device with the code shown in the terminal.
+	ApproveEnrollment(context.Context, *connect.Request[v1.ApproveEnrollmentRequest]) (*connect.Response[v1.ApproveEnrollmentResponse], error)
 	// Create a one-time enrollment token with an expiry. Returns the secret once.
 	CreateEnrollmentToken(context.Context, *connect.Request[v1.CreateEnrollmentTokenRequest]) (*connect.Response[v1.CreateEnrollmentTokenResponse], error)
 	// List enrollment tokens without secrets.
@@ -97,6 +107,18 @@ func NewDeviceServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 	baseURL = strings.TrimRight(baseURL, "/")
 	deviceServiceMethods := v1.File_delino_ownsand_v1_device_proto.Services().ByName("DeviceService").Methods()
 	return &deviceServiceClient{
+		getEnrollmentSession: connect.NewClient[v1.GetEnrollmentSessionRequest, v1.GetEnrollmentSessionResponse](
+			httpClient,
+			baseURL+DeviceServiceGetEnrollmentSessionProcedure,
+			connect.WithSchema(deviceServiceMethods.ByName("GetEnrollmentSession")),
+			connect.WithClientOptions(opts...),
+		),
+		approveEnrollment: connect.NewClient[v1.ApproveEnrollmentRequest, v1.ApproveEnrollmentResponse](
+			httpClient,
+			baseURL+DeviceServiceApproveEnrollmentProcedure,
+			connect.WithSchema(deviceServiceMethods.ByName("ApproveEnrollment")),
+			connect.WithClientOptions(opts...),
+		),
 		createEnrollmentToken: connect.NewClient[v1.CreateEnrollmentTokenRequest, v1.CreateEnrollmentTokenResponse](
 			httpClient,
 			baseURL+DeviceServiceCreateEnrollmentTokenProcedure,
@@ -156,6 +178,8 @@ func NewDeviceServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 
 // deviceServiceClient implements DeviceServiceClient.
 type deviceServiceClient struct {
+	getEnrollmentSession     *connect.Client[v1.GetEnrollmentSessionRequest, v1.GetEnrollmentSessionResponse]
+	approveEnrollment        *connect.Client[v1.ApproveEnrollmentRequest, v1.ApproveEnrollmentResponse]
 	createEnrollmentToken    *connect.Client[v1.CreateEnrollmentTokenRequest, v1.CreateEnrollmentTokenResponse]
 	listEnrollmentTokens     *connect.Client[v1.ListEnrollmentTokensRequest, v1.ListEnrollmentTokensResponse]
 	revokeEnrollmentToken    *connect.Client[v1.RevokeEnrollmentTokenRequest, v1.RevokeEnrollmentTokenResponse]
@@ -165,6 +189,16 @@ type deviceServiceClient struct {
 	removeDevice             *connect.Client[v1.RemoveDeviceRequest, v1.RemoveDeviceResponse]
 	getAgentVersionPolicy    *connect.Client[v1.GetAgentVersionPolicyRequest, v1.GetAgentVersionPolicyResponse]
 	updateAgentVersionPolicy *connect.Client[v1.UpdateAgentVersionPolicyRequest, v1.UpdateAgentVersionPolicyResponse]
+}
+
+// GetEnrollmentSession calls delino.ownsand.v1.DeviceService.GetEnrollmentSession.
+func (c *deviceServiceClient) GetEnrollmentSession(ctx context.Context, req *connect.Request[v1.GetEnrollmentSessionRequest]) (*connect.Response[v1.GetEnrollmentSessionResponse], error) {
+	return c.getEnrollmentSession.CallUnary(ctx, req)
+}
+
+// ApproveEnrollment calls delino.ownsand.v1.DeviceService.ApproveEnrollment.
+func (c *deviceServiceClient) ApproveEnrollment(ctx context.Context, req *connect.Request[v1.ApproveEnrollmentRequest]) (*connect.Response[v1.ApproveEnrollmentResponse], error) {
+	return c.approveEnrollment.CallUnary(ctx, req)
 }
 
 // CreateEnrollmentToken calls delino.ownsand.v1.DeviceService.CreateEnrollmentToken.
@@ -214,6 +248,10 @@ func (c *deviceServiceClient) UpdateAgentVersionPolicy(ctx context.Context, req 
 
 // DeviceServiceHandler is an implementation of the delino.ownsand.v1.DeviceService service.
 type DeviceServiceHandler interface {
+	// Inspect the device and follow its registration after approval.
+	GetEnrollmentSession(context.Context, *connect.Request[v1.GetEnrollmentSessionRequest]) (*connect.Response[v1.GetEnrollmentSessionResponse], error)
+	// Approve a device with the code shown in the terminal.
+	ApproveEnrollment(context.Context, *connect.Request[v1.ApproveEnrollmentRequest]) (*connect.Response[v1.ApproveEnrollmentResponse], error)
 	// Create a one-time enrollment token with an expiry. Returns the secret once.
 	CreateEnrollmentToken(context.Context, *connect.Request[v1.CreateEnrollmentTokenRequest]) (*connect.Response[v1.CreateEnrollmentTokenResponse], error)
 	// List enrollment tokens without secrets.
@@ -242,6 +280,18 @@ type DeviceServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewDeviceServiceHandler(svc DeviceServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	deviceServiceMethods := v1.File_delino_ownsand_v1_device_proto.Services().ByName("DeviceService").Methods()
+	deviceServiceGetEnrollmentSessionHandler := connect.NewUnaryHandler(
+		DeviceServiceGetEnrollmentSessionProcedure,
+		svc.GetEnrollmentSession,
+		connect.WithSchema(deviceServiceMethods.ByName("GetEnrollmentSession")),
+		connect.WithHandlerOptions(opts...),
+	)
+	deviceServiceApproveEnrollmentHandler := connect.NewUnaryHandler(
+		DeviceServiceApproveEnrollmentProcedure,
+		svc.ApproveEnrollment,
+		connect.WithSchema(deviceServiceMethods.ByName("ApproveEnrollment")),
+		connect.WithHandlerOptions(opts...),
+	)
 	deviceServiceCreateEnrollmentTokenHandler := connect.NewUnaryHandler(
 		DeviceServiceCreateEnrollmentTokenProcedure,
 		svc.CreateEnrollmentToken,
@@ -298,6 +348,10 @@ func NewDeviceServiceHandler(svc DeviceServiceHandler, opts ...connect.HandlerOp
 	)
 	return "/delino.ownsand.v1.DeviceService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case DeviceServiceGetEnrollmentSessionProcedure:
+			deviceServiceGetEnrollmentSessionHandler.ServeHTTP(w, r)
+		case DeviceServiceApproveEnrollmentProcedure:
+			deviceServiceApproveEnrollmentHandler.ServeHTTP(w, r)
 		case DeviceServiceCreateEnrollmentTokenProcedure:
 			deviceServiceCreateEnrollmentTokenHandler.ServeHTTP(w, r)
 		case DeviceServiceListEnrollmentTokensProcedure:
@@ -324,6 +378,14 @@ func NewDeviceServiceHandler(svc DeviceServiceHandler, opts ...connect.HandlerOp
 
 // UnimplementedDeviceServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedDeviceServiceHandler struct{}
+
+func (UnimplementedDeviceServiceHandler) GetEnrollmentSession(context.Context, *connect.Request[v1.GetEnrollmentSessionRequest]) (*connect.Response[v1.GetEnrollmentSessionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.ownsand.v1.DeviceService.GetEnrollmentSession is not implemented"))
+}
+
+func (UnimplementedDeviceServiceHandler) ApproveEnrollment(context.Context, *connect.Request[v1.ApproveEnrollmentRequest]) (*connect.Response[v1.ApproveEnrollmentResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.ownsand.v1.DeviceService.ApproveEnrollment is not implemented"))
+}
 
 func (UnimplementedDeviceServiceHandler) CreateEnrollmentToken(context.Context, *connect.Request[v1.CreateEnrollmentTokenRequest]) (*connect.Response[v1.CreateEnrollmentTokenResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.ownsand.v1.DeviceService.CreateEnrollmentToken is not implemented"))

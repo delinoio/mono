@@ -252,6 +252,7 @@ export function canOpenSection(
   id: RouteId,
   shared = false,
 ): boolean {
+  if (id === RouteId.Enrollment) return can(role, Permission.ManageDevices);
   if (shared && id === RouteId.Members) return false;
   if (shared && id === RouteId.ApiKeys)
     return can(role, Permission.ReadOrganization);
