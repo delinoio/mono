@@ -216,7 +216,13 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                   const ephemeral = Boolean(row.ParentID);
                   const models = asArray<string>(row.Models);
                   const providers = asArray<string>(row.Providers);
-                  const grants = [...models, ...providers];
+                  const grants = [
+                    ...models.map((name) => ({ kind: t("page.models"), name })),
+                    ...providers.map((name) => ({
+                      kind: t("page.providers"),
+                      name,
+                    })),
+                  ];
                   // An omitted (null) list inherits the enclosing scope, but
                   // an explicit empty list grants nothing.
                   const grantsNothing = [row.Models, row.Providers].some(
@@ -323,8 +329,10 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                           <Badge>{t("keys.allAliases")}</Badge>
                         ) : (
                           <div className="pill-list">
-                            {grants.slice(0, 3).map((g) => (
-                              <Badge key={g}>{g}</Badge>
+                            {grants.slice(0, 3).map(({ kind, name }) => (
+                              <Badge key={`${kind}:${name}`}>
+                                {kind}: {name}
+                              </Badge>
                             ))}
                             {grants.length > 3 && (
                               <Badge>+{grants.length - 3}</Badge>
