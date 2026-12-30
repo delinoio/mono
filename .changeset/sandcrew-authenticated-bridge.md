@@ -1,6 +1,5 @@
 ---
 "@servers/sandcrew-api": minor
-"sandcrew-bridge": minor
 "@console/sandcrew": patch
 "@apps/console": patch
 ---
