@@ -79,6 +79,7 @@ SandCrew : ACP sessions, transcripts, chat UI
 - Session states use the enum `SessionState`: `QUEUED`, `STARTING`, `RUNNING`, `WAITING_FOR_INPUT`, `PAUSING`, `PAUSED`, `RESUME_QUEUED`, `RESUMING`, `DISCONNECTED` and `ENDED`. Only `ENDED` is terminal. A deleted session is removed, so it has no state.
 - End reasons use the enum `SessionEndReason`: `START_FAILED`, `QUEUE_EXPIRED`, `AGENT_EXITED`, `DEVICE_LOST`, `RESTORE_FAILED`, `PAUSED_RETENTION_EXPIRED`, `BRIDGE_UNSUPPORTED` and `EXECUTOR_ENDED`. The [control plane contract](servers-sandcrew-api-foundation.md#session-lifecycle) owns the mapping from SandRun states and end reasons.
 - The transcript of an ended session stays readable. Its owner can start a new session from it ("Start new session from transcript"): SandCrew writes the previous transcript as a readable file `.sandcrew/previous-session.md` in the new workspace, and the first prompt says where the file is and that the workspace is empty, followed by the user's message. SandCrew has no summarization logic.
+- Chat input and turn controls are available only after the full stored transcript has loaded. If a history page fails, keep those controls unavailable until retry completes so a partial transcript cannot enable a stale Stop action.
 
 ### Pause and resume
 

@@ -426,6 +426,7 @@ function OwnerChat({ session }: { session: Session }) {
           ref={composerRef}
           session={session}
           transcript={transcript}
+          historyLoaded={transcriptState.loaded}
           snapshotSession={transcriptState.snapshotSession}
           draftRef={composerDraft}
           onDraftSent={setSentDraft}
@@ -699,6 +700,7 @@ function Composer({
   ref,
   session,
   transcript,
+  historyLoaded,
   snapshotSession,
   draftRef,
   onDraftSent,
@@ -708,6 +710,7 @@ function Composer({
   ref: RefObject<HTMLFormElement | null>;
   session: Session;
   transcript: Transcript;
+  historyLoaded: boolean;
   snapshotSession: () => SessionSnapshot;
   /** Receives the text of the field, for the ended panel to start from. */
   draftRef: RefObject<string>;
@@ -723,6 +726,25 @@ function Composer({
   const { t } = useI18n();
   const [text, setText] = useState("");
   const [error, setError] = useState<MessageKey>();
+  const historyLoadedAtRender = useRef(historyLoaded);
+  const focusMovedWhileLoading = useRef(false);
+  useEffect(() => {
+    if (historyLoaded) return;
+    const focusAtStart = document.activeElement;
+    const noteFocusMove = (event: FocusEvent) => {
+      if (event.target !== focusAtStart) focusMovedWhileLoading.current = true;
+    };
+    document.addEventListener("focusin", noteFocusMove);
+    return () => document.removeEventListener("focusin", noteFocusMove);
+  }, [historyLoaded]);
+  useEffect(() => {
+    const justLoaded = !historyLoadedAtRender.current && historyLoaded;
+    historyLoadedAtRender.current = historyLoaded;
+    if (!justLoaded || !shouldAutoFocus() || focusMovedWhileLoading.current) {
+      return;
+    }
+    ref.current?.querySelector("textarea")?.focus();
+  }, [historyLoaded, ref]);
   // The IDs of the sends that did not succeed, keyed by message text. The API
   // stores a message before the resume that can fail, so a message stays
   // pending after its send fails, even when another message is sent next. A
@@ -743,13 +765,14 @@ function Composer({
   // session is WAITING_FOR_INPUT, and Stop cancels the suspended turn.
   // Paused and ended sessions have no agent to cancel.
   const running =
+    historyLoaded &&
     isTurnRunning(transcript) &&
     (session.state === SessionState.RUNNING ||
       session.state === SessionState.WAITING_FOR_INPUT);
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (send.isPending) return;
+    if (!historyLoaded || send.isPending) return;
     const message = text.trim();
     if (message === "") {
       setError("chat.composer.error");
@@ -811,6 +834,7 @@ function Composer({
         onKeyDown={onKeyDown}
         error={error === undefined ? undefined : t(error)}
         autoFocus={shouldAutoFocus()}
+        disabled={!historyLoaded}
         autoResize
         rows={2}
       />
@@ -843,7 +867,7 @@ function Composer({
             {t("chat.composer.stop")}
           </Run.CancelButton>
         ) : null}
-        <Button type="submit" disabled={send.isPending}>
+        <Button type="submit" disabled={!historyLoaded || send.isPending}>
           {session.state === SessionState.PAUSED
             ? t("chat.composer.sendAndResume")
             : t("chat.composer.send")}
