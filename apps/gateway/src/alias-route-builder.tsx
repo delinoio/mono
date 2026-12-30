@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useRef, useState, type SubmitEvent } from "react";
+import { useLayoutEffect, useRef, useState, type SubmitEvent } from "react";
 import { asArray, asRecord, BadgeTone } from "./format";
 import { attemptOrder } from "./alias-route-order";
 import { type Values } from "./operations";
@@ -164,6 +164,8 @@ export function AliasRouteBuilder({
 }) {
   const nextRouteId = useRef(0);
   const submittedRouteIds = useRef<number[]>([]);
+  const routeTargetRefs = useRef(new Map<number, HTMLSelectElement>());
+  const pendingFocusRouteId = useRef<number | null>(null);
   const [name, setName] = useState(initial?.Name ?? "");
   // The alias as stored before this edit. alias.set replaces the whole alias, so
   // the submission carries every setting that the form does not show.
@@ -176,6 +178,12 @@ export function AliasRouteBuilder({
       ? drafts.map((route) => routeDraft(route, nextRouteId.current++))
       : [emptyRoute(nextRouteId.current++)];
   });
+  useLayoutEffect(() => {
+    const routeId = pendingFocusRouteId.current;
+    if (routeId === null) return;
+    pendingFocusRouteId.current = null;
+    routeTargetRefs.current.get(routeId)?.focus();
+  }, [routes]);
   const [localError, setLocalError] = useState("");
   // The name that the operator has seen the replacement warning for.
   const [warnedName, setWarnedName] = useState("");
@@ -219,6 +227,13 @@ export function AliasRouteBuilder({
       [next[index], next[target]] = [next[target], next[index]];
       return next;
     });
+  }
+
+  function removeRoute(index: number) {
+    const adjacentRoute = routes[index + 1] ?? routes[index - 1];
+    if (!adjacentRoute) return;
+    pendingFocusRouteId.current = adjacentRoute.id;
+    setRoutes((current) => current.filter((_, i) => i !== index));
   }
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
@@ -378,9 +393,7 @@ export function AliasRouteBuilder({
                     <button
                       type="button"
                       className="danger-subtle small"
-                      onClick={() =>
-                        setRoutes((curr) => curr.filter((_, i) => i !== index))
-                      }
+                      onClick={() => removeRoute(index)}
                     >
                       {t("aliasForm.remove")}
                     </button>
@@ -391,6 +404,11 @@ export function AliasRouteBuilder({
                 <label>
                   <span>{t("aliasForm.routeTo")}</span>
                   <select
+                    ref={(element) => {
+                      if (element)
+                        routeTargetRefs.current.set(route.id, element);
+                      else routeTargetRefs.current.delete(route.id);
+                    }}
                     value={route.Target}
                     onChange={(e) =>
                       retarget(index, route, e.target.value as RouteTarget)
