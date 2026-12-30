@@ -57,6 +57,7 @@ function signedIn(
                 name: "Engineering",
                 slug: "engineering",
                 kind: "ORGANIZATION_KIND_TEAM",
+                membership: { role: "ORGANIZATION_ROLE_OWNER" },
               },
             ],
           }),
@@ -145,7 +146,7 @@ test("pages through the caller's sessions and clears the workspace on sign-out",
         ? { sessions: [{ sessionId: "s", label: "Review tests" }] }
         : { nextPageToken: "more" },
   });
-  renderApp(backend, "#/sessions/org");
+  renderApp(backend, "#/sessions");
   expect(await screen.findByRole("button", { name: "Load more" })).toBeTruthy();
   expect(screen.queryByText("Review tests")).toBeNull();
   expect(
@@ -181,7 +182,7 @@ test("hides the workspace during sign-out and retries failed storage deletion be
       sessions: [{ sessionId: "s", label: "Private work" }],
     }),
   }).on("sand_sign_out", () => deletion.promise);
-  renderApp(backend, "#/sessions/org");
+  renderApp(backend, "#/sessions");
   await screen.findByText("Private work");
   backend.on("sand_status", () => {
     throw { code: "storage-failed" };
@@ -228,7 +229,7 @@ test("keeps the draft and request ID when a message reply is lost", async () => 
       return {};
     },
   });
-  renderApp(backend, "#/sessions/org/s");
+  renderApp(backend, "#/sessions/s");
   const field = (await screen.findByLabelText(
     "Message",
   )) as HTMLTextAreaElement;
@@ -279,7 +280,7 @@ test("keeps a Stop retry ID only until the targeted turn ends", async () => {
       return {};
     },
   });
-  renderApp(backend, "#/sessions/org/s");
+  renderApp(backend, "#/sessions/s");
 
   const [headerStop, composerStop] = await screen.findAllByRole("button", {
     name: "Stop",
@@ -312,7 +313,7 @@ test("cancels the confirmed attempt of a queued run through an Esc-dismissible a
     }),
     CancelRequest: () => ({}),
   });
-  renderApp(backend, "#/runs/org");
+  renderApp(backend, "#/compute");
   const trigger = await screen.findByRole("button", { name: "Cancel request" });
   fireEvent.click(trigger);
   const dialog = await screen.findByRole("alertdialog");
@@ -359,7 +360,7 @@ test("lists the devices and resumes a paused OwnSand sandbox", async () => {
     }),
     ResumeSandbox: () => ({}),
   });
-  renderApp(backend, "#/environments/org");
+  renderApp(backend, "#/environments");
   expect(await screen.findByText("Unknown · Builder")).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
   await waitFor(() =>
@@ -400,7 +401,7 @@ test("displays and copies the supported delino ownsand sandbox exec command", as
         ],
       }),
     });
-    renderApp(backend, "#/environments/org");
+    renderApp(backend, "#/environments");
     expect(
       await screen.findByText(/\$ delino ownsand sandbox exec box-exec -- sh/),
     ).toBeTruthy();
@@ -426,7 +427,7 @@ test("reuses the sandbox idempotency key on failure and consumes it after succes
       return { sandbox: { sandboxId: `box-${keys.length}` } };
     },
   });
-  renderApp(backend, "#/environments/org");
+  renderApp(backend, "#/environments");
   const openBtn = (
     await screen.findAllByRole("button", { name: /Create sandbox/ })
   )[0]!;
@@ -456,7 +457,7 @@ test("uses NONE networking when creating a Windows sandbox", async () => {
     ListSandboxes: () => ({ sandboxes: [] }),
     CreateSandbox: () => ({ sandbox: { sandboxId: "win-1" } }),
   });
-  renderApp(backend, "#/environments/org");
+  renderApp(backend, "#/environments");
   const openBtn = (
     await screen.findAllByRole("button", { name: /Create sandbox/ })
   )[0]!;
@@ -515,7 +516,7 @@ test("preserves exact MiB device memory limits when editing other fields", async
       },
     }),
   });
-  renderApp(backend, "#/environments/org/devices");
+  renderApp(backend, "#/environments/devices");
   fireEvent.click(await screen.findByRole("button", { name: "Device limits" }));
   const dialog = await screen.findByRole("dialog");
   const ramInput = within(dialog).getByLabelText(
@@ -560,7 +561,7 @@ test("offers the Export action to retry a failed snapshot export", async () => {
     }),
     ExportSnapshot: () => ({}),
   });
-  renderApp(backend, "#/environments/org");
+  renderApp(backend, "#/environments");
   fireEvent.click(
     await screen.findByRole("tab", { name: "Snapshots & templates" }),
   );
@@ -598,7 +599,7 @@ test("polls snapshots until creating and exporting operations finish", async () 
       };
     },
   });
-  renderApp(backend, "#/environments/org/snapshots");
+  renderApp(backend, "#/environments/snapshots");
   expect(await screen.findByText(/CREATING/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Export" })).toBeNull();
   expect(
@@ -615,7 +616,7 @@ test("displays an enrollment command that passes the token over stdin", async ()
     ListSandboxes: () => ({ sandboxes: [] }),
     CreateEnrollmentToken: () => ({ enrollmentToken: "ose_test_secret_123" }),
   });
-  renderApp(backend, "#/environments/org");
+  renderApp(backend, "#/environments");
   fireEvent.click(
     await screen.findByRole("button", { name: /Create enrollment token/ }),
   );
@@ -657,12 +658,14 @@ test("clears OwnSand secrets when switching organizations and ignores late respo
                 name: "Engineering",
                 slug: "engineering",
                 kind: "ORGANIZATION_KIND_PERSONAL",
+                membership: { role: "ORGANIZATION_ROLE_OWNER" },
               },
               {
                 organizationId: "org-2",
                 name: "Platform",
                 slug: "platform",
                 kind: "ORGANIZATION_KIND_TEAM",
+                membership: { role: "ORGANIZATION_ROLE_OWNER" },
               },
             ],
           }),
@@ -768,7 +771,7 @@ test("creates a SandRun runner profile from the Compute workspace", async () => 
       profile: { runnerProfileId: "prof-1", name: "Linux CI" },
     }),
   });
-  renderApp(backend, "#/compute/org");
+  renderApp(backend, "#/compute");
   fireEvent.click(await screen.findByRole("button", { name: /New profile/ }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.input(within(dialog).getByLabelText("Profile name"), {
@@ -804,7 +807,7 @@ test("labels the action of a Compute audit event", async () => {
       ],
     }),
   });
-  renderApp(backend, "#/compute/org/audit");
+  renderApp(backend, "#/compute/audit");
   expect(await screen.findByText("Member joined")).toBeTruthy();
 });
 
@@ -823,7 +826,7 @@ test("passes expectedOwnsandLinkId when removing a standalone OwnSand link", asy
     }),
     RemoveOwnSandLink: () => ({}),
   });
-  renderApp(backend, "#/compute/org/integrations");
+  renderApp(backend, "#/compute/integrations");
   fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
   await waitFor(() =>
     expect(backend.argsOf("sand_rpc")).toContainEqual({
@@ -851,7 +854,7 @@ test("renders managed OwnSand links as read-only without manual save or remove c
       },
     }),
   });
-  renderApp(backend, "#/compute/org/integrations");
+  renderApp(backend, "#/compute/integrations");
   expect(
     await screen.findByText(
       "Delino Accounts manages this OwnSand connection automatically.",
@@ -867,7 +870,7 @@ test("omits unsupported Windows from the runner profile guest OS selector", asyn
     ListSessions: () => ({ sessions: [] }),
     ListRequests: () => ({ requests: [] }),
   });
-  renderApp(backend, "#/compute/org");
+  renderApp(backend, "#/compute");
   fireEvent.click(await screen.findByRole("button", { name: /New profile/ }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByRole("combobox", { name: "Guest OS" }));
@@ -884,7 +887,7 @@ test("supplies a valid maxTtl when creating a GitHub job runner profile", async 
       profile: { runnerProfileId: "prof-gh", name: "linux-gh" },
     }),
   });
-  renderApp(backend, "#/compute/org");
+  renderApp(backend, "#/compute");
   fireEvent.click(await screen.findByRole("button", { name: /New profile/ }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.input(within(dialog).getByLabelText("Profile name"), {
@@ -936,7 +939,7 @@ test("polls dev sessions while an asynchronous transition is pending", async () 
       };
     },
   });
-  renderApp(backend, "#/compute/org/dev-sessions");
+  renderApp(backend, "#/compute/dev-sessions");
   expect(await screen.findByText("Pausing")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
   expect(
@@ -973,12 +976,14 @@ test("clears the displayed SandRun API-key secret when switching organizations",
                 name: "Engineering",
                 slug: "engineering",
                 kind: "ORGANIZATION_KIND_PERSONAL",
+                membership: { role: "ORGANIZATION_ROLE_OWNER" },
               },
               {
                 organizationId: "org-2",
                 name: "Platform",
                 slug: "platform",
                 kind: "ORGANIZATION_KIND_TEAM",
+                membership: { role: "ORGANIZATION_ROLE_OWNER" },
               },
             ],
           }),
@@ -1030,7 +1035,7 @@ test("clears the displayed SandRun API-key secret when switching organizations",
       throw { code: "internal" };
     });
 
-  renderApp(backend, "#/compute/org-1/api-keys");
+  renderApp(backend, "#/compute/api-keys");
   const keyNameInput = await screen.findByLabelText("Key name");
   fireEvent.input(keyNameInput, { target: { value: "Eng key" } });
   fireEvent.click(screen.getByRole("button", { name: /Create/ }));
@@ -1085,7 +1090,7 @@ test("runs a SandFlow workflow and approves a waiting step inline", async () => 
     StartRun: () => ({ run: { runId: "run-10" } }),
     Intervene: () => ({ run: { runId: "run-9" } }),
   });
-  renderApp(backend, "#/workflows/org");
+  renderApp(backend, "#/workflows/wf-1");
   expect(
     (await screen.findAllByText("Nightly Release")).length,
   ).toBeGreaterThan(0);
@@ -1149,7 +1154,7 @@ test("sends the current head revision when saving workflow memory", async () => 
       return { memory: memoryEntries[0] };
     },
   });
-  renderApp(backend, "#/workflows/org");
+  renderApp(backend, "#/workflows");
   fireEvent.click(await screen.findByRole("tab", { name: "Memory" }));
   await screen.findByText("No memory entries recorded yet.");
 
@@ -1184,7 +1189,7 @@ test("includes the displayed default runner profile when creating a workflow", a
       },
     }),
   });
-  renderApp(backend, "#/workflows/org");
+  renderApp(backend, "#/workflows");
   const nameInput = await screen.findByLabelText("Workflow name");
   fireEvent.input(nameInput, { target: { value: "Deploy check" } });
   const saveButton = screen.getByRole("button", { name: "Save" });
@@ -1295,7 +1300,7 @@ test("starts a session with a selectable profile and opens the conversation", as
     }),
     ListSessionEvents: () => ({}),
   });
-  renderApp(backend, "#/sessions/org/new");
+  renderApp(backend, "#/sessions/new");
   const field = await screen.findByLabelText("First message");
   fireEvent.input(field, { target: { value: "Check the tests" } });
   fireEvent.click(screen.getByRole("button", { name: "Start a session" }));
@@ -1342,12 +1347,14 @@ test("switches organizations globally from the sidebar switcher", async () => {
                 name: "Engineering",
                 slug: "engineering",
                 kind: "ORGANIZATION_KIND_PERSONAL",
+                membership: { role: "ORGANIZATION_ROLE_OWNER" },
               },
               {
                 organizationId: "org-2",
                 name: "Platform",
                 slug: "platform",
                 kind: "ORGANIZATION_KIND_TEAM",
+                membership: { role: "ORGANIZATION_ROLE_OWNER" },
               },
             ],
           }),
@@ -1382,7 +1389,7 @@ test("switches organizations globally from the sidebar switcher", async () => {
   expect(await screen.findByText("Platform deploy")).toBeTruthy();
 });
 
-test("updates org-qualified routes and leaves previous sessions when switching organizations", async () => {
+test("leaves an open session and reloads new-session profiles on organization changes", async () => {
   const backend = new FakeBackend()
     .on("sand_status", () => ({ configured: true, session: "one" }))
     .on("sand_rpc", ({ path, body }) => {
@@ -1410,12 +1417,14 @@ test("updates org-qualified routes and leaves previous sessions when switching o
                 name: "Engineering",
                 slug: "engineering",
                 kind: "ORGANIZATION_KIND_PERSONAL",
+                membership: { role: "ORGANIZATION_ROLE_OWNER" },
               },
               {
                 organizationId: "org-2",
                 name: "Platform",
                 slug: "platform",
                 kind: "ORGANIZATION_KIND_TEAM",
+                membership: { role: "ORGANIZATION_ROLE_OWNER" },
               },
             ],
           }),
@@ -1476,7 +1485,7 @@ test("updates org-qualified routes and leaves previous sessions when switching o
       throw { code: "internal" };
     });
 
-  renderApp(backend, "#/sessions/org-1/s-org-1");
+  renderApp(backend, "#/sessions/s-org-1");
   expect(await screen.findByRole("heading", { name: "Eng task" })).toBeTruthy();
 
   fireEvent.click(screen.getByRole("combobox", { name: "Organization" }));
@@ -1484,15 +1493,14 @@ test("updates org-qualified routes and leaves previous sessions when switching o
   expect(await screen.findByText("Platform deploy")).toBeTruthy();
   expect(window.location.hash).toBe("#/sessions");
 
-  // Also test org-qualified new-session route updates to the newly selected org.
-  window.location.hash = "#/sessions/org-2/new";
+  window.location.hash = "#/sessions/new";
   fireEvent(window, new HashChangeEvent("hashchange"));
   expect(await screen.findByText("Platform runner")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("combobox", { name: "Organization" }));
   fireEvent.click(await screen.findByRole("option", { name: "Engineering" }));
   expect(await screen.findByText("Eng runner")).toBeTruthy();
-  expect(window.location.hash).toBe("#/sessions/org-1/new");
+  expect(window.location.hash).toBe("#/sessions/new");
 });
 
 test("opens the command palette with Cmd+K and navigates to Settings", async () => {
@@ -1631,7 +1639,7 @@ test("resets chat draft state when switching sessions from the cockpit rail", as
     }),
     ListSessionEvents: () => ({ events: [] }),
   });
-  renderApp(backend, "#/sessions/org/s-1");
+  renderApp(backend, "#/sessions/s-1");
   const field = (await screen.findByLabelText(
     "Message",
   )) as HTMLTextAreaElement;
@@ -1667,28 +1675,37 @@ test("labels organization secrets in the session inspector as available secrets"
       secrets: [{ sessionSecretId: "sec-1", name: "NPM_TOKEN" }],
     }),
   });
-  renderApp(backend, "#/sessions/org/s-1");
+  renderApp(backend, "#/sessions/s-1");
   expect(
     await screen.findByRole("heading", { name: "Available secrets" }),
   ).toBeTruthy();
   expect(await screen.findByText("NPM_TOKEN")).toBeTruthy();
+  const manage = screen.getByRole("link", { name: "Manage" });
+  expect(manage.getAttribute("href")).toBe("#/admin/credentials");
+  fireEvent.click(manage);
+  await screen.findByRole("tab", {
+    name: "Credentials & secrets",
+    selected: true,
+  });
 });
 
-test("opens SandRun console when no runner profile is available", async () => {
+test("opens native Compute profiles when no runner profile is available", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),
     ListRunnerProfiles: () => ({ profiles: [] }),
-  }).on("sand_console", () => null);
-  renderApp(backend, "#/sessions/org/new");
+    ListRequests: () => ({ requests: [] }),
+  });
+  renderApp(backend, "#/sessions/new");
   const button = await screen.findByRole("button", {
     name: "Manage runner profiles",
   });
   fireEvent.click(button);
-  await waitFor(() =>
-    expect(backend.argsOf("sand_console")).toEqual([
-      { product: "sandrun", organizationId: "org" },
-    ]),
-  );
+  expect(window.location.hash).toBe("#/compute/profiles");
+  expect(
+    (await screen.findByRole("tab", { name: "Profiles (0)" })).getAttribute(
+      "aria-selected",
+    ),
+  ).toBe("true");
 });
 
 test("requests FAILED and EXPIRED states when loading SandRun alerts in Inbox", async () => {
@@ -1835,7 +1852,7 @@ test("preserves Enter activation on focused buttons inside Inbox instead of hija
 
   // Pressing Enter on a non-interactive target still opens the selected item.
   fireEvent.keyDown(document.body, { key: "Enter" });
-  expect(window.location.hash).toBe("#/sessions/org/s-1");
+  expect(window.location.hash).toBe("#/sessions/s-1");
 });
 
 test("surfaces failed resume and approval actions in Inbox", async () => {
@@ -1923,12 +1940,14 @@ test("switches organizations from the mobile More drawer", async () => {
                 name: "Engineering",
                 slug: "engineering",
                 kind: "ORGANIZATION_KIND_PERSONAL",
+                membership: { role: "ORGANIZATION_ROLE_OWNER" },
               },
               {
                 organizationId: "org-2",
                 name: "Platform",
                 slug: "platform",
                 kind: "ORGANIZATION_KIND_TEAM",
+                membership: { role: "ORGANIZATION_ROLE_OWNER" },
               },
             ],
           }),
@@ -2151,7 +2170,7 @@ test("counts changed lines accurately in the session Changed files inspector", a
     }),
   });
 
-  renderApp(backend, "#/sessions/org/s-diff");
+  renderApp(backend, "#/sessions/s-diff");
   const inspector = await screen.findByRole("complementary", {
     name: "Context",
   });
@@ -2371,6 +2390,7 @@ test("uses CREATE writeMode and handles already_exists when adding a session sec
                 name: "Engineering",
                 slug: "engineering",
                 kind: "ORGANIZATION_KIND_TEAM",
+                membership: { role: "ORGANIZATION_ROLE_OWNER" },
               },
             ],
           }),
@@ -2704,12 +2724,14 @@ test("disables SandCrew settings Save until settings load for the current organi
                 name: "Engineering",
                 slug: "engineering",
                 kind: "ORGANIZATION_KIND_TEAM",
+                membership: { role: "ORGANIZATION_ROLE_OWNER" },
               },
               {
                 organizationId: "org-2",
                 name: "Platform",
                 slug: "platform",
                 kind: "ORGANIZATION_KIND_TEAM",
+                membership: { role: "ORGANIZATION_ROLE_OWNER" },
               },
             ],
           }),
@@ -3177,6 +3199,7 @@ test("waits for selected billing account settings before enabling Save and surfa
                 name: "Engineering",
                 slug: "engineering",
                 kind: "ORGANIZATION_KIND_TEAM",
+                membership: { role: "ORGANIZATION_ROLE_OWNER" },
               },
             ],
           }),
@@ -3373,6 +3396,7 @@ test("waits for account preferences before enabling notification Save and preser
                 name: "Engineering",
                 slug: "engineering",
                 kind: "ORGANIZATION_KIND_TEAM",
+                membership: { role: "ORGANIZATION_ROLE_OWNER" },
               },
             ],
           }),
@@ -3490,6 +3514,7 @@ test("disables profile Save until GetProfile completes and preserves username an
                 name: "Engineering",
                 slug: "engineering",
                 kind: "ORGANIZATION_KIND_TEAM",
+                membership: { role: "ORGANIZATION_ROLE_OWNER" },
               },
             ],
           }),
@@ -3599,7 +3624,7 @@ function openSession(
     GetSession: () => ({ session }),
     ListSessionEvents: () => ({ events: [] }),
   });
-  return renderApp(backend, "#/sessions/org/s-mode", initial);
+  return renderApp(backend, "#/sessions/s-mode", initial);
 }
 
 async function expectPermissionLabel(container: HTMLElement, label: string) {
@@ -3671,7 +3696,7 @@ test("loads run history in 200-item pages and merges repeated request IDs", asyn
           },
   });
 
-  renderApp(backend, "#/compute/org");
+  renderApp(backend, "#/compute");
   expect(await screen.findByText("First run")).toBeTruthy();
   expect(screen.getAllByText("1+")).toHaveLength(2);
   const initialCalls = backend
@@ -3775,4 +3800,78 @@ test("keeps loaded sessions visible when loading a later page fails", async () =
     ).toBeGreaterThan(1),
   );
   expect(screen.getByText("First session")).toBeTruthy();
+});
+
+test.each([
+  "#/runs",
+  "#/runs/org",
+  "#/inbox/org",
+  "#/compute/org",
+  "#/compute/org/audit",
+  "#/environments/org",
+  "#/environments/org/devices",
+  "#/sessions/org/new",
+  "#/sessions/org/s",
+  "#/sessions/local/extra",
+  "#/workflows/org/workflow",
+  "#/billing/org",
+  "#/admin/org",
+])("rejects obsolete or invalid route %s", async (route) => {
+  renderApp(new FakeBackend(), route);
+  expect(await screen.findByText(source["common.notFoundText"])).toBeTruthy();
+});
+
+test.each([200, 503])(
+  "uses only the Accounts directory for a %i response",
+  async (status) => {
+    const backend = new FakeBackend()
+      .on("sand_status", () => ({ configured: true, session: "one" }))
+      .on("sand_rpc", ({ path }) => {
+        if (
+          path === "/delino.accounts.v1.OrganizationService/ListOrganizations"
+        ) {
+          return {
+            status,
+            body: JSON.stringify(
+              status === 200 ? { organizations: [] } : { code: "unavailable" },
+            ),
+          };
+        }
+        return { status: 200, body: "{}" };
+      });
+    renderApp(backend);
+    expect(
+      await screen.findByText(
+        status === 200
+          ? source["organizations.empty.title"]
+          : source["error.internal"],
+      ),
+    ).toBeTruthy();
+    expect(
+      backend
+        .argsOf("sand_rpc")
+        .filter(({ path }) => String(path).endsWith("/ListOrganizations"))
+        .map(({ path }) => path),
+    ).toEqual(["/delino.accounts.v1.OrganizationService/ListOrganizations"]);
+  },
+);
+
+test("does not infer access from an organization without a membership", async () => {
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path }) => ({
+      status: 200,
+      body: JSON.stringify(
+        String(path).endsWith("/ListOrganizations")
+          ? { organizations: [{ organizationId: "org", name: "Engineering" }] }
+          : {},
+      ),
+    }));
+  renderApp(backend, "#/inbox");
+  await screen.findByRole("combobox", { name: "Organization" });
+  expect(
+    backend
+      .argsOf("sand_rpc")
+      .some(({ path }) => String(path).includes("/delino.sand")),
+  ).toBe(false);
 });
