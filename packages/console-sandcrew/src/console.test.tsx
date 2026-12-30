@@ -95,6 +95,7 @@ import { NewSessionDraftProvider } from "./new-session-draft.tsx";
 import { TranscriptView } from "./pages/session-chat.tsx";
 import { UserSettingsPage } from "./pages/settings-user.tsx";
 import {
+  Link,
   type Mount,
   RouterProvider,
   sessionPath,
@@ -1182,6 +1183,25 @@ describe("navigation to the URL that is already shown", () => {
     expect(window.history.length).toBe(before + 1);
     await click(screen.getByRole("button", { name: "other" }));
     expect(window.history.length).toBe(before + 2);
+  });
+
+  test("a catalog link notifies the shell without replacing the document", async () => {
+    const mount = { organizationPath: "/orgs/acme", organizationId: ACME };
+    window.history.replaceState(null, "", "/orgs/acme/sandcrew");
+    render(
+      <RouterProvider mount={mount}>
+        <Link to="/">Catalog</Link>
+      </RouterProvider>,
+    );
+    using replace = rs
+      .spyOn(window.location, "replace")
+      .mockImplementation(() => {});
+    const visit = rs.fn();
+    window.addEventListener("popstate", visit, { once: true });
+    await click(screen.getByRole("link", { name: "Catalog" }));
+    expect(replace).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe("/orgs/acme/");
+    expect(visit).toHaveBeenCalledTimes(1);
   });
 
   test("compares the mounted form of the path in a mounted console", async () => {

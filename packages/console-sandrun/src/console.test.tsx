@@ -285,6 +285,12 @@ test("the shared organization manages devices without a manual OwnSand key", asy
   expect(screen.queryByText("Replace API key")).toBeNull();
   expect(screen.queryByText("Link OwnSand")).toBeNull();
   expect(screen.queryByRole("link", { name: "Members" })).toBeNull();
+
+  const visit = rs.fn();
+  window.addEventListener("popstate", visit, { once: true });
+  await click(link);
+  expect(window.location.pathname).toBe("/orgs/studio/ownsand/devices");
+  expect(visit).toHaveBeenCalledTimes(1);
 });
 
 test("a missing mounted product path keeps local navigation", async () => {

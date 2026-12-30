@@ -404,8 +404,14 @@ export function OrgShell({
 
   const leave = useCallback(() => {
     void invalidateServices(queryClient, OrganizationService);
+    if (mount) {
+      // Membership was lost. Discard the shell's cached directory before
+      // showing the catalog or any other product for this organization.
+      window.location.replace(`${mount.organizationPath}/`);
+      return;
+    }
     navigate(`/?${LEFT_ORGANIZATION_PARAM}=1`, { replace: true });
-  }, [navigate, queryClient]);
+  }, [mount, navigate, queryClient]);
   const leaveOnNotFound = useCallback(
     (error: unknown) => {
       if (error instanceof ConnectError && error.code === Code.NotFound) {

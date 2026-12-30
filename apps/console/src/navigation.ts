@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MouseEvent } from "react";
 
-// Only Console links built from the selected organization use this path.
+// Only the directory can link back to / when no organization resolved.
 // Handoffs such as /github/setup must discard their in-memory parameters.
 export function navigateConsole(path: string) {
   const { pathname, search, hash } = window.location;
   const base = path.match(/^\/orgs\/[^/]+\//)?.[0];
-  if (!base || (pathname !== "/" && !(pathname + "/").startsWith(base))) {
+  const sameOrganization =
+    base && (pathname === "/" || (pathname + "/").startsWith(base));
+  const returnHome = path === "/" && pathname !== "/github/setup";
+  if (!sameOrganization && !returnHome) {
     window.location.assign(path);
     return;
   }

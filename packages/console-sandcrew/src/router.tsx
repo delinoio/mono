@@ -183,10 +183,6 @@ export function RouterProvider({
   const navigate = useCallback(
     (path: string, options: { replace?: boolean; scroll?: boolean } = {}) => {
       const url = new URL(mountedPath(path, mount), window.location.origin);
-      if (mount && url.pathname === `${mount.organizationPath}/`) {
-        window.location.replace(url.pathname);
-        return;
-      }
       const target = url.pathname + url.search + url.hash;
       // Opening the URL that is already shown adds no history entry, so Back
       // still leaves for the preceding distinct page.
@@ -200,8 +196,12 @@ export function RouterProvider({
       } else {
         window.history.pushState(null, "", target);
       }
-      updateVisit(url.pathname);
-      setSearch(url.search);
+      if (mount && url.pathname === `${mount.organizationPath}/`) {
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      } else {
+        updateVisit(url.pathname);
+        setSearch(url.search);
+      }
       if (options.scroll !== false) window.scrollTo?.(0, 0);
     },
     [updateVisit, mount],
