@@ -298,13 +298,17 @@ func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *Tx
 		return reversalDuplicate, err
 	}
 	var recordedGrant string
-	var prior int64
+	var prior *int64
+	remaining := adj.Amount
 	err := tx.QueryRow(ctx, `SELECT credit_grant_id::text, consumed_usd_micros
 		FROM credit_reversals WHERE paddle_adjustment_id = $1`, adj.ID).Scan(&recordedGrant, &prior)
 	if err == nil {
-		if !fromPending || recordedGrant != grantID || prior >= adj.Amount {
+		// A recorded ID is a duplicate unless the queue and a recorded
+		// consumed amount establish a positive remainder on this grant.
+		if !fromPending || recordedGrant != grantID || prior == nil || *prior >= adj.Amount {
 			return reversalDuplicate, nil
 		}
+		remaining -= *prior
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return reversalDuplicate, err
 	}
@@ -312,7 +316,6 @@ func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *Tx
 	if err != nil {
 		return reversalDuplicate, err
 	}
-	remaining := adj.Amount - prior
 	consumed := min(remaining, exposure)
 	if consumed <= 0 && adj.Amount > 0 {
 		return reversalDeferred, nil
@@ -326,7 +329,7 @@ func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *Tx
 		}
 		entryID = &id
 	}
-	if prior == 0 {
+	if prior == nil {
 		_, err = tx.Exec(ctx, `INSERT INTO credit_reversals (paddle_adjustment_id, credit_grant_id, amount_usd_micros,
 			consumed_usd_micros, ledger_entry_id, create_time) VALUES ($1, $2, $3, $4, $5, $6)`,
 			adj.ID, grantID, amount, consumed, entryID, now)

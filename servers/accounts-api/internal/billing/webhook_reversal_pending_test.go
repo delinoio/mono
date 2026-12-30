@@ -94,3 +94,32 @@ func TestPendingRefundAppliesOnce(t *testing.T) {
 		t.Fatalf("pending %d, refunds %d", f.pendingCount(), f.refundCount())
 	}
 }
+
+func TestReversalReplayWithoutRecordedConsumption(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	f.buy(acct, "txn_buy", 1000)
+	f.wantResult(f.adjust("adj_cb", "chargeback", "approved", "txn_buy", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 400), webhookApplied)
+	if _, err := f.db.Pool.Exec(ctx(), `UPDATE credit_reversals SET consumed_usd_micros = NULL
+		WHERE paddle_adjustment_id = 'adj_rev'`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Neither a new delivery nor a queued copy can establish a remainder.
+	f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 400), webhookIgnored)
+	f.insertPendingReversal("adj_rev", "txn_buy", 4*usd, f.clock.Now())
+	if err := f.s.ReconcilePendingAdjustments(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	if f.pendingCount() != 0 || f.reversalCount() != 1 {
+		t.Fatalf("pending %d, reversals %d", f.pendingCount(), f.reversalCount())
+	}
+	f.wantLedger(acct,
+		wantEntry{LedgerManualTopUp, 10 * usd, 10 * usd},
+		wantEntry{LedgerRefund, -10 * usd, 0},
+		wantEntry{LedgerChargebackReversal, 4 * usd, 4 * usd},
+	)
+	f.checkInvariant(acct)
+}
