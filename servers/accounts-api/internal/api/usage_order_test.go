@@ -79,64 +79,52 @@ func TestListManageableBillingAccountsOrder(t *testing.T) {
 			UserId: user, PageToken: token, PageSize: 1,
 		}))
 	}
-	legacyToken := encode(t, cursor{RPC: rpc, User: userID, ID: a})
-	for _, tc := range []struct {
-		name, initialToken string
-		wantIDs            []string
-	}{
-		{"creation order", "", []string{d, b, c, a}},
-		// The creation order of the same accounts would be d, b, c.
-		{"legacy ID order", legacyToken, []string{b, c, d}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			token := tc.initialToken
-			for i, wantID := range tc.wantIDs {
-				resp, err := list(userID, token)
-				if err != nil {
-					t.Fatal(err)
-				}
-				wantRole := roleOwner
-				if wantID == b {
-					wantRole = roleAdmin
-				}
-				accounts := resp.Msg.GetBillingAccounts()
-				if len(accounts) != 1 || accounts[0].GetBillingAccountId() != wantID || accounts[0].GetCallerRole() != wantRole {
-					t.Fatalf("page %d = %v, want only %s with role %s", i+1, accounts, wantID, wantRole)
-				}
-				token = resp.Msg.GetNextPageToken()
-				if i == len(tc.wantIDs)-1 {
-					if token != "" {
-						t.Fatal("last page returned a continuation token")
-					}
-					break
-				}
-				raw, err := base64.RawURLEncoding.DecodeString(token)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var got cursor
-				if err := json.Unmarshal(raw, &got); err != nil {
-					t.Fatal(err)
-				}
-				if got.RPC != rpc || got.User != userID || got.ID != wantID {
-					t.Fatalf("page %d cursor = %+v, want %s bound to the RPC and user", i+1, got, wantID)
-				}
-				if tc.initialToken == "" {
-					if got.Micro == nil || *got.Micro != createMicro[wantID] {
-						t.Fatalf("page %d cursor = %s, want timestamp %d", i+1, raw, createMicro[wantID])
-					}
-				} else if got.Micro != nil {
-					t.Fatalf("legacy traversal returned a timestamp token: %s", raw)
-				}
-				if i == 0 {
-					_, err := list("fixture-other", token)
-					wantCode(t, err, connect.CodeInvalidArgument)
-					got.RPC = "ListBillingAccounts"
-					_, err = list(userID, encode(t, got))
-					wantCode(t, err, connect.CodeInvalidArgument)
-				}
+	_, err = list(userID, encode(t, cursor{RPC: rpc, User: userID, ID: a}))
+	wantCode(t, err, connect.CodeInvalidArgument)
+	var token string
+	wantIDs := []string{d, b, c, a}
+	for i, wantID := range wantIDs {
+		resp, err := list(userID, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantRole := roleOwner
+		if wantID == b {
+			wantRole = roleAdmin
+		}
+		accounts := resp.Msg.GetBillingAccounts()
+		if len(accounts) != 1 || accounts[0].GetBillingAccountId() != wantID || accounts[0].GetCallerRole() != wantRole {
+			t.Fatalf("page %d = %v, want only %s with role %s", i+1, accounts, wantID, wantRole)
+		}
+		token = resp.Msg.GetNextPageToken()
+		if i == len(wantIDs)-1 {
+			if token != "" {
+				t.Fatal("last page returned a continuation token")
 			}
-		})
+			break
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got cursor
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.RPC != rpc || got.User != userID || got.ID != wantID {
+			t.Fatalf("page %d cursor = %+v, want %s bound to the RPC and user", i+1, got, wantID)
+		}
+
+		if got.Micro == nil || *got.Micro != createMicro[wantID] {
+			t.Fatalf("page %d cursor = %s, want timestamp %d", i+1, raw, createMicro[wantID])
+		}
+		if i == 0 {
+			_, err := list("fixture-other", token)
+			wantCode(t, err, connect.CodeInvalidArgument)
+			got.RPC = "ListBillingAccounts"
+			_, err = list(userID, encode(t, got))
+			wantCode(t, err, connect.CodeInvalidArgument)
+		}
 	}
 	_, err = list(userID, "x")
 	wantCode(t, err, connect.CodeInvalidArgument)

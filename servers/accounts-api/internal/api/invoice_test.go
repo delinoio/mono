@@ -191,10 +191,10 @@ func TestZeroCreditSubscriptionInvoices(t *testing.T) {
 	if grantID <= renewalInvoiceID || grantID >= checkoutInvoiceID {
 		t.Fatalf("paid grant ID %s is not between %s and %s", grantID, renewalInvoiceID, checkoutInvoiceID)
 	}
-	oldToken := forgedPageToken(t, "ListInvoices", f.AccountID, grantID, renewalTime.UnixMicro())
-	got := list(oldToken, 10).GetInvoices()
+	grantToken := forgedPageToken(t, "ListInvoices", f.AccountID, grantID, renewalTime.UnixMicro())
+	got := list(grantToken, 10).GetInvoices()
 	if len(got) != 2 || got[0].GetPaddleTransactionId() != renewalID || got[1].GetPaddleTransactionId() != checkoutID {
-		t.Fatalf("invoices after legacy token = %v, want zero-credit renewal and checkout", got)
+		t.Fatalf("invoices after paid grant = %v, want zero-credit renewal and checkout", got)
 	}
 
 	lookup := func(userID, accountID string) (string, error) {

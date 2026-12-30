@@ -529,14 +529,9 @@ func (h *UsageHandler) ListManageableBillingAccounts(ctx context.Context, req *c
 	if err != nil {
 		return nil, err
 	}
-	tok, err := decodePageToken(req.Msg.GetPageToken(), rpc, userID)
+	afterTime, afterID, err := decodeTimeIDPageToken(req.Msg.GetPageToken(), rpc, userID)
 	if err != nil {
 		return nil, err
-	}
-	if tok.After != "" {
-		if tok.After, err = normalizeID("page_token", tok.After); err != nil {
-			return nil, invalidArgument("page_token is not valid for this request")
-		}
 	}
 	if _, err := h.usageClient(ctx); err != nil {
 		return nil, err
@@ -546,19 +541,13 @@ func (h *UsageHandler) ListManageableBillingAccounts(ctx context.Context, req *c
 		JOIN billing_accounts a ON a.billing_account_id = m.billing_account_id
 		WHERE m.user_id = $1 AND m.role IN ('owner', 'admin') AND a.delete_time IS NULL`
 	const timeOrder = ` ORDER BY a.create_time, a.billing_account_id LIMIT $2`
-	legacy := tok.After != "" && tok.AfterTime == 0
 	var rows pgx.Rows
-	switch {
-	case tok.After == "":
+	if afterID == "" {
 		rows, err = h.db.Pool.Query(ctx, manageableAccounts+timeOrder, userID, size+1)
-	case legacy:
-		// An ID-only token resumes the order used by the previous release.
-		rows, err = h.db.Pool.Query(ctx, manageableAccounts+`
-			AND a.billing_account_id > $3 ORDER BY a.billing_account_id LIMIT $2`, userID, size+1, tok.After)
-	default:
+	} else {
 		rows, err = h.db.Pool.Query(ctx, manageableAccounts+`
 			AND (a.create_time, a.billing_account_id) > ($3, $4::uuid)`+timeOrder,
-			userID, size+1, time.UnixMicro(tok.AfterTime).UTC(), tok.After)
+			userID, size+1, afterTime, afterID)
 	}
 	if err != nil {
 		return nil, h.internal(ctx, "list_manageable_billing_accounts", err)
@@ -577,11 +566,7 @@ func (h *UsageHandler) ListManageableBillingAccounts(ctx context.Context, req *c
 	if len(accounts) > size {
 		accounts = accounts[:size]
 		last := accounts[size-1]
-		next := pageToken{RPC: rpc, Scope: userID, After: last.ID}
-		if !legacy {
-			next.AfterTime = last.CreateTime.UnixMicro()
-		}
-		resp.NextPageToken = encodePageToken(next)
+		resp.NextPageToken = encodePageToken(pageToken{RPC: rpc, Scope: userID, After: last.ID, AfterTime: last.CreateTime.UnixMicro()})
 	}
 	for _, a := range accounts {
 		resp.BillingAccounts = append(resp.BillingAccounts, a.proto())
@@ -674,22 +659,17 @@ func (h *BillingUsageHandler) ListLinkedOrganizations(ctx context.Context, req *
 	if err != nil {
 		return nil, err
 	}
-	tok, err := decodePageToken(req.Msg.GetPageToken(), rpc, accountID)
+	afterTime, afterID, err := decodeTimeIDPageToken(req.Msg.GetPageToken(), rpc, accountID)
 	if err != nil {
 		return nil, err
-	}
-	afterTime := time.Time{}
-	afterID := "00000000-0000-0000-0000-000000000000"
-	if tok.After != "" {
-		if afterID, err = normalizeID("page_token", tok.After); err != nil || tok.AfterTime == 0 {
-			return nil, invalidArgument("page_token is not valid for this request")
-		}
-		afterTime = time.UnixMicro(tok.AfterTime).UTC()
 	}
 	if err := h.member(ctx, accountID); err != nil {
 		return nil, h.internal(ctx, "list_linked_organizations", err)
 	}
-	statuses, err := h.billing.LinkedOrganizations(ctx, accountID, afterTime, afterID, tok.After != "", size+1,
+	if afterID == "" {
+		afterID = "00000000-0000-0000-0000-000000000000"
+	}
+	statuses, err := h.billing.LinkedOrganizations(ctx, accountID, afterTime, afterID, !afterTime.IsZero(), size+1,
 		func(ctx context.Context, tx pgx.Tx) error { return requireMember(ctx, tx, accountID, userID) })
 	if err != nil {
 		return nil, h.internal(ctx, "list_linked_organizations", err)
