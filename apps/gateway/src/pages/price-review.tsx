@@ -158,6 +158,12 @@ function rowKey({ Provider, Model }: PriceReview) {
   return `${Provider}\0${Model}`;
 }
 
+function sourceLabel(source: PriceSource) {
+  return source === PriceSource.Provider
+    ? t("priceReview.sourceProvider")
+    : source;
+}
+
 /** The price changes that wait for a decision. Shows nothing without one. */
 export function PriceReviewCard({
   session,
@@ -263,10 +269,7 @@ export function PriceReviewCard({
 
   const sources = [...new Set(reviews.map((review) => review.Source))].map(
     (source) => ({
-      label:
-        source === PriceSource.Provider
-          ? t("priceReview.sourceProvider")
-          : source,
+      label: sourceLabel(source),
       at: reviews
         .filter((review) => review.Source === source)
         .map((review) => review.At)
@@ -322,6 +325,7 @@ export function PriceReviewCard({
                       <div className="cell-stack">
                         <span className="cell-mono cell-strong">{Model}</span>
                         <span className="caption">{Provider}</span>
+                        <Badge>{sourceLabel(review.Source)}</Badge>
                       </div>
                     </td>
                     <td>
