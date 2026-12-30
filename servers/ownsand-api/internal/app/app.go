@@ -8,6 +8,7 @@ package app
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -103,10 +104,7 @@ type Options struct {
 	RelayClock relay.Clock
 
 	// UsageClient is the Delino Accounts UsageService client: it reports
-	// metered usage, polls billing statuses and changes billing links. When
-	// it is nil, usage is still metered and sealed into the outbox, the
-	// reporter and the status poll stay idle, and the billing RPCs that need
-	// Delino Accounts fail with unavailable.
+	// metered usage, polls billing statuses and changes billing links.
 	UsageClient accountsv1connect.UsageServiceClient
 	// BillingUnlinkContext controls immediate post-commit unlinks. A nil
 	// context gives those attempts only their own timeout.
@@ -162,6 +160,22 @@ type App struct {
 
 // New wires the control plane.
 func New(opts Options) (*App, error) {
+	if opts.Directory == nil || opts.UsageClient == nil || opts.SandRunClientID == "" {
+		return nil, errors.New("app: Accounts directory, usage client and SandRun client ID are required")
+	}
+	return build(opts, nil)
+}
+
+// NewFixture wires in-process database tests, including projection writers
+// used to exercise migration, locking and cleanup of historical rows.
+func NewFixture(opts Options) (*App, error) {
+	if opts.Directory != nil {
+		return build(opts, nil)
+	}
+	return build(opts, api.InstallProjectionFixture)
+}
+
+func build(opts Options, setup func(*api.Service)) (*App, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
@@ -212,6 +226,9 @@ func New(opts Options) (*App, error) {
 		BillingUnlinkContext:  opts.BillingUnlinkContext,
 
 		AllowTestRuntimePlacement: opts.AllowTestRuntimePlacement,
+	}
+	if setup != nil {
+		setup(svc)
 	}
 	if opts.DB != nil {
 		svc.InitSandboxOrdering()
@@ -271,8 +288,13 @@ func New(opts Options) (*App, error) {
 	unary := func(path string, h http.Handler, streaming ...string) (string, http.Handler) {
 		return path, api.UnaryReadDeadline(h, timing.UnaryBodyDeadline(), opts.Logger, streaming...)
 	}
-	add(unary(ownsandv1connect.NewOrganizationServiceHandler(api.OrganizationHandler{Service: svc}, handlerOpts...)))
-	add(unary(ownsandv1connect.NewMemberServiceHandler(api.MemberHandler{Service: svc}, handlerOpts...)))
+	var organizations ownsandv1connect.OrganizationServiceHandler = api.OrganizationHandler{Service: svc}
+	var members ownsandv1connect.MemberServiceHandler = ownsandv1connect.UnimplementedMemberServiceHandler{}
+	if svc.Fixture != nil {
+		organizations, members = svc.Fixture.Organizations, svc.Fixture.Members
+	}
+	add(unary(ownsandv1connect.NewOrganizationServiceHandler(organizations, handlerOpts...)))
+	add(unary(ownsandv1connect.NewMemberServiceHandler(members, handlerOpts...)))
 	add(unary(ownsandv1connect.NewApiKeyServiceHandler(api.APIKeyHandler{Service: svc}, handlerOpts...)))
 	add(unary(ownsandv1connect.NewDeviceServiceHandler(api.DeviceHandler{Service: svc}, handlerOpts...)))
 	agentPath, agentHandler := ownsandv1connect.NewAgentServiceHandler(api.AgentHandler{Service: svc}, handlerOpts...)

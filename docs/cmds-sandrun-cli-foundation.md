@@ -1,5 +1,7 @@
 # cmds-sandrun-cli foundation contract
 
+Hosted clients follow the [Accounts upgrade path](project-console.md#upgrading-clients). Organization mutations and membership management belong to Accounts. The corresponding v1 calls return `failed_precondition`. SandRun also rejects manual OwnSand link changes. Descriptions of those retired operations below document historical clients and stored data only.
+
 ## Scope
 
 This contract owns the `delino sandrun` commands, the SandRun command-line interface (CLI) of [`sandrun`](project-sandrun.md): the commands in `cmds/delino/internal/sandruncmd`, the MCP server in `cmds/delino/internal/mcpserver` and the local sync sources in `cmds/delino/internal/syncpath`. The [`delino` contract](cmds-delino-cli-foundation.md) owns the program: its entry point, the sign-in, the credential storage and the distribution. It lets people inspect the queue, the runners and the device pool, manage organizations, runner profiles, integrations and personal API keys, and use dev sessions from a terminal. `delino sandrun mcp` serves the same dev session functions to coding agents as a local MCP server.

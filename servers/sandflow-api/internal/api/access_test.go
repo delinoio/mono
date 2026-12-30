@@ -45,12 +45,15 @@ func TestOrganizationAccess(t *testing.T) {
 	workflow := validDefinition(t)
 	org := workflow.OrganizationId
 	directory := &directoryFixture{organization: org, member: id(t)}
-	service := &Service{DB: database(t), Access: directory}
+	billing := &testBilling{}
+	service := &Service{DB: database(t), Access: directory, Billing: billing}
 	api := client(t, service)
-	if _, err := api.ListWorkflows(ctx, request(&v1.ListWorkflowsRequest{})); connect.CodeOf(err) != connect.CodePermissionDenied {
+	if _, err := api.ListWorkflows(ctx, scoped("", &v1.ListWorkflowsRequest{})); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("missing organization: %v", err)
 	}
-	if _, err := api.SaveWorkflow(ctx, scoped(org, &v1.SaveWorkflowRequest{Workflow: validDefinition(t)})); connect.CodeOf(err) != connect.CodePermissionDenied {
+	wrong := validDefinition(t)
+	wrong.OrganizationId = id(t)
+	if _, err := api.SaveWorkflow(ctx, scoped(org, &v1.SaveWorkflowRequest{Workflow: wrong})); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("wrong execution organization: %v", err)
 	}
 	if err := service.activate(ctx); !errors.Is(err, pgx.ErrNoRows) {
@@ -79,6 +82,14 @@ func TestOrganizationAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	billing.err = errors.New("billing unavailable")
+	if _, err := api.StartRun(ctx, scoped(org, &v1.StartRunRequest{WorkflowId: start.WorkflowId, RequestId: id(t)})); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("admitted unpaid work: %v", err)
+	}
+	if retry, err := api.StartRun(ctx, scoped(org, start)); err != nil || retry.Msg.Run.RunId != run.Msg.Run.RunId {
+		t.Fatalf("lost committed delivery: %v", err)
+	}
+	billing.err = nil
 	directory.checkErr = productaccess.ErrDenied
 	if _, err := api.GetRun(ctx, scoped(org, &v1.GetRunRequest{RunId: run.Msg.Run.RunId})); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("revoked membership: %v", err)

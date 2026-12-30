@@ -156,10 +156,7 @@ func (s *Service) StartRun(ctx context.Context, r *connect.Request[v1.StartRunRe
 	var previous string
 	// Defer the gate until after the idempotent read so retries of committed
 	// deliveries work during a block. No network call holds a workflow lock.
-	var gate error
-	if s.Billing != nil {
-		gate = s.Billing.Allow(ctx, grantFor(ctx).OrganizationID)
-	}
+	gate := s.Billing.Allow(ctx, grantFor(ctx).OrganizationID)
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		w, err := lockWorkflow(ctx, tx, m.WorkflowId)
 		if err != nil {
@@ -215,7 +212,7 @@ func (s *Service) getRun(ctx context.Context, id string) (*v1.Run, error) {
 	var workflow string
 	if err := s.DB.Pool.QueryRow(ctx, `SELECT state,archive_sha256,coalesce(archive_size,0),workflow_id::text
  FROM runs JOIN workflows USING(workflow_id) WHERE owner_id=$1 AND run_id=$2
- AND membership_id IS NOT DISTINCT FROM $3::uuid`, owner(ctx), id, membership(ctx)).Scan(&state, &digest, &size, &workflow); err != nil {
+ AND membership_id = $3::uuid`, owner(ctx), id, membership(ctx)).Scan(&state, &digest, &size, &workflow); err != nil {
 		return nil, err
 	}
 	if state == nil {
@@ -249,7 +246,7 @@ func (s *Service) ListRuns(ctx context.Context, r *connect.Request[v1.ListRunsRe
 		return nil, err
 	}
 	rows, err := s.DB.Pool.Query(ctx, `SELECT summary FROM runs JOIN workflows USING(workflow_id)
- WHERE owner_id=$1 AND workflow_id=$2 AND ($3::uuid IS NULL OR run_id<$3) AND membership_id IS NOT DISTINCT FROM $5::uuid
+ WHERE owner_id=$1 AND workflow_id=$2 AND ($3::uuid IS NULL OR run_id<$3) AND membership_id = $5::uuid
  ORDER BY run_id DESC LIMIT $4`, owner(ctx), r.Msg.WorkflowId, cursor, pageSize+1, membership(ctx))
 	if err != nil {
 		return nil, err
@@ -285,7 +282,7 @@ func (s *Service) Intervene(ctx context.Context, r *connect.Request[v1.Intervene
 		var raw []byte
 		var leased bool
 		err := tx.QueryRow(ctx, `SELECT state,coalesce(lease_until>clock_timestamp(),false) FROM runs JOIN workflows USING(workflow_id)
-  WHERE owner_id=$1 AND run_id=$2 AND membership_id IS NOT DISTINCT FROM $3::uuid FOR UPDATE OF runs`, owner(ctx), m.RunId, membership(ctx)).Scan(&raw, &leased)
+  WHERE owner_id=$1 AND run_id=$2 AND membership_id = $3::uuid FOR UPDATE OF runs`, owner(ctx), m.RunId, membership(ctx)).Scan(&raw, &leased)
 		if err != nil {
 			return err
 		}

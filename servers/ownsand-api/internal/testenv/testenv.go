@@ -239,7 +239,7 @@ func (e *Env) start() {
 	// Register the join before any other cleanup of this environment, so it
 	// runs after the cleanup that lets a stalled lease wait goroutine end.
 	e.leaseWaitsCleanup.Do(func() { e.T.Cleanup(e.leaseWaits.Wait) })
-	a, err := app.New(e.opts)
+	a, err := app.NewFixture(e.opts)
 	if err != nil {
 		e.T.Fatalf("wire app: %v", err)
 	}
@@ -465,7 +465,7 @@ const TestBillingAccountID = "01900000-0000-7000-8000-00000000b111"
 // do not test billing run as an organization in good standing.
 //
 // Workaround (test-only): the sync time is set far in the future, so the
-// fake clock of a test can advance by more than the 1-hour fail-open age
+// fake clock of a test can advance by more than the 1-hour approval lifetime
 // without logging billing_status_stale warnings. Billing tests that need a
 // real sync time link through a fake Delino Accounts instead; remove this
 // when every test environment links through one.

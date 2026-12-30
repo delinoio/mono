@@ -208,24 +208,30 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		cfg.LogtoAudience = v
 	}
 
-	if endpoint := get("ACCOUNTS_API_URL"); endpoint != "" {
-		cfg.AccountsURL, err = parseOrigin("ACCOUNTS_API_URL", endpoint, "https://accounts.api.delino.io")
-		if err != nil {
-			return Config{}, err
+	cfg.AccountsURL, err = parseOrigin("ACCOUNTS_API_URL", get("ACCOUNTS_API_URL"), "https://accounts.api.delino.io")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TokenEndpoint = get("LOGTO_TOKEN_ENDPOINT")
+	if err := validateURL("LOGTO_TOKEN_ENDPOINT", cfg.TokenEndpoint); err != nil {
+		return Config{}, err
+	}
+	for name, raw := range map[string]string{"ACCOUNTS_API_URL": cfg.AccountsURL, "LOGTO_TOKEN_ENDPOINT": cfg.TokenEndpoint} {
+		target, err := url.Parse(raw)
+		if err != nil || target.User != nil || strings.ContainsAny(raw, "?#") || (target.Scheme != "https" && (target.Scheme != "http" || target.Hostname() != "localhost" && !net.ParseIP(target.Hostname()).IsLoopback())) {
+			return Config{}, fmt.Errorf("%s requires HTTPS or loopback", name)
 		}
-		cfg.TokenEndpoint = get("LOGTO_TOKEN_ENDPOINT")
-		for _, raw := range []string{cfg.AccountsURL, cfg.TokenEndpoint} {
-			target, err := url.Parse(raw)
-			if err != nil || target.Hostname() == "" || target.User != nil || strings.ContainsAny(raw, "?#") || (target.Scheme != "https" && (target.Scheme != "http" || target.Hostname() != "localhost" && !net.ParseIP(target.Hostname()).IsLoopback())) {
-				return Config{}, errors.New("invalid Accounts or machine token endpoint")
-			}
+	}
+	cfg.MachineClientID = get("LOGTO_M2M_CLIENT_ID")
+	cfg.MachineSecret = get("LOGTO_M2M_CLIENT_SECRET")
+	cfg.SandCrewClientID = get("SANDCREW_CLIENT_ID")
+	for _, name := range []string{"LOGTO_M2M_CLIENT_ID", "LOGTO_M2M_CLIENT_SECRET", "SANDCREW_CLIENT_ID"} {
+		if value := get(name); value == "" || strings.ContainsFunc(value, unicode.IsControl) || (name != "LOGTO_M2M_CLIENT_SECRET" && strings.ContainsFunc(value, unicode.IsSpace)) {
+			return Config{}, fmt.Errorf("missing or invalid %s", name)
 		}
-		cfg.MachineClientID = get("LOGTO_M2M_CLIENT_ID")
-		cfg.MachineSecret = get("LOGTO_M2M_CLIENT_SECRET")
-		cfg.SandCrewClientID = get("SANDCREW_CLIENT_ID")
-		if cfg.MachineClientID == "" || cfg.MachineSecret == "" || cfg.SandCrewClientID == "" || cfg.SandCrewClientID == cfg.MachineClientID {
-			return Config{}, errors.New("configure distinct SandRun and SandCrew machine identities")
-		}
+	}
+	if cfg.MachineClientID == cfg.SandCrewClientID {
+		return Config{}, errors.New("SANDCREW_CLIENT_ID must differ from LOGTO_M2M_CLIENT_ID")
 	}
 	if v := get(EnvCORSOrigins); v != "" {
 		cfg.CORSOrigins = nil
@@ -276,12 +282,11 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		cfg.MetricsAddr = v
 	}
 	if v := get(EnvOwnSandAPIOrigin); v != "" {
-		if cfg.AccountsURL != "" {
-			target, err := url.Parse(v)
-			if err != nil || (target.Scheme != "https" && (target.Scheme != "http" || target.Hostname() != "localhost" && !net.ParseIP(target.Hostname()).IsLoopback())) {
-				return Config{}, errors.New("shared OwnSand origin requires HTTPS or loopback")
-			}
+		target, err := url.Parse(v)
+		if err != nil || (target.Scheme != "https" && (target.Scheme != "http" || target.Hostname() != "localhost" && !net.ParseIP(target.Hostname()).IsLoopback())) {
+			return Config{}, errors.New("OWNSAND_API_ORIGIN requires HTTPS or loopback")
 		}
+
 		if cfg.OwnSandAPIOrigin, err = parseOrigin(EnvOwnSandAPIOrigin, v, "https://ownsand.api.delino.io"); err != nil {
 			return Config{}, err
 		}

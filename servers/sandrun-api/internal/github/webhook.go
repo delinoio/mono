@@ -573,7 +573,7 @@ func (l *Layer) jobCompleted(ctx context.Context, tx pgx.Tx, inst *Installation,
 	// expired the request. Bill that assignment without reopening the request.
 	started := req.State == sandrunv1.RequestState_REQUEST_STATE_RUNNING
 	end := work.RequestEnd{State: sandrunv1.RequestState_REQUEST_STATE_ENDED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED}
-	if !started && (!terminal || l.svc.Billing != nil) {
+	if !started {
 		r, err := l.sandRunRunner(ctx, tx, inst, ev.WorkflowJob.RunnerName)
 		if err != nil {
 			return err
@@ -719,9 +719,7 @@ func (l *Layer) installationEvent(ctx context.Context, tx pgx.Tx, body []byte, o
 
 // chargeJob guards against different webhook delivery IDs for the same job.
 func (l *Layer) chargeJob(ctx context.Context, tx pgx.Tx, org string, job int64) error {
-	if l.svc.Billing == nil {
-		return nil
-	}
+
 	tag, err := tx.Exec(ctx, "INSERT INTO billed_jobs (organization_id,job_id) VALUES ($1,$2) ON CONFLICT DO NOTHING", org, job)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err

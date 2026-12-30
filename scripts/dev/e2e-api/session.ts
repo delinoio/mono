@@ -47,3 +47,26 @@ export async function signIn(
     { origin: requiredEnv("E2E_CONSOLE_URL"), items: user.items },
   );
 }
+
+/** Exercise the wire-compatible rejection of obsolete product RPCs. */
+export async function productError(
+  product: "sandrun" | "ownsand",
+  accessToken: string,
+  method: string,
+  body: object,
+) {
+  const response = await fetch(
+    `${requiredEnv("E2E_API_URL")}/delino.${product}.v1.${method}`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Connect-Protocol-Version": "1",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(body),
+    },
+  );
+  if (response.ok) throw new Error(`${method} unexpectedly succeeded`);
+  return ((await response.json()) as { code: string }).code;
+}

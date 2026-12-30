@@ -30,7 +30,18 @@ Product access, product use and resource ownership are independent. For example,
 
 Register a product in Accounts and in the console catalog. Specify its activation operation, delegated operations, resource policy, deletion behavior, API audience, route and tests. Do not change existing product modules to register a peer.
 
-Until a product switches to the common directory its existing contract remains authoritative. Switch all entry points for that product together. Do not infer membership from equal names or combine roles from old organizations. For the internal reset, stop new work, drain active work, revoke old access and back up the affected stores before starting with empty product data. Keep Logto identities and retained billing records. Do not run a destructive reset at service startup or on rollback.
+OwnSand, SandRun, SandCrew, SandFlow and Gateway Cloud require the Accounts directory in development, QA and production. The operational cutover must precede this upgrade. Switch all entry points for that product together. Do not infer membership from equal names or combine roles from old organizations. For the internal reset, stop new work, drain active work, revoke old access and back up the affected stores before starting with empty product data. Keep Logto identities and retained billing records. Do not run a destructive reset at service startup or on rollback.
+
+### Upgrading clients
+
+Create teams, invite people, manage roles and grant products in Delino Console. Select a team that grants the requested product. Use its Accounts UUID across products. The APIs check current grants, including the originating product for delegated calls. Stored roles and a previous membership cannot authorize a request. Keep the product-specific checks for keys, sessions, workflows and workspace resources.
+
+- OwnSand and SandRun SDK and CLI users can still list organizations and select an ID. Replace organization creation, deletion, transfer and membership commands with Console actions. The v1 methods remain wire-compatible and return `failed_precondition`. Remove SandRun setup scripts that set or remove an OwnSand link or provision a key for it. SandRun connects to the same team with its own machine identity.
+- SandCrew clients list accessible teams through SandCrew. Use SandRun for runner profiles and execution. A SandRun role alone gives no SandCrew access.
+- SandFlow clients send `Delino-Organization-Id` on every request. Discover teams in Accounts and pass the same ID in profile queries and workflow definitions. Records without a membership stay stored and cannot be claimed or reassigned.
+- Gateway Cloud users send `Delino-Organization-Id` on management calls. Use `team.create` to create the first workspace explicitly. Service credentials and virtual keys retain their owner and workspace restrictions. Self-hosted Gateway installations continue to use local identities and budgets.
+
+Before switching traffic, verify team isolation, partial grants, delegated sessions, usage delivery and recovery from blocked billing. Drain earlier workers first. Keep the previous code and compatible configuration together for rollback. Never clear customer data or infer a new owner for old records.
 
 ## References
 

@@ -99,6 +99,7 @@ func TestServerExitLogs(t *testing.T) {
 				"DATABASE_URL=" + databaseURL,
 				"RUN_MIGRATIONS=false",
 				"LOG_LEVEL=" + tc.level,
+				"LOGTO_TOKEN_ENDPOINT=https://issuer.example/oidc/token", "ACCOUNTS_API_URL=https://accounts.example", "LOGTO_M2M_CLIENT_ID=sandrun", "LOGTO_M2M_CLIENT_SECRET=fixture", "SANDCREW_CLIENT_ID=sandcrew",
 				"LOGTO_ISSUER=https://example.invalid/oidc",
 				"SANDRUN_SECRET_KEYS=" + keys,
 			}

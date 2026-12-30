@@ -190,7 +190,7 @@ func (a *authInterceptor) authenticate(ctx context.Context, procedure string, he
 	}
 	var p auth.Principal
 	var err error
-	if a.authn.Service != nil && a.authn.Service.Directory != nil && header.Get("Delino-Acting-User") != "" {
+	if header.Get("Delino-Acting-User") != "" {
 		return ctx, errPermission("acting user delegation is not supported")
 	}
 	if org := header.Get(productaccess.ManagedOrganizationHeader); org != "" {
@@ -238,7 +238,7 @@ func (a *authInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 		if err != nil {
 			return nil, err
 		}
-		if s := a.authn.Service; s != nil && s.Directory != nil {
+		if s := a.authn.Service; s != nil && s.Fixture == nil {
 			ctx, err = s.prepareShared(ctx, req)
 			if err != nil {
 				return nil, err
@@ -372,11 +372,7 @@ func (a *Authenticator) apiKey(ctx context.Context, token, client string) (auth.
 		return auth.Principal{}, s.internal(ctx, "load api key", err)
 	}
 	p := auth.Principal{Kind: ownsandv1.PrincipalKind_PRINCIPAL_KIND_API_KEY, ID: id, OrganizationID: orgID}
-	if s.Directory != nil {
-		p.KeyCreator, p.KeyMembership = creator, member
-	} else if member != "" {
-		return fail()
-	}
+	p.KeyCreator, p.KeyMembership = creator, member
 	return p, nil
 }
 

@@ -4,10 +4,8 @@
 // OwnSand client of an organization. The owning contract is the OwnSand link
 // section of docs/servers-sandrun-api-foundation.md.
 //
-// The OwnSand API key is stored encrypted (package secrets) with the
-// associated data AssociatedData("ownsand_link", <organization ID>). A call
-// that OwnSand rejects with unauthenticated marks the link INVALID, which
-// stops dispatch for the organization until an admin sets a new key.
+// Hosted links bind one Accounts organization to the same OwnSand
+// organization. Only database fixtures exercise historical encrypted links.
 package link
 
 import (
@@ -101,9 +99,15 @@ type clientLookups struct {
 	active int
 }
 
-// Register mounts OwnSandLinkService and its daily re-encryption job and
-// returns the Links of the other layers.
-func Register(r *app.Registry, factory ownsandclient.Factory, m *metrics.Metrics, removal RemovalOptions) *Links {
+// Fixture adds the historical link writers used by transaction tests.
+type Fixture func(*Handler) sandrunv1connect.OwnSandLinkServiceHandler
+
+func WithManualLinks(handler *Handler) sandrunv1connect.OwnSandLinkServiceHandler {
+	return &fixtureHandler{handler}
+}
+
+// Register mounts OwnSandLinkService and returns the Links of the other layers.
+func Register(r *app.Registry, factory ownsandclient.Factory, m *metrics.Metrics, removal RemovalOptions, fixture Fixture) *Links {
 	if removal.LeaseDuration <= 0 {
 		removal.LeaseDuration = time.Minute
 	}
@@ -112,7 +116,12 @@ func Register(r *app.Registry, factory ownsandclient.Factory, m *metrics.Metrics
 		clients: make(map[string]cachedClient),
 		lookups: make(map[string]*clientLookups),
 	}
-	r.Handle(sandrunv1connect.NewOwnSandLinkServiceHandler(&Handler{links: l}, r.HandlerOptions()...))
+	handler := &Handler{links: l}
+	var service sandrunv1connect.OwnSandLinkServiceHandler = handler
+	if l.svc.Fixture != nil && fixture != nil {
+		service = fixture(handler)
+	}
+	r.Handle(sandrunv1connect.NewOwnSandLinkServiceHandler(service, r.HandlerOptions()...))
 	r.OnOrganizationDeletion(api.OrganizationDeletionHook{
 		Name: "ownsand_link",
 		Prepare: func(_ context.Context, d api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
@@ -122,7 +131,7 @@ func Register(r *app.Registry, factory ownsandclient.Factory, m *metrics.Metrics
 			}, nil
 		},
 	})
-	if l.svc.Directory == nil {
+	if l.svc.Fixture != nil {
 		r.AddDailyJob(jobs.Job{Name: "reencrypt_ownsand_links", Run: func(ctx context.Context, _ time.Time) (int64, error) { return l.Reencrypt(ctx, l.svc.Secrets) }})
 	}
 	return l
@@ -191,8 +200,12 @@ func (l *Links) client(ctx context.Context, orgID string, any bool) (ownsandclie
 	}
 	lk.OrganizationID = orgID
 	lk.State = sandrunv1.OwnSandLinkState(state)
+	// Revalidate the binding even when a client for this revision is cached.
+	if s.Fixture == nil && (lk.OwnSandOrganizationID != orgID || keyID != "" || len(ciphertext) != 0) {
+		return nil, lk, api.ErrPrecondition("invalid managed OwnSand link")
+	}
 	if !any && lk.State != sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE {
-		return nil, lk, api.ErrPrecondition("the OwnSand link is invalid; an admin must set a new OwnSand API key")
+		return nil, lk, api.ErrPrecondition("the OwnSand link is invalid")
 	}
 	l.mu.Lock()
 	cached, ok := l.clients[orgID]
@@ -200,10 +213,7 @@ func (l *Links) client(ctx context.Context, orgID string, any bool) (ownsandclie
 	if ok && cached.revision == lk.CredentialRevision {
 		return cached.client, lk, nil
 	}
-	if s.Directory != nil {
-		if lk.OwnSandOrganizationID != orgID || keyID != "" || len(ciphertext) != 0 {
-			return nil, lk, api.ErrPrecondition("invalid managed OwnSand link")
-		}
+	if s.Fixture == nil {
 		inner, err := l.factory.New(orgID, "")
 		if err != nil {
 			return nil, lk, err
@@ -426,7 +436,12 @@ func (l *Links) Reencrypt(ctx context.Context, ring *secrets.Keyring) (int64, er
 }
 
 // Handler serves OwnSandLinkService.
-type Handler struct{ links *Links }
+type Handler struct {
+	links *Links
+	sandrunv1connect.UnimplementedOwnSandLinkServiceHandler
+}
+
+type fixtureHandler struct{ *Handler }
 
 var _ sandrunv1connect.OwnSandLinkServiceHandler = (*Handler)(nil)
 
@@ -468,15 +483,12 @@ func errLinkRemovalInProgress() error {
 
 // SetOwnSandLink validates the key with OwnSand ListDevices before it stores
 // it, so a stored link always matches its key.
-func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandrunv1.SetOwnSandLinkRequest]) (*connect.Response[sandrunv1.SetOwnSandLinkResponse], error) {
+func (h *fixtureHandler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandrunv1.SetOwnSandLinkRequest]) (*connect.Response[sandrunv1.SetOwnSandLinkResponse], error) {
 	l := h.links
 	s := l.svc
 	c, err := s.Authorize(ctx, s.DB.Pool, req.Msg.GetOrganizationId(), authz.ActionManageIntegrations)
 	if err != nil {
 		return nil, err
-	}
-	if s.Directory != nil {
-		return nil, api.ErrPrecondition("Accounts manages the OwnSand connection")
 	}
 	ownsandOrg, err := api.NormalizeID("ownsand_organization_id", req.Msg.GetOwnsandOrganizationId())
 	if err != nil {
@@ -653,7 +665,7 @@ func (h *Handler) GetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 	resp := &sandrunv1.GetOwnSandLinkResponse{}
 	if ok {
 		resp.Link = lk.proto()
-		if s.Directory != nil {
+		if s.Fixture == nil {
 			resp.Link.CredentialSet = false
 			resp.Link.CredentialSetAt = nil
 		}
@@ -666,15 +678,12 @@ func (h *Handler) GetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 // link and its key in a transaction that also runs the InTx hooks (the work
 // layer ends the queued requests with CANCELED). On failure the handler
 // keeps the link and tries to release its claim.
-func (h *Handler) RemoveOwnSandLink(ctx context.Context, req *connect.Request[sandrunv1.RemoveOwnSandLinkRequest]) (*connect.Response[sandrunv1.RemoveOwnSandLinkResponse], error) {
+func (h *fixtureHandler) RemoveOwnSandLink(ctx context.Context, req *connect.Request[sandrunv1.RemoveOwnSandLinkRequest]) (*connect.Response[sandrunv1.RemoveOwnSandLinkResponse], error) {
 	l := h.links
 	s := l.svc
 	c, err := s.Authorize(ctx, s.DB.Pool, req.Msg.GetOrganizationId(), authz.ActionManageIntegrations)
 	if err != nil {
 		return nil, err
-	}
-	if s.Directory != nil {
-		return nil, api.ErrPrecondition("Accounts manages the OwnSand connection")
 	}
 	expectedID := req.Msg.ExpectedOwnsandLinkId
 	if expectedID != nil {

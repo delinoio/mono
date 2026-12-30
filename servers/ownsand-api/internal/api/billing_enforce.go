@@ -41,8 +41,8 @@ const billingEnforceOrgParallel = 4
 // marked sandboxes that are still PAUSED. The mark is durable billing pause
 // ownership: it stays after the resume and while the sandbox is RUNNING,
 // until a caller's PauseSandbox takes the ownership or the sandbox ends (see
-// resume). It acts only on confirmed statuses: the fail-open rule of stale
-// statuses never pauses or resumes a sandbox. Every pass is idempotent and
+// resume). It acts only on confirmed statuses: expiry of an approval
+// alone never pauses or resumes a sandbox. Every pass is idempotent and
 // restart-safe, because the mark is persisted; a pause or resume that fails
 // (for example because the device is offline) is retried by a later pass.
 type BillingEnforcer struct {

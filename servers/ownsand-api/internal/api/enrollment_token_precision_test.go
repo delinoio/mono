@@ -214,7 +214,7 @@ func TestEnrollmentTokenNanosecondMigrationKeepsLegacyWrites(t *testing.T) {
 	}
 	insertLegacy(newID)
 
-	handler := api.DeviceHandler{Service: &api.Service{DB: database, Logger: logger, Now: clock.Now}}
+	handler := api.DeviceHandler{Service: &api.Service{Directory: &testDirectory{org: orgID, owner: memberID}, DB: database, Logger: logger, Now: clock.Now}}
 	requireLegacyList := func(state ownsandv1.EnrollmentTokenState) {
 		t.Helper()
 		resp, err := handler.ListEnrollmentTokens(ctx, connect.NewRequest(&ownsandv1.ListEnrollmentTokensRequest{OrganizationId: orgID}))
@@ -294,7 +294,7 @@ func TestEnrollmentTokenListUsesOneCutoffPerPage(t *testing.T) {
 	}
 
 	clock := &steppingClock{}
-	handler := api.DeviceHandler{Service: &api.Service{DB: database, Logger: slog.New(slog.DiscardHandler), Now: clock.Now}}
+	handler := api.DeviceHandler{Service: &api.Service{Directory: &testDirectory{org: orgID, owner: memberID}, DB: database, Logger: slog.New(slog.DiscardHandler), Now: clock.Now}}
 	const pending = ownsandv1.EnrollmentTokenState_ENROLLMENT_TOKEN_STATE_PENDING
 	const expired = ownsandv1.EnrollmentTokenState_ENROLLMENT_TOKEN_STATE_EXPIRED
 	list := func(pageSize int32, pageToken string) *ownsandv1.ListEnrollmentTokensResponse {

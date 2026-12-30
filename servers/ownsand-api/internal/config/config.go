@@ -84,9 +84,6 @@ const (
 	// attribute and an 8-byte FINGERPRINT. The 1500-byte maxDatagram limit
 	// in package stun allows up to 370 distinct unknown required attributes.
 	MinSTUNRateBurstBytes = 800
-	// DefaultAccountsAPIOrigin is the production origin of the Delino Accounts
-	// API.
-	DefaultAccountsAPIOrigin = "https://accounts.api.delino.io"
 	// DefaultSnapshotPartSizeBytes is the snapshot export part size (64 MiB).
 	DefaultSnapshotPartSizeBytes = 64 << 20
 	minSnapshotPartSizeBytes     = 5 << 20
@@ -107,13 +104,9 @@ type R2 struct {
 	SecretAccessKey string
 }
 
-// Accounts is the Delino Accounts client configuration of usage reporting.
-// Enabled is false when the machine-to-machine credential is not configured
-// (development and tests); usage is then still metered into the outbox,
-// and the reporter stays idle.
+// Accounts configures the organization directory and usage reporting.
 type Accounts struct {
 	WriteOwnerUnlinks bool
-	Enabled           bool
 	APIOrigin         string
 	TokenEndpoint     string
 	ClientID          string
@@ -381,46 +374,38 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 
 	cfg.Accounts = Accounts{
-		APIOrigin:     DefaultAccountsAPIOrigin,
+
 		TokenEndpoint: get(EnvLogtoTokenEndpoint),
 		ClientID:      get(EnvAccountsM2MClientID),
 		ClientSecret:  get(EnvAccountsM2MClientSecret),
 	}
-	if v := get(EnvAccountsAPIOrigin); v != "" {
-		u, err := url.Parse(v)
-		if err != nil || !validHTTPURL(u) || (u.Path != "" && u.Path != "/") || u.RawQuery != "" ||
-			// A bare "?" leaves u.RawQuery empty and only sets u.ForceQuery, so check it too. The origin has no query, empty or not.
-			// User information (user, user:password or an empty "@") is not part of an origin,
-			// and it would send credentials to the accounts API in every request URL.
-			u.ForceQuery || u.User != nil || u.Fragment != "" || strings.Contains(v, "#") {
-			return Config{}, fmt.Errorf("%s must be an origin such as https://accounts.api.delino.io", EnvAccountsAPIOrigin)
-		}
-		if hostHasWhitespaceOrControl(u) {
-			return Config{}, errHostWhitespace(EnvAccountsAPIOrigin)
-		}
-		cfg.Accounts.APIOrigin = strings.TrimSuffix(v, "/")
+	v := get(EnvAccountsAPIOrigin)
+	u, err := url.Parse(v)
+	if err != nil || !validHTTPURL(u) || (u.Path != "" && u.Path != "/") || u.User != nil || strings.ContainsAny(v, "?#") {
+		return Config{}, fmt.Errorf("%s must be an origin such as https://accounts.api.delino.io", EnvAccountsAPIOrigin)
 	}
-	if a := cfg.Accounts; a.TokenEndpoint != "" || a.ClientID != "" || a.ClientSecret != "" {
-		if a.TokenEndpoint == "" || a.ClientID == "" || a.ClientSecret == "" {
-			return Config{}, fmt.Errorf("%s, %s and %s must be set together", EnvLogtoTokenEndpoint, EnvAccountsM2MClientID, EnvAccountsM2MClientSecret)
-		}
-		if err := validateURL(EnvLogtoTokenEndpoint, a.TokenEndpoint); err != nil {
-			return Config{}, err
-		}
-		cfg.Accounts.Enabled = true
+	if hostHasWhitespaceOrControl(u) {
+		return Config{}, errHostWhitespace(EnvAccountsAPIOrigin)
 	}
-	if cfg.SandRunClientID != "" {
-		if !cfg.Accounts.Enabled || cfg.SandRunClientID == cfg.Accounts.ClientID {
-			return Config{}, fmt.Errorf("configure distinct OwnSand and SandRun machine identities for the shared directory")
+	cfg.Accounts.APIOrigin = strings.TrimSuffix(v, "/")
+	for _, name := range []string{EnvAccountsM2MClientID, EnvAccountsM2MClientSecret, EnvSandRunClientID} {
+		if value := get(name); value == "" || strings.ContainsFunc(value, unicode.IsControl) || (name != EnvAccountsM2MClientSecret && strings.ContainsFunc(value, unicode.IsSpace)) {
+			return Config{}, fmt.Errorf("missing or invalid %s", name)
 		}
-		for _, raw := range []string{cfg.Accounts.APIOrigin, cfg.Accounts.TokenEndpoint, cfg.RelayOrigin} {
-			if raw == "" {
-				continue
-			}
-			target, err := url.Parse(raw)
-			if err != nil || target.User != nil || (target.Scheme != "https" && (target.Scheme != "http" || target.Hostname() != "localhost" && !net.ParseIP(target.Hostname()).IsLoopback())) {
-				return Config{}, fmt.Errorf("shared directory endpoints require HTTPS or loopback")
-			}
+	}
+	if cfg.SandRunClientID == cfg.Accounts.ClientID {
+		return Config{}, fmt.Errorf("%s must differ from %s", EnvSandRunClientID, EnvAccountsM2MClientID)
+	}
+	if err := validateURL(EnvLogtoTokenEndpoint, cfg.Accounts.TokenEndpoint); err != nil {
+		return Config{}, err
+	}
+	for name, raw := range map[string]string{EnvAccountsAPIOrigin: cfg.Accounts.APIOrigin, EnvLogtoTokenEndpoint: cfg.Accounts.TokenEndpoint, EnvRelayOrigin: cfg.RelayOrigin} {
+		if raw == "" {
+			continue
+		}
+		target, err := url.Parse(raw)
+		if err != nil || target.User != nil || strings.ContainsAny(raw, "?#") || (target.Scheme != "https" && (target.Scheme != "http" || target.Hostname() != "localhost" && !net.ParseIP(target.Hostname()).IsLoopback())) {
+			return Config{}, fmt.Errorf("%s requires HTTPS or loopback", name)
 		}
 	}
 	if v := get(EnvWriteOwnerUnlinks); v != "" {

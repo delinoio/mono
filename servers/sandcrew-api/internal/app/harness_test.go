@@ -39,7 +39,7 @@ import (
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/jobs"
-	"github.com/delinoio/mono/servers/sandcrew-api/internal/membership"
+
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun/sandrunfake"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/secrets"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/sessions"
@@ -173,7 +173,7 @@ func newEnv(t *testing.T, opts ...option) *env {
 			return
 		}
 		id, secret, _ := r.BasicAuth()
-		if id != "machine" || secret != "machine-secret-canary" || r.FormValue("scope") != "sandrun:act-for-user" {
+		if id != "machine" || secret != "machine-secret-canary" || (r.FormValue("scope") != "sandrun:act-for-user" && r.FormValue("scope") != "accounts:product-access") {
 			w.WriteHeader(401)
 			return
 		}
@@ -200,18 +200,18 @@ func newEnv(t *testing.T, opts ...option) *env {
 	}
 	e.pushURL = push.URL
 	e.config = config.Config{LogtoIssuer: "https://logto.test/oidc", LogtoJWKSURL: logto.URL + "/jwks", LogtoAudience: config.DefaultAudience,
-		LogtoTokenEndpoint: logto.URL + "/token", SandRunM2MClientID: "machine", SandRunM2MClientSecret: "machine-secret-canary", SandRunAPIOrigin: e.fake.URL,
+		LogtoTokenEndpoint: logto.URL + "/token", SandRunM2MClientID: "machine", SandRunM2MClientSecret: "machine-secret-canary", SandRunAPIOrigin: e.fake.URL, AccountsAPIURL: e.fake.URL,
 		Keys: keys, PostHogAPIKey: "phc_key", PostHogHost: posthog.URL,
 		VAPID: &config.VAPID{PublicKey: base64.RawURLEncoding.EncodeToString(public), Subject: "mailto:ops@delino.io", PrivateKey: vapid}}
 	e.metrics = sdkmetric.NewManualReader()
 	e.meter = sdkmetric.NewMeterProvider(sdkmetric.WithReader(e.metrics))
 	const fast = 40 * time.Millisecond
 	e.options = Options{Meter: e.meter, Log: slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})), Bridges: bridges{}, Objects: e.store, PushClient: push.Client(),
-		Membership: membership.Options{TTL: 150 * time.Millisecond, Deadline: time.Second},
-		Timing:     sessions.Timing{Poll: fast, PausedPoll: fast, Evaluate: fast, BackoffMin: 5 * time.Millisecond, BackoffMax: 50 * time.Millisecond, Provision: 5 * time.Second},
+
+		Timing: sessions.Timing{Poll: fast, PausedPoll: fast, Evaluate: fast, BackoffMin: 5 * time.Millisecond, BackoffMax: 50 * time.Millisecond, Provision: 5 * time.Second},
 		// The recovery and the reconciliation run only when a test asks for it.
 		Intervals: jobs.Intervals{Startup: time.Hour, Recover: fast, Reconcile: fast, Retention: fast, Sweep: fast, Reencrypt: time.Hour, Cleanup: time.Hour, Sample: fast, Lag: fast, Scan: fast},
-		Watch:     api.WatchTiming{Keepalive: 100 * time.Millisecond, Rotation: time.Minute, Heartbeat: fast}}
+		Watch:     api.WatchTiming{Recheck: 150 * time.Millisecond, Deadline: time.Second, Keepalive: 100 * time.Millisecond, Rotation: time.Minute, Heartbeat: fast}}
 	// Some packages write to the default logger.
 	slog.SetDefault(e.options.Log)
 	for user, role := range map[string]sandrunv1.Role{alice: 1, bob: 2, carol: 3} {

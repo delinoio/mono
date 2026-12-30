@@ -21,7 +21,7 @@ import (
 	rpc "github.com/delinoio/mono/protos/delino/sandflow/v1/sandflowv1connect"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/productaccess"
-	"github.com/delinoio/mono/servers/internal/usage"
+
 	"github.com/delinoio/mono/servers/sandflow-api/internal/db"
 )
 
@@ -40,7 +40,9 @@ const (
 var sqlstatePattern = regexp.MustCompile(`^[A-Z0-9]{5}$`)
 
 type Service struct {
-	Billing  *usage.Client
+	Billing interface {
+		Allow(context.Context, string) error
+	}
 	Archive  RunArchive
 	Access   Directory
 	DB       *db.DB

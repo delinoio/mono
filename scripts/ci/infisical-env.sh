@@ -164,7 +164,15 @@ if ! status="$(request "$scratch/secrets.conf" "$scratch/secrets.json")" || [[ "
 fi
 
 # Each problem is one line that names the secret, never its value.
-problems="$(jq -rs '
+required=()
+case "$secret_path" in
+  /servers/ownsand-api) required=(ACCOUNTS_API_ORIGIN LOGTO_TOKEN_ENDPOINT ACCOUNTS_M2M_CLIENT_ID ACCOUNTS_M2M_CLIENT_SECRET SANDRUN_CLIENT_ID) ;;
+  /servers/sandrun-api) required=(ACCOUNTS_API_URL LOGTO_TOKEN_ENDPOINT LOGTO_M2M_CLIENT_ID LOGTO_M2M_CLIENT_SECRET SANDCREW_CLIENT_ID) ;;
+  /servers/sandcrew-api) required=(ACCOUNTS_API_URL LOGTO_TOKEN_ENDPOINT SANDRUN_M2M_CLIENT_ID SANDRUN_M2M_CLIENT_SECRET) ;;
+  /servers/sandflow-api) required=(ACCOUNTS_API_URL LOGTO_TOKEN_ENDPOINT LOGTO_M2M_CLIENT_ID LOGTO_M2M_CLIENT_SECRET) ;;
+  /servers/gateway-api) required=(ACCOUNTS_API_URL LOGTO_M2M_CLIENT_ID LOGTO_M2M_CLIENT_SECRET) ;;
+esac
+problems="$(jq -rs --arg required "${required[*]}" '
   def valid_name: test("\\A[A-Za-z_][A-Za-z0-9_]*\\z");
   .[0] as $response |
   if length != 1 then "the response must contain exactly one JSON document"
@@ -179,6 +187,9 @@ problems="$(jq -rs '
       elif (.secretValue | type) != "string" then "\($k) has no value"
       elif (.secretValue | test("[\n\r\u0000]")) then "the value of \($k) contains a line break or NUL"
       else empty end),
+    (($required | split(" ")[]) as $key |
+      select(any(.[]; .secretKey == $key and (.secretValue | strings | test("\\S"))) | not) |
+      "\($key) is required"),
     ([.[] | .secretKey | strings | select(valid_name)] |
       group_by(.)[] | select(length > 1) | "\(.[0]) is listed more than once")
   end' "$scratch/secrets.json" 2>/dev/null)" ||

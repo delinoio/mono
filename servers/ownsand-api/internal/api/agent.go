@@ -158,7 +158,10 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 		if used != nil && !retry {
 			return errEnrollmentInvalid()
 		}
-		if h.Directory != nil {
+		if h.Fixture == nil {
+			if h.Directory == nil {
+				return errUnavailable("organization directory unavailable")
+			}
 			grant, err := h.Directory.Check(ctx, creator, orgID)
 			if err != nil && !errors.Is(err, productaccess.ErrDenied) {
 				return errUnavailable("organization directory unavailable")
@@ -195,7 +198,7 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 		}
 		created := deviceID == ""
 		if created {
-			if h.Directory != nil {
+			if h.Fixture == nil {
 				if _, err := tx.Exec(ctx, `INSERT INTO ownsand_activations(organization_id,membership_id)
 					SELECT $1,$2 WHERE NOT EXISTS (
 						SELECT 1 FROM ownsand_activations WHERE organization_id=$1 AND retry_at IS NULL)

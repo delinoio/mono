@@ -58,7 +58,7 @@ func TestOrganizationPassThroughLimit(t *testing.T) {
 	clock := func() time.Time { return time.Unix(seconds.Load(), 0) }
 	service := &Service{
 		DB: database, Tokens: limitTestTokens{}, SandRun: upstream, Limits: server.NewLimits(clock), Log: log,
-		Members: membership.NewCache(upstream, membership.Options{Now: clock}), Sessions: &sessions.Service{DB: database},
+		Directory: &membership.Directory{DB: database, Client: productaccess.New(fake.URL, fake.URL+"/token", "machine", "secret", accounts.Product_PRODUCT_SANDCREW)}, Sessions: &sessions.Service{DB: database},
 	}
 	httpServer := httptest.NewServer(service.Handler())
 	defer httpServer.Close()
@@ -100,8 +100,8 @@ func TestOrganizationPassThroughLimit(t *testing.T) {
 			t.Fatalf("%s after the burst: got %v, want resource_exhausted", rpc.name, err)
 		}
 	}
-	if got := len(fake.Calls("ListOrganizations", "ListDevSessionProfiles")); got != 30 {
-		t.Fatalf("SandRun business calls: got %d, want 30", got)
+	if got := len(fake.Calls("ListProductOrganizations", "ListDevSessionProfiles")); got != 30 {
+		t.Fatalf("Product and profile calls: got %d, want 30", got)
 	}
 	if err := listOrganizations("bob", secondAddress); err != nil {
 		t.Fatalf("ListOrganizations for a different user: %v", err)
@@ -109,8 +109,8 @@ func TestOrganizationPassThroughLimit(t *testing.T) {
 	if _, err := sessionClient.ListSessions(ctx, limitRequest(&pb.ListSessionsRequest{OrganizationId: org}, "alice", secondAddress)); err != nil {
 		t.Fatalf("ListSessions after the pass-through burst: %v", err)
 	}
-	if got := len(fake.Calls("GetOrganization")); got != 1 {
-		t.Fatalf("SandRun membership lookups: got %d, want 1", got)
+	if got := len(fake.Calls("CheckProductAccess")); got != 23 {
+		t.Fatalf("Accounts grant checks: got %d, want 23", got)
 	}
 	seconds.Add(1)
 	if err := listOrganizations("alice", secondAddress); err != nil {

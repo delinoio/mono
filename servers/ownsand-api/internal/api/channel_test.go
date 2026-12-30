@@ -2019,7 +2019,7 @@ func TestChannelNeedsLease(t *testing.T) {
 	env.WaitForChannelAdmission()
 	// A second instance on the same database does not get the lease and
 	// refuses agent channels.
-	second, err := app.New(app.Options{DB: env.DB, Logger: env.Logger, Now: env.Clock.Now, Logto: nil})
+	second, err := app.NewFixture(app.Options{DB: env.DB, Logger: env.Logger, Now: env.Clock.Now, Logto: nil})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2162,7 +2162,7 @@ type instance struct {
 
 func newInstance(t *testing.T, env *testenv.Env, lease api.LeaseHolder) *instance {
 	t.Helper()
-	a, err := app.New(app.Options{DB: env.DB, Logger: env.Logger, Now: env.Clock.Now, STUNURLs: []string{"stun:127.0.0.1:3478"}})
+	a, err := app.NewFixture(app.Options{DB: env.DB, Logger: env.Logger, Now: env.Clock.Now, STUNURLs: []string{"stun:127.0.0.1:3478"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2270,7 +2270,7 @@ func TestChannelAdmissionCanceledBeforeRegistration(t *testing.T) {
 	org := env.NewOrg("alice")
 	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
 	cred := env.SessionCredential(dev)
-	a, err := app.New(app.Options{DB: env.DB, Logger: env.Logger, Now: env.Clock.Now})
+	a, err := app.NewFixture(app.Options{DB: env.DB, Logger: env.Logger, Now: env.Clock.Now})
 	if err != nil {
 		t.Fatal(err)
 	}

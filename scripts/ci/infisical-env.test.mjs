@@ -802,3 +802,62 @@ test("checks its configuration before the first request", { skip }, (t) => {
   assert.equal(usage.status, 2);
   assert.match(usage.stderr, /usage:/);
 });
+
+test(
+  "hosted deployments require Accounts settings before printing secrets",
+  { skip },
+  (t) => {
+    for (const [server, expected] of Object.entries({
+      ownsand: [
+        "ACCOUNTS_API_ORIGIN",
+        "ACCOUNTS_M2M_CLIENT_ID",
+        "ACCOUNTS_M2M_CLIENT_SECRET",
+        "SANDRUN_CLIENT_ID",
+        "LOGTO_TOKEN_ENDPOINT",
+      ],
+      sandrun: [
+        "ACCOUNTS_API_URL",
+        "LOGTO_M2M_CLIENT_ID",
+        "LOGTO_M2M_CLIENT_SECRET",
+        "SANDCREW_CLIENT_ID",
+        "LOGTO_TOKEN_ENDPOINT",
+      ],
+      sandcrew: [
+        "ACCOUNTS_API_URL",
+        "SANDRUN_M2M_CLIENT_ID",
+        "SANDRUN_M2M_CLIENT_SECRET",
+        "LOGTO_TOKEN_ENDPOINT",
+      ],
+      sandflow: [
+        "ACCOUNTS_API_URL",
+        "LOGTO_M2M_CLIENT_ID",
+        "LOGTO_M2M_CLIENT_SECRET",
+        "LOGTO_TOKEN_ENDPOINT",
+      ],
+      gateway: [
+        "ACCOUNTS_API_URL",
+        "LOGTO_M2M_CLIENT_ID",
+        "LOGTO_M2M_CLIENT_SECRET",
+      ],
+    })) {
+      const args = [`/servers/${server}-api`];
+      const invalid = run(t, {
+        args,
+        secrets: [
+          secret("DATABASE_URL", "value-marker"),
+          secret(expected[0], "   "),
+        ],
+      });
+      assert.notEqual(invalid.status, 0);
+      assert.equal(invalid.stdout, "");
+      assert.ok(!invalid.stderr.includes("value-marker"));
+      for (const name of expected)
+        assert.ok(invalid.stderr.includes(name), invalid.stderr);
+      const valid = run(t, {
+        args,
+        secrets: expected.map((name) => secret(name, "fixture")),
+      });
+      assert.equal(valid.status, 0, valid.stderr);
+    }
+  },
+);

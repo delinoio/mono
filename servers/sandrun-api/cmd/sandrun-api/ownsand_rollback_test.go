@@ -227,8 +227,9 @@ func TestRollbackAndServerDeriveTheSameDatabaseTarget(t *testing.T) {
 			env := map[string]string{
 				config.EnvDatabaseURL:       tc.value,
 				config.EnvDirectDatabaseURL: tc.directValue,
-				config.EnvLogtoIssuer:       "https://tenant.logto.app/oidc",
-				config.EnvSecretKeys:        secretKeys,
+				"LOGTO_TOKEN_ENDPOINT":      "https://issuer.example/oidc/token", "ACCOUNTS_API_URL": "https://accounts.example", "LOGTO_M2M_CLIENT_ID": "sandrun", "LOGTO_M2M_CLIENT_SECRET": "fixture", "SANDCREW_CLIENT_ID": "sandcrew",
+				config.EnvLogtoIssuer: "https://tenant.logto.app/oidc",
+				config.EnvSecretKeys:  secretKeys,
 			}
 			lookup := func(name string) (string, bool) {
 				v, ok := env[name]

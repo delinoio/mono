@@ -36,16 +36,25 @@ func TestServiceAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(engine.Close)
-	srv := httptest.NewServer((&server{control: control, engine: engine, validator: validator}).handler())
+	api := &server{control: control, engine: engine, validator: validator, directory: grants(), allowUsage: testUsage{}.Allow}
+	engine.SetHostedInference(api.infer, api.canStartInference, nil)
+	srv := httptest.NewServer(api.handler())
 	t.Cleanup(srv.Close)
 	client := gatewayv1connect.NewManagementServiceClient(srv.Client(), srv.URL, connect.WithProtoJSON())
+	request := func(auth string, msg *v1.ExecuteRequest) *connect.Request[v1.ExecuteRequest] {
+		req := authorized(auth, msg)
+		if auth == bob {
+			req.Header().Set("Delino-Organization-Id", otherOrg)
+		}
+		return req
+	}
 	call := func(auth, workspace, action string, input any, want connect.Code) string {
 		t.Helper()
 		raw, err := json.Marshal(input)
 		if err != nil {
 			t.Fatal(err)
 		}
-		res, err := client.Execute(ctx, authorized(auth, &v1.ExecuteRequest{Action: action, Workspace: workspace, InputJson: string(raw)}))
+		res, err := client.Execute(ctx, request(auth, &v1.ExecuteRequest{Action: action, Workspace: workspace, InputJson: string(raw)}))
 		if err != nil {
 			if connect.CodeOf(err) != want {
 				t.Fatalf("%s returned %v, want %v", action, err, want)
@@ -67,11 +76,13 @@ func TestServiceAccess(t *testing.T) {
 		}
 		return d
 	}
+	call(alice, "", "team.create", object{"Name": "Studio", "Organization": testOrg}, 0)
+	call(bob, "", "team.create", object{"Name": "Other", "Organization": otherOrg}, 0)
 	mine, theirs := directory(alice), directory(bob)
 	ws, team := mine.Workspaces[0].ID, mine.Teams[0].ID
 	issue := func(scope string, expires time.Time) identity.IssuedService {
 		t.Helper()
-		in := object{"Name": "agent", "Scope": scope, "Role": "admin", "Permissions": []string{"view", "use", "manage", "manage_keys"}}
+		in := object{"Name": "agent", "Scope": scope, "Role": "member", "Permissions": []string{"view", "use"}}
 		if !expires.IsZero() {
 			in["ExpiresAt"] = expires
 		}
@@ -91,6 +102,8 @@ func TestServiceAccess(t *testing.T) {
 	call(alice, "", "service.create", grant, connect.CodeInvalidArgument)
 	grant["Scope"], grant["ExpiresAt"] = team, time.Now().Add(-time.Minute)
 	call(alice, "", "service.create", grant, connect.CodeInvalidArgument)
+	// A directory admin cannot delegate an admin role.
+	call(alice, "", "service.create", object{"Name": "admin", "Scope": ws, "Role": "admin", "Permissions": []string{"manage"}}, denied)
 	agent := issue(ws, time.Now().Add(time.Hour))
 	if got := directory(alice); len(got.Services) != 1 || got.Services[0].ID != agent.ID || got.Services[0].ExpiresAt.IsZero() || got.Services[0].Workspace != ws {
 		t.Fatalf("unexpected services %+v", got.Services)
@@ -105,7 +118,7 @@ func TestServiceAccess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = client.Execute(ctx, authorized(auth, &v1.ExecuteRequest{Action: action, Workspace: workspace, InputJson: string(raw)}))
+			_, err = client.Execute(ctx, request(auth, &v1.ExecuteRequest{Action: action, Workspace: workspace, InputJson: string(raw)}))
 			var rpc *connect.Error
 			if !errors.As(err, &rpc) || len(rpc.Details()) != 1 {
 				t.Fatalf("%s returned %v", action, err)
@@ -149,7 +162,12 @@ func TestServiceAccess(t *testing.T) {
 					t.Errorf("explained a workspace without access: %v", got)
 				}
 			}
-			if got := failure(auth, ws, "config.preview", object{"YAML": "Health: {ProbeInterval: 1}"}); got.Field != "/YAML/Health/ProbeInterval" {
+			got := failure(auth, ws, "config.preview", object{"YAML": "Health: {ProbeInterval: 1}"})
+			if auth == agent.Token {
+				if got.Code != "permission_denied" || got.Field != "" {
+					t.Errorf("disclosed configuration details to a member: %v", got)
+				}
+			} else if got.Field != "/YAML/Health/ProbeInterval" {
 				t.Errorf("unexpected failure %v", got)
 			}
 			var described struct{ Available bool }
@@ -170,22 +188,24 @@ func TestServiceAccess(t *testing.T) {
 			t.Fatalf("unexpected directory %+v", got)
 		}
 		const doc = "Providers: {demo: {Name: demo, Mock: true}}\nAliases: {coding: {Name: coding, Routes: [{Provider: demo, Model: demo-v1, Context: 8192, Free: true}]}}\nDefaultAlias: coding"
+		call(agent.Token, ws, "config.apply", object{"YAML": doc}, denied)
+		call(agent.Token, ws, "key.issue", object{}, denied)
 		var preview struct{ Confirmation string }
-		if err := json.Unmarshal([]byte(call(agent.Token, ws, "config.preview", object{"YAML": doc}, 0)), &preview); err != nil {
+		if err := json.Unmarshal([]byte(call(alice, ws, "config.preview", object{"YAML": doc}, 0)), &preview); err != nil {
 			t.Fatal(err)
 		}
-		call(agent.Token, ws, "config.apply", object{"YAML": doc, "Confirmation": preview.Confirmation}, 0)
-		if history := call(agent.Token, ws, "config.history", object{}, 0); !strings.Contains(history, "coding") {
+		call(alice, ws, "config.apply", object{"YAML": doc, "Confirmation": preview.Confirmation}, 0)
+		if history := call(alice, ws, "config.history", object{}, 0); !strings.Contains(history, "coding") {
 			t.Fatal("revision missing from history")
 		}
-		call(agent.Token, ws, "config.rollback", object{"Version": 1}, 0)
-		call(agent.Token, ws, "status.get", object{}, 0)
-		call(agent.Token, ws, "monitor.configure", object{"Rules": []object{{"Name": "down", "Kind": "incident", "Threshold": 1}}}, 0)
-		if got := call(agent.Token, ws, "monitor.get", object{}, 0); !strings.Contains(got, `"Alerts":[]`) || !strings.Contains(got, `"down"`) {
+		call(alice, ws, "config.rollback", object{"Version": 1}, 0)
+		call(alice, ws, "status.get", object{}, 0)
+		call(alice, ws, "monitor.configure", object{"Rules": []object{{"Name": "down", "Kind": "incident", "Threshold": 1}}}, 0)
+		if got := call(alice, ws, "monitor.get", object{}, 0); !strings.Contains(got, `"Alerts":[]`) || !strings.Contains(got, `"down"`) {
 			t.Fatalf("unexpected monitoring %s", got)
 		}
 		var issued struct{ Token string }
-		if err := json.Unmarshal([]byte(call(agent.Token, ws, "key.issue", object{}, 0)), &issued); err != nil {
+		if err := json.Unmarshal([]byte(call(alice, ws, "key.issue", object{}, 0)), &issued); err != nil {
 			t.Fatal(err)
 		}
 		if status := infer(t, srv, issued.Token); status != http.StatusOK {

@@ -53,13 +53,12 @@ pub async fn trigger(
     clients: &rpc::Clients,
     turn_deadline: Instant,
 ) -> Result<bool> {
-    type Timer = (Uuid, Vec<u8>, Time, String, Option<Uuid>);
+    type Timer = (Uuid, Vec<u8>, Time, String, Uuid);
     let row: Option<Timer> = sqlx::query_as(
         "SELECT workflow_id,definition,next_trigger,owner_id,membership_id FROM workflows WHERE \
          next_trigger<=now()
-        AND (membership_id IS NOT NULL)=$1 ORDER BY next_trigger LIMIT 1",
+        AND membership_id IS NOT NULL ORDER BY next_trigger LIMIT 1",
     )
-    .bind(clients.directory.is_some())
     .fetch_optional(pool)
     .await?;
     let Some((id, raw, due, owner, member)) = row else {
@@ -87,7 +86,7 @@ pub async fn trigger(
     let mut tx = pool.begin().await?;
     let now: Option<Time> = sqlx::query_scalar(
         "SELECT now() FROM workflows WHERE workflow_id=$1 AND next_trigger=$2 AND definition=$3 \
-         AND owner_id=$4 AND membership_id IS NOT DISTINCT FROM $5 FOR UPDATE SKIP LOCKED",
+         AND owner_id=$4 AND membership_id = $5 FOR UPDATE SKIP LOCKED",
     )
     .bind(id)
     .bind(due)
@@ -135,7 +134,7 @@ pub async fn trigger(
 }
 
 pub struct Claim {
-    pub membership: Option<Uuid>,
+    pub membership: Uuid,
     pub execution: Execution,
     pub owner: String,
     lease: Uuid,
@@ -143,21 +142,20 @@ pub struct Claim {
     workflow: Uuid,
 }
 
-pub async fn claim(pool: &PgPool, shared: bool) -> Result<Option<Claim>> {
+pub async fn claim(pool: &PgPool) -> Result<Option<Claim>> {
     let lease = Uuid::now_v7();
-    type PendingRun = (Uuid, Uuid, String, Vec<u8>, Option<Uuid>);
+    type PendingRun = (Uuid, Uuid, String, Vec<u8>, Uuid);
     let row: Option<PendingRun> = sqlx::query_as(
         "WITH candidate AS (
         SELECT run_id FROM runs JOIN workflows USING(workflow_id) WHERE due_at<=now() AND \
          (lease_until IS NULL OR lease_until<=now())
-        AND (membership_id IS NOT NULL)=$2 ORDER BY due_at,run_id LIMIT 1 FOR UPDATE OF runs SKIP \
+        AND membership_id IS NOT NULL ORDER BY due_at,run_id LIMIT 1 FOR UPDATE OF runs SKIP \
          LOCKED)
         UPDATE runs r SET lease_id=$1,lease_until=now()+interval '1 minute'
         FROM candidate c,workflows w WHERE c.run_id=r.run_id AND w.workflow_id=r.workflow_id
         RETURNING r.run_id,r.workflow_id,w.owner_id,r.state,w.membership_id",
     )
     .bind(lease)
-    .bind(shared)
     .fetch_optional(pool)
     .await?;
     let Some((id, workflow, owner, raw, membership)) = row else {
@@ -199,7 +197,7 @@ impl Claim {
         if valid != Some(true) {
             return Err("lease lost".into());
         }
-        if self.membership.is_some() && completed > 0 {
+        if completed > 0 {
             // Only this lease can commit the transition to succeeded.
             let added = sqlx::query(
                 "INSERT INTO product_usage \

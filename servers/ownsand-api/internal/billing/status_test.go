@@ -33,7 +33,7 @@ const (
 )
 
 // TestStatusPhases checks the phase rules of the cache without a database:
-// the 3-day suspension of a block, the 1-hour fail open of a linked
+// the 3-day suspension of a block, the 1-hour expiry of a linked
 // organization and the reported fields.
 func TestStatusPhases(t *testing.T) {
 	t.Parallel()
@@ -63,17 +63,19 @@ func TestStatusPhases(t *testing.T) {
 	if b := linked.Proto(t0.Add(time.Hour)); b.GetPhase() != billing.PhaseBlocked || b.GetReason() != ownsandv1.BillingReason_BILLING_REASON_BLOCKED || !b.GetLinked() {
 		t.Fatalf("linked proto = %v", b)
 	}
-	// More than 1 hour after the last sync, the gates fail open, and the
-	// status reports ALLOWED without times; the confirmed phase stays.
+	// A stale status must never release a block.
 	late := t0.Add(time.Hour + time.Second)
-	if !linked.Stale(late) || linked.Enforced(late) != billing.PhaseAllowed || linked.Confirmed(late) != billing.PhaseBlocked {
+	if !linked.Stale(late) || linked.Enforced(late) != billing.PhaseBlocked || linked.Confirmed(late) != billing.PhaseBlocked {
 		t.Fatalf("stale: stale=%v enforced=%v confirmed=%v", linked.Stale(late), linked.Enforced(late), linked.Confirmed(late))
 	}
-	if b := linked.Proto(late); b.GetPhase() != billing.PhaseAllowed || b.GetReason() != ownsandv1.BillingReason_BILLING_REASON_UNSPECIFIED ||
-		b.GetBlockedSince() != nil || b.GetSuspendTime() != nil {
-		t.Fatalf("fail-open proto = %v", b)
+	if b := linked.Proto(late); b.GetPhase() != billing.PhaseBlocked || b.GetReason() != ownsandv1.BillingReason_BILLING_REASON_BLOCKED ||
+		b.GetBlockedSince() == nil || b.GetSuspendTime() == nil {
+		t.Fatalf("stale proto = %v", b)
 	}
 	allowed := billing.Status{OrganizationID: org1, BillingAccountID: accountA, Phase: billing.PhaseAllowed, SyncTime: &sync}
+	if allowed.Enforced(late) != billing.PhaseBlocked || allowed.Confirmed(late) != billing.PhaseAllowed {
+		t.Fatal("expired approval must block new work without changing the confirmed phase")
+	}
 	if b := allowed.Proto(t0); b.GetPhase() != billing.PhaseAllowed || b.GetBlockedSince() != nil || b.GetReason() != ownsandv1.BillingReason_BILLING_REASON_UNSPECIFIED {
 		t.Fatalf("allowed proto = %v", b)
 	}

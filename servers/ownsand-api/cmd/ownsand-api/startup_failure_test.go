@@ -277,6 +277,7 @@ func TestStartupRejectsMalformedDatabaseURL(t *testing.T) {
 	cmd.Env = []string{
 		helper + "=1",
 		"DATABASE_URL=postgres://test:synthetic-password@127.0.0.1:badport/" + marker,
+		"LOGTO_TOKEN_ENDPOINT=https://issuer.example/oidc/token", "ACCOUNTS_API_ORIGIN=https://accounts.example", "ACCOUNTS_M2M_CLIENT_ID=ownsand", "ACCOUNTS_M2M_CLIENT_SECRET=fixture", "SANDRUN_CLIENT_ID=sandrun",
 		"LOGTO_ISSUER=http://127.0.0.1:9/oidc",
 	}
 	output, err := cmd.Output()
@@ -368,6 +369,7 @@ func TestStartupExitOTLP(t *testing.T) {
 			cmd.Env = []string{
 				exitProcessEnv + "=" + tc.mode,
 				"DATABASE_URL=postgres://127.0.0.1/ownsand?pool_max_conns=1",
+				"LOGTO_TOKEN_ENDPOINT=https://issuer.example/oidc/token", "ACCOUNTS_API_ORIGIN=https://accounts.example", "ACCOUNTS_M2M_CLIENT_ID=ownsand", "ACCOUNTS_M2M_CLIENT_SECRET=fixture", "SANDRUN_CLIENT_ID=sandrun",
 				"LOGTO_ISSUER=https://example.invalid/oidc",
 				"LOG_LEVEL=error",
 			}

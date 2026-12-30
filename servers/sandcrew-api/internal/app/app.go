@@ -44,10 +44,10 @@ type Options struct {
 
 	Objects    transcripts.ObjectStore
 	PushClient *http.Client
-	Membership membership.Options
-	Timing     sessions.Timing
-	Intervals  jobs.Intervals
-	Watch      api.WatchTiming
+
+	Timing    sessions.Timing
+	Intervals jobs.Intervals
+	Watch     api.WatchTiming
 }
 
 // App is one instance of the control plane.
@@ -63,6 +63,9 @@ type App struct {
 
 // New builds the instance. Deliveries of notifications end with ctx.
 func New(ctx context.Context, c config.Config, d *db.DB, o Options) (*App, error) {
+	if c.AccountsAPIURL == "" {
+		return nil, errors.New("missing ACCOUNTS_API_URL")
+	}
 	m, err := metrics.New(o.Meter)
 	if err != nil {
 		return nil, errors.New("metric registration failed")
@@ -93,19 +96,17 @@ func New(ctx context.Context, c config.Config, d *db.DB, o Options) (*App, error
 		Uploader: &transcripts.ChunkUploader{DB: d, Store: o.Objects, OnFailure: m.R2FlushFailure}}
 	draining := make(chan struct{})
 	public := &api.Service{Draining: draining, DB: d, SandRun: client, Sessions: service, Reader: reader, Keys: c.Keys, VAPID: c.VAPID, Hub: hub, Limits: server.NewLimits(time.Now),
-		Analytics: queue, Log: o.Log, InstanceID: instance, Watch: o.Watch, Members: membership.NewCache(client, o.Membership),
+		Analytics: queue, Log: o.Log, InstanceID: instance, Watch: o.Watch,
 		Tokens: auth.NewLogtoValidator(auth.LogtoConfig{Issuer: c.LogtoIssuer, JWKSURL: c.LogtoJWKSURL, Audience: c.LogtoAudience})}
-	if c.AccountsAPIURL != "" {
-		public.Directory = &membership.Directory{DB: d, Client: productaccess.New(c.AccountsAPIURL, c.LogtoTokenEndpoint, c.SandRunM2MClientID, c.SandRunM2MClientSecret, accounts.Product_PRODUCT_SANDCREW)}
-		service.Directory = public.Directory
-	}
+	public.Directory = &membership.Directory{DB: d, Client: productaccess.New(c.AccountsAPIURL, c.LogtoTokenEndpoint, c.SandRunM2MClientID, c.SandRunM2MClientSecret, accounts.Product_PRODUCT_SANDCREW)}
+	service.Directory = public.Directory
 	return &App{
 		drain:   sync.OnceFunc(func() { close(draining) }),
 		handler: consolehttp.NewHandler(c.CORSOrigins, public.Handler()),
 		hub:     hub, pushes: pushes, analytics: queue,
 		lease: &lease.Lease{DB: d, InstanceID: instance, Logger: o.Log},
 		runner: &jobs.Runner{DB: d, Sessions: service, Hub: hub, Keys: c.Keys, Metrics: m, Log: o.Log, Intervals: o.Intervals,
-			Reconciler: &membership.Reconciler{DB: d, API: client, Sessions: service, Log: o.Log, Directory: public.Directory}},
+			Reconciler: &membership.Reconciler{DB: d, Sessions: service, Log: o.Log, Directory: public.Directory}},
 	}, nil
 }
 

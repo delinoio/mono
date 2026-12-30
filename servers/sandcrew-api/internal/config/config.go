@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/mail"
 	"net/url"
 	"strconv"
@@ -208,10 +209,14 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		}
 		*p = o
 	}
-	if value := get("ACCOUNTS_API_URL"); value != "" {
-		var ok bool
-		if c.AccountsAPIURL, ok = origin(value, true); !ok {
-			return Config{}, invalid("ACCOUNTS_API_URL")
+	var ok bool
+	if c.AccountsAPIURL, ok = origin(get("ACCOUNTS_API_URL"), true); !ok {
+		return Config{}, invalid("ACCOUNTS_API_URL")
+	}
+	for name, raw := range map[string]string{"ACCOUNTS_API_URL": c.AccountsAPIURL, "LOGTO_TOKEN_ENDPOINT": c.LogtoTokenEndpoint, "SANDRUN_API_ORIGIN": c.SandRunAPIOrigin} {
+		target, _ := url.Parse(raw)
+		if target.ForceQuery || target.RawQuery != "" || target.Scheme == "http" && target.Hostname() != "localhost" && !net.ParseIP(target.Hostname()).IsLoopback() {
+			return Config{}, invalid(name)
 		}
 	}
 	cors := get("CORS_ORIGINS")

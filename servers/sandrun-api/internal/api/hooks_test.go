@@ -443,7 +443,7 @@ func TestLeaseUsesDatabaseTime(t *testing.T) {
 	contenderOptions.InstanceID = "contender"
 	skew := time.Hour
 	contenderOptions.Now = func() time.Time { return start.Add(skew) }
-	contender, err := app.New(contenderOptions)
+	contender, err := app.NewFixture(contenderOptions)
 	if err != nil {
 		t.Fatal(err)
 	}

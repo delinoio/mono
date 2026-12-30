@@ -3,6 +3,7 @@ import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect, type Screen, type TestFixtures } from "e2e";
 import { waitForDialogExit } from "../e2e/dialog-exit.ts";
 import {
+  productError,
   requiredEnv,
   newUser,
   signIn,
@@ -11,20 +12,14 @@ import {
 /** The control plane sends a command to the device agent and waits for it. */
 const DEVICE_COMMAND = { timeout: 30_000 };
 
-/** Creates an organization in the console and returns its ID. */
-async function createOrganization(
+/** Opens a team granted by Accounts and returns its ID. */
+async function openOrganization(
   screen: Screen,
   browser: Browser,
   name: string,
 ): Promise<string> {
-  await screen.getByRole("button", "Create organization").first().tap();
-  await screen.getByLabel("Organization name").fill(name);
-  await screen
-    .getByRole("dialog", "Create an organization")
-    .getByRole("button", "Create")
-    .tap();
+  await screen.getByRole("link", name).tap();
   await expect(browser).toHaveURL(/\/orgs\/[0-9a-f-]+\/sandboxes$/);
-  await waitForDialogExit(browser);
   return browser.evaluate(() => location.pathname.split("/")[2]);
 }
 
@@ -52,7 +47,7 @@ describe("organizations", () => {
   }) => {
     await signIn(browser, await newUser());
     await app.open("/");
-    await createOrganization(screen, browser, "Contoso");
+    await openOrganization(screen, browser, "Contoso Owner");
     await app.open("/");
     await expect(screen.getByRole("link", "Contoso Owner")).toBeVisible();
     await screen.getByRole("button", "Create organization").tap();
@@ -75,14 +70,10 @@ describe("organizations", () => {
     if (!user.billingAccountName) throw new Error("Missing Accounts fixture");
     await signIn(browser, user);
     await app.open("/");
-    await expect(
-      screen.getByText("You are not in an organization yet"),
-    ).toBeVisible();
-
-    const organizationId = await createOrganization(
+    const organizationId = await openOrganization(
       screen,
       browser,
-      "Fabrikam",
+      "Fabrikam Owner",
     );
     const blocked = screen.getByRole("region", "This organization is blocked");
     await expect(blocked).toBeVisible();
@@ -144,7 +135,11 @@ describe("API keys", () => {
   }) => {
     await signIn(browser, await newUser());
     await app.open("/");
-    const organizationId = await createOrganization(screen, browser, "Contoso");
+    const organizationId = await openOrganization(
+      screen,
+      browser,
+      "Contoso Owner",
+    );
     await app.open(`/orgs/${organizationId}/api-keys`);
     await screen.getByRole("button", "Create API key").first().tap();
     await expect(screen.getByLabel("Name")).toBeFocused();
@@ -180,7 +175,11 @@ describe("API keys", () => {
   }) => {
     await signIn(browser, await newUser());
     await app.open("/");
-    const organizationId = await createOrganization(screen, browser, "Contoso");
+    const organizationId = await openOrganization(
+      screen,
+      browser,
+      "Contoso Owner",
+    );
     await app.open(`/orgs/${organizationId}/api-keys`);
 
     await screen.getByRole("button", "Create API key").first().tap();
@@ -219,45 +218,24 @@ async function joinOrganization(
   browser: Browser,
   screen: Screen,
 ) {
-  const [owner, invitee] = await Promise.all([newUser(), newUser()]);
-  await signIn(browser, owner);
+  await signIn(browser, await newUser());
   await app.open("/");
-  const organizationId = await createOrganization(screen, browser, "Northwind");
-  await app.open(`/orgs/${organizationId}/members`);
-  await screen.getByRole("button", "Invite someone").tap();
-  await screen.getByRole("button", "Create link").tap();
-  const secretDialog = screen.getByRole("dialog", "Your invitation link");
-  await expect(secretDialog).toContainText("/invitations/accept#secret=");
-  const link = new URL(
-    await browser.evaluate(
-      () => document.querySelector(".secret-value")?.textContent ?? "",
-    ),
-  );
-
-  await browser.evaluate((items) => {
-    for (const [key, value] of items) localStorage.setItem(key, value);
-    return true;
-  }, invitee.items);
-  await app.open(link.pathname + link.hash);
-  await screen.getByRole("button", "Accept invitation").tap();
-  await expect(browser).toHaveURL(`/orgs/${organizationId}/sandboxes`);
-
-  return organizationId;
+  return openOrganization(screen, browser, "Northwind Member");
 }
 
-describe("invitations", () => {
-  test("adds the user who accepts an invitation link", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    const organizationId = await joinOrganization(app, browser, screen);
-    await app.open("/");
-    await expect(screen.getByRole("link", "Northwind Member")).toBeVisible();
-    await app.open(`/orgs/${organizationId}/members`);
-    await expect(
-      screen.getByRole("list", "Members").getByRole("listitem"),
-    ).toHaveCount(2);
+describe("Accounts membership", () => {
+  test("rejects local team creation and invitation changes even for an owner", async () => {
+    const user = await newUser();
+    for (const method of [
+      "OrganizationService/CreateOrganization",
+      "MemberService/CreateInvitation",
+      "MemberService/AcceptInvitation",
+      "MemberService/RemoveMember",
+    ]) {
+      expect(await productError("ownsand", user.accessToken, method, {})).toBe(
+        "failed_precondition",
+      );
+    }
   });
 });
 
@@ -315,7 +293,11 @@ describe("routing", () => {
   }) => {
     await signIn(browser, await newUser());
     await app.open("/");
-    const organizationId = await createOrganization(screen, browser, "Contoso");
+    const organizationId = await openOrganization(
+      screen,
+      browser,
+      "Contoso Owner",
+    );
 
     const missingId = "0193A000-0000-7000-8000-0000000000FF";
     const notFound =
@@ -380,30 +362,16 @@ describe("roles", () => {
     await expect(screen.getByRole("link", "Enrollment tokens")).toBeHidden();
   });
 
-  test("lets a member leave from the Members page", async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    const organizationId = await joinOrganization(app, browser, screen);
-    await app.open("/");
-    await expect(screen.getByRole("link", "Northwind Member")).toBeVisible();
-    await app.open(`/orgs/${organizationId}/members`);
-
-    await screen.getByRole("button", "Leave organization").tap();
-    await screen
-      .getByRole("alertdialog", "Leave this organization?")
-      .getByRole("button", "Leave organization")
-      .tap();
-
-    await expect(browser).toHaveURL("/");
-    await expect(
-      screen.getByRole("heading", "Organizations", { level: 1 }),
-    ).toBeVisible();
-    await app.open("/");
-    await expect(
-      screen.getByText("You are not in an organization yet"),
-    ).toBeVisible();
+  test("does not disclose another user's team", async () => {
+    const [owner, outsider] = await Promise.all([newUser(), newUser()]);
+    expect(
+      await productError(
+        "ownsand",
+        outsider.accessToken,
+        "OrganizationService/GetOrganization",
+        { organizationId: owner.organizationId },
+      ),
+    ).toBe("not_found");
   });
   test("hides Billing on Settings for a member", async ({
     app,
@@ -440,7 +408,11 @@ describe("agent version policy", () => {
   }) => {
     await signIn(browser, await newUser());
     await app.open("/");
-    const organizationId = await createOrganization(screen, browser, "Contoso");
+    const organizationId = await openOrganization(
+      screen,
+      browser,
+      "Contoso Owner",
+    );
     await app.open(`/orgs/${organizationId}/settings`);
 
     await screen.getByRole("radio", "Pin a version").tap();
@@ -487,7 +459,11 @@ describe("agent version policy", () => {
   }) => {
     await signIn(browser, await newUser());
     await app.open("/");
-    const organizationId = await createOrganization(screen, browser, "Contoso");
+    const organizationId = await openOrganization(
+      screen,
+      browser,
+      "Contoso Owner",
+    );
     await app.open(`/orgs/${organizationId}/settings`);
 
     const version = screen.getByRole("textbox", "Pinned version");
@@ -521,7 +497,11 @@ describe("agent version policy", () => {
   }) => {
     await signIn(browser, await newUser());
     await app.open("/");
-    const organizationId = await createOrganization(screen, browser, "Contoso");
+    const organizationId = await openOrganization(
+      screen,
+      browser,
+      "Contoso Owner",
+    );
     await app.open(`/orgs/${organizationId}/settings`);
 
     const version = screen.getByRole("textbox", "Pinned version");
@@ -563,7 +543,11 @@ describe("agent version policy", () => {
   }) => {
     await signIn(browser, await newUser());
     await app.open("/");
-    const organizationId = await createOrganization(screen, browser, "Contoso");
+    const organizationId = await openOrganization(
+      screen,
+      browser,
+      "Contoso Owner",
+    );
     await app.open(`/orgs/${organizationId}/settings`);
 
     const pin = screen.getByRole("radio", "Pin a version");

@@ -29,7 +29,8 @@ type Directory interface {
 
 func directoryProcedure(procedure string) bool {
 	switch procedure {
-	case rpc.OrganizationServiceCreateOrganizationProcedure, rpc.OrganizationServiceDeleteOrganizationProcedure, rpc.OrganizationServiceTransferOwnershipProcedure:
+	case rpc.OwnSandLinkServiceSetOwnSandLinkProcedure, rpc.OwnSandLinkServiceRemoveOwnSandLinkProcedure,
+		rpc.OrganizationServiceCreateOrganizationProcedure, rpc.OrganizationServiceDeleteOrganizationProcedure, rpc.OrganizationServiceTransferOwnershipProcedure:
 		return true
 	}
 	return strings.HasPrefix(procedure, "/"+rpc.MemberServiceName+"/")
@@ -118,7 +119,7 @@ func (s *Service) liveGrant(ctx context.Context, p auth.Principal, org string) (
 // before opening the write transaction, so the Accounts call holds no local
 // locks. Use RecheckMembershipLocked separately to guard the local rows.
 func (s *Service) RecheckDirectoryMembership(ctx context.Context, c Caller, action authz.Action) error {
-	if s.Directory == nil {
+	if s.Fixture != nil {
 		return nil
 	}
 	grant, err := s.liveGrant(ctx, c.Principal, c.OrganizationID)

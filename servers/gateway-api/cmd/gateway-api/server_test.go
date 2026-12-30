@@ -33,7 +33,11 @@ import (
 )
 
 func testEnvironment() map[string]string {
-	return map[string]string{"ADDR": ":8080", "MASTER_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)), "DATABASE_URL": "postgres://test", "LOGTO_ISSUER": "https://example.org/oidc"}
+	return map[string]string{
+		"ACCOUNTS_API_URL":        "https://accounts.api.delino.io",
+		"LOGTO_M2M_CLIENT_ID":     "gateway",
+		"LOGTO_M2M_CLIENT_SECRET": "test",
+		"ADDR":                    ":8080", "MASTER_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)), "DATABASE_URL": "postgres://test", "LOGTO_ISSUER": "https://example.org/oidc"}
 }
 
 func TestAPIListenerAddressFamily(t *testing.T) {
@@ -146,7 +150,8 @@ func TestPublicOriginConfiguration(t *testing.T) {
 }
 
 func TestProviderApproval(t *testing.T) {
-	env := map[string]string{"MASTER_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)), "DATABASE_URL": "postgres://test", "LOGTO_ISSUER": "https://example.org/oidc"}
+	env := testEnvironment()
+	delete(env, "ADDR")
 	c, err := load(func(key string) string { return env[key] }, true)
 	if err != nil {
 		t.Fatal(err)
@@ -228,7 +233,7 @@ func testAuth(t *testing.T) (*logtojwt.Validator, func(string, string) string) {
 
 func TestManagementAuthentication(t *testing.T) {
 	validator, token := testAuth(t)
-	api := server{validator: validator}
+	api := server{directory: grants(), validator: validator}
 	for _, tc := range []struct {
 		raw  string
 		want connect.Code
@@ -238,7 +243,7 @@ func TestManagementAuthentication(t *testing.T) {
 		{token("alice", "other"), connect.CodePermissionDenied},
 		{token("alice", "other gateway:manage"), 0},
 	} {
-		h := http.Header{"Authorization": {"Bearer " + tc.raw}}
+		h := http.Header{"Authorization": {"Bearer " + tc.raw}, "Delino-Organization-Id": {testOrg}}
 		_, err := api.authenticate(t.Context(), h)
 		if err == nil && tc.want != 0 || err != nil && connect.CodeOf(err) != tc.want {
 			t.Fatalf("authentication returned %v", err)
@@ -257,7 +262,7 @@ func TestAuthenticationFailureDetails(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	// The failures happen before any database use, so empty controls suffice.
-	api := server{validator: validator, control: &controlPlane{}}
+	api := server{directory: grants(), validator: validator, control: &controlPlane{}}
 	srv := httptest.NewServer(api.handler())
 	t.Cleanup(srv.Close)
 	management := gatewayv1connect.NewManagementServiceClient(srv.Client(), srv.URL, connect.WithProtoJSON())
@@ -333,9 +338,9 @@ func TestAuthenticationAcceptedLogsRequestID(t *testing.T) {
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	api := server{validator: validator}
+	api := server{directory: grants(), validator: validator}
 	raw := token("alice", "gateway:manage")
-	if _, err := api.authenticate(t.Context(), http.Header{"Authorization": {"Bearer " + raw}}); err != nil {
+	if _, err := api.authenticate(t.Context(), http.Header{"Authorization": {"Bearer " + raw}, "Delino-Organization-Id": {testOrg}}); err != nil {
 		t.Fatal(err)
 	}
 	logged := false
@@ -367,7 +372,8 @@ func TestHostedInference(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(engine.Close)
-		api := server{engine: engine, validator: validator}
+		api := server{engine: engine, validator: validator, directory: grants(), allowUsage: testUsage{}.Allow}
+		engine.SetHostedInference(api.infer, api.canStartInference, nil)
 		srv := httptest.NewServer(api.handler())
 		t.Cleanup(srv.Close)
 		replicas = append(replicas, srv)
@@ -377,6 +383,11 @@ func TestHostedInference(t *testing.T) {
 		client := gatewayv1connect.NewManagementServiceClient(srv.Client(), srv.URL, connect.WithProtoJSON())
 		req := connect.NewRequest(&v1.ExecuteRequest{Action: action, Workspace: workspace, InputJson: input})
 		req.Header().Set("Authorization", "Bearer "+auth)
+		org := testOrg
+		if auth == bob {
+			org = otherOrg
+		}
+		req.Header().Set("Delino-Organization-Id", org)
 		res, err := client.Execute(ctx, req)
 		if err != nil {
 			return "", err
@@ -385,6 +396,9 @@ func TestHostedInference(t *testing.T) {
 			t.Errorf("%s Content-Security-Policy = %q, want sandbox", action, got)
 		}
 		return res.Msg.ResultJson, nil
+	}
+	if _, err := call(0, alice, "", "team.create", `{"Organization":"`+testOrg+`","Name":"Studio"}`); err != nil {
+		t.Fatal(err)
 	}
 	results := make(chan string, 2)
 	for i := range replicas {
@@ -399,7 +413,7 @@ func TestHostedInference(t *testing.T) {
 	var directory identity.Directory
 	first, second := <-results, <-results
 	if first != second || json.Unmarshal([]byte(first), &directory) != nil || len(directory.Workspaces) != 1 {
-		t.Fatal("concurrent first use did not return one workspace")
+		t.Fatal("replicas did not return the same team workspace")
 	}
 	ws := directory.Workspaces[0].ID
 	failure := func(err error) *v1.Failure {
@@ -414,10 +428,11 @@ func TestHostedInference(t *testing.T) {
 		}
 		return value.(*v1.Failure)
 	}
-	if _, err := call(0, bob, "", "action.describe", "{}"); failure(err).Code != "permission_denied" || failure(err).Hint != "Call identity.list once to create it." {
-		t.Fatal("first use is not explained", err)
+	var empty identity.Directory
+	if first, err := call(0, bob, "", "identity.list", "{}"); err != nil || json.Unmarshal([]byte(first), &empty) != nil || len(empty.Workspaces) != 0 {
+		t.Fatal("listing provisioned a workspace", err)
 	}
-	if _, err := call(0, bob, "", "identity.list", "{}"); err != nil {
+	if _, err := call(0, bob, "", "team.create", `{"Organization":"`+otherOrg+`","Name":"Other"}`); err != nil {
 		t.Fatal(err)
 	}
 	for action, available := range map[string]bool{"alias.set": true, "backup.restore": false} {
@@ -516,4 +531,14 @@ Aliases:
 	}
 	manage("key.revoke", `{"KeyID":"`+issued.KeyID+`"}`)
 	send(http.MethodPost, "/v1/chat/completions", chat, http.StatusUnauthorized, "application/json")
+}
+
+func TestRequiredAccountsSettings(t *testing.T) {
+	for _, key := range []string{"ACCOUNTS_API_URL", "LOGTO_M2M_CLIENT_ID", "LOGTO_M2M_CLIENT_SECRET"} {
+		values := testEnvironment()
+		delete(values, key)
+		if _, err := load(func(key string) string { return values[key] }, false); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("missing %s: %v", key, err)
+		}
+	}
 }

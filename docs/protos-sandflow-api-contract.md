@@ -18,7 +18,7 @@ The package is `delino.sandflow.v1`. The application imports `@delino/sandflow-p
 
 ## Storage
 
-In shared-directory mode send one `Delino-Organization-Id` header with the selected organization UUID v7 on every request. Workflow saves and runner profile queries must specify the same organization in the message. The standalone mode rejects that header. A client cannot switch modes.
+Send one `Delino-Organization-Id` header with the selected organization UUID v7 on every request. Workflow saves and runner profile queries must specify the same organization in the message. Discover available organizations through Accounts.
 
 The client cannot select a storage namespace. The service scopes persisted identifiers to the authenticated subject.
 

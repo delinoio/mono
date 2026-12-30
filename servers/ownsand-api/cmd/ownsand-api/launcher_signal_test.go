@@ -785,6 +785,7 @@ func launcherEnv(parent []string, databaseURL string) []string {
 	return append(env,
 		"ADDR=127.0.0.1:0",
 		config.EnvDatabaseURL+"="+databaseURL,
+		"LOGTO_TOKEN_ENDPOINT=https://issuer.example/oidc/token", "ACCOUNTS_API_ORIGIN=https://accounts.example", "ACCOUNTS_M2M_CLIENT_ID=ownsand", "ACCOUNTS_M2M_CLIENT_SECRET=fixture", "SANDRUN_CLIENT_ID=sandrun",
 		"LOGTO_ISSUER=http://127.0.0.1:9/oidc",
 		"STUN_ADDR=127.0.0.1:0",
 		// An empty value turns the metrics listener off, so a METRICS_ADDR

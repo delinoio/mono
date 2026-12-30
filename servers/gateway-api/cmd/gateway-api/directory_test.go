@@ -21,6 +21,19 @@ import (
 	"github.com/delinoio/mono/servers/internal/usage"
 )
 
+const (
+	testOrg     = "01977670-155b-7000-a000-000000000011"
+	otherOrg    = "01977670-155b-7000-a000-000000000012"
+	aliceMember = "01977670-155b-7000-a000-000000000013"
+)
+
+func grants() testDirectory {
+	return testDirectory{
+		"alice": {OrganizationID: testOrg, MembershipID: aliceMember, Role: accounts.ProductRole_PRODUCT_ROLE_ADMIN},
+		"bob":   {OrganizationID: otherOrg, MembershipID: "01977670-155b-7000-a000-000000000014", Role: accounts.ProductRole_PRODUCT_ROLE_ADMIN},
+	}
+}
+
 type testDirectory map[string]productaccess.Grant
 
 func (directory testDirectory) Check(_ context.Context, user, org string) (productaccess.Grant, error) {

@@ -61,7 +61,7 @@ func billingEnvWith(t *testing.T, extra ...testenv.Option) (*testenv.Env, *accou
 		o.BillingStatusTiming = &billing.StatusTiming{Poll: time.Hour, Tick: time.Hour, UnlinkBackoffMin: time.Second, UnlinkBackoffMax: 5 * time.Minute}
 		o.ManualBillingEnforcement = true
 		// No usage report in the background: its statuses would refresh the
-		// sync time that the fail-open test lets age.
+		// sync time that the stale status test lets age.
 		o.BillingTiming = &billing.Timing{Flush: time.Hour, Tick: time.Hour, Report: time.Hour, BackoffMin: time.Second, BackoffMax: time.Minute}
 	}}, extra...)
 	return testenv.NewWithClock(t, clock, opts...), fake
@@ -676,10 +676,8 @@ func TestBillingConditionalUnlink(t *testing.T) {
 	}
 }
 
-// TestBillingFailOpen checks that a linked organization whose cached status
-// is more than 1 hour old is allowed by the RPC gates, with a warning, and
-// that the fail open never resumes a billing-paused sandbox.
-func TestBillingFailOpen(t *testing.T) {
+// TestBillingStaleStatus checks enforcement during an Accounts outage.
+func TestBillingStaleStatus(t *testing.T) {
 	t.Parallel()
 	env, fake := billingEnv(t)
 	ctx := billingContext(t)
@@ -701,8 +699,7 @@ func TestBillingFailOpen(t *testing.T) {
 		t.Fatalf("suspended: %v", err)
 	}
 
-	// Delino Accounts becomes unreachable; at 1 hour the cache is still
-	// enforced, after it the gates fail open.
+	// Delino Accounts becomes unreachable; check both sides of the expiry boundary.
 	fake.Fail(accountstest.MethodListBillingStatusChanges, connect.NewError(connect.CodeUnavailable, errors.New("down")))
 	env.Clock.Advance(time.Hour)
 	if err := billingStage(t.Context(), billingFixtureTimeout, "poll while Delino Accounts is down", env.App.Billing.Poll); err == nil {
@@ -714,28 +711,28 @@ func TestBillingFailOpen(t *testing.T) {
 		t.Fatalf("status at 1 hour = %v", b)
 	}
 	env.Clock.Advance(time.Second)
-	if b := billingStatus(t, c, org.ID); b.GetPhase() != billing.PhaseAllowed || !b.GetLinked() || b.GetBlockedSince() != nil {
-		t.Fatalf("fail-open status = %v", b)
+	if b := billingStatus(t, c, org.ID); b.GetPhase() != billing.PhaseSuspended || !b.GetLinked() || b.GetBlockedSince() == nil {
+		t.Fatalf("stale status = %v", b)
 	}
 	for range 2 {
-		if _, err := c.Device.CreateEnrollmentToken(ctx, connect.NewRequest(tokenReq)); err != nil {
-			t.Fatalf("CreateEnrollmentToken while failing open: %v", err)
+		if _, err := c.Device.CreateEnrollmentToken(ctx, connect.NewRequest(tokenReq)); billingReasonOf(t, "CreateEnrollmentToken", err) != ownsandv1.BillingReason_BILLING_REASON_SUSPENDED {
+			t.Fatalf("CreateEnrollmentToken during outage: %v", err)
 		}
 	}
 	if n := strings.Count(env.Logs.String(), `"msg":"billing_status_stale"`); n != 1 {
 		t.Fatalf("billing_status_stale logged %d times, want 1 (rate-limited)", n)
 	}
-	// The fail open never resumes the billing-paused sandbox.
+	// A stale status never resumes the billing-paused sandbox.
 	enforceBilling(t, env)
 	if !pausedByBilling(t, env, sandboxID) {
-		t.Fatal("the fail open cleared the billing mark")
+		t.Fatal("staleness cleared the billing mark")
 	}
 	var state int16
 	if err := env.DB.Pool.QueryRow(ctx, "SELECT agent_state FROM sandboxes WHERE sandbox_id = $1", sandboxID).Scan(&state); err != nil || ownsandv1.SandboxState(state) != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 		t.Fatalf("sandbox state = %v, %v", ownsandv1.SandboxState(state), err)
 	}
 
-	// A successful poll confirms the status again and restores the gates.
+	// A successful poll confirms the current suspension.
 	fake.Fail(accountstest.MethodListBillingStatusChanges, nil)
 	pollBilling(t, env)
 	if _, err := c.Device.CreateEnrollmentToken(ctx, connect.NewRequest(tokenReq)); billingReasonOf(t, "CreateEnrollmentToken", err) != ownsandv1.BillingReason_BILLING_REASON_SUSPENDED {

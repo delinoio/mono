@@ -16,11 +16,13 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/oss-servers/gateway"
 	"github.com/delinoio/mono/oss-servers/gateway/catalog"
@@ -63,7 +65,11 @@ type limits struct {
 }
 
 type config struct {
-	billing                *usage.Client
+	billing interface {
+		Allow(context.Context, string) error
+		Record(context.Context, usage.Writer, string, int64, int64) error
+		Run(context.Context, *pgxpool.Pool) error
+	}
 	directory              accessDirectory
 	addr, database, issuer string
 	key                    []byte
@@ -142,16 +148,21 @@ func load(get func(string) string, dev bool) (config, error) {
 	}
 	tenant, ok := strings.CutSuffix(c.issuer, "/oidc")
 	if !ok || !validOrigin(tenant) {
-		return config{}, errors.New("invalid issuer")
+		return config{}, errors.New("invalid LOGTO_ISSUER")
 	}
-	if origin := get("ACCOUNTS_API_URL"); origin != "" {
-		client, secret := get("LOGTO_M2M_CLIENT_ID"), get("LOGTO_M2M_CLIENT_SECRET")
-		if !validOrigin(origin) || client == "" || secret == "" {
-			return config{}, errors.New("invalid Accounts directory settings")
-		}
-		c.billing = usage.New(origin, c.issuer+"/token", client, secret, accounts.ServiceId_SERVICE_ID_GATEWAY, accounts.Meter_METER_GATEWAY_INFERENCE)
-		c.directory = productaccess.New(origin, c.issuer+"/token", client, secret, accounts.Product_PRODUCT_GATEWAY)
+	origin := get("ACCOUNTS_API_URL")
+	if !validOrigin(origin) {
+		return config{}, errors.New("invalid ACCOUNTS_API_URL")
 	}
+	client, secret := get("LOGTO_M2M_CLIENT_ID"), get("LOGTO_M2M_CLIENT_SECRET")
+	if client == "" || strings.ContainsFunc(client, unicode.IsSpace) || strings.ContainsFunc(client, unicode.IsControl) {
+		return config{}, errors.New("invalid LOGTO_M2M_CLIENT_ID")
+	}
+	if strings.TrimSpace(secret) == "" || strings.ContainsFunc(secret, unicode.IsControl) {
+		return config{}, errors.New("invalid LOGTO_M2M_CLIENT_SECRET")
+	}
+	c.billing = usage.New(origin, c.issuer+"/token", client, secret, accounts.ServiceId_SERVICE_ID_GATEWAY, accounts.Meter_METER_GATEWAY_INFERENCE)
+	c.directory = productaccess.New(origin, c.issuer+"/token", client, secret, accounts.Product_PRODUCT_GATEWAY)
 	origins := get("PROVIDER_ORIGINS")
 	if origins == "" {
 		origins = strings.Join(catalog.Origins(), ",")
@@ -274,18 +285,12 @@ func run(ctx context.Context, c config) error {
 		return errors.New("listen")
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
-	if c.billing != nil {
-		api.allowUsage = c.billing.Allow
-		engine.SetHostedInference(api.infer, api.canStartInference, c.recordInference)
-		done := make(chan struct{})
-		go func() { defer close(done); _ = c.billing.Run(workerCtx, control.pool) }()
-		defer func() { cancel(); <-done }()
-	}
-	if api.directory != nil {
-		done := make(chan struct{})
-		go func() { defer close(done); api.activations(workerCtx) }()
-		defer func() { cancel(); <-done }()
-	}
+	api.allowUsage = c.billing.Allow
+	engine.SetHostedInference(api.infer, api.canStartInference, c.recordInference)
+	var workers sync.WaitGroup
+	workers.Go(func() { _ = c.billing.Run(workerCtx, control.pool) })
+	workers.Go(func() { api.activations(workerCtx) })
+	defer func() { cancel(); workers.Wait() }()
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); engine.RunWorkers(workerCtx) }()
 	defer func() { cancel(); <-stopped }()

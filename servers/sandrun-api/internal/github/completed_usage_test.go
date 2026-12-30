@@ -3,12 +3,9 @@
 package github_test
 
 import (
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"testing"
 	"time"
-
-	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
-	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
-	"github.com/delinoio/mono/servers/internal/usage"
 )
 
 func TestCompletedJobUsageAfterExpiry(t *testing.T) {
@@ -23,9 +20,6 @@ func TestCompletedJobUsageAfterExpiry(t *testing.T) {
 		t.Fatalf("expected an expired request, got %v", expired)
 	}
 
-	// Enable local usage recording after provisioning to keep Accounts RPCs
-	// out of this webhook test. GitHub never delivered in_progress.
-	w.env.App.Service.Billing = usage.New("", "", "", "", accounts.ServiceId_SERVICE_ID_SANDRUN, accounts.Meter_METER_SANDRUN_CI_JOB)
 	checkUsage := func(want int64) {
 		t.Helper()
 		var jobs, amount int64

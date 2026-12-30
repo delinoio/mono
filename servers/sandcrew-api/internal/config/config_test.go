@@ -15,6 +15,8 @@ import (
 
 func valid() map[string]string {
 	return map[string]string{
+		"ACCOUNTS_API_URL": "https://accounts.api.delino.io",
+
 		"DATABASE_URL":          "postgres://user:pass@localhost/test",
 		"LOGTO_ISSUER":          "https://tenant.test/oidc",
 		"LOGTO_TOKEN_ENDPOINT":  "https://tenant.test/oidc/token",

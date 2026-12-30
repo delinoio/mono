@@ -28,7 +28,7 @@ func TestReconcileKeepsCleanupOfAttemptedCreation(t *testing.T) {
 	e.stop()
 	// Only the membership check says that carol left. SandRun still serves the
 	// user, as it does after an Accounts membership change that it has not seen.
-	e.fake.Before("GetOrganization", func(_ context.Context, c sandrunfake.Call) error {
+	e.fake.Before("GetMembershipState", func(_ context.Context, c sandrunfake.Call) error {
 		if c.User == carol {
 			return connect.NewError(connect.CodeNotFound, errors.New("not a member"))
 		}

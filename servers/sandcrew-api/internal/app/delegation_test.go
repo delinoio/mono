@@ -50,7 +50,7 @@ func TestDelegatedAuthentication(t *testing.T) {
 	if _, err := workflow.GetSession(ctx, actingFor(dave, msg)); connect.CodeOf(err) != connect.CodeNotFound {
 		t.Fatal(err)
 	}
-	if calls := e.fake.Calls(); len(calls) != 1 || calls[0].User != dave || calls[0].RPC != "GetOrganization" {
+	if calls := e.fake.Calls(); len(calls) != 1 || calls[0].User != dave || calls[0].RPC != "CheckProductAccess" {
 		t.Fatal(calls)
 	}
 }

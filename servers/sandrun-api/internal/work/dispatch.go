@@ -255,7 +255,7 @@ requests:
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if e.svc.Directory != nil && req.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
+		if e.svc.Fixture == nil && req.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
 			if err := e.svc.CheckSessionDispatch(ctx, orgID, req.OwnerUserID, req.ID); err != nil {
 				e.svc.Logger.WarnContext(ctx, "sandrun_dispatch_blocked", "request_id", req.ID)
 				continue

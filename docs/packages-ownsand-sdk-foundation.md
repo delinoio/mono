@@ -1,5 +1,7 @@
 # packages-ownsand-sdk foundation contract
 
+Hosted clients follow the [Accounts upgrade path](project-console.md#upgrading-clients). Organization mutations and membership management belong to Accounts. The corresponding v1 calls return `failed_precondition`. Descriptions of those retired operations below document historical clients and stored data only.
+
 ## Scope
 
 This contract owns the two OwnSand SDKs of [`ownsand`](project-ownsand.md):

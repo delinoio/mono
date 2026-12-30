@@ -68,7 +68,7 @@ const (
 // billing reason.
 func (s *Service) checkBilling(ctx context.Context, q db.Querier, orgID string, r billingRestriction) error {
 	if s.Billing == nil {
-		return nil
+		return errUnavailable("billing status unavailable")
 	}
 	st, phase, err := s.Billing.Enforced(ctx, q, orgID)
 	if errors.Is(err, billing.ErrOrganizationNotFound) {

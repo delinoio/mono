@@ -25,7 +25,7 @@ func (s *Service) keyScope(ctx context.Context, scope string) (authz.Action, str
 	case "", "organization":
 		return authz.ActionManageAPIKeys, "", nil
 	case "personal":
-		if s.Directory != nil && sharedGrant(ctx).MembershipID != "" {
+		if sharedGrant(ctx).MembershipID != "" {
 			return authz.ActionReadOrganization, sharedGrant(ctx).MembershipID, nil
 		}
 	}

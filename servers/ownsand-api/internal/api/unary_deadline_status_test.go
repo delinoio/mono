@@ -10,7 +10,6 @@ import (
 	"connectrpc.com/connect"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
@@ -22,7 +21,7 @@ import (
 func TestListOrganizationsContextStatus(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
-	handler := api.OrganizationHandler{Service: env.App.Service}
+	handler := env.App.Service.Fixture.Organizations
 	principal := auth.WithPrincipal(context.Background(), auth.Principal{Kind: ownsandv1.PrincipalKind_PRINCIPAL_KIND_USER, ID: "alice"})
 
 	expired, cancelExpired := context.WithDeadline(principal, time.Now().Add(-time.Second))

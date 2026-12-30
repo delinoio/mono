@@ -52,8 +52,8 @@ func (s *Service) archiveNext(ctx context.Context) error {
 	err := s.DB.Pool.QueryRow(ctx, `UPDATE runs SET archive_after=now()+interval '1 minute'
  WHERE run_id=(SELECT run_id FROM runs JOIN workflows USING(workflow_id)
  WHERE due_at IS NULL AND lease_id IS NULL AND archive_after<=now()
- AND (membership_id IS NOT NULL)=$1 ORDER BY archive_after,run_id LIMIT 1 FOR UPDATE OF runs SKIP LOCKED)
- RETURNING run_id::text,summary,state,archive_after`, s.Access != nil).Scan(&id, &summary, &state, &retry)
+ AND membership_id IS NOT NULL ORDER BY archive_after,run_id LIMIT 1 FOR UPDATE OF runs SKIP LOCKED)
+ RETURNING run_id::text,summary,state,archive_after`).Scan(&id, &summary, &state, &retry)
 	if err != nil {
 		return err
 	}
@@ -83,16 +83,12 @@ func (s *Service) archiveNext(ctx context.Context) error {
 		slog.WarnContext(ctx, "sandflow_archive_verification_failed", "run_id", id)
 		return errors.New("archive verification failed")
 	}
-	var org *string
-	if s.Access != nil {
-		if !validID(run.OrganizationId) {
-			return errors.New("invalid archive organization")
-		}
-		org = &run.OrganizationId
+	if !validID(run.OrganizationId) {
+		return errors.New("invalid archive organization")
 	}
 	// Terminal runs are immutable. Fence late uploads against a newer claim.
 	result, err := s.DB.Pool.Exec(ctx, `UPDATE runs SET state=NULL, archive_sha256=$3, archive_size=$4, archive_after=NULL, archive_organization_id=$6
- WHERE run_id=$1 AND archive_after=$2 AND due_at IS NULL AND lease_id IS NULL AND summary=$5`, id, retry, sum[:], len(state), summary, org)
+ WHERE run_id=$1 AND archive_after=$2 AND due_at IS NULL AND lease_id IS NULL AND summary=$5`, id, retry, sum[:], len(state), summary, run.OrganizationId)
 	if err == nil && result.RowsAffected() == 1 {
 		slog.InfoContext(ctx, "sandflow_run_archived", "run_id", id, "bytes", len(state))
 	}

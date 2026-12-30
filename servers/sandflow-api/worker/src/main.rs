@@ -46,7 +46,7 @@ fn setting(value: Option<String>, fallback: &str) -> String {
 }
 
 async fn advance(pool: &PgPool, clients: &rpc::Clients, turn_deadline: Instant) -> Result<bool> {
-    let Some(mut claim) = store::claim(pool, clients.directory.is_some()).await? else {
+    let Some(mut claim) = store::claim(pool).await? else {
         return Ok(false);
     };
     clients

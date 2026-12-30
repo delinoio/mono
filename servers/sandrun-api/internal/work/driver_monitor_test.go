@@ -68,10 +68,10 @@ func runFollower(t *testing.T, follow func(ctx context.Context, e *Engine)) int6
 	pool := newClosedPoolTraced(t, recorder)
 
 	var e *Engine
-	_, err := app.New(app.Options{
+	_, err := app.NewFixture(app.Options{
 		DB: &db.DB{Pool: pool}, Logger: slog.New(slog.DiscardHandler), Secrets: &secrets.Keyring{},
 		Extensions: []app.Extension{func(r *app.Registry) error {
-			links := link.Register(r, nil, nil, link.RemovalOptions{})
+			links := link.Register(r, nil, nil, link.RemovalOptions{}, link.WithManualLinks)
 			e = New(r.Service, links, nil, nil, Timing{SandboxPoll: time.Hour})
 			return nil
 		}},

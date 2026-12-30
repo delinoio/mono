@@ -24,18 +24,21 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/ratelimit"
+	"github.com/delinoio/mono/servers/internal/usage"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/link"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/secrets"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
@@ -142,6 +145,7 @@ func WithLayerOptions(opts layers.Options, out *layers.Layers) Option {
 		opts.WorkTiming = &t
 	}
 	return func(o *app.Options) {
+		opts.LinkFixture = link.WithManualLinks
 		o.Extensions = append(o.Extensions, layers.Extensions(opts, out)...)
 	}
 }
@@ -267,6 +271,7 @@ func start(t testing.TB, database *db.DB, clock *Clock, key secrets.Key, opts []
 	}
 	limits := GenerousLimits(clock.Now)
 	o := app.Options{
+		Billing: jobBilling{usage.New("", "", "", "", accounts.ServiceId_SERVICE_ID_SANDRUN, accounts.Meter_METER_SANDRUN_CI_JOB)},
 		DB:      database,
 		Logger:  logger,
 		Now:     clock.Now,
@@ -279,7 +284,7 @@ func start(t testing.TB, database *db.DB, clock *Clock, key secrets.Key, opts []
 	for _, opt := range opts {
 		opt(&o)
 	}
-	a, err := app.New(o)
+	a, err := app.NewFixture(o)
 	if err != nil {
 		t.Fatalf("wire app: %v", err)
 	}
@@ -508,3 +513,9 @@ func Code(err error) connect.Code {
 	}
 	return connect.CodeOf(err)
 }
+
+// jobBilling approves fixture dispatch and keeps real usage in the test outbox.
+type jobBilling struct{ *usage.Client }
+
+func (jobBilling) Allow(context.Context, string) error            { return nil }
+func (jobBilling) Run(ctx context.Context, _ *pgxpool.Pool) error { <-ctx.Done(); return nil }

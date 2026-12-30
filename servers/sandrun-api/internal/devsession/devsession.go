@@ -241,7 +241,7 @@ func (h *Handler) profileSnapshots(ctx context.Context, q db.Querier, reqs []*wo
 type sessionScope struct{ client, origin, member, user string }
 
 func (h *Handler) scope(caller api.Caller) sessionScope {
-	if h.svc.Directory == nil {
+	if h.svc.Fixture != nil {
 		return sessionScope{}
 	}
 	return sessionScope{client: caller.Principal.ClientID, origin: caller.Principal.OriginClientID, member: caller.MembershipID, user: caller.UserID}
@@ -412,7 +412,7 @@ func (h *Handler) CreateDevSession(ctx context.Context, req *connect.Request[san
 			return err
 		}
 		created = true
-		if s.Directory != nil {
+		if s.Fixture == nil {
 			if _, err := tx.Exec(ctx, `UPDATE requests SET session_client=$2,session_origin=$3,session_membership_id=$4 WHERE request_id=$1`, r.ID, c.Principal.ClientID, c.Principal.OriginClientID, c.MembershipID); err != nil {
 				return err
 			}
@@ -641,10 +641,10 @@ func (h *Handler) DeleteDevSession(ctx context.Context, req *connect.Request[san
 				return err
 			}
 			sessionID = sess.req.ID
-			// In shared mode the Accounts grant can limit the caller to a
+			// The Accounts grant can limit the caller to a
 			// member even when the locked projection stores an admin role.
 			if !authz.CanDeleteDevSession(role, c.UserID, sess.req.OwnerUserID) ||
-				(s.Directory != nil && !authz.CanDeleteDevSession(c.Role, c.UserID, sess.req.OwnerUserID)) {
+				!authz.CanDeleteDevSession(c.Role, c.UserID, sess.req.OwnerUserID) {
 				return api.ErrPermission("a member can delete only their own dev sessions")
 			}
 			cur, runnerLocked, err := h.lockSessionForEnd(ctx, tx, c.OrganizationID, sessionID)

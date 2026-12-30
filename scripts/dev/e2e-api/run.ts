@@ -12,7 +12,7 @@ const root = resolve(import.meta.dirname, "../../..");
 const fixtures = {
   accounts: null,
   ownsand: "accounts",
-  sandrun: null,
+  sandrun: "accounts",
   sandcrew: "sandrun",
 };
 type Fixture = { env: Record<string, string>; users?: string };
@@ -38,6 +38,10 @@ async function settings(
       };
     case "sandrun":
       return {
+        LOGTO_M2M_CLIENT_ID: "sandrun",
+        LOGTO_M2M_CLIENT_SECRET: "fixture",
+        SANDCREW_CLIENT_ID: "sandcrew",
+        LOGTO_TOKEN_ENDPOINT: `${issuer}/oidc/token`,
         SANDRUN_SECRET_KEYS: `fixture:${key}`,
         ALLOW_DIRECT_CLIENT_ADDRESS: "true",
         OWNSAND_API_ORIGIN: issuer,

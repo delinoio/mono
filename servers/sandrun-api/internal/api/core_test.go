@@ -482,6 +482,7 @@ func TestListInvitationsUsesOneCutoff(t *testing.T) {
 		},
 	}}
 
+	api.InstallProjectionFixture(handler.Service)
 	resp, err := handler.ListInvitations(ctx, connect.NewRequest(&sandrunv1.ListInvitationsRequest{OrganizationId: org.ID}))
 	if err != nil {
 		t.Fatal(err)

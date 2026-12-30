@@ -84,16 +84,16 @@ The project has one hosted server deployable (the control plane on Fly.io in Ash
 - The public API is SandRun's own Connect RPC API in the protobuf package `delino.sandrun.v1`. The [protos contract](protos-sandrun-api-contract.md) owns every service, message and enum.
 - List RPCs follow the [protos contract's enum filter rules](protos-sandrun-api-contract.md#general-rules).
 - Public RPCs are unary or server-streaming, like the [OwnSand transport rule](project-ownsand.md#protocol-and-api), so that browser clients can call them.
-- Dev session commands and file transfers go through `sandrun-api`: the caller calls SandRun RPCs, and `sandrun-api` calls the OwnSand data path with the organization's OwnSand API key. Callers of SandRun never get an OwnSand credential and never connect to OwnSand.
+- Dev session commands and file transfers go through `sandrun-api`: the caller calls SandRun RPCs, and `sandrun-api` calls the OwnSand data path with its scoped machine token. Callers of SandRun never get an OwnSand credential and never connect to OwnSand.
 - The `delino sandrun mcp` MCP server is a local stdio process of the [CLI](cmds-sandrun-cli-foundation.md#mcp-server). It is a client of the public RPCs and adds no server endpoint. SandRun has no remote (HTTP) MCP endpoint in this version.
 - Inbound webhooks from GitHub use a plain HTTP `POST` endpoint because GitHub does not call Connect RPC. The webhook endpoint verifies the sender's signature before it reads the payload. The [control plane contract](servers-sandrun-api-foundation.md#webhooks) owns them.
 
 ### Identity and access
 
-- In [shared mode](servers-sandrun-api-foundation.md#shared-directory), Accounts supplies membership and SandRun connects to OwnSand in the same organization with a machine token. The local directory and organization API key requirements below apply to standalone installations.
+- With the [Accounts directory](servers-sandrun-api-foundation.md#shared-directory), Accounts supplies membership and SandRun connects to OwnSand in the same organization with a machine token.
 
 - People authenticate with Logto access tokens according to the [authentication contract](repository-auth-contract.md). The Logto user ID (`sub`) is the user ID in every SandRun table.
-- SandRun stores its own organizations, memberships and invitations. It shares OwnSand's `owner`, `admin` and `member` roles. SandRun also revokes a user's pending invitations in the organization when the user leaves, is removed or loses member-management permission. The [control plane contract](servers-sandrun-api-foundation.md#authorization) owns the authorization matrix.
+- SandRun projects Accounts membership for locking and cleanup. Its [authorization matrix](servers-sandrun-api-foundation.md#authorization) maps current grants to product permissions.
 - The CLI, the `delino sandrun mcp` MCP server and the SDKs use Logto access tokens or personal API keys.
 - **Personal API keys.** A personal API key belongs to one user in one SandRun organization, for coding agents and other programs that cannot sign in with a browser. It authenticates as that user, but only on the RPCs of `DevSessionService`; every other RPC rejects it. It has an optional expiry, and SandRun revokes it when the user leaves or is removed from the organization. The [control plane contract](servers-sandrun-api-foundation.md#personal-api-keys) owns its format, storage and rules.
 - **Creation retries.** Callers can repeat `CreateDevSession` with the same UUID v7 `client_request_id`, runner profile and label to recover the original session. The key belongs to one owner and organization.

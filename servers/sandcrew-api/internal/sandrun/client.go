@@ -46,8 +46,6 @@ type FileStream interface {
 // acting user: the caller of the public RPC, or the owner of the session for
 // background work. Errors carry the Connect code of SandRun.
 type API interface {
-	ListOrganizations(ctx context.Context, user string, req *sandrunv1.ListOrganizationsRequest) (*sandrunv1.ListOrganizationsResponse, error)
-	GetOrganization(ctx context.Context, user, org string) (*sandrunv1.Organization, error)
 	ListDevSessionProfiles(ctx context.Context, user string, req *sandrunv1.ListDevSessionProfilesRequest) (*sandrunv1.ListDevSessionProfilesResponse, error)
 	CreateDevSession(ctx context.Context, user string, req *sandrunv1.CreateDevSessionRequest) (*sandrunv1.DevSession, error)
 	GetDevSession(ctx context.Context, user, org, dev string) (*sandrunv1.DevSession, error)
@@ -69,9 +67,9 @@ type TokenSource interface {
 // Client is the Connect client of API.
 type Client struct {
 	tokens TokenSource
-	orgs   rpc.OrganizationServiceClient
-	devs   rpc.DevSessionServiceClient
-	log    *slog.Logger
+
+	devs rpc.DevSessionServiceClient
+	log  *slog.Logger
 }
 
 var _ API = (*Client)(nil)
@@ -86,7 +84,7 @@ func New(origin string, tokens TokenSource, httpClient *http.Client, log *slog.L
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	limit := connect.WithReadMaxBytes(maxMessage)
 	return &Client{tokens: tokens, log: log,
-		orgs: rpc.NewOrganizationServiceClient(&c, origin, limit),
+
 		devs: rpc.NewDevSessionServiceClient(&c, origin, limit)}
 }
 
@@ -168,13 +166,6 @@ func present[T any](v *T, err error) (*T, error) {
 	return v, err
 }
 
-func (c *Client) ListOrganizations(ctx context.Context, user string, req *sandrunv1.ListOrganizationsRequest) (*sandrunv1.ListOrganizationsResponse, error) {
-	return unary(ctx, c, call{name: "ListOrganizations", user: user}, req, c.orgs.ListOrganizations)
-}
-func (c *Client) GetOrganization(ctx context.Context, user, org string) (*sandrunv1.Organization, error) {
-	res, err := unary(ctx, c, call{name: "GetOrganization", user: user, org: org}, &sandrunv1.GetOrganizationRequest{OrganizationId: org}, c.orgs.GetOrganization)
-	return present(res.GetOrganization(), err)
-}
 func (c *Client) ListDevSessionProfiles(ctx context.Context, user string, req *sandrunv1.ListDevSessionProfilesRequest) (*sandrunv1.ListDevSessionProfilesResponse, error) {
 	return unary(ctx, c, call{name: "ListDevSessionProfiles", user: user, org: req.OrganizationId}, req, c.devs.ListDevSessionProfiles)
 }

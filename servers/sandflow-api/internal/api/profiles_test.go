@@ -16,7 +16,6 @@ import (
 )
 
 type profileFixture struct {
-	rpc.UnimplementedOrganizationServiceHandler
 	rpc.UnimplementedDevSessionServiceHandler
 	t            *testing.T
 	organization string
@@ -28,11 +27,6 @@ func (f profileFixture) check(h http.Header) {
 	if h.Get("Authorization") != "Bearer machine" || h.Get("Delino-Acting-User") != "owner" {
 		f.t.Error("missing delegated identity")
 	}
-}
-
-func (f profileFixture) ListOrganizations(_ context.Context, r *connect.Request[run.ListOrganizationsRequest]) (*connect.Response[run.ListOrganizationsResponse], error) {
-	f.check(r.Header())
-	return connect.NewResponse(&run.ListOrganizationsResponse{Organizations: []*run.Organization{{OrganizationId: f.organization, Name: "Team"}}}), nil
 }
 
 func (f profileFixture) ListDevSessionProfiles(_ context.Context, r *connect.Request[run.ListDevSessionProfilesRequest]) (*connect.Response[run.ListDevSessionProfilesResponse], error) {
@@ -49,16 +43,15 @@ func (f profileFixture) ListDevSessionProfiles(_ context.Context, r *connect.Req
 }
 
 func TestProfilesUseActingUserAndFilterLinux(t *testing.T) {
-	f := profileFixture{t: t, organization: id(t)}
+	f := profileFixture{t: t, organization: actor.OrganizationID}
 	mux := http.NewServeMux()
-	mux.Handle(rpc.NewOrganizationServiceHandler(f))
+
 	mux.Handle(rpc.NewDevSessionServiceHandler(f))
 	upstream := httptest.NewServer(mux)
 	defer upstream.Close()
 	c := client(t, &Service{Profiles: NewProfiles(upstream.URL, f)})
-	orgs, err := c.ListRunnerProfiles(t.Context(), request(&v1.ListRunnerProfilesRequest{}))
-	if err != nil || len(orgs.Msg.Organizations) != 1 || orgs.Msg.Organizations[0].OrganizationId != f.organization {
-		t.Fatalf("organizations: %v", err)
+	if _, err := c.ListRunnerProfiles(t.Context(), request(&v1.ListRunnerProfilesRequest{})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("missing execution organization: %v", err)
 	}
 	profiles, err := c.ListRunnerProfiles(t.Context(), request(&v1.ListRunnerProfilesRequest{OrganizationId: f.organization, PageToken: "page"}))
 	if err != nil || len(profiles.Msg.Profiles) != 1 || profiles.Msg.Profiles[0].RunnerProfileId != "linux" || profiles.Msg.NextPageToken != "more" {
