@@ -177,22 +177,24 @@ func TestWindowsDirectoryPaths(t *testing.T) {
 func TestWindowsDirectoryResolutionUsesVolumeGUIDWhenDOSPathIsMissing(t *testing.T) {
 	const volume = `\\?\Volume{27cfe145-3685-4b73-a738-8cb5dd9ed67b}\`
 	const otherVolume = `\\?\Volume{8c761c1e-4d9c-42af-bfa8-d88a14d6543b}\`
-	const path = `\\?\Volume{27cfe145-3685-4b73-a738-8cb5dd9ed67b}\Work`
+	const resolved = `Z:\work-link`
+	const canonical = volume + "Work"
 	calls := 0
-	got, err := resolveWindowsDirectoryPaths(path, func(mode uint32) (string, error) {
+	got, err := resolveWindowsDirectoryPaths(resolved, func(mode uint32) (string, error) {
 		calls++
 		switch {
 		case calls == 1 && mode == normalizedDOSPath:
 			return "", windows.ERROR_PATH_NOT_FOUND
 		case calls == 2 && mode == normalizedGUIDPath:
-			return path, nil
+			return canonical, nil
 		default:
 			t.Fatalf("unexpected final path call %d with flags %#x", calls, mode)
 			return "", nil
 		}
 	})
-	if err != nil || got != (resolvedDirectory{canonical: path, driverPath: path}) {
-		t.Fatalf("got (%+v, %v), want the final GUID path %q", got, err, path)
+	want := resolvedDirectory{canonical: canonical, driverPath: resolved}
+	if err != nil || got != want {
+		t.Fatalf("got (%+v, %v), want (%+v, nil)", got, err, want)
 	}
 	if !containsDirectory(volume, got.canonical) || containsDirectory(otherVolume, got.canonical) {
 		t.Fatalf("incorrect volume containment for %q", got.canonical)
