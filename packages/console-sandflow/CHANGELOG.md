@@ -1,5 +1,11 @@
 # @apps/sandflow
 
+## 0.2.1
+
+### Patch Changes
+
+- 951bc28: Reject whitespace-only workflow names and goal text before saving.
+
 ## 0.2.0
 
 ### Minor Changes

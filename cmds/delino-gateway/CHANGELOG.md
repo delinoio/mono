@@ -1,5 +1,18 @@
 # delino-gateway
 
+## 0.10.1
+
+### Patch Changes
+
+- aa4a526: Label virtual key grants by kind so model and provider names remain distinct.
+- 0d50903: Reject zero as a model context limit so clearing restores the synchronized value.
+- 0106e0f: Identify virtual key row actions by key name and ID.
+- 4be25a6: Recognize subscription providers with a normalized base URL when reconnecting an account.
+- 8e7014a: Include additional provider endpoints in provider key search and counts.
+- e79c506: Clear the previous replacement error and request ID in the Gateway policy form when the operator selects a different target.
+- cefd54f: Let pool owners reorder selected accounts when the pool uses the Listed order strategy.
+- 26eff17: Preserve whitespace in text area inputs so cost estimates use the submitted prompt.
+
 ## 0.10.0
 
 ### Minor Changes

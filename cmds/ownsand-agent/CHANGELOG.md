@@ -1,5 +1,11 @@
 # ownsand-agent
 
+## 0.5.2
+
+### Patch Changes
+
+- f77a071: Set newly created macOS guest directories to mode 0755 regardless of the build process umask.
+
 ## 0.5.1
 
 ### Patch Changes

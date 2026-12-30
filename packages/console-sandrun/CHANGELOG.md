@@ -1,5 +1,11 @@
 # @apps/sandrun
 
+## 0.5.1
+
+### Patch Changes
+
+- 67d134c: Target the current Console organization in SandRun dev session, profile lookup and MCP quick-start commands.
+
 ## 0.5.0
 
 ### Minor Changes

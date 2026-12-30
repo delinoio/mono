@@ -1,5 +1,12 @@
 # @apps/gateway
 
+## 0.6.1
+
+### Patch Changes
+
+- e79c506: Clear the previous replacement error and request ID in the Gateway policy form when the operator selects a different target.
+- cefd54f: Let pool owners reorder selected accounts when the pool uses the Listed order strategy.
+
 ## 0.6.0
 
 ### Minor Changes

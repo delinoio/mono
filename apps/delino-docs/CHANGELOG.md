@@ -1,5 +1,11 @@
 # @apps/delino-docs
 
+## 0.5.13
+
+### Patch Changes
+
+- c2b47f0: Link OwnSand, SandRun, SandFlow and Gateway Cloud together in Delino Accounts. Existing links keep their payer. To add a missing service, link the organization again. If different accounts pay for the services, unlink the other account first. Directory organizations can no longer change billing through the OwnSand link RPCs. OwnSand checks active approvals in batches so a slow scan of individual organizations does not interrupt paid work.
+
 ## 0.5.12
 
 ### Patch Changes
