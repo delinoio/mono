@@ -29,9 +29,11 @@ describe("billing member actions during caller identity loading", () => {
         .filter({ hasText: "Vera Viewer" });
       const leave = screen.getByRole("button", LEAVE);
       const remove = roster
-        .getByRole("button", "Remove", { exact: true })
+        .getByRole("button", "Remove Adam Admin", { exact: true })
         .first();
-      const transfer = roster.getByRole("button", "Make owner").first();
+      const transfer = roster
+        .getByRole("button", "Make owner Adam Admin", { exact: true })
+        .first();
       const otherRole = viewer.getByRole("combobox", "Role of Vera Viewer");
 
       await expect(self.getByText(role, { exact: true })).toBeVisible();
@@ -59,7 +61,11 @@ describe("billing member actions during caller identity loading", () => {
 
       if (role === "Owner") {
         await expect(otherRole).toBeVisible();
-        await expect(viewer.getByRole("button", "Make owner")).toBeVisible();
+        await expect(
+          viewer.getByRole("button", "Make owner Vera Viewer", {
+            exact: true,
+          }),
+        ).toBeVisible();
         await expect(leave).toBeHidden();
       } else {
         await expect(leave).toBeVisible();
@@ -69,7 +75,9 @@ describe("billing member actions during caller identity loading", () => {
       if (role === "Admin") {
         await expect(otherRole).toBeVisible();
         await expect(transfer).toBeHidden();
-        await viewer.getByRole("button", "Remove", { exact: true }).click();
+        await viewer
+          .getByRole("button", "Remove Vera Viewer", { exact: true })
+          .click();
         await screen
           .getByRole("alertdialog", "Remove Vera Viewer?")
           .getByRole("button", "Remove member")
@@ -141,7 +149,9 @@ describe("billing member actions for matching names", () => {
         roster.getByRole("combobox", "Role of Sam Rivera"),
       ).toBeVisible();
       await expect(
-        roster.getByRole("button", action.label, { exact: true }),
+        roster.getByRole("button", `${action.label} Sam Rivera`, {
+          exact: true,
+        }),
       ).toBeVisible();
       await app.screenshot("matching-member-identities");
 
