@@ -12,6 +12,7 @@ useModuleFixture("ownsand");
 const ACME = "0193a000-0000-7000-8000-000000000001";
 const BUILD_BOX = "0193a000-0000-7000-8000-0000000000d1";
 const LONG_DEVICE_NAME = "w".repeat(253);
+const LONG_AGENT_VERSION = "v".repeat(64);
 
 // An unbroken name of the longest length that the name fields accept. Each
 // test uses its own prefix, so the page finds its row by the title text.
@@ -148,13 +149,17 @@ async function signIn(screen: Screen, open: () => Promise<void>) {
 }
 
 describe("long names", () => {
-  for (const { width, name } of [
-    { width: 320, name: LONG_DEVICE_NAME },
-    { width: 761, name: LONG_DEVICE_NAME },
-    { width: 320, name: "build-box-1" },
+  for (const { width, name, agentVersion } of [
+    { width: 320, name: LONG_DEVICE_NAME, agentVersion: undefined },
+    { width: 761, name: LONG_DEVICE_NAME, agentVersion: undefined },
+    { width: 320, name: "build-box-1", agentVersion: undefined },
+    { width: 320, name: "build-box-1", agentVersion: LONG_AGENT_VERSION },
   ]) {
     const long = name === LONG_DEVICE_NAME;
-    const scenario = `${long ? "long" : "short"}-device-name-${width}px`;
+    const scenario =
+      agentVersion !== undefined
+        ? `long-agent-version-${width}px`
+        : `${long ? "long" : "short"}-device-name-${width}px`;
     test(`contains the ${scenario} detail heading and controls`, async ({
       app,
       screen,
@@ -168,11 +173,22 @@ describe("long names", () => {
           return null;
         }, name);
       }
+      if (agentVersion !== undefined) {
+        await browser.evaluate((agentVersion) => {
+          sessionStorage.setItem("ownsand-e2e-agent-version", agentVersion);
+          return null;
+        }, agentVersion);
+      }
       await app.open(`/orgs/${ACME}/devices/${BUILD_BOX}`);
 
       await expect(
         screen.getByRole("heading", name, { level: 1, exact: true }),
       ).toBeVisible();
+      if (agentVersion !== undefined) {
+        await expect(
+          screen.getByText(agentVersion, { exact: false }).first(),
+        ).toBeVisible();
+      }
       const status = screen.getByText("Online", { exact: true });
       const save = screen.getByRole("button", "Save limits");
       const remove = screen.getByRole("button", "Remove device");
