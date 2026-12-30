@@ -234,9 +234,12 @@ export function PriceReviewCard({
       });
       setReviews((current) => current.filter((item) => item !== review));
       setDone(
-        choice === Decision.Accept
-          ? t("priceReview.theNewPriceOfIs", { model: review.Model })
-          : t("priceReview.keepsItsCurrentPrice", { model: review.Model }),
+        t(
+          choice === Decision.Accept
+            ? "priceReview.theNewPriceOfIs"
+            : "priceReview.keepsItsCurrentPrice",
+          { model: review.Model, provider: review.Provider },
+        ),
       );
       refresh();
     } catch (error) {
