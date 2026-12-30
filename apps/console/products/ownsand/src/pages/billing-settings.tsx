@@ -565,6 +565,7 @@ function LinkBillingDialog({
   const listRef = useRef<HTMLDivElement>(null);
   const didFocusFirst = useRef(false);
   const focusedRadio = useRef<HTMLElement | null>(null);
+  const focusedDialogFallback = useRef<HTMLElement | null>(null);
   const fullError = showsFullError(accounts);
   const list =
     accounts.isPending || fullError
@@ -593,10 +594,31 @@ function LinkBillingDialog({
     );
 
   useEffect(() => {
-    if (!open) didFocusFirst.current = false;
-    const options = listRef.current;
-    if (!open || !list?.length || options === null) {
+    if (!open) {
+      didFocusFirst.current = false;
       focusedRadio.current = null;
+      focusedDialogFallback.current = null;
+      return;
+    }
+    const options = listRef.current;
+    if (!list?.length || options === null) {
+      const previous = focusedRadio.current;
+      if (previous !== null && !previous.isConnected) {
+        const { activeElement, body } = previous.ownerDocument;
+        const dialog =
+          previous.ownerDocument.querySelector<HTMLElement>('[role="dialog"]');
+        if (activeElement === body) {
+          const fallback = dialog?.querySelector<HTMLElement>(
+            "button:not(:disabled)",
+          );
+          if (fallback) {
+            focusedDialogFallback.current = fallback;
+            fallback.focus();
+          }
+        } else if (dialog?.contains(activeElement)) {
+          focusedDialogFallback.current = activeElement as HTMLElement;
+        }
+      }
       return;
     }
 
@@ -614,7 +636,11 @@ function LinkBillingDialog({
     if (previous === null || previous.isConnected) return;
     focusedRadio.current = null;
     const { activeElement, body } = options.ownerDocument;
-    if (activeElement === body) {
+    if (
+      activeElement === body ||
+      activeElement === focusedDialogFallback.current
+    ) {
+      focusedDialogFallback.current = null;
       const fallback =
         options.querySelector<HTMLElement>(
           '[role="radio"][aria-checked="true"]',

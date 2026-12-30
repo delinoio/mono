@@ -14,6 +14,7 @@ import {
   fireEvent,
   screen,
   within,
+  waitFor,
 } from "@testing-library/react";
 import { toast } from "delino-ui/toast";
 import {
@@ -230,6 +231,57 @@ async function replaceAccountsAndSubmit(
 }
 
 describe("billing link account list guard", () => {
+  test(
+    "keeps dialog focus while the account list has a terminal error and restores a radio after recovery",
+    async () => {
+      const mock = unlinkedTransport();
+      let failList = false;
+      const transport: Transport = {
+        ...mock.transport,
+        async unary(method, ...rest) {
+          if (failList && method.name === "ListLinkableBillingAccounts") {
+            throw new ConnectError(
+              "account list denied",
+              Code.PermissionDenied,
+            );
+          }
+          return mock.transport.unary(method, ...rest);
+        },
+      };
+      const queryClient = newQueryClient();
+      renderConsole(SETTINGS, { transport, queryClient });
+      const dialog = await openLinkDialog();
+      const [radio] = within(dialog).getAllByRole("radio");
+      await act(async () => {
+        radio!.focus();
+      });
+
+      const { queryKey } = accountsQuery(queryClient);
+      failList = true;
+      await act(async () => {
+        await queryClient.refetchQueries({ queryKey, exact: true });
+      });
+      await within(dialog).findByRole("alert", {}, WAIT);
+      expect(document.activeElement).not.toBe(document.body);
+      expect(dialog.contains(document.activeElement)).toBe(true);
+
+      failList = false;
+      await act(async () => {
+        await queryClient.refetchQueries({ queryKey, exact: true });
+      });
+      const [restoredRadio] = await within(dialog).findAllByRole(
+        "radio",
+        {},
+        WAIT,
+      );
+      await waitFor(
+        () => expect(document.activeElement).toBe(restoredRadio),
+        WAIT,
+      );
+    },
+    TEST_SETUP_MS + 10_000,
+  );
+
   test(
     "a list that omits the selected account stops the request before the dialog rerenders",
     async () => {
