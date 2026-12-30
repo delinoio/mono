@@ -15,6 +15,8 @@ import (
 )
 
 const (
+	polarOwnerLockKey          = `hashtextextended('polar_owner_sync:' || $1::text, 0)`
+	polarCheckoutOwnerLockWait = time.Second
 	polarOwnerSyncBudget       = 20 * time.Second
 	polarOwnerAttemptTimeout   = 15 * time.Second
 	polarOwnerDirectoryTimeout = 4 * time.Second
@@ -42,9 +44,21 @@ func QueuePolarOwnerSync(ctx context.Context, tx pgx.Tx, accountID string, remov
 // lock also works through the transaction pooler.
 func tryPolarOwnerLock(ctx context.Context, tx pgx.Tx, accountID string) (bool, error) {
 	var locked bool
-	err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('polar_owner_sync:' || $1::text, 0))`,
-		accountID).Scan(&locked)
+	err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(`+polarOwnerLockKey+`)`, accountID).Scan(&locked)
 	return locked, err
+}
+
+func lockCheckoutPolarOwner(ctx context.Context, tx pgx.Tx, accountID string) error {
+	// PostgreSQL can grant the billing account row lock while the preceding
+	// checkout is still releasing its advisory lock at commit. Wait for that
+	// handoff and bound the time the account row can be held behind owner sync.
+	lockCtx, cancel := context.WithTimeout(ctx, polarCheckoutOwnerLockWait)
+	defer cancel()
+	_, err := tx.Exec(lockCtx, `SELECT pg_advisory_xact_lock(`+polarOwnerLockKey+`)`, accountID)
+	if err != nil && lockCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+		return unavailable("the payment account is being updated; try again later")
+	}
+	return err
 }
 
 // ErrPolarOwnerTrackingReset asks the checkout caller to commit the reset of
@@ -56,12 +70,8 @@ var ErrPolarOwnerTrackingReset = errors.New("polar customer owner tracking reset
 // before replacing a customer: a failed checkout could otherwise restore the
 // identity of the old owner while the newly created customer stays in Polar.
 func (s *Service) polarCheckoutCustomer(ctx context.Context, tx pgx.Tx, accountID string, owner CheckoutOwner, email string) (polar.Customer, error) {
-	locked, err := tryPolarOwnerLock(ctx, tx, accountID)
-	if err != nil {
+	if err := lockCheckoutPolarOwner(ctx, tx, accountID); err != nil {
 		return polar.Customer{}, err
-	}
-	if !locked {
-		return polar.Customer{}, unavailable("the payment account is being updated; try again later")
 	}
 	var knownCustomerID string
 	if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT customer_id FROM polar_owner_sync WHERE billing_account_id = $1), '')`,

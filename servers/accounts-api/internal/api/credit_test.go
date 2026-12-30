@@ -862,7 +862,7 @@ func TestStartSubscriptionReplacesUnpayableCheckoutAfterDeleteRollback(t *testin
 		}
 		first, second := results[0], results[1]
 		if first.err != nil || second.err != nil || first.id == "" || first.id != second.id {
-			t.Fatalf("concurrent starts = %+v, %+v, want the same pending checkout", first, second)
+			t.Fatalf("concurrent starts = (%q, %v), (%q, %v), want the same pending checkout", first.id, first.err, second.id, second.err)
 		}
 		return first.id
 	}
@@ -927,6 +927,26 @@ func TestStartSubscriptionReplacesUnpayableCheckoutAfterDeleteRollback(t *testin
 	if err != nil || sub.Status != billing.SubscriptionActive {
 		t.Fatalf("local subscription after verified payment = %+v, %v, want active", sub, err)
 	}
+}
+
+func TestStartSubscriptionWaitsForPolarOwnerLock(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := newPerson(env, "owner")
+	accountID := createAccount(t, owner, "Fixture").GetBillingAccountId()
+	// PostgreSQL can grant the account row lock before a preceding checkout
+	// releases its owner lock. Hold only the owner lock to stage that overlap.
+	err := raceLockWait(t, env, "Polar owner lock", func(tx pgx.Tx) {
+		execTx(t, tx, `SELECT pg_advisory_xact_lock(hashtextextended('polar_owner_sync:' || $1::text, 0))`, accountID)
+	}, func(pgx.Tx) {
+		if got := len(env.Polar.Requests()); got != 0 {
+			t.Fatalf("Polar received %d requests before the checkout acquired the owner lock", got)
+		}
+	}, func(ctx context.Context) error {
+		_, err := env.Credit(owner.ID).StartSubscription(ctx, connect.NewRequest(&accountsv1.StartSubscriptionRequest{BillingAccountId: accountID}))
+		return err
+	})
+	wantCode(t, err, 0)
 }
 
 // Polar cancels the subscription, then a later write of DeleteBillingAccount
