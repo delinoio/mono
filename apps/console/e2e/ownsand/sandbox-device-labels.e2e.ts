@@ -5,7 +5,7 @@ import { MOCK_IDS } from "../../products/ownsand/src/mock/mock-api.ts";
 import { DUPLICATE_DEVICE_ID } from "../../products/ownsand/e2e/sandbox-device-labels-fixture.ts";
 
 describe("sandbox device selectors", () => {
-  test("tell same-named devices apart in the filter and the create picker", async ({
+  test("tell same-named devices apart in the table, filter and create picker", async ({
     app,
     browser,
     screen,
@@ -16,13 +16,12 @@ describe("sandbox device selectors", () => {
       return true;
     });
     await app.open("/orgs/acme/ownsand/sandboxes");
-    await expect(screen.getByRole("cell", "build-box-1").first()).toBeVisible();
+    const buildBoxLabel = `build-box-1 (${MOCK_IDS.buildBox})`;
+    await expect(screen.getByRole("cell", buildBoxLabel).first()).toBeVisible();
 
     const filter = screen.getByRole("combobox", "Device");
     await filter.tap();
-    await expect(
-      screen.getByRole("option", `build-box-1 (${MOCK_IDS.buildBox})`),
-    ).toBeVisible();
+    await expect(screen.getByRole("option", buildBoxLabel)).toBeVisible();
     await expect(screen.getByRole("option", "studio-mac")).toBeVisible();
     await app.screenshot("sandbox-device-filter-same-names");
     await screen

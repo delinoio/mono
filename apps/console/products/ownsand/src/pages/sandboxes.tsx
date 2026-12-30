@@ -463,7 +463,7 @@ export function SandboxesPage() {
                         key={s.sandboxId}
                         sandbox={s}
                         organizationId={organizationId}
-                        deviceName={deviceNames.get(s.deviceId)}
+                        deviceName={filterLabels.get(s.deviceId)}
                       />
                     ))}
                   </tbody>
