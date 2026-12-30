@@ -124,6 +124,9 @@ export function OrganizationsSection() {
                         </span>
                       )}
                       <span className="muted">
+                        <code>{org.organizationId}</code>
+                      </span>
+                      <span className="muted">
                         {t("organizations.details", {
                           service: serviceName(org.service, i18n),
                           date: formatDate(org.linkTime, lang),
