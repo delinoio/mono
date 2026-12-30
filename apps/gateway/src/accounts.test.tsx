@@ -744,6 +744,44 @@ test("Reconnect asks only for the new key", async () => {
   );
 });
 
+test("Reconnect recognizes a service base URL with a /v1 suffix", async () => {
+  const { calls } = openAccounts({
+    "provider.list": [
+      { Name: "kimi-code", BaseURL: "https://api.kimi.ai/coding/v1/" },
+    ],
+    "account.usage": {
+      Accounts: [
+        account("kimi-1", {
+          Providers: ["kimi-code"],
+          Status: "reconnect_needed",
+        }),
+      ],
+      Pools: [pool],
+    },
+    "account.connect": { Replaced: true },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Reconnect/ }));
+  screen.getByRole("heading", { name: "Reconnect kimi-1" });
+  expect(
+    screen.queryByRole("heading", { name: "Save provider key" }),
+  ).toBeNull();
+  expect(screen.queryByLabelText("Provider name")).toBeNull();
+  enter("Key", "new-key");
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.submit(screen.getByLabelText("Key").closest("form")!);
+  await waitFor(() =>
+    expect(sent(calls, "account.connect")).toEqual([
+      {
+        Service: "kimi-code",
+        Name: "kimi-1",
+        Pool: "coding-pool",
+        Secret: "new-key",
+        OwnAccount: true,
+      },
+    ]),
+  );
+});
+
 test("an account of an uncurated provider reconnects with a provider key", async () => {
   const { calls } = openAccounts({
     "credential.set": {},
