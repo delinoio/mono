@@ -211,7 +211,7 @@
   "profiles.loading": "Loading runner profiles",
   "newSession.description": "The agent starts in an empty workspace in a SandRun sandbox. Tell it what to do, for example which repository to clone.",
   "newSession.error.message": "Enter the first message.",
-  "newSession.error.label": "Enter at most {limit} characters.",
+  "newSession.error.label": "Enter at most {limit} characters and no control characters.",
   "newSession.firstMessage": "First message",
   "newSession.firstMessageHelp": "The session's first prompt.",
   "newSession.agent": "Agent",

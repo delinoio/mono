@@ -208,7 +208,7 @@
   "profiles.loading": "러너 프로필을 불러오는 중",
   "newSession.description": "에이전트는 SandRun 샌드박스의 빈 워크스페이스에서 시작합니다. 복제할 저장소 등 에이전트가 할 일을 알려 주세요.",
   "newSession.error.message": "첫 메시지를 입력하세요.",
-  "newSession.error.label": "{limit}자 이내로 입력하세요.",
+  "newSession.error.label": "{limit}자 이내로 입력하고 제어 문자는 포함하지 마세요.",
   "newSession.firstMessage": "첫 메시지",
   "newSession.firstMessageHelp": "세션의 첫 프롬프트입니다.",
   "newSession.agent": "에이전트",
