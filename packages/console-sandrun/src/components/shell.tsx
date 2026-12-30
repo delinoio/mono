@@ -378,6 +378,7 @@ export function OrgShell({
     visitId: number;
     activeElement: Element | null;
   } | null>(null);
+  const completedHeadingFocusVisit = useRef<number | null>(null);
   const method = OrganizationService.method.getOrganization;
   const input = { organizationId: organizationId.toLowerCase() };
   const queryOptions = createQueryOptions(method, input, { transport });
@@ -417,6 +418,7 @@ export function OrgShell({
       pendingHeadingFocus.current = null;
       return;
     }
+    if (completedHeadingFocusVisit.current === visitId) return;
 
     let pending = pendingHeadingFocus.current;
     if (pending?.visitId !== visitId) {
@@ -437,6 +439,7 @@ export function OrgShell({
         !pending.activeElement.isConnected);
     if (focusStayedAtOrigin && isCurrentVisit()) heading.focus();
     pendingHeadingFocus.current = null;
+    completedHeadingFocusVisit.current = visitId;
   }, [isCurrentVisit, organization, visitId]);
   let sidebar: ReactNode;
   let body: ReactNode;

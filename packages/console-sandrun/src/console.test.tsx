@@ -75,6 +75,7 @@ import {
 import {
   type GetOrganizationResponse,
   ListOrganizationsResponseSchema,
+  OrganizationSettingsSchema,
   type Organization,
   OrganizationService,
 } from "@delino/sandrun-protos/v1/organization_pb";
@@ -7009,7 +7010,7 @@ describe("organization navigation focus", () => {
 
   test("keeps later user focus while an uncached organization loads", async () => {
     const { transport, calls } = gatedTransport("GetOrganization");
-    renderConsole("/", { transport });
+    const queryClient = renderConsole("/", { transport });
 
     await click(await screen.findByRole("link", { name: /Acme Robotics/ }));
     await waitFor(() => expect(calls).toHaveLength(1));
@@ -7022,6 +7023,70 @@ describe("organization navigation focus", () => {
 
     await screen.findByRole("heading", { level: 1, name: "Overview" });
     expect(document.activeElement).toBe(accountSettings);
+
+    const queryKey = createConnectQueryKey({
+      schema: OrganizationService.method.getOrganization,
+      input: { organizationId: MOCK_IDS.acme },
+      transport,
+      cardinality: "finite",
+    });
+    await act(async () => {
+      queryClient.setQueryData<GetOrganizationResponse>(queryKey, (former) =>
+        former?.organization
+          ? {
+              ...former,
+              organization: {
+                ...former.organization,
+                settings: create(OrganizationSettingsSchema, {
+                  maxDevSessionsPerUser: 3,
+                }),
+              },
+            }
+          : former,
+      );
+    });
+    expect(
+      queryClient.getQueryData<GetOrganizationResponse>(queryKey)?.organization
+        ?.settings?.maxDevSessionsPerUser,
+    ).toBe(3);
+    expect(document.activeElement).toBe(accountSettings);
+  });
+
+  test("keeps input focus when a settings save refreshes organization without navigation", async () => {
+    const { transport, calls } = gatedTransport("UpdateOrganizationSettings");
+    const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/requests`, {
+      transport,
+    });
+    await screen.findByRole("heading", { level: 1, name: "Requests" });
+    await click(screen.getByRole("link", { name: "Settings" }));
+    await screen.findByRole("heading", { level: 1, name: "Settings" });
+    const input = await screen.findByRole("textbox", {
+      name: "Limit per user",
+    });
+    await type(input, "3");
+    await click(screen.getByRole("button", { name: "Save limit" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+
+    input.focus();
+    await type(input, "4");
+
+    const queryKey = createConnectQueryKey({
+      schema: OrganizationService.method.getOrganization,
+      input: { organizationId: MOCK_IDS.acme },
+      transport,
+      cardinality: "finite",
+    });
+    await act(async () => calls[0].settle());
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryData<GetOrganizationResponse>(queryKey)
+          ?.organization?.settings?.maxDevSessionsPerUser,
+      ).toBe(3),
+    );
+    expect(
+      document.activeElement,
+      "The settings cache refresh must not replace the user's focused input",
+    ).toBe(input);
   });
 });
 
