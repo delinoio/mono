@@ -780,7 +780,7 @@ func (r *Runtime) restoreMemory(ctx context.Context, v *vm, snap *vmruntime.Snap
 	if err := r.startProcess(ctx, v); err != nil {
 		return err
 	}
-	return v.loadSnapshot(ctx, v.api, snap.Dir, false)
+	return v.loadSnapshot(ctx, snap.Dir, false)
 }
 
 // waitGuest waits until the guest helper answers CheckReady.
