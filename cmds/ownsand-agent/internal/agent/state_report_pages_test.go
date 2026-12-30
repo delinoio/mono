@@ -30,9 +30,8 @@ func TestSendInitialStateReportPages(t *testing.T) {
 			SourceSandboxId: fmt.Sprintf("019ae714-8010-7001-8000-%012x", i),
 		})
 	}
-	request := stateReportRequest(report)
-	if size := proto.Size(request); size <= legacyStateReportBytes {
-		t.Fatalf("legacy request size = %d, want > %d", size, legacyStateReportBytes)
+	if size := proto.Size(report); size <= maxStateReportPageBytes {
+		t.Fatalf("report size = %d, want > %d", size, maxStateReportPageBytes)
 	}
 
 	var sent []*ownsandv1.ChannelRequest
@@ -42,11 +41,11 @@ func TestSendInitialStateReportPages(t *testing.T) {
 	}
 	paging := make(chan *ownsandv1.StateReportPaging, 1)
 	paging <- nil
-	if err := sendInitialStateReport(t.Context(), send, request, paging); err == nil || len(sent) != 0 {
-		t.Fatalf("oversized report to a legacy server sent %d requests with error %v", len(sent), err)
+	if err := sendInitialStateReport(t.Context(), send, report, paging); err == nil || len(sent) != 0 {
+		t.Fatalf("report without paging limits sent %d requests with error %v", len(sent), err)
 	}
-	paging <- &ownsandv1.StateReportPaging{MaxPageBytes: legacyStateReportBytes, MaxPages: 16, MaxSnapshots: 200_000}
-	if err := sendInitialStateReport(t.Context(), send, request, paging); err != nil {
+	paging <- &ownsandv1.StateReportPaging{MaxPageBytes: maxStateReportPageBytes, MaxPages: 16, MaxSnapshots: 200_000}
+	if err := sendInitialStateReport(t.Context(), send, report, paging); err != nil {
 		t.Fatal(err)
 	}
 	if len(sent) < 2 {
@@ -54,8 +53,8 @@ func TestSendInitialStateReportPages(t *testing.T) {
 	}
 	var assembled *ownsandv1.StateReport
 	for i, request := range sent {
-		if size := proto.Size(request); size > legacyStateReportBytes {
-			t.Fatalf("page %d contains %d bytes, want at most %d", i, size, legacyStateReportBytes)
+		if size := proto.Size(request); size > maxStateReportPageBytes {
+			t.Fatalf("page %d contains %d bytes, want at most %d", i, size, maxStateReportPageBytes)
 		}
 		page := request.GetEnvelope().GetStateReportPage()
 		if page == nil || page.GetPageIndex() != uint32(i) || page.GetFinalPage() != (i == len(sent)-1) {
@@ -76,18 +75,21 @@ func TestSendInitialStateReportPages(t *testing.T) {
 	}
 }
 
-func TestSendInitialStateReportLegacy(t *testing.T) {
+func TestSendInitialStateReportSinglePage(t *testing.T) {
 	t.Parallel()
 
-	request := stateReportRequest(&ownsandv1.StateReport{ReportSequence: 1})
+	report := &ownsandv1.StateReport{ReportSequence: 1}
+	paging := make(chan *ownsandv1.StateReportPaging, 1)
+	paging <- &ownsandv1.StateReportPaging{MaxPageBytes: 1024, MaxPages: 1, MaxSnapshots: 1}
 	sent := 0
 	if err := sendInitialStateReport(t.Context(), func(got *ownsandv1.ChannelRequest) error {
 		sent++
-		if got != request {
-			t.Fatal("the small report did not use the legacy request")
+		page := got.GetEnvelope().GetStateReportPage()
+		if page.GetPageIndex() != 0 || !page.GetFinalPage() || !proto.Equal(page.GetReport(), report) {
+			t.Fatalf("unexpected single page: %v", got)
 		}
 		return nil
-	}, request, nil); err != nil || sent != 1 {
+	}, report, paging); err != nil || sent != 1 {
 		t.Fatalf("small report sent %d requests with error %v", sent, err)
 	}
 }

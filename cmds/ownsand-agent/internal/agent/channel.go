@@ -193,11 +193,8 @@ func (a *Agent) runChannel(ctx context.Context) (uptime time.Duration, err error
 	a.reportSeq++
 	seq := a.reportSeq
 	a.mu.Unlock()
-	report := stateReportRequest(a.Sandboxes.StateReport(seq, initialCapabilities.GetCapabilities().GetBuiltBaseImages()))
-	var paging chan *ownsandv1.StateReportPaging
-	if proto.Size(report) > legacyStateReportBytes {
-		paging = make(chan *ownsandv1.StateReportPaging, 1)
-	}
+	report := a.Sandboxes.StateReport(seq, initialCapabilities.GetCapabilities().GetBuiltBaseImages())
+	paging := make(chan *ownsandv1.StateReportPaging, 1)
 
 	// Write the initial report before draining the queue so a heartbeat or
 	// update cannot appear between pages.

@@ -44,9 +44,9 @@ func TestStateAcksCarryLowercaseSandboxIDs(t *testing.T) {
 
 		// A sequence that no report of the fake agent uses.
 		sequence := uint64(1000 + i)
-		agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: &ownsandv1.StateReport{
+		agent.Send(stateReportEnvelope(&ownsandv1.StateReport{
 			ReportSequence: sequence, StateEpoch: agent.Device.Epoch, Sandboxes: []*ownsandv1.SandboxStateEntry{entry},
-		}}})
+		}))
 		report := agent.WaitFor(tc.name+" report acknowledgement", func(e *ownsandv1.AgentEnvelope) bool {
 			a := e.GetStateAck().GetStateReport()
 			return a != nil && a.GetReportSequence() == sequence
