@@ -144,6 +144,7 @@ printf '%s\n' '{
 - `Pattern` is a regular expression in Go syntax, up to 4096 bytes. It must not match empty text. One policy can have up to 128 rules.
 - `mask` replaces each match with `[REDACTED]`. `block` refuses the request with status 403.
 - `AllowNames` and `DenyNames` match a tool's name, and `AllowTypes` and `DenyTypes` match its type, such as `function`. Matching is case-sensitive. An empty allowlist denies all tools.
+- In versions later than 0.7.4, the versions and spellings of a provider's built-in tool count as one tool. For example, `web_search` in a list also matches Anthropic's `web_search_20250305` and OpenAI's `web_search_preview`.
 - The rules check the text of every JSON field. A match in a field such as `model`, `name` or an ID blocks the request even for a `mask` rule.
 
 These limits apply to a policy with content or tool rules:

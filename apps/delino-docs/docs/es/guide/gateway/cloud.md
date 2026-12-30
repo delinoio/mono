@@ -5,13 +5,13 @@ Gateway Cloud es una versión preliminar alojada de Delino Gateway. Tiene dos mo
 - **Inferencia alojada:** Delino ejecuta la puerta de enlace. Sus aplicaciones envían solicitudes a `https://gateway.api.delino.io` y usted proporciona sus propias claves de proveedor.
 - **Hybrid:** Su propia instalación procesa las solicitudes. Usted publica la política de la instalación en Gateway Cloud, que recibe el estado y el uso total de esta.
 
-Usted paga directamente a los proveedores de modelos. Gateway Cloud cobra 0,1 créditos por cada solicitud a un modelo que se procese correctamente. [Vincule una cuenta de facturación](/es/guide/accounts-billing#set-up-billing) antes de enviar solicitudes.
+Usted paga directamente a los proveedores de modelos. En la inferencia alojada, Gateway Cloud también cobra 0,1 créditos por cada solicitud a un modelo que se procese correctamente, así que [vincule una cuenta de facturación](/es/guide/accounts-billing#set-up-billing) antes de enviar solicitudes a un proveedor. Las solicitudes simuladas e Hybrid no se cobran.
 
 Necesita una [cuenta de Delino](/es/guide/accounts-billing/account).
 
 ## Usar la consola web {#console}
 
-1. Inicie sesión en [Delino Console](https://console.delino.io). Su organización personal se crea automáticamente. Abra [Gateway Cloud](https://console.delino.io/products/gateway), que muestra **Resumen** en su organización personal. Para trabajar en equipo, seleccione primero la organización del equipo en Delino Console y abra allí Gateway Cloud. Después, un administrador de Gateway crea el primer equipo y espacio de trabajo en **Acceso**.
+1. Inicie sesión en [Delino Console](https://console.delino.io). Su organización personal se crea automáticamente. Abra [Gateway Cloud](https://console.delino.io/products/gateway), que muestra **Resumen** en su organización personal. Para trabajar en equipo, seleccione primero la organización del equipo en Delino Console y abra allí Gateway Cloud. Abrir Gateway Cloud no crea ningún espacio de trabajo, así que primero un administrador de Gateway crea un equipo y un espacio de trabajo en **Acceso**.
 2. Añada un proveedor, una clave de proveedor y un alias. Las páginas son las mismas que en la consola de su propia instalación, salvo por las funciones que [Gateway Cloud no ofrece](#differences).
 3. Emita una clave virtual. **Resumen** muestra la URL base para los SDK.
 4. Para usar varias de sus propias suscripciones, abra **Cuentas**. **Modelos** muestra los cambios de precio importantes que esperan su decisión.
@@ -46,6 +46,8 @@ En las siguientes secciones se describe cómo realizar las mismas tareas desde l
    ```
 
 El comando [guarda los datos de inicio de sesión](/es/guide/gateway/cli#saved-login) y su primer espacio de trabajo para los siguientes comandos `cloud`. Renueva el token de acceso automáticamente. Para revocar el acceso y eliminar los datos de inicio de sesión, ejecute `delino-gateway cloud logout`.
+
+Las versiones posteriores a la 0.7.4 no pueden renovar un inicio de sesión que una versión anterior guardó en el llavero del sistema operativo. Después de actualizar, vuelva a ejecutar `delino-gateway cloud login --save`.
 
 Si prefiere conservar el token solo en la terminal actual, use este comando:
 
@@ -101,6 +103,7 @@ La CLI no usa `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` ni `DELINO_GATE
 - Las siguientes funciones no están disponibles: copias de seguridad y restauración, ejecuciones de agentes, rotación programada de claves, webhooks, estado público, extractos de proveedores e inicio de sesión con OIDC.
 - Puede cambiar toda la [configuración del espacio de trabajo](/es/guide/gateway/configuration) con `config.preview`, `config.apply`, `config.history` y `config.rollback`. Cada proveedor de la configuración debe ser un proveedor simulado o usar un origen aprobado y requerir una clave. `config.import` elimina los demás endpoints y muestra una advertencia.
 - `Health.ProbeInterval` debe ser 0 o de al menos un minuto. Sin comprobaciones, un [modelo en mal estado](/es/guide/gateway/routing#health) solo se recupera mediante una solicitud posterior.
+- Una [regla de acceso](/es/guide/gateway/policies#access) `CIDRs` compara la dirección IP de su cliente.
 - Una regla de monitorización no puede tener un `Destination`. Consulte las [alertas registradas](/es/guide/gateway/monitoring#recorded-alerts) con `monitor.get` y el estado de los proveedores con `status.get`.
 
 Los detalles de las solicitudes se conservan durante 30 días. Los registros de uso y las entradas de auditoría se conservan durante 365 días.
@@ -215,7 +218,7 @@ Si la entrega de un informe falla varias veces, la instalación lo retiene. Corr
 
 - La configuración publicada.
 - El estado: versión de la política, última sincronización, caducidad, estado de servicio, error de sincronización y número de informes retenidos.
-- El uso de toda la instalación por hora: solicitudes, tokens de entrada, tokens de salida y coste.
+- El uso de toda la instalación por hora: solicitudes, tokens de entrada, tokens de salida y coste. En las versiones posteriores a la 0.7.4, la instalación envía el uso de una hora al menos cinco minutos después de que termine.
 
 No recibe prompts, respuestas, claves de proveedor, claves virtuales ni datos de uso de claves o clientes individuales.
 

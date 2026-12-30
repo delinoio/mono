@@ -144,6 +144,7 @@ printf '%s\n' '{
 - `Pattern` é uma expressão regular na sintaxe de Go, com até 4096 bytes. Ela não pode corresponder a um texto vazio. Uma política pode ter até 128 regras.
 - `mask` substitui cada correspondência por `[REDACTED]`. `block` recusa a solicitação com o status 403.
 - `AllowNames` e `DenyNames` comparam o nome da ferramenta. `AllowTypes` e `DenyTypes` comparam o tipo, como `function`. A comparação diferencia maiúsculas de minúsculas. Uma lista de permissões vazia nega o uso de todas as ferramentas.
+- Nas versões posteriores à 0.7.4, as versões e grafias de uma ferramenta integrada de um provedor contam como uma única ferramenta. Por exemplo, `web_search` em uma lista também corresponde a `web_search_20250305` da Anthropic e a `web_search_preview` da OpenAI.
 - As regras examinam o texto de cada campo JSON. Uma correspondência em um campo como `model`, `name` ou um ID bloqueia a solicitação mesmo no caso de uma regra `mask`.
 
 Estas limitações se aplicam a uma política com regras de conteúdo ou de ferramentas:

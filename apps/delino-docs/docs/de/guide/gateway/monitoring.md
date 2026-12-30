@@ -141,6 +141,8 @@ Lesen Sie die Warnmeldungen im Feld `Alerts` von `monitor.get` aus. Das Gateway 
 
 Die Antwort enthält die Bezeichnung und die ausgewählten Felder. Verwenden Sie in einer Bezeichnung keine internen Namen.
 
+In Versionen nach 0.7.4 wird der `availability`-Prozentwert jedes Tages auf zwei Nachkommastellen abgerundet.
+
 In Versionen nach 0.6.4 lehnt `monitor.configure` ein neues `Label` ab, das ein anderer Arbeitsbereich bereits veröffentlicht.
 
 ## Metriken und Traces erfassen {#metrics}

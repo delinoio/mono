@@ -23,7 +23,7 @@ delino-gateway cloud login --save
 delino-gateway cloud whoami
 ```
 
-The CLI stores the login in the OS keychain or, without one, in a [private file](../../cmds/delino-gateway/README.md#sign-in). It saves your first workspace as the default for `cloud rpc`. Pass `--workspace` to `cloud login --save` or to a command to select another one. If a command reports that the login is no longer valid, sign in again. Run `delino-gateway cloud logout` to revoke and delete the login. `DELINO_GATEWAY_CLOUD_TOKEN` wins over a saved login.
+The CLI stores the login in the OS keychain or, without one, in a [private file](../../cmds/delino-gateway/README.md#sign-in). It saves your first workspace as the default for `cloud rpc`. Pass `--workspace` to `cloud login --save` or to a command to select another one. If a command reports that the login is no longer valid, sign in again. Run `delino-gateway cloud logout` to revoke and delete the login. After you upgrade from version 0.7.4 or earlier, sign in again if your login is in the OS keychain, because newer versions cannot renew it. `DELINO_GATEWAY_CLOUD_TOKEN` wins over a saved login.
 
 To keep the token in the current shell only, run the following examples in Bash with `jq` installed. Disable shell tracing. Follow the prompt in your browser. The command sends the sign-in instructions to stderr and returns the access token on stdout. Capture the token without printing it.
 

@@ -5,13 +5,13 @@ Gateway Cloud は、Delino Gateway のホスト型プレビューです。2 つ�
 - **ホスト型推論:** Delino がゲートウェイを運用します。アプリケーションは `https://gateway.api.delino.io` にリクエストを送信し、プロバイダーキーは自分で用意します。
 - **Hybrid:** 自分のインストール環境がリクエストを処理します。そのポリシーを Gateway Cloud で公開すると、Gateway Cloud がステータスと合計使用量を受け取ります。
 
-モデルの利用料金はプロバイダーに直接お支払いください。Gateway Cloud の料金は、成功したモデルリクエスト 1 件につき 0.1 クレジットです。リクエストを送信する前に、[請求先アカウントをリンクしてください](/ja/guide/accounts-billing#set-up-billing)。
+モデルの利用料金はプロバイダーに直接お支払いください。ホスト型推論では、成功したモデルリクエスト 1 件につき、Gateway Cloud の料金 0.1 クレジットもかかります。そのため、プロバイダーにリクエストを送信する前に、[請求先アカウントをリンクしてください](/ja/guide/accounts-billing#set-up-billing)。モックリクエストと Hybrid には料金がかかりません。
 
 [Delino アカウント](/ja/guide/accounts-billing/account)が必要です。
 
 ## Web コンソールを使用する {#console}
 
-1. [Delino Console](https://console.delino.io) にログインしてください。個人組織が自動的に作成されます。[Gateway Cloud](https://console.delino.io/products/gateway) を開くと、個人組織の**概要**が表示されます。チームで作業するには、先に Delino Console でチームの組織を選択してから、その組織で Gateway Cloud を開いてください。その後、Gateway 管理者が**アクセス**で最初のチームとワークスペースを作成します。
+1. [Delino Console](https://console.delino.io) にログインしてください。個人組織が自動的に作成されます。[Gateway Cloud](https://console.delino.io/products/gateway) を開くと、個人組織の**概要**が表示されます。チームで作業するには、先に Delino Console でチームの組織を選択してから、その組織で Gateway Cloud を開いてください。Gateway Cloud を開いてもワークスペースは作成されないため、まず Gateway 管理者が**アクセス**でチームとワークスペースを作成します。
 2. プロバイダー、プロバイダーキー、エイリアスを追加します。各ページは、[Gateway Cloud で利用できない機能](#differences)を除き、自分のインストール環境のコンソールと同じです。
 3. 仮想キーを発行します。**概要**に SDK 用のベース URL が表示されます。
 4. 自分のサブスクリプションを複数使用するには、**アカウント** を開きます。**モデル** には、判断待ちの大きな料金変更が表示されます。
@@ -46,6 +46,8 @@ Gateway Cloud は、Delino Gateway のホスト型プレビューです。2 つ�
    ```
 
 コマンドは、以降の `cloud` コマンドで使用するために、[ログイン情報を保存](/ja/guide/gateway/cli#saved-login)し、最初のワークスペースも保存します。アクセストークンは自動的に更新されます。ログイン情報を失効させて削除するには、`delino-gateway cloud logout` を実行します。
+
+以前のバージョンがオペレーティングシステムのキーチェーンに保存したログイン情報は、0.7.4 より新しいバージョンでは更新できません。アップグレード後に `delino-gateway cloud login --save` をもう一度実行してください。
 
 代わりに現在のターミナルにのみトークンを保持するには、次のコマンドを使用します。
 
@@ -101,6 +103,7 @@ CLI は `cloud` コマンドで `DELINO_GATEWAY_WORKSPACE`、`DELINO_GATEWAY_TOK
 - バックアップと復元、エージェントの実行、スケジュールに基づくキーのローテーション、Webhook、ステータスの公開、プロバイダーの明細書、OIDC ログインは利用できません。
 - `config.preview`、`config.apply`、`config.history`、`config.rollback` を使用して、[ワークスペース設定](/ja/guide/gateway/configuration)全体を変更できます。設定に含める各プロバイダーは、モックプロバイダーであるか、承認済みのオリジンを使用してキーを必須とするプロバイダーである必要があります。`config.import` はそれ以外のエンドポイントを削除し、警告を表示します。
 - `Health.ProbeInterval` は 0 または 1 分以上に設定する必要があります。プローブがない場合、[異常な状態のモデル](/ja/guide/gateway/routing#health)は後続のリクエストによってのみ復旧します。
+- `CIDRs` の[アクセスルール](/ja/guide/gateway/policies#access)は、クライアントの IP アドレスを照合します。
 - 監視ルールに `Destination` は指定できません。[記録されたアラート](/ja/guide/gateway/monitoring#recorded-alerts)は `monitor.get` で、プロバイダーのヘルスは `status.get` で確認します。
 
 リクエストの詳細は 30 日間保持されます。使用量の記録と監査エントリは 365 日間保持されます。
@@ -215,7 +218,7 @@ delino-gateway cloud get "$installation" --json
 
 - 公開された設定。
 - ステータス：ポリシーのバージョン、最終同期時刻、有効期限、リクエストの処理可否、同期の失敗、保留中のレポート数。
-- インストール環境全体の 1 時間ごとの使用量：リクエスト数、入力トークン数、出力トークン数、コスト。
+- インストール環境全体の 1 時間ごとの使用量：リクエスト数、入力トークン数、出力トークン数、コスト。0.7.4 より新しいバージョンでは、インストール環境は、その 1 時間が終わってから 5 分以上経過した後に使用量を送信します。
 
 プロンプト、レスポンス、プロバイダーキー、仮想キー、個々のキーや顧客ごとの使用量は受け取りません。
 

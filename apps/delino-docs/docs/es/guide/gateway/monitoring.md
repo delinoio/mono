@@ -141,6 +141,8 @@ Consulte las alertas en el campo `Alerts` de `monitor.get`. La puerta de enlace 
 
 La respuesta contiene la etiqueta y los campos seleccionados. No use nombres internos en las etiquetas.
 
+En las versiones posteriores a la 0.7.4, el porcentaje `availability` de cada día se redondea hacia abajo a dos decimales.
+
 En las versiones posteriores a la 0.6.4, `monitor.configure` rechaza un `Label` nuevo que otro espacio de trabajo ya publica.
 
 ## Recopilar métricas y trazas {#metrics}
