@@ -127,7 +127,7 @@ Get-WindowsImage -ImagePath D:\sources\install.wim
 
 A Windows sandbox runs commands as `LocalSystem`. A sandbox from an image of a Windows client edition needs at least 2 vCPUs and 4096 MiB of memory.
 
-**Warning:** Windows sandboxes have no network access in this version. Always select **No network** in the console, or use `--network none` in the CLI. OwnSand rejects a Windows sandbox with outbound access.
+**Warning:** Windows sandboxes have no network access in this version. In the console, the **Create a sandbox** form selects **No network** for the Windows base image and Windows snapshots. For a template of a Windows sandbox, select **No network** yourself. In the CLI, use `--network none`. OwnSand rejects a Windows sandbox with outbound access.
 
 ## Service {#service}
 

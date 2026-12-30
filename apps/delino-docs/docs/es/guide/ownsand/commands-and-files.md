@@ -43,7 +43,7 @@ Los valores de `--env` son visibles para otros usuarios de su equipo que puedan 
 ### Recursos que puede usar un comando
 
 - **Usuario:** `root` en los sandboxes de Linux y macOS, y `LocalSystem` en los de Windows.
-- **Entorno:** En un sandbox de Linux, `PATH` contiene los directorios habituales del sistema y `HOME` es `/`. Use `--env HOME=/root` para los programas que guardan archivos en el directorio personal.
+- **Entorno:** En un sandbox de Linux, `PATH` contiene los directorios habituales del sistema y `HOME` es `/root`. En una imagen cuyo asistente invitado proviene de la versión 0.4.3 del agente o de una anterior, `HOME` es `/`. En ese caso, use `--env HOME=/root` para los programas que guardan archivos en el directorio personal.
 - **Entrada:** Los comandos no reciben entrada estándar ni disponen de un terminal. Los programas que hacen preguntas no funcionan. Use sus opciones de respuesta automática, como `apt-get install -y`.
 - **Tamaño:** El comando, sus variables de entorno y su directorio de trabajo pueden ocupar en conjunto un máximo de 256 KiB. Si el script es más largo, escríbalo primero en un archivo.
 

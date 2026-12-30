@@ -74,7 +74,7 @@ Utilisez la même valeur pour toutes les commandes de l’agent que vous exécut
 Pour les bacs à sable disposant d’un accès sortant, l’agent :
 
 - crée une interface réseau pour chaque bac à sable. Son nom commence par `osb-`.
-- active le transfert IPv4.
+- active le transfert IPv4, s’il est désactivé, pendant que des bacs à sable avec accès sortant s’exécutent, puis rétablit le réglage précédent. Tant que l’agent le maintient activé, il bloque tout nouveau routage entre les autres interfaces réseau de l’appareil. Si l’appareil doit router du trafic, par exemple pour un VPN ou un environnement d’exécution de conteneurs, définissez `net.ipv4.ip_forward=1` de façon permanente avant de créer des bacs à sable.
 - gère une seule table `nftables` nommée `inet ownsand`. Cette table donne aux bacs à sable accès à Internet et bloque l’accès à l’appareil et aux réseaux privés. L’agent ne modifie pas les autres tables.
 - transmet les requêtes DNS des bacs à sable au premier serveur de noms indiqué dans le fichier `/etc/resolv.conf` de l’appareil.
 

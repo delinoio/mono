@@ -127,7 +127,7 @@ Get-WindowsImage -ImagePath D:\sources\install.wim
 
 Un bac à sable Windows exécute les commandes sous le compte `LocalSystem`. Un bac à sable créé à partir d’une image d’une édition cliente de Windows nécessite au moins 2 processeurs virtuels et 4096 Mio de mémoire.
 
-**Avertissement :** les bacs à sable Windows n’ont pas accès au réseau dans cette version. Sélectionnez toujours **Aucun réseau** dans la console ou utilisez `--network none` dans l’interface en ligne de commande. OwnSand refuse les bacs à sable Windows avec accès réseau sortant.
+**Avertissement :** les bacs à sable Windows n’ont pas accès au réseau dans cette version. Dans la console, le formulaire **Créer un bac à sable** sélectionne **Aucun accès réseau** pour l’image de base Windows et les instantanés Windows. Pour un modèle issu d’un bac à sable Windows, sélectionnez vous-même **Aucun accès réseau**. Dans l’interface en ligne de commande, utilisez `--network none`. OwnSand refuse les bacs à sable Windows avec accès réseau sortant.
 
 ## Service {#service}
 

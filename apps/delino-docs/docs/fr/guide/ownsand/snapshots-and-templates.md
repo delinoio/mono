@@ -88,7 +88,7 @@ Un nouvel instantané reste sur l’appareil qui l’a créé. Seul cet appareil
 Avant d’exporter, tenez compte des points suivants :
 
 - Un instantané exporté ne fonctionne que sur des appareils dotés du même système d’exploitation et de la même architecture que l’appareil d’origine. Un instantané macOS nécessite également un Mac compatible avec son modèle matériel.
-- La taille de l’exportation correspond à la taille totale du disque, et non à celle de la seule partie utilisée. L’instantané d’un bac à sable doté d’un disque de 20 Gio occupe au moins 20 Gio. Le [stockage](/fr/guide/accounts-billing/prices) vous est facturé jusqu’à la suppression de l’instantané. Pour les modèles que vous exportez, utilisez un disque de petite taille.
+- La taille de l’exportation correspond à la taille totale du disque, et non à celle de la seule partie utilisée. L’instantané d’un bac à sable doté d’un disque de 20 Gio occupe au moins 20 Gio. Le [stockage](/fr/guide/accounts-billing/prices) vous est facturé jusqu’à la suppression de l’instantané, et au minimum pendant 24 heures pour chaque exportation. Pour les modèles que vous exportez, utilisez un disque de petite taille.
 - L’appareil doit disposer de suffisamment d’espace disque libre pour stocker une copie temporaire lors d’une exportation ou d’un téléchargement.
 - Un instantané exporté est conservé lorsque son appareil est retiré. Un instantané local est perdu avec son appareil.
 

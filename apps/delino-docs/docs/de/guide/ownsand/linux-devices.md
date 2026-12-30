@@ -74,7 +74,7 @@ Verwenden Sie denselben Wert bei allen späteren Befehlen für den Agenten, etwa
 Für Sandboxes mit ausgehendem Netzwerkzugriff nimmt der Agent folgende Änderungen vor:
 
 - Er erstellt für jede Sandbox ein Netzwerkgerät. Dessen Name beginnt mit `osb-`.
-- Er aktiviert die IPv4-Weiterleitung.
+- Er aktiviert die IPv4-Weiterleitung, falls sie ausgeschaltet ist, solange Sandboxes mit ausgehendem Zugriff laufen, und stellt danach die vorherige Einstellung wieder her. Während der Agent sie eingeschaltet hat, blockiert er neues Routing zwischen den anderen Netzwerkschnittstellen des Geräts. Wenn das Gerät Datenverkehr weiterleiten muss, zum Beispiel für ein VPN oder eine Container-Laufzeit, setzen Sie `net.ipv4.ip_forward=1` dauerhaft, bevor Sie Sandboxes erstellen.
 - Er verwaltet eine eigene `nftables`-Tabelle namens `inet ownsand`. Die Tabelle ermöglicht Sandboxes den Internetzugriff und blockiert den Zugriff auf das Gerät und auf private Netzwerke. Andere Tabellen verändert der Agent nicht.
 - Er leitet DNS-Anfragen von Sandboxes an den ersten Nameserver in der Datei `/etc/resolv.conf` des Geräts weiter.
 

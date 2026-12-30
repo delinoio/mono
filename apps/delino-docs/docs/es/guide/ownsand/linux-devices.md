@@ -74,7 +74,7 @@ Utilice el mismo valor en todos los comandos del agente que ejecute posteriormen
 Para los sandboxes con acceso saliente, el agente:
 
 - Crea un dispositivo de red para cada sandbox. Su nombre comienza por `osb-`.
-- Habilita el reenvío de IPv4.
+- Habilita el reenvío de IPv4, si está desactivado, mientras se ejecutan sandboxes con acceso saliente, y después restaura el ajuste anterior. Mientras el agente lo mantiene activado, bloquea el enrutamiento nuevo entre las demás interfaces de red del dispositivo. Si el dispositivo tiene que enrutar tráfico, por ejemplo para una VPN o un entorno de ejecución de contenedores, establezca `net.ipv4.ip_forward=1` de forma permanente antes de crear sandboxes.
 - Gestiona una única tabla de `nftables` llamada `inet ownsand`. La tabla proporciona a los sandboxes acceso a Internet y bloquea el acceso al dispositivo y a las redes privadas. El agente no modifica otras tablas.
 - Reenvía las consultas DNS de los sandboxes al primer servidor de nombres que figura en el archivo `/etc/resolv.conf` del dispositivo.
 

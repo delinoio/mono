@@ -115,7 +115,7 @@ delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-
 ## 与常规安装的系统的区别
 
 - `systemd` 不会运行。`systemctl` 等命令会失败，软件包也不会启动其服务。请使用服务自身的命令启动服务。
-- `HOME` 为 `/`。如果程序需要 root 用户的主目录，请使用 `--env HOME=/root`。
+- `HOME` 为 `/root`。0.4.3 或更早版本代理的访客辅助程序会将其设为 `/`。使用这类辅助程序时，如果程序需要 root 用户的主目录，请使用 `--env HOME=/root`。
 - 命令以 `root` 身份运行。要以其他用户身份运行程序，请在 Dockerfile 中创建该用户，并使用 `runuser` 等命令。
 - 内核与之前相同，不包含任何内核模块。Docker、FUSE 文件系统以及需要内核模块的 VPN 程序均无法使用。
 - `/tmp` 位于内存中，最多可占用沙箱内存的一半。对于较大的临时文件，请将 `TMPDIR` 设置为磁盘上的目录，例如 `/var/tmp`。

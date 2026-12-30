@@ -74,7 +74,7 @@ Use the same value for every later agent command, such as `status`. The [agent r
 For sandboxes with outbound access, the agent:
 
 - creates one network device for each sandbox. Its name starts with `osb-`.
-- enables IPv4 forwarding.
+- enables IPv4 forwarding, if it is off, while sandboxes with outbound access run, and then restores the previous setting. While the agent has it on, the agent blocks new routing between the device's other network interfaces. If the device must route traffic, for example for a VPN or a container runtime, set `net.ipv4.ip_forward=1` permanently before you create sandboxes.
 - owns one `nftables` table named `inet ownsand`. The table gives sandboxes internet access and blocks access to the device and to private networks. The agent does not change other tables.
 - forwards DNS queries from sandboxes to the first name server in the device's `/etc/resolv.conf`.
 

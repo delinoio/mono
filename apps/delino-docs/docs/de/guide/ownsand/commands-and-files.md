@@ -43,7 +43,7 @@ Andere Benutzer Ihres Computers, die Prozesse auflisten können, sehen die Werte
 ### Was einem Befehl zur Verfügung steht
 
 - **Benutzer:** `root` in Linux- und macOS-Sandboxes und `LocalSystem` in Windows-Sandboxes.
-- **Umgebung:** In einer Linux-Sandbox enthält `PATH` die üblichen Systemverzeichnisse und `HOME` hat den Wert `/`. Verwenden Sie `--env HOME=/root` für Programme, die Dateien im Home-Verzeichnis speichern.
+- **Umgebung:** In einer Linux-Sandbox enthält `PATH` die üblichen Systemverzeichnisse und `HOME` hat den Wert `/root`. In einem Image, dessen Gasthilfsprogramm aus der Agent-Version 0.4.3 oder einer früheren stammt, hat `HOME` den Wert `/`. Verwenden Sie dort `--env HOME=/root` für Programme, die Dateien im Home-Verzeichnis speichern.
 - **Eingabe:** Ein Befehl erhält weder eine Standardeingabe noch ein Terminal. Programme, die Rückfragen stellen, funktionieren nicht. Verwenden Sie deren Optionen für automatische Antworten, etwa `apt-get install -y`.
 - **Größe:** Der Befehl, seine Umgebungsvariablen und sein Arbeitsverzeichnis dürfen zusammen höchstens 256 KiB groß sein. Schreiben Sie ein längeres Skript zuerst in eine Datei.
 
