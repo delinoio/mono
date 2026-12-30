@@ -248,10 +248,10 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
     setRevision((n) => n + 1);
   }
 
-  function loadPage(next: Route) {
+  function loadPage(next: Route, { keepSnapshot = false } = {}) {
     setRoute(next);
     setUsageQuery(undefined);
-    setSnapshot(undefined);
+    if (!keepSnapshot) setSnapshot(undefined);
     setDialog(undefined);
     refresh();
   }
@@ -259,7 +259,9 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   function navigate(next: Page, options?: PageNavigateOptions) {
     const target = offeredRoute({ page: next, ...options });
     pushRoute(target.page, target.tab);
-    loadPage(target);
+    loadPage(target, {
+      keepSnapshot: page === "Requests" && target.page === page && !options,
+    });
   }
 
   function setTab(next: string) {
