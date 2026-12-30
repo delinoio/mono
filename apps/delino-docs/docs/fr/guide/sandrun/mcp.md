@@ -108,6 +108,7 @@ Tous les outils utilisent l’organisation du serveur. Un appel attend au maximu
 - `timeout_seconds` arrête la commande une fois ce délai écoulé. Par défaut, il n’y a pas de limite.
 - `local_path` est relatif au répertoire dans lequel le serveur s’exécute, généralement la racine du projet. Si vous omettez l’argument, `sync` utilise ce répertoire.
 - `exec` renvoie les 8 premiers Kio et les 24 derniers Kio de la nouvelle sortie. Le champ `omitted` indique les positions du reste de la sortie, que `exec_output` permet de lire.
+- Une session n’exécute qu’un `sync` à la fois. Tant qu’il est actif, un autre appel à `sync` pour la même session échoue avec `failed_precondition`, même avec `force`. Le message d’erreur indique le `transfer_id` du `sync` actif, que l’agent peut transmettre à `transfer_status`.
 
 Les règles et les limites applicables aux fichiers et aux commandes sont les mêmes que pour les [sessions de développement](/fr/guide/sandrun/dev-sessions).
 

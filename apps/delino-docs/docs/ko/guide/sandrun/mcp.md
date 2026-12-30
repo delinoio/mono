@@ -108,6 +108,7 @@ Windows에서 에이전트가 명령어를 찾지 못하면 `delino.exe`의 전�
 - `timeout_seconds`는 지정한 시간이 지나면 명령을 중단합니다. 기본값은 시간 제한 없음입니다.
 - `local_path`는 서버가 실행되는 디렉터리를 기준으로 한 경로이며, 이 디렉터리는 보통 프로젝트 루트입니다. 이 인수를 생략하면 `sync`는 이 디렉터리를 사용합니다.
 - `exec`는 새 출력의 처음 8KiB와 마지막 24KiB를 반환합니다. `omitted` 필드가 나머지 출력의 위치를 알려 주며, `exec_output`으로 읽을 수 있습니다.
+- 한 세션에서는 `sync`가 한 번에 하나만 실행됩니다. 실행 중일 때 같은 세션에 `sync`를 다시 호출하면 `force`를 지정해도 `failed_precondition`으로 실패합니다. 오류 메시지에는 실행 중인 `sync`의 `transfer_id`가 있으며, 에이전트는 이 값을 `transfer_status`에 전달할 수 있습니다.
 
 파일과 명령에 적용되는 규칙과 제한은 [개발 세션](/ko/guide/sandrun/dev-sessions)과 같습니다.
 

@@ -1,6 +1,6 @@
 # TypeScript workflows
 
-Choose TypeScript in the editor and select a Linux dev session profile with SJE installed. Use one module with an async default export. The runner supplies the functions directly and strips types without checking them. Do not import packages or rely on Node.js globals.
+Choose TypeScript in the editor and select a Linux dev session profile. Its image must have SJE, the engine that runs the workflow code, at `/usr/local/bin/sje`. Use one module with an async default export. The runner supplies the functions directly and strips types without checking them. Do not import packages or rely on Node.js globals.
 
 ## Ask before running commands
 

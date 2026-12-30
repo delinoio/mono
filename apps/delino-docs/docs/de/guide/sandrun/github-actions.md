@@ -9,6 +9,7 @@ Sie benötigen:
 - Eine GitHub-Organisation auf github.com und ein GitHub-Konto mit Administratorzugriff auf diese Organisation, zum Beispiel das eines Organisationsinhabers. SandRun verbindet die Organisation nur für ein solches Konto. Persönliche Konten und GitHub Enterprise Server werden nicht unterstützt.
 - Administratorzugriff auf SandRun in Ihrer Delino-Organisation und OwnSand-Geräte in dieser Organisation. Siehe [OwnSand-Geräte verwenden](/de/guide/sandrun/ownsand-link).
 - Ein Image, das die [Anforderungen für GitHub Actions-Jobs](/de/guide/sandrun/images) erfüllt. Das BusyBox-Basis-Image erfüllt diese Anforderungen nicht.
+- Ein Abrechnungskonto mit aktivem Abonnement und Guthaben, mit dem Ihre Delino-Organisation verknüpft ist. Jeder Job, der auf einem SandRun-Runner startet, kostet 5 Credits. Siehe [Abrechnung einrichten](/de/guide/accounts-billing#set-up-billing).
 
 ## Eine GitHub-Organisation verbinden
 

@@ -18,7 +18,7 @@
 1. 请确认设备属于您所选的组织。
 2. 在**概览**页面检查**设备池**。设备必须处于**在线**状态，且可用的 vCPU、内存和磁盘空间必须满足配置要求。并非由 SandRun 创建的沙箱也会占用资源。
 3. 对于 macOS，请检查 Mac 上的 macOS 沙箱数量。上限为两个。使用 macOS 模板时，同一来源的沙箱只能同时运行一个，用于创建该模板的沙箱也计入其中。请参阅[运行器镜像](/zh-Hans/guide/sandrun/images)。
-4. 如果运行器一直处于**创建中**状态，请检查 OwnSand 中的计费状态。如果没有可用余额或有效订阅，OwnSand 会拒绝创建新沙箱。解决[计费](/zh-Hans/guide/accounts-billing/non-payment)问题后，请求会继续执行。
+4. 如果运行器一直处于**创建中**状态，请检查 OwnSand 中的计费状态。如果没有可用余额或有效订阅，OwnSand 会拒绝创建新沙箱。解决[计费](/zh-Hans/guide/accounts-billing/non-payment)问题后，请求会继续执行。对于 GitHub Actions 作业，如果组织未关联到订阅有效且有可用预付额度的结算账户，SandRun 也不会创建运行器。请参阅[设置结算](/zh-Hans/guide/accounts-billing#set-up-billing)。
 5. 如果其他请求的优先级更高，请等待或更改配置中的优先级。更改仅对新请求生效。
 
 ## 没有符合条件的设备

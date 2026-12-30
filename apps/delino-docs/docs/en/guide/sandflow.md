@@ -4,7 +4,7 @@ SandFlow runs a sequence of commands, agent conversations and decisions. Use a g
 
 ## Run a first workflow
 
-1. Open [SandFlow](https://console.delino.io/products/sandflow) for personal work or select the team in [Delino Console](https://console.delino.io). Ask the owner for product access. Use a [Linux dev session profile](/guide/sandrun/profiles) with capacity in OwnSand. For agent work, [allow the profile and connect a vendor](/guide/sandcrew/setup).
+1. Open [SandFlow](https://console.delino.io/products/sandflow) for personal work or select the team in [Delino Console](https://console.delino.io). Ask the owner for product access. SandFlow starts runs only when the organization is linked to a billing account that has an active subscription and credit, so [set up billing](/guide/accounts-billing#set-up-billing) first. Each successful command or agent step costs 1 credit. Use a [Linux dev session profile](/guide/sandrun/profiles) with capacity in OwnSand. For agent work, [allow the profile and connect a vendor](/guide/sandcrew/setup).
 2. Select **New**. Name the workflow, select goal mode and choose the profile and agent. Enter “Report the operating system of the runner” as the goal and “Use only uname -s” as the constraint.
 3. Leave unattended delegation off and both triggers empty. Select **Save**. Enter `{}` as the JSON input and select **Start run**.
 4. Open the run, check the proposed work and approve only the expected command. Inspect the output in the timeline. Rejecting a proposal skips that batch and sends the decision back to the manager.

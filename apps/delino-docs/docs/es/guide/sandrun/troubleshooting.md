@@ -18,7 +18,7 @@ Busque el estado o el mensaje que ve. Las páginas **Solicitudes** y **Ejecutore
 1. Compruebe que los dispositivos pertenezcan a la organización seleccionada.
 2. En la página **Vista general**, revise el **Grupo de dispositivos**. Debe haber un dispositivo **En línea** con suficientes vCPU, memoria y espacio en disco disponibles para el perfil. Los sandboxes que no creó SandRun también consumen recursos.
 3. Para macOS, cuente los sandboxes de macOS que hay en el Mac. El límite es de dos. Con una plantilla de macOS, solo puede ejecutarse un sandbox de ese origen, y el sandbox a partir del cual usted creó la plantilla también cuenta. Consulte [Imágenes de ejecutor](/es/guide/sandrun/images).
-4. Si un ejecutor permanece en el estado **Creando**, revise el estado de facturación en OwnSand. Si no tiene saldo ni una suscripción activa, OwnSand rechaza la creación de nuevos sandboxes. La solicitud continúa cuando usted soluciona el problema de [facturación](/es/guide/accounts-billing/non-payment).
+4. Si un ejecutor permanece en el estado **Creando**, revise el estado de facturación en OwnSand. Si no tiene saldo ni una suscripción activa, OwnSand rechaza la creación de nuevos sandboxes. La solicitud continúa cuando usted soluciona el problema de [facturación](/es/guide/accounts-billing/non-payment). En el caso de los trabajos de GitHub Actions, SandRun tampoco crea ejecutores si la organización no está vinculada a una cuenta de facturación con una suscripción activa y crédito. Consulte [Configurar la facturación](/es/guide/accounts-billing#set-up-billing).
 5. Si otras solicitudes tienen mayor prioridad, espere o cambie la prioridad en el perfil. El cambio solo se aplica a las solicitudes nuevas.
 
 ## Ningún dispositivo cumple los requisitos

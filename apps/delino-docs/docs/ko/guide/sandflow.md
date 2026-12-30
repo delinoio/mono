@@ -4,7 +4,7 @@ SandFlow는 일련의 명령 실행, 에이전트와의 대화, 의사 결정을
 
 ## 첫 워크플로 실행하기
 
-1. 개인 작업의 경우 [SandFlow](https://console.delino.io/products/sandflow)를 열고, 팀 작업의 경우 [Delino Console](https://console.delino.io)에서 팀을 선택하세요. 소유자에게 제품 액세스 권한을 요청하세요. OwnSand에서 가용 용량이 있는 [Linux 개발 세션 프로필](/ko/guide/sandrun/profiles)을 사용하세요. 에이전트로 작업하려면 [프로필을 허용하고 공급업체를 연결하세요](/ko/guide/sandcrew/setup).
+1. 개인 작업의 경우 [SandFlow](https://console.delino.io/products/sandflow)를 열고, 팀 작업의 경우 [Delino Console](https://console.delino.io)에서 팀을 선택하세요. 소유자에게 제품 액세스 권한을 요청하세요. SandFlow는 활성 구독과 크레딧이 있는 결제 계정에 조직이 연결된 경우에만 실행을 시작하므로, 먼저 [결제를 설정하세요](/ko/guide/accounts-billing#set-up-billing). 성공한 명령 또는 에이전트 단계마다 1크레딧이 부과됩니다. OwnSand에서 가용 용량이 있는 [Linux 개발 세션 프로필](/ko/guide/sandrun/profiles)을 사용하세요. 에이전트로 작업하려면 [프로필을 허용하고 공급업체를 연결하세요](/ko/guide/sandcrew/setup).
 2. **새로 만들기**를 선택하세요. 워크플로 이름을 지정하고 목표 모드를 선택한 다음 프로필과 에이전트를 선택하세요. 목표에 “러너의 운영 체제를 알려 주세요”를 입력하고 제약 조건에 “uname -s만 사용하세요”를 입력하세요.
 3. 무인 위임은 꺼진 상태로 두고 두 트리거는 모두 비워 두세요. **저장**을 선택하세요. JSON 입력란에 `{}`를 입력하고 **실행 시작**을 선택하세요.
 4. 실행 기록을 열어 제안된 작업을 확인하고 예상한 명령만 승인하세요. 타임라인에서 출력을 확인하세요. 제안을 거부하면 해당 작업 묶음을 건너뛰고 결정을 매니저에게 전달합니다.

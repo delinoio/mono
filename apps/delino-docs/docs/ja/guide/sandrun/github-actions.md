@@ -9,6 +9,7 @@ SandRun は、GitHub Actions ワークフローのジョブを、所有するデ
 - github.com 上の GitHub 組織と、組織のオーナーなど、その組織の管理者アクセス権を持つ GitHub アカウント。SandRun は、このようなアカウントの場合にのみ組織を接続します。個人アカウントと GitHub Enterprise Server はサポートされていません。
 - Delino の組織の SandRun 管理者権限と、その組織の OwnSand デバイス。[OwnSand デバイスの使用](/ja/guide/sandrun/ownsand-link)を参照してください。
 - [GitHub Actions ジョブの要件](/ja/guide/sandrun/images)を満たすイメージ。BusyBox ベースイメージは要件を満たしていません。
+- 有効なサブスクリプションとクレジット残高があり、Delino 組織がリンクされている請求先アカウント。SandRun ランナーで開始するジョブごとに 5 クレジットが課金されます。[請求の設定](/ja/guide/accounts-billing#set-up-billing)を参照してください。
 
 ## GitHub 組織を接続する
 

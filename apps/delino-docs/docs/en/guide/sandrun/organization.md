@@ -57,7 +57,7 @@ By default, a member can create any number of dev sessions. To set a limit, open
 
 ## Audit events
 
-**Audit events** shows changes in the organization, newest first. All members can read them. SandRun keeps them for 90 days. Each event shows the time, the action, the person, the target and, where relevant, the affected user. For actions with an API key, it also shows the key.
+**Audit events** shows changes in the organization, newest first. All members can read them. SandRun keeps them for 90 days. Each event shows the time, the action, the person, the target and, where relevant, the affected user. For actions with an API key, it also shows the key. When another Delino service, such as SandCrew or SandFlow, acted for the person, the event also shows the client ID of that service.
 
 SandRun records these actions:
 

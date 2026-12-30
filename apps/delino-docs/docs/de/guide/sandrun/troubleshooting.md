@@ -18,7 +18,7 @@ Suchen Sie nach dem Status oder der Meldung, die Sie sehen. Auf den Seiten **Anf
 1. Prüfen Sie, ob die Geräte zur ausgewählten Organisation gehören.
 2. Prüfen Sie auf der Seite **Übersicht** den **Gerätepool**. Ein Gerät muss **Online** sein und über genügend freie vCPUs, Arbeitsspeicher und Speicherplatz für das Profil verfügen. Auch Sandboxes, die nicht von SandRun erstellt wurden, beanspruchen Kapazität.
 3. Zählen Sie bei macOS die macOS-Sandboxes auf dem Mac. Das Limit liegt bei zwei. Bei einer macOS-Vorlage kann nur eine Sandbox mit diesem Ursprung ausgeführt werden. Die Sandbox, aus der Sie die Vorlage erstellt haben, zählt dabei ebenfalls. Siehe [Runner-Images](/de/guide/sandrun/images).
-4. Wenn ein Runner im Status **Wird erstellt** bleibt, prüfen Sie den Abrechnungsstatus in OwnSand. Ohne Guthaben oder aktives Abonnement lehnt OwnSand neue Sandboxes ab. Die Anfrage wird fortgesetzt, sobald Sie das [Abrechnungsproblem](/de/guide/accounts-billing/non-payment) behoben haben.
+4. Wenn ein Runner im Status **Wird erstellt** bleibt, prüfen Sie den Abrechnungsstatus in OwnSand. Ohne Guthaben oder aktives Abonnement lehnt OwnSand neue Sandboxes ab. Die Anfrage wird fortgesetzt, sobald Sie das [Abrechnungsproblem](/de/guide/accounts-billing/non-payment) behoben haben. Bei einem GitHub-Actions-Job erstellt auch SandRun keinen Runner, solange die Organisation nicht mit einem Abrechnungskonto verknüpft ist, das ein aktives Abonnement und Guthaben hat. Siehe [Abrechnung einrichten](/de/guide/accounts-billing#set-up-billing).
 5. Wenn andere Anfragen eine höhere Priorität haben, warten Sie oder ändern Sie die Priorität im Profil. Die Änderung gilt nur für neue Anfragen.
 
 ## Kein geeignetes Gerät
