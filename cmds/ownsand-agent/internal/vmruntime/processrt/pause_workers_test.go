@@ -459,6 +459,10 @@ func TestProcessResumeRollbackConfirmsStop(t *testing.T) {
 			rollbackDeadline := 300 * time.Millisecond
 			switch tc.stuck {
 			case "worker":
+				// The error names a worker only after one full scan. On
+				// macOS a scan runs ps, which took longer than 300 ms on a
+				// loaded runner, so this deadline is longer.
+				rollbackDeadline = 2 * time.Second
 				target.workerStopWait = rollbackDeadline
 				target.observeWorkerStopped = func(ctx context.Context, pid int) (bool, error) {
 					if !failed {
