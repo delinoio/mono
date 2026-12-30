@@ -14,6 +14,7 @@ import {
   AgentActivity,
   InputRejectionReason,
   PermissionOptionKind,
+  PermissionResponseSchema,
   PermissionOptionSchema,
   PermissionOutcome,
   StopReason,
@@ -81,9 +82,11 @@ import {
 import { allPagesKey, invalidateServices, uuidV7 } from "./api.ts";
 import { Console, OrgPage } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
+import { ChatItemView } from "./components/chat-items.tsx";
 import { MAX_AUTH_JSON_BYTES } from "./components/credentials.tsx";
 import { OrgContextProvider } from "./components/shell.tsx";
 import { AuthMode } from "./config.ts";
+import { ChatItemKind, type PermissionItem } from "./transcript.ts";
 import {
   createMockTransport,
   MOCK_IDS,
@@ -4078,6 +4081,79 @@ describe("chat view", () => {
         '{"sessionUpdate":"usage_update","used":1200,"sampleId":9007199254740993,"limit":1e400}',
       ),
     ).toBeTruthy();
+  });
+
+  test("labels unnamed permission choices and answers by their original IDs", async () => {
+    const options = [
+      create(PermissionOptionSchema, {
+        optionId: "allow-original-id",
+        name: "",
+        kind: PermissionOptionKind.ALLOW_ONCE,
+      }),
+      create(PermissionOptionSchema, {
+        optionId: "named-original-id",
+        name: "Keep this label",
+        kind: PermissionOptionKind.ALLOW_ALWAYS,
+      }),
+      create(PermissionOptionSchema, {
+        optionId: "reject-original-id",
+        name: "   ",
+        kind: PermissionOptionKind.REJECT_ALWAYS,
+      }),
+    ];
+    const item: PermissionItem = {
+      kind: ChatItemKind.Permission,
+      key: "synthetic-permission",
+      permissionRequestId: "synthetic-request-id",
+      toolCallId: "synthetic-tool-call-id",
+      toolTitle: "synthetic command",
+      options,
+      response: undefined,
+    };
+    let answered: [string, string] | undefined;
+    const pending = render(
+      <ChatItemView
+        item={item}
+        actions={{
+          answer: async (requestId, optionId) => {
+            answered = [requestId, optionId];
+          },
+        }}
+      />,
+    );
+    expect(
+      screen.getAllByRole("button").map((button) => button.textContent),
+    ).toEqual(["Allow once", "Keep this label", "Always reject"]);
+    await click(screen.getByRole("button", { name: "Allow once" }));
+    expect(answered).toEqual(["synthetic-request-id", "allow-original-id"]);
+    pending.unmount();
+
+    render(
+      <ChatItemView
+        item={item}
+        actions={{
+          answer: async () => undefined,
+          acceptedOption: () => "reject-original-id",
+        }}
+      />,
+    );
+    expect(screen.getByText("Answer: Always reject")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+    cleanup();
+
+    render(
+      <ChatItemView
+        item={{
+          ...item,
+          response: create(PermissionResponseSchema, {
+            outcome: PermissionOutcome.SELECTED,
+            optionId: "reject-original-id",
+          }),
+        }}
+        actions={{}}
+      />,
+    );
+    expect(screen.getByText("Answer: Always reject")).toBeTruthy();
   });
 
   test("answers a permission request with one button per option", async () => {
