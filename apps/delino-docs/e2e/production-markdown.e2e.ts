@@ -695,7 +695,7 @@ async function checkHomeSiblingLinks(outDir: string) {
 const englishHintTemplate =
   "For AI agents: the complete documentation index is available at {{llmsTxtUrl}}, the full documentation bundle is available at {{llmsFullTxtUrl}}.";
 const koreanHintTemplate =
-  "AI 에이전트용 안내: 전체 문서 색인: {{llmsTxtUrl}}, 전체 문서 번들: {{llmsFullTxtUrl}}.";
+  "AI 에이전트용 안내: 전체 문서 색인은 {{llmsTxtUrl}}, 전체 문서 번들은 {{llmsFullTxtUrl}}에서 확인할 수 있습니다.";
 
 /** Returns the language folder prefix of a language, such as `ko/`. */
 function bundleDirectory(lang: string) {
