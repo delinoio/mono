@@ -15,7 +15,6 @@ En esta página se enumeran los comandos, los ajustes, los archivos y los códig
 | `ownsand-agent reset --yes`     | Eliminar todos los datos locales y la clave del dispositivo                                              |
 | `ownsand-agent service print`   | Mostrar la definición del servicio sin realizar cambios                                                  |
 | `ownsand-agent service install` | Instalar la definición del servicio                                                                      |
-| `ownsand-agent service migrate` | Solo en Windows: convertir un servicio de una versión anterior del agente al formato actual              |
 | `ownsand-agent version`         | Mostrar la versión                                                                                       |
 
 Todos los comandos admiten `--state-dir <directory>` y `--no-color`. La variable `NO_COLOR` también desactiva el color.

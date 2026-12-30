@@ -15,7 +15,6 @@
 | `ownsand-agent reset --yes`     | 모든 로컬 데이터와 기기 키를 삭제합니다                                       |
 | `ownsand-agent service print`   | 아무것도 변경하지 않고 서비스 정의를 출력합니다                               |
 | `ownsand-agent service install` | 서비스 정의를 설치합니다                                                      |
-| `ownsand-agent service migrate` | Windows 전용: 이전 에이전트 버전의 서비스를 현재 형식으로 변경합니다          |
 | `ownsand-agent version`         | 버전을 출력합니다                                                             |
 
 모든 명령에서 `--state-dir <directory>`와 `--no-color`를 사용할 수 있습니다. `NO_COLOR` 변수로도 색상 표시를 끌 수 있습니다.

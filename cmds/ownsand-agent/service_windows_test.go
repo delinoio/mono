@@ -76,24 +76,6 @@ func TestServicePrintRejectsPercentStateDirectory(t *testing.T) {
 	}
 }
 
-func TestServiceMigrationPreservesRunArguments(t *testing.T) {
-	launcher := `C:\Program Files\OwnSand Agent\ownsand-service.exe`
-	old := `"D:\Agent Files\ownsand-agent.exe" run --state-dir "D:\Agent State" --no-color`
-	path, migrated, err := migratedWindowsServicePath(old, launcher)
-	if err != nil || migrated {
-		t.Fatalf("migrate %q = migrated %v, error %v", old, migrated, err)
-	}
-	result := windows.UTF16PtrToString(path)
-	args, err := windows.DecomposeCommandLine(result)
-	want := []string{launcher, "service", "launch", "run", "--state-dir", `D:\Agent State`, "--no-color"}
-	if err != nil || !reflect.DeepEqual(args, want) {
-		t.Fatalf("migrated command line = %q, %v, want %q", args, err, want)
-	}
-	if _, migrated, err := migratedWindowsServicePath(result, launcher); err != nil || !migrated {
-		t.Fatalf("repeat migration = migrated %v, error %v", migrated, err)
-	}
-}
-
 func TestServiceLauncherDirectorySecurity(t *testing.T) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		t.Skip("creating the launcher directory needs an elevated administrator")
@@ -196,8 +178,8 @@ func TestStartupDiagnosticForInvalidConfiguration(t *testing.T) {
 		eventError error
 		wantEvent  string
 	}{
-		{name: "direct service", args: buildDirectArgs},
-		{name: "migrated service", args: buildLauncherArgs},
+		{name: "direct run diagnostic", args: buildDirectArgs},
+		{name: "launcher service", args: buildLauncherArgs},
 		{name: "directory creation fails", args: buildDirectArgs, blockMkdir: true, wantEvent: "could not prepare the service state directory"},
 		{name: "file open fails", args: buildLauncherArgs, blockOpen: true, wantEvent: "could not open agent.log"},
 		{name: "Event Log write fails", args: buildDirectArgs, blockOpen: true, eventError: errors.New("write failed"), wantEvent: "could not open agent.log"},
