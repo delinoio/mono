@@ -533,9 +533,7 @@ If OwnSand rejects the API key used by a capacity request, `GetCapacity` returns
 
 If the caller's own deadline expires or the caller cancels while `GetCapacity` waits for OwnSand `ListDevices`, the call returns `deadline_exceeded` with `request deadline exceeded` or `canceled`. An OwnSand `unavailable` or `deadline_exceeded` response while the caller's request context is active returns `unavailable` with `OwnSand is unavailable; try again`.
 
-For the effective vCPU limit, `GetCapacity` uses the [exact OwnSand limit](protos-ownsand-api-contract.md#device-limits). If the exact limit is zero and the legacy limit is positive, SandRun widens the legacy limit to `int64`. A device with both limits at zero reports zero.
-
-For allocated vCPUs, `GetCapacity` uses the [exact OwnSand total](protos-ownsand-api-contract.md#device-limits) when present, including zero. If OwnSand omits the exact total, SandRun widens the legacy count to `int64`. If there is no allocation, SandRun reports zero allocated vCPUs.
+`GetCapacity` uses the [exact OwnSand values](protos-ownsand-api-contract.md#device-limits) for both the effective vCPU limit (`Device.effective_vcpu_limit_count`) and allocated vCPUs (`DeviceAllocation.vcpu_total_count`), including zero. If there is no allocation, SandRun reports zero allocated vCPUs.
 
 ### Metrics
 

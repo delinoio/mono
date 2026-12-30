@@ -194,7 +194,7 @@ func TestRPCMetering(t *testing.T) {
 	}
 	expectUsage(t, env, org.ID, map[ownsandv1.BillingMeter]int64{meterClassA: 3, meterClassB: 2})
 
-	// CreateEnrollmentToken and Enroll are Class A; UpdateDeviceLimits too.
+	// CreateEnrollmentToken and Enroll are Class A; ReplaceDeviceLimits too.
 	// The device authentication and the agent channel are not billed.
 	_, agent := setupAgent(t, env, org, nil)
 	expectUsage(t, env, org.ID, map[ownsandv1.BillingMeter]int64{meterClassA: 6, meterClassB: 2})

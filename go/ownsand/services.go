@@ -190,7 +190,7 @@ func (s *DeviceService) Get(ctx context.Context, req *ownsandv1.GetDeviceRequest
 
 // ReplaceLimits replaces the device limits. The request has two modes, and
 // the server rejects a request that does not match its mode with
-// invalid_argument. New code uses this method.
+// invalid_argument.
 //
 // Explicit replacement (PreserveVcpuOvercommit false): all four values are
 // present, including vcpu_overcommit_percent. An explicit zero capacity is
@@ -203,13 +203,6 @@ func (s *DeviceService) Get(ctx context.Context, req *ownsandv1.GetDeviceRequest
 // percentage is rejected with invalid_argument.
 func (s *DeviceService) ReplaceLimits(ctx context.Context, req *ownsandv1.ReplaceDeviceLimitsRequest) (*ownsandv1.ReplaceDeviceLimitsResponse, error) {
 	return unary(ctx, s.c, s.c.devices.ReplaceDeviceLimits, req)
-}
-
-// UpdateLimits sets all four device limits with implicit field presence: a
-// missing value reads as zero. Legacy, kept for v1 clients; use
-// ReplaceLimits.
-func (s *DeviceService) UpdateLimits(ctx context.Context, req *ownsandv1.UpdateDeviceLimitsRequest) (*ownsandv1.UpdateDeviceLimitsResponse, error) {
-	return unary(ctx, s.c, s.c.devices.UpdateDeviceLimits, req)
 }
 
 // Remove revokes the device credentials and requests local cleanup.

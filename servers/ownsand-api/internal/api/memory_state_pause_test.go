@@ -47,8 +47,8 @@ func newPauseFixtureOn(t *testing.T, saves bool, hostOS ownsandv1.HostOs, opts .
 
 func (f *pauseFixture) setLimits(t *testing.T, limits *ownsandv1.DeviceLimits) {
 	t.Helper()
-	if _, err := f.org.OwnerClient.Device.UpdateDeviceLimits(t.Context(), connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
-		OrganizationId: f.org.ID, DeviceId: f.dev.ID, Limits: limits})); err != nil {
+	if _, err := f.org.OwnerClient.Device.ReplaceDeviceLimits(t.Context(), connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{
+		OrganizationId: f.org.ID, DeviceId: f.dev.ID, Limits: limitsInput(limits)})); err != nil {
 		t.Fatal(err)
 	}
 }

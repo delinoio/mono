@@ -14,7 +14,7 @@ import (
 func TestCurrentHostPressure(t *testing.T) {
 	busy, spare := linuxDevice("a"), linuxDevice("z")
 	busy.Capabilities.MemoryMib = 8192
-	spare.Allocation.VcpuCount = 2
+	spare.Allocation.VcpuTotalCount = proto.Int64(2)
 	busy.LoadTime = now
 	for _, tc := range []struct {
 		name      string
