@@ -155,9 +155,6 @@ func (a *authInterceptor) authenticate(ctx context.Context, procedure string, he
 	if p.IsAPIKey() && !authz.APIKeyAcceptedForProcedure(procedure) {
 		return ctx, ErrPermission("a personal API key is accepted only on DevSessionService RPCs")
 	}
-	if a.authn.Service.Fixture == nil && directoryProcedure(procedure) {
-		return ctx, ErrPrecondition("Delino Accounts manages organizations, memberships and product connections")
-	}
 	if p.Kind == auth.PrincipalDelegated {
 		if !authz.DelegationAcceptedForProcedure(procedure) {
 			return ctx, ErrPermission("this RPC does not accept delegated calls")

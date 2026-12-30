@@ -176,13 +176,16 @@ func registerCore(r *Registry) error {
 	if s.Directory != nil {
 		r.AddLeaseComponent(lease.ComponentFunc{ComponentName: "directory", RunFunc: s.DirectoryWorker})
 	}
-	var organizations sandrunv1connect.OrganizationServiceHandler = api.OrganizationHandler{Service: s}
-	var members sandrunv1connect.MemberServiceHandler = sandrunv1connect.UnimplementedMemberServiceHandler{}
 	if s.Fixture != nil {
-		organizations, members = s.Fixture.Organizations, s.Fixture.Members
+		r.Handle(sandrunv1connect.NewOrganizationServiceHandler(s.Fixture.Organizations, r.HandlerOptions()...))
+		r.Handle(sandrunv1connect.NewMemberServiceHandler(s.Fixture.Members, r.HandlerOptions()...))
+	} else {
+		// The v1 schema still includes operations that Accounts now owns.
+		_, organizations := sandrunv1connect.NewOrganizationServiceHandler(api.OrganizationHandler{Service: s}, r.HandlerOptions()...)
+		r.Handle(sandrunv1connect.OrganizationServiceGetOrganizationProcedure, organizations)
+		r.Handle(sandrunv1connect.OrganizationServiceListOrganizationsProcedure, organizations)
+		r.Handle(sandrunv1connect.OrganizationServiceUpdateOrganizationSettingsProcedure, organizations)
 	}
-	r.Handle(sandrunv1connect.NewOrganizationServiceHandler(organizations, r.HandlerOptions()...))
-	r.Handle(sandrunv1connect.NewMemberServiceHandler(members, r.HandlerOptions()...))
 	r.Handle(sandrunv1connect.NewApiKeyServiceHandler(api.APIKeyHandler{Service: s}, r.HandlerOptions()...))
 	r.Handle(sandrunv1connect.NewAuditServiceHandler(api.AuditHandler{Service: s}, r.HandlerOptions()...))
 	r.AddDailyJob(jobs.AuditRetention(s.DB))

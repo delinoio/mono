@@ -77,16 +77,6 @@ func (c *Client) AllOrganizations(ctx context.Context, req *sandrunv1.ListOrgani
 	return paginate(ctx, c.organizations.ListOrganizations, req, (*sandrunv1.ListOrganizationsResponse).GetOrganizations)
 }
 
-// AllInvitations iterates over every invitation of ListInvitations.
-func (c *Client) AllInvitations(ctx context.Context, req *sandrunv1.ListInvitationsRequest) iter.Seq2[*sandrunv1.Invitation, error] {
-	return paginate(ctx, c.members.ListInvitations, req, (*sandrunv1.ListInvitationsResponse).GetInvitations)
-}
-
-// AllMembers iterates over every member of ListMembers.
-func (c *Client) AllMembers(ctx context.Context, req *sandrunv1.ListMembersRequest) iter.Seq2[*sandrunv1.Member, error] {
-	return paginate(ctx, c.members.ListMembers, req, (*sandrunv1.ListMembersResponse).GetMembers)
-}
-
 // AllGitHubInstallations iterates over every installation of
 // ListGitHubInstallations.
 func (c *Client) AllGitHubInstallations(ctx context.Context, req *sandrunv1.ListGitHubInstallationsRequest) iter.Seq2[*sandrunv1.GitHubInstallation, error] {

@@ -20,6 +20,13 @@ import (
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
 
+func seedLink(t *testing.T, f *fixture, org string) {
+	t.Helper()
+	if !f.srv.AddOwnSandLink(org) {
+		t.Fatalf("could not seed the OwnSand link for %s", org)
+	}
+}
+
 func TestStatus(t *testing.T) {
 	const (
 		active  = sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE
@@ -47,7 +54,7 @@ func TestStatus(t *testing.T) {
 			f.srv.AddRunner(&sandrunv1.Runner{RunnerId: "n1", OrganizationId: f.org, State: sandrunv1.RunnerState_RUNNER_STATE_BUSY})
 			switch tc.state {
 			case active:
-				f.ok("fixture-key\n", "--org", f.org, "ownsand", "link", "--ownsand-org", "os-org")
+				seedLink(t, f, f.org)
 			case invalid:
 				// The shared fake provisions active links. Override the read to model an invalid link.
 				proxyURL, err := url.Parse(f.srv.URL)
@@ -136,7 +143,7 @@ func TestStatusRPCError(t *testing.T) {
 		for _, output := range []string{"text", "json"} {
 			t.Run(tc.procedure+"/"+tc.code.String()+"/"+output, func(t *testing.T) {
 				f := newFixture(t)
-				f.ok("fixture-key\n", "--org", f.org, "ownsand", "link", "--ownsand-org", "os-org")
+				seedLink(t, f, f.org)
 				const message = "status fixture failure"
 				f.srv.Fail(tc.procedure, connect.NewError(tc.code, errors.New(message)))
 				r := f.run("", "--org", f.org, "--output", output, "status")

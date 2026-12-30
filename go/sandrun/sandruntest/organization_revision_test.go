@@ -3,6 +3,7 @@
 package sandruntest_test
 
 import (
+	"net/http"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -12,6 +13,7 @@ import (
 	"github.com/delinoio/mono/go/sandrun"
 	"github.com/delinoio/mono/go/sandrun/sandruntest"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
 
 func TestOrganizationSettingsRevision(t *testing.T) {
@@ -19,13 +21,14 @@ func TestOrganizationSettingsRevision(t *testing.T) {
 
 	for _, tt := range []struct {
 		name string
-		add  func(t *testing.T, server *sandruntest.Server, client *sandrun.Client) *sandrunv1.Organization
+		add  func(t *testing.T, server *sandruntest.Server) *sandrunv1.Organization
 	}{
-		{"seed helper", func(_ *testing.T, server *sandruntest.Server, _ *sandrun.Client) *sandrunv1.Organization {
+		{"seed helper", func(_ *testing.T, server *sandruntest.Server) *sandrunv1.Organization {
 			return server.AddOrganization("seeded")
 		}},
-		{"create RPC", func(t *testing.T, _ *sandruntest.Server, client *sandrun.Client) *sandrunv1.Organization {
-			res, err := client.Organizations().CreateOrganization(t.Context(), connect.NewRequest(&sandrunv1.CreateOrganizationRequest{Name: "created"}))
+		{"create RPC", func(t *testing.T, server *sandruntest.Server) *sandrunv1.Organization {
+			client := sandrunv1connect.NewOrganizationServiceClient(http.DefaultClient, server.URL, fixtureAuth(server))
+			res, err := client.CreateOrganization(t.Context(), connect.NewRequest(&sandrunv1.CreateOrganizationRequest{Name: "created"}))
 			if err != nil {
 				t.Fatalf("create organization: %v", err)
 			}
@@ -53,7 +56,7 @@ func TestOrganizationSettingsRevision(t *testing.T) {
 					t.Errorf("%s: settings revision = %d, want %d", what, got, revision)
 				}
 			}
-			added := tt.add(t, server, client)
+			added := tt.add(t, server)
 			id := added.GetOrganizationId()
 			check("added", added, nil, 1)
 			checkReads := func(what string, limit *int32, revision int64) {

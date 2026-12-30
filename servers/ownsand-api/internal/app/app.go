@@ -288,13 +288,15 @@ func build(opts Options, setup func(*api.Service)) (*App, error) {
 	unary := func(path string, h http.Handler, streaming ...string) (string, http.Handler) {
 		return path, api.UnaryReadDeadline(h, timing.UnaryBodyDeadline(), opts.Logger, streaming...)
 	}
-	var organizations ownsandv1connect.OrganizationServiceHandler = api.OrganizationHandler{Service: svc}
-	var members ownsandv1connect.MemberServiceHandler = ownsandv1connect.UnimplementedMemberServiceHandler{}
 	if svc.Fixture != nil {
-		organizations, members = svc.Fixture.Organizations, svc.Fixture.Members
+		add(unary(ownsandv1connect.NewOrganizationServiceHandler(svc.Fixture.Organizations, handlerOpts...)))
+		add(unary(ownsandv1connect.NewMemberServiceHandler(svc.Fixture.Members, handlerOpts...)))
+	} else {
+		// The v1 schema still includes operations that Accounts now owns.
+		_, organizations := ownsandv1connect.NewOrganizationServiceHandler(api.OrganizationHandler{Service: svc}, handlerOpts...)
+		add(unary(ownsandv1connect.OrganizationServiceGetOrganizationProcedure, organizations))
+		add(unary(ownsandv1connect.OrganizationServiceListOrganizationsProcedure, organizations))
 	}
-	add(unary(ownsandv1connect.NewOrganizationServiceHandler(organizations, handlerOpts...)))
-	add(unary(ownsandv1connect.NewMemberServiceHandler(members, handlerOpts...)))
 	add(unary(ownsandv1connect.NewApiKeyServiceHandler(api.APIKeyHandler{Service: svc}, handlerOpts...)))
 	add(unary(ownsandv1connect.NewDeviceServiceHandler(api.DeviceHandler{Service: svc}, handlerOpts...)))
 	agentPath, agentHandler := ownsandv1connect.NewAgentServiceHandler(api.AgentHandler{Service: svc}, handlerOpts...)

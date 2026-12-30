@@ -684,13 +684,7 @@ var commandTable map[string]map[string]commandFunc
 func init() {
 	commandTable = map[string]map[string]commandFunc{
 		"org": {
-			"list": (*app).orgList, "create": (*app).orgCreate, "get": (*app).orgGet,
-			"delete": (*app).orgDelete, "transfer": (*app).orgTransfer,
-		},
-		"member": {
-			"list": (*app).memberList, "invite": (*app).memberInvite, "invitations": (*app).memberInvitations,
-			"revoke-invitation": (*app).memberRevokeInvitation, "accept": (*app).memberAccept,
-			"set-role": (*app).memberSetRole, "remove": (*app).memberRemove,
+			"list": (*app).orgList, "get": (*app).orgGet,
 		},
 		"device": {
 			"list": (*app).deviceList, "get": (*app).deviceGet, "set-limits": (*app).deviceSetLimits, "remove": (*app).deviceRemove,

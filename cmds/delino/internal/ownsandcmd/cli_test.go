@@ -98,7 +98,6 @@ func TestUsageErrors(t *testing.T) {
 		{"sandbox", "create", "--image", "linux", "--idle-ttl", "1h", "--max-ttl", "0s", "--vcpu", "1", "--memory", "1", "--disk", "1"},                    // zero max
 		{"sandbox", "exec", "not-an-id", "--", "ls"},
 		{"sandbox", "exec", r.f.sb},
-		{"member", "accept", "osi_secret_as_argument"},
 		{"device", "set-limits", r.f.dev, "--vcpu", "1"},
 		{"--output", "yaml", "org", "list"},
 		{"--output=", "org", "list"},
@@ -113,7 +112,7 @@ func TestUsageErrors(t *testing.T) {
 		}
 	}
 	for _, c := range r.f.callNames() {
-		if c == "CreateSandbox" || c == "AcceptInvitation" || c == "ReplaceDeviceLimits" {
+		if c == "CreateSandbox" || c == "ReplaceDeviceLimits" {
 			t.Fatalf("%s sent for an invalid command", c)
 		}
 	}
@@ -375,7 +374,7 @@ func TestImplicitHelpValidatesLaterArguments(t *testing.T) {
 		{[]string{"--help", "org", "list", "--output", "yaml", "--output", "text"}, `unknown output format "yaml"`},
 		{[]string{"--help", "sandbox", "exec", "--output=yaml", "--output=text", "id", "ls"}, `unknown output format "yaml"`},
 		// The value of a subcommand flag is not the first unsupported format.
-		{[]string{"--help", "org", "create", "--name", "--output=xml", "--output=yaml"}, `unknown output format "yaml"`},
+		{[]string{"--help", "api-key", "create", "--name", "--output=xml", "--output=yaml"}, `unknown output format "yaml"`},
 		{[]string{"--output=yaml", "--help"}, `unknown output format "yaml"`},
 		{[]string{"--output=yaml", "-h"}, `unknown output format "yaml"`},
 		{[]string{"org", "list", "--output=yaml", "--help"}, `unknown output format "yaml"`},
@@ -425,9 +424,9 @@ func TestImplicitHelpControls(t *testing.T) {
 		{"--help", "--output=json", "--output=text"},
 		{"org", "list", "--help", "--output=text", "--output=json"},
 		// A subcommand flag value that looks like a format flag is not one.
-		{"--help", "org", "create", "--name", "--output=yaml"},
-		{"--help", "org", "create", "--name", "--output=yaml", "--output=text"},
-		{"--help", "org", "create", "--name", "--output", "--output=text"},
+		{"--help", "api-key", "create", "--name", "--output=yaml"},
+		{"--help", "api-key", "create", "--name", "--output=yaml", "--output=text"},
+		{"--help", "api-key", "create", "--name", "--output", "--output=text"},
 		{"org", "list", "--output=json", "-h"},
 		{"org", "list", "--help", "--", "--bogus"},
 		{"sandbox", "exec", "--help", "id", "--", "ls", "--bogus"},
@@ -512,7 +511,6 @@ func TestSubcommandHelpShowsOperands(t *testing.T) {
 		{[]string{"sandbox", "exec", "--help"}, "Usage: delino ownsand sandbox exec [flags] <sandbox-id> [--] <command> [arguments]\n"},
 		{[]string{"file", "read", "--help"}, "Usage: delino ownsand file read [flags] <sandbox-id> <guest-path>\n"},
 		{[]string{"file", "write", "--help"}, "Usage: delino ownsand file write [flags] <sandbox-id> <guest-path>\n"},
-		{[]string{"member", "set-role", "--help"}, "Usage: delino ownsand member set-role [flags] <user-id>\n"},
 		{[]string{"org", "list", "--help"}, "Usage: delino ownsand org list [flags]\n"},
 		{[]string{"sandbox", "create", "--help"}, "Usage: delino ownsand sandbox create [flags]\n"},
 	} {
@@ -626,16 +624,6 @@ func TestExecDiagnosticsEscapeTextAndPreserveJSON(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestSecretFilePathErrorIsEscaped(t *testing.T) {
-	r := newRunner(t)
-	path := filepath.Join(t.TempDir(), "missing\nfile")
-	res := r.run("member", "accept", "--no-color", "--secret-file", path)
-	if res.code != ExitError || strings.Count(res.stderr, "\n") != 1 || !strings.Contains(res.stderr, "missing\\nfile") {
-		t.Fatalf("missing secret file: %+v", res)
-	}
-	assertNoControlBytes(t, res.stderr)
 }
 
 func TestExecJSONEvents(t *testing.T) {
@@ -860,10 +848,6 @@ func TestSecretsPrintedOnceOnStdout(t *testing.T) {
 	if res.code != 0 || res.stdout != "osk_newsecretvalue\n" || !strings.Contains(res.stderr, "osk_new") || strings.Contains(res.stderr, "osk_newsecretvalue") {
 		t.Fatalf("%+v", res)
 	}
-	res = r.run("member", "invite", "--role", "admin")
-	if res.code != 0 || res.stdout != "osi_abcdefsecret\n" {
-		t.Fatalf("%+v", res)
-	}
 	res = r.run("--output", "json", "api-key", "create", "--name", "ci")
 	var v map[string]any
 	if err := json.Unmarshal([]byte(res.stdout), &v); err != nil || v["api_key_secret"] != "osk_newsecretvalue" || v["name"] != "ci" {
@@ -976,95 +960,6 @@ func TestCanceledCommandSendsNoRequest(t *testing.T) {
 	})
 	if code != ExitError || !strings.Contains(stderr.String(), context.Canceled.Error()) || len(r.f.callNames()) != 0 {
 		t.Fatalf("exit %d, stderr %q, calls %v", code, stderr.String(), r.f.callNames())
-	}
-}
-
-func TestMemberAcceptReadsSecretFromStdinOrFile(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		contents string
-		fromFile bool
-	}{
-		{name: "stdin", contents: "osi_from_stdin\n"},
-		{name: "file without newline", contents: " osi_from_stdin ", fromFile: true},
-		{name: "file with newline", contents: " osi_from_stdin \nignored second line\n", fromFile: true},
-		{name: "file at read limit", contents: strings.Repeat(" ", 4096-len("osi_from_stdin")) + "osi_from_stdinignored", fromFile: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newRunner(t)
-			args := []string{"--no-color", "member", "accept"}
-			if tc.fromFile {
-				file := filepath.Join(t.TempDir(), "secret")
-				if err := os.WriteFile(file, []byte(tc.contents), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				args = append(args, "--secret-file", file)
-			} else {
-				r.stdin = tc.contents
-			}
-			if res := r.run(args...); res.code != ExitOK {
-				t.Fatalf("member accept: %+v", res)
-			}
-			if calls := r.f.callNames(); !slices.Equal(calls, []string{"AcceptInvitation"}) {
-				t.Errorf("want one AcceptInvitation request, got %v", calls)
-			}
-		})
-	}
-}
-
-func TestMemberAcceptMissingSecretFile(t *testing.T) {
-	r := newRunner(t)
-	missing := filepath.Join(t.TempDir(), "missing")
-	res := r.run("--no-color", "member", "accept", "--secret-file", missing)
-	if res.code != ExitError || res.stdout != "" || !strings.HasPrefix(res.stderr, "error: open the secret file: ") {
-		t.Errorf("want the secret-file open error, got %+v", res)
-	}
-	if calls := r.f.callNames(); len(calls) != 0 {
-		t.Errorf("API received calls for a missing secret file: %v", calls)
-	}
-}
-
-// countingReader counts the Read calls that reach standard input.
-type countingReader struct {
-	reads int
-}
-
-func (c *countingReader) Read([]byte) (int, error) {
-	c.reads++
-	return 0, io.EOF
-}
-
-func TestMemberAcceptRejectsEmptySecretFile(t *testing.T) {
-	for _, args := range [][]string{
-		{"--no-color", "member", "accept", "--secret-file="},
-		{"--no-color", "member", "accept", "--secret-file", ""},
-	} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			r := newRunner(t)
-			stdin := &countingReader{}
-			var out, errb bytes.Buffer
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			code := Run(ctx, Env{
-				Args:   args,
-				Stdin:  stdin,
-				Stdout: &out,
-				Stderr: &errb,
-				LookupEnv: func(k string) (string, bool) {
-					v, ok := r.env[k]
-					return v, ok
-				},
-			})
-			if code != ExitUsage || out.Len() != 0 || !strings.Contains(errb.String(), "--secret-file") {
-				t.Errorf("want a usage error naming --secret-file, got code %d stdout %q stderr %q", code, out.String(), errb.String())
-			}
-			if stdin.reads != 0 {
-				t.Errorf("want zero standard input reads, got %d", stdin.reads)
-			}
-			if calls := r.f.callNames(); len(calls) != 0 {
-				t.Errorf("API received calls for an empty secret file path: %v", calls)
-			}
-		})
 	}
 }
 
@@ -2444,9 +2339,8 @@ func TestOutOfRangeInt32FlagsAreUsageErrors(t *testing.T) {
 		{"vcpu", append(slices.Clone(createBase), "--vcpu", wrapping)},
 		{"vcpu", append(slices.Clone(createBase), "--vcpu", firstOverflow)},
 		{"vcpu", []string{"device", "set-limits", "01900000-0000-7000-8000-000000000001", "--memory", "1", "--disk", "1", "--vcpu", wrapping}},
+		{"page-size", []string{"org", "list", "--page-size", firstOverflow}},
 		{"page-size", []string{"org", "list", "--page-size", wrapping}},
-		{"page-size", []string{"member", "list", "--page-size", firstOverflow}},
-		{"page-size", []string{"member", "invitations", "--page-size", wrapping}},
 		{"page-size", []string{"device", "list", "--page-size", wrapping}},
 		{"page-size", []string{"enrollment-token", "list", "--page-size", wrapping}},
 		{"page-size", []string{"api-key", "list", "--page-size", wrapping}},
@@ -2534,5 +2428,20 @@ func TestDeviceSetLimitsPrintsLargeIntegersInFull(t *testing.T) {
 		if !strings.Contains(res.stdout, want) {
 			t.Errorf("JSON stdout misses %q:\n%s", want, res.stdout)
 		}
+	}
+}
+
+func TestAccountsCommandsAreAbsent(t *testing.T) {
+	r := newRunner(t)
+	for _, args := range [][]string{
+		{"org", "create", "--name", "example"}, {"org", "delete"}, {"org", "transfer", "user"},
+		{"member", "list"}, {"member", "accept"}, {"member", "invite"},
+	} {
+		if got := r.run(args...); got.code != ExitUsage || !strings.Contains(got.stderr, "unknown command") {
+			t.Errorf("%v: %+v", args, got)
+		}
+	}
+	if calls := r.f.callNames(); len(calls) != 0 {
+		t.Fatalf("retired commands sent requests: %v", calls)
 	}
 }

@@ -204,12 +204,14 @@ func TestOrgUseRejectsEmptyID(t *testing.T) {
 func TestOrgUseAndSettings(t *testing.T) {
 	f := newFixture(t)
 	other := f.srv.AddOrganization("other").GetOrganizationId()
+	seedLink(t, f, f.org)
+	seedLink(t, f, other)
 	f.ok("", "org", "use", f.org)
 	r := f.ok("", "org", "list")
 	if !strings.Contains(r.stdout, "* ") && !strings.Contains(r.stdout, "*  ") {
 		t.Fatalf("selected organization not marked: %s", r.stdout)
 	}
-	f.ok("", "member", "list")
+	f.ok("", "org-settings", "get")
 	if r := f.run("", "org", "use", "missing"); r.code != ExitError {
 		t.Fatalf("org use of an unknown organization = %d", r.code)
 	}
@@ -231,11 +233,11 @@ func TestOrgUseAndSettings(t *testing.T) {
 	}
 	// SANDRUN_ORG and --org override the stored organization.
 	f.env[EnvOrganization] = other
-	r = f.ok("", "--output", "json", "member", "list")
+	r = f.ok("", "--output", "json", "ownsand", "show")
 	if !strings.Contains(r.stdout, other) {
 		t.Fatalf("SANDRUN_ORG not used: %s", r.stdout)
 	}
-	r = f.ok("", "--org", f.org, "--output", "json", "member", "list")
+	r = f.ok("", "--org", f.org, "--output", "json", "ownsand", "show")
 	if !strings.Contains(r.stdout, f.org) {
 		t.Fatalf("--org not used: %s", r.stdout)
 	}
@@ -246,12 +248,14 @@ func TestOrgUseAndSettings(t *testing.T) {
 func TestOrgUseReportsActiveOverride(t *testing.T) {
 	f := newFixture(t)
 	other := f.srv.AddOrganization("other").GetOrganizationId()
+	seedLink(t, f, f.org)
+	seedLink(t, f, other)
 	saved := func(id string) string {
 		return "Saved the organization " + id + " as the default.\n"
 	}
 	assertNextCommandUses := func(want, unwanted string) {
 		t.Helper()
-		out := f.ok("", "--output", "json", "member", "list").stdout
+		out := f.ok("", "--output", "json", "ownsand", "show").stdout
 		if !strings.Contains(out, want) || strings.Contains(out, unwanted) {
 			t.Fatalf("unflagged command must use %s, got: %s", want, out)
 		}

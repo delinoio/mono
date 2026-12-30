@@ -1,10 +1,10 @@
 # servers-ownsand-api foundation contract
 
-Hosted clients follow the [Accounts upgrade path](project-console.md#upgrading-clients). Organization mutations and membership management belong to Accounts. The corresponding v1 calls return `failed_precondition`. Descriptions of those retired operations below document historical clients and stored data only.
+Follow the [Accounts upgrade path](project-console.md#upgrading-clients). Manage organizations, members and invitations in Delino Console. OwnSand registers only `GetOrganization` and `ListOrganizations` on `OrganizationService`. The hosted API does not register `MemberService`. Connect clients receive `unimplemented` for unregistered methods. The v1 schema and the descriptions of retired operations below cover historical data and test fixtures.
 
 ## Scope
 
-This contract owns the `ownsand-api` control plane of [`ownsand`](project-ownsand.md) at `servers/ownsand-api/`. The control plane is the system of record for organizations, memberships, devices, credentials, sandbox records, snapshot records, templates, agent version policies and audit events, the billing usage counters and the usage outbox, and the billing status cache of each organization. It schedules sandboxes, sends commands to device agents, signals peer-to-peer data channels, authorizes and forwards the relay fallback of the data path, and serves STUN.
+This contract owns the `ownsand-api` control plane of [`ownsand`](project-ownsand.md) at `servers/ownsand-api/`. Accounts manages organizations and memberships. The control plane stores local projections and manages devices, credentials, sandbox records, snapshot records, templates, agent version policies and audit events, the billing usage counters and the usage outbox, and the billing status cache of each organization. It schedules sandboxes, sends commands to device agents, signals peer-to-peer data channels, authorizes and forwards the relay fallback of the data path, and serves STUN.
 
 The control plane does not run sandboxes and stores no sandbox content. Sandbox content passes through it only on the [relay](#relay), in process memory. It is licensed under `FSL-1.1-ALv2` according to the [license contract](repository-license-contract.md).
 

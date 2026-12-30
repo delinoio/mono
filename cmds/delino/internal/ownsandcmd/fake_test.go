@@ -86,9 +86,6 @@ type fakeServer struct {
 	// listOrgPageSizes are the page sizes of the ListOrganizations requests,
 	// in order.
 	listOrgPageSizes []int32
-	// createOrgNames are the names of the CreateOrganization requests, in
-	// order.
-	createOrgNames []string
 	// writeModes are the modes of the relay WriteFile finish requests, in
 	// order; writes counts every relay WriteFile request.
 	writeModes []uint32
@@ -172,7 +169,6 @@ func newFakeServer(t testing.TB) *fakeServer {
 	}
 	mux := http.NewServeMux()
 	mux.Handle(ownsandv1connect.NewOrganizationServiceHandler(&fakeOrg{f: f}))
-	mux.Handle(ownsandv1connect.NewMemberServiceHandler(&fakeMember{f: f}))
 	mux.Handle(ownsandv1connect.NewApiKeyServiceHandler(&fakeKeys{f: f}))
 	mux.Handle(ownsandv1connect.NewDeviceServiceHandler(&fakeDevices{f: f}))
 	mux.Handle(ownsandv1connect.NewSandboxServiceHandler(&fakeSandbox{f: f}))
@@ -213,12 +209,6 @@ func (f *fakeServer) callNames() []string {
 	return append([]string(nil), f.calls...)
 }
 
-func (f *fakeServer) createOrgNameList() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.createOrgNames...)
-}
-
 func (f *fakeServer) lastAuth() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -240,34 +230,8 @@ func (h *fakeOrg) ListOrganizations(_ context.Context, r *connect.Request[ownsan
 	return connect.NewResponse(&ownsandv1.ListOrganizationsResponse{Organizations: []*ownsandv1.Organization{{OrganizationId: h.f.org, Name: "acme", CallerRole: ownsandv1.Role_ROLE_OWNER}}}), nil
 }
 
-func (h *fakeOrg) CreateOrganization(_ context.Context, r *connect.Request[ownsandv1.CreateOrganizationRequest]) (*connect.Response[ownsandv1.CreateOrganizationResponse], error) {
-	h.f.mu.Lock()
-	h.f.createOrgNames = append(h.f.createOrgNames, r.Msg.GetName())
-	h.f.mu.Unlock()
-	return connect.NewResponse(&ownsandv1.CreateOrganizationResponse{Organization: &ownsandv1.Organization{OrganizationId: h.f.org, Name: r.Msg.GetName(), CallerRole: ownsandv1.Role_ROLE_OWNER}}), nil
-}
-
 func (h *fakeOrg) GetOrganization(_ context.Context, r *connect.Request[ownsandv1.GetOrganizationRequest]) (*connect.Response[ownsandv1.GetOrganizationResponse], error) {
 	return connect.NewResponse(&ownsandv1.GetOrganizationResponse{Organization: &ownsandv1.Organization{OrganizationId: r.Msg.GetOrganizationId(), Name: "acme"}}), nil
-}
-
-type fakeMember struct {
-	ownsandv1connect.UnimplementedMemberServiceHandler
-	f *fakeServer
-}
-
-func (h *fakeMember) CreateInvitation(_ context.Context, r *connect.Request[ownsandv1.CreateInvitationRequest]) (*connect.Response[ownsandv1.CreateInvitationResponse], error) {
-	return connect.NewResponse(&ownsandv1.CreateInvitationResponse{
-		Invitation:       &ownsandv1.Invitation{InvitationId: newID(h.f.t), OrganizationId: r.Msg.GetOrganizationId(), Role: r.Msg.GetRole(), SecretPrefix: "osi_abc"},
-		InvitationSecret: "osi_abcdefsecret",
-	}), nil
-}
-
-func (h *fakeMember) AcceptInvitation(_ context.Context, r *connect.Request[ownsandv1.AcceptInvitationRequest]) (*connect.Response[ownsandv1.AcceptInvitationResponse], error) {
-	if r.Msg.GetInvitationSecret() != "osi_from_stdin" {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("unknown invitation"))
-	}
-	return connect.NewResponse(&ownsandv1.AcceptInvitationResponse{Organization: &ownsandv1.Organization{OrganizationId: h.f.org}}), nil
 }
 
 type fakeKeys struct {

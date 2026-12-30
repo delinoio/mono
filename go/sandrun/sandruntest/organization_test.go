@@ -3,6 +3,8 @@
 package sandruntest_test
 
 import (
+	"context"
+	"net/http"
 	"slices"
 	"testing"
 
@@ -13,7 +15,19 @@ import (
 	"github.com/delinoio/mono/go/sandrun"
 	"github.com/delinoio/mono/go/sandrun/sandruntest"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
+
+// fixtureAuth lets tests exercise the historical writers on the fake server
+// through the generated bindings. The hosted SDK omits these methods.
+func fixtureAuth(server *sandruntest.Server) connect.ClientOption {
+	return connect.WithInterceptors(connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			req.Header().Set("Authorization", "Bearer "+server.AccessToken)
+			return next(ctx, req)
+		}
+	}))
+}
 
 func TestListOrganizationsContinuation(t *testing.T) {
 	t.Parallel()
@@ -68,8 +82,9 @@ func TestListOrganizationsContinuation(t *testing.T) {
 			}
 
 			token := expectPage("", ids[:tt.size], true)
+			writers := sandrunv1connect.NewOrganizationServiceClient(http.DefaultClient, server.URL, fixtureAuth(server))
 			for _, index := range tt.deleted {
-				if _, err := orgs.DeleteOrganization(t.Context(), connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{
+				if _, err := writers.DeleteOrganization(t.Context(), connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{
 					OrganizationId: ids[index],
 				})); err != nil {
 					t.Fatalf("delete organization %s: %v", ids[index], err)
