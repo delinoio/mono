@@ -305,7 +305,7 @@ function Ledger() {
               {entries.map((entry) => {
                 const details = ledgerDetails(entry, i18n);
                 return (
-                  <li key={entry.ledgerEntryId} className="list-row">
+                  <li key={entry.ledgerEntryId} className="list-row ledger-row">
                     <div className="list-main">
                       <span className="list-title">
                         {t(labels.ledgerKind(entry.kind))}

@@ -70,6 +70,67 @@ describe("billing usage month picker", () => {
   });
 });
 
+describe("billing usage ledger layout", () => {
+  test("keeps extreme debit and balance inside a narrow list", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/billing-usage");
+    await browser.evaluate(() => {
+      window.billingUsageFixture.seedExtremeLedger();
+      return null;
+    });
+    await browser.setViewport({ width: 320, height: 900 });
+    await screen.getByRole("link", "Usage").click();
+
+    const ledger = screen.getByRole("list", "Ledger entries");
+    const debit = ledger.getByText("-9,223,372,036,854,775.807 credits", {
+      exact: true,
+    });
+    const balance = ledger.getByText(
+      "Balance -9,223,372,036,854,775.807 credits",
+      { exact: true },
+    );
+    await expect(debit).toBeVisible();
+    await expect(balance).toBeVisible();
+
+    const layout = await browser.evaluate(() => {
+      const list = document.querySelector('[aria-label="Ledger entries"]')!;
+      const contentRects = (selector: string) => {
+        const element = list.querySelector(selector)!;
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const listBounds = list.getBoundingClientRect();
+        return Array.from(range.getClientRects(), (bounds) => ({
+          left: bounds.left,
+          right: bounds.right,
+          listLeft: listBounds.left,
+          listRight: listBounds.right,
+        }));
+      };
+      return {
+        debit: contentRects(".ledger-row .amount"),
+        balance: contentRects(".ledger-row .muted"),
+        list: {
+          scrollWidth: list.scrollWidth,
+          clientWidth: list.clientWidth,
+        },
+      };
+    });
+    for (const rects of [layout.debit, layout.balance]) {
+      expect(rects.length).toBeGreaterThan(0);
+      for (const rect of rects) {
+        expect(rect.left).toBeGreaterThanOrEqual(rect.listLeft);
+        expect(rect.right).toBeLessThanOrEqual(rect.listRight);
+      }
+    }
+    expect(layout.list.scrollWidth).toBeLessThanOrEqual(
+      layout.list.clientWidth,
+    );
+  });
+});
+
 describe("billing usage pagination", () => {
   beforeEach(async ({ browser }) => {
     // Keep the seeded rows in December while Chromium runs the app timers.
