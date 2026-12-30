@@ -45,9 +45,9 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 	}
 
 	// Persist the export request and its delivery identity before contacting
-	// the email provider, or claim an existing idle pending export so retries
-	// share the exact same idempotency key and payload and count toward the
-	// daily rate limit. A per-attempt lease and fencing token serialize
+	// the email provider. Claim an existing idle pending export for the same
+	// address to reuse its idempotency key, payload and daily rate limit slot.
+	// A per-attempt lease and fencing token serialize
 	// delivery attempts so a rejected attempt cannot terminally fail an export
 	// that another attempt can still deliver.
 	var exportID, recipientEmail, payload string
@@ -90,13 +90,21 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 		if existingLease != nil && existingLease.After(now) {
 			return nil, unavailable("a data export is already in progress; try again in a moment")
 		}
-		if _, err := tx.Exec(ctx, `UPDATE account_data_exports
-			SET lease_until = $2, attempt_token = $3, attempt_count = attempt_count + 1
-			WHERE export_id = $1 AND status = 'pending'`,
-			exportID, leaseUntil, attemptToken); err != nil {
-			return nil, h.internal(ctx, "request_data_export.claim_pending", err)
+		if emailKey(recipientEmail) != emailKey(dirUser.PrimaryEmail) {
+			if _, err := tx.Exec(ctx, `UPDATE account_data_exports
+				SET status = 'failed', recipient_email = '', payload = '', lease_until = NULL, attempt_token = NULL
+				WHERE export_id = $1 AND status = 'pending'`, exportID); err != nil {
+				return nil, h.internal(ctx, "request_data_export.supersede_pending", err)
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `UPDATE account_data_exports
+				SET lease_until = $2, attempt_token = $3, attempt_count = attempt_count + 1
+				WHERE export_id = $1 AND status = 'pending'`,
+				exportID, leaseUntil, attemptToken); err != nil {
+				return nil, h.internal(ctx, "request_data_export.claim_pending", err)
+			}
+			reused = true
 		}
-		reused = true
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, h.internal(ctx, "request_data_export.load_pending", err)
 	}
