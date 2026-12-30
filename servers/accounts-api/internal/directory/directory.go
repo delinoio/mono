@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/delinoio/mono/servers/internal/weborigin"
 )
@@ -362,7 +363,7 @@ type userResponse struct {
 // also return HTTP 404, so the status alone cannot confirm absence.
 func logtoUserNotFound(r io.Reader) bool {
 	var body json.RawMessage
-	if err := decodeSingleJSON(r, &body); err != nil {
+	if err := decodeSingleJSON(r, &body); err != nil || !utf8.Valid(body) {
 		return false
 	}
 	// Inspect each member of the validated JSON object so a second code

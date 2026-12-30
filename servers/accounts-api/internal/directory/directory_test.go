@@ -139,6 +139,7 @@ func TestLogtoUserNotFoundRequiresErrorCode(t *testing.T) {
 		{name: "conflicting codes reversed", body: `{"code":"entity.not_found","code":"route.not_found"}`},
 		{name: "repeated code", body: `{"code":"entity.not_found","\u0063ode":"entity.not_found"}`},
 		{name: "malformed", body: `{"code":"entity.not_found"`},
+		{name: "invalid UTF-8", body: `{"code":"entity.not_found","message":"` + "\xff" + `"}`},
 		{name: "trailing value", body: `{"code":"entity.not_found"}{}`},
 		{name: "oversized", body: `{"code":"entity.not_found"}` + strings.Repeat(" ", 1<<20)},
 		{name: "confirmed missing", body: `{"code":"entity.not_found","message":"User was not found"}`, missing: true},
