@@ -611,5 +611,10 @@
   "billing.credits.other": "{count} créditos",
   "sandboxes.empty.partialTitle": "Nenhuma correspondência nos sandboxes carregados",
   "sandboxes.search.partial": "A pesquisa é parcial. Ela inclui apenas os sandboxes carregados até agora.",
-  "billing.organizationSlug": "Slug da organização"
+  "billing.organizationSlug": "Slug da organização",
+  "labels.restorePath.unspecified": "Desconhecido",
+  "labels.restorePath.baseImage": "Inicialização pela imagem base",
+  "labels.restorePath.diskColdBoot": "Inicialização a frio pelo disco do snapshot; a memória não foi restaurada",
+  "labels.restorePath.memoryState": "Estado da memória restaurado",
+  "sandbox.details.restoreOutcome": "Resultado da restauração"
 }

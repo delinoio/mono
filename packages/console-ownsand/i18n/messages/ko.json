@@ -611,5 +611,10 @@
   "billing.credits.other": "{count}크레딧",
   "sandboxes.empty.partialTitle": "불러온 샌드박스에는 일치하는 항목이 없습니다",
   "sandboxes.search.partial": "부분 검색입니다. 지금까지 불러온 샌드박스만 검색합니다.",
-  "billing.organizationSlug": "조직 슬러그"
+  "billing.organizationSlug": "조직 슬러그",
+  "labels.restorePath.unspecified": "알 수 없음",
+  "labels.restorePath.baseImage": "기본 이미지 부팅",
+  "labels.restorePath.diskColdBoot": "스냅샷 디스크에서 콜드 부팅됨; 메모리는 복원되지 않음",
+  "labels.restorePath.memoryState": "메모리 상태 복원됨",
+  "sandbox.details.restoreOutcome": "복원 결과"
 }
