@@ -95,3 +95,56 @@ test(
   },
   3 * WAIT.timeout + TEST_SETUP_MS,
 );
+
+test(
+  "restores the complete draft after cancel and reopen",
+  async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`);
+    const open = async () => {
+      await act(async () => {
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Create sandbox" }),
+        );
+      });
+      await settle(60);
+      return screen.findByRole("dialog", { name: "Create a sandbox" });
+    };
+    const dialog = await open();
+    const field = (name: string) =>
+      within(dialog).getByLabelText(name) as HTMLInputElement;
+
+    await act(async () => {
+      fireEvent.input(field("vCPUs"), { target: { value: "7" } });
+      fireEvent.input(field("Memory (MiB)"), { target: { value: "10000" } });
+      fireEvent.click(
+        within(dialog).getByRole("checkbox", { name: "No maximum TTL" }),
+      );
+      fireEvent.input(within(dialog).getByLabelText("Labels"), {
+        target: { value: "task=ai-8317" },
+      });
+    });
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), WAIT);
+
+    const reopened = await open();
+    expect(
+      (within(reopened).getByLabelText("vCPUs") as HTMLInputElement).value,
+    ).toBe("7");
+    expect(
+      (within(reopened).getByLabelText("Memory (MiB)") as HTMLInputElement)
+        .value,
+    ).toBe("10,000");
+    expect(
+      within(reopened)
+        .getByRole("checkbox", { name: "No maximum TTL" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(
+      (within(reopened).getByLabelText("Labels") as HTMLTextAreaElement).value,
+    ).toBe("task=ai-8317");
+  },
+  3 * WAIT.timeout + TEST_SETUP_MS,
+);
