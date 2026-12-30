@@ -43,3 +43,8 @@ type TestStatusPollTimer interface {
 func SetRunSeamsForTest(s *Statuses, now func() time.Time, newTimer func(time.Duration) TestStatusPollTimer) {
 	s.run = runSeams{now: now, newTimer: func(d time.Duration) workerTimer { return newTimer(d) }}
 }
+
+// RefreshDirectoryApprovalsForTest runs only the directory refresh for one lease epoch.
+func (s *Statuses) RefreshDirectoryApprovalsForTest(ctx context.Context, epoch uint64) error {
+	return s.refreshDirectoryApprovals(ctx, epoch)
+}
