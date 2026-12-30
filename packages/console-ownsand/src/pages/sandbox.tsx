@@ -489,6 +489,14 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                 )}
               </dd>
             </div>
+            {s.source?.source.case !== undefined &&
+            s.source.source.case !== "baseImage" &&
+            s.restorePath !== 0 ? (
+              <div className="detail-kv-row">
+                <dt>{t("sandbox.details.restoreOutcome")}</dt>
+                <dd>{enumText(i18n, labels.restorePath, s.restorePath)}</dd>
+              </div>
+            ) : null}
             <div className="detail-kv-row">
               <dt>{t("sandbox.details.created")}</dt>
               <dd>{formatTime(s.createTime, lang)}</dd>

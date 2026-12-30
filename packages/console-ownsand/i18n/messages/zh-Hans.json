@@ -611,5 +611,10 @@
   "billing.credits.other": "{count} 点额度",
   "sandboxes.empty.partialTitle": "已加载的沙箱中没有匹配项",
   "sandboxes.search.partial": "当前为部分搜索，仅涵盖目前已加载的沙箱。",
-  "billing.organizationSlug": "组织标识符"
+  "billing.organizationSlug": "组织标识符",
+  "labels.restorePath.unspecified": "未知",
+  "labels.restorePath.baseImage": "基础镜像启动",
+  "labels.restorePath.diskColdBoot": "从快照磁盘冷启动；内存状态未恢复",
+  "labels.restorePath.memoryState": "内存状态已恢复",
+  "sandbox.details.restoreOutcome": "恢复结果"
 }
