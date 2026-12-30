@@ -139,6 +139,12 @@ describe("mobile stylesheet rules", () => {
     expect(css).not.toMatch(/(?:^|\n)a\s*\{/);
   });
 
+  test("underlines inline links before hover", () => {
+    expect(css).toContain(
+      "a:where(:not(.dui-button)) {\n  color: var(--dui-color-accent-graphic);\n  text-decoration: underline;\n}",
+    );
+  });
+
   test("sets sticky topbar scroll-padding and embedded shell height", () => {
     expect(css).toContain(
       "scroll-padding-top: calc(var(--topbar-height, 56px) + 8px);",

@@ -47,7 +47,7 @@ body {
 
 a:where(:not(.dui-button)) {
   color: var(--dui-color-accent-graphic);
-  text-decoration: none;
+  text-decoration: underline;
 }
 
 a:where(:not(.dui-button)):hover {
