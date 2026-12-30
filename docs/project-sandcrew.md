@@ -82,6 +82,7 @@ SandCrew : ACP sessions, transcripts, chat UI
 
 ### Pause and resume
 
+- The owner can call `PauseSession` immediately while the agent waits for input. SandFlow can pause or delete sessions it created for the acting owner. It can bind that owner’s selected secret IDs when creating a session that permits secrets. Lino keeps its read-only scope.
 - When the agent waits for user input, SandCrew pauses the session after the organization's pause delay (default 10 minutes). On a device that offers the [memory-state pause](servers-sandrun-api-foundation.md#dev-session-pause-and-resume), a paused session holds no vCPU or memory, only disk. On another device OwnSand keeps the paused VM in memory, and the pause frees no capacity. The agent process continues with its state after the resume.
 - A message or a permission answer to a paused session starts the resume. One that arrives while the session is still pausing is saved at once, and the resume starts when the pause completes. The resume waits in the SandRun queue with the priority of the session's runner profile, for capacity on the device that holds the sandbox.
 - A paused session survives an agent restart, an agent update and a host reboot of its device.

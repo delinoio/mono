@@ -78,19 +78,19 @@ The server reads these environment variables without a service prefix, with the 
 
 - SandCrew accepts a machine access token with the SandCrew audience, signed type `at+jwt`, `sub` equal to `client_id`, and exactly one of the two delegated scopes. Each calling service has a distinct Logto machine application. Grant only `sandcrew:act-for-user` to SandFlow and only `sandcrew:act-for-user-read-only` to Lino.
 - A delegated call needs exactly one `Delino-Acting-User` value, a nonblank UTF-8 Logto user ID of at most 128 bytes with no comma or control character. A missing or invalid value gives `unauthenticated`. Any such header with a direct user credential gives `invalid_argument`.
-- Both services can call `SessionService.CreateSession`, `GetSession` and `ListSessionEvents`. SandFlow can also call `SendMessage`. Lino can also call `DeleteSession` for cleanup and must create sessions with permission mode `READ_ONLY`. Neither can supply session secrets. Any other operation gives `permission_denied`.
+- Both services can call `SessionService.CreateSession`, `GetSession` and `ListSessionEvents`. Both can delete their sessions by session ID. SandFlow can also call `SendMessage` and `PauseSession`. It can select the acting owner’s session secret IDs in the same organization for a session other than `READ_ONLY`. The server applies the usual selection and complete exec size checks. Neither service can read secret values. Lino must create sessions with permission mode `READ_ONLY` and cannot supply secrets. Only Lino can cancel by creation ID. Any other operation gives `permission_denied`.
 - Apply the same membership, per-user and organization checks to the acting user. Store the machine application ID with the creation intent and the resulting session. A repeated creation must match this ID as well as the original request. A delegated call to an existing session requires the same organization, acting owner and application ID, or the server returns `not_found`. The Lino scope also requires a read-only session. Direct access by the owner still follows the usual rules.
 - RPC logs record `actor_user_id` and `actor_client_id` for delegated calls. SandCrew uses its own machine application for the next call to SandRun. Never forward the incoming token.
 
 ### Authorization
 
-| Action                                                                                                      | `owner`       | `admin`       | `member`      |
-| ----------------------------------------------------------------------------------------------------------- | ------------- | ------------- | ------------- |
-| Change the SandCrew organization settings; set and delete organization vendor credentials                   | yes           | yes           | no            |
-| Read the organization settings, list runner profiles, list organization credentials (without values)        | yes           | yes           | yes           |
-| Set, list and delete the caller's own vendor credentials and session secrets                                | yes           | yes           | yes           |
-| Create a session; list sessions and read the metadata of every session of the organization                  | yes           | yes           | yes           |
-| Read the transcript, send input, cancel, change mode or options, resume, restart from transcript and delete | session owner | session owner | session owner |
+| Action                                                                                                             | `owner`       | `admin`       | `member`      |
+| ------------------------------------------------------------------------------------------------------------------ | ------------- | ------------- | ------------- |
+| Change the SandCrew organization settings; set and delete organization vendor credentials                          | yes           | yes           | no            |
+| Read the organization settings, list runner profiles, list organization credentials (without values)               | yes           | yes           | yes           |
+| Set, list and delete the caller's own vendor credentials and session secrets                                       | yes           | yes           | yes           |
+| Create a session; list sessions and read the metadata of every session of the organization                         | yes           | yes           | yes           |
+| Read the transcript, send input, cancel, change mode or options, pause, resume, restart from transcript and delete | session owner | session owner | session owner |
 
 - "Session owner" is the user who created the session. No role reads another user's transcript or sends input to another user's session. An `owner` or `admin` can end another user's dev session in the SandRun console; the SandCrew session then ends with `EXECUTOR_ENDED` and its transcript stays with its owner.
 - A user without a membership in the organization gets `not_found` on every RPC with that `organization_id`. A session of another organization, or another user's session on an owner-only RPC, also gets `not_found`.
@@ -201,6 +201,7 @@ End reasons:
 
 ### Pause and resume
 
+- `PauseSession` checks the state under the session row lock. It changes `WAITING_FOR_INPUT` to `PAUSING` without the delay. It returns the current session for `PAUSING` or `PAUSED` and preserves any pending resume. All other states give `failed_precondition`. The lease holder flushes the tail and calls SandRun as for a delayed pause.
 - Pause: when a session stays `WAITING_FOR_INPUT` for the organization's `pause_delay`, the lease holder flushes the tail of the session to R2 and calls SandRun `PauseDevSession`. The session is `PAUSING` until SandRun reports `PAUSED`. Open console streams do not prevent the pause.
 - SandRun permits a new resume only from `PAUSED` ([SandRun contract](servers-sandrun-api-foundation.md#dev-session-pause-and-resume)). A `ResumeDevSession` call for a `PAUSING` dev session fails with `failed_precondition`, so SandCrew never calls it while the session is `PAUSING`.
 - Input in `PAUSING`: `SendMessage` and `AnswerPermission` store the input as pending at once, in one transaction with its idempotency record (see [Input delivery](#input-delivery)), and make no SandRun call. The RPC returns as soon as that transaction commits, with the session still `PAUSING`. It does not wait for `PAUSED` and does not start the resume. A repeated `client_message_id` returns that first result. The input becomes deliverable only after the resume: the collector writes it to the inbox once the dev session is `RUNNING` again.
