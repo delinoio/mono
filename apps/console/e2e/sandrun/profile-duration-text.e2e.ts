@@ -49,7 +49,7 @@ describe("runner profile duration fields", () => {
       .filter({ hasText: "unbounded-check ·" });
     await expect(row).toContainText("no maximum lifetime");
 
-    await row.getByRole("button", "Edit").tap();
+    await row.getByRole("button", "Edit unbounded-check").tap();
     const edit = screen.getByRole("dialog", "Edit unbounded-check");
     await edit.getByLabel("Name").fill("unbounded-renamed");
     const editedTtl = edit.getByLabel("Maximum TTL (hours)");
@@ -70,7 +70,7 @@ describe("runner profile duration fields", () => {
     const renamed = screen
       .getByRole("listitem")
       .filter({ hasText: "unbounded-renamed ·" });
-    await renamed.getByRole("button", "Edit").tap();
+    await renamed.getByRole("button", "Edit unbounded-renamed").tap();
     await expect(
       screen
         .getByRole("dialog", "Edit unbounded-renamed")
