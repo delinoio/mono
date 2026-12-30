@@ -192,7 +192,7 @@ func (s *State) Configure(settings Settings, execution Execution) error {
 			}
 		}
 		if hasChat {
-			if err := s.reply(now, "The execution profile changed. Please resend any pending questions for this workspace.", nil); err != nil {
+			if err := s.reply(now, "The execution profile changed. Please resend any pending questions for this organization.", nil); err != nil {
 				return err
 			}
 		}

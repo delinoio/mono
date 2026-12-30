@@ -1,7 +1,7 @@
 {
   "app.language": "言語",
   "app.languageFailed": "言語を読み込めませんでした。もう一度お試しください。",
-  "app.browser": "DeliDevはデスクトップアプリとモバイルアプリで動作します。Tauriで起動してください。",
+  "app.browser": "続けるには DeliDev アプリを開いてください。",
   "app.messages": "メッセージ",
   "app.navigation": "メインナビゲーション",
   "common.back": "戻る",
@@ -242,7 +242,7 @@
   "inbox.openSession": "セッション全体を開く",
   "inbox.inspectInCompute": "コンピュートで確認",
   "inbox.shortcut.navigate": "移動",
-  "workflows.intro": "SandFlow で耐久性のある AI ワークフローを作成、実行、承認します。",
+  "workflows.intro": "SandFlow のワークフローを作成して実行し、そのステップを承認します。",
   "workflows.approve": "承認",
   "workflows.reject": "却下",
   "workflows.interventionSaved": "決定を記録しました。",

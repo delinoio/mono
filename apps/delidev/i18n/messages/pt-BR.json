@@ -1,7 +1,7 @@
 {
   "app.language": "Idioma",
   "app.languageFailed": "Não foi possível carregar o idioma. Tente novamente.",
-  "app.browser": "O DeliDev funciona nos apps para desktop e dispositivos móveis. Inicie-o com o Tauri.",
+  "app.browser": "Abra o app DeliDev para continuar.",
   "app.messages": "Mensagens",
   "app.navigation": "Navegação principal",
   "common.back": "Voltar",
@@ -242,7 +242,7 @@
   "inbox.openSession": "Abrir sessão completa",
   "inbox.inspectInCompute": "Inspecionar em Computação",
   "inbox.shortcut.navigate": "Navegar",
-  "workflows.intro": "Crie, execute e aprove fluxos de trabalho de IA duráveis no SandFlow.",
+  "workflows.intro": "Crie e execute fluxos de trabalho do SandFlow e aprove as etapas deles.",
   "workflows.approve": "Aprovar",
   "workflows.reject": "Rejeitar",
   "workflows.interventionSaved": "Decisão registrada.",
