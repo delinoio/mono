@@ -490,15 +490,16 @@ func TestRealtimeFailoverAfterFailedConnection(t *testing.T) {
 				t.Parallel()
 				g, person, token := operationTestDB(t)
 				g.idempotencyTTL = time.Hour
-				var down *httptest.Server
+				// A closed test server does not keep its port, and a later
+				// server can get it, also the gateway server below. No test
+				// server gets port 1, so it refuses connections.
+				downURL := "http://127.0.0.1:1"
 				if tls {
-					down = httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+					down := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 						t.Error("the server received a handshake with an untrusted certificate")
 					}))
 					defer down.Close()
-				} else {
-					down = httptest.NewServer(http.NotFoundHandler())
-					down.Close()
+					downURL = down.URL
 				}
 				up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					conn, err := websocket.Accept(w, r, nil)
@@ -515,7 +516,7 @@ func TestRealtimeFailoverAfterFailedConnection(t *testing.T) {
 				}
 				if err := g.db.Update(t.Context(), func(s *state) error {
 					for _, in := range []struct{ action, raw string }{
-						{"provider.set", `{"Name":"down","RequiresKey":true,"Operations":["/v1/realtime"],"BaseURL":"` + down.URL + `"}`},
+						{"provider.set", `{"Name":"down","RequiresKey":true,"Operations":["/v1/realtime"],"BaseURL":"` + downURL + `"}`},
 						{"provider.set", `{"Name":"up","RequiresKey":true,"Operations":["/v1/realtime"],"BaseURL":"` + up.URL + `"}`},
 						{"credential.set", `{"Name":"down","Provider":"down","Secret":"secret-down"}`},
 						{"credential.set", `{"Name":"up","Provider":"up","Secret":"secret-up"}`},
