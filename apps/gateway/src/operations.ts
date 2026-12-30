@@ -567,12 +567,16 @@ const definitions = {
   },
   "team.create": {
     title: "action.teamCreate",
-    fields: [name, ["Organization", "field.organizationId"]],
+    fields: [
+      ["ID", "field.id"],
+      name,
+      ["Organization", "field.organizationId"],
+    ],
     permission: "manage_roles",
   },
   "workspace.create": {
     title: "action.workspaceCreate",
-    fields: [name, ["Team", "field.teamId"]],
+    fields: [["ID", "field.id"], name, ["Team", "field.teamId"]],
     permission: "manage_roles",
   },
   invite: {

@@ -1253,6 +1253,7 @@
   "field.permissionsCommaSeparated": "権限 (カンマ区切り)",
   "field.destinationTeamId": "移動先のチームID",
   "field.sourceTeamId": "移動元のチームID",
+  "field.id": "ID",
   "field.idToken": "IDトークン",
   "field.sessionId": "セッションID",
   "field.configuration": "構成",

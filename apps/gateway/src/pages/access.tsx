@@ -152,6 +152,14 @@ export function AccessPage({
       label: t("access.team", { name: team.Name || team.ID }),
     })),
   ];
+  const organizationOptions = orgs.map((org) => ({
+    value: org.ID,
+    label: `${org.Name || org.ID} · ${org.ID}`,
+  }));
+  const teamOptions = teams.map((team) => ({
+    value: team.ID,
+    label: `${team.Name || team.ID} · ${team.ID}`,
+  }));
 
   // `Held` is only the count of held deliveries. `HeldIDs` names them.
   const heldHybrid = asArray<string>(hybrid?.HeldIDs);
@@ -427,7 +435,16 @@ export function AccessPage({
                 <button
                   type="button"
                   className="small"
-                  onClick={() => open({ action: "team.create" })}
+                  onClick={() =>
+                    open({
+                      action: "team.create",
+                      initial:
+                        orgs.length === 1
+                          ? { Organization: orgs[0].ID }
+                          : undefined,
+                      choices: { Organization: organizationOptions },
+                    })
+                  }
                 >
                   {t("access.createTeam")}
                 </button>
@@ -436,7 +453,14 @@ export function AccessPage({
                 <button
                   type="button"
                   className="small"
-                  onClick={() => open({ action: "workspace.create" })}
+                  onClick={() =>
+                    open({
+                      action: "workspace.create",
+                      initial:
+                        teams.length === 1 ? { Team: teams[0].ID } : undefined,
+                      choices: { Team: teamOptions },
+                    })
+                  }
                 >
                   {t("access.createWorkspace")}
                 </button>
@@ -476,7 +500,10 @@ export function AccessPage({
                               onClick={() =>
                                 open({
                                   action: "team.create",
-                                  initial: { Organization: org.ID },
+                                  initial: {
+                                    ID: crypto.randomUUID(),
+                                    Organization: org.ID,
+                                  },
                                 })
                               }
                             >
@@ -522,7 +549,10 @@ export function AccessPage({
                               onClick={() =>
                                 open({
                                   action: "workspace.create",
-                                  initial: { Team: team.ID },
+                                  initial: {
+                                    ID: crypto.randomUUID(),
+                                    Team: team.ID,
+                                  },
                                 })
                               }
                             >

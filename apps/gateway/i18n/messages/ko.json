@@ -1253,6 +1253,7 @@
   "field.permissionsCommaSeparated": "권한, 쉼표로 구분",
   "field.destinationTeamId": "대상 팀 ID",
   "field.sourceTeamId": "원본 팀 ID",
+  "field.id": "ID",
   "field.idToken": "ID 토큰",
   "field.sessionId": "세션 ID",
   "field.configuration": "구성",

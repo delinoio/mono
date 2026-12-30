@@ -44,6 +44,7 @@ import {
 } from "./virtual-key-lifecycle";
 
 type Method = Action | "config.apply";
+type Choice = { value: string; label: string };
 interface Confirmation {
   method: "config.apply" | "config.rollback" | "backup.restore";
   params: Values;
@@ -53,6 +54,7 @@ export type DialogView =
   | {
       action: Action;
       initial?: Record<string, string>;
+      choices?: Record<string, Choice[]>;
       // Called with the submitted input after the request succeeds, for page
       // state that a workspace refresh does not load again.
       onSuccess?: (params: Values) => void;
@@ -118,10 +120,12 @@ function isWide(view: DialogView) {
 function Input({
   field: [key, label, kind = "text", preset],
   initial,
+  choices,
   readOnly,
 }: {
   field: Field;
   initial?: string;
+  choices?: Choice[];
   readOnly?: boolean;
 }) {
   const optional = key.endsWith("?");
@@ -148,7 +152,16 @@ function Input({
   return (
     <label>
       <span>{title}</span>
-      {Array.isArray(kind) ? (
+      {choices ? (
+        <select {...props}>
+          <option value="">—</option>
+          {choices.map(({ value, label }) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      ) : Array.isArray(kind) ? (
         <select {...props}>
           {kind.map((value) => (
             <option key={value}>{value}</option>
@@ -734,6 +747,7 @@ export function OperationDialog({
                   key={field[0]}
                   field={field}
                   initial={view.initial?.[field[0]]}
+                  choices={view.choices?.[field[0]]}
                   readOnly={editsModel && modelIdentity.includes(field[0])}
                 />
               ))}
