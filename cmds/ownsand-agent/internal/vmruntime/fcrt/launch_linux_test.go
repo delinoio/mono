@@ -21,11 +21,15 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/launcher"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
 func TestPrivilegedFirecrackerJail(t *testing.T) {
 	if os.Args[0] == "/firecracker" {
+		if flag, err := unix.PrctlRetInt(unix.PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0); err != nil || flag != 1 {
+			t.Fatalf("no_new_privs = %d, %v", flag, err)
+		}
 		groups, err := os.Getgroups()
 		if err != nil || len(groups) != 0 || os.Getuid() != firstJailID || os.Getgid() != firstJailID || len(os.Environ()) != 0 {
 			t.Fatalf("unexpected child identity or environment: %d:%d, %v, %v", os.Getuid(), os.Getgid(), groups, err)
@@ -53,8 +57,11 @@ func TestPrivilegedFirecrackerJail(t *testing.T) {
 		t.Fatal(err)
 	}
 	instance, err := New(Options{Binary: binary})
-	if err != nil || !instance.jail {
-		t.Fatalf("expected a privileged runtime: %v", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if instance.jailErr != nil {
+		t.Fatalf("expected a privileged runtime: %v", instance.jailErr)
 	}
 	machine := &vm{id: "probe", dir: t.TempDir(), network: ownsandv1.NetworkMode_NETWORK_MODE_NONE}
 	if err := instance.register(machine); err != nil {
@@ -85,7 +92,7 @@ func TestPrivilegedFirecrackerJail(t *testing.T) {
 
 func TestJailLaunchIsolation(t *testing.T) {
 	instance := bareRuntime(Options{})
-	instance.jail = true
+	instance.testCommand = nil
 	first := &vm{id: "one", dir: t.TempDir(), network: ownsandv1.NetworkMode_NETWORK_MODE_NONE}
 	second := &vm{id: "two", dir: t.TempDir(), network: ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND}
 	for _, machine := range []*vm{first, second} {
@@ -120,7 +127,7 @@ func TestJailLaunchIsolation(t *testing.T) {
 
 func TestJailSetupFailureNeverStartsDirectly(t *testing.T) {
 	instance := bareRuntime(Options{Binary: "unresolved"})
-	instance.jail = true
+	instance.testCommand = nil
 	instance.launchProcess = func(context.Context, *exec.Cmd) error {
 		t.Fatal("launched despite jail failure")
 		return nil
@@ -554,7 +561,7 @@ func TestStopRacesRealChildExit(t *testing.T) {
 	for range 20 {
 		t.Run("launch", func(t *testing.T) {
 			vms := t.TempDir()
-			r, err := newRuntime(Options{Binary: bin, VMsDir: vms, Logger: quiet()}, func() error { return nil })
+			r, err := newTestRuntime(Options{Binary: bin, VMsDir: vms, Logger: quiet()}, func() error { return nil })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -630,5 +637,41 @@ func TestStopRacesRealChildExit(t *testing.T) {
 				t.Fatal("stop returned before the completion")
 			}
 		})
+	}
+}
+
+func TestUnprivilegedFirecrackerRequiresJail(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("run as a non-root user")
+	}
+	instance, err := New(Options{Binary: "/bin/true", Logger: quiet()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer instance.Close()
+	caps := instance.Capabilities(t.Context())
+	if len(caps.GuestOSes) != 0 || len(caps.BaseImages) != 0 || len(failedCheckProblems(caps.Checks, "firecracker-jail")) != 0 {
+		t.Fatalf("unexpected capabilities: %+v", caps)
+	}
+	if err := instance.register(&vm{id: "blocked"}); err == nil {
+		t.Fatal("registered Firecracker without a jail")
+	}
+}
+
+func TestMissingJailStopsCreateAndRestore(t *testing.T) {
+	r := bareRuntime(Options{})
+	r.testCommand = nil
+	r.jailErr = errors.New("missing jail capabilities")
+	for _, mode := range []ownsandv1.NetworkMode{ownsandv1.NetworkMode_NETWORK_MODE_NONE, ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND} {
+		spec := vmruntime.Spec{SandboxID: "blocked", GuestOS: ownsandv1.GuestOs_GUEST_OS_LINUX, NetworkMode: mode, Dir: filepath.Join(t.TempDir(), "vm")}
+		if _, err := r.Create(t.Context(), spec); !errors.Is(err, r.jailErr) || !errors.Is(err, vmruntime.ErrUnsupported) {
+			t.Fatalf("create %v: %v", mode, err)
+		}
+		if _, err := r.RestoreFromMemoryState(t.Context(), spec, t.TempDir()); !errors.Is(err, r.jailErr) || !errors.Is(err, vmruntime.ErrUnsupported) {
+			t.Fatalf("restore %v: %v", mode, err)
+		}
+		if _, err := os.Stat(spec.Dir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("VM directory after failed preflight: %v", err)
+		}
 	}
 }

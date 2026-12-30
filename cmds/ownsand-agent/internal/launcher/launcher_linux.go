@@ -4,10 +4,13 @@ package launcher
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"runtime"
 	"sync"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 type request struct {
@@ -25,8 +28,14 @@ var (
 // thread lives as long as the agent process.
 func thread(requests <-chan request) {
 	runtime.LockOSThread()
+	// Only this thread starts VM processes. Children inherit no_new_privs
+	// across fork and exec, including the exec after dropping credentials.
+	setupErr := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
 	for req := range requests {
 		err := req.ctx.Err()
+		if err == nil && setupErr != nil {
+			err = fmt.Errorf("launcher: set no_new_privs: %w", setupErr)
+		}
 		if err == nil {
 			err = req.cmd.Start()
 		}
