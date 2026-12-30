@@ -321,11 +321,34 @@ test("changing the embedded Integrations category replaces the history entry", a
   expect(window.history.length).toBe(entries);
 });
 
+test("selecting the active sidebar link again adds no history entry", async () => {
+  const profiles = `/orgs/${MOCK_IDS.acme}/profiles`;
+  renderConsole(`/orgs/${MOCK_IDS.acme}`);
+  const nav = await screen.findByRole("navigation", { name: "Organization" });
+  await click(within(nav).getByRole("link", { name: "Runner profiles" }));
+  await screen.findByRole("heading", { level: 1, name: "Runner profiles" });
+  const entries = window.history.length;
+
+  await click(within(nav).getByRole("link", { name: "Runner profiles" }));
+  await click(within(nav).getByRole("link", { name: "Runner profiles" }));
+
+  expect(window.location.pathname).toBe(profiles);
+  expect(window.history.length).toBe(entries);
+  await act(async () => {
+    window.history.back();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(window.location.pathname).toBe(`/orgs/${MOCK_IDS.acme}`);
+});
+
 test("selecting the active mounted Requests sidebar link keeps Back on the previous page", async () => {
-  const overview = "/acme/sandrun";
+  const overview = "/orgs/acme/sandrun";
   const requests = `${overview}/requests`;
   renderConsole(overview, {
-    mount: { slug: "acme", organizationId: MOCK_IDS.acme },
+    mount: {
+      organizationPath: "/orgs/acme",
+      organizationId: MOCK_IDS.acme,
+    },
   });
   const nav = await screen.findByRole("navigation", { name: "Organization" });
   await click(within(nav).getByRole("link", { name: "Requests" }));
