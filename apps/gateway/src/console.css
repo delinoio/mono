@@ -2424,6 +2424,7 @@ strong.value {
 .inspector-panel {
   position: sticky;
   top: 76px;
+  scroll-margin-top: 76px;
 }
 
 .row-clickable {
