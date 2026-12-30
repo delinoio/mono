@@ -325,6 +325,7 @@ export function RequestsPage({
                           return (
                             <tr
                               key={id}
+                              aria-selected={isSelected}
                               className={
                                 isSelected
                                   ? "row-clickable row-selected"

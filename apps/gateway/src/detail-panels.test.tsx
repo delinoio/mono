@@ -235,6 +235,21 @@ test("selecting a request brings its inspector into view on a compact screen", a
   }
 });
 
+test("request selection is exposed on the selected table row", async () => {
+  const detail = held("ID");
+  mockGateway({
+    "request.list": () => [request("req-a"), request("req-b")],
+    "request.get": detail.reply,
+  });
+  await open("requests");
+
+  select("req-b");
+
+  expect(
+    screen.getByRole("row", { name: /req-b/, selected: true }),
+  ).toBeTruthy();
+});
+
 test("a late successful request reply keeps the newer request error", async () => {
   const detail = held("ID");
   const rows = [request("req-a"), request("req-b")];
