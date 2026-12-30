@@ -43,7 +43,7 @@ import {
 } from "./catalog.ts";
 import { Directory } from "./Directory.tsx";
 import { I18nProvider } from "./i18n.ts";
-import { CreateOrganizationDialog } from "./Shell.tsx";
+import { ConsoleTopBar, CreateOrganizationDialog } from "./Shell.tsx";
 
 const owner = {
   membershipId: "owner",
@@ -942,6 +942,58 @@ test("uses compact single-row top bar, navigation drawer, and account drawer at 
   expect(
     await screen.findByRole("link", { name: messages.permissions }),
   ).toBeTruthy();
+});
+
+test("keeps a failed compact language load after the account drawer closes", async () => {
+  using _matchMedia = rs
+    .spyOn(window, "matchMedia")
+    .mockImplementation((query: string) => ({
+      matches: query === "(max-width: 900px)",
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+
+  let rejectLanguageLoad!: (reason?: unknown) => void;
+  const loadLanguage = () =>
+    new Promise<void>((_resolve, reject) => {
+      rejectLanguageLoad = reject;
+    });
+  render(
+    <I18nProvider initial={{ lang: "en", messages }}>
+      <ConsoleTopBar
+        showAccountActions
+        onSignOut={() => {}}
+        loadLanguage={loadLanguage}
+      />
+    </I18nProvider>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: messages.accountMenu }));
+  const languageSelect = await screen.findByRole("combobox", {
+    name: messages.language,
+  });
+  fireEvent.click(languageSelect);
+  const listbox = await screen.findByRole("listbox", {
+    name: messages.language,
+  });
+  fireEvent.click(within(listbox).getByRole("option", { name: "한국어" }));
+  fireEvent.click(screen.getByRole("button", { name: messages.cancel }));
+
+  await act(async () => {
+    rejectLanguageLoad(new Error("catalog unavailable"));
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: messages.accountMenu }));
+  expect(
+    (
+      await screen.findByText("Could not load 한국어. Please try again.")
+    ).getAttribute("role"),
+  ).toBe("alert");
 });
 
 test("keeps the language menu in the invitation top bar at <= 900px", async () => {
