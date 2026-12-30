@@ -14,6 +14,7 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -3293,55 +3294,130 @@ test("deploy.yml connects immutable build artifacts to each consumer", () => {
     );
     assertPreflightPrecedesSelection(deploy, target);
     const consume = deploy.indexOf(
-      "artifact-ids: ${{ steps.build-artifacts.outputs.ids }}",
+      target === "servers"
+        ? "- name: Check that every server archive was downloaded"
+        : "artifact-ids: ${{ steps.build-artifacts.outputs.ids }}",
     );
     const mutate = deploy.indexOf(`scripts/ci/deploy-targets.sh ${target}`);
     assert.ok(consume > select && mutate > consume);
-    assert.match(
-      deploy,
-      /if: \$\{\{ steps\.build-artifacts\.outputs\.ids != '' \}\}\n +uses: actions\/download-artifact@/,
-    );
+    if (target === "static-sites") {
+      assert.match(
+        deploy,
+        /if: \$\{\{ steps\.build-artifacts\.outputs\.ids != '' \}\}\n +uses: actions\/download-artifact@/,
+      );
+    }
     assert.doesNotMatch(deploy, /pattern: server-|name: static-sites\n/);
   }
 });
 
 test(
-  "deploy.yml stops before registry login when a server download is partial",
+  "deploy.yml validates isolated server archives before registry login",
   { skip },
-  (t) => {
+  async (t) => {
     const workflow = readYamlFixture(".github/workflows/deploy.yml");
     const job = deployJob(workflow, "deploy-servers");
-    const check = job.indexOf(
-      "- name: Check that every server archive was downloaded",
-    );
+    const step = "Check that every server archive was downloaded";
+    const check = job.indexOf(`- name: ${step}`);
     const login = job.indexOf("- name: Log in to the registry");
     assert.ok(check > 0 && check < login);
-    const gate = job.slice(check, login).split("run: |\n")[1];
-    assert.ok(gate);
-    const dir = scratch(t);
-    const servers = join(dir, "servers");
-    mkdirSync(servers);
-    writeFileSync(join(servers, "accounts-api.tar.gz"), "fixture image");
-    const env = {
-      ...baseEnv,
-      RUNNER_TEMP: dir,
-      SERVERS: JSON.stringify([
-        { name: "@servers/accounts-api", imageName: "accounts-api" },
-        { name: "@servers/ownsand-api", imageName: "ownsand-api" },
-      ]),
-    };
-    const partial = spawnSync("bash", ["-eo", "pipefail", "-c", gate], {
-      encoding: "utf8",
-      env,
-    });
-    assert.equal(partial.status, 1);
-    assert.match(partial.stderr, /Missing server archive for ownsand-api/);
-    writeFileSync(join(servers, "ownsand-api.tar.gz"), "fixture image");
-    const complete = spawnSync("bash", ["-eo", "pipefail", "-c", gate], {
-      encoding: "utf8",
-      env,
-    });
-    assert.equal(complete.status, 0, complete.stderr);
+    const gate = workflowStepRunScript(workflow, "deploy-servers", step);
+    const accounts = "accounts-api";
+    const ownsand = "ownsand-api";
+    const archive = (dir, image) => join(dir, `${image}.tar.gz`);
+    function prepare(t, names) {
+      const dir = scratch(t);
+      const artifacts = join(dir, "server-artifacts");
+      const servers = join(dir, "servers");
+      for (const name of names) {
+        const download = join(artifacts, name);
+        mkdirSync(download, { recursive: true });
+        writeFileSync(archive(download, name), `fixture for ${name}`);
+      }
+      return { artifacts, dir, servers };
+    }
+    const run = (dir, names) =>
+      spawnSync("bash", ["-eo", "pipefail", "-c", gate], {
+        encoding: "utf8",
+        env: {
+          ...baseEnv,
+          RUNNER_TEMP: dir,
+          SERVERS: JSON.stringify(names.map((imageName) => ({ imageName }))),
+        },
+      });
+    for (const names of [[accounts], [accounts, ownsand]]) {
+      await t.test(
+        `stages exactly ${names.length} valid server archives`,
+        (t) => {
+          const { artifacts, dir, servers } = prepare(t, names);
+          const expected = names.map((name) =>
+            readFileSync(archive(join(artifacts, name), name)),
+          );
+          const result = run(dir, names);
+          assert.equal(result.status, 0, result.stderr);
+          assert.deepEqual(
+            readdirSync(servers).sort(),
+            names.map((name) => `${name}.tar.gz`),
+          );
+          for (const [index, name] of names.entries()) {
+            assert.deepEqual(
+              readFileSync(archive(servers, name)),
+              expected[index],
+            );
+            assert.deepEqual(readdirSync(join(artifacts, name)), []);
+          }
+        },
+      );
+    }
+    await t.test(
+      "rejects a partial download before moving any archive",
+      (t) => {
+        const { dir, servers } = prepare(t, [accounts]);
+        const result = run(dir, [accounts, ownsand]);
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, /Invalid server artifact for ownsand-api/u);
+        assert.ok(!existsSync(servers));
+      },
+    );
+    for (const [label, change] of [
+      [
+        "a foreign archive",
+        (download) =>
+          writeFileSync(archive(download, accounts), "extra fixture"),
+      ],
+      [
+        "a hidden entry",
+        (download) => writeFileSync(join(download, ".extra"), ""),
+      ],
+      [
+        "a symbolic link",
+        (download, source) => {
+          rmSync(archive(download, ownsand));
+          symlinkSync(source, archive(download, ownsand));
+        },
+      ],
+      [
+        "a hard link",
+        (download, source) => {
+          rmSync(archive(download, ownsand));
+          linkSync(source, archive(download, ownsand));
+        },
+      ],
+      [
+        "an empty archive",
+        (download) => writeFileSync(archive(download, ownsand), ""),
+      ],
+    ]) {
+      await t.test(`rejects ${label} before moving any archive`, (t) => {
+        const { artifacts, dir, servers } = prepare(t, [accounts, ownsand]);
+        const source = join(dir, "fixture");
+        writeFileSync(source, "fixture");
+        change(join(artifacts, ownsand), source);
+        const result = run(dir, [accounts, ownsand]);
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, /Invalid server artifact for ownsand-api/u);
+        assert.ok(!existsSync(servers));
+      });
+    }
   },
 );
 
