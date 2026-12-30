@@ -324,6 +324,43 @@ test("standalone mode keeps topbar and opens grouped mobile drawer at <= 900px",
   act(() => media.setMatches(false));
   expect(screen.queryByRole("dialog", { name: "Workspace" })).toBeNull();
   expect(document.querySelector("aside.app-sidebar")).toBeTruthy();
+  expect(document.activeElement).toBe(
+    within(screen.getByRole("navigation", { name: "Workspace" })).getByRole(
+      "button",
+      { name: "Overview" },
+    ),
+  );
+});
+
+test("widening the viewport from an open embedded drawer focuses the active desktop navigation item", async () => {
+  const media = mockMatchMedia(true);
+  setHost(makeHost({ organizationId: "org-1" }));
+  render(
+    <Workspace
+      session={{ ID: "hosted" }}
+      onReset={rs.fn()}
+      onSignOut={rs.fn()}
+    />,
+  );
+
+  await screen.findByRole("heading", { name: "Overview" });
+  act(() => {
+    window.dispatchEvent(new CustomEvent("delino:mobile-nav-toggle"));
+  });
+  const drawer = screen.getByRole("dialog", { name: "Workspace" });
+  const closeButton = within(drawer).getByRole("button", { name: "Close" });
+  closeButton.focus();
+  expect(document.activeElement).toBe(closeButton);
+
+  act(() => media.setMatches(false));
+
+  expect(screen.queryByRole("dialog", { name: "Workspace" })).toBeNull();
+  expect(document.activeElement).toBe(
+    within(screen.getByRole("navigation", { name: "Workspace" })).getByRole(
+      "button",
+      { name: "Overview" },
+    ),
+  );
 });
 
 test("mobile navigation drawer uses a modal dialog and traps keyboard focus", async () => {
