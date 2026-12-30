@@ -216,8 +216,11 @@ func (s *State) seal(now time.Time, webhook bool) {
 	if s.Outbox == nil {
 		s.Outbox = make(map[string]Delivery)
 	}
+	// Allow for a local clock that leads Cloud by up to its five-minute policy lease.
+	const usageSealDelay = 5 * time.Minute
+	cutoffHour := now.Add(-usageSealDelay).UTC().Truncate(time.Hour).Unix()
 	for hour, total := range s.Windows {
-		if hour >= now.UTC().Truncate(time.Hour).Unix() {
+		if hour >= cutoffHour {
 			continue
 		}
 		id := uuid.Must(uuid.NewV7()).String()

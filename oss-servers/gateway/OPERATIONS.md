@@ -657,6 +657,8 @@ Register providers locally before enabling Hybrid. Set `HYBRID` to a JSON object
 
 The installation initiates outbound Connect calls. Status includes version, last sync, expiry, serving state, sync failure and held count. Usage includes UTC hour, request count, input and output tokens and micro-USD across the installation. Delivery includes installation and event IDs. Mock traffic is excluded from billing. Keep inference, credentials and tool data local.
 
+The installation waits at least five minutes after each UTC hour ends on its clock before sending that hour's usage. This gives Cloud time to close the same hour when its clock is behind. Status reports keep their one-minute schedule.
+
 If sync fails, changes may be delayed until connectivity returns. The last valid policy permits calls only within its validity window. Expiry blocks new requests. The installation owner can check `hybrid.status`, restore connectivity and verify the active version before resuming. Investigate held items before `hybrid.replay` with the original `ID`. The receiver must deduplicate acknowledged events.
 
 If you remove `WebhookURL` and restart the gateway, the first Hybrid flush discards pending and held webhook reports. `hybrid.status` and new Cloud status reports then exclude those entries. Pending and held Cloud usage and status events are retained. With a configured URL, held webhook reports remain available for replay.

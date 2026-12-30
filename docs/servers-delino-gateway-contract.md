@@ -200,6 +200,10 @@ For a Hybrid publisher, validate the structure of the complete settings map befo
 
 Renew the Hybrid lease for unchanged workspace settings without invalidating active requests or cached results, including after a state reload. An empty provider registry matches a workspace with no registered providers. Empty optional collections that are omitted from stored settings do not count as changes. An empty access list denies all entries and counts as a change from an omitted access list.
 
+### Hybrid usage reporting
+
+Group usage by UTC settlement hour. Seal each hour for Cloud delivery once the installation clock is at least five minutes past the end of that hour. The delay gives Cloud time to close the same hour when its clock is behind the installation's. Continue to schedule status reports every minute during this delay.
+
 ## Storage
 
 Use `delino_gateway_state` for installation state. Refuse initialization if the previous `openproxy_state` table is visible. The new installation ID, encryption contexts and authenticated backup header require a separate installation. Follow the [transition guide](../oss-servers/gateway/OPERATIONS.md#moving-from-openproxy) before changing traffic.
