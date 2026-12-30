@@ -39,6 +39,7 @@ func (e *env) checkRestoreClock(t *testing.T, snapshotID string, guestOS ownsand
 	for _, tc := range []struct {
 		name        string
 		cancel      bool
+		cancelReady bool
 		wait        bool
 		clockErr    error
 		stopErr     error
@@ -47,6 +48,7 @@ func (e *env) checkRestoreClock(t *testing.T, snapshotID string, guestOS ownsand
 		{name: "parent-canceled", cancel: true, wait: true},
 		{name: "parent-canceled-as-clock-succeeds", cancel: true},
 		{name: "unconfirmed-stop-retry", cancel: true, wait: true, stopErr: stopFailure},
+		{name: "cancel-during-restored-readiness", cancelReady: true},
 		{name: "clock-error-only", clockErr: clockFailure, wantWarning: true},
 		{name: "clock-deadline-only", wait: true, wantWarning: true},
 	} {
@@ -84,9 +86,13 @@ func (e *env) checkRestoreClock(t *testing.T, snapshotID string, guestOS ownsand
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			var ready atomic.Bool
 			calls := 0
 			got, err := rt.(*vzrt.Runtime).CreateWithRestoreClockForTest(ctx, spec, func(clockCtx context.Context, _ time.Time) error {
 				calls++
+				if !ready.Load() {
+					t.Error("clock callback started before restored guest readiness succeeded")
+				}
 				if tc.cancel {
 					cancel()
 				}
@@ -95,7 +101,26 @@ func (e *env) checkRestoreClock(t *testing.T, snapshotID string, guestOS ownsand
 					return clockCtx.Err()
 				}
 				return tc.clockErr
-			}, tc.stopErr)
+			}, func() {
+				if tc.cancelReady {
+					cancel()
+				}
+			}, func() { ready.Store(true) }, tc.stopErr)
+			if tc.cancelReady {
+				if calls != 0 || got != nil || !errors.Is(err, context.Canceled) {
+					t.Fatalf("readiness cancellation = %v, %v, clock calls = %d; want canceled, nil VM and zero clock calls", got, err, calls)
+				}
+				if fallback.Load() {
+					t.Fatal("readiness cancellation booted the snapshot disk cold")
+				}
+				if ids, err := rt.Running(t.Context()); err != nil || len(ids) != 0 {
+					t.Fatalf("VM IDs after confirmed stop = %v, error = %v", ids, err)
+				}
+				if _, err := os.Stat(spec.Dir); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("stat after confirmed stop = %v, want no files", err)
+				}
+				return
+			}
 			if calls != 1 || fallback.Load() {
 				t.Fatalf("clock calls = %d, disk fallback = %t, create error = %v", calls, fallback.Load(), err)
 			}
