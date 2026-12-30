@@ -10,6 +10,8 @@ Use React, TypeScript, Rsbuild, Connect Query, Delino UI, Delino Auth and Delino
 
 ## Users and Operators
 
+Opening `/invite/{id}` requires explicit acceptance when `id` is a UUID v7. A malformed invitation ID shows the access-denied page and does not offer acceptance.
+
 Users sign in once. Operators register one Logto SPA with the callback at `/callback` and allow the console origin on each API. Keep personal account and billing account management at `https://accounts.delino.io`.
 
 Set `PUBLIC_LOGTO_ENDPOINT` and `PUBLIC_LOGTO_APP_ID` from `LOGTO_ENDPOINT` and `CONSOLE_LOGTO_APP_ID` for the `console` Pages project. For local development use `/apps/console` in Infisical and `pnpm --filter @apps/console dev`. Override `PUBLIC_API_ORIGIN` only with a trusted Accounts API origin. The audience stays `https://accounts.api.delino.io` with scope `accounts:organizations`. Missing configuration disables sign-in. The callback consumes a same-origin path from session storage once, never a query or fragment.
