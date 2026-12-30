@@ -161,6 +161,25 @@ test("an empty organization path cannot select a team named undefined", async ()
   await screen.findByText(messages.missing);
 });
 
+test("the home logo returns from an unknown organization without reloading", async () => {
+  mount("/orgs/unknown/sandrun");
+  await screen.findByText(messages.missing);
+  fireEvent.click(screen.getByRole("link", { name: "Delino Console" }));
+  expect(window.location.pathname).toBe("/");
+  expect(screen.getByRole("heading", { name: "Personal" })).toBeTruthy();
+});
+
+test("leaving a rejected GitHub setup discards the handoff document", async () => {
+  using assign = rs
+    .spyOn(window.location, "assign")
+    .mockImplementation(() => {});
+  mount("/github/setup");
+  fireEvent.click(
+    await screen.findByRole("link", { name: messages.backToOrganizations }),
+  );
+  expect(assign).toHaveBeenCalledWith("/");
+});
+
 test("a notification cannot fall back to another organization", async () => {
   mount("/orgs/unknown/sessions/01");
   await screen.findByText(messages.missing);
@@ -777,8 +796,23 @@ for (const [incoming, canonical] of [
     using replace = rs
       .spyOn(window.location, "replace")
       .mockImplementation(() => {});
-    mount(incoming);
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(canonical));
+    const list = rs.fn(() => ({ organizations: [personal, team] }));
+    const showProduct = () => <p>Resolved product</p>;
+    using push = rs.spyOn(window.history, "pushState");
+    mount(
+      incoming,
+      { listOrganizations: list },
+      {
+        sandcrew: showProduct,
+        sandflow: showProduct,
+        ownsand: showProduct,
+      },
+    );
+    await screen.findByText("Resolved product");
+    expect(window.location.href).toBe(window.location.origin + canonical);
+    expect(replace).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+    expect(list).toHaveBeenCalledTimes(1);
   });
 }
 
@@ -800,8 +834,9 @@ test.each([
       }),
     });
     await waitFor(() =>
-      expect(replace).toHaveBeenCalledWith("/orgs/studio/sandrun/profiles"),
+      expect(window.location.pathname).toBe("/orgs/studio/sandrun/profiles"),
     );
+    expect(replace).not.toHaveBeenCalled();
   },
 );
 

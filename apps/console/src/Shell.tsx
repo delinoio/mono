@@ -531,6 +531,7 @@ const PRODUCT_OVERVIEW_VALUE = "__overview__";
 const PRODUCT_SETTINGS_VALUE = "__settings__";
 
 export interface ConsoleTopBarProps {
+  onHomeClick?: typeof followConsoleLink;
   organizations?: readonly Organization[];
   currentOrg?: Organization;
   selectedProduct?: ProductEntry;
@@ -552,6 +553,7 @@ export interface ConsoleTopBarProps {
  * - Embedded Product: `[DelinoLogoMark] / [Organization Switcher ▾] / [Product Switcher ▾]`
  */
 export function ConsoleTopBar({
+  onHomeClick,
   organizations,
   currentOrg,
   selectedProduct,
@@ -609,7 +611,7 @@ export function ConsoleTopBar({
           >
             <a
               href={homeHref}
-              onClick={followConsoleLink}
+              onClick={currentOrg ? followConsoleLink : onHomeClick}
               className="console-logo-link"
               aria-label="Delino Console"
             >

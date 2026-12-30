@@ -31,7 +31,7 @@ import {
 import { enumLabel, labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
-import { useRouter } from "../router.tsx";
+import { Link, useRouter } from "../router.tsx";
 import { GitHubSection } from "./integrations-github.tsx";
 import { OwnSandLinkSection } from "./integrations-ownsand-link.tsx";
 
@@ -128,9 +128,9 @@ function MountedIntegrations({
       {tab === IntegrationTab.All || tab === IntegrationTab.OwnSand ? (
         <section className="section">
           <h2>{t("overview.devices.title")}</h2>
-          <a href={`${organizationPath}/ownsand/devices`}>
+          <Link to={`${organizationPath}/ownsand/devices`}>
             {t("overview.devices.manage")}
-          </a>
+          </Link>
         </section>
       ) : null}
       {tab === IntegrationTab.All || tab === IntegrationTab.GitHub ? (

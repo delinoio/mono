@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { MOCK_IDS } from "../../../packages/console-ownsand/src/mock/mock-api.ts";
 
 describe("Console navigation", () => {
   test("keeps the selected organization across product switches", async ({
@@ -80,6 +81,39 @@ describe("Console navigation", () => {
     expect(await browser.evaluate(() => performance.timeOrigin)).toBe(start);
   });
 
+  test("opens OwnSand devices from a SandRun deep link in one document", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const entry = `/orgs/${MOCK_IDS.acme}/sandrun/integrations?tab=ownsand#devices`;
+    const integrations = "/orgs/acme/sandrun/integrations?tab=ownsand#devices";
+    await app.open(entry);
+    const manage = screen.getByRole("link", "Manage devices in OwnSand");
+    await expect(manage).toBeVisible();
+    await expect(browser).toHaveURL(integrations);
+    const loaded = await browser.evaluate(
+      () =>
+        new URL(performance.getEntriesByType("navigation")[0].name).pathname,
+    );
+    expect(loaded).toBe(entry.split("?")[0]);
+    const start = await browser.evaluate(() => performance.timeOrigin);
+    await manage.tap();
+    await expect(
+      screen.getByRole("heading", "Devices", { level: 1 }),
+    ).toBeVisible();
+    await expect(browser).toHaveURL("/orgs/acme/ownsand/devices");
+    expect(await browser.evaluate(() => performance.timeOrigin)).toBe(start);
+    await browser.back();
+    await expect(manage).toBeVisible();
+    await expect(browser).toHaveURL(integrations);
+    await browser.forward();
+    await expect(
+      screen.getByRole("heading", "Devices", { level: 1 }),
+    ).toBeVisible();
+    expect(await browser.evaluate(() => performance.timeOrigin)).toBe(start);
+  });
+
   test("opens the new organization without carrying over the previous product", async ({
     app,
     screen,
@@ -153,6 +187,16 @@ describe("Console navigation", () => {
       screen.getByText("You do not have access to this page."),
     ).toBeVisible();
     await expect(browser).toHaveURL("/acme/sandrun");
+    const start = await browser.evaluate(() => performance.timeOrigin);
+    await screen.getByRole("link", "Return to my organizations").tap();
+    await expect(
+      screen.getByRole("heading", "Personal", { level: 1 }),
+    ).toBeVisible();
+    expect(await browser.evaluate(() => performance.timeOrigin)).toBe(start);
+    await browser.back();
+    await expect(
+      screen.getByText("You do not have access to this page."),
+    ).toBeVisible();
   });
 
   test("rejects an unknown organization without opening the personal workspace", async ({

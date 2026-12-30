@@ -185,6 +185,27 @@ function renderConsole(
   return { signIns };
 }
 
+test("the organization error link returns to the catalog in the current document", async () => {
+  renderConsole("/orgs/acme/ownsand", {
+    mount: {
+      organizationPath: "/orgs/acme",
+      organizationId: "0193a000-0000-7000-8000-000000000099",
+    },
+  });
+  const link = await screen.findByRole("link", {
+    name: "Go to your organizations",
+  });
+  using assign = rs
+    .spyOn(window.location, "assign")
+    .mockImplementation(() => {});
+  const visit = rs.fn();
+  window.addEventListener("popstate", visit, { once: true });
+  fireEvent.click(link);
+  expect(assign).not.toHaveBeenCalled();
+  expect(window.location.pathname).toBe("/orgs/acme/");
+  expect(visit).toHaveBeenCalledTimes(1);
+});
+
 test("a missing mounted product path keeps local navigation", async () => {
   renderConsole("/orgs/acme/ownsand/not-here", {
     mount: { organizationPath: "/orgs/acme", organizationId: MOCK_IDS.acme },
@@ -2191,6 +2212,25 @@ describe("device limits", () => {
     expect(
       (screen.getByLabelText("Disk limit (GiB)") as HTMLInputElement).value,
     ).toBe("0");
+    const detailDisk = screen.getByText("80 of 0 GiB");
+    const detailDiskMeter =
+      detailDisk.parentElement?.querySelector(".meter-bar-fill");
+    expect(detailDiskMeter?.getAttribute("data-tone")).toBe("danger");
+    expect((detailDiskMeter as HTMLElement).style.width).toBe("100%");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("link", { name: "Devices" }));
+    });
+    const deviceRow = (
+      await screen.findByRole("link", {
+        name: "build-box-1",
+      })
+    ).closest("tr");
+    const listDisk = within(deviceRow as HTMLElement).getByText("80 of 0 GiB");
+    const listDiskMeter =
+      listDisk.parentElement?.querySelector(".meter-bar-fill");
+    expect(listDiskMeter?.getAttribute("data-tone")).toBe("danger");
+    expect((listDiskMeter as HTMLElement).style.width).toBe("100%");
   });
 
   /**

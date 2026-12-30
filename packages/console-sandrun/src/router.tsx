@@ -132,8 +132,15 @@ export function orgPath(id: OrgRouteId, organizationId: string): string {
 
 export type Mount = { organizationPath: string; organizationId: string };
 
+function isConsolePath(path: string, mount: Mount) {
+  return (
+    path === `${mount.organizationPath}/` ||
+    path === `${mount.organizationPath}/ownsand/devices`
+  );
+}
+
 export function mountedPath(path: string, mount?: Mount) {
-  if (!mount) return path;
+  if (!mount || isConsolePath(path, mount)) return path;
   const prefix = `${mount.organizationPath}/sandrun`;
   const original = `/orgs/${mount.organizationId}`;
   if (
@@ -214,10 +221,6 @@ export function RouterProvider({
         window.location.replace(url.href);
         return;
       }
-      if (mount && url.pathname === `${mount.organizationPath}/`) {
-        window.location.assign(url.href);
-        return;
-      }
       const target = url.pathname + url.search + url.hash;
       // Opening the URL that is already shown adds no history entry, so Back
       // still leaves for the preceding distinct page.
@@ -231,7 +234,10 @@ export function RouterProvider({
       } else {
         window.history.pushState(null, "", target);
       }
-      updateLocation(url.pathname, url.search);
+      // The shell owns the catalog and links to other products.
+      if (mount && isConsolePath(url.pathname, mount))
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      else updateLocation(url.pathname, url.search);
       if (!options.preserveScroll) {
         window.scrollTo?.(0, 0);
       }
