@@ -93,15 +93,31 @@ test("routes with the same priorities keep their listed order", async () => {
   ]);
 });
 
-test("an alias with a weight keeps its listed order", async () => {
+test("a weighted tier keeps listed order and follows earlier priorities", async () => {
   expect(
     await chain([
       route("a", { Priority: 2 }),
       route("b", { Priority: 1, Weight: 3 }),
+      route("c", { Priority: 1, Weight: 5 }),
     ]),
   ).toEqual([
-    ["1 · Primary", "p / a"],
     ["3 weight", "p / b"],
+    ["5 weight", "p / c"],
+    ["3 · Fallback", "p / a"],
+  ]);
+});
+
+test("routes in a weighted priority tier show their effective weights", async () => {
+  expect(
+    await chain([
+      route("a", { Weight: 0 }),
+      route("b", { Weight: 6 }),
+      route("c", { Priority: 1 }),
+    ]),
+  ).toEqual([
+    ["1 weight", "p / a"],
+    ["6 weight", "p / b"],
+    ["3 · Fallback", "p / c"],
   ]);
 });
 
@@ -137,6 +153,15 @@ test("the edit form labels the routes in the order the gateway tries them", asyn
     },
   );
   expect(labels()).toEqual(["1 · Primary", "2 · Fallback"]);
+});
+
+test("the edit form labels every candidate in a weighted tier", async () => {
+  const { labels } = await editLabels([
+    route("a", { Weight: 0 }),
+    route("b", { Weight: 6 }),
+    route("c", { Priority: 1 }),
+  ]);
+  expect(labels()).toEqual(["1 weight", "6 weight", "3 · Fallback"]);
 });
 
 test("the edit form shows Priority and Key priority and submits them", async () => {
