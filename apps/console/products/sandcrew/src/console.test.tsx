@@ -2633,14 +2633,13 @@ describe("new-session form", () => {
     expect(window.location.pathname).toBe(settingsPath);
   });
 
-  test("shows a credential load failure and recovers on retry", async () => {
+  test("names credential and secret read failures and recovers each read with its own retry", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
-    let failures = 1;
+    const failures = new Set(["ListVendorCredentials", "ListSessionSecrets"]);
     const transport: Transport = {
       ...base,
       async unary(method, ...rest) {
-        if (method.name === "ListVendorCredentials" && failures > 0) {
-          failures--;
+        if (failures.delete(method.name)) {
           throw new ConnectError("unavailable", Code.Unavailable);
         }
         return base.unary(method, ...rest);
@@ -2648,21 +2647,42 @@ describe("new-session form", () => {
     };
     renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
     await screen.findByRole("textbox", { name: "First message" });
-    await click(await screen.findByRole("button", { name: "Try again" }));
+    expect(
+      await screen.findByText(/Could not load vendor credentials/),
+    ).toBeTruthy();
+    expect(
+      await screen.findByText(/Could not load session secrets/),
+    ).toBeTruthy();
+    const start = screen.getByRole("button", {
+      name: "Start session",
+    }) as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+
+    await click(
+      screen.getByRole("button", {
+        name: "Try loading vendor credentials again",
+      }),
+    );
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull(),
+      expect(
+        screen.queryByText(/Could not load vendor credentials/),
+      ).toBeNull(),
+    );
+    expect(screen.getByText(/Could not load session secrets/)).toBeTruthy();
+
+    await click(
+      screen.getByRole("button", {
+        name: "Try loading session secrets again",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(/Could not load session secrets/)).toBeNull(),
     );
     await type(
       screen.getByRole("textbox", { name: "First message" }),
       "Clone the repository",
     );
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "Start session",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(false);
+    expect(start.disabled).toBe(false);
   });
 
   test("retries the current vendor and clears the error for an empty reply", async () => {
