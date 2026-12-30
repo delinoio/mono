@@ -632,5 +632,6 @@
   "enroll.organization": "Organização",
   "enroll.expires": "O link expira em",
   "enroll.pending": "Registro aprovado. Aguardando o agente concluir o registro…",
-  "enroll.closed": "Este link expirou ou não está disponível para esta organização. Confira a organização ou reinicie o registro no dispositivo."
+  "enroll.closed": "Este link expirou ou não está disponível para esta organização. Confira a organização ou reinicie o registro no dispositivo.",
+  "forms.labels.duplicateKey": "Use cada chave de rótulo apenas uma vez."
 }

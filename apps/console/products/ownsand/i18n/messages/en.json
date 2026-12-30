@@ -139,6 +139,7 @@
   "forms.labels.valueNul": "A label value must not contain a NUL character.",
   "forms.labels.keyTooLong": "A label key can be at most 63 bytes.",
   "forms.labels.valueTooLong": "A label value can be at most 255 bytes.",
+  "forms.labels.duplicateKey": "Use each label key only once.",
   "forms.labels.tooMany": "Use at most {max} labels.",
   "forms.deviceLimits.vcpuRequired": "vCPU limit is required. Enter 0 to allow none.",
   "forms.deviceLimits.memoryRequired": "Memory limit is required. Enter 0 to allow none.",

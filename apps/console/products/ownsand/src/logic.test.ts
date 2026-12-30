@@ -637,6 +637,7 @@ describe("formatting and form rules", () => {
       labels: { team: "ci", purpose: "tests" },
     });
     expect(parseLabels("novalue")).toHaveProperty("error");
+    expect(parseLabels("stage=one\nstage=two")).toHaveProperty("error");
     expect(parseLabels(`${"k".repeat(64)}=v`)).toHaveProperty("error");
     expect(
       parseLabels(Array.from({ length: 33 }, (_, i) => `k${i}=v`).join("\n")),
@@ -644,9 +645,7 @@ describe("formatting and form rules", () => {
   });
 
   test("keeps labels whose keys match object prototype properties", () => {
-    const parsed = parseLabels(
-      "__proto__=x\nconstructor=y\ntoString=z\n__proto__=w",
-    );
+    const parsed = parseLabels("__proto__=x\nconstructor=y\ntoString=z");
     if ("error" in parsed) throw new Error(parsed.error);
     expect(Object.keys(parsed.labels).sort()).toEqual([
       "__proto__",
@@ -656,7 +655,7 @@ describe("formatting and form rules", () => {
     expect(Object.hasOwn(parsed.labels, "__proto__")).toBe(true);
     expect(
       Object.getOwnPropertyDescriptor(parsed.labels, "__proto__")?.value,
-    ).toBe("w");
+    ).toBe("x");
     // The request that the console sends keeps the label through protobuf.
     const request = create(CreateSandboxRequestSchema, {
       labels: parsed.labels,
@@ -669,7 +668,7 @@ describe("formatting and form rules", () => {
     expect(Object.hasOwn(decoded.labels, "__proto__")).toBe(true);
     expect(
       Object.getOwnPropertyDescriptor(decoded.labels, "__proto__")?.value,
-    ).toBe("w");
+    ).toBe("x");
   });
 
   test("counts a prototype-named key toward the label limit", () => {

@@ -632,5 +632,6 @@
   "enroll.organization": "Organización",
   "enroll.expires": "El enlace caduca",
   "enroll.pending": "Solicitud aprobada. Esperando a que el agente finalice el registro…",
-  "enroll.closed": "Este enlace ha caducado o no está disponible para esta organización. Compruebe la organización o vuelva a iniciar el registro en el dispositivo."
+  "enroll.closed": "Este enlace ha caducado o no está disponible para esta organización. Compruebe la organización o vuelva a iniciar el registro en el dispositivo.",
+  "forms.labels.duplicateKey": "Usa cada clave de etiqueta una sola vez."
 }
