@@ -383,6 +383,9 @@ function Editor({
   const eventNameErrorId = useId();
   const eventNameField = useRef<HTMLDivElement>(null);
   const eventNameInput = useRef<HTMLInputElement>(null);
+  const sourceBlank = !draft.source.trim();
+  const [sourceRejections, rejectSource] = useState(0);
+  const sourceRequiredId = useId();
   const profileRequiredId = useId();
   // The server checks only the syntax of a profile ID, so a removed profile
   // would save. When every page of the list has loaded and the draft's profile
@@ -398,7 +401,8 @@ function Editor({
   const profileUnavailableId = useId();
   // A TypeScript module without the async default export cannot start a run,
   // so the editor flags it before Save presents the workflow as runnable.
-  const entryMissing = !goal && !typescriptEntry.test(draft.source);
+  const entryMissing =
+    !goal && !sourceBlank && !typescriptEntry.test(draft.source);
   const entryMissingId = useId();
   const sourceTooLongId = useId();
   const constraintsTooLongId = useId();
@@ -406,6 +410,8 @@ function Editor({
   const profileMissing = !draft.runnerProfileId || profileUnavailable;
   const nameField = useRef<HTMLDivElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
+  const sourceField = useRef<HTMLDivElement>(null);
+  const sourceInput = useRef<HTMLTextAreaElement>(null);
   const saveError = useRef<HTMLDivElement>(null);
   // A create without a definite answer can have stored the workflow, so another
   // create can make a copy. Only the owner can decide that.
@@ -469,6 +475,9 @@ function Editor({
     if (nameRejections) reveal(nameInput.current, nameField.current);
   }, [nameRejections]);
   useEffect(() => {
+    if (sourceRejections) reveal(sourceInput.current, sourceField.current);
+  }, [sourceRejections]);
+  useEffect(() => {
     if (eventNameRejections)
       reveal(eventNameInput.current, eventNameField.current);
   }, [eventNameRejections]);
@@ -489,7 +498,6 @@ function Editor({
           save.isPending ||
           conflicted ||
           profileMissing ||
-          entryMissing ||
           sourceTooLong ||
           constraintsTooLong
         )
@@ -500,6 +508,12 @@ function Editor({
           rejectName((count) => count + 1);
           return;
         }
+        if (sourceBlank) {
+          save.reset();
+          rejectSource((count) => count + 1);
+          return;
+        }
+        if (entryMissing) return;
         if (eventNameTooLong) {
           save.reset();
           rejectEventName((count) => count + 1);
@@ -547,21 +561,30 @@ function Editor({
             </select>
           </label>
         </div>
-        <div className="stack compact">
+        <div ref={sourceField} className="stack compact">
           <label>
             {goal ? t("goal") : "TypeScript"}
             <textarea
+              ref={sourceInput}
               rows={goal ? 5 : 11}
               spellCheck={goal}
               className={goal ? "" : "code"}
               required
-              aria-invalid={sourceTooLong || entryMissing ? true : undefined}
+              aria-invalid={
+                sourceTooLong ||
+                (sourceRejections && sourceBlank) ||
+                entryMissing
+                  ? true
+                  : undefined
+              }
               aria-describedby={
                 sourceTooLong
                   ? sourceTooLongId
-                  : entryMissing
-                    ? entryMissingId
-                    : undefined
+                  : sourceRejections && sourceBlank
+                    ? sourceRequiredId
+                    : entryMissing
+                      ? entryMissingId
+                      : undefined
               }
               value={draft.source}
               onChange={(e) => update({ source: e.target.value })}
@@ -570,6 +593,10 @@ function Editor({
           {sourceTooLong ? (
             <small id={sourceTooLongId} className="field-error" role="status">
               {t("sourceTooLong")}
+            </small>
+          ) : sourceRejections && sourceBlank ? (
+            <small id={sourceRequiredId} className="field-error" role="status">
+              {t("sourceRequired")}
             </small>
           ) : null}
           {entryMissing && draft.source.trim() && (
