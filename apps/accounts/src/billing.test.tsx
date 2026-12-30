@@ -831,7 +831,9 @@ describe("list semantics", () => {
         "delino.language.selection",
         JSON.stringify({ lang: language, generation: 1 }),
       );
-      await renderAppWithI18n(ACCOUNT_PATH);
+      const api = createFakeApi();
+      api.accountPreferences.language = language;
+      await renderAppWithI18n(ACCOUNT_PATH, { api });
       expectExplicitList(await screen.findByRole("list", { name }));
     },
   );

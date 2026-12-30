@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useSignInOnEntry } from "delino-auth";
+import { useQuery } from "@connectrpc/connect-query";
 import type { Transport } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
+import {
+  AccountAppearance,
+  AccountService,
+} from "@delino/accounts-protos/v1/account_pb";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ToastRegion } from "delino-ui/toast";
 import {
@@ -9,6 +14,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { createApiTransport, createQueryClient } from "./api.ts";
@@ -27,9 +33,10 @@ import {
   SignInUnavailableNotice,
 } from "./components/ui.tsx";
 import type { AccountsConfig } from "./config.ts";
-import { useI18n } from "./i18n.ts";
+import { useCurrentI18n, useI18n } from "./i18n.ts";
 import { pendingInvitation } from "./invitation.ts";
 import { type Checkout, CheckoutProvider } from "./checkout.tsx";
+import { applyAppearance } from "./theme.ts";
 import {
   type LogtoAccountClient,
   LogtoAccountProvider,
@@ -42,6 +49,7 @@ import { HomePage } from "./pages/home.tsx";
 import { InvitationPage } from "./pages/invitation.tsx";
 import {
   Link,
+  AccountSection,
   isInvitationFlowRoute,
   parseRoute,
   type Route,
@@ -210,6 +218,58 @@ function Routes({ config }: { config: AccountsConfig }) {
   if (!auth.isAuthenticated) {
     return <SignIn configured={configured} />;
   }
+  return <AuthenticatedRoutes route={route} />;
+}
+
+function AuthenticatedRoutes({ route }: { route: Route }) {
+  const preferencesPage =
+    route.id === RouteId.Account &&
+    route.section === AccountSection.Preferences;
+  return (
+    <>
+      <SavedAccountPreferencesSync preferencesPage={preferencesPage} />
+      {renderAuthenticatedRoute(route)}
+    </>
+  );
+}
+
+function SavedAccountPreferencesSync({
+  preferencesPage,
+}: {
+  preferencesPage: boolean;
+}) {
+  const query = useQuery(AccountService.method.getPreferences, {});
+  const i18n = useI18n();
+  const currentI18n = useCurrentI18n(i18n);
+  const lastSyncedRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (preferencesPage) return;
+    const saved = query.data?.preferences;
+    if (!saved) return;
+    const syncKey = `${saved.language ?? ""}|${saved.appearance}|${saved.updateTime?.seconds ?? ""}:${saved.updateTime?.nanos ?? ""}`;
+    if (lastSyncedRef.current === syncKey) return;
+    lastSyncedRef.current = syncKey;
+
+    if (
+      saved.appearance !== undefined &&
+      saved.appearance !== AccountAppearance.UNSPECIFIED
+    ) {
+      applyAppearance(saved.appearance);
+    }
+    if (
+      saved.language &&
+      saved.language !== currentI18n.current.lang &&
+      currentI18n.current.locales.some((item) => item.lang === saved.language)
+    ) {
+      void currentI18n.current.setLanguage(saved.language).catch(() => {
+        // Keep the active catalog if the saved language chunk cannot be loaded.
+      });
+    }
+  }, [currentI18n, preferencesPage, query.data]);
+  return null;
+}
+
+function renderAuthenticatedRoute(route: Route) {
   switch (route.id) {
     case RouteId.Account:
       return <AccountPage section={route.section} />;

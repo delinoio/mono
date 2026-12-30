@@ -905,7 +905,7 @@ describe("account management pages", () => {
     expect(productUpdates.getAttribute("aria-checked")).toBe("true");
   });
 
-  test("Preferences: applies loaded server appearance and language without requiring save", async () => {
+  test("authenticated account pages apply saved appearance and language before Preferences opens", async () => {
     const api = createFakeApi();
     api.accountPreferences = {
       ...api.accountPreferences,
@@ -913,7 +913,7 @@ describe("account management pages", () => {
       language: "ko",
     };
 
-    await renderAppWithI18n("/account/preferences", { api });
+    await renderAppWithI18n("/account", { api });
 
     await waitFor(() => {
       expect(document.documentElement.dataset.theme).toBe("dark");
@@ -927,6 +927,18 @@ describe("account management pages", () => {
     expect(api.calls.some((call) => call.method === "UpdatePreferences")).toBe(
       false,
     );
+
+    fireEvent.click(document.querySelector('a[href="/billing"]')!);
+    await waitFor(() => {
+      expect(
+        api.calls.some((call) => call.method === "ListBillingAccounts"),
+      ).toBe(true);
+    });
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.lang).toBe("ko");
+    expect(
+      api.calls.filter((call) => call.method === "GetPreferences"),
+    ).toHaveLength(1);
   });
 
   const leavePreferences = async () => {
