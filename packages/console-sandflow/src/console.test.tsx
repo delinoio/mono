@@ -2814,3 +2814,40 @@ test("does not deliver event data over 64 KiB of UTF-8", async () => {
     ]),
   );
 });
+
+test("renders unified sidebar context header and canvas-first PageHeader with workflow metadata", async () => {
+  mount(
+    <Workflows
+      organizationId="studio"
+      organizationName="Studio"
+      organizationPath="/orgs/studio"
+    />,
+    {
+      listWorkflows: () => ({
+        workflows: [
+          create(WorkflowSchema, {
+            workflowId: "wf-1",
+            name: "Nightly audit",
+            mode: Mode.GOAL,
+            intervalSeconds: 3600,
+          }),
+        ],
+      }),
+      listRuns: () => ({ runs: [] }),
+    },
+  );
+
+  const header = await screen.findByRole("heading", {
+    level: 1,
+    name: "Nightly audit",
+  });
+  const pageHeader = header.closest(".dui-page-header") as HTMLElement;
+  expect(pageHeader).not.toBeNull();
+  expect(within(pageHeader).getByText(messages.goal)).toBeTruthy();
+  expect(within(pageHeader).getByText(messages.schedule)).toBeTruthy();
+
+  const sidebar = screen.getByRole("navigation", { name: messages.workflows });
+  expect(sidebar.querySelector(".dui-sidebar-context-header")).not.toBeNull();
+  expect(within(sidebar).getByText("SandFlow")).toBeTruthy();
+  expect(within(sidebar).getByText("Studio · /orgs/studio")).toBeTruthy();
+});

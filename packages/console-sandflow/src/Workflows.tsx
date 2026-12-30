@@ -17,8 +17,19 @@ import {
   AlertDialogDescription,
   AlertDialogTitle,
 } from "delino-ui/alert-dialog";
-import { AppShell, AppSidebar, useAppShellNav } from "delino-ui/app-shell";
-import { Button, ButtonVariant } from "delino-ui/button";
+import {
+  AppShell,
+  AppSidebar,
+  AppSidebarContextHeader,
+  DelinoProduct,
+  useAppShellNav,
+} from "delino-ui/app-shell";
+import { Badge, BadgeVariant } from "delino-ui/badge";
+import { Banner, BannerVariant } from "delino-ui/banner";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { Card } from "delino-ui/card";
+import { PageHeader } from "delino-ui/page-header";
+import { Skeleton } from "delino-ui/skeleton";
 import {
   type ReactNode,
   useCallback,
@@ -77,7 +88,15 @@ enum View {
   Memory = "memory",
 }
 
-export function Workflows({ organizationId }: { organizationId: string }) {
+export function Workflows({
+  organizationId,
+  organizationName,
+  organizationPath,
+}: {
+  organizationId: string;
+  organizationName?: string;
+  organizationPath?: string;
+}) {
   const { t } = useI18n();
   const compact = useCompactViewport();
   const nav = useAppShellNav();
@@ -107,7 +126,8 @@ export function Workflows({ organizationId }: { organizationId: string }) {
     // A small screen stacks the library above the open workflow. Scroll only the
     // library there, so that the page does not leave the workflow. The library
     // lists the newest workflow first.
-    if (compact && row.parentElement) row.parentElement.scrollTop = 0;
+    const scroller = row.closest<HTMLElement>(".choices");
+    if (compact && scroller) scroller.scrollTop = 0;
     else row.scrollIntoView({ block: "nearest" });
     setUnrevealed(undefined);
   }
@@ -142,6 +162,17 @@ export function Workflows({ organizationId }: { organizationId: string }) {
   // it. While the editor of a new workflow or a workflow is showing, the
   // sidebar keeps the error and its retry action.
   const failureInContent = readFailed && !active && !newWorkflowShown;
+  const contextSubtitle = organizationName
+    ? organizationPath
+      ? `${organizationName} · ${organizationPath}`
+      : organizationName
+    : undefined;
+  const activeTriggers = active
+    ? [
+        active.intervalSeconds ? t("schedule") : "",
+        active.eventName ? t("event") : "",
+      ].filter(Boolean)
+    : [];
   return (
     <div className="sandflow-root">
       <AppShell
@@ -152,11 +183,14 @@ export function Workflows({ organizationId }: { organizationId: string }) {
             className="library"
             aria-label={t("workflows")}
             header={
-              <div className="sandflow-root">
-                <div className="row spread">
-                  <h2>{t("workflows")}</h2>
+              <AppSidebarContextHeader
+                product={DelinoProduct.SandFlow}
+                title="SandFlow"
+                subtitle={contextSubtitle}
+                trailing={
                   <Button
                     variant={ButtonVariant.Secondary}
+                    size={ButtonSize.Small}
                     disabled={newWorkflowShown}
                     onClick={() => {
                       // The compact drawer closes itself only for choices in
@@ -167,23 +201,28 @@ export function Workflows({ organizationId }: { organizationId: string }) {
                   >
                     + {t("new")}
                   </Button>
-                </div>
-              </div>
+                }
+              />
             }
           >
-            <div className="sandflow-root">
+            <div className="dui-sidebar-group sandflow-root">
+              <p className="dui-sidebar-group-label">{t("workflows")}</p>
               <div className="stack">
                 {!failureInContent && (
                   <>
                     <Problem error={list.error} />
                     {list.error && (
-                      <button type="button" onClick={() => void list.refetch()}>
+                      <Button
+                        variant={ButtonVariant.Secondary}
+                        size={ButtonSize.Small}
+                        onClick={() => void list.refetch()}
+                      >
                         {t("retry")}
-                      </button>
+                      </Button>
                     )}
                   </>
                 )}
-                <div className="choices">
+                <ul className="dui-sidebar-list choices" role="list">
                   {items.map((w) => {
                     // A workflow can have a schedule and an event trigger.
                     const triggers = [
@@ -191,29 +230,33 @@ export function Workflows({ organizationId }: { organizationId: string }) {
                       w.eventName ? t("event") : "",
                     ].filter(Boolean);
                     return (
-                      <button
-                        key={w.workflowId}
-                        ref={
-                          unrevealed === w.workflowId ? revealRow : undefined
-                        }
-                        type="button"
-                        aria-current={active?.workflowId === w.workflowId}
-                        onClick={() => open(w)}
-                      >
-                        <strong>{w.name}</strong>
-                        <small>
-                          {[
-                            w.mode === Mode.TYPESCRIPT
-                              ? "TypeScript"
-                              : t("goal"),
-                            ...(triggers.length ? triggers : [t("manual")]),
-                          ].join(" · ")}
-                        </small>
-                      </button>
+                      <li key={w.workflowId}>
+                        <button
+                          className="sandflow-workflow-btn"
+                          ref={
+                            unrevealed === w.workflowId ? revealRow : undefined
+                          }
+                          type="button"
+                          aria-current={active?.workflowId === w.workflowId}
+                          onClick={() => open(w)}
+                        >
+                          <span className="dui-sidebar-item-stack">
+                            <strong>{w.name}</strong>
+                            <small className="dui-sidebar-item-subtitle">
+                              {[
+                                w.mode === Mode.TYPESCRIPT
+                                  ? "TypeScript"
+                                  : t("goal"),
+                                ...(triggers.length ? triggers : [t("manual")]),
+                              ].join(" · ")}
+                            </small>
+                          </span>
+                        </button>
+                      </li>
                     );
                   })}
-                  <More list={list} />
-                </div>
+                </ul>
+                <More list={list} />
               </div>
             </div>
           </AppSidebar>
@@ -222,18 +265,39 @@ export function Workflows({ organizationId }: { organizationId: string }) {
         <section key={active?.workflowId} className="main">
           {active ? (
             <>
-              <div className="row spread main-header">
-                <h1>{active.name}</h1>
-                {compact && (
-                  <Button
-                    variant={ButtonVariant.Secondary}
-                    className="mobile-new-workflow"
-                    onClick={() => open()}
-                  >
-                    + {t("new")}
-                  </Button>
-                )}
-              </div>
+              <PageHeader
+                className="main-header"
+                title={active.name}
+                meta={
+                  <>
+                    <Badge variant={BadgeVariant.Neutral}>
+                      {active.mode === Mode.TYPESCRIPT
+                        ? "TypeScript"
+                        : t("goal")}
+                    </Badge>
+                    {(activeTriggers.length
+                      ? activeTriggers
+                      : [t("manual")]
+                    ).map((trigger) => (
+                      <Badge key={trigger} variant={BadgeVariant.Neutral}>
+                        {trigger}
+                      </Badge>
+                    ))}
+                  </>
+                }
+                action={
+                  compact ? (
+                    <Button
+                      variant={ButtonVariant.Secondary}
+                      size={ButtonSize.Small}
+                      className="mobile-new-workflow"
+                      onClick={() => open()}
+                    >
+                      + {t("new")}
+                    </Button>
+                  ) : undefined
+                }
+              />
               <div className="tabs">
                 {Object.values(View).map((item) => (
                   <button
@@ -246,48 +310,73 @@ export function Workflows({ organizationId }: { organizationId: string }) {
                   </button>
                 ))}
               </div>
-              <Views view={view}>
-                {(item, visible) =>
-                  item === View.Edit ? (
-                    <Editor
-                      initial={active}
-                      saved={stored}
-                      visible={visible}
-                      organizationId={organizationId}
-                    />
-                  ) : item === View.Memory ? (
-                    <MemoryPanel
-                      workflowId={active.workflowId}
-                      mode={active.mode}
-                      visible={visible}
-                    />
-                  ) : (
-                    <Runs workflow={active} visible={visible} />
-                  )
-                }
-              </Views>
+              <Card className="sandflow-panel">
+                <Views view={view}>
+                  {(item, visible) =>
+                    item === View.Edit ? (
+                      <Editor
+                        initial={active}
+                        saved={stored}
+                        visible={visible}
+                        organizationId={organizationId}
+                      />
+                    ) : item === View.Memory ? (
+                      <MemoryPanel
+                        workflowId={active.workflowId}
+                        mode={active.mode}
+                        visible={visible}
+                      />
+                    ) : (
+                      <Runs workflow={active} visible={visible} />
+                    )
+                  }
+                </Views>
+              </Card>
             </>
           ) : newWorkflowShown ? (
             <>
-              <h1>{t("newWorkflow")}</h1>
-              <Editor
-                saved={created}
-                // Keep this editor, its draft and its messages if a later read
-                // finds a workflow. The first edit and a send both start a draft
-                // that only the owner may replace.
-                drafting={() => setCreating(true)}
-                organizationId={organizationId}
-              />
+              <PageHeader className="main-header" title={t("newWorkflow")} />
+              <Card className="sandflow-panel">
+                <Editor
+                  saved={created}
+                  // Keep this editor, its draft and its messages if a later read
+                  // finds a workflow. The first edit and a send both start a draft
+                  // that only the owner may replace.
+                  drafting={() => setCreating(true)}
+                  organizationId={organizationId}
+                />
+              </Card>
             </>
           ) : failureInContent ? (
-            <div className="stack">
+            <Banner
+              variant={BannerVariant.Danger}
+              actions={
+                <Button
+                  variant={ButtonVariant.Secondary}
+                  size={ButtonSize.Small}
+                  onClick={() => void list.refetch()}
+                >
+                  {t("retry")}
+                </Button>
+              }
+            >
               <Problem error={list.error} />
-              <button type="button" onClick={() => void list.refetch()}>
-                {t("retry")}
-              </button>
-            </div>
+            </Banner>
           ) : list.isPending ? (
-            <p role="status">{t("loading")}</p>
+            <div
+              className="dui-shell-skeleton-main"
+              role="status"
+              aria-busy="true"
+              aria-label={t("loading")}
+            >
+              <Skeleton height="28px" width="220px" />
+              <Skeleton height="16px" width="320px" />
+              <div className="dui-shell-skeleton-grid">
+                <Skeleton height="96px" />
+                <Skeleton height="96px" />
+              </div>
+              <Skeleton height="180px" />
+            </div>
           ) : null}
         </section>
       </AppShell>
