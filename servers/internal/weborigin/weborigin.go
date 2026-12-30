@@ -3,7 +3,8 @@
 // Package weborigin turns a configured browser origin into the form that a
 // browser sends in the Origin header, so a server can compare the header with
 // its configured origins by exact string match. It checks only the syntax and
-// does not resolve host names.
+// does not resolve host names. SameOrigin compares two URLs for a redirect
+// policy.
 package weborigin
 
 import (
