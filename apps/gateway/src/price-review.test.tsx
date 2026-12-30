@@ -94,10 +94,12 @@ test("a person compares and accepts a price change", async () => {
   screen.getByText(
     "These are large changes or drops to zero. The current price stays until you accept.",
   );
-  expect(screen.getByText(/^models\.dev/).textContent).toBe(
+  expect(screen.getByText("models.dev · updated 2h ago").textContent).toBe(
     "models.dev · updated 2h ago",
   );
-  const table = screen.getByRole("region", { name: "Price changes table" });
+  const table = await screen.findByRole("region", {
+    name: "Price changes table",
+  });
   within(table).getByText("$1.00 / $2.70");
   within(table).getByText("$0.00 / $0.00");
 
@@ -122,6 +124,27 @@ test("a person compares and accepts a price change", async () => {
       2,
     ),
   );
+});
+
+test("mixed price proposals identify the source in each row", async () => {
+  const providerReview = {
+    ...review,
+    Source: "provider",
+  };
+  const modelsDevReview = otherReview;
+  openModels({ "model.review": [providerReview, modelsDevReview] });
+
+  await screen.findByRole("heading", { name: "Price changes to review" });
+  const table = await screen.findByRole("region", {
+    name: "Price changes table",
+  });
+  const providerRow = within(table).getByText("step-5");
+  const modelsDevRow = within(table).getByText("other-model");
+
+  expect(providerRow.closest("tr")?.textContent).toContain("Provider");
+  expect(providerRow.closest("tr")?.textContent).not.toContain("models.dev");
+  expect(modelsDevRow.closest("tr")?.textContent).toContain("models.dev");
+  expect(modelsDevRow.closest("tr")?.textContent).not.toContain("Provider");
 });
 
 test("Keep current identifies the provider when two reviews share a model ID", async () => {
