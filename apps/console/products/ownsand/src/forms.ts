@@ -197,6 +197,8 @@ export function parseLabels(
       return { error: messages.t("forms.labels.keyTooLong") };
     if (utf8.encode(value).length > 255)
       return { error: messages.t("forms.labels.valueTooLong") };
+    if (labels.has(key))
+      return { error: messages.t("forms.labels.duplicateKey") };
     labels.set(key, value);
   }
   if (labels.size > MAX_LABELS) {

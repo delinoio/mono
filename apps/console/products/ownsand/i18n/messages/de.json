@@ -632,5 +632,6 @@
   "enroll.organization": "Organisation",
   "enroll.expires": "Link läuft ab",
   "enroll.pending": "Genehmigt. Warten auf den Abschluss der Registrierung durch den Agenten…",
-  "enroll.closed": "Dieser Link ist abgelaufen oder für diese Organisation nicht verfügbar. Überprüfen Sie die Organisation oder starten Sie die Registrierung auf dem Gerät erneut."
+  "enroll.closed": "Dieser Link ist abgelaufen oder für diese Organisation nicht verfügbar. Überprüfen Sie die Organisation oder starten Sie die Registrierung auf dem Gerät erneut.",
+  "forms.labels.duplicateKey": "Verwenden Sie jeden Label-Schlüssel nur einmal."
 }

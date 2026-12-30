@@ -112,4 +112,25 @@ describe("create sandbox labels with U+0000", () => {
       expect(window.location.pathname).toMatch(/\/sandboxes\/[0-9a-f-]{36}$/);
     },
   );
+
+  test("shows a Labels error for a duplicate key, preserves the draft and submits after correction", async () => {
+    const { held, dialog } = await openForm();
+    const draft = "stage=one\nstage=two";
+    await type(dialog, draft);
+    await create(dialog);
+    expect(held.seen.CreateSandbox ?? 0).toBe(0);
+    const field = within(dialog).getByRole("textbox", { name: "Labels" });
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect((field as HTMLTextAreaElement).value).toBe(draft);
+    expect(dialog.textContent).toContain("Use each label key only once.");
+
+    await type(dialog, "stage=two");
+    await create(dialog);
+    expect(held.seen.CreateSandbox).toBe(1);
+    const calls = held.calls.CreateSandbox ?? [];
+    expect(calls).toHaveLength(1);
+    expect((calls[0].input as CreateSandboxRequest).labels).toEqual({
+      stage: "two",
+    });
+  });
 });

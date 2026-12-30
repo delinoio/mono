@@ -632,5 +632,6 @@
   "enroll.organization": "Organisation",
   "enroll.expires": "Expiration du lien",
   "enroll.pending": "Demande approuvée. En attente de la fin de l’inscription par l’agent…",
-  "enroll.closed": "Ce lien a expiré ou n’est pas disponible pour cette organisation. Vérifiez l’organisation ou recommencez l’inscription sur l’appareil."
+  "enroll.closed": "Ce lien a expiré ou n’est pas disponible pour cette organisation. Vérifiez l’organisation ou recommencez l’inscription sur l’appareil.",
+  "forms.labels.duplicateKey": "Utilisez chaque clé de libellé une seule fois."
 }

@@ -632,5 +632,6 @@
   "enroll.organization": "조직",
   "enroll.expires": "링크 만료 시간",
   "enroll.pending": "승인되었습니다. 에이전트가 등록을 완료할 때까지 기다리는 중입니다…",
-  "enroll.closed": "이 링크는 만료되었거나 이 조직에서 사용할 수 없습니다. 조직을 확인하거나 기기에서 등록을 다시 시작하세요."
+  "enroll.closed": "이 링크는 만료되었거나 이 조직에서 사용할 수 없습니다. 조직을 확인하거나 기기에서 등록을 다시 시작하세요.",
+  "forms.labels.duplicateKey": "같은 라벨 키를 두 번 사용할 수 없습니다."
 }
