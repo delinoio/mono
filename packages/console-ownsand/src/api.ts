@@ -138,10 +138,15 @@ export function createQueryClient(): QueryClient {
 export const POLL_INTERVAL_MS = 3_000;
 
 /** Whether a sandbox state changes without a user action. */
-export function sandboxSettling(sandbox: { state: SandboxState }): boolean {
+export function sandboxSettling(sandbox: {
+  state: SandboxState;
+  lastKnownState?: SandboxState;
+}): boolean {
   return (
     sandbox.state === SandboxState.CREATING ||
-    sandbox.state === SandboxState.DELETING
+    sandbox.state === SandboxState.DELETING ||
+    (sandbox.state === SandboxState.UNREACHABLE &&
+      sandbox.lastKnownState === SandboxState.DELETING)
   );
 }
 
