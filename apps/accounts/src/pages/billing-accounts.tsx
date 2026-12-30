@@ -41,7 +41,12 @@ enum NameFeedbackKind {
 
 /** The form of a name that two canonically equivalent spellings share. */
 function searchKey(text: string): string {
-  return text.toLowerCase().normalize("NFC");
+  return text
+    .normalize("NFC")
+    .toLowerCase()
+    .normalize("NFC")
+    .trim()
+    .replace(/\s+/gu, " ");
 }
 
 /** Route `billing`: the caller's billing accounts and account creation. */
@@ -60,7 +65,7 @@ export function BillingAccountsPage() {
   const { lang, t } = useI18n();
   // Judged over every loaded account, so a search does not change a row.
   const sharedNameIds = sharedNameAccountIds(accounts.items);
-  const normalizedQuery = searchKey(query.trim());
+  const normalizedQuery = searchKey(query);
   const filtered =
     normalizedQuery === ""
       ? accounts.items
