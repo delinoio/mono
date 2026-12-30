@@ -83,9 +83,11 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
   const [validationAttempt, setValidationAttempt] = useState(0);
   useEffect(() => {
     if (validationAttempt === 0) return;
-    document
-      .querySelector(".new-session-form [aria-invalid='true']")
-      ?.scrollIntoView({ block: "center" });
+    const firstInvalid = document.querySelector<HTMLElement>(
+      ".new-session-form [aria-invalid='true']",
+    );
+    firstInvalid?.scrollIntoView({ block: "center" });
+    firstInvalid?.focus();
   }, [validationAttempt]);
   // A reply without a session id is not a request error, so the mutation
   // has no error to show for it.
@@ -174,7 +176,10 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     const trimmedLabel = label.trim();
     const nextErrors: typeof errors = {};
     if (text === "") nextErrors.message = "newSession.error.message";
-    if ([...trimmedLabel].length > LABEL_LIMIT) {
+    if (
+      [...trimmedLabel].length > LABEL_LIMIT ||
+      /\p{Cc}/u.test(trimmedLabel)
+    ) {
       nextErrors.label = "newSession.error.label";
     }
     setErrors(nextErrors);

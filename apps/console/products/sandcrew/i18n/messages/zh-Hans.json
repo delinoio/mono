@@ -208,7 +208,7 @@
   "profiles.loading": "正在加载运行器配置",
   "newSession.description": "智能体会在 SandRun 沙箱中的空白工作区启动。告诉它要做什么，例如要克隆哪个仓库。",
   "newSession.error.message": "请输入第一条消息。",
-  "newSession.error.label": "最多可输入 {limit} 个字符。",
+  "newSession.error.label": "最多可输入 {limit} 个字符，且不能包含控制字符。",
   "newSession.firstMessage": "首条消息",
   "newSession.firstMessageHelp": "会话的第一条提示词。",
   "newSession.agent": "智能体",

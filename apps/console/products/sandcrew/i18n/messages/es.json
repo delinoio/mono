@@ -208,7 +208,7 @@
   "profiles.loading": "Cargando perfiles de ejecutor",
   "newSession.description": "El agente se inicia en un espacio de trabajo vacío dentro de un sandbox de SandRun. Indíquele qué debe hacer, por ejemplo, qué repositorio clonar.",
   "newSession.error.message": "Escriba el primer mensaje.",
-  "newSession.error.label": "Introduzca como máximo {limit} caracteres.",
+  "newSession.error.label": "Introduzca como máximo {limit} caracteres y no incluya caracteres de control.",
   "newSession.firstMessage": "Primer mensaje",
   "newSession.firstMessageHelp": "La primera instrucción de la sesión.",
   "newSession.agent": "Agente",

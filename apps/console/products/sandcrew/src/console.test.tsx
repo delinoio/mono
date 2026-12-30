@@ -3222,6 +3222,29 @@ describe("new-session form", () => {
     expect(await screen.findByText("Enter the first message.")).toBeTruthy();
   });
 
+  test("rejects a pasted tab in the label before creating a session", async () => {
+    const { transport, calls } = recording(
+      createMockTransport({ agentStepMs: 5 }),
+    );
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Build the feature",
+    );
+    const label = screen.getByRole("textbox", { name: "Label (optional)" });
+    await type(label, "QA\tDemo");
+
+    await click(screen.getByRole("button", { name: "Start session" }));
+
+    expect(
+      await screen.findByText(
+        "Enter at most 100 characters and no control characters.",
+      ),
+    ).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(label));
+    expect(calls.some((call) => call.method === "CreateSession")).toBe(false);
+  });
+
   test("scrolls to the first invalid field at 375x540", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),
@@ -3256,7 +3279,9 @@ describe("new-session form", () => {
       await type(message, "Build the feature");
       await type(label, "x".repeat(101));
       await click(screen.getByRole("button", { name: "Start session" }));
-      await screen.findByText("Enter at most 100 characters.");
+      await screen.findByText(
+        "Enter at most 100 characters and no control characters.",
+      );
       await waitFor(() => expect(scrolled.at(-1)).toBe(label));
       expect(calls.some((call) => call.method === "CreateSession")).toBe(false);
     } finally {

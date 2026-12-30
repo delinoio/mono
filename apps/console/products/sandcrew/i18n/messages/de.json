@@ -208,7 +208,7 @@
   "profiles.loading": "Runner-Profile werden geladen",
   "newSession.description": "Der Agent startet in einem leeren Arbeitsbereich in einer SandRun-Sandbox. Sagen Sie ihm, was er tun soll, zum Beispiel welches Repository er klonen soll.",
   "newSession.error.message": "Geben Sie die erste Nachricht ein.",
-  "newSession.error.label": "Geben Sie höchstens {limit} Zeichen ein.",
+  "newSession.error.label": "Geben Sie höchstens {limit} Zeichen ein und verwenden Sie keine Steuerzeichen.",
   "newSession.firstMessage": "Erste Nachricht",
   "newSession.firstMessageHelp": "Der erste Prompt der Sitzung.",
   "newSession.agent": "Agent",
