@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { Banner, BannerVariant } from "./banner.tsx";
 import {
   DelinoLogoMark,
   DelinoProduct,
@@ -27,6 +28,7 @@ import {
   MenuItem,
   MenuTrigger,
 } from "./menu.tsx";
+import { Skeleton } from "./skeleton.tsx";
 
 export {
   DelinoLogoMark,
@@ -546,6 +548,145 @@ export function AppSidebar({
       <div className="dui-sidebar-groups">{children}</div>
       {footer ? <div className="dui-sidebar-footer">{footer}</div> : null}
     </nav>
+  );
+}
+
+export interface AppSidebarContextHeaderProps {
+  /** Optional product identifier or name rendered as a leading `DelinoLogoMark`. */
+  product?: DelinoProduct | string;
+  /** Primary title (usually the product or organization name). */
+  title: ReactNode;
+  /** Secondary context line (usually the organization name or URL path). */
+  subtitle?: ReactNode;
+  /** Optional trailing badge or compact action aligned opposite the title. */
+  trailing?: ReactNode;
+  className?: string;
+}
+
+/**
+ * Standardized header block at the top of `AppSidebar` (and its compact slide-in
+ * drawer), presenting consistent product/organization identity and optional
+ * trailing badge or action across Delino Console surfaces.
+ */
+export function AppSidebarContextHeader({
+  product,
+  title,
+  subtitle,
+  trailing,
+  className,
+}: AppSidebarContextHeaderProps) {
+  return (
+    <div className={joinClassName("dui-sidebar-context-header", className)}>
+      <div className="dui-sidebar-context-top">
+        <span className="dui-sidebar-context-identity">
+          {product !== undefined ? (
+            <DelinoLogoMark product={product} size={18} />
+          ) : null}
+          <span className="dui-sidebar-context-title">{title}</span>
+        </span>
+        {trailing ? (
+          <span className="dui-sidebar-context-trailing">{trailing}</span>
+        ) : null}
+      </div>
+      {subtitle ? (
+        <div className="dui-sidebar-context-subtitle">{subtitle}</div>
+      ) : null}
+    </div>
+  );
+}
+
+export interface HostLanguageBannerProps {
+  message: ReactNode;
+  retryLabel: string;
+  pendingAnnouncement?: string;
+  onRetry: () => void | Promise<unknown>;
+  className?: string;
+}
+
+/**
+ * Container-aligned error banner shown above an embedded product workspace when
+ * its translation catalog fails to download.
+ */
+export function HostLanguageBanner({
+  message,
+  retryLabel,
+  pendingAnnouncement,
+  onRetry,
+  className,
+}: HostLanguageBannerProps) {
+  return (
+    <div className={joinClassName("dui-host-banner", className)}>
+      <Banner
+        variant={BannerVariant.Danger}
+        role="alert"
+        className="host-language-failed"
+        actions={
+          <Button
+            variant={ButtonVariant.Secondary}
+            size={ButtonSize.Small}
+            pendingAnnouncement={pendingAnnouncement}
+            onClick={onRetry}
+          >
+            {retryLabel}
+          </Button>
+        }
+      >
+        {message}
+      </Banner>
+    </div>
+  );
+}
+
+export interface AppShellSkeletonProps {
+  /** Accessible status label announced while the shell is loading. */
+  label: string;
+  /** Render the 240px sidebar column placeholder on desktop. Defaults to `true`. */
+  sidebar?: boolean;
+  className?: string;
+}
+
+/**
+ * Standard loading placeholder matching `AppShell`'s two-column grid (`240px`
+ * sidebar + `1040px` main region) to avoid horizontal layout shift while a
+ * product bundle or organization context loads.
+ */
+export function AppShellSkeleton({
+  label,
+  sidebar = true,
+  className,
+}: AppShellSkeletonProps) {
+  return (
+    <div
+      className={joinClassName(
+        sidebar
+          ? "dui-app-body dui-shell-skeleton"
+          : "dui-app-main dui-app-main-standalone dui-shell-skeleton",
+        className,
+      )}
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+    >
+      {sidebar ? (
+        <div className="dui-shell-skeleton-sidebar" aria-hidden="true">
+          <Skeleton height="44px" width="100%" />
+          <Skeleton height="34px" width="100%" />
+          <Skeleton height="34px" width="88%" />
+          <Skeleton height="34px" width="92%" />
+          <Skeleton height="34px" width="76%" />
+        </div>
+      ) : null}
+      <div className="dui-app-main dui-shell-skeleton-main" aria-hidden="true">
+        <Skeleton height="28px" width="220px" />
+        <Skeleton height="16px" width="320px" />
+        <div className="dui-shell-skeleton-grid">
+          <Skeleton height="96px" />
+          <Skeleton height="96px" />
+          <Skeleton height="96px" />
+        </div>
+        <Skeleton height="180px" />
+      </div>
+    </div>
   );
 }
 

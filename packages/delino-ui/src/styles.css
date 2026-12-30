@@ -2320,16 +2320,23 @@
     overflow-y: auto;
   }
 
-  .dui-sidebar-in-drawer .dui-sidebar-list a {
+  .dui-sidebar-in-drawer .dui-sidebar-list :is(a, button) {
     min-height: 44px;
     padding: 10px 12px;
     font-size: 15px;
   }
 
-  .dui-sidebar-in-drawer .dui-sidebar-list a[aria-current="page"] {
+  .dui-sidebar-in-drawer
+    .dui-sidebar-list
+    :is(a, button):is([aria-current="page"], [aria-current="true"]) {
     background: var(--dui-color-accent-subtle);
     color: var(--dui-color-accent-text);
     box-shadow: none;
+  }
+
+  .dui-sidebar-in-drawer .dui-sidebar-context-header,
+  .dui-sidebar-drawer-header .dui-sidebar-context-header {
+    padding: 0 4px 10px;
   }
 
   .dui-sidebar-in-drawer .dui-sidebar-footer {
@@ -2426,6 +2433,100 @@
     min-width: 0;
   }
 
+  .dui-sidebar-context-header {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 4px 12px 12px;
+    border-bottom: 1px solid var(--dui-color-border-subtle);
+    min-width: 0;
+  }
+
+  .dui-sidebar-context-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .dui-sidebar-context-identity {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .dui-sidebar-context-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--dui-color-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dui-sidebar-context-trailing {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .dui-sidebar-context-subtitle {
+    font-size: 12px;
+    color: var(--dui-color-text-muted);
+    overflow-wrap: anywhere;
+    line-height: 1.4;
+  }
+
+  .dui-sidebar-context-header .dui-badge[data-variant="neutral"],
+  .dui-page-meta .dui-badge[data-variant="neutral"] {
+    background: var(--dui-color-surface);
+    border: 1px solid var(--dui-color-border-subtle);
+  }
+
+  .dui-sidebar-context-trailing .dui-button[data-variant="secondary"],
+  .dui-page-actions .dui-button[data-variant="secondary"] {
+    background: var(--dui-color-surface);
+    border: 1px solid var(--dui-color-border-subtle);
+  }
+
+  .dui-sidebar-context-trailing
+    .dui-button[data-variant="secondary"]:hover:not([data-disabled]):not(
+      [data-pending]
+    ),
+  .dui-page-actions
+    .dui-button[data-variant="secondary"]:hover:not([data-disabled]):not(
+      [data-pending]
+    ) {
+    background: var(--dui-color-neutral-hover);
+  }
+
+  .dui-host-banner {
+    max-width: 1360px;
+    margin: 16px auto 0;
+    padding: 0 24px;
+  }
+
+  .dui-shell-skeleton-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .dui-shell-skeleton-main {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .dui-shell-skeleton-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 16px;
+  }
+
   .dui-sidebar-groups {
     display: flex;
     flex-direction: column;
@@ -2451,33 +2552,66 @@
     gap: 2px;
   }
 
-  .dui-sidebar-list a {
+  .dui-sidebar-list :is(a, button) {
     display: flex;
     align-items: center;
     gap: 10px;
+    width: 100%;
     min-height: 40px;
     padding: 8px 12px;
+    border: 0;
     border-radius: var(--dui-radius-control);
+    background: transparent;
     color: var(--dui-color-text-muted);
+    font: inherit;
     font-size: 14px;
     font-weight: 500;
+    text-align: start;
     text-decoration: none;
+    cursor: pointer;
     transition:
       background-color 0.15s,
       color 0.15s;
   }
 
-  .dui-sidebar-list a:hover {
+  .dui-sidebar-list :is(a, button) > svg {
+    flex-shrink: 0;
+  }
+
+  .dui-sidebar-list :is(a, button):hover {
     background: var(--dui-color-neutral-hover);
     color: var(--dui-color-text);
     text-decoration: none;
   }
 
-  .dui-sidebar-list a[aria-current="page"] {
+  .dui-sidebar-list :is(a, button):focus-visible {
+    outline: 2px solid var(--dui-color-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .dui-sidebar-list
+    :is(a, button):is([aria-current="page"], [aria-current="true"]) {
     background: var(--dui-color-surface);
     color: var(--dui-color-accent-graphic);
     font-weight: 700;
     box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+  }
+
+  .dui-sidebar-item-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow-wrap: anywhere;
+  }
+
+  .dui-sidebar-item-subtitle {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--dui-color-text-muted);
+    line-height: 1.35;
   }
 
   .dui-sidebar-footer {
@@ -2756,6 +2890,19 @@
     .dui-app-shell[data-mobile-nav="drawer"] .dui-app-main-standalone {
       padding: 16px;
     }
+
+    .dui-host-banner {
+      padding: 0 14px;
+    }
+
+    .dui-shell-skeleton {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 16px;
+    }
+
+    .dui-shell-skeleton-sidebar {
+      display: none;
+    }
   }
 
   @media (max-width: 760px) {
@@ -2796,7 +2943,8 @@
       gap: 4px;
     }
 
-    .dui-sidebar:not(.dui-sidebar-in-drawer) .dui-sidebar-list a {
+    .dui-sidebar:not(.dui-sidebar-in-drawer) .dui-sidebar-list :is(a, button) {
+      width: auto;
       white-space: nowrap;
       padding: 8px 12px;
       min-height: 40px;
@@ -2815,6 +2963,10 @@
     .dui-app-body,
     .dui-app-main-standalone {
       padding: 14px 12px;
+    }
+
+    .dui-host-banner {
+      padding: 0 12px;
     }
 
     .dui-page-header {
@@ -2900,7 +3052,7 @@
     .dui-segmented-control-indicator,
     .dui-segmented-control-item,
     .dui-toggle,
-    .dui-sidebar-list a {
+    .dui-sidebar-list :is(a, button) {
       transition: none;
     }
 
@@ -3052,14 +3204,19 @@
       box-shadow: none;
     }
 
-    .dui-sidebar-list a[aria-current="page"] {
+    .dui-sidebar-list
+      :is(a, button):is([aria-current="page"], [aria-current="true"]) {
       forced-color-adjust: none;
       background: Highlight;
       color: HighlightText;
       box-shadow: none;
     }
 
-    .dui-sidebar-list a[aria-current="page"]:focus-visible {
+    .dui-sidebar-list
+      :is(a, button):is(
+        [aria-current="page"],
+        [aria-current="true"]
+      ):focus-visible {
       outline-color: CanvasText;
     }
 
