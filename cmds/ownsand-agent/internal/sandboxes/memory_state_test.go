@@ -211,6 +211,9 @@ func TestPauseToDiskAndResume(t *testing.T) {
 	if err != nil || entry.GetState() != stateRunning || entry.GetMemoryStateSaved() {
 		t.Fatalf("resume = %v, %v", entry, err)
 	}
+	if entry.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE {
+		t.Fatalf("resume restore path = %v", entry.GetRestorePath())
+	}
 	if want := e.clk.Now().Add(time.Hour); !entry.GetIdleDeadline().AsTime().Equal(want) {
 		t.Fatalf("idle deadline = %v, want %v", entry.GetIdleDeadline().AsTime(), want)
 	}
@@ -1312,5 +1315,37 @@ func TestRestartRemovesStaleMemoryState(t *testing.T) {
 	e.restart()
 	if _, err := os.Stat(filepath.Dir(dir)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("stale memory state: %v", err)
+	}
+}
+
+func TestSavedMacOSGuestsRetainSlotsAndReleaseCompute(t *testing.T) {
+	e, _ := newSavingEnv(t)
+	create := func(os ownsandv1.GuestOs) (string, error) {
+		cmd := e.createCmd(1, time.Hour, time.Hour)
+		cmd.GuestOs = os
+		cmd.Limits = &ownsandv1.DeviceLimits{VcpuCount: 2, MemoryMib: 1024, DiskGib: 10, VcpuOvercommitPercent: 100}
+		_, err := e.m.Create(t.Context(), cmd)
+		return cmd.SandboxId, err
+	}
+	var ids []string
+	for range 2 {
+		id, err := create(ownsandv1.GuestOs_GUEST_OS_MACOS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+		e.mustPause(id)
+	}
+	_, err := create(ownsandv1.GuestOs_GUEST_OS_MACOS)
+	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED)
+	linux, err := create(ownsandv1.GuestOs_GUEST_OS_LINUX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mustPause(linux)
+	for _, id := range ids {
+		if entry, err := e.resumeCmd(id); err != nil || entry.GetState() != stateRunning {
+			t.Fatalf("resume macOS guest = %v, %v", entry, err)
+		}
 	}
 }
