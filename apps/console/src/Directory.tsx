@@ -45,9 +45,9 @@ import {
   ShieldAlertIcon,
 } from "./Shell.tsx";
 
-function openOrganization(org?: Organization) {
+function openOrganization(org?: Organization, destination?: string) {
   if (!org) throw new Error("Missing organization");
-  window.location.replace(`/${org.slug}/`);
+  window.location.replace(destination ?? `/${org.slug}/`);
 }
 
 function ProductTarget({ target }: { target: string }) {
@@ -188,13 +188,20 @@ export function Directory({
       error={creation.error}
       onSubmit={({ name, slug: newSlug }) => {
         const dismissals = createDismissals.current;
+        const source = window.location.pathname.replace(/\/$/, "");
+        const returnToMembers = /^\/[^/]+\/settings\/members$/.test(source);
         creation.mutate(async () => {
           const { organization } = await api.createOrganization({
             name,
             slug: newSlug,
           });
           if (createDismissals.current === dismissals)
-            openOrganization(organization);
+            openOrganization(
+              organization,
+              returnToMembers
+                ? `/${organization?.slug}/settings/members`
+                : undefined,
+            );
         });
       }}
     />

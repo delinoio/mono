@@ -372,6 +372,40 @@ async function submitCreateOrganization(name: string) {
   return dialog;
 }
 
+test("creates an organization from Members and opens its Members page", async () => {
+  using replace = rs
+    .spyOn(window.location, "replace")
+    .mockImplementation(() => {});
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [] }),
+    createOrganization: (request) => ({
+      organization: {
+        ...team,
+        organizationId: "new-org",
+        name: request.name,
+        slug: request.slug,
+      },
+    }),
+  });
+
+  await screen.findByRole("heading", { name: messages.members, level: 1 });
+  fireEvent.click(screen.getByRole("button", { name: "Organization: Studio" }));
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: messages.create }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText(messages.name), {
+    target: { value: "Brand New" },
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.create }),
+  );
+
+  await waitFor(() =>
+    expect(replace).toHaveBeenCalledWith("/brand-new/settings/members"),
+  );
+});
+
 const dismissals: [string, (dialog: HTMLElement) => void][] = [
   ["Escape", (dialog) => fireEvent.keyDown(dialog, { key: "Escape" })],
   [
