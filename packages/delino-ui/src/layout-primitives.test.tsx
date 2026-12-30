@@ -716,4 +716,46 @@ describe("AppShell and suite primitives", () => {
         ?.classList.contains("dui-app-main-standalone"),
     ).toBe(true);
   });
+
+  test("caps fixed-width AppShellSkeleton placeholders to their container width", () => {
+    const { container, rerender } = render(
+      <AppShellSkeleton label="Loading workspace" />,
+    );
+
+    const assertBoundedPlaceholders = () => {
+      const main = container.querySelector(".dui-shell-skeleton-main");
+      expect(main).not.toBeNull();
+      const directPlaceholders = [...(main?.children ?? [])].filter((el) =>
+        el.classList.contains("dui-skeleton"),
+      ) as HTMLElement[];
+      const fixedWidthPlaceholders = directPlaceholders.filter(
+        (el) => el.style.width !== "",
+      );
+      expect(fixedWidthPlaceholders.map((el) => el.style.width)).toEqual([
+        "220px",
+        "320px",
+      ]);
+      expect(fixedWidthPlaceholders.map((el) => el.style.maxWidth)).toEqual([
+        "100%",
+        "100%",
+      ]);
+    };
+
+    assertBoundedPlaceholders();
+    rerender(<AppShellSkeleton label="Loading page" sidebar={false} />);
+    assertBoundedPlaceholders();
+
+    expect(
+      effectiveDeclaration(
+        block(".dui-shell-skeleton-main .dui-skeleton"),
+        "max-width",
+      ),
+    ).toBe("100%");
+    expect(
+      effectiveDeclaration(
+        block(".dui-shell-skeleton-grid"),
+        "grid-template-columns",
+      ),
+    ).toBe("repeat(auto-fit, minmax(min(190px, 100%), 1fr))");
+  });
 });
