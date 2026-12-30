@@ -45,7 +45,7 @@ Do all steps in PowerShell as administrator.
    Rename-Item .\ownsand-agent-windows-amd64.exe ownsand-agent.exe
    ```
 
-5. In the console, open **Enrollment tokens**, and select **Create token**. Then enroll the device, paste the token, and press Enter:
+5. Run this command and keep the terminal open. Open the link on your phone or computer within 10 minutes. Sign in, select the organization, check the device name and enter the code from the terminal to approve enrollment:
 
    ```powershell
    .\ownsand-agent.exe enroll

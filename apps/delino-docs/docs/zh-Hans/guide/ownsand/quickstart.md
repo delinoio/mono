@@ -75,14 +75,14 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 
 ## 5. 注册设备 {#enroll-the-device}
 
-1. 在控制台中，打开**注册令牌**，选择**创建令牌**。选择过期时间，再次选择**创建令牌**，然后复制令牌。控制台只会显示一次令牌。
-2. 在设备上启动注册流程：
+1. 在设备上打开终端。您也可以使用 SSH。
+2. 开始注册，并保持终端打开：
 
    ```sh
    sudo ownsand-agent enroll
    ```
 
-3. 粘贴令牌，然后按 Enter 键。命令会输出 `Enrolled device <device-id> in organization <organization-id>`。
+3. 在 10 分钟内用手机或计算机打开链接。登录后，选择组织并核对设备名称。输入终端中显示的代码，批准设备注册。请仅批准您自己发起的请求。命令会输出 `Enrolled device <device-id> in organization <organization-id>`。
 4. 安装基础镜像和服务：
 
    ```sh

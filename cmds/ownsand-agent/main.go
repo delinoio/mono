@@ -23,6 +23,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/term"
+
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/agent"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/cpclient"
@@ -49,7 +51,8 @@ const (
 const usage = `Usage: ownsand-agent <command> [flags]
 
 Commands:
-  enroll         Enroll the device with a one-time enrollment token (stdin or --token-file).
+  enroll         Approve a link in your browser (--browser without a terminal).
+                 For tokens, pipe one line or use --token-stdin or --token-file.
   run            Run the agent service.
   impact         List live sandboxes and local data affected by removal as JSON.
   status         Print the enrollment, connection, sandbox and update state.
@@ -187,6 +190,8 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 	fs.StringVar(&cfg.StateDir, "state-dir", cfg.StateDir, "state directory")
 	noColor := fs.Bool("no-color", false, "turn off ANSI color")
 	apiURL := fs.String("api-url", "", "control plane origin (enroll; env "+config.EnvAPIURL+")")
+	browser := fs.Bool("browser", false, "show an approval link even without an interactive terminal")
+	tokenStdin := fs.Bool("token-stdin", false, "read an enrollment token from standard input")
 	tokenFile := fs.String("token-file", "", "file that holds the enrollment token (enroll)")
 	name := fs.String("name", "", "device name (enroll; default: host name)")
 	yes := fs.Bool("yes", false, "confirm the reset")
@@ -268,7 +273,13 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 		}
 		return exitOK
 	case "enroll":
-		return enroll(cfg, *apiURL, *tokenFile, *name, stdin, stdout, stderr, c)
+		if (*browser && (*tokenStdin || *tokenFile != "")) || (*tokenStdin && *tokenFile != "") {
+			fmt.Fprintln(stderr, "ownsand-agent: choose only one of --browser, --token-stdin and --token-file")
+			return exitUsage
+		}
+		input, ok := stdin.(*os.File)
+		interactive := *browser || (!*tokenStdin && *tokenFile == "" && ok && term.IsTerminal(int(input.Fd())))
+		return enroll(cfg, *apiURL, *tokenFile, *name, interactive, stdin, stdout, stderr, c)
 	case "run":
 		if launch {
 			return runServiceLauncher(cfg, rest, stderr)
@@ -323,7 +334,7 @@ func newLogger(cfg config.Config) *slog.Logger {
 	return slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel})).With("component", "ownsand-agent")
 }
 
-func enroll(cfg config.Config, apiURL, tokenFile, name string, stdin io.Reader, stdout, stderr io.Writer, c colors) int {
+func enroll(cfg config.Config, apiURL, tokenFile, name string, interactive bool, stdin io.Reader, stdout, stderr io.Writer, c colors) int {
 	if apiURL == "" {
 		apiURL = cfg.APIURLOverride
 	}
@@ -334,7 +345,7 @@ func enroll(cfg config.Config, apiURL, tokenFile, name string, stdin io.Reader, 
 	var err error
 	if tokenFile != "" {
 		raw, err = os.ReadFile(tokenFile)
-	} else {
+	} else if !interactive {
 		raw, err = bufio.NewReader(stdin).ReadBytes('\n')
 		if errors.Is(err, io.EOF) {
 			err = nil
@@ -345,7 +356,7 @@ func enroll(cfg config.Config, apiURL, tokenFile, name string, stdin io.Reader, 
 		return exitError
 	}
 	token := strings.TrimSpace(string(raw))
-	if token == "" {
+	if !interactive && token == "" {
 		fmt.Fprintln(stderr, "ownsand-agent: the enrollment token is empty; pass it on standard input or with --token-file")
 		return exitUsage
 	}
@@ -362,7 +373,14 @@ func enroll(cfg config.Config, apiURL, tokenFile, name string, stdin io.Reader, 
 		fmt.Fprintln(stderr, "ownsand-agent:", err)
 		return exitError
 	}
-	id, err := agent.Enroll(context.Background(), st, cp, token, name, newLogger(cfg))
+	var id *store.Identity
+	if interactive {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		id, err = agent.EnrollInBrowser(ctx, st, cp, name, stdout, newLogger(cfg))
+	} else {
+		id, err = agent.Enroll(context.Background(), st, cp, token, name, newLogger(cfg))
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, c.bad("enrollment failed:"), err)
 		return exitError

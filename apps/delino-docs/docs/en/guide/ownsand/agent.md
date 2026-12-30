@@ -6,7 +6,7 @@ This page lists the commands, settings, files and exit codes of `ownsand-agent`.
 
 | Command                         | Purpose                                                                       |
 | ------------------------------- | ----------------------------------------------------------------------------- |
-| `ownsand-agent enroll`          | Add the device to an organization with a one-time enrollment token            |
+| `ownsand-agent enroll`          | Add the device with browser approval or a one-time token                      |
 | `ownsand-agent run`             | Run the agent. The service uses this command                                  |
 | `ownsand-agent status`          | Show the enrollment, connection, checks, sandboxes, snapshots and update      |
 | `ownsand-agent impact`          | List the sandboxes and local data that a removal affects, as JSON             |
@@ -21,11 +21,15 @@ All commands accept `--state-dir <directory>` and `--no-color`. The variable `NO
 
 ### enroll
 
-| Flag           | Default                               | Meaning                       |
-| -------------- | ------------------------------------- | ----------------------------- |
-| `--token-file` | Read one line from standard input     | File that contains the token  |
-| `--name`       | Host name of the machine              | Name of the device in OwnSand |
-| `--api-url`    | `https://ownsand-relay.api.delino.io` | Address of the control plane  |
+Run `ownsand-agent enroll` in a terminal. Open the link on a trusted device, sign in and choose the organization. Check the device name and platform. Enter the code from the terminal and approve within 10 minutes. Only approve requests you started. If the link expires, run the command again.
+
+For SSH without a terminal, use `--browser` to print the link. For automation, create a one-time token under **Enrollment tokens** and pipe it to the command, or use `--token-file`. To paste a token in a terminal, use `--token-stdin`.
+
+| Flag           | Default                                                        | Meaning                       |
+| -------------- | -------------------------------------------------------------- | ----------------------------- |
+| `--token-file` | Browser approval on a terminal, one line from redirected input | File that contains the token  |
+| `--name`       | Host name of the machine                                       | Name of the device in OwnSand |
+| `--api-url`    | `https://ownsand-relay.api.delino.io`                          | Address of the control plane  |
 
 You cannot pass the token as an argument, because other local users can read a process's arguments. If the network fails during enrollment, run the command again with the same token. A token adds one device.
 

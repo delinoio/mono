@@ -40,6 +40,7 @@ import { pendingInvitation } from "./invitation.ts";
 import { ApiKeysPage } from "./pages/api-keys.tsx";
 import { LogtoCallbackPage, MockCallbackPage } from "./pages/callback.tsx";
 import { DevicePage, DevicesPage } from "./pages/devices.tsx";
+import { AddDevicePage, EnrollmentPage } from "./pages/enrollment.tsx";
 import { EnrollmentTokensPage } from "./pages/enrollment-tokens.tsx";
 import { InvitationPage } from "./pages/invitation.tsx";
 import { MembersPage } from "./pages/members.tsx";
@@ -268,6 +269,12 @@ function OrgPage({ route }: { route: Route }) {
       return <DevicePage deviceId={route.deviceId} key={route.deviceId} />;
     case RouteId.Members:
       return <MembersPage />;
+    case RouteId.Enrollment:
+      return route.linkCode ? (
+        <EnrollmentPage linkCode={route.linkCode} key={route.linkCode} />
+      ) : (
+        <AddDevicePage />
+      );
     case RouteId.EnrollmentTokens:
       return <EnrollmentTokensPage />;
     case RouteId.ApiKeys:

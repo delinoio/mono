@@ -45,7 +45,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
    Rename-Item .\ownsand-agent-windows-amd64.exe ownsand-agent.exe
    ```
 
-5. 콘솔에서 **등록 토큰**을 열고 **토큰 만들기**를 선택하세요. 그런 다음 기기 등록 명령을 실행하고 토큰을 붙여넣은 후 Enter 키를 누르세요.
+5. 다음 명령을 실행하고 터미널을 열어 두세요. 10분 이내에 휴대전화나 컴퓨터에서 링크를 여세요. 로그인한 다음 조직을 선택하고 기기 이름을 확인한 후 터미널에 표시된 코드를 입력하여 등록을 승인하세요.
 
    ```powershell
    .\ownsand-agent.exe enroll

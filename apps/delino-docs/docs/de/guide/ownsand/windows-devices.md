@@ -45,7 +45,7 @@ Führen Sie alle Schritte in PowerShell als Administrator aus.
    Rename-Item .\ownsand-agent-windows-amd64.exe ownsand-agent.exe
    ```
 
-5. Öffnen Sie in der Konsole **Registrierungstoken** und wählen Sie **Token erstellen** aus. Starten Sie dann die Registrierung des Geräts, fügen Sie das Token ein und drücken Sie die Eingabetaste:
+5. Führen Sie diesen Befehl aus und lassen Sie das Terminal geöffnet. Öffnen Sie den Link innerhalb von 10 Minuten auf Ihrem Smartphone oder Computer. Melden Sie sich an, wählen Sie die Organisation aus, überprüfen Sie den Gerätenamen und geben Sie den Code aus dem Terminal ein, um die Registrierung zu bestätigen:
 
    ```powershell
    .\ownsand-agent.exe enroll

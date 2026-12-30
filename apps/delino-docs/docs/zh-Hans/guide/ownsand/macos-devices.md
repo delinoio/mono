@@ -28,7 +28,7 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
 
    第一条命令会输出 `ownsand-agent-darwin-arm64: OK`。该文件带有 Developer ID 签名，且已通过公证。请勿重新签名，因为该签名包含启动虚拟机所需的权限。
 
-4. 在控制台中打开**注册令牌**，然后选择**创建令牌**。接着运行以下命令注册 Mac，粘贴令牌并按 Enter 键：
+4. 运行以下命令并保持终端打开。在 10 分钟内用手机或计算机打开链接。登录后，选择组织，核对 Mac 名称，然后输入终端中显示的代码以批准注册：
 
    ```sh
    sudo ownsand-agent enroll

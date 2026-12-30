@@ -75,14 +75,14 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 
 ## 5. デバイスを登録する {#enroll-the-device}
 
-1. コンソールで**登録トークン**を開き、**トークンを作成**を選択します。有効期限を選び、もう一度**トークンを作成**を選択して、トークンをコピーします。トークンがコンソールに表示されるのは一度だけです。
-2. デバイスで登録を開始します。
+1. デバイスでターミナルを開きます。SSH も使用できます。
+2. 登録を開始し、ターミナルを開いたままにします。
 
    ```sh
    sudo ownsand-agent enroll
    ```
 
-3. トークンを貼り付けて Enter キーを押します。コマンドで `Enrolled device <device-id> in organization <organization-id>` と表示されます。
+3. 10 分以内にスマートフォンまたはコンピューターでリンクを開きます。ログインして組織を選択し、デバイス名を確認します。ターミナルに表示されたコードを入力し、デバイスを承認します。ご自身で開始したリクエストのみを承認してください。コマンドの出力に `Enrolled device <device-id> in organization <organization-id>` と表示されます。
 4. ベースイメージとサービスをインストールします。
 
    ```sh

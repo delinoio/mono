@@ -142,5 +142,7 @@
   "openMenu": "Abrir menú de navegación",
   "closeMenu": "Cerrar menú de navegación",
   "accountMenu": "Cuenta e idioma",
-  "confirmationClosed": "La lista de miembros o su rol cambió, por lo que se cerró la confirmación. Revise la página e inténtelo de nuevo."
+  "confirmationClosed": "La lista de miembros o su rol cambió, por lo que se cerró la confirmación. Revise la página e inténtelo de nuevo.",
+  "enroll.title": "Elija una organización para este dispositivo",
+  "enroll.hint": "Seleccione dónde registrar su dispositivo OwnSand. Puede revisar el dispositivo antes de aprobar el registro."
 }

@@ -6,7 +6,7 @@ Cette page répertorie les commandes, les paramètres, les fichiers et les codes
 
 | Commande                        | Fonction                                                                                                                     |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `ownsand-agent enroll`          | Ajouter l’appareil à une organisation à l’aide d’un jeton d’inscription à usage unique                                       |
+| `ownsand-agent enroll`          | Ajouter l’appareil avec une approbation dans le navigateur ou un jeton à usage unique                                        |
 | `ownsand-agent run`             | Exécuter l’agent. Le service utilise cette commande                                                                          |
 | `ownsand-agent status`          | Afficher l’état de l’inscription, de la connexion, des vérifications, des bacs à sable, des instantanés et de la mise à jour |
 | `ownsand-agent impact`          | Répertorier au format JSON les bacs à sable et les données locales concernés par une suppression                             |
@@ -21,11 +21,15 @@ Toutes les commandes acceptent `--state-dir <directory>` et `--no-color`. La var
 
 ### enroll
 
-| Option         | Valeur par défaut                         | Signification                  |
-| -------------- | ----------------------------------------- | ------------------------------ |
-| `--token-file` | Lecture d’une ligne sur l’entrée standard | Fichier contenant le jeton     |
-| `--name`       | Nom d’hôte de la machine                  | Nom de l’appareil dans OwnSand |
-| `--api-url`    | `https://ownsand-relay.api.delino.io`     | Adresse du plan de contrôle    |
+Exécutez `ownsand-agent enroll` dans un terminal. Ouvrez le lien sur un appareil de confiance, connectez-vous et choisissez l’organisation. Vérifiez le nom de l’appareil et la plateforme. Saisissez le code affiché dans le terminal et approuvez la demande dans les 10 minutes. N’approuvez que les demandes que vous avez vous-même lancées. Si le lien expire, relancez la commande.
+
+Pour une connexion SSH sans terminal, utilisez `--browser` pour afficher le lien. Pour automatiser l’inscription, créez un jeton à usage unique dans **Jetons d’inscription** et transmettez-le à la commande via un tube, ou utilisez `--token-file`. Pour coller un jeton dans un terminal, utilisez `--token-stdin`.
+
+| Option         | Valeur par défaut                                                                                | Signification                  |
+| -------------- | ------------------------------------------------------------------------------------------------ | ------------------------------ |
+| `--token-file` | Approbation dans le navigateur depuis un terminal, lecture d’une ligne si l’entrée est redirigée | Fichier contenant le jeton     |
+| `--name`       | Nom d’hôte de la machine                                                                         | Nom de l’appareil dans OwnSand |
+| `--api-url`    | `https://ownsand-relay.api.delino.io`                                                            | Adresse du plan de contrôle    |
 
 Vous ne pouvez pas passer le jeton en argument, car les autres utilisateurs locaux peuvent lire les arguments d’un processus. En cas de panne réseau pendant l’inscription, relancez la commande avec le même jeton. Un jeton permet d’ajouter un seul appareil.
 

@@ -142,5 +142,7 @@
   "openMenu": "Open navigation menu",
   "closeMenu": "Close navigation menu",
   "accountMenu": "Account and language",
-  "confirmationClosed": "The member list or your role changed, so the confirmation was closed. Review the page and try again."
+  "confirmationClosed": "The member list or your role changed, so the confirmation was closed. Review the page and try again.",
+  "enroll.title": "Choose an organization for this device",
+  "enroll.hint": "Select where to enroll your OwnSand device. You can review the device before you approve."
 }
