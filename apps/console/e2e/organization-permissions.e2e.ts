@@ -33,7 +33,9 @@ describe("Organization permissions", () => {
     const matrix = screen.getByRole("region", "Permissions");
     await browser.setViewport({ width: 901, height: 844 });
     await app.open(path);
-    await expect(matrix.getByRole("combobox", "Gateway Cloud")).toBeVisible();
+    await expect(
+      matrix.getByRole("combobox", "mock-user-member, Gateway Cloud"),
+    ).toBeVisible();
 
     for (const width of [901, 900, 768, 761]) {
       await browser.setViewport({ width, height: 844 });
@@ -63,7 +65,9 @@ describe("Organization permissions", () => {
 
     await browser.setViewport({ width: 760, height: 844 });
     await expect(matrix).toHaveCount(0);
-    await expect(screen.getByRole("combobox", "Gateway Cloud")).toBeVisible();
+    await expect(
+      screen.getByRole("combobox", "mock-user-member, Gateway Cloud"),
+    ).toBeVisible();
   });
 
   test("reach the last permission control with the keyboard", async ({
@@ -74,7 +78,10 @@ describe("Organization permissions", () => {
     await browser.setViewport({ width: 901, height: 844 });
     await app.open(path);
     const matrix = screen.getByRole("region", "Permissions");
-    const lastRole = matrix.getByRole("combobox", "Gateway Cloud");
+    const lastRole = matrix.getByRole(
+      "combobox",
+      "mock-user-member, Gateway Cloud",
+    );
     await expect(lastRole).toBeVisible();
 
     await browser.evaluate(() => {
