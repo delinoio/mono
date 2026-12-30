@@ -549,23 +549,20 @@ func ConfigOptions(raws []json.RawMessage) ([]ConfigOption, error) {
 			mapped.Values = []*sandcrewv1.ConfigOptionValue{{ValueId: BooleanTrue, Name: "On"}, {ValueId: BooleanFalse, Name: "Off"}}
 			out = append(out, ConfigOption{Option: mapped, Boolean: true})
 			continue
-		default:
-			// "select" and options without a type: a value ID with values. A
-			// select option must carry its current value; an option without a
-			// type keeps the lenient current value. Both need an options array.
-			if option.Type == "select" && !present(option.CurrentValue) {
+		case "select":
+			if !present(option.CurrentValue) {
 				return nil, fmt.Errorf("normalize: select config option %s without currentValue", option.ID)
 			}
-			if present(option.CurrentValue) {
-				if err := json.Unmarshal(option.CurrentValue, &mapped.CurrentValueId); err != nil {
-					return nil, fmt.Errorf("normalize: config option %s value: %w", option.ID, err)
-				}
+			if err := json.Unmarshal(option.CurrentValue, &mapped.CurrentValueId); err != nil {
+				return nil, fmt.Errorf("normalize: config option %s value: %w", option.ID, err)
 			}
 			values, err := selectValues(option.Options)
 			if err != nil {
 				return nil, fmt.Errorf("normalize: config option %s values: %w", option.ID, err)
 			}
 			mapped.Values = values
+		default:
+			return nil, fmt.Errorf("normalize: config option %s has unsupported type", option.ID)
 		}
 		out = append(out, ConfigOption{Option: mapped})
 	}

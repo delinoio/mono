@@ -377,8 +377,5 @@
   "browser.open": "Abrir en el navegador",
   "browser.continue": "Continuar aquí",
   "browser.help": "Si la página no se abre, seleccione «Abrir en el navegador» en el menú de la aplicación.",
-  "chat.actions": "Acciones de la sesión",
-  "credentials.addPersonalCodex": "Ya no se usa el archivo auth.json de Codex de la organización. Añada su propia credencial de Codex.",
-  "credentials.legacyOrganizationCodex": "Ya no se usa en las sesiones nuevas. Sustitúyala por una clave de API o elimínela.",
-  "credentials.deleteLegacyCodexDescription": "Las sesiones nuevas ya requieren otra credencial de Codex. Las sesiones que ya se iniciaron conservan el archivo que recibieron."
+  "chat.actions": "Acciones de la sesión"
 }

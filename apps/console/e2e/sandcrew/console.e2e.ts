@@ -3136,27 +3136,12 @@ describe("settings", () => {
     ).toContainText("Codex auth.json · set");
   });
 
-  async function openWithLegacyCodex(
-    { app, browser }: Pick<TestFixtures & WebFixtures, "app" | "browser">,
-    path: string,
-  ) {
-    await app.open("/");
-    await browser.evaluate(() => {
-      sessionStorage.setItem("sandcrew.mock-legacy-organization-codex", "true");
-      return null;
-    });
-    await app.open(path);
-  }
-
   test("guides a new Codex session to personal setup and preserves its draft", async ({
     app,
     browser,
     screen,
   }) => {
-    await openWithLegacyCodex(
-      { app, browser },
-      "/orgs/acme/sandcrew/sessions/new",
-    );
+    await app.open("/orgs/acme/sandcrew/sessions/new");
     const picker = screen.getByRole("combobox", "Agent");
     const message = screen.getByLabel("First message");
     const start = screen.getByRole("button", "Start session");
@@ -3165,14 +3150,14 @@ describe("settings", () => {
     await message.tap();
     await browser.keyboard.type("Keep my Codex prompt");
     const guidance = screen.getByText(
-      "The organization Codex auth.json is no longer used. Add your own Codex credential.",
+      "There is no OpenAI Codex credential for you or the organization. Add one before you start a session.",
     );
     await expect(guidance).toBeVisible();
     await expect(start).toBeDisabled();
-    await app.screenshot("legacy-codex-new-session-guidance");
+    await app.screenshot("codex-new-session-guidance");
 
     await screen.getByRole("link", "Add a credential in your settings").tap();
-    await expect(guidance).toBeVisible();
+    await expect(screen.getByText(en["credentials.notSet.none"])).toBeVisible();
     // The link left the page that it was in, so the focus is on the heading.
     expect(
       await browser.evaluate(() =>
@@ -3181,7 +3166,7 @@ describe("settings", () => {
           : (document.activeElement?.tagName ?? null),
       ),
     ).toBe("Settings");
-    await app.screenshot("legacy-codex-personal-settings-guidance");
+    await app.screenshot("codex-personal-settings-guidance");
     await screen.getByRole("button", "Set the OpenAI Codex credential").tap();
     await screen.getByRole("combobox", "Kind").tap();
     await screen.getByRole("option", "Codex auth.json").tap();
@@ -3208,27 +3193,13 @@ describe("settings", () => {
     await expect(screen.getByRole("region", "Transcript")).toBeVisible();
   });
 
-  test("replaces a legacy organization Codex file with an API key", async ({
+  test("offers only an API key for organization Codex access", async ({
     app,
     browser,
     screen,
   }) => {
-    await openWithLegacyCodex(
-      { app, browser },
-      "/orgs/acme/sandcrew/settings/organization",
-    );
-    const legacy = screen.getByText(
-      "No longer used in new sessions. Replace it with an API key or delete it.",
-    );
-    await expect(legacy).toBeVisible();
-    await expect(
-      screen.getByRole("button", "Delete the OpenAI Codex credential"),
-    ).toBeVisible();
-    await app.screenshot("legacy-codex-organization-row");
-
-    await screen
-      .getByRole("button", "Replace the OpenAI Codex credential")
-      .tap();
+    await app.open("/orgs/acme/sandcrew/settings/organization");
+    await screen.getByRole("button", "Set the OpenAI Codex credential").tap();
     const dialog = screen.getByRole(
       "dialog",
       "Organization OpenAI Codex credential",
@@ -3236,10 +3207,9 @@ describe("settings", () => {
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("combobox", "Kind")).toHaveCount(0);
     await expect(dialog.getByLabel("API key")).toBeFocused();
-    await app.screenshot("legacy-codex-replacement-dialog");
+    await app.screenshot("codex-organization-dialog");
     await browser.keyboard.type("fixture-organization-key");
     await dialog.getByRole("button", "Save credential").tap();
-    await expect(legacy).toBeHidden();
     await expect(dialog).toBeHidden();
     await waitForDialogExit(browser);
 
@@ -3251,31 +3221,29 @@ describe("settings", () => {
     await expect(screen.getByRole("button", "Start session")).toBeEnabled();
   });
 
-  test("deletes a stored legacy organization Codex file", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await openWithLegacyCodex(
-      { app, browser },
-      "/orgs/acme/sandcrew/settings/organization",
+  test("deletes a shared Codex API key", async ({ app, browser, screen }) => {
+    await app.open("/orgs/acme/sandcrew/settings/organization");
+    const set = screen.getByRole("button", "Set the OpenAI Codex credential");
+    await set.tap();
+    const dialog = screen.getByRole(
+      "dialog",
+      "Organization OpenAI Codex credential",
     );
-    await screen
-      .getByRole("button", "Delete the OpenAI Codex credential")
-      .tap();
+    await expect(dialog.getByLabel("API key")).toBeFocused();
+    await browser.keyboard.type("fixture-organization-key");
+    await dialog.getByRole("button", "Save credential").tap();
+    await waitForDialogExit(browser);
+    const remove = screen.getByRole(
+      "button",
+      "Delete the OpenAI Codex credential",
+    );
+    await remove.tap();
     await expect(
-      screen.getByText(
-        "New sessions already require another Codex credential. Sessions that already started keep the file they received.",
-      ),
+      screen.getByText(en["credentials.deleteOrganizationDescription"]),
     ).toBeVisible();
-    await app.screenshot("legacy-codex-deletion-dialog");
     await screen.getByRole("button", "Delete credential").tap();
-    await expect(
-      screen.getByRole("button", "Set the OpenAI Codex credential"),
-    ).toBeVisible();
-    await expect(
-      screen.getByRole("button", "Delete the OpenAI Codex credential"),
-    ).toHaveCount(0);
+    await expect(set).toBeVisible();
+    await expect(remove).toHaveCount(0);
   });
 
   test("rejects a reserved name and saves an ordinary session secret", async ({

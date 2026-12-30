@@ -117,8 +117,6 @@ type Runtime struct {
 
 	// BridgeStarted is true after SandRun reported the current bridge exec.
 	BridgeStarted bool `json:"bridge_started,omitempty"`
-	// AuthenticatedInputs is true for a bridge launched with an approval key.
-	AuthenticatedInputs bool `json:"authenticated_inputs,omitempty"`
 	// AcceptedPermissionMode is set only from a settled control-plane input.
 	AcceptedPermissionMode *PermissionModeChange `json:"accepted_permission_mode,omitempty"`
 	// StdoutPartial is true when the stdout offset can be inside a line, which
@@ -145,6 +143,16 @@ func (s *Session) Ended() bool { return s.State == pb.SessionState_SESSION_STATE
 
 // BridgeRan reports whether a bridge process ever reported hello.
 func (s *Session) BridgeRan() bool { return s.ProtocolMajor != nil }
+
+// SupportedBridge requires authenticated approval inputs in every session.
+func SupportedBridge(major, minor uint32) bool {
+	return major == 1 && minor >= pb.BridgeControlMinor
+}
+
+// UnsupportedBridge also covers a session loaded after its hello was stored.
+func (s *Session) UnsupportedBridge() bool {
+	return s.BridgeRan() && (s.ProtocolMinor == nil || *s.ProtocolMinor < 0 || !SupportedBridge(uint32(*s.ProtocolMajor), uint32(*s.ProtocolMinor)))
+}
 
 // Pausing reports whether SandCrew or the owner asked for a pause that did
 // not complete yet.

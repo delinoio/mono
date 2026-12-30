@@ -18,7 +18,7 @@ import { useId, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import {
   formatTime,
-  isLegacyOrganizationCredential,
+  allowsCredentialKind,
   labels,
   VENDOR_CREDENTIAL_KINDS,
   VENDORS,
@@ -82,6 +82,7 @@ export function credentialFor(
     (c) =>
       c.scope === scope &&
       c.vendor === vendor &&
+      allowsCredentialKind(c) &&
       (scope === CredentialScope.ORGANIZATION || c.ownerUserId === userId),
   );
 }
@@ -136,15 +137,11 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
                     vendor,
                     userId,
                   );
-              const legacyOwn =
-                own !== undefined && isLegacyOrganizationCredential(own);
               const missingStatus = organizationScope
                 ? "credentials.notSet.organization"
                 : organization === undefined
                   ? "credentials.notSet.none"
-                  : isLegacyOrganizationCredential(organization)
-                    ? "credentials.addPersonalCodex"
-                    : "credentials.notSet.usesOrganization";
+                  : "credentials.notSet.usesOrganization";
               return (
                 <li key={vendor} className="list-row">
                   <div className="list-main">
@@ -166,11 +163,6 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
                             },
                           )}
                     </span>
-                    {legacyOwn ? (
-                      <span className="muted">
-                        {t("credentials.legacyOrganizationCodex")}
-                      </span>
-                    ) : null}
                   </div>
                   <div className="row-actions">
                     <Button
@@ -220,11 +212,9 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
           vendor: deleting === undefined ? "" : vendorName(deleting.vendor, t),
         })}
         description={
-          deleting !== undefined && isLegacyOrganizationCredential(deleting)
-            ? t("credentials.deleteLegacyCodexDescription")
-            : organizationScope
-              ? t("credentials.deleteOrganizationDescription")
-              : t("credentials.deleteUserDescription")
+          organizationScope
+            ? t("credentials.deleteOrganizationDescription")
+            : t("credentials.deleteUserDescription")
         }
         confirmLabel={t("credentials.deleteConfirm")}
         onConfirm={async () => {
@@ -266,8 +256,8 @@ function CredentialDialog({
   const kinds =
     vendor === undefined
       ? []
-      : VENDOR_CREDENTIAL_KINDS[vendor].filter(
-          (kind) => !isLegacyOrganizationCredential({ scope, kind }),
+      : VENDOR_CREDENTIAL_KINDS[vendor].filter((kind) =>
+          allowsCredentialKind({ scope, kind }),
         );
   const [kind, setKind] = useState<VendorCredentialKind>();
   const [value, setValue] = useState("");

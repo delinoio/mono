@@ -154,7 +154,8 @@ func (s credentials) ListVendorCredentials(ctx context.Context, r *connect.Reque
 		return nil, err
 	}
 	rows, err := s.DB.Pool.Query(ctx, "SELECT "+credentialList+` FROM vendor_credentials
- WHERE organization_id=$1 AND (owner_user_id IS NULL OR owner_user_id=$2) AND vendor_credential_id>$3 ORDER BY vendor_credential_id LIMIT $4`, org, user, after, limit+1)
+ WHERE organization_id=$1 AND (owner_user_id=$2 OR (owner_user_id IS NULL AND kind<>$3))
+ AND vendor_credential_id>$4 ORDER BY vendor_credential_id LIMIT $5`, org, user, pb.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON, after, limit+1)
 	if err != nil {
 		return nil, err
 	}

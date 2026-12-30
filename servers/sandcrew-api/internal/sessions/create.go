@@ -63,7 +63,7 @@ type creationRequest struct {
 	MembershipID      string            `json:"membership_id,omitempty"`
 	OriginClientID    string            `json:"origin_client_id,omitempty"`
 	DelegateClientID  string            `json:"delegate_client_id,omitempty"`
-	PermissionMode    pb.PermissionMode `json:"permission_mode,omitempty"`
+	PermissionMode    pb.PermissionMode `json:"permission_mode"`
 	Vendor            pb.AgentVendor    `json:"vendor"`
 	RunnerProfileID   string            `json:"runner_profile_id"`
 	GuestOS           pb.GuestOs        `json:"guest_os"`
@@ -123,11 +123,7 @@ func (c *Creation) fingerprint() ([]byte, error) {
 	ids := slices.Clone(c.SecretIDs)
 	slices.Sort(ids)
 	message := sha256.Sum256([]byte(c.Message))
-	fields := []any{1, c.PreviousSessionID, c.Vendor, c.RunnerProfileID, message[:], c.Label, slices.Compact(ids), c.ModeID, c.Options}
-	// Preserve the pre-1.2 identity for retries of default-mode creations.
-	if c.PermissionMode != pb.PermissionMode_PERMISSION_MODE_UNSPECIFIED && c.PermissionMode != pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE {
-		fields = append(fields, c.PermissionMode)
-	}
+	fields := []any{1, c.PreviousSessionID, c.Vendor, c.RunnerProfileID, message[:], c.Label, slices.Compact(ids), c.ModeID, c.Options, c.PermissionMode}
 	raw, err := json.Marshal(fields)
 	if err != nil {
 		return nil, err
@@ -150,7 +146,9 @@ func (c *Creation) validate() error {
 		return nil
 	}
 	switch c.PermissionMode {
-	case pb.PermissionMode_PERMISSION_MODE_UNSPECIFIED, pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE, pb.PermissionMode_PERMISSION_MODE_ASK:
+	case pb.PermissionMode_PERMISSION_MODE_UNSPECIFIED:
+		c.PermissionMode = pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE
+	case pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE, pb.PermissionMode_PERMISSION_MODE_ASK:
 	case pb.PermissionMode_PERMISSION_MODE_READ_ONLY:
 		if c.ModeID != "" || len(c.Options) != 0 || len(c.SecretIDs) != 0 {
 			return invalid("A read-only session cannot use a mode override, configuration choices or session secrets.")
@@ -304,6 +302,9 @@ func (s *Service) prepare(ctx context.Context, c *Creation, id string) (*creatio
 		if !prev.Ended() {
 			return nil, nil, precondition("The session has not ended.")
 		}
+		if prev.Runtime.StartPermission == pb.PermissionMode_PERMISSION_MODE_UNSPECIFIED {
+			return nil, nil, precondition("The original permission mode is missing. Start a new session.")
+		}
 		r.Vendor, r.RunnerProfileID, r.Label = prev.Vendor, prev.RunnerProfileID, prev.Label
 		r.PermissionMode = prev.Runtime.StartPermission
 		r.ModeID, r.Options, r.PreviousSessionID = prev.Runtime.StartMode, prev.Runtime.StartOptions, prev.ID
@@ -311,17 +312,15 @@ func (s *Service) prepare(ctx context.Context, c *Creation, id string) (*creatio
 			return nil, nil, err
 		}
 	}
-	// A legacy-only credential must fail before a SandRun profile lookup.
-	// Keep profile validation first for the other credential outcomes.
-	cred, credentialErr := s.selectCredential(ctx, c.OrganizationID, c.UserID, r.Vendor)
-	if errors.Is(credentialErr, errLegacyCredential) {
-		return nil, nil, credentialErr
-	}
 	if err := s.checkProfile(ctx, c, r); err != nil {
 		return nil, nil, err
 	}
-	if credentialErr != nil {
-		return nil, nil, credentialErr
+	cred, err := s.loadCredential(ctx, c.OrganizationID, c.UserID, r.Vendor, "")
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, errNoCredential
+	}
+	if err != nil {
+		return nil, nil, err
 	}
 	if err := cred.open(s.Keys, c.OrganizationID); err != nil {
 		return nil, nil, err
@@ -500,10 +499,6 @@ func devLabel(session string) string { return "sandcrew " + session }
 // commit is step 3: the session replaces its intent in one transaction.
 func (s *Service) commit(ctx context.Context, i *intent, dev *sandrunv1.DevSession) (*Session, error) {
 	r := i.Request
-	// An intent that predates explicit permission modes also uses this default.
-	if r.PermissionMode == pb.PermissionMode_PERMISSION_MODE_UNSPECIFIED {
-		r.PermissionMode = pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE
-	}
 	state := &Session{
 		ID: i.SessionID, OrganizationID: i.OrganizationID, OwnerUserID: i.UserID, Vendor: r.Vendor, DevSessionID: dev.GetDevSessionId(),
 		Runtime: Runtime{MembershipID: r.MembershipID, OriginClientID: r.OriginClientID, StartPermission: r.PermissionMode, StartMode: r.ModeID, StartOptions: r.Options},
