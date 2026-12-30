@@ -123,6 +123,13 @@ test("mock defaults and alias order remain usable", () => {
     },
   );
 });
+test("cost estimates preserve the exact input text", () => {
+  const text = "  first line\n  second line\n\n";
+  assert.equal(
+    form("estimate", { Key: "key", Model: "model", Text: text }).Text,
+    text,
+  );
+});
 test("omitted grants inherit, invalid limits and ambiguous credentials fail locally", () => {
   assert.deepEqual(
     form("key.issue", { Name: "ci", "Providers?": "a, b", "MicroUSD?": "300" }),

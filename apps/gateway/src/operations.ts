@@ -769,7 +769,7 @@ export function inputFor(op: Operation, form: FormData): Values {
     const raw = form.get(field);
     if (typeof raw !== "string" && raw !== null)
       throw Error(t("form.check", { label: t(label) }));
-    const value = type === "password" ? raw : raw?.trim();
+    const value = type === "password" || type === "area" ? raw : raw?.trim();
     if (!value && field.endsWith("?")) continue;
     if (!value) throw Error(t("form.check", { label: t(label) }));
     const key = field.replace(/\?$/, "");
