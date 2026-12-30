@@ -529,9 +529,11 @@ The Go SDK implements download for the CLI and the MCP server. Download copies a
 
 The runner counts include only runners of the organization that are assigned to the device and are in a non-terminal state: `CREATING`, `PREPARING`, `WARM`, `WAITING_FOR_WORK`, `BUSY` or `DELETING`. Runners in `DELETED` or `FAILED` do not count. A state with no matching runners is omitted from the list, so a device with no matching runners has an empty list.
 
-If OwnSand rejects the API key used by a capacity request, `GetCapacity` returns `failed_precondition` with the message “OwnSand rejected the API key used for this capacity request.” Use `GetOwnSandLink` to read the current link state.
+If OwnSand sends a Connect `unauthenticated` or `permission_denied` error, `GetCapacity` returns `failed_precondition` with the message “OwnSand rejected the API key used for this capacity request.” Use `GetOwnSandLink` to read the current link state.
 
-If the caller's own deadline expires or the caller cancels while `GetCapacity` waits for OwnSand `ListDevices`, the call returns `deadline_exceeded` with `request deadline exceeded` or `canceled`. An OwnSand `unavailable` or `deadline_exceeded` response while the caller's request context is active returns `unavailable` with `OwnSand is unavailable; try again`.
+If the caller's own deadline expires or the caller cancels while `GetCapacity` waits for OwnSand `ListDevices`, the call returns `deadline_exceeded` with `request deadline exceeded` or `canceled`. While the caller's request context is active, OwnSand `unavailable` and `deadline_exceeded` errors return `unavailable` with `OwnSand is unavailable; try again`. An HTTP 401 without an OwnSand Connect error returns the same `unavailable` response.
+
+An OwnSand `resource_exhausted` error returns `resource_exhausted` with the upstream message prefixed by `OwnSand: `. An HTTP 403 without an explicit Connect code and other upstream Connect errors return `internal` with `internal error`.
 
 `GetCapacity` uses the [exact OwnSand values](protos-ownsand-api-contract.md#device-limits) for both the effective vCPU limit (`Device.effective_vcpu_limit_count`) and allocated vCPUs (`DeviceAllocation.vcpu_total_count`), including zero. If there is no allocation, SandRun reports zero allocated vCPUs.
 

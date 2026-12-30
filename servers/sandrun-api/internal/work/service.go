@@ -5,6 +5,7 @@ package work
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 )
 
 func (h *Handler) visibleRunner() string {
@@ -564,7 +566,7 @@ func (h *Handler) GetCapacity(ctx context.Context, req *connect.Request[sandrunv
 	if err != nil {
 		return nil, s.Internal(ctx, "get capacity", err)
 	}
-	devices, err := client.ListDevices(ctx)
+	devices, err := ownsandclient.ListDevicesForCapacity(ctx, client)
 	if err != nil {
 		// A caller context that has ended makes the SDK answer with a Connect
 		// deadline_exceeded or canceled code. That is not an OwnSand outage,
@@ -573,13 +575,26 @@ func (h *Handler) GetCapacity(ctx context.Context, req *connect.Request[sandrunv
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, s.Internal(ctx, "get capacity", fmt.Errorf("list devices: %w", ctxErr))
 		}
-		if isCode(err, connect.CodeUnavailable) || isCode(err, connect.CodeDeadlineExceeded) {
+		var upstream *connect.Error
+		if !errors.As(err, &upstream) {
+			return nil, s.Internal(ctx, "get capacity", err)
+		}
+		switch upstream.Code() {
+		case connect.CodeUnavailable, connect.CodeDeadlineExceeded:
 			return nil, api.ErrUnavailable("OwnSand is unavailable; try again")
+		case connect.CodeUnauthenticated, connect.CodePermissionDenied:
+			if connect.IsWireError(upstream) {
+				return nil, api.ErrPrecondition("OwnSand rejected the API key used for this capacity request.")
+			}
+			if upstream.Code() == connect.CodeUnauthenticated {
+				return nil, api.ErrUnavailable("OwnSand is unavailable; try again")
+			}
+		case connect.CodeResourceExhausted:
+			return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("OwnSand: "+upstream.Message()))
 		}
-		if rejected(err, connect.CodeUnauthenticated) {
-			return nil, api.ErrPrecondition("OwnSand rejected the API key used for this capacity request.")
-		}
-		return nil, s.Internal(ctx, "get capacity", err)
+		// The OwnSand SDK redacts the credential from the message. Log the code
+		// and message without passing the upstream Connect error to Service.Internal.
+		return nil, s.Internal(ctx, "get capacity", fmt.Errorf("list devices: OwnSand answered %s: %s", upstream.Code(), upstream.Message()))
 	}
 	rows, err := s.DB.Pool.Query(ctx, `SELECT ownsand_device_id, state, count(*) FROM runners WHERE organization_id = $1 AND state = ANY($2) AND ownsand_device_id <> ''
 		GROUP BY ownsand_device_id, state ORDER BY ownsand_device_id, state`, c.OrganizationID, openRunnerStates)
