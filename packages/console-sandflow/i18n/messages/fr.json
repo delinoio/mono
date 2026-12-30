@@ -14,6 +14,8 @@
   "mode": "Mode de création",
   "goal": "Objectif",
   "constraints": "Contraintes",
+  "sourceTooLong": "La source dépasse 131 072 octets en UTF-8. Raccourcissez-la pour l’enregistrer.",
+  "constraintsTooLong": "Les contraintes dépassent 16 384 octets en UTF-8. Raccourcissez-les pour les enregistrer.",
   "delegate": "Autoriser le gestionnaire à exécuter des commandes et à affecter des agents sans mon accord",
   "sdk": "Fonctions disponibles",
   "replay": "La reprise rejoue les résultats enregistrés. Gardez un flux déterministe. Évitez les horloges, les nombres aléatoires et les imports.",

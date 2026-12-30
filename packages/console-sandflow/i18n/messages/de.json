@@ -14,6 +14,8 @@
   "mode": "Erstellungsmodus",
   "goal": "Ziel",
   "constraints": "Einschränkungen",
+  "sourceTooLong": "Die Quelle ist länger als 131.072 UTF-8-Byte. Kürzen Sie sie zum Speichern.",
+  "constraintsTooLong": "Die Einschränkungen sind länger als 16.384 UTF-8-Byte. Kürzen Sie sie zum Speichern.",
   "delegate": "Dem Manager erlauben, ohne meine Zustimmung Befehle auszuführen und Agenten zu beauftragen",
   "sdk": "Verfügbare Funktionen",
   "replay": "Die Wiederherstellung spielt gespeicherte Ergebnisse ab. Halten Sie den Ablauf deterministisch. Vermeiden Sie Uhren, Zufallszahlen und Importe.",
