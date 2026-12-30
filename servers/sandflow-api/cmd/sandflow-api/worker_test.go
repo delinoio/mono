@@ -108,6 +108,7 @@ func TestWorkerLifecycle(t *testing.T) {
 	t.Setenv("LOGTO_M2M_CLIENT_ID", "client")
 	t.Setenv("LOGTO_M2M_CLIENT_SECRET", "fixture")
 	t.Setenv("LOGTO_TOKEN_ENDPOINT", "http://127.0.0.1/token")
+	t.Setenv("ACCOUNTS_API_URL", "http://127.0.0.1")
 	t.Setenv("SANDRUN_API_URL", "http://127.0.0.1")
 	t.Setenv("SANDCREW_API_URL", "http://127.0.0.1")
 	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
@@ -125,10 +126,14 @@ func TestWorkerLifecycle(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("worker did not stop")
 	}
-	t.Setenv("LOGTO_M2M_CLIENT_SECRET", "")
-	ctx, stop = context.WithTimeout(t.Context(), 10*time.Second)
-	defer stop()
-	if _, err := supervise(ctx, binary, stop); err == nil {
-		t.Fatal("worker started without credentials")
+	for _, key := range []string{"LOGTO_M2M_CLIENT_SECRET", "ACCOUNTS_API_URL"} {
+		t.Run("missing_"+key, func(t *testing.T) {
+			t.Setenv(key, "")
+			ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+			defer stop()
+			if _, err := supervise(ctx, binary, stop); err == nil {
+				t.Fatalf("worker started without %s", key)
+			}
+		})
 	}
 }
