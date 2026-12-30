@@ -54,6 +54,8 @@ On Providers, **Use preset** opens an editable draft with the canonical ID as it
 
 On Provider keys, a key with an active `CooldownUntil` shows `Cooldown` and the reason from `Block`. Otherwise a key whose latest attempt failed (`Verified` is false and `LastAttempt` is set) shows `Error`. An owned account with neither state and the `AccountStatus` `reconnect_needed` shows `Reconnect needed`, as on Accounts. Every other key shows `Active`, also one without an attempt. **Active credentials** counts only the `Active` keys. **All providers** is a choice of its own, so the filter can also select a provider that is named `all`. When the provider filter selects a provider that no longer has a key, for example after a revoke, the filter returns to **All providers**. In **Quota and cooldown**, a remaining request or token counter of zero shows `0`, because it means exhausted. A missing counter shows no part for it.
 
+Provider keys offers **Rotate** to key managers for shared keys and accounts that they own. A key manager can still inspect and revoke another person's key.
+
 On Accounts, show the pools and accounts of `account.usage`:
 
 - The cards cover only the accounts of the signed-in person, which are the accounts with `Details`. **Available accounts** counts `active` and `unknown`, and its caption counts the others by status. **Next reset** is the soonest end of a wait or reset of a window with allowance. **Used vs. paid** compares only accounts with a known fee and list value, including accounts whose fee is zero. Its caption counts the other accounts and shows a ratio only when the total fees are positive. The ratio omits the period label when the comparison combines billing-cycle usage with usage from the last 30 days.
