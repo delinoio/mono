@@ -413,6 +413,29 @@ test("trims surrounding spaces from an event name before saving", async () => {
   expect(input.value).toBe("  release  ");
 });
 
+test("moves focus to the error after a rejected event name save", async () => {
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    saveWorkflow: () => {
+      throw new ConnectError("not saved", Code.InvalidArgument);
+    },
+  });
+  await screen.findByText("Linux dev");
+  enter(messages.name, "Release check");
+  enter(messages.goal, "Check the branch");
+  enter(messages.profile, "linux");
+  enter(messages.eventName, "release ");
+
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+
+  const error = await screen.findByRole("alert");
+  expect(error.textContent).toContain("not saved");
+  expect(document.activeElement?.contains(error)).toBe(true);
+});
+
 test("requires a listed profile when the saved profile is no longer available", async () => {
   const saved: string[] = [];
   const workflow = create(WorkflowSchema, {
