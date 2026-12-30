@@ -29,10 +29,7 @@ const SCOPES: &str = "openid offline_access accounts:organizations accounts:bill
 /// GitHub App installation, and Account Center fallback).
 const ALLOWED_EXTERNAL_HOSTS: &[&str] = &[
     "accounts.delino.io",
-    "billing.stripe.com",
-    "buy.stripe.com",
     "github.com",
-    "invoice.stripe.com",
     "paddle-production-invoice-service-pdfs.s3.amazonaws.com",
 ];
 
@@ -689,7 +686,6 @@ mod tests {
             "https://accounts.delino.io/checkout?_ptxn=txn_test",
             "https://paddle-production-invoice-service-pdfs.s3.amazonaws.com/invoice.pdf",
             "https://github.com/apps/delino-sandrun/installations/new",
-            "https://invoice.stripe.com/i/acct_123",
             "https://accounts.delino.io/billing",
         ] {
             assert!(
@@ -698,6 +694,9 @@ mod tests {
             );
         }
         for rejected in [
+            "https://invoice.stripe.com/i/acct_123",
+            "https://billing.stripe.com/",
+            "https://buy.stripe.com/",
             "http://accounts.delino.io/checkout",
             "https://other.s3.amazonaws.com/invoice.pdf",
             "https://paddle-production-invoice-service-pdfs.s3.amazonaws.com.example.org/",
