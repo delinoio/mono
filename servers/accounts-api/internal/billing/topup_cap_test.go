@@ -344,8 +344,12 @@ func TestMissingCapTimePreventsAnAdditionalCharge(t *testing.T) {
 	if _, err := MonthToDate(ctx(), f.db.Pool, acct, afterMonthEnd); err == nil {
 		t.Fatal("missing cap time allowed a cap read")
 	}
-	if _, err := LoadAutoTopUpSettings(ctx(), f.db.Pool, acct, afterMonthEnd); err == nil {
-		t.Fatal("missing cap time allowed a settings read")
+	if _, err := monthToDateExcept(ctx(), f.db.Pool, acct, afterMonthEnd, "01900000-0000-7000-8000-0000000000a2"); err == nil {
+		t.Fatal("missing cap time allowed a claim-time cap read")
+	}
+	settings, err := LoadAutoTopUpSettings(ctx(), f.db.Pool, acct, afterMonthEnd)
+	if err != nil || !settings.GetEnabled() || settings.GetMonthToDateUsdMicros() != 0 {
+		t.Fatalf("settings with an unknown reservation month = %v, err %v", settings, err)
 	}
 	f.clock.Set(afterMonthEnd)
 	if res := f.deduct(acct, 25*usd); res.AutoTopUpQueued || f.balance(acct) != 5*usd {
