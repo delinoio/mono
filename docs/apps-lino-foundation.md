@@ -8,7 +8,7 @@ This contract owns the Lino desktop and mobile frontend in `apps/lino/`, includi
 
 TypeScript and React 19 run inside Tauri. Rsbuild bundles the frontend into the app, so it needs no separate site. The interface uses Delino UI colors, system fonts, light and dark schemes, and the shared language selection and catalog rules. Navigation stays accessible in a narrow window.
 
-Lino supports the system webview on iOS 15.0 and macOS 13.0. Sign-in, RPCs, Chat, Tasks and Briefing work with the WebKit versions included in those releases. The interface keeps its theme and control styles on these versions. Confirmation panels keep focus inside the panel, begin on Cancel, and close when the user presses Escape.
+Lino supports the system webview on iOS 15.0 and macOS 13.0. Sign-in, RPCs, Chat, Tasks and Briefing work with the WebKit versions included in those releases. The interface keeps its theme and control styles on these versions. Confirmation panels keep focus inside the panel, begin on Cancel, and close when the user presses Escape. On older webviews, closing a confirmation returns focus to the button that opened it if that button is still available.
 
 ## Users and Operators
 

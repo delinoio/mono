@@ -374,12 +374,14 @@ export function Confirm({
   title,
   description,
   action,
+  opener,
   close,
   confirm,
 }: {
   title: string;
   description?: ReactNode;
   action: string;
+  opener: HTMLElement;
   close: () => void;
   confirm: () => void;
 }) {
@@ -422,7 +424,7 @@ export function Confirm({
   );
   if (!nativeModal) {
     return (
-      <LegacyConfirm title={title} close={close}>
+      <LegacyConfirm title={title} opener={opener} close={close}>
         {content}
       </LegacyConfirm>
     );
@@ -443,10 +445,12 @@ export function Confirm({
 // minimum system webview supports the native modal dialog.
 function LegacyConfirm({
   title,
+  opener,
   close,
   children,
 }: {
   title: string;
+  opener: HTMLElement;
   close: () => void;
   children: ReactNode;
 }) {
@@ -454,7 +458,6 @@ function LegacyConfirm({
   useLayoutEffect(() => {
     const dialog = ref.current!;
     const doc = dialog.ownerDocument;
-    const opener = doc.activeElement;
     const root = doc.getElementById("root");
     const hidden = root?.getAttribute("aria-hidden");
     const overflow = doc.body.style.overflow;
@@ -471,9 +474,10 @@ function LegacyConfirm({
       doc.body.style.overflow = overflow;
       if (hidden == null) root?.removeAttribute("aria-hidden");
       else root?.setAttribute("aria-hidden", hidden);
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+      // WebKit can activate the opener without moving focus to it first.
+      if (opener.isConnected) opener.focus();
     };
-  }, []);
+  }, [opener]);
 
   return createPortal(
     <div className="lino-dialog-overlay">

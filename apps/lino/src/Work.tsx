@@ -150,7 +150,7 @@ function TaskDetail({
 }: OpenMemory & { task: Task; highlighted: boolean }) {
   const { t, lang } = useI18n();
   const [editing, setEditing] = useState(false);
-  const [stopping, setStopping] = useState(false);
+  const [stopOpener, setStopOpener] = useState<HTMLElement>();
   const action = useAction();
   const client = useLino();
   const paused = task.status === TaskStatus.PAUSED;
@@ -206,7 +206,7 @@ function TaskDetail({
               type="button"
               variant={ButtonVariant.Danger}
               size={ButtonSize.Small}
-              onClick={() => setStopping(true)}
+              onClick={(event) => setStopOpener(event.currentTarget)}
             >
               {t("common.stop")}
             </Button>
@@ -341,11 +341,12 @@ function TaskDetail({
 
       {action.isError && <Failure error={action.error} />}
 
-      {stopping && (
+      {stopOpener && (
         <Confirm
           title={t("task.stop")}
           action={t("common.stop")}
-          close={() => setStopping(false)}
+          opener={stopOpener}
+          close={() => setStopOpener(undefined)}
           confirm={() => change(TaskAction.STOP)}
         />
       )}

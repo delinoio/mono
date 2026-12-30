@@ -657,7 +657,18 @@ test("older iOS webviews can cancel or confirm a task stop without showModal", a
     );
     fireEvent.click(await screen.findByRole("button", { name: "Tasks" }));
     const opener = screen.getByRole("button", { name: "Stop" });
-    opener.focus();
+    // A WebKit tap can open the dialog without focusing the button.
+    expect(document.activeElement).not.toBe(opener);
+    fireEvent.click(opener);
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Cancel",
+      }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(stops).toHaveLength(0);
+
     fireEvent.click(opener);
     const dialog = screen.getByRole("dialog");
     const cancel = within(dialog).getByRole("button", { name: "Cancel" });
