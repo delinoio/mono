@@ -184,6 +184,46 @@ test("a late request reply cannot replace the last selected request", async () =
   );
 });
 
+test("a failed request attempt shows its upstream failure code with status and routing reason", async () => {
+  mockGateway({
+    "request.list": () => [
+      request("req-failed", {
+        Attempts: [
+          {
+            Provider: "provider",
+            Model: "m",
+            Status: 429,
+            Code: "rate_limit",
+            Reason: "eligible",
+            Key: "provider-key",
+          },
+        ],
+      }),
+    ],
+    "request.get": () =>
+      request("req-failed", {
+        Attempts: [
+          {
+            Provider: "provider",
+            Model: "m",
+            Status: 429,
+            Code: "rate_limit",
+            Reason: "eligible",
+            Key: "provider-key",
+          },
+        ],
+      }),
+  });
+  await open("requests");
+  select("req-failed");
+
+  await screen.findByText("Request trace · req-failed");
+  const attemptText = panel().querySelector(".attempt-box")?.textContent;
+  expect(attemptText).toContain("429");
+  expect(attemptText).toContain("rate_limit");
+  expect(attemptText).toContain("eligible");
+});
+
 test("selecting a request brings its inspector into view on a compact screen", async () => {
   const rows = [request("req-a"), request("req-b")];
   mockGateway({

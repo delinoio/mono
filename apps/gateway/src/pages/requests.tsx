@@ -505,6 +505,10 @@ export function RequestsPage({
                                       {code}
                                     </Badge>
                                   )}
+                                  {typeof att.Code === "string" &&
+                                    att.Code !== "" && (
+                                      <Badge mono>{att.Code}</Badge>
+                                    )}
                                   <span className="caption tabular">
                                     {formatDuration(att.DurationMS)}
                                   </span>
