@@ -33,16 +33,6 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 	if h.directory == nil || h.email == nil {
 		return nil, unavailable("data export is not available right now")
 	}
-	dirUser, err := h.directory.User(ctx, userID)
-	if err != nil {
-		if errors.Is(err, directory.ErrUserNotFound) {
-			return nil, failedPrecondition("a primary email address is required to export account data")
-		}
-		return nil, unavailable("could not verify your email address; try again in a moment")
-	}
-	if strings.TrimSpace(dirUser.PrimaryEmail) == "" {
-		return nil, failedPrecondition("a primary email address is required to export account data")
-	}
 
 	// Persist the export request and its delivery identity before contacting
 	// the email provider. Claim an existing idle pending export for the same
@@ -77,7 +67,6 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 	}
 
 	now := h.timestamp()
-	leaseUntil := now.Add(dataExportDeliveryLease)
 	var existingLease *time.Time
 	err = tx.QueryRow(ctx, `SELECT export_id::text, recipient_email, payload, create_time, lease_until
 		FROM account_data_exports
@@ -86,10 +75,23 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 		LIMIT 1
 		FOR UPDATE`, userID, now.Add(-dataExportRateWindow)).
 		Scan(&exportID, &recipientEmail, &payload, &exportTime, &existingLease)
-	if err == nil {
-		if existingLease != nil && existingLease.After(now) {
-			return nil, unavailable("a data export is already in progress; try again in a moment")
-		}
+	hasPending := err == nil
+	if !hasPending && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, h.internal(ctx, "request_data_export.load_pending", err)
+	}
+	if existingLease != nil && existingLease.After(h.timestamp()) {
+		return nil, unavailable("a data export is already in progress; try again in a moment")
+	}
+
+	// The primary address can change while the request waits for a lock.
+	// Resolve it after the export is locked, before choosing a recipient.
+	dirUser, err := h.dataExportUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	now = h.timestamp()
+	leaseUntil := now.Add(dataExportDeliveryLease)
+	if hasPending && exportTime.After(now.Add(-dataExportRateWindow)) {
 		if emailKey(recipientEmail) != emailKey(dirUser.PrimaryEmail) {
 			if _, err := tx.Exec(ctx, `UPDATE account_data_exports
 				SET status = 'failed', recipient_email = '', payload = '', lease_until = NULL, attempt_token = NULL
@@ -105,8 +107,6 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 			}
 			reused = true
 		}
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return nil, h.internal(ctx, "request_data_export.load_pending", err)
 	}
 
 	if !reused {
@@ -157,16 +157,15 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 
 	sendErr := h.email.Send(ctx, msg)
 	if errors.Is(sendErr, email.ErrAcceptanceUnknown) && ctx.Err() == nil {
-		// Immediately replay once with the identical export ID, idempotency
-		// key and payload to resolve an interrupted provider acknowledgement.
-		replayErr := h.email.Send(ctx, msg)
-		if replayErr == nil || errors.Is(replayErr, email.ErrIdempotencyPayloadConflict) {
-			sendErr = replayErr
-		} else {
-			// A rejection on replay cannot rule out acceptance of the first
-			// attempt, so keep ErrAcceptanceUnknown semantics and preserve the
-			// pending row.
-			sendErr = email.ErrAcceptanceUnknown
+		// The first send can take long enough for the primary address to
+		// change. Replay the exact message only if the recipient still matches.
+		currentUser, err := h.dataExportUser(ctx, userID)
+		if err == nil && ctx.Err() == nil && emailKey(currentUser.PrimaryEmail) == emailKey(recipientEmail) {
+			replayErr := h.email.Send(ctx, msg)
+			// A rejected replay cannot rule out acceptance of the first send.
+			if replayErr == nil || errors.Is(replayErr, email.ErrIdempotencyPayloadConflict) {
+				sendErr = replayErr
+			}
 		}
 	}
 
@@ -201,6 +200,17 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 			CreateTime: timestamppb.New(exportTime),
 		},
 	}), nil
+}
+
+func (h *AccountHandler) dataExportUser(ctx context.Context, userID string) (directory.User, error) {
+	user, err := h.directory.User(ctx, userID)
+	if errors.Is(err, directory.ErrUserNotFound) || (err == nil && strings.TrimSpace(user.PrimaryEmail) == "") {
+		return directory.User{}, failedPrecondition("a primary email address is required to export account data")
+	}
+	if err != nil {
+		return directory.User{}, unavailable("could not verify your email address; try again in a moment")
+	}
+	return user, nil
 }
 
 func (h *AccountHandler) releaseOrFailDataExport(ctx context.Context, exportID, attemptToken string, markFailed bool) {

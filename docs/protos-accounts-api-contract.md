@@ -143,7 +143,7 @@ Paddle keeps the payer details supplied at checkout. A membership or ownership c
 ### Personal data exports
 
 - `RequestDataExport` returns `unavailable` while a pending export has an active delivery lease, even if the primary email has changed.
-- A retry of a pending export within the rate limit window reuses its export ID and payload when the recipient matches the caller's current primary email. The comparison ignores ASCII letter case.
+- The server reads the primary email after acquiring the export lock. A retry within the rate limit window reuses the pending export ID and payload when the address matches the pending recipient. The comparison ignores ASCII letter case. After an unconfirmed provider response, the server checks the primary email again before replaying the same message. A changed or unavailable address leaves the send unconfirmed.
 - If the address has changed, the server marks the previous export as failed and clears its recipient and payload as part of creating a replacement. The replacement is subject to the regular rate limit and uses a new export ID and a new summary sent to the current primary email.
 
 ### Subscription checkout
