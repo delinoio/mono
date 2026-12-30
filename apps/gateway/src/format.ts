@@ -119,11 +119,15 @@ export function formatPerMillionUSD(perToken: unknown): string {
   });
 }
 
-export function formatDateTime(value: unknown): string {
+export function formatDateTime(
+  value: unknown,
+  { year }: Pick<Intl.DateTimeFormatOptions, "year"> = {},
+): string {
   if (isZeroTime(value)) return "—";
   const date = new Date(String(value));
   if (Number.isNaN(date.getTime())) return String(value);
   return date.toLocaleString(language(), {
+    year,
     month: "short",
     day: "numeric",
     hour: "2-digit",

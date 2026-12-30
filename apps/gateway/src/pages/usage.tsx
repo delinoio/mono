@@ -532,7 +532,9 @@ export function UsagePage({
                       const reqId = String(row.ID ?? row.RequestID ?? "");
                       return (
                         <tr key={reqId || index}>
-                          <td className="tabular">{formatDateTime(row.At)}</td>
+                          <td className="tabular">
+                            {formatDateTime(row.At, { year: "numeric" })}
+                          </td>
                           <td className="cell-strong">
                             {String(row.Provider ?? "—")}
                           </td>

@@ -90,6 +90,27 @@ function openUsage(records: Values[], permissions = ["manage", "view"]) {
   };
 }
 
+test("the Usage ledger shows the year of each charge", async () => {
+  openUsage(
+    [2025, 2026].map((year) => ({
+      ...record(`req-${year}`, "provider"),
+      At: new Date(year, 0, 6, 9).toISOString(),
+    })),
+  );
+  const table = await screen.findByRole("region", {
+    name: "Usage records table",
+  });
+  const dates = within(table)
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => within(row).getAllByRole("cell")[0].textContent);
+
+  expect(dates).toEqual([
+    expect.stringContaining("2025"),
+    expect.stringContaining("2026"),
+  ]);
+});
+
 test("only eligible Usage records open a prefilled settlement form", async () => {
   openUsage([
     ...["free", "provider", "estimated", "unknown"].map((basis) => ({
