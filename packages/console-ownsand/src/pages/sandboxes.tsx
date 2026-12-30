@@ -577,11 +577,14 @@ export function LabelList({
     <ul className="labels" aria-label={t("sandboxes.labels.list")}>
       {entries.map(([k, v]) => (
         <li key={k}>
-          <Badge>
-            {k}={v}
-          </Badge>
+          <Badge>{`${escapeLabelPart(k)}=${escapeLabelPart(v)}`}</Badge>
         </li>
       ))}
     </ul>
   );
+}
+
+/** Keep the key/value separator distinct from literal equals signs in labels. */
+function escapeLabelPart(value: string): string {
+  return value.replaceAll("\\", "\\\\").replaceAll("=", "\\=");
 }
