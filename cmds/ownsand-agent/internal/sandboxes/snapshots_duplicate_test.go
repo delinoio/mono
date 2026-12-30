@@ -113,6 +113,7 @@ func raceWaitingDuplicateCreateAndDelete(t *testing.T, e *env, sandboxID, snapID
 
 	// Publish only after the duplicate misses its first lookup. Keep a
 	// reader until both commands finish so delete only marks the snapshot.
+	prepareImportContent(t, e.m, snapID)
 	if _, err := e.m.AddImportedSnapshot(context.Background(), &ownsandv1.SnapshotStateEntry{SnapshotId: snapID, GuestOs: ownsandv1.GuestOs_GUEST_OS_LINUX}); err != nil {
 		t.Fatal(err)
 	}

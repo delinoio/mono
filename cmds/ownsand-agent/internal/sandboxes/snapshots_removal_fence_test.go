@@ -171,6 +171,7 @@ func TestSnapshotImportRegistrationWithoutRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer end()
+	prepareImportContent(t, e.m, snapID)
 	if _, err := e.m.AddImportedSnapshot(context.Background(), &ownsandv1.SnapshotStateEntry{SnapshotId: snapID}); err != nil {
 		t.Fatal(err)
 	}

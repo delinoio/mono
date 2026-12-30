@@ -586,6 +586,17 @@ func (s *Store) PublishSnapshot(ctx context.Context, id string) error {
 	return replaceSnapshotFile(ctx, filepath.Join(dir, stagedSnapshot), filepath.Join(dir, snapshotRecord))
 }
 
+// DiscardUnpublishedSnapshot removes a snapshot that never installed a ready
+// record. There is no record removal to flush before deleting content, which
+// lets cleanup proceed even after a failed flush of the snapshot directory.
+func (s *Store) DiscardUnpublishedSnapshot(id string) error {
+	dir, err := s.SnapshotDir(id)
+	if err != nil {
+		return err
+	}
+	return removeAll(dir)
+}
+
 // DeleteSnapshot deletes a snapshot with its content. It removes the
 // published record first and flushes the snapshot directory, and only then
 // deletes the rest of the tree. A removal that fails partway therefore never

@@ -1241,7 +1241,7 @@ func TestCopyDiskEndsWithItsContext(t *testing.T) {
 		}
 		partial = info.Size()
 		cancelMid()
-	})
+	}, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("copy canceled after the first chunk = %v, want context.Canceled", err)
 	}
@@ -1265,7 +1265,7 @@ func TestCopyDiskEndsWithItsContext(t *testing.T) {
 	err = copyDiskWith(last, oneChunk, dst, noClone, func() {
 		lastChunks++
 		cancelLast()
-	})
+	}, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("copy canceled after the last chunk = %v, want context.Canceled", err)
 	}
@@ -1277,7 +1277,7 @@ func TestCopyDiskEndsWithItsContext(t *testing.T) {
 	}
 	// The reflink step fails here too, so that the chunked path copies the
 	// partial chunk on every file system.
-	if err := copyDiskWith(context.Background(), src, dst, noClone, nil); err != nil {
+	if err := copyDiskWith(context.Background(), src, dst, noClone, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(dst)
@@ -1319,7 +1319,7 @@ func TestCopyDiskKeepsHolesSparse(t *testing.T) {
 	}
 	noClone := func(*os.File, *os.File) error { return errors.New("no reflink") }
 	dst := filepath.Join(dir, "dst")
-	if err := copyDiskWith(context.Background(), src, dst, noClone, nil); err != nil {
+	if err := copyDiskWith(context.Background(), src, dst, noClone, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	want, err := os.ReadFile(src)
@@ -1517,7 +1517,7 @@ func TestCopyDiskRejectsSourceThatShrinks(t *testing.T) {
 				if err := os.Truncate(src, tc.shrinkTo); err != nil {
 					t.Errorf("shrink the source: %v", err)
 				}
-			})
+			}, nil)
 			if !shrunk {
 				t.Fatalf("the source was not shrunk: no chunk was copied")
 			}
@@ -1587,4 +1587,42 @@ func mustGetwd(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return wd
+}
+
+func TestCopyDiskPropagatesSyncErrorBeforeClosingDestination(t *testing.T) {
+	for _, name := range []string{"clone", "sparse copy"} {
+		t.Run(name, func(t *testing.T) {
+			const data = "snapshot disk"
+			dir := t.TempDir()
+			src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+			if err := os.WriteFile(src, []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var original *os.File
+			clone := func(out, in *os.File) error {
+				original = out
+				if name == "sparse copy" {
+					return unix.EOPNOTSUPP
+				}
+				_, err := io.Copy(out, in)
+				return err
+			}
+			syncFile := func(out *os.File) error {
+				info, err := out.Stat()
+				if out != original || err != nil || info.Size() != int64(len(data)) {
+					t.Errorf("sync did not receive the original written descriptor: %v, %v", info, err)
+				}
+				return unix.EIO
+			}
+			if err := copyDiskWith(t.Context(), src, dst, clone, nil, syncFile); !errors.Is(err, unix.EIO) {
+				t.Fatalf("copy error = %v, want EIO", err)
+			}
+			if _, err := original.Stat(); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("destination descriptor remained open: %v", err)
+			}
+			if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("failed copy left its destination: %v", err)
+			}
+		})
+	}
 }

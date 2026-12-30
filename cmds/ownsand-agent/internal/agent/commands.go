@@ -353,9 +353,9 @@ func snapshotImportFailure(err error) *sandboxes.CommandError {
 	return &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_DATA_LOSS, Message: "snapshot import failed its download or hash check"}
 }
 
-// snapshotPublishFailure maps a non-context failure of the READY staging or
-// promotion of an imported snapshot. A full disk or an exceeded quota is
-// RESOURCE_EXHAUSTED, as for a transfer that runs out of space; the message
+// snapshotPublishFailure maps a non-context failure of the content flush,
+// record staging or promotion of an imported snapshot. A full disk or an
+// exceeded quota is RESOURCE_EXHAUSTED, as during transfer. The message
 // never carries the error text, which names a state path. It returns nil for
 // every other failure, which keeps its own status.
 func snapshotPublishFailure(err error) *sandboxes.CommandError {
@@ -488,7 +488,7 @@ func (a *Agent) importSnapshot(ctx context.Context, cmd *ownsandv1.ImportSnapsho
 		}
 		a.logger.Warn("snapshot import stopped before publication", "snapshot_id", snapshotID, "error", loggedErr)
 		// A context error stays as it is; a full disk or an exceeded quota
-		// during the READY staging or promotion is RESOURCE_EXHAUSTED.
+		// during the content flush, record staging or promotion is RESOURCE_EXHAUSTED.
 		if interruption == nil {
 			if exhausted := snapshotPublishFailure(err); exhausted != nil {
 				return nil, exhausted
