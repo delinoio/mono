@@ -501,25 +501,26 @@ export function AccessPage({
                               </Badge>
                             ))}
                           </div>
-                          {directory.Permissions?.[org.ID]?.includes(
-                            "manage",
-                          ) && (
-                            <button
-                              type="button"
-                              className="link"
-                              onClick={() =>
-                                open({
-                                  action: "team.create",
-                                  initial: {
-                                    Organization: org.ID,
-                                  },
-                                  locked: ["Organization"],
-                                })
-                              }
-                            >
-                              {t("access.teamNew")}
-                            </button>
-                          )}
+                          {canAccess("team.create", directory) &&
+                            directory.Permissions?.[org.ID]?.includes(
+                              "manage",
+                            ) && (
+                              <button
+                                type="button"
+                                className="link"
+                                onClick={() =>
+                                  open({
+                                    action: "team.create",
+                                    initial: {
+                                      Organization: org.ID,
+                                    },
+                                    locked: ["Organization"],
+                                  })
+                                }
+                              >
+                                {t("access.teamNew")}
+                              </button>
+                            )}
                         </div>
                       </div>
                     );
@@ -552,25 +553,26 @@ export function AccessPage({
                               </Badge>
                             ))}
                           </div>
-                          {directory.Permissions?.[team.ID]?.includes(
-                            "manage",
-                          ) && (
-                            <button
-                              type="button"
-                              className="link"
-                              onClick={() =>
-                                open({
-                                  action: "workspace.create",
-                                  initial: {
-                                    Team: team.ID,
-                                  },
-                                  locked: ["Team"],
-                                })
-                              }
-                            >
-                              {t("access.workspace")}
-                            </button>
-                          )}
+                          {canAccess("workspace.create", directory) &&
+                            directory.Permissions?.[team.ID]?.includes(
+                              "manage",
+                            ) && (
+                              <button
+                                type="button"
+                                className="link"
+                                onClick={() =>
+                                  open({
+                                    action: "workspace.create",
+                                    initial: {
+                                      Team: team.ID,
+                                    },
+                                    locked: ["Team"],
+                                  })
+                                }
+                              >
+                                {t("access.workspace")}
+                              </button>
+                            )}
                         </div>
                       </div>
                     );

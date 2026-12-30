@@ -57,10 +57,12 @@ const session = { ID: "alice" };
 let token: string | undefined;
 let calls: { url: string; action: string; input: Values; init: RequestInit }[];
 let results: Values;
+let pendingIdentity: Promise<Response> | undefined;
 
 beforeEach(() => {
   token = "access-token";
   calls = [];
+  pendingIdentity = undefined;
   results = { "identity.list": directory, "usage.get": { Requests: 3 } };
   const host: Host = {
     origin: "https://api.example",
@@ -78,6 +80,7 @@ beforeEach(() => {
       input: JSON.parse(inputJson),
       init: init!,
     });
+    if (action === "identity.list" && pendingIdentity) return pendingIdentity;
     const result = results[action];
     return result instanceof Response
       ? result
@@ -447,6 +450,61 @@ test("Access keeps the team and workspace actions and drops the rest", async () 
     expect(screen.queryByRole("button", { name })).toBeNull();
   expect(screen.queryByRole("tab")).toBeNull();
 });
+
+test("scope creation actions stay hidden when the host does not permit them", async () => {
+  permit(["identity.list", "usage.get"]);
+  open("#!/access/scopes");
+  await screen.findByRole("heading", { name: /^Workspaces/ });
+  for (const name of [
+    "+ Create team",
+    "+ Create workspace",
+    "+ Team",
+    "+ Workspace",
+  ])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+});
+
+test.each([
+  { action: "team.create", parent: "org-1", button: "+ Create team" },
+  {
+    action: "workspace.create",
+    parent: "team-1",
+    button: "+ Create workspace",
+  },
+])(
+  "$action is blocked during refresh and after its parent loses manage access",
+  async ({ action, parent, button }) => {
+    open("#!/access/scopes");
+    fireEvent.click(await screen.findByRole("button", { name: button }));
+    const create = within(screen.getByRole("dialog"));
+    fireEvent.change(create.getByLabelText("Name"), {
+      target: { value: "Pending scope" },
+    });
+
+    let release!: (response: Response) => void;
+    pendingIdentity = new Promise((resolve) => {
+      release = resolve;
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(
+      create.getByRole("button", { name: /Create (team|workspace)/ }),
+    );
+    expect(calls.some((call) => call.action === action)).toBe(false);
+
+    const changedDirectory = {
+      ...directory,
+      Permissions: { ...directory.Permissions, [parent]: ["view"] },
+    };
+    release(Response.json({ resultJson: JSON.stringify(changedDirectory) }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: button })).toBeNull(),
+    );
+    fireEvent.click(
+      create.getByRole("button", { name: /Create (team|workspace)/ }),
+    );
+    expect(calls.some((call) => call.action === action)).toBe(false);
+  },
+);
 
 test("top-level scope creation offers available parents and submits only accepted fields", async () => {
   open("#!/access/scopes");

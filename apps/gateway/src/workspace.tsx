@@ -255,6 +255,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
   }
 
   function refresh() {
+    setLoading(true);
     setRevision((n) => n + 1);
   }
 
@@ -831,6 +832,10 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
         <OperationDialog
           view={dialog}
           session={snapshot.session}
+          directory={snapshot.directory}
+          directoryFresh={
+            Boolean(snapshot.updated) && !loading && !stale && !problem
+          }
           virtualKeys={
             page === "Virtual keys" ? asArray(snapshot.data) : undefined
           }

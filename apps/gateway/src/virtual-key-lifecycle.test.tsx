@@ -70,6 +70,12 @@ function renderInspector(
       <OperationDialog
         view={view}
         session={{ ID: "local" }}
+        directory={{
+          Actor: "operator",
+          Users: [{ ID: "operator" }],
+          Permissions: {},
+        }}
+        directoryFresh
         permissions={allowed}
         virtualKeys={keys}
         onOpen={onOpen}

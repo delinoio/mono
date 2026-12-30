@@ -11,6 +11,7 @@ import {
 } from "./format";
 import {
   canOperate,
+  canAccess,
   changedModel,
   modelIdentity,
   confirmationAction,
@@ -25,6 +26,7 @@ import {
   pageLabel,
   presetProvider,
   type Action,
+  type Directory,
   type Field,
   type Page,
   type Result,
@@ -504,6 +506,8 @@ function title(view: DialogView) {
 interface Props {
   view: DialogView;
   session: Session;
+  directory: Directory;
+  directoryFresh: boolean;
   virtualKeys?: readonly Values[];
   // The names of the aliases that exist, when the page lists them.
   aliasNames?: readonly string[];
@@ -522,6 +526,8 @@ interface PendingOperation {
 export function OperationDialog({
   view,
   session,
+  directory,
+  directoryFresh,
   virtualKeys,
   aliasNames,
   permissions,
@@ -609,6 +615,17 @@ export function OperationDialog({
     try {
       const form = new FormData(event.currentTarget);
       const params = inputFor(op, form);
+      if (
+        (view.action === "team.create" || view.action === "workspace.create") &&
+        (!directoryFresh ||
+          !canAccess(view.action, directory) ||
+          !directory.Permissions?.[
+            String(params.Organization ?? params.Team ?? "")
+          ]?.includes("manage"))
+      ) {
+        setNotice(t("form.accessDeniedAskAWorkspace"));
+        return;
+      }
       void perform(
         op.action ?? view.action,
         view.action === "model.set" && view.initial
