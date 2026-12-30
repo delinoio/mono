@@ -1,5 +1,16 @@
 # sandrun-sdk
 
+## 0.3.0
+
+### Minor Changes
+
+- 82a5c82: Remove organization creation, deletion, ownership transfer and membership management from OwnSand and SandRun. Use Delino Console to manage teams and invitations. Remove manual OwnSand link setup from SandRun scripts. SandRun uses the same organization without an OwnSand API key. The hosted APIs return `unimplemented` for retired RPCs.
+
+### Patch Changes
+
+- Updated dependencies [832bdf5]
+  - @delino/sandrun-protos@0.4.0
+
 ## 0.2.3
 
 ### Patch Changes
