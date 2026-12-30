@@ -322,7 +322,7 @@ export function formatBytes(
 }
 
 /**
- * Formats a protobuf Duration as days, hours and minutes. A positive
+ * Formats a protobuf Duration as days, hours, minutes and seconds. A positive
  * duration below one second (`seconds` 0 and `nanos` > 0) shows in whole
  * milliseconds, for example `500 ms`, or `<1 ms` below one millisecond, so
  * it never reads as `0 s`. Other values keep their whole-second text.
@@ -351,6 +351,8 @@ export function formatDuration(
         ? text.t("format.duration.milliseconds", { value: value(millis) })
         : text.t("format.duration.belowOneMillisecond");
     }
+    parts.push(text.t("format.duration.seconds", { value: value(total % 60) }));
+  } else if (total % 60 > 0) {
     parts.push(text.t("format.duration.seconds", { value: value(total % 60) }));
   }
   return parts.join(" ");
