@@ -186,7 +186,42 @@ h2 {
   justify-content: space-between;
 }
 
-/* Sidebar footer */
+/* Sidebar links & footer */
+
+/* Keep sidebar navigation links aligned with delino-ui's layered sidebar
+   styles when unlayered global `a:where(:not(.dui-button))` rules apply. */
+.sidenav .dui-sidebar-list a {
+  color: var(--dui-color-text-muted);
+  text-decoration: none;
+}
+
+.sidenav .dui-sidebar-list a:hover {
+  color: var(--dui-color-text);
+  text-decoration: none;
+}
+
+.sidenav .dui-sidebar-list a:focus-visible {
+  border-radius: var(--dui-radius-control);
+}
+
+.sidenav .dui-sidebar-list a[aria-current="page"] {
+  color: var(--dui-color-accent-graphic);
+}
+
+.sidenav.dui-sidebar-in-drawer .dui-sidebar-list a[aria-current="page"] {
+  color: var(--dui-color-accent-text);
+}
+
+@media (forced-colors: active) {
+  .sidenav .dui-sidebar-list a[aria-current="page"],
+  .sidenav.dui-sidebar-in-drawer .dui-sidebar-list a[aria-current="page"] {
+    color: HighlightText;
+  }
+
+  .sidenav .dui-sidebar-list a[aria-current="page"]:focus-visible {
+    outline-color: CanvasText;
+  }
+}
 
 .sidenav-footer {
   margin: 0;

@@ -167,6 +167,18 @@ describe("mobile stylesheet rules", () => {
     );
   });
 
+  test("preserves delino-ui sidebar navigation link colors without underlines", () => {
+    expect(css).toMatch(
+      /\.sidenav\s+\.dui-sidebar-list\s+a\s*\{[^}]*color:\s*var\(--dui-color-text-muted\);[^}]*text-decoration:\s*none;/,
+    );
+    expect(css).toMatch(
+      /\.sidenav\s+\.dui-sidebar-list\s+a:hover\s*\{[^}]*color:\s*var\(--dui-color-text\);[^}]*text-decoration:\s*none;/,
+    );
+    expect(css).toMatch(
+      /\.sidenav\s+\.dui-sidebar-list\s+a\[aria-current="page"\]\s*\{[^}]*color:\s*var\(--dui-color-accent-graphic\);/,
+    );
+  });
+
   test("sets sticky topbar scroll-padding and embedded shell height", () => {
     expect(css).toContain(
       "scroll-padding-top: calc(var(--topbar-height, 56px) + 8px);",

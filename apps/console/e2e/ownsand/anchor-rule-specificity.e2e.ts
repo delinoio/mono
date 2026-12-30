@@ -106,19 +106,20 @@ describe("anchor rule specificity", () => {
           "color matches --dui-color-on-accent, decoration none, hovered true",
         );
 
-        // The side navigation links keep the text color and have no hover
-        // underline.
-        const navLink = () =>
-          browser.evaluate(
-            describeAnchor(".sidenav a", "Sandboxes", "--dui-color-text"),
-          );
-        expect(await navLink()).toBe(
-          "color matches --dui-color-text, decoration none, hovered false",
+        // The side navigation links use the muted text color at rest, the
+        // primary text color on hover (with a 0.15s color transition), and
+        // have no underline in either state.
+        const navLink = (token: string) =>
+          browser.evaluate(describeAnchor(".sidenav a", "Sandboxes", token));
+        expect(await navLink("--dui-color-text-muted")).toBe(
+          "color matches --dui-color-text-muted, decoration none, hovered false",
         );
         await screen.getByRole("link", "Sandboxes").hover();
-        expect(await navLink()).toBe(
-          "color matches --dui-color-text, decoration none, hovered true",
-        );
+        await expect
+          .poll(() => navLink("--dui-color-text"))
+          .toBe(
+            "color matches --dui-color-text, decoration none, hovered true",
+          );
       });
     });
   }
