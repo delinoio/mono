@@ -357,6 +357,17 @@ type userResponse struct {
 	CreatedAt    *int64  `json:"createdAt"`
 }
 
+// logtoUserNotFound confirms that Logto reported a missing user. A proxy can
+// also return HTTP 404, so the status alone cannot confirm absence.
+func logtoUserNotFound(r io.Reader) bool {
+	var body map[string]json.RawMessage
+	if err := decodeSingleJSON(r, &body); err != nil {
+		return false
+	}
+	var code string
+	return json.Unmarshal(body["code"], &code) == nil && code == "entity.not_found"
+}
+
 // User implements Directory. It evicts rejected tokens and retries once.
 func (l *Logto) User(ctx context.Context, userID string) (User, error) {
 	if userID == "" {
@@ -390,11 +401,10 @@ func (l *Logto) getUser(ctx context.Context, token, userID string) (User, int, e
 		return User{}, 0, fmt.Errorf("logto user request: %w", err)
 	}
 	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotFound:
-		return User{}, resp.StatusCode, ErrUserNotFound
-	default:
+	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound && logtoUserNotFound(resp.Body) {
+			return User{}, resp.StatusCode, ErrUserNotFound
+		}
 		return User{}, resp.StatusCode, fmt.Errorf("logto user status %d", resp.StatusCode)
 	}
 	var body *userResponse
@@ -421,8 +431,8 @@ func (l *Logto) getUser(ctx context.Context, token, userID string) (User, int, e
 	return user, resp.StatusCode, nil
 }
 
-// DeleteUser implements UserDeleter. A 404 counts as deleted so retries after
-// a local rollback complete idempotently.
+// DeleteUser implements UserDeleter. Confirmed absence counts as deleted so
+// retries after a local rollback complete idempotently.
 func (l *Logto) DeleteUser(ctx context.Context, userID string) error {
 	if userID == "" {
 		return nil
@@ -454,13 +464,17 @@ func (l *Logto) deleteUser(ctx context.Context, token, userID string) (int, erro
 		return 0, fmt.Errorf("logto delete user request: %w", err)
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
-	switch resp.StatusCode {
-	case http.StatusOK, http.StatusNoContent, http.StatusNotFound:
-		return resp.StatusCode, nil
-	default:
-		return resp.StatusCode, fmt.Errorf("logto delete user status %d", resp.StatusCode)
+	if resp.StatusCode == http.StatusNotFound {
+		if logtoUserNotFound(resp.Body) {
+			return resp.StatusCode, nil
+		}
+	} else {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
+		if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+			return resp.StatusCode, nil
+		}
 	}
+	return resp.StatusCode, fmt.Errorf("logto delete user status %d", resp.StatusCode)
 }
 
 // Fake is an in-memory Directory for tests.

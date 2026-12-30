@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,6 +20,68 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
+
+func TestLogtoDeleteAccountRequiresConfirmedAbsence(t *testing.T) {
+	t.Parallel()
+	const userID = "usr_alex"
+	const displayName = "Alex Kim"
+	const proxyBody = "proxy route not found"
+	var logtoUserMissing atomic.Bool
+	management := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/oidc/token":
+			_, _ = io.WriteString(w, `{"access_token":"test-token","expires_in":3600}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/users/"+userID:
+			_, _ = io.WriteString(w, `{"name":"Alex"}`)
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/users/"+userID:
+			if !logtoUserMissing.Load() {
+				http.Error(w, proxyBody, http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"code":"entity.not_found"}`)
+		default:
+			t.Errorf("unexpected Management API request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(management.Close)
+	lookup := directory.NewLogto(directory.LogtoConfig{
+		Endpoint: management.URL, ClientID: "test-client", ClientSecret: "test-secret",
+	})
+	env := testenv.NewWithDirectory(t, lookup)
+	ctx := t.Context()
+	account := env.AccountClient(env.Issuer.UserToken(t, userID))
+	if _, err := account.UpdateProfile(ctx, connect.NewRequest(&accountsv1.UpdateProfileRequest{DisplayName: displayName})); err != nil {
+		t.Fatalf("UpdateProfile: %v", err)
+	}
+
+	_, err := account.DeleteAccount(ctx, connect.NewRequest(&accountsv1.DeleteAccountRequest{}))
+	assertCode(t, err, connect.CodeUnavailable)
+	if strings.Contains(err.Error(), proxyBody) || strings.Contains(env.Logs.String(), proxyBody) {
+		t.Error("proxy response body appeared in the API error or logs")
+	}
+	var completed bool
+	var storedName string
+	if err := env.DB.Pool.QueryRow(ctx, `SELECT d.complete_time IS NOT NULL, p.display_name
+		FROM account_deletions d JOIN account_profiles p USING (user_id) WHERE d.user_id = $1`, userID).
+		Scan(&completed, &storedName); err != nil || completed || storedName != displayName {
+		t.Fatalf("after proxy 404: completed=%t, display_name=%q, err=%v", completed, storedName, err)
+	}
+
+	logtoUserMissing.Store(true)
+	if err := env.Billing.ReconcilePendingAccountDeletions(ctx); err != nil {
+		t.Fatalf("reconcile after confirmed absence: %v", err)
+	}
+	var profileExists bool
+	if err := env.DB.Pool.QueryRow(ctx, `SELECT complete_time IS NOT NULL,
+		EXISTS (SELECT 1 FROM account_profiles WHERE user_id = $1)
+		FROM account_deletions WHERE user_id = $1`, userID).
+		Scan(&completed, &profileExists); err != nil || !completed || profileExists {
+		t.Fatalf("after coded 404: completed=%t, profile exists=%t, err=%v", completed, profileExists, err)
+	}
+}
 
 // This test uses the HTTP directory client in the API and the billing worker
 // so a null profile passes through the same decoder in both flows.

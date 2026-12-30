@@ -72,6 +72,9 @@ func TestLogtoUser(t *testing.T) {
 			_, _ = io.WriteString(w, "null")
 		case r.Method == http.MethodGet && r.URL.Path == "/api/users/broken":
 			w.WriteHeader(http.StatusInternalServerError)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/users/missing":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"code":"entity.not_found"}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -119,6 +122,57 @@ func TestLogtoUser(t *testing.T) {
 	}
 	if _, err := l.User(ctx, "broken"); err == nil || errors.Is(err, directory.ErrUserNotFound) {
 		t.Fatalf("User(broken) error = %v, want an unavailable error", err)
+	}
+}
+
+func TestLogtoUserNotFoundRequiresErrorCode(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		body    string
+		missing bool
+	}{
+		{name: "empty"},
+		{name: "plain text", body: "proxy route not found"},
+		{name: "different code", body: `{"code":"route.not_found"}`},
+		{name: "different key", body: `{"Code":"entity.not_found"}`},
+		{name: "malformed", body: `{"code":"entity.not_found"`},
+		{name: "trailing value", body: `{"code":"entity.not_found"}{}`},
+		{name: "oversized", body: `{"code":"entity.not_found"}` + strings.Repeat(" ", 1<<20)},
+		{name: "confirmed missing", body: `{"code":"entity.not_found","message":"User was not found"}`, missing: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/oidc/token":
+					_, _ = io.WriteString(w, `{"access_token":"tok","expires_in":3600}`)
+				case "/api/users/unknown":
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = io.WriteString(w, tc.body)
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			l := directory.NewLogto(directory.LogtoConfig{Endpoint: srv.URL})
+			_, getErr := l.User(t.Context(), "unknown")
+			deleteErr := l.DeleteUser(t.Context(), "unknown")
+			if tc.missing {
+				if !errors.Is(getErr, directory.ErrUserNotFound) {
+					t.Errorf("User error = %v, want ErrUserNotFound", getErr)
+				}
+				if deleteErr != nil {
+					t.Errorf("DeleteUser error = %v, want nil", deleteErr)
+				}
+				return
+			}
+			if getErr == nil || errors.Is(getErr, directory.ErrUserNotFound) || getErr.Error() != "logto user status 404" {
+				t.Errorf("User error = %v, want a status 404 error", getErr)
+			}
+			if deleteErr == nil || deleteErr.Error() != "logto delete user status 404" {
+				t.Errorf("DeleteUser error = %v, want a status 404 error", deleteErr)
+			}
+		})
 	}
 }
 
