@@ -392,3 +392,21 @@ describe("readAccountsConfig", () => {
     expect(message).not.toContain("auth.delino.io");
   });
 });
+
+describe("Paddle client configuration", () => {
+  test.each(["test_123abc", "live_ABC123"])("accepts %s", (token) => {
+    expect(
+      readAccountsConfig({ PUBLIC_PADDLE_CLIENT_TOKEN: token })
+        .paddleClientToken,
+    ).toBe(token);
+  });
+  test("rejects private credentials without exposing them", () => {
+    expect(() =>
+      readAccountsConfig({
+        PUBLIC_PADDLE_CLIENT_TOKEN: "pdl_live_apikey_private",
+      }),
+    ).toThrow(
+      /^PUBLIC_PADDLE_CLIENT_TOKEN must be a Paddle client-side token$/,
+    );
+  });
+});

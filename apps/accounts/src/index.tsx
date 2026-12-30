@@ -8,6 +8,7 @@ import { App } from "./App.tsx";
 import { ACCOUNTS_API_ORIGIN } from "./api-origin.ts";
 import { ACCOUNTS_CONFIG } from "./build-config.ts";
 import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
+import { PaddleCheckout } from "./paddle-checkout.tsx";
 import { restoreSavedAppearance } from "./theme.ts";
 
 // Apply any saved Light/Dark appearance preference before the first render.
@@ -33,7 +34,11 @@ await escapeInAppBrowser(initial);
 createRoot(root).render(
   <StrictMode>
     <I18nProvider initial={initial}>
-      <App config={ACCOUNTS_CONFIG} />
+      {window.location.pathname === "/checkout" ? (
+        <PaddleCheckout token={ACCOUNTS_CONFIG.paddleClientToken} />
+      ) : (
+        <App config={ACCOUNTS_CONFIG} />
+      )}
     </I18nProvider>
   </StrictMode>,
 );

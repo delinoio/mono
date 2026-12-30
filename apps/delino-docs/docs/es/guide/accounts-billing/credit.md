@@ -14,9 +14,9 @@ Los impuestos se añaden aparte y no generan créditos. 1 USD antes de impuestos
 
 1. Abra la cuenta de facturación y, a continuación, **Resumen**.
 2. Seleccione **Iniciar suscripción**.
-3. Complete el pago en la página de pago de Polar. Polar guarda el método de pago para los próximos pagos y las recargas.
+3. Complete el pago en la página de pago de Paddle. Paddle guarda el método de pago para los próximos pagos y las recargas.
 
-El estado es **Pendiente de pago** hasta que Polar confirma el pago y luego pasa a **Activa**. El crédito puede aparecer poco después del cambio de estado. Si cerró la página de pago antes de pagar, seleccione **Continuar con el pago**.
+El estado es **Pendiente de pago** hasta que Paddle confirma el pago y luego pasa a **Activa**. El crédito puede aparecer poco después del cambio de estado. Si cerró la página de pago antes de pagar, seleccione **Continuar con el pago**.
 
 El crédito que genera un pago de la suscripción equivale al importe que usted pagó, antes de impuestos y después de aplicar los descuentos, hasta un máximo de 10.000 créditos. Un pago con un descuento del 100 % no genera crédito.
 
@@ -42,9 +42,7 @@ Las recargas requieren una suscripción activa y se cobran en el método de pago
 2. 25.000 – 10.000.000 créditos. Introduzca un múltiplo de 10 créditos. Compruebe el pago antes de impuestos.
 3. Seleccione **Recargar** para pagar.
 
-La página confirma que Polar ha aceptado la recarga. El crédito aparece en **Saldo** cuando Polar confirma el pago.
-
-Si la página indica que su banco le pide que confirme el pago, todavía no se ha hecho ningún cargo. Seleccione **Confirmar el pago** y confírmelo en la página de Polar que se abre. Después, el crédito aparece en **Saldo**. El enlace funciona durante una hora. Si deja de funcionar, seleccione **Reintentar recarga** para obtener uno nuevo.
+La página confirma que Paddle ha aceptado la recarga. El crédito aparece en **Saldo** cuando Paddle confirma el pago.
 
 Si se desconoce el resultado del pago, vuelva a abrir **Recargar saldo** y seleccione **Reintentar recarga**. El reintento comprueba la misma recarga y no vuelve a cobrarle. La página ofrece esta opción durante 24 horas y solo mientras usted permanezca en ella. Después, consulte **Facturas** antes de seleccionar **Hacer otra recarga**, porque otra recarga supone un nuevo cargo. A veces un reintento indica que la recarga ya no se puede reintentar. Ese reintento no ha iniciado ningún cargo, pero consulte **Facturas** antes de hacer otra recarga.
 
@@ -83,11 +81,11 @@ El saldo también puede quedar en negativo, porque OwnSand informa del uso unos 
 
 ## Método de pago {#payment-method}
 
-Delino Accounts no tiene una página para cambiar el método de pago, que guarda Polar. Los correos electrónicos de Polar sobre su suscripción contienen un enlace al portal de clientes de Polar, donde usted puede añadir un método de pago y establecerlo como predeterminado. Polar envía estos correos a la persona que inició la suscripción.
+Para cambiar su método de pago, abra el portal de clientes de Paddle desde un correo de su suscripción. Use la dirección de correo que introdujo al pagar.
 
 ## Facturas y recibos {#invoices}
 
-Los propietarios y administradores pueden abrir **Facturas** para ver los pagos, del más reciente al más antiguo. Cada fila muestra el tipo, el importe sin impuestos, la fecha y el ID de la transacción. Seleccione **Abrir factura** para obtener el archivo PDF de Polar. El enlace solo funciona durante un breve período, así que ábralo desde esta página cada vez.
+Los propietarios y administradores pueden abrir **Facturas** para ver los pagos, del más reciente al más antiguo. Cada fila muestra el tipo, el importe sin impuestos, la fecha y el ID de la transacción. Seleccione **Abrir factura** para obtener el archivo PDF de Paddle. El enlace solo funciona durante un breve período, así que ábralo desde esta página cada vez.
 
 Si el navegador bloquea la ventana nueva, el PDF se abre en la pestaña actual.
 

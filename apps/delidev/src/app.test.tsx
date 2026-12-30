@@ -2895,7 +2895,7 @@ test("preserves sub-minute pause delay seconds unless explicitly edited", async 
   );
 });
 
-test("displays prepaid credits in Account & Billing and opens Polar checkout on top-up", async () => {
+test("displays prepaid credits in Account & Billing and opens a legacy top-up confirmation link", async () => {
   const openedUrls: string[] = [];
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),
@@ -2927,7 +2927,7 @@ test("displays prepaid credits in Account & Billing and opens Polar checkout on 
     ListInvoices: () => ({ invoices: [] }),
     ListLinkedOrganizations: () => ({ linkedOrganizations: [] }),
     CreateTopUp: () => ({
-      paymentUrl: "https://polar.sh/checkout/topup-1",
+      paymentUrl: "https://accounts.delino.io/checkout?_ptxn=txn_topup-1",
     }),
   }).on("sand_open_external", ({ url }) => {
     openedUrls.push(String(url));
@@ -2941,7 +2941,9 @@ test("displays prepaid credits in Account & Billing and opens Polar checkout on 
     within(dialog).getByRole("button", { name: /Top up credits/ }),
   );
   await waitFor(() =>
-    expect(openedUrls).toContain("https://polar.sh/checkout/topup-1"),
+    expect(openedUrls).toContain(
+      "https://accounts.delino.io/checkout?_ptxn=txn_topup-1",
+    ),
   );
 });
 
@@ -3063,7 +3065,7 @@ test("retains top-up idempotency key while bank confirmation paymentUrl is pendi
       keys.push(String(body.idempotencyKey));
       if (attempt <= 2) {
         return {
-          paymentUrl: `https://polar.sh/checkout/topup-confirm-${attempt}`,
+          paymentUrl: `https://accounts.delino.io/checkout?_ptxn=txn_topup-confirm-${attempt}`,
         };
       }
       return {};
@@ -3083,7 +3085,9 @@ test("retains top-up idempotency key while bank confirmation paymentUrl is pendi
 
   // Pending bank confirmation keeps the dialog open and preserves the key.
   await waitFor(() =>
-    expect(openedUrls).toEqual(["https://polar.sh/checkout/topup-confirm-1"]),
+    expect(openedUrls).toEqual([
+      "https://accounts.delino.io/checkout?_ptxn=txn_topup-confirm-1",
+    ]),
   );
   expect(
     await within(dialog).findByRole("button", {
@@ -3105,8 +3109,8 @@ test("retains top-up idempotency key while bank confirmation paymentUrl is pendi
   );
   await waitFor(() =>
     expect(openedUrls).toEqual([
-      "https://polar.sh/checkout/topup-confirm-1",
-      "https://polar.sh/checkout/topup-confirm-2",
+      "https://accounts.delino.io/checkout?_ptxn=txn_topup-confirm-1",
+      "https://accounts.delino.io/checkout?_ptxn=txn_topup-confirm-2",
     ]),
   );
   expect(keys).toHaveLength(2);

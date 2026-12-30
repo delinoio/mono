@@ -68,7 +68,7 @@ También muestra el inicio del bloqueo y la fecha y hora de la suspensión. Si n
    | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
    | No hay ninguna cuenta de facturación vinculada | El propietario de la organización [vincula una cuenta de facturación](/es/guide/accounts-billing#set-up-billing).                                                                                   |
    | Sin suscripción o **Cancelada**                | Un propietario o administrador de la cuenta de facturación [inicia la suscripción](/es/guide/accounts-billing/credit#start).                                                                        |
-   | **Suscripción inactiva**                       | Ha fallado el pago de una renovación. [Corrija el método de pago](/es/guide/accounts-billing/credit#payment-method) y espere a que Polar cobre el importe.                                          |
+   | **Suscripción inactiva**                       | Ha fallado el pago de una renovación. [Corrija el método de pago](/es/guide/accounts-billing/credit#payment-method) y espere a que Paddle cobre el importe.                                         |
    | El saldo es de 0 créditos o menos              | [Añada crédito](/es/guide/accounts-billing/credit#top-up) hasta que el saldo sea superior a 0 créditos. El crédito se aplica primero a la deuda, así que compre un importe superior al de la deuda. |
 
 3. Espere unos minutos. OwnSand comprueba el estado de la facturación cada minuto.

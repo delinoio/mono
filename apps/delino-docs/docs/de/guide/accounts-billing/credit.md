@@ -14,9 +14,9 @@ Steuern kommen hinzu und erhöhen das Guthaben nicht. 1 USD vor Steuern entspric
 
 1. Öffnen Sie das Abrechnungskonto und dann die **Übersicht**.
 2. Wählen Sie **Abonnement abschließen**.
-3. Schließen Sie die Zahlung im Checkout von Polar ab. Polar speichert die Zahlungsmethode für die nächsten Zahlungen und für Aufladungen.
+3. Schließen Sie die Zahlung im Checkout von Paddle ab. Paddle speichert die Zahlungsmethode für die nächsten Zahlungen und für Aufladungen.
 
-Der Status lautet **Zahlung ausstehend**, bis Polar die Zahlung bestätigt, und danach **Aktiv**. Das Guthaben kann kurz nach der Statusänderung erscheinen. Wenn Sie den Checkout vor der Zahlung geschlossen haben, wählen Sie **Kaufabwicklung fortsetzen**.
+Der Status lautet **Zahlung ausstehend**, bis Paddle die Zahlung bestätigt, und danach **Aktiv**. Das Guthaben kann kurz nach der Statusänderung erscheinen. Wenn Sie den Checkout vor der Zahlung geschlossen haben, wählen Sie **Kaufabwicklung fortsetzen**.
 
 Das Guthaben aus einer Abonnementzahlung entspricht dem Betrag, den Sie vor Steuern und nach Abzug von Rabatten bezahlt haben, höchstens jedoch 10.000 Credits. Bei einem Rabatt von 100 % wird kein Guthaben gutgeschrieben.
 
@@ -42,9 +42,7 @@ Für Aufladungen benötigen Sie ein aktives Abonnement. Bei einer Aufladung wird
 2. 25.000 – 10.000.000 Credits. Geben Sie ein Vielfaches von 10 Credits ein. Prüfen Sie den Betrag vor Steuern.
 3. Wählen Sie **Aufladen**, um zu bezahlen.
 
-Die Seite bestätigt, dass Polar die Aufladung angenommen hat. Der Betrag erscheint unter **Guthaben**, sobald Polar die Zahlung bestätigt.
-
-Wenn die Seite meldet, dass Ihre Bank eine Bestätigung der Zahlung verlangt, wurde noch nichts abgebucht. Wählen Sie **Zahlung bestätigen** und bestätigen Sie die Zahlung auf der Polar-Seite, die sich öffnet. Danach erscheint der Betrag unter **Guthaben**. Der Link ist eine Stunde lang gültig. Wenn er nicht mehr funktioniert, wählen Sie **Aufladung erneut versuchen**, um einen neuen Link zu erhalten.
+Die Seite bestätigt, dass Paddle die Aufladung angenommen hat. Der Betrag erscheint unter **Guthaben**, sobald Paddle die Zahlung bestätigt.
 
 Wenn der Ausgang der Zahlung unbekannt ist, öffnen Sie erneut **Aufladen** und wählen Sie **Aufladung erneut versuchen**. Beim erneuten Versuch wird dieselbe Aufladung überprüft, ohne dass Sie erneut belastet werden. Diese Option steht 24 Stunden lang zur Verfügung, und nur solange Sie auf der Seite bleiben. Prüfen Sie danach die **Rechnungen**, bevor Sie **Weitere Aufladung vornehmen** wählen, da eine weitere Aufladung eine neue Zahlung auslöst. Manchmal meldet ein erneuter Versuch, dass die Aufladung nicht mehr erneut versucht werden kann. Dieser Versuch hat keine Zahlung ausgelöst. Prüfen Sie aber die **Rechnungen**, bevor Sie eine weitere Aufladung vornehmen.
 
@@ -83,11 +81,11 @@ Der Kontostand kann auch negativ werden, da OwnSand die Nutzung erst einige Minu
 
 ## Zahlungsmethode {#payment-method}
 
-Delino Accounts hat keine Seite zum Ändern der Zahlungsmethode, denn sie ist bei Polar gespeichert. Die E-Mails von Polar zu Ihrem Abonnement enthalten einen Link zum Kundenportal von Polar, in dem Sie eine Zahlungsmethode hinzufügen und als Standard festlegen können. Polar sendet diese E-Mails an die Person, die das Abonnement abgeschlossen hat.
+Um Ihre Zahlungsmethode zu ändern, öffnen Sie das Paddle-Kundenportal über eine E-Mail zu Ihrem Abonnement. Verwenden Sie die E-Mail-Adresse, die Sie beim Bezahlen eingegeben haben.
 
 ## Rechnungen und Zahlungsbelege {#invoices}
 
-Inhaber und Administratoren können unter **Rechnungen** die Zahlungen einsehen, beginnend mit der neuesten. Jede Zeile zeigt die Art der Zahlung, den Betrag ohne Steuern, das Datum und die Transaktions-ID. Wählen Sie **Rechnung öffnen**, um die PDF-Datei von Polar abzurufen. Der Link ist nur kurz gültig, öffnen Sie ihn daher jedes Mal über diese Seite.
+Inhaber und Administratoren können unter **Rechnungen** die Zahlungen einsehen, beginnend mit der neuesten. Jede Zeile zeigt die Art der Zahlung, den Betrag ohne Steuern, das Datum und die Transaktions-ID. Wählen Sie **Rechnung öffnen**, um die PDF-Datei von Paddle abzurufen. Der Link ist nur kurz gültig, öffnen Sie ihn daher jedes Mal über diese Seite.
 
 Wenn der Browser das neue Fenster blockiert, öffnet sich die PDF-Datei im aktuellen Tab.
 

@@ -80,7 +80,7 @@ Codex や Claude Code などのコーディングエージェントを実行す�
 | SandFlow のワークフロー定義、メモリ、ステップの結果              | SandFlow はワークフローのオーナー向けに[実行履歴](/ja/guide/sandflow/runs)を保持します。                                                                  |
 | Lino の原本と生成されたドキュメント                              | Lino はこれらをお使いのアカウントに保存します。モデルとのやり取りの際に、[抜粋](/ja/guide/lino/memories)がプロバイダーに送信されることがあります。        |
 | 組織、メンバー、デバイス、サンドボックスの一覧                   | Delino Accounts、OwnSand、SandRun                                                                                                                         |
-| 請求先アカウント、使用量、クレジット、請求書                     | Delino Accounts です。Polar が決済を処理し、決済情報を保持します。                                                                                        |
+| 請求先アカウント、使用量、クレジット、請求書                     | Delino Accounts です。Paddle が決済を処理し、決済情報を保持します。                                                                                       |
 
 ## ソースコードとライセンス
 

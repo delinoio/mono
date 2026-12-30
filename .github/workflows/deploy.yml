@@ -264,9 +264,10 @@ jobs:
           # to the workflow without a hand-kept list. A test checks that the
           # list matches every `deploy.buildEnv` value.
           BUILD_VARIABLES: >-
-            ${{ format('{{"CONSOLE_LOGTO_APP_ID":{0},"DELINO_ACCOUNTS_LOGTO_APP_ID":{1},"LOGTO_ENDPOINT":{2}}}',
+            ${{ format('{{"CONSOLE_LOGTO_APP_ID":{0},"DELINO_ACCOUNTS_LOGTO_APP_ID":{1},"DELINO_ACCOUNTS_PADDLE_CLIENT_TOKEN":{2},"LOGTO_ENDPOINT":{3}}}',
             toJSON(vars.CONSOLE_LOGTO_APP_ID || ''),
             toJSON(vars.DELINO_ACCOUNTS_LOGTO_APP_ID || ''),
+            toJSON(vars.DELINO_ACCOUNTS_PADDLE_CLIENT_TOKEN || ''),
             toJSON(vars.LOGTO_ENDPOINT || '')) }}
         run: scripts/ci/deploy-targets.sh build-static-sites
       - name: Pack the build output

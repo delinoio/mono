@@ -31,11 +31,9 @@ const ALLOWED_EXTERNAL_HOSTS: &[&str] = &[
     "accounts.delino.io",
     "billing.stripe.com",
     "buy.stripe.com",
-    "checkout.polar.sh",
     "github.com",
     "invoice.stripe.com",
-    "polar.sh",
-    "sandbox-api.polar.sh",
+    "paddle-production-invoice-service-pdfs.s3.amazonaws.com",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -541,7 +539,7 @@ pub fn sand_console(app: AppHandle, product: Product, organization_id: Option<Uu
         .map_err(|_| ErrorCode::BrowserUnavailable.into())
 }
 
-/// Opens an allowlisted external HTTPS URL (for example Polar checkout,
+/// Opens an allowlisted external HTTPS URL (for example Paddle checkout,
 /// invoice PDF, or GitHub App installation) in the system browser.
 #[tauri::command]
 pub fn sand_open_external(app: AppHandle, url: String) -> Result<()> {
@@ -688,7 +686,8 @@ mod tests {
     #[test]
     fn external_url_validation_allows_only_verified_https_hosts() {
         for allowed in [
-            "https://checkout.polar.sh/c/test-session",
+            "https://accounts.delino.io/checkout?_ptxn=txn_test",
+            "https://paddle-production-invoice-service-pdfs.s3.amazonaws.com/invoice.pdf",
             "https://github.com/apps/delino-sandrun/installations/new",
             "https://invoice.stripe.com/i/acct_123",
             "https://accounts.delino.io/billing",
@@ -699,7 +698,9 @@ mod tests {
             );
         }
         for rejected in [
-            "http://checkout.polar.sh/c/test",
+            "http://accounts.delino.io/checkout",
+            "https://other.s3.amazonaws.com/invoice.pdf",
+            "https://paddle-production-invoice-service-pdfs.s3.amazonaws.com.example.org/",
             "https://evil.example/phish",
             "https://user@github.com/apps/test",
             "javascript:alert(1)",

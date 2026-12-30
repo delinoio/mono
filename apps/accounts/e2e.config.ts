@@ -61,6 +61,7 @@ export default {
             PUBLIC_API_ORIGIN: `${API_ORIGIN}/`,
             PUBLIC_LOGTO_ENDPOINT: `${LOGTO_ENDPOINT}/`,
             PUBLIC_LOGTO_APP_ID: LOGTO_APP_ID,
+            PUBLIC_PADDLE_CLIENT_TOKEN: "test_fixture",
           },
           log: ".e2e/logs/app.log",
         },

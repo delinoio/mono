@@ -80,7 +80,7 @@ Am Monatsende zeigt das Abrechnungskonto die OwnSand-Nutzung für all diese Arbe
 | Workflow-Definitionen, Gedächtnis und Schrittergebnisse von SandFlow        | SandFlow bewahrt den [Ausführungsverlauf](/de/guide/sandflow/runs) für den Inhaber des Workflows auf.                                                                        |
 | Originale und generierte Dokumente in Lino                                  | Lino speichert sie in Ihrem Konto. Bei einer Modellanfrage können [Auszüge](/de/guide/lino/memories) an den Anbieter gesendet werden.                                        |
 | Organisationen, Mitglieder, Geräte und Sandbox-Liste                        | Delino Accounts, OwnSand, SandRun                                                                                                                                            |
-| Abrechnungskonten, Nutzung, Guthaben und Rechnungen                         | Delino Accounts. Polar wickelt Zahlungen ab und speichert die Zahlungsdaten.                                                                                                 |
+| Abrechnungskonten, Nutzung, Guthaben und Rechnungen                         | Delino Accounts. Paddle wickelt Zahlungen ab und speichert die Zahlungsdaten.                                                                                                |
 
 ## Quellcode und Lizenzen
 

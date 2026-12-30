@@ -14,9 +14,9 @@ Tax is added on top of these amounts and does not add credit. You pay in US doll
 
 1. Open the billing account, and then **Overview**.
 2. Select **Start subscription**.
-3. Complete the payment in the Polar checkout. Polar saves the payment method for future payments and top-ups.
+3. Complete the payment in the Paddle checkout. Paddle saves the payment method for future payments and top-ups.
 
-The status is **Waiting for payment** until Polar confirms the payment, and then changes to **Active**. The credit can appear a short time after that. If you closed the checkout before you paid, select **Continue checkout**.
+The status is **Waiting for payment** until Paddle confirms the payment, and then changes to **Active**. The credit can appear a short time after that. If you closed the checkout before you paid, select **Continue checkout**.
 
 A subscription payment adds credit for the amount that you paid, before tax and after discounts, up to 10,000 credits. A fully discounted payment adds no credit.
 
@@ -42,9 +42,7 @@ Top-ups need an active subscription. They are charged to the payment method of t
 2. Enter 25,000 to 10,000,000 credits in multiples of 10. Check the payment amount in USD before tax.
 3. Select **Top up** to pay.
 
-The page confirms that Polar accepted the top-up. The credit appears in **Balance** when Polar confirms the payment.
-
-If the page says that your bank wants you to confirm the payment, nothing has been charged yet. Select **Confirm payment**, and confirm on the Polar page that opens. The credit then appears in **Balance**. The link works for one hour. If it stops working, select **Retry top-up** to get a new one.
+The page confirms that Paddle accepted the top-up. The credit appears in **Balance** when Paddle confirms the payment.
 
 If the result of the payment is unknown, open **Top up** again and select **Retry top-up**. The retry checks the same top-up and does not charge you again. You can retry for 24 hours, and only while you stay on the page. After that, check **Invoices** before you select **Make another top-up**, because another top-up is a new charge. Sometimes a retry says that the top-up can no longer be retried. That retry started no charge, but check **Invoices** before you make another top-up.
 
@@ -83,11 +81,11 @@ Usage can also make the balance negative, because OwnSand reports it a few minut
 
 ## Payment method {#payment-method}
 
-Delino Accounts has no page for changing the payment method. Polar keeps it. The emails from Polar about your subscription contain a link to the Polar customer portal, where you can add a payment method and make it the default. Polar sends these emails to the person who started the subscription.
+To change your payment method, open the Paddle customer portal from a subscription email. Use the email address you entered at checkout.
 
 ## Invoices and receipts {#invoices}
 
-Owners and admins can open **Invoices** to see payments, newest first. Each row shows the type, the amount without tax, the date and the transaction ID. Select **Open invoice** to get the PDF file from Polar. The link works only for a short time, so open it from this page each time.
+Owners and admins can open **Invoices** to see payments, newest first. Each row shows the type, the amount without tax, the date and the transaction ID. Select **Open invoice** to get the PDF file from Paddle. The link works only for a short time, so open it from this page each time.
 
 If the browser blocks the new window, the PDF opens in the current tab.
 

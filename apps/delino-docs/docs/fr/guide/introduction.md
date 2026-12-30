@@ -80,7 +80,7 @@ Une équipe dispose d’un serveur Linux et de deux Mac. Elle souhaite les utili
 | Définitions des workflows, mémoire et résultats des étapes de SandFlow             | SandFlow conserve l’[historique des exécutions](/fr/guide/sandflow/runs) pour le propriétaire du workflow.                                                           |
 | Originaux et documents générés dans Lino                                           | Lino les stocke dans votre compte. Lors d’un échange avec le modèle, des [extraits](/fr/guide/lino/memories) peuvent être envoyés au fournisseur.                    |
 | Organisations, membres, appareils et liste des bacs à sable                        | Delino Accounts, OwnSand, SandRun                                                                                                                                    |
-| Comptes de facturation, consommation, crédit et factures                           | Delino Accounts. Polar traite les paiements et conserve les informations de paiement.                                                                                |
+| Comptes de facturation, consommation, crédit et factures                           | Delino Accounts. Paddle traite les paiements et conserve les informations de paiement.                                                                               |
 
 ## Code source et licences
 

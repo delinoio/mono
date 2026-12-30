@@ -38,7 +38,7 @@ Delino Console 和 Delino Accounts 的页面顶部都有**语言**菜单。在�
 - Delino Console 和 Delino Accounts 起初使用浏览器的语言。如果不支持该语言，则使用英语。
 - 浏览器会分别保存您为 Delino Console 和 Delino Accounts 选择的语言，不会同步到其他浏览器或设备。
 - 在 Delino Accounts 中，您还可以在**偏好设置**页面将语言保存到账户。
-- Polar 结账页面会以您在 Delino Accounts 中使用的语言打开。Polar 不支持简体中文，因此使用该语言时，结账页面为英文。
+- Paddle 结账页面会以您在 Delino Accounts 中使用的语言打开。
 - 邀请和结算邮件始终使用英语。服务器返回的部分错误消息也使用英语。
 
 金额和日期的显示格式取决于所选语言。额度请按 10 的倍数输入，例如 `25000` 或 `25,000`。
@@ -81,7 +81,7 @@ Delino Console 和 Delino Accounts 的页面顶部都有**语言**菜单。在�
 ## Delino Accounts 中的数据
 
 - 结算账户的成员可以看到您的显示名称、角色和加入日期。如果您的账户没有显示名称，他们会看到您的用户 ID。
-- 付款信息只在 Polar 结账页面中输入。Delino 不会收到银行卡号。
+- 付款信息只在 Paddle 结账页面中输入。Delino 不会收到银行卡号。
 - Delino 会将用量记录、账目明细、额度记录和结算审计事件保留 7 年，即使您删除了结算账户或组织也是如此。
 
 ## 后续步骤

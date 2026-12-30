@@ -371,18 +371,15 @@ function seedAccount(): FakeAccount {
  * The transaction ID that `StartSubscription` returns for the account. Each
  * account gets its own stable ID, so that a test can tell whether checkout
  * opened the transaction of the selected account or of another account. The
- * seeded account keeps `txn_checkout1`; every other account derives its ID
- * from the last group of its own account ID.
+ * transaction suffix has the same length as a Paddle ID.
  */
 export function checkoutTransactionId(accountId: string): string {
-  return accountId === ACCOUNT_ID
-    ? "txn_checkout1"
-    : `txn_checkout_${accountId.slice(-12)}`;
+  return `txn_${accountId.replaceAll("-", "").slice(-26)}`;
 }
 
 /** The hosted checkout page of `accountId`, which `StartSubscription` returns. */
 export function checkoutUrl(accountId: string): string {
-  return `https://polar.test/checkout/${checkoutTransactionId(accountId)}`;
+  return `https://accounts.delino.io/checkout?_ptxn=${checkoutTransactionId(accountId)}&account=${accountId}`;
 }
 
 /** The RPCs whose page tokens are opaque `(create_time, ID)` tuple cursors. */
@@ -447,7 +444,7 @@ function compareTupleKeys(left: TupleKey, right: TupleKey): number {
  *
  * `ListInvoices` is newest first too, but breaks a tie in time by ascending
  * transaction ID. The server breaks it by descending invoice ID, which a
- * fixture invoice does not carry: its Polar order ID is the only
+ * fixture invoice does not carry: its Paddle transaction ID is the only
  * stable identity, and the ascending order keeps numbered fixtures such as
  * `txn_inv0001` and `txn_inv0002` listed in the order that they were added.
  */
@@ -474,7 +471,7 @@ const memberKey = ({
   userId,
 }: Init<BillingAccountMember>): TupleKey => ({ createTime, id: userId });
 
-/** The tuple key of an invoice: creation time and Polar order ID. */
+/** The tuple key of an invoice: creation time and Paddle transaction ID. */
 const invoiceKey = ({
   createTime,
   paddleTransactionId,
@@ -1563,7 +1560,7 @@ export function createFakeApi({
         // Hold the authorized response so access can change before delivery.
         await api.gates.get("GetInvoiceUrl");
         return {
-          invoiceUrl: `https://sandbox-invoice.polar.test/${req.paddleTransactionId}.pdf`,
+          invoiceUrl: `https://sandbox-invoice.paddle.test/${req.paddleTransactionId}.pdf`,
         };
       },
     });

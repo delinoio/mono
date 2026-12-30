@@ -355,7 +355,7 @@ const fixture = {
   failNextTopUp() {
     api.failNext.set(
       "CreateTopUp",
-      new ConnectError("Polar is unavailable", Code.Unavailable),
+      new ConnectError("Paddle is unavailable", Code.Unavailable),
     );
   },
   /** The bank wants a confirmation of the next top-ups, on these pages. */
@@ -370,7 +370,7 @@ const fixture = {
   settleTopUp(index: number, ambiguous = false) {
     if (ambiguous) {
       topUps[index]!.fail(
-        new ConnectError("Polar is unavailable", Code.Unavailable),
+        new ConnectError("Paddle is unavailable", Code.Unavailable),
       );
     } else {
       topUps[index]!.release();

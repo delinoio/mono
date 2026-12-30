@@ -3,11 +3,11 @@ import { describe, expect, test } from "@rstest/core";
 import { checkoutPage } from "./checkout.tsx";
 
 describe("checkoutPage", () => {
-  const url = "https://polar.sh/checkout/polar_c_1";
+  const url = "https://accounts.delino.io/checkout";
 
   test.each([
     ["ko", "ko"],
-    ["pt-BR", "pt"],
+    ["pt-BR", "pt-BR"],
     ["zh-Hans", "zh-Hans"],
   ])("opens %s as %s", (locale, expected) => {
     expect(checkoutPage(url, locale)).toBe(`${url}?locale=${expected}`);
@@ -21,7 +21,7 @@ describe("checkoutPage", () => {
     });
     try {
       expect(checkoutPage(`${url}?theme=dark`, "pt-BR")).toBe(
-        `${url}?theme=dark&locale=pt`,
+        `${url}?theme=dark&locale=pt-BR`,
       );
     } finally {
       if (parse === undefined) Reflect.deleteProperty(URL, "parse");
@@ -35,12 +35,14 @@ describe("checkoutPage", () => {
     );
   });
 
-  test.each(["", "polar_c_1", "http://polar.sh/c", "javascript:alert(1)"])(
-    "rejects %j without naming it",
-    (address) => {
-      expect(() => checkoutPage(address, "en")).toThrow(
-        /^The checkout address is not valid$/,
-      );
-    },
-  );
+  test.each([
+    "",
+    "txn_test",
+    "http://accounts.delino.io/checkout",
+    "javascript:alert(1)",
+  ])("rejects %j without naming it", (address) => {
+    expect(() => checkoutPage(address, "en")).toThrow(
+      /^The checkout address is not valid$/,
+    );
+  });
 });

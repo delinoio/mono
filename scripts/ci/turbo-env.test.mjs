@@ -114,6 +114,7 @@ const expectedPassThroughEnv = {
     "PUBLIC_API_ORIGIN",
     "PUBLIC_LOGTO_APP_ID",
     "PUBLIC_LOGTO_ENDPOINT",
+    "PUBLIC_PADDLE_CLIENT_TOKEN",
   ],
   "@apps/delidev#dev": ["TAURI_DEV_HOST"],
   // The frontend `dev` scripts run portless, which reads only its own

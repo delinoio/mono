@@ -38,7 +38,7 @@ Delino Console and Delino Accounts each have a **Language** menu at the top of t
 - At first, Delino Console and Delino Accounts use your browser's language if it is available, and English otherwise.
 - The browser stores your selection separately for Delino Console and for Delino Accounts. The selection does not carry over to another browser or device.
 - In Delino Accounts, you can also save a language with your account on the **Preferences** page.
-- The Polar checkout opens in the language that you use in Delino Accounts. Polar has no Simplified Chinese version, so with that language the checkout is in English.
+- The Paddle checkout opens in the language that you use in Delino Accounts.
 - Emails about invitations and billing are always in English. Some error messages from the server are also in English.
 
 Amounts and dates follow the selected language. Enter credit amounts in multiples of 10, for example `25000` or `25,000`.
@@ -81,7 +81,7 @@ Then, in **Danger zone**, select **Delete account**, type `DELETE` and confirm.
 ## Data in Delino Accounts
 
 - Members of a billing account see your display name, your role and the date you joined. If your account has no display name, they see your user ID.
-- You enter payment details only in the Polar checkout. Delino does not receive card numbers.
+- You enter payment details only in the Paddle checkout. Delino does not receive card numbers.
 - Delino keeps usage records, the ledger, credit records and billing audit events for 7 years, even after you delete a billing account or an organization.
 
 ## Next steps

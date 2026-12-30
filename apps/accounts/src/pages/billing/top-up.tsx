@@ -73,9 +73,8 @@ interface TopUpAttempt {
   monotonicStart: number;
   status: AttemptStatus;
   /**
-   * The page where the customer confirms the payment for the bank. Nothing is
-   * charged before that, and the attempt stays unresolved. The link signs the
-   * customer in to Polar for one hour; a retry returns a new one.
+   * Confirmation link from an older API. Keep it in memory only until retry.
+   * Paddle charges the subscription directly and leaves this field empty.
    */
   paymentUrl?: string;
   /** The service has no top-up to replay, so this attempt cannot be retried. */
@@ -100,7 +99,7 @@ function unresolved(attempt: TopUpAttempt): boolean {
 function isDefinitiveFailure(error: unknown, replay: boolean): boolean {
   if (!(error instanceof ConnectError)) return false;
   if (error.code === Code.FailedPrecondition) return true;
-  // These codes can reject a first request before it reaches Polar. If a
+  // These codes can reject a first request before it reaches Paddle. If a
   // retry gets one of these codes, the first request could still have charged.
   return (
     !replay &&
@@ -498,7 +497,7 @@ function TopUpForm({
             </Button>
           ) : null}
           {attempt?.paymentUrl !== undefined && !expired ? (
-            // Polar shows its own pages after the payment, so keep this one.
+            // Keep the attempt open while the customer confirms in another tab.
             <a
               className="dui-button"
               data-variant={ButtonVariant.Primary}

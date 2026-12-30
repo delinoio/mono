@@ -18,6 +18,7 @@
       "passThroughEnv": [
         "PUBLIC_API_ORIGIN",
         "PUBLIC_LOGTO_ENDPOINT",
+        "PUBLIC_PADDLE_CLIENT_TOKEN",
         "PUBLIC_LOGTO_APP_ID",
         "PORTLESS",
         "PORTLESS_*"
@@ -27,6 +28,7 @@
       "env": [
         "PUBLIC_API_ORIGIN",
         "PUBLIC_LOGTO_ENDPOINT",
+        "PUBLIC_PADDLE_CLIENT_TOKEN",
         "PUBLIC_LOGTO_APP_ID"
       ],
       "inputs": ["$TURBO_DEFAULT$", ".env", ".env.*"]

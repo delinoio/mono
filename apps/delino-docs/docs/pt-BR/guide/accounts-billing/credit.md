@@ -14,9 +14,9 @@ Os impostos são cobrados à parte e não geram créditos. 1 USD antes dos impos
 
 1. Abra a conta de faturamento e, em seguida, **Visão geral**.
 2. Selecione **Iniciar assinatura**.
-3. Conclua o pagamento no checkout da Polar. A Polar salva a forma de pagamento para os próximos pagamentos e recargas.
+3. Conclua o pagamento no checkout da Paddle. A Paddle salva a forma de pagamento para os próximos pagamentos e recargas.
 
-O status fica como **Aguardando pagamento** até a Polar confirmar o pagamento e, em seguida, muda para **Ativa**. O crédito pode aparecer um pouco depois da mudança de status. Se você fechou o checkout antes de pagar, selecione **Continuar para o pagamento**.
+O status fica como **Aguardando pagamento** até a Paddle confirmar o pagamento e, em seguida, muda para **Ativa**. O crédito pode aparecer um pouco depois da mudança de status. Se você fechou o checkout antes de pagar, selecione **Continuar para o pagamento**.
 
 O crédito de um pagamento da assinatura corresponde ao valor que você pagou, antes dos impostos e após os descontos, até o limite de 10.000 créditos. Um pagamento com desconto de 100% não adiciona crédito.
 
@@ -42,9 +42,7 @@ As recargas exigem uma assinatura ativa e são cobradas na forma de pagamento da
 2. Insira um valor de 25.000 a 10.000.000 créditos, em múltiplos de 10 créditos. Confira o pagamento antes dos impostos.
 3. Selecione **Recarregar** para pagar.
 
-A página confirma que a Polar aceitou a recarga. O crédito aparece em **Saldo** quando a Polar confirma o pagamento.
-
-Se a página informar que seu banco pede a confirmação do pagamento, nada foi cobrado ainda. Selecione **Confirmar pagamento** e confirme na página da Polar que é aberta. Depois disso, o crédito aparece em **Saldo**. O link funciona por uma hora. Se ele parar de funcionar, selecione **Tentar recarga novamente** para obter um novo.
+A página confirma que a Paddle aceitou a recarga. O crédito aparece em **Saldo** quando a Paddle confirma o pagamento.
 
 Se o resultado do pagamento for desconhecido, abra **Recarregar** novamente e selecione **Tentar recarga novamente**. A nova tentativa verifica a mesma recarga e não gera outra cobrança. Essa opção fica disponível por 24 horas, e somente enquanto você permanecer na página. Depois disso, consulte **Faturas** antes de selecionar **Fazer outra recarga**, pois uma nova recarga gera uma nova cobrança. Às vezes, uma nova tentativa informa que não é mais possível tentar a recarga novamente. Essa tentativa não iniciou nenhuma cobrança, mas verifique **Faturas** antes de fazer outra recarga.
 
@@ -83,11 +81,11 @@ O saldo também pode ficar negativo, pois o OwnSand informa o uso alguns minutos
 
 ## Forma de pagamento {#payment-method}
 
-O Delino Accounts não tem uma página para alterar a forma de pagamento, que fica armazenada na Polar. Os e-mails da Polar sobre sua assinatura contêm um link para o portal do cliente da Polar, onde você pode adicionar uma forma de pagamento e defini-la como padrão. A Polar envia esses e-mails para a pessoa que iniciou a assinatura.
+Para alterar sua forma de pagamento, abra o portal do cliente da Paddle pelo e-mail da assinatura. Use o endereço de e-mail que você informou no pagamento.
 
 ## Faturas e recibos {#invoices}
 
-Os proprietários e administradores podem abrir **Faturas** para ver os pagamentos, do mais recente ao mais antigo. Cada linha mostra o tipo, o valor sem impostos, a data e o ID da transação. Selecione **Abrir fatura** para obter o arquivo PDF da Polar. O link funciona por pouco tempo, portanto, abra-o sempre a partir desta página.
+Os proprietários e administradores podem abrir **Faturas** para ver os pagamentos, do mais recente ao mais antigo. Cada linha mostra o tipo, o valor sem impostos, a data e o ID da transação. Selecione **Abrir fatura** para obter o arquivo PDF da Paddle. O link funciona por pouco tempo, portanto, abra-o sempre a partir desta página.
 
 Se o navegador bloquear a nova janela, o PDF será aberto na guia atual.
 

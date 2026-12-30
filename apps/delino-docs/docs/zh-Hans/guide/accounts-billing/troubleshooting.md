@@ -25,22 +25,21 @@
 
 ## 订阅和付款
 
-| 消息或问题                                                                                  | 原因                                                           | 解决方法                                                                                  |
-| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| 状态一直为**待付款**                                                                        | 结账页面已关闭，或 Polar 尚未确认付款。                        | 选择**继续结账**。如果已付款，请稍候。                                                    |
-| `the billing account already has a subscription`                                            | 页面显示的是旧状态。                                           | 重新加载页面。                                                                            |
-| `add an email address to your Delino account before you start a subscription`               | 您的 Delino 账户没有电子邮件地址。Polar 需要该地址来发送收据。 | 在 Delino Accounts 的**个人资料**页面通过**更改邮箱地址**添加电子邮件地址，然后开始订阅。 |
-| 订阅状态为**生效中**，但没有额度                                                            | Polar 会单独确认额度。                                         | 等待几分钟后重新加载页面。全额折扣的付款不会增加额度。                                    |
-| **充值**不可用，出现 `Top-ups need an active subscription.`                                 | 订阅未生效。                                                   | 开通订阅，或修正付款方式。                                                                |
-| `the payment provider rejected the top-up`                                                  | Polar 未能通过该付款方式扣款。                                 | 检查付款方式，然后重试。                                                                  |
-| `a payment on the billing account is disputed; you can top up after the dispute is decided` | 之前某笔付款的拒付仍在处理中。                                 | 等待银行作出裁定，之后即可充值。                                                          |
-| `The payment result is unknown. Retry this top-up to check its result.`                     | Polar 未及时响应。                                             | 选择**重试充值**。此操作不会重复扣款。                                                    |
-| `The safe retry period has ended.`                                                          | 距首次尝试已超过 24 小时。                                     | 先查看**发票**。如果其中没有这笔付款，请选择**再充值一笔**。                              |
-| `This top-up can no longer be retried, and the retry started no charge.`                    | 首次请求从未送达 Delino，或重试请求在 24 小时期限之后才送达。  | 查看**发票**。如果其中没有这笔付款，请选择**再充值一笔**。                                |
-| 已开启自动充值，但该功能处于关闭状态                                                        | 自动充值连续两次失败。                                         | 修正付款方式，然后重新开启自动充值。                                                      |
-| 余额较低，但未自动充值                                                                      | 已达到每月上限、订阅未生效，或开启自动充值后尚未产生用量费用。 | 将**每月上限使用情况**与上限进行比较。现在请先手动充值以增加额度。                        |
-| `the transaction has no invoice yet`                                                        | Polar 尚未生成 PDF 文件。                                      | 请稍后重试。                                                                              |
-| `Enter a credit amount, for example 25,000.`                                                | 金额包含文字或无效的分隔符。                                   | 请按 10 点额度的倍数输入，例如 `25,000`。                                                 |
+| 消息或问题                                                                                  | 原因                                                           | 解决方法                                                           |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------ |
+| 状态一直为**待付款**                                                                        | 结账页面已关闭，或 Paddle 尚未确认付款。                       | 选择**继续结账**。如果已付款，请稍候。                             |
+| `the billing account already has a subscription`                                            | 页面显示的是旧状态。                                           | 重新加载页面。                                                     |
+| 订阅状态为**生效中**，但没有额度                                                            | Paddle 会单独确认额度。                                        | 等待几分钟后重新加载页面。全额折扣的付款不会增加额度。             |
+| **充值**不可用，出现 `Top-ups need an active subscription.`                                 | 订阅未生效。                                                   | 开通订阅，或修正付款方式。                                         |
+| `the payment provider rejected the top-up`                                                  | Paddle 未能通过该付款方式扣款。                                | 检查付款方式，然后重试。                                           |
+| `a payment on the billing account is disputed; you can top up after the dispute is decided` | 之前某笔付款的拒付仍在处理中。                                 | 等待银行作出裁定，之后即可充值。                                   |
+| `The payment result is unknown. Retry this top-up to check its result.`                     | Paddle 未及时响应。                                            | 选择**重试充值**。此操作不会重复扣款。                             |
+| `The safe retry period has ended.`                                                          | 距首次尝试已超过 24 小时。                                     | 先查看**发票**。如果其中没有这笔付款，请选择**再充值一笔**。       |
+| `This top-up can no longer be retried, and the retry started no charge.`                    | 首次请求从未送达 Delino，或重试请求在 24 小时期限之后才送达。  | 查看**发票**。如果其中没有这笔付款，请选择**再充值一笔**。         |
+| 已开启自动充值，但该功能处于关闭状态                                                        | 自动充值连续两次失败。                                         | 修正付款方式，然后重新开启自动充值。                               |
+| 余额较低，但未自动充值                                                                      | 已达到每月上限、订阅未生效，或开启自动充值后尚未产生用量费用。 | 将**每月上限使用情况**与上限进行比较。现在请先手动充值以增加额度。 |
+| `the transaction has no invoice yet`                                                        | Paddle 尚未生成 PDF 文件。                                     | 请稍后重试。                                                       |
+| `Enter a credit amount, for example 25,000.`                                                | 金额包含文字或无效的分隔符。                                   | 请按 10 点额度的倍数输入，例如 `25,000`。                          |
 
 ## 成员和删除
 
@@ -50,7 +49,7 @@
 | `This item was not found, or you no longer have access to it.`        | 结算账户已删除，或您已不再是该账户的成员。 | 请所有者或管理员向您发送邀请。                                                    |
 | `a billing account that owes $0.01 or more cannot be deleted`         | 结算账户有欠款。                           | 充值，直至欠款少于 $0.01（10 点额度）。                                           |
 | `a billing account with linked organizations cannot be deleted`       | 仍有关联的组织。                           | [逐一解除各组织的关联](/zh-Hans/guide/accounts-billing#change-link)。             |
-| `a top-up payment is still awaiting confirmation`                     | Polar 尚未确认一笔充值付款。               | 等待付款确认后重试。                                                              |
+| `a top-up payment is still awaiting confirmation`                     | Paddle 尚未确认一笔充值付款。              | 等待付款确认后重试。                                                              |
 
 ## OwnSand 组织
 

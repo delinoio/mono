@@ -24,7 +24,7 @@ outline: false
 | 자체 호스팅 Delino Gateway 데이터베이스, 키 및 로그 | 사용자가 직접 운영하는 Delino Gateway 설치 환경 내부에만 유지됩니다.                                                                                                                                                                                                          |
 | Gateway Cloud                                       | 호스팅 서비스는 워크스페이스 설정, 암호화된 제공업체 자격 증명, 사용 기록을 저장합니다.                                                                                                                                                                                       |
 | BYOA 에이전트 프롬프트 및 세션                      | 사용자의 컴퓨터와 에이전트가 사용하는 모델 제공업체에만 남습니다. Delino는 아무런 데이터도 받지 않습니다.                                                                                                                                                                     |
-| 결제 계정, 크레딧 및 청구서                         | [Delino Accounts](https://accounts.delino.io)에서 관리합니다. Polar가 결제를 처리하고 결제 정보를 보관합니다.                                                                                                                                                                 |
+| 결제 계정, 크레딧 및 청구서                         | [Delino Accounts](https://accounts.delino.io)에서 관리합니다. Paddle가 결제를 처리하고 결제 정보를 보관합니다.                                                                                                                                                                |
 
 ## 제품별 접근 권한
 

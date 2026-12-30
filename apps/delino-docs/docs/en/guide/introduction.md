@@ -80,7 +80,7 @@ At the end of the month, the billing account shows the OwnSand usage for all thi
 | SandFlow workflow definitions, memory and step results     | SandFlow keeps [run history](/guide/sandflow/runs) for the workflow owner.                                                                      |
 | Lino originals and generated documents                     | Lino stores them in your account. A model request can send [excerpts](/guide/lino/memories) to the provider.                                    |
 | Organizations, members, devices and sandbox list           | Delino Accounts, OwnSand, SandRun                                                                                                               |
-| Billing accounts, usage, credit and invoices               | Delino Accounts. Polar processes payments and keeps the payment details.                                                                        |
+| Billing accounts, usage, credit and invoices               | Delino Accounts. Paddle processes payments and keeps the payment details.                                                                       |
 
 ## Source code and licenses
 
