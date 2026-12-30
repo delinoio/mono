@@ -10,12 +10,17 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/delinoio/mono/cmds/ownsand-guest/guestlisten"
 )
 
 const testTimeout = 5 * time.Second
@@ -473,174 +478,160 @@ func TestParseTunnelSpec(t *testing.T) {
 	}
 }
 
-// setupRecorder builds tunnelDeps whose operations succeed and record their
-// calls; a test overrides one operation to inject a failure.
-type setupRecorder struct {
-	tap          *fakeTap
-	listener     *fakeListener
-	listenCalls  int
-	listenAddr   string
-	resolverPath string
-	resolverData string
-}
-
-func (r *setupRecorder) deps() tunnelDeps {
+func fakeInitTunnelDeps(tap *os.File) tunnelDeps {
 	return tunnelDeps{
-		openTap: func(string) (io.ReadWriteCloser, error) { return r.tap, nil },
-		configureInterface: func(string, netip.Prefix, netip.Addr) error {
-			return nil
-		},
-		writeResolver: func(path string, data []byte) error {
-			r.resolverPath, r.resolverData = path, string(data)
-			return nil
-		},
-		listen: func(address string) (net.Listener, error) {
-			r.listenCalls++
-			r.listenAddr = address
-			return r.listener, nil
-		},
+		openTap:            func(string) (*os.File, error) { return tap, nil },
+		configureInterface: func(string, netip.Prefix, netip.Addr) error { return nil },
+		writeResolver:      func(string, []byte) error { return nil },
+		listen:             guestlisten.ListenVsockFile,
+		checkTap:           func(*os.File) error { return nil },
 	}
-}
-
-func newSetupRecorder() *setupRecorder {
-	return &setupRecorder{tap: newFakeTap(), listener: newFakeListener()}
 }
 
 func testTunnelSpec() tunnelSpec {
 	return tunnelSpec{port: 1025, guest: netip.MustParsePrefix("172.30.0.6/30"), gateway: netip.MustParseAddr("172.30.0.5")}
 }
 
-func TestTunnelSetupResolverWriteFailureClosesTapAndListener(t *testing.T) {
-	rec := newSetupRecorder()
-	deps := rec.deps()
-	writeErr := errors.New("read-only file system")
-	deps.writeResolver = func(string, []byte) error { return writeErr }
+func TestInitTunnelSetupFailures(t *testing.T) {
+	for _, steps := range []string{"bind", "bind,open", "bind,open,configure", "bind,open,configure,resolver", "bind,open,configure,resolver,listen"} {
+		last := steps[strings.LastIndex(steps, ",")+1:]
+		t.Run(last, func(t *testing.T) {
+			tap, err := os.Open(os.DevNull)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tap.Close()
 
-	fatal, err := startTunnelWith(testTunnelSpec(), deps, testLogger())
-	if err == nil {
-		t.Fatal("setup succeeded although the resolver write failed")
-	}
-	if fatal != nil {
-		t.Fatal("a failed setup returned a fatal channel")
-	}
-	if !errors.Is(err, writeErr) {
-		t.Errorf("error %q does not wrap the write error", err)
-	}
-	if !strings.Contains(err.Error(), "/etc/resolv.conf") {
-		t.Errorf("error %q does not name /etc/resolv.conf", err)
-	}
-	if !rec.tap.isClosed() {
-		t.Error("the TAP device stayed open")
-	}
-	if rec.listenCalls != 1 {
-		t.Errorf("the listener opened %d times", rec.listenCalls)
-	}
-	if !rec.listener.isClosed() {
-		t.Error("the listener stayed open")
+			injected := errors.New("setup failure")
+			var visited []string
+			do := func(step string) error {
+				visited = append(visited, step)
+				if step == last {
+					return injected
+				}
+				return nil
+			}
+			deps := fakeInitTunnelDeps(tap)
+			deps.openTap = func(string) (*os.File, error) {
+				if err := do("open"); err != nil {
+					return nil, err
+				}
+				return tap, nil
+			}
+			deps.configureInterface = func(string, netip.Prefix, netip.Addr) error { return do("configure") }
+			deps.writeResolver = func(string, []byte) error { return do("resolver") }
+			deps.listen = func(_ uint32, prepare func() error) (*os.File, error) {
+				if err := do("bind"); err != nil {
+					return nil, err
+				}
+				if err := prepare(); err != nil {
+					return nil, err
+				}
+				return nil, do("listen")
+			}
+
+			got, err := openInitTunnel(testTunnelSpec(), deps)
+			if !errors.Is(err, injected) || got != (initTunnel{}) {
+				t.Fatalf("tunnel = %+v, err = %v, want failed setup", got, err)
+			}
+			if strings.Join(visited, ",") != steps {
+				t.Errorf("setup steps = %v, want %s", visited, steps)
+			}
+			if last != "bind" && last != "open" {
+				if _, err := tap.Stat(); !errors.Is(err, os.ErrClosed) {
+					t.Errorf("TAP remains open after setup failure: %v", err)
+				}
+			}
+		})
 	}
 }
 
-func TestTunnelSetupListenFailureClosesTapAndKeepsResolver(t *testing.T) {
-	rec := newSetupRecorder()
-	deps := rec.deps()
-	listenErr := errors.New("vsock unavailable")
-	deps.listen = func(string) (net.Listener, error) { return nil, listenErr }
-	resolverWrites := 0
-	deps.writeResolver = func(string, []byte) error { resolverWrites++; return nil }
+func TestInitTunnelListensAfterResolverSetup(t *testing.T) {
+	reserved := reserveInitFixtureVsock(t)
+	port := initFixtureVsockPort(t, reserved)
+	// Check that this host has the loopback transport for the native dial.
+	if err := dialInitTunnelLoopback(t, port); errors.Is(err, unix.ENODEV) || errors.Is(err, unix.ENETUNREACH) {
+		t.Skipf("native vsock loopback unavailable: %v", err)
+	} else if err != nil {
+		t.Fatalf("dial native vsock probe: %v", err)
+	}
+	reserved.Close()
 
-	fatal, err := startTunnelWith(testTunnelSpec(), deps, testLogger())
-	if err == nil || fatal != nil {
-		t.Fatalf("fatal %v, err %v", fatal, err)
-	}
-	if !errors.Is(err, listenErr) {
-		t.Errorf("error %q does not wrap the listen error", err)
-	}
-	if resolverWrites != 0 {
-		t.Errorf("the resolver was written %d times before the listener failed", resolverWrites)
-	}
-	if !rec.tap.isClosed() {
-		t.Error("the TAP device stayed open")
+	spec := testTunnelSpec()
+	spec.port = port
+	writeErr := errors.New("read-only resolver")
+	for _, fail := range []bool{true, false} {
+		tap, err := os.Open(os.DevNull)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { tap.Close() })
+		deps := fakeInitTunnelDeps(tap)
+		deps.writeResolver = func(path string, data []byte) error {
+			if path != resolverPath || string(data) != "nameserver 172.30.0.5\n" {
+				t.Errorf("resolver %q has contents %q", path, data)
+			}
+			requireVsockBindError(t, port, unix.EADDRINUSE)
+			requireInitTunnelDialRefused(t, port)
+			if fail {
+				return writeErr
+			}
+			return nil
+		}
+
+		tunnel, err := openInitTunnel(spec, deps)
+		defer tunnel.close()
+		if fail {
+			if !errors.Is(err, writeErr) {
+				t.Fatalf("setup returned %v, want the resolver error", err)
+			}
+			requireInitTunnelDialRefused(t, port)
+			requireVsockBindError(t, port, nil)
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := dialInitTunnelLoopback(t, port); err != nil {
+			t.Fatalf("dial after resolver setup: %v", err)
+		}
 	}
 }
 
-func TestTunnelSetupWritesGatewayAndStartsRelay(t *testing.T) {
-	rec := newSetupRecorder()
-	fatal, err := startTunnelWith(testTunnelSpec(), rec.deps(), testLogger())
+func requireInitTunnelDialRefused(t *testing.T, port uint32) {
+	t.Helper()
+	err := dialInitTunnelLoopback(t, port)
+	if !errors.Is(err, unix.ECONNREFUSED) && !errors.Is(err, unix.ECONNRESET) {
+		t.Fatalf("dial before tunnel setup returned %v, want a connection refusal", err)
+	}
+}
+
+func dialInitTunnelLoopback(t *testing.T, port uint32) error {
+	t.Helper()
+	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
-		t.Fatalf("setup: %v", err)
+		t.Fatal(err)
 	}
-	if fatal == nil {
-		t.Fatal("no fatal channel")
+	defer unix.Close(fd)
+	timeout := unix.NsecToTimeval((2 * time.Second).Nanoseconds())
+	if err := unix.SetsockoptTimeval(fd, unix.AF_VSOCK, unix.SO_VM_SOCKETS_CONNECT_TIMEOUT, &timeout); err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { rec.listener.Close(); rec.tap.Close() })
-	if rec.resolverPath != "/etc/resolv.conf" || rec.resolverData != "nameserver 172.30.0.5\n" {
-		t.Errorf("resolver %q: %q", rec.resolverPath, rec.resolverData)
-	}
-	if rec.listenCalls != 1 || rec.listenAddr != "vsock://:1025" {
-		t.Errorf("listen calls %d address %q", rec.listenCalls, rec.listenAddr)
-	}
-	if rec.tap.isClosed() {
-		t.Error("the TAP device closed on a successful setup")
-	}
+	return unix.Connect(fd, &unix.SockaddrVM{CID: unix.VMADDR_CID_LOCAL, Port: port})
 }
 
-func TestTunnelSetupConfigureFailureClosesTapBeforeResolverAndListener(t *testing.T) {
-	rec := newSetupRecorder()
-	deps := rec.deps()
-	deps.configureInterface = func(string, netip.Prefix, netip.Addr) error { return errors.New("no route") }
-	resolverWrites := 0
-	deps.writeResolver = func(string, []byte) error { resolverWrites++; return nil }
-
-	if _, err := startTunnelWith(testTunnelSpec(), deps, testLogger()); err == nil {
-		t.Fatal("setup succeeded although the interface configuration failed")
-	}
-	if !rec.tap.isClosed() || resolverWrites != 0 || rec.listenCalls != 0 {
-		t.Errorf("tap closed %v, resolver writes %d, listen calls %d", rec.tap.isClosed(), resolverWrites, rec.listenCalls)
-	}
-}
-
-func TestTunnelSetupCmdlineReadFailureReturnsNamedError(t *testing.T) {
-	rec := newSetupRecorder()
-	deps := rec.deps()
+func TestReadTunnelSpec(t *testing.T) {
 	readErr := errors.New("permission denied")
-	deps.readFile = func(string) ([]byte, error) { return nil, readErr }
-	tapOpens := 0
-	deps.openTap = func(string) (io.ReadWriteCloser, error) { tapOpens++; return rec.tap, nil }
-
-	fatal, err := startTunnelFromCmdline(deps, testLogger())
-	if !errors.Is(err, readErr) {
-		t.Fatalf("error %v, want it to wrap %v", err, readErr)
+	if spec, err := readTunnelSpec(func(string) ([]byte, error) { return nil, readErr }); spec.port != 0 ||
+		!errors.Is(err, readErr) || !strings.Contains(err.Error(), "/proc/cmdline") {
+		t.Fatalf("readTunnelSpec returned %+v, %v, want the named read error", spec, err)
 	}
-	if !strings.Contains(err.Error(), "/proc/cmdline") {
-		t.Errorf("error %q does not name /proc/cmdline", err)
-	}
-	if fatal != nil {
-		t.Error("a failed setup returned a fatal channel")
-	}
-	if tapOpens != 0 || rec.listenCalls != 0 || rec.resolverPath != "" {
-		t.Errorf("TAP opens %d, listen calls %d, resolver %q", tapOpens, rec.listenCalls, rec.resolverPath)
-	}
-}
-
-func TestTunnelSetupCmdlineWithoutParameterIsSilent(t *testing.T) {
-	rec := newSetupRecorder()
-	deps := rec.deps()
 	var readPath string
-	deps.readFile = func(path string) ([]byte, error) {
+	spec, err := readTunnelSpec(func(path string) ([]byte, error) {
 		readPath = path
 		return []byte("console=ttyS0 root=/dev/sda rw\n"), nil
-	}
-	tapOpens := 0
-	deps.openTap = func(string) (io.ReadWriteCloser, error) { tapOpens++; return rec.tap, nil }
-
-	fatal, err := startTunnelFromCmdline(deps, testLogger())
-	if err != nil || fatal != nil {
-		t.Fatalf("fatal %v, err %v", fatal, err)
-	}
-	if readPath != "/proc/cmdline" {
-		t.Errorf("read %q", readPath)
-	}
-	if tapOpens != 0 || rec.listenCalls != 0 {
-		t.Errorf("TAP opens %d, listen calls %d", tapOpens, rec.listenCalls)
+	})
+	if err != nil || spec.port != 0 || readPath != "/proc/cmdline" {
+		t.Fatalf("readTunnelSpec returned %+v, %v from %q, want no configured tunnel", spec, err, readPath)
 	}
 }

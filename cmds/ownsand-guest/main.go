@@ -63,7 +63,7 @@ func main() {
 		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := runWithHooks(ctx, os.Args[1:], nil, runHooks{stdout: processStdout()})
+	code := runWithHooks(ctx, os.Args[1:], nil, runHooks{stdout: processStdout(), initChild: takeInitChildConfig()})
 	stop()
 	os.Exit(code)
 }
@@ -77,6 +77,7 @@ const growStopTimeout = 5 * time.Second
 // runHooks holds the optional seams of run. The zero value selects the
 // production behavior.
 type runHooks struct {
+	initChild initChildConfig
 	// ready is called once, after the listener and the state directory are
 	// owned and before the service starts to serve. It is not called when
 	// run returns earlier. The Windows service reports Running when it
@@ -105,6 +106,12 @@ type runHooks struct {
 	stderr io.Writer
 }
 
+// initChildConfig describes the descriptors supplied by Linux PID 1.
+type initChildConfig struct {
+	started    bool
+	tunnelPort uint32
+}
+
 // Fixed configuration diagnostics. They name the setting and its accepted
 // values and omit the rejected value and the state path.
 const (
@@ -112,6 +119,23 @@ const (
 	invalidLogLevelMessage  = "invalid log level: set --log-level or " + envLogLevel + " to debug, info, warn or error"
 	invalidClockMessage     = "invalid clock mode: set --clock or " + envClock + " to set or ignore"
 )
+
+type guestOptions struct {
+	listen, stateDir, clock, logLevel string
+	growDisk, showVersion             bool
+}
+
+func guestFlags() (*flag.FlagSet, *guestOptions) {
+	fs := flag.NewFlagSet("ownsand-guest", flag.ContinueOnError)
+	opts := new(guestOptions)
+	fs.StringVar(&opts.listen, "listen", envOr(envListen, guestlisten.DefaultSpec), "listener spec: vsock://:<port>, hvsock://<service GUID>, unix://<path> or tcp://<loopback IP>:<port> (tests only) (env "+envListen+")")
+	fs.StringVar(&opts.stateDir, "state-dir", envOr(envStateDir, defaultStateDir()), "directory for read snapshots and write records on the guest disk (env "+envStateDir+")")
+	fs.StringVar(&opts.clock, "clock", envOr(envClock, "set"), "set: SetClock sets the system clock; ignore: SetClock changes nothing (env "+envClock+")")
+	fs.StringVar(&opts.logLevel, "log-level", envOr(envLogLevel, "info"), "debug, info, warn or error (env "+envLogLevel+")")
+	fs.BoolVar(&opts.growDisk, "grow-disk", envOr(envGrowDisk, "") == "1", "at start, grow the guest's system volume to fill its disk; set only by guest images, never on a host (env "+envGrowDisk+"=1)")
+	fs.BoolVar(&opts.showVersion, "version", false, "print the version and exit")
+	return fs, opts
+}
 
 // run serves the GuestService until ctx ends. openLog returns the log
 // output for the state directory; nil logs to standard error.
@@ -121,13 +145,7 @@ func run(ctx context.Context, args []string, openLog func(stateDir string) (logO
 
 // runWithHooks is run with the seams of hooks.
 func runWithHooks(ctx context.Context, args []string, openLog func(stateDir string) (logOutput, error), hooks runHooks, processors ...sdklog.Processor) int {
-	fs := flag.NewFlagSet("ownsand-guest", flag.ContinueOnError)
-	listen := fs.String("listen", envOr(envListen, guestlisten.DefaultSpec), "listener spec: vsock://:<port>, hvsock://<service GUID>, unix://<path> or tcp://<loopback IP>:<port> (tests only) (env "+envListen+")")
-	stateDir := fs.String("state-dir", envOr(envStateDir, defaultStateDir()), "directory for read snapshots and write records on the guest disk (env "+envStateDir+")")
-	clock := fs.String("clock", envOr(envClock, "set"), "set: SetClock sets the system clock; ignore: SetClock changes nothing (env "+envClock+")")
-	logLevel := fs.String("log-level", envOr(envLogLevel, "info"), "debug, info, warn or error (env "+envLogLevel+")")
-	growDisk := fs.Bool("grow-disk", envOr(envGrowDisk, "") == "1", "at start, grow the guest's system volume to fill its disk; set only by guest images, never on a host (env "+envGrowDisk+"=1)")
-	showVersion := fs.Bool("version", false, "print the version and exit")
+	fs, opts := guestFlags()
 	if hooks.invalidArguments != nil {
 		// The hook reports the failure instead of the parser, whose text
 		// can echo a rejected argument.
@@ -139,21 +157,21 @@ func runWithHooks(ctx context.Context, args []string, openLog func(stateDir stri
 		}
 		return 2
 	}
-	if *showVersion {
+	if opts.showVersion {
 		return printVersion(hooks.stdout, hooks.stderr)
 	}
-	level, err := loglevel.Parse(*logLevel)
+	level, err := loglevel.Parse(opts.logLevel)
 	if err != nil {
 		if hooks.invalidLogLevel != nil {
 			hooks.invalidLogLevel(invalidLogLevelMessage)
 		} else {
-			fmt.Fprintf(os.Stderr, "ownsand-guest: invalid log level %q\n", *logLevel)
+			fmt.Fprintf(os.Stderr, "ownsand-guest: invalid log level %q\n", opts.logLevel)
 		}
 		return 2
 	}
 	var logOut io.Writer = os.Stderr
 	if openLog != nil {
-		out, err := openLog(*stateDir)
+		out, err := openLog(opts.stateDir)
 		if err != nil {
 			return 1
 		}
@@ -175,7 +193,7 @@ func runWithHooks(ctx context.Context, args []string, openLog func(stateDir stri
 	logger, shutdown := runtimelog.New(logOut, level, runtimelog.Guest, processors...)
 	defer shutdown()
 	var mode guest.ClockMode
-	switch *clock {
+	switch opts.clock {
 	case "set":
 		mode = guest.ClockModeSet
 	case "ignore":
@@ -186,7 +204,7 @@ func runWithHooks(ctx context.Context, args []string, openLog func(stateDir stri
 			// service does not expose. Log a fixed message through it.
 			logger.Error(invalidClockMessage)
 		} else {
-			fmt.Fprintf(os.Stderr, "ownsand-guest: invalid clock mode %q\n", *clock)
+			fmt.Fprintf(os.Stderr, "ownsand-guest: invalid clock mode %q\n", opts.clock)
 		}
 		return 2
 	}
@@ -194,13 +212,13 @@ func runWithHooks(ctx context.Context, args []string, openLog func(stateDir stri
 	// own its address must not touch the state of the one that does. The
 	// state directory lock in guest.New then keeps a second helper on
 	// another listener from cleaning the snapshots of a running one.
-	l, err := guestlisten.Listen(*listen)
+	l, err := listenGuest(opts.listen, hooks.initChild.started)
 	if err != nil {
 		logger.Error("listen failed", "error", err)
 		return 1
 	}
 	reportRejectedPeers(l, logger)
-	srv, err := guest.New(guest.Config{StateDir: *stateDir, Version: version, Clock: mode, Logger: logger})
+	srv, err := guest.New(guest.Config{StateDir: opts.stateDir, Version: version, Clock: mode, Logger: logger})
 	if err != nil {
 		_ = l.Close()
 		logger.Error("start failed", "error", err)
@@ -212,16 +230,15 @@ func runWithHooks(ctx context.Context, args []string, openLog func(stateDir stri
 	// The network tunnel of the Hyper-V runtime lives in the helper that
 	// the init process of a Linux guest restarts, so a failed relay comes
 	// back with the helper: a terminal tunnel error ends the helper with
-	// a failure status (see serve). A tunnel setup failure only logs.
-	var tunnelFatal <-chan error
-	if isInitChild() {
-		fatal, err := startTunnel(logger)
-		if err != nil {
-			logger.Error("network tunnel failed", "error", err)
-		}
-		tunnelFatal = fatal
+	// a failure status (see serve). If init could not prepare the tunnel,
+	// the helper serves RPC without one.
+	tunnelFatal, err := startTunnel(hooks.initChild.tunnelPort, logger)
+	if err != nil {
+		l.Close()
+		logger.Error("network tunnel failed", "error", err)
+		return 1
 	}
-	if *growDisk {
+	if opts.growDisk {
 		grow := hooks.growDisk
 		if grow == nil {
 			grow = growSystemDisk

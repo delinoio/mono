@@ -75,94 +75,128 @@ func parseTunnelSpec(cmdline string) (tunnelSpec, bool, error) {
 // gateway.
 const resolverPath = "/etc/resolv.conf"
 
-// tunnelDeps holds the system operations of the tunnel setup, so that a test
-// can inject failures without root, /dev/net/tun or a vsock listener.
+// tunnelDeps holds the operations needed to prepare a tunnel in init.
 type tunnelDeps struct {
-	readFile           func(path string) ([]byte, error)
-	openTap            func(name string) (io.ReadWriteCloser, error)
+	openTap            func(name string) (*os.File, error)
 	configureInterface func(name string, addr netip.Prefix, gateway netip.Addr) error
 	writeResolver      func(path string, data []byte) error
-	listen             func(address string) (net.Listener, error)
+	listen             func(port uint32, prepare func() error) (*os.File, error)
+	checkTap           func(*os.File) error
 }
 
-// systemTunnelDeps returns the operations that act on the real system.
 func systemTunnelDeps() tunnelDeps {
 	return tunnelDeps{
-		readFile: os.ReadFile,
-		openTap: func(name string) (io.ReadWriteCloser, error) {
-			f, err := openTap(name)
-			if err != nil {
-				// Return an untyped nil: a nil *os.File in the interface
-				// would not compare equal to nil.
-				return nil, err
-			}
-			return f, nil
-		},
+		openTap:            openTap,
 		configureInterface: configureInterface,
 		writeResolver: func(path string, data []byte) error {
 			return os.WriteFile(path, data, 0o644)
 		},
-		listen: guestlisten.Listen,
+		listen:   guestlisten.ListenVsockFile,
+		checkTap: checkTapAttached,
 	}
 }
 
-// startTunnel starts the network tunnel when the kernel command line asks
-// for it. It returns after the interface is configured; the relay runs
-// until the process ends. The returned channel is nil when no tunnel runs.
-// Otherwise it receives the terminal error of the relay (the TAP device or
-// the listener failed) after the tunnel closed its connections, listener
-// and TAP device; the caller must then end the helper so that the init
-// process restarts it and the host reconnects. A setup failure, including a
-// failed read of the command line or a failed write of the resolver
-// configuration, is returned as an error and leaves no tunnel running.
-func startTunnel(logger *slog.Logger) (<-chan error, error) {
-	return startTunnelFromCmdline(systemTunnelDeps(), logger)
+func readTunnelSpec(readFile func(string) ([]byte, error)) (tunnelSpec, error) {
+	cmdline, err := readFile(cmdlinePath)
+	if err != nil {
+		return tunnelSpec{}, fmt.Errorf("tunnel: read %s: %w", cmdlinePath, err)
+	}
+	spec, _, err := parseTunnelSpec(string(cmdline))
+	return spec, err
 }
 
-// startTunnelFromCmdline is startTunnel with the given operations. A failed
-// read is an error, because the command line can ask for a tunnel. A command
-// line without tunnelParam returns neither a channel nor an error.
-func startTunnelFromCmdline(deps tunnelDeps, logger *slog.Logger) (<-chan error, error) {
-	cmdline, err := deps.readFile(cmdlinePath)
-	if err != nil {
-		return nil, fmt.Errorf("tunnel: read %s: %w", cmdlinePath, err)
-	}
-	spec, ok, err := parseTunnelSpec(string(cmdline))
-	if !ok || err != nil {
-		return nil, err
-	}
-	return startTunnelWith(spec, deps, logger)
+type initTunnel struct {
+	listener, tap *os.File
+	port          uint32
 }
 
-// startTunnelWith sets the tunnel of spec up with the given operations. Every
-// setup failure closes the TAP device and returns an error that names the
-// failed step. The listener opens before the resolver configuration is written,
-// so that a listener failure leaves the previous resolver configuration
-// untouched; the resolver write is the last step that can fail.
-func startTunnelWith(spec tunnelSpec, deps tunnelDeps, logger *slog.Logger) (<-chan error, error) {
-	tapFile, err := deps.openTap(tunnelInterface)
-	if err != nil {
-		return nil, fmt.Errorf("tunnel: create %s: %w", tunnelInterface, err)
+func (t initTunnel) close() {
+	if t.listener != nil {
+		t.listener.Close()
+		t.tap.Close()
 	}
-	if err := deps.configureInterface(tunnelInterface, spec.guest, spec.gateway); err != nil {
-		tapFile.Close()
-		return nil, fmt.Errorf("tunnel: configure %s: %w", tunnelInterface, err)
-	}
-	l, err := deps.listen(fmt.Sprintf("vsock://:%d", spec.port))
+}
+
+// openInitTunnel binds the port before setup but only starts listening after
+// the TAP, route and resolver are ready. Hyper-V can complete a dial while a
+// connection is still queued, so listening already advertises readiness to
+// the host. Init keeps the configured TAP alongside the listener so neither
+// needs to be reconfigured while the host is reconnecting after a restart.
+func openInitTunnel(spec tunnelSpec, deps tunnelDeps) (initTunnel, error) {
+	var tap *os.File
+	listener, err := deps.listen(spec.port, func() error {
+		var err error
+		tap, err = deps.openTap(tunnelInterface)
+		if err != nil {
+			return fmt.Errorf("tunnel: create %s: %w", tunnelInterface, err)
+		}
+		if err := deps.configureInterface(tunnelInterface, spec.guest, spec.gateway); err != nil {
+			return fmt.Errorf("tunnel: configure %s: %w", tunnelInterface, err)
+		}
+		if err := deps.writeResolver(resolverPath, []byte("nameserver "+spec.gateway.String()+"\n")); err != nil {
+			return fmt.Errorf("tunnel: write resolver %s: %w", resolverPath, err)
+		}
+		return nil
+	})
 	if err != nil {
-		tapFile.Close()
-		return nil, fmt.Errorf("tunnel: listen: %w", err)
+		if tap != nil {
+			tap.Close()
+		}
+		return initTunnel{}, err
+	}
+	return initTunnel{listener: listener, tap: tap, port: spec.port}, nil
+}
+
+// startTunnel starts the relay over the resources inherited from init. A zero
+// port means init handed off no tunnel. The fatal channel reports an error
+// after the relay closes its own descriptors and connections.
+func startTunnel(port uint32, logger *slog.Logger) (<-chan error, error) {
+	if port == 0 {
+		return nil, nil
+	}
+	tap, err := inheritTap(initTapFD)
+	if err != nil {
+		unix.Close(initTunnelFD)
+		return nil, fmt.Errorf("tunnel: inherit TAP: %w", err)
+	}
+	l, err := guestlisten.InheritVsock(initTunnelFD, port)
+	if err != nil {
+		tap.Close()
+		return nil, fmt.Errorf("tunnel: inherit listener: %w", err)
 	}
 	reportRejectedPeers(l, logger)
-	if err := deps.writeResolver(resolverPath, []byte("nameserver "+spec.gateway.String()+"\n")); err != nil {
-		l.Close()
-		tapFile.Close()
-		return nil, fmt.Errorf("tunnel: write resolver %s: %w", resolverPath, err)
-	}
-	t := newTunnel(tapFile, l, logger)
+	t := newTunnel(tap, l, logger)
 	t.start()
-	logger.Info("network tunnel started", "port", spec.port)
+	logger.Info("network tunnel started", "port", port)
 	return t.fatal, nil
+}
+
+func inheritTap(fd int) (*os.File, error) {
+	// ExtraFiles clears close-on-exec in the child. Restore it before any
+	// sandbox command can inherit the TAP descriptor.
+	if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFD, unix.FD_CLOEXEC); err != nil {
+		unix.Close(fd)
+		return nil, err
+	}
+	if err := unix.SetNonblock(fd, true); err != nil {
+		unix.Close(fd)
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), "/dev/net/tun"), nil
+}
+
+func checkTapAttached(tap *os.File) error {
+	ifr, err := unix.NewIfreq(tunnelInterface)
+	if err != nil {
+		return err
+	}
+	if err := unix.IoctlIfreq(int(tap.Fd()), unix.TUNGETIFF, ifr); err != nil {
+		return err
+	}
+	if ifr.Name() != tunnelInterface || ifr.Uint16()&unix.IFF_DETACH_QUEUE != 0 {
+		return errors.New("tunnel: TAP is no longer attached to " + tunnelInterface)
+	}
+	return nil
 }
 
 // tunnel relays frames between the TAP device and the current agent
