@@ -155,30 +155,6 @@ func (e *env) requireCanceledRestore(t *testing.T, snapshotID string, guestOS ow
 	t.Log("restored VM stopped with no cold boot")
 }
 
-// cancelAtSnapshotFile cancels at the first capture checkpoint that can see
-// the watched file. next must still be absent when a capture has more work.
-type cancelAtSnapshotFile struct {
-	context.Context
-	cancel  context.CancelFunc
-	watch   string
-	next    string
-	reached bool
-	nextErr error
-}
-
-func (c *cancelAtSnapshotFile) Err() error {
-	if c.Context.Err() == nil {
-		if _, err := os.Stat(c.watch); err == nil {
-			c.reached = true
-			if c.next != "" {
-				_, c.nextErr = os.Stat(c.next)
-			}
-			c.cancel()
-		}
-	}
-	return c.Context.Err()
-}
-
 func (e *env) requireCanceledSnapshot(sandboxID, watch, next string) {
 	e.t.Helper()
 	id, _ := uuidv7.NewString()
@@ -186,19 +162,20 @@ func (e *env) requireCanceledSnapshot(sandboxID, watch, next string) {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	base, cancel := context.WithCancel(context.Background())
+	command, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	ctx := &cancelAtSnapshotFile{Context: base, cancel: cancel, watch: filepath.Join(dir, "content", watch)}
+	checkpoint := &snapshotCheckpoint{cancel: cancel, watch: filepath.Join(dir, "content", watch)}
 	if next != "" {
-		ctx.next = filepath.Join(dir, "content", next)
+		checkpoint.next = filepath.Join(dir, "content", next)
 	}
+	ctx := context.WithValue(command, snapshotCheckpointKey{}, checkpoint)
 	snap, err := e.m.CreateSnapshot(ctx, &ownsandv1.CreateSnapshotCommand{SnapshotId: id, SandboxId: sandboxID})
 	var commandErr *sandboxes.CommandError
-	if !ctx.reached || snap != nil || !errors.As(err, &commandErr) || commandErr.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
-		e.t.Fatalf("cancel at %s: reached = %v, snapshot = %v, error = %v", watch, ctx.reached, snap, err)
+	if !checkpoint.reached || snap != nil || !errors.As(err, &commandErr) || commandErr.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
+		e.t.Fatalf("cancel at %s: reached = %v, snapshot = %v, error = %v", watch, checkpoint.reached, snap, err)
 	}
-	if next != "" && !errors.Is(ctx.nextErr, os.ErrNotExist) {
-		e.t.Fatalf("%s was not absent when capture stopped at %s: %v", next, watch, ctx.nextErr)
+	if next != "" && !errors.Is(checkpoint.nextErr, os.ErrNotExist) {
+		e.t.Fatalf("%s was not absent when capture stopped at %s: %v", next, watch, checkpoint.nextErr)
 	}
 	for _, snap := range e.m.StateReport(0, nil).GetSnapshots() {
 		if snap.GetSnapshotId() == id {
@@ -401,7 +378,9 @@ func TestVirtualizationIntegration(t *testing.T) {
 	if len(caps.BaseImages) != 1 {
 		t.Fatalf("capabilities %+v", caps.Checks)
 	}
-	m, err := sandboxes.New(context.Background(), sandboxes.Options{Store: st, Runtime: rt, Logger: logger})
+	m, err := sandboxes.New(context.Background(), sandboxes.Options{
+		Store: st, Runtime: snapshotCheckpointRuntime{Runtime: rt}, Logger: logger,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
