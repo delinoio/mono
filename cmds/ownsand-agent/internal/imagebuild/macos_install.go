@@ -25,6 +25,9 @@ func runMacOSInstall(ctx context.Context, start func(context.Context) (macOSInst
 	startedAt := time.Now()
 	installation, err := start(ctx)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		return err
 	}
 	stopVM := false

@@ -53,16 +53,27 @@ func TestMacOSInstallCanceledBeforeStart(t *testing.T) {
 		}
 	})
 	t.Run("during setup", func(t *testing.T) {
+		setupErr := errors.New("setup failed")
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		err := runMacOSInstall(ctx, func(ctx context.Context) (macOSInstallation, error) {
+		err := runMacOSInstall(ctx, func(context.Context) (macOSInstallation, error) {
 			cancel()
-			return nil, ctx.Err()
+			return nil, setupErr
 		}, slog.New(slog.DiscardHandler))
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("installation error = %v, want context.Canceled", err)
 		}
 	})
+}
+
+func TestMacOSInstallReturnsSetupError(t *testing.T) {
+	setupErr := errors.New("setup failed")
+	err := runMacOSInstall(t.Context(), func(context.Context) (macOSInstallation, error) {
+		return nil, setupErr
+	}, slog.New(slog.DiscardHandler))
+	if !errors.Is(err, setupErr) {
+		t.Fatalf("installation error = %v, want %v", err, setupErr)
+	}
 }
 
 func TestMacOSInstallCancellationWaitsForCompletion(t *testing.T) {
