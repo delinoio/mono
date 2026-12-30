@@ -171,13 +171,15 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 		switch outcome {
 		case reversalApplied:
 			out.Result = webhookApplied
-		case reversalDeferred:
-			// The grant has no chargeback to reverse yet; the chargeback
-			// that it reverses can still arrive.
+		case reversalDeferred, reversalPartial:
+			// Keep the original amount while later chargebacks can still arrive.
 			if err := s.storePendingAdjustment(ctx, tx, observations, ev.EventID, pendingAdj); err != nil {
 				return out, err
 			}
 			out.Result = webhookPending
+			if outcome == reversalPartial {
+				out.Result = webhookApplied
+			}
 		default:
 			out.Result = webhookIgnored
 			if drained {
@@ -198,7 +200,7 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 }
 
 // storePendingAdjustment stores an adjustment that cannot apply yet:
-// its purchase has no credit grant, or a reversal finds no chargeback to reverse.
+// its purchase has no credit grant, or a reversal needs more chargeback exposure.
 // The adjustment ID keeps the row unique, so a repeated delivery stores one
 // row.
 func (s *Service) storePendingAdjustment(ctx context.Context, tx pgx.Tx, observations *TxObservations, eventID string, adj pendingAdjustment) error {
@@ -237,6 +239,8 @@ type reversalOutcome int
 const (
 	// reversalApplied: credit_reversals recorded the reversal.
 	reversalApplied reversalOutcome = iota
+	// reversalPartial: only part of the reversal had matching exposure.
+	reversalPartial
 	// reversalDuplicate: credit_reversals already had the adjustment ID.
 	reversalDuplicate
 	// reversalDeferred: no chargeback of the grant is left to reverse.
@@ -281,10 +285,9 @@ func chargebackBalances(ctx context.Context, tx pgx.Tx, grantID string) (exposur
 // the cap remove more credit, with chargebacks before refunds (see
 // reapplyAdjustmentShortfalls).
 //
-// It records the adjustment ID in credit_reversals, so a repeated delivery
-// restores nothing. It restores nothing and records nothing while the grant
-// has no chargeback exposure (reversalDeferred), because the chargeback that
-// it reverses can still arrive, also when the grant lost credit to a refund.
+// A pending row keeps the original request. Only the queue can apply an
+// outstanding portion after another chargeback arrives. Direct replays of
+// the same ID cannot increase the requested amount or repeat a credit.
 // The caller holds the purchase lock and the lock of acct, owns tx and passes
 // the clock read after both locks.
 func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID string, adj pendingAdjustment, fromPending bool, now time.Time) (reversalOutcome, error) {
@@ -294,19 +297,23 @@ func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *Tx
 		WHERE credit_grant_id = $1 FOR UPDATE`, grantID).Scan(&refunded, &expireTime); err != nil {
 		return reversalDuplicate, err
 	}
-	var done bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM credit_reversals WHERE paddle_adjustment_id = $1)`,
-		adj.ID).Scan(&done); err != nil {
+	var recordedGrant string
+	var prior int64
+	err := tx.QueryRow(ctx, `SELECT credit_grant_id::text, consumed_usd_micros
+		FROM credit_reversals WHERE paddle_adjustment_id = $1`, adj.ID).Scan(&recordedGrant, &prior)
+	if err == nil {
+		if !fromPending || recordedGrant != grantID || prior >= adj.Amount {
+			return reversalDuplicate, nil
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return reversalDuplicate, err
-	}
-	if done {
-		return reversalDuplicate, nil
 	}
 	exposure, outstanding, err := chargebackBalances(ctx, tx, grantID)
 	if err != nil {
 		return reversalDuplicate, err
 	}
-	consumed := min(adj.Amount, exposure)
+	remaining := adj.Amount - prior
+	consumed := min(remaining, exposure)
 	if consumed <= 0 && adj.Amount > 0 {
 		return reversalDeferred, nil
 	}
@@ -319,9 +326,16 @@ func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *Tx
 		}
 		entryID = &id
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO credit_reversals (paddle_adjustment_id, credit_grant_id, amount_usd_micros,
+	if prior == 0 {
+		_, err = tx.Exec(ctx, `INSERT INTO credit_reversals (paddle_adjustment_id, credit_grant_id, amount_usd_micros,
 			consumed_usd_micros, ledger_entry_id, create_time) VALUES ($1, $2, $3, $4, $5, $6)`,
-		adj.ID, grantID, amount, consumed, entryID, now); err != nil {
+			adj.ID, grantID, amount, consumed, entryID, now)
+	} else {
+		_, err = tx.Exec(ctx, `UPDATE credit_reversals SET amount_usd_micros = amount_usd_micros + $2,
+			consumed_usd_micros = consumed_usd_micros + $3, ledger_entry_id = COALESCE(ledger_entry_id, $4)
+			WHERE paddle_adjustment_id = $1`, adj.ID, amount, consumed, entryID)
+	}
+	if err != nil {
 		return reversalDuplicate, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE credit_grants SET refunded_usd_micros = refunded_usd_micros - $2
@@ -347,6 +361,9 @@ func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *Tx
 	canReapplyRefunds := amount > 0 && expireTime.After(now)
 	if err := s.reapplyAdjustmentShortfalls(ctx, tx, observations, acct, grantID, adj.TransactionID, canReapplyRefunds, fromPending, now); err != nil {
 		return reversalDuplicate, err
+	}
+	if consumed < remaining {
+		return reversalPartial, nil
 	}
 	return reversalApplied, nil
 }
@@ -531,7 +548,7 @@ func (s *Service) applyPendingAdjustments(ctx context.Context, tx pgx.Tx, observ
 			if err != nil {
 				return 0, err
 			}
-			if outcome == reversalDeferred {
+			if outcome == reversalDeferred || outcome == reversalPartial {
 				continue
 			}
 			if _, err := tx.Exec(ctx, `DELETE FROM pending_credit_reversals WHERE paddle_adjustment_id = $1`, adj.ID); err != nil {
