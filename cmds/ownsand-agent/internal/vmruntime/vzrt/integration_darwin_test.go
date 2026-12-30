@@ -76,10 +76,11 @@ func (s *sink) Send(_ context.Context, f *ownsandv1.DataFrame) error {
 }
 
 type env struct {
-	t  *testing.T
-	m  *sandboxes.Manager
-	d  *ops.Dispatcher
-	st *store.Store
+	t           *testing.T
+	m           *sandboxes.Manager
+	d           *ops.Dispatcher
+	st          *store.Store
+	macOSSizing macOSFixtureSizing
 }
 
 // cancelAtGuestReadiness ends the create when waitGuest derives its timeout.
