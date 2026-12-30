@@ -55,37 +55,53 @@ func (s *Service) limitAgentRPC(ctx context.Context, key string) error {
 // or used enrollment token.
 func errEnrollmentInvalid() error { return errUnauthenticated("invalid enrollment token") }
 
+type enrollmentHost interface {
+	GetPublicKey() []byte
+	GetName() string
+	GetHostOs() ownsandv1.HostOs
+	GetArch() ownsandv1.Arch
+	GetAgentVersion() string
+}
+
+func validateEnrollment(m enrollmentHost) error {
+	if len(m.GetPublicKey()) != ed25519.PublicKeySize {
+		return errInvalidf("invalid public_key: must be a 32-byte Ed25519 public key")
+	}
+	name := m.GetName()
+	if strings.TrimSpace(name) == "" || len(name) > maxDeviceNameLength {
+		return errInvalidf("invalid name: must be 1 to %d bytes", maxDeviceNameLength)
+	}
+	// PostgreSQL text cannot store U+0000; reject it before the transaction so
+	// that the enrollment token stays usable and the caller gets
+	// invalid_argument instead of an internal error.
+	if err := validate.NoNUL("name", name); err != nil {
+		return errInvalid(err)
+	}
+	if !validAgentEnum(int32(m.GetHostOs()), ownsandv1.HostOs_name) {
+		return errInvalidf("invalid host_os: must be a host OS")
+	}
+	if !validAgentEnum(int32(m.GetArch()), ownsandv1.Arch_name) {
+		return errInvalidf("invalid arch: must be an architecture")
+	}
+	if m.GetAgentVersion() == "" {
+		return errInvalidf("invalid agent_version: is required")
+	}
+	if _, err := checkAgentVersion("agent_version", m.GetAgentVersion()); err != nil {
+		return errInvalid(err)
+	}
+	return nil
+}
+
 func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1.EnrollRequest]) (*connect.Response[ownsandv1.EnrollResponse], error) {
 	m := req.Msg
 	token := m.GetEnrollmentToken()
 	if err := h.limitAgentRPC(ctx, "enroll:"+auth.DisplayPrefix(token)); err != nil {
 		return nil, err
 	}
-	if len(m.GetPublicKey()) != ed25519.PublicKeySize {
-		return nil, errInvalidf("invalid public_key: must be a 32-byte Ed25519 public key")
+	if err := validateEnrollment(m); err != nil {
+		return nil, err
 	}
 	name := m.GetName()
-	if strings.TrimSpace(name) == "" || len(name) > maxDeviceNameLength {
-		return nil, errInvalidf("invalid name: must be 1 to %d bytes", maxDeviceNameLength)
-	}
-	// PostgreSQL text cannot store U+0000; reject it before the transaction so
-	// that the enrollment token stays usable and the caller gets
-	// invalid_argument instead of an internal error.
-	if err := validate.NoNUL("name", name); err != nil {
-		return nil, errInvalid(err)
-	}
-	if !validAgentEnum(int32(m.GetHostOs()), ownsandv1.HostOs_name) {
-		return nil, errInvalidf("invalid host_os: must be a host OS")
-	}
-	if !validAgentEnum(int32(m.GetArch()), ownsandv1.Arch_name) {
-		return nil, errInvalidf("invalid arch: must be an architecture")
-	}
-	if m.GetAgentVersion() == "" {
-		return nil, errInvalidf("invalid agent_version: is required")
-	}
-	if _, err := checkAgentVersion("agent_version", m.GetAgentVersion()); err != nil {
-		return nil, errInvalid(err)
-	}
 	expected := m.GetExpectedOrganizationId()
 	if expected != "" {
 		normalized, err := normalizeID("expected_organization_id", expected)
@@ -143,6 +159,10 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 		}
 		expires = expires.Add(time.Duration(expiresRemainder))
 		now := h.now()
+		// Browser approval binds the unused token to the requesting device.
+		if used == nil && len(usedKey) != 0 && (!auth.HashEqual(usedKey, m.GetPublicKey()) || expected == "") {
+			return errEnrollmentInvalid()
+		}
 		if expected != "" && expected != orgID {
 			return errEnrollmentInvalid()
 		}

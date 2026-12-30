@@ -64,7 +64,11 @@ func (s *Service) scanEnrollmentTokenAt(row pgx.Row, cutoff time.Time) (*ownsand
 }
 
 func (h DeviceHandler) CreateEnrollmentToken(ctx context.Context, req *connect.Request[ownsandv1.CreateEnrollmentTokenRequest]) (*connect.Response[ownsandv1.CreateEnrollmentTokenResponse], error) {
-	orgID, err := normalizeID("organization_id", req.Msg.GetOrganizationId())
+	return h.issueEnrollmentToken(ctx, req.Msg, nil)
+}
+
+func (h DeviceHandler) issueEnrollmentToken(ctx context.Context, msg *ownsandv1.CreateEnrollmentTokenRequest, session *enrollmentSession) (*connect.Response[ownsandv1.CreateEnrollmentTokenResponse], error) {
+	orgID, err := normalizeID("organization_id", msg.GetOrganizationId())
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +86,7 @@ func (h DeviceHandler) CreateEnrollmentToken(ctx context.Context, req *connect.R
 		if err := h.checkBilling(ctx, tx, orgID, restrictWhenBlocked); err != nil {
 			return err
 		}
-		if err := validate.EnrollmentTokenTTL(req.Msg.GetTtl()); err != nil {
+		if err := validate.EnrollmentTokenTTL(msg.GetTtl()); err != nil {
 			return errInvalid(err)
 		}
 		// A deletion in flight yields not_found, not a foreign key violation.
@@ -92,9 +96,16 @@ func (h DeviceHandler) CreateEnrollmentToken(ctx context.Context, req *connect.R
 		if err := h.checkIssuer(ctx, tx, orgID, p.ID, authz.ActionManageDevices); err != nil {
 			return err
 		}
-		secret, err := auth.NewSecret(auth.SecretEnrollmentToken)
-		if err != nil {
-			return err
+		var secret auth.Secret
+		var publicKey []byte
+		if session == nil {
+			secret, err = auth.NewSecret(auth.SecretEnrollmentToken)
+			if err != nil {
+				return err
+			}
+		} else {
+			secret = session.secret
+			publicKey = session.host.GetPublicKey()
 		}
 		// The lock is held until COMMIT or ROLLBACK finishes on the server,
 		// so commit recovery can wait for a COMMIT that is still settling.
@@ -102,14 +113,20 @@ func (h DeviceHandler) CreateEnrollmentToken(ctx context.Context, req *connect.R
 			return err
 		}
 		now := h.now()
-		expires := now.Add(req.Msg.GetTtl().AsDuration())
+		expires := now.Add(msg.GetTtl().AsDuration())
+		if session != nil {
+			expires = session.expires
+			if !now.Before(expires) {
+				return errNotFound("enrollment session")
+			}
+		}
 		// PostgreSQL timestamps store whole microseconds. Store each timestamp's remaining nanoseconds separately.
 		token, err := h.scanEnrollmentToken(tx.QueryRow(ctx, `INSERT INTO enrollment_tokens (enrollment_token_id, organization_id, secret_sha256, token_prefix, created_by_kind, created_by_id,
-			create_time, create_time_ns_remainder, expire_time, expire_time_ns_remainder,membership_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,NULLIF($11,'')::uuid) RETURNING `+enrollmentTokenColumns,
+			create_time, create_time_ns_remainder, expire_time, expire_time_ns_remainder,membership_id,device_public_key)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,NULLIF($11,'')::uuid,$12) RETURNING `+enrollmentTokenColumns,
 			id, orgID, secret.Hash, secret.DisplayPrefix, int16(p.Kind), p.ID,
 			now.Truncate(time.Microsecond), int16(now.Nanosecond()%int(time.Microsecond)),
-			expires.Truncate(time.Microsecond), int16(expires.Nanosecond()%int(time.Microsecond)), sharedGrant(ctx).MembershipID))
+			expires.Truncate(time.Microsecond), int16(expires.Nanosecond()%int(time.Microsecond)), sharedGrant(ctx).MembershipID, publicKey))
 		if err != nil {
 			return err
 		}

@@ -16,6 +16,10 @@ option go_package = "github.com/delinoio/mono/protos/delino/ownsand/v1;ownsandv1
 // credential); Enroll authenticates with the enrollment token, and
 // Authenticate and ConfirmRemoval with a nonce that the device key signed.
 service AgentService {
+  // Start an interactive enrollment. Only the agent receives the secret and code.
+  rpc StartEnrollment(StartEnrollmentRequest) returns (StartEnrollmentResponse);
+  // Wait for browser approval before submitting the token to Enroll.
+  rpc PollEnrollment(PollEnrollmentRequest) returns (PollEnrollmentResponse);
   // Exchange an enrollment token and the device public key for a device_id.
   rpc Enroll(EnrollRequest) returns (EnrollResponse);
   // Return a one-time nonce for the device. Stateless on the server.
@@ -553,4 +557,30 @@ message RelayGrantAck {
 
 message RelayGrantRelease {
   string grant_id = 1;
+}
+
+message StartEnrollmentRequest {
+  bytes public_key = 1;
+  string name = 2;
+  HostOs host_os = 3;
+  Arch arch = 4;
+  string agent_version = 5;
+  string expected_organization_id = 6;
+}
+
+message StartEnrollmentResponse {
+  string link_code = 1;
+  string verification_code = 2;
+  // Secret. Never display or log. Inactive until approval.
+  string enrollment_token = 3;
+}
+
+message PollEnrollmentRequest {
+  string link_code = 1;
+  string enrollment_token = 2;
+}
+
+message PollEnrollmentResponse {
+  // Empty while the session awaits approval.
+  string organization_id = 1;
 }

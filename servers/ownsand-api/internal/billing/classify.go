@@ -69,6 +69,8 @@ var rpcClasses = map[string]RPCClass{
 	c.MemberServiceRemoveMemberProcedure:     RPCClassA,
 
 	// DeviceService.
+	c.DeviceServiceApproveEnrollmentProcedure:        RPCClassA,
+	c.DeviceServiceGetEnrollmentSessionProcedure:     RPCClassB,
 	c.DeviceServiceCreateEnrollmentTokenProcedure:    RPCClassA,
 	c.DeviceServiceListEnrollmentTokensProcedure:     RPCClassB,
 	c.DeviceServiceRevokeEnrollmentTokenProcedure:    RPCClassA,
@@ -117,6 +119,8 @@ var rpcClasses = map[string]RPCClass{
 
 	// AgentService: only Enroll, authenticated by its enrollment token and
 	// billed to the token's organization. The agent channel is not billed.
+	c.AgentServiceStartEnrollmentProcedure: RPCClassNotBilled,
+	c.AgentServicePollEnrollmentProcedure:  RPCClassNotBilled,
 	c.AgentServiceEnrollProcedure:          RPCClassA,
 	c.AgentServiceCreateChallengeProcedure: RPCClassNotBilled,
 	c.AgentServiceAuthenticateProcedure:    RPCClassNotBilled,

@@ -82,6 +82,7 @@ func DefaultLimits(now func() time.Time) Limits {
 
 // Service holds the dependencies of every handler.
 type Service struct {
+	enrollments     enrollmentSessions
 	Fixture         *ProjectionFixture
 	Directory       Directory
 	SandRunClientID string
