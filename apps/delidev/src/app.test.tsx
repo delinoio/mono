@@ -348,6 +348,8 @@ test("lists the devices and resumes a paused OwnSand sandbox", async () => {
         {
           name: "Builder",
           deviceId: "d",
+          allocation: { vcpuTotalCount: "2147483648" },
+          effectiveVcpuLimitCount: "4294967296",
           hostOs: "HOST_OS_MACOS",
           state: "DEVICE_STATE_ONLINE",
         },
@@ -372,7 +374,7 @@ test("lists the devices and resumes a paused OwnSand sandbox", async () => {
   );
   fireEvent.click(screen.getByRole("tab", { name: /Devices/ }));
   expect(await screen.findByText("Builder")).toBeTruthy();
-  expect(screen.getByText(/macOS/)).toBeTruthy();
+  expect(screen.getByText(/macOS.*2147483648\/4294967296 vCPU/)).toBeTruthy();
 });
 
 test("displays and copies the supported delino ownsand sandbox exec command", async () => {
@@ -811,30 +813,48 @@ test("labels the action of a Compute audit event", async () => {
   expect(await screen.findByText("Member joined")).toBeTruthy();
 });
 
-test("passes expectedOwnsandLinkId when removing a standalone OwnSand link", async () => {
+test("offers only active workload filters and opens GitHub installation", async () => {
+  const url = "https://github.com/apps/delino-sandrun/installations/new";
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),
     ListRequests: () => ({ requests: [] }),
-    GetOwnSandLink: () => ({
-      link: {
-        ownsandLinkId: "link-42",
-        organizationId: "org",
-        ownsandOrganizationId: "ownsand-org-1",
-        state: "OWN_SAND_LINK_STATE_ACTIVE",
-        credentialSet: true,
-      },
+    CreateGitHubInstallUrl: () => ({ url }),
+  });
+  renderApp(backend, "#/compute");
+  expect(
+    await screen.findByRole("button", { name: "GitHub job" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Dev session" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Agent session" })).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "Integrations" }));
+  expect(await screen.findByText("OwnSand Link")).toBeTruthy();
+  expect(screen.queryByLabelText("OwnSand API key")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Install GitHub/ }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_open_external")).toEqual([{ url }]),
+  );
+});
+
+test("removes the selected GitHub installation from Compute", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+    ListGitHubInstallations: () => ({
+      installations: [
+        { installationId: "install-42", githubAccountLogin: "team" },
+      ],
     }),
-    RemoveOwnSandLink: () => ({}),
+    UnlinkGitHubInstallation: () => ({}),
   });
   renderApp(backend, "#/compute/integrations");
   fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
   await waitFor(() =>
     expect(backend.argsOf("sand_rpc")).toContainEqual({
       session: "one",
-      path: "/delino.sandrun.v1.OwnSandLinkService/RemoveOwnSandLink",
+      path: "/delino.sandrun.v1.GitHubService/UnlinkGitHubInstallation",
       body: {
         organizationId: "org",
-        expectedOwnsandLinkId: "link-42",
+        installationId: "install-42",
       },
     }),
   );
