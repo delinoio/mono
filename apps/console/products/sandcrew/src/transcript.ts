@@ -378,6 +378,7 @@ export function buildTranscript(
           result.currentModeId !== "" &&
           changed.currentModeId !== result.currentModeId;
         const permissionChanged =
+          changed.permissionMode !== PermissionMode.UNSPECIFIED &&
           result.permissionMode !== undefined &&
           changed.permissionMode !== result.permissionMode;
         result.currentModeId = changed.currentModeId;
@@ -394,7 +395,7 @@ export function buildTranscript(
               changed.availableModes.find(
                 (m) => m.modeId === changed.currentModeId,
               )?.name ?? changed.currentModeId,
-            permissionMode: changed.permissionMode,
+            permissionMode: result.permissionMode ?? changed.permissionMode,
           });
         }
         break;
