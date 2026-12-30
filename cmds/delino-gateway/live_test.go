@@ -9,13 +9,16 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -70,7 +73,13 @@ func serveManaged() error {
 	mux.Handle(gatewayv1connect.NewManagementServiceHandler(managedServer{engine}))
 	mux.HandleFunc("/v1/", engine.Infer)
 	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
-	return http.ListenAndServe(os.Getenv("ADDR"), mux)
+	listener, err := net.Listen("tcp", os.Getenv("ADDR"))
+	if err != nil {
+		return err
+	}
+	// The message and field that `serve` logs, which liveGateway reads.
+	slog.Info("gateway started", "address", listener.Addr().String())
+	return http.Serve(listener, mux)
 }
 
 // self runs the test binary as a separate process without network access to a
@@ -80,6 +89,36 @@ func self(ctx context.Context, mode string, env []string, args ...string) *exec.
 	command.Env = append(os.Environ(), runAs+"="+mode, "HTTPS_PROXY=http://127.0.0.1:1", "NO_PROXY=127.0.0.1,localhost")
 	command.Env = append(command.Env, env...)
 	return command
+}
+
+var startedPattern = regexp.MustCompile(`gateway started\D*(127\.0\.0\.1:\d+)\D`)
+
+// serverLog keeps the output of a gateway process and reports the address
+// that the gateway logs when it listens.
+type serverLog struct {
+	mu       sync.Mutex
+	text     bytes.Buffer
+	started  chan string
+	reported bool
+}
+
+func (l *serverLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.text.Write(p)
+	if !l.reported {
+		if match := startedPattern.FindSubmatch(l.text.Bytes()); match != nil {
+			l.reported = true
+			l.started <- string(match[1])
+		}
+	}
+	return len(p), nil
+}
+
+func (l *serverLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
 }
 
 // liveGateway starts a gateway with its own schema and signs in. The variables
@@ -109,13 +148,7 @@ func liveGateway(t *testing.T, kind login.Kind) *manager {
 	if strings.Contains(database, "?") {
 		separator = "&"
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := listener.Addr().String()
-	_ = listener.Close()
-	env := []string{"DATABASE_URL=" + database + separator + "search_path=" + schema, "MASTER_KEY=" + base64.StdEncoding.EncodeToString(make([]byte, 32)), "ADDR=" + address, "DELINO_GATEWAY_PASSWORD=a test password"}
+	env := []string{"DATABASE_URL=" + database + separator + "search_path=" + schema, "MASTER_KEY=" + base64.StdEncoding.EncodeToString(make([]byte, 32)), "ADDR=127.0.0.1:0", "DELINO_GATEWAY_PASSWORD=a test password"}
 	mode, args := runAsManaged, []string(nil)
 	if kind == login.Installation {
 		out, err := self(t.Context(), runAsCommand, env, "bootstrap", "owner@example.test", "--json").Output()
@@ -132,30 +165,38 @@ func liveGateway(t *testing.T, kind login.Kind) *manager {
 	} else {
 		t.Setenv("DELINO_GATEWAY_CLOUD_TOKEN", managedToken)
 	}
-	url := "http://" + address
-	t.Setenv("DELINO_GATEWAY_URL", url)
 	server := self(t.Context(), mode, env, args...)
-	var log bytes.Buffer
-	server.Stderr, server.Stdout = &log, &log
+	log := &serverLog{started: make(chan string, 1)}
+	server.Stderr, server.Stdout = log, log
 	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		_ = server.Wait()
+	}()
 	t.Cleanup(func() {
 		_ = server.Process.Kill()
-		_ = server.Wait()
-		if strings.Contains(log.String(), vendorKey) {
+		<-exited
+		if text := log.String(); strings.Contains(text, vendorKey) {
 			t.Error("the gateway logged the provider key")
+		} else if t.Failed() {
+			t.Log("gateway log:\n" + text)
 		}
 	})
-	for end := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		if res, err := http.Get(url + "/livez"); err == nil {
-			_ = res.Body.Close()
-			break
-		}
-		if time.Now().After(end) {
-			t.Fatal("the gateway did not start: " + log.String())
-		}
+	// The gateway chooses its port and reports it. A port that the test chose
+	// and released could belong to another test before the gateway bound it.
+	var url string
+	select {
+	case address := <-log.started:
+		url = "http://" + address
+	case <-exited:
+		t.Fatal("the gateway exited before it started")
+	case <-time.After(20 * time.Second):
+		t.Fatal("the gateway did not start")
 	}
+	t.Setenv("DELINO_GATEWAY_URL", url)
 	return options{flags: login.Request{Kind: kind, URL: url}}.manager(false)
 }
 
