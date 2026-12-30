@@ -360,7 +360,8 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
           : method === "identity.list"
             ? directory
             : (await execute(current, method, {}, signal)).data;
-        if (!signal.aborted)
+        if (!signal.aborted) {
+          setStale(false);
           setSnapshot({
             directory,
             session: current,
@@ -368,6 +369,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
             usageReport,
             updated: new Date(),
           });
+        }
       } catch (error) {
         if (signal.aborted) return;
         if (error instanceof ManagementError) {

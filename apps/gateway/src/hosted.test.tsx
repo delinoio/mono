@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -90,6 +91,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  rs.useRealTimers();
   setHost(undefined);
   window.history.replaceState(null, "", window.location.pathname);
   rs.restoreAllMocks();
@@ -167,6 +169,170 @@ test.each([
     expect(screen.getByText(model)).toBeTruthy();
     expect(onDirectoryFailure).not.toHaveBeenCalled();
     expect(onReset).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  {
+    action: "team.create",
+    button: "+ Create team",
+    parentLabel: "Organization ID",
+    oldParent: "org-1",
+    newParent: "org-2",
+    newParentName: "New manageable org",
+    changed: {
+      ...directory,
+      Organizations: [
+        { ID: "org-1", Name: "Default" },
+        { ID: "org-2", Name: "New manageable org" },
+      ],
+      Permissions: {
+        ...directory.Permissions,
+        "org-1": ["view"],
+        "org-2": ["manage"],
+      },
+    },
+    input: { Name: "Moved team", Organization: "org-2" },
+  },
+  {
+    action: "workspace.create",
+    button: "+ Create workspace",
+    parentLabel: "Team ID",
+    oldParent: "team-1",
+    newParent: "team-2",
+    newParentName: "New manageable team",
+    changed: {
+      ...directory,
+      Teams: [
+        { ID: "team-1", Name: "Default" },
+        { ID: "team-2", Name: "New manageable team" },
+      ],
+      Permissions: {
+        ...directory.Permissions,
+        "team-1": ["view"],
+        "team-2": ["manage"],
+      },
+    },
+    input: { Name: "Moved workspace", Team: "team-2" },
+  },
+])(
+  "$action refreshes available parents and clears a parent that lost manage",
+  async ({
+    action,
+    button,
+    parentLabel,
+    oldParent,
+    newParent,
+    newParentName,
+    changed,
+    input,
+  }) => {
+    open("#!/access/scopes");
+    fireEvent.click(await screen.findByRole("button", { name: button }));
+    const form = within(screen.getByRole("dialog"));
+    expect(form.getByLabelText<HTMLSelectElement>(parentLabel).value).toBe(
+      oldParent,
+    );
+    fireEvent.change(form.getByLabelText("Name"), {
+      target: { value: String(input.Name) },
+    });
+    pendingIdentity = Promise.resolve(
+      Response.json({ resultJson: JSON.stringify(changed) }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText(newParentName);
+
+    const parent = form.getByLabelText<HTMLSelectElement>(parentLabel);
+    expect([...parent.options].map((option) => option.value)).toEqual([
+      "",
+      newParent,
+    ]);
+    expect(parent.value).toBe("");
+    expect(form.getByLabelText("Name")).toHaveProperty("value", input.Name);
+    fireEvent.change(parent, { target: { value: newParent } });
+    fireEvent.click(
+      form.getByRole("button", { name: /Create (team|workspace)/ }),
+    );
+    await waitFor(() =>
+      expect(calls.find((call) => call.action === action)?.input).toEqual(
+        input,
+      ),
+    );
+  },
+);
+
+test.each([
+  {
+    action: "team.create",
+    rowButton: "+ Team",
+    parentLabel: "Organization ID",
+    parent: "org-1",
+    newParentName: "New manageable org",
+    changed: {
+      ...directory,
+      Organizations: [
+        { ID: "org-1", Name: "Default" },
+        { ID: "org-2", Name: "New manageable org" },
+      ],
+      Permissions: {
+        ...directory.Permissions,
+        "org-1": ["view"],
+        "org-2": ["manage"],
+      },
+    },
+  },
+  {
+    action: "workspace.create",
+    rowButton: "+ Workspace",
+    parentLabel: "Team ID",
+    parent: "team-1",
+    newParentName: "New manageable team",
+    changed: {
+      ...directory,
+      Teams: [
+        { ID: "team-1", Name: "Default" },
+        { ID: "team-2", Name: "New manageable team" },
+      ],
+      Permissions: {
+        ...directory.Permissions,
+        "team-1": ["view"],
+        "team-2": ["manage"],
+      },
+    },
+  },
+])(
+  "$action keeps its row parent fixed after manage moves",
+  async ({
+    action,
+    rowButton,
+    parentLabel,
+    parent,
+    newParentName,
+    changed,
+  }) => {
+    open("#!/access/scopes");
+    fireEvent.click(await screen.findByRole("button", { name: rowButton }));
+    const form = within(screen.getByRole("dialog"));
+    fireEvent.change(form.getByLabelText("Name"), {
+      target: { value: "Fixed row parent" },
+    });
+    pendingIdentity = Promise.resolve(
+      Response.json({ resultJson: JSON.stringify(changed) }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText(newParentName);
+
+    const fixedParent = form.getByLabelText<HTMLInputElement>(parentLabel);
+    expect(fixedParent.value).toBe(parent);
+    expect(fixedParent.readOnly).toBe(true);
+    expect(form.getByLabelText("Name")).toHaveProperty(
+      "value",
+      "Fixed row parent",
+    );
+    fireEvent.click(
+      form.getByRole("button", { name: /Create (team|workspace)/ }),
+    );
+    expect(calls.some((call) => call.action === action)).toBe(false);
   },
 );
 
@@ -503,6 +669,68 @@ test.each([
       create.getByRole("button", { name: /Create (team|workspace)/ }),
     );
     expect(calls.some((call) => call.action === action)).toBe(false);
+  },
+);
+
+test.each([
+  {
+    action: "team.create",
+    button: "+ Create team",
+    parent: "org-1",
+    name: "Refreshed org",
+    changed: {
+      ...directory,
+      Organizations: [{ ID: "org-1", Name: "Refreshed org" }],
+    },
+    input: { Name: "Created after refresh", Organization: "org-1" },
+  },
+  {
+    action: "workspace.create",
+    button: "+ Create workspace",
+    parent: "team-1",
+    name: "Refreshed team",
+    changed: {
+      ...directory,
+      Teams: [{ ID: "team-1", Name: "Refreshed team" }],
+    },
+    input: { Name: "Created after refresh", Team: "team-1" },
+  },
+])(
+  "$action succeeds when its successful refresh arrives after the previous directory expires",
+  async ({ action, button, name, changed, input }) => {
+    const now = Date.parse("2026-12-30T00:00:00Z");
+    rs.useFakeTimers({ now, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    open("#!/access/scopes");
+    await act(async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    const form = within(screen.getByRole("dialog"));
+    fireEvent.change(form.getByLabelText("Name"), {
+      target: { value: "Created after refresh" },
+    });
+    act(() => rs.advanceTimersByTime(59_000));
+
+    let release!: (response: Response) => void;
+    pendingIdentity = new Promise((resolve) => {
+      release = resolve;
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    act(() => rs.advanceTimersByTime(1000));
+    release(Response.json({ resultJson: JSON.stringify(changed) }));
+    await act(async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    });
+    expect(screen.getByText(name)).toBeTruthy();
+
+    fireEvent.click(
+      form.getByRole("button", { name: /Create (team|workspace)/ }),
+    );
+    await act(async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    });
+    expect(calls.find((call) => call.action === action)?.input).toEqual(input);
+    expect(screen.getByText(name)).toBeTruthy();
   },
 );
 
