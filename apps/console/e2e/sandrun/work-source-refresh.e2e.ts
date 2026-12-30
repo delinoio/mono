@@ -2,7 +2,7 @@
 import { useModuleFixture } from "../mock/module.ts";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { MOCK_IDS } from "../../../../packages/console-sandrun/src/mock/mock-api.ts";
+import { MOCK_IDS } from "../../products/sandrun/src/mock/mock-api.ts";
 
 useModuleFixture("sandrun");
 

@@ -2,13 +2,13 @@
 
 ## Scope
 
-This contract owns the SandRun web console, component `sandrun-console`, of [`sandrun`](project-sandrun.md) at `packages/console-sandrun/` (workspace package `@console/sandrun`). The console is served at `https://console.delino.io/orgs/{slug}/sandrun`. It manages GitHub installations and runner profiles, and shows the queue, the runners and the device pool.
+This contract owns the SandRun web console, component `sandrun-console`, of [`sandrun`](project-sandrun.md) at `apps/console/products/sandrun/` (workspace package `@apps/console`). The console is served at `https://console.delino.io/orgs/{slug}/sandrun`. It manages GitHub installations and runner profiles, and shows the queue, the runners and the device pool.
 
 The shared organization supplies the OwnSand device pool. Show capacity directly on Overview and link to the devices page of the same organization. Keep GitHub setup and runner profiles in SandRun. Skip the manual link step, credential entry, replacement and removal controls and key rejection notices. Only the isolated test fixture exercises the manual link behavior described below.
 
 ## Runtime and Language
 
-`@console/sandrun/embed` is the production entry point for `/orgs/{slug}/sandrun`. The [Console contract](apps-console-foundation.md) owns navigation, shared organization management, sign-in, language and deployment. The standalone routes, app configuration and mock credentials described below apply only to test fixtures. Do not use them to publish a second app.
+`apps/console/products/sandrun/src/embed.tsx` is the production entry point for `/orgs/{slug}/sandrun`. The [Console contract](apps-console-foundation.md) owns navigation, shared organization management, sign-in, language and deployment. The standalone routes, app configuration and mock credentials described below apply only to test fixtures. Do not use them to publish a second app.
 
 - Client-side navigation, including browser Back and Forward, moves focus to the destination page heading after the route changes. This keeps keyboard and screen reader users oriented when the previous control is removed or the URL is restored from browser history.
 
@@ -219,9 +219,9 @@ Before automatic sign-in, run the [in-app browser script](packages-delino-ui-fou
 
 ## Localization
 
-- The console follows the [localization contract](repository-localization-contract.md#react-apps) with the [`delino-i18n`](packages-delino-i18n-foundation.md) runtime. The source catalog is `packages/console-sandrun/i18n/messages/en.json`, the registry is `packages/console-sandrun/i18n/locales.json`, and `src/i18n.ts` creates the provider. `src/test-entry.tsx` starts `bootstrap` in `src/bootstrap.tsx`, which captures the entry address of the `invitation` and `github-setup` routes first, then loads the selected catalog before the first render and wraps the whole console, so the sign-in, callback and setup pages are translated too. If the catalog request fails, the console starts in the source language and still has the captured entry values.
+- The console follows the [localization contract](repository-localization-contract.md#react-apps) with the [`delino-i18n`](packages-delino-i18n-foundation.md) runtime. The source catalog is `apps/console/products/sandrun/i18n/messages/en.json`, the registry is `apps/console/products/sandrun/i18n/locales.json`, and `src/i18n.ts` creates the provider. `src/test-entry.tsx` starts `bootstrap` in `src/bootstrap.tsx`, which captures the entry address of the `invitation` and `github-setup` routes first, then loads the selected catalog before the first render and wraps the whole console, so the sign-in, callback and setup pages are translated too. If the catalog request fails, the console starts in the source language and still has the captured entry values.
 - The language menu is in the top bar: at the start of the account links on signed-in pages, and alone in the top bar of the signed-out sign-in page and of a failed sign-in callback.
-- In `@console/sandrun/embed`, a translation that fails to load keeps the workspace, the unsent input and the current language. A notice above the workspace says that the language could not be loaded and offers **Try again**. The failure never ends the session.
+- In `apps/console/products/sandrun/src/embed.tsx`, a translation that fails to load keeps the workspace, the unsent input and the current language. A notice above the workspace says that the language could not be loaded and offers **Try again**. The failure never ends the session.
 - After a successful member role change or invitation revocation, the console shows one success notice in the language active when the action completes.
 - Product and guest OS names, identifiers, commands, `runs-on` labels and server error text stay unchanged. Dates, durations and lists use `Intl` with the selected language.
 - An enum value that the console does not know, such as a request, runner or dev session state, an end reason, a workload kind, a priority or an audit action that a newer server sends, shows the localized unknown label (`enum.unknown`) wherever a list, table, card or badge shows the enum label of an API value, including the closed role select of a member. The runner profile summary shows its localized unknown priority text for an unknown priority. A known value and an unspecified value keep their labels, and an end reason stays hidden until the state is a known ended state. Permission checks and actions keep the raw enum value.
@@ -261,8 +261,8 @@ The console sends no logs to a service in this version. Browser console messages
 On pull requests, `flaky-test` repeats added or modified browser test files 20 times under the [e2e contract](repository-e2e-contract.md#ci).
 
 - Preview the Console build with `pnpm --filter @apps/console preview`.
-- Run `pnpm --filter @console/sandrun test` and `pnpm --filter @console/sandrun typecheck` for the module. Build and preview `@apps/console`.
-- Run `pnpm test:e2e --filter=@console/sandrun` against the real API and Postgres. Use `pnpm test:e2e:mock --filter=@apps/console` for the in-browser mock API.
+- Run `pnpm --filter @apps/console test` and `pnpm --filter @apps/console typecheck` for the module. Build and preview `@apps/console`.
+- Run `pnpm test:e2e:api sandrun` against the real API and Postgres. Use `pnpm test:e2e:mock --filter=@apps/console` for the in-browser mock API.
 - Unit tests cover the configuration rules, the router, the role matrix and the dev session delete rule, the runner profile form rules (`workspace_path` for `DEV_SESSION`, guest OS path syntax, the Windows guest restriction, the final path component limit, the update mask, the default priority only on create), the queue view across a gap and a manual retry, the queue order, the setup steps, the GitHub callback parsing and address removal, the invitation link handling and the Logto auth bridge, and render the console against the mock API: role-based navigation and actions, the `INVALID` banner, credential forms with password fields that show only "Set at", the OpenAI Codex webhook URL, the `runs-on` label, the GitHub callback, a reconnect of the live overview, the setup guidance, confirmations of destructive actions, and a one-time API key secret that never reaches browser storage and closes with `Esc`.
 - Unit tests cover sign-in session classification and the Logto callback with no pending redirect, a pending redirect, a failed callback and unreadable sessions under either storage key for signed-in and signed-out clients.
 - Unit tests cover a rejected shared sign-out after the local session cleared (notice, retry that fails again, retry that redirects) and a successful sign-out redirect without a notice.

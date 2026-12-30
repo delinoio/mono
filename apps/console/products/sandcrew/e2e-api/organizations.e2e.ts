@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { newUser, signIn } from "../../../scripts/dev/e2e-api/session.ts";
+import { newUser, signIn } from "../../../../../scripts/dev/e2e-api/session.ts";
 
 import de from "../i18n/messages/de.json";
 import en from "../i18n/messages/en.json";

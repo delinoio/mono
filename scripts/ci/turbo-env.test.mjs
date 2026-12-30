@@ -712,10 +712,7 @@ const externalReads = {
   ],
   "@apps/delino-docs#typecheck": rspressE2eModules,
   "@apps/delino-site#typecheck": rspressE2eModules,
-  "@console/gateway-cloud#test": [
-    "apps/console/index.html",
-    "oss-servers/gateway/managed.go",
-  ],
+  "@apps/console#test": ["oss-servers/gateway/managed.go"],
   "@apps/lino#build": [
     "apps/delidev/third-party-licenses.mjs",
     ...readdirSync(join(root, licenseTexts)).map(
@@ -773,16 +770,23 @@ function realApiSuiteImports(directory) {
 
 test("TypeScript tasks declare the files that real API suites import from outside their app", (t) => {
   const manifest = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
-  const apps = workspaceDirectories(root, manifest).filter((directory) =>
-    existsSync(join(root, directory, "e2e-api.config.ts")),
-  );
-  assert.ok(apps.length > 0, "no app has a real API suite");
+  const suites = workspaceDirectories(root, manifest).flatMap((directory) => {
+    const roots = [directory];
+    if (directory === "apps/console") {
+      for (const name of readdirSync(join(root, directory, "products")))
+        roots.push(`${directory}/products/${name}`);
+    }
+    return roots
+      .filter((suite) => existsSync(join(root, suite, "e2e-api.config.ts")))
+      .map((suite) => ({ directory, suite }));
+  });
+  assert.ok(suites.length > 0, "no app has a real API suite");
   const dry = dryRun(copyTurboConfiguration(t), ["typecheck", "lint"]);
-  for (const directory of apps) {
+  for (const { directory, suite } of suites) {
     const { name, scripts } = JSON.parse(
       readFileSync(join(root, directory, "package.json"), "utf8"),
     );
-    const files = realApiSuiteImports(directory);
+    const files = realApiSuiteImports(suite);
     assert.ok(files.length > 0, `${directory} imports nothing from outside`);
     for (const script of ["typecheck", "lint"]) {
       if (!scripts[script]) continue;

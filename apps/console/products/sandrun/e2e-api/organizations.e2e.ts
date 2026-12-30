@@ -5,7 +5,7 @@ import {
   expectUnregisteredProductMethod,
   newUser,
   signIn,
-} from "../../../scripts/dev/e2e-api/session.ts";
+} from "../../../../../scripts/dev/e2e-api/session.ts";
 
 import { waitForDialogExit } from "../e2e/dialog-exit.ts";
 

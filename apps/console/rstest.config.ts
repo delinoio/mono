@@ -1,13 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
-import { defineConfig } from "@rstest/core";
+import { defineConfig, defineInlineProject } from "@rstest/core";
+
+// Keep the DOM setup local to each suite. SandRun, for example, tracks timers
+// and message ports to release them after each test.
+function suite(name: string, setup?: string, testTimeout?: number) {
+  const src = name === "shell" ? "src" : `products/${name}/src`;
+  return defineInlineProject({
+    name,
+    testEnvironment: "happy-dom",
+    include: [`${src}/**/*.test.{ts,tsx}`],
+    setupFiles: setup ? [`./${src}/${setup}`] : [],
+    testTimeout,
+    tools: { swc: { jsc: { transform: { react: { runtime: "automatic" } } } } },
+  });
+}
+
 export default defineConfig({
-  testEnvironment: "happy-dom",
-  include: ["src/**/*.test.{ts,tsx}"],
-  setupFiles: ["./src/testing/setup.ts"],
-  // Workaround: raise the default per-test timeout from 5 s to 30 s, so that
-  // it stays above the wait limit in src/testing/setup.ts. Under the same
-  // load, a whole test can also pass 5 s. Scope: every test of the Console.
-  // Remove it together with that wait limit.
-  testTimeout: 30_000,
-  tools: { swc: { jsc: { transform: { react: { runtime: "automatic" } } } } },
+  // The nightly workflow runs all workspace tests together. Keep the limits
+  // above the DOM wait times and allow multiple waits in the larger suites
+  // until CI no longer starves the workers.
+  projects: [
+    suite("shell", "testing/setup.ts", 30_000),
+    suite("gateway-cloud", "test-setup.ts", 30_000),
+    suite("ownsand", "testing/setup.ts", 60_000),
+    suite("sandcrew", "testing/setup.ts", 60_000),
+    suite("sandflow"),
+    suite("sandrun", "test-setup.ts", 60_000),
+  ],
 });

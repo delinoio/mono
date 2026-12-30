@@ -2,7 +2,7 @@
 
 ## Scope
 
-`apps/console/` is the browser application of [Delino Console](project-console.md). Product contracts continue to own their pages and operations. The directory layer shows access and activation at each product root. The five product modules ship only in `@apps/console`. They have no standalone development server or Pages deployment. Keep the self-hosted Gateway, Accounts, CLI and SDK entry points independent.
+`apps/console/` is the browser application of [Delino Console](project-console.md). Product contracts continue to own their pages and operations. The directory layer shows access and activation at each product root. The shell and all five product modules share one workspace package, `@apps/console`. Each directory under `apps/console/products/` owns its lazy entry point, translations and tests. They have no standalone development server or Pages deployment. Keep the self-hosted Gateway, Accounts, CLI and SDK entry points independent.
 
 ## Runtime and Language
 
@@ -74,7 +74,7 @@ Record the product and operation for failures. Never log tokens, invitation link
 
 ## Build and Test
 
-Validate the application with workspace type checks, builds, unit tests and browser tests. Cover direct links, a product download that fails, identity and organization changes during a pending request, revoked roles, first use, retries and cross-product navigation. Test delegated work separately from direct API access.
+Run `pnpm exec turbo run build typecheck test --filter=@apps/console` for the shell and all five products. Check the push worker separately from browser code to keep worker event types out of the window APIs. Run browser tests as described in the [e2e contract](repository-e2e-contract.md#commands). Cover direct links, a product download that fails, identity and organization changes during a pending request, revoked roles, first use, retries and cross-product navigation. Test delegated work separately from direct API access.
 
 ## Dependencies and Integrations
 
@@ -88,11 +88,11 @@ Register `https://console.delino.io/github/setup` as the GitHub App setup URL. S
 
 At cutover, deploy the APIs with shared directory mode, allow the Console origin and validate the new routes before retiring the five former Pages sites and Logto registrations. Removing the deploy manifests does not delete existing hosted resources. Redirect old public entry points to Console without forwarding secrets. Keep product API, relay, webhook and self-hosted Gateway origins unchanged.
 
-The SandFlow route loads `@console/sandflow/embed` with a separate query cache. It requests `sandflow:use` for `https://sandflow.api.delino.io`, sends the verified directory ID in `Delino-Organization-Id` and never sends the Accounts token to SandFlow. `PUBLIC_SANDFLOW_API_ORIGIN` can override the trusted API origin, not the audience. Use this route with the [shared-directory configuration](servers-sandflow-api-foundation.md#shared-directory). A denied check or an unavailable directory removes the workflow view. A lost start response preserves the pending request ID so a retry cannot duplicate the run.
+The SandFlow route loads `apps/console/products/sandflow/src/embed.tsx` with a separate query cache. It requests `sandflow:use` for `https://sandflow.api.delino.io`, sends the verified directory ID in `Delino-Organization-Id` and never sends the Accounts token to SandFlow. `PUBLIC_SANDFLOW_API_ORIGIN` can override the trusted API origin, not the audience. Use this route with the [shared-directory configuration](servers-sandflow-api-foundation.md#shared-directory). A denied check or an unavailable directory removes the workflow view. A lost start response preserves the pending request ID so a retry cannot duplicate the run.
 
 Gateway Cloud loads the hosted workspace and Hybrid installation pages at `/orgs/{slug}/gateway`. Request `gateway:manage` for `https://gateway.api.delino.io`. `PUBLIC_GATEWAY_API_ORIGIN` can change the trusted API origin, not the audience. Use [shared directory mode](servers-gateway-api-contract.md#shared-directory) on the receiving API. Keep the Hybrid policy editor open when the policy publication service is unavailable. Hide the product when the organization access check is denied or unavailable. The Access page lets a Gateway administrator create the first team and workspace.
 
-SandCrew loads `@console/sandcrew/embed` at `/orgs/{slug}/sandcrew`, using `sandcrew:use` for `https://sandcrew.api.delino.io`. Override the trusted origin with `PUBLIC_SANDCREW_API_ORIGIN`. Enable [shared directory mode](servers-sandcrew-api-foundation.md#shared-directory). The web push worker sends an organization ID and session ID to the shell, which resolves the current slug only after sign-in and an access check.
+SandCrew loads `apps/console/products/sandcrew/src/embed.tsx` at `/orgs/{slug}/sandcrew`, using `sandcrew:use` for `https://sandcrew.api.delino.io`. Override the trusted origin with `PUBLIC_SANDCREW_API_ORIGIN`. Enable [shared directory mode](servers-sandcrew-api-foundation.md#shared-directory). The web push worker sends an organization ID and session ID to the shell, which resolves the current slug only after sign-in and an access check.
 
 ## Change Triggers
 

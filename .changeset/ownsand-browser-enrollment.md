@@ -1,7 +1,6 @@
 ---
 "ownsand-agent": patch
 "@apps/console": patch
-"@console/ownsand": patch
 "@apps/delino-docs": patch
 ---
 

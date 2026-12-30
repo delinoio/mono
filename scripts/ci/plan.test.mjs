@@ -465,7 +465,7 @@ test("files that tooling tests read select those tests", async (t) => {
     ].map((path) => [path, ["scripts/ci/native-version.test.mjs"]]),
     ...[
       "apps/accounts/e2e-api/billing.e2e.ts",
-      "packages/console-ownsand/e2e-api.config.ts",
+      "apps/console/products/ownsand/e2e-api.config.ts",
       "servers/accounts-api/internal/config/config.go",
       "servers/ownsand-api/internal/config/config.go",
     ].map((path) => [path, ["scripts/ci/turbo-env.test.mjs"]]),
@@ -1963,8 +1963,8 @@ test("app paths and shared workspace inputs select e2e suites", async (t) => {
 
 test("console, control plane and agent paths select the real API suite", () => {
   for (const path of [
-    "packages/console-ownsand/src/App.tsx",
-    "packages/console-ownsand/e2e-api/console.e2e.ts",
+    "apps/console/products/ownsand/src/App.tsx",
+    "apps/console/products/ownsand/e2e-api/console.e2e.ts",
     "packages/delino-ui/src/dialog.tsx",
     "protos/delino/ownsand/v1/common_pb.ts",
     "servers/ownsand-api/internal/api/sandboxes.go",
@@ -1976,8 +1976,8 @@ test("console, control plane and agent paths select the real API suite", () => {
     "go/uuidv7/uuidv7.go",
     "go/byoa/agent/find.go",
     "apps/accounts/e2e-api.config.ts",
-    "packages/console-sandrun/src/App.tsx",
-    "packages/console-sandcrew/e2e-api/organizations.e2e.ts",
+    "apps/console/products/sandrun/src/App.tsx",
+    "apps/console/products/sandcrew/e2e-api/organizations.e2e.ts",
     "scripts/dev/e2e-api/run.ts",
     "servers/sandrun-api/internal/api/work.go",
     "protos/delino/sandrun/v1/work.pb.go",
@@ -2002,12 +2002,7 @@ test("console, control plane and agent paths select the real API suite", () => {
 
 test("the real API suites cover all console dependencies", () => {
   const packages = readWorkspacePackages(root);
-  const directories = new Set([
-    "apps/accounts",
-    "packages/console-ownsand",
-    "packages/console-sandrun",
-    "packages/console-sandcrew",
-  ]);
+  const directories = new Set(["apps/accounts", "apps/console"]);
   for (const directory of directories) {
     const { manifest } = packages.find(({ dir }) => dir === directory);
     assert.ok(isE2eApiInput(`${directory}/package.json`), directory);
@@ -3532,7 +3527,7 @@ test("manifests, lockfiles and the policy select the license check", (t) => {
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
     "package.json",
-    "packages/console-ownsand/package.json",
+    "apps/console/package.json",
     "go.mod",
     "go.sum",
     "Cargo.lock",

@@ -13,12 +13,12 @@ import {
   sandcrewResource,
   sandflowResource,
 } from "../../src/config.ts";
-import { MOCK_IDS } from "../../../../packages/console-ownsand/src/mock/mock-api.ts";
-import { createMockTransport as ownsand } from "../../../../packages/console-ownsand/e2e/pagination-mock.ts";
-import { MOCK_IDS as sandrunIds } from "../../../../packages/console-sandrun/src/mock/mock-api.ts";
-import { createMockTransport as sandrun } from "../../../../packages/console-sandrun/e2e/profile-integration-mock.ts";
-import { browserTransport as sandcrew } from "../../../../packages/console-sandcrew/src/mock/browser.ts";
-import { MOCK_IDS as sandcrewIds } from "../../../../packages/console-sandcrew/src/mock/mock-api.ts";
+import { MOCK_IDS } from "../../products/ownsand/src/mock/mock-api.ts";
+import { createMockTransport as ownsand } from "../../products/ownsand/e2e/pagination-mock.ts";
+import { MOCK_IDS as sandrunIds } from "../../products/sandrun/src/mock/mock-api.ts";
+import { createMockTransport as sandrun } from "../../products/sandrun/e2e/profile-integration-mock.ts";
+import { browserTransport as sandcrew } from "../../products/sandcrew/src/mock/browser.ts";
+import { MOCK_IDS as sandcrewIds } from "../../products/sandcrew/src/mock/mock-api.ts";
 import { WorkflowService } from "../../../../protos/delino/sandflow/v1/sandflow_pb.ts";
 
 // The product seeds predate the shared directory. Give the fixtures the same

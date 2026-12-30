@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { PENDING_INVITATION_KEY } from "../../../../packages/console-ownsand/src/invitation.ts";
+import { PENDING_INVITATION_KEY } from "../../products/ownsand/src/invitation.ts";
 
 const INVITATION_PATH = "/invitations/accept";
 const FIRST_SECRET = "osi_fixture_ended_session";

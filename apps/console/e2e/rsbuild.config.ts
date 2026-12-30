@@ -31,43 +31,42 @@ export default defineConfig(async (env) => {
           entry: {
             index: "./e2e/mock/entry.ts",
             "action-sign-in":
-              "../../packages/console-ownsand/e2e/action-sign-in-fixture.tsx",
+              "./products/ownsand/e2e/action-sign-in-fixture.tsx",
             "ownsand-auth-storage":
-              "../../packages/console-ownsand/e2e/auth-storage-fixture.tsx",
+              "./products/ownsand/e2e/auth-storage-fixture.tsx",
             "device-removal":
-              "../../packages/console-ownsand/e2e/device-removal-fixture.tsx",
+              "./products/ownsand/e2e/device-removal-fixture.tsx",
             "invitation-sign-in":
-              "../../packages/console-ownsand/e2e/invitation-sign-in-fixture.tsx",
+              "./products/ownsand/e2e/invitation-sign-in-fixture.tsx",
             "member-row-identity":
-              "../../packages/console-ownsand/e2e/member-row-identity-fixture.tsx",
+              "./products/ownsand/e2e/member-row-identity-fixture.tsx",
             "sign-out-failure":
-              "../../packages/console-ownsand/e2e/sign-out-failure-fixture.tsx",
-            "toast-focus":
-              "../../packages/console-ownsand/e2e/toast-focus-fixture.tsx",
+              "./products/ownsand/e2e/sign-out-failure-fixture.tsx",
+            "toast-focus": "./products/ownsand/e2e/toast-focus-fixture.tsx",
             "sandrun-auth-storage":
-              "../../packages/console-sandrun/e2e/auth-storage-fixture.tsx",
+              "./products/sandrun/e2e/auth-storage-fixture.tsx",
             "github-setup-visit-fixture":
-              "../../packages/console-sandrun/e2e/github-setup-visit-fixture.tsx",
+              "./products/sandrun/e2e/github-setup-visit-fixture.tsx",
             "invitation-visit-fixture":
-              "../../packages/console-sandrun/e2e/invitation-visit-fixture.tsx",
+              "./products/sandrun/e2e/invitation-visit-fixture.tsx",
             "work-source-refresh-fixture":
-              "../../packages/console-sandrun/e2e/work-source-refresh-fixture.tsx",
+              "./products/sandrun/e2e/work-source-refresh-fixture.tsx",
             "direct-action-fixture":
-              "../../packages/console-sandrun/e2e/direct-action-fixture.tsx",
+              "./products/sandrun/e2e/direct-action-fixture.tsx",
             "ownsand-replacement-fixture":
-              "../../packages/console-sandrun/e2e/ownsand-replacement-fixture.tsx",
+              "./products/sandrun/e2e/ownsand-replacement-fixture.tsx",
             "leave-organization-fixture":
-              "../../packages/console-sandrun/e2e/leave-organization-fixture.tsx",
+              "./products/sandrun/e2e/leave-organization-fixture.tsx",
             "roster-recheck-fixture":
-              "../../packages/console-sandrun/e2e/roster-recheck-fixture.tsx",
+              "./products/sandrun/e2e/roster-recheck-fixture.tsx",
             "runner-group-fixture":
-              "../../packages/console-sandrun/e2e/runner-group-fixture.tsx",
+              "./products/sandrun/e2e/runner-group-fixture.tsx",
             "cached-list-actions-fixture":
-              "../../packages/console-sandrun/e2e/cached-list-actions-fixture.tsx",
+              "./products/sandrun/e2e/cached-list-actions-fixture.tsx",
             "toast-viewport-fixture":
-              "../../packages/console-sandrun/e2e/toast-viewport-fixture.tsx",
+              "./products/sandrun/e2e/toast-viewport-fixture.tsx",
             "sandcrew-auth-storage":
-              "../../packages/console-sandcrew/e2e/auth-storage-fixture.tsx",
+              "./products/sandcrew/e2e/auth-storage-fixture.tsx",
           },
         },
       },
@@ -85,7 +84,7 @@ export default defineConfig(async (env) => {
                 request.contextInfo.issuer ===
                   fileURLToPath(
                     new URL(
-                      "../../../packages/console-sandrun/src/embed.tsx",
+                      "../products/sandrun/src/embed.tsx",
                       import.meta.url,
                     ),
                   )
@@ -98,7 +97,7 @@ export default defineConfig(async (env) => {
                   request.contextInfo.issuer ===
                   fileURLToPath(
                     new URL(
-                      `../../../packages/console-${name}/src/test-entry.tsx`,
+                      `../products/${name}/src/test-entry.tsx`,
                       import.meta.url,
                     ),
                   ),

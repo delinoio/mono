@@ -3,7 +3,7 @@ import { GuestOs } from "@delino/sandrun-protos/v1/common_pb";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-import { waitForDialogExit } from "../../../../packages/console-sandrun/e2e/dialog-exit.ts";
+import { waitForDialogExit } from "../../products/sandrun/e2e/dialog-exit.ts";
 
 describe("runner profile source edits", () => {
   const baseImage = "OwnSand base image of the guest OS";

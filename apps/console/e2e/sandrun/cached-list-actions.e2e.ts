@@ -3,9 +3,9 @@ import { useModuleFixture } from "../mock/module.ts";
 import { Code } from "@connectrpc/connect";
 import { describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect, type TestFixtures } from "e2e";
-import { ownsandDevicesUrl } from "../../../../packages/console-sandrun/src/config.ts";
-import { MOCK_IDS } from "../../../../packages/console-sandrun/src/mock/mock-api.ts";
-import { waitForDialogExit } from "../../../../packages/console-sandrun/e2e/dialog-exit.ts";
+import { ownsandDevicesUrl } from "../../products/sandrun/src/config.ts";
+import { MOCK_IDS } from "../../products/sandrun/src/mock/mock-api.ts";
+import { waitForDialogExit } from "../../products/sandrun/e2e/dialog-exit.ts";
 
 useModuleFixture("sandrun");
 

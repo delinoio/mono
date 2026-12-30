@@ -1,5 +1,5 @@
 ---
-"@console/ownsand": patch
+"@apps/console": patch
 ---
 
 Keep the selected device state and ID suffix visible for long names.

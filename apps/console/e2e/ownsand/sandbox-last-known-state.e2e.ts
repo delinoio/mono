@@ -2,7 +2,7 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-import { lastKnownStateCases } from "../../../../packages/console-ownsand/e2e/sandbox-last-known-state-fixture.ts";
+import { lastKnownStateCases } from "../../products/ownsand/e2e/sandbox-last-known-state-fixture.ts";
 
 describe("sandbox last-known state", () => {
   for (const { name, label } of lastKnownStateCases) {

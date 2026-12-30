@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { waitForDialogExit } from "../../../../packages/console-sandrun/e2e/dialog-exit.ts";
-import { RosterChange } from "../../../../packages/console-sandrun/e2e/roster-recheck-change.ts";
+import { waitForDialogExit } from "../../products/sandrun/e2e/dialog-exit.ts";
+import { RosterChange } from "../../products/sandrun/e2e/roster-recheck-change.ts";
 
 const fixture = "/roster-recheck-fixture.html";
 const removalTarget = "mock-user-lin";

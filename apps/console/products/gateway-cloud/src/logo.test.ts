@@ -35,7 +35,7 @@ describe("Gateway Cloud service logo", () => {
     expect(svg).toContain('id="gw-wave"');
 
     const html = readFileSync(
-      new URL("../../../apps/console/index.html", import.meta.url),
+      new URL("../../../index.html", import.meta.url),
       "utf8",
     );
     expect(html).not.toContain('id="mark"');
@@ -47,7 +47,7 @@ describe("Gateway Cloud service logo", () => {
       "utf8",
     );
     const served = readFileSync(
-      new URL("../../../apps/gateway/public/icon.svg", import.meta.url),
+      new URL("../../../../gateway/public/icon.svg", import.meta.url),
       "utf8",
     );
     expect(served).toBe(source);

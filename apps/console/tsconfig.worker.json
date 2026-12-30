@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["products/sandcrew/src/push-worker.ts"],
+  "exclude": []
+}

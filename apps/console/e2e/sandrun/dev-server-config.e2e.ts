@@ -68,10 +68,7 @@ describe("development server configuration", () => {
             "0",
           ],
           {
-            cwd: new URL(
-              "../../../../packages/console-sandrun/",
-              import.meta.url,
-            ),
+            cwd: new URL("../../products/sandrun/", import.meta.url),
             env: {
               PATH: process.env.PATH,
               HOME: process.env.HOME,
@@ -117,10 +114,7 @@ describe("preview server configuration", () => {
           join(fixture, "dist"),
         ],
         {
-          cwd: new URL(
-            "../../../../packages/console-sandrun/",
-            import.meta.url,
-          ),
+          cwd: new URL("../../products/sandrun/", import.meta.url),
           env: {
             PATH: process.env.PATH,
             HOME: process.env.HOME,

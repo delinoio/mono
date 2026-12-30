@@ -2,11 +2,11 @@
 import { useModuleFixture } from "../mock/module.ts";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { MOCK_IDS } from "../../../../packages/console-ownsand/src/mock/mock-api.ts";
+import { MOCK_IDS } from "../../products/ownsand/src/mock/mock-api.ts";
 import {
   FIXTURE_ORGANIZATION_NAME,
   MIXED_CASE_ORGANIZATION_ID,
-} from "../../../../packages/console-ownsand/e2e/organization-uuid-fixture.ts";
+} from "../../products/ownsand/e2e/organization-uuid-fixture.ts";
 
 useModuleFixture("ownsand");
 

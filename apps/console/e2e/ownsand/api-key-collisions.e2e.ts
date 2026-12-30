@@ -5,7 +5,7 @@ import {
   FIRST_KEY_ID,
   KEY_PREFIX,
   SECOND_KEY_ID,
-} from "../../../../packages/console-ownsand/e2e/api-key-collision-fixture.ts";
+} from "../../products/ownsand/e2e/api-key-collision-fixture.ts";
 
 const ACME = "0193a000-0000-7000-8000-000000000001";
 const revokeLabel = `Revoke API key ci-key (${KEY_PREFIX})`;

@@ -20,8 +20,7 @@ function runnerFor(path, source) {
   if (path === sdkRelay) return Runner.Go;
   if (path.endsWith("_test.go") && !/(^|\/)testdata\//.test(path))
     return Runner.Go;
-  if (/^(?:apps\/|packages\/console-)[^/]+\/e2e\/.+\.e2e\.ts$/.test(path))
-    return Runner.Browser;
+  if (/^apps\/[^/]+\/e2e\/.+\.e2e\.ts$/.test(path)) return Runner.Browser;
   if (/\.(?:test|spec)\.[cm]?tsx?$/.test(path)) return Runner.Rstest;
   if (/\.(?:test|spec)\.[cm]?js$/.test(path)) return Runner.Node;
   if (

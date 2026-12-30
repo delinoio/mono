@@ -6,8 +6,8 @@ import {
   CREDENTIAL_FIXTURE,
   FIXTURE_INVITATION,
   FIXTURE_KEY,
-} from "../../../../packages/console-sandrun/e2e/credential-fixture-values.ts";
-import { waitForDialogExit } from "../../../../packages/console-sandrun/e2e/dialog-exit.ts";
+} from "../../products/sandrun/e2e/credential-fixture-values.ts";
+import { waitForDialogExit } from "../../products/sandrun/e2e/dialog-exit.ts";
 
 const KEY_NAME = "deploy-bot";
 const GLOBEX = "0193b000-0000-7000-8000-000000000004";

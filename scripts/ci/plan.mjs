@@ -166,7 +166,7 @@ const nativeVersionInput =
 // The real API suites. A Turbo fixture checks that the TypeScript tasks of
 // their package declare the files that they import from outside it.
 const realApiSuiteInput =
-  /^(?:apps|packages)\/[^/]+\/(?:e2e-api\/|e2e-api\.config\.ts$)/;
+  /^apps\/[^/]+\/(?:products\/[^/]+\/)?(?:e2e-api\/|e2e-api\.config\.ts$)/;
 
 // The configuration loaders of accounts-api and ownsand-api. The Turbo
 // environment test checks that each `dev` task passes every variable that its
@@ -261,11 +261,6 @@ export const e2eWorkspacePackages = [
   "apps/gateway/",
   "packages/byoa-react/",
   "packages/byoa-tauri/",
-  "packages/console-gateway-cloud/",
-  "packages/console-ownsand/",
-  "packages/console-sandcrew/",
-  "packages/console-sandflow/",
-  "packages/console-sandrun/",
   "packages/delino-auth/",
   "packages/delino-i18n/",
   "packages/delino-ui/",
@@ -325,9 +320,8 @@ export function isE2eInput(path) {
 
 const e2eApiDirectories = [
   "apps/accounts/",
-  "packages/console-ownsand/",
-  "packages/console-sandcrew/",
-  "packages/console-sandrun/",
+  "apps/console/",
+  "apps/gateway/",
   "cmds/internal/",
   "cmds/ownsand-agent/",
   "cmds/ownsand-guest/",
@@ -342,8 +336,10 @@ const e2eApiDirectories = [
   "packages/sandrun-sdk/",
   "protos/delino/accounts/",
   "protos/delino/byoa/",
+  "protos/delino/gateway/",
   "protos/delino/ownsand/",
   "protos/delino/sandcrew/",
+  "protos/delino/sandflow/",
   "protos/delino/sandrun/",
   "scripts/dev/e2e-api/",
   "servers/accounts-api/",

@@ -3,9 +3,9 @@ import { describe, test, type WebFixtures } from "@e2e-dev/web";
 import { waitForCompactTopBar } from "../compact-top-bar.ts";
 import { useModuleFixture } from "../mock/module.ts";
 import { expect, type TestFixtures } from "e2e";
-import en from "../../../../packages/console-sandcrew/i18n/messages/en.json";
-import ko from "../../../../packages/console-sandcrew/i18n/messages/ko.json";
-import { waitForDialogExit } from "../../../../packages/console-sandcrew/e2e/dialog-exit.ts";
+import en from "../../products/sandcrew/i18n/messages/en.json";
+import ko from "../../products/sandcrew/i18n/messages/ko.json";
+import { waitForDialogExit } from "../../products/sandcrew/e2e/dialog-exit.ts";
 
 // Seed data comes from the sandcrew mock API.
 const ACME = "0194c000-0000-7000-8000-000000000001";

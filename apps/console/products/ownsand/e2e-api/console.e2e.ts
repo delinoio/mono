@@ -8,7 +8,7 @@ import {
   productRequest,
   requiredEnv,
   signIn,
-} from "../../../scripts/dev/e2e-api/session.ts";
+} from "../../../../../scripts/dev/e2e-api/session.ts";
 
 /** The control plane sends a command to the device agent and waits for it. */
 const DEVICE_COMMAND = { timeout: 30_000 };

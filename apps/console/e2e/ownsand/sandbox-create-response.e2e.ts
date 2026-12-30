@@ -2,7 +2,7 @@
 import { mountModule } from "../mock/module.ts";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { waitForDialogExit } from "../../../../packages/console-ownsand/e2e/dialog-exit.ts";
+import { waitForDialogExit } from "../../products/ownsand/e2e/dialog-exit.ts";
 
 const ACME = "0193a000-0000-7000-8000-000000000001";
 const NORTHWIND = "0193a000-0000-7000-8000-000000000002";

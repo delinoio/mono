@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { fileURLToPath } from "node:url";
 import { createRsbuild, type Rspack } from "@rsbuild/core";
 import { afterEach, describe, expect, test } from "@rstest/core";
 import rsbuildConfig from "../e2e-base.config.ts";
@@ -27,7 +28,7 @@ async function refreshParts(options: {
 }) {
   process.env.NODE_ENV = options.inheritedNodeEnv;
   const rsbuild = await createRsbuild({
-    cwd: process.cwd(),
+    cwd: fileURLToPath(new URL("../", import.meta.url)),
     config: {
       ...rsbuildConfig,
       mode: options.mode,

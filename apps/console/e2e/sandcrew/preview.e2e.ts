@@ -30,10 +30,7 @@ describe("preview", () => {
           join(directory, "dist"),
         ],
         {
-          cwd: new URL(
-            "../../../../packages/console-sandcrew/",
-            import.meta.url,
-          ),
+          cwd: new URL("../../products/sandcrew/", import.meta.url),
           env: {
             PATH: process.env.PATH,
             HOME: process.env.HOME,

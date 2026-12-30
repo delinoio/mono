@@ -10,7 +10,7 @@ Run TypeScript and natural-language workflows with a shared history of steps, at
 
 ## Domain Ownership Map
 
-- `packages/console-sandflow/`
+- `apps/console/products/sandflow/`
 - `servers/sandflow-api/`
 - `protos/delino/sandflow/`
 - `packages/sandflow-sdk/`

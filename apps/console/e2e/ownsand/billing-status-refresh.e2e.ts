@@ -3,13 +3,13 @@ import { useModuleFixture } from "../mock/module.ts";
 import { Code } from "@connectrpc/connect";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { MOCK_IDS } from "../../../../packages/console-ownsand/src/mock/mock-api.ts";
+import { MOCK_IDS } from "../../products/ownsand/src/mock/mock-api.ts";
 import {
   mockBillingPath,
   mockOrgPath,
   useBillingDialogFixture,
 } from "./billing-fixture.ts";
-import { waitForDialogExit } from "../../../../packages/console-ownsand/e2e/dialog-exit.ts";
+import { waitForDialogExit } from "../../products/ownsand/e2e/dialog-exit.ts";
 
 const path = "/orgs/acme/ownsand/enrollment-tokens";
 const billingLink = "Manage billing at accounts.delino.io";

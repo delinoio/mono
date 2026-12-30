@@ -2,11 +2,11 @@
 
 ## Scope
 
-The `sandflow-console` component lives in `packages/console-sandflow/` (`@console/sandflow`). Workflow owners use https://console.delino.io/orgs/{slug}/sandflow to write a goal or a TypeScript workflow, follow live runs, and manage each workflow's memory.
+The `sandflow-console` component lives in `apps/console/products/sandflow/` (`@apps/console`). Workflow owners use https://console.delino.io/orgs/{slug}/sandflow to write a goal or a TypeScript workflow, follow live runs, and manage each workflow's memory.
 
 ## Runtime and Language
 
-`@console/sandflow/embed` is the only entry point for `/orgs/{slug}/sandflow`. The [Console contract](apps-console-foundation.md) owns navigation, shared organization management, sign-in, language and deployment.
+`apps/console/products/sandflow/src/embed.tsx` is the only entry point for `/orgs/{slug}/sandflow`. The [Console contract](apps-console-foundation.md) owns navigation, shared organization management, sign-in, language and deployment.
 
 The React and TypeScript module loads through [Console](apps-console-foundation.md). Reads use Connect Query and React Query. The [localization contract](repository-localization-contract.md) applies to every page.
 
@@ -25,7 +25,7 @@ Console runs the [in-app browser script](packages-delino-ui-foundation.md#in-app
 
 ## Storage
 
-When [Console](apps-console-foundation.md) loads `@console/sandflow/embed`, it supplies a dedicated transport, query cache, language and organization. The editor requires that organization for profile lookup, new workflows and links to SandRun and SandCrew. Only Console selects the organization.
+When [Console](apps-console-foundation.md) loads `apps/console/products/sandflow/src/embed.tsx`, it supplies a dedicated transport, query cache, language and organization. The editor requires that organization for profile lookup, new workflows and links to SandRun and SandCrew. Only Console selects the organization.
 
 React Query keeps per-session data in memory. The console keeps drafts in component state and saves the language under `delino.language.selection`. The server owns workflow revisions and durable execution. Closing a tab does not stop a run.
 
@@ -39,7 +39,7 @@ Show request failures in the affected view. Never log tokens, prompts, workflow 
 
 ## Build and Test
 
-Run `pnpm --filter @apps/console dev` to develop. Build `@apps/console` and run the module scripts `typecheck` and `test` to validate the bundle, generated API usage, catalogs, run rendering and owner actions. Deployment acceptance also needs a real Logto registration, the Pages project and the SandFlow API.
+Run `pnpm --filter @apps/console dev` to develop. Build `@apps/console` and run its scripts `typecheck` and `test` to validate the bundle, generated API usage, catalogs, run rendering and owner actions. Deployment acceptance also needs a real Logto registration, the Pages project and the SandFlow API.
 
 ## Dependencies and Integrations
 

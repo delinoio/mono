@@ -2,8 +2,8 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-import { waitForDialogExit } from "../../../../packages/console-sandrun/e2e/dialog-exit.ts";
-import { DEV_SESSION_PROFILE_RENAME_FRESHNESS_FIXTURE } from "../../../../packages/console-sandrun/e2e/dev-session-profile-rename-fixture.ts";
+import { waitForDialogExit } from "../../products/sandrun/e2e/dialog-exit.ts";
+import { DEV_SESSION_PROFILE_RENAME_FRESHNESS_FIXTURE } from "../../products/sandrun/e2e/dev-session-profile-rename-fixture.ts";
 
 describe("Dev Sessions after a runner profile rename", () => {
   test("shows the new profile name when the cached list is revisited", async ({

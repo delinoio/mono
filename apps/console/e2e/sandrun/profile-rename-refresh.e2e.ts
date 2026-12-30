@@ -2,8 +2,8 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-import { waitForDialogExit } from "../../../../packages/console-sandrun/e2e/dialog-exit.ts";
-import { PROFILE_RENAME_REFRESH_FIXTURE } from "../../../../packages/console-sandrun/e2e/profile-rename-refresh-fixture.ts";
+import { waitForDialogExit } from "../../products/sandrun/e2e/dialog-exit.ts";
+import { PROFILE_RENAME_REFRESH_FIXTURE } from "../../products/sandrun/e2e/profile-rename-refresh-fixture.ts";
 
 describe("runner profile rename followed by a failed list refresh", () => {
   test("shows the new name on the card and in the reopened Edit dialog", async ({

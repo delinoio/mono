@@ -5,7 +5,7 @@ import {
   FIRST_KEY_ID,
   KEY_PREFIX,
   SECOND_KEY_ID,
-} from "../../../../packages/console-ownsand/e2e/api-key-collision-fixture.ts";
+} from "../../products/ownsand/e2e/api-key-collision-fixture.ts";
 
 const revokeLabel = `Revoke API key Build Corp (${KEY_PREFIX})`;
 

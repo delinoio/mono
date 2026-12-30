@@ -5,7 +5,7 @@ import {
   API_KEY_DISPLAY_FIXTURE,
   SHORT_LIVED_KEY_NAME,
   SPACED_KEY_IDS,
-} from "../../../../packages/console-sandrun/e2e/api-key-display-fixture.ts";
+} from "../../products/sandrun/e2e/api-key-display-fixture.ts";
 
 describe("personal API key display", () => {
   test("shows the key ID of names that differ only by whitespace and expires a key in place", async ({

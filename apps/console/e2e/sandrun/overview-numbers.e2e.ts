@@ -2,7 +2,7 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-import { OVERVIEW_NUMBERS_FIXTURE } from "../../../../packages/console-sandrun/e2e/overview-numbers-fixture.ts";
+import { OVERVIEW_NUMBERS_FIXTURE } from "../../products/sandrun/e2e/overview-numbers-fixture.ts";
 
 describe("Overview number formatting", () => {
   test("formats capacity and counts when the selected language changes", async ({

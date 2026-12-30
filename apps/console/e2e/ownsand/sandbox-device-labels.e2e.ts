@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { MOCK_IDS } from "../../../../packages/console-ownsand/src/mock/mock-api.ts";
-import { DUPLICATE_DEVICE_ID } from "../../../../packages/console-ownsand/e2e/sandbox-device-labels-fixture.ts";
+import { MOCK_IDS } from "../../products/ownsand/src/mock/mock-api.ts";
+import { DUPLICATE_DEVICE_ID } from "../../products/ownsand/e2e/sandbox-device-labels-fixture.ts";
 
 describe("sandbox device selectors", () => {
   test("tell same-named devices apart in the filter and the create picker", async ({
