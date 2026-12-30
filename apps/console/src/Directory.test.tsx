@@ -86,6 +86,7 @@ function mount(
         pageToken
           ? { organizations: [team] }
           : { organizations: [personal], nextPageToken: "next" },
+      listOrganizationInvitations: () => ({}),
       ...methods,
     }),
   );
@@ -1254,20 +1255,127 @@ test.each(["   ", ""])(
   },
 );
 
-test("keeps the previous invitation when the next invitation fails", async () => {
+test("restores pending invitations after a failed directory refresh and retry", async () => {
+  const path = "/studio/settings/members";
+  const bobEmail = "bob@example.test";
+  const earlier = {
+    invitationId: "earlier-invitation",
+    email: "bobby@example.test",
+  };
+  let pending = [earlier];
+  let failRefresh = false;
   const revoked: string[] = [];
-  mount("/studio/settings/members", {
+  const methods: Partial<ServiceImpl<typeof OrganizationService>> = {
+    listOrganizations: () => {
+      if (failRefresh) throw new ConnectError("offline", Code.Unavailable);
+      return { organizations: [personal, team] };
+    },
     listOrganizationMembers: () => ({ members: [owner] }),
+    listOrganizationInvitations: ({ organizationId, pageToken }) => {
+      expect(organizationId).toBe(team.organizationId);
+      return pageToken
+        ? { invitations: pending.slice(1) }
+        : {
+            invitations: pending.slice(0, 1),
+            nextPageToken: pending.length > 1 ? "next" : "",
+          };
+    },
     inviteOrganizationMember: ({ email }) => {
-      if (email !== "first@example.test")
-        throw new ConnectError("invalid email", Code.InvalidArgument);
-      return { invitationId: "first-invitation" };
+      const invitationId = "new-invitation";
+      pending = [{ invitationId, email }, ...pending];
+      failRefresh = true;
+      return { invitationId };
     },
     revokeOrganizationInvitation: ({ invitationId }) => {
       revoked.push(invitationId);
+      pending = pending.filter(
+        (invitation) => invitation.invitationId !== invitationId,
+      );
       return {};
     },
+  };
+  mount(path, methods);
+  fireEvent.change(await screen.findByLabelText(messages.email), {
+    target: { value: bobEmail },
   });
+  fireEvent.click(screen.getByRole("button", { name: messages.inviteMember }));
+  const retry = await screen.findByRole("button", { name: messages.retry });
+  using reload = rs
+    .spyOn(window.location, "reload")
+    .mockImplementation(() => {});
+  fireEvent.click(retry);
+  expect(reload).toHaveBeenCalledTimes(1);
+
+  cleanup();
+  client.clear();
+  failRefresh = false;
+  mount(path, methods);
+  const restored = await screen.findByRole("region", {
+    name: bobEmail,
+  });
+  expect(
+    await screen.findByRole("region", { name: earlier.email }),
+  ).toBeTruthy();
+  expect(
+    screen.getAllByRole("textbox", { name: messages.inviteLink }),
+  ).toHaveLength(2);
+  expect(
+    screen
+      .getAllByRole("listitem")
+      .some((row) => within(row).queryByText("bob", { exact: true })),
+  ).toBe(false);
+  expect(
+    within(restored).getByRole<HTMLInputElement>("textbox", {
+      name: messages.inviteLink,
+    }).value,
+  ).toBe(`${window.location.origin}/invite/new-invitation`);
+  fireEvent.click(
+    within(restored).getByRole("button", { name: messages.revoke }),
+  );
+  await waitFor(() => expect(revoked).toStrictEqual(["new-invitation"]));
+  await waitFor(() =>
+    expect(screen.queryByRole("region", { name: bobEmail })).toBeNull(),
+  );
+  expect(screen.getByRole("region", { name: earlier.email })).toBeTruthy();
+});
+
+function invitationFixture(
+  issue: (email: string) => string = () => "first-invitation",
+  revoked: string[] = [],
+): Partial<ServiceImpl<typeof OrganizationService>> {
+  let invitations: { email: string; invitationId: string }[] = [];
+  return {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    listOrganizationInvitations: () => ({ invitations }),
+    inviteOrganizationMember: ({ email }) => {
+      const invitationId = issue(email);
+      const emailKey = email.toLowerCase();
+      invitations = [
+        { email: emailKey, invitationId },
+        ...invitations.filter((item) => item.email !== emailKey),
+      ];
+      return { invitationId };
+    },
+    revokeOrganizationInvitation: ({ invitationId }) => {
+      revoked.push(invitationId);
+      invitations = invitations.filter(
+        (item) => item.invitationId !== invitationId,
+      );
+      return {};
+    },
+  };
+}
+
+test("keeps the previous invitation when the next invitation fails", async () => {
+  const revoked: string[] = [];
+  mount(
+    "/studio/settings/members",
+    invitationFixture((email) => {
+      if (email !== "first@example.test")
+        throw new ConnectError("invalid email", Code.InvalidArgument);
+      return "first-invitation";
+    }, revoked),
+  );
 
   await screen.findByLabelText(messages.email);
   const invite = async (address: string) => {
@@ -1302,10 +1410,7 @@ test("keeps the previous invitation when the next invitation fails", async () =>
 });
 
 test("shows no stale email error after a successful invitation", async () => {
-  mount("/studio/settings/members", {
-    listOrganizationMembers: () => ({ members: [owner] }),
-    inviteOrganizationMember: () => ({ invitationId: "first-invitation" }),
-  });
+  mount("/studio/settings/members", invitationFixture());
   const email = () => screen.getByLabelText(messages.email) as HTMLInputElement;
   const send = () =>
     fireEvent.click(
@@ -1342,10 +1447,7 @@ test("says how to copy the invitation link when the clipboard refuses", async ()
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValueOnce(new DOMException("denied", "NotAllowedError"))
     .mockResolvedValue();
-  mount("/studio/settings/members", {
-    listOrganizationMembers: () => ({ members: [owner] }),
-    inviteOrganizationMember: () => ({ invitationId: "first-invitation" }),
-  });
+  mount("/studio/settings/members", invitationFixture());
   fireEvent.change(await screen.findByLabelText(messages.email), {
     target: { value: "qa@example.test" },
   });
@@ -1373,12 +1475,12 @@ test("confirms a slow copy only for the invitation that was copied", async () =>
       }),
   );
   let issued = 0;
-  mount("/studio/settings/members", {
-    listOrganizationMembers: () => ({ members: [owner] }),
-    inviteOrganizationMember: () => ({
-      invitationId: ["first-invitation", "second-invitation"][issued++],
-    }),
-  });
+  mount(
+    "/studio/settings/members",
+    invitationFixture(() =>
+      issued++ === 0 ? "first-invitation" : "second-invitation",
+    ),
+  );
   const invite = async (address: string) => {
     fireEvent.change(await screen.findByLabelText(messages.email), {
       target: { value: address },
@@ -1398,7 +1500,7 @@ test("confirms a slow copy only for the invitation that was copied", async () =>
   fireEvent.click(screen.getByRole("button", { name: messages.copyLink }));
   expect(write).toHaveBeenCalledTimes(1);
 
-  await invite("second@example.test");
+  await invite("First@example.test");
   await waitFor(() => expect(link().value).toContain("second-invitation"));
 
   // The toast store outlives a test, so count the toasts of earlier tests.
@@ -1414,14 +1516,14 @@ test("confirms a slow copy only for the invitation that was copied", async () =>
 });
 
 test("explains at the email field that the inviter is already a member", async () => {
-  mount("/studio/settings/members", {
-    listOrganizationMembers: () => ({ members: [owner] }),
-    inviteOrganizationMember: ({ email }) => {
+  mount(
+    "/studio/settings/members",
+    invitationFixture((email) => {
       if (email === "me@example.test")
         throw new ConnectError("already a member", Code.AlreadyExists);
-      return { invitationId: "first-invitation" };
-    },
-  });
+      return "first-invitation";
+    }),
+  );
   const email = async () =>
     (await screen.findByLabelText(messages.email)) as HTMLInputElement;
   const invite = async (address: string) => {

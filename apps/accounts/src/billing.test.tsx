@@ -269,6 +269,21 @@ describe("billing accounts", () => {
     expect(link.getAttribute("href")).toBe(ACCOUNT_PATH);
   });
 
+  test("searches equivalent Unicode names and collapsed white space", async () => {
+    const api = createFakeApi();
+    api.accounts.get(ACCOUNT_ID)!.name = "Café   Roasters";
+    addBillingAccounts(api, 1);
+    renderApp("/billing", { api });
+
+    expect(await screen.findByRole("link", { name: /Café/ })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Search billing accounts"), {
+      target: { value: "  Cafe\u0301 Roasters  " },
+    });
+
+    expect(screen.getByRole("link", { name: /Café/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Account 0001/ })).toBeNull();
+  });
+
   test("an outsider sees the empty state", async () => {
     const api = createFakeApi();
     api.userId = OUTSIDER;
@@ -3223,6 +3238,35 @@ describe("settings", () => {
         }),
       }),
     ]);
+  });
+
+  test("reveals and focuses an invalid automatic top-up amount after saving", async () => {
+    const { api } = await renderAccount(ADMIN);
+    await openTab("Settings");
+    await click(
+      await screen.findByRole("switch", { name: "Automatic top-up" }),
+    );
+    const threshold = screen.getByRole("textbox", {
+      name: "Threshold (credits)",
+    });
+    const amount = screen.getByRole("textbox", {
+      name: "Top-up amount (credits)",
+    }) as HTMLInputElement;
+    const cap = screen.getByRole("textbox", { name: "Monthly cap (credits)" });
+    const scrollIntoView = rs.fn();
+    amount.scrollIntoView = scrollIntoView;
+    await type(threshold, "10000");
+    await type(amount, "10000010");
+    await type(cap, "20000000");
+
+    await click(
+      within(threshold.closest("form")!).getByRole("button", { name: "Save" }),
+    );
+
+    expect(amount.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(amount);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+    expect(calls(api, "UpdateAutoTopUpSettings")).toHaveLength(0);
   });
 
   test("rejects an automatic top-up threshold and monthly cap above the int64 bound without a request", async () => {
