@@ -13473,7 +13473,9 @@ describe("dev sessions quick start", () => {
     const content =
       contentId === null ? null : document.getElementById(contentId);
     expect(content?.hidden).toBe(false);
-    expect(content?.textContent).toContain("delino sandrun mcp");
+    expect(content?.textContent).toContain(
+      `delino sandrun --org ${MOCK_IDS.acme} mcp`,
+    );
 
     toggle.focus();
     await click(toggle);
@@ -13499,35 +13501,67 @@ describe("dev sessions quick start", () => {
       }),
     ).toBe(toggle);
     expect(content?.hidden).toBe(false);
-    expect(content?.textContent).toContain("delino sandrun mcp");
+    expect(content?.textContent).toContain(
+      `delino sandrun --org ${MOCK_IDS.acme} mcp`,
+    );
   });
 
-  test("includes the required profile placeholder and profile selection instructions", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/dev-sessions`);
+  test("shows and copies commands for the current organization without relying on CLI defaults", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme.toUpperCase()}/dev-sessions`);
     await screen.findByRole("heading", { name: "Dev sessions", level: 1 });
-    const quickStart = screen.getByRole("region", {
-      name: "CLI & MCP quick start",
-    });
-    expect(
-      within(quickStart).getByText(
-        "delino sandrun session create <profile-name>",
-      ),
-    ).toBeTruthy();
-    expect(
-      within(quickStart).getByText("delino sandrun session profiles"),
-    ).toBeTruthy();
-    const profilesLink = within(quickStart).getByRole("link", {
+    const quickStart = within(
+      screen.getByRole("region", { name: "CLI & MCP quick start" }),
+    );
+    const cli = `delino sandrun --org ${MOCK_IDS.acme}`;
+    const writeText = rs
+      .spyOn(window.navigator.clipboard, "writeText")
+      .mockResolvedValue(undefined);
+    const commands = [
+      ["Create a session", `${cli} session create <profile-name>`],
+      ["Run the MCP server", `${cli} mcp`],
+    ] as const;
+    try {
+      for (const [label, command] of commands) {
+        expect(quickStart.getByLabelText(label).textContent).toBe(command);
+        await click(quickStart.getByRole("button", { name: `Copy ${label}` }));
+        expect(writeText).toHaveBeenLastCalledWith(command);
+      }
+    } finally {
+      writeText.mockRestore();
+    }
+    expect(quickStart.getByText(`${cli} session profiles`)).toBeTruthy();
+    const profilesLink = quickStart.getByRole("link", {
       name: "View runner profiles",
     });
     expect(profilesLink.getAttribute("href")).toBe(
       `/orgs/${MOCK_IDS.acme}/profiles`,
     );
-    const apiKeyLink = within(quickStart).getByRole("link", {
+    const apiKeyLink = quickStart.getByRole("link", {
       name: "Create a personal API key",
     });
     expect(apiKeyLink.getAttribute("href")).toBe(
       `/orgs/${MOCK_IDS.acme}/api-keys`,
     );
+  });
+
+  test("shows the selected organization's command when it has no sessions", async () => {
+    const mock = createMockTransport();
+    const empty = createRouterTransport((router) => {
+      router.service(DevSessionService, { listDevSessions: () => ({}) });
+    });
+    renderConsole(`/orgs/${MOCK_IDS.acme}/dev-sessions`, {
+      transport: {
+        ...mock,
+        unary: (method, ...args) =>
+          (method.name === "ListDevSessions" ? empty : mock).unary(
+            method,
+            ...args,
+          ),
+      },
+    });
+    await screen.findByText("No dev sessions");
+    const command = `delino sandrun --org ${MOCK_IDS.acme} session create <profile-name>`;
+    expect(screen.getAllByText(command)).toHaveLength(2);
   });
 });
 

@@ -86,6 +86,8 @@ export enum OwnerFilter {
 export function DevSessionsPage() {
   const { lang, t, rich } = useI18n();
   const { organizationId, role, userId } = useOrg();
+  const sandrunCommand = `delino sandrun --org ${organizationId}`;
+  const createSessionCommand = `${sandrunCommand} session create <profile-name>`;
   const queryClient = useQueryClient();
   const [owner, setOwner] = useState<OwnerFilter>(OwnerFilter.Everyone);
   const [includeEnded, setIncludeEnded] = useState(false);
@@ -242,7 +244,7 @@ export function DevSessionsPage() {
                 </span>
                 <CopyValue
                   label={t("devSessions.quickStart.cliLabel")}
-                  value="delino sandrun session create <profile-name>"
+                  value={createSessionCommand}
                 />
               </div>
               <div className="quickstart-command">
@@ -251,7 +253,7 @@ export function DevSessionsPage() {
                 </span>
                 <CopyValue
                   label={t("devSessions.quickStart.mcpLabel")}
-                  value="delino sandrun mcp"
+                  value={`${sandrunCommand} mcp`}
                 />
               </div>
               <p className="muted quickstart-hint">
@@ -262,7 +264,7 @@ export function DevSessionsPage() {
                       {t("devSessions.quickStart.profilesLink")}
                     </Link>
                   ),
-                  command: <code>delino sandrun session profiles</code>,
+                  command: <code>{sandrunCommand} session profiles</code>,
                 })}
               </p>
               <p className="muted quickstart-hint">
@@ -309,11 +311,7 @@ export function DevSessionsPage() {
               title={t("devSessions.empty.title")}
             >
               {rich("devSessions.empty.description", {
-                command: (
-                  <code>
-                    delino sandrun session create &lt;profile-name&gt;
-                  </code>
-                ),
+                command: <code>{createSessionCommand}</code>,
               })}{" "}
               {rich("devSessions.empty.apiKey", {
                 link: (
