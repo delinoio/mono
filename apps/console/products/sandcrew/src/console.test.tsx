@@ -3222,6 +3222,49 @@ describe("new-session form", () => {
     expect(await screen.findByText("Enter the first message.")).toBeTruthy();
   });
 
+  test("scrolls to the first invalid field at 375x540", async () => {
+    const { transport, calls } = recording(
+      createMockTransport({ agentStepMs: 5 }),
+    );
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) =>
+      ({
+        matches: query.includes("max-width: 760px"),
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }) as MediaQueryList) as typeof window.matchMedia;
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function () {
+      scrolled.push(this);
+    };
+    try {
+      renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+      const message = await screen.findByRole("textbox", {
+        name: "First message",
+      });
+      const label = screen.getByRole("textbox", { name: "Label (optional)" });
+      await click(screen.getByRole("button", { name: "Start session" }));
+      await screen.findByText("Enter the first message.");
+      await waitFor(() => expect(scrolled.at(-1)).toBe(message));
+
+      await type(message, "Build the feature");
+      await type(label, "x".repeat(101));
+      await click(screen.getByRole("button", { name: "Start session" }));
+      await screen.findByText("Enter at most 100 characters.");
+      await waitFor(() => expect(scrolled.at(-1)).toBe(label));
+      expect(calls.some((call) => call.method === "CreateSession")).toBe(false);
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView;
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
   test.each([
     ["omits the session", undefined],
     ["has an empty session id", create(SessionSchema, { sessionId: "" })],
