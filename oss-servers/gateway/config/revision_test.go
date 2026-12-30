@@ -158,59 +158,35 @@ func TestConfirmedRevisions(t *testing.T) {
 	}
 }
 
-func TestRollbackKeepsStoredFoldedDuplicateKeys(t *testing.T) {
+func TestRollbackRejectsStoredFoldedDuplicateKeys(t *testing.T) {
 	old := json.RawMessage(`{"Keys":{},"Keyſ":{}}`)
 	state := State{Workspace: "a", Revisions: []Revision{{Version: 1, Document: old}}}
-	now := time.Now()
-	validate := func(doc json.RawMessage) error {
-		var settings struct{ Keys map[string]struct{} }
-		return json.Unmarshal(doc, &settings)
-	}
-	current := json.RawMessage(`{"Keys":{}}`)
-	result, next, err := state.Execute("a", "owner", "config.rollback", []byte(`{"Version":1}`), now, current, validate)
-	if err != nil || next != nil || len(state.Revisions) != 1 {
-		t.Fatalf("rollback preview failed: %v", err)
-	}
-	input, err := json.Marshal(request{Version: 1, Confirmation: result.(Preview).Confirmation})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, next, err = state.Execute("a", "owner", "config.rollback", input, now, current, validate)
-	if err != nil || !bytes.Equal(next, old) || len(state.Revisions) != 2 || !bytes.Equal(state.Revisions[0].Document, old) {
-		t.Fatalf("rollback did not preserve the historical document: %v", err)
+	for _, input := range []string{`{"Version":1}`, `{"Version":1,"Confirmation":"stale"}`} {
+		_, next, err := state.Execute("a", "owner", "config.rollback", []byte(input), time.Now(), json.RawMessage(`{"Keys":{}}`), func(json.RawMessage) error { return nil })
+		var problem *schema.Error
+		if !errors.As(err, &problem) || problem.Field != "/Version" || next != nil || len(state.Revisions) != 1 || !bytes.Equal(state.Revisions[0].Document, old) {
+			t.Fatal("accepted or rewrote an ambiguous revision", err)
+		}
 	}
 }
 
-// The installation state is stored as JSON and decoded without rejecting
-// unknown fields, so a revision actor must stay optional in both directions.
-func TestRevisionActorIsOptionalInStoredState(t *testing.T) {
+func TestRevisionActorInStoredState(t *testing.T) {
+	original := State{Workspace: "a", Revisions: []Revision{{Version: 1, Document: json.RawMessage(`{}`)}, {Version: 2, AppliedAt: time.Now().UTC(), Actor: "owner", Document: json.RawMessage(`{}`)}}}
+	b, err := json.Marshal(original)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var stored State
-	if err := json.Unmarshal([]byte(`{"Workspace":"a","Revisions":[{"Version":1,"AppliedAt":"2030-01-01T00:00:00Z","Document":{}}]}`), &stored); err != nil {
+	if err := json.Unmarshal(b, &stored); err != nil {
 		t.Fatal(err)
 	}
 	history, _, err := stored.Execute("a", "viewer", "config.history", []byte("{}"), time.Now(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := json.Marshal(history)
-	if err != nil || bytes.Contains(b, []byte(`"Actor"`)) {
-		t.Fatal("unknown applier has an actor", string(b), err)
-	}
-	// An earlier version of the gateway reads the state of this version.
-	stored.Revisions[0].Actor = "owner"
-	if b, err = json.Marshal(stored); err != nil {
-		t.Fatal(err)
-	}
-	var earlier struct {
-		Workspace string
-		Revisions []struct {
-			Version   uint64
-			AppliedAt time.Time
-			Document  json.RawMessage
-		}
-	}
-	if err = json.Unmarshal(b, &earlier); err != nil || len(earlier.Revisions) != 1 || earlier.Revisions[0].Version != 1 || string(earlier.Revisions[0].Document) != "{}" {
-		t.Fatal("earlier version cannot read the state", err)
+	b, err = json.Marshal(history)
+	if err != nil || bytes.Count(b, []byte(`"Actor"`)) != 1 || stored.Revisions[0].Actor != "" || stored.Revisions[1].Actor != "owner" {
+		t.Fatal("unexpected revision actors", string(b), err)
 	}
 }
 

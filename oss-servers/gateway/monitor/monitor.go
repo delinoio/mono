@@ -122,6 +122,28 @@ type Workspace struct {
 	LastPurge time.Time
 }
 
+// ValidState checks durable fields without requiring a live webhook endpoint.
+func (s *State) ValidState() bool {
+	labels := map[string]bool{}
+	for id, w := range s.Workspaces {
+		if w == nil || w.Config.validate(id, false) != nil {
+			return false
+		}
+		for _, p := range w.Config.Publish {
+			if labels[p.Label] {
+				return false
+			}
+			labels[p.Label] = true
+		}
+		for _, d := range w.Deliveries {
+			if d.Held && d.HeldAt.IsZero() {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (s *State) workspace(id string) *Workspace {
 	if s.Workspaces == nil {
 		s.Workspaces = make(map[string]*Workspace)
@@ -139,6 +161,10 @@ const invalidName = "Use 1 to 64 letters, digits, spaces, underscores or hyphens
 var name = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,63}$`)
 
 func (cfg Config) Validate(workspace string) error {
+	return cfg.validate(workspace, true)
+}
+
+func (cfg Config) validate(workspace string, checkTargets bool) error {
 	seen := make(map[string]bool)
 	for i, r := range cfg.Rules {
 		path := schema.Path("Rules", i)
@@ -157,7 +183,7 @@ func (cfg Config) Validate(workspace string) error {
 			return invalid("Destination", "Delivery attempts need a webhook destination.", "Omit Destination and MaxAttempts to record the alerts without a webhook.")
 		case r.MaxAttempts < 1 || r.MaxAttempts > 20:
 			return invalid("MaxAttempts", "This number must be from 1 to 20.", "")
-		case !validTarget(workspace, r.Destination, r.MaxAttempts):
+		case checkTargets && !validTarget(workspace, r.Destination, r.MaxAttempts):
 			return invalid("Destination", "This webhook destination is not configured for the workspace.", "Use the Name of an entry for this workspace in the WEBHOOKS setting.")
 		}
 		seen[r.Name] = true
@@ -486,14 +512,6 @@ func (w *Workspace) purge(now time.Time) {
 	kept := w.Deliveries[:0]
 	discarded, workspace := 0, ""
 	for _, d := range w.Deliveries {
-		// State from an older version has deliveries without an announcement.
-		// Record it before the delivery can leave.
-		w.announce(d.Event)
-		// State from an older version has held deliveries without a hold time.
-		// Their retention starts now, so an upgrade discards none at once.
-		if d.Held && d.HeldAt.IsZero() {
-			d.HeldAt = now
-		}
 		switch {
 		case !d.Acknowledged.IsZero() && d.Acknowledged.Before(cutoff):
 		case d.Held && d.HeldAt.Before(cutoff):

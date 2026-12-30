@@ -15,6 +15,27 @@ import (
 	"github.com/delinoio/mono/oss-servers/gateway/monitor"
 )
 
+func TestInstallationRejectsIncompleteState(t *testing.T) {
+	t.Parallel()
+	var s state
+	if err := validateStoredState(&s); err != nil {
+		t.Fatal(err)
+	}
+	sp := s.space("w")
+	sp.Credentials = map[string]credential{"key": {Owner: "owner", Attestation: &attestation{At: time.Now()}}}
+	if validateStoredState(&s) == nil {
+		t.Fatal("used attestation as registration")
+	}
+	sp.Credentials["key"] = credential{Owner: "owner", Registered: time.Now()}
+	if err := validateStoredState(&s); err != nil {
+		t.Fatal(err)
+	}
+	s.Monitor.Workspaces = map[string]*monitor.Workspace{"w": {Config: monitor.Config{Rules: []monitor.Rule{{Name: "limits", Kind: monitor.Budget, Threshold: 80, Metric: "invalid"}}}}}
+	if validateStoredState(&s) == nil {
+		t.Fatal("accepted an unknown metric")
+	}
+}
+
 func TestStandaloneSandbox(t *testing.T) {
 	t.Parallel()
 	handler := (&gateway{}).handler(console.Handler())

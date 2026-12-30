@@ -81,8 +81,7 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 		}
 	}
 	// A response withheld by a guardrail may already have incurred a charge.
-	// A Responses read or cancellation incurs no new charge unless it
-	// successfully delivers a usage report for a legacy resource.
+	// A read or cancellation can report the first usage of a stored resource.
 	responseID, usageMode := responseUsageKey(resource, id), resource.UsageMode()
 	uncertain := !resource.ReportsResponseUsage() && (result.Uncertain || failed && (result.Committed && !result.ClientRejected || result.Code == "policy_denied"))
 	if uncertain {
@@ -385,10 +384,10 @@ func (g *gateway) reconcile(s *state, ws string, raw json.RawMessage, now time.T
 		if n := len(t.Attempts); n > 0 {
 			r.ProviderKey = t.Attempts[n-1].Key
 		}
-		// A request that an earlier version dispatched has no attribution.
 		stored, ok := s.Attribution[in.ID]
 		if !ok {
-			slog.Info("reconciling a request without stored attribution", "request_id", in.ID)
+			slog.Warn("missing dispatch attribution", "request_id", in.ID)
+			return nil, errDenied
 		}
 		r.Customer, r.Tags, r.Price = stored.Customer, stored.Tags, stored.Price
 	}
