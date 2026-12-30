@@ -611,5 +611,10 @@
   "billing.credits.other": "{count} Credits",
   "sandboxes.empty.partialTitle": "Keine Treffer in den geladenen Sandboxes",
   "sandboxes.search.partial": "Die Suche ist unvollständig. Sie umfasst nur die bisher geladenen Sandboxes.",
-  "billing.organizationSlug": "Organisations-Slug"
+  "billing.organizationSlug": "Organisations-Slug",
+  "labels.restorePath.unspecified": "Unbekannt",
+  "labels.restorePath.baseImage": "Start mit dem Basisimage",
+  "labels.restorePath.diskColdBoot": "Kaltstart von der Snapshot-Festplatte; der Speicherzustand wurde nicht wiederhergestellt",
+  "labels.restorePath.memoryState": "Speicherzustand wiederhergestellt",
+  "sandbox.details.restoreOutcome": "Wiederherstellungsergebnis"
 }

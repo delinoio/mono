@@ -447,6 +447,9 @@ export function ModelsPage({
                         const features = asArray<string>(row.Features);
                         const stale = Boolean(row.Stale);
                         const retires = !isZeroTime(row.RetiresAt);
+                        const context = Number(row.Context);
+                        const hasKnownContext =
+                          Number.isFinite(context) && context > 0;
 
                         return (
                           <tr
@@ -489,7 +492,9 @@ export function ModelsPage({
                             </td>
                             <td>{provider}</td>
                             <td className="cell-numeric">
-                              {formatNumber(row.Context)}
+                              {hasKnownContext
+                                ? formatNumber(context)
+                                : t("overview.unknown")}
                             </td>
                             <td className="cell-numeric">
                               {formatPerMillionUSD(row.InputUSD)}
@@ -529,10 +534,9 @@ export function ModelsPage({
                                           "OutputUSD?": String(
                                             row.OutputUSD ?? "",
                                           ),
-                                          "Context?":
-                                            row.Context != null
-                                              ? String(row.Context)
-                                              : "",
+                                          "Context?": hasKnownContext
+                                            ? String(context)
+                                            : "",
                                           "Features?": features.join(", "),
                                           "RetiresAt?": dateTimeInputValue(
                                             row.RetiresAt,

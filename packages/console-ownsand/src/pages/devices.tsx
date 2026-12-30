@@ -94,7 +94,8 @@ function agentText(d: Device, text: Text): string {
 }
 
 function meterPercent(allocated: bigint, limit: bigint): number {
-  if (limit <= 0n || allocated <= 0n) return 0;
+  if (allocated <= 0n) return 0;
+  if (limit <= 0n) return 100;
   const pct = Number((allocated * 100n) / limit);
   return Math.max(0, Math.min(100, pct));
 }
