@@ -111,14 +111,16 @@ function usedVersusPaid(accounts: Account[]) {
     return { value: "—", caption: t("accounts.noAccountHasAKnown") };
   const used = compared.reduce((sum, d) => sum + Number(d.ListValueUSD), 0);
   const paid = compared.reduce((sum, d) => sum + Number(d.FeeUSD), 0);
-  const period = compared.some((details) => details.RenewsAt)
-    ? "accounts.valueThisCycle"
-    : "accounts.valueLast30Days";
+  const renewalCount = compared.filter(({ RenewsAt }) => RenewsAt).length;
+  let ratioLabel: MessageKey = "accounts.valueAtListPrice";
+  if (renewalCount === 0) ratioLabel = "accounts.valueLast30Days";
+  else if (renewalCount === compared.length)
+    ratioLabel = "accounts.valueThisCycle";
   const missing = accounts.length - compared.length;
   return {
     value: `${formatMoney(used)} / ${formatMoney(paid)}`,
     caption: [
-      paid > 0 && t(period, { ratio: formatDecimal(used / paid, 1) }),
+      paid > 0 && t(ratioLabel, { ratio: formatDecimal(used / paid, 1) }),
       missing && t("accounts.withoutFeeOrValue", { count: missing }),
     ]
       .filter(Boolean)

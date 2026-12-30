@@ -328,6 +328,7 @@
   "accounts.providerLimit": "提供商限制",
   "accounts.valueThisCycle": "本周期按标价计为 {ratio}×",
   "accounts.valueLast30Days": "过去 30 天按标价计为 {ratio}×",
+  "accounts.valueAtListPrice": "按标价计为 {ratio}×",
   "accounts.withoutFeeOrValue": "{count} 个账号的费用或价值未知",
   "accounts.percentLeft": "剩余 {percent}%",
   "accounts.percentLeftEstimated": "剩余 ~{percent}%",

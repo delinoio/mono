@@ -328,6 +328,7 @@
   "accounts.providerLimit": "limite do provedor",
   "accounts.valueThisCycle": "{ratio}× a preço de tabela neste ciclo",
   "accounts.valueLast30Days": "{ratio}× a preço de tabela nos últimos 30 dias",
+  "accounts.valueAtListPrice": "{ratio}× a preço de tabela",
   "accounts.withoutFeeOrValue": "{count} sem mensalidade ou valor conhecido",
   "accounts.percentLeft": "{percent}% restante",
   "accounts.percentLeftEstimated": "~{percent}% restante",

@@ -328,6 +328,7 @@
   "accounts.providerLimit": "limite du fournisseur",
   "accounts.valueThisCycle": "{ratio}× au tarif public sur ce cycle",
   "accounts.valueLast30Days": "{ratio}× au tarif public sur les 30 derniers jours",
+  "accounts.valueAtListPrice": "{ratio}× au tarif public",
   "accounts.withoutFeeOrValue": "Sans frais ni valeur connus : {count}",
   "accounts.percentLeft": "{percent} % restants",
   "accounts.percentLeftEstimated": "~{percent} % restants",
