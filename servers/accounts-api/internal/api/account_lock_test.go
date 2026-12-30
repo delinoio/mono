@@ -169,6 +169,32 @@ func execTx(t *testing.T, tx pgx.Tx, sql string, args ...any) {
 	}
 }
 
+func TestOrganizationOwnershipTransferChecksDeletionAfterLockWait(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	const targetUser = "target"
+	const memberID = "01900000-0000-7000-8000-000000000003"
+	owner := env.Organizations("owner")
+	created, err := owner.CreateOrganization(t.Context(), connect.NewRequest(&accountsv1.CreateOrganizationRequest{Slug: "studio", Name: "Studio"}))
+	wantCode(t, err, 0)
+	teamID := created.Msg.Organization.OrganizationId
+	_, err = env.DB.Pool.Exec(t.Context(), `INSERT INTO organization_members (membership_id, organization_id, user_id, role)
+		VALUES ($1, $2, $3, $4)`, memberID, teamID, targetUser, accountsv1.OrganizationRole_ORGANIZATION_ROLE_MEMBER)
+	wantCode(t, err, 0)
+
+	err = raceLockWait(t, env, "organization row", func(tx pgx.Tx) {
+		execTx(t, tx, `SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE`, teamID)
+	}, func(tx pgx.Tx) {
+		execTx(t, tx, `INSERT INTO account_deletions (user_id, request_time) VALUES ($1, $2)`, targetUser, env.Clock.Now())
+	}, func(ctx context.Context) error {
+		_, err := owner.TransferOrganizationOwnership(ctx, connect.NewRequest(&accountsv1.TransferOrganizationOwnershipRequest{
+			OrganizationId: teamID, MembershipId: memberID,
+		}))
+		return err
+	})
+	wantCode(t, err, connect.CodeFailedPrecondition)
+}
+
 // TestMutationUsesMembershipAfterLockWait covers a caller that waits for the
 // account lock while another transaction changes the caller's membership:
 // the mutation must see the committed membership, not the one from before

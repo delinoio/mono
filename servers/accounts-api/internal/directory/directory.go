@@ -61,6 +61,16 @@ type UserDeleter interface {
 	DeleteUser(ctx context.Context, userID string) error
 }
 
+// DeleteUser asks the directory to confirm deletion. A directory that only
+// reads profiles cannot confirm that a user has been deleted.
+func DeleteUser(ctx context.Context, dir Directory, userID string) error {
+	deleter, ok := dir.(UserDeleter)
+	if !ok {
+		return errors.New("logto user deletion is unavailable")
+	}
+	return deleter.DeleteUser(ctx, userID)
+}
+
 // LogtoConfig configures the Management API client.
 type LogtoConfig struct {
 	// Endpoint is the Logto endpoint that serves the Management API of the

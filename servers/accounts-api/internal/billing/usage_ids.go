@@ -13,6 +13,11 @@ import (
 // (docs/protos-accounts-api-contract.md, Enums). The database, the
 // ledger and the configuration store them; they never change.
 
+// SharedProductBillingServices returns the service keys linked by Accounts.
+func SharedProductBillingServices() []string {
+	return []string{"sandrun", "sandflow", "gateway"}
+}
+
 // ServiceKey returns the stable identifier of a service (its enum name
 // without the prefix, in lowercase), or false for UNSPECIFIED and unknown
 // values.

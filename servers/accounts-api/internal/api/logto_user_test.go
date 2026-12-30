@@ -26,6 +26,8 @@ func TestLogtoDeleteAccountRequiresConfirmedAbsence(t *testing.T) {
 	const userID = "usr_alex"
 	const displayName = "Alex Kim"
 	const proxyBody = "proxy route not found"
+	const memberID = "01900000-0000-7000-8000-000000000001"
+	const invitationID = "01900000-0000-7000-8000-000000000002"
 	var logtoUserMissing atomic.Bool
 	management := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -56,42 +58,102 @@ func TestLogtoDeleteAccountRequiresConfirmedAbsence(t *testing.T) {
 	if _, err := account.UpdateProfile(ctx, connect.NewRequest(&accountsv1.UpdateProfileRequest{DisplayName: displayName})); err != nil {
 		t.Fatalf("UpdateProfile: %v", err)
 	}
+	personal, err := env.Organizations(userID).EnsurePersonalOrganization(ctx, connect.NewRequest(&accountsv1.EnsurePersonalOrganizationRequest{}))
+	wantCode(t, err, 0)
+	teamOwner := env.Organizations("team_owner")
+	team, err := teamOwner.CreateOrganization(ctx, connect.NewRequest(&accountsv1.CreateOrganizationRequest{Slug: "studio", Name: "Studio"}))
+	wantCode(t, err, 0)
+	teamID := team.Msg.Organization.OrganizationId
+	_, err = env.DB.Pool.Exec(ctx, `INSERT INTO organization_members (membership_id, organization_id, user_id, role)
+		VALUES ($1, $2, $3, $4)`, memberID, teamID, userID, accountsv1.OrganizationRole_ORGANIZATION_ROLE_ADMIN)
+	wantCode(t, err, 0)
+	_, err = env.DB.Pool.Exec(ctx, `INSERT INTO organization_grants (membership_id, product, role) VALUES ($1, $2, $3)`,
+		memberID, accountsv1.Product_PRODUCT_OWNSAND, accountsv1.ProductRole_PRODUCT_ROLE_MEMBER)
+	wantCode(t, err, 0)
+	_, err = env.DB.Pool.Exec(ctx, `INSERT INTO organization_invitations (invitation_id, organization_id, inviter_id, email_key, expire_time)
+		VALUES ($1, $2, $3, 'invitee@example.test', $4)`, invitationID, teamID, memberID, env.Clock.Now().Add(time.Hour))
+	wantCode(t, err, 0)
 
-	_, err := account.DeleteAccount(ctx, connect.NewRequest(&accountsv1.DeleteAccountRequest{}))
+	_, err = account.DeleteAccount(ctx, connect.NewRequest(&accountsv1.DeleteAccountRequest{}))
 	assertCode(t, err, connect.CodeUnavailable)
 	if strings.Contains(err.Error(), proxyBody) {
 		t.Error("proxy response body appeared in the API error")
 	}
-	assertPending := func() {
+	type deletionState struct {
+		completed, personalLive, personalMember, teamMember, grant, invitation bool
+		profileName                                                            string
+	}
+	assertState := func(want deletionState) {
 		t.Helper()
-		var completed bool
-		var storedName string
-		if err := env.DB.Pool.QueryRow(ctx, `SELECT d.complete_time IS NOT NULL, p.display_name
-			FROM account_deletions d JOIN account_profiles p USING (user_id) WHERE d.user_id = $1`, userID).
-			Scan(&completed, &storedName); err != nil || completed || storedName != displayName {
-			t.Fatalf("after proxy 404: completed=%t, display_name=%q, err=%v", completed, storedName, err)
+		var got deletionState
+		err := env.DB.Pool.QueryRow(ctx, `SELECT complete_time IS NOT NULL,
+			COALESCE((SELECT display_name FROM account_profiles WHERE user_id = $1), ''),
+			EXISTS (SELECT 1 FROM organizations WHERE organization_id = $2 AND delete_time IS NULL),
+			EXISTS (SELECT 1 FROM organization_members WHERE membership_id = $3),
+			EXISTS (SELECT 1 FROM organization_members WHERE membership_id = $4),
+			EXISTS (SELECT 1 FROM organization_grants WHERE membership_id = $4),
+			EXISTS (SELECT 1 FROM organization_invitations WHERE invitation_id = $5)
+			FROM account_deletions WHERE user_id = $1`, userID, personal.Msg.Organization.OrganizationId,
+			personal.Msg.Organization.Membership.MembershipId, memberID, invitationID).
+			Scan(&got.completed, &got.profileName, &got.personalLive, &got.personalMember, &got.teamMember, &got.grant, &got.invitation)
+		if err != nil || got != want {
+			t.Fatalf("account deletion state = %+v, want %+v (query error: %v)", got, want, err)
 		}
 	}
-	assertPending()
+	pending := deletionState{profileName: displayName, personalLive: true, personalMember: true, teamMember: true, grant: true, invitation: true}
+	assertState(pending)
 	if err := env.Billing.ReconcilePendingAccountDeletions(ctx); err == nil || err.Error() != "logto delete user status 404" {
 		t.Fatalf("reconcile after proxy 404: error = %v, want a status 404 error", err)
 	}
-	assertPending()
+	_, err = teamOwner.TransferOrganizationOwnership(ctx, connect.NewRequest(&accountsv1.TransferOrganizationOwnershipRequest{
+		OrganizationId: teamID, MembershipId: memberID,
+	}))
+	assertCode(t, err, connect.CodeFailedPrecondition)
+	assertState(pending)
 	if strings.Contains(env.Logs.String(), proxyBody) {
 		t.Error("proxy response body appeared in the logs")
 	}
 
 	logtoUserMissing.Store(true)
+	// Fail after cleanup statements to check that their effects roll back together.
+	_, err = env.DB.Pool.Exec(ctx, `ALTER TABLE account_deletions ADD CONSTRAINT test_pending_only CHECK (complete_time IS NULL)`)
+	wantCode(t, err, 0)
+	if err := env.Billing.ReconcilePendingAccountDeletions(ctx); err == nil || !strings.Contains(err.Error(), "test_pending_only") {
+		t.Fatalf("reconcile with completion blocked: error = %v, want the injected constraint violation", err)
+	}
+	assertState(pending)
+	_, err = env.DB.Pool.Exec(ctx, `ALTER TABLE account_deletions DROP CONSTRAINT test_pending_only`)
+	wantCode(t, err, 0)
 	if err := env.Billing.ReconcilePendingAccountDeletions(ctx); err != nil {
 		t.Fatalf("reconcile after confirmed absence: %v", err)
 	}
-	var completed, profileExists bool
-	if err := env.DB.Pool.QueryRow(ctx, `SELECT complete_time IS NOT NULL,
-		EXISTS (SELECT 1 FROM account_profiles WHERE user_id = $1)
-		FROM account_deletions WHERE user_id = $1`, userID).
-		Scan(&completed, &profileExists); err != nil || !completed || profileExists {
-		t.Fatalf("after coded 404: completed=%t, profile exists=%t, err=%v", completed, profileExists, err)
+	assertState(deletionState{completed: true})
+}
+
+func TestAccountDeletionWithoutDirectoryDeleteSupportStaysPending(t *testing.T) {
+	t.Parallel()
+	const userID = "profile_only"
+	lookup := struct{ directory.Directory }{directory.NewFake()}
+	env := testenv.NewWithDirectory(t, lookup)
+	ctx := t.Context()
+	orgs := env.Organizations(userID)
+	personal, err := orgs.EnsurePersonalOrganization(ctx, connect.NewRequest(&accountsv1.EnsurePersonalOrganizationRequest{}))
+	wantCode(t, err, 0)
+	account := env.AccountClient(env.Issuer.UserToken(t, userID))
+	_, err = account.DeleteAccount(ctx, connect.NewRequest(&accountsv1.DeleteAccountRequest{}))
+	assertCode(t, err, connect.CodeUnavailable)
+	if err := env.Billing.ReconcilePendingAccountDeletions(ctx); err == nil {
+		t.Fatal("reconciliation succeeded without directory deletion support")
 	}
+	var completed bool
+	err = env.DB.Pool.QueryRow(ctx, `SELECT complete_time IS NOT NULL FROM account_deletions WHERE user_id = $1`, userID).Scan(&completed)
+	if err != nil || completed {
+		t.Fatalf("deletion completed=%t, query error=%v", completed, err)
+	}
+	_, err = orgs.GetOrganization(ctx, connect.NewRequest(&accountsv1.GetOrganizationRequest{
+		Key: &accountsv1.GetOrganizationRequest_OrganizationId{OrganizationId: personal.Msg.Organization.OrganizationId},
+	}))
+	wantCode(t, err, 0)
 }
 
 // This test uses the HTTP directory client in the API and the billing worker
