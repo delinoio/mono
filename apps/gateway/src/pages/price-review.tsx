@@ -146,33 +146,42 @@ export function PriceReviewCard({
 }) {
   const [reviews, setReviews] = useState<PriceReview[]>([]);
   const [revision, setRevision] = useState(0);
-  const [busy, setBusy] = useState("");
+  const [lastLoad, setLastLoad] = useState<{
+    data: unknown;
+    revision: number;
+  }>();
+  const [deciding, setDeciding] = useState(false);
   const [problem, setProblem] = useState("");
   const [loadProblem, setLoadProblem] = useState("");
   const [done, setDone] = useState("");
   const canDecide = canOperate("model.resolve", permissions);
+  const loadingReviews =
+    lastLoad?.revision !== revision || lastLoad.data !== data;
 
   useEffect(() => {
-    if (!supports("model.review")) return;
+    // A list started before a decision finishes can still contain its proposal.
+    if (!supports("model.review") || !loadingReviews || deciding) return;
     const controller = new AbortController();
     execute(session, "model.review", {}, controller.signal).then(
       (result) => {
         if (controller.signal.aborted) return;
         setLoadProblem("");
         setReviews(asArray<PriceReview>(result.data));
+        setLastLoad({ data, revision });
       },
       (error) => {
-        if (!controller.signal.aborted)
-          setLoadProblem(
-            t("priceReview.loadFailed", { reason: friendly(error) }),
-          );
+        if (controller.signal.aborted) return;
+        setLoadProblem(
+          t("priceReview.loadFailed", { reason: friendly(error) }),
+        );
+        setLastLoad({ data, revision });
       },
     );
     return () => controller.abort();
-  }, [data, revision]);
+  }, [data, revision, loadingReviews, deciding]);
 
   async function decide(review: PriceReview, choice: Decision) {
-    setBusy(rowKey(review));
+    setDeciding(true);
     setProblem("");
     setDone("");
     try {
@@ -191,15 +200,16 @@ export function PriceReviewCard({
       refresh();
     } catch (error) {
       setProblem(friendly(error));
-      // Reload when the proposal was replaced or the model has no open review.
       if (
         error instanceof ManagementError &&
         (error.code === "already_exists" ||
           (error.code === "invalid_argument" && error.field === "/ID"))
-      )
+      ) {
+        setReviews((current) => current.filter((item) => item !== review));
         setRevision((n) => n + 1);
+      }
     } finally {
-      setBusy("");
+      setDeciding(false);
     }
   }
 
@@ -306,7 +316,7 @@ export function PriceReviewCard({
                               "priceReview.keepCurrentPriceOfFrom",
                               { model: Model, provider: Provider },
                             )}
-                            disabled={busy !== ""}
+                            disabled={deciding || loadingReviews}
                             onClick={() => void decide(review, Decision.Keep)}
                           >
                             {t("priceReview.keepCurrent")}
@@ -318,7 +328,7 @@ export function PriceReviewCard({
                               model: Model,
                               provider: Provider,
                             })}
-                            disabled={busy !== ""}
+                            disabled={deciding || loadingReviews}
                             onClick={() => void decide(review, Decision.Accept)}
                           >
                             {t("priceReview.accept")}

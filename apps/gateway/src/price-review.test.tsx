@@ -29,6 +29,8 @@ const review = {
   Kept: false,
 };
 
+const otherReview = { ...review, Model: "other-model", Proposal: "p2" };
+
 function openModels(responses: Values, permissions = ["view", "manage"]) {
   const calls: { action: string; input: Values }[] = [];
   const results: Values = {
@@ -44,7 +46,7 @@ function openModels(responses: Values, permissions = ["view", "manage"]) {
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action, inputJson } = JSON.parse(String(options?.body));
     calls.push({ action, input: JSON.parse(inputJson) });
-    const result = results[action];
+    const result = await results[action];
     if (result instanceof Response) return result.clone();
     return Response.json({ resultJson: JSON.stringify(result ?? null) });
   });
@@ -56,6 +58,24 @@ function openModels(responses: Values, permissions = ["view", "manage"]) {
 
 function failure(code: string, status: number) {
   return Response.json({ code }, { status });
+}
+
+function missingReview() {
+  return Response.json(
+    {
+      code: "invalid_argument",
+      details: [
+        {
+          debug: {
+            code: "invalid_input",
+            field: "/ID",
+            message: "This model has no price change to decide.",
+          },
+        },
+      ],
+    },
+    { status: 400 },
+  );
 }
 
 test("without a pending review, the Models page has no review section", async () => {
@@ -135,34 +155,24 @@ test("an outdated proposal is replaced and asks again", async () => {
 });
 
 test("a proposal accepted elsewhere is removed after reloading reviews", async () => {
-  const other = { ...review, Model: "other-model", Proposal: "p2" };
   const { calls, results } = openModels({
-    "model.review": [review, other],
-    "model.resolve": Response.json(
-      {
-        code: "invalid_argument",
-        details: [
-          {
-            debug: {
-              code: "invalid_input",
-              field: "/ID",
-              message: "This model has no price change to decide.",
-            },
-          },
-        ],
-      },
-      { status: 400 },
-    ),
+    "model.review": [review, otherReview],
+    "model.resolve": missingReview(),
   });
   const accept = await screen.findByRole("button", {
     name: "Accept new price of step-5 from opencode-go",
   });
-  results["model.review"] = [other];
+  results["model.review"] = [otherReview];
   fireEvent.click(accept);
 
   await screen.findByText(/^This model has no price change to decide\./);
   await waitFor(() => {
     expect(accept.isConnected).toBe(false);
+    expect(
+      screen.getByRole("button", {
+        name: "Accept new price of other-model from opencode-go",
+      }),
+    ).toHaveProperty("disabled", false);
   });
   expect(calls.filter((call) => call.action === "model.review")).toHaveLength(
     2,
@@ -170,11 +180,67 @@ test("a proposal accepted elsewhere is removed after reloading reviews", async (
   expect(
     screen.queryByRole("button", { name: /current price of step-5/ }),
   ).toBeNull();
+});
+
+test("a resolved proposal stays out of the list when reloading fails", async () => {
+  const { results } = openModels({
+    "model.review": [review, otherReview],
+    "model.resolve": missingReview(),
+  });
+  const accept = await screen.findByRole("button", {
+    name: "Accept new price of step-5 from opencode-go",
+  });
+  results["model.review"] = failure("unavailable", 503);
+  fireEvent.click(accept);
+
+  await screen.findByText(/^Could not check for price changes\./);
+  expect(screen.queryAllByRole("button", { name: /price of step-5/ })).toEqual(
+    [],
+  );
   expect(
-    screen.getByRole("button", {
-      name: "Accept new price of other-model from opencode-go",
-    }),
+    screen.getByRole("button", { name: /^Accept.*other-model/ }),
   ).toHaveProperty("disabled", false);
+});
+
+test("other proposals cannot be decided while reviews reload", async () => {
+  const { calls, results } = openModels({
+    "model.review": [review, otherReview],
+    "model.resolve": missingReview(),
+  });
+  const accept = await screen.findByRole("button", {
+    name: "Accept new price of step-5 from opencode-go",
+  });
+  let finishReload!: (reviews: (typeof review)[]) => void;
+  results["model.review"] = new Promise<(typeof review)[]>((resolve) => {
+    finishReload = resolve;
+  });
+  fireEvent.click(accept);
+
+  await waitFor(() =>
+    expect(calls.filter((call) => call.action === "model.review")).toHaveLength(
+      2,
+    ),
+  );
+  const keepOther = screen.getByRole("button", { name: /^Keep.*other-model/ });
+  const acceptOther = screen.getByRole("button", {
+    name: /^Accept.*other-model/,
+  });
+  expect(keepOther).toHaveProperty("disabled", true);
+  expect(acceptOther).toHaveProperty("disabled", true);
+  fireEvent.click(keepOther);
+  expect(calls.filter((call) => call.action === "model.resolve")).toHaveLength(
+    1,
+  );
+
+  finishReload([otherReview]);
+  await waitFor(() => expect(keepOther).toHaveProperty("disabled", false));
+  results["model.resolve"] = null;
+  results["model.review"] = [];
+  fireEvent.click(keepOther);
+  await screen.findByText("other-model keeps its current price.");
+  expect(
+    screen.queryByRole("button", { name: /^Accept.*other-model/ }),
+  ).toBeNull();
 });
 
 test("changes of further rates are visible", async () => {
