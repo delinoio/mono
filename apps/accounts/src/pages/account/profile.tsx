@@ -114,6 +114,7 @@ export function ProfileSection() {
   const [submitError, setSubmitError] = useState<unknown>();
   const [saving, setSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const photoSelectionVersion = useRef(0);
 
   const displayName = draft.displayName ?? profile?.displayName ?? "";
   const username = draft.username ?? profile?.username ?? "";
@@ -145,6 +146,7 @@ export function ProfileSection() {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    const selectionVersion = ++photoSelectionVersion.current;
     setPhotoError(undefined);
     if (!ALLOWED_AVATAR_TYPES.has(file.type)) {
       setPhotoError(PhotoError.InvalidType);
@@ -156,6 +158,7 @@ export function ProfileSection() {
     }
     try {
       const dataUrl = await readAvatarFile(file);
+      if (selectionVersion !== photoSelectionVersion.current) return;
       if (
         new TextEncoder().encode(dataUrl).byteLength > MAX_AVATAR_DATA_URI_BYTES
       ) {
@@ -164,7 +167,9 @@ export function ProfileSection() {
       }
       setDraft((prev) => ({ ...prev, avatarUrl: dataUrl }));
     } catch {
-      setPhotoError(PhotoError.ReadFailed);
+      if (selectionVersion === photoSelectionVersion.current) {
+        setPhotoError(PhotoError.ReadFailed);
+      }
     }
   };
 
@@ -280,9 +285,10 @@ export function ProfileSection() {
                         type="button"
                         variant={ButtonVariant.Secondary}
                         size={ButtonSize.Small}
-                        onClick={() =>
-                          setDraft((prev) => ({ ...prev, avatarUrl: "" }))
-                        }
+                        onClick={() => {
+                          photoSelectionVersion.current += 1;
+                          setDraft((prev) => ({ ...prev, avatarUrl: "" }));
+                        }}
                       >
                         {t("account.profile.removePhoto")}
                       </Button>

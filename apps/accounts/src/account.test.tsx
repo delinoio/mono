@@ -107,6 +107,104 @@ describe("account management pages", () => {
     });
   });
 
+  describe("Profile: overlapping photo reads", () => {
+    const firstPhoto = new File(["first"], "first.png", { type: "image/png" });
+    const secondPhoto = new File(["second"], "second.png", {
+      type: "image/png",
+    });
+    const firstPreview = "data:image/png;base64,Zmlyc3Q=";
+    const secondPreview = "data:image/png;base64,c2Vjb25k";
+
+    afterEach(() => {
+      rs.restoreAllMocks();
+    });
+
+    async function openProfile(savedAvatar = "") {
+      const readers = new Map<Blob, FileReader>();
+      rs.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(
+        function (this: FileReader, file: Blob) {
+          readers.set(file, this);
+        },
+      );
+      const api = createFakeApi();
+      api.accountProfile.avatarUrl = savedAvatar;
+      renderApp("/account", { api });
+      await screen.findByRole("button", { name: "Upload photo" });
+      return { api, readers };
+    }
+
+    function selectPhoto(file: File) {
+      fireEvent.change(document.querySelector('input[type="file"]')!, {
+        target: { files: [file] },
+      });
+    }
+
+    async function completeRead(reader: FileReader, dataUrl: string) {
+      Object.defineProperty(reader, "result", { value: dataUrl });
+      await act(async () => {
+        reader.dispatchEvent(new Event("load"));
+      });
+    }
+
+    function preview() {
+      return screen
+        .queryByAltText("Profile photo of Alex Kim")
+        ?.getAttribute("src");
+    }
+
+    test.each(["load", "error"] as const)(
+      "keeps the second photo when the first read later emits %s",
+      async (event) => {
+        const { api, readers } = await openProfile();
+        selectPhoto(firstPhoto);
+        selectPhoto(secondPhoto);
+        await completeRead(readers.get(secondPhoto)!, secondPreview);
+        expect(preview()).toBe(secondPreview);
+
+        const firstReader = readers.get(firstPhoto)!;
+        if (event === "load") {
+          await completeRead(firstReader, firstPreview);
+        } else {
+          await act(async () => {
+            firstReader.dispatchEvent(new Event("error"));
+          });
+        }
+
+        expect(preview()).toBe(secondPreview);
+        expect(
+          screen.queryByText("Could not read the selected image."),
+        ).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+        await waitFor(() =>
+          expect(api.accountProfile.avatarUrl).toBe(secondPreview),
+        );
+      },
+    );
+
+    test("keeps the current preview and error for a newer invalid selection", async () => {
+      const { readers } = await openProfile(secondPreview);
+      selectPhoto(firstPhoto);
+      selectPhoto(new File(["gif"], "photo.gif", { type: "image/gif" }));
+
+      await completeRead(readers.get(firstPhoto)!, firstPreview);
+      expect(preview()).toBe(secondPreview);
+      expect(
+        screen.getByText("Choose a PNG, JPG, or WebP image."),
+      ).toBeTruthy();
+    });
+
+    test("keeps the photo removed after a pending read finishes", async () => {
+      const { api, readers } = await openProfile(secondPreview);
+      selectPhoto(firstPhoto);
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+
+      await completeRead(readers.get(firstPhoto)!, firstPreview);
+      expect(preview()).toBeUndefined();
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(api.accountProfile.avatarUrl).toBe(""));
+    });
+  });
+
   test("Profile: keeps the saved values when the confirmation read fails", async () => {
     const api = createFakeApi();
     renderApp("/account", { api });
