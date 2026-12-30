@@ -329,6 +329,30 @@ test("a past retirement is neither counted nor listed", async () => {
   ).toBeTruthy();
 });
 
+test("catalog retirement dates distinguish the same day in different years", async () => {
+  const retirementDate = (year: number) =>
+    new Date(year, 9, 23, 12).toISOString();
+  const requests = openRetirements({
+    "model.list": [
+      {
+        Provider: "alpha",
+        ID: "first-retirement",
+        RetiresAt: retirementDate(2027),
+      },
+      {
+        Provider: "alpha",
+        ID: "second-retirement",
+        RetiresAt: retirementDate(2028),
+      },
+    ],
+  });
+  await (await request(requests, 0)).release([]);
+  openTab(/^Catalog/);
+
+  expect(screen.getByText(/Retires.*2027/)).toBeTruthy();
+  expect(screen.getByText(/Retires.*2028/)).toBeTruthy();
+});
+
 test("a page refresh reads the open list again", async () => {
   const models = [
     { Provider: "alpha", ID: "first-model", RetiresAt: inDays(6) },
