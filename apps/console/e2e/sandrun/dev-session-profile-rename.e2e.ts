@@ -32,7 +32,7 @@ describe("Dev Sessions after a runner profile rename", () => {
     await screen
       .getByRole("listitem")
       .filter({ hasText: "windows-dev ·" })
-      .getByRole("button", "Edit")
+      .getByRole("button", "Edit windows-dev")
       .tap();
     const dialog = screen.getByRole("dialog", "Edit windows-dev");
     await dialog.getByLabel("Name").fill("windows-dev-renamed");

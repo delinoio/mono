@@ -2946,7 +2946,7 @@ describe("Dev Sessions after profile rename", () => {
     const windows = screen
       .getByRole("listitem")
       .filter({ hasText: "windows-dev ·" });
-    await windows.getByRole("button", "Edit").tap();
+    await windows.getByRole("button", "Edit windows-dev").tap();
     const edit = screen.getByRole("dialog", "Edit windows-dev");
     await edit.getByLabel("Name").tap();
     await browser.keyboard.press("ControlOrMeta+A");
@@ -5752,7 +5752,7 @@ describe("runner profile deletion refresh", () => {
           .getByRole("list", "Runner profiles")
           .getByRole("listitem")
           .filter({ hasText: `${scenario.profile} ·` });
-        await profile.getByRole("button", "Delete").tap();
+        await profile.getByRole("button", `Delete ${scenario.profile}`).tap();
         const dialog = screen.getByRole(
           "alertdialog",
           `Delete ${scenario.profile}?`,
@@ -5869,7 +5869,7 @@ describe("runner profile deletion refresh", () => {
       .getByRole("list", "Runner profiles")
       .getByRole("listitem")
       .filter({ hasText: "linux-build ·" })
-      .getByRole("button", "Delete")
+      .getByRole("button", "Delete linux-build")
       .tap();
     const dialog = screen.getByRole("alertdialog", "Delete linux-build?");
     await dialog.getByRole("button", "Delete profile").tap();
@@ -5923,8 +5923,8 @@ describe("runner profiles", () => {
       expect(layout.clearsActions).toBe(true);
       expect(layout.documentFits).toBe(true);
 
-      const edit = row.getByRole("button", "Edit");
-      const remove = row.getByRole("button", "Delete");
+      const edit = row.getByRole("button", "Edit " + name);
+      const remove = row.getByRole("button", "Delete " + name);
       if (role === "member") {
         await expect(edit).toBeHidden();
         await expect(remove).toBeHidden();
@@ -5961,8 +5961,8 @@ describe("runner profiles", () => {
       .getByRole("list", "Runner profiles")
       .getByRole("listitem")
       .filter({ hasText: "linux-build ·" });
-    await expect(row.getByRole("button", "Edit")).toBeVisible();
-    await expect(row.getByRole("button", "Delete")).toBeVisible();
+    await expect(row.getByRole("button", "Edit linux-build")).toBeVisible();
+    await expect(row.getByRole("button", "Delete linux-build")).toBeVisible();
     expect(await browser.evaluate(measureProfileTitle, "linux-build")).toEqual({
       text: "linux-build · GitHub job · Linux",
       nameLines: 1,
@@ -6005,7 +6005,7 @@ describe("runner profiles", () => {
     const profile = screen
       .getByRole("listitem")
       .filter({ hasText: "linux-build ·" });
-    const openEdit = profile.getByRole("button", "Edit");
+    const openEdit = profile.getByRole("button", "Edit linux-build");
     await openEdit.tap();
     const edit = screen.getByRole("dialog", "Edit linux-build");
     await edit.getByRole("combobox", "Source").tap();
@@ -6111,8 +6111,8 @@ describe("runner profiles", () => {
       .getByRole("listitem")
       .filter({ hasText: "linux-dev ·" });
     await expect(row).toBeVisible();
-    await expect(row.getByRole("button", "Edit")).toBeHidden();
-    await expect(row.getByRole("button", "Delete")).toBeHidden();
+    await expect(row.getByRole("button", "Edit linux-dev")).toBeHidden();
+    await expect(row.getByRole("button", "Delete linux-dev")).toBeHidden();
 
     const layout = await browser.evaluate(measureProfileWorkspace, "linux-dev");
     expect(layout.path).toBe("/home/dev/" + "x".repeat(180) + "/sentinel");
@@ -6134,8 +6134,8 @@ describe("runner profiles", () => {
       .getByRole("list", "Runner profiles")
       .getByRole("listitem")
       .filter({ hasText: "windows-dev ·" });
-    await expect(row.getByRole("button", "Edit")).toBeVisible();
-    await expect(row.getByRole("button", "Delete")).toBeVisible();
+    await expect(row.getByRole("button", "Edit windows-dev")).toBeVisible();
+    await expect(row.getByRole("button", "Delete windows-dev")).toBeVisible();
 
     expect(
       await browser.evaluate(measureProfileWorkspace, "windows-dev"),
@@ -6169,7 +6169,9 @@ describe("runner profiles", () => {
         hasText: "linux-build ·",
       });
       await expect(laterProfile).toBeVisible();
-      await expect(laterProfile.getByRole("button", "Delete")).toBeVisible();
+      await expect(
+        laterProfile.getByRole("button", "Delete linux-build"),
+      ).toBeVisible();
       expect(
         await browser.evaluate(
           () =>
@@ -6178,7 +6180,7 @@ describe("runner profiles", () => {
         ),
       ).toBe(201);
 
-      await laterProfile.getByRole("button", "Edit").tap();
+      await laterProfile.getByRole("button", "Edit linux-build").tap();
       const edit = screen.getByRole("dialog", "Edit linux-build");
       await edit.getByLabel("Name").tap();
       await browser.keyboard.press("ControlOrMeta+A");
@@ -6235,7 +6237,9 @@ describe("runner profiles", () => {
       const renamedProfile = profiles.getByRole("listitem").filter({
         hasText: "linux-build-renamed ·",
       });
-      await renamedProfile.getByRole("button", "Delete").tap();
+      await renamedProfile
+        .getByRole("button", "Delete linux-build-renamed")
+        .tap();
       await screen
         .getByRole("alertdialog", "Delete linux-build-renamed?")
         .getByRole("button", "Delete profile")
@@ -6287,7 +6291,7 @@ describe("runner profiles", () => {
     const profile = screen
       .getByRole("listitem")
       .filter({ hasText: "linux-build ·" });
-    await profile.getByRole("button", "Edit").tap();
+    await profile.getByRole("button", "Edit linux-build").tap();
     const dialog = screen.getByRole("dialog", "Edit linux-build");
     await dialog.getByRole("button", "Save changes").tap();
     await expect(dialog).toBeHidden();
@@ -6306,7 +6310,7 @@ describe("runner profiles", () => {
     const profile = screen
       .getByRole("listitem")
       .filter({ hasText: "linux-build ·" });
-    await profile.getByRole("button", "Edit").tap();
+    await profile.getByRole("button", "Edit linux-build").tap();
     const dialog = screen.getByRole("dialog", "Edit linux-build");
     await dialog.getByLabel("Name").tap();
     await browser.keyboard.press("ControlOrMeta+A");
@@ -6402,7 +6406,7 @@ describe("runner profiles", () => {
       .filter({ hasText: "precise-linux ·" });
     await expect(row).toContainText("queue wait at most 300 ms");
     await app.screenshot("runner-profile-millisecond-duration");
-    await row.getByRole("button", "Edit").tap();
+    await row.getByRole("button", "Edit precise-linux").tap();
     const edit = screen.getByRole("dialog", "Edit precise-linux");
     await expect(edit.getByLabel("Idle TTL (minutes)")).toHaveValue("0.005");
     await expect(edit.getByLabel("Maximum TTL (hours)")).toHaveValue("0.0002");
@@ -6471,7 +6475,7 @@ describe("runner profiles", () => {
       if (creating) {
         await screen.getByRole("button", "Create runner profile").tap();
       } else {
-        await row.getByRole("button", "Edit").tap();
+        await row.getByRole("button", "Edit linux-build").tap();
       }
       const dialog = screen.getByRole(
         "dialog",
@@ -6545,7 +6549,7 @@ describe("runner profiles", () => {
       if (creating) {
         await screen.getByRole("button", "Create runner profile").tap();
       } else {
-        await row.getByRole("button", "Edit").tap();
+        await row.getByRole("button", "Edit linux-build").tap();
       }
       const dialog = screen.getByRole(
         "dialog",
@@ -7712,7 +7716,7 @@ describe("focus after closing the profile forms", () => {
       const edit = list
         .getByRole("listitem")
         .first()
-        .getByRole("button", "Edit");
+        .getByRole("button", "Edit linux-build");
       await focusButton(browser, "Edit", `ul[aria-label="${form.list}"]`);
       await expect(edit).toBeFocused();
       await browser.keyboard.press("Enter");

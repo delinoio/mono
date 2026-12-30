@@ -88,7 +88,7 @@ describe("runner profile validation feedback", () => {
     await screen
       .getByRole("listitem")
       .filter({ hasText: "windows-dev ·" })
-      .getByRole("button", "Edit")
+      .getByRole("button", "Edit windows-dev")
       .tap();
 
     // A saved Windows guest shows no selection and fails the save.
