@@ -69,10 +69,19 @@ function isUUIDv7(value: string | undefined): value is string {
   );
 }
 
-function ProductTarget({ target }: { target: string }) {
+function ProductTarget({
+  target,
+  onResolve,
+}: {
+  target: string;
+  onResolve: () => void;
+}) {
   useEffect(() => {
-    window.location.replace(target);
-  }, [target]);
+    // The directory already checked access. Mount the product only after its
+    // router can read the canonical path, without adding a Back entry.
+    window.history.replaceState(window.history.state, "", target);
+    onResolve();
+  }, [target, onResolve]);
   return null;
 }
 
@@ -330,25 +339,13 @@ export function Directory({
     if (resolved) {
       // The query and fragment select a view in the product, such as a tab.
       const { search, hash } = window.location;
-      return <ProductTarget target={resolved + search + hash} />;
+      return (
+        <ProductTarget
+          target={resolved + search + hash}
+          onResolve={refreshRoute}
+        />
+      );
     }
-    return (
-      <AppShell
-        narrow
-        topBar={
-          <ConsoleTopBar
-            minimal
-            showAccountActions={Boolean(onSignOut)}
-            onSignOut={onSignOut}
-          />
-        }
-        belowTopBar={logoutBanner}
-      >
-        <div className="console-centered-stage">
-          <AccessDenied backHref="/" backLabel={t("backToOrganizations")} />
-        </div>
-      </AppShell>
-    );
   }
 
   if (window.location.pathname === "/github/setup") {
@@ -544,6 +541,7 @@ export function Directory({
           topBar={
             <ConsoleTopBar
               minimal
+              onHomeClick={followConsoleLink}
               showAccountActions={Boolean(onSignOut)}
               onSignOut={onSignOut}
             />
