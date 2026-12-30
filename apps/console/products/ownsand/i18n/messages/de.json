@@ -151,6 +151,7 @@
   "common.language": "Sprache",
   "common.notifications": "Benachrichtigungen",
   "common.goToOrganizations": "Zu Ihren Organisationen",
+  "sandboxes.kpi.partial": "Die Zählung umfasst nur die bisher geladenen Sandboxes.",
   "signIn.failed": "Die Anmeldung wurde nicht gestartet. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
   "errors.refreshFailed": "Die letzte Aktualisierung ist fehlgeschlagen. Diese Seite ist möglicherweise nicht auf dem neuesten Stand. {error}",
   "morePages.organizations.notShown": "Einige Organisationen werden noch nicht angezeigt.",

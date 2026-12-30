@@ -123,6 +123,17 @@ async function showMoreThatFails(
 }
 
 describe("sandboxes page when a Show more request fails", () => {
+  test(
+    "keeps the loaded-page statistics marked as partial after a continuation fails",
+    async () => {
+      await showMoreThatFails();
+      expect(
+        screen.getByText("Counts include only the sandboxes loaded so far."),
+      ).toBeTruthy();
+    },
+    WAIT.timeout + TEST_SETUP_MS,
+  );
+
   for (const settling of [SandboxState.CREATING, SandboxState.DELETING]) {
     test(
       `pauses polling while a ${SandboxState[settling]} row has a continuation error`,

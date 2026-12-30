@@ -151,6 +151,7 @@
   "common.language": "言語",
   "common.notifications": "通知",
   "common.goToOrganizations": "自分の組織一覧へ",
+  "sandboxes.kpi.partial": "統計には、ここまでに読み込まれたサンドボックスのみが含まれます。",
   "signIn.failed": "ログインを開始できませんでした。接続を確認してから再試行してください。",
   "errors.refreshFailed": "前回の更新に失敗したため、このページの情報は最新でない可能性があります。{error}",
   "morePages.organizations.notShown": "まだ表示されていない組織があります。",

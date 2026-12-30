@@ -156,6 +156,7 @@
   "common.language": "Language",
   "common.notifications": "Notifications",
   "common.goToOrganizations": "Go to your organizations",
+  "sandboxes.kpi.partial": "Counts include only the sandboxes loaded so far.",
   "signIn.failed": "Sign-in did not start. Check your connection and try again.",
   "errors.refreshFailed": "The last refresh failed, so this page may be out of date. {error}",
   "morePages.organizations.notShown": "Some organizations are not shown yet.",
