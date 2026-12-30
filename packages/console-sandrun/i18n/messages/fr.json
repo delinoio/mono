@@ -269,7 +269,7 @@
   "common.column.created": "Date de création",
   "common.filter.allStates": "Tous les états",
   "devSessions.title": "Sessions de développement",
-  "devSessions.description": "Une session de développement est un bac à sable réservé à un seul utilisateur pour les builds et les tests sur un autre système d’exploitation invité. Exécutez des commandes et copiez des fichiers avec la CLI SandRun, le serveur MCP SandRun ou les SDK. La console n’affiche ni les commandes, ni leurs résultats, ni les fichiers.",
+  "devSessions.description": "Une session de développement est un bac à sable réservé à un seul utilisateur pour les builds et les tests sur un autre système d’exploitation invité. Exécutez des commandes et copiez des fichiers avec la CLI SandRun, le serveur MCP SandRun ou le SDK Go. La console n’affiche ni les commandes, ni leurs résultats, ni les fichiers.",
   "devSessions.filter.everyone": "Tout le monde",
   "devSessions.filter.mine": "Mes sessions uniquement",
   "devSessions.filter.showEnded": "Afficher les sessions de développement terminées",

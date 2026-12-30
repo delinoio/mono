@@ -272,7 +272,7 @@
   "common.filter.allStates": "All states",
   "devSessions.title": "Dev sessions",
   "devSessions.tableRegion": "Dev sessions table",
-  "devSessions.description": "A dev session is a single-user sandbox for builds and tests on another guest OS. Run commands and copy files with the SandRun CLI, the SandRun MCP server or the SDKs. The console shows no commands, output or files.",
+  "devSessions.description": "A dev session is a single-user sandbox for builds and tests on another guest OS. Run commands and copy files with the SandRun CLI, the SandRun MCP server or the Go SDK. The console shows no commands, output or files.",
   "devSessions.filter.everyone": "Everyone",
   "devSessions.filter.mine": "Only mine",
   "devSessions.filter.showEnded": "Show ended dev sessions",

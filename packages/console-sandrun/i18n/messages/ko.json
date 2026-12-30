@@ -269,7 +269,7 @@
   "common.column.created": "생성",
   "common.filter.allStates": "모든 상태",
   "devSessions.title": "개발 세션",
-  "devSessions.description": "개발 세션은 다른 게스트 OS에서 빌드와 테스트를 실행하는 1인용 샌드박스입니다. SandRun CLI, SandRun MCP 서버 또는 SDK로 명령을 실행하고 파일을 복사하세요. 콘솔에는 명령, 출력, 파일이 표시되지 않습니다.",
+  "devSessions.description": "개발 세션은 다른 게스트 OS에서 빌드와 테스트를 실행하는 1인용 샌드박스입니다. SandRun CLI, SandRun MCP 서버 또는 Go SDK로 명령을 실행하고 파일을 복사하세요. 콘솔에는 명령, 출력, 파일이 표시되지 않습니다.",
   "devSessions.filter.everyone": "모든 사용자",
   "devSessions.filter.mine": "내 세션만",
   "devSessions.filter.showEnded": "종료된 개발 세션 표시",

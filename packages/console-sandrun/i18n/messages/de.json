@@ -269,7 +269,7 @@
   "common.column.created": "Erstellt",
   "common.filter.allStates": "Alle Status",
   "devSessions.title": "Entwicklungssitzungen",
-  "devSessions.description": "Eine Entwicklungssitzung ist eine Sandbox für eine einzelne Person, in der Builds und Tests auf einem anderen Gastbetriebssystem ausgeführt werden können. Mit der SandRun CLI, dem SandRun MCP-Server oder den SDKs führen Sie Befehle aus und kopieren Dateien. Die Konsole zeigt keine Befehle, Ausgaben oder Dateien an.",
+  "devSessions.description": "Eine Entwicklungssitzung ist eine Sandbox für eine einzelne Person, in der Builds und Tests auf einem anderen Gastbetriebssystem ausgeführt werden können. Mit der SandRun CLI, dem SandRun MCP-Server oder dem Go SDK führen Sie Befehle aus und kopieren Dateien. Die Konsole zeigt keine Befehle, Ausgaben oder Dateien an.",
   "devSessions.filter.everyone": "Alle",
   "devSessions.filter.mine": "Nur meine",
   "devSessions.filter.showEnded": "Beendete Entwicklungssitzungen anzeigen",

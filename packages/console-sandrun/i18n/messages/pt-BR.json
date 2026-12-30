@@ -269,7 +269,7 @@
   "common.column.created": "Data de criação",
   "common.filter.allStates": "Todos os estados",
   "devSessions.title": "Sessões de desenvolvimento",
-  "devSessions.description": "Uma sessão de desenvolvimento é um sandbox para um único usuário executar builds e testes em outro SO convidado. Execute comandos e copie arquivos com a CLI do SandRun, o servidor MCP do SandRun ou os SDKs. O console não mostra comandos, saídas nem arquivos.",
+  "devSessions.description": "Uma sessão de desenvolvimento é um sandbox para um único usuário executar builds e testes em outro SO convidado. Execute comandos e copie arquivos com a CLI do SandRun, o servidor MCP do SandRun ou o SDK Go. O console não mostra comandos, saídas nem arquivos.",
   "devSessions.filter.everyone": "Todos",
   "devSessions.filter.mine": "Só minhas",
   "devSessions.filter.showEnded": "Mostrar sessões de desenvolvimento encerradas",

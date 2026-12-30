@@ -269,7 +269,7 @@
   "common.column.created": "作成日時",
   "common.filter.allStates": "すべての状態",
   "devSessions.title": "開発セッション",
-  "devSessions.description": "開発セッションは、別のゲストOSでビルドやテストを行うための、ユーザー1人専用のサンドボックスです。コマンドの実行やファイルのコピーには、SandRun CLI、SandRun MCPサーバー、またはSDKを使用します。コンソールにはコマンド、出力、ファイルは表示されません。",
+  "devSessions.description": "開発セッションは、別のゲストOSでビルドやテストを行うための、ユーザー1人専用のサンドボックスです。コマンドの実行やファイルのコピーには、SandRun CLI、SandRun MCPサーバー、またはGo SDKを使用します。コンソールにはコマンド、出力、ファイルは表示されません。",
   "devSessions.filter.everyone": "全員",
   "devSessions.filter.mine": "自分のみ",
   "devSessions.filter.showEnded": "終了した開発セッションを表示",
