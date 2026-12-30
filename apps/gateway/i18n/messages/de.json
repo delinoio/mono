@@ -258,6 +258,7 @@
   "providers.searching": "Suche läuft…",
   "providers.findPresets": "Vorlagen suchen",
   "providers.manualConfigurationRequired": "Manuelle Konfiguration erforderlich",
+  "providers.hostedLoopbackUnavailable": "Dieser lokale Endpunkt ist in Gateway Cloud nicht verfügbar. Verwenden Sie einen unterstützten öffentlichen HTTPS-Endpunkt.",
   "providers.usePreset": "Vorlage verwenden",
   "providers.setUpManually": "Manuell einrichten",
   "providers.noMatchingProviderPresetsFound": "Keine passenden Anbietervorlagen gefunden.",
