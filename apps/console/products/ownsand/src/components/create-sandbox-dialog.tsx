@@ -564,8 +564,6 @@ export function CreateSandboxDialog({
     sending.current = false;
     setShownKey(undefined);
     setValidation(undefined);
-    setLabelText("");
-    // The dialog showed these, so the next opening need not repeat them.
     for (const item of store.list(organizationId)) {
       if (hasLapsed(item) && !item.replaying) {
         store.remove(organizationId, item.key);
@@ -689,6 +687,8 @@ export function CreateSandboxDialog({
             },
           };
           store.add(submission);
+          // The saved request owns its labels. A new draft must not reuse them.
+          setLabelText("");
           setShownKey(key);
         }
         if (submission.status === CreateStatus.Unconfirmed) {
@@ -720,6 +720,7 @@ export function CreateSandboxDialog({
           ) {
             store.remove(attemptOrg, submission.key);
             if (!opening.isCurrent()) return;
+            setLabelText(submission.form.labelText);
             setShownKey(undefined);
             throw error;
           }
