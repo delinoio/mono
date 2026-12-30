@@ -1690,6 +1690,10 @@ for (const path of [
   "servers/internal/devlauncher/launcher.mjs",
   "servers/internal/devlauncher/phase-supervisor.mjs",
   "servers/internal/devlauncher/supervised-launcher.mjs",
+  // The launcher tests import them.
+  "servers/internal/devlauncher/common-test-fixtures.mjs",
+  "servers/internal/devlauncher/launcher-test-fixtures.mjs",
+  "servers/internal/devlauncher/supervised-launcher-test-fixtures.mjs",
 ]) {
   test(`${path} selects the Go checks and the workspace jobs`, (t) => {
     const f = fixture(t);
