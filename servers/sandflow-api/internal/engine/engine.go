@@ -3,23 +3,15 @@
 package engine
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
-	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/delinoio/mono/go/uuidv7"
 )
 
-const (
-	pollInterval = 2 * time.Second
-	maxParallel  = 8
-	maxValue     = 64 << 10
-)
+const maxValue = 64 << 10
 
 func NewRun(id, workflowID string, def Definition, input json.RawMessage, memory string, now time.Time) (*Run, error) {
 	if len(input) == 0 {
@@ -78,22 +70,9 @@ func (s *Step) latest() *Attempt {
 }
 
 func (s *Step) finish(now time.Time, output json.RawMessage) {
-	if len(output) == 0 {
-		output = json.RawMessage("null")
-	}
 	s.Status, s.Result, s.WakeAt = StatusSucceeded, output, nil
 	a := s.latest()
 	a.EndedAt, a.Output, a.State = &now, output, nil
-}
-
-func (s *Step) fail(now time.Time, reason string) error {
-	a := s.latest()
-	a.EndedAt, a.Error, a.State = &now, reason, nil
-	s.Status, s.Error, s.WakeAt = StatusPaused, reason, nil
-	if len(s.Attempts) <= s.Retries {
-		return s.start(now)
-	}
-	return nil
 }
 
 // A manual resolution must match the SDK result type. Never allow it to
@@ -205,115 +184,4 @@ func (r *Run) schedule(now time.Time) {
 	} else {
 		r.Status = StatusWaiting
 	}
-}
-
-// Advance never dispatches a newly allocated attempt within the same turn.
-// A lost commit can therefore replay an Execute call with its original ID.
-// On a non-nil error the caller must discard the in-memory run.
-func (r *Run) Advance(ctx context.Context, executor Executor, now time.Time) error {
-	if r.Status != StatusRunning && (r.Status != StatusWaiting || r.WakeAt == nil || r.WakeAt.After(now)) {
-		return nil
-	}
-	var indexes []int
-	for i := range r.Steps {
-		s := &r.Steps[i]
-		if s.Status == StatusWaiting && s.WakeAt != nil && !s.WakeAt.After(now) {
-			if s.Kind == KindSleep {
-				s.finish(now, nil)
-				continue
-			}
-			indexes = append(indexes, i)
-		} else if s.Status == StatusRunning {
-			indexes = append(indexes, i)
-		}
-	}
-	if len(indexes) == 0 {
-		r.schedule(now)
-		if r.Status != StatusRunning {
-			return nil
-		}
-		last := r.Steps[len(r.Steps)-1]
-		if last.Gate && string(last.Result) == "true" {
-			// The preceding manager's immutable decision is precisely the
-			// batch presented to the owner when the gate was created.
-			return r.dispatchApproved(now)
-		}
-		return r.controller(now)
-	}
-	// Prioritize first submissions, then poll the oldest deadlines first.
-	// Otherwise one full group of slow calls could starve every later step.
-	slices.SortStableFunc(indexes, func(i, j int) int {
-		a, b := r.Steps[i].WakeAt, r.Steps[j].WakeAt
-		if a == nil && b == nil {
-			return 0
-		}
-		if a == nil {
-			return -1
-		}
-		if b == nil {
-			return 1
-		}
-		return a.Compare(*b)
-	})
-	indexes = indexes[:min(len(indexes), maxParallel)]
-	responses := make([]Response, len(indexes))
-	started := time.Now()
-	ended := make([]time.Time, len(indexes))
-	pollCtx, cancel := context.WithTimeout(ctx, 40*time.Second)
-	defer cancel()
-	var workers sync.WaitGroup
-	for j, i := range indexes {
-		workers.Go(func() {
-			req := r.request(&r.Steps[i])
-			resp, err := executor.Execute(pollCtx, req)
-			ended[j] = now.Add(time.Since(started))
-			if err != nil {
-				resp = Response{Error: "The executor could not complete this attempt."}
-			}
-			responses[j] = resp
-		})
-	}
-	workers.Wait()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	for j, i := range indexes {
-		if err := r.consume(i, responses[j], ended[j]); err != nil {
-			return err
-		}
-	}
-	r.schedule(now.Add(time.Since(started)))
-	return nil
-}
-
-func (r *Run) consume(index int, resp Response, now time.Time) error {
-	step := &r.Steps[index]
-	attempt := step.latest()
-	if resp.SessionID != "" {
-		attempt.SessionID = resp.SessionID
-	}
-	if resp.DeviceID != "" {
-		attempt.DeviceID = resp.DeviceID
-	}
-	if len(resp.State) > 5<<20 || (len(resp.State) > 0 && !json.Valid(resp.State)) ||
-		(len(resp.Output) > 0 && !json.Valid(resp.Output)) {
-		resp = Response{Error: "The executor returned invalid state or output."}
-	}
-	if resp.Error == "" && resp.Pending {
-		wake := now.Add(pollInterval)
-		step.WakeAt, step.Status, attempt.State = &wake, StatusWaiting, resp.State
-		return nil
-	}
-	attempt.Output = resp.Output
-	if resp.Error == "" && (step.Kind == KindManager || step.Kind == KindScript) {
-		// Validate all proposed work before exposing any of it to Execute.
-		// A successful turn can append to Steps and invalidate step.
-		return r.applyDecision(step, resp, now)
-	}
-	if resp.Error != "" {
-		slog.Warn("sandflow_attempt_failed", "run_id", r.ID, "step_id", step.ID, "attempt_id", attempt.ID, "kind", step.Kind)
-		return step.fail(now, resp.Error)
-	}
-	step.finish(now, resp.Output)
-	return nil
 }

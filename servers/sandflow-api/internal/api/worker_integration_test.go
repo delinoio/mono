@@ -445,17 +445,36 @@ func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Ru
 	if _, err = c.SaveMemory(ctx, request(&v1.SaveMemoryRequest{WorkflowId: wid, Markdown: "old note"})); err != nil {
 		t.Fatal(err)
 	}
-	old := legacyWorker{Service: &Service{DB: d}}
-	var lost claim
+	var firstAttempt string
 	if f.handoff {
-		if _, err = c.StartRun(ctx, request(&v1.StartRunRequest{WorkflowId: wid, RequestId: id(t)})); err != nil {
-			t.Fatal(err)
-		}
-		lost, err = old.claim(ctx)
+		started, err := c.StartRun(ctx, request(&v1.StartRunRequest{WorkflowId: wid, RequestId: id(t)}))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = d.Pool.Exec(ctx, "UPDATE runs SET lease_until=now()-interval '1 second'"); err != nil {
+		firstAttempt = started.Msg.Run.Steps[0].Attempts[0].AttemptId
+		// Replace the lease while the Rust worker is in SandCrew. The stale
+		// turn must not commit its failure. The next claim reuses the attempt.
+		replacement := id(t)
+		f.faults = &workerFaults{reject: func(method string, msg proto.Message, call int) error {
+			if method != "CreateSession" {
+				return nil
+			}
+			req := msg.(*crew.CreateSessionRequest)
+			if req.ClientRequestId != firstAttempt || req.RunnerProfileId != actor.RunnerProfileID {
+				t.Error("changed attempt or profile after lease loss")
+			}
+			if call != 1 {
+				return nil
+			}
+			tag, err := d.Pool.Exec(ctx, "UPDATE runs SET lease_id=$1,lease_until=now()-interval '1 second' WHERE run_id=$2 AND lease_until>now()", replacement, started.Msg.Run.RunId)
+			if err != nil || tag.RowsAffected() != 1 {
+				t.Errorf("could not supersede lease: %v", err)
+			}
+			return connect.NewError(connect.CodePermissionDenied, errors.New("stale turn"))
+		}}
+		w = saved.Msg.Workflow
+		w.RunnerProfileId = id(t)
+		if _, err = c.SaveWorkflow(ctx, request(&v1.SaveWorkflowRequest{Workflow: w})); err != nil {
 			t.Fatal(err)
 		}
 		if _, err = c.SaveMemory(ctx, request(&v1.SaveMemoryRequest{WorkflowId: wid, Revision: 1, Markdown: "concurrent edit"})); err != nil {
@@ -499,11 +518,8 @@ func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Ru
 				want := "new note"
 				if f.handoff {
 					want = "concurrent edit"
-					if flow.Steps[0].Attempts[0].ID != lost.state.Run.Steps[0].Attempts[0].ID {
+					if flow.Steps[0].Attempts[0].ID != firstAttempt {
 						t.Fatal("replaced a pending attempt")
-					}
-					if err := old.commitTurn(ctx, lost); !errors.Is(err, errLeaseLost) {
-						t.Fatal("accepted a stale lease")
 					}
 				}
 				var doc string
