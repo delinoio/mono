@@ -221,10 +221,9 @@ test("registration sends only a name of at most 128 UTF-8 bytes", async () => {
   // 129 bytes each: Hangul syllables use 3 bytes and the emoji uses 4.
   for (const value of ["가".repeat(43), "😀".repeat(33), "a".repeat(129)]) {
     fireEvent.change(name, { target: { value } });
+    expect(name.checkValidity()).toBe(false);
+    expect(name.validationMessage).toContain("128 bytes");
     click("Register");
-    expect((await screen.findByRole("alert")).textContent).toContain(
-      "128 bytes",
-    );
     expect(name.value).toBe(value);
   }
   expect(names).toEqual([]);
@@ -236,6 +235,7 @@ test("registration sends only a name of at most 128 UTF-8 bytes", async () => {
     `  ${accepted[0]}  `,
   ].entries()) {
     fireEvent.change(name, { target: { value } });
+    expect(name.checkValidity()).toBe(true);
     click("Register");
     await waitFor(() => expect(names).toHaveLength(index + 1));
     await screen.findByText(/already uses this name/);
