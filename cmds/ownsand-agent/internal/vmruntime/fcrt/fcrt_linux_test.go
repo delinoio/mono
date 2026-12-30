@@ -734,7 +734,7 @@ done
 		{"missing", "./tools/missing-firecracker"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r, err := newRuntime(Options{Binary: tc.binary, Logger: quiet()}, func() error { return nil })
+			r, err := newTestRuntime(Options{Binary: tc.binary, Logger: quiet()}, func() error { return nil })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -916,7 +916,7 @@ exit 1`)
 			t.Fatal(err)
 		}
 	}
-	r, err := newRuntime(Options{Binary: bin, Kernel: kernel, Rootfs: rootfs, Logger: quiet()}, func() error { return nil })
+	r, err := newTestRuntime(Options{Binary: bin, Kernel: kernel, Rootfs: rootfs, Logger: quiet()}, func() error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -972,7 +972,7 @@ exit 1`)
 // tap devices and the nftables table of the host.
 func TestRuntimeRunsNetworkRefresh(t *testing.T) {
 	cleanups := 0
-	r, err := newRuntime(Options{Binary: filepath.Join(t.TempDir(), "missing"), Network: netpolicy.NewManager(quiet()), Logger: quiet()}, func() error {
+	r, err := newTestRuntime(Options{Binary: filepath.Join(t.TempDir(), "missing"), Network: netpolicy.NewManager(quiet()), Logger: quiet()}, func() error {
 		cleanups++
 		return nil
 	})
@@ -1007,7 +1007,7 @@ func TestRuntimeCleanupHostRunsHostCleanup(t *testing.T) {
 	cleanups := 0
 	fail := errors.New("delete nftables table inet ownsand: simulated")
 	var result error
-	r, err := newRuntime(Options{Binary: filepath.Join(t.TempDir(), "missing"), Network: netpolicy.NewManager(quiet()), Logger: quiet()}, func() error {
+	r, err := newTestRuntime(Options{Binary: filepath.Join(t.TempDir(), "missing"), Network: netpolicy.NewManager(quiet()), Logger: quiet()}, func() error {
 		cleanups++
 		return result
 	})
@@ -1029,7 +1029,7 @@ func TestRuntimeCleanupHostRunsHostCleanup(t *testing.T) {
 // loop.
 func TestRuntimeWithoutNetworkSkipsCleanupAndRefresh(t *testing.T) {
 	cleanups := 0
-	r, err := newRuntime(Options{Binary: filepath.Join(t.TempDir(), "missing"), Logger: quiet()}, func() error {
+	r, err := newTestRuntime(Options{Binary: filepath.Join(t.TempDir(), "missing"), Logger: quiet()}, func() error {
 		cleanups++
 		return nil
 	})

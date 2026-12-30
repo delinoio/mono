@@ -175,7 +175,7 @@ func newStateFixture(t *testing.T) *stateFixture {
 // runtime returns a new runtime on the same files, like a restarted agent.
 func (f *stateFixture) runtime() *Runtime {
 	f.t.Helper()
-	r, err := newRuntime(f.opts, func() error { return nil })
+	r, err := newTestRuntime(f.opts, func() error { return nil })
 	if err != nil {
 		f.t.Fatal(err)
 	}

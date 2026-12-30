@@ -196,6 +196,9 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 		return nil, err
 	}
 	defer release()
+	if r.jailErr != nil {
+		return nil, fmt.Errorf("%w: %w", vmruntime.ErrUnsupported, r.jailErr)
+	}
 	start := time.Now()
 	stateDir, err = filepath.Abs(stateDir)
 	if err != nil {
