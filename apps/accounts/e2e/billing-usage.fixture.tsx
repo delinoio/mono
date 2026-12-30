@@ -41,6 +41,15 @@ const fixture = {
     // Ensure there is a Tab stop after the single-page usage table.
     addLedgerEntries(account, 51);
   },
+  seedExtremeLedger() {
+    account.ledger = [
+      {
+        ...account.ledger[0]!,
+        amountUsdMicros: -9_223_372_036_854_775_807n,
+        balanceAfterUsdMicros: -9_223_372_036_854_775_807n,
+      },
+    ];
+  },
   seedPagination() {
     account.usage.length = 0;
     addUsageRows(account, 201, 1_000_000n);
