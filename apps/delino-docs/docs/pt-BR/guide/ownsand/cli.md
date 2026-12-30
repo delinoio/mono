@@ -98,7 +98,7 @@ O comando `device get --output json` mostra as verificações do hipervisor de u
 
 Gerencie os membros da equipe no [Delino Console](https://console.delino.io) em **Configurações** → **Membros**. Só o proprietário pode nomear administradores ou transferir a propriedade. Um administrador pode remover membros comuns. O proprietário administra todos os produtos. Em **Configurações** → **Permissões**, ele concede acesso por produto aos demais membros, inclusive aos administradores da organização.
 
-Os comandos `member` e `org create`, `org transfer` e `org delete` só funcionam em instalações independentes, não no serviço hospedado pela Delino.
+Os comandos `member`, assim como `org create`, `org transfer` e `org delete`, falham com `failed_precondition`.
 
 | Comando                                                   | Acesso       | Opções                                             |
 | --------------------------------------------------------- | ------------ | -------------------------------------------------- |

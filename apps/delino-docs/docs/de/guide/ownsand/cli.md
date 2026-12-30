@@ -98,7 +98,7 @@ Für `--state` bei `sandbox list` sind die Werte `creating`, `running`, `paused`
 
 Verwalten Sie Teammitglieder in [Delino Console](https://console.delino.io) unter **Einstellungen** → **Mitglieder**. Nur der Inhaber kann Administratoren ernennen oder die Inhaberschaft übertragen. Administratoren können einfache Mitglieder entfernen. Der Inhaber hat Administratorzugriff auf alle Produkte. Unter **Einstellungen** → **Berechtigungen** gewährt er allen anderen Mitgliedern, auch Administratoren der Organisation, Zugriff auf jedes einzelne Produkt.
 
-Die `member`-Befehle sowie `org create`, `org transfer` und `org delete` funktionieren nur bei eigenständigen Installationen, nicht im gehosteten Dienst von Delino.
+Die `member`-Befehle sowie `org create`, `org transfer` und `org delete` schlagen mit `failed_precondition` fehl.
 
 | Befehl                                                    | Zugriff       | Optionen                                                                         |
 | --------------------------------------------------------- | ------------- | -------------------------------------------------------------------------------- |
