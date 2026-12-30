@@ -81,7 +81,7 @@ func TestRemovalDiscardsQueuedUpdate(t *testing.T) {
 						confirm.AgentServiceClient = o.Control.Agent
 						o.Control.Agent = &confirm
 					})
-					h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+					h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 					sandboxID, _ := uuidv7.NewString()
 					if res := h.command(createCommand(sandboxID)); res.GetCreateSandbox().GetSandbox().GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 						t.Fatalf("create before removal: %v", res)
@@ -161,7 +161,7 @@ func TestRemovalDrainsAdmittedInstaller(t *testing.T) {
 			h := startAgent(t, cp, st, id, a)
 			unblock := sync.OnceFunc(func() { close(env.unblock) })
 			t.Cleanup(unblock)
-			h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+			h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 			queueRemovalTestUpdate(h, false)
 			waitClosed(t, env.entered, "an admitted installation")
 			h.requestDeviceRemoval(false)
@@ -294,7 +294,7 @@ func TestQueuedUpdateInstallsAfterSandboxStops(t *testing.T) {
 	st, id := enrollDevice(t, cp)
 	env := newUpdateEnv(t, false)
 	h := startWith(t, cp, st, id, env.tweak)
-	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 	sandboxID, _ := uuidv7.NewString()
 	if res := h.command(createCommand(sandboxID)); res.GetCreateSandbox().GetSandbox().GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 		t.Fatalf("create before update: %v", res)
