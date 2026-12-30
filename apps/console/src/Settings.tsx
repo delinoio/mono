@@ -418,17 +418,22 @@ export function Settings({
     currentMember.membershipId === membership.membershipId &&
     currentMember.role === membership.role,
   );
+  const membersMembershipMismatch =
+    members.isSuccess && !membersMembershipConfirmed;
   const membersAccessLost =
     membersAccessDenied ||
     membersAccessMarker.data ||
-    (members.isSuccess && !membersMembershipConfirmed);
+    membersMembershipMismatch;
   const invitationAccessLost =
     invitationErrorCode === Code.Unauthenticated ||
     invitationErrorCode === Code.PermissionDenied ||
     invitationErrorCode === Code.NotFound ||
     invitationErrorCode === Code.FailedPrecondition;
   useEffect(() => {
-    if (membersAccessDenied && !membersAccessMarker.data) {
+    if (
+      (membersAccessDenied || membersMembershipMismatch) &&
+      !membersAccessMarker.data
+    ) {
       cache.setQueryData(membersAccessLostKey, true);
     } else if (
       members.isSuccess &&
@@ -441,6 +446,7 @@ export function Settings({
     cache,
     members.isSuccess,
     membersMembershipConfirmed,
+    membersMembershipMismatch,
     membersAccessDenied,
     membersAccessMarker.data,
     membersAccessLostKey,

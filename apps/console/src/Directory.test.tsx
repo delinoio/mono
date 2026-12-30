@@ -1713,6 +1713,69 @@ test("keeps roster and settings hidden after access loss until a fresh roster su
   );
 });
 
+test.each(["demotion", "missing viewer", "changed membership ID"])(
+  "keeps settings hidden after a successful %s roster mismatch and a transient error",
+  async (mismatch) => {
+    let memberReads = 0;
+    const peer = {
+      membershipId: "peer",
+      userId: "peer-user",
+      role: OrganizationRole.MEMBER,
+    };
+    const memberKey = [
+      "directory",
+      owner.userId,
+      team.organizationId,
+      "members",
+      owner.membershipId,
+    ];
+    mount("/orgs/studio/settings/members", {
+      listOrganizationMembers: () => {
+        memberReads += 1;
+        if (memberReads === 1) return { members: [owner, peer] };
+        if (memberReads === 2) {
+          const currentViewer =
+            mismatch === "demotion"
+              ? { ...owner, role: OrganizationRole.MEMBER }
+              : mismatch === "changed membership ID"
+                ? { ...owner, membershipId: "rejoined-owner" }
+                : undefined;
+          return {
+            members: currentViewer ? [currentViewer, peer] : [peer],
+          };
+        }
+        if (memberReads === 3)
+          throw new ConnectError("directory unavailable", Code.Unavailable);
+        return { members: [owner, peer] };
+      },
+    });
+
+    await screen.findByLabelText(messages.name);
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: memberKey });
+    });
+    await waitFor(() => expect(memberReads).toBe(2));
+    expect(screen.queryByText("peer-user")).toBeNull();
+    expect(screen.queryByLabelText(messages.name)).toBeNull();
+    expect(screen.queryByRole("button", { name: messages.retry })).toBeNull();
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: memberKey });
+    });
+    await waitFor(() => expect(memberReads).toBe(3));
+    expect(screen.queryByText("peer-user")).toBeNull();
+    expect(screen.queryByLabelText(messages.name)).toBeNull();
+    expect(screen.queryByRole("button", { name: messages.retry })).toBeNull();
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: memberKey });
+    });
+    await waitFor(() => expect(memberReads).toBe(4));
+    expect(await screen.findByText("peer-user")).toBeTruthy();
+    expect(screen.getByLabelText(messages.name)).toBeTruthy();
+  },
+);
+
 test("keeps access loss after the Members page is unmounted for five minutes", async () => {
   rs.useFakeTimers({
     toFake: ["setTimeout", "clearTimeout"],
