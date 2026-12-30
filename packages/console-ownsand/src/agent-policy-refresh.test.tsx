@@ -3,6 +3,7 @@ import {
   Code,
   ConnectError,
   createClient,
+  createRouterTransport,
   type Transport,
 } from "@connectrpc/connect";
 import { AgentVersionPolicyMode } from "@delino/ownsand-protos/v1/common_pb";
@@ -25,6 +26,7 @@ import {
   fireEvent,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { toast } from "delino-ui/toast";
 import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
@@ -51,7 +53,12 @@ afterEach(() => {
 function controlPlane() {
   const mock = createMockTransport();
   const server = createClient(DeviceService, mock);
+  const readPolicy = DeviceService.method.getAgentVersionPolicy;
+  const emptyPolicy = createRouterTransport((router) =>
+    router.rpc(readPolicy, () => ({})),
+  );
   const state = {
+    omitPolicy: false,
     failReadback: false,
     failSaves: false,
     // While set, a save response is held after the server applied the save.
@@ -61,7 +68,10 @@ function controlPlane() {
   const transport: Transport = {
     ...mock,
     async unary(method, ...rest) {
-      if (method.name === "GetAgentVersionPolicy" && state.failReadback) {
+      if (method.name === readPolicy.name && state.omitPolicy) {
+        return emptyPolicy.unary(method, ...rest);
+      }
+      if (method.name === readPolicy.name && state.failReadback) {
         throw new ConnectError("the policy readback failed", Code.Unavailable);
       }
       if (method.name === "UpdateAgentVersionPolicy") {
@@ -137,6 +147,34 @@ const openBilling = () => openSection("Billing & Usage");
 const openGeneral = () => openSection("General & Policy");
 
 describe("agent version policy during a refresh", () => {
+  test("hides the editor until the response includes a policy", async () => {
+    const { render, refresh, serverChange, state } = controlPlane();
+    state.omitPolicy = true;
+    render();
+
+    await screen.findByText(
+      "Agent version policy details are unavailable.",
+      {},
+      WAIT,
+    );
+    const policy = within(
+      screen.getByRole("region", { name: "Agent version policy" }),
+    );
+    expect(policy.queryAllByRole("radio")).toHaveLength(0);
+    expect(policy.queryByRole("button", { name: "Save policy" })).toBeNull();
+
+    await serverChange(AgentVersionPolicyMode.PIN, "1.4.2");
+    state.omitPolicy = false;
+    await refresh();
+    await screen.findByRole("button", { name: "Save policy" }, WAIT);
+    expect(
+      policy.queryByText("Agent version policy details are unavailable."),
+    ).toBeNull();
+    expect(selected(PIN)).toBe("true");
+    expect(input().value).toBe("1.4.2");
+    expect(state.saves).toHaveLength(0);
+  });
+
   test(
     "focuses the invalid pinned version after each blank save",
     async () => {

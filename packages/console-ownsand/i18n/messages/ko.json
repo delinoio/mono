@@ -498,6 +498,7 @@
   "agentPolicy.title": "에이전트 버전 정책",
   "agentPolicy.description": "이 조직의 기기에 설치할 에이전트 버전을 결정합니다.",
   "agentPolicy.loading": "에이전트 버전 정책 불러오는 중",
+  "agentPolicy.unavailable": "에이전트 버전 정책의 세부 정보를 확인할 수 없습니다.",
   "agentPolicy.mode": "업데이트 모드",
   "agentPolicy.pinnedVersion": "고정 버전",
   "agentPolicy.lastChanged": "최근 변경: {time}",

@@ -498,6 +498,7 @@
   "agentPolicy.title": "Política de versión del agente",
   "agentPolicy.description": "Determina qué versión del agente instalan los dispositivos de esta organización.",
   "agentPolicy.loading": "Cargando la política de versión del agente",
+  "agentPolicy.unavailable": "Los detalles de la política de versión del agente no están disponibles.",
   "agentPolicy.mode": "Modo de actualización",
   "agentPolicy.pinnedVersion": "Versión fijada",
   "agentPolicy.lastChanged": "Último cambio: {time}",
