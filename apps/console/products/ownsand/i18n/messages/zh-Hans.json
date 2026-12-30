@@ -323,7 +323,7 @@
   "sandbox.details.created": "创建时间",
   "sandbox.details.labels": "标签",
   "sandbox.guestValue": "{guest}（宿主机：{host} {arch}）",
-  "sandbox.deleteDialog.title": "删除此沙箱？",
+  "sandbox.deleteDialog.title": "删除沙箱 {id}？",
   "sandbox.deleteDialog.description": "此操作会从设备上删除沙箱及其磁盘，但会保留快照。",
   "sandbox.deleteDialog.confirm": "删除沙箱",
   "devices.vcpuSummary": "{allocated} / {effective}（{limit} × {ratio}）",

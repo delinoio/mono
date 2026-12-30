@@ -331,7 +331,7 @@
   "sandbox.details.created": "Created",
   "sandbox.details.labels": "Labels",
   "sandbox.guestValue": "{guest} on {host} {arch}",
-  "sandbox.deleteDialog.title": "Delete this sandbox?",
+  "sandbox.deleteDialog.title": "Delete sandbox {id}?",
   "sandbox.deleteDialog.description": "This deletes the sandbox and its disk from the device. Its snapshots are kept.",
   "sandbox.deleteDialog.confirm": "Delete sandbox",
   "devices.vcpuSummary": "{allocated} of {effective} ({limit} × {ratio})",

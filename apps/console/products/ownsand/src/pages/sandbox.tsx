@@ -537,7 +537,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
       <ConfirmDialog
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
-        title={t("sandbox.deleteDialog.title")}
+        title={t("sandbox.deleteDialog.title", { id: ids.sandboxId })}
         description={t("sandbox.deleteDialog.description")}
         confirmLabel={t("sandbox.deleteDialog.confirm")}
         onConfirm={confirmDeleteSandbox}

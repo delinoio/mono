@@ -528,6 +528,7 @@ describe("sandboxes", () => {
     await dialog.getByRole("button", "Create").tap();
     await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
     const sandboxPath = await browser.evaluate(() => location.pathname);
+    const sandboxId = sandboxPath.split("/").at(-1);
 
     await screen.getByRole("link", "Devices", { exact: true }).tap();
     await checkAllocation(13, 22, 97, "after-create");
@@ -535,7 +536,7 @@ describe("sandboxes", () => {
     await browser.locator(`a[href="${sandboxPath}"]`).tap();
     await screen.getByRole("button", "Delete", { exact: true }).tap();
     await screen
-      .getByRole("alertdialog", "Delete this sandbox?")
+      .getByRole("alertdialog", `Delete sandbox ${sandboxId}?`)
       .getByRole("button", "Delete sandbox")
       .tap();
     await expect(

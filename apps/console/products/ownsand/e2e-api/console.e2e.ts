@@ -280,6 +280,8 @@ describe("sandboxes", () => {
         /\/sandboxes\/[0-9a-f-]+$/,
         DEVICE_COMMAND,
       );
+      const sandboxPath = await browser.evaluate(() => location.pathname);
+      const sandboxId = sandboxPath.split("/").at(-1);
       await waitForDialogExit(browser);
 
       const pause = screen.getByRole("button", "Pause", { exact: true });
@@ -292,7 +294,7 @@ describe("sandboxes", () => {
 
       await screen.getByRole("button", "Delete", { exact: true }).tap();
       await screen
-        .getByRole("alertdialog", "Delete this sandbox?")
+        .getByRole("alertdialog", `Delete sandbox ${sandboxId}?`)
         .getByRole("button", "Delete sandbox")
         .tap();
       await expect(

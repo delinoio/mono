@@ -323,7 +323,7 @@
   "sandbox.details.created": "Erstellt",
   "sandbox.details.labels": "Labels",
   "sandbox.guestValue": "{guest} auf {host} {arch}",
-  "sandbox.deleteDialog.title": "Diese Sandbox löschen?",
+  "sandbox.deleteDialog.title": "Sandbox {id} löschen?",
   "sandbox.deleteDialog.description": "Die Sandbox und ihr Datenträger werden vom Gerät gelöscht. Ihre Snapshots bleiben erhalten.",
   "sandbox.deleteDialog.confirm": "Sandbox löschen",
   "devices.vcpuSummary": "{allocated} von {effective} ({limit} × {ratio})",

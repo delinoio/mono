@@ -97,7 +97,7 @@ function controlPlane() {
   return { transport, state };
 }
 
-async function start() {
+async function start(sandboxId: string = MOCK_IDS.runningSandbox) {
   const { transport, state } = controlPlane();
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -105,7 +105,10 @@ async function start() {
       mutations: { retry: false },
     },
   });
-  renderConsole(SANDBOX, { transport, queryClient });
+  renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes/${sandboxId}`, {
+    transport,
+    queryClient,
+  });
   const open = async () => {
     await act(async () => {
       fireEvent.click(
@@ -122,6 +125,20 @@ async function start() {
   };
   return { state, open, refetch, queryClient };
 }
+
+test.each([MOCK_IDS.runningSandbox, MOCK_IDS.pausedSandbox])(
+  "the deletion confirmation identifies sandbox %s before any delete request",
+  async (sandboxId) => {
+    const { state, open } = await start(sandboxId);
+    const dialog = await open();
+
+    expect(
+      screen.getByRole("alertdialog", { name: `Delete sandbox ${sandboxId}?` }),
+    ).toBe(dialog);
+    expect(state.deletes).toBe(0);
+  },
+  3 * WAIT.timeout + TEST_SETUP_MS,
+);
 
 describe("sandbox Delete confirmation across a read failure", () => {
   test(

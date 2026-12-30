@@ -323,7 +323,7 @@
   "sandbox.details.created": "作成日時",
   "sandbox.details.labels": "ラベル",
   "sandbox.guestValue": "{guest}（ホスト: {host} {arch}）",
-  "sandbox.deleteDialog.title": "このサンドボックスを削除しますか？",
+  "sandbox.deleteDialog.title": "サンドボックス {id} を削除しますか？",
   "sandbox.deleteDialog.description": "デバイス上のサンドボックスとそのディスクが削除されます。スナップショットは残ります。",
   "sandbox.deleteDialog.confirm": "サンドボックスを削除",
   "devices.vcpuSummary": "{allocated} / {effective}（{limit} × {ratio}）",
