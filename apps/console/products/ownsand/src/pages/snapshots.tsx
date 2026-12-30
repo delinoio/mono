@@ -41,6 +41,7 @@ import { formatBytes, formatTime, labels } from "../format.ts";
 import {
   DisplayNameError,
   displayNameError,
+  hasControlCharacters,
   MAX_DISPLAY_NAME_BYTES,
 } from "../forms.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
@@ -526,6 +527,10 @@ export function SnapshotsPage() {
             setTemplateNameError(invalid);
             return;
           }
+          if (hasControlCharacters(trimmedName)) {
+            setTemplateNameError(DisplayNameError.ControlCharacters);
+            return;
+          }
           await createTemplate.mutateAsync({
             organizationId,
             snapshotId: templateFrom.snapshotId,
@@ -553,7 +558,9 @@ export function SnapshotsPage() {
                 ? t("organizations.createDialog.nameTooLong", {
                     max: MAX_DISPLAY_NAME_BYTES,
                   })
-                : undefined
+                : templateNameError === DisplayNameError.ControlCharacters
+                  ? t("templates.createDialog.nameControlCharacters")
+                  : undefined
           }
           autoFocus
           required

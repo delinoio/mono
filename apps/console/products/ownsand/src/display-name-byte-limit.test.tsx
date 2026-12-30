@@ -162,6 +162,19 @@ describe("template name byte limit", () => {
     expect(requests.CreateTemplate![0]).toMatchObject({ name: KOREAN_33 });
   });
 
+  test("rejects an interior tab with a field error and no request", async () => {
+    const { transport, requests } = recordingTransport();
+    const dialog = await openDialog(transport);
+    await type(dialog, "Template name", "base\timage");
+    await click(dialog, "Create template");
+    expectFieldError(
+      dialog,
+      "Template name",
+      "Remove control characters from the name.",
+    );
+    expect(requests.CreateTemplate).toBeUndefined();
+  });
+
   test("rejects a name above 100 UTF-8 bytes with a field error and no request", async () => {
     const { transport, requests } = recordingTransport();
     const dialog = await openDialog(transport);

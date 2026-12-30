@@ -635,7 +635,8 @@
     "messages/enroll.expires": "2481feda29da689c72870a53d2cf26c9f80d2d52dbe3900a41f15667317c444c",
     "messages/enroll.pending": "f916a75655de6bcab0db5e64ece32f4e86dc3f16cf971421f326fbb86b4530c9",
     "messages/enroll.closed": "cf792233eac312364365631721393c14db1e97542eaee1bb359eb3ac2b9a25ea",
-    "messages/forms.labels.duplicateKey": "6c24d7aae1df04e71cef5ec21386dd8ab3b0d180413d96a3f7a01c1de354559c"
+    "messages/forms.labels.duplicateKey": "6c24d7aae1df04e71cef5ec21386dd8ab3b0d180413d96a3f7a01c1de354559c",
+    "messages/templates.createDialog.nameControlCharacters": "7555226e91c29376083d30662afd8ceeef3dd3cbd98d7c9f1f1a270e3edb6fe3"
   },
   "ja": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -1273,7 +1274,8 @@
     "messages/enroll.expires": "2481feda29da689c72870a53d2cf26c9f80d2d52dbe3900a41f15667317c444c",
     "messages/enroll.pending": "f916a75655de6bcab0db5e64ece32f4e86dc3f16cf971421f326fbb86b4530c9",
     "messages/enroll.closed": "cf792233eac312364365631721393c14db1e97542eaee1bb359eb3ac2b9a25ea",
-    "messages/forms.labels.duplicateKey": "6c24d7aae1df04e71cef5ec21386dd8ab3b0d180413d96a3f7a01c1de354559c"
+    "messages/forms.labels.duplicateKey": "6c24d7aae1df04e71cef5ec21386dd8ab3b0d180413d96a3f7a01c1de354559c",
+    "messages/templates.createDialog.nameControlCharacters": "7555226e91c29376083d30662afd8ceeef3dd3cbd98d7c9f1f1a270e3edb6fe3"
   },
   "zh-Hans": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -1911,7 +1913,8 @@
     "messages/enroll.expires": "2481feda29da689c72870a53d2cf26c9f80d2d52dbe3900a41f15667317c444c",
     "messages/enroll.pending": "f916a75655de6bcab0db5e64ece32f4e86dc3f16cf971421f326fbb86b4530c9",
     "messages/enroll.closed": "cf792233eac312364365631721393c14db1e97542eaee1bb359eb3ac2b9a25ea",
-    "messages/forms.labels.duplicateKey": "6c24d7aae1df04e71cef5ec21386dd8ab3b0d180413d96a3f7a01c1de354559c"
+    "messages/forms.labels.duplicateKey": "6c24d7aae1df04e71cef5ec21386dd8ab3b0d180413d96a3f7a01c1de354559c",
+    "messages/templates.createDialog.nameControlCharacters": "7555226e91c29376083d30662afd8ceeef3dd3cbd98d7c9f1f1a270e3edb6fe3"
   },
   "es": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -2549,7 +2552,8 @@
     "messages/enroll.expires": "2481feda29da689c72870a53d2cf26c9f80d2d52dbe3900a41f15667317c444c",
     "messages/enroll.pending": "f916a75655de6bcab0db5e64ece32f4e86dc3f16cf971421f326fbb86b4530c9",
     "messages/enroll.closed": "cf792233eac312364365631721393c14db1e97542eaee1bb359eb3ac2b9a25ea",
-    "messages/forms.labels.duplicateKey": "6c24d7aae1df04e71cef5ec21386dd8ab3b0d180413d96a3f7a01c1de354559c"
+    "messages/forms.labels.duplicateKey": "6c24d7aae1df04e71cef5ec21386dd8ab3b0d180413d96a3f7a01c1de354559c",
+    "messages/templates.createDialog.nameControlCharacters": "7555226e91c29376083d30662afd8ceeef3dd3cbd98d7c9f1f1a270e3edb6fe3"
   },
   "fr": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -3187,7 +3191,8 @@
     "messages/enroll.expires": "2481feda29da689c72870a53d2cf26c9f80d2d52dbe3900a41f15667317c444c",
     "messages/enroll.pending": "f916a75655de6bcab0db5e64ece32f4e86dc3f16cf971421f326fbb86b4530c9",
     "messages/enroll.closed": "cf792233eac312364365631721393c14db1e97542eaee1bb359eb3ac2b9a25ea",
-    "messages/forms.labels.duplicateKey": "6c24d7aae1df04e71cef5ec21386dd8ab3b0d180413d96a3f7a01c1de354559c"
+    "messages/forms.labels.duplicateKey": "6c24d7aae1df04e71cef5ec21386dd8ab3b0d180413d96a3f7a01c1de354559c",
+    "messages/templates.createDialog.nameControlCharacters": "7555226e91c29376083d30662afd8ceeef3dd3cbd98d7c9f1f1a270e3edb6fe3"
   },
   "de": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -3825,7 +3830,8 @@
     "messages/enroll.expires": "2481feda29da689c72870a53d2cf26c9f80d2d52dbe3900a41f15667317c444c",
     "messages/enroll.pending": "f916a75655de6bcab0db5e64ece32f4e86dc3f16cf971421f326fbb86b4530c9",
     "messages/enroll.closed": "cf792233eac312364365631721393c14db1e97542eaee1bb359eb3ac2b9a25ea",
-    "messages/forms.labels.duplicateKey": "6c24d7aae1df04e71cef5ec21386dd8ab3b0d180413d96a3f7a01c1de354559c"
+    "messages/forms.labels.duplicateKey": "6c24d7aae1df04e71cef5ec21386dd8ab3b0d180413d96a3f7a01c1de354559c",
+    "messages/templates.createDialog.nameControlCharacters": "7555226e91c29376083d30662afd8ceeef3dd3cbd98d7c9f1f1a270e3edb6fe3"
   },
   "pt-BR": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -4463,6 +4469,7 @@
     "messages/enroll.expires": "2481feda29da689c72870a53d2cf26c9f80d2d52dbe3900a41f15667317c444c",
     "messages/enroll.pending": "f916a75655de6bcab0db5e64ece32f4e86dc3f16cf971421f326fbb86b4530c9",
     "messages/enroll.closed": "cf792233eac312364365631721393c14db1e97542eaee1bb359eb3ac2b9a25ea",
-    "messages/forms.labels.duplicateKey": "6c24d7aae1df04e71cef5ec21386dd8ab3b0d180413d96a3f7a01c1de354559c"
+    "messages/forms.labels.duplicateKey": "6c24d7aae1df04e71cef5ec21386dd8ab3b0d180413d96a3f7a01c1de354559c",
+    "messages/templates.createDialog.nameControlCharacters": "7555226e91c29376083d30662afd8ceeef3dd3cbd98d7c9f1f1a270e3edb6fe3"
   }
 }

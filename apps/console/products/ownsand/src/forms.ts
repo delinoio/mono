@@ -148,10 +148,16 @@ export function isDisplayNameTooLong(name: string): boolean {
   return utf8.encode(name).byteLength > MAX_DISPLAY_NAME_BYTES;
 }
 
+/** Checks Unicode control characters that the OwnSand API rejects. */
+export function hasControlCharacters(value: string): boolean {
+  return /\p{Cc}/u.test(value);
+}
+
 /** Why a display name field is rejected before the request. */
 export enum DisplayNameError {
   Required = "required",
   TooLong = "tooLong",
+  ControlCharacters = "controlCharacters",
 }
 
 /** Checks an already trimmed required display name. */
