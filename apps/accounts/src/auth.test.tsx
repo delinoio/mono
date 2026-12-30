@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { LogtoProvider } from "@logto/react";
-import { afterEach, describe, expect, test } from "@rstest/core";
+import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import { act, cleanup, render } from "@testing-library/react";
 import { TokenRefreshError } from "delino-auth";
 import { useEffect } from "react";
@@ -79,6 +79,7 @@ describe("isTransientTokenError", () => {
  * behavior of `tokenRequests`, so a test scripts overlapping requests.
  */
 let tokenRequests: Array<() => Promise<string | undefined>> = [];
+let storedUserId: string | undefined = "user-a";
 
 class FakeLogtoClient {
   isAuthenticated = async () => true;
@@ -87,12 +88,15 @@ class FakeLogtoClient {
     if (next === undefined) throw new Error("unexpected token request");
     return next();
   };
-  getIdTokenClaims = async () => ({ sub: "user-1" });
+  getIdTokenClaims = async () => {
+    if (storedUserId === undefined) throw namedError("LogtoClientError");
+    return { sub: storedUserId };
+  };
   getRefreshToken = async () => undefined;
   getAccessTokenClaims = async () => ({});
   getOrganizationToken = async () => undefined;
   getOrganizationTokenClaims = async () => ({});
-  getIdToken = async () => undefined;
+  getIdToken = async () => storedUserId;
   signIn = async () => {};
   signOut = async () => {};
   fetchUserInfo = async () => ({});
@@ -102,7 +106,9 @@ class FakeLogtoClient {
 
 afterEach(() => {
   cleanup();
+  rs.restoreAllMocks();
   tokenRequests = [];
+  storedUserId = "user-a";
 });
 
 /** Renders the bridge and returns the `Auth` that it provides. */
@@ -132,6 +138,53 @@ async function renderBridge(): Promise<() => Auth> {
     return current;
   };
 }
+
+describe("LogtoBridge cross-tab session", () => {
+  const idTokenKey = "logto:app:idToken";
+  test.each([
+    {
+      name: "another user signs in",
+      userId: "user-b",
+      keys: [idTokenKey, "logto:app:refreshToken"],
+      reloads: 1,
+    },
+    {
+      name: "the same user refreshes",
+      userId: "user-a",
+      keys: [idTokenKey],
+      reloads: 0,
+    },
+    {
+      name: "the stored claims disappear",
+      userId: undefined,
+      keys: [idTokenKey],
+      reloads: 0,
+    },
+    {
+      name: "an unrelated key changes",
+      userId: "user-b",
+      keys: ["delino.language"],
+      reloads: 0,
+    },
+  ])("handles storage events when $name", async ({ userId, keys, reloads }) => {
+    const sdkError = rs.spyOn(console, "error").mockImplementation(() => {});
+    const reload = rs
+      .spyOn(window.location, "reload")
+      .mockImplementation(() => {});
+    const auth = await renderBridge();
+    expect(auth().userId).toBe("user-a");
+
+    storedUserId = userId;
+    await act(async () => {
+      for (const key of keys) {
+        window.dispatchEvent(new StorageEvent("storage", { key }));
+      }
+    });
+
+    expect(reload).toHaveBeenCalledTimes(reloads);
+    expect(sdkError).not.toHaveBeenCalled();
+  });
+});
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

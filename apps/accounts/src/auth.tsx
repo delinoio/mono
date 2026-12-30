@@ -295,6 +295,7 @@ export function LogtoBridge({
   const {
     isAuthenticated,
     isLoading: sdkLoading,
+    getIdToken,
     getIdTokenClaims,
     getAccessTokenOrThrow,
     signInOrThrow,
@@ -326,15 +327,39 @@ export function LogtoBridge({
       setUserLabel(undefined);
       return;
     }
+    let active = true;
+    let resolvedUserId: string | undefined;
     void getIdTokenClaims().then((claims) => {
-      setUserId(claims?.sub);
+      if (!active) return;
+      resolvedUserId = claims?.sub;
+      setUserId(resolvedUserId);
       const label =
         claims?.email || claims?.name || claims?.username || undefined;
       setUserLabel(
         typeof label === "string" && label !== "" ? label : undefined,
       );
     });
-  }, [isAuthenticated, getIdTokenClaims]);
+
+    // Logto shares its stored session across tabs. Reload on an identity
+    // change to discard the old tab's in-memory tokens and account data.
+    function handleStorage(event: StorageEvent) {
+      if (!active || !resolvedUserId || !event.key?.startsWith("logto:"))
+        return;
+      void getIdToken().then(async (idToken) => {
+        // Reading claims without a stored token sets the SDK's error state.
+        if (!active || !idToken) return;
+        const claims = await getIdTokenClaims();
+        if (!active || !claims?.sub || claims.sub === resolvedUserId) return;
+        active = false;
+        window.location.reload();
+      });
+    }
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      active = false;
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, [isAuthenticated, getIdToken, getIdTokenClaims]);
   const value: Auth = useMemo(
     () => ({
       isLoading: sdkLoading && !initialized,
