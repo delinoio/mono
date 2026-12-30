@@ -1120,6 +1120,44 @@ test.each([
   expect(onSubmit).toHaveBeenCalledWith({ name: name.trim(), slug: expected });
 });
 
+test("explains a whitespace-only organization name and does not submit it", () => {
+  const onSubmit = rs.fn();
+  render(
+    <I18nProvider initial={{ lang: "en", messages }}>
+      <CreateOrganizationDialog
+        open
+        onOpenChange={() => {}}
+        pending={false}
+        error={null}
+        onSubmit={onSubmit}
+      />
+    </I18nProvider>,
+  );
+  const dialog = screen.getByRole("dialog");
+  const name = within(dialog).getByLabelText(messages.name) as HTMLInputElement;
+  const slug = within(dialog).getByLabelText(messages.slug);
+  fireEvent.change(name, { target: { value: "   " } });
+  fireEvent.change(slug, { target: { value: "local-scope" } });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.create }),
+  );
+
+  expect(screen.getByText(messages.nameBlank)).toBeTruthy();
+  expect(name.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(name);
+  expect(onSubmit).not.toHaveBeenCalled();
+
+  fireEvent.change(name, { target: { value: "Acme Labs" } });
+  expect(screen.queryByText(messages.nameBlank)).toBeNull();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.create }),
+  );
+  expect(onSubmit).toHaveBeenCalledWith({
+    name: "Acme Labs",
+    slug: "local-scope",
+  });
+});
+
 test("keeps a manually edited team slug and rejects a trailing hyphen", () => {
   render(
     <I18nProvider initial={{ lang: "en", messages }}>
@@ -1263,6 +1301,31 @@ test("keeps a rename made elsewhere until the owner edits the name", async () =>
   name = "Studio Guild";
   await client.invalidateQueries({ queryKey: ["directory"] });
   await waitFor(() => expect(field.value).toBe("Studio Guild"));
+});
+
+test("shows the rename success toast in the language active when it completes", async () => {
+  let completeRename!: () => void;
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    renameOrganization: () =>
+      new Promise((resolve) => {
+        completeRename = () => resolve({});
+      }),
+  });
+
+  const field = (await screen.findByLabelText(
+    messages.name,
+  )) as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "Studio Labs" } });
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() => expect(completeRename).toBeTypeOf("function"));
+
+  fireEvent.click(screen.getByRole("combobox", { name: messages.language }));
+  fireEvent.click(await screen.findByRole("option", { name: "한국어" }));
+  await screen.findByRole("heading", { name: ko.organizationProfile });
+
+  await act(async () => completeRename());
+  expect(await screen.findByText(ko.organizationRenamed)).toBeTruthy();
 });
 
 test.each(["   ", ""])(
