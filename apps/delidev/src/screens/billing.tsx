@@ -11,6 +11,8 @@ import {
   LedgerEntryKind,
   type Subscription,
   SubscriptionStatus,
+  TopUpReplayRejectionReason,
+  TopUpReplayRejectionSchema,
 } from "@delino/accounts-protos/v1/credit_pb";
 import {
   BillingStatus,
@@ -1172,9 +1174,24 @@ function TopUpDialog({
   const [amountUsd, setAmountUsd] = useState<number | null>(50);
   const micros = usdToMicros(amountUsd ?? 25);
 
+  const inputKey = `${billingAccountId}:${micros}`;
+  const [unavailable, setUnavailable] = useState(() => new Set<string>());
+  const [newDraft, setNewDraft] = useState<string | null>(null);
+  const needsDecision = unavailable.has(inputKey) && newDraft !== inputKey;
+
   const charge = useMutation({
     mutationFn: async () => {
-      const inputKey = `${billingAccountId}:${micros}`;
+      // A replay miss says nothing about the original payment. Keep its key
+      // until the user explicitly submits a separate charge.
+      if (newDraft === inputKey) {
+        topUpIds.done(inputKey);
+        setNewDraft(null);
+        setUnavailable((previous) => {
+          const next = new Set(previous);
+          next.delete(inputKey);
+          return next;
+        });
+      }
       const { id, replayOnly } = topUpIds.forAttempt(inputKey);
       try {
         await creditApi.createTopUp({
@@ -1184,6 +1201,20 @@ function TopUpDialog({
           replayOnly,
         });
       } catch (error) {
+        if (
+          replayOnly &&
+          error instanceof ConnectError &&
+          error.code === Code.NotFound &&
+          error
+            .findDetails(TopUpReplayRejectionSchema)
+            .some(
+              (detail) =>
+                detail.reason === TopUpReplayRejectionReason.NOT_AVAILABLE,
+            )
+        ) {
+          setUnavailable((previous) => new Set(previous).add(inputKey));
+          return false;
+        }
         // A failed replay can leave the original charge unresolved. Only a
         // definitive rejection lets another submission start a new charge.
         if (
@@ -1202,8 +1233,10 @@ function TopUpDialog({
         throw error;
       }
       topUpIds.done(inputKey);
+      return true;
     },
-    onSuccess: () => {
+    onSuccess: (accepted) => {
+      if (!accepted) return;
       onOpenChange(false);
       toast.success(t("billing.topUpStarted"));
       onCompleted();
@@ -1212,7 +1245,13 @@ function TopUpDialog({
   });
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setNewDraft(null);
+        onOpenChange(next);
+      }}
+    >
       <DialogContent>
         <DialogTitle>{t("billing.topUp")}</DialogTitle>
         <DialogDescription>{t("billing.topUpHelp")}</DialogDescription>
@@ -1220,7 +1259,10 @@ function TopUpDialog({
           <NumberInput
             label={t("billing.topUpAmountUsd")}
             value={amountUsd}
-            onValueChange={setAmountUsd}
+            onValueChange={(value) => {
+              setNewDraft(null);
+              setAmountUsd(value);
+            }}
             disabled={charge.isPending}
             min={25}
             max={10000}
@@ -1234,16 +1276,30 @@ function TopUpDialog({
             </span>
           </div>
         </div>
+        {needsDecision ? (
+          <Banner variant={BannerVariant.Warning}>
+            {t("billing.topUpReplayUnavailable")}
+          </Banner>
+        ) : null}
         <DialogActions>
           <DialogClose variant={ButtonVariant.Secondary}>
             {t("common.cancel")}
           </DialogClose>
-          <Button
-            disabled={!amountUsd || amountUsd < 25 || charge.isPending}
-            onClick={() => charge.mutate()}
-          >
-            {t("billing.topUp")} ({formatUsd(micros, lang)})
-          </Button>
+          {needsDecision ? (
+            <Button
+              onClick={() => setNewDraft(inputKey)}
+              disabled={charge.isPending}
+            >
+              {t("billing.topUpAdditional")}
+            </Button>
+          ) : (
+            <Button
+              disabled={!amountUsd || amountUsd < 25 || charge.isPending}
+              onClick={() => charge.mutate()}
+            >
+              {t("billing.topUp")} ({formatUsd(micros, lang)})
+            </Button>
+          )}
         </DialogActions>
       </DialogContent>
     </Dialog>

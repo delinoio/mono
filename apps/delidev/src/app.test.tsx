@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { AgentId, RunStatus } from "@delino/byoa-react";
 import { expect, test } from "@rstest/core";
-import { create } from "@bufbuild/protobuf";
+import { create, toBinary } from "@bufbuild/protobuf";
+import {
+  TopUpReplayRejectionReason,
+  TopUpReplayRejectionSchema,
+} from "@delino/accounts-protos/v1/credit_pb";
 import {
   act,
   fireEvent,
@@ -97,6 +101,9 @@ function signedIn(
       }
       const reply = handlers[name]?.(body as Record<string, unknown>);
       if (!reply) throw { code: "internal" };
+      if (reply instanceof Response) {
+        return reply.text().then((body) => ({ status: reply.status, body }));
+      }
       return { status: 200, body: JSON.stringify(reply) };
     });
 }
@@ -3050,9 +3057,8 @@ test("uses credits with 10-credit increments for auto top-up and alert threshold
   });
 });
 
-test("replays an uncertain top-up and uses a fresh key after acceptance", async () => {
-  const attempts: Record<string, unknown>[] = [];
-  const backend = signedIn({
+function topUpBackend(createTopUp: (body: Record<string, unknown>) => unknown) {
+  return signedIn({
     ListSessions: () => ({ sessions: [] }),
     ListBillingAccounts: () => ({
       billingAccounts: [{ billingAccountId: "ba-1", name: "Primary Billing" }],
@@ -3078,11 +3084,91 @@ test("replays an uncertain top-up and uses a fresh key after acceptance", async 
     ListLedgerEntries: () => ({ ledgerEntries: [] }),
     ListInvoices: () => ({ invoices: [] }),
     ListLinkedOrganizations: () => ({ linkedOrganizations: [] }),
-    CreateTopUp: (body) => {
-      attempts.push(body);
-      if (attempts.length === 1) throw { code: "internal" };
-      return {};
-    },
+    CreateTopUp: createTopUp,
+  });
+}
+
+test("requires a separate new top-up after Accounts cannot replay a charge", async () => {
+  const attempts: Record<string, unknown>[] = [];
+  const backend = topUpBackend((body) => {
+    attempts.push(body);
+    if (attempts.length === 1) throw { code: "internal" };
+    if (attempts.length === 2) {
+      return Response.json({ code: "not_found" }, { status: 404 });
+    }
+    if (attempts.length === 3) {
+      const detail = toBinary(
+        TopUpReplayRejectionSchema,
+        create(TopUpReplayRejectionSchema, {
+          reason: TopUpReplayRejectionReason.NOT_AVAILABLE,
+        }),
+      );
+      return Response.json(
+        {
+          code: "not_found",
+          details: [
+            {
+              type: TopUpReplayRejectionSchema.typeName,
+              value: btoa(String.fromCharCode(...detail)).replace(/=+$/, ""),
+            },
+          ],
+        },
+        { status: 404 },
+      );
+    }
+    return {};
+  });
+  renderApp(backend, "#/billing");
+  const open = async () => {
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Top up credits/ }),
+    );
+    return within(await screen.findByRole("dialog"));
+  };
+  let dialog = await open();
+  const submit = async (count: number) => {
+    const button = dialog.getByRole("button", { name: /Top up credits/ });
+    fireEvent.click(button);
+    await waitFor(() => expect(attempts).toHaveLength(count));
+    await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+  };
+  await submit(1);
+  await submit(2);
+  expect(dialog.queryByText("Make another top-up")).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: /Top up credits/ }));
+  expect(await dialog.findByText(/Check your invoices/)).toBeTruthy();
+  expect(attempts.slice(1)).toEqual([
+    { ...attempts[0], replayOnly: true },
+    { ...attempts[0], replayOnly: true },
+  ]);
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  dialog = await open();
+  expect(dialog.getByText(/Check your invoices/)).toBeTruthy();
+  expect(dialog.queryByRole("button", { name: /Top up credits/ })).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: "Make another top-up" }));
+  expect(attempts).toHaveLength(3);
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  dialog = await open();
+  expect(dialog.getByText(/Check your invoices/)).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Make another top-up" }));
+  fireEvent.click(dialog.getByRole("button", { name: /Top up credits/ }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(attempts).toHaveLength(4);
+  expect(attempts[3]).toEqual({
+    ...attempts[0],
+    idempotencyKey: expect.any(String),
+  });
+  expect(attempts[3]!.idempotencyKey).not.toBe(attempts[0]!.idempotencyKey);
+});
+
+test("replays an uncertain top-up and uses a fresh key after acceptance", async () => {
+  const attempts: Record<string, unknown>[] = [];
+  const backend = topUpBackend((body) => {
+    attempts.push(body);
+    if (attempts.length === 1) throw { code: "internal" };
+    return {};
   });
 
   renderApp(backend, "#/billing");
