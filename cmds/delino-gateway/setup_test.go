@@ -691,41 +691,34 @@ func TestSetupIssuesKey(t *testing.T) {
 	}
 }
 
-func TestSetupReusesLegacyIssuedKey(t *testing.T) {
+func TestSetupRejectsIssuedKeyWithoutWorkspace(t *testing.T) {
 	setupHome(t)
-	args := []string{"codex", "--model", "coding"}
-	setupRun(t, setupTestKey, args...)
+	result := setupRun(t, setupTestKey, "codex", "--model", "coding")
 	files, err := newSetupFiles(clientCodex)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var record map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(setupRead(t, files.state)), &record); err != nil {
+	record, err := files.load()
+	if err != nil || record == nil {
 		t.Fatal(err)
 	}
-	record["KeyID"] = json.RawMessage(`"legacy-key"`)
-	delete(record, "Workspace")
-	legacy, err := json.Marshal(record)
+	record.KeyID = "issued"
+	data, err := json.Marshal(record)
 	if err != nil {
 		t.Fatal(err)
 	}
-	setupWrite(t, files.state, string(legacy))
-
-	args = append(args, "--issue-key")
-	for _, workspace := range []string{"", "ws-requested"} {
-		t.Setenv("DELINO_GATEWAY_WORKSPACE", workspace)
-		result := setupRun(t, "", args...)
-		notes := strings.Join(result.Notes, " ")
-		if result.KeyID != "legacy-key" || result.Workspace != "" || setupRead(t, files.key) != setupTestKey+"\n" {
-			t.Errorf("legacy key was not kept with an unknown workspace: %+v", result)
+	setupWrite(t, files.state, string(data))
+	config := setupRead(t, result.Config)
+	for _, flags := range [][]string{nil, {"--issue-key"}, {"--issue-key", "--workspace", "ws-requested"}, {"--issue-key", "--dry-run"}} {
+		args := append([]string{"setup", "codex", "--model", "other"}, flags...)
+		if _, err := command(t, "", nil, args...); err == nil || !strings.Contains(err.Error(), "setup codex --undo") || !strings.Contains(err.Error(), "key.revoke") || strings.Contains(err.Error(), setupTestKey) {
+			t.Errorf("%v: expected recovery instructions, got %v", flags, err)
 		}
-		if hasNote := strings.Contains(notes, "no workspace for the stored key"); hasNote != (workspace != "") || hasNote && !strings.Contains(notes, workspace) {
-			t.Errorf("unexpected notes for workspace %q: %s", workspace, notes)
+		if setupRead(t, files.state) != string(data) || setupRead(t, files.key) != setupTestKey+"\n" || setupRead(t, result.Config) != config {
+			t.Fatal("changed files after refusing a key without a workspace")
 		}
 	}
-	if strings.Contains(setupRead(t, files.state), `"Workspace"`) {
-		t.Error("the requested workspace was written into the legacy record")
-	}
+	setupRun(t, "", "codex", "--undo")
 }
 
 func TestSetupUsesSavedLogin(t *testing.T) {
