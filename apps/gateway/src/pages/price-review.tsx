@@ -9,6 +9,7 @@ import {
 import {
   asArray,
   BadgeTone,
+  exactPerMillion,
   formatExactUSD,
   formatNumber,
   formatPerMillionUSD,
@@ -91,20 +92,9 @@ function pair({ InputUSD, OutputUSD }: CacheRates) {
   return `${formatPerMillionUSD(InputUSD)} / ${formatPerMillionUSD(OutputUSD)}`;
 }
 
-function exactPerMillion(rate = "") {
-  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d{1,2}))?$/i.exec(rate);
-  if (!match) return rate;
-  const [, whole, fraction = "", exponent = "0"] = match;
-  const digits = whole + fraction;
-  const point = whole.length + Number(exponent) + 6;
-  const scaledWhole = digits
-    .slice(0, Math.max(0, point))
-    .padEnd(Math.max(0, point), "0")
-    .replace(/^0+/, "");
-  const scaledFraction = (
-    "0".repeat(Math.max(0, -point)) + digits.slice(Math.max(0, point))
-  ).replace(/0+$/, "");
-  return `${scaledWhole || "0"}.${scaledFraction}`;
+function comparableRate(rate = "") {
+  const amount = exactPerMillion(rate);
+  return amount ? `${amount.whole}.${amount.fraction}` : rate;
 }
 
 function exactPrice(amount: string) {
@@ -118,11 +108,11 @@ function furtherRates(rates: Rates) {
   function cache(label: string, item: CacheRates) {
     if (item.CachedUSD)
       lines.set(label + t("priceReview.cached"), [
-        exactPerMillion(item.CachedUSD),
+        comparableRate(item.CachedUSD),
       ]);
     if (item.CacheWriteUSD)
       lines.set(label + t("priceReview.cacheWrite"), [
-        exactPerMillion(item.CacheWriteUSD),
+        comparableRate(item.CacheWriteUSD),
       ]);
   }
   cache("", rates);
@@ -131,8 +121,8 @@ function furtherRates(rates: Rates) {
       tokens: formatNumber(tier.AboveInput),
     });
     lines.set(label, [
-      exactPerMillion(tier.InputUSD),
-      exactPerMillion(tier.OutputUSD),
+      comparableRate(tier.InputUSD),
+      comparableRate(tier.OutputUSD),
     ]);
     cache(`${label} · `, tier);
   }
