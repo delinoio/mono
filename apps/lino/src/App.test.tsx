@@ -84,7 +84,7 @@ function mount(
       const { sessionId, procedure, message } = args as Call;
       expect(sessionId).toBe("session");
       expect(procedure.startsWith("/delino.")).toBe(true);
-      return rpc(procedure.split("/").at(-1)!, message);
+      return rpc(procedure.slice(procedure.lastIndexOf("/") + 1), message);
     },
     { shouldMockEvents: true },
   );
@@ -359,6 +359,133 @@ test("Connect JSON uses the native session and preserves typed errors", async ()
     message: { memoryId: "m" },
   });
 });
+
+async function withoutNewWebKitBuiltIns(
+  run: () => Promise<void>,
+  hasAbortReason = true,
+) {
+  const properties: [object, string][] = [
+    [Response, "json"],
+    [AbortSignal.prototype, "throwIfAborted"],
+    [Array.prototype, "at"],
+    [Array.prototype, "toReversed"],
+  ];
+  if (!hasAbortReason) properties.push([AbortSignal.prototype, "reason"]);
+  const descriptors = properties.map(([target, name]) =>
+    Object.getOwnPropertyDescriptor(target, name),
+  );
+  try {
+    for (const [target, name] of properties)
+      Reflect.deleteProperty(target, name);
+    await run();
+  } finally {
+    properties.forEach(([target, name], index) => {
+      const descriptor = descriptors[index];
+      if (descriptor) Object.defineProperty(target, name, descriptor);
+    });
+  }
+}
+
+test("iOS loads Chat, Tasks and Briefing without newer WebKit built-ins", async () => {
+  await withoutNewWebKitBuiltIns(async () => {
+    let sessionExpired = false;
+    mount(
+      (method) => {
+        if (method === "GetMemory")
+          throw { ...rateLimited, message: "Try again later" };
+        if (sessionExpired) throw { code: "unauthenticated" };
+        return {
+          ...home,
+          messages: [
+            { messageId: "m1", text: "Chat first", role: "ROLE_USER" },
+            { messageId: "m2", text: "Chat second", role: "ROLE_ASSISTANT" },
+          ],
+          tasks: [
+            {
+              taskId: "t1",
+              condition: "Task first",
+              history: [
+                { event: "History first" },
+                { event: "History second" },
+              ],
+            },
+            { taskId: "t2", condition: "Task second" },
+          ],
+          briefings: [
+            { briefingId: "b1", text: "Finding first" },
+            { briefingId: "b-urgent", text: "Finding urgent", urgent: true },
+            { briefingId: "b2", text: "Finding second" },
+          ],
+        };
+      },
+      () => null,
+      "ios",
+    );
+    const chat = await screen.findByRole("log", { name: "Chat" });
+    expect(
+      within(chat)
+        .getAllByText(/^Chat /)
+        .map((node) => node.textContent),
+    ).toEqual(["Chat first", "Chat second"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
+    expect(
+      screen
+        .getAllByText(/^Task (first|second)$/)
+        .map((node) => node.textContent),
+    ).toEqual(["Task second", "Task first"]);
+    expect(
+      screen.getAllByText(/^History /).map((node) => node.textContent),
+    ).toEqual(["History second", "History first"]);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Briefing/ }));
+    expect(
+      screen.getAllByText(/^Finding /).map((node) => node.textContent),
+    ).toEqual(["Finding urgent", "Finding second", "Finding first"]);
+
+    const api = createClient(LinoService, linoTransport("session"));
+    const error = await api
+      .getMemory({ memoryId: "missing" })
+      .catch(ConnectError.from);
+    expect(error).toBeInstanceOf(ConnectError);
+    if (!(error instanceof ConnectError))
+      throw new Error("Expected a Connect error");
+    expect(error.code).toBe(Code.ResourceExhausted);
+    expect(error.rawMessage).toBe("Try again later");
+    expect(error.findDetails(RateLimitDetailSchema)).toHaveLength(1);
+
+    sessionExpired = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText(source["auth.expired"]);
+    expect(screen.queryByText("Finding urgent")).toBeNull();
+  });
+});
+
+test.each([true, false])(
+  "cancels native RPC without throwIfAborted (has reason: %s)",
+  async (hasAbortReason) => {
+    await withoutNewWebKitBuiltIns(async () => {
+      const reply = Promise.withResolvers<unknown>();
+      let calls = 0;
+      mockIPC(() => {
+        calls++;
+        return reply.promise;
+      });
+      const api = createClient(LinoService, linoTransport("session"));
+      const reason = new Error("Stop loading");
+      const controller = new AbortController();
+      const result = api
+        .getHome({}, { signal: controller.signal })
+        .catch(ConnectError.from);
+      await waitFor(() => expect(calls).toBe(1));
+      controller.abort(reason);
+      reply.reject({ code: "unauthenticated" });
+      const error = await result;
+      expect(error).toMatchObject({ code: Code.Canceled });
+      if (hasAbortReason) expect((error as ConnectError).cause).toBe(reason);
+    }, hasAbortReason);
+  },
+);
 
 test("request IDs are v7, link-only saves do not make executable links", () => {
   expect(uuidV7(1)).toMatch(

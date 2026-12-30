@@ -55,6 +55,11 @@ interface OpenMemory {
   openMemory: (id: string) => void;
 }
 
+// Copy before reversing until every supported webview has toReversed.
+function newestFirst<T>(items: readonly T[]) {
+  return [...items].reverse();
+}
+
 export function Tasks({
   data,
   selected,
@@ -62,11 +67,9 @@ export function Tasks({
 }: OpenMemory & { data: GetHomeResponse; selected: string }) {
   const { t, lang } = useI18n();
   const { tasks } = data;
-  const ordered = tasks
-    .toReversed()
-    .sort(
-      (a, b) => Number(b.taskId === selected) - Number(a.taskId === selected),
-    );
+  const ordered = newestFirst(tasks).sort(
+    (a, b) => Number(b.taskId === selected) - Number(a.taskId === selected),
+  );
   const modelLimit = data.settings?.dailyModelTurns ?? 0;
   const researchLimit = data.settings?.dailyResearchTurns ?? 0;
 
@@ -318,7 +321,7 @@ function TaskDetail({
         <details className="lino-disclosure">
           <summary>{t("task.history")}</summary>
           <div className="lino-timeline">
-            {task.history.toReversed().map((event, i) => (
+            {newestFirst(task.history).map((event, i) => (
               <div className="lino-timeline-item" key={i}>
                 <div className="lino-line">
                   <DateTime at={event.at} />
@@ -370,8 +373,7 @@ export function Briefing({
         />
       )}
       {action.isError && <Failure error={action.error} />}
-      {items
-        .toReversed()
+      {newestFirst(items)
         .sort((a, b) => score(b) - score(a))
         .map((item) => {
           const classes = [
