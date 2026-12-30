@@ -208,6 +208,10 @@ export function Settings({
   onCreateOrganization?: () => void;
 }) {
   const { t } = useI18n();
+  const currentT = useRef(t);
+  useEffect(() => {
+    currentT.current = t;
+  }, [t]);
   const isCompactTable = useMediaQuery("(max-width: 760px)");
   const { organizationId, membership } = org;
   const isTeam = org.kind === OrganizationKind.TEAM;
@@ -1107,7 +1111,7 @@ export function Settings({
                   {
                     onSuccess: () => {
                       setOrgNameDraft(null);
-                      toast({ title: t("organizationRenamed") });
+                      toast({ title: currentT.current("organizationRenamed") });
                     },
                   },
                 );
