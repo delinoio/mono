@@ -41,7 +41,9 @@ describe("Console long organization names", () => {
 
     // The dialog is outside the page, so its text does not widen the document.
     await app.open("/acme/settings/members");
-    await screen.getByRole("button", "Remove", { exact: true }).tap();
+    await screen
+      .getByRole("button", "Remove mock-user-member", { exact: true })
+      .tap();
     await expect(screen.getByRole("alertdialog")).toBeVisible();
     const dialog = await browser.evaluate((_: null) => {
       const text = document.querySelector(

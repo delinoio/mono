@@ -139,7 +139,11 @@
     "messages/accountMenu": "9d41ee9b15a6fee8d0a5d917f6587b32ed0a215dde6221a435188eaea8a39cdf",
     "messages/copyLinkFailed": "cec5765a0b667f896992f19ead35e80d95d73ab9047f62835a6efb6a41bf24a5",
     "messages/inviteAlreadyMember": "bce0f549e48d3ddd32f217bde29eae4679ee6fce6fbd0b0d5d0030cf57376419",
-    "messages/confirmationClosed": "2ad156d21e0fbe1995dbce786e189387dd894f67a057de48e35f71e18fa20cfa"
+    "messages/confirmationClosed": "2ad156d21e0fbe1995dbce786e189387dd894f67a057de48e35f71e18fa20cfa",
+    "messages/roleForMember": "f759922166c9cadbbf520258c53e7d34ffdf484b05ecb2e4f20d6d6cb5abc213",
+    "messages/transferForMember": "f348b3c0a1c74ea12dc52def3f40e054de84cde28daec17dcde4cc749983ee56",
+    "messages/removeForMember": "fa93a819fdfcd349d7cc3c6ffe5e540842b14403351c0af0a7bf378350f6a8a7",
+    "messages/leaveForMember": "14b5d62c8a92c475dc99a537ae463d9b6a1390eb89499140e49e89050a1de18c"
   },
   "ja": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -281,7 +285,11 @@
     "messages/accountMenu": "9d41ee9b15a6fee8d0a5d917f6587b32ed0a215dde6221a435188eaea8a39cdf",
     "messages/copyLinkFailed": "cec5765a0b667f896992f19ead35e80d95d73ab9047f62835a6efb6a41bf24a5",
     "messages/inviteAlreadyMember": "bce0f549e48d3ddd32f217bde29eae4679ee6fce6fbd0b0d5d0030cf57376419",
-    "messages/confirmationClosed": "2ad156d21e0fbe1995dbce786e189387dd894f67a057de48e35f71e18fa20cfa"
+    "messages/confirmationClosed": "2ad156d21e0fbe1995dbce786e189387dd894f67a057de48e35f71e18fa20cfa",
+    "messages/roleForMember": "f759922166c9cadbbf520258c53e7d34ffdf484b05ecb2e4f20d6d6cb5abc213",
+    "messages/transferForMember": "f348b3c0a1c74ea12dc52def3f40e054de84cde28daec17dcde4cc749983ee56",
+    "messages/removeForMember": "fa93a819fdfcd349d7cc3c6ffe5e540842b14403351c0af0a7bf378350f6a8a7",
+    "messages/leaveForMember": "14b5d62c8a92c475dc99a537ae463d9b6a1390eb89499140e49e89050a1de18c"
   },
   "zh-Hans": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -423,7 +431,11 @@
     "messages/accountMenu": "9d41ee9b15a6fee8d0a5d917f6587b32ed0a215dde6221a435188eaea8a39cdf",
     "messages/copyLinkFailed": "cec5765a0b667f896992f19ead35e80d95d73ab9047f62835a6efb6a41bf24a5",
     "messages/inviteAlreadyMember": "bce0f549e48d3ddd32f217bde29eae4679ee6fce6fbd0b0d5d0030cf57376419",
-    "messages/confirmationClosed": "2ad156d21e0fbe1995dbce786e189387dd894f67a057de48e35f71e18fa20cfa"
+    "messages/confirmationClosed": "2ad156d21e0fbe1995dbce786e189387dd894f67a057de48e35f71e18fa20cfa",
+    "messages/roleForMember": "f759922166c9cadbbf520258c53e7d34ffdf484b05ecb2e4f20d6d6cb5abc213",
+    "messages/transferForMember": "f348b3c0a1c74ea12dc52def3f40e054de84cde28daec17dcde4cc749983ee56",
+    "messages/removeForMember": "fa93a819fdfcd349d7cc3c6ffe5e540842b14403351c0af0a7bf378350f6a8a7",
+    "messages/leaveForMember": "14b5d62c8a92c475dc99a537ae463d9b6a1390eb89499140e49e89050a1de18c"
   },
   "es": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -565,7 +577,11 @@
     "messages/accountMenu": "9d41ee9b15a6fee8d0a5d917f6587b32ed0a215dde6221a435188eaea8a39cdf",
     "messages/copyLinkFailed": "cec5765a0b667f896992f19ead35e80d95d73ab9047f62835a6efb6a41bf24a5",
     "messages/inviteAlreadyMember": "bce0f549e48d3ddd32f217bde29eae4679ee6fce6fbd0b0d5d0030cf57376419",
-    "messages/confirmationClosed": "2ad156d21e0fbe1995dbce786e189387dd894f67a057de48e35f71e18fa20cfa"
+    "messages/confirmationClosed": "2ad156d21e0fbe1995dbce786e189387dd894f67a057de48e35f71e18fa20cfa",
+    "messages/roleForMember": "f759922166c9cadbbf520258c53e7d34ffdf484b05ecb2e4f20d6d6cb5abc213",
+    "messages/transferForMember": "f348b3c0a1c74ea12dc52def3f40e054de84cde28daec17dcde4cc749983ee56",
+    "messages/removeForMember": "fa93a819fdfcd349d7cc3c6ffe5e540842b14403351c0af0a7bf378350f6a8a7",
+    "messages/leaveForMember": "14b5d62c8a92c475dc99a537ae463d9b6a1390eb89499140e49e89050a1de18c"
   },
   "fr": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -707,7 +723,11 @@
     "messages/accountMenu": "9d41ee9b15a6fee8d0a5d917f6587b32ed0a215dde6221a435188eaea8a39cdf",
     "messages/copyLinkFailed": "cec5765a0b667f896992f19ead35e80d95d73ab9047f62835a6efb6a41bf24a5",
     "messages/inviteAlreadyMember": "bce0f549e48d3ddd32f217bde29eae4679ee6fce6fbd0b0d5d0030cf57376419",
-    "messages/confirmationClosed": "2ad156d21e0fbe1995dbce786e189387dd894f67a057de48e35f71e18fa20cfa"
+    "messages/confirmationClosed": "2ad156d21e0fbe1995dbce786e189387dd894f67a057de48e35f71e18fa20cfa",
+    "messages/roleForMember": "f759922166c9cadbbf520258c53e7d34ffdf484b05ecb2e4f20d6d6cb5abc213",
+    "messages/transferForMember": "f348b3c0a1c74ea12dc52def3f40e054de84cde28daec17dcde4cc749983ee56",
+    "messages/removeForMember": "fa93a819fdfcd349d7cc3c6ffe5e540842b14403351c0af0a7bf378350f6a8a7",
+    "messages/leaveForMember": "14b5d62c8a92c475dc99a537ae463d9b6a1390eb89499140e49e89050a1de18c"
   },
   "de": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -849,7 +869,11 @@
     "messages/accountMenu": "9d41ee9b15a6fee8d0a5d917f6587b32ed0a215dde6221a435188eaea8a39cdf",
     "messages/copyLinkFailed": "cec5765a0b667f896992f19ead35e80d95d73ab9047f62835a6efb6a41bf24a5",
     "messages/inviteAlreadyMember": "bce0f549e48d3ddd32f217bde29eae4679ee6fce6fbd0b0d5d0030cf57376419",
-    "messages/confirmationClosed": "2ad156d21e0fbe1995dbce786e189387dd894f67a057de48e35f71e18fa20cfa"
+    "messages/confirmationClosed": "2ad156d21e0fbe1995dbce786e189387dd894f67a057de48e35f71e18fa20cfa",
+    "messages/roleForMember": "f759922166c9cadbbf520258c53e7d34ffdf484b05ecb2e4f20d6d6cb5abc213",
+    "messages/transferForMember": "f348b3c0a1c74ea12dc52def3f40e054de84cde28daec17dcde4cc749983ee56",
+    "messages/removeForMember": "fa93a819fdfcd349d7cc3c6ffe5e540842b14403351c0af0a7bf378350f6a8a7",
+    "messages/leaveForMember": "14b5d62c8a92c475dc99a537ae463d9b6a1390eb89499140e49e89050a1de18c"
   },
   "pt-BR": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -991,6 +1015,10 @@
     "messages/accountMenu": "9d41ee9b15a6fee8d0a5d917f6587b32ed0a215dde6221a435188eaea8a39cdf",
     "messages/copyLinkFailed": "cec5765a0b667f896992f19ead35e80d95d73ab9047f62835a6efb6a41bf24a5",
     "messages/inviteAlreadyMember": "bce0f549e48d3ddd32f217bde29eae4679ee6fce6fbd0b0d5d0030cf57376419",
-    "messages/confirmationClosed": "2ad156d21e0fbe1995dbce786e189387dd894f67a057de48e35f71e18fa20cfa"
+    "messages/confirmationClosed": "2ad156d21e0fbe1995dbce786e189387dd894f67a057de48e35f71e18fa20cfa",
+    "messages/roleForMember": "f759922166c9cadbbf520258c53e7d34ffdf484b05ecb2e4f20d6d6cb5abc213",
+    "messages/transferForMember": "f348b3c0a1c74ea12dc52def3f40e054de84cde28daec17dcde4cc749983ee56",
+    "messages/removeForMember": "fa93a819fdfcd349d7cc3c6ffe5e540842b14403351c0af0a7bf378350f6a8a7",
+    "messages/leaveForMember": "14b5d62c8a92c475dc99a537ae463d9b6a1390eb89499140e49e89050a1de18c"
   }
 }

@@ -787,7 +787,9 @@ test("asks to confirm member and organization changes in accessible AlertDialogs
   await screen.findByRole("button", { name: messages.inviteMember });
 
   // Transfer ownership confirmation dialog
-  fireEvent.click(screen.getByRole("button", { name: messages.transfer }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Transfer ownership to user" }),
+  );
   let alertDialog = await screen.findByRole("alertdialog");
   expect(
     within(alertDialog).getByRole("heading", {
@@ -806,7 +808,7 @@ test("asks to confirm member and organization changes in accessible AlertDialogs
   expect(transfers).toHaveLength(0);
 
   // Remove member confirmation dialog
-  fireEvent.click(screen.getByRole("button", { name: messages.remove }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove user" }));
   alertDialog = await screen.findByRole("alertdialog");
   expect(
     within(alertDialog).getByRole("heading", { name: "Remove user?" }),
@@ -830,6 +832,36 @@ test("asks to confirm member and organization changes in accessible AlertDialogs
     within(alertDialog).getByRole("button", { name: messages.cancel }),
   );
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+});
+
+test("names member role and action controls with their target member", async () => {
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => ({
+      members: [
+        {
+          userId: "first-user",
+          membershipId: "first-member",
+          role: OrganizationRole.MEMBER,
+        },
+        {
+          userId: "second-user",
+          membershipId: "second-member",
+          role: OrganizationRole.ADMIN,
+        },
+      ],
+    }),
+  });
+
+  await screen.findByRole("button", { name: messages.inviteMember });
+  for (const user of ["first-user", "second-user"]) {
+    expect(
+      screen.getByRole("combobox", { name: `Role for ${user}` }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: `Transfer ownership to ${user}` }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: `Remove ${user}` })).toBeTruthy();
+  }
 });
 
 for (const action of [
@@ -875,9 +907,13 @@ for (const action of [
       });
       await screen.findByRole("button", { name: messages.inviteMember });
 
-      fireEvent.click(
-        screen.getByRole("button", { name: messages[action.button] }),
-      );
+      const triggerName =
+        action.button === "transfer"
+          ? "Transfer ownership to user"
+          : action.button === "remove"
+            ? "Remove user"
+            : messages.deleteOrganization;
+      fireEvent.click(screen.getByRole("button", { name: triggerName }));
       const alertDialog = within(await screen.findByRole("alertdialog"));
       expect(alertDialog.queryByText(messages.failed)).toBeNull();
       const confirm = alertDialog.getAllByRole("button").at(-1)!;
@@ -1783,7 +1819,7 @@ test("closes a transfer confirmation whose target left the roster", async () => 
   await screen.findByText("cai");
 
   const transferButtons = screen.getAllByRole("button", {
-    name: messages.transfer,
+    name: /^Transfer ownership to /,
   });
   fireEvent.click(transferButtons[1]);
   const alertDialog = await screen.findByRole("alertdialog");
@@ -1802,7 +1838,9 @@ test("closes a transfer confirmation whose target left the roster", async () => 
   expect(transfers).toHaveLength(0);
 
   // A new confirmation clears the explanation.
-  fireEvent.click(screen.getByRole("button", { name: messages.transfer }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Transfer ownership to alice" }),
+  );
   await screen.findByRole("alertdialog");
   expect(screen.queryByText(messages.confirmationClosed)).toBeNull();
 });
@@ -1879,7 +1917,7 @@ test("does not report a confirmed transfer as a stale confirmation while the dir
   await screen.findByText("cai");
 
   fireEvent.click(
-    screen.getAllByRole("button", { name: messages.transfer })[0],
+    screen.getByRole("button", { name: "Transfer ownership to alice" }),
   );
   const alertDialog = await screen.findByRole("alertdialog");
   fireEvent.click(
