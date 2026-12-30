@@ -182,7 +182,7 @@ Run from the repository root:
 
 - `pnpm install --frozen-lockfile`
 - `pnpm exec turbo run typecheck --filter=delino-ui`: TypeScript type check.
-- `pnpm exec turbo run test --filter=delino-ui`: Rstest unit tests for rendering, props, naming, selection, keyboard and dismissal behavior, and for static (server-rendered) markup: description and error id references, empty descriptions, disabled-field errors, caller ARIA routing, gauge names and the name of an initially open `Select` list. `src/components.test.tsx`, `src/ssr-select-listbox-name.test.tsx`, `src/disclosure-and-input.test.tsx`, `src/ssr-field-description.test.tsx`, `src/ssr-field-error.test.tsx` and `src/ssr-gauge-name.test.tsx` hold them.
+- `pnpm exec turbo run test --filter=delino-ui`: Rstest unit tests for rendering, props, naming, selection, keyboard and dismissal behavior, and for static (server-rendered) markup: description and error id references, empty descriptions, disabled-field errors, caller ARIA routing, gauge names and the name of an initially open `Select` list. `src/components.test.tsx`, `src/dialog-autofocus.test.tsx`, `src/ssr-select-listbox-name.test.tsx`, `src/disclosure-and-input.test.tsx`, `src/ssr-field-description.test.tsx`, `src/ssr-field-error.test.tsx` and `src/ssr-gauge-name.test.tsx` hold them.
 
 Root `pnpm test` and `pnpm typecheck` include the package. The package has no `build` or `dev` script. CI runs its `typecheck` and unit `test` scripts in the `workspace-packages` job whenever a path inside the package changes and for every push to `main`, as the [workflow contract](repository-workflow-contract.md#validation) describes.
 
