@@ -108,7 +108,9 @@ export function BillingAccountsPage() {
             </div>
           ) : null}
           {accounts.items.length === 0 ? null : filtered.length === 0 ? (
-            <Empty title={t("billingAccounts.noMatches")} />
+            accounts.isExhausted ? (
+              <Empty title={t("billingAccounts.noMatches")} />
+            ) : null
           ) : (
             <ul
               className="list"
