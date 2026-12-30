@@ -316,13 +316,14 @@ export function AliasRouteBuilder({
         }
         entry.Features = parts;
       }
-      if (r.InputUSD.trim()) entry.InputUSD = r.InputUSD.trim();
-      if (r.OutputUSD.trim()) entry.OutputUSD = r.OutputUSD.trim();
       if (r.Free) {
         entry.Free = true;
         for (const rate of hiddenRates) {
           if (Number(entry[rate] || 0) !== 0) delete entry[rate];
         }
+      } else {
+        if (r.InputUSD.trim()) entry.InputUSD = r.InputUSD.trim();
+        if (r.OutputUSD.trim()) entry.OutputUSD = r.OutputUSD.trim();
       }
       built.push(entry);
     }
@@ -515,7 +516,8 @@ export function AliasRouteBuilder({
                   <input
                     spellCheck={false}
                     placeholder="0.0000025"
-                    value={route.InputUSD}
+                    disabled={route.Free}
+                    value={route.Free ? "" : route.InputUSD}
                     onChange={(e) =>
                       updateRoute(index, { InputUSD: e.target.value })
                     }
@@ -526,7 +528,8 @@ export function AliasRouteBuilder({
                   <input
                     spellCheck={false}
                     placeholder="0.00001"
-                    value={route.OutputUSD}
+                    disabled={route.Free}
+                    value={route.Free ? "" : route.OutputUSD}
                     onChange={(e) =>
                       updateRoute(index, { OutputUSD: e.target.value })
                     }
