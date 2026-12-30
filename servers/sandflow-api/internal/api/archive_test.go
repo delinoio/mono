@@ -47,10 +47,8 @@ func TestRunArchive(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	archive := &archiveFixture{loseReply: true}
-	s := &legacyWorker{Service: &Service{DB: database(t), Archive: archive}, Executor: func(string, *v1.Workflow) engine.Executor {
-		return manager(`{"done":true,"output":"ready"}`)
-	}}
-	c := client(t, s.Service)
+	s := &Service{DB: database(t), Archive: archive}
+	c := client(t, s)
 	w := create(t, c)
 	delivery := &v1.StartRunRequest{WorkflowId: w.WorkflowId, RequestId: id(t), InputJson: `{"n":9007199254740993}`}
 	started, err := c.StartRun(ctx, request(delivery))
@@ -61,9 +59,7 @@ func TestRunArchive(t *testing.T) {
 	if err := s.archiveNext(ctx); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("archived active run: %v", err)
 	}
-	if err := s.advance(ctx); err != nil {
-		t.Fatal(err)
-	}
+	setRunState(t, s, get.RunId, engine.StatusSucceeded)
 	if err := s.archiveNext(ctx); err == nil || archive.key == "" {
 		t.Fatalf("expected ambiguous upload: %v", err)
 	}
@@ -133,18 +129,14 @@ func TestWaitingRunArchivedOnlyAfterCancellation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	archive := new(archiveFixture)
-	s := &legacyWorker{Service: &Service{DB: database(t), Archive: archive}, Executor: func(string, *v1.Workflow) engine.Executor {
-		return manager(`{"steps":[{"kind":"approval","name":"Deploy","payload":{"prompt":"Proceed?"}}]}`)
-	}}
-	c := client(t, s.Service)
+	s := &Service{DB: database(t), Archive: archive}
+	c := client(t, s)
 	w := create(t, c)
 	started, err := c.StartRun(ctx, request(&v1.StartRunRequest{WorkflowId: w.WorkflowId, RequestId: id(t)}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.advance(ctx); err != nil {
-		t.Fatal(err)
-	}
+	setRunState(t, s, started.Msg.Run.RunId, engine.StatusWaiting)
 	if err := s.archiveNext(ctx); err != nil || archive.key != "" {
 		t.Fatalf("archived waiting run: %v", err)
 	}

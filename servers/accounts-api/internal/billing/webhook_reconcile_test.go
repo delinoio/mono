@@ -34,10 +34,9 @@ func insertAccount(t *testing.T, d *db.DB, at time.Time) string {
 	return id
 }
 
-// oldReleaseGrant writes the purchase grant the way a release without the
-// pending adjustment table does: the grant row, the ledger entry and the
-// balance, with no look at pending_credit_adjustments. It returns the grant ID.
-func oldReleaseGrant(t *testing.T, d *db.DB, accountID, transactionID string, amount int64, at time.Time) string {
+// insertPurchaseGrant seeds a grant, its ledger entry and the account balance
+// without running the webhook that processes pending adjustments.
+func insertPurchaseGrant(t *testing.T, d *db.DB, accountID, transactionID string, amount int64, at time.Time) string {
 	t.Helper()
 	grantID, err := uuidv7.NewString()
 	if err != nil {
@@ -93,7 +92,7 @@ func TestReconcilePendingAdjustmentsAfterOldReleaseGrant(t *testing.T) {
 	// The adjustment of another purchase has no grant and stays pending.
 	insertPending(t, d, "adj_old_1", "txn_buy", string(paddle.AdjustmentRefund), 4*usd, now)
 	insertPending(t, d, "adj_waiting", "txn_never_paid", string(paddle.AdjustmentRefund), 1*usd, now)
-	grantID := oldReleaseGrant(t, d, acct, "txn_buy", 10*usd, now.Add(time.Minute))
+	grantID := insertPurchaseGrant(t, d, acct, "txn_buy", 10*usd, now.Add(time.Minute))
 	if err := d.Migrate(ctx(), slog.New(slog.NewJSONHandler(io.Discard, nil))); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +147,7 @@ func TestPaymentDeliveryWithExistingGrantAppliesPending(t *testing.T) {
 		paddletest.Adjustment("adj_1", "chargeback", "approved", "txn_buy", 400)); code != http.StatusOK {
 		t.Fatal(code)
 	}
-	oldReleaseGrant(t, f.db, acct, "txn_buy", 10*usd, f.clock.Now())
+	insertPurchaseGrant(t, f.db, acct, "txn_buy", 10*usd, f.clock.Now())
 	if f.pendingCount() != 1 {
 		t.Fatalf("pending rows = %d", f.pendingCount())
 	}
@@ -176,7 +175,7 @@ func TestPaymentDeliveryWithExistingGrantAppliesPending(t *testing.T) {
 }
 
 // TestAdjustmentEventDrainsOlderPendingAdjustmentsFirst checks that a fresh
-// adjustment notification for a purchase whose grant an older release created
+// adjustment notification for a purchase with an existing grant
 // applies the pending adjustments of the purchase in pending order, not the
 // incoming adjustment first. The older refund keeps its full amount, the
 // later chargeback takes the rest, and neither a replay of the event nor the
@@ -186,7 +185,7 @@ func TestAdjustmentEventDrainsOlderPendingAdjustmentsFirst(t *testing.T) {
 	f := newFixture(t)
 	now := f.clock.Now()
 	acct := f.account()
-	oldReleaseGrant(t, f.db, acct, "txn_buy", 10*usd, now)
+	insertPurchaseGrant(t, f.db, acct, "txn_buy", 10*usd, now)
 	// The earlier adjustment sorts after the later one by ID.
 	insertPending(t, f.db, "adj_b", "txn_buy", "refund", 6*usd, now)
 	insertPending(t, f.db, "adj_a", "txn_buy", "chargeback", 6*usd, now.Add(time.Second))
@@ -312,7 +311,7 @@ func TestPaymentWebhookExpiresCreditBeforePendingAdjustment(t *testing.T) {
 				}
 				f.clock.Advance(24 * time.Hour)
 			}
-			// Model an adjustment left pending by an older release.
+			// Queue the adjustment before the payment event.
 			const txnID, adjustmentID, eventID = "txn_buy", "adj_pending", "evt_payment"
 			queuedAt := f.clock.Now()
 			insertPending(t, f.db, adjustmentID, txnID, string(paddle.AdjustmentRefund),
@@ -385,7 +384,7 @@ func TestReconcilePendingAdjustmentsIsExactlyOnce(t *testing.T) {
 	logs := f.captureAdjustmentLogs()
 	now := f.clock.Now()
 	acct := f.account()
-	oldReleaseGrant(t, f.db, acct, "txn_buy", 10*usd, now)
+	insertPurchaseGrant(t, f.db, acct, "txn_buy", 10*usd, now)
 	// The earlier adjustment sorts after the later one by ID.
 	insertPending(t, f.db, "adj_b", "txn_buy", "refund", 6*usd, now)
 	insertPending(t, f.db, "adj_a", "txn_buy", "chargeback", 6*usd, now.Add(time.Second))
@@ -426,11 +425,9 @@ func TestReconcilePendingAdjustmentsIsExactlyOnce(t *testing.T) {
 	summary := logs.reconciliation(acct, "txn_buy", 2, 0)
 	logs.want(refund, chargeback, summary)
 
-	// A pending row left behind although credit_refunds applied it (for
-	// example a copy that an older release wrote after the webhook) is
-	// deleted without a second reversal.
+	// A duplicate pending row is deleted without a second reversal.
 	acct2 := f.account()
-	oldReleaseGrant(t, f.db, acct2, "txn_buy2", 10*usd, now)
+	insertPurchaseGrant(t, f.db, acct2, "txn_buy2", 10*usd, now)
 	if code := f.webhook(paddle.EventAdjustmentCreated,
 		paddletest.Adjustment("adj_c", "refund", "approved", "txn_buy2", 200)); code != http.StatusOK {
 		t.Fatal(code)
@@ -453,7 +450,7 @@ func TestReconcilePendingAdjustmentsIsExactlyOnce(t *testing.T) {
 
 	// A deleted billing account keeps its pending row and its balance.
 	acct3 := f.account()
-	oldReleaseGrant(t, f.db, acct3, "txn_buy3", 10*usd, now)
+	insertPurchaseGrant(t, f.db, acct3, "txn_buy3", 10*usd, now)
 	insertPending(t, f.db, "adj_d", "txn_buy3", "refund", 5*usd, now)
 	if _, err := f.db.Pool.Exec(ctx(), `UPDATE billing_accounts SET delete_time = $2 WHERE billing_account_id = $1`, acct3, now); err != nil {
 		t.Fatal(err)
@@ -493,7 +490,7 @@ func (f *fixture) seedPendingPurchase(transactionID, action string, failing bool
 	f.t.Helper()
 	now := f.clock.Now()
 	accountID := f.account()
-	oldReleaseGrant(f.t, f.db, accountID, transactionID, 10*usd, now)
+	insertPurchaseGrant(f.t, f.db, accountID, transactionID, 10*usd, now)
 	insertPending(f.t, f.db, "adj_"+transactionID, transactionID, action, 4*usd, now)
 	if failing {
 		if _, err := f.db.Pool.Exec(ctx(), `INSERT INTO reconciliation_faults VALUES ($1)`, transactionID); err != nil {

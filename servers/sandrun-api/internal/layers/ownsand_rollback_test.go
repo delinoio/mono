@@ -21,9 +21,9 @@ import (
 
 func TestOwnSandRemovalRollbackFence(t *testing.T) {
 	t.Parallel()
-	w := newRemovalLeaseWorld(t, time.Minute, false)
+	w := newRemovalLeaseWorld(t, time.Minute)
 	var replicaLayers layers.Layers
-	replica := w.replica(t, &replicaLayers, false)
+	replica := w.replica(t, &replicaLayers)
 	d := w.env.DB
 	ctx := t.Context()
 	deployment := api.NewID()

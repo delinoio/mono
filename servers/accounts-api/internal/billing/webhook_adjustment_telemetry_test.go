@@ -150,7 +150,7 @@ func TestWebhookAdjustmentCommitFailure(t *testing.T) {
 	f := newFixture(t)
 	logs := f.captureAdjustmentLogs()
 	acct := f.account()
-	oldReleaseGrant(t, f.db, acct, "txn_buy", 10*usd, f.clock.Now())
+	insertPurchaseGrant(t, f.db, acct, "txn_buy", 10*usd, f.clock.Now())
 	credit := wantEntry{LedgerSubscriptionCredit, 10 * usd, 10 * usd}
 	f.injectAdjustmentCommitFailure()
 
@@ -268,6 +268,15 @@ func TestPendingAdjustmentPaymentDeleteFailure(t *testing.T) {
 	logs.want(logs.refund(acct, "txn_buy", "adj_refund", "refund", 4*usd, 6*usd, true))
 }
 
+func (f *fixture) insertPendingReversal(id, transactionID string, amount int64, at time.Time) {
+	f.t.Helper()
+	if _, err := f.db.Pool.Exec(ctx(), `INSERT INTO pending_credit_reversals
+		(paddle_adjustment_id, paddle_transaction_id, amount_usd_micros, create_time)
+		VALUES ($1, $2, $3, $4)`, id, transactionID, amount, at); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 // The grant has no refunded credit before the run, so the reversal becomes
 // eligible only after the chargeback of the same transaction applies.
 func TestReconcilePendingAdjustmentsCountsReversalClearedByChargeback(t *testing.T) {
@@ -276,9 +285,9 @@ func TestReconcilePendingAdjustmentsCountsReversalClearedByChargeback(t *testing
 	logs := f.captureAdjustmentLogs()
 	acct := f.account()
 	now := f.clock.Now()
-	oldReleaseGrant(t, f.db, acct, "txn_buy", 10*usd, now)
+	insertPurchaseGrant(t, f.db, acct, "txn_buy", 10*usd, now)
 	insertPending(t, f.db, "adj_chargeback", "txn_buy", "chargeback", 4*usd, now)
-	insertPending(t, f.db, "adj_reversal", "txn_buy", "chargeback_reverse", 4*usd, now)
+	f.insertPendingReversal("adj_reversal", "txn_buy", 4*usd, now)
 
 	if err := f.s.ReconcilePendingAdjustments(ctx()); err != nil {
 		t.Fatal(err)
@@ -295,13 +304,13 @@ func TestReconcilePendingAdjustmentsExcludesDeferredReversals(t *testing.T) {
 	f := newFixture(t)
 	acct := f.account()
 	now := f.clock.Now()
-	oldReleaseGrant(t, f.db, acct, "txn_buy", 10*usd, now)
+	insertPurchaseGrant(t, f.db, acct, "txn_buy", 10*usd, now)
 	if code := f.webhook(paddle.EventAdjustmentCreated,
 		paddletest.Adjustment("adj_chargeback", "chargeback", "approved", "txn_buy", 400)); code != http.StatusOK {
 		t.Fatalf("chargeback status = %d, want 200", code)
 	}
-	insertPending(t, f.db, "adj_reversal_1", "txn_buy", "chargeback_reverse", 4*usd, now)
-	insertPending(t, f.db, "adj_reversal_2", "txn_buy", "chargeback_reverse", 4*usd, now.Add(time.Second))
+	f.insertPendingReversal("adj_reversal_1", "txn_buy", 4*usd, now)
+	f.insertPendingReversal("adj_reversal_2", "txn_buy", 4*usd, now.Add(time.Second))
 	logs := f.captureAdjustmentLogs()
 
 	if err := f.s.ReconcilePendingAdjustments(ctx()); err != nil {

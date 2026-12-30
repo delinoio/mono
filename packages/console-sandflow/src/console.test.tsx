@@ -33,8 +33,7 @@ import {
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { AppShellNavProvider, AppTopBar } from "delino-ui/app-shell";
-import { App } from "./App.tsx";
-import { readConfig, suiteLink } from "./config.ts";
+import SandFlow from "./embed.tsx";
 import { Workflows } from "./Workflows.tsx";
 import { MemoryPanel } from "./Memory.tsx";
 import { formatJson, Timeline } from "./Runs.tsx";
@@ -88,21 +87,21 @@ function mount(
   return client;
 }
 
-test("requires Logto and refuses to send user tokens to a non-origin or insecure remote host", () => {
-  mount(<App config={readConfig({})} />);
-  expect(screen.getByRole("alert").textContent).toBe(messages.config);
-  expect(screen.getByRole("combobox").children.length).toBe(8);
-  for (const input of [
-    "https://user@test.io",
-    "https://api.io/path/..",
-    "https://api.io#hash",
-    "http://test.io",
-  ]) {
-    expect(() => readConfig({ PUBLIC_API_ORIGIN: input })).toThrow();
-  }
+test("loads profiles for the Console organization through the supplied transport", async () => {
+  mount(<SandFlow organizationId="studio" lang="en" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: ({ organizationId }) => ({
+      profiles: [
+        { runnerProfileId: "linux", name: "Linux for " + organizationId },
+      ],
+    }),
+  });
+  await screen.findByText("Linux for studio");
+  expect(document.querySelector(".sandflow-root")).not.toBeNull();
+  expect(screen.queryByLabelText("Organization")).toBeNull();
   expect(
-    readConfig({ PUBLIC_API_ORIGIN: "http://127.0.0.1:8095" }).apiOrigin,
-  ).toBe("http://127.0.0.1:8095");
+    screen.getByRole("link", { name: /SandRun/ }).getAttribute("href"),
+  ).toBe("/orgs/studio/sandrun");
 });
 
 function enter(name: string, value: string) {
@@ -142,12 +141,11 @@ test("Console pins the organization when listing profiles and saving a workflow"
 
 test("authors a scheduled goal with a chosen Linux profile, preserving drafts when switching modes", async () => {
   let saved: Workflow | undefined;
-  mount(<Workflows />, {
+  mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({ workflows: saved ? [saved] : [] }),
-    listRunnerProfiles: ({ organizationId }) =>
-      organizationId
-        ? { profiles: [{ runnerProfileId: "linux", name: "Linux dev" }] }
-        : { organizations: [{ organizationId: "org", name: "Org" }] },
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
     saveWorkflow: ({ workflow }) => {
       if (!workflow) throw new Error("missing workflow");
       saved = create(WorkflowSchema, {
@@ -169,8 +167,6 @@ test("authors a scheduled goal with a chosen Linux profile, preserving drafts wh
       .value,
   ).toContain("await command");
   enter("Authoring mode", String(Mode.GOAL));
-  await screen.findByText("Org");
-  enter("Organization", "org");
   await screen.findByText("Linux dev");
   enter("Linux runner profile", "linux");
   enter(messages.interval, "1800");
@@ -180,7 +176,7 @@ test("authors a scheduled goal with a chosen Linux profile, preserving drafts wh
   expect(saved).toMatchObject({
     name: "Release check",
     mode: Mode.GOAL,
-    organizationId: "org",
+    organizationId: "studio",
     runnerProfileId: "linux",
     source: "Check the upstream branch",
     constraints: "No changes",
@@ -946,7 +942,7 @@ test.each([messages.edit, messages.memory])(
 );
 
 test("keeps the selected historical run when switching views", async () => {
-  mount(<Workflows />, {
+  mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({ workflows: [savedWorkflow("one", "First")] }),
     listRuns: ({ pageToken }) =>
       pageToken === "older"
@@ -1134,7 +1130,7 @@ test("saves twice in a row and keeps the view that the owner chose during a save
 });
 
 test("tells an event delivery apart from a manual start when the event has the manual label", async () => {
-  mount(<Workflows />, {
+  mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({
       workflows: [
         { workflowId: "one", name: "Check", eventName: messages.manual },
@@ -1174,7 +1170,7 @@ test("says that a runner profile is required until the draft has one", async () 
 });
 
 test("labels each workflow in the list with every configured trigger", async () => {
-  mount(<Workflows />, {
+  mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({
       workflows: [
         {
@@ -1256,7 +1252,7 @@ test("labels the manual result field with catalog text alone", async () => {
     <I18nProvider initial={{ lang: "ko", messages: korean }}>
       <TransportProvider transport={transport}>
         <QueryClientProvider client={client}>
-          <Timeline runId="run" organizationId="org" />
+          <Timeline runId="run" />
         </QueryClientProvider>
       </TransportProvider>
     </I18nProvider>,
@@ -1272,7 +1268,7 @@ test("labels the manual result field with catalog text alone", async () => {
 
 test("reuses a delivery ID when retrying a lost start response", async () => {
   const ids: string[] = [];
-  mount(<Workflows />, {
+  mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({
       workflows: [{ workflowId: "one", name: "Check", eventName: "release" }],
     }),
@@ -1300,11 +1296,35 @@ test("reuses a delivery ID when retrying a lost start response", async () => {
   expect(ids).toEqual([ids[0], ids[0]]);
 });
 
-test("retries only the paused instance of a repeated step, retaining its attempts and grouping siblings", async () => {
-  let request: InterveneRequest | undefined;
-  mount(<Timeline runId="run" organizationId="org" />, {
+test("keeps a session ID as text when the run lacks its organization", async () => {
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "Check")] }),
+    listRuns: () => ({ runs: [{ runId: "run", status: Status.PAUSED }] }),
     getRun: () => ({
       run: {
+        runId: "run",
+        status: Status.PAUSED,
+        steps: [
+          {
+            stepId: "review",
+            kind: Kind.AGENT,
+            status: Status.PAUSED,
+            attempts: [{ attemptId: "attempt", sessionId: "session" }],
+          },
+        ],
+      },
+    }),
+  });
+  expect((await screen.findByText("session")).tagName).toBe("CODE");
+  expect(screen.queryByText(/Open conversation/)).toBeNull();
+});
+
+test("retries only the paused instance of a repeated step, retaining its attempts and grouping siblings", async () => {
+  let request: InterveneRequest | undefined;
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        organizationId: "org",
         runId: "run",
         status: Status.PAUSED,
         steps: [
@@ -1373,7 +1393,7 @@ test("retries only the paused instance of a repeated step, retaining its attempt
 
 test("shows the entire proposed batch before approval and sends JSON only to the requested event", async () => {
   const actions: InterveneRequest[] = [];
-  mount(<Timeline runId="run" organizationId="org" />, {
+  mount(<Timeline runId="run" />, {
     getRun: () => ({
       run: {
         runId: "run",
@@ -1450,7 +1470,7 @@ test("searching earlier memory never changes the base revision of an edit", asyn
 
 test("an owner can supply an agent result without inventing a session or repeating the work", async () => {
   let request: InterveneRequest | undefined;
-  mount(<Timeline runId="run" organizationId="new" />, {
+  mount(<Timeline runId="run" />, {
     getRun: () => ({
       run: {
         runId: "run",
@@ -1498,7 +1518,7 @@ test("an owner can supply an agent result without inventing a session or repeati
 });
 
 test("loads another page of runs and selects a historical result", async () => {
-  mount(<Workflows />, {
+  mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({
       workflows: [{ workflowId: "one", name: "Check" }],
     }),
@@ -1574,15 +1594,11 @@ test("scopes all SandFlow CSS under .sandflow-root and scrolls code horizontally
   expect(css).toMatch(
     /\.sandflow-root \.choices button\s*\{[^}]*overflow-wrap:\s*anywhere;/s,
   );
-
-  mount(<App config={readConfig({})} />);
-  expect(document.querySelector(".sandflow-root")).not.toBeNull();
-  expect(document.querySelector(".sandflow-standalone-topbar")).not.toBeNull();
 });
 
 test("uses AppSidebar and replaces the run sidebar with a Run selector on compact viewports", async () => {
   stubMatchMedia((query) => query.includes("max-width: 900px"));
-  mount(<Workflows />, {
+  mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({
       workflows: [{ workflowId: "one", name: "Check" }],
     }),
@@ -1844,7 +1860,7 @@ test("confirms run cancellation with AlertDialog instead of window.confirm", asy
     return true;
   };
   const actions: InterveneRequest[] = [];
-  mount(<Timeline runId="run-active" organizationId="org" />, {
+  mount(<Timeline runId="run-active" />, {
     getRun: () => ({
       run: { runId: "run-active", status: Status.RUNNING },
     }),
@@ -2122,9 +2138,9 @@ test("does not save a memory document over 64 KiB of UTF-8", async () => {
 
 test("suppresses autoFocus on compact or coarse-pointer viewports in Editor and MemoryPanel", async () => {
   stubMatchMedia((query) => query.includes("pointer: coarse"));
-  mount(<Workflows />, {
+  mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({ workflows: [] }),
-    listRunnerProfiles: () => ({ organizations: [] }),
+    listRunnerProfiles: () => ({ profiles: [] }),
   });
   const nameInput = await screen.findByLabelText(messages.name);
   expect(document.activeElement).not.toBe(nameInput);
@@ -2138,7 +2154,7 @@ test("suppresses autoFocus on compact or coarse-pointer viewports in Editor and 
 });
 
 test("places inline Start and Event validation errors cleanly below the input row", async () => {
-  mount(<Workflows />, {
+  mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({
       workflows: [{ workflowId: "one", name: "Check" }],
     }),
@@ -2307,7 +2323,7 @@ test("reports an over-limit or failed memory search without an empty result", as
 
 test("does not start a run with input over 64 KiB of UTF-8", async () => {
   let starts = 0;
-  mount(<Workflows />, {
+  mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({ workflows: [savedWorkflow("one", "Check")] }),
     listRuns: () => ({ runs: [] }),
     startRun: () => {
@@ -2397,7 +2413,7 @@ test.each([
 });
 
 test("shows every field of a step result instead of only its compact shape", async () => {
-  mount(<Timeline runId="run" organizationId="org" />, {
+  mount(<Timeline runId="run" />, {
     getRun: () => ({
       run: {
         runId: "run",
@@ -2408,6 +2424,13 @@ test("shows every field of a step result instead of only its compact shape", asy
             kind: Kind.COMMAND,
             status: Status.SUCCEEDED,
             resultJson: '{"exitCode":0,"stdout":"built","stderr":""}',
+          },
+          {
+            stepId: "invalid-command",
+            kind: Kind.COMMAND,
+            status: Status.SUCCEEDED,
+            resultJson:
+              '{"exitCode":9007199254740993,"stdout":"keep the code","stderr":""}',
           },
           {
             stepId: "extra-command",
@@ -2421,6 +2444,12 @@ test("shows every field of a step result instead of only its compact shape", asy
             kind: Kind.AGENT,
             status: Status.SUCCEEDED,
             resultJson: '{"sessionId":"s1","text":"all good"}',
+          },
+          {
+            stepId: "invalid-agent",
+            kind: Kind.AGENT,
+            status: Status.SUCCEEDED,
+            resultJson: '{"sessionId":9007199254740993,"text":"keep the ID"}',
           },
           {
             stepId: "extra-agent",
@@ -2439,6 +2468,12 @@ test("shows every field of a step result instead of only its compact shape", asy
   // Any other key switches to the complete JSON, so no field is hidden.
   const extraCommand = screen.getByText(/dist\.tgz/);
   expect(extraCommand.textContent).toContain('"stdout": "built"');
+  expect(screen.getByText(/keep the code/).textContent).toContain(
+    '"exitCode": 9007199254740993',
+  );
+  expect(screen.getByText(/keep the ID/).textContent).toContain(
+    '"sessionId": 9007199254740993',
+  );
   const extraAgent = screen.getByText(/"score": "A\+"/);
   expect(extraAgent.textContent).toContain('"sessionId": "s2"');
   expect(extraAgent.textContent).toContain('"text": "reviewed"');
@@ -2471,7 +2506,7 @@ test("indents stored JSON like JSON.stringify and keeps every number token", () 
 });
 
 test("shows an integer above 2^53 in a run result exactly as stored", async () => {
-  mount(<Timeline runId="run" organizationId="org" />, {
+  mount(<Timeline runId="run" />, {
     getRun: () => ({
       run: {
         runId: "run",
@@ -2505,7 +2540,7 @@ test("shows an integer above 2^53 in a run result exactly as stored", async () =
 test("keeps an acknowledged cancellation visible when the following read fails", async () => {
   let acknowledged = false;
   const actions: InterveneRequest[] = [];
-  mount(<Timeline runId="run" organizationId="org" />, {
+  mount(<Timeline runId="run" />, {
     getRun: () => {
       if (acknowledged) throw new ConnectError("offline", Code.Unavailable);
       return {
@@ -2620,7 +2655,7 @@ test("resets the trigger to Manual when the workflow changes its event", async (
 
 test("does not deliver event data over 64 KiB of UTF-8", async () => {
   const actions: InterveneRequest[] = [];
-  mount(<Timeline runId="run" organizationId="org" />, {
+  mount(<Timeline runId="run" />, {
     getRun: () => ({
       run: {
         runId: "run",
@@ -2672,15 +2707,4 @@ test("does not deliver event data over 64 KiB of UTF-8", async () => {
       }),
     ]),
   );
-});
-
-test("keeps the mounted organization in workflow setup links", () => {
-  const original = window.location.href;
-  try {
-    window.history.replaceState(null, "", "/orgs/studio/sandflow");
-    expect(suiteLink("sandrun")).toBe("/orgs/studio/sandrun");
-    expect(suiteLink("sandcrew")).toBe("/orgs/studio/sandcrew");
-  } finally {
-    window.history.replaceState(null, "", original);
-  }
 });

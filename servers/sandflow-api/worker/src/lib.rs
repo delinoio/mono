@@ -162,8 +162,10 @@ impl Run {
             if let Err(error) = self.decision(index, response.output, response.state, now) {
                 self.steps[index].fail(now, error);
             }
+        } else if let Some(output) = response.output {
+            step.finish(now, output);
         } else {
-            step.finish(now, response.output.unwrap_or_else(|| encode(())));
+            step.fail(now, "The executor returned no result.");
         }
     }
 }

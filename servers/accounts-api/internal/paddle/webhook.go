@@ -183,16 +183,3 @@ const (
 
 // AdjustmentAction identifies the credit change in the ledger.
 type AdjustmentAction string
-
-// ReversalIDSuffix identifies legacy reversals. Paddle assigns independent
-// adjustment IDs to chargebacks and reversals.
-const ReversalIDSuffix = "/won"
-
-// ChargebackIDOfReversal returns the adjustment ID of the chargeback that the
-// reversal with the given adjustment ID reverses. ok is false for an ID that
-// is not the ID of a dispute reversal, such as one that an earlier release
-// stored.
-func ChargebackIDOfReversal(reversalID string) (chargebackID string, ok bool) {
-	chargebackID, ok = strings.CutSuffix(reversalID, ReversalIDSuffix)
-	return chargebackID, ok && chargebackID != ""
-}

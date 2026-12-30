@@ -385,6 +385,7 @@ async fn check_sandbox_poll_timeout(stall_token: bool) {
     step.attempts[0].state = Some(encode(serde_json::json!({
         "ExecID": "fixture-exec",
         "Attach": !stall_token,
+        "Interruptions": 0,
         "Finished": false,
         "Error": ""
     })));
