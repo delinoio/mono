@@ -905,7 +905,7 @@ describe("account management pages", () => {
     expect(productUpdates.getAttribute("aria-checked")).toBe("true");
   });
 
-  test("Preferences: applies loaded server appearance and language without requiring save", async () => {
+  test("authenticated account pages apply saved appearance and language before Preferences opens", async () => {
     const api = createFakeApi();
     api.accountPreferences = {
       ...api.accountPreferences,
@@ -913,7 +913,7 @@ describe("account management pages", () => {
       language: "ko",
     };
 
-    await renderAppWithI18n("/account/preferences", { api });
+    await renderAppWithI18n("/account", { api });
 
     await waitFor(() => {
       expect(document.documentElement.dataset.theme).toBe("dark");
@@ -927,6 +927,126 @@ describe("account management pages", () => {
     expect(api.calls.some((call) => call.method === "UpdatePreferences")).toBe(
       false,
     );
+
+    fireEvent.click(document.querySelector('a[href="/billing"]')!);
+    await waitFor(() => {
+      expect(
+        api.calls.some((call) => call.method === "ListBillingAccounts"),
+      ).toBe(true);
+    });
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.lang).toBe("ko");
+    expect(
+      api.calls.filter((call) => call.method === "GetPreferences"),
+    ).toHaveLength(1);
+  });
+
+  test("keeps an explicit language selection when returning from Home to Billing", async () => {
+    const api = createFakeApi();
+    api.accountPreferences.language = "en";
+    await renderAppWithI18n("/billing", { api });
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+    fireEvent.click(await screen.findByRole("option", { name: "한국어" }));
+    await waitFor(() => expect(document.documentElement.lang).toBe("ko"));
+
+    fireEvent.click(document.querySelector('a[href="/"]')!);
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+    expect(document.documentElement.lang).toBe("ko");
+
+    fireEvent.click(document.querySelector('a[href="/billing"]')!);
+    await waitFor(() => expect(window.location.pathname).toBe("/billing"));
+    expect(document.documentElement.lang).toBe("ko");
+    expect(
+      JSON.parse(window.localStorage.getItem("delino.language.selection")!)
+        .lang,
+    ).toBe("ko");
+  });
+
+  test.each(["/billing", "/account"] as const)(
+    "keeps an explicit language selection after leaving Preferences for %s",
+    async (destination) => {
+      const api = createFakeApi();
+      api.accountPreferences.language = "en";
+      await renderAppWithI18n("/account/preferences", { api });
+
+      fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+      fireEvent.click(await screen.findByRole("option", { name: "한국어" }));
+      await waitFor(() => expect(document.documentElement.lang).toBe("ko"));
+
+      fireEvent.click(document.querySelector(`a[href="${destination}"]`)!);
+      await waitFor(() => expect(window.location.pathname).toBe(destination));
+      expect(document.documentElement.lang).toBe("ko");
+      expect(
+        JSON.parse(window.localStorage.getItem("delino.language.selection")!)
+          .lang,
+      ).toBe("ko");
+    },
+  );
+
+  test.each(["/billing", "/account"] as const)(
+    "keeps an explicit language selection made before initial preferences load on %s",
+    async (route) => {
+      const api = createFakeApi();
+      api.accountPreferences = {
+        ...api.accountPreferences,
+        language: "en",
+        appearance: AccountAppearance.DARK,
+      };
+      let release: () => void = () => {};
+      api.gates.set(
+        "GetPreferences",
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+      );
+      await renderAppWithI18n(route, { api });
+      await waitFor(() => {
+        expect(
+          api.calls.filter((call) => call.method === "GetPreferences"),
+        ).toHaveLength(1);
+      });
+
+      fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+      fireEvent.click(await screen.findByRole("option", { name: "한국어" }));
+      await waitFor(() => expect(document.documentElement.lang).toBe("ko"));
+
+      await act(async () => {
+        release();
+      });
+      await settle();
+      await waitFor(() => {
+        expect(document.documentElement.lang).toBe("ko");
+        expect(document.documentElement.dataset.theme).toBe("dark");
+        expect(window.localStorage.getItem("delino.appearance")).toBe("dark");
+        expect(
+          JSON.parse(window.localStorage.getItem("delino.language.selection")!)
+            .lang,
+        ).toBe("ko");
+      });
+    },
+  );
+
+  test("applies a genuine saved-language update on authenticated pages", async () => {
+    const api = createFakeApi();
+    api.accountPreferences.language = "en";
+    const { queryClient } = await renderAppWithI18n("/billing", { api });
+    await waitFor(() => expect(document.documentElement.lang).toBe("en"));
+
+    api.accountPreferences.language = "ko";
+    await act(async () => {
+      await queryClient.refetchQueries({ type: "active" });
+    });
+    await waitFor(() => expect(document.documentElement.lang).toBe("ko"));
+  });
+
+  test("does not read account preferences on an unauthenticated Home page", async () => {
+    const api = createFakeApi();
+    await renderAppWithI18n("/", { api, signedIn: false });
+    await settle();
+    expect(
+      api.calls.filter((call) => call.method === "GetPreferences"),
+    ).toHaveLength(0);
   });
 
   const leavePreferences = async () => {

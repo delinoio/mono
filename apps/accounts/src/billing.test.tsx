@@ -831,7 +831,9 @@ describe("list semantics", () => {
         "delino.language.selection",
         JSON.stringify({ lang: language, generation: 1 }),
       );
-      await renderAppWithI18n(ACCOUNT_PATH);
+      const api = createFakeApi();
+      api.accountPreferences.language = language;
+      await renderAppWithI18n(ACCOUNT_PATH, { api });
       expectExplicitList(await screen.findByRole("list", { name }));
     },
   );
@@ -2438,7 +2440,9 @@ describe("members", () => {
     const { api } = await renderAccount();
     await openTab("Members");
     await screen.findByRole("list", { name: "Pending invitations" });
-    await click(screen.getByRole("button", { name: "Revoke" }));
+    await click(
+      screen.getByRole("button", { name: "Revoke pending@example.com" }),
+    );
     await settle(60);
     expect(calls(api, "RevokeInvitation")).toHaveLength(1);
     expect(await screen.findByText("No pending invitations")).toBeTruthy();
@@ -3684,7 +3688,7 @@ describe("paged lists", () => {
         "pending@example.com",
       ]);
       expect(
-        within(list).getAllByRole("button", { name: "Revoke" }),
+        within(list).getAllByRole("button", { name: /^Revoke / }),
       ).toHaveLength(201);
       expect(calls(api, "ListInvitations")).toEqual([
         expect.objectContaining({
@@ -3697,7 +3701,11 @@ describe("paged lists", () => {
         }),
       ]);
       const last = listItems(list)[200]!;
-      await click(within(last).getByRole("button", { name: "Revoke" }));
+      await click(
+        within(last).getByRole("button", {
+          name: "Revoke pending@example.com",
+        }),
+      );
       await settle(100);
       expect(calls(api, "RevokeInvitation")).toEqual([
         expect.objectContaining({

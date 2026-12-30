@@ -228,6 +228,7 @@ export function PolicyForm({
   initial,
   pending,
   statusFeedback,
+  onTargetChange,
   onCancel,
   onSubmitParams,
 }: {
@@ -235,6 +236,7 @@ export function PolicyForm({
   initial?: Record<string, string>;
   pending: boolean;
   statusFeedback: React.ReactNode;
+  onTargetChange: () => void;
   onCancel: () => void;
   onSubmitParams: (params: Values) => void;
 }) {
@@ -377,13 +379,19 @@ export function PolicyForm({
     setAdvanced(next);
   }
 
+  function changeTarget(key: string) {
+    if (key === target) return;
+    setTarget(key);
+    onTargetChange();
+  }
+
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     setLocalError("");
     setModeError("");
     const key = keyId.trim();
     // Enter can submit from the key input. Show that policy first.
-    if (key !== target) return setTarget(key);
+    if (key !== target) return changeTarget(key);
     const controller = reader.current;
     if (!ready || reading || !controller) return;
     if (!confirmed) {
@@ -431,7 +439,7 @@ export function PolicyForm({
             value={keyId}
             readOnly={pending || reading}
             onChange={(e) => setKeyId(e.target.value)}
-            onBlur={() => setTarget(keyId.trim())}
+            onBlur={() => changeTarget(keyId.trim())}
           />
         </label>
         <div

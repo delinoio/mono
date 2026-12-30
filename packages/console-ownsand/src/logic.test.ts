@@ -813,6 +813,18 @@ describe("polling", () => {
     expect(sandboxSettling({ state: SandboxState.DELETING })).toBe(true);
     expect(sandboxSettling({ state: SandboxState.RUNNING })).toBe(false);
     expect(sandboxSettling({ state: SandboxState.UNREACHABLE })).toBe(false);
+    expect(
+      sandboxSettling({
+        state: SandboxState.UNREACHABLE,
+        lastKnownState: SandboxState.DELETING,
+      }),
+    ).toBe(true);
+    expect(
+      sandboxSettling({
+        state: SandboxState.UNREACHABLE,
+        lastKnownState: SandboxState.RUNNING,
+      }),
+    ).toBe(false);
     const ready = {
       state: SnapshotState.READY,
       exportState: SnapshotExportState.NOT_EXPORTED,

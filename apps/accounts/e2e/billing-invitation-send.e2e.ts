@@ -267,4 +267,66 @@ describe("sending a billing invitation", () => {
       }
     });
   }
+
+  test("names each pending invitation revoke action by recipient", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const recipients = [
+      "first.pending@example.test",
+      "second.pending@example.test",
+    ];
+    const invitations = recipients.map((email, index) => ({
+      ...invitation,
+      invitationId: `0193a1b2-0000-7000-8000-00000000000${index + 3}`,
+      email,
+    }));
+    await seedFixtureSession(browser, app.baseUrl);
+    await browser.route(`${API_ORIGIN}/**`, async (route) => {
+      const headers = {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "POST",
+        "access-control-allow-headers": "*",
+      };
+      if (route.request.method === "OPTIONS") {
+        await route.fulfill({ status: 204, headers });
+        return;
+      }
+      const method = new URL(route.request.url).pathname.split("/").pop();
+      const body =
+        method === "GetBillingAccount"
+          ? toBinary(
+              GetBillingAccountResponseSchema,
+              create(GetBillingAccountResponseSchema, {
+                billingAccount: {
+                  billingAccountId,
+                  name: "Example account",
+                  callerRole: BillingAccountRole.OWNER,
+                },
+              }),
+            )
+          : method === "ListInvitations"
+            ? toBinary(
+                ListInvitationsResponseSchema,
+                create(ListInvitationsResponseSchema, { invitations }),
+              )
+            : new Uint8Array();
+      await route.fulfill({
+        contentType: "application/proto",
+        headers,
+        body,
+      });
+    });
+
+    await app.open(`/billing/${billingAccountId}`);
+    await screen.getByRole("link", "Members").click();
+    const list = screen.getByRole("list", "Pending invitations");
+    for (const recipient of recipients) {
+      await expect(
+        list.getByRole("button", `Revoke ${recipient}`, { exact: true }),
+      ).toBeVisible();
+    }
+    await expect(list.getByRole("button", /^Revoke /)).toHaveCount(2);
+  });
 });

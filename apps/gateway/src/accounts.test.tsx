@@ -744,6 +744,44 @@ test("Reconnect asks only for the new key", async () => {
   );
 });
 
+test("Reconnect recognizes a service base URL with a /v1 suffix", async () => {
+  const { calls } = openAccounts({
+    "provider.list": [
+      { Name: "kimi-code", BaseURL: "https://api.kimi.ai/coding/v1/" },
+    ],
+    "account.usage": {
+      Accounts: [
+        account("kimi-1", {
+          Providers: ["kimi-code"],
+          Status: "reconnect_needed",
+        }),
+      ],
+      Pools: [pool],
+    },
+    "account.connect": { Replaced: true },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Reconnect/ }));
+  screen.getByRole("heading", { name: "Reconnect kimi-1" });
+  expect(
+    screen.queryByRole("heading", { name: "Save provider key" }),
+  ).toBeNull();
+  expect(screen.queryByLabelText("Provider name")).toBeNull();
+  enter("Key", "new-key");
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.submit(screen.getByLabelText("Key").closest("form")!);
+  await waitFor(() =>
+    expect(sent(calls, "account.connect")).toEqual([
+      {
+        Service: "kimi-code",
+        Name: "kimi-1",
+        Pool: "coding-pool",
+        Secret: "new-key",
+        OwnAccount: true,
+      },
+    ]),
+  );
+});
+
 test("an account of an uncurated provider reconnects with a provider key", async () => {
   const { calls } = openAccounts({
     "credential.set": {},
@@ -882,8 +920,8 @@ test("Edit pool starts from the current pool and keeps its models", async () => 
   fireEvent.click(button("Edit pool coding-pool"));
   await screen.findByRole("button", { name: "Save pool" });
   enter("Order of the accounts", "ordered");
-  fireEvent.click(screen.getByLabelText("go-1"));
-  fireEvent.click(screen.getByLabelText("new"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "go-1" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "new" }));
   enter("Tier of new", "2");
   fireEvent.submit(button("Save pool").closest("form")!);
   await waitFor(() =>
@@ -896,6 +934,54 @@ test("Edit pool starts from the current pool and keeps its models", async () => 
           { Key: "new", Tier: 2 },
         ],
         Models,
+      },
+    ]),
+  );
+});
+
+test("Edit pool saves the reordered members of a listed-order pool", async () => {
+  const orderedPool = { ...pool, Strategy: "ordered" };
+  const { calls } = openAccounts({
+    "account.usage": {
+      Accounts: [account("go-1"), account("go-2"), account("go-3")],
+      Pools: [orderedPool],
+    },
+    "pool.list": [
+      {
+        ...orderedPool,
+        Members: ["go-1", "go-3", "go-2"].map((Key) => ({ Key, Tier: 2 })),
+      },
+    ],
+    "pool.set": {},
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit pool coding-pool" }),
+  );
+  await screen.findByRole("button", { name: "Save pool" });
+  fireEvent.click(screen.getByRole("checkbox", { name: "go-3" }));
+
+  fireEvent.click(button("Move down go-1"));
+  expect(screen.getByRole("checkbox", { name: "go-1" })).toBe(
+    document.activeElement,
+  );
+  fireEvent.click(button("Move down go-2"));
+  fireEvent.click(button("Move up go-2"));
+  expect(sent(calls, "pool.set")).toEqual([]);
+
+  enter("Order of the accounts", "balanced");
+  expect(screen.queryByRole("button", { name: "Move up go-2" })).toBeNull();
+  enter("Order of the accounts", "ordered");
+  expect((button("Move up go-2") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(button("Save pool"));
+  await waitFor(() =>
+    expect(sent(calls, "pool.set")).toEqual([
+      {
+        Name: "coding-pool",
+        Strategy: "ordered",
+        Members: [
+          { Key: "go-2", Tier: 2 },
+          { Key: "go-1", Tier: 2 },
+        ],
       },
     ]),
   );

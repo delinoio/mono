@@ -531,6 +531,30 @@ test("provider keys accept a secret and no reference", async () => {
   expect(screen.getByLabelText("New secret")).toBeTruthy();
 });
 
+test("provider keys include additional endpoints in search and provider counts", async () => {
+  results["credential.list"] = [
+    { Name: "alpha-account", Provider: "alpha", Endpoints: ["beta"] },
+  ];
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Provider keys" }));
+
+  expect(await screen.findByText("Across 2 providers")).toBeTruthy();
+  const search = screen.getByRole("searchbox", {
+    name: "Filter provider keys",
+  });
+  fireEvent.change(search, { target: { value: "beta" } });
+  expect(await screen.findByText("alpha-account")).toBeTruthy();
+
+  const providerFilter = screen.getByRole("combobox", {
+    name: "Filter by provider",
+  });
+  expect(
+    within(providerFilter).getByRole("option", { name: "beta" }),
+  ).toBeTruthy();
+  fireEvent.change(providerFilter, { target: { value: "beta" } });
+  expect(screen.getByText("alpha-account")).toBeTruthy();
+});
+
 test("an ended session returns to the host without a request", async () => {
   token = undefined;
   const { onReset } = open();
