@@ -4,7 +4,6 @@ package serve
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -24,6 +23,11 @@ type permittedDirectory struct {
 	resolved   string
 }
 
+type resolvedDirectory struct {
+	canonical  string
+	driverPath string
+}
+
 // NewPolicy resolves the permitted directories. Without a directory, no run
 // can start.
 func NewPolicy(directories []string, autoApprove bool) (Policy, error) {
@@ -33,24 +37,20 @@ func NewPolicy(directories []string, autoApprove bool) (Policy, error) {
 		if err != nil {
 			return Policy{}, fmt.Errorf("permitted directory: %w", err)
 		}
-		policy.directories = append(policy.directories, permittedDirectory{configured: directory, resolved: resolved})
+		policy.directories = append(policy.directories, permittedDirectory{configured: directory, resolved: resolved.canonical})
 	}
 	return policy, nil
 }
 
-func resolveDirectory(path string) (string, error) {
+func resolveDirectory(path string) (resolvedDirectory, error) {
 	if !filepath.IsAbs(path) {
-		return "", fmt.Errorf("the path is not absolute")
+		return resolvedDirectory{}, fmt.Errorf("the path is not absolute")
 	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return "", fmt.Errorf("the directory does not exist")
+		return resolvedDirectory{}, fmt.Errorf("the directory does not exist")
 	}
-	info, err := os.Stat(resolved)
-	if err != nil || !info.IsDir() {
-		return "", fmt.Errorf("the path is not a directory")
-	}
-	return resolved, nil
+	return resolveDirectoryTarget(resolved)
 }
 
 // request checks a run against the policy and returns the request for the
@@ -90,7 +90,7 @@ func (p Policy) request(message *byoav1.StartRunRequest) (agent.RunRequest, erro
 	return request, nil
 }
 
-func (p Policy) requestDirectory(path string, resolve func(string) (string, error)) (string, error) {
+func (p Policy) requestDirectory(path string, resolve func(string) (resolvedDirectory, error)) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "working directory: the path is not absolute")
 	}
@@ -99,8 +99,8 @@ func (p Policy) requestDirectory(path string, resolve func(string) (string, erro
 		for _, permitted := range p.directories {
 			if err == nil {
 				// Use the resolved tree to authorize a run, including through an alias.
-				if containsDirectory(permitted.resolved, resolved) {
-					return resolved, nil
+				if containsDirectory(permitted.resolved, resolved.canonical) {
+					return resolved.driverPath, nil
 				}
 			} else if containsDirectory(permitted.configured, path) || containsDirectory(permitted.resolved, path) {
 				return "", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "working directory: %s", err.Error())
@@ -138,6 +138,8 @@ func directoryVolume(path string) string {
 }
 
 func containsDirectory(base, directory string) bool {
-	relative, err := filepath.Rel(base, directory)
-	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+	separator := string(filepath.Separator)
+	base = strings.TrimSuffix(filepath.Clean(base), separator)
+	directory = strings.TrimSuffix(filepath.Clean(directory), separator)
+	return directory == base || strings.HasPrefix(directory, base+separator)
 }

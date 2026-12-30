@@ -574,14 +574,67 @@ func TestNoPermittedDirectoryPermitsNoRun(t *testing.T) {
 	c.expectError("r", invalidRequest)
 }
 
+func TestRunPolicyPermittedDirectoryWithTrailingSeparator(t *testing.T) {
+	root := t.TempDir()
+	permitted := filepath.Join(root, "work")
+	child := filepath.Join(permitted, "child")
+	sibling := filepath.Join(root, "work-other")
+	for _, path := range []string{child, sibling} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy, err := NewPolicy([]string{permitted + string(filepath.Separator)}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := connect(t, policy).hello()
+	c.send(startRun("sibling", sibling, "ASK", "x", ""))
+	c.expectError("sibling", byoav1.ErrorCode_ERROR_CODE_DIRECTORY_NOT_ALLOWED)
+	c.send(startRun("child", child, "ASK", "x", ""))
+	if got := c.receive().GetRunEvent().GetStarted(); got == nil {
+		t.Fatal("did not start a run in the permitted child directory")
+	}
+	if got := c.receive().GetRun().GetOutcome(); got != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+		t.Fatalf("outcome = %v, want completed", got)
+	}
+}
+
 func TestEmptyPolicySkipsDirectoryResolution(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing")
-	_, err := (Policy{}).requestDirectory(path, func(string) (string, error) {
+	_, err := (Policy{}).requestDirectory(path, func(string) (resolvedDirectory, error) {
 		t.Fatal("empty policy called the resolver")
-		return "", nil
+		return resolvedDirectory{}, nil
 	})
 	if got := agent.ProtoError(err).GetCode(); got != byoav1.ErrorCode_ERROR_CODE_DIRECTORY_NOT_ALLOWED {
 		t.Errorf("got %v, want DIRECTORY_NOT_ALLOWED", got)
+	}
+}
+
+func TestRunDirectoryAuthorizesCanonicalPath(t *testing.T) {
+	root := t.TempDir()
+	permitted := filepath.Join(root, "work")
+	alias := filepath.Join(permitted, "alias")
+	policy := Policy{directories: []permittedDirectory{{configured: permitted, resolved: permitted}}}
+	for _, test := range []struct {
+		canonical string
+		err       error
+		want      byoav1.ErrorCode
+	}{
+		{filepath.Join(permitted, "child"), nil, byoav1.ErrorCode_ERROR_CODE_UNSPECIFIED},
+		{filepath.Join(root, "wor\u212a"), nil, byoav1.ErrorCode_ERROR_CODE_DIRECTORY_NOT_ALLOWED},
+		{filepath.Join(permitted, "child"), errors.New("could not resolve directory"), invalidRequest},
+	} {
+		path, err := policy.requestDirectory(alias, func(string) (resolvedDirectory, error) {
+			return resolvedDirectory{canonical: test.canonical, driverPath: alias}, test.err
+		})
+		if test.want == byoav1.ErrorCode_ERROR_CODE_UNSPECIFIED {
+			if err != nil || path != alias {
+				t.Errorf("got (%q, %v), want (%q, nil)", path, err, alias)
+			}
+		} else if path != "" || agent.ProtoError(err).GetCode() != test.want {
+			t.Errorf("got (%q, %v), want (%q, %v)", path, err, "", test.want)
+		}
 	}
 }
 
