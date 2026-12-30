@@ -2556,6 +2556,12 @@ strong.value {
   gap: 0.35rem;
 }
 
+.policy-model-list .badge {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .row-end {
   justify-content: flex-end;
 }
