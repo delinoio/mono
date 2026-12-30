@@ -40,7 +40,7 @@ import {
   usableQueryData,
 } from "../components/ui.tsx";
 import {
-  clearedTtlComparisonError,
+  updatedTtlErrors,
   emptyProfileForm,
   formatDurationText,
   formFromProfile,
@@ -701,11 +701,9 @@ function ProfileDialog({
                       unitMs,
                       initial[field],
                     );
-              set(field, next);
-              // The idle-versus-maximum comparison error belongs to the idle
-              // field, so correcting the other field must clear it too.
+              setValues((v) => ({ ...v, [field]: next }));
               setErrors((e) =>
-                clearedTtlComparisonError(e, { ...values, [field]: next }),
+                updatedTtlErrors(e, field, { ...values, [field]: next }),
               );
             }}
             description={

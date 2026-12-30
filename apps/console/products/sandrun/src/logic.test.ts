@@ -38,6 +38,7 @@ import {
   MAX_MACOS_WORKSPACE_PARENT_SEGMENT_UTF16_UNITS,
   MAX_WORKSPACE_FINAL_SEGMENT_BYTES,
   parseProfileDurationDraft,
+  updatedTtlErrors,
   parseProfileDurationFieldDraft,
   parseProfileResourceDraft,
   type ProfileErrors,
@@ -902,6 +903,35 @@ describe("runner profile form", () => {
         errors,
       );
     }
+  });
+
+  test("keeps an idle TTL comparison error while an edited idle TTL still exceeds the maximum", () => {
+    const form = {
+      ...emptyProfileForm(),
+      name: "linux-build",
+      idleTtlMinutes: 100,
+      maxTtlHours: 1,
+    };
+    const errors = profileErrorDescriptors(form);
+    expect(
+      updatedTtlErrors(errors, "idleTtlMinutes", {
+        ...form,
+        idleTtlMinutes: 61,
+      }),
+    ).toEqual(errors);
+    expect(
+      updatedTtlErrors(errors, "idleTtlMinutes", {
+        ...form,
+        idleTtlMinutes: 60,
+      }).idleTtlMinutes,
+    ).toBeUndefined();
+    expect(
+      updatedTtlErrors(
+        { idleTtlMinutes: ["profiles.form.idleTtlRequired"] },
+        "idleTtlMinutes",
+        { ...form, idleTtlMinutes: 60 },
+      ).idleTtlMinutes,
+    ).toBeUndefined();
   });
 
   test("leaves other idle TTL errors when a TTL field changes", () => {

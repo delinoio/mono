@@ -5861,6 +5861,52 @@ describe("runner profiles", () => {
     },
   );
 
+  test("keeps the idle TTL comparison error until the draft is within the maximum", async () => {
+    const mock = createMockTransport();
+    const updates: UpdateRunnerProfileRequest[] = [];
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (
+          method.name === RunnerProfileService.method.updateRunnerProfile.name
+        ) {
+          updates.push(args[3] as UpdateRunnerProfileRequest);
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, { transport });
+    const label = await screen.findByLabelText("runs-on label of linux-build");
+    await click(
+      within(label.closest("li")!).getByRole("button", {
+        name: "Edit linux-build",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit linux-build",
+    });
+    const form = within(dialog);
+    const idleTtl = form.getByLabelText<HTMLInputElement>("Idle TTL (minutes)");
+    const maxTtl = form.getByLabelText<HTMLInputElement>("Maximum TTL (hours)");
+
+    await type(maxTtl, "1");
+    await type(idleTtl, "100");
+    await click(form.getByRole("button", { name: "Save changes" }));
+    expect(
+      form.getByText("The idle TTL must not be longer than the maximum TTL."),
+    ).toBeTruthy();
+    expect(updates).toHaveLength(0);
+
+    await type(idleTtl, "61");
+    expect(
+      form.getByText("The idle TTL must not be longer than the maximum TTL."),
+    ).toBeTruthy();
+    await type(idleTtl, "60");
+    expect(
+      form.queryByText("The idle TTL must not be longer than the maximum TTL."),
+    ).toBeNull();
+  });
+
   test.each([
     ["create", 10],
     ["create", 4],

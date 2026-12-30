@@ -466,6 +466,25 @@ export function clearedTtlComparisonError(
 }
 
 /**
+ * Clears the changed duration field's ordinary error while keeping an existing
+ * idle-TTL comparison error until the new values satisfy the comparison.
+ */
+export function updatedTtlErrors(
+  errors: ProfileErrors,
+  field: "idleTtlMinutes" | "maxTtlHours" | "maxQueueWaitMinutes",
+  values: ProfileFormValues,
+): ProfileErrors {
+  const shown = errors.idleTtlMinutes?.[0];
+  const isComparisonError =
+    shown === IDLE_TTL_TOO_LONG || shown === IDLE_TTL_TOO_LONG_WITHOUT_MAX_TTL;
+  const next = { ...errors, [field]: undefined };
+  if (field === "idleTtlMinutes" && isComparisonError) {
+    next.idleTtlMinutes = errors.idleTtlMinutes;
+  }
+  return clearedTtlComparisonError(next, values);
+}
+
+/**
  * Rechecks the shown TTL errors after a workload kind change. A dev session can
  * leave the maximum TTL empty and a GitHub job cannot, and the idle TTL limit
  * follows that rule, so a shown message can describe the previous kind. An
