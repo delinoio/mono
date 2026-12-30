@@ -119,6 +119,13 @@ jobs:
       - name: Build the embedded console for the Gateway dependency tests
         if: contains(inputs.flakyRunners, 'node')
         run: pnpm exec turbo run build --filter=@apps/gateway
+      # The launcher tests of the servers build and start the real server
+      # within a time limit. This job restores the Go cache only for Go tests,
+      # so without this step the first round of a batch downloads the modules
+      # and compiles the server within that limit.
+      - name: Build the servers for the launcher tests
+        if: contains(inputs.flakyRunners, 'node')
+        run: go build ./servers/...
       - name: Build workspace test dependencies
         if: contains(inputs.flakyRunners, 'rstest') || contains(inputs.flakyRunners, 'e2e')
         run: pnpm exec turbo run build '--filter=./packages/*' '--filter=./protos/delino/*'

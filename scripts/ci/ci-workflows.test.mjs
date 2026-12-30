@@ -1252,6 +1252,11 @@ test("the repeat job runs both test groups against the planned comparison", () =
   }
   assert.match(job, /^ +run: node scripts\/ci\/flaky-test\.mjs$/m);
   assert.match(job, /^ +run: node scripts\/ci\/flaky-test\.mjs --browser$/m);
+  // The launcher tests time the real server build, so it runs before them.
+  assert.match(
+    job,
+    /^ {8}if: contains\(inputs\.flakyRunners, 'node'\)\n {8}run: go build \.\/servers\/\.\.\.\n[\s\S]*run: node scripts\/ci\/flaky-test\.mjs$/m,
+  );
   assert.doesNotMatch(job, /continue-on-error:/);
 });
 
