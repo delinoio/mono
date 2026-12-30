@@ -16,7 +16,7 @@ Set `DATABASE_URL`, `ACCOUNTS_API_URL`, `LOGTO_ISSUER`, `LOGTO_TOKEN_ENDPOINT`, 
 
 Use a private Cloudflare R2 bucket for each environment. Set `R2_ENDPOINT` to the HTTPS S3 account origin, `R2_BUCKET` to the bucket name and `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to credentials with read and write access to that bucket. Only the API needs these settings. A loopback HTTP endpoint is valid for tests. The API rejects partial settings.
 
-For an existing installation, deploy the archive reader to all API replicas before enabling uploads. With all four settings absent, the API logs a warning and keeps new histories in Postgres. Drain unconfigured replicas when enabling R2. Keep all replicas on the same bucket and configuration after the first upload. Earlier API versions cannot read archived rows. Do not expire objects while the database references them. Restore the bucket with the database.
+With all four settings absent, the API logs a warning and keeps new histories in Postgres. Drain unconfigured replicas when enabling R2. Keep all replicas on the same bucket and configuration after the first upload. Do not expire objects while the database references them. Restore the bucket with the database.
 
 ### Shared directory
 
@@ -48,7 +48,7 @@ PlanetScale Postgres stores definitions, memory revisions, run summaries and the
 
 ### Completed run histories
 
-The API checks existing and new runs in its directory mode. It archives only succeeded and cancelled runs. Waiting and paused runs stay in Postgres even when they have no wake time. A state change queues them for another check. The API also runs the archive loop in `-api-only` mode.
+The API checks runs with a directory membership. It archives only succeeded and cancelled runs. Waiting and paused runs stay in Postgres even when they have no wake time. A state change queues them for another check. The API also runs the archive loop in `-api-only` mode.
 
 The API uploads the unchanged execution JSON to `runs/<run_id>/<sha256>.json`. It reads the object back and compares its bytes before it replaces the inline state with the digest and size in one database update. A failed or interrupted attempt keeps the inline state readable. Another replica can retry the same key after one minute. No database transaction spans an R2 request.
 
@@ -91,6 +91,6 @@ Map the SandFlow machine client to `sandflow` in Accounts and grant `accounts:re
 
 ## Archive storage billing
 
-Use the SandFlow machine client and the `sandflow` service mapping for both meters. Sample the verified R2 size of successful and cancelled run histories once per five-minute UTC window. Do not include inline state, failed uploads, memory, summaries or SandCrew transcripts. Store the organization from the immutable run summary with the verified size. For older verified archives, read the summary and check its run and organization IDs before the first sample. Never charge for past windows. Standalone runs have no directory membership and stay outside the sample.
+Use the SandFlow machine client and the `sandflow` service mapping for both meters. Sample the verified R2 size of successful and cancelled run histories once per five-minute UTC window. Do not include inline state, failed uploads, memory, summaries or SandCrew transcripts. Store the organization from the immutable run summary in the same update as the verified size. Sample only archives with both values. Never infer a missing payer from a workflow or run summary. Never charge for past windows.
 
 Claim the window and record all organization totals in one transaction. Multiply stored bytes by 300 seconds. Charge 30,000 micro-USD per GiB per 730 hours and round up once per organization and window. Keep sampling during a billing block. Use the same [report delivery](repository-billing-contract.md#usage-delivery) as execution steps, even if R2 is temporarily unavailable. No history reads or retries add usage.
