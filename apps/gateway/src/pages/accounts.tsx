@@ -256,11 +256,13 @@ function AccountRow({
     explanation = [t("accounts.noAllowance"), nextTry]
       .filter(Boolean)
       .join(" ");
-  else if (windows.length === 0)
+  else if (Status === AccountStatus.Waiting && Until)
     explanation =
-      Status === AccountStatus.Waiting && Until
+      windows.length === 0
         ? [t("accounts.providerLimits"), nextTry].join(" ")
-        : t("accounts.noUsageWindowIsKnown");
+        : (nextTry ?? "");
+  else if (windows.length === 0)
+    explanation = t("accounts.noUsageWindowIsKnown");
 
   return (
     <li className="account-row">
