@@ -82,8 +82,8 @@ func TestFilterRunRecoversFromInterfaceAddressReadFailures(t *testing.T) {
 		changingAddress.Store(nil)
 		time.Sleep(RefreshInterval)
 		synctest.Wait()
-		if f.Allows(oldDestination) || !f.Allows(newDestination) {
-			t.Fatal("a failed periodic refresh replaced the last complete snapshot")
+		if f.Allows(oldDestination) || f.Allows(newDestination) {
+			t.Fatal("a failed periodic refresh left forwarding enabled")
 		}
 		changingAddress.Store(&net.IPNet{IP: net.IPv4(203, 0, 113, 7), Mask: net.CIDRMask(24, 32)})
 		time.Sleep(RefreshInterval)
@@ -137,13 +137,13 @@ func TestFilter(t *testing.T) {
 			t.Errorf("Allows(%s) = %v, want %v", addr, got, want)
 		}
 	}
-	// A failed refresh keeps the last state.
+	// A failed refresh blocks public destinations too.
 	f.SetRoutesForTest(func() ([]Route, []netip.Prefix, error) { return nil, nil, errors.New("boom") })
 	if err := f.Refresh(); err == nil {
 		t.Fatal("refresh error lost")
 	}
-	if !f.Allows(public) || f.Allows(netip.MustParseAddr("10.0.0.1")) {
-		t.Fatal("a failed refresh changed the filter")
+	if f.Allows(public) || f.Allows(netip.MustParseAddr("10.0.0.1")) {
+		t.Fatal("a failed refresh left the filter open")
 	}
 }
 
@@ -211,13 +211,63 @@ func TestFilterChangedSignalsDecisionChanges(t *testing.T) {
 		t.Fatal("a changed host address did not signal")
 	}
 
-	// A failed refresh keeps the state and signals nothing.
+	// Invalidate once and notify again when the same inventory returns.
 	ch = f.Changed()
 	f.SetRoutesForTest(func() ([]Route, []netip.Prefix, error) { return nil, nil, errors.New("boom") })
 	if err := f.Refresh(); err == nil {
 		t.Fatal("refresh error lost")
 	}
-	if signalled(ch) {
-		t.Fatal("a failed refresh signalled")
+	if !signalled(ch) {
+		t.Fatal("a failed refresh did not revoke open flows")
+	}
+	ch = f.Changed()
+	if err := f.Refresh(); err == nil || signalled(ch) {
+		t.Fatal("another failure should keep the filter closed without a new signal")
+	}
+	f.SetRoutesForTest(func() ([]Route, []netip.Prefix, error) { return routes, onLink, nil })
+	if err := f.Refresh(); err != nil || !signalled(ch) || !f.Allows(netip.MustParseAddr("8.8.8.8")) {
+		t.Fatalf("refresh did not restore public access: %v", err)
+	}
+}
+
+func TestLiveDialPolicy(t *testing.T) {
+	t.Parallel()
+	f := NewFilter(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	var addrs []net.Addr
+	var err error
+	f.SetRoutesForTest(func() ([]Route, []netip.Prefix, error) {
+		if err != nil {
+			return nil, nil, err
+		}
+		links, parseErr := appendInterfacePrefixes(nil, addrs)
+		return nil, links, parseErr
+	})
+	if e := f.Refresh(); e != nil {
+		t.Fatal(e)
+	}
+	addrs = []net.Addr{
+		&net.IPAddr{IP: net.IPv4(203, 0, 113, 9)},
+		&net.IPNet{IP: net.IPv4(198, 51, 100, 7), Mask: net.CIDRMask(24, 32)},
+		&net.IPNet{IP: net.IPv4(192, 0, 2, 1), Mask: net.CIDRMask(0, 32)},
+		&net.IPNet{IP: net.ParseIP("2001:db8::1"), Mask: net.CIDRMask(64, 128)},
+	}
+	for _, dst := range []string{"203.0.113.9", "198.51.100.10", "192.0.2.1"} {
+		ip := netip.MustParseAddr(dst)
+		if !f.Allows(ip) || f.AllowsDial(ip) {
+			t.Fatalf("expected the live check to block %s between refreshes", ip)
+		}
+	}
+	public := netip.MustParseAddr("8.8.8.8")
+	if !f.AllowsDial(public) || f.AllowsDial(netip.MustParseAddr("127.0.0.1")) {
+		t.Fatal("live checks must preserve external access and existing policy blocks")
+	}
+	err = errors.New("address read failed")
+	if f.AllowsDial(public) {
+		t.Fatal("dial allowed without current addresses")
+	}
+	err = nil
+	addrs = append(addrs, &net.IPNet{IP: net.IPv4(203, 0, 113, 8), Mask: net.IPMask{255, 0, 255, 0}})
+	if f.AllowsDial(public) || f.Refresh() == nil || f.Allows(public) {
+		t.Fatal("malformed address did not invalidate the inventory")
 	}
 }

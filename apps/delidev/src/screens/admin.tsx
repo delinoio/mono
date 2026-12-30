@@ -791,8 +791,6 @@ export function AdminWorkspace({
                           switch (reason) {
                             case ProfileIneligibility.HAS_MAXIMUM_LIFETIME:
                               return t("admin.profileIneligible.maxLifetime");
-                            case ProfileIneligibility.NETWORK_NOT_OUTBOUND:
-                              return t("admin.profileIneligible.network");
                             case ProfileIneligibility.GUEST_OS_UNSUPPORTED:
                               return t("admin.profileIneligible.guestOs");
                             default:

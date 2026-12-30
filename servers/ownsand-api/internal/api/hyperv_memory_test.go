@@ -28,9 +28,9 @@ func TestHyperVMemoryRounding(t *testing.T) {
 
 	enroll := func(hostOS ownsandv1.HostOs, memoryLimit int64) *testenv.Device {
 		dev := env.EnrollDevice(org.ID, c, hostOS, ownsandv1.Arch_ARCH_AMD64)
-		if _, err := c.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
+		if _, err := c.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{
 			OrganizationId: org.ID, DeviceId: dev.ID,
-			Limits: &ownsandv1.DeviceLimits{VcpuCount: 16, MemoryMib: memoryLimit, DiskGib: 100, VcpuOvercommitPercent: 100},
+			Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(16), MemoryMib: i64(memoryLimit), DiskGib: i64(100), VcpuOvercommitPercent: i32(100)},
 		})); err != nil {
 			t.Fatal(err)
 		}
@@ -121,14 +121,14 @@ func TestHyperVMemoryRounding(t *testing.T) {
 
 // newMaxMemoryDevice enrolls a connected device whose memory limit is the
 // largest signed 64-bit value.
-func newMaxMemoryDevice(t *testing.T, env *testenv.Env, org *testenv.Org, hostOS ownsandv1.HostOs) (*testenv.Device, *ownsandv1.UpdateDeviceLimitsRequest, *testenv.FakeAgent) {
+func newMaxMemoryDevice(t *testing.T, env *testenv.Env, org *testenv.Org, hostOS ownsandv1.HostOs) (*testenv.Device, *ownsandv1.ReplaceDeviceLimitsRequest, *testenv.FakeAgent) {
 	t.Helper()
 	dev := env.EnrollDevice(org.ID, org.OwnerClient, hostOS, ownsandv1.Arch_ARCH_AMD64)
-	limits := &ownsandv1.UpdateDeviceLimitsRequest{
+	limits := &ownsandv1.ReplaceDeviceLimitsRequest{
 		OrganizationId: org.ID, DeviceId: dev.ID,
-		Limits: &ownsandv1.DeviceLimits{VcpuCount: 64, MemoryMib: math.MaxInt64, DiskGib: 1000, VcpuOvercommitPercent: 100},
+		Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(64), MemoryMib: i64(math.MaxInt64), DiskGib: i64(1000), VcpuOvercommitPercent: i32(100)},
 	}
-	if _, err := org.OwnerClient.Device.UpdateDeviceLimits(context.Background(), connect.NewRequest(limits)); err != nil {
+	if _, err := org.OwnerClient.Device.ReplaceDeviceLimits(context.Background(), connect.NewRequest(limits)); err != nil {
 		t.Fatalf("set initial device limits: %v", err)
 	}
 	agent := env.NewFakeAgent(dev)
@@ -333,13 +333,13 @@ func TestAllocationSumSaturates(t *testing.T) {
 	}
 
 	// A valid limit change reads the device back after the update.
-	overLimits.Limits.MemoryMib = 8192
-	updated, err := c.Device.UpdateDeviceLimits(ctx, connect.NewRequest(overLimits))
+	overLimits.Limits.MemoryMib = i64(8192)
+	updated, err := c.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(overLimits))
 	if err != nil {
-		t.Fatalf("UpdateDeviceLimits: %v", err)
+		t.Fatalf("ReplaceDeviceLimits: %v", err)
 	}
 	if memory := updated.Msg.GetDevice().GetAllocation().GetMemoryMib(); memory != math.MaxInt64 {
-		t.Errorf("UpdateDeviceLimits allocated memory = %d, want %d", memory, int64(math.MaxInt64))
+		t.Errorf("ReplaceDeviceLimits allocated memory = %d, want %d", memory, int64(math.MaxInt64))
 	}
 	replaced, err := c.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{
 		OrganizationId: org.ID, DeviceId: over.ID,
@@ -353,8 +353,8 @@ func TestAllocationSumSaturates(t *testing.T) {
 	}
 	// Restore a limit that equals the maximum, so the affected device has
 	// no remaining memory for any request.
-	overLimits.Limits.MemoryMib = math.MaxInt64
-	if _, err := c.Device.UpdateDeviceLimits(ctx, connect.NewRequest(overLimits)); err != nil {
+	overLimits.Limits.MemoryMib = i64(math.MaxInt64)
+	if _, err := c.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(overLimits)); err != nil {
 		t.Fatalf("restore device memory limit: %v", err)
 	}
 

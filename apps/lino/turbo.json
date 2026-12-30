@@ -23,7 +23,9 @@
     "test": {
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/apps/delidev/tauri-arguments.mjs"
+        "$TURBO_ROOT$/apps/delidev/tauri-arguments.mjs",
+        "$TURBO_ROOT$/apps/delidev/third-party-licenses.mjs",
+        "$TURBO_ROOT$/apps/delidev/license-texts/*"
       ]
     }
   }

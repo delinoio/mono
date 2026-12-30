@@ -58,13 +58,14 @@ const (
 
 // Runtime runs Firecracker microVMs.
 type Runtime struct {
-	opts       Options
-	jail       bool
-	jailErr    error
-	nextJailID int
-	logger     *slog.Logger
-	mu         sync.Mutex
-	vms        map[string]*vm
+	opts Options
+	// Tests inject a stand-in process that needs no privileged jail.
+	testCommand func(*vm) *exec.Cmd
+	jailErr     error
+	nextJailID  int
+	logger      *slog.Logger
+	mu          sync.Mutex
+	vms         map[string]*vm
 	// creates holds the admitted creates that have not returned.
 	creates vmruntime.Creates
 	// host reads the process table; signalGroup kills the process group of
@@ -113,7 +114,7 @@ var errRuntimeClosed = errors.New("fcrt: the runtime is closed")
 // network policy refresh loop until Close.
 func New(opts Options) (*Runtime, error) {
 	network := opts.Network
-	instance, err := newRuntime(opts, func() error {
+	return newRuntime(opts, func() error {
 		// Without CAP_NET_ADMIN this process cannot change the host
 		// network, so the clean-up is skipped.
 		if network == nil || !hasNetAdmin() {
@@ -121,11 +122,6 @@ func New(opts Options) (*Runtime, error) {
 		}
 		return network.CleanupHost()
 	})
-	if err != nil {
-		return nil, err
-	}
-	instance.jail, instance.jailErr = jailPolicy()
-	return instance, nil
 }
 
 // newRuntime builds the runtime with an injectable host network clean-up.
@@ -160,6 +156,7 @@ func newRuntime(opts Options, hostCleanup func() error) (*Runtime, error) {
 	}
 	r := &Runtime{
 		opts: opts, logger: opts.Logger, vms: map[string]*vm{},
+		jailErr:     jailPolicy(),
 		hostCleanup: hostCleanup,
 		hasNetAdmin: hasNetAdmin, lookPath: exec.LookPath,
 		setClock: func(ctx context.Context, v *vm, now time.Time) error {
@@ -289,10 +286,8 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	if r.jailErr != nil {
 		check("firecracker-jail", false, r.jailErr.Error())
 		fc = false
-	} else if r.jail {
-		check("firecracker-jail", true, "Linux capabilities for per-VM chroot, namespaces and identity are present")
 	} else {
-		check("firecracker-jail", false, "unprivileged agent: Firecracker runs as the agent user without a jail")
+		check("firecracker-jail", true, "Linux capabilities for per-VM chroot, namespaces and identity are present")
 	}
 	image := fileExists(r.opts.Kernel) && fileExists(r.opts.Rootfs)
 	if image {
@@ -486,6 +481,9 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 		return nil, err
 	}
 	defer release()
+	if r.jailErr != nil {
+		return nil, fmt.Errorf("%w: %w", vmruntime.ErrUnsupported, r.jailErr)
+	}
 	if spec.GuestOS != ownsandv1.GuestOs_GUEST_OS_LINUX {
 		return nil, fmt.Errorf("%w: Firecracker runs only Linux guests", vmruntime.ErrUnsupported)
 	}
@@ -648,7 +646,12 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 // startProcess starts firecracker for v, bound to the agent process.
 func (r *Runtime) startProcess(ctx context.Context, v *vm) error {
 	var cmd *exec.Cmd
-	if r.jail {
+	if r.testCommand != nil {
+		cmd = r.testCommand(v)
+	} else {
+		if r.jailErr != nil {
+			return r.jailErr
+		}
 		if v.uid == 0 {
 			return errors.New("fcrt: missing Firecracker jail identity")
 		}
@@ -657,12 +660,6 @@ func (r *Runtime) startProcess(ctx context.Context, v *vm) error {
 		}
 		cmd = v.jailCommand()
 		r.logger.Info("launching jailed Firecracker", "sandbox_id", v.id, "uid", v.uid)
-	} else {
-		os.Remove(filepath.Join(v.dir, apiSocket))
-		os.Remove(filepath.Join(v.dir, vsockSocket))
-		cmd = exec.Command(r.opts.Binary, "--api-sock", apiSocket, "--id", idPrefix+v.id)
-		cmd.Dir = v.dir
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	}
 	logf, err := vmruntime.OpenCappedLog(filepath.Join(v.dir, logFile), vmruntime.ConsoleLogLimit, r.logger, v.id, vmruntime.ConsoleLogKindFirecracker)
 	if err != nil {

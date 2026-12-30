@@ -34,7 +34,7 @@ import (
 
 // The opt-in tests boot real microVMs with NONE network. They need /dev/kvm
 // access, a Firecracker binary, a guest kernel and separate root file systems
-// from cmds/ownsand-agent/images/linux/. They need no root privileges.
+// from cmds/ownsand-agent/images/linux/. The agent must run as root to set up the jail.
 const (
 	envBinary           = "OWNSAND_FC_TEST_BINARY"
 	envKernel           = "OWNSAND_FC_TEST_KERNEL"

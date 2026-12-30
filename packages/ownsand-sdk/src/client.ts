@@ -156,7 +156,7 @@ export class OwnSandClient {
   readonly organizationId: string | undefined;
   readonly organizations: Client<typeof OrganizationService>;
   readonly members: Client<typeof MemberService>;
-  readonly devices: Client<typeof DeviceService>;
+  readonly devices: Omit<Client<typeof DeviceService>, "updateDeviceLimits">;
   readonly apiKeys: Client<typeof ApiKeyService>;
   readonly sandboxes: Client<typeof SandboxService>;
   readonly snapshots: Client<typeof SnapshotService>;
@@ -216,7 +216,12 @@ export class OwnSandClient {
     const transport = transportFor(this.origin);
     this.organizations = createClient(OrganizationService, transport);
     this.members = createClient(MemberService, transport);
-    this.devices = createClient(DeviceService, transport);
+    // The v1 descriptor still includes the retired RPC.
+    const { updateDeviceLimits: _retired, ...devices } = createClient(
+      DeviceService,
+      transport,
+    );
+    this.devices = devices;
     this.apiKeys = createClient(ApiKeyService, transport);
     this.sandboxes = createClient(SandboxService, transport);
     this.snapshots = createClient(SnapshotService, transport);

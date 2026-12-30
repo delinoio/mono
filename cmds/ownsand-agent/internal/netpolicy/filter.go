@@ -39,15 +39,48 @@ func collectInterfacePrefixes(ifaces []net.Interface, readAddrs func(*net.Interf
 		if err != nil {
 			return nil, fmt.Errorf("netpolicy: read addresses for interface %q: %w", iface.Name, err)
 		}
-		for _, a := range addrs {
-			if ipn, ok := a.(*net.IPNet); ok {
-				if p, err := netip.ParsePrefix(ipn.String()); err == nil {
-					out = append(out, p)
-				}
-			}
+		out, err = appendInterfacePrefixes(out, addrs)
+		if err != nil {
+			return nil, fmt.Errorf("netpolicy: parse addresses for interface %q: %w", iface.Name, err)
 		}
 	}
 	return out, nil
+}
+
+// Windows can also report individual addresses without a network mask.
+func appendInterfacePrefixes(out []netip.Prefix, addrs []net.Addr) ([]netip.Prefix, error) {
+	for _, a := range addrs {
+		switch v := a.(type) {
+		case *net.IPNet:
+			ip, ok := netip.AddrFromSlice(v.IP)
+			ones, bits := v.Mask.Size()
+			if !ok || bits != ip.Unmap().BitLen() {
+				return nil, fmt.Errorf("invalid interface prefix")
+			}
+			out = append(out, netip.PrefixFrom(ip.Unmap(), ones))
+		case *net.IPAddr:
+			ip, ok := netip.AddrFromSlice(v.IP)
+			if !ok {
+				return nil, fmt.Errorf("invalid interface address")
+			}
+			ip = ip.Unmap()
+			out = append(out, netip.PrefixFrom(ip, ip.BitLen()))
+		default:
+			return nil, fmt.Errorf("unexpected interface address type %T", a)
+		}
+	}
+	return out, nil
+}
+
+func currentPrefixes() ([]netip.Prefix, error) {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	if len(addrs) == 0 {
+		return nil, fmt.Errorf("empty host address inventory")
+	}
+	return appendInterfacePrefixes(make([]netip.Prefix, 0, len(addrs)), addrs)
 }
 
 // Filter decides which guest destinations the OUTBOUND policy allows, for
@@ -59,7 +92,8 @@ func collectInterfacePrefixes(ifaces []net.Interface, readAddrs func(*net.Interf
 type Filter struct {
 	logger *slog.Logger
 	// routes reads the host routes and interface prefixes; tests replace it.
-	routes func() ([]Route, []netip.Prefix, error)
+	routes  func() ([]Route, []netip.Prefix, error)
+	current func() ([]netip.Prefix, error)
 
 	mu    sync.RWMutex
 	v4    []netip.Prefix
@@ -74,15 +108,20 @@ type Filter struct {
 // NewFilter returns a filter that blocks everything until its first
 // successful Refresh.
 func NewFilter(logger *slog.Logger) *Filter {
-	return &Filter{logger: logger, routes: HostRoutes}
+	return &Filter{logger: logger, routes: HostRoutes, current: currentPrefixes}
 }
 
-// Refresh recomputes the blocked prefixes and the host addresses. After a
-// failure the filter keeps its last state (or keeps blocking everything
-// before its first success).
+// Refresh blocks forwarding on an incomplete inventory. The old destinations
+// may now belong to a host interface or a private route.
 func (f *Filter) Refresh() error {
 	routes, onLink, err := f.routes()
 	if err != nil {
+		f.mu.Lock()
+		if f.valid {
+			f.valid = false
+			f.notifyLocked()
+		}
+		f.mu.Unlock()
 		return err
 	}
 	host := map[netip.Addr]bool{}
@@ -97,15 +136,21 @@ func (f *Filter) Refresh() error {
 	f.mu.Lock()
 	changed := !f.valid || !slices.Equal(v4, f.v4) || !slices.Equal(v6, f.v6) || !maps.Equal(host, f.host)
 	f.v4, f.v6, f.host, f.valid = v4, v6, host, true
-	if changed && f.changed != nil {
-		close(f.changed)
-		f.changed = nil
+	if changed {
+		f.notifyLocked()
 	}
 	f.mu.Unlock()
 	if changed {
 		f.logger.Info("network policy filter updated", "blocked_ipv4_prefixes", len(v4), "blocked_ipv6_prefixes", len(v6), "host_addresses", len(host))
 	}
 	return nil
+}
+
+func (f *Filter) notifyLocked() {
+	if f.changed != nil {
+		close(f.changed)
+		f.changed = nil
+	}
 }
 
 // Changed returns a channel that a Refresh closes when it changes which
@@ -149,6 +194,26 @@ func (f *Filter) Allows(addr netip.Addr) bool {
 	return true
 }
 
+// AllowsDial checks the current IPv4 link addresses just before opening a
+// guest socket. A new host address can appear between periodic route polls.
+// Call only after acquiring a flow slot and outside the network lock.
+func (f *Filter) AllowsDial(dst netip.Addr) bool {
+	if !dst.Is4() {
+		return false
+	}
+	prefixes, err := f.current()
+	if err != nil {
+		f.logger.Debug("network policy dial address check failed", "error", err)
+		return false
+	}
+	for _, p := range prefixes {
+		if p.Addr().Unmap() == dst || (p.Bits() > 0 && p.Contains(dst)) {
+			return false
+		}
+	}
+	return f.Allows(dst)
+}
+
 // Run refreshes the filter every RefreshInterval until ctx ends. It
 // refreshes once at start.
 func (f *Filter) Run(ctx context.Context) {
@@ -172,4 +237,8 @@ func (f *Filter) Run(ctx context.Context) {
 // SetRoutesForTest replaces the host route reader of f.
 func (f *Filter) SetRoutesForTest(routes func() ([]Route, []netip.Prefix, error)) {
 	f.routes = routes
+	f.current = func() ([]netip.Prefix, error) {
+		_, onLink, err := routes()
+		return onLink, err
+	}
 }

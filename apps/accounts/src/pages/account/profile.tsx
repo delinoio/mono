@@ -70,6 +70,12 @@ async function readAvatarFile(file: File): Promise<string> {
   });
 }
 
+async function validateAvatarImage(dataUrl: string): Promise<void> {
+  const image = new Image();
+  image.src = dataUrl;
+  await image.decode();
+}
+
 export function ProfileSection() {
   const auth = useAuth();
   const logtoAccount = useLogtoAccountClient();
@@ -175,6 +181,8 @@ export function ProfileSection() {
         setPhotoError(PhotoError.TooLarge);
         return;
       }
+      await validateAvatarImage(dataUrl);
+      if (pendingPhotoRead.current !== read) return;
       setDraft((prev) => ({ ...prev, avatarUrl: dataUrl }));
     } catch {
       if (pendingPhotoRead.current === read) {

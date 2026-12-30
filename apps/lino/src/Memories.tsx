@@ -296,7 +296,7 @@ function Detail({
     draft: memory,
     saving: false,
   });
-  const [deleting, setDeleting] = useState(false);
+  const [deleteOpener, setDeleteOpener] = useState<HTMLElement>();
   const candidates = useQuery(LinoService.method.listMemories, { query: "" });
   const choices = candidates.data?.memories ?? [];
   const { baseline, draft, saving } = editor;
@@ -543,7 +543,7 @@ function Detail({
               variant={ButtonVariant.Danger}
               size={ButtonSize.Small}
               disabled={action.isPending}
-              onClick={() => setDeleting(true)}
+              onClick={(event) => setDeleteOpener(event.currentTarget)}
             >
               {t("common.delete")}
             </Button>
@@ -551,11 +551,12 @@ function Detail({
         </form>
       </Card>
 
-      {deleting && (
+      {deleteOpener && (
         <Confirm
           title={t("memory.remove")}
           action={t("common.delete")}
-          close={() => setDeleting(false)}
+          opener={deleteOpener}
+          close={() => setDeleteOpener(undefined)}
           confirm={() =>
             action.mutate(() => client.deleteMemory({ memoryId }), {
               onSuccess: () => select(""),

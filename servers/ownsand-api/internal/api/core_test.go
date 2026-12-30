@@ -18,6 +18,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/delinoio/mono/go/uuidv7"
@@ -1100,8 +1101,8 @@ func TestRemovedDeviceRowsHoldNoInventory(t *testing.T) {
 	viaOrg := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
 	keep := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
 	for _, d := range []*testenv.Device{viaRPC, viaOrg, keep} {
-		if _, err := org.OwnerClient.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: d.ID,
-			Limits: &ownsandv1.DeviceLimits{VcpuCount: 8, MemoryMib: 4096, DiskGib: 100, VcpuOvercommitPercent: 150}})); err != nil {
+		if _, err := org.OwnerClient.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: d.ID,
+			Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(8), MemoryMib: i64(4096), DiskGib: i64(100), VcpuOvercommitPercent: i32(150)}})); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := env.DB.Pool.Exec(ctx, `UPDATE devices SET name = 'secret-name', agent_version = '2.3.4', update_state = 2, update_target_version = '2.4.0',
@@ -1153,7 +1154,7 @@ func TestRemovedDeviceRowsHoldNoInventory(t *testing.T) {
 	// inventory fields are blank.
 	rd := removed.Msg.GetDevice()
 	if rd.GetState() != ownsandv1.DeviceState_DEVICE_STATE_REMOVED || rd.GetDeviceId() != viaRPC.ID || rd.GetOrganizationId() != org.ID ||
-		rd.GetName() != "" || rd.GetAgentVersion() != "" || rd.GetCapabilities() != nil || rd.GetLimits().GetVcpuCount() != 0 || rd.GetEffectiveVcpuLimit() != 0 ||
+		rd.GetName() != "" || rd.GetAgentVersion() != "" || rd.GetCapabilities() != nil || rd.GetLimits().GetVcpuCount() != 0 || rd.GetEffectiveVcpuLimitCount() != 0 ||
 		rd.GetHostOs() != ownsandv1.HostOs_HOST_OS_UNSPECIFIED || rd.GetArch() != ownsandv1.Arch_ARCH_UNSPECIFIED ||
 		rd.GetLimits().GetMemoryMib() != 0 || rd.GetLimits().GetDiskGib() != 0 ||
 		rd.GetUpdateState() != ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UNSPECIFIED {
@@ -1244,7 +1245,7 @@ func TestDeviceLimitsAndAllocation(t *testing.T) {
 	org := env.NewOrg("alice")
 	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64)
 	update := func(l *ownsandv1.DeviceLimits) (*ownsandv1.Device, error) {
-		resp, err := org.OwnerClient.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID, Limits: l}))
+		resp, err := org.OwnerClient.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID, Limits: limitsInput(l)}))
 		if err != nil {
 			return nil, err
 		}
@@ -1255,8 +1256,8 @@ func TestDeviceLimitsAndAllocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fresh.Msg.GetDevice().GetEffectiveVcpuLimit() != 0 || fresh.Msg.GetDevice().GetEffectiveVcpuLimitCount() != 0 {
-		t.Fatalf("new device effective = %d / %d", fresh.Msg.GetDevice().GetEffectiveVcpuLimit(), fresh.Msg.GetDevice().GetEffectiveVcpuLimitCount())
+	if fresh.Msg.GetDevice().GetEffectiveVcpuLimitCount() != 0 {
+		t.Fatalf("new device effective = %d", fresh.Msg.GetDevice().GetEffectiveVcpuLimitCount())
 	}
 	for _, bad := range []int32{0, 99, 110, 425, 50} {
 		if _, err := update(&ownsandv1.DeviceLimits{VcpuCount: 8, MemoryMib: 1024, DiskGib: 10, VcpuOvercommitPercent: bad}); testenv.Code(err) != connect.CodeInvalidArgument {
@@ -1267,21 +1268,19 @@ func TestDeviceLimitsAndAllocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.GetEffectiveVcpuLimit() != 7 || d.GetEffectiveVcpuLimitCount() != 7 { // floor(5 * 150 / 100)
-		t.Fatalf("effective vcpu = %d / %d", d.GetEffectiveVcpuLimit(), d.GetEffectiveVcpuLimitCount())
+	if d.GetEffectiveVcpuLimitCount() != 7 { // floor(5 * 150 / 100)
+		t.Fatalf("effective vcpu = %d", d.GetEffectiveVcpuLimitCount())
 	}
-	// A limit that exceeds the int32 range is exact in the int64 field and
-	// capped in the legacy field, on the update, get and list responses.
+	// Check exact limits on replace, get and list, including values above int32.
 	// The last case restores the limits of the allocation checks below.
 	wide := []struct {
 		vcpu, percent int32
 		count         int64
-		legacy        int32
 	}{
-		{536870912, 400, 2147483648, math.MaxInt32},
-		{math.MaxInt32, 400, 8589934588, math.MaxInt32},
-		{math.MaxInt32, 100, math.MaxInt32, math.MaxInt32},
-		{5, 150, 7, 7},
+		{536870912, 400, 2147483648},
+		{math.MaxInt32, 400, 8589934588},
+		{math.MaxInt32, 100, math.MaxInt32},
+		{5, 150, 7},
 	}
 	for _, tc := range wide {
 		big, err := update(&ownsandv1.DeviceLimits{VcpuCount: tc.vcpu, MemoryMib: 1024, DiskGib: 10, VcpuOvercommitPercent: tc.percent})
@@ -1297,8 +1296,8 @@ func TestDeviceLimitsAndAllocation(t *testing.T) {
 			t.Fatalf("list: %v, %v", list, err)
 		}
 		for name, d := range map[string]*ownsandv1.Device{"update": big, "get": got.Msg.GetDevice(), "list": list.Msg.GetDevices()[0]} {
-			if d.GetEffectiveVcpuLimitCount() != tc.count || d.GetEffectiveVcpuLimit() != tc.legacy {
-				t.Errorf("%s %d vCPU at %d percent: count = %d, legacy = %d, want %d, %d", name, tc.vcpu, tc.percent, d.GetEffectiveVcpuLimitCount(), d.GetEffectiveVcpuLimit(), tc.count, tc.legacy)
+			if d.GetEffectiveVcpuLimitCount() != tc.count {
+				t.Errorf("%s %d vCPU at %d percent: got %v, want exact count %d", name, tc.vcpu, tc.percent, d, tc.count)
 			}
 		}
 	}
@@ -1327,8 +1326,23 @@ func TestDeviceLimitsAndAllocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := got.Msg.GetDevice().GetAllocation()
-	if a.GetVcpuCount() != 8 || a.GetMemoryMib() != 400 || a.GetDiskGib() != 4 {
+	if a.GetVcpuTotalCount() != 8 || a.GetMemoryMib() != 400 || a.GetDiskGib() != 4 {
 		t.Errorf("allocation = %v, want 8 vCPUs, 400 MiB and 4 GiB", a)
+	}
+	// Both exact values are positive, so a server that also writes the old
+	// fields would include them in the JSON response.
+	raw, err := protojson.Marshal(got.Msg.GetDevice())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var device struct {
+		Limit      json.RawMessage `json:"effectiveVcpuLimit"`
+		Allocation struct {
+			Count json.RawMessage `json:"vcpuCount"`
+		} `json:"allocation"`
+	}
+	if err := json.Unmarshal(raw, &device); err != nil || device.Limit != nil || device.Allocation.Count != nil {
+		t.Fatalf("expected only exact vCPU fields: %s, %v", raw, err)
 	}
 	if count := a.GetMacosGuestCount(); count != 2 {
 		t.Errorf("macOS guest count = %d, want 2", count)

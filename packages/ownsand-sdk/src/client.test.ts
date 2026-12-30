@@ -56,6 +56,12 @@ const validCreate = {
 };
 
 describe("client construction", () => {
+  test("exposes only the explicit device limits RPC", () => {
+    const { client } = setup();
+    expect(typeof client.devices.replaceDeviceLimits).toBe("function");
+    expect("updateDeviceLimits" in client.devices).toBe(false);
+  });
+
   test("reads OWNSAND_API_KEY and OWNSAND_ORG without explicit values", async () => {
     const h = setup();
     h.api.unary(SandboxService, "GetSandbox", (req) => ({

@@ -442,9 +442,9 @@ func authorizeShutdownWrite(t *testing.T, env *testenv.Env) (*testenv.Org, strin
 	ctx := t.Context()
 	org := env.NewOrg("alice")
 	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
-	_, err := org.OwnerClient.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
+	_, err := org.OwnerClient.Device.ReplaceDeviceLimits(ctx, connect.NewRequest(&ownsandv1.ReplaceDeviceLimitsRequest{
 		OrganizationId: org.ID, DeviceId: dev.ID,
-		Limits: &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 100},
+		Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: proto.Int32(4), MemoryMib: proto.Int64(8192), DiskGib: proto.Int64(100), VcpuOvercommitPercent: proto.Int32(100)},
 	}))
 	if err != nil {
 		t.Fatal(err)

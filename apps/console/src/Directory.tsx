@@ -51,6 +51,15 @@ function openOrganization(org?: Organization, page = "") {
   window.location.replace(`${organizationPath(org.slug)}/${page}`);
 }
 
+function isUUIDv7(value: string | undefined): value is string {
+  return Boolean(
+    value &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value,
+    ),
+  );
+}
+
 function ProductTarget({ target }: { target: string }) {
   useEffect(() => {
     window.location.replace(target);
@@ -271,7 +280,7 @@ export function Directory({
       ? item.kind === OrganizationKind.PERSONAL
       : root === "orgs" && organizationPath(item.slug) === `/orgs/${key}`,
   );
-  const invitation = root === "invite" && key && !path.length;
+  const invitation = root === "invite" && isUUIDv7(key) && !path.length;
   const [section, ...rest] = path;
   const selected = products.find((item) => item.path === section);
 

@@ -566,6 +566,11 @@ export function ConsoleTopBar({
   const { t } = useI18n();
   const isCompact = useMediaQuery("(max-width: 900px)");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  useEffect(() => {
+    if (!isCompact) {
+      setAccountMenuOpen(false);
+    }
+  }, [isCompact]);
   const homeHref = currentOrg ? `${organizationPath(currentOrg.slug)}/` : "/";
   const personalOrgs =
     organizations?.filter((item) => item.kind === OrganizationKind.PERSONAL) ??

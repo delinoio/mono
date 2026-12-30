@@ -60,7 +60,7 @@ func code(err error) ownsandv1.ErrorCode {
 func TestPlaceComparesSharesExactly(t *testing.T) {
 	tests := []struct {
 		name                       string
-		aVCPU, zVCPU               int32
+		aVCPU, zVCPU               int64
 		aMemory, zMemory           int64
 		aMemoryLimit, zMemoryLimit int64
 		want                       string
@@ -99,8 +99,8 @@ func TestPlaceComparesSharesExactly(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a, z := linuxDevice("a-device"), linuxDevice("z-device")
 			a.Limits.MemoryMib, z.Limits.MemoryMib = tc.aMemoryLimit, tc.zMemoryLimit
-			a.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: tc.aVCPU, MemoryMib: tc.aMemory, DiskGib: 1}
-			z.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: tc.zVCPU, MemoryMib: tc.zMemory, DiskGib: 1}
+			a.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(tc.aVCPU), MemoryMib: tc.aMemory, DiskGib: 1}
+			z.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(tc.zVCPU), MemoryMib: tc.zMemory, DiskGib: 1}
 			for _, device := range []Device{a, z} {
 				if outcome, reason := Evaluate(req, device, now); outcome != Eligible {
 					t.Fatalf("Evaluate(%q) = %v, %q, want eligible", device.ID, outcome, reason)
@@ -128,7 +128,7 @@ func TestErrorCodeRule(t *testing.T) {
 		t.Fatalf("no live channel: %v", err)
 	}
 	full := linuxDevice("d1")
-	full.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: 3}
+	full.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(3)}
 	if _, err := Place(linuxRequest(), []Device{full}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
 		t.Fatalf("capacity: %v", err)
 	}
@@ -164,11 +164,11 @@ func TestErrorCodeRule(t *testing.T) {
 func TestVCPUOvercommit(t *testing.T) {
 	d := linuxDevice("d1")
 	d.Limits.VcpuOvercommitPercent = 200 // effective 8
-	d.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: 6}
+	d.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(6)}
 	if _, err := Place(linuxRequest(), []Device{d}, now); err != nil {
 		t.Fatalf("overcommitted capacity: %v", err)
 	}
-	d.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: 7}
+	d.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(7)}
 	if _, err := Place(linuxRequest(), []Device{d}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
 		t.Fatalf("beyond the effective limit: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestMacOSRules(t *testing.T) {
 		t.Fatalf("mac: %v", err)
 	}
 	// Two macOS guests, also when one is DELETING, block a third.
-	m.Allocation = &ownsandv1.DeviceAllocation{MacosGuestCount: 2, VcpuCount: 8, MemoryMib: 16384, DiskGib: 160}
+	m.Allocation = &ownsandv1.DeviceAllocation{MacosGuestCount: 2, VcpuTotalCount: proto.Int64(8), MemoryMib: 16384, DiskGib: 160}
 	if _, err := Place(req, []Device{m}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
 		t.Fatalf("third macOS guest: %v", err)
 	}
@@ -239,7 +239,7 @@ func TestSnapshotPlacement(t *testing.T) {
 	req.BaseImage = 0
 	req.Snapshot = snap
 	d1, d2 := linuxDevice("d1"), linuxDevice("d2")
-	d2.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: 2}
+	d2.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(2)}
 	// Not exported: only the snapshot device.
 	dec, err := Place(req, []Device{d1, d2}, now)
 	if err != nil || dec.DeviceID != "d2" || !dec.MemoryRestore {
@@ -275,7 +275,7 @@ func TestSnapshotPlacementLargerDisk(t *testing.T) {
 	req.BaseImage = 0
 	req.Snapshot = snap
 	d1, d2 := linuxDevice("d1"), linuxDevice("d2")
-	d2.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: 2}
+	d2.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(2)}
 	devices := []Device{d1, d2}
 
 	// Equal disk: the heavier source device keeps the memory restore.
@@ -298,7 +298,7 @@ func TestSnapshotPlacementLargerDisk(t *testing.T) {
 	if err != nil || dec.DeviceID != "d1" || dec.MemoryRestore || !dec.NeedsImport {
 		t.Fatalf("larger disk, tie: %+v %v", dec, err)
 	}
-	d2.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: 2}
+	d2.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(2)}
 	// A device that holds an imported copy needs no import.
 	snap.CopyDeviceIDs = []string{"d1"}
 	dec, err = Place(req, devices, now)
@@ -432,18 +432,13 @@ func TestAllocatedVCPUBeyondInt32(t *testing.T) {
 	d := linuxDevice("d1")
 	d.Limits.VcpuCount = math.MaxInt32
 	d.Limits.VcpuOvercommitPercent = 200 // effective 4294967294
-	d.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: math.MaxInt32, VcpuTotalCount: proto.Int64(total)}
+	d.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(total)}
 	if _, err := Place(linuxRequest(), []Device{d}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
 		t.Fatalf("exact allocation at the limit: %v", err)
 	}
-	d.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: math.MaxInt32, VcpuTotalCount: proto.Int64(total - 2)}
+	d.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(total - 2)}
 	if _, err := Place(linuxRequest(), []Device{d}, now); err != nil {
 		t.Fatalf("exact allocation with room: %v", err)
-	}
-	// A record without the total falls back to the 32-bit count.
-	d.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: math.MaxInt32}
-	if _, err := Place(linuxRequest(), []Device{d}, now); err != nil {
-		t.Fatalf("allocation without a total: %v", err)
 	}
 	// Ranking uses the exact value: the fuller device ranks last.
 	a, b := linuxDevice("a"), linuxDevice("b")
@@ -451,8 +446,8 @@ func TestAllocatedVCPUBeyondInt32(t *testing.T) {
 		x.Limits.VcpuCount = math.MaxInt32
 		x.Limits.VcpuOvercommitPercent = 400
 	}
-	a.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: math.MaxInt32, VcpuTotalCount: proto.Int64(total)}
-	b.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: math.MaxInt32, VcpuTotalCount: proto.Int64(math.MaxInt32)}
+	a.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(total)}
+	b.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(math.MaxInt32)}
 	dec, err := Place(linuxRequest(), []Device{a, b}, now)
 	if err != nil || dec.DeviceID != "b" {
 		t.Fatalf("ranking = %v, %v", dec, err)
@@ -682,7 +677,7 @@ func outboundNetworkDevice(id string, passed bool) Device {
 func TestOutboundNetworkCheck(t *testing.T) {
 	failed, passed := outboundNetworkDevice("a-failed", false), outboundNetworkDevice("b-passed", true)
 	// The failed device has the lower load and the lower ID, and still loses.
-	passed.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: 2}
+	passed.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(2)}
 	dec, err := Place(linuxRequest(), []Device{failed, passed}, now)
 	if err != nil || dec.DeviceID != "b-passed" {
 		t.Fatalf("auto placement = %+v, %v", dec, err)
@@ -824,7 +819,7 @@ func TestMacOSSnapshotUnknownModel(t *testing.T) {
 
 	// The unknown device has the lowest load and the lowest ID, and still
 	// loses to a device that reports support.
-	reporting.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: 8, MemoryMib: 16384, DiskGib: 160}
+	reporting.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(8), MemoryMib: 16384, DiskGib: 160}
 	dec, err = Place(req, []Device{unknown, reporting}, now)
 	if err != nil || dec.DeviceID != "b-reporting" || !dec.NeedsImport {
 		t.Fatalf("preference for the reporting device = %+v, %v", dec, err)
@@ -833,8 +828,8 @@ func TestMacOSSnapshotUnknownModel(t *testing.T) {
 	// Without a qualifying device, unknown devices run it, ranked by load
 	// and then by ID.
 	other := macDevice("c-unknown")
-	other.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: 2}
-	unknown.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: 4}
+	other.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(2)}
+	unknown.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(4)}
 	dec, err = Place(req, []Device{unknown, other}, now)
 	if err != nil || dec.DeviceID != "c-unknown" || !dec.NeedsImport {
 		t.Fatalf("unknown devices only = %+v, %v", dec, err)

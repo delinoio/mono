@@ -6,7 +6,7 @@
 //
 // It gives NO isolation: sandbox commands run on the host as the agent's
 // user. The agent contract requires a VM for every sandbox; this runtime is
-// an explicit test-only exception that an operator must select with
+// a development-build-only exception that an operator must select with
 // OWNSAND_AGENT_RUNTIME=process, and it reports a failing
 // `process-test-runtime` hypervisor check so that it is visible on the
 // device.
@@ -28,6 +28,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/version"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"github.com/delinoio/mono/internal/fsutil"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -137,6 +138,9 @@ func New(guestBinary string, logger *slog.Logger) (*Runtime, error) {
 // NewWithOptions returns a process runtime that opts configure; see New for
 // the guest binary rules.
 func NewWithOptions(opts Options) (*Runtime, error) {
+	if !version.IsDevelopment() {
+		return nil, fmt.Errorf("%w: the process test runtime requires a development build", vmruntime.ErrUnsupported)
+	}
 	guestBinary, logger := opts.GuestBinary, opts.Logger
 	if !supported {
 		return nil, fmt.Errorf("%w: the process test runtime needs a Linux or macOS host", vmruntime.ErrUnsupported)
