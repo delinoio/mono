@@ -4522,7 +4522,7 @@ describe("leaving and deleting an organization", () => {
       });
 
       await refetchRole(Role.OWNER);
-      await screen.findByText("· Owner");
+      await within(document.querySelector(".sidenav-org")!).findByText("Owner");
       await waitFor(() => {
         expect(
           screen.queryByRole("alertdialog", {

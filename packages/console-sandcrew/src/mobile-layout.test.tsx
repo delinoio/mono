@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from "node:fs";
 import { create } from "@bufbuild/protobuf";
+import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { TranscriptEventSchema } from "@delino/sandcrew-protos/v1/session_pb";
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { QueryClient } from "@tanstack/react-query";
@@ -62,8 +63,8 @@ function renderConsoleAt(
   path: string,
   // The Console that hosts SandCrew provides the mobile navigation drawer.
   Host: ComponentType<{ children: ReactNode }> = Fragment,
+  transport: Transport = createMockTransport({ agentStepMs: 5 }),
 ) {
-  const transport = createMockTransport({ agentStepMs: 5 });
   window.history.replaceState(null, "", path);
   return render(
     <Host>
@@ -559,5 +560,39 @@ describe("TranscriptView visualViewport handling", () => {
     } finally {
       Element.prototype.scrollIntoView = originalScrollIntoView;
     }
+  });
+
+  test("caps fixed-width OrgShell loading placeholders to their container width", () => {
+    const pendingTransport: Transport = {
+      ...createMockTransport({ agentStepMs: 5 }),
+      unary: (_method, signal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => reject(new ConnectError("aborted", Code.Canceled)),
+            { once: true },
+          );
+        }),
+    };
+    const { container } = renderConsoleAt(
+      `/orgs/${MOCK_IDS.acme}/sessions`,
+      Fragment,
+      pendingTransport,
+    );
+    const main = container.querySelector(".dui-shell-skeleton-main");
+    expect(main).not.toBeNull();
+    const fixedWidthPlaceholders = [...(main?.children ?? [])].filter(
+      (el): el is HTMLElement =>
+        el.classList.contains("dui-skeleton") &&
+        (el as HTMLElement).style.width !== "",
+    );
+    expect(fixedWidthPlaceholders.map((el) => el.style.width)).toEqual([
+      "220px",
+      "320px",
+    ]);
+    expect(fixedWidthPlaceholders.map((el) => el.style.maxWidth)).toEqual([
+      "100%",
+      "100%",
+    ]);
   });
 });

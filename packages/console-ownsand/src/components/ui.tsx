@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonVariant } from "delino-ui/button";
+import { PageHeader as DelinoPageHeader } from "delino-ui/page-header";
 import {
   AlertDialog,
   AlertDialogActions,
@@ -54,15 +55,12 @@ export function PageHeader({
   // A navigation that found no heading yet focuses this one once it mounts.
   useEffect(focusPendingPageHeading, []);
   return (
-    <header className="page-header">
-      <div>
-        {/* `tabIndex` -1 makes the heading a focus target for the fallback
-            after a dialog or a navigation; it stays out of the Tab order. */}
-        <h1 tabIndex={-1}>{title}</h1>
-        {description ? <p className="muted">{description}</p> : null}
-      </div>
-      {action ? <div className="page-header-action">{action}</div> : null}
-    </header>
+    <DelinoPageHeader
+      className="page-header"
+      title={title}
+      description={description}
+      action={action}
+    />
   );
 }
 

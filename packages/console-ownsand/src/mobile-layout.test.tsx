@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from "node:fs";
+import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
@@ -236,4 +237,36 @@ describe("responsive resource card tables", () => {
     },
     WAIT.timeout + TEST_SETUP_MS,
   );
+
+  test("caps fixed-width OrgShell loading placeholders to their container width", () => {
+    const pendingTransport: Transport = {
+      ...createMockTransport(),
+      unary: (_method, signal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => reject(new ConnectError("aborted", Code.Canceled)),
+            { once: true },
+          );
+        }),
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
+      transport: pendingTransport,
+    });
+    const main = document.querySelector(".dui-shell-skeleton-main");
+    expect(main).not.toBeNull();
+    const fixedWidthPlaceholders = [...(main?.children ?? [])].filter(
+      (el): el is HTMLElement =>
+        el.classList.contains("dui-skeleton") &&
+        (el as HTMLElement).style.width !== "",
+    );
+    expect(fixedWidthPlaceholders.map((el) => el.style.width)).toEqual([
+      "220px",
+      "320px",
+    ]);
+    expect(fixedWidthPlaceholders.map((el) => el.style.maxWidth)).toEqual([
+      "100%",
+      "100%",
+    ]);
+  });
 });

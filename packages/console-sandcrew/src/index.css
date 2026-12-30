@@ -186,36 +186,41 @@ h2 {
   justify-content: space-between;
 }
 
-/* Sidebar organization header & footer */
+/* Sidebar links & footer */
 
-.sidenav-org {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  min-width: 0;
-  margin: 0;
-  font-weight: 700;
-  overflow-wrap: anywhere;
-}
-
-.sidenav-org-name {
-  font-size: 0.9375rem;
-  font-weight: 700;
-  color: var(--dui-color-text);
-  overflow-wrap: anywhere;
-}
-
-.sidenav a {
-  color: var(--dui-color-text);
-}
-
-.sidenav a:hover {
+/* Keep sidebar navigation links aligned with delino-ui's layered sidebar
+   styles when unlayered global `a:where(:not(.dui-button))` rules apply. */
+.sidenav .dui-sidebar-list a {
+  color: var(--dui-color-text-muted);
   text-decoration: none;
 }
 
-.sidenav a[aria-current="page"] {
+.sidenav .dui-sidebar-list a:hover {
+  color: var(--dui-color-text);
+  text-decoration: none;
+}
+
+.sidenav .dui-sidebar-list a:focus-visible {
+  border-radius: var(--dui-radius-control);
+}
+
+.sidenav .dui-sidebar-list a[aria-current="page"] {
   color: var(--dui-color-accent-graphic);
+}
+
+.sidenav.dui-sidebar-in-drawer .dui-sidebar-list a[aria-current="page"] {
+  color: var(--dui-color-accent-text);
+}
+
+@media (forced-colors: active) {
+  .sidenav .dui-sidebar-list a[aria-current="page"],
+  .sidenav.dui-sidebar-in-drawer .dui-sidebar-list a[aria-current="page"] {
+    color: HighlightText;
+  }
+
+  .sidenav .dui-sidebar-list a[aria-current="page"]:focus-visible {
+    outline-color: CanvasText;
+  }
 }
 
 .sidenav-footer {
@@ -1133,9 +1138,4 @@ h2 {
   .chat-page > .page-header {
     padding: 16px;
   }
-}
-
-/* The embedded page's translation failure notice. See src/embed.tsx. */
-.host-language-failed {
-  margin: 16px 16px 0;
 }

@@ -3,6 +3,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { type FetchStatus, onlineManager } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { PageHeader as DelinoPageHeader } from "delino-ui/page-header";
 import {
   AlertDialog,
   AlertDialogActions,
@@ -44,13 +45,12 @@ export function PageHeader({
   action?: ReactNode;
 }) {
   return (
-    <header className="page-header">
-      <div className="page-header-copy">
-        <h1 tabIndex={-1}>{title}</h1>
-        {description ? <p className="muted">{description}</p> : null}
-      </div>
-      {action ? <div className="page-header-action">{action}</div> : null}
-    </header>
+    <DelinoPageHeader
+      className="page-header"
+      title={title}
+      description={description}
+      action={action}
+    />
   );
 }
 

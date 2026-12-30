@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useHostLanguage } from "delino-i18n/react";
-import { Banner, BannerVariant } from "delino-ui/banner";
-import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { HostLanguageBanner } from "delino-ui/app-shell";
 import { ToastRegion } from "delino-ui/toast";
 import { useEffect, useMemo, useState } from "react";
 import { AnswerRetryProvider } from "./answer-retry.tsx";
@@ -38,23 +37,12 @@ function Pages({ lang, organizationPath, organizationId }: Props) {
     return (
       <>
         {host.failed && (
-          <Banner
-            variant={BannerVariant.Danger}
-            role="alert"
-            className="host-language-failed"
-            actions={
-              <Button
-                variant={ButtonVariant.Secondary}
-                size={ButtonSize.Small}
-                pendingAnnouncement={language.t("common.loading")}
-                onClick={host.retry}
-              >
-                {language.t("common.tryAgain")}
-              </Button>
-            }
-          >
-            {language.t("language.failed")}
-          </Banner>
+          <HostLanguageBanner
+            message={language.t("language.failed")}
+            retryLabel={language.t("common.tryAgain")}
+            pendingAnnouncement={language.t("common.loading")}
+            onRetry={host.retry}
+          />
         )}
         <ToastRegion aria-label={language.t("common.notifications")} />
         <OrgShell organizationId={organizationId}>
@@ -71,23 +59,12 @@ function Pages({ lang, organizationPath, organizationId }: Props) {
   return (
     <>
       {host.failed && (
-        <Banner
-          variant={BannerVariant.Danger}
-          role="alert"
-          className="host-language-failed"
-          actions={
-            <Button
-              variant={ButtonVariant.Secondary}
-              size={ButtonSize.Small}
-              pendingAnnouncement={language.t("common.loading")}
-              onClick={host.retry}
-            >
-              {language.t("common.tryAgain")}
-            </Button>
-          }
-        >
-          {language.t("language.failed")}
-        </Banner>
+        <HostLanguageBanner
+          message={language.t("language.failed")}
+          retryLabel={language.t("common.tryAgain")}
+          pendingAnnouncement={language.t("common.loading")}
+          onRetry={host.retry}
+        />
       )}
       <ToastRegion aria-label={language.t("common.notifications")} />
       <OrgShell organizationId={route.organizationId}>

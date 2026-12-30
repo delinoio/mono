@@ -51,5 +51,14 @@ describe("inline links", () => {
         new RegExp(`:where\\(p, \\.empty, \\.notice\\)[^{]*\\.${name}\\b`),
       );
     }
+    expect(css).toMatch(
+      /\.sidenav\s+\.dui-sidebar-list\s+a\s*\{[^}]*color:\s*var\(--dui-color-text-muted\);[^}]*text-decoration:\s*none;/,
+    );
+    expect(css).toMatch(
+      /\.sidenav\s+\.dui-sidebar-list\s+a:hover\s*\{[^}]*color:\s*var\(--dui-color-text\);[^}]*text-decoration:\s*none;/,
+    );
+    expect(css).toMatch(
+      /\.sidenav\s+\.dui-sidebar-list\s+a\[aria-current="page"\]\s*\{[^}]*color:\s*var\(--dui-color-accent-graphic\);/,
+    );
   });
 });

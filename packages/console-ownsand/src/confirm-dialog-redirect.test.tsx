@@ -188,7 +188,7 @@ describe("device removal permission refresh", () => {
   test("a refresh that retains removal permission keeps the same confirmation", async () => {
     const { calls, dialog, refreshRole } = await start();
     await refreshRole(Role.OWNER);
-    await screen.findByText("· Owner");
+    await within(document.querySelector(".sidenav-org")!).findByText("Owner");
     expect(screen.getByRole("alertdialog")).toBe(dialog);
     fireEvent.click(within(dialog).getByRole("button", removeButton));
     await waitFor(() => expect(calls.RemoveDevice).toHaveLength(1));
@@ -201,7 +201,7 @@ describe("device removal permission refresh", () => {
     const { dialog, refreshRole, seen } = await start();
     const confirm = within(dialog).getByRole("button", removeButton);
     await refreshRole(Role.MEMBER);
-    await screen.findByText("· Member");
+    await within(document.querySelector(".sidenav-org")!).findByText("Member");
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(screen.queryByRole("button", removeButton)).toBeNull();
     const heading = screen.getByRole("heading", { name: "build-box-1" });

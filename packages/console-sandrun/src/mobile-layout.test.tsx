@@ -167,6 +167,18 @@ describe("mobile stylesheet rules", () => {
     );
   });
 
+  test("preserves delino-ui sidebar navigation link colors without underlines", () => {
+    expect(css).toMatch(
+      /\.sidenav\s+\.dui-sidebar-list\s+a\s*\{[^}]*color:\s*var\(--dui-color-text-muted\);[^}]*text-decoration:\s*none;/,
+    );
+    expect(css).toMatch(
+      /\.sidenav\s+\.dui-sidebar-list\s+a:hover\s*\{[^}]*color:\s*var\(--dui-color-text\);[^}]*text-decoration:\s*none;/,
+    );
+    expect(css).toMatch(
+      /\.sidenav\s+\.dui-sidebar-list\s+a\[aria-current="page"\]\s*\{[^}]*color:\s*var\(--dui-color-accent-graphic\);/,
+    );
+  });
+
   test("sets sticky topbar scroll-padding and embedded shell height", () => {
     expect(css).toContain(
       "scroll-padding-top: calc(var(--topbar-height, 56px) + 8px);",
@@ -409,5 +421,38 @@ describe("mobile card layout for wide tables (<= 760px)", () => {
       }),
     );
     expect(writeText).toHaveBeenCalledWith(MOCK_IDS.queuedDev);
+  });
+
+  test("caps fixed-width OrgShell loading placeholders to their container width", () => {
+    const pendingTransport: Transport = {
+      ...createMockTransport(),
+      unary: (_method, signal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => reject(new ConnectError("aborted", Code.Canceled)),
+            { once: true },
+          );
+        }),
+    };
+    const { container } = renderConsole(
+      `/orgs/${MOCK_IDS.acme}/members`,
+      pendingTransport,
+    );
+    const main = container.querySelector(".dui-shell-skeleton-main");
+    expect(main).not.toBeNull();
+    const fixedWidthPlaceholders = [...(main?.children ?? [])].filter(
+      (el): el is HTMLElement =>
+        el.classList.contains("dui-skeleton") &&
+        (el as HTMLElement).style.width !== "",
+    );
+    expect(fixedWidthPlaceholders.map((el) => el.style.width)).toEqual([
+      "220px",
+      "320px",
+    ]);
+    expect(fixedWidthPlaceholders.map((el) => el.style.maxWidth)).toEqual([
+      "100%",
+      "100%",
+    ]);
   });
 });

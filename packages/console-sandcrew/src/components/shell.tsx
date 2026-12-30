@@ -9,14 +9,17 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   AppShell,
   AppSidebar,
+  AppSidebarContextHeader,
   AppSidebarGroup,
   AppSwitcher,
   AppTopBar,
   DelinoBrand,
+  DelinoProduct,
 } from "delino-ui/app-shell";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
+import { Skeleton } from "delino-ui/skeleton";
 import {
   createContext,
   type ReactNode,
@@ -48,7 +51,6 @@ import {
 import { LanguageSelect } from "./language-select.tsx";
 import {
   ErrorNotice,
-  Loading,
   OrganizationLossContext,
   RefreshFailedNotice,
   showsFullError,
@@ -158,6 +160,49 @@ const SECTIONS: {
     group: NavGroup.Preferences,
   },
 ];
+
+function NavIcon({ id }: { id: OrgRouteId }) {
+  const props = {
+    viewBox: "0 0 20 20",
+    width: 18,
+    height: 18,
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.65,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true as const,
+  };
+  switch (id) {
+    case RouteId.SessionList:
+      return (
+        <svg {...props}>
+          <path d="M3.5 5A2 2 0 0 1 5.5 3h9a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2H8l-3.5 3v-3h-1a2 2 0 0 1-2-2V5Z" />
+        </svg>
+      );
+    case RouteId.SessionNew:
+      return (
+        <svg {...props}>
+          <circle cx="10" cy="10" r="7" />
+          <path d="M10 6.8v6.4M6.8 10h6.4" />
+        </svg>
+      );
+    case RouteId.SettingsOrg:
+      return (
+        <svg {...props}>
+          <path d="M10 2.8 16 5.2v4.6c0 3.6-2.4 6.1-6 7.4-3.6-1.3-6-3.8-6-7.4V5.2L10 2.8z" />
+          <path d="m7.5 10.2 1.8 1.8 3.3-3.5" />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...props}>
+          <circle cx="10" cy="10" r="2.5" />
+          <path d="M10 3.2v1.6M10 15.2v1.6M3.2 10h1.6M15.2 10h1.6M5.2 5.2l1.1 1.1M13.7 13.7l1.1 1.1M14.8 5.2l-1.1 1.1M6.3 13.7l-1.1 1.1" />
+        </svg>
+      );
+  }
+}
 
 /** The sections of the navigation that a role sees. */
 export function visibleSections(role: Role | undefined) {
@@ -524,14 +569,41 @@ export function OrgShell({
   // cached list, so it gets the full error with a retry.
   const fullError =
     showsFullError(orgs) || (value === undefined && orgs.error != null);
+  const topBar = mount ? null : (
+    <TopBar
+      organizationSwitcher={
+        fullError || organizations === undefined
+          ? undefined
+          : { organizationId: apiOrganizationId, organizations }
+      }
+    />
+  );
   let sidebar: ReactNode;
+  let narrow = false;
   let body: ReactNode;
   if (fullError) {
+    narrow = true;
     body = (
       <ErrorNotice error={orgs.error} onRetry={() => void orgs.refetch()} />
     );
   } else if (value === undefined) {
-    body = <Loading label={t("shell.loadingOrganization")} />;
+    body = (
+      <div
+        className="dui-shell-skeleton-main"
+        role="status"
+        aria-busy="true"
+        aria-label={t("shell.loadingOrganization")}
+      >
+        <Skeleton height="28px" width="220px" style={{ maxWidth: "100%" }} />
+        <Skeleton height="16px" width="320px" style={{ maxWidth: "100%" }} />
+        <div className="dui-shell-skeleton-grid">
+          <Skeleton height="96px" />
+          <Skeleton height="96px" />
+          <Skeleton height="96px" />
+        </div>
+        <Skeleton height="180px" />
+      </div>
+    );
   } else {
     const allowed =
       route.id !== RouteId.SettingsOrg || canManageOrganization(value.role);
@@ -541,12 +613,23 @@ export function OrgShell({
         className="sidenav"
         aria-label={t("shell.organization")}
         header={
-          <div className="sidenav-org">
-            <span className="sidenav-org-name">{value.organization.name}</span>
-            <Badge variant={BadgeVariant.Neutral}>
-              {t(labels.role[value.role] ?? "enum.unknown")}
-            </Badge>
-          </div>
+          <AppSidebarContextHeader
+            className="sidenav-org"
+            product={DelinoProduct.SandCrew}
+            title="SandCrew"
+            subtitle={value.organization.name}
+            trailing={
+              <Badge
+                variant={
+                  value.role === Role.OWNER
+                    ? BadgeVariant.AccentSubtle
+                    : BadgeVariant.Neutral
+                }
+              >
+                {t(labels.role[value.role] ?? "enum.unknown")}
+              </Badge>
+            }
+          />
         }
         footer={
           mount ? undefined : (
@@ -580,7 +663,8 @@ export function OrgShell({
                       to={orgPath(s.id, apiOrganizationId)}
                       aria-current={current ? "page" : undefined}
                     >
-                      {t(s.title)}
+                      <NavIcon id={s.id} />
+                      <span>{t(s.title)}</span>
                     </Link>
                   </li>
                 );
@@ -607,21 +691,7 @@ export function OrgShell({
     );
   }
   return (
-    <AppShell
-      topBar={
-        mount ? null : (
-          <TopBar
-            organizationSwitcher={
-              fullError || organizations === undefined
-                ? undefined
-                : { organizationId: apiOrganizationId, organizations }
-            }
-          />
-        )
-      }
-      sidebar={sidebar}
-      narrow={value === undefined}
-    >
+    <AppShell topBar={topBar} sidebar={sidebar} narrow={narrow}>
       {body}
     </AppShell>
   );

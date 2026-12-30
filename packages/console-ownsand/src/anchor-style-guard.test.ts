@@ -122,4 +122,16 @@ describe("global anchor rules", () => {
     expect(rule).not.toBeNull();
     expect(rule![1]).toMatch(/text-decoration:\s*underline\s*;/);
   });
+
+  test("preserves delino-ui sidebar navigation link colors without underlines", () => {
+    expect(css).toMatch(
+      /\.sidenav\s+\.dui-sidebar-list\s+a\s*\{[^}]*color:\s*var\(--dui-color-text-muted\);[^}]*text-decoration:\s*none;/,
+    );
+    expect(css).toMatch(
+      /\.sidenav\s+\.dui-sidebar-list\s+a:hover\s*\{[^}]*color:\s*var\(--dui-color-text\);[^}]*text-decoration:\s*none;/,
+    );
+    expect(css).toMatch(
+      /\.sidenav\s+\.dui-sidebar-list\s+a\[aria-current="page"\]\s*\{[^}]*color:\s*var\(--dui-color-accent-graphic\);/,
+    );
+  });
 });

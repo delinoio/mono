@@ -209,7 +209,11 @@ describe("billing dialogs after ownership changes", () => {
       await app.screenshot(`billing-${action}-dismissed-on-demotion`);
 
       await browser.evaluate(refreshBillingRole, "owner");
-      await expect(screen.getByText("· Owner", { exact: true })).toBeVisible();
+      await expect(
+        screen
+          .getByRole("navigation", "Organization")
+          .getByText("Owner", { exact: true }),
+      ).toBeVisible();
       await expect(dialog).toBeHidden();
       await waitForDialogExit(browser);
       await expect(opener).toBeVisible();

@@ -27,6 +27,7 @@ import {
   fireEvent,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
 import { TEST_SETUP_MS, renderConsole } from "./test-support.tsx";
@@ -167,7 +168,11 @@ describe("device limits form that becomes read-only", () => {
 
       server.role = Role.MEMBER;
       await refetchRole();
-      await screen.findByText("· Member", {}, WAIT);
+      await within(document.querySelector(".sidenav-org")!).findByText(
+        "Member",
+        {},
+        WAIT,
+      );
       await waitFor(() => {
         expect(input("vCPU limit").disabled).toBe(true);
         expectSaved();
@@ -240,7 +245,11 @@ describe("device limits form that becomes read-only", () => {
 
       server.role = Role.OWNER;
       await refetchRole();
-      await screen.findByText("· Owner", {}, WAIT);
+      await within(document.querySelector(".sidenav-org")!).findByText(
+        "Owner",
+        {},
+        WAIT,
+      );
       expect(input("vCPU limit").disabled).toBe(false);
       expect(input("vCPU limit").value).toBe("10");
       expect(input("Memory limit (MiB)").value).toBe("9999");
