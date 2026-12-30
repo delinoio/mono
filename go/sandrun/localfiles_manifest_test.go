@@ -20,7 +20,7 @@ func TestGuestMetadataPathRules(t *testing.T) {
 	const windows, linux = sandrunv1.GuestOs_GUEST_OS_WINDOWS, sandrunv1.GuestOs_GUEST_OS_LINUX
 	for _, p := range []string{`..\x`, `a\..\..\x`, `\x`, `\\host\share\x`, `C:\x`, "C:x", "a/.. /x", "a/.../x", "x:stream", "NUL"} {
 		for _, osys := range []sandrunv1.GuestOs{windows, linux, sandrunv1.GuestOs_GUEST_OS_MACOS} {
-			body, err := json.Marshal(manifest{Version: manifestVersion, Files: map[string]manifestEntry{p: {}, "dir/kept.txt": {}}})
+			body, err := json.Marshal(manifest{Version: manifestVersion, PathsValidated: true, Files: map[string]manifestEntry{p: {}, "dir/kept.txt": {}}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -56,12 +56,14 @@ func TestParseManifestRejectsInvalidUTF8(t *testing.T) {
 		raw       string
 		wantPaths []string
 	}{
-		{name: "invalid byte in a path", raw: `{"version":1,"files":{"a-` + "\xff" + `.txt":` + entry + `}}`},
-		{name: "truncated multibyte sequence in a path", raw: `{"version":1,"files":{"a-` + "\xe2\x82" + `.txt":` + entry + `}}`},
-		{name: "invalid byte outside a path", raw: `{"version":1,"files":{"a.txt":` + entry + "},\"x\":\"\xc3\x28\"}"},
-		{name: "escaped replacement character", raw: `{"version":1,"files":{"a-�.txt":` + entry + `}}`, wantPaths: []string{"a-�.txt"}},
-		{name: "raw replacement character", raw: `{"version":1,"files":{"a-` + "�" + `.txt":` + entry + `}}`, wantPaths: []string{"a-�.txt"}},
-		{name: "valid manifest", raw: `{"version":1,"files":{"a.txt":` + entry + `}}`, wantPaths: []string{"a.txt"}},
+		{name: "missing path validation", raw: `{"version":1,"files":{"a.txt":` + entry + `}}`},
+		{name: "path validation false", raw: `{"version":1,"paths_validated":false,"files":{"a.txt":` + entry + `}}`},
+		{name: "invalid byte in a path", raw: `{"version":1,"paths_validated":true,"files":{"a-` + "\xff" + `.txt":` + entry + `}}`},
+		{name: "truncated multibyte sequence in a path", raw: `{"version":1,"paths_validated":true,"files":{"a-` + "\xe2\x82" + `.txt":` + entry + `}}`},
+		{name: "invalid byte outside a path", raw: `{"version":1,"paths_validated":true,"files":{"a.txt":` + entry + "},\"x\":\"\xc3\x28\"}"},
+		{name: "escaped replacement character", raw: `{"version":1,"paths_validated":true,"files":{"a-�.txt":` + entry + `}}`, wantPaths: []string{"a-�.txt"}},
+		{name: "raw replacement character", raw: `{"version":1,"paths_validated":true,"files":{"a-` + "�" + `.txt":` + entry + `}}`, wantPaths: []string{"a-�.txt"}},
+		{name: "valid manifest", raw: `{"version":1,"paths_validated":true,"files":{"a.txt":` + entry + `}}`, wantPaths: []string{"a.txt"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

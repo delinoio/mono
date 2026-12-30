@@ -1274,7 +1274,7 @@ func TestSyncLimitsIncludePendingUpdates(t *testing.T) {
 	old.Files[name] = entry
 	local.files = append(local.files, localFile{rel: name, entry: entry})
 	pending[name] = struct{}{}
-	if plan, err := planSync(local, old, nil, sandrunv1.GuestOs_GUEST_OS_LINUX); err != nil || !plan.empty() {
+	if plan, err := planSync(local, old, nil, sandrunv1.GuestOs_GUEST_OS_LINUX); err != nil || plan.hasFileChanges() {
 		t.Fatalf("unchanged plan = %+v, %v", plan, err)
 	}
 	_, err := planSync(local, old, pending, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -1517,7 +1517,7 @@ func TestSyncInvalidUTF8(t *testing.T) {
 	}
 }
 
-func TestSyncLegacyAmbiguousUTF8Manifest(t *testing.T) {
+func TestSyncIgnoresUnvalidatedManifest(t *testing.T) {
 	t.Parallel()
 	needPOSIX(t)
 	for _, scenario := range []struct {
@@ -1525,7 +1525,7 @@ func TestSyncLegacyAmbiguousUTF8Manifest(t *testing.T) {
 		localHasPath      bool
 		clearMarkerOnLock bool
 	}{
-		{name: "drop stale entry without applying"},
+		{name: "rebuild from local files"},
 		{name: "replan when only the validation marker changes", clearMarkerOnLock: true},
 		{name: "reupload matching local file before managing it", localHasPath: true},
 	} {
@@ -1583,7 +1583,6 @@ func TestSyncLegacyAmbiguousUTF8Manifest(t *testing.T) {
 			}
 			ctx := context.Background()
 			params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
-			writes, execs := srv.Calls(writeProc), srv.Calls(execProc)
 			res, err := c.Sync(ctx, params)
 			if err != nil {
 				t.Fatal(err)
@@ -1592,11 +1591,11 @@ func TestSyncLegacyAmbiguousUTF8Manifest(t *testing.T) {
 			if !next.PathsValidated || next.Version != manifestVersion || next.Files["ok.txt"].Mode != modeFile {
 				t.Fatalf("updated manifest = %+v", next)
 			}
-			if res.Deleted != 0 || res.Skipped != 1 || readGuest(t, ds, raw) != "old local" {
-				t.Fatalf("sync must preserve the raw-byte guest file and skip ok.txt: %+v", res)
+			if res.Deleted != 0 || res.Skipped != 0 || readGuest(t, ds, raw) != "old local" {
+				t.Fatalf("sync must preserve the raw-byte guest file and reupload ok.txt: %+v", res)
 			}
 			if scenario.localHasPath {
-				if res.Uploaded != 1 || len(res.Warnings) != 0 || next.Files[replacement].Mode != modeFile ||
+				if res.Uploaded != 2 || len(res.Warnings) != 0 || next.Files[replacement].Mode != modeFile ||
 					readGuest(t, ds, replacement) != "old local" {
 					t.Fatalf("sync must reupload the selected U+FFFD path: %+v, manifest %+v", res, next)
 				}
@@ -1612,13 +1611,9 @@ func TestSyncLegacyAmbiguousUTF8Manifest(t *testing.T) {
 				}
 				return
 			}
-			if res.Uploaded != 0 || res.BytesSent != 0 || len(res.Warnings) != 1 ||
-				!strings.Contains(res.Warnings[0], strconv.Quote(replacement)) || len(next.Files) != 1 ||
+			if res.Uploaded != 1 || res.BytesSent != 2 || len(res.Warnings) != 0 || len(next.Files) != 1 ||
 				readGuest(t, ds, replacement) != "guest created" {
-				t.Fatalf("sync must warn, preserve the guest file and drop the stale entry: %+v, manifest %+v", res, next)
-			}
-			if srv.Calls(writeProc)-writes != 1 || srv.Calls(execProc)-execs != 2 {
-				t.Fatal("a manifest-only update must write the manifest and only run lock and cleanup commands")
+				t.Fatalf("sync must preserve the guest file and rebuild the manifest: %+v, manifest %+v", res, next)
 			}
 			res, err = c.Sync(ctx, params)
 			if err != nil || res.Uploaded != 0 || res.Deleted != 0 || res.Skipped != 1 || len(res.Warnings) != 0 {
@@ -5791,11 +5786,11 @@ func TestPlanSyncBoundaryOfSkippedDirectory(t *testing.T) {
 		t.Fatalf("kept = %v", plan.kept)
 	}
 	// The candidate manifest carries the entries and counts them in the size check.
-	next, body, err := candidateManifest(&localList{skipped: []string{"sub"}}, plan.kept, plan.keptAmbiguous, 1<<20)
+	next, body, err := candidateManifest(&localList{skipped: []string{"sub"}}, plan.kept, 1<<20)
 	if err != nil || len(next.Files) != 2 {
 		t.Fatalf("candidate = %v, %v", next.Files, err)
 	}
-	if _, _, err := candidateManifest(&localList{}, plan.kept, plan.keptAmbiguous, int64(len(body))-1); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+	if _, _, err := candidateManifest(&localList{}, plan.kept, int64(len(body))-1); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("size check: %v", err)
 	}
 }
@@ -5880,58 +5875,7 @@ func TestSyncKeepsFilesBelowCaseAliasedSkippedRoot(t *testing.T) {
 	}
 }
 
-// TestPlanSyncKeepsAmbiguityOfSkippedLegacyEntries checks that the candidate
-// manifest only carries the validation marker when no carried entry is
-// ambiguous under the previous manifest.
-func TestPlanSyncKeepsAmbiguityOfSkippedLegacyEntries(t *testing.T) {
-	t.Parallel()
-	entry := manifestEntry{Mode: modeFile, Size: 1}
-	for _, tc := range []struct {
-		name          string
-		validated     bool
-		skipped       []string
-		local         []string
-		wantAmbiguous bool
-	}{
-		{name: "legacy entry below skipped directory", skipped: []string{"sub"}, wantAmbiguous: true},
-		{name: "legacy entry that is the skipped path", skipped: []string{"sub/bad-\ufffd.txt"}, wantAmbiguous: true},
-		{name: "validated manifest carries the entry", validated: true, skipped: []string{"sub"}},
-		{name: "legacy entry outside the skipped directory", skipped: []string{"other"}},
-		{name: "legacy entry that the local tree selects", skipped: []string{"other"}, local: []string{"sub/bad-\ufffd.txt"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			old := manifest{PathsValidated: tc.validated, Files: map[string]manifestEntry{
-				"sub/bad-\ufffd.txt": entry,
-				"sub/ok.txt":         entry,
-			}}
-			local := &localList{skipped: tc.skipped}
-			for _, rel := range tc.local {
-				local.files = append(local.files, localFile{rel: rel, entry: entry})
-			}
-			plan, err := planSync(local, old, nil, sandrunv1.GuestOs_GUEST_OS_LINUX)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if plan.keptAmbiguous != tc.wantAmbiguous {
-				t.Fatalf("keptAmbiguous = %v, want %v", plan.keptAmbiguous, tc.wantAmbiguous)
-			}
-			next, _, err := candidateManifest(local, plan.kept, plan.keptAmbiguous, 1<<20)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if next.PathsValidated == tc.wantAmbiguous {
-				t.Fatalf("PathsValidated = %v with keptAmbiguous = %v", next.PathsValidated, tc.wantAmbiguous)
-			}
-		})
-	}
-}
-
-// TestSyncLegacyAmbiguousEntryStaysAmbiguousBelowSkippedDirectory checks
-// that publishing a manifest while a directory is skipped does not validate a
-// legacy path that contains U+FFFD, so the path is not planned for deletion
-// when its directory returns to the local file list.
-func TestSyncLegacyAmbiguousEntryStaysAmbiguousBelowSkippedDirectory(t *testing.T) {
+func TestSyncIgnoresUnvalidatedEntriesBelowSkippedDirectory(t *testing.T) {
 	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
@@ -5975,11 +5919,11 @@ func TestSyncLegacyAmbiguousEntryStaysAmbiguousBelowSkippedDirectory(t *testing.
 		t.Fatalf("sync while sub is skipped = %+v", res)
 	}
 	m := guestManifest(t, ds)
-	if m.PathsValidated || m.Files[replacement].Mode != modeFile || m.Files["sub/a.txt"].Mode != modeFile {
-		t.Fatalf("the published manifest must stay unvalidated and carry the entries: %+v", m)
+	if !m.PathsValidated || len(m.Files) != 1 || m.Files["ok.txt"].Mode != modeFile {
+		t.Fatalf("only the selected file should be tracked: %+v", m)
 	}
 
-	// Select sub again without the ambiguous path.
+	// Select sub again without the guest-only path.
 	if err := os.RemoveAll(filepath.Join(dir, "sub", ".git")); err != nil {
 		t.Fatal(err)
 	}
@@ -5988,15 +5932,15 @@ func TestSyncLegacyAmbiguousEntryStaysAmbiguousBelowSkippedDirectory(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Deleted != 0 || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], strconv.Quote(replacement)) {
-		t.Fatalf("the returning ambiguous path must warn and not count as deleted: %+v", res)
+	if res.Deleted != 0 || res.Uploaded != 1 || len(res.Warnings) != 0 {
+		t.Fatalf("the returning directory must only upload local files: %+v", res)
 	}
 	if got := readGuest(t, ds, replacement); got != "guest created" {
 		t.Fatalf("guest file = %q", got)
 	}
 	m = guestManifest(t, ds)
 	if _, ok := m.Files[replacement]; ok || !m.PathsValidated {
-		t.Fatalf("the warning must drop the entry and validate the manifest: %+v", m)
+		t.Fatalf("the manifest must exclude the guest-only path: %+v", m)
 	}
 }
 
