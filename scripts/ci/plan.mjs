@@ -412,6 +412,7 @@ const workspaceExternalInputs = new Set([
   // The Gateway test runs `oss-servers/gateway/packaging/dependencies.test.mjs`, which
   // imports the repository rules and their modules.
   "scripts/ci/git-paths.mjs",
+  "scripts/ci/markdown-links.mjs",
   "scripts/ci/native-version.mjs",
   "scripts/ci/repository-rules.mjs",
   "scripts/ci/source-comments.mjs",
