@@ -121,6 +121,18 @@ export function formatDateShort(value: unknown): string {
   });
 }
 
+/** Formats a calendar date with its year for dates that can span years. */
+export function formatDateShortWithYear(value: unknown): string {
+  if (isZeroTime(value)) return "—";
+  const date = new Date(String(value));
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleDateString(language(), {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
 /**
  * The value of a `datetime-local` input for a time, in the local time zone and
  * to the minute. Empty for a missing time.
