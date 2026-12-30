@@ -1633,6 +1633,70 @@ test("hides cached members and settings controls when roster access is lost", as
   expect(screen.queryByRole("button", { name: messages.retry })).toBeNull();
 });
 
+test("keeps roster and settings hidden after access loss until a fresh roster succeeds", async () => {
+  let name = team.name;
+  let memberReads = 0;
+  const peer = {
+    membershipId: "peer",
+    userId: "peer-user",
+    role: OrganizationRole.MEMBER,
+  };
+  const memberKey = [
+    "directory",
+    owner.userId,
+    team.organizationId,
+    owner.membershipId,
+    "members",
+  ];
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: () => ({ organizations: [{ ...team, name }] }),
+    listOrganizationMembers: () => {
+      memberReads += 1;
+      if (memberReads === 2)
+        throw new ConnectError("membership missing", Code.NotFound);
+      if (memberReads === 3)
+        throw new ConnectError("directory unavailable", Code.Unavailable);
+      return { members: [owner, peer] };
+    },
+    renameOrganization: ({ name: nextName }) => {
+      name = nextName;
+      return {};
+    },
+  });
+
+  const field = (await screen.findByLabelText(
+    messages.name,
+  )) as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "Studio Labs" } });
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+
+  expect(
+    (await screen.findAllByText(messages.organizationRenamed)).length,
+  ).toBeGreaterThan(0);
+  await waitFor(() => expect(memberReads).toBe(2));
+  expect(screen.queryByText("peer-user")).toBeNull();
+  expect(screen.queryByLabelText(messages.name)).toBeNull();
+  expect(screen.queryByRole("button", { name: messages.retry })).toBeNull();
+
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: memberKey });
+  });
+  await waitFor(() => expect(memberReads).toBe(3));
+  expect(screen.queryByText("peer-user")).toBeNull();
+  expect(screen.queryByLabelText(messages.name)).toBeNull();
+  expect(screen.queryByRole("button", { name: messages.retry })).toBeNull();
+
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: memberKey });
+  });
+  await waitFor(() => expect(memberReads).toBe(4));
+  expect(await screen.findByText("peer-user")).toBeTruthy();
+  expect(screen.getByLabelText(messages.name)).toHaveProperty(
+    "value",
+    "Studio Labs",
+  );
+});
+
 test.each(["   ", ""])(
   "explains the blank organization name %j without sending it",
   async (blank) => {

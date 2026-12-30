@@ -33,7 +33,7 @@ import { Select, SelectOption } from "delino-ui/select";
 import { Skeleton } from "delino-ui/skeleton";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { access, organizationPath, products } from "./catalog.ts";
 import { useChange } from "./changes.ts";
 import { useI18n, useLatestTranslate } from "./i18n.ts";
@@ -247,11 +247,31 @@ export function Settings({
   const [confirmationExecuting, setConfirmationExecuting] = useState(false);
   const membersHeading = useRef<HTMLHeadingElement>(null);
   const focusMembersHeadingAfterRetry = useRef(false);
+  const membersQueryKey = useMemo(
+    () => [
+      "directory",
+      membership?.userId,
+      organizationId,
+      membership?.membershipId,
+      "members",
+    ],
+    [membership?.membershipId, membership?.userId, organizationId],
+  );
+  const membersAccessLostKey = useMemo(
+    () => [
+      "directory",
+      membership?.userId,
+      organizationId,
+      membership?.membershipId,
+      "members-access-lost",
+    ],
+    [membership?.membershipId, membership?.userId, organizationId],
+  );
   const change = useChange();
   const cache = useQueryClient();
 
   const members = useQuery({
-    queryKey: ["directory", membership?.userId, organizationId, "members"],
+    queryKey: membersQueryKey,
     enabled: page === "members" || page === "permissions",
     queryFn: async ({ signal }) => {
       const result: OrganizationMember[] = [];
@@ -266,6 +286,12 @@ export function Settings({
       } while (pageToken);
       return result;
     },
+  });
+  const membersAccessMarker = useQuery({
+    queryKey: membersAccessLostKey,
+    enabled: false,
+    initialData: false,
+    queryFn: () => false,
   });
   useEffect(() => {
     if (
@@ -308,16 +334,30 @@ export function Settings({
     invitations.error && ConnectError.from(invitations.error).code;
   const memberErrorCode =
     members.error && ConnectError.from(members.error).code;
-  const membersAccessLost =
+  const membersAccessDenied =
     memberErrorCode === Code.Unauthenticated ||
     memberErrorCode === Code.PermissionDenied ||
     memberErrorCode === Code.NotFound ||
     memberErrorCode === Code.FailedPrecondition;
+  const membersAccessLost = membersAccessDenied || membersAccessMarker.data;
   const invitationAccessLost =
     invitationErrorCode === Code.Unauthenticated ||
     invitationErrorCode === Code.PermissionDenied ||
     invitationErrorCode === Code.NotFound ||
     invitationErrorCode === Code.FailedPrecondition;
+  useEffect(() => {
+    if (membersAccessDenied && !membersAccessMarker.data) {
+      cache.setQueryData(membersAccessLostKey, true);
+    } else if (members.isSuccess && membersAccessMarker.data) {
+      cache.setQueryData(membersAccessLostKey, false);
+    }
+  }, [
+    cache,
+    members.isSuccess,
+    membersAccessDenied,
+    membersAccessMarker.data,
+    membersAccessLostKey,
+  ]);
 
   const roster = members.data;
   const memberList = members.data ?? [];
@@ -405,7 +445,7 @@ export function Settings({
     );
   }
 
-  if (members.isError && (isPermissions || membersAccessLost)) {
+  if (membersAccessLost || (members.isError && isPermissions)) {
     return (
       <Banner
         variant={BannerVariant.Danger}
