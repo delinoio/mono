@@ -326,6 +326,7 @@
   "account.profile.accountId": "ID da conta",
   "account.profile.copyAccountId": "Copiar ID da conta",
   "account.profile.accountIdCopied": "ID da conta copiado.",
+  "account.profile.accountIdCopyFailed": "Não foi possível copiar o ID da conta. Copie-o manualmente.",
   "account.profile.memberSince": "Membro desde",
   "account.profile.save": "Salvar alterações",
   "account.profile.saved": "Perfil salvo.",

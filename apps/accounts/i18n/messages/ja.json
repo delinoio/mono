@@ -326,6 +326,7 @@
   "account.profile.accountId": "アカウントID",
   "account.profile.copyAccountId": "アカウントIDをコピー",
   "account.profile.accountIdCopied": "アカウントIDをコピーしました。",
+  "account.profile.accountIdCopyFailed": "アカウントIDをコピーできませんでした。手動でコピーしてください。",
   "account.profile.memberSince": "登録日",
   "account.profile.save": "変更を保存",
   "account.profile.saved": "プロフィールを保存しました。",
