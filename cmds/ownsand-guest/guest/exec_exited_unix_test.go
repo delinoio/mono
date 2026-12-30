@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//go:build linux
+//go:build linux || darwin
 
 package guest
 
@@ -8,8 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,10 +20,14 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
-// processIsZombie reads the state field of /proc/<pid>/stat. The command name
-// in that file may hold spaces and parentheses, so the state follows the last
-// closing parenthesis.
+// processIsZombie checks the fixture's state independently of processExited.
 func processIsZombie(pid int) bool {
+	if runtime.GOOS == "darwin" {
+		out, err := exec.Command("/bin/ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+		return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
+	}
+	// The command name in /proc/<pid>/stat may hold spaces and parentheses.
+	// The state field follows the last closing parenthesis.
 	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
 		return false
@@ -78,34 +84,41 @@ func TestExecNoTimeoutWhenChildExitedButIsNotReaped(t *testing.T) {
 	h.srv.execs.mu.Lock()
 	h.srv.execs.killGrace = 100 * time.Millisecond
 	h.srv.execs.mu.Unlock()
-	pidFile, stopFile := execSurvivorFiles(t)
-	leaderFile := filepath.Join(filepath.Dir(pidFile), "leader.pid")
+	descendantFile, stopFile := execSurvivorFiles(t)
+	leaderFile := filepath.Join(filepath.Dir(descendantFile), "leader.pid")
+	// The descendant inherits both output pipes and keeps them open until cleanup.
 	req := execReq(t, append([]string{"/bin/sh", "-c", `printf '%s\n' "$$" > "$LEADER_FILE"
-"$@" >/dev/null 2>&1 &
-printf '%s\n' "$!" > "$PID_FILE"
+"$@" &
 exit 3`, "sh"}, helperCommand()...)...)
 	req.Env = map[string]string{
-		"PID_FILE":        pidFile,
 		"LEADER_FILE":     leaderFile,
 		helperModeEnv:     "sleep",
-		helperPidFileEnv:  "",
+		helperPidFileEnv:  descendantFile,
 		helperLifetimeEnv: helperLifetime.String(),
 		helperStopFileEnv: stopFile,
 	}
 	req.Timeout = durationpb.New(300 * time.Millisecond)
-	// The exec arms its timeout before it starts the logger and calls
-	// cmd.Wait. The hook runs on that path, so it holds the exec until the
-	// shell is a zombie, which nothing reaps yet, and then delivers the
-	// timeout on the same goroutine.
+	// Pause at timer setup so the test can deliver the timeout after the shell
+	// exits and before the exec calls cmd.Wait.
+	armed := controlExecTimeout(h)
+	resume := make(chan struct{})
+	resumeWait := sync.OnceFunc(func() { close(resume) })
+	defer resumeWait()
 	h.srv.execs.mu.Lock()
-	h.srv.execs.timeoutAfterFunc = func(_ time.Duration, fire func()) func() bool {
-		leaderPid := readPidFile(t, leaderFile)
-		waitFor(t, "the shell to exit without a reap", func() bool { return processIsZombie(leaderPid) })
-		fire()
-		return func() bool { return false }
+	afterTimeout := h.srv.execs.timeoutAfterFunc
+	h.srv.execs.timeoutAfterFunc = func(delay time.Duration, fire func()) func() bool {
+		stop := afterTimeout(delay, fire)
+		<-resume
+		return stop
 	}
 	h.srv.execs.mu.Unlock()
-	evs := h.startExecWithin(req)()
+	collect := h.startExecWithin(req)
+	leaderPID := readPidFile(t, leaderFile)
+	descendantPID := readPidFile(t, descendantFile)
+	waitFor(t, "the shell to exit without a reap", func() bool { return processIsZombie(leaderPID) })
+	deliverExecTimeout(t, armed)
+	resumeWait()
+	evs := collect()
 	exit, ok := evs[len(evs)-1].GetEvent().(*ownsandv1.ExecEvent_Exited)
 	if !ok || exit.Exited == nil {
 		t.Fatalf("terminal event is not an exit: %v", evs[len(evs)-1])
@@ -117,7 +130,7 @@ exit 3`, "sh"}, helperCommand()...)...)
 	if !ok || code.ExitCode != 3 {
 		t.Fatalf("exit status = %v, want exit code 3", exit.Exited)
 	}
-	if !pidRunning(readPidFile(t, pidFile)) {
+	if !pidRunning(descendantPID) {
 		t.Fatal("a command whose child exited before the timeout had its process group signaled")
 	}
 }
