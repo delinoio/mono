@@ -24,7 +24,7 @@ outline: false
 | 自托管的 Delino Gateway 数据库、密钥和日志 | 完全保留在您自己的 Delino Gateway 安装实例中。                                                                                                                                                                |
 | Gateway Cloud                              | 托管服务存储工作区设置、加密的提供商凭据和用量记录。                                                                                                                                                          |
 | BYOA 智能体提示词和会话                    | 仅保留在用户的计算机和智能体自身的模型提供商处。Delino 不会收到任何数据。                                                                                                                                     |
-| 结算账户、余额和发票                       | 由 [Delino Accounts](https://accounts.delino.io) 管理。Polar 负责处理付款并保管支付信息。                                                                                                                     |
+| 结算账户、余额和发票                       | 由 [Delino Accounts](https://accounts.delino.io) 管理。Paddle 负责处理付款并保管支付信息。                                                                                                                    |
 
 ## 跨产品访问权限
 

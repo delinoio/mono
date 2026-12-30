@@ -237,7 +237,7 @@ describe("subscription checkout", () => {
       await waitFor(() => expect(checkout.opened).toEqual([CHECKOUT_URL]));
       await act(async () => readRelease.resolve());
       await screen.findByText(
-        "Waiting for Polar to confirm the first payment.",
+        "Waiting for Paddle to confirm the first payment.",
         { exact: false },
       );
     });

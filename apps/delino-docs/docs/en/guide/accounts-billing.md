@@ -28,7 +28,7 @@ A billing account can pay for more than one organization, and each organization 
 
 A billing account needs a subscription that costs $10 per month. Each payment adds up to 10,000 credits, so you can spend the subscription price on usage. There is no free tier or trial.
 
-Prices do not include tax. Polar is the merchant of record. It processes payments, adds tax and issues invoices.
+Prices do not include tax. Paddle is the merchant of record. It processes payments, adds tax and issues invoices.
 
 ## Set up billing {#set-up-billing}
 
@@ -36,8 +36,8 @@ You need a Delino account. To link an organization, you must be the owner of the
 
 1. Sign in to [Delino Accounts](https://accounts.delino.io) and open **Billing**.
 2. Select **Create billing account**, enter a name and select **Create**. The page of the new billing account opens, and you are its owner.
-3. In **Overview**, select **Start subscription**. Complete the payment in the Polar checkout.
-4. Wait until the subscription shows **Active**. The page updates when Polar confirms the payment. The credit appears in **Balance**, sometimes a short time after the status changes.
+3. In **Overview**, select **Start subscription**. Complete the payment in the Paddle checkout.
+4. Wait until the subscription shows **Active**. The page updates when Paddle confirms the payment. The credit appears in **Balance**, sometimes a short time after the status changes.
 5. For SandRun, SandFlow and Gateway Cloud, open **Organizations** in the billing account. Enter the organization slug and select **Link services**. This links all three services together. New paid work needs an active subscription and credit.
 6. For OwnSand, link the organization separately. In the [OwnSand console](https://console.delino.io/products/ownsand), open the organization, then **Settings**, and then **Billing & Usage**. Product links open your personal organization. To work with a team, select its organization in Delino Console first, then open the product there.
 7. Select **Link a billing account**, choose the billing account and select **Link**.

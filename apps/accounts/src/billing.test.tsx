@@ -1562,7 +1562,7 @@ describe("top-up", () => {
     await type(input, "25500");
     api.failNext.set(
       "CreateTopUp",
-      new ConnectError("Polar is unavailable", Code.Unavailable),
+      new ConnectError("Paddle is unavailable", Code.Unavailable),
     );
     const dialog = screen.getByRole("dialog");
     await click(within(dialog).getByRole("button", { name: "Top up" }));
@@ -1610,8 +1610,8 @@ describe("top-up", () => {
     const input = await openTopUp();
     await type(input, "26750");
     api.topUpPaymentUrls = [
-      "https://polar.test/pay/first",
-      "https://polar.test/pay/second",
+      "https://payments.test/pay/first",
+      "https://payments.test/pay/second",
     ];
     const dialog = screen.getByRole("dialog");
     const link = () =>
@@ -1621,24 +1621,28 @@ describe("top-up", () => {
     expect(within(dialog).getByRole("status").textContent).toContain(
       "Your bank wants you to confirm the $26.75 payment.",
     );
-    expect(link()?.getAttribute("href")).toBe("https://polar.test/pay/first");
+    expect(link()?.getAttribute("href")).toBe(
+      "https://payments.test/pay/first",
+    );
     expect(link()?.getAttribute("target")).toBe("_blank");
     expect(link()?.getAttribute("rel")).toBe("noopener noreferrer");
-    expect(screen.queryByText(/Polar accepted the 26,750 credits/)).toBeNull();
+    expect(screen.queryByText(/Paddle accepted the 26,750 credits/)).toBeNull();
 
     // The link expires. A retry of the same top-up returns a new one.
     const retry = () =>
       click(within(dialog).getByRole("button", { name: "Retry top-up" }));
     await retry();
     await settle(60);
-    expect(link()?.getAttribute("href")).toBe("https://polar.test/pay/second");
+    expect(link()?.getAttribute("href")).toBe(
+      "https://payments.test/pay/second",
+    );
 
     // The customer confirmed the payment, so the next retry is accepted.
     await retry();
     await settle(60);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(
-      screen.getByText(/Polar accepted the 26,750 credits top-up/),
+      screen.getByText(/Paddle accepted the 26,750 credits top-up/),
     ).toBeTruthy();
     const keys = calls(api, "CreateTopUp").map((r) => r.idempotencyKey);
     expect(keys).toHaveLength(3);
@@ -1910,7 +1914,7 @@ describe("invoices", () => {
         expect.objectContaining({ paddleTransactionId: "txn_top1" }),
       ]);
       expect(opened.replaced).toEqual([
-        "https://sandbox-invoice.polar.test/txn_top1.pdf",
+        "https://sandbox-invoice.paddle.test/txn_top1.pdf",
       ]);
       expect(opened.opener).toBeNull();
       const stored = JSON.stringify({
@@ -1961,7 +1965,7 @@ describe("invoices", () => {
       await waitFor(() =>
         expect(tabs.map((tab) => tab.replaced)).toEqual(
           transactionIds.map((id) => [
-            `https://sandbox-invoice.polar.test/${id}.pdf`,
+            `https://sandbox-invoice.paddle.test/${id}.pdf`,
           ]),
         ),
       );
@@ -1971,7 +1975,7 @@ describe("invoices", () => {
   });
 
   describe("while the link is in flight", () => {
-    const INVOICE_URL = "https://sandbox-invoice.polar.test/txn_top1.pdf";
+    const INVOICE_URL = "https://sandbox-invoice.paddle.test/txn_top1.pdf";
 
     /**
      * Opens the invoice with the given `window.open` result and holds the

@@ -80,7 +80,7 @@ Delino 托管控制平面，负责为每个沙箱选择设备并控制访问权�
 | SandFlow 工作流定义、记忆和步骤结果               | SandFlow 为工作流所有者保留[运行历史记录](/zh-Hans/guide/sandflow/runs)。                                          |
 | Lino 原始资料和生成的文档                         | Lino 将这些内容存储在您的账户中。每轮模型交互都可能将[摘录](/zh-Hans/guide/lino/memories)发送给提供商。            |
 | 组织、成员、设备和沙箱列表                        | Delino Accounts、OwnSand、SandRun                                                                                  |
-| 结算账户、用量、余额和发票                        | Delino Accounts。Polar 负责处理付款并保存付款详情。                                                                |
+| 结算账户、用量、余额和发票                        | Delino Accounts。Paddle 负责处理付款并保存付款详情。                                                               |
 
 ## 源代码和许可证
 

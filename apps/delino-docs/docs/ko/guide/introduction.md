@@ -80,7 +80,7 @@ Codex나 Claude Code 같은 코딩 에이전트를 실행해야 하는 데스크
 | SandFlow 워크플로 정의, 메모리, 단계별 결과            | SandFlow는 워크플로 소유자를 위해 [실행 기록](/ko/guide/sandflow/runs)을 보관합니다.                                                            |
 | Lino 원본 자료와 생성된 문서                           | Lino는 사용자의 계정에 저장합니다. 모델 요청 시 제공업체에 [발췌문](/ko/guide/lino/memories)이 전송될 수 있습니다.                              |
 | 조직, 멤버, 기기, 샌드박스 목록                        | Delino Accounts, OwnSand, SandRun                                                                                                               |
-| 결제 계정, 사용량, 크레딧, 청구서                      | Delino Accounts에 보관됩니다. Polar가 결제를 처리하고 결제 정보를 보관합니다.                                                                   |
+| 결제 계정, 사용량, 크레딧, 청구서                      | Delino Accounts에 보관됩니다. Paddle가 결제를 처리하고 결제 정보를 보관합니다.                                                                  |
 
 ## 소스 코드 및 라이선스
 

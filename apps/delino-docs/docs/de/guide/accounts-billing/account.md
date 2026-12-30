@@ -38,7 +38,7 @@ Delino Console und Delino Accounts haben oben auf der Seite das Menü **Sprache*
 - Delino Console und Delino Accounts verwenden zunächst die Sprache Ihres Browsers, sofern diese verfügbar ist, andernfalls Englisch.
 - Der Browser speichert Ihre Auswahl für Delino Console und Delino Accounts getrennt. Sie wird nicht auf andere Browser oder Geräte übertragen.
 - In Delino Accounts können Sie auf der Seite **Präferenzen** auch eine Sprache in Ihrem Konto speichern.
-- Der Polar-Checkout öffnet sich in der Sprache, die Sie in Delino Accounts verwenden. Polar unterstützt kein vereinfachtes Chinesisch, daher erscheint der Checkout bei dieser Sprache auf Englisch.
+- Der Paddle-Checkout öffnet sich in der Sprache, die Sie in Delino Accounts verwenden.
 - E-Mails zu Einladungen und zur Abrechnung sind immer auf Englisch. Einige Fehlermeldungen des Servers sind ebenfalls auf Englisch.
 
 Beträge und Datumsangaben werden entsprechend der ausgewählten Sprache formatiert. Geben Sie Credits in Vielfachen von 10 ein, zum Beispiel `25000` oder `25,000`.
@@ -81,7 +81,7 @@ Wählen Sie dann unter **Gefahrenbereich** die Option **Konto löschen**, geben 
 ## Daten in Delino Accounts
 
 - Mitglieder eines Abrechnungskontos sehen Ihren Anzeigenamen, Ihre Rolle und Ihr Beitrittsdatum. Wenn Ihr Konto keinen Anzeigenamen hat, sehen sie Ihre Benutzer-ID.
-- Zahlungsdaten geben Sie ausschließlich im Polar-Checkout ein. Delino erhält keine Kartennummern.
+- Zahlungsdaten geben Sie ausschließlich im Paddle-Checkout ein. Delino erhält keine Kartennummern.
 - Delino bewahrt Nutzungsdaten, den Kontoverlauf, Guthabendaten und Audit-Ereignisse zur Abrechnung 7 Jahre lang auf, auch nachdem Sie ein Abrechnungskonto oder eine Organisation gelöscht haben.
 
 ## Nächste Schritte

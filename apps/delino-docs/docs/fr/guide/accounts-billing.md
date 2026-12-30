@@ -28,7 +28,7 @@ Un compte de facturation peut prendre en charge les frais de plusieurs organisat
 
 Un compte de facturation nécessite un abonnement de 10 $ par mois. Chaque paiement ajoute jusqu’à 10 000 crédits, ce qui vous permet de consacrer le montant de l’abonnement à l’utilisation des services. Il n’existe ni offre gratuite ni période d’essai.
 
-Les tarifs s’entendent hors taxes. Polar est le vendeur officiel. Il traite les paiements, ajoute les taxes et émet les factures.
+Les tarifs s’entendent hors taxes. Paddle est le vendeur officiel. Il traite les paiements, ajoute les taxes et émet les factures.
 
 ## Configurer la facturation {#set-up-billing}
 
@@ -36,8 +36,8 @@ Vous devez disposer d’un compte Delino. Pour associer une organisation, vous d
 
 1. Connectez-vous à [Delino Accounts](https://accounts.delino.io) et ouvrez **Facturation**.
 2. Sélectionnez **Créer un compte de facturation**, saisissez un nom et sélectionnez **Créer**. La page du nouveau compte de facturation s’ouvre et vous en êtes propriétaire.
-3. Dans **Vue d’ensemble**, sélectionnez **Souscrire un abonnement**. Finalisez le paiement sur la page de paiement de Polar.
-4. Attendez que l’abonnement affiche le statut **Actif**. La page se met à jour lorsque Polar confirme le paiement. Le crédit apparaît dans **Solde**, parfois peu après le changement de statut.
+3. Dans **Vue d’ensemble**, sélectionnez **Souscrire un abonnement**. Finalisez le paiement sur la page de paiement de Paddle.
+4. Attendez que l’abonnement affiche le statut **Actif**. La page se met à jour lorsque Paddle confirme le paiement. Le crédit apparaît dans **Solde**, parfois peu après le changement de statut.
 5. Pour SandRun, SandFlow et Gateway Cloud, ouvrez **Organisations** dans le compte de facturation. Saisissez le slug de l’organisation et sélectionnez **Associer les services**. Cette opération associe les trois services en même temps. Pour lancer de nouvelles tâches payantes, vous devez disposer d’un abonnement actif et de crédit.
 6. Pour OwnSand, associez l’organisation séparément. Dans la [console OwnSand](https://console.delino.io/products/ownsand), ouvrez l’organisation, puis **Paramètres** et enfin **Facturation et utilisation**. Les liens vers les produits ouvrent votre organisation personnelle. Pour travailler avec une équipe, sélectionnez d’abord son organisation dans Delino Console, puis ouvrez le produit depuis cette organisation.
 7. Sélectionnez **Associer un compte de facturation**, choisissez le compte de facturation et sélectionnez **Associer**.

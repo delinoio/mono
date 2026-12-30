@@ -28,7 +28,7 @@ Ein Abrechnungskonto kann die Kosten für mehrere Organisationen übernehmen. Je
 
 Für ein Abrechnungskonto ist ein Abonnement erforderlich, das 10 USD pro Monat kostet. Mit jeder Zahlung erhalten Sie bis zu 10.000 Credits, sodass Sie den Abonnementpreis für die Nutzung der Dienste einsetzen können. Es gibt weder einen kostenlosen Tarif noch einen Testzeitraum.
 
-Die Preise verstehen sich zuzüglich Steuern. Polar ist der eingetragene Verkäufer (Merchant of Record). Polar wickelt Zahlungen ab, schlägt Steuern auf und stellt Rechnungen aus.
+Die Preise verstehen sich zuzüglich Steuern. Paddle ist der eingetragene Verkäufer (Merchant of Record). Paddle wickelt Zahlungen ab, schlägt Steuern auf und stellt Rechnungen aus.
 
 ## Abrechnung einrichten {#set-up-billing}
 
@@ -36,8 +36,8 @@ Sie benötigen ein Delino-Konto. Um eine Organisation zu verknüpfen, müssen Si
 
 1. Melden Sie sich bei [Delino Accounts](https://accounts.delino.io) an und öffnen Sie **Abrechnung**.
 2. Wählen Sie **Abrechnungskonto erstellen**, geben Sie einen Namen ein und wählen Sie **Erstellen**. Die Seite des neuen Abrechnungskontos öffnet sich. Sie sind der Inhaber des Kontos.
-3. Wählen Sie unter **Übersicht** die Option **Abonnement starten**. Schließen Sie die Zahlung auf der Zahlungsseite von Polar ab.
-4. Warten Sie, bis das Abonnement den Status **Aktiv** hat. Die Seite wird aktualisiert, sobald Polar die Zahlung bestätigt. Das Guthaben erscheint unter **Kontostand**, manchmal erst kurz nach der Statusänderung.
+3. Wählen Sie unter **Übersicht** die Option **Abonnement starten**. Schließen Sie die Zahlung auf der Zahlungsseite von Paddle ab.
+4. Warten Sie, bis das Abonnement den Status **Aktiv** hat. Die Seite wird aktualisiert, sobald Paddle die Zahlung bestätigt. Das Guthaben erscheint unter **Kontostand**, manchmal erst kurz nach der Statusänderung.
 5. Öffnen Sie für SandRun, SandFlow und Gateway Cloud im Abrechnungskonto den Bereich **Organisationen**. Geben Sie den Slug der Organisation ein und wählen Sie **Dienste verknüpfen**. Dadurch werden alle drei Dienste zusammen verknüpft. Für neue kostenpflichtige Vorgänge sind ein aktives Abonnement und Guthaben erforderlich.
 6. Verknüpfen Sie die Organisation für OwnSand separat. Öffnen Sie in der [OwnSand-Konsole](https://console.delino.io/products/ownsand) die Organisation, dann **Einstellungen** und anschließend **Abrechnung und Nutzung**. Produktlinks öffnen Ihre persönliche Organisation. Um mit einem Team zu arbeiten, wählen Sie zuerst dessen Organisation in Delino Console aus und öffnen Sie das Produkt dann dort.
 7. Wählen Sie **Abrechnungskonto verknüpfen**, wählen Sie das Abrechnungskonto aus und dann **Verknüpfen**.

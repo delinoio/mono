@@ -14,9 +14,9 @@ Les taxes s’ajoutent au montant et ne donnent pas droit à des crédits. 1 USD
 
 1. Ouvrez le compte de facturation, puis **Vue d’ensemble**.
 2. Sélectionnez **S’abonner**.
-3. Effectuez le paiement sur la page de paiement de Polar. Polar enregistre le moyen de paiement pour les prochains paiements et les recharges.
+3. Effectuez le paiement sur la page de paiement de Paddle. Paddle enregistre le moyen de paiement pour les prochains paiements et les recharges.
 
-Le statut reste **En attente de paiement** jusqu’à ce que Polar confirme le paiement, puis passe à **Actif**. Le crédit peut apparaître peu après le changement de statut. Si vous avez fermé la page de paiement avant de payer, sélectionnez **Reprendre le paiement**.
+Le statut reste **En attente de paiement** jusqu’à ce que Paddle confirme le paiement, puis passe à **Actif**. Le crédit peut apparaître peu après le changement de statut. Si vous avez fermé la page de paiement avant de payer, sélectionnez **Reprendre le paiement**.
 
 Le crédit accordé pour un paiement d’abonnement correspond au montant que vous avez payé, hors taxes et après déduction des remises, dans la limite de 10 000 crédits. Un paiement bénéficiant d’une remise de 100 % n’ajoute aucun crédit.
 
@@ -42,9 +42,7 @@ Les recharges nécessitent un abonnement actif. Le montant de la recharge est d�
 2. 25 000 – 10 000 000 crédits. Saisissez un multiple de 10 crédits. Vérifiez le montant hors taxes.
 3. Sélectionnez **Recharger** pour payer.
 
-La page confirme que Polar a accepté la recharge. Le crédit apparaît dans **Solde** lorsque Polar confirme le paiement.
-
-Si la page indique que votre banque vous demande de confirmer le paiement, rien n’a encore été débité. Sélectionnez **Confirmer le paiement**, puis confirmez-le sur la page Polar qui s’ouvre. Le crédit apparaît ensuite dans **Solde**. Le lien est valable une heure. S’il ne fonctionne plus, sélectionnez **Réessayer la recharge** pour en obtenir un nouveau.
+La page confirme que Paddle a accepté la recharge. Le crédit apparaît dans **Solde** lorsque Paddle confirme le paiement.
 
 Si le résultat du paiement est inconnu, ouvrez de nouveau **Recharger** et sélectionnez **Réessayer la recharge**. Cette nouvelle tentative vérifie la même recharge sans vous débiter à nouveau. Cette option est disponible pendant 24 heures, et uniquement tant que vous restez sur la page. Ensuite, consultez **Factures** avant de sélectionner **Faire une autre recharge**, car une autre recharge entraîne un nouveau débit. Il arrive qu’une nouvelle tentative indique que la recharge ne peut plus être réessayée. Cette tentative n’a lancé aucun paiement, mais consultez **Factures** avant de faire une autre recharge.
 
@@ -83,11 +81,11 @@ Le solde peut aussi devenir négatif, car OwnSand signale l’utilisation avec q
 
 ## Moyen de paiement {#payment-method}
 
-Delino Accounts n’a pas de page pour modifier le moyen de paiement : c’est Polar qui le conserve. Les e-mails de Polar concernant votre abonnement contiennent un lien vers le portail client de Polar, où vous pouvez ajouter un moyen de paiement et le définir par défaut. Polar envoie ces e-mails à la personne qui a souscrit l’abonnement.
+Pour modifier votre moyen de paiement, ouvrez le portail client de Paddle depuis un e-mail relatif à votre abonnement. Utilisez l’adresse e-mail que vous avez saisie lors du paiement.
 
 ## Factures et reçus {#invoices}
 
-Les propriétaires et les administrateurs peuvent ouvrir **Factures** pour consulter les paiements, du plus récent au plus ancien. Chaque ligne indique le type de paiement, le montant hors taxes, la date et l’identifiant de transaction. Sélectionnez **Ouvrir la facture** pour obtenir le fichier PDF auprès de Polar. Le lien n’est valable que peu de temps : ouvrez-le donc depuis cette page à chaque fois.
+Les propriétaires et les administrateurs peuvent ouvrir **Factures** pour consulter les paiements, du plus récent au plus ancien. Chaque ligne indique le type de paiement, le montant hors taxes, la date et l’identifiant de transaction. Sélectionnez **Ouvrir la facture** pour obtenir le fichier PDF auprès de Paddle. Le lien n’est valable que peu de temps : ouvrez-le donc depuis cette page à chaque fois.
 
 Si le navigateur bloque la nouvelle fenêtre, le PDF s’ouvre dans l’onglet actuel.
 

@@ -67,6 +67,7 @@ export interface AccountsBuildEnv {
 export interface AccountsAppBuildEnv extends AccountsBuildEnv {
   readonly PUBLIC_LOGTO_ENDPOINT?: string;
   readonly PUBLIC_LOGTO_APP_ID?: string;
+  readonly PUBLIC_PADDLE_CLIENT_TOKEN?: string;
 }
 
 export interface LogtoSettings {
@@ -79,6 +80,7 @@ export interface AccountsConfig {
   apiOrigin: string;
   /** Undefined when the Logto registration is not configured. */
   logto: LogtoSettings | undefined;
+  paddleClientToken?: string;
 }
 
 /**
@@ -108,7 +110,14 @@ export function readAccountsConfig(env: AccountsAppBuildEnv): AccountsConfig {
           appId,
           scopes: [...LOGTO_ACCOUNT_SCOPES],
         };
-  return { apiOrigin, logto };
+  const token = env.PUBLIC_PADDLE_CLIENT_TOKEN?.trim();
+  if (!token) return { apiOrigin, logto };
+  if (!/^(?:test|live)_[a-zA-Z0-9]+$/.test(token)) {
+    throw new Error(
+      "PUBLIC_PADDLE_CLIENT_TOKEN must be a Paddle client-side token",
+    );
+  }
+  return { apiOrigin, logto, paddleClientToken: token };
 }
 
 /**

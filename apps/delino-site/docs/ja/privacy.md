@@ -24,7 +24,7 @@ outline: false
 | セルフホスト型 Delino Gateway のデータベース、キー、ログ      | すべてご自身の Delino Gateway のインストール環境内にのみ保存されます。                                                                                                                                                                                                                                                          |
 | Gateway Cloud                                                 | ホスト型サービスがワークスペースの設定、暗号化されたプロバイダーの認証情報、使用記録を保存します。                                                                                                                                                                                                                              |
 | BYOA エージェントのプロンプトとセッション                     | ユーザーのコンピューターと、エージェントが利用するモデルプロバイダーにのみ保存されます。Delino は何も受信しません。                                                                                                                                                                                                             |
-| 請求先アカウント、クレジット、請求書                          | [Delino Accounts](https://accounts.delino.io) で管理されます。Polar が決済を処理し、支払い情報を保管します。                                                                                                                                                                                                                    |
+| 請求先アカウント、クレジット、請求書                          | [Delino Accounts](https://accounts.delino.io) で管理されます。Paddle が決済を処理し、支払い情報を保管します。                                                                                                                                                                                                                   |
 
 ## 製品間のアクセス権限
 

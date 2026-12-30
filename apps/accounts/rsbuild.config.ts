@@ -8,6 +8,7 @@ import { readAccountsConfig } from "./src/config.ts";
 const PUBLIC_ENV_NAMES = [
   "PUBLIC_API_ORIGIN",
   "PUBLIC_LOGTO_ENDPOINT",
+  "PUBLIC_PADDLE_CLIENT_TOKEN",
   "PUBLIC_LOGTO_APP_ID",
 ] as const;
 

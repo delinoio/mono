@@ -80,7 +80,7 @@ No fim do mês, a conta de faturamento mostra o uso do OwnSand referente a todo 
 | Definições de fluxos de trabalho, memória e resultados das etapas do SandFlow | O SandFlow mantém o [histórico de execuções](/pt-BR/guide/sandflow/runs) para o proprietário do fluxo de trabalho.                                             |
 | Originais e documentos gerados pelo Lino                                      | O Lino os armazena na sua conta. A cada interação com o modelo, [trechos](/pt-BR/guide/lino/memories) podem ser enviados ao provedor.                          |
 | Organizações, membros, dispositivos e lista de sandboxes                      | Delino Accounts, OwnSand, SandRun                                                                                                                              |
-| Contas de faturamento, uso, crédito e faturas                                 | Delino Accounts. A Polar processa os pagamentos e mantém os dados de pagamento.                                                                                |
+| Contas de faturamento, uso, crédito e faturas                                 | Delino Accounts. A Paddle processa os pagamentos e mantém os dados de pagamento.                                                                               |
 
 ## Código-fonte e licenças
 

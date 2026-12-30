@@ -38,7 +38,7 @@ O Delino Console e o Delino Accounts têm um menu **Idioma** na parte superior d
 - Inicialmente, o Delino Console e o Delino Accounts usam o idioma do seu navegador, se estiver disponível. Caso contrário, usam o inglês.
 - O navegador armazena sua seleção separadamente para o Delino Console e para o Delino Accounts. Ela não é aplicada a outros navegadores ou dispositivos.
 - No Delino Accounts, você também pode salvar um idioma na sua conta na página **Preferências**.
-- A página de pagamento da Polar abre no idioma que você usa no Delino Accounts. A Polar não oferece suporte a chinês simplificado, portanto, nesse idioma, a página de pagamento aparece em inglês.
+- A página de pagamento da Paddle abre no idioma que você usa no Delino Accounts.
 - Os e-mails sobre convites e faturamento são sempre enviados em inglês. Algumas mensagens de erro do servidor também estão em inglês.
 
 Os valores e as datas seguem o formato do idioma selecionado. Insira os créditos em múltiplos de 10, por exemplo `25000` ou `25,000`.
@@ -81,7 +81,7 @@ Depois, em **Zona de perigo**, selecione **Excluir conta**, digite `DELETE` e co
 ## Dados no Delino Accounts
 
 - Os membros de uma conta de faturamento veem seu nome de exibição, sua função e a data em que você entrou na conta. Se sua conta não tiver um nome de exibição, eles verão seu ID de usuário.
-- Você insere os dados de pagamento apenas na página de pagamento da Polar. A Delino não recebe os números dos cartões.
+- Você insere os dados de pagamento apenas na página de pagamento da Paddle. A Delino não recebe os números dos cartões.
 - A Delino mantém os registros de uso, o extrato, os registros de crédito e os eventos de auditoria de faturamento por 7 anos, mesmo após a exclusão de uma conta de faturamento ou de uma organização.
 
 ## Próximas etapas

@@ -156,7 +156,7 @@ const lists = [
           (_, i) =>
             `OwnSand · org-${numbered(generatedCount - i)} · Relay egress · 1 byte`,
         ),
-        "Polar txn_sub1",
+        "Paddle txn_sub1",
       ];
     },
   },

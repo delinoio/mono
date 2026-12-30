@@ -28,7 +28,7 @@ O [DeliDev](/pt-BR/guide/delidev) usa os serviços da organização selecionada.
 
 Uma conta de faturamento requer uma assinatura de US$ 10 por mês. Cada pagamento adiciona até 10.000 créditos, para que você possa usar o valor da assinatura para pagar pelo uso. Não há plano gratuito nem período de teste.
 
-Os preços não incluem impostos. A Polar é a responsável legal pelas vendas. Ela processa os pagamentos, acrescenta os impostos e emite as faturas.
+Os preços não incluem impostos. A Paddle é a responsável legal pelas vendas. Ela processa os pagamentos, acrescenta os impostos e emite as faturas.
 
 ## Configurar o faturamento {#set-up-billing}
 
@@ -36,8 +36,8 @@ Você precisa de uma conta Delino. Para vincular uma organização, você deve s
 
 1. Entre no [Delino Accounts](https://accounts.delino.io) e abra **Faturamento**.
 2. Selecione **Criar conta de faturamento**, insira um nome e selecione **Criar**. A página da nova conta de faturamento é aberta, e você é o proprietário da conta.
-3. Em **Visão geral**, selecione **Iniciar assinatura**. Conclua o pagamento na página de pagamento da Polar.
-4. Aguarde até que o status da assinatura seja **Ativa**. A página é atualizada quando a Polar confirma o pagamento. Os créditos aparecem em **Saldo**, às vezes pouco depois da mudança de status.
+3. Em **Visão geral**, selecione **Iniciar assinatura**. Conclua o pagamento na página de pagamento da Paddle.
+4. Aguarde até que o status da assinatura seja **Ativa**. A página é atualizada quando a Paddle confirma o pagamento. Os créditos aparecem em **Saldo**, às vezes pouco depois da mudança de status.
 5. Para o SandRun, o SandFlow e o Gateway Cloud, abra **Organizações** na conta de faturamento. Digite o slug da organização e selecione **Vincular serviços**. Isso vincula os três serviços de uma só vez. Para iniciar novas atividades pagas, é preciso ter uma assinatura ativa e créditos.
 6. Para o OwnSand, vincule a organização separadamente. No [console do OwnSand](https://console.delino.io/products/ownsand), abra a organização, depois **Configurações** e, em seguida, **Faturamento e uso**. Os links dos produtos abrem sua organização pessoal. Para trabalhar com uma equipe, primeiro selecione a organização da equipe no Delino Console e depois abra o produto por lá.
 7. Selecione **Vincular uma conta de faturamento**, escolha a conta de faturamento e selecione **Vincular**.

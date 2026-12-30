@@ -28,7 +28,7 @@ Una cuenta de facturación puede cubrir los gastos de varias organizaciones y ca
 
 Cada cuenta de facturación requiere una suscripción de 10 USD al mes. Cada pago añade hasta 10 000 créditos, por lo que puede gastar el importe de la suscripción en el uso de los servicios. No hay un plan gratuito ni un periodo de prueba.
 
-Los precios no incluyen impuestos. Polar es el vendedor oficial. Procesa los pagos, añade los impuestos y emite las facturas.
+Los precios no incluyen impuestos. Paddle es el vendedor oficial. Procesa los pagos, añade los impuestos y emite las facturas.
 
 ## Configurar la facturación {#set-up-billing}
 
@@ -36,8 +36,8 @@ Necesita una cuenta de Delino. Para vincular una organización, debe ser propiet
 
 1. Inicie sesión en [Delino Accounts](https://accounts.delino.io) y abra **Facturación**.
 2. Seleccione **Crear cuenta de facturación**, introduzca un nombre y seleccione **Crear**. Se abrirá la página de la nueva cuenta de facturación y usted será su propietario.
-3. En **Resumen**, seleccione **Iniciar suscripción**. Complete el pago en la página de pago de Polar.
-4. Espere hasta que la suscripción muestre el estado **Activa**. La página se actualiza cuando Polar confirma el pago. El crédito aparece en **Saldo**, a veces poco después de que cambie el estado.
+3. En **Resumen**, seleccione **Iniciar suscripción**. Complete el pago en la página de pago de Paddle.
+4. Espere hasta que la suscripción muestre el estado **Activa**. La página se actualiza cuando Paddle confirma el pago. El crédito aparece en **Saldo**, a veces poco después de que cambie el estado.
 5. Para SandRun, SandFlow y Gateway Cloud, abra **Organizaciones** en la cuenta de facturación. Introduzca el slug de la organización y seleccione **Vincular servicios**. Esta acción vincula los tres servicios a la vez. Para iniciar nuevas tareas de pago, se necesita una suscripción activa y crédito disponible.
 6. Para OwnSand, vincule la organización por separado. En la [consola de OwnSand](https://console.delino.io/products/ownsand), abra la organización, luego **Configuración** y, a continuación, **Facturación y uso**. Los enlaces a los productos abren su organización personal. Para trabajar con un equipo, seleccione primero la organización del equipo en Delino Console y abra el producto desde allí.
 7. Seleccione **Vincular una cuenta de facturación**, elija la cuenta de facturación y seleccione **Vincular**.

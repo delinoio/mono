@@ -457,7 +457,7 @@ describe("manual top-up recovery", () => {
     ).toBeVisible();
     await expect(dialog.getByRole("button", "Retry top-up")).toBeDisabled();
     await expect(
-      screen.getByText("Polar accepted the 30,000 credits top-up.", {
+      screen.getByText("Paddle accepted the 30,000 credits top-up.", {
         exact: false,
       }),
     ).toBeHidden();
@@ -1136,7 +1136,10 @@ describe("top-up payment confirmation", () => {
     browser,
     screen,
   }) => {
-    const pages = ["https://polar.test/pay/1", "https://polar.test/pay/2"];
+    const pages = [
+      "https://payments.test/pay/1",
+      "https://payments.test/pay/2",
+    ];
     await app.open(FIXTURE);
     await browser.evaluate(
       (pages) => window.billingConfirmations.confirmTopUpsAt(pages),
@@ -1164,7 +1167,7 @@ describe("top-up payment confirmation", () => {
     await expect(
       screen
         .getByRole("listitem")
-        .getByText("Polar accepted the 25,000 credits top-up.", {
+        .getByText("Paddle accepted the 25,000 credits top-up.", {
           exact: false,
         }),
     ).toBeVisible();
@@ -1475,7 +1478,7 @@ describe("subscription checkout launch", () => {
     await screen.getByRole("button", "Start subscription").click();
     await expect(screen.getByRole("heading", "Hosted checkout")).toBeVisible();
     expect(await browser.evaluate(() => window.location.href)).toBe(
-      `${FIRST_CHECKOUT}?locale=en`,
+      `${FIRST_CHECKOUT}&locale=en`,
     );
   });
 
@@ -1494,7 +1497,7 @@ describe("subscription checkout launch", () => {
           localStorage.setItem("delino.language", "pt-BR");
         }
       }, new URL(app.baseUrl).origin);
-      const checkoutAddress = `${FIRST_CHECKOUT}?theme=dark&locale=en`;
+      const checkoutAddress = `${FIRST_CHECKOUT}&theme=dark&locale=en`;
       await browser.route(`${FIRST_CHECKOUT}*`, (route) =>
         route.fulfill({
           status: 200,
@@ -1511,7 +1514,7 @@ describe("subscription checkout launch", () => {
         screen.getByRole("heading", "Hosted checkout"),
       ).toBeVisible();
       expect(await browser.evaluate(() => window.location.href)).toBe(
-        `${FIRST_CHECKOUT}?theme=dark&locale=pt`,
+        `${FIRST_CHECKOUT}&theme=dark&locale=pt-BR`,
       );
     });
   }
