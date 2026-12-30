@@ -6,12 +6,67 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 )
+
+func TestSyncSnapshotContentRestoresRestrictedModes(t *testing.T) {
+	content := filepath.Join(t.TempDir(), "content")
+	nested := filepath.Join(content, "nested")
+	if err := os.MkdirAll(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(nested, 0o700) })
+	file := filepath.Join(nested, "file")
+	if err := os.WriteFile(file, []byte("disk"), 0o200); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(nested, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncSnapshotContent(t.Context(), content, func(path string) error {
+		var want os.FileMode
+		switch path {
+		case file:
+			want = 0o200
+		case nested:
+			want = 0o400
+		default:
+			return nil
+		}
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != want {
+			t.Errorf("mode during sync of %s = (%v, %v), want %04o", filepath.Base(path), info, err, want)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSyncSnapshotContentStopsBetweenFiles(t *testing.T) {
+	content := t.TempDir()
+	for _, name := range []string{"a", "b"} {
+		if err := os.WriteFile(filepath.Join(content, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var paths []string
+	err := SyncSnapshotContent(ctx, content, func(path string) error {
+		paths = append(paths, filepath.Base(path))
+		cancel()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) || !slices.Equal(paths, []string{"a"}) {
+		t.Fatalf("snapshot flush = (%v, %v), want ([a], context.Canceled)", paths, err)
+	}
+}
 
 // The real flush works on a directory and fails on a missing one.
 func TestSyncDirectory(t *testing.T) {

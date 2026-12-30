@@ -347,11 +347,12 @@ type Manager struct {
 	// rechecks the VM and the deadlines and publishes it. It must not call the
 	// Manager.
 	afterPauseResumeSave func()
-	// Snapshot tests can pause admission or publication, fail removal, or
+	// Snapshot tests can pause admission or publication, fail a flush or removal, or
 	// observe import lock contention.
 	hookMu                sync.Mutex
 	afterSnapshotLookup   func(id string)
 	beforeSnapshotPublish func(id string)
+	snapshotSyncHook      func(path string) error
 	removalHook           func(id string) error
 	importWaiterHook      func(id string)
 	// bg tracks the background sandbox ends (TTL expiries and unexpected

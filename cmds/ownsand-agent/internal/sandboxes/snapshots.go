@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"github.com/delinoio/mono/go/ownsand/validate"
 	"github.com/delinoio/mono/internal/fsutil"
@@ -434,7 +435,11 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 		SizeBytes:          info.SizeBytes,
 		MacOSHardwareModel: info.MacOSHardwareModel,
 	}}
-	saveErr := m.st.StageSnapshot(id, snap.rec)
+	flushErr := m.syncSnapshotContent(ctx, snap.dir)
+	saveErr := flushErr
+	if saveErr == nil {
+		saveErr = m.st.StageSnapshot(id, snap.rec)
+	}
 	if saveErr == nil {
 		m.hookMu.Lock()
 		beforePublish := m.beforeSnapshotPublish
@@ -476,6 +481,10 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 	}
 	if saveErr != nil {
 		m.mu.Unlock()
+		if flushErr != nil {
+			m.logger.Error("snapshot content could not be flushed", "snapshot_id", id, "error", flushErr)
+			return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "snapshot content could not be flushed")
+		}
 		m.logger.Error("snapshot record could not be saved", "snapshot_id", id, "error", saveErr)
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "snapshot record could not be saved")
 	}
@@ -741,6 +750,20 @@ func (m *Manager) SetSnapshotPublishHookForTest(hook func(id string)) {
 	m.beforeSnapshotPublish = hook
 }
 
+// SetSnapshotSyncHookForTest observes or fails a snapshot content flush.
+func (m *Manager) SetSnapshotSyncHookForTest(hook func(path string) error) {
+	m.hookMu.Lock()
+	defer m.hookMu.Unlock()
+	m.snapshotSyncHook = hook
+}
+
+func (m *Manager) syncSnapshotContent(ctx context.Context, content string) error {
+	m.hookMu.Lock()
+	hook := m.snapshotSyncHook
+	m.hookMu.Unlock()
+	return store.SyncSnapshotContent(ctx, content, hook)
+}
+
 // SetSnapshotImportWaiterHookForTest installs a hook that runs after an
 // import registers on a held lock, before it waits to acquire the lock.
 func (m *Manager) SetSnapshotImportWaiterHookForTest(hook func(id string)) {
@@ -750,8 +773,9 @@ func (m *Manager) SetSnapshotImportWaiterHookForTest(hook func(id string)) {
 }
 
 // removeSnapshot deletes the stored record and content of a snapshot.
-func (m *Manager) removeSnapshot(id string) error {
-	if err := m.removeSnapshotFiles(id); err != nil {
+func (m *Manager) removeSnapshot(snap *snapshot) error {
+	id := snap.rec.SnapshotID
+	if err := m.removeSnapshotFiles(snap); err != nil {
 		m.logger.Error("snapshot delete failed", "snapshot_id", id, "error", err)
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "snapshot could not be deleted")
 	}
@@ -759,7 +783,8 @@ func (m *Manager) removeSnapshot(id string) error {
 	return nil
 }
 
-func (m *Manager) removeSnapshotFiles(id string) error {
+func (m *Manager) removeSnapshotFiles(snap *snapshot) error {
+	id := snap.rec.SnapshotID
 	m.hookMu.Lock()
 	hook := m.removalHook
 	m.hookMu.Unlock()
@@ -767,6 +792,9 @@ func (m *Manager) removeSnapshotFiles(id string) error {
 		if err := hook(id); err != nil {
 			return err
 		}
+	}
+	if snap.unpublished {
+		return m.st.DiscardUnpublishedSnapshot(id)
 	}
 	return m.st.DeleteSnapshot(id)
 }
@@ -790,7 +818,7 @@ func (m *Manager) removeSnapshotEntry(snap *snapshot) error {
 	}
 	snap.deleting = true
 	m.mu.Unlock()
-	if err := m.removeSnapshot(id); err != nil {
+	if err := m.removeSnapshot(snap); err != nil {
 		return err
 	}
 	m.mu.Lock()
