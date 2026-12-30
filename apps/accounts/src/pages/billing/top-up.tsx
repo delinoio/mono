@@ -11,7 +11,7 @@ import {
   TopUpReplayRejectionSchema,
 } from "@delino/accounts-protos/v1/credit_pb";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { Button, ButtonVariant } from "delino-ui/button";
 import {
   Dialog,
   DialogActions,
@@ -40,7 +40,6 @@ import {
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import {
   formatCredits,
-  formatUsd,
   paymentHint,
   toAmountInput,
   withAmountInputGuidance,
@@ -72,11 +71,6 @@ interface TopUpAttempt {
   /** `performance.now()` at the first submission. Immune to wall-clock changes. */
   monotonicStart: number;
   status: AttemptStatus;
-  /**
-   * Confirmation link from an older API. Keep it in memory only until retry.
-   * Paddle charges the subscription directly and leaves this field empty.
-   */
-  paymentUrl?: string;
   /** The service has no top-up to replay, so this attempt cannot be retried. */
   replayUnavailable?: boolean;
 }
@@ -199,40 +193,29 @@ export function TopUpActions({
               ? {
                   ...item,
                   status: AttemptStatus.Pending,
-                  paymentUrl: undefined,
                 }
               : item,
           )
         : [...current, attempt],
     );
-    const finish = (
-      status: AttemptStatus,
-      paymentUrl?: string,
-      replayUnavailable?: boolean,
-    ) =>
+    const finish = (status: AttemptStatus, replayUnavailable?: boolean) =>
       setAttempts((current) =>
         current.map((item) =>
           item.request.idempotencyKey === key
-            ? { ...item, status, paymentUrl, replayUnavailable }
+            ? { ...item, status, replayUnavailable }
             : item,
         ),
       );
-    let paymentUrl: string;
     try {
-      ({ paymentUrl } = await topUp.mutateAsync({ attempt, replay }));
+      await topUp.mutateAsync({ attempt, replay });
     } catch (error) {
       finish(
         isDefinitiveFailure(error, replay)
           ? AttemptStatus.Rejected
           : AttemptStatus.Unresolved,
-        undefined,
         replayNotAvailable(error),
       );
       throw error;
-    }
-    if (paymentUrl !== "") {
-      finish(AttemptStatus.Unresolved, paymentUrl);
-      return false;
     }
     finish(AttemptStatus.Accepted);
     onAccepted?.(attempt.request.billingAccountId);
@@ -251,7 +234,6 @@ export function TopUpActions({
     void (cancellation
       ? cancellation.then(() => invalidateServices(queryClient, CreditService))
       : invalidateServices(queryClient, CreditService));
-    return true;
   };
 
   if (!canPay) return null;
@@ -283,7 +265,6 @@ export function TopUpActions({
               onShow={show}
               onClose={close}
               onSend={send}
-              onConfirming={onAccepted}
             />
           ) : null}
         </DialogContent>
@@ -299,17 +280,13 @@ function TopUpForm({
   onShow,
   onClose,
   onSend,
-  onConfirming,
 }: {
   initialAttemptKey?: string;
   attempts: TopUpAttempt[];
   active: boolean;
   onShow: (attemptKey?: string) => void;
   onClose: () => void;
-  /** Resolves to false when the customer must confirm the payment first. */
-  onSend: (attempt: TopUpAttempt, replay: boolean) => Promise<boolean>;
-  /** The customer opened the page that confirms the payment. */
-  onConfirming?: (billingAccountId: string) => void;
+  onSend: (attempt: TopUpAttempt, replay: boolean) => Promise<void>;
 }) {
   const i18n = useI18n();
   const { lang, t } = i18n;
@@ -375,8 +352,7 @@ function TopUpForm({
           throw error;
         }
       },
-      (accepted) => {
-        if (!accepted) return;
+      () => {
         onClose();
         const { t } = currentI18n.current;
         toast.success(
@@ -496,28 +472,10 @@ function TopUpForm({
               {t("topUp.additional")}
             </Button>
           ) : null}
-          {attempt?.paymentUrl !== undefined && !expired ? (
-            // Keep the attempt open while the customer confirms in another tab.
-            <a
-              className="dui-button"
-              data-variant={ButtonVariant.Primary}
-              data-size={ButtonSize.Medium}
-              href={attempt.paymentUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => onConfirming?.(attempt.request.billingAccountId)}
-            >
-              {t("topUp.confirmPayment")}
-            </a>
-          ) : null}
           {showSubmit ? (
             <Button
               type="submit"
-              variant={
-                attempt?.paymentUrl === undefined
-                  ? ButtonVariant.Primary
-                  : ButtonVariant.Secondary
-              }
+              variant={ButtonVariant.Primary}
               disabled={pending || !canSubmit}
             >
               {t(replay ? "topUp.retry" : "topUp.submit")}
@@ -534,17 +492,14 @@ function topUpStatus(
   expired: boolean,
   i18n: ReturnType<typeof useI18n>,
 ): string {
-  const { lang, t } = i18n;
+  const { t } = i18n;
   switch (attempt.status) {
     case AttemptStatus.Pending:
       return t("topUp.pending");
     case AttemptStatus.Unresolved:
       if (attempt.replayUnavailable) return t("topUp.replayUnavailable");
       if (expired) return t("topUp.expired");
-      if (attempt.paymentUrl === undefined) return t("topUp.unresolved");
-      return t("topUp.confirmationNeeded", {
-        amount: formatUsd(attempt.request.amountUsdMicros, lang),
-      });
+      return t("topUp.unresolved");
     case AttemptStatus.Accepted:
       return t("topUp.accepted", {
         amount: formatCredits(attempt.request.amountUsdMicros, i18n),

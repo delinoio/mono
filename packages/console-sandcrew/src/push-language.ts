@@ -55,9 +55,16 @@ function accessLanguage(
           );
           const store = transaction.objectStore(storeName);
           const generation = store.get(generationKey);
-          const language =
-            select === undefined ? store.get(languageKey) : undefined;
-          if (select !== undefined) {
+          if (select === undefined) {
+            const language = store.get(languageKey);
+            transaction.oncomplete = () =>
+              finish(
+                isGeneration(generation.result) &&
+                  typeof language.result === "string"
+                  ? language.result
+                  : undefined,
+              );
+          } else {
             // Tabs open the database and finish their writes in any order.
             // The browser serializes this transaction against every other
             // writer. The language is selected inside it, so the last write
@@ -72,16 +79,9 @@ function accessLanguage(
               store.put(selection.lang, languageKey);
               store.put(selection.generation, generationKey);
             };
+            transaction.oncomplete = () => finish();
           }
           transaction.onabort = () => finish();
-          transaction.oncomplete = () =>
-            finish(
-              language &&
-                isGeneration(generation.result) &&
-                typeof language.result === "string"
-                ? language.result
-                : undefined,
-            );
         } catch {
           finish();
         }

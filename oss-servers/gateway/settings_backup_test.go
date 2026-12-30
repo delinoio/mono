@@ -94,6 +94,30 @@ func TestBackupCreateRequiresViewAndManageKeys(t *testing.T) {
 	}
 }
 
+func TestRestoreRequiresLedger(t *testing.T) {
+	t.Parallel()
+	var s state
+	snapshot, err := snapshotSettings(&s, "src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot.Grants = json.RawMessage(`{"Workspace":{"ID":"src"}}`)
+	key := &archiveKey{key: make([]byte, 32)}
+	payload, err := config.Backup(key.key, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ws := range []string{"src", "dst"} {
+		in, err := json.Marshal(backupInput{Password: "example-password", SourceWorkspace: "src", Archive: append(make([]byte, saltSize), payload...)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := restoreSettings(&s, "actor", ws, "backup.restore", in, key, time.Now()); !errors.Is(err, config.ErrBackup) {
+			t.Fatal("accepted missing ledger", ws, err)
+		}
+	}
+}
+
 func TestPortableBalances(t *testing.T) {
 	t.Parallel()
 	var s state

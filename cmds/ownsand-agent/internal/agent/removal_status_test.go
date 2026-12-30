@@ -79,7 +79,7 @@ func TestRemovalRenewsStatusWhileConfirmationRetries(t *testing.T) {
 			})
 			a.statusInterval = 20 * time.Millisecond
 			h := startAgent(t, cp, st, id, a)
-			h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+			h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 			h.requestDeviceRemoval(name == "authenticate-notice")
 
 			// The wipe has finished when the clean-up is recorded; wait for the

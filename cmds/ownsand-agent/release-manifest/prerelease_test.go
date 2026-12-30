@@ -15,11 +15,11 @@ import (
 func TestMalformedPreReleaseVersionsAreRefused(t *testing.T) {
 	sha := strings.Repeat("a", 64)
 	for _, v := range []string{"1.2.3-rc.", "1.2.3-.rc", "1.2.3-rc.01", "1.2.3-rc_1"} {
-		revoked := `{"schema":1,"releases":[],"revoked_versions":["` + v + `"]}`
+		revoked := `{"schema":1,"sequence":1,"releases":[],"revoked_versions":["` + v + `"]}`
 		if _, err := decodeManifest([]byte(revoked)); err == nil {
 			t.Errorf("decodeManifest accepted revoked version %q", v)
 		}
-		listed := `{"schema":1,"releases":[{"version":"` + v + `","default":true,"artifacts":[{"platform":"linux-amd64","url":"https://example.test/a","sha256":"` + sha + `"}]}],"revoked_versions":[]}`
+		listed := `{"schema":1,"sequence":1,"releases":[{"version":"` + v + `","default":true,"artifacts":[{"platform":"linux-amd64","url":"https://example.test/a","sha256":"` + sha + `"}]}],"revoked_versions":[]}`
 		if _, err := decodeManifest([]byte(listed)); err == nil {
 			t.Errorf("decodeManifest accepted release version %q", v)
 		}

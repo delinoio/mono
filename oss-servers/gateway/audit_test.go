@@ -87,7 +87,7 @@ func TestSweepBoundsEarlierAuditEntries(t *testing.T) {
 	s := &state{Refusals: map[string]map[string]refusalCount{
 		"login": {"authentication_required": {ID: "old", At: now.Add(-2 * time.Hour), Count: 4}},
 	}}
-	// An earlier version recorded no mark for a refused call.
+	// The limit for anonymous calls does not depend on the refusal flag.
 	for _, id := range []string{"1", "2", "3", "4"} {
 		s.Audit = append(s.Audit,
 			audit{At: now, ID: "anonymous-" + id, Outcome: "authentication_required"},

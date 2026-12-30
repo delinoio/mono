@@ -23,8 +23,7 @@ type providerInfo struct {
 
 type keyInfo struct {
 	credentialInfo
-	Quota         routing.Quota
-	CooldownUntil *time.Time
+	Quota routing.Quota
 	// Block explains an active cooldown. It is null when the credential is
 	// available.
 	Block *routing.Block
@@ -38,7 +37,7 @@ type keyInfo struct {
 // quota is unknown even if the retention sweep has not run yet.
 func (s *state) keyInfo(ws string, c credential, now time.Time) keyInfo {
 	candidate := c.candidate(ws)
-	info := keyInfo{credentialInfo: masked(c), Quota: s.Routing.Quota(candidate, now), CooldownUntil: s.Routing.Cooldown(candidate, now), Block: s.Routing.Block(candidate, now)}
+	info := keyInfo{credentialInfo: masked(c), Quota: s.Routing.Quota(candidate, now), Block: s.Routing.Block(candidate, now)}
 	if c.Owner != "" {
 		info.AccountStatus, _ = s.accountStatus(ws, c, now)
 	}

@@ -134,8 +134,6 @@
   "topUp.submittedAmount": "Recharge envoyée : {amount}.",
   "topUp.pending": "En attente de la réponse à la demande de recharge.",
   "topUp.unresolved": "Le résultat du paiement est inconnu. Réessayez cette recharge pour vérifier son résultat.",
-  "topUp.confirmationNeeded": "Votre banque vous demande de confirmer le paiement de {amount}. Rien n’est débité tant que vous ne l’avez pas confirmé sur la page de paiement. Le crédit s’affiche ensuite ici.",
-  "topUp.confirmPayment": "Confirmer le paiement",
   "topUp.expired": "Le délai pour réessayer en toute sécurité est écoulé. Vérifiez vos factures avant de faire une autre recharge.",
   "topUp.replayUnavailable": "Cette recharge ne peut plus être réessayée et la nouvelle tentative n’a lancé aucun paiement. Vérifiez vos factures avant de faire une autre recharge.",
   "topUp.rejected": "La recharge a été refusée.",

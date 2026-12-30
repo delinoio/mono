@@ -238,16 +238,15 @@ func (f *fixture) remaining(grantID string) int64 {
 	return r
 }
 
-// ledger returns the entries oldest first.
+// ledger checks running balances in write order. A later write can have
+// an earlier business timestamp, so the fixture orders entries by UUID.
 func (f *fixture) ledger(accountID string) []LedgerEntry {
 	f.t.Helper()
-	entries, err := ListLedger(ctx(), f.db.Pool, accountID, "", 1000)
+	entries, err := ListLedgerByTime(ctx(), f.db.Pool, accountID, time.Time{}, "", 1000)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	for i, j := 0, len(entries)-1; i < j; i, j = i+1, j-1 {
-		entries[i], entries[j] = entries[j], entries[i]
-	}
+	slices.SortFunc(entries, func(a, b LedgerEntry) int { return strings.Compare(a.ID, b.ID) })
 	return entries
 }
 

@@ -50,7 +50,7 @@ import { type MessageKey, useI18n } from "../i18n.ts";
 import { Failure } from "../ui/failure.tsx";
 import { LoadingList, SectionCard } from "../ui/screen.tsx";
 
-enum EnvTab {
+export enum EnvTab {
   Sandboxes = "sandboxes",
   Devices = "devices",
   Snapshots = "snapshots",

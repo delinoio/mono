@@ -12,11 +12,11 @@ import {
   useHash,
   useScreenFocus,
 } from "./router.tsx";
-import { AdminWorkspace } from "./screens/admin.tsx";
+import { AdminTab, AdminWorkspace } from "./screens/admin.tsx";
 import { BillingWorkspace } from "./screens/billing.tsx";
-import { ComputeWorkspace } from "./screens/compute.tsx";
+import { ComputeTab, ComputeWorkspace } from "./screens/compute.tsx";
 import { ConsentScreen } from "./screens/consent.tsx";
-import { EnvironmentsWorkspace } from "./screens/environments.tsx";
+import { EnvTab, EnvironmentsWorkspace } from "./screens/environments.tsx";
 import { Inbox } from "./screens/inbox.tsx";
 import { LocalAgentsWorkspace } from "./screens/local-agents.tsx";
 import { NewSession, Sessions } from "./screens/sessions.tsx";
@@ -53,23 +53,10 @@ export function App() {
     );
   }
 
-  // Extract optional org ID from legacy routes like #/sessions/{orgId}/...
-  const [section = NavSection.Sessions, first] = route;
-  const urlOrgId =
-    first &&
-    first !== "local" &&
-    first !== "new" &&
-    (section === "sessions" ||
-      section === "inbox" ||
-      section === "runs" ||
-      section === "environments")
-      ? first
-      : undefined;
-
   return (
     <>
       <FirstStart>
-        <WorkspaceProvider urlOrgId={urlOrgId}>
+        <WorkspaceProvider>
           <Shell route={route} />
         </WorkspaceProvider>
       </FirstStart>
@@ -101,16 +88,31 @@ function FirstStart({ children }: { children: ReactNode }) {
   return children;
 }
 
+function validDetail(section: NavSection, detail: string | undefined) {
+  if (detail === undefined) return true;
+  switch (section) {
+    case NavSection.Sessions:
+    case NavSection.Workflows:
+      return true;
+    case NavSection.Compute:
+      return Object.values(ComputeTab).some((tab) => tab === detail);
+    case NavSection.Environments:
+      return Object.values(EnvTab).some((tab) => tab === detail);
+    case NavSection.Admin:
+      return detail === AdminTab.Credentials;
+    default:
+      return false;
+  }
+}
+
 function Shell({ route }: { route: string[] }) {
   const { t } = useI18n();
   const workspace = useWorkspace();
-  const [rawSection = NavSection.Sessions, ...parts] = route;
-  // Preserve legacy #/runs route as an alias of #/compute.
-  const section = rawSection === "runs" ? NavSection.Compute : rawSection;
+  const [section = NavSection.Sessions, detail] = route;
   const routeKey = route.join("/");
 
   // Settings works offline and signed out.
-  if (section === NavSection.Settings && parts.length === 0) {
+  if (section === NavSection.Settings && route.length === 1) {
     return (
       <ShellFrame active={NavSection.Settings} narrow>
         <ErrorBoundary route={routeKey}>
@@ -121,7 +123,11 @@ function Shell({ route }: { route: string[] }) {
   }
 
   // Desktop local BYOA agents work without signing in to Delino Cloud.
-  if (section === NavSection.Sessions && parts[0] === "local") {
+  if (
+    section === NavSection.Sessions &&
+    detail === "local" &&
+    route.length === 2
+  ) {
     return (
       <ShellFrame active={NavSection.Sessions}>
         <ErrorBoundary route={routeKey}>
@@ -184,8 +190,10 @@ function Shell({ route }: { route: string[] }) {
     },
   };
 
-  const meta = sectionMeta[section];
-  if (!meta) {
+  const meta = Object.hasOwn(sectionMeta, section)
+    ? sectionMeta[section]
+    : undefined;
+  if (!meta || route.length > 2 || !validDetail(meta.nav, detail)) {
     return (
       <ShellFrame narrow>
         <ErrorBoundary route={routeKey}>
@@ -263,18 +271,8 @@ function Shell({ route }: { route: string[] }) {
   const orgId = activeOrg.organizationId;
   const orgName = activeOrg.name;
 
-  // Sessions routes: #/sessions, #/sessions/new, #/sessions/{orgId},
-  // #/sessions/{orgId}/new, #/sessions/{orgId}/{sessionId}.
   if (section === NavSection.Sessions) {
-    const isNew = parts[0] === "new" || parts[1] === "new";
-    const sessionId =
-      parts.length === 2 && parts[1] !== "new"
-        ? parts[1]
-        : parts.length === 1 && parts[0] !== orgId && parts[0] !== "new"
-          ? parts[0]
-          : undefined;
-
-    if (isNew) {
+    if (detail === "new") {
       return (
         <ShellFrame active={NavSection.Sessions}>
           <ErrorBoundary route={routeKey}>
@@ -290,12 +288,12 @@ function Shell({ route }: { route: string[] }) {
     }
 
     return (
-      <ShellFrame active={NavSection.Sessions} fullBleed={Boolean(sessionId)}>
+      <ShellFrame active={NavSection.Sessions} fullBleed={Boolean(detail)}>
         <ErrorBoundary route={routeKey}>
           <Sessions
             organizationId={orgId}
             organizationName={orgName}
-            selectedSessionId={sessionId}
+            selectedSessionId={detail}
           />
         </ErrorBoundary>
       </ShellFrame>
@@ -319,7 +317,8 @@ function Shell({ route }: { route: string[] }) {
           <WorkflowsWorkspace
             organizationId={orgId}
             organizationName={orgName}
-            initialWorkflowId={parts[0]}
+            key={routeKey}
+            initialWorkflowId={detail}
           />
         </ErrorBoundary>
       </ShellFrame>
@@ -333,7 +332,8 @@ function Shell({ route }: { route: string[] }) {
           <ComputeWorkspace
             organizationId={orgId}
             organizationName={orgName}
-            initialTab={parts[0] === orgId ? parts[1] : parts[0]}
+            key={routeKey}
+            initialTab={detail}
           />
         </ErrorBoundary>
       </ShellFrame>
@@ -347,7 +347,8 @@ function Shell({ route }: { route: string[] }) {
           <EnvironmentsWorkspace
             organizationId={orgId}
             organizationName={orgName}
-            initialTab={parts[0] === orgId ? parts[1] : parts[0]}
+            key={routeKey}
+            initialTab={detail}
           />
         </ErrorBoundary>
       </ShellFrame>
@@ -358,7 +359,14 @@ function Shell({ route }: { route: string[] }) {
     return (
       <ShellFrame active={NavSection.Admin}>
         <ErrorBoundary route={routeKey}>
-          <AdminWorkspace organizationId={orgId} organizationName={orgName} />
+          <AdminWorkspace
+            key={routeKey}
+            organizationId={orgId}
+            organizationName={orgName}
+            initialTab={
+              detail === AdminTab.Credentials ? AdminTab.Credentials : undefined
+            }
+          />
         </ErrorBoundary>
       </ShellFrame>
     );

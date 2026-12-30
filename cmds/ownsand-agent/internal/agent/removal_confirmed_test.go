@@ -41,7 +41,7 @@ func TestConfirmedRemovalRetriesFinalCleanupWithoutControlPlane(t *testing.T) {
 	st, id := enrollDevice(t, cp)
 	restore := failIdentityDeletion(t, st)
 	h := start(t, cp, st, id)
-	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 	h.requestDeviceRemoval(false)
 	select {
 	case err := <-h.errc:

@@ -1261,16 +1261,19 @@ function fakePsReportingLiveMember(t, { liveListings }) {
 // A fake `go` whose build succeeds, writes a server that records that it ran
 // and publishes the process group of the build.
 function fakeGoPublishingGroup(t) {
-  return fakeGo(
+  const dir = fakeGo(
     t,
     [
       'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
-      `cat > "$out" <<'SERVER'\n#!/bin/sh\n: > "$SERVER_MARKER"\nSERVER`,
-      'chmod 755 "$out"',
+      'mv "${0%/*}/server" "$out" || exit 1',
       '"$REAL_PS" -o pgid= -p $$ | tr -d " " > "$GROUP_FILE"',
       "exit 0",
     ].join("\n"),
   );
+  // Until macOS no longer checks new executables on first launch, prepare
+  // the server with the other stubs before timing process group cleanup.
+  writeStub(join(dir, "server"), ': > "$SERVER_MARKER"');
+  return dir;
 }
 
 const liveGroupRecords = (output) =>

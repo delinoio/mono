@@ -83,6 +83,7 @@ export function Chat({
   const [saved, setSaved] = useState<string[]>([]);
   const [drag, setDrag] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
+  const composing = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const bottom = useRef(true);
@@ -418,11 +419,22 @@ export function Chat({
             setTitle("");
             setSaved([]);
           }}
+          onCompositionStart={() => {
+            composing.current = true;
+          }}
+          onCompositionEnd={() => {
+            composing.current = false;
+          }}
           onKeyDown={(e) => {
+            // WebKit can dispatch compositionend before the confirming Enter
+            // keydown, leaving isComposing false. Keep keyCode 229 in this
+            // shortcut until supported WebKit delivers keydown first.
             if (
               e.key === "Enter" &&
               !e.shiftKey &&
-              !e.nativeEvent.isComposing
+              !e.nativeEvent.isComposing &&
+              !composing.current &&
+              e.nativeEvent.keyCode !== 229
             ) {
               e.preventDefault();
               submit(saveOnly);

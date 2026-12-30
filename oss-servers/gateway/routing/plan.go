@@ -233,7 +233,7 @@ type preference struct {
 	At    time.Time
 	// Account and Model keep the session on its account when the exact route
 	// cannot serve a request. Requested is the name of the model in the route to a
-	// pool. Older entries do not have them.
+	// pool.
 	Account, Model, Requested string `json:",omitempty"`
 }
 

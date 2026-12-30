@@ -14,7 +14,7 @@ import (
 // Snapshot deliberately has no authentication/session or virtual key store.
 // Grants refer to identities, not authentication material. ProviderKeys maps
 // immutable credential version IDs to locally sealed ciphertext only.
-// Usage should be an object of immutable records keyed by request ID.
+// Usage must be an object of immutable records keyed by request ID.
 type Snapshot struct {
 	Workspace             string
 	Config, Grants, Usage json.RawMessage
@@ -52,7 +52,7 @@ func validSnapshot(s Snapshot) bool {
 	// are caller labels that inference accepts as sent, such as a page URL with
 	// a query or a tag named "token". The inline secret detector would make the
 	// whole workspace impossible to archive for them.
-	if len(s.Usage) > 0 && !json.Valid(s.Usage) {
+	if _, err := object(s.Usage); err != nil {
 		return false
 	}
 	for id, sealed := range s.ProviderKeys {
@@ -172,16 +172,15 @@ func Restore(key, archive []byte, workspace string, current Snapshot, confirmati
 	return preview, &next, nil
 }
 
-// Only merge immutable, uniquely identified usage records. For aggregate
-// counters and legacy arrays the running installation stays authoritative.
+// Merge usage by record ID. Live records take precedence.
 func mergeUsage(old, live json.RawMessage) (json.RawMessage, error) {
 	backup, err := object(old)
 	if err != nil {
-		return bytes.Clone(live), nil
+		return nil, ErrBackup
 	}
 	existing, err := object(live)
 	if err != nil {
-		return bytes.Clone(live), nil
+		return nil, ErrBackup
 	}
 	for k, v := range existing {
 		backup[k] = v

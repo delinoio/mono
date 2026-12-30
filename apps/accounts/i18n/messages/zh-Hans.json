@@ -134,8 +134,6 @@
   "topUp.submittedAmount": "已提交的充值金额：{amount}。",
   "topUp.pending": "正在等待充值响应。",
   "topUp.unresolved": "付款结果未知。请重试此笔充值以查看结果。",
-  "topUp.confirmationNeeded": "银行要求您确认 {amount} 的付款。在付款页面确认之前，不会扣款。确认后，额度将显示在此处。",
-  "topUp.confirmPayment": "确认付款",
   "topUp.expired": "安全重试期限已过。请先查看发票，再进行新的充值。",
   "topUp.replayUnavailable": "此笔充值已无法重试，本次重试未发起任何扣款。请先查看发票，再进行新的充值。",
   "topUp.rejected": "充值请求已被拒绝。",

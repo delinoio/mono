@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { appId, consoles, startIssuer, type ConsoleName } from "./issuer.ts";
 import { enroll, stunAddress } from "./ownsand.ts";
-import { Processes, reservePort, waitUntil } from "./process.ts";
+import {
+  listenForShutdown,
+  Processes,
+  reservePort,
+  waitUntil,
+} from "./process.ts";
 import { runSuites } from "./suites.ts";
 
 const root = resolve(import.meta.dirname, "../../..");
@@ -219,23 +224,20 @@ async function run(processes: Processes, app: ConsoleName, args: string[]) {
 }
 
 async function suite(app: ConsoleName, args: string[]) {
-  console.log(`Running ${app} against its real API`);
   const processes = new Processes();
-  const stop = () => processes.controller.abort(new Error("Interrupted"));
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  const unlisten = listenForShutdown(processes.controller);
   try {
-    await run(processes, app, args);
-    processes.signal.throwIfAborted();
-  } catch (error) {
-    throw processes.signal.reason ?? error;
-  } finally {
     try {
-      await processes.resources.disposeAsync();
+      console.log(`Running ${app} against its real API`);
+      await run(processes, app, args);
+    } catch (error) {
+      throw processes.signal.reason ?? error;
     } finally {
-      process.off("SIGINT", stop);
-      process.off("SIGTERM", stop);
+      await processes.resources.disposeAsync();
     }
+    processes.signal.throwIfAborted();
+  } finally {
+    unlisten();
   }
 }
 

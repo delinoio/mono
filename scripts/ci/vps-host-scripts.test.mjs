@@ -572,9 +572,7 @@ case "$1" in
   image)
     case "$2" in
       inspect)
-        if [[ "$4" == '{{json .Config.Env}}' ]]; then
-          echo '["PATH=/usr/bin"]'
-        elif [[ "$4" == '{{.Id}}' ]]; then
+        if [[ "$4" == '{{.Id}}' ]]; then
           echo "\${STUB_IMAGE_ID:-\${5##*@}}"
         elif [[ " \${STUB_UNLABELLED_IMAGES:-} " != *" $5 "* ]]; then
           case "$4" in
@@ -4901,28 +4899,36 @@ test(
 );
 
 test(
-  "vps deploy verifies the outgoing legacy env before loading a route",
+  "vps deploy requires a verified env label before loading a route",
   { skip: skipVps },
   (t) => {
     for (const scenario of [
       "verified",
-      "ambiguous env",
+      "manual",
+      "missing label",
+      "missing label with manual env",
+      "invalid label",
+      "missing snapshot",
+      "hash mismatch",
+      "reserved key",
+      "malformed snapshot",
+      "unreadable snapshot",
+      "unrelated damaged snapshot",
       "unreadable",
       "ambiguous alias",
       "stale ETag",
-      "unrelated damaged snapshots",
-      "ambiguous env with damaged snapshot",
-      "damaged snapshots only",
-      "damaged snapshots with manual env",
     ]) {
-      const damagedSecret = "DAMAGED_SECRET=hunter2";
-      const damaged = scenario.includes("damaged");
       const current = `${vpsImage}\n`;
       const previous = `${oldestImage}\n`;
       const oldEnv = "LOG_LEVEL=warn\n";
-      const hash = (content) =>
-        createHash("sha256").update(content).digest("hex");
-      const digest = hash(oldEnv);
+      const damagedSecret = "DAMAGED_SECRET=hunter2";
+      const contents =
+        scenario === "reserved key"
+          ? `${damagedSecret}\nADDR=:1\n`
+          : scenario === "malformed snapshot"
+            ? `${damagedSecret}\r\n`
+            : oldEnv;
+      const digest = createHash("sha256").update(contents).digest("hex");
       const setup = setupVps(t, udpArgs, {
         old: ["old1"],
         route: oldApiRoute,
@@ -4931,48 +4937,43 @@ test(
         prepare(root) {
           const snapshots = join(root, "env/api");
           mkdirSync(snapshots);
-          if (
-            scenario !== "damaged snapshots only" &&
-            scenario !== "damaged snapshots with manual env"
+          const path = join(snapshots, `${digest}.env`);
+          if (scenario === "unreadable snapshot") mkdirSync(path);
+          else if (
+            scenario === "manual" ||
+            scenario === "missing label with manual env"
           ) {
-            writeFileSync(join(snapshots, `${digest}.env`), oldEnv);
-          }
-          if (
-            scenario === "ambiguous env" ||
-            scenario === "ambiguous env with damaged snapshot"
-          ) {
-            const duplicate = oldEnv.trimEnd();
-            writeFileSync(join(snapshots, `${hash(duplicate)}.env`), duplicate);
-          }
-          if (scenario === "damaged snapshots with manual env") {
+            writeFileSync(join(root, "env/api.env"), oldEnv);
+          } else if (scenario !== "missing snapshot") {
             writeFileSync(
-              join(root, "env/api.env"),
-              "# manual\n LOG_LEVEL=warn\n",
+              path,
+              scenario === "hash mismatch" ? damagedSecret : contents,
             );
           }
-          if (damaged) {
-            // Hash mismatch, malformed content with a matching hash (CRLF and
-            // the reserved ADDR key) and an unreadable entry. None of them may
-            // establish an identity or hide an intact snapshot.
+          if (scenario === "unrelated damaged snapshot") {
             writeFileSync(
-              join(snapshots, `${hash("other")}.env`),
+              join(snapshots, `${"0".repeat(64)}.env`),
               damagedSecret,
             );
-            const crlf = `${damagedSecret}\r\n`;
-            writeFileSync(join(snapshots, `${hash(crlf)}.env`), crlf);
-            const addr = `${damagedSecret}\nADDR=:1\n`;
-            writeFileSync(join(snapshots, `${hash(addr)}.env`), addr);
-            mkdirSync(join(snapshots, `${hash("directory")}.env`));
           }
         },
       });
+      const labels = { "io.delino.service": "api" };
+      if (!scenario.startsWith("missing label")) {
+        labels["io.delino.env-snapshot"] =
+          scenario === "manual"
+            ? "none"
+            : scenario === "invalid label"
+              ? "invalid"
+              : `sha256:${digest}`;
+      }
       const old = {
         Id: "old1",
         Name: "/old1",
         Image: olderImage.split("@")[1],
         Config: {
           Image: olderImage,
-          Labels: { "io.delino.service": "api" },
+          Labels: labels,
           Env: ["PATH=/usr/bin", "ADDR=:8080", "LOG_LEVEL=warn"],
         },
         NetworkSettings: { Networks: { delino: { Aliases: ["api-old"] } } },
@@ -4994,33 +4995,26 @@ test(
         STUB_ATTACHED_IDS: scenario === "ambiguous alias" ? "external" : "",
         STUB_CADDY_STALE: scenario === "stale ETag" ? "1" : "",
       });
-      if (damaged) {
-        // The report names the damaged files, never their content.
-        assert.match(
-          result.stderr,
-          /::warning::ignored 4 damaged env snapshot/,
-        );
-        assert.ok(!result.stderr.includes(damagedSecret), scenario);
-        assert.ok(!result.stderr.includes("hunter2"), scenario);
-      } else {
-        assert.ok(!result.stderr.includes("damaged env snapshot"), scenario);
-      }
+      assert.ok(!result.stderr.includes("hunter2"), scenario);
+      assert.ok(
+        !result.calls.some((call) =>
+          call.includes("image inspect --format {{json .Config.Env}}"),
+        ),
+        scenario,
+      );
       if (
         scenario === "verified" ||
-        scenario === "unrelated damaged snapshots"
+        scenario === "unrelated damaged snapshot" ||
+        scenario === "manual"
       ) {
         assert.equal(result.status, 0, `${scenario}: ${result.stderr}`);
         assert.equal(
           result.read("state/api.previous"),
-          `${olderImage}\nsha256:${digest}\n`,
+          scenario === "manual"
+            ? `${olderImage}\n`
+            : `${olderImage}\nsha256:${digest}\n`,
           scenario,
         );
-        continue;
-      }
-      if (scenario === "damaged snapshots with manual env") {
-        // No intact snapshot matches, so the manual env file decides.
-        assert.equal(result.status, 0, `${scenario}: ${result.stderr}`);
-        assert.equal(result.read("state/api.previous"), `${olderImage}\n`);
         continue;
       }
       assert.equal(result.status, 1, scenario);

@@ -160,7 +160,7 @@ func TestInitialReportsWaitForAuthoritativeWindowsResult(t *testing.T) {
 	})
 
 	capability, i := h.wait(0, "capability report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetCapabilityReport() != nil })
-	state, _ := h.wait(i+1, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
+	state, _ := h.wait(i+1, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 	if n := probes.Load(); n < 3 {
 		t.Errorf("probed %d times, want at least two deferred probes and one result", n)
 	}
@@ -168,7 +168,7 @@ func TestInitialReportsWaitForAuthoritativeWindowsResult(t *testing.T) {
 	if got := capability.GetCapabilityReport().GetCapabilities().GetBuiltBaseImages(); !slices.Equal(got, want) {
 		t.Errorf("initial capability report images = %v, want %v", got, want)
 	}
-	if got := state.GetStateReport().GetBuiltBaseImages(); !slices.Equal(got, want) {
+	if got := state.GetStateReportPage().GetReport().GetBuiltBaseImages(); !slices.Equal(got, want) {
 		t.Errorf("initial state report images = %v, want the same %v", got, want)
 	}
 	if n := cp.Channels(); n != 1 {

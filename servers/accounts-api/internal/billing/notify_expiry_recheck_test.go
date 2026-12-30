@@ -402,3 +402,23 @@ func TestCreditExpiryNoticeDeliveredToSomeRecipientsIsNotResumed(t *testing.T) {
 		t.Fatalf("state %+v, %d sends; want an abandoned notice and no email", st, len(f.expiryEmails()))
 	}
 }
+
+func TestCreditExpiryResumeSetsBothScheduleColumns(t *testing.T) {
+	t.Parallel()
+	f, acct, grant, id, _ := abandonedExpiryNotice(t, 10*usd)
+	if _, err := f.db.Pool.Exec(ctx(), `UPDATE billing_notifications
+		SET next_attempt_time = $2, expiry_next_attempt_time = NULL WHERE notification_id = $1`, id, f.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(time.Hour)
+	f.restoreGrantCredit(acct, grant, 4*usd)
+	var due bool
+	if err := f.db.Pool.QueryRow(ctx(), `SELECT next_attempt_time = 'infinity'
+		AND expiry_next_attempt_time = $2 AND abandon_time IS NULL
+		FROM billing_notifications WHERE notification_id = $1`, id, f.clock.Now()).Scan(&due); err != nil {
+		t.Fatal(err)
+	}
+	if !due || f.balance(acct) != 4*usd {
+		t.Fatalf("resumed schedule due = %v, balance = %d", due, f.balance(acct))
+	}
+}

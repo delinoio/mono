@@ -81,7 +81,9 @@ function openRetirements(overrides: Values = {}) {
             models instanceof Error
               ? models
               : models.map((ID) => ({
-                  Model: { Provider: "alpha", ID, RetiresAt: inDays(6) },
+                  Provider: "alpha",
+                  ID,
+                  RetiresAt: inDays(6),
                 })),
           ),
         releaseRows,
@@ -313,9 +315,7 @@ test("a past retirement is neither counted nor listed", async () => {
   ];
   const requests = openRetirements({ "model.list": models });
   // `model.retirements` returns past retirements of the window too.
-  await (
-    await request(requests, 0)
-  ).releaseRows(models.slice(0, 2).map((Model) => ({ Model })));
+  await (await request(requests, 0)).releaseRows(models.slice(0, 2));
 
   await expect.poll(() => row("soon-model")).toBeTruthy();
   expect(row("past-model")).toBeNull();
@@ -433,7 +433,7 @@ test("the first retirement reload after a provider disappears is unfiltered", as
   const refreshed = await request(requests, 2);
   expect(refreshed.input).toEqual({ Days: 30 });
   expect(scope("alpha")).toBeNull();
-  await refreshed.releaseRows(models.map((Model) => ({ Model })));
+  await refreshed.releaseRows(models);
   await alpha.release(["alpha-model"]);
   expect(screen.getByText("beta / beta-model")).toBeTruthy();
   expect(screen.getByText("gamma / gamma-model")).toBeTruthy();

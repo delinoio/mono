@@ -45,10 +45,11 @@ type device struct {
 
 // Channel is one open agent channel on the fake.
 type Channel struct {
-	DeviceID string
-	out      chan *ownsandv1.AgentEnvelope
-	done     chan struct{}
-	once     sync.Once
+	initialReport *ownsandv1.StateReport // Only the receive loop accesses this field.
+	DeviceID      string
+	out           chan *ownsandv1.AgentEnvelope
+	done          chan struct{}
+	once          sync.Once
 }
 
 // Close ends the channel from the control plane side.
@@ -484,6 +485,9 @@ func (s *Server) Channel(ctx context.Context, stream *connect.BidiStream[ownsand
 	if s.channel != nil {
 		s.channel.Close()
 	}
+	ch.out <- &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{
+		StateReportPaging: &ownsandv1.StateReportPaging{MaxPageBytes: 2 << 20, MaxPages: 16, MaxSnapshots: 200_000},
+	}}}
 	s.channel = ch
 	s.channels++
 	s.mu.Unlock()
@@ -562,10 +566,13 @@ func (s *Server) record(ch *Channel, env *ownsandv1.AgentEnvelope) {
 		if ackHB {
 			s.sendOn(ch, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_HeartbeatAck{HeartbeatAck: &ownsandv1.HeartbeatAck{Sequence: m.Heartbeat.GetSequence()}}})
 		}
-	case *ownsandv1.AgentEnvelope_StateReport:
-		if ackState {
-			ack := &ownsandv1.StateReportAck{ReportSequence: m.StateReport.GetReportSequence()}
-			for _, e := range m.StateReport.GetSandboxes() {
+	case *ownsandv1.AgentEnvelope_StateReportPage:
+		if m.StateReportPage.GetPageIndex() == 0 {
+			ch.initialReport = m.StateReportPage.GetReport()
+		}
+		if ackState && m.StateReportPage.GetFinalPage() {
+			ack := &ownsandv1.StateReportAck{ReportSequence: ch.initialReport.GetReportSequence()}
+			for _, e := range ch.initialReport.GetSandboxes() {
 				ack.Sandboxes = append(ack.Sandboxes, &ownsandv1.SandboxUpdateAck{SandboxId: e.GetSandboxId(), Revision: e.GetRevision()})
 			}
 			s.sendOn(ch, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateAck{StateAck: &ownsandv1.StateAck{Ack: &ownsandv1.StateAck_StateReport{StateReport: ack}}}})

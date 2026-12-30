@@ -119,7 +119,7 @@ export function ModelsPage({
     return t > now && t <= soonThreshold;
   });
   const upcomingRetirements = retirements?.filter(
-    (item) => retirementTime(asRecord(item.Model ?? item).RetiresAt) > now,
+    (item) => retirementTime(item.RetiresAt) > now,
   );
 
   function keyOf(row: Values) {
@@ -621,9 +621,8 @@ export function ModelsPage({
               </p>
             ) : upcomingRetirements && upcomingRetirements.length > 0 ? (
               <div className="inset-list">
-                {upcomingRetirements.map((item, idx) => {
-                  const model = asRecord(item.Model ?? item);
-                  const aliases = asArray<string>(item.Aliases);
+                {upcomingRetirements.map((model, idx) => {
+                  const aliases = asArray<string>(model.Aliases);
                   return (
                     <div className="inset-row" key={idx}>
                       <div className="cell-stack">

@@ -174,7 +174,7 @@ export function Chat({
       if ("delete" in input) {
         toast.success(t("session.deleted"));
         void client.invalidateQueries({ queryKey: ["sessions"] });
-        navigate(hrefOf("sessions", organizationId), { replace: true });
+        navigate(hrefOf("sessions"), { replace: true });
         return;
       }
       void events.refetch();
@@ -210,10 +210,7 @@ export function Chat({
         <header className="chat-header">
           <div className="chat-header-main">
             <div className="breadcrumb">
-              <Link
-                className="breadcrumb-link"
-                to={hrefOf("sessions", organizationId)}
-              >
+              <Link className="breadcrumb-link" to={hrefOf("sessions")}>
                 ← {t("nav.sessions")}
               </Link>
               <span aria-hidden="true">/</span>

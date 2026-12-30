@@ -162,18 +162,24 @@ func TestExhaustedRecovery(t *testing.T) {
 	}
 }
 
-func TestLegacyCooldownKeepsWorking(t *testing.T) {
-	req, a := fixture()
+func TestStoredCooldownRequiresReason(t *testing.T) {
+	_, a := fixture()
 	c := a.Candidates[0]
-	a.Candidates = a.Candidates[:1]
 	s := State{KeyBlockedUntil: map[string]time.Time{c.keyID(): start.Add(time.Minute)}}
-	p, err := s.Plan(req, a, nil, start)
-	if !errors.Is(err, ErrNoRoute) || s.Cooldown(c, start) == nil || s.Block(c, start) != nil || !p.RetryAt().IsZero() {
-		t.Fatal(p, err)
+	if s.ValidState() {
+		t.Fatal("accepted an unexplained cooldown")
 	}
-	s.BeginTrial(c, start.Add(time.Minute))
-	if _, err := s.Plan(req, a, nil, start.Add(time.Minute)); err != nil {
-		t.Fatal(err)
+	s.Observe(c, Throttled, 0, start, HealthConfig{})
+	if !s.ValidState() {
+		t.Fatal("rejected a throttle")
+	}
+	delete(s.KeyBlockedUntil, c.keyID())
+	if s.ValidState() {
+		t.Fatal("accepted a block without an end")
+	}
+	s.ReplaceCredential(c, start)
+	if !s.ValidState() {
+		t.Fatal("rejected a replacement marker")
 	}
 }
 

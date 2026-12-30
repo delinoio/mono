@@ -167,9 +167,7 @@ export function UsagePage({
 
   const serverGroups =
     report?.query.groupBy === groupBy
-      ? Object.entries(
-          asRecord(report.totals.Groups ?? report.totals.Breakdown),
-        ).map(([k, v]) => {
+      ? Object.entries(asRecord(report.totals.Groups)).map(([k, v]) => {
           const item = asRecord(v);
           return {
             key: k,
@@ -529,7 +527,7 @@ export function UsagePage({
                   <tbody>
                     {records.map((row, index) => {
                       const basis = String(row.Basis ?? "—");
-                      const reqId = String(row.ID ?? row.RequestID ?? "");
+                      const reqId = String(row.ID ?? "");
                       return (
                         <tr key={reqId || index}>
                           <td className="tabular">

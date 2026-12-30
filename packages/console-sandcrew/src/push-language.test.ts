@@ -260,11 +260,15 @@ describe("push language preference", () => {
     expect(idb.data.get("languageGeneration")).toBe(0);
   });
 
-  it("ignores incomplete preferences and accepts a browser language with generation zero", async () => {
+  it("reads a language only with a valid generation", async () => {
     idb.data.set("language", "ko");
     expect(await readPushLanguage()).toBeUndefined();
-    await persistPushLanguage("en", 0);
-    expect(await readPushLanguage()).toBe("en");
+    for (const invalid of [NaN, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      idb.data.set("languageGeneration", invalid);
+      expect(await readPushLanguage()).toBeUndefined();
+    }
+    await persistPushLanguage("fr", 0);
+    expect(await readPushLanguage()).toBe("fr");
     idb.data.delete("language");
     expect(await readPushLanguage()).toBeUndefined();
   });

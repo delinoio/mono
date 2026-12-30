@@ -50,6 +50,20 @@ func idArg(field, v string) error {
 	return nil
 }
 
+// nonEmptyStringVar checks each occurrence so a later value cannot hide an
+// empty one. Omitting the flag leaves its value empty.
+func nonEmptyStringVar(fs *flag.FlagSet, name, usage string) *string {
+	var value string
+	fs.Func(name, "`string` "+usage, func(s string) error {
+		if s == "" {
+			return errors.New("must not be empty")
+		}
+		value = s
+		return nil
+	})
+	return &value
+}
+
 // int32Flag is a flag.Value for an int32 option. The standard int flag parses
 // into a 64-bit int, so a value such as 4294967297 would wrap to 1 when it is
 // narrowed to the int32 request field. This type rejects values that do not

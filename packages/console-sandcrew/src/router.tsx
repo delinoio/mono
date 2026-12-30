@@ -252,20 +252,13 @@ export function RouterProvider({
       // this tab navigates only then. This way a tab that navigated can never
       // look like a tab that closed, so the worker never opens a second
       // destination when the confirmation is late.
-      // A worker of an earlier release, which can still control this page
-      // while an update waits, sends `commit` without a protocol and expects
-      // the navigation and `committed` right away. Only a commit that declares
-      // the protocol starts the claim.
       port.onmessage = (commitEvent) => {
         const commit = commitEvent.data as {
           commit?: unknown;
           protocol?: unknown;
         } | null;
-        if (commit?.commit !== true) return;
-        if (commit.protocol !== OPEN_CHAT_PROTOCOL) {
+        if (commit?.commit !== true || commit.protocol !== OPEN_CHAT_PROTOCOL) {
           port.onmessage = null;
-          if (!showsPath()) navigate(path);
-          port.postMessage({ committed: true });
           port.close();
           return;
         }

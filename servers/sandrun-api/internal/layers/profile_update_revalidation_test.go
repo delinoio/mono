@@ -118,7 +118,7 @@ func TestRunnerProfileUpdateRevalidatesStaleSnapshot(t *testing.T) {
 		}
 		other := toMacOS()
 		other.Name, other.WarmCount = "mac", 2
-		if _, err := updateProfileCall(t.Context(), owner, w.org.ID, id, other, "guest_os", "source", "name", "warm_count"); err != nil {
+		if _, err := updateProfileCall(t.Context(), owner, w.org.ID, id, other, "guest_os", "base_image", "name", "warm_count"); err != nil {
 			t.Errorf("concurrent update: %v", err)
 		}
 	})
