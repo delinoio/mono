@@ -296,10 +296,7 @@ func (s *Service) CreateTopUp(ctx context.Context, accountID, actorUserID, key s
 		case TopUpFailed:
 			// A timeout also fails a top-up that Paddle accepted; the
 			// payment webhook may still add its credit. The recorded
-			// acceptance tells it from a charge whose result stayed unknown
-			// (or a legacy row without that evidence), which keeps the
-			// caller waiting. Every other reason is a provider rejection or
-			// a failed payment.
+			// acceptance distinguishes it from a charge with an unknown result.
 			if t.FailureReason == FailureTimedOut {
 				if t.ProviderAcceptTime != nil {
 					return nil
@@ -471,11 +468,7 @@ func (s *Service) failTopUp(ctx context.Context, tx pgx.Tx, observations *TxObse
 	if !t.open() {
 		return nil
 	}
-	// Older releases recorded acceptance of a charged top-up in
-	// update_time. Preserve that evidence before writing the timeout.
-	if _, err := tx.Exec(ctx, `UPDATE top_ups SET status = 'failed', failure_reason = $2, update_time = $3,
-			provider_accept_time = CASE WHEN $2 = 'timed_out' AND status = 'charged'
-				THEN COALESCE(provider_accept_time, update_time) ELSE provider_accept_time END
+	if _, err := tx.Exec(ctx, `UPDATE top_ups SET status = 'failed', failure_reason = $2, update_time = $3
 		WHERE top_up_id = $1`, topUpID, string(reason), now); err != nil {
 		return err
 	}

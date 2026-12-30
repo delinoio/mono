@@ -46,7 +46,7 @@ func TestGetAutoTopUpSettingsWithNoSettingsRow(t *testing.T) {
 	if _, err := env.DB.Pool.Exec(ctx(), `INSERT INTO top_ups
 		(top_up_id, billing_account_id, kind, status, amount_usd_micros, create_time, update_time, cap_time, idempotency_key)
 		VALUES
-		('01900000-0000-7000-8000-0000000000a1', $1, 'auto', 'completed', $2, $3, $3, NULL, NULL),
+		('01900000-0000-7000-8000-0000000000a1', $1, 'auto', 'completed', $2, $3, $3, $3, NULL),
 		('01900000-0000-7000-8000-0000000000a2', $1, 'auto', 'failed', $2, $3, $3, $3, NULL),
 		('01900000-0000-7000-8000-0000000000a3', $1, 'manual', 'completed', $2, $3, $3, NULL, '01900000-0000-7000-8000-0000000000b3'),
 		('01900000-0000-7000-8000-0000000000a4', $1, 'auto', 'completed', $2, $4, $4, $4, NULL)`,

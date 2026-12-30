@@ -77,16 +77,19 @@ func capAllows(monthToDate, amount, monthlyCap int64) bool {
 // the UTC calendar month of now. A timeout keeps its reservation because
 // Paddle can still complete the charge. A top-up belongs to the month of its
 // cap time, which is the queue time of a pending top-up and the claim time
-// of a claimed one. A row without cap time uses create_time.
+// of a claimed one.
 func MonthToDate(ctx context.Context, q db.Querier, accountID string, now time.Time) (int64, error) {
 	return monthToDateExcept(ctx, q, accountID, now, "")
 }
 
 // monthToDateSQL returns one row even when no top-ups qualify.
-const monthToDateSQL = `SELECT COALESCE(SUM(amount_usd_micros), 0) AS total FROM top_ups
+// A missing cap time makes the reservation month unknown. Return NULL so
+// both callers fail the read instead of authorizing an extra charge.
+const monthToDateSQL = `SELECT CASE WHEN COUNT(*) = COUNT(cap_time)
+		THEN COALESCE(SUM(amount_usd_micros), 0) END AS total FROM top_ups
 	WHERE billing_account_id = $1 AND kind = 'auto'
 		AND (status <> 'failed' OR failure_reason = 'timed_out')
-		AND COALESCE(cap_time, create_time) >= $2 AND COALESCE(cap_time, create_time) < $3`
+		AND (cap_time IS NULL OR (cap_time >= $2 AND cap_time < $3))`
 
 // monthToDateExcept is MonthToDate without the top-up exceptID, so that a
 // pending top-up can be checked against the monthly cap without counting
