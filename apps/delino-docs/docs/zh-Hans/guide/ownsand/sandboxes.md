@@ -42,6 +42,8 @@ sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096
 | 磁盘         | `--disk`                                | 是   | 单位为 GiB。不得小于基础镜像或快照磁盘的大小                                               |
 | 空闲 TTL     | `--idle-ttl`                            | 是   | 不得超过最大 TTL。未设置最大 TTL 时，最长为 7 天                                           |
 | 最大 TTL     | `--max-ttl`                             | 否   | 最长为 7 天（`7d` 或 `168h`）。不指定此选项时，沙箱[没有最长生存时间限制](#no-maximum-ttl) |
+| 优先级       | `--priority`                            | 否   | `high`、`normal`（默认）或 `low`。优先级更高的排队请求先启动。                             |
+| 排队等待     | `--max-queue-wait`                      | 否   | 等待容量的时长，最长为 `24h`。不指定时只尝试立即放置。                                     |
 | 网络         | `--network`                             | 否   | `outbound`（默认）或 `none`。Windows 沙箱必须使用 `none`                                   |
 | 设备         | `--device`                              | 否   | 要使用的设备的 ID                                                                          |
 | 设备筛选条件 | `--os`、`--arch`                        | 否   | 操作系统为 `linux`、`macos` 或 `windows`，架构为 `amd64` 或 `arm64`                        |
@@ -64,12 +66,15 @@ CLI 接受 `90s`、`30m`、`8h` 和 `7d` 等时长格式。
 
 OwnSand 从这些设备中选择负载最低的一台。对于每台设备，OwnSand 会取以下各项中的最高值：各项资源限额的已用比例，以及计算机的 CPU 和内存使用率。然后，OwnSand 会选择该值最低的设备。对于包含内存状态的快照，能够恢复内存状态的设备优先。如果指定了 `--device`，OwnSand 仅对指定设备应用相同的规则。
 
-如果当前没有符合条件的设备，但之后可能会有，错误代码为 `unavailable`。如果没有任何设备可能符合条件，错误代码为 `failed_precondition`。错误消息会说明原因，[故障排除](/zh-Hans/guide/ownsand/troubleshooting#placement-errors)列出了所有可能的原因。OwnSand 不会将请求加入队列，请稍后重试。
+如果当前没有符合条件的设备，但之后可能会有，立即放置会返回错误代码 `unavailable`。如果没有任何设备可能符合条件，错误代码为 `failed_precondition`。错误消息会说明原因，[故障排除](/zh-Hans/guide/ownsand/troubleshooting#placement-errors)列出了所有可能的原因。
+
+设置最长排队等待时间后，遇到暂时容量不足时，沙箱不会返回 `unavailable`，而是进入**排队中**状态。排队中的沙箱不占用设备容量。OwnSand 按优先级（`high`、`normal` 或 `low`，默认为 `normal`）启动排队中的沙箱，同一优先级内先创建的先启动。最长排队等待时间到期时，沙箱以**排队等待超时**（`queue-expired`）结束。最长 TTL 先到期时，沙箱以**最大 TTL 已到期**（`max-ttl-expired`）结束。删除排队中的沙箱会使其以**已取消**（`canceled`）结束。
 
 ## 状态 {#states}
 
 | 控制台       | CLI                         | 含义                                                         |
 | ------------ | --------------------------- | ------------------------------------------------------------ |
+| **排队中**   | `SANDBOX_STATE_QUEUED`      | 沙箱正在等待设备。它不占用设备容量。                         |
 | **创建中**   | `SANDBOX_STATE_CREATING`    | 设备正在准备磁盘并启动虚拟机                                 |
 | **运行中**   | `SANDBOX_STATE_RUNNING`     | 沙箱可以接受命令和文件操作                                   |
 | **已暂停**   | `SANDBOX_STATE_PAUSED`      | 虚拟机已停止，内存状态已保留                                 |
@@ -92,6 +97,8 @@ OwnSand 从这些设备中选择负载最低的一台。对于每台设备，Own
 | **创建失败**        | `create-failed`        | 设备无法启动沙箱                       |
 | **在设备上丢失**    | `lost-on-device`       | 代理程序或计算机已重启，或虚拟机已停止 |
 | **恢复失败**        | `restore-failed`       | 恢复沙箱时无法还原已保存的内存状态     |
+| **排队等待超时**    | `queue-expired`        | 请求等待时间超过了最长排队等待时间。   |
+| **已取消**          | `canceled`             | 用户或程序在沙箱启动前将其删除。       |
 
 `sandbox list` 显示表中的简称。`sandbox get` 和 JSON 输出显示完整名称，例如 `SANDBOX_END_REASON_IDLE_TTL_EXPIRED`。
 

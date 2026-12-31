@@ -34,18 +34,20 @@ sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096
 
 ## Options de création {#options}
 
-| Option              | Options de la CLI                       | Obligatoire | Règles                                                                                                                     |
-| ------------------- | --------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Source              | `--image`, `--template` ou `--snapshot` | oui         | Une seule option. `--image` accepte `linux`, `macos` ou `windows`                                                          |
-| vCPU                | `--vcpu`                                | oui         | Au moins 1, sans dépasser la limite de vCPU de l’appareil                                                                  |
-| Mémoire             | `--memory`                              | oui         | En Mio                                                                                                                     |
-| Disque              | `--disk`                                | oui         | En Gio. Au moins la taille de l’image de base ou du disque de l’instantané                                                 |
-| TTL d’inactivité    | `--idle-ttl`                            | oui         | Ne doit pas dépasser le TTL maximal. Sans TTL maximal, 7 jours au maximum                                                  |
-| TTL maximal         | `--max-ttl`                             | non         | 7 jours au maximum (`7d` ou `168h`). Sans cette option, le bac à sable n’a [pas de durée de vie maximale](#no-maximum-ttl) |
-| Réseau              | `--network`                             | non         | `outbound` (par défaut) ou `none`. Les bacs à sable Windows nécessitent `none`                                             |
-| Appareil            | `--device`                              | non         | Identifiant de l’appareil à utiliser                                                                                       |
-| Filtres d’appareils | `--os`, `--arch`                        | non         | `linux`, `macos` ou `windows`, et `amd64` ou `arm64`                                                                       |
-| Étiquettes          | `--label <key>=<value>`                 | non         | 32 au maximum. Une clé comporte de 1 à 63 octets, une valeur de 255 octets au maximum                                      |
+| Option               | Options de la CLI                       | Obligatoire | Règles                                                                                                                     |
+| -------------------- | --------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Source               | `--image`, `--template` ou `--snapshot` | oui         | Une seule option. `--image` accepte `linux`, `macos` ou `windows`                                                          |
+| vCPU                 | `--vcpu`                                | oui         | Au moins 1, sans dépasser la limite de vCPU de l’appareil                                                                  |
+| Mémoire              | `--memory`                              | oui         | En Mio                                                                                                                     |
+| Disque               | `--disk`                                | oui         | En Gio. Au moins la taille de l’image de base ou du disque de l’instantané                                                 |
+| TTL d’inactivité     | `--idle-ttl`                            | oui         | Ne doit pas dépasser le TTL maximal. Sans TTL maximal, 7 jours au maximum                                                  |
+| TTL maximal          | `--max-ttl`                             | non         | 7 jours au maximum (`7d` ou `168h`). Sans cette option, le bac à sable n’a [pas de durée de vie maximale](#no-maximum-ttl) |
+| Priorité             | `--priority`                            | non         | `high`, `normal` (par défaut) ou `low`. Les demandes en file d’attente de priorité plus élevée démarrent en premier        |
+| Attente dans la file | `--max-queue-wait`                      | non         | Durée d’attente d’une capacité, `24h` au maximum. Sans cette option, seul le placement immédiat est tenté                  |
+| Réseau               | `--network`                             | non         | `outbound` (par défaut) ou `none`. Les bacs à sable Windows nécessitent `none`                                             |
+| Appareil             | `--device`                              | non         | Identifiant de l’appareil à utiliser                                                                                       |
+| Filtres d’appareils  | `--os`, `--arch`                        | non         | `linux`, `macos` ou `windows`, et `amd64` ou `arm64`                                                                       |
+| Étiquettes           | `--label <key>=<value>`                 | non         | 32 au maximum. Une clé comporte de 1 à 63 octets, une valeur de 255 octets au maximum                                      |
 
 La CLI accepte des durées telles que `90s`, `30m`, `8h` et `7d`.
 
@@ -64,12 +66,15 @@ Sans `--device`, OwnSand prend en compte tous les appareils qui :
 
 Parmi ces appareils, OwnSand sélectionne le moins sollicité. Pour chaque appareil, il retient la valeur la plus élevée parmi les suivantes : la proportion utilisée de chacune des limites et les taux d’utilisation du processeur et de la mémoire de l’ordinateur. Il sélectionne l’appareil pour lequel cette valeur est la plus faible. Pour un instantané qui inclut l’état de la mémoire, l’appareil capable de restaurer la mémoire est prioritaire. Avec `--device`, OwnSand applique les mêmes règles au seul appareil indiqué.
 
-Si aucun appareil ne convient pour le moment, mais que l’un d’eux pourrait convenir ultérieurement, le code d’erreur est `unavailable`. Si aucun appareil ne peut convenir, le code est `failed_precondition`. Le message en indique la raison, et la section [Dépannage](/fr/guide/ownsand/troubleshooting#placement-errors) répertorie toutes les raisons possibles. OwnSand ne place pas les demandes dans une file d’attente. Réessayez donc plus tard.
+Si aucun appareil ne convient pour le moment, mais que l’un d’eux pourrait convenir ultérieurement, le placement immédiat renvoie le code d’erreur `unavailable`. Si aucun appareil ne peut convenir, le code est `failed_precondition`. Le message en indique la raison, et la section [Dépannage](/fr/guide/ownsand/troubleshooting#placement-errors) répertorie toutes les raisons possibles.
+
+Avec un délai d’attente maximal dans la file, une pénurie temporaire de capacité place le bac à sable dans l’état **En file d’attente** au lieu de renvoyer `unavailable`. Un bac à sable en file d’attente n’occupe aucune capacité d’appareil. OwnSand démarre les bacs à sable en file d’attente par ordre de priorité (`high`, `normal` ou `low` ; `normal` par défaut) et, à priorité égale, du plus ancien au plus récent. Il met fin au bac à sable avec **Délai d’attente dépassé** (`queue-expired`) lorsque le délai d’attente maximal dans la file expire. Si le TTL maximal expire avant, il met fin au bac à sable avec **Durée de vie maximale écoulée** (`max-ttl-expired`). Supprimer un bac à sable en file d’attente le termine avec **Annulé** (`canceled`).
 
 ## États {#states}
 
 | Console                  | CLI                         | Signification                                                                                                                          |
 | ------------------------ | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **En file d’attente**    | `SANDBOX_STATE_QUEUED`      | Le bac à sable attend un appareil. Il n’occupe aucune capacité d’appareil.                                                             |
 | **Création en cours**    | `SANDBOX_STATE_CREATING`    | L’appareil prépare le disque et démarre la machine virtuelle                                                                           |
 | **En cours d’exécution** | `SANDBOX_STATE_RUNNING`     | Le bac à sable accepte les commandes et les opérations sur les fichiers                                                                |
 | **En pause**             | `SANDBOX_STATE_PAUSED`      | La machine virtuelle est arrêtée et le contenu de sa mémoire est conservé                                                              |
@@ -82,16 +87,18 @@ La console et `delino ownsand sandbox list` masquent les bacs à sable supprimé
 
 La suppression ou l’échec d’un bac à sable s’explique par l’une des raisons suivantes :
 
-| Console                           | CLI                    | Cause                                                                      |
-| --------------------------------- | ---------------------- | -------------------------------------------------------------------------- |
-| **Suppression par l’appelant**    | `deleted-by-caller`    | Une personne ou un programme l’a supprimé                                  |
-| **Délai d’inactivité expiré**     | `idle-ttl-expired`     | Aucune activité n’a eu lieu pendant toute la durée du TTL d’inactivité     |
-| **Durée de vie maximale écoulée** | `max-ttl-expired`      | Le bac à sable a atteint sa durée de vie maximale                          |
-| **Appareil retiré**               | `device-removed`       | L’appareil a été retiré de l’organisation                                  |
-| **Organisation supprimée**        | `organization-deleted` | L’organisation a été supprimée                                             |
-| **Échec de la création**          | `create-failed`        | L’appareil n’a pas pu démarrer le bac à sable                              |
-| **Perdu sur l’appareil**          | `lost-on-device`       | L’agent ou l’ordinateur a redémarré, ou la machine virtuelle s’est arrêtée |
-| **Échec de la restauration**      | `restore-failed`       | L’état de la mémoire enregistré n’a pas pu être restauré à la reprise      |
+| Console                           | CLI                    | Cause                                                                                         |
+| --------------------------------- | ---------------------- | --------------------------------------------------------------------------------------------- |
+| **Suppression par l’appelant**    | `deleted-by-caller`    | Une personne ou un programme l’a supprimé                                                     |
+| **Délai d’inactivité expiré**     | `idle-ttl-expired`     | Aucune activité n’a eu lieu pendant toute la durée du TTL d’inactivité                        |
+| **Durée de vie maximale écoulée** | `max-ttl-expired`      | Le bac à sable a atteint sa durée de vie maximale                                             |
+| **Appareil retiré**               | `device-removed`       | L’appareil a été retiré de l’organisation                                                     |
+| **Organisation supprimée**        | `organization-deleted` | L’organisation a été supprimée                                                                |
+| **Échec de la création**          | `create-failed`        | L’appareil n’a pas pu démarrer le bac à sable                                                 |
+| **Perdu sur l’appareil**          | `lost-on-device`       | L’agent ou l’ordinateur a redémarré, ou la machine virtuelle s’est arrêtée                    |
+| **Échec de la restauration**      | `restore-failed`       | L’état de la mémoire enregistré n’a pas pu être restauré à la reprise                         |
+| **Délai d’attente dépassé**       | `queue-expired`        | La demande a attendu plus longtemps que son délai maximal dans la file.                       |
+| **Annulé**                        | `canceled`             | Une personne ou un programme a supprimé le bac à sable en file d’attente avant son démarrage. |
 
 `sandbox list` affiche les noms courts du tableau. `sandbox get` et la sortie JSON affichent les noms complets, tels que `SANDBOX_END_REASON_IDLE_TTL_EXPIRED`.
 
