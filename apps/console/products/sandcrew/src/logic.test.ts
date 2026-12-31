@@ -914,6 +914,36 @@ describe("transcript", () => {
     expect(replaced.availableModes.map((m) => m.modeId)).toEqual(["plan"]);
   });
 
+  test("records a named mode after an explicit empty mode snapshot", () => {
+    const t = buildTranscript(
+      events(
+        {
+          case: "modeChanged",
+          value: {
+            currentModeId: "",
+            availableModes: [],
+            permissionMode: PermissionMode.ASK,
+          },
+        },
+        {
+          case: "modeChanged",
+          value: {
+            currentModeId: "edit",
+            availableModes: [{ modeId: "edit", name: "Edit" }],
+            permissionMode: PermissionMode.ASK,
+          },
+        },
+      ),
+    );
+
+    expect(t.items).toHaveLength(1);
+    expect(t.items[0]).toMatchObject({
+      kind: ChatItemKind.ModeChanged,
+      modeName: "Edit",
+      permissionMode: PermissionMode.ASK,
+    });
+  });
+
   test("keeps the known permission mode when a repeated mode snapshot omits it", () => {
     const t = buildTranscript(
       events(
