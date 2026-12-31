@@ -99,6 +99,20 @@ function snapshotsViewFromSearch(search: string): SnapshotsView {
     : SnapshotsView.Snapshots;
 }
 
+/**
+ * The count shown in a tab of the view switcher. A list still loading or
+ * hidden by a full error has no confirmed count, so the tab shows `—`
+ * instead of reporting it as empty.
+ */
+function tabCount(list: {
+  rows: readonly unknown[];
+  boundary: BoundaryQuery<unknown>;
+}): string {
+  return list.boundary.isPending || showsFullError(list.boundary)
+    ? "—"
+    : String(list.rows.length);
+}
+
 /** Route `snapshots`: snapshots, their export, and templates. */
 export function SnapshotsPage() {
   const { organizationId } = useOrg();
@@ -280,10 +294,10 @@ export function SnapshotsPage() {
           }}
         >
           <SegmentedControlItem value={SnapshotsView.Snapshots}>
-            {`${t("snapshots.title")} (${snapshots.rows.length})`}
+            {`${t("snapshots.title")} (${tabCount(snapshots)})`}
           </SegmentedControlItem>
           <SegmentedControlItem value={SnapshotsView.Templates}>
-            {`${t("templates.title")} (${showsFullError(templates.boundary) ? "—" : templates.rows.length})`}
+            {`${t("templates.title")} (${tabCount(templates)})`}
           </SegmentedControlItem>
         </SegmentedControl>
       </div>
