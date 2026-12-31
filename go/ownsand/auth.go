@@ -15,6 +15,8 @@ import (
 
 	"connectrpc.com/connect"
 	"golang.org/x/net/http/httpguts"
+
+	"github.com/delinoio/mono/internal/redaction"
 )
 
 // credential produces the bearer value of a request.
@@ -73,7 +75,7 @@ type errLocalCredential struct {
 	secret string
 }
 
-func (e *errLocalCredential) Error() string { return scrubSecret(e.cause.Error(), e.secret) }
+func (e *errLocalCredential) Error() string { return redaction.ScrubSecret(e.cause.Error(), e.secret) }
 
 // Unwrap keeps errors.Is and errors.As working on the error that the token
 // source returned.
@@ -208,30 +210,10 @@ func (r *redactingConn) logOnce(err error) {
 	}
 }
 
-// redactedMark replaces a credential in an error message.
-const redactedMark = "[REDACTED]"
-
-// scrubSecret replaces every form of the credential in text: the value as the
-// caller gave it, and the value without whitespace at both ends. Go's HTTP
-// transport trims leading and trailing whitespace of a header value before it
-// sends the request, so a server, a proxy or the transport can echo the
-// trimmed credential in a diagnostic. The raw form is replaced first, so a
-// message that holds the padded value does not keep its padding.
-func scrubSecret(text, secret string) string {
-	if secret == "" {
-		return text
-	}
-	text = strings.ReplaceAll(text, secret, redactedMark)
-	if trimmed := strings.TrimSpace(secret); trimmed != "" && trimmed != secret {
-		text = strings.ReplaceAll(text, trimmed, redactedMark)
-	}
-	return text
-}
-
 // holdsSecret reports whether text contains the credential in any form that
-// scrubSecret replaces.
+// redaction.ScrubSecret replaces.
 func holdsSecret(text, secret string) bool {
-	return scrubSecret(text, secret) != text
+	return redaction.ScrubSecret(text, secret) != text
 }
 
 // detailHoldsSecret reports whether the type URL or the serialized value of a
@@ -304,7 +286,7 @@ func (c *Client) redact(err error, secret string) error {
 	if isConnect {
 		msg = ce.Message()
 	}
-	msg = scrubSecret(msg, secret)
+	msg = redaction.ScrubSecret(msg, secret)
 	var cause error = errors.New(msg)
 	if errors.Is(err, io.EOF) {
 		cause = redactedEOF(msg)
@@ -327,7 +309,7 @@ func (c *Client) redact(err error, secret string) error {
 		}
 		scrubbed := make([]string, len(vs))
 		for i, v := range vs {
-			scrubbed[i] = scrubSecret(v, secret)
+			scrubbed[i] = redaction.ScrubSecret(v, secret)
 		}
 		out.Meta()[k] = scrubbed
 	}

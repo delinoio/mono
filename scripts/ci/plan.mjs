@@ -462,6 +462,7 @@ export const workspaceGoDependencies = new Set([
   "internal/fsutil",
   "internal/loglevel",
   "internal/procgroup",
+  "internal/redaction",
   "internal/semver",
 ]);
 
