@@ -246,16 +246,6 @@ h2[tabindex="-1"]:focus {
   font-size: 0.9375rem;
 }
 
-.page-header-action {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-  min-width: 0;
-  max-width: 100%;
-}
-
 .section {
   margin-top: 24px;
   padding: 24px;

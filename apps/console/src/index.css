@@ -367,7 +367,6 @@ a:where(:not(.dui-button)):focus-visible {
   min-height: 0;
 }
 
-.console-product-loading,
 .console-product-denied {
   max-width: 1040px;
   margin: 0 auto;
@@ -1176,7 +1175,6 @@ a:where(:not(.dui-button)):focus-visible {
     padding: 0 12px;
   }
 
-  .console-product-loading,
   .console-product-denied {
     padding: 18px 12px;
   }
