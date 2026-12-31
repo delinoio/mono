@@ -700,6 +700,21 @@ h2 {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+}
+
+/* Long secret or runner profile names have no break opportunity. Keep them
+   inside the checkbox row so the form stays within the viewport at 320 px. */
+.checkbox-list .dui-checkbox-field,
+.checkbox-list .dui-checkbox-item,
+.checkbox-list .dui-checkbox-label,
+.checkbox-list .dui-checkbox-description {
+  min-width: 0;
+}
+
+.checkbox-list .dui-checkbox-label,
+.checkbox-list .dui-checkbox-description {
+  overflow-wrap: anywhere;
 }
 
 .checkbox-inset {
