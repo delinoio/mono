@@ -365,7 +365,13 @@ function RunnerGroupDialog({
   const selectedGroup = groups.data?.runnerGroups.find(
     (group) => String(group.githubRunnerGroupId) === groupId,
   );
-  const submitDisabled = selectedGroup === undefined || showsFullError(groups);
+  // An unchanged group needs no update: Save stays disabled while the picker
+  // matches the installation's current group.
+  const unchanged =
+    selectedGroup !== undefined &&
+    selectedGroup.githubRunnerGroupId === installation.githubRunnerGroupId;
+  const submitDisabled =
+    selectedGroup === undefined || showsFullError(groups) || unchanged;
   if (
     groupId !== null &&
     groups.data !== undefined &&
@@ -398,7 +404,8 @@ function RunnerGroupDialog({
           !can(role, Permission.ManageIntegrations) ||
           !canSubmit() ||
           submitDisabled ||
-          latestGroup === undefined
+          latestGroup === undefined ||
+          latestGroup.githubRunnerGroupId === installation.githubRunnerGroupId
         ) {
           return;
         }
