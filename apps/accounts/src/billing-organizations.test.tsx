@@ -1,0 +1,567 @@
+// SPDX-License-Identifier: Apache-2.0
+import { describe, expect, test } from "@rstest/core";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { Code, ConnectError } from "@connectrpc/connect";
+import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
+import { BillingStatus } from "@delino/accounts-protos/v1/usage_pb";
+import {
+  ACCOUNT_PATH,
+  calls,
+  changeRoleAndRefetch,
+  click,
+  openTab,
+  renderAccount,
+  setupBillingTest,
+} from "./testing/billing-harness.ts";
+import {
+  ACCOUNT_ID,
+  ADMIN,
+  addBillingAccounts,
+  createFakeApi,
+  OWNER,
+  VIEWER,
+} from "./testing/fake-api.ts";
+import { settle } from "./testing/render.tsx";
+
+setupBillingTest();
+
+describe("organizations", () => {
+  test("explains the shared payer before linking the organization", async () => {
+    await renderAccount();
+    await openTab("Organizations");
+    expect(
+      await screen.findByText(
+        /One link lets OwnSand, SandRun, SandFlow and Gateway Cloud/,
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("textbox", { name: "Organization slug" }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(/open its billing settings in OwnSand/),
+    ).toBeNull();
+  });
+  test("shows organization IDs for linked organizations with duplicate names", async () => {
+    const api = createFakeApi();
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    const organization = account.linked[0]!;
+    account.linked = [
+      organization,
+      {
+        ...organization,
+        organizationId: "org-2",
+        status: { ...organization.status!, organizationId: "org-2" },
+      },
+    ];
+
+    await renderAccount(VIEWER, { api });
+    await openTab("Organizations");
+    const list = await screen.findByRole("list", {
+      name: "Linked organizations",
+    });
+    const rows = within(list).getAllByRole("listitem");
+
+    expect(rows).toHaveLength(2);
+    for (const [index, id] of ["org-1", "org-2"].entries()) {
+      expect(within(rows[index]!).getByText("Acme sandboxes")).toBeTruthy();
+      expect(within(rows[index]!).getByText(id)).toBeTruthy();
+      expect(
+        within(rows[index]!)
+          .getByRole("link", { name: /Open in OwnSand/ })
+          .getAttribute("href"),
+      ).toContain(`/orgs/${id}/ownsand/settings`);
+    }
+  });
+
+  test.each([
+    { change: "unlinked", remainsLinked: false },
+    { change: "reactivated", remainsLinked: true },
+  ])(
+    "refreshes the Overview preview after an organization is $change",
+    async ({ remainsLinked }) => {
+      const api = createFakeApi();
+      const account = api.accounts.get(ACCOUNT_ID)!;
+      const organization = account.linked[0]!;
+      const status = organization.status!;
+      account.linked = [
+        {
+          ...organization,
+          status: { ...status, status: BillingStatus.SUSPENDED },
+        },
+      ];
+      await renderAccount(undefined, { api });
+
+      const title = "Linked organizations";
+      const preview = screen.getByRole("region", { name: title });
+      expect(within(preview).getByText("Suspended")).toBeTruthy();
+      account.linked = remainsLinked ? [organization] : [];
+
+      await click(within(preview).getByRole("link", { name: /Manage/ }));
+      if (remainsLinked) {
+        const list = await screen.findByRole("list", { name: title });
+        expect(within(list).getByText("Active")).toBeTruthy();
+      } else {
+        await screen.findByText("No linked organizations");
+      }
+
+      // Return within the preview's freshness window, after the newer full read.
+      await click(screen.getByRole("link", { name: "Acme Robotics" }));
+      await waitFor(() => {
+        const updated = screen.queryByRole("region", { name: title });
+        if (remainsLinked) {
+          expect(updated).toBeTruthy();
+          expect(within(updated!).getByText("Active")).toBeTruthy();
+          expect(within(updated!).queryByText("Suspended")).toBeNull();
+        } else {
+          expect(updated).toBeNull();
+        }
+      });
+      expect(calls(api, "ListLinkedOrganizations")).toMatchObject(
+        [3, 200, 3].map((pageSize) => ({
+          billingAccountId: ACCOUNT_ID,
+          pageSize,
+          pageToken: "",
+        })),
+      );
+    },
+  );
+
+  test("lists linked organizations read-only", async () => {
+    await renderAccount(VIEWER);
+    await openTab("Organizations");
+    const list = await screen.findByRole("list", {
+      name: "Linked organizations",
+    });
+    expect(list.textContent).toContain("Acme sandboxes");
+    expect(list.textContent).toContain("OwnSand");
+    expect(list.textContent).toContain("Active");
+    expect(within(list).queryByRole("button")).toBeNull();
+  });
+});
+
+describe("invoices", () => {
+  function invoiceButtonName(transactionId: string) {
+    const date = new Date("2026-11-01T00:00:00Z").toLocaleDateString("en", {
+      dateStyle: "medium",
+    });
+    return `Open invoice dated ${date} for $25.00 (transaction ${transactionId})`;
+  }
+
+  /** Stands in for the blank tab that the click reserves. */
+  function fakeTab() {
+    const tab = {
+      opener: "app" as unknown,
+      closed: false,
+      replaced: [] as string[],
+      closeCalls: 0,
+      location: {
+        replace(url: string) {
+          tab.replaced.push(url);
+        },
+      },
+      close() {
+        tab.closeCalls += 1;
+        tab.closed = true;
+      },
+    };
+    return tab;
+  }
+
+  test("a viewer has no invoices section", async () => {
+    await renderAccount(VIEWER);
+    const nav = screen.getByRole("navigation", {
+      name: "Billing account sections",
+    });
+    expect(within(nav).queryByRole("link", { name: "Invoices" })).toBeNull();
+    expect(
+      within(nav)
+        .getByRole("link", { name: "Overview" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+  });
+
+  test("Overview stays selected after invoice access returns", async () => {
+    const api = createFakeApi();
+    await renderAccount(ADMIN, { api });
+    await openTab("Invoices");
+    const nav = () =>
+      screen.getByRole("navigation", { name: "Billing account sections" });
+    expect(
+      within(nav())
+        .getByRole("link", { name: "Invoices" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+
+    await changeRoleAndRefetch(api, ADMIN, BillingAccountRole.VIEWER);
+
+    expect(within(nav()).queryByRole("link", { name: "Invoices" })).toBeNull();
+    expect(
+      within(nav())
+        .getByRole("link", { name: "Overview" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+
+    await changeRoleAndRefetch(api, ADMIN, BillingAccountRole.ADMIN);
+
+    expect(
+      within(nav())
+        .getByRole("link", { name: "Invoices" })
+        .getAttribute("aria-current"),
+    ).toBeNull();
+    expect(
+      within(nav())
+        .getByRole("link", { name: "Overview" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+    expect(screen.getByRole("region", { name: "Balance" })).toBeTruthy();
+
+    await openTab("Invoices");
+
+    expect(
+      within(nav())
+        .getByRole("link", { name: "Invoices" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+  });
+
+  test("a role change that keeps access keeps the Invoices section selected", async () => {
+    const api = createFakeApi();
+    await renderAccount(undefined, { api });
+    await openTab("Invoices");
+
+    await changeRoleAndRefetch(api, OWNER, BillingAccountRole.ADMIN);
+
+    const nav = screen.getByRole("navigation", {
+      name: "Billing account sections",
+    });
+    expect(
+      within(nav)
+        .getByRole("link", { name: "Invoices" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+  });
+
+  test("opens the invoice link that GetInvoiceUrl returns without storing it", async () => {
+    const opened = fakeTab();
+    const originalOpen = window.open;
+    window.open = (() => opened) as unknown as typeof window.open;
+    try {
+      const { api } = await renderAccount(ADMIN);
+      await openTab("Invoices");
+      const list = await screen.findByRole("list", { name: "Invoices" });
+      expect(list.textContent).toContain("Top-up · $25.00");
+      const button = within(list).getByRole("button", {
+        name: invoiceButtonName("txn_top1"),
+      });
+      expect(button.textContent).toBe("Open invoice");
+      await click(button);
+      await settle(60);
+      expect(calls(api, "GetInvoiceUrl")).toEqual([
+        expect.objectContaining({ paddleTransactionId: "txn_top1" }),
+      ]);
+      expect(opened.replaced).toEqual([
+        "https://sandbox-invoice.paddle.test/txn_top1.pdf",
+      ]);
+      expect(opened.opener).toBeNull();
+      const stored = JSON.stringify({
+        ...window.sessionStorage,
+        ...window.localStorage,
+      });
+      expect(stored).not.toContain("sandbox-invoice");
+    } finally {
+      window.open = originalOpen;
+    }
+  });
+
+  test("names and opens each invoice when dates and amounts match", async () => {
+    const api = createFakeApi();
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    const [topUp] = account.invoices;
+    const transactionIds = ["txn_fixture_a", "txn_fixture_b"];
+    account.invoices = transactionIds.map((paddleTransactionId) => ({
+      ...topUp!,
+      paddleTransactionId,
+    }));
+
+    const tabs: ReturnType<typeof fakeTab>[] = [];
+    const originalOpen = window.open;
+    window.open = (() => {
+      const tab = fakeTab();
+      tabs.push(tab);
+      return tab;
+    }) as unknown as typeof window.open;
+    try {
+      await renderAccount(ADMIN, { api });
+      await openTab("Invoices");
+      const list = await screen.findByRole("list", { name: "Invoices" });
+
+      for (const id of transactionIds) {
+        const buttons = within(list).getAllByRole("button", {
+          name: invoiceButtonName(id),
+        });
+        expect(buttons).toHaveLength(1);
+        expect(buttons[0]!.textContent).toBe("Open invoice");
+        await click(buttons[0]!);
+      }
+      expect(calls(api, "GetInvoiceUrl")).toEqual(
+        transactionIds.map((paddleTransactionId) =>
+          expect.objectContaining({ paddleTransactionId }),
+        ),
+      );
+      await waitFor(() =>
+        expect(tabs.map((tab) => tab.replaced)).toEqual(
+          transactionIds.map((id) => [
+            `https://sandbox-invoice.paddle.test/${id}.pdf`,
+          ]),
+        ),
+      );
+    } finally {
+      window.open = originalOpen;
+    }
+  });
+
+  describe("while the link is in flight", () => {
+    const INVOICE_URL = "https://sandbox-invoice.paddle.test/txn_top1.pdf";
+
+    /**
+     * Opens the invoice with the given `window.open` result and holds the
+     * GetInvoiceUrl answer until `respond` runs. The location assignment
+     * that a blocked pop-up falls back to is recorded and not performed.
+     * The stubs stay installed until the caller runs `restore()`; when the
+     * setup itself fails, they are restored here and the failure propagates
+     * because the caller never receives a harness to restore.
+     */
+    async function openInvoiceWith(
+      opened: ReturnType<typeof fakeTab> | null,
+      failure?: ConnectError,
+      api = createFakeApi(),
+    ) {
+      const originalOpen = window.open;
+      const originalAssign = window.location.assign;
+      const restore = () => {
+        window.open = originalOpen;
+        window.location.assign = originalAssign;
+      };
+      const assigned: string[] = [];
+      window.open = (() => opened) as unknown as typeof window.open;
+      window.location.assign = (url: string | URL) => {
+        assigned.push(String(url));
+      };
+      try {
+        let respond!: () => void;
+        api.gates.set(
+          "GetInvoiceUrl",
+          new Promise<void>((resolve, reject) => {
+            respond = () => {
+              if (failure === undefined) {
+                resolve();
+              } else {
+                reject(failure);
+              }
+            };
+          }),
+        );
+        await renderAccount(ADMIN, { api });
+        await openTab("Invoices");
+        const list = await screen.findByRole("list", { name: "Invoices" });
+        await click(
+          within(list).getByRole("button", {
+            name: invoiceButtonName("txn_top1"),
+          }),
+        );
+        await settle(60);
+        expect(calls(api, "GetInvoiceUrl")).toHaveLength(1);
+        return {
+          api,
+          assigned,
+          respond: async () => {
+            respond();
+            await settle(60);
+          },
+          restore,
+        };
+      } catch (error) {
+        restore();
+        throw error;
+      }
+    }
+
+    test("a tab the user closed discards the link and leaves the billing page alone", async () => {
+      const tab = fakeTab();
+      const harness = await openInvoiceWith(tab);
+      try {
+        const pathBefore = window.location.pathname;
+        tab.closed = true;
+        await harness.respond();
+        expect(tab.replaced).toEqual([]);
+        expect(harness.assigned).toEqual([]);
+        expect(window.location.pathname).toBe(pathBefore);
+        expect(screen.getByRole("heading", { name: "Invoices" })).toBeTruthy();
+      } finally {
+        harness.restore();
+      }
+    });
+
+    test("a tab that stays open receives the invoice", async () => {
+      const tab = fakeTab();
+      const harness = await openInvoiceWith(tab);
+      try {
+        await harness.respond();
+        expect(tab.replaced).toEqual([INVOICE_URL]);
+        expect(tab.opener).toBeNull();
+        expect(harness.assigned).toEqual([]);
+      } finally {
+        harness.restore();
+      }
+    });
+
+    test("a blocked pop-up opens the invoice in the billing tab", async () => {
+      const harness = await openInvoiceWith(null);
+      try {
+        expect(harness.assigned).toEqual([]);
+        await harness.respond();
+        expect(harness.assigned).toEqual([INVOICE_URL]);
+      } finally {
+        harness.restore();
+      }
+    });
+
+    test.each([false, true])(
+      "a blocked pop-up cannot redirect after leaving the account (reopen: %s)",
+      async (reopen) => {
+        const harness = await openInvoiceWith(null);
+        try {
+          await click(screen.getByRole("link", { name: "Billing accounts" }));
+          const account = await screen.findByRole("link", {
+            name: /Acme Robotics/,
+          });
+          if (reopen) {
+            await click(account);
+            await openTab("Invoices");
+          }
+
+          await harness.respond();
+
+          expect(harness.assigned).toEqual([]);
+          expect(window.location.pathname).toBe(
+            reopen ? `${ACCOUNT_PATH}/invoices` : "/billing",
+          );
+          const heading = reopen ? "Invoices" : "Billing accounts";
+          expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
+        } finally {
+          harness.restore();
+        }
+      },
+    );
+
+    test("a blocked pop-up cannot redirect after switching to another panel", async () => {
+      const harness = await openInvoiceWith(null);
+      try {
+        await openTab("Members");
+        await screen.findByRole("heading", { name: "Members" });
+        await harness.respond();
+
+        expect(harness.assigned).toEqual([]);
+        expect(screen.getByRole("heading", { name: "Members" })).toBeTruthy();
+      } finally {
+        harness.restore();
+      }
+    });
+
+    test("a blocked pop-up cannot redirect after the caller loses invoice access", async () => {
+      const harness = await openInvoiceWith(null);
+      try {
+        await changeRoleAndRefetch(
+          harness.api,
+          ADMIN,
+          BillingAccountRole.VIEWER,
+        );
+        expect(
+          within(
+            screen.getByRole("navigation", {
+              name: "Billing account sections",
+            }),
+          ).queryByRole("link", { name: "Invoices" }),
+        ).toBeNull();
+        await harness.respond();
+
+        expect(harness.assigned).toEqual([]);
+        expect(screen.getByText("Your role: Viewer")).toBeTruthy();
+      } finally {
+        harness.restore();
+      }
+    });
+
+    test("a blocked pop-up cannot redirect after another account replaces the page", async () => {
+      const api = createFakeApi();
+      api.userId = ADMIN;
+      addBillingAccounts(api, 1);
+      const replacement = [...api.accounts.values()].find(
+        (account) => account.id !== ACCOUNT_ID,
+      )!;
+      const harness = await openInvoiceWith(null, undefined, api);
+      try {
+        await act(async () => {
+          window.history.pushState(null, "", `/billing/${replacement.id}`);
+          window.dispatchEvent(new PopStateEvent("popstate"));
+        });
+        await screen.findByRole("heading", { name: replacement.name });
+        await openTab("Invoices");
+        await harness.respond();
+
+        expect(harness.assigned).toEqual([]);
+        expect(window.location.pathname).toBe(
+          `/billing/${replacement.id}/invoices`,
+        );
+        expect(screen.getByRole("heading", { name: "Invoices" })).toBeTruthy();
+      } finally {
+        harness.restore();
+      }
+    });
+
+    test("an open pop-up receives the invoice after the user leaves the account", async () => {
+      const tab = fakeTab();
+      const harness = await openInvoiceWith(tab);
+      try {
+        await click(screen.getByRole("link", { name: "Billing accounts" }));
+        await screen.findByRole("heading", { name: "Billing accounts" });
+        await harness.respond();
+
+        expect(tab.replaced).toEqual([INVOICE_URL]);
+        expect(harness.assigned).toEqual([]);
+      } finally {
+        harness.restore();
+      }
+    });
+
+    test("the reserved tab stays open until the request fails", async () => {
+      const unavailableMessage =
+        "Delino Accounts is not available right now. Try again in a moment.";
+      const tab = fakeTab();
+      const harness = await openInvoiceWith(
+        tab,
+        new ConnectError("unavailable", Code.Unavailable),
+      );
+      try {
+        expect(tab.closed).toBe(false);
+        expect(tab.closeCalls).toBe(0);
+        expect(screen.queryByText(unavailableMessage)).toBeNull();
+
+        await harness.respond();
+
+        expect(tab.closed).toBe(true);
+        expect(tab.closeCalls).toBe(1);
+        expect(tab.replaced).toEqual([]);
+        expect(harness.assigned).toEqual([]);
+        expect(await screen.findByText(unavailableMessage)).toBeTruthy();
+        const stored = JSON.stringify({
+          ...window.sessionStorage,
+          ...window.localStorage,
+        });
+        expect(stored).not.toContain("sandbox-invoice");
+      } finally {
+        harness.restore();
+      }
+    });
+  });
+});
