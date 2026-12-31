@@ -1788,7 +1788,55 @@ describe("queue view", () => {
     });
     expect(view.live).toBe(LiveState.Live);
     expect([...view.runners.keys()]).toEqual(["w2"]);
-    expect(view.reconnects).toBe(1);
+    expect(view.failures).toBe(0);
+  });
+
+  test("counts failed attempts before the first snapshot and clears them on retry or completion", () => {
+    let view = applyQueueEvent(initialQueueView(), {
+      kind: WatchQueueEventKind.Gap,
+      failures: 1,
+      delayMs: 1000,
+      cause: undefined,
+    });
+    expect(view.live).toBe(LiveState.Reconnecting);
+    expect(view.hasSnapshot).toBe(false);
+    expect(view.failures).toBe(1);
+
+    view = applyQueueEvent(view, {
+      kind: WatchQueueEventKind.Gap,
+      failures: 2,
+      delayMs: 2000,
+      cause: undefined,
+    });
+    expect(view.live).toBe(LiveState.Reconnecting);
+    expect(view.failures).toBe(2);
+
+    view = applyQueueEvent(view, { kind: QueueViewActionKind.Restart });
+    expect(view.live).toBe(LiveState.Connecting);
+    expect(view.failures).toBe(0);
+
+    view = applyQueueEvent(view, {
+      kind: WatchQueueEventKind.Gap,
+      failures: 3,
+      delayMs: 4000,
+      cause: undefined,
+    });
+    view = applyQueueEvent(view, { kind: QueueViewActionKind.StreamFailed });
+    expect(view.live).toBe(LiveState.Disconnected);
+    expect(view.failures).toBe(0);
+
+    view = applyQueueEvent(initialQueueView(), {
+      kind: WatchQueueEventKind.Gap,
+      failures: 1,
+      delayMs: 1000,
+      cause: undefined,
+    });
+    view = applyQueueEvent(view, {
+      kind: WatchQueueEventKind.SnapshotComplete,
+    });
+    expect(view.live).toBe(LiveState.Live);
+    expect(view.hasSnapshot).toBe(true);
+    expect(view.failures).toBe(0);
   });
 
   test("a restart replaces the last state with the snapshot of the new stream", () => {
@@ -1813,7 +1861,7 @@ describe("queue view", () => {
     });
     expect(view.live).toBe(LiveState.Live);
     expect([...view.runners.keys()]).toEqual(["w2"]);
-    expect(view.reconnects).toBe(0);
+    expect(view.failures).toBe(0);
   });
 
   test("orders waiting requests by priority, queue time and ID", () => {

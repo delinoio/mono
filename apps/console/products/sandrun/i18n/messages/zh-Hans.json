@@ -316,6 +316,8 @@
   "overview.live.connecting": "正在连接",
   "overview.live.live": "实时更新中",
   "overview.live.reconnecting": "正在重新连接",
+  "overview.live.retrying.one": "连接尝试失败了 {count} 次。正在自动重试…",
+  "overview.live.retrying.other": "连接尝试失败了 {count} 次。正在自动重试…",
   "overview.live.disconnected": "连接已断开",
   "overview.queue.title": "等待中的请求",
   "overview.queue.loading": "正在加载队列",

@@ -316,6 +316,8 @@
   "overview.live.connecting": "연결 중",
   "overview.live.live": "실시간",
   "overview.live.reconnecting": "다시 연결 중",
+  "overview.live.retrying.one": "연결 시도 {count}회가 실패했습니다. 자동으로 다시 시도합니다…",
+  "overview.live.retrying.other": "연결 시도 {count}회가 실패했습니다. 자동으로 다시 시도합니다…",
   "overview.live.disconnected": "연결 끊김",
   "overview.queue.title": "대기 중인 요청",
   "overview.queue.loading": "대기열 불러오는 중",

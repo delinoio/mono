@@ -189,6 +189,8 @@ export function OverviewPage() {
   const warmRunners = [...view.runners.values()].filter((r) =>
     WARM_RUNNER_STATES.has(r.state),
   ).length;
+  const awaitingFirstSnapshot =
+    !view.hasSnapshot && view.live !== LiveState.Disconnected;
 
   return (
     <>
@@ -209,6 +211,11 @@ export function OverviewPage() {
         }
       />
       <SetupGuide organizationId={organizationId} />
+      {view.failures > 0 ? (
+        <p className="notice" role="status">
+          {plural("overview.live.retrying", view.failures)}
+        </p>
+      ) : null}
       {streamError !== undefined ? (
         <ErrorNotice
           error={streamError}
@@ -273,7 +280,7 @@ export function OverviewPage() {
           </Link>
         </div>
         <RunnerProfileNotice query={profiles} />
-        {view.live === LiveState.Connecting ? (
+        {awaitingFirstSnapshot ? (
           <Loading label={t("overview.queue.loading")} />
         ) : !view.hasSnapshot ? null : waiting.length === 0 ? (
           <Empty title={t("overview.queue.empty.title")}>
@@ -379,7 +386,7 @@ export function OverviewPage() {
             {t("overview.runners.viewAll")}
           </Link>
         </div>
-        {view.live === LiveState.Connecting ? (
+        {awaitingFirstSnapshot ? (
           <Loading label={t("overview.runners.loading")} />
         ) : view.hasSnapshot ? (
           <dl className="runner-state-grid">

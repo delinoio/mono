@@ -316,6 +316,8 @@
   "overview.live.connecting": "Connexion en cours",
   "overview.live.live": "En direct",
   "overview.live.reconnecting": "Reconnexion en cours",
+  "overview.live.retrying.one": "{count} tentative de connexion a échoué. Nouvelle tentative automatique…",
+  "overview.live.retrying.other": "{count} tentatives de connexion ont échoué. Nouvelle tentative automatique…",
   "overview.live.disconnected": "Déconnecté",
   "overview.queue.title": "Demandes en attente",
   "overview.queue.loading": "Chargement de la file d’attente",

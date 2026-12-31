@@ -321,6 +321,8 @@
   "overview.live.connecting": "Connecting",
   "overview.live.live": "Live",
   "overview.live.reconnecting": "Reconnecting",
+  "overview.live.retrying.one": "{count} connection attempt failed. Retrying automatically…",
+  "overview.live.retrying.other": "{count} connection attempts failed. Retrying automatically…",
   "overview.live.disconnected": "Disconnected",
   "overview.queue.title": "Waiting requests",
   "overview.queue.loading": "Loading the queue",
