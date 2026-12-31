@@ -41,6 +41,7 @@
   "permissions": "权限",
   "products": "产品",
   "missing": "您没有权限访问此页面。",
+  "organizationAccessChanged": "您对该组织的访问权限已发生变化。您可能已无法访问某些产品。",
   "slug": "组织网址",
   "confirm": "确认",
   "browser.open": "在浏览器中打开",

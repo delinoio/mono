@@ -41,6 +41,7 @@
   "permissions": "Permissions",
   "products": "Products",
   "missing": "You do not have access to this page.",
+  "organizationAccessChanged": "Your access to this organization changed. You may no longer have access to some products.",
   "slug": "Organization URL",
   "confirm": "Confirm",
   "browser.open": "Open in browser",
