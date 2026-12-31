@@ -290,6 +290,35 @@ test("request selection is exposed on the selected table row", async () => {
   ).toBeTruthy();
 });
 
+test("selecting a request marks its Inspect button and announces the loaded trace", async () => {
+  mockGateway({
+    "request.list": () => [request("Alpha"), request("Beta"), request("Gamma")],
+    "request.get": (input) => request(String(input.ID)),
+  });
+  await open("requests");
+
+  select("Gamma");
+  await screen.findByText("Request trace · Gamma");
+
+  const inspectGamma = screen.getByRole("button", {
+    name: "Inspect Gamma",
+  });
+  expect(inspectGamma.getAttribute("aria-pressed")).toBe("true");
+  expect(inspectGamma.getAttribute("aria-controls")).toBe(panel().id);
+  expect(
+    screen
+      .getByRole("button", { name: "Inspect Alpha" })
+      .getAttribute("aria-pressed"),
+  ).toBe("false");
+  expect(
+    screen.getByRole("row", { name: /Gamma/, selected: true }),
+  ).toBeTruthy();
+
+  const trace = screen.getByRole("region", { name: "Request trace · Gamma" });
+  expect(trace).toBe(panel());
+  expect(trace.getAttribute("aria-live")).toBe("polite");
+});
+
 test("a late successful request reply keeps the newer request error", async () => {
   const detail = held("ID");
   const rows = [request("req-a"), request("req-b")];
