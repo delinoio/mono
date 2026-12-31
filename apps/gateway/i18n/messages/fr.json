@@ -792,6 +792,8 @@
   "requests.virtualApiKey": "Clé d’API virtuelle",
   "requests.pasteAVirtualKeyToken": "Collez un jeton de clé virtuelle",
   "requests.modelAliasesCommaSeparated": "Alias de modèles, séparés par des virgules",
+  "requests.modelAliasLimit": "Saisissez entre 1 et 16 alias de modèle distincts.",
+  "requests.duplicateModelAliases": "Chaque alias de modèle doit être différent. Supprimez les alias en double : {aliases}.",
   "requests.enterAPromptToCompare": "Saisissez un prompt à comparer entre les modèles…",
   "requests.iAuthorizeTheseCallsAnd": "J’autorise ces appels et leurs frais",
   "requests.runningModels": "Exécution des modèles…",

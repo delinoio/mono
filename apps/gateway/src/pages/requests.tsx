@@ -29,12 +29,24 @@ import { useSelectedDetail } from "./use-selected-detail";
    Requests Page (Completely Redesigned + Playground + Shadow)
    ========================================================================== */
 
+/** The Gateway limit on model aliases in one Playground comparison. */
+const PLAYGROUND_MAX_ALIASES = 16;
+
 /** The model aliases of a comma-separated Playground list, in listed order. */
 function playgroundAliases(value: string): string[] {
   return value
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+/** The aliases that a Playground list repeats, in their listed order. */
+function repeatedAliases(aliases: string[]): string[] {
+  return [
+    ...new Set(
+      aliases.filter((alias, index) => aliases.indexOf(alias) !== index),
+    ),
+  ];
 }
 
 /** A comparable form of the set of aliases in a Playground list. */
@@ -197,6 +209,17 @@ export function RequestsPage({
     const list = playgroundAliases(pgModels);
     if (!pgToken || list.length === 0 || !pgText.trim()) {
       setPgError(t("requests.provideAVirtualApiKey"));
+      return;
+    }
+    if (list.length > PLAYGROUND_MAX_ALIASES) {
+      setPgError(t("requests.modelAliasLimit"));
+      return;
+    }
+    const repeated = repeatedAliases(list);
+    if (repeated.length > 0) {
+      setPgError(
+        t("requests.duplicateModelAliases", { aliases: repeated.join(", ") }),
+      );
       return;
     }
     if (!pgConfirm) {

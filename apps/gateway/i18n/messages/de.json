@@ -792,6 +792,8 @@
   "requests.virtualApiKey": "Virtueller API-Schlüssel",
   "requests.pasteAVirtualKeyToken": "Token eines virtuellen Schlüssels einfügen",
   "requests.modelAliasesCommaSeparated": "Modell-Aliasse, kommagetrennt",
+  "requests.modelAliasLimit": "Geben Sie 1 bis 16 unterschiedliche Modell-Aliasse ein.",
+  "requests.duplicateModelAliases": "Jeder Modell-Alias muss unterschiedlich sein. Entfernen Sie die wiederholten Aliase: {aliases}.",
   "requests.enterAPromptToCompare": "Prompt zum Modellvergleich eingeben…",
   "requests.iAuthorizeTheseCallsAnd": "Ich autorisiere diese Aufrufe und Kosten",
   "requests.runningModels": "Modelle werden ausgeführt…",

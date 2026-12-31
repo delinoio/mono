@@ -792,6 +792,8 @@
   "requests.virtualApiKey": "虚拟 API 密钥",
   "requests.pasteAVirtualKeyToken": "粘贴虚拟密钥令牌",
   "requests.modelAliasesCommaSeparated": "模型别名，以逗号分隔",
+  "requests.modelAliasLimit": "请输入 1 到 16 个不同的模型别名。",
+  "requests.duplicateModelAliases": "每个模型别名都必须不同。请删除重复的别名：{aliases}。",
   "requests.enterAPromptToCompare": "输入提示词，跨模型比较…",
   "requests.iAuthorizeTheseCallsAnd": "我授权这些调用和费用",
   "requests.runningModels": "正在运行模型…",

@@ -439,6 +439,59 @@ test("Estimate cost copies the Playground alias and prompt, not its token", asyn
   expect(estimate.queryByDisplayValue("secret-token")).toBeNull();
 });
 
+test("Playground rejects repeated and oversized model alias lists before dispatch", async () => {
+  const submitted: { action: string; input: Values }[] = [];
+  openRequests("#!/requests/playground", [], submitted);
+  await screen.findByRole("tab", { name: "Playground", selected: true });
+  fireEvent.change(screen.getByLabelText("Virtual API key"), {
+    target: { value: "secret-token" },
+  });
+  fireEvent.change(screen.getByLabelText("Input"), {
+    target: { value: "Explain this example" },
+  });
+  const { aliases, consent } = playgroundForm();
+
+  fireEvent.change(aliases, {
+    target: { value: "First, Second, First" },
+  });
+  fireEvent.click(consent);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Compare models" }));
+  });
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Each model alias must be different. Remove the repeated aliases: First.",
+  );
+  expect(submitted).toHaveLength(0);
+
+  const seventeen = Array.from({ length: 17 }, (_, index) => `m${index + 1}`);
+  fireEvent.change(aliases, { target: { value: seventeen.join(", ") } });
+  fireEvent.click(consent);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Compare models" }));
+  });
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Enter 1 to 16 distinct model aliases.",
+  );
+  expect(submitted).toHaveLength(0);
+
+  fireEvent.change(aliases, {
+    target: { value: seventeen.slice(0, 16).join(", ") },
+  });
+  fireEvent.click(consent);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Compare models" }));
+  });
+  expect(submitted.at(-1)).toEqual({
+    action: "playground",
+    input: {
+      Token: "secret-token",
+      Models: seventeen.slice(0, 16),
+      Text: "Explain this example",
+      Confirm: true,
+    },
+  });
+});
+
 test("Playground and cost estimates submit the same exact prompt text", async () => {
   const submitted: { action: string; input: Values }[] = [];
   openRequests("#!/requests/playground", [], submitted);
