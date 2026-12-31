@@ -13,6 +13,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { EmptyState } from "delino-ui/empty-state";
 import { Select, SelectOption } from "delino-ui/select";
 import { GitHubInstallationState } from "@delino/sandrun-protos/v1/common_pb";
 import {
@@ -428,26 +429,48 @@ function RunnerGroupDialog({
               hasFocusedPicker.current = true;
             }}
           >
-            <Select
-              label={t("integrations.github.groupDialog.label")}
-              placeholder={t("integrations.github.groupDialog.placeholder")}
-              value={selectedGroup === undefined ? null : groupId}
-              onValueChange={setPicked}
-            >
-              {data.runnerGroups.map((g) => (
-                <SelectOption
-                  key={String(g.githubRunnerGroupId)}
-                  value={String(g.githubRunnerGroupId)}
-                >
-                  {t(
-                    g.isDefault
-                      ? "integrations.github.groupDialog.defaultOption"
-                      : "integrations.github.groupDialog.option",
-                    { name: g.name, visibility: g.visibility },
-                  )}
-                </SelectOption>
-              ))}
-            </Select>
+            {data.runnerGroups.length === 0 ? (
+              <EmptyState
+                title={t("integrations.github.groupDialog.empty.title")}
+                description={t(
+                  "integrations.github.groupDialog.empty.description",
+                )}
+                action={
+                  groups.error == null ? (
+                    <Button
+                      type="button"
+                      variant={ButtonVariant.Secondary}
+                      disabled={groups.isFetching}
+                      pendingAnnouncement={t("common.loading")}
+                      onClick={() => void groups.refetch()}
+                    >
+                      {t("integrations.github.groupDialog.empty.refresh")}
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ) : (
+              <Select
+                label={t("integrations.github.groupDialog.label")}
+                placeholder={t("integrations.github.groupDialog.placeholder")}
+                value={selectedGroup === undefined ? null : groupId}
+                onValueChange={setPicked}
+              >
+                {data.runnerGroups.map((g) => (
+                  <SelectOption
+                    key={String(g.githubRunnerGroupId)}
+                    value={String(g.githubRunnerGroupId)}
+                  >
+                    {t(
+                      g.isDefault
+                        ? "integrations.github.groupDialog.defaultOption"
+                        : "integrations.github.groupDialog.option",
+                      { name: g.name, visibility: g.visibility },
+                    )}
+                  </SelectOption>
+                ))}
+              </Select>
+            )}
           </div>
         )}
       </QueryBoundary>

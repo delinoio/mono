@@ -11769,31 +11769,69 @@ describe("failed query refreshes", () => {
       expect((save as HTMLButtonElement).disabled).toBe(true);
     });
 
-    for (const [scenario, ids] of [
-      ["the saved group is absent", [1n]],
-      ["the list is empty", []],
-    ] as const) {
-      test(`blocks submission when ${scenario} on first load`, async () => {
-        const mock = createMockTransport();
-        await createClient(GitHubService, mock).updateGitHubInstallation({
-          organizationId: MOCK_IDS.acme,
-          installationId: MOCK_IDS.installation,
-          githubRunnerGroupId: 7n,
-        });
-        const fixture = runnerGroupFixture(mock);
-        fixture.setGroups(ids);
-        const { save, form, findGroup } = await openGroupDialog(
-          fixture.transport,
-        );
-
-        expect((await findGroup()).textContent).toBe(prompt);
-        expect((save as HTMLButtonElement).disabled).toBe(true);
-        await act(async () => {
-          fireEvent.submit(form);
-        });
-        expect(fixture.updates).toHaveLength(0);
+    test("blocks submission when the saved group is absent on first load", async () => {
+      const mock = createMockTransport();
+      await createClient(GitHubService, mock).updateGitHubInstallation({
+        organizationId: MOCK_IDS.acme,
+        installationId: MOCK_IDS.installation,
+        githubRunnerGroupId: 7n,
       });
-    }
+      const fixture = runnerGroupFixture(mock);
+      fixture.setGroups([1n]);
+      const { save, form, findGroup } = await openGroupDialog(
+        fixture.transport,
+      );
+
+      expect((await findGroup()).textContent).toBe(prompt);
+      expect((save as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+      expect(fixture.updates).toHaveLength(0);
+    });
+
+    test("offers a refresh notice instead of an empty picker when the list is empty", async () => {
+      const fixture = runnerGroupFixture(createMockTransport());
+      fixture.setGroups([]);
+      const { client, dialog, save, form } = await openGroupDialog(
+        fixture.transport,
+      );
+
+      await within(dialog).findByText("No runner groups are available");
+      expect(within(dialog).queryByRole("combobox")).toBeNull();
+      expect((save as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+      expect(fixture.updates).toHaveLength(0);
+
+      fixture.fail(Code.Internal);
+      await refetch(client);
+      await within(dialog).findByText(refreshNotice);
+      expect(
+        within(dialog).queryByRole("button", { name: "Refresh" }),
+      ).toBeNull();
+      fixture.fail();
+      await click(within(dialog).getByRole("button", { name: "Try again" }));
+      expect(
+        within(dialog).getByRole("button", { name: "Refresh" }),
+      ).toBeTruthy();
+
+      fixture.setGroups();
+      await click(within(dialog).getByRole("button", { name: "Refresh" }));
+      const group = await within(dialog).findByRole("combobox", {
+        name: "Runner group",
+      });
+      expect(group.textContent).toBe(prompt);
+      expect((save as HTMLButtonElement).disabled).toBe(true);
+      await choose(group, selectedGroup);
+      expect((save as HTMLButtonElement).disabled).toBe(false);
+      await click(save);
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+      expect(fixture.updates).toEqual([
+        expect.objectContaining({ githubRunnerGroupId: 7n }),
+      ]);
+    });
 
     test("keeps a current selection through a transient failure and a successful retry", async () => {
       const fixture = runnerGroupFixture(createMockTransport());

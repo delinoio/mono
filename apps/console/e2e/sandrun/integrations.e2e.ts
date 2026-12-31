@@ -916,6 +916,37 @@ describe("integrations", () => {
     ).toBe(0);
   });
 
+  test("shows a refresh action when the organization has no runner groups", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const installation = await openRunnerGroupFixture({ app, browser, screen });
+    await browser.evaluate(async () => {
+      await window.sandrunRunnerGroupFixture.setGroups([]);
+      return null;
+    });
+    await installation.getByRole("button", "Change runner group").tap();
+    const dialog = screen.getByRole("dialog", "Change the runner group");
+    const group = dialog.getByRole("combobox", "Runner group");
+    const save = dialog.getByRole("button", "Save");
+    await expect(
+      dialog.getByText("No runner groups are available"),
+    ).toBeVisible();
+    await expect(group).toBeHidden();
+    await expect(save).toBeDisabled();
+    await app.screenshot("runner-group-empty");
+
+    await browser.evaluate(async () => {
+      await window.sandrunRunnerGroupFixture.setGroups();
+      return null;
+    });
+    await dialog.getByRole("button", "Refresh").tap();
+    await expect(group).toBeVisible();
+    await expect(group).toHaveText("Choose a runner group");
+    await expect(save).toBeDisabled();
+  });
+
   test("names the renamed GitHub organization in the unlink confirmation", async ({
     app,
     browser,
