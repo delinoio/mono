@@ -91,12 +91,18 @@ func TestUnknownRouteAndMethod(t *testing.T) {
 }
 
 // fixtureRequestTimeout bounds one request of a fixture client against a
-// loopback server, from the dial to the end of the body read. http.DefaultClient
-// has no deadline, so a response that is never completed would stall a test
+// loopback server, from the dial to the end of the body read. Without a
+// deadline, a response that is never completed would stall a test
 // before it reaches waitLogged and its teardown.
 const fixtureRequestTimeout = 10 * time.Second
 
-var fixtureClient = &http.Client{Timeout: fixtureRequestTimeout}
+// Each server owns its transport. Closing another httptest server can close
+// idle connections on the default transport while a request is in progress.
+func fixtureClient(ts *httptest.Server, timeout time.Duration) *http.Client {
+	client := ts.Client()
+	client.Timeout = timeout
+	return client
+}
 
 // fixtureLimits bounds the waits of the request-log fixture.
 type fixtureLimits struct {
@@ -286,7 +292,7 @@ func exchangeLogged(t *testing.T, report fixtureReporter, limits fixtureLimits, 
 	ts, logs, logged, stop := startLoggedServer(report, limits.stop, handler)
 	defer stop()
 
-	client := &http.Client{Timeout: limits.request}
+	client := fixtureClient(ts, limits.request)
 	resp, err := client.Get(ts.URL + "/probe")
 	failOnTimeout(report, limits.request, err)
 	exchange.clientErr = err
@@ -666,7 +672,7 @@ func TestRequestLogBytesForHead(t *testing.T) {
 			if err != nil {
 				t.Fatalf("new request: %v", err)
 			}
-			resp, err := fixtureClient.Do(req)
+			resp, err := fixtureClient(ts, fixtureRequestTimeout).Do(req)
 			if err != nil {
 				t.Fatalf("do request: %v", err)
 			}
