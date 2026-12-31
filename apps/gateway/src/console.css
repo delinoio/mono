@@ -1529,6 +1529,10 @@ strong.value {
   border-bottom: 1px solid var(--gw-border);
 }
 
+.table-toolbar > .row {
+  min-width: 0;
+}
+
 .search-field {
   position: relative;
   display: flex;
