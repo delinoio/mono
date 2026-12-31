@@ -54,6 +54,44 @@ describe("Markdown", () => {
     );
   });
 
+  test("labels task list checkboxes with the task they describe", () => {
+    const { getByRole } = render(
+      <Markdown
+        text={[
+          "- [x] **tests** pass",
+          "- [ ] update `docs`",
+          "  - [ ] nested task",
+        ].join("\n")}
+      />,
+    );
+    expect(
+      (getByRole("checkbox", { name: "tests pass" }) as HTMLInputElement)
+        .checked,
+    ).toBe(true);
+    expect(
+      (getByRole("checkbox", { name: "update docs" }) as HTMLInputElement)
+        .checked,
+    ).toBe(false);
+    expect(
+      (getByRole("checkbox", { name: "nested task" }) as HTMLInputElement)
+        .checked,
+    ).toBe(false);
+    const loose = render(
+      <Markdown text={"- [x] first task\n\n- [ ] second task"} />,
+    );
+    expect(
+      (loose.getByRole("checkbox", { name: "first task" }) as HTMLInputElement)
+        .checked,
+    ).toBe(true);
+    expect(
+      (
+        loose.getByRole("checkbox", {
+          name: "second task",
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(false);
+  });
+
   test("scopes generated footnote links to each message", () => {
     const { container } = render(
       <>
