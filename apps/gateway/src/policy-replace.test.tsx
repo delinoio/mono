@@ -68,6 +68,7 @@ async function openForm(stored: {
 }) {
   const sent: Values[] = [];
   const reads: string[] = [];
+  let heldRead: Promise<void> | undefined;
   const results: Values = {
     "identity.list": {
       Actor: "owner",
@@ -98,6 +99,9 @@ async function openForm(stored: {
       if (stored.failedReads?.has(key)) {
         return Response.json({ code: "permission_denied" }, { status: 403 });
       }
+      const hold = heldRead;
+      heldRead = undefined;
+      if (hold) await hold;
       const direct = key ? (stored.keys?.[key] as Values | undefined) : {};
       if (!direct) {
         return Response.json({ code: "permission_denied" }, { status: 403 });
@@ -132,6 +136,9 @@ async function openForm(stored: {
       fireEvent.click(dialog.getByRole("button", { name }));
     },
     alert: () => dialog.queryByRole("alert")?.textContent,
+    holdNextRead(promise: Promise<void>) {
+      heldRead = promise;
+    },
     async enterKey(key: string) {
       const input = field(
         "Virtual key ID (optional — blank for workspace policy)",
@@ -614,6 +621,43 @@ test.each(["Allowed models", "Allowed providers"])(
     }
   },
 );
+
+test("policy fields stay frozen during the submit-time read", async () => {
+  let release!: () => void;
+  const submitRead = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const stored = record();
+  const form = await openForm({ workspace: stored });
+  form.holdNextRead(submitRead);
+  const budget = form.field("Budget (micro-USD)");
+  const rpm = form.field("Requests / min (RPM)");
+  const rules = form.field("Content and tool rules (JSON)");
+  const confirm = form.field("Replace the selected policy") as HTMLInputElement;
+  const mode = form.dialog.getByRole("button", {
+    name: "Advanced JSON",
+  }) as HTMLButtonElement;
+  form.type("Budget (micro-USD)", "2600000");
+  fireEvent.click(confirm);
+  const reads = form.reads.length;
+  fireEvent.click(form.dialog.getByRole("button", { name: "Replace policy" }));
+  await waitFor(() => expect(form.reads.length).toBe(reads + 1));
+
+  expect(budget.readOnly).toBe(true);
+  expect(rpm.readOnly).toBe(true);
+  expect(rules.readOnly).toBe(true);
+  expect(confirm.disabled).toBe(true);
+  expect(mode.disabled).toBe(true);
+  fireEvent.change(budget, { target: { value: "2710000" } });
+  expect(budget.value).toBe("2600000");
+
+  release();
+  await waitFor(() => expect(form.sent.length).toBe(1));
+  expect(form.sent[0]!.Limits).toEqual({
+    ...(stored.Limits as Values),
+    Budget: 2600000,
+  });
+});
 
 test("a guided value that is not a whole number is named", async () => {
   const form = await openForm({ workspace: record() });

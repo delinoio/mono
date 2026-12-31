@@ -297,6 +297,10 @@ export function PolicyForm({
 
   const ready =
     loadedTarget === target && loaded?.key === target ? loaded : undefined;
+  // A replacement reads the stored policy again before it submits the request.
+  // Freeze the shown target and fields until that request settles so that the
+  // displayed values match the submitted fields.
+  const locked = pending || reading;
   /** The object below the guided inputs: the stored one or the edited JSON. */
   function underInputs(object: PolicyObject): Values {
     if (!ready) return {};
@@ -318,6 +322,7 @@ export function PolicyForm({
   };
 
   function edit(change: (draft: PolicyDraft) => PolicyDraft) {
+    if (locked) return;
     setLoaded(
       (current) => current && { ...current, draft: change(current.draft) },
     );
@@ -328,6 +333,7 @@ export function PolicyForm({
     const under = inputText(underInputs(object), field);
     return {
       value: ready?.draft[object].inputs[field] ?? under,
+      readOnly: locked,
       onChange: (e: { target: { value: string } }) => {
         const { value } = e.target;
         edit((draft) => {
@@ -347,6 +353,7 @@ export function PolicyForm({
       : "";
     return {
       value: ready?.draft[object].typed ?? text,
+      readOnly: locked,
       onChange: (e: { target: { value: string } }) => {
         const { value } = e.target;
         const typed = value === text ? undefined : value;
@@ -360,6 +367,7 @@ export function PolicyForm({
 
   const guardInput = {
     value: ready?.draft.Guard ?? "",
+    readOnly: locked,
     onChange: (e: { target: { value: string } }) => {
       const { value } = e.target;
       edit((draft) => ({ ...draft, Guard: value }));
@@ -406,7 +414,7 @@ export function PolicyForm({
     // Enter can submit from the key input. Show that policy first.
     if (key !== target) return changeTarget(key);
     const controller = reader.current;
-    if (!ready || reading || !controller) return;
+    if (!ready || locked || !controller) return;
     if (!confirmed) {
       setLocalError(t("policyForm.checkReplaceTheSelectedPolicy"));
       return;
@@ -450,7 +458,7 @@ export function PolicyForm({
             spellCheck={false}
             placeholder={t("policyForm.leaveBlankForWorkspaceDefault")}
             value={keyId}
-            readOnly={pending || reading}
+            readOnly={locked}
             onChange={(e) => setKeyId(e.target.value)}
             onBlur={() => changeTarget(keyId.trim())}
           />
@@ -464,7 +472,7 @@ export function PolicyForm({
             type="button"
             className={!advanced ? "seg-btn seg-btn-active" : "seg-btn"}
             aria-pressed={!advanced}
-            disabled={!ready}
+            disabled={!ready || locked}
             onClick={() => switchMode(false)}
           >
             {t("policyForm.guided")}
@@ -473,7 +481,7 @@ export function PolicyForm({
             type="button"
             className={advanced ? "seg-btn seg-btn-active" : "seg-btn"}
             aria-pressed={advanced}
-            disabled={!ready}
+            disabled={!ready || locked}
             onClick={() => switchMode(true)}
           >
             {t("policyForm.advancedJson")}
@@ -613,6 +621,7 @@ export function PolicyForm({
           type="checkbox"
           required
           checked={confirmed}
+          disabled={locked}
           onChange={(e) => setConfirmed(e.target.checked)}
         />
       </label>
@@ -631,7 +640,7 @@ export function PolicyForm({
         >
           {t("common.cancel")}
         </button>
-        <button className="primary" disabled={pending || reading || !ready}>
+        <button className="primary" disabled={locked || !ready}>
           {t("common.replacePolicy")}
         </button>
       </div>
