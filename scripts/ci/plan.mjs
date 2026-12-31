@@ -89,6 +89,10 @@ const fixtureTestInputs = new Map([
   [".github/workflows/lino-ios.yml", ["scripts/ci/lino-release.test.mjs"]],
   [".github/workflows/nightly-tests.yml", ["scripts/ci/ci-workflows.test.mjs"]],
   [
+    ".github/workflows/dependency-audit.yml",
+    ["scripts/ci/ci-workflows.test.mjs"],
+  ],
+  [
     ".github/workflows/ownsand-linux-image.yml",
     ["scripts/ci/deploy-workflow.test.mjs"],
   ],
@@ -191,15 +195,33 @@ const envLoaderInput =
 // scripts that they run select the Go checks.
 const imageScriptTest = /^cmds\/ownsand-agent\/images\/linux\/[^/]+_test\.go$/;
 
+// `test:tooling` runs every `*.test.mjs` file directly in these two skill
+// script directories, so a changed or added test file selects itself.
+const skillScriptTest =
+  /^\.agents\/skills\/(?:bug-bash|fix-many-issues)\/scripts\/[^/]+\.test\.mjs$/;
+
+function revisionHasPath(root, revision, path) {
+  try {
+    execFileSync("git", ["cat-file", "-e", `${revision}:${path}`], {
+      cwd: root,
+      stdio: "ignore",
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Publish only fixed test paths. A shared or unknown tooling input selects
 // the complete suite, even if another file selected a narrower set.
-function planFixtures(paths) {
+function planFixtures(paths, existingSkillTests = new Set()) {
   const tests = new Set();
   for (const path of paths) {
     for (const test of fixtureTestInputs.get(path) ?? []) tests.add(test);
     if (nativeVersionInput.test(path))
       tests.add("scripts/ci/native-version.test.mjs");
     if (imageScriptTest.test(path)) tests.add(plannerTest);
+    if (existingSkillTests.has(path)) tests.add(path);
     if (realApiSuiteInput.test(path) || envLoaderInput.test(path))
       tests.add("scripts/ci/turbo-env.test.mjs");
     if (realApiSuiteInput.test(path))
@@ -909,6 +931,14 @@ export function plan(cwd, base, head, { includeUntracked = false } = {}) {
       maxBuffer: 32 * 1024 * 1024,
     },
   ).split("\0");
+  // A deleted or renamed skill test has no file at head, and `node --test`
+  // fails on a path that does not exist.
+  const root = repositoryRoot(cwd);
+  const existingSkillTests = new Set(
+    paths.filter(
+      (path) => skillScriptTest.test(path) && revisionHasPath(root, head, path),
+    ),
+  );
   // The release files that the `github-release` packages of the validation
   // checkout declare. `deploy-plan.mjs --check` verifies them in the changesets
   // job, so a change, deletion or rename of one must run it. The diff lists
@@ -941,7 +971,7 @@ export function plan(cwd, base, head, { includeUntracked = false } = {}) {
   const licenses = paths.some(isLicenseInput);
   return {
     format,
-    ...planFixtures(paths),
+    ...planFixtures(paths, existingSkillTests),
     changesets,
     go,
     rust,
