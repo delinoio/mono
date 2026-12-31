@@ -6,15 +6,10 @@ package credstore
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"time"
 )
-
-// errReadTimeout reports that a credential file read was still pending at the
-// store wait limit.
-var errReadTimeout = errors.New("timed out reading the credential file")
 
 // loadContext ignores retryDeadline: it bounds lock waits and sharing
 // violation retries, which only Windows has. It must not end a read here,

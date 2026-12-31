@@ -46,6 +46,167 @@ func holdWithoutDeleteShare(t *testing.T, path string) (release func()) {
 	return release
 }
 
+// stalledReadFile is a lockedFile whose Read stays in flight until its read
+// deadline passes or it is closed.
+type stalledReadFile struct {
+	started     chan struct{}
+	startOnce   sync.Once
+	release     chan struct{}
+	releaseOnce sync.Once
+	closed      chan struct{}
+	closeOnce   sync.Once
+	mu          sync.Mutex
+	expired     bool
+	timer       *time.Timer
+}
+
+func newStalledReadFile() *stalledReadFile {
+	return &stalledReadFile{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+		closed:  make(chan struct{}),
+	}
+}
+
+func (f *stalledReadFile) releaseRead() {
+	f.releaseOnce.Do(func() { close(f.release) })
+}
+
+func (f *stalledReadFile) Read([]byte) (int, error) {
+	f.startOnce.Do(func() { close(f.started) })
+	<-f.release
+	f.mu.Lock()
+	expired := f.expired
+	f.mu.Unlock()
+	if !expired {
+		return 0, io.EOF
+	}
+	return 0, &os.PathError{Op: "read", Path: FileName, Err: os.ErrDeadlineExceeded}
+}
+
+func (f *stalledReadFile) SetReadDeadline(t time.Time) error {
+	f.mu.Lock()
+	if f.timer != nil {
+		f.timer.Stop()
+		f.timer = nil
+	}
+	if t.IsZero() {
+		f.mu.Unlock()
+		return nil
+	}
+	if remaining := time.Until(t); remaining <= 0 {
+		f.expired = true
+		f.mu.Unlock()
+		f.releaseRead()
+		return nil
+	} else {
+		var timer *time.Timer
+		timer = time.AfterFunc(remaining, func() {
+			f.mu.Lock()
+			if f.timer == timer {
+				f.expired = true
+			}
+			f.mu.Unlock()
+			f.releaseRead()
+		})
+		f.timer = timer
+	}
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *stalledReadFile) Close() error {
+	f.mu.Lock()
+	if f.timer != nil {
+		f.timer.Stop()
+		f.timer = nil
+	}
+	f.mu.Unlock()
+	f.closeOnce.Do(func() { close(f.closed) })
+	f.releaseRead()
+	return nil
+}
+
+// An in-flight Windows file read that stalls must end Update at the caller's
+// deadline, close the file handle and release the store lock. This is separate
+// from waiting on a held store lock: the lock is already held and the read is
+// in progress.
+func TestWindowsUpdateEndsAStalledRead(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openLockedFile.
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+		want   error
+	}{
+		{"canceled", true, context.Canceled},
+		{"deadline", false, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := savedStore(t)
+			stalled := newStalledReadFile()
+			previousOpen := openLockedFile
+			openLockedFile = func(path string) (lockedFile, error) {
+				if path != s.Path() {
+					return previousOpen(path)
+				}
+				return stalled, nil
+			}
+			t.Cleanup(func() { openLockedFile = previousOpen })
+
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			if tc.cancel {
+				ctx, cancel = context.WithCancel(t.Context())
+				defer cancel()
+			}
+			called := false
+			done := make(chan error, 1)
+			start := time.Now()
+			go func() {
+				done <- s.Update(ctx, time.Now().Add(5*time.Second), func([]byte, bool) ([]byte, bool, error) {
+					called = true
+					return []byte("new"), true, nil
+				})
+			}()
+			select {
+			case <-stalled.started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("credential read did not start")
+			}
+			if tc.cancel {
+				cancel()
+			}
+			select {
+			case err := <-done:
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("Update error = %v, want %v", err, tc.want)
+				}
+				if elapsed := time.Since(start); elapsed > 2*time.Second {
+					t.Fatalf("Update took %s", elapsed)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("Update kept waiting for the stalled credential read")
+			}
+			if called {
+				t.Fatal("Update ran its callback despite the read failure")
+			}
+			select {
+			case <-stalled.closed:
+			case <-time.After(time.Second):
+				t.Fatal("stalled credential read handle stayed open after Update returned")
+			}
+			unlock, err := s.lock()
+			if err != nil {
+				t.Fatalf("store lock stayed held after a stalled read: %v", err)
+			}
+			unlock()
+			got, err := os.ReadFile(s.Path())
+			if err != nil || string(got) != "content" {
+				t.Fatalf("stored credential = %q, error %v, want unchanged content", got, err)
+			}
+		})
+	}
+}
+
 func TestWindowsCredentialReadSerializesReplacement(t *testing.T) { //nolint:paralleltest // Not parallel: replaces tryLockFileFn.
 	s := Store{Dir: t.TempDir()}
 	old, next := []byte("old credentials"), []byte("new credentials")

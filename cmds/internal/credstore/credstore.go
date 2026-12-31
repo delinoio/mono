@@ -26,6 +26,10 @@ const replaceRetryTimeout = 2 * time.Second
 // ErrNotFound reports that no credentials are stored.
 var ErrNotFound = errors.New("credstore: no stored credentials")
 
+// errReadTimeout reports that a credential file read was still pending at the
+// store wait limit.
+var errReadTimeout = errors.New("timed out reading the credential file")
+
 // Store is a credential file in one directory.
 type Store struct {
 	Dir string

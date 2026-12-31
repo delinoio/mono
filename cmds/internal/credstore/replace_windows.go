@@ -7,6 +7,7 @@ package credstore
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"time"
 
@@ -22,11 +23,8 @@ const replaceRetryInterval = 10 * time.Millisecond
 // deny replacement while a reader has the destination open, so the reader
 // must close its handle before releasing the lock.
 func (s Store) loadContext(ctx context.Context, retryDeadline time.Time) ([]byte, error) {
-	if retryDeadline.IsZero() {
-		return s.readWithLockUntil(ctx, retryDeadline, os.ReadFile)
-	}
 	return s.readWithLockUntil(ctx, retryDeadline, func(path string) ([]byte, error) {
-		return readFileRetry(ctx, retryDeadline, path, os.ReadFile)
+		return readPathWithin(ctx, retryDeadline, path, !retryDeadline.IsZero())
 	})
 }
 
@@ -42,15 +40,192 @@ func (s Store) readWithLockUntil(ctx context.Context, retryDeadline time.Time, r
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return s.read(read)
+	return s.readResult(read(s.Path()))
+}
+
+func (s Store) readResult(data []byte, err error) ([]byte, error) {
+	if err == nil {
+		return data, nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrLockTimeout) {
+		return nil, err
+	}
+	return s.read(func(string) ([]byte, error) { return data, err })
 }
 
 // readLocked reads the credential file while the caller already holds the
-// store lock.
+// store lock. The read stops at ctx, retryDeadline or WaitLimit, whichever
+// comes first, cancels a stalled overlapped read and closes its handle before
+// the caller releases the store lock.
 func (s Store) readLocked(ctx context.Context, retryDeadline time.Time) ([]byte, error) {
-	return s.read(func(path string) ([]byte, error) {
-		return readFileRetry(ctx, retryDeadline, path, os.ReadFile)
-	})
+	return s.readResult(readPathWithin(ctx, retryDeadline, s.Path(), true))
+}
+
+// lockedFile is the file interface of a Windows credential read. The file is
+// opened for overlapped I/O so a stalled read can be canceled and its handle
+// closed before the store lock is released.
+type lockedFile interface {
+	io.ReadCloser
+	SetReadDeadline(time.Time) error
+}
+
+// openLockedFile opens the credential file for overlapped I/O. It is a test
+// seam: tests replace it to stall a read deterministically.
+var openLockedFile = func(path string) (lockedFile, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|windows.FILE_FLAG_OVERLAPPED, 0)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+// readPathWithin reads path under the store lock and stops at ctx,
+// retryDeadline or WaitLimit, whichever comes first. retrySharing allows
+// another attempt after a sharing violation until the short replace retry
+// timeout or retryDeadline.
+func readPathWithin(ctx context.Context, retryDeadline time.Time, path string, retrySharing bool) ([]byte, error) {
+	limit := time.Now().Add(WaitLimit)
+	if !retryDeadline.IsZero() && retryDeadline.Before(limit) {
+		limit = retryDeadline
+	}
+	if d, ok := ctx.Deadline(); ok && d.Before(limit) {
+		limit = d
+	}
+	if err := readWaitError(ctx, retryDeadline, limit); err != nil {
+		return nil, err
+	}
+	retryUntil := time.Now().Add(replaceRetryTimeout)
+	if !retryDeadline.IsZero() && retryDeadline.Before(retryUntil) {
+		retryUntil = retryDeadline
+	}
+	var sharingErr error
+	for {
+		if err := readWaitError(ctx, retryDeadline, limit); err != nil {
+			return nil, err
+		}
+		if sharingErr != nil && (!retrySharing || !time.Now().Before(retryUntil)) {
+			return nil, sharingErr
+		}
+		f, err := openLockedFileWithin(ctx, retryDeadline, limit, path)
+		if err != nil {
+			if retrySharing && errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+				sharingErr = err
+				if !time.Now().Before(retryUntil) {
+					return nil, sharingErr
+				}
+				if !waitForRetry(ctx, retryUntil, replaceRetryInterval) {
+					if waitErr := operationDeadlineError(ctx, retryDeadline); waitErr != nil {
+						return nil, waitErr
+					}
+					return nil, sharingErr
+				}
+				continue
+			}
+			if sharingErr != nil && !retryDeadline.IsZero() && !time.Now().Before(retryDeadline) {
+				return nil, sharingErr
+			}
+			return nil, err
+		}
+		data, err := readOpenedLockedFile(ctx, retryDeadline, limit, f)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrLockTimeout) {
+			return nil, err
+		}
+		if sharingErr != nil && !retryDeadline.IsZero() && !time.Now().Before(retryDeadline) {
+			return nil, sharingErr
+		}
+		return data, err
+	}
+}
+
+func readWaitError(ctx context.Context, retryDeadline, limit time.Time) error {
+	if err := operationDeadlineError(ctx, retryDeadline); err != nil {
+		return err
+	}
+	if !time.Now().Before(limit) {
+		return errReadTimeout
+	}
+	return nil
+}
+
+// openLockedFileWithin opens path in a goroutine so a stalled CreateFile call
+// does not keep the caller waiting past its deadline. The goroutine closes a
+// late file handle when the caller already stopped waiting.
+//
+// Workaround: Windows CreateFile has no cancellation for a pending open. The
+// goroutine finishes when the filesystem answers and then closes the handle.
+// Remove this when the open can be canceled directly.
+func openLockedFileWithin(ctx context.Context, retryDeadline, limit time.Time, path string) (lockedFile, error) {
+	if err := readWaitError(ctx, retryDeadline, limit); err != nil {
+		return nil, err
+	}
+	type result struct {
+		f   lockedFile
+		err error
+	}
+	done := make(chan result)
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		f, err := openLockedFile(path)
+		if err == nil {
+			if waitErr := readWaitError(ctx, retryDeadline, limit); waitErr != nil {
+				_ = f.Close()
+				f = nil
+				err = waitErr
+			}
+		}
+		select {
+		case done <- result{f: f, err: err}:
+		case <-stop:
+			if f != nil {
+				_ = f.Close()
+			}
+		}
+	}()
+	timer := time.NewTimer(time.Until(limit))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		if err := readWaitError(ctx, retryDeadline, limit); err != nil {
+			return nil, err
+		}
+		return nil, errReadTimeout
+	case r := <-done:
+		if r.err == nil {
+			if err := readWaitError(ctx, retryDeadline, limit); err != nil {
+				_ = r.f.Close()
+				return nil, err
+			}
+		}
+		return r.f, r.err
+	}
+}
+
+func readOpenedLockedFile(ctx context.Context, retryDeadline, limit time.Time, f lockedFile) ([]byte, error) {
+	defer func() { _ = f.Close() }()
+	if err := readWaitError(ctx, retryDeadline, limit); err != nil {
+		return nil, err
+	}
+	if err := f.SetReadDeadline(limit); err != nil {
+		return nil, err
+	}
+	if ctx.Done() != nil {
+		stop := context.AfterFunc(ctx, func() { _ = f.SetReadDeadline(time.Now()) })
+		defer stop()
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		if waitErr := readWaitError(ctx, retryDeadline, limit); waitErr != nil && errors.Is(err, os.ErrDeadlineExceeded) {
+			return nil, waitErr
+		}
+		return nil, err
+	}
+	if err := readWaitError(ctx, retryDeadline, limit); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 // readFileRetry reads path with read. The caller holds the store lock. Another
