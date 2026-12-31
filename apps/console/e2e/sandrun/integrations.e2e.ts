@@ -58,7 +58,7 @@ describe("integrations", () => {
             .getByLabel(opening.credential, { exact: true })
             .fill("synthetic-unsent-key");
         }
-        if (opening.opener === "Change runner group") {
+        if (opening.opener === "Change runner group for acme-robotics") {
           await expect(
             dialog.getByRole("combobox", "Runner group"),
           ).toBeVisible();
@@ -563,8 +563,13 @@ describe("integrations", () => {
     await expect(list.getByText("acme-robotics · Active")).toBeVisible();
     await expect(screen.getByRole("button", "Show more")).toBeHidden();
 
-    await later.getByRole("button", "Change runner group").tap();
-    const runnerGroup = screen.getByRole("dialog", "Change the runner group");
+    await later
+      .getByRole("button", "Change runner group for acme-robotics-201")
+      .tap();
+    const runnerGroup = screen.getByRole(
+      "dialog",
+      "Change the runner group for acme-robotics-201",
+    );
     await runnerGroup.getByRole("combobox", "Runner group").tap();
     await screen.getByRole("option", "sandrun-private · selected").tap();
     await runnerGroup.getByRole("button", "Save").tap();
@@ -594,8 +599,11 @@ describe("integrations", () => {
     const trigger = screen
       .getByRole("listitem")
       .filter({ hasText: "acme-robotics · Active" })
-      .getByRole("button", "Change runner group");
-    const dialog = screen.getByRole("dialog", "Change the runner group");
+      .getByRole("button", "Change runner group for acme-robotics");
+    const dialog = screen.getByRole(
+      "dialog",
+      "Change the runner group for acme-robotics",
+    );
     await expect(trigger).toBeVisible();
     await browser.evaluate(() => {
       const fixture = window.sandrunRunnerGroupFixture;
@@ -744,9 +752,13 @@ describe("integrations", () => {
         .getByRole("list", "GitHub installations")
         .getByRole("listitem")
         .filter({ hasText: "acme-robotics · Active" });
-      await installation.getByRole("button", "Change runner group").tap();
-
-      const dialog = screen.getByRole("dialog", "Change the runner group");
+      await installation
+        .getByRole("button", "Change runner group for acme-robotics")
+        .tap();
+      const dialog = screen.getByRole(
+        "dialog",
+        "Change the runner group for acme-robotics",
+      );
       const group = dialog.getByRole("combobox", "Runner group");
       const save = dialog.getByRole("button", "Save");
       await group.tap();
@@ -848,8 +860,13 @@ describe("integrations", () => {
       await window.sandrunRunnerGroupFixture.setGroups([]);
       return null;
     });
-    await installation.getByRole("button", "Change runner group").tap();
-    const dialog = screen.getByRole("dialog", "Change the runner group");
+    await installation
+      .getByRole("button", "Change runner group for acme-robotics")
+      .tap();
+    const dialog = screen.getByRole(
+      "dialog",
+      "Change the runner group for acme-robotics",
+    );
     const save = dialog.getByRole("button", "Save");
 
     await expect(
@@ -885,8 +902,13 @@ describe("integrations", () => {
     screen,
   }) => {
     const installation = await openRunnerGroupFixture({ app, browser, screen });
-    await installation.getByRole("button", "Change runner group").tap();
-    const dialog = screen.getByRole("dialog", "Change the runner group");
+    await installation
+      .getByRole("button", "Change runner group for acme-robotics")
+      .tap();
+    const dialog = screen.getByRole(
+      "dialog",
+      "Change the runner group for acme-robotics",
+    );
     const group = dialog.getByRole("combobox", "Runner group");
     const save = dialog.getByRole("button", "Save");
     await group.tap();
@@ -916,8 +938,13 @@ describe("integrations", () => {
     screen,
   }) => {
     const installation = await openRunnerGroupFixture({ app, browser, screen });
-    await installation.getByRole("button", "Change runner group").tap();
-    const dialog = screen.getByRole("dialog", "Change the runner group");
+    await installation
+      .getByRole("button", "Change runner group for acme-robotics")
+      .tap();
+    const dialog = screen.getByRole(
+      "dialog",
+      "Change the runner group for acme-robotics",
+    );
     const group = dialog.getByRole("combobox", "Runner group");
     await expect(group).toHaveText("Default (default) · all");
 
@@ -937,8 +964,13 @@ describe("integrations", () => {
     screen,
   }) => {
     const installation = await openRunnerGroupFixture({ app, browser, screen });
-    await installation.getByRole("button", "Change runner group").tap();
-    const dialog = screen.getByRole("dialog", "Change the runner group");
+    await installation
+      .getByRole("button", "Change runner group for acme-robotics")
+      .tap();
+    const dialog = screen.getByRole(
+      "dialog",
+      "Change the runner group for acme-robotics",
+    );
     const group = dialog.getByRole("combobox", "Runner group");
     const save = dialog.getByRole("button", "Save");
     await expect(group).toHaveText("Default (default) · all");
@@ -992,7 +1024,9 @@ describe("integrations", () => {
     await screen.getByRole("button", "Show more").tap();
     await expect(later).toBeVisible();
     await expect(later.getByRole("button", "Unlink")).toBeHidden();
-    await expect(later.getByRole("button", "Change runner group")).toBeHidden();
+    await expect(
+      later.getByRole("button", "Change runner group for northwind-201"),
+    ).toBeHidden();
 
     await app.open("/orgs/acme/sandrun/integrations");
     await expect(list.getByText("acme-robotics · Active")).toBeVisible();

@@ -431,7 +431,7 @@ async function waitForDialogExit(dialog: HTMLElement) {
 const UNMOUNTED_ON_DISMISSAL: ReadonlySet<string> = new Set([
   "Create a runner profile",
   editProfile.title,
-  "Change the runner group",
+  "Change the runner group for acme-robotics",
 ]);
 
 async function type(element: HTMLElement, value: string) {
@@ -3827,7 +3827,7 @@ describe("integrations", () => {
         );
       }
       const submit = form.getByRole("button", { name: opening.action });
-      if (opening.opener === "Change runner group") {
+      if (opening.opener === "Change runner group for acme-robotics") {
         await form.findByRole("combobox", { name: "Runner group" });
       }
       const endExit = holdDialogExit(dialog);
@@ -4195,7 +4195,9 @@ describe("integrations", () => {
         expect(later.getByText("acme-robotics-201 · Active")).toBeTruthy();
         expect(later.getByRole("button", { name: "Unlink" })).toBeTruthy();
         expect(
-          later.getByRole("button", { name: "Change runner group" }),
+          later.getByRole("button", {
+            name: "Change runner group for acme-robotics-201",
+          }),
         ).toBeTruthy();
       }
       expect(
@@ -11673,7 +11675,7 @@ describe("failed query refreshes", () => {
       ).getAllByRole("listitem")[0]!;
       await click(
         within(installation).getByRole("button", {
-          name: "Change runner group",
+          name: "Change runner group for acme-robotics",
         }),
       );
       const dialog = screen.getByRole("dialog");
@@ -11691,6 +11693,37 @@ describe("failed query refreshes", () => {
       await click(group);
       await click(await screen.findByRole("option", { name }));
     }
+
+    test("identifies the GitHub organization on each trigger and dialog", async () => {
+      const fixture = runnerGroupFixture(createMockTransport());
+      renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+        transport: fixture.transport,
+      });
+      const list = await screen.findByRole("list", {
+        name: "GitHub installations",
+      });
+      for (const login of ["acme-robotics", "acme-robotics-2"]) {
+        const row = within(list)
+          .getAllByRole("listitem")
+          .find((item) => item.textContent?.startsWith(`${login} · `));
+        expect(row).toBeDefined();
+        const trigger = within(row!).getByRole("button", {
+          name: `Change runner group for ${login}`,
+        });
+        expect(trigger.textContent).toBe("Change runner group");
+        await click(trigger);
+        const dialog = await screen.findByRole("dialog", {
+          name: `Change the runner group for ${login}`,
+        });
+        expect(
+          await within(dialog).findByRole("combobox", {
+            name: "Runner group",
+          }),
+        ).toBeTruthy();
+        await click(within(dialog).getByRole("button", { name: "Cancel" }));
+        await waitFor(() => expect(dialog.isConnected).toBe(false));
+      }
+    });
 
     test("requires a new choice after a successful refresh removes the selected group", async () => {
       const fixture = runnerGroupFixture(createMockTransport());
@@ -11844,7 +11877,9 @@ describe("failed query refreshes", () => {
         ).querySelector("li")!,
       );
       await click(
-        reopened.getByRole("button", { name: "Change runner group" }),
+        reopened.getByRole("button", {
+          name: "Change runner group for acme-robotics",
+        }),
       );
       const next = await screen.findByRole("combobox", {
         name: "Runner group",

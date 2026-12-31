@@ -52,8 +52,8 @@ export const integrationOpenings: readonly IntegrationOpening[] = [
     mutation: "RemoveOwnSandLink",
   },
   {
-    opener: "Change runner group",
-    title: "Change the runner group",
+    opener: "Change runner group for acme-robotics",
+    title: "Change the runner group for acme-robotics",
     action: "Save",
     role: "dialog",
     mutation: "UpdateGitHubInstallation",
