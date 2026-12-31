@@ -503,7 +503,11 @@ export function AppSidebar({
             )}
             aria-label={ariaLabel}
             onClick={(event) => {
-              if ((event.target as Element | null)?.closest("a, button")) {
+              // A link or a sidebar-list choice moves to the content behind
+              // the drawer, so the drawer closes. Other controls in the
+              // sidebar, such as Load more and Retry, keep it open.
+              const target = event.target as Element | null;
+              if (target?.closest("a, .dui-sidebar-list button")) {
                 nav.setOpen(false);
               }
             }}
