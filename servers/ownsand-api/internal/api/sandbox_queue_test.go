@@ -129,6 +129,33 @@ func TestQueuedSandboxLifecycle(t *testing.T) {
 	if expired.GetEndReason() != pb.SandboxEndReason_SANDBOX_END_REASON_QUEUE_EXPIRED || expired.EndTime == nil || expired.DeviceId != "" {
 		t.Fatal(expired)
 	}
+
+	// A late poll sees both deadlines elapsed, one nanosecond apart or tied.
+	req.IdleTtl = durationpb.New(time.Minute)
+	withLifetime := func(lifetime time.Duration) *pb.Sandbox {
+		req.IdempotencyKey = newUUID(t)
+		req.MaxTtl = durationpb.New(lifetime)
+		return create(req)
+	}
+	wait := req.MaxQueueWait.AsDuration()
+	lifetimeFirst := withLifetime(wait - time.Nanosecond)
+	tied := withLifetime(wait)
+	queueFirst := withLifetime(wait + time.Nanosecond)
+	env.Clock.Advance(wait + time.Second)
+	checkExpiry := func(queued *pb.Sandbox, state pb.SandboxState, reason pb.SandboxEndReason) {
+		t.Helper()
+		var got *pb.Sandbox
+		testenv.Eventually(t, "queued sandbox expiry", func() bool {
+			got = getSandbox(t, c, org.ID, queued.SandboxId)
+			return got.EndTime != nil
+		})
+		if got.State != state || got.GetEndReason() != reason {
+			t.Fatalf("got %v, want %v with %v", got, state, reason)
+		}
+	}
+	checkExpiry(lifetimeFirst, pb.SandboxState_SANDBOX_STATE_DELETED, pb.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED)
+	checkExpiry(tied, pb.SandboxState_SANDBOX_STATE_FAILED, pb.SandboxEndReason_SANDBOX_END_REASON_QUEUE_EXPIRED)
+	checkExpiry(queueFirst, pb.SandboxState_SANDBOX_STATE_FAILED, pb.SandboxEndReason_SANDBOX_END_REASON_QUEUE_EXPIRED)
 }
 
 func TestSandboxQueueValidation(t *testing.T) {

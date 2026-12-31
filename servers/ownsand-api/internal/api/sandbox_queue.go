@@ -112,8 +112,12 @@ func (s *Service) tryQueuedSandbox(ctx context.Context, period *lease.Period, e 
 		if err != nil {
 			return err
 		}
-		now := s.now()
-		if now.Before(*sb.QueueDeadline) && (sb.MaxDeadline == nil || now.Before(*sb.MaxDeadline)) {
+		deadline := *sb.QueueDeadline
+		maxTTLFirst := sb.MaxDeadline != nil && sb.MaxDeadline.Before(deadline)
+		if maxTTLFirst {
+			deadline = *sb.MaxDeadline
+		}
+		if s.now().Before(deadline) {
 			if err := s.checkBilling(ctx, tx, e.org, restrictWhenBlocked); err != nil {
 				if connect.CodeOf(err) == connect.CodeResourceExhausted {
 					return nil
@@ -159,12 +163,12 @@ func (s *Service) tryQueuedSandbox(ctx context.Context, period *lease.Period, e 
 		if err := tx.QueryRow(ctx, "SELECT clock_timestamp() < $1", expiry).Scan(&valid); err != nil || !valid {
 			return err
 		}
-		now = s.now()
-		if !now.Before(*sb.QueueDeadline) {
+		now := s.now()
+		if !now.Before(deadline) {
+			if maxTTLFirst {
+				return s.endSandboxTx(ctx, tx, sb, pb.SandboxState_SANDBOX_STATE_DELETED, pb.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED, auth.SystemPrincipal)
+			}
 			return s.endSandboxTx(ctx, tx, sb, pb.SandboxState_SANDBOX_STATE_FAILED, pb.SandboxEndReason_SANDBOX_END_REASON_QUEUE_EXPIRED, auth.SystemPrincipal)
-		}
-		if sb.MaxDeadline != nil && !now.Before(*sb.MaxDeadline) {
-			return s.endSandboxTx(ctx, tx, sb, pb.SandboxState_SANDBOX_STATE_DELETED, pb.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED, auth.SystemPrincipal)
 		}
 		if placement.conn == nil {
 			return nil
