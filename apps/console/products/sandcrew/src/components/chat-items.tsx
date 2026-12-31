@@ -282,12 +282,11 @@ function optionKind(kind: PermissionOptionKind): ByoaOptionKind {
   }
 }
 
-function permissionOptionLabel(
-  option: Pick<PermissionOption, "kind" | "name">,
+function permissionKindLabel(
+  kind: PermissionOptionKind,
   t: ReturnType<typeof useI18n>["t"],
 ): string {
-  if (option.name.trim() !== "") return option.name;
-  switch (option.kind) {
+  switch (kind) {
     case PermissionOptionKind.ALLOW_ONCE:
       return t("chat.permission.option.allowOnce");
     case PermissionOptionKind.ALLOW_ALWAYS:
@@ -299,6 +298,35 @@ function permissionOptionLabel(
     default:
       return t("chat.permission.option.unknown");
   }
+}
+
+function permissionOptionLabels(
+  options: readonly PermissionOption[],
+  t: ReturnType<typeof useI18n>["t"],
+): (option: PermissionOption) => string {
+  const kindsByLabel = new Map<string, ByoaOptionKind>();
+  for (const option of options) {
+    const label = option.name.trim() || permissionKindLabel(option.kind, t);
+    const key = label.replace(/\s+/g, " ");
+    const kind = optionKind(option.kind);
+    const previous = kindsByLabel.get(key);
+    if (previous !== undefined && previous !== kind) {
+      // Include the kind on every named choice in this request so a scoped
+      // label cannot collide with another choice's supplied name.
+      return (choice) => {
+        const kindLabel = permissionKindLabel(choice.kind, t);
+        const name = choice.name.trim();
+        return name === "" || name === kindLabel
+          ? kindLabel
+          : `${choice.name} (${kindLabel})`;
+      };
+    }
+    kindsByLabel.set(key, kind);
+  }
+  return (option) =>
+    option.name.trim() === ""
+      ? permissionKindLabel(option.kind, t)
+      : option.name;
 }
 
 function PermissionView({
@@ -313,6 +341,7 @@ function PermissionView({
   const accepted = acceptedOption?.(item.permissionRequestId);
   const subject = item.toolTitle || t("chat.permission.aToolCall");
   const response = item.response;
+  const optionLabel = permissionOptionLabels(item.options, t);
   // Only a selection is an answer. A response with an unspecified or unknown
   // outcome closes the request without saying what was decided, so it shows
   // neither an answer nor approval markers.
@@ -335,9 +364,7 @@ function PermissionView({
             />
           ) : null}{" "}
           {t("chat.permission.answer", {
-            option: option
-              ? permissionOptionLabel(option, t)
-              : response.optionId,
+            option: option ? optionLabel(option) : response.optionId,
           })}
         </p>
       );
@@ -373,7 +400,7 @@ function PermissionView({
                 const option = item.options.find(
                   (o) => o.optionId === accepted,
                 );
-                return option ? permissionOptionLabel(option, t) : accepted;
+                return option ? optionLabel(option) : accepted;
               })(),
             })}
           </p>
@@ -382,7 +409,7 @@ function PermissionView({
             className="chat-permission-options"
             options={answerableOptions(item.options).map((option) => ({
               id: option.optionId,
-              label: permissionOptionLabel(option, t),
+              label: optionLabel(option),
               kind: optionKind(option.kind),
             }))}
             onAnswer={(id) => answer(item.permissionRequestId, id)}

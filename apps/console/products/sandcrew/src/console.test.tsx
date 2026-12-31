@@ -4239,6 +4239,137 @@ describe("chat view", () => {
     expect(await screen.findByText("The command finished.")).toBeTruthy();
   });
 
+  test("distinguishes same-named permission scopes in choices and answers", async () => {
+    const base = createMockTransport();
+    const target = { organizationId: ACME, sessionId: MOCK_IDS.activeSession };
+    const { session } = await createClient(SessionService, base).getSession(
+      target,
+    );
+    const liveAnswer = holdResponse();
+    const request = (
+      sequence: bigint,
+      subject: string,
+      persistentName = "Allow",
+    ) =>
+      create(TranscriptEventSchema, {
+        sequence,
+        event: {
+          case: "permissionRequest",
+          value: {
+            permissionRequestId: subject,
+            toolCallId: subject,
+            toolCall: { title: subject },
+            options: [
+              {
+                optionId: "once",
+                name: "Allow",
+                kind: PermissionOptionKind.ALLOW_ONCE,
+              },
+              {
+                optionId: "always",
+                name: persistentName,
+                kind: PermissionOptionKind.ALLOW_ALWAYS,
+              },
+            ],
+          },
+        },
+      });
+    const selected = (sequence: bigint, subject: string, optionId: string) =>
+      create(TranscriptEventSchema, {
+        sequence,
+        event: {
+          case: "permissionResponse",
+          value: {
+            permissionRequestId: subject,
+            optionId,
+            outcome: PermissionOutcome.SELECTED,
+          },
+        },
+      });
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        getSession: () => ({ session }),
+        listSessionEvents: () => ({
+          events: [
+            request(1n, "One-time history"),
+            selected(2n, "One-time history", "once"),
+            request(3n, "Persistent history"),
+            selected(4n, "Persistent history", "always"),
+            request(5n, "Distinct names", "Allow always"),
+            selected(6n, "Distinct names", "always"),
+            request(7n, "Pending"),
+          ],
+        }),
+        async *watchSession(_request, { signal }) {
+          yield { event: { case: "caughtUp", value: {} } };
+          await liveAnswer.promise;
+          if (signal.aborted) return;
+          yield {
+            event: {
+              case: "transcriptEvent",
+              value: selected(8n, "Pending", "always"),
+            },
+          };
+          if (!signal.aborted) {
+            await new Promise<void>((resolve) =>
+              signal.addEventListener("abort", () => resolve(), { once: true }),
+            );
+          }
+        },
+      }),
+    );
+    const { transport, calls } = recording({
+      unary(method, ...args) {
+        return method.name === "GetSession" ||
+          method.name === "ListSessionEvents"
+          ? fixture.unary(method, ...args)
+          : base.unary(method, ...args);
+      },
+      stream(method, ...args) {
+        return method.name === "WatchSession"
+          ? fixture.stream(method, ...args)
+          : base.stream(method, ...args);
+      },
+    });
+    const permission = async (subject: string) =>
+      within(
+        await screen.findByRole("article", {
+          name: `Permission request for ${subject}`,
+        }),
+      );
+
+    try {
+      renderConsole(chatPath, { transport });
+      const pending = await permission("Pending");
+      for (const label of ["Allow (Allow once)", "Allow (Always allow)"]) {
+        const button = pending.getByRole("button", { name: label });
+        expect(button.textContent).toBe(label);
+        expect(isDisabled(button)).toBe(false);
+      }
+      expect(pending.getAllByRole("button")).toHaveLength(2);
+      for (const [subject, answer] of [
+        ["One-time history", "Allow (Allow once)"],
+        ["Persistent history", "Allow (Always allow)"],
+        ["Distinct names", "Allow always"],
+      ]) {
+        expect(
+          (await permission(subject)).getByText(`Answer: ${answer}`),
+        ).toBeTruthy();
+      }
+
+      liveAnswer.resolve();
+      expect(
+        await pending.findByText("Answer: Allow (Always allow)"),
+      ).toBeTruthy();
+      expect(pending.queryByRole("button")).toBeNull();
+      expect(calls.some(({ method }) => method === "AnswerPermission")).toBe(
+        false,
+      );
+    } finally {
+      liveAnswer.resolve();
+    }
+  });
+
   test("offers only the permission options that the API accepts", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     // The control plane keeps the first 100 option IDs that are nonempty and
