@@ -34,6 +34,7 @@ import {
   SignInUnavailableNotice,
 } from "./components/ui.tsx";
 import type { AccountsConfig } from "./config.ts";
+import { documentTitleKey } from "./document-title.ts";
 import { useCurrentI18n, useI18n } from "./i18n.ts";
 import { pendingInvitation } from "./invitation.ts";
 import { type Checkout, CheckoutProvider } from "./checkout.tsx";
@@ -175,7 +176,7 @@ function ApiProviders({
 function Routes({ config }: { config: AccountsConfig }) {
   const auth = useAuth();
   const { route } = useRouter();
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const configured = config.logto !== undefined;
   const signingIn = useSignInOnEntry(
     auth,
@@ -183,6 +184,11 @@ function Routes({ config }: { config: AccountsConfig }) {
       !isInvitationFlowRoute(route) &&
       route.id !== RouteId.NotFound,
   );
+  useEffect(() => {
+    document.title = t("documentTitle.page", {
+      section: t(documentTitleKey(route)),
+    });
+  }, [lang, route, t]);
   if (signingIn) return <Loading label={t("auth.signingIn")} />;
   if (route.id === RouteId.Callback) {
     if (auth.storageUnavailable) {

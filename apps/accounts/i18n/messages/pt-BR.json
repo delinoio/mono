@@ -527,5 +527,6 @@
   "meter.runStorage": "Armazenamento do histórico de execuções",
   "account.danger.personalBillingTitle": "Faturamento da organização pessoal",
   "account.danger.personalBillingBlocked": "Na conta de faturamento, abra Organizações e desvincule os serviços da sua organização pessoal. Se você não puder gerenciar o faturamento, peça ao proprietário da conta ou a um administrador que faça isso.",
-  "account.danger.resolvePersonalBillingHint": "Desvincule sua organização pessoal para continuar."
+  "account.danger.resolvePersonalBillingHint": "Desvincule sua organização pessoal para continuar.",
+  "documentTitle.page": "{section} · Delino Accounts"
 }

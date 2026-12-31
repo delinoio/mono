@@ -527,5 +527,6 @@
   "meter.runStorage": "실행 기록 저장 공간",
   "account.danger.personalBillingTitle": "개인 조직 결제",
   "account.danger.personalBillingBlocked": "결제 계정에서 조직 메뉴를 열고 개인 조직의 서비스 연결을 해제하세요. 결제를 관리할 수 없는 경우 계정 소유자나 관리자에게 연결 해제를 요청하세요.",
-  "account.danger.resolvePersonalBillingHint": "계속하려면 개인 조직의 연결을 해제하세요."
+  "account.danger.resolvePersonalBillingHint": "계속하려면 개인 조직의 연결을 해제하세요.",
+  "documentTitle.page": "{section} · Delino Accounts"
 }

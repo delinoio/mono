@@ -527,5 +527,6 @@
   "meter.runStorage": "実行履歴のストレージ",
   "account.danger.personalBillingTitle": "個人組織の請求",
   "account.danger.personalBillingBlocked": "請求先アカウントで「組織」を開き、個人組織に紐付けられたサービスの連携を解除してください。請求を管理できない場合は、アカウントのオーナーまたは管理者に依頼してください。",
-  "account.danger.resolvePersonalBillingHint": "続行するには、個人組織の連携を解除してください。"
+  "account.danger.resolvePersonalBillingHint": "続行するには、個人組織の連携を解除してください。",
+  "documentTitle.page": "{section} · Delino Accounts"
 }
