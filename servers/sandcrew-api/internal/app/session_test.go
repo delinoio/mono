@@ -73,6 +73,11 @@ func TestSession(t *testing.T) {
 	if prompts[0] != "canary-prompt" || prompts[1] != "second" || e.count("pending_inputs") != 0 {
 		t.Fatal(prompts)
 	}
+	// The end of the turn flushes the transcript to the store. Wait for it so
+	// that DeleteSession deletes the chunk instead of racing with the upload.
+	e.eventually("the transcript flush", func() bool {
+		return e.tail(s.SessionId) == 0 && e.count("transcript_uploads") == 0
+	})
 	mine, other := e.get(carol, s.SessionId), e.get(alice, s.SessionId)
 	if mine.Agent.GetAgentVersion() != "9.9" || mine.Agent.CurrentModeId != "default" || len(mine.Agent.ConfigOptions) != 1 || mine.StartedAt == nil || other.Agent != nil {
 		t.Fatal(mine, other)

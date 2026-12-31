@@ -558,20 +558,18 @@ func chat(ctx context.Context) func(*sandrunfake.Guest, *sandrunfake.Exec) {
 	return func(g *sandrunfake.Guest, x *sandrunfake.Exec) {
 		boot(g, x)
 		for in := g.TakeInput(ctx); in != nil; in = g.TakeInput(ctx) {
-			g.Emit(x, sandrunfake.Both, accepted(in.InputId))
 			switch v := in.Input.(type) {
 			case *pb.BridgeInput_Prompt:
-				g.Emit(x, sandrunfake.Both, heard(v.Prompt.Text))
-				g.Emit(x, sandrunfake.Both, activity(working))
-				g.Emit(x, sandrunfake.Both, says("canary-agent-output"))
-				g.Emit(x, sandrunfake.Both, turnEnded())
-				g.Emit(x, sandrunfake.Both, activity(idle))
+				g.Emit(x, sandrunfake.Both, accepted(in.InputId), heard(v.Prompt.Text), activity(working),
+					says("canary-agent-output"), turnEnded(), activity(idle))
 			case *pb.BridgeInput_SetMode:
 				event := mode(v.SetMode.GetPermissionMode())
 				if v.SetMode.GetPermissionMode() != pb.PermissionMode_PERMISSION_MODE_UNSPECIFIED {
 					event.GetModeChanged().PermissionInputId = in.InputId
 				}
-				g.Emit(x, sandrunfake.Both, event)
+				g.Emit(x, sandrunfake.Both, accepted(in.InputId), event)
+			default:
+				g.Emit(x, sandrunfake.Both, accepted(in.InputId))
 			}
 		}
 	}
