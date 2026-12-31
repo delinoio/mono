@@ -753,6 +753,62 @@ test("details retain a newer report across stale reads and honor revocation from
   await details.findByText("Revoked");
 });
 
+test("details keep out-of-range dates local to their report facts", async () => {
+  const validExpiry = now + 300n;
+  const validSync = now - 90n;
+  let detail = installation({
+    status: {
+      ...serving,
+      expiresUnix: validExpiry,
+      lastSyncUnix: 17_000_000_000_000n,
+    },
+  });
+  const { queryClient } = open({
+    getInstallation: () => ({ installation: detail }),
+  });
+
+  await screen.findByRole("button", { name: "Details edge-seoul" });
+  click("Details edge-seoul");
+  let details = within(screen.getByRole("dialog"));
+  await details.findByText("Lease expires");
+  const fact = (label: string) => details.getByText(label).nextElementSibling;
+  const time = (seconds: bigint) =>
+    formatDateTime(new Date(Number(seconds) * 1000).toISOString());
+  expect(fact("Status")?.textContent).toBe("Serving");
+  expect(fact("Lease expires")?.textContent).toBe(time(validExpiry));
+  await waitFor(() =>
+    expect(fact("Last sync")?.textContent).toBe("Unsupported date"),
+  );
+  expect(details.getByText("edge-seoul")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Installations" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Details edge-seoul" }),
+  ).toBeTruthy();
+
+  detail = installation({
+    status: {
+      ...serving,
+      expiresUnix: 9_000_000_000_000n,
+      lastSyncUnix: validSync,
+    },
+  });
+  await queryClient.refetchQueries({ type: "active" });
+  await waitFor(() =>
+    expect(fact("Lease expires")?.textContent).toBe("Unsupported date"),
+  );
+  // An invalid expiry must not hide a valid last-sync value either.
+  expect(fact("Last sync")?.textContent).toBe(time(validSync));
+
+  detail = installation({
+    status: { ...serving, expiresUnix: 0n, lastSyncUnix: 0n },
+  });
+  await queryClient.refetchQueries({ type: "active" });
+  await waitFor(() =>
+    expect(fact("Lease expires")?.textContent).toBe("None reported"),
+  );
+  expect(fact("Last sync")?.textContent).toBe("None reported");
+});
+
 test("a failed refresh keeps a previously empty list and marks it stale", async () => {
   let calls = 0;
   open({
