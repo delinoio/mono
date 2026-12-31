@@ -11,12 +11,12 @@ import {
 } from "@delino/sandrun-protos/v1/common_pb";
 import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
-import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { useQuery as useReactQuery } from "@tanstack/react-query";
 import { paginate } from "sandrun-sdk";
 import { MAX_PAGE_SIZE } from "../api.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { Link, orgPath, RouteId, useRouter } from "../router.tsx";
+import { useRunnerProfiles } from "../runner-profiles.ts";
 import { Empty, showsFullError, usableQueryData } from "./ui.tsx";
 
 /** The steps of the first setup, in the order of the console contract. */
@@ -137,10 +137,9 @@ function useSetupGuidance(organizationId: string) {
     { enabled: !mount },
   );
   const hasGitHubInstallation = useActiveGitHubInstallation(organizationId);
-  const profiles = useQuery(RunnerProfileService.method.listRunnerProfiles, {
-    organizationId,
-    pageSize: 1,
-  });
+  // Read the same cached list as the pages, so retrying a failed profile
+  // read clears the checklist together with the page's profile data.
+  const profiles = useRunnerProfiles(organizationId);
   if (!mount && showsFullError(link)) return undefined;
   // A terminal refresh error makes a cached lookup unknown, like the link.
   const profilesData = usableQueryData(profiles);
@@ -150,7 +149,7 @@ function useSetupGuidance(organizationId: string) {
   const step = nextSetupStep({
     linkState,
     hasGitHubInstallation,
-    hasRunnerProfile: profilesData && profilesData.profiles.length > 0,
+    hasRunnerProfile: profilesData && profilesData.length > 0,
   });
   if (step === undefined || step === SetupStep.Done) return undefined;
   const text: StepText =

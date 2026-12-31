@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createRouterTransport } from "@connectrpc/connect";
-import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { describe, expect, test } from "@rstest/core";
-import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import {
   refreshRunnerProfiles,
@@ -122,25 +120,18 @@ describe("refreshRunnerProfiles", () => {
     queryClient.clear();
   });
 
-  test("refreshes the paged list that the setup checklist reads", async () => {
+  test("refreshes the all-pages list that the setup checklist reads", async () => {
     const queryClient = new QueryClient();
-    let calls = 0;
-    const observer = new QueryObserver<string, Error>(queryClient, {
-      queryKey: createConnectQueryKey({
-        schema: RunnerProfileService.method.listRunnerProfiles,
-        input: { organizationId: ORG_A, pageSize: 1 },
-        cardinality: "finite",
-        transport,
-      }),
-      queryFn: () => Promise.resolve(`read-${(calls += 1)}`),
-    });
-    observer.subscribe(() => undefined);
+    const list = observeList(queryClient, ORG_A, (call) =>
+      Promise.resolve(`read-${call}`),
+    );
     await settle();
-    expect(observer.getCurrentResult().data).toBe("read-1");
+    expect(list.observer.getCurrentResult().data).toBe("read-1");
 
     await refreshRunnerProfiles(queryClient, transport, ORG_A);
     await settle();
-    expect(observer.getCurrentResult().data).toBe("read-2");
+    expect(list.calls()).toBe(2);
+    expect(list.observer.getCurrentResult().data).toBe("read-2");
     queryClient.clear();
   });
 });
