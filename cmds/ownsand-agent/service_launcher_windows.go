@@ -99,8 +99,7 @@ func payloadFileInfo(path string) (fs.FileInfo, error) {
 }
 
 func createLauncherDirectory(dir string) error {
-	_, err := service.CreateLauncherDirectory(dir)
-	return err
+	return service.CreateLauncherDirectory(dir)
 }
 
 func lockWindowsLauncher() (string, func(), error) {

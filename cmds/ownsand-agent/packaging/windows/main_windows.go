@@ -122,38 +122,80 @@ func run() error {
 			return err
 		}
 	}
-	created, err := service.CreateLauncherDirectory(s.dir)
-	if err != nil {
+	if err := service.CreateLauncherDirectory(s.dir); err != nil {
 		return err
 	}
-	lock, err := acquireSetupLock(s.dir)
+	lock, created, err := acquireSetupLock(s.dir)
 	if err != nil {
 		return err
 	}
 	err = s.runLocked(remove)
-	if remove && (err == nil || (created && errors.Is(err, errNotInstalled))) {
-		return errors.Join(err, removeLauncherDirectory(lock))
+	if remove {
+		return finishRemoval(lock, created, err)
 	}
 	return errors.Join(err, releaseSetupLock(lock))
 }
 
-func acquireSetupLock(dir string) (*os.File, error) {
-	lock, err := os.OpenFile(filepath.Join(dir, service.InstallerLockName), os.O_CREATE|os.O_RDWR, 0600)
+// acquireSetupLock reports whether this call created the lock file.
+func acquireSetupLock(dir string) (*os.File, bool, error) {
+	path := filepath.Join(dir, service.InstallerLockName)
+	lock, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	created := err == nil
+	if errors.Is(err, fs.ErrExist) {
+		lock, err = os.OpenFile(path, os.O_RDWR, 0)
+	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	locked, err := lockfile.TryLock(lock, lockfile.Exclusive)
 	if err != nil {
-		return nil, errors.Join(err, lock.Close())
+		return nil, false, errors.Join(err, lock.Close())
 	}
 	if !locked {
-		return nil, errors.Join(errSetupRunning, lock.Close())
+		return nil, false, errors.Join(errSetupRunning, lock.Close())
 	}
-	return lock, nil
+	return lock, created, nil
 }
 
 func releaseSetupLock(lock *os.File) error {
 	return errors.Join(lockfile.Unlock(lock), lock.Close())
+}
+
+func finishRemoval(lock *os.File, created bool, setupErr error) error {
+	if setupErr == nil {
+		return removeLauncherDirectory(lock)
+	}
+	if !errors.Is(setupErr, errNotInstalled) {
+		return errors.Join(setupErr, releaseSetupLock(lock))
+	}
+	// An earlier removal may have finished service and package cleanup but
+	// failed to delete the lock. Verify the remainder while holding that lock.
+	onlyLock, err := launcherContainsOnlyLock(lock)
+	if err != nil || !onlyLock {
+		return errors.Join(setupErr, err, releaseSetupLock(lock))
+	}
+	err = removeLauncherDirectory(lock)
+	if created {
+		// Preserve the usual result when this removal created the only file.
+		return errors.Join(setupErr, err)
+	}
+	return err
+}
+
+func launcherContainsOnlyLock(lock *os.File) (bool, error) {
+	entries, err := os.ReadDir(filepath.Dir(lock.Name()))
+	if err != nil || len(entries) != 1 || !strings.EqualFold(entries[0].Name(), service.InstallerLockName) {
+		return false, err
+	}
+	entry, err := entries[0].Info()
+	if err != nil || !entry.Mode().IsRegular() {
+		return false, err
+	}
+	lockedFile, err := lock.Stat()
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(entry, lockedFile), nil
 }
 
 func removeLauncherDirectory(lock *os.File) error {
@@ -162,10 +204,15 @@ func removeLauncherDirectory(lock *os.File) error {
 	}
 	// The lock handle does not share delete access. If another setup opens
 	// the file after release, leave its lock and directory in place.
-	if err := os.Remove(lock.Name()); err != nil {
+	if err := os.Remove(lock.Name()); errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		return fmt.Errorf("%w: %w", errSetupRunning, err)
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return os.Remove(filepath.Dir(lock.Name()))
+	if err := os.Remove(filepath.Dir(lock.Name())); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func (s *setup) checkRemovalTarget() error {
