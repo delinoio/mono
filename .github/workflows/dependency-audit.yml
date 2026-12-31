@@ -30,19 +30,48 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - &govulncheck-cache-key
+        name: Resolve govulncheck cache path and key
+        id: govulncheck-cache-key
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "key=govulncheck-v1.11.0-$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-unknown}-$(go env GOVERSION)"
+            echo "path=$(go env GOPATH)/bin/govulncheck"
+          } >> "$GITHUB_OUTPUT"
+      - &govulncheck-cache-restore
+        name: Restore the govulncheck binary
+        id: govulncheck-cache
+        # Restore only: only runs on main save the cache.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.govulncheck-cache-key.outputs.path }}
+          key: ${{ steps.govulncheck-cache-key.outputs.key }}
       - name: Run govulncheck
         # govulncheck reads the files of one GOOS per run, and the agent, guest
         # and CLI code differs by operating system. Install it for the runner
         # first, because GOOS also selects the platform of `go run`.
         run: |
           set -euo pipefail
-          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          if [[ ! -x "$(go env GOPATH)/bin/govulncheck" ]]; then
+            go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          fi
           status=0
           for goos in linux windows darwin; do
             echo "GOOS=$goos"
             GOOS="$goos" "$(go env GOPATH)/bin/govulncheck" ./... || status=$?
           done
           exit "$status"
+      - &govulncheck-cache-save
+        name: Save the govulncheck binary
+        # Only main runs save the cache, after the audit succeeds and when the
+        # exact key missed; other refs and pull requests only restore it.
+        if: github.ref == 'refs/heads/main' && steps.govulncheck-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.govulncheck-cache-key.outputs.path }}
+          key: ${{ steps.govulncheck-cache-key.outputs.key }}
   go-darwin:
     name: Go vulnerabilities (macOS cgo)
     runs-on: macos-latest
@@ -56,11 +85,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - *govulncheck-cache-key
+      - *govulncheck-cache-restore
       - name: Run govulncheck
         run: |
           set -euo pipefail
-          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          if [[ ! -x "$(go env GOPATH)/bin/govulncheck" ]]; then
+            go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          fi
           "$(go env GOPATH)/bin/govulncheck" ./...
+      - *govulncheck-cache-save
   rust:
     name: Rust vulnerabilities
     runs-on: ubuntu-latest
@@ -72,11 +106,37 @@ jobs:
           set -euo pipefail
           toolchain="$(tr -d '[:space:]' < rust-toolchain)"
           rustup toolchain install "$toolchain" --profile minimal
+      - name: Resolve cargo-audit cache path and key
+        id: cargo-audit-cache-key
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "key=cargo-audit-0.23.0-$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-unknown}-$(tr -d '[:space:]' < rust-toolchain)"
+            echo "path=$HOME/.cargo/bin/cargo-audit"
+          } >> "$GITHUB_OUTPUT"
+      - name: Restore the cargo-audit binary
+        id: cargo-audit-cache
+        # Restore only: only runs on main save the cache.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.cargo-audit-cache-key.outputs.path }}
+          key: ${{ steps.cargo-audit-cache-key.outputs.key }}
       - name: Run cargo audit
         run: |
           set -euo pipefail
-          cargo install cargo-audit --version 0.23.0 --locked
+          if [[ ! -x "$HOME/.cargo/bin/cargo-audit" ]]; then
+            cargo install cargo-audit --version 0.23.0 --locked
+          fi
           cargo audit
+      - name: Save the cargo-audit binary
+        # Only main runs save the cache, after the audit succeeds and when the
+        # exact key missed; other refs and pull requests only restore it.
+        if: github.ref == 'refs/heads/main' && steps.cargo-audit-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.cargo-audit-cache-key.outputs.path }}
+          key: ${{ steps.cargo-audit-cache-key.outputs.key }}
   npm:
     name: npm vulnerabilities
     runs-on: ubuntu-latest
