@@ -464,6 +464,11 @@ function TopUpForm({
             {topUpStatus(attempt, expired, i18n)}
           </p>
         )}
+        {attempt === undefined && !active ? (
+          <p className="muted" role="status">
+            {t("balance.topUpNeedsSubscription")}
+          </p>
+        ) : null}
         {/* The status already explains a retry that was not sent or that the
             service had nothing to replay for. */}
         {error !== undefined &&
