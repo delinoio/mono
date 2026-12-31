@@ -32,7 +32,8 @@ var buildDelino func() (string, error)
 
 func delinoBuilder(dir string, env []string) func() (string, error) {
 	return sync.OnceValues(func() (string, error) {
-		path := filepath.Join(dir, "delino")
+		// TestMain sets XDG_CONFIG_HOME to dir, so dir/delino must remain available for configuration.
+		path := filepath.Join(dir, "bin", "delino")
 		if runtime.GOOS == "windows" {
 			path += ".exe"
 		}
