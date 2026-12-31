@@ -525,6 +525,151 @@ describe("transcript", () => {
     expect(isTurnRunning(t)).toBe(true);
   });
 
+  test("updates a permission prompt title when its tool call title changes", () => {
+    const t = buildTranscript(
+      events(
+        { case: "toolCall", value: { toolCallId: "t1", title: "Draft" } },
+        {
+          case: "permissionRequest",
+          value: { permissionRequestId: "p1", toolCallId: "t1" },
+        },
+        {
+          case: "toolCallUpdate",
+          value: { toolCallId: "t1", title: "Confirmed title" },
+        },
+      ),
+    );
+    expect(t.items[0]).toMatchObject({
+      kind: ChatItemKind.ToolCall,
+      title: "Confirmed title",
+    });
+    expect(t.items[1]).toMatchObject({
+      kind: ChatItemKind.Permission,
+      toolTitle: "Confirmed title",
+    });
+  });
+
+  test("gives permission prompts the title of a tool call that arrives later", () => {
+    const t = buildTranscript(
+      events(
+        {
+          case: "permissionRequest",
+          value: { permissionRequestId: "p1", toolCallId: "t1" },
+        },
+        {
+          case: "permissionResponse",
+          value: {
+            permissionRequestId: "p1",
+            outcome: PermissionOutcome.SELECTED,
+            optionId: "a",
+          },
+        },
+        { case: "toolCall", value: { toolCallId: "t1", title: "Draft" } },
+        {
+          case: "toolCallUpdate",
+          value: { toolCallId: "t1", title: "Confirmed title" },
+        },
+      ),
+    );
+    expect(t.items).toHaveLength(2);
+    expect(t.items[0]).toMatchObject({
+      kind: ChatItemKind.Permission,
+      toolTitle: "Confirmed title",
+      response: expect.objectContaining({ optionId: "a" }),
+    });
+    expect(t.items[1]).toMatchObject({
+      kind: ChatItemKind.ToolCall,
+      title: "Confirmed title",
+    });
+  });
+
+  test("keeps a previous bridge permission title when a tool call ID is reused", () => {
+    const t = buildTranscript(
+      events(
+        { case: "toolCall", value: { toolCallId: "t1", title: "Read file" } },
+        {
+          case: "permissionRequest",
+          value: { permissionRequestId: "p1", toolCallId: "t1" },
+        },
+        { case: "hello", value: {} },
+        {
+          case: "toolCall",
+          value: { toolCallId: "t1", title: "Delete file" },
+        },
+        {
+          case: "toolCallUpdate",
+          value: { toolCallId: "t1", title: "Delete file confirmed" },
+        },
+      ),
+    );
+    expect(t.items).toHaveLength(3);
+    expect(t.items[0]).toMatchObject({
+      kind: ChatItemKind.ToolCall,
+      title: "Read file",
+    });
+    expect(t.items[1]).toMatchObject({
+      kind: ChatItemKind.Permission,
+      permissionRequestId: "p1",
+      toolTitle: "Read file",
+      response: expect.objectContaining({
+        outcome: PermissionOutcome.CANCELLED,
+      }),
+    });
+    expect(t.items[2]).toMatchObject({
+      kind: ChatItemKind.ToolCall,
+      title: "Delete file confirmed",
+    });
+  });
+
+  test("follows a tool call title only for permission requests of the current bridge", () => {
+    const t = buildTranscript(
+      events(
+        { case: "toolCall", value: { toolCallId: "t1", title: "Read file" } },
+        {
+          case: "permissionRequest",
+          value: { permissionRequestId: "p1", toolCallId: "t1" },
+        },
+        {
+          case: "permissionResponse",
+          value: {
+            permissionRequestId: "p1",
+            outcome: PermissionOutcome.SELECTED,
+            optionId: "a",
+          },
+        },
+        { case: "hello", value: {} },
+        {
+          case: "permissionRequest",
+          value: { permissionRequestId: "p2", toolCallId: "t1" },
+        },
+        {
+          case: "toolCall",
+          value: { toolCallId: "t1", title: "Delete file" },
+        },
+        {
+          case: "toolCallUpdate",
+          value: { toolCallId: "t1", title: "Delete file confirmed" },
+        },
+      ),
+    );
+    expect(t.items).toHaveLength(4);
+    expect(t.items[1]).toMatchObject({
+      kind: ChatItemKind.Permission,
+      permissionRequestId: "p1",
+      toolTitle: "Read file",
+      response: expect.objectContaining({ optionId: "a" }),
+    });
+    expect(t.items[2]).toMatchObject({
+      kind: ChatItemKind.Permission,
+      permissionRequestId: "p2",
+      toolTitle: "Delete file confirmed",
+    });
+    expect(t.items[3]).toMatchObject({
+      kind: ChatItemKind.ToolCall,
+      title: "Delete file confirmed",
+    });
+  });
+
   test("keeps the tool calls of a previous bridge when an ID is reused", () => {
     const t = buildTranscript(
       events(
