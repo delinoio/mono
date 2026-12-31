@@ -368,6 +368,7 @@ h2[tabindex="-1"]:focus {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
   padding: 20px;
   border: 1px solid var(--dui-color-border-subtle);
   border-radius: var(--dui-radius-panel, 20px);
@@ -381,11 +382,13 @@ h2[tabindex="-1"]:focus {
 }
 
 .meter-card-value {
+  min-width: 0;
   font-size: 1.5rem;
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .meter-card-sub {

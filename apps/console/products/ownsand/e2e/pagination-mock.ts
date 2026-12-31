@@ -30,6 +30,7 @@ import {
 } from "@delino/ownsand-protos/v1/member_pb";
 import {
   DeviceLimitsSchema,
+  DeviceState,
   Role,
   SandboxState,
   SnapshotExportState,
@@ -69,6 +70,7 @@ import {
   MockBillingState,
 } from "../src/mock/mock-api.ts";
 import { createApiTransport } from "../src/api.ts";
+import { MAX_INT64 } from "../src/forms.ts";
 import { apiKeyCollisionTransport } from "./api-key-collision-fixture.ts";
 import { revokeCollisionTransport } from "../src/mock/revoke-collision-fixture.ts";
 import { organizationUuidTransport } from "./organization-uuid-fixture.ts";
@@ -1043,6 +1045,55 @@ export function createMockTransport(): Transport {
         sessionStorage.setItem(deviceReadback, "released");
       }
       if (method.name === "GetDevice") {
+        const diskFixture = sessionStorage.getItem(
+          "ownsand-e2e-device-disk-limit",
+        );
+        if (diskFixture !== null) {
+          const response = await base.unary(
+            method,
+            signal,
+            timeout,
+            header,
+            input,
+            contextValues,
+          );
+          const { device } = response.message as GetDeviceResponse;
+          if (device?.deviceId === MOCK_IDS.buildBox) {
+            return {
+              ...response,
+              message: {
+                ...response.message,
+                device: {
+                  ...device,
+                  name: "box",
+                  state: DeviceState.ONLINE,
+                  agentVersion: "0.1.0",
+                  capabilities: {
+                    ...device.capabilities,
+                    logicalCpuCount: 8,
+                    memoryMib: 4096n,
+                    freeDiskBytes: 0n,
+                  },
+                  limits: {
+                    ...device.limits,
+                    vcpuCount: 8,
+                    memoryMib: 4096n,
+                    diskGib: diskFixture === "max" ? MAX_INT64 : 100n,
+                    vcpuOvercommitPercent: 100,
+                  },
+                  effectiveVcpuLimitCount: 8n,
+                  allocation: {
+                    ...device.allocation,
+                    vcpuTotalCount: 8n,
+                    memoryMib: 4096n,
+                    diskGib: 0n,
+                  },
+                },
+              },
+            };
+          }
+          return response;
+        }
         const name = sessionStorage.getItem("ownsand-e2e-device-name");
         const agentVersion = sessionStorage.getItem(
           "ownsand-e2e-agent-version",
