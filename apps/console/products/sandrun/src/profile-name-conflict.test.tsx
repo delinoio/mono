@@ -114,6 +114,35 @@ const DIALOGS = [
 ];
 
 describe.each(DIALOGS)("$kind dialog name conflict", (form) => {
+  test("shows the conflict on the Name field after a keyboard submit", async () => {
+    renderProfiles();
+    await form.open();
+    const dialog = screen.getByRole("dialog", { name: form.title });
+    const name = within(dialog).getByRole<HTMLInputElement>("textbox", {
+      name: "Name",
+    });
+
+    await act(async () => {
+      name.focus();
+      fireEvent.input(name, { target: { value: "linux-check" } });
+    });
+    // Simulate a keyboard submit of the form with focus still in Name.
+    await act(async () => {
+      fireEvent.submit(name.form!);
+    });
+    await settle();
+
+    expect(screen.getByRole("dialog", { name: form.title })).toBe(dialog);
+    expect(document.activeElement).toBe(name);
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    const message = within(dialog).getByText(CONFLICT);
+    expect(message.id).not.toBe("");
+    expect(name.getAttribute("aria-describedby")?.split(" ")).toContain(
+      message.id,
+    );
+    expect(name.closest(".dui-text-field")?.contains(message)).toBe(true);
+  });
+
   test("removes the conflict message when the name changes", async () => {
     renderProfiles();
     await form.open();

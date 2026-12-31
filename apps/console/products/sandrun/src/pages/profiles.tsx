@@ -613,190 +613,206 @@ function ProfileDialog({
         if (opening.isCurrent()) onClose();
       }}
     >
-      <TextField
-        label={t("profiles.dialog.name")}
-        description={t("profiles.dialog.nameDescription", {
-          label: "sandrun-<name>",
-          max: MAX_PROFILE_NAME_LENGTH,
-        })}
-        value={values.name}
-        onValueChange={(v) => set("name", v)}
-        error={errorText.name}
-        autoFocus
-        autoComplete="off"
-        required
-      />
-      <div className="field-row">
-        <Select
-          label={t("profiles.dialog.workloadKind")}
-          value={String(values.workloadKind)}
-          onValueChange={(v) => v && setWorkloadKind(Number(v) as WorkloadKind)}
-          disabled={!creating}
-        >
-          {KINDS.map((k) => (
-            <SelectOption key={k} value={String(k)}>
-              {t(labels.workloadKind[k])}
-            </SelectOption>
-          ))}
-        </Select>
-        <Select
-          label={t("common.column.guestOs")}
-          value={
-            GUEST_OSES.includes(values.guestOs) ? String(values.guestOs) : null
-          }
-          placeholder={t("profiles.dialog.guestOsPlaceholder")}
-          description={t("profiles.dialog.guestOsWindowsNotice")}
-          onValueChange={(v) => v && setGuestOs(Number(v) as GuestOs)}
-          error={errorText.guestOs}
-        >
-          {GUEST_OSES.map((g) => (
-            <SelectOption key={g} value={String(g)}>
-              {guestOsName(g, t)}
-            </SelectOption>
-          ))}
-        </Select>
-      </div>
-      {values.workloadKind === WorkloadKind.DEV_SESSION ? (
-        <TextField
-          label={t("profiles.dialog.workspacePath")}
-          description={t("profiles.dialog.workspacePathDescription")}
-          value={values.workspacePath}
-          onValueChange={(v) => set("workspacePath", v)}
-          error={errorText.workspacePath}
-          required
-          autoComplete="off"
-          placeholder={
-            values.guestOs === GuestOs.WINDOWS ? "C:\\work" : "/home/dev/work"
-          }
-        />
-      ) : null}
-      <div className="field-row">
-        <Select
-          label={t("profiles.dialog.source")}
-          value={values.sourceKind}
-          onValueChange={(v) => v && set("sourceKind", v as SourceKind)}
-          error={errorText.sourceKind}
-        >
-          <SelectOption value={SourceKind.BaseImage}>
-            {t("profiles.dialog.sourceBaseImage")}
-          </SelectOption>
-          <SelectOption value={SourceKind.Template}>
-            {t("profiles.dialog.sourceTemplate")}
-          </SelectOption>
-        </Select>
-        {values.sourceKind === SourceKind.Template ? (
+      {(conflict) => (
+        <>
           <TextField
-            label={t("profiles.dialog.templateId")}
-            value={values.templateId}
-            onValueChange={(v) => set("templateId", v)}
-            error={errorText.templateId}
+            label={t("profiles.dialog.name")}
+            description={t("profiles.dialog.nameDescription", {
+              label: "sandrun-<name>",
+              max: MAX_PROFILE_NAME_LENGTH,
+            })}
+            value={values.name}
+            onValueChange={(v) => set("name", v)}
+            error={errorText.name ?? conflict}
+            autoFocus
             autoComplete="off"
-          />
-        ) : null}
-      </div>
-      <div className="field-row">
-        {RESOURCE_FIELDS.map(([field, label]) => (
-          <TextField
-            key={field}
-            label={t(label)}
-            type="number"
-            inputMode="decimal"
-            step="any"
-            defaultValue={String(initial[field] ?? "")}
             required
-            onChange={(event) =>
-              set(field, parseProfileResourceDraft(event.currentTarget.value))
-            }
-            error={errorText[field]}
           />
-        ))}
-      </div>
-      <div className="field-row">
-        {DURATION_FIELDS.map(([field, label, unitMs]) => (
-          <TextField
-            key={field}
-            label={t(label)}
-            // A text field: a number input follows the browser locale, not the
-            // console language, and hides text that is no number.
-            inputMode="decimal"
-            autoComplete="off"
-            defaultValue={formatDurationText(initial[field], lang)}
-            required={
-              field !== "maxTtlHours" ||
-              values.workloadKind !== WorkloadKind.DEV_SESSION
-            }
-            onChange={(event) => {
-              // Text that is no number is not an empty field, which has a
-              // meaning for the maximum TTL of a dev session profile.
-              const draft = readDurationText(event.currentTarget.value, lang);
-              const next =
-                draft === undefined
-                  ? Number.NaN
-                  : parseProfileDurationFieldDraft(
-                      draft,
-                      unitMs,
-                      initial[field],
-                    );
-              setValues((v) => ({ ...v, [field]: next }));
-              setErrors((e) =>
-                updatedTtlErrors(e, field, { ...values, [field]: next }),
-              );
-            }}
-            description={
-              field === "maxTtlHours" &&
-              values.workloadKind === WorkloadKind.DEV_SESSION
-                ? t("profiles.dialog.maxTtlDevSessionDescription")
-                : undefined
-            }
-            error={errorText[field]}
-          />
-        ))}
-      </div>
-      <div className="field-row">
-        <Select
-          label={t("common.column.priority")}
-          value={String(values.priority)}
-          onValueChange={(v) => v && set("priority", Number(v) as Priority)}
-        >
-          {creating ? (
-            // Only CreateRunnerProfile resolves UNSPECIFIED to the default
-            // of the workload kind; UpdateRunnerProfile requires a priority.
-            <SelectOption value={String(Priority.UNSPECIFIED)}>
-              {t("profiles.dialog.priorityDefault")}
-            </SelectOption>
+          <div className="field-row">
+            <Select
+              label={t("profiles.dialog.workloadKind")}
+              value={String(values.workloadKind)}
+              onValueChange={(v) =>
+                v && setWorkloadKind(Number(v) as WorkloadKind)
+              }
+              disabled={!creating}
+            >
+              {KINDS.map((k) => (
+                <SelectOption key={k} value={String(k)}>
+                  {t(labels.workloadKind[k])}
+                </SelectOption>
+              ))}
+            </Select>
+            <Select
+              label={t("common.column.guestOs")}
+              value={
+                GUEST_OSES.includes(values.guestOs)
+                  ? String(values.guestOs)
+                  : null
+              }
+              placeholder={t("profiles.dialog.guestOsPlaceholder")}
+              description={t("profiles.dialog.guestOsWindowsNotice")}
+              onValueChange={(v) => v && setGuestOs(Number(v) as GuestOs)}
+              error={errorText.guestOs}
+            >
+              {GUEST_OSES.map((g) => (
+                <SelectOption key={g} value={String(g)}>
+                  {guestOsName(g, t)}
+                </SelectOption>
+              ))}
+            </Select>
+          </div>
+          {values.workloadKind === WorkloadKind.DEV_SESSION ? (
+            <TextField
+              label={t("profiles.dialog.workspacePath")}
+              description={t("profiles.dialog.workspacePathDescription")}
+              value={values.workspacePath}
+              onValueChange={(v) => set("workspacePath", v)}
+              error={errorText.workspacePath}
+              required
+              autoComplete="off"
+              placeholder={
+                values.guestOs === GuestOs.WINDOWS
+                  ? "C:\\work"
+                  : "/home/dev/work"
+              }
+            />
           ) : null}
-          {PRIORITIES.map((p) => (
-            <SelectOption key={p} value={String(p)}>
-              {t(labels.priority[p])}
-            </SelectOption>
-          ))}
-        </Select>
-        <NumberInput
-          label={t("profiles.dialog.warmCount")}
-          description={t("profiles.dialog.warmCountDescription")}
-          decrementLabel={t("common.decrease")}
-          incrementLabel={t("common.increase")}
-          value={values.warmCount}
-          onValueChange={(v) => set("warmCount", v)}
-          // An out-of-bounds draft changes no numeric value, so a draft that
-          // returns to the stored value emits only a draft change.
-          onDraftChange={(invalid) => {
-            if (!invalid) {
-              setErrors((e) => ({ ...e, warmCount: undefined }));
-            }
-          }}
-          draftRef={warmCountDraft}
-          validateDraftBounds
-          min={0}
-          max={MAX_WARM_COUNT}
-          error={errorText.warmCount}
-        />
-      </div>
-      <p className="muted">
-        {t("profiles.dialog.network", {
-          mode: t(labels.networkMode[NetworkMode.OUTBOUND]),
-        })}
-      </p>
+          <div className="field-row">
+            <Select
+              label={t("profiles.dialog.source")}
+              value={values.sourceKind}
+              onValueChange={(v) => v && set("sourceKind", v as SourceKind)}
+              error={errorText.sourceKind}
+            >
+              <SelectOption value={SourceKind.BaseImage}>
+                {t("profiles.dialog.sourceBaseImage")}
+              </SelectOption>
+              <SelectOption value={SourceKind.Template}>
+                {t("profiles.dialog.sourceTemplate")}
+              </SelectOption>
+            </Select>
+            {values.sourceKind === SourceKind.Template ? (
+              <TextField
+                label={t("profiles.dialog.templateId")}
+                value={values.templateId}
+                onValueChange={(v) => set("templateId", v)}
+                error={errorText.templateId}
+                autoComplete="off"
+              />
+            ) : null}
+          </div>
+          <div className="field-row">
+            {RESOURCE_FIELDS.map(([field, label]) => (
+              <TextField
+                key={field}
+                label={t(label)}
+                type="number"
+                inputMode="decimal"
+                step="any"
+                defaultValue={String(initial[field] ?? "")}
+                required
+                onChange={(event) =>
+                  set(
+                    field,
+                    parseProfileResourceDraft(event.currentTarget.value),
+                  )
+                }
+                error={errorText[field]}
+              />
+            ))}
+          </div>
+          <div className="field-row">
+            {DURATION_FIELDS.map(([field, label, unitMs]) => (
+              <TextField
+                key={field}
+                label={t(label)}
+                // A text field: a number input follows the browser locale, not the
+                // console language, and hides text that is no number.
+                inputMode="decimal"
+                autoComplete="off"
+                defaultValue={formatDurationText(initial[field], lang)}
+                required={
+                  field !== "maxTtlHours" ||
+                  values.workloadKind !== WorkloadKind.DEV_SESSION
+                }
+                onChange={(event) => {
+                  // Text that is no number is not an empty field, which has a
+                  // meaning for the maximum TTL of a dev session profile.
+                  const draft = readDurationText(
+                    event.currentTarget.value,
+                    lang,
+                  );
+                  const next =
+                    draft === undefined
+                      ? Number.NaN
+                      : parseProfileDurationFieldDraft(
+                          draft,
+                          unitMs,
+                          initial[field],
+                        );
+                  setValues((v) => ({ ...v, [field]: next }));
+                  setErrors((e) =>
+                    updatedTtlErrors(e, field, { ...values, [field]: next }),
+                  );
+                }}
+                description={
+                  field === "maxTtlHours" &&
+                  values.workloadKind === WorkloadKind.DEV_SESSION
+                    ? t("profiles.dialog.maxTtlDevSessionDescription")
+                    : undefined
+                }
+                error={errorText[field]}
+              />
+            ))}
+          </div>
+          <div className="field-row">
+            <Select
+              label={t("common.column.priority")}
+              value={String(values.priority)}
+              onValueChange={(v) => v && set("priority", Number(v) as Priority)}
+            >
+              {creating ? (
+                // Only CreateRunnerProfile resolves UNSPECIFIED to the default
+                // of the workload kind; UpdateRunnerProfile requires a priority.
+                <SelectOption value={String(Priority.UNSPECIFIED)}>
+                  {t("profiles.dialog.priorityDefault")}
+                </SelectOption>
+              ) : null}
+              {PRIORITIES.map((p) => (
+                <SelectOption key={p} value={String(p)}>
+                  {t(labels.priority[p])}
+                </SelectOption>
+              ))}
+            </Select>
+            <NumberInput
+              label={t("profiles.dialog.warmCount")}
+              description={t("profiles.dialog.warmCountDescription")}
+              decrementLabel={t("common.decrease")}
+              incrementLabel={t("common.increase")}
+              value={values.warmCount}
+              onValueChange={(v) => set("warmCount", v)}
+              // An out-of-bounds draft changes no numeric value, so a draft that
+              // returns to the stored value emits only a draft change.
+              onDraftChange={(invalid) => {
+                if (!invalid) {
+                  setErrors((e) => ({ ...e, warmCount: undefined }));
+                }
+              }}
+              draftRef={warmCountDraft}
+              validateDraftBounds
+              min={0}
+              max={MAX_WARM_COUNT}
+              error={errorText.warmCount}
+            />
+          </div>
+          <p className="muted">
+            {t("profiles.dialog.network", {
+              mode: t(labels.networkMode[NetworkMode.OUTBOUND]),
+            })}
+          </p>
+        </>
+      )}
     </FormDialog>
   );
 }
