@@ -13,6 +13,7 @@ import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import { Textarea } from "delino-ui/textarea";
 import { type FormEvent, useEffect, useState } from "react";
+import { agentChoiceLabels } from "../agent-choice-labels.ts";
 import { invalidateServices } from "../api.ts";
 import { useCreationRequestIds } from "../creation-request.ts";
 import {
@@ -127,6 +128,14 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     (o) => o.category === ConfigOptionCategory.MODEL,
   );
   const modes = options.data?.availableModes ?? [];
+  const modeLabels = agentChoiceLabels(
+    modes.map((m) => ({
+      id: m.modeId,
+      name: m.name,
+      description: m.description,
+    })),
+    [t("chat.agentDefaultMode")],
+  );
   const selectedModeId = modes.some((mode) => mode.modeId === modeId)
     ? modeId
     : AGENT_DEFAULT;
@@ -401,44 +410,54 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                         </SelectOption>
                         {modes.map((m) => (
                           <SelectOption key={m.modeId} value={m.modeId}>
-                            {m.name}
+                            {modeLabels.get(m.modeId) ?? m.name}
                           </SelectOption>
                         ))}
                       </Select>
                     ) : null}
-                    {modelOptions.map((o) => (
-                      <Select
-                        key={o.configOptionId}
-                        label={o.name}
-                        value={
-                          selectedOptionValues.get(o.configOptionId) ??
-                          AGENT_DEFAULT
-                        }
-                        onValueChange={(v) =>
-                          setDraft((d) => {
-                            const next = new Map(d.optionValues);
-                            if (v === null || v === AGENT_DEFAULT) {
-                              next.delete(o.configOptionId);
-                            } else {
-                              next.set(o.configOptionId, v);
-                            }
-                            return { ...d, optionValues: next };
-                          })
-                        }
-                      >
-                        <SelectOption value={AGENT_DEFAULT}>
-                          {t("chat.agentDefaultMode")}
-                        </SelectOption>
-                        {o.values.map((value) => (
-                          <SelectOption
-                            key={value.valueId}
-                            value={value.valueId}
-                          >
-                            {value.name}
+                    {modelOptions.map((o) => {
+                      const labels = agentChoiceLabels(
+                        o.values.map((value) => ({
+                          id: value.valueId,
+                          name: value.name,
+                          description: value.description,
+                        })),
+                        [t("chat.agentDefaultMode")],
+                      );
+                      return (
+                        <Select
+                          key={o.configOptionId}
+                          label={o.name}
+                          value={
+                            selectedOptionValues.get(o.configOptionId) ??
+                            AGENT_DEFAULT
+                          }
+                          onValueChange={(v) =>
+                            setDraft((d) => {
+                              const next = new Map(d.optionValues);
+                              if (v === null || v === AGENT_DEFAULT) {
+                                next.delete(o.configOptionId);
+                              } else {
+                                next.set(o.configOptionId, v);
+                              }
+                              return { ...d, optionValues: next };
+                            })
+                          }
+                        >
+                          <SelectOption value={AGENT_DEFAULT}>
+                            {t("chat.agentDefaultMode")}
                           </SelectOption>
-                        ))}
-                      </Select>
-                    ))}
+                          {o.values.map((value) => (
+                            <SelectOption
+                              key={value.valueId}
+                              value={value.valueId}
+                            >
+                              {labels.get(value.valueId) ?? value.name}
+                            </SelectOption>
+                          ))}
+                        </Select>
+                      );
+                    })}
                   </div>
                 ) : null}
                 <fieldset className="fieldset secrets-fieldset">

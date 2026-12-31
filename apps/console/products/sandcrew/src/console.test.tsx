@@ -14,11 +14,13 @@ import {
   AgentActivity,
   ConfigOptionCategory,
   ConfigOptionSchema,
+  ConfigOptionValueSchema,
   InputRejectionReason,
   PermissionOptionKind,
   PermissionResponseSchema,
   PermissionOptionSchema,
   PermissionOutcome,
+  SessionModeSchema,
   StopReason,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
@@ -3285,6 +3287,96 @@ describe("new-session form", () => {
     renderConsole(`/orgs/${ACME}/sessions/new`);
     expect(await screen.findByRole("combobox", { name: "Mode" })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Model" })).toBeTruthy();
+  });
+
+  test("disambiguates advertised modes and model values that share a display name", async () => {
+    const mock = createMockTransport({ agentStepMs: 5 });
+    const { transport, calls } = recording({
+      ...mock,
+      async unary(method, ...rest) {
+        const response = await mock.unary(method, ...rest);
+        if (
+          method.name === "GetAgentOptions" &&
+          isMessage(response.message, GetAgentOptionsResponseSchema)
+        ) {
+          response.message.availableModes = [
+            create(SessionModeSchema, {
+              modeId: "mode-fast",
+              name: "Plan",
+              description: "Fast plan",
+            }),
+            create(SessionModeSchema, {
+              modeId: "mode-deep",
+              name: "Plan",
+              description: "Deep plan",
+            }),
+          ];
+          response.message.configOptions = [
+            create(ConfigOptionSchema, {
+              configOptionId: "model",
+              name: "Model",
+              category: ConfigOptionCategory.MODEL,
+              values: [
+                create(ConfigOptionValueSchema, {
+                  valueId: "model-a",
+                  name: "Opus",
+                  description: "Fast replies",
+                }),
+                create(ConfigOptionValueSchema, {
+                  valueId: "model-b",
+                  name: "Opus",
+                  description: "Deep reasoning",
+                }),
+              ],
+            }),
+          ];
+        }
+        return response;
+      },
+    });
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Clone the repository",
+    );
+
+    const mode = await screen.findByRole("combobox", { name: "Mode" });
+    await click(mode);
+    expect(
+      screen.getByRole("option", { name: "Plan (Fast plan)" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("option", { name: "Plan (Deep plan)" }),
+    ).toBeTruthy();
+    await click(screen.getByRole("option", { name: "Plan (Deep plan)" }));
+    expect(mode.textContent).toBe("Plan (Deep plan)");
+
+    const model = screen.getByRole("combobox", { name: "Model" });
+    await click(model);
+    expect(
+      screen.getByRole("option", { name: "Opus (Fast replies)" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("option", { name: "Opus (Deep reasoning)" }),
+    ).toBeTruthy();
+    await click(screen.getByRole("option", { name: "Opus (Deep reasoning)" }));
+    expect(model.textContent).toBe("Opus (Deep reasoning)");
+
+    await click(screen.getByRole("button", { name: "Start session" }));
+    expect(calls.filter((call) => call.method === "CreateSession")).toEqual([
+      {
+        method: "CreateSession",
+        input: expect.objectContaining({
+          modeId: "mode-deep",
+          configOptions: [
+            expect.objectContaining({
+              configOptionId: "model",
+              valueId: "model-b",
+            }),
+          ],
+        }),
+      },
+    ]);
   });
 
   test("hides the mode and model controls for an organization without a session that advertised options", async () => {
