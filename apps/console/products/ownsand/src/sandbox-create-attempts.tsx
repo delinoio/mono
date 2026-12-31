@@ -60,12 +60,12 @@ export interface CreateAttempt {
    */
   readonly replayAuthError?: ConnectError;
   /**
-   * The server message of the latest replay, when placement refused it
-   * because no device can run the sandbox. The refusal covers the replay
+   * The rejection of the latest replay. The rejection covers the replay
    * only, so the outcome of the first request stays uncertain. The next
-   * outcome of any other kind clears it.
+   * outcome of any other kind clears it. An `unauthenticated` rejection is
+   * kept in `replayAuthError` instead, because it disables the retry.
    */
-  readonly replayRefusal?: string;
+  readonly replayError?: ConnectError;
   readonly sourceLabel: string;
   readonly deviceLabel: string | undefined;
   /** The selected duplicate device's state and ID suffix at submission. */

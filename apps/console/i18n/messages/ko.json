@@ -41,6 +41,7 @@
   "permissions": "권한",
   "products": "제품",
   "missing": "이 페이지에 접근할 권한이 없습니다.",
+  "organizationAccessChanged": "이 조직에 대한 접근 권한이 변경되었습니다. 일부 제품에 더 이상 접근할 수 없을 수 있습니다.",
   "slug": "조직 URL",
   "confirm": "확인",
   "browser.open": "외부 브라우저로 열기",
@@ -146,5 +147,6 @@
   "accountMenu": "계정 및 언어",
   "confirmationClosed": "멤버 목록 또는 본인의 역할이 변경되어 확인 창을 닫았습니다. 페이지를 확인한 후 다시 시도하세요.",
   "enroll.title": "이 기기를 등록할 조직 선택",
-  "enroll.hint": "OwnSand 기기를 등록할 조직을 선택하세요. 승인하기 전에 기기 정보를 검토할 수 있습니다."
+  "enroll.hint": "OwnSand 기기를 등록할 조직을 선택하세요. 승인하기 전에 기기 정보를 검토할 수 있습니다.",
+  "changeQueuedOffline": "오프라인 상태입니다. 이 변경 사항은 대기 중이며 다시 연결하면 전송됩니다. 취소하면 이 변경 사항이 삭제됩니다."
 }

@@ -164,8 +164,25 @@ export function PoliciesPage({
   useEffect(() => {
     if (shownData.current === data) return;
     shownData.current = data;
-    if (selectedKey) void inspectKeyPolicy(selectedKey, true);
+    if (scopeMode === "key" && selectedKey)
+      void inspectKeyPolicy(selectedKey, true);
   }, [data]);
+
+  // The workspace policy must not show a key read's loading badge or error.
+  // Cancel the active read, and read the selected key again on return.
+  function selectWorkspaceScope() {
+    policyRequest.current?.abort();
+    policyRequest.current = null;
+    setScopeMode("workspace");
+    setBusy(false);
+    setError("");
+  }
+
+  function selectKeyScope() {
+    if (scopeMode === "key") return;
+    setScopeMode("key");
+    if (selectedKey) void inspectKeyPolicy(selectedKey, true);
+  }
 
   // A selected key has no policy to show until its own reply arrives, and
   // after a failure. The workspace policy must not stand in for it.
@@ -327,10 +344,7 @@ export function PoliciesPage({
                 scopeMode === "workspace" ? "seg-btn seg-btn-active" : "seg-btn"
               }
               aria-pressed={scopeMode === "workspace"}
-              onClick={() => {
-                setScopeMode("workspace");
-                setError("");
-              }}
+              onClick={selectWorkspaceScope}
             >
               {t("policies.workspaceDefault")}
             </button>
@@ -340,7 +354,7 @@ export function PoliciesPage({
                 scopeMode === "key" ? "seg-btn seg-btn-active" : "seg-btn"
               }
               aria-pressed={scopeMode === "key"}
-              onClick={() => setScopeMode("key")}
+              onClick={selectKeyScope}
             >
               {t("policies.virtualKeyEffective")}
             </button>

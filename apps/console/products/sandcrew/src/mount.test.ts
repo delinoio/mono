@@ -20,6 +20,7 @@ test("links and history preserve the selected organization", () => {
   expect(mountedPath(sessionPath("other", "chat"), mount)).toBe(
     "/orgs/studio/",
   );
+  expect(mountedPath("/?left=1#top", mount)).toBe("/orgs/studio/?left=1#top");
   expect(mountedPath("/orgs/studio/sandcrew/settings?tab=secrets", mount)).toBe(
     "/orgs/studio/sandcrew/settings?tab=secrets",
   );

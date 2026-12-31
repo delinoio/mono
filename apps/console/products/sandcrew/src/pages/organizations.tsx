@@ -2,33 +2,17 @@
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { useLayoutEffect, useState } from "react";
 import {
-  LEFT_ORGANIZATION_PARAM,
   sameOrganizationId,
   TopBar,
   useOrganizations,
 } from "../components/shell.tsx";
+import { takeLeftOrganizationMarker } from "../../../../src/shared/organization-loss.ts";
 import { Empty, PageHeader, QueryBoundary } from "../components/ui.tsx";
 import { SANDRUN_CONSOLE_URL } from "../../../../src/shared/suite-urls.ts";
 import { labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { Link, orgPath, RouteId } from "../router.tsx";
 import { readSelectedOrganization } from "../storage.ts";
-
-/**
- * Takes the "left the organization" marker from the address, so a reload
- * does not show the notice again.
- */
-function takeLeftNotice(): boolean {
-  const url = new URL(window.location.href);
-  if (!url.searchParams.has(LEFT_ORGANIZATION_PARAM)) return false;
-  url.searchParams.delete(LEFT_ORGANIZATION_PARAM);
-  window.history.replaceState(
-    window.history.state,
-    "",
-    url.pathname + url.search + url.hash,
-  );
-  return true;
-}
 
 /** Route `ORGANIZATION_PICK`: the caller's SandRun organizations. */
 export function OrganizationsPage() {
@@ -37,7 +21,7 @@ export function OrganizationsPage() {
   const [left, setLeft] = useState(false);
   const [lastUsed] = useState(readSelectedOrganization);
   useLayoutEffect(() => {
-    if (takeLeftNotice()) setLeft(true);
+    if (takeLeftOrganizationMarker()) setLeft(true);
   }, []);
 
   return (

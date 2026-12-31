@@ -41,6 +41,7 @@
   "permissions": "权限",
   "products": "产品",
   "missing": "您没有权限访问此页面。",
+  "organizationAccessChanged": "您对该组织的访问权限已发生变化。您可能已无法访问某些产品。",
   "slug": "组织网址",
   "confirm": "确认",
   "browser.open": "在浏览器中打开",
@@ -146,5 +147,6 @@
   "accountMenu": "账号与语言",
   "confirmationClosed": "成员列表或您的角色已更改，因此已关闭确认。请检查页面后重试。",
   "enroll.title": "为此设备选择组织",
-  "enroll.hint": "选择要将您的 OwnSand 设备注册到的组织。您可以在批准前查看设备信息。"
+  "enroll.hint": "选择要将您的 OwnSand 设备注册到的组织。您可以在批准前查看设备信息。",
+  "changeQueuedOffline": "您当前处于离线状态。此更改已排队，将在重新连接后发送。取消即可放弃此更改。"
 }

@@ -28,6 +28,7 @@ function policy(model: string) {
  */
 async function openKeyScope() {
   const waiting = new Map<string, (value: unknown) => void>();
+  let workspaceReads = 0;
   const results: Values = {
     "identity.list": {
       Actor: "owner",
@@ -45,12 +46,18 @@ async function openKeyScope() {
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action, inputJson } = JSON.parse(String(options?.body));
     const { Key } = JSON.parse(inputJson || "{}") as Values;
-    const result =
-      action !== "policy.get"
-        ? results[action]
-        : !Key
-          ? policy("workspace-model")
-          : await new Promise((resolve) => waiting.set(String(Key), resolve));
+    let result: unknown;
+    if (action !== "policy.get") {
+      result = results[action];
+    } else if (!Key) {
+      workspaceReads++;
+      result = policy("workspace-model");
+    } else {
+      result = await new Promise((resolve) =>
+        waiting.set(String(Key), resolve),
+      );
+    }
+    if (result instanceof Response) return result;
     if (result instanceof Error) {
       return Response.json({ code: "internal" }, { status: 500 });
     }
@@ -65,6 +72,12 @@ async function openKeyScope() {
   await screen.findByRole("option", { name: "key-a (key-a)" });
 
   return {
+    pending(id: string) {
+      return waiting.has(id);
+    },
+    workspaceReads() {
+      return workspaceReads;
+    },
     async select(id: string) {
       fireEvent.change(screen.getByLabelText("Select virtual key to inspect"), {
         target: { value: id },
@@ -200,4 +213,66 @@ test("a failed key shows no workspace policy, and clearing the selection restore
   await keys.select("");
   expect(screen.getByText("workspace-model")).toBeTruthy();
   expect(screen.getByText("Effective policy active")).toBeTruthy();
+});
+
+test("returning to the workspace cancels the selected key lookup and ignores its failure", async () => {
+  const keys = await openKeyScope();
+  await keys.select("key-a");
+  expect(busy()).toBe(true);
+
+  fireEvent.click(screen.getByRole("button", { name: "Workspace default" }));
+  expect(busy()).toBe(false);
+  expect(screen.getByText("workspace-model")).toBeTruthy();
+  expect(screen.getByText("Effective policy active")).toBeTruthy();
+
+  await keys.settle(
+    "key-a",
+    Response.json(
+      { code: "internal", requestId: "abandoned-key-lookup" },
+      { status: 500 },
+    ),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(/abandoned-key-lookup/)).toBeNull();
+  expect(screen.getByText("workspace-model")).toBeTruthy();
+  expect(screen.getByText("Effective policy active")).toBeTruthy();
+  expect(busy()).toBe(false);
+});
+
+test("returning to the virtual key scope reads the selected key again", async () => {
+  const keys = await openKeyScope();
+  await keys.select("key-a");
+  fireEvent.click(screen.getByRole("button", { name: "Workspace default" }));
+  await keys.settle("key-a", policy("abandoned-model"));
+  expect(screen.queryByText("abandoned-model")).toBeNull();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Virtual key effective" }),
+  );
+  await waitFor(() => expect(keys.pending("key-a")).toBe(true));
+  expect(busy()).toBe(true);
+  expect(screen.queryByText("workspace-model")).toBeNull();
+
+  await keys.settle("key-a", policy("model-a"));
+  expect(screen.getByText("model-a")).toBeTruthy();
+  expect(screen.getByText("Effective policy active")).toBeTruthy();
+});
+
+test("a workspace refresh does not read the selected key", async () => {
+  const keys = await openKeyScope();
+  await keys.select("key-a");
+  await keys.settle("key-a", policy("model-a"));
+  fireEvent.click(screen.getByRole("button", { name: "Workspace default" }));
+  expect(screen.getByText("workspace-model")).toBeTruthy();
+
+  const reads = keys.workspaceReads();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(keys.workspaceReads()).toBeGreaterThan(reads));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  expect(keys.pending("key-a")).toBe(false);
+  expect(busy()).toBe(false);
+  expect(screen.getByText("workspace-model")).toBeTruthy();
 });

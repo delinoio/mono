@@ -16,7 +16,11 @@ import {
   ProductRole,
 } from "@delino/accounts-protos/v1/organization_pb";
 import { afterEach, expect, rs, test } from "@rstest/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  onlineManager,
+} from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -70,6 +74,7 @@ const client = new QueryClient({
 });
 
 afterEach(() => {
+  onlineManager.setOnline(true);
   cleanup();
   client.clear();
 });
@@ -188,6 +193,20 @@ test("an empty organization path cannot select a team named undefined", async ()
     }),
   });
   await screen.findByText(messages.missing);
+});
+
+test("explains an access change on the catalog when SandCrew returns to it", async () => {
+  mount("/orgs/studio/?left=1");
+  await screen.findByRole("heading", { name: team.name });
+  expect(screen.getByText(messages.organizationAccessChanged)).toBeTruthy();
+  expect(window.location.search).toBe("");
+});
+
+test("explains an access change when the organization is no longer accessible", async () => {
+  mount("/orgs/missing/?left=1");
+  await screen.findByText(messages.missing);
+  expect(screen.getByText(messages.organizationAccessChanged)).toBeTruthy();
+  expect(window.location.search).toBe("");
 });
 
 test("the home logo returns from an unknown organization without reloading", async () => {
@@ -1641,6 +1660,80 @@ test("shows the rename success toast in the language active when it completes", 
   expect(await screen.findByText(ko.organizationRenamed)).toBeTruthy();
 });
 
+test("marks only Save pending during a team rename", async () => {
+  let failRename!: (error: Error) => void;
+  const renames: string[] = [];
+  mount("/orgs/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    renameOrganization: ({ name }) => {
+      renames.push(name);
+      return new Promise((_resolve, reject) => {
+        failRename = reject;
+      });
+    },
+  });
+
+  const invite = await screen.findByRole<HTMLButtonElement>("button", {
+    name: messages.inviteMember,
+  });
+  const field = screen.getByLabelText<HTMLInputElement>(messages.name);
+  const save = screen.getByRole<HTMLButtonElement>("button", {
+    name: messages.save,
+  });
+  fireEvent.change(field, { target: { value: "Studio Labs" } });
+  fireEvent.click(save);
+  await waitFor(() => expect(renames).toStrictEqual(["Studio Labs"]));
+
+  expect(save.hasAttribute("data-pending")).toBe(true);
+  expect(invite.hasAttribute("data-pending")).toBe(false);
+  expect(save.disabled).toBe(true);
+  expect(invite.disabled).toBe(true);
+
+  await act(async () =>
+    failRename(new ConnectError("offline", Code.Unavailable)),
+  );
+  await waitFor(() => expect(save.hasAttribute("data-pending")).toBe(false));
+  expect(invite.hasAttribute("data-pending")).toBe(false);
+});
+
+test("marks only Invite member pending during an invitation", async () => {
+  let finishInvite!: () => void;
+  const invites: string[] = [];
+  mount("/orgs/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    inviteOrganizationMember: ({ email }) => {
+      invites.push(email);
+      return new Promise((resolve) => {
+        finishInvite = () => resolve({ invitationId: "new-invitation" });
+      });
+    },
+  });
+
+  const invite = await screen.findByRole<HTMLButtonElement>("button", {
+    name: messages.inviteMember,
+  });
+  const field = screen.getByLabelText<HTMLInputElement>(messages.name);
+  fireEvent.change(field, { target: { value: "Studio Labs" } });
+  fireEvent.change(screen.getByLabelText(messages.email), {
+    target: { value: "bob@example.test" },
+  });
+  const save = screen.getByRole<HTMLButtonElement>("button", {
+    name: messages.save,
+  });
+  expect(save.disabled).toBe(false);
+  fireEvent.click(invite);
+  await waitFor(() => expect(invites).toStrictEqual(["bob@example.test"]));
+
+  expect(invite.hasAttribute("data-pending")).toBe(true);
+  expect(save.hasAttribute("data-pending")).toBe(false);
+  expect(invite.disabled).toBe(true);
+  expect(save.disabled).toBe(true);
+
+  await act(async () => finishInvite());
+  await waitFor(() => expect(invite.hasAttribute("data-pending")).toBe(false));
+  expect(save.hasAttribute("data-pending")).toBe(false);
+});
+
 test("keeps a successful rename visible when the roster refresh fails", async () => {
   let name = team.name;
   let memberReads = 0;
@@ -2078,6 +2171,76 @@ test("restores pending invitations after a failed directory refresh and retry", 
     expect(screen.queryByRole("region", { name: bobEmail })).toBeNull(),
   );
   expect(screen.getByRole("region", { name: earlier.email })).toBeTruthy();
+});
+
+test("queues an offline invitation and discards it when cancelled before reconnect", async () => {
+  const invited: string[] = [];
+  mount("/orgs/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    listOrganizationInvitations: () => ({ invitations: [] }),
+    inviteOrganizationMember: ({ email }) => {
+      invited.push(email);
+      return { invitationId: "offline-invitation" };
+    },
+  });
+  const email = (await screen.findByLabelText(
+    messages.email,
+  )) as HTMLInputElement;
+  await act(async () => onlineManager.setOnline(false));
+  fireEvent.change(email, { target: { value: "offline@example.test" } });
+  fireEvent.click(screen.getByRole("button", { name: messages.inviteMember }));
+
+  expect(await screen.findByText(messages.changeQueuedOffline)).toBeTruthy();
+  expect(invited).toStrictEqual([]);
+  expect(email.disabled).toBe(true);
+
+  fireEvent.click(screen.getByRole("button", { name: messages.cancel }));
+  await waitFor(() =>
+    expect(screen.queryByText(messages.changeQueuedOffline)).toBeNull(),
+  );
+  await waitFor(() => expect(email.disabled).toBe(false));
+
+  await act(async () => onlineManager.setOnline(true));
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(invited).toStrictEqual([]);
+
+  fireEvent.change(email, { target: { value: "online@example.test" } });
+  fireEvent.click(screen.getByRole("button", { name: messages.inviteMember }));
+  await waitFor(() => expect(invited).toStrictEqual(["online@example.test"]));
+});
+
+test("cancels a queued member removal from its confirmation dialog", async () => {
+  const removed: unknown[] = [];
+  mount("/orgs/studio/settings/members", {
+    listOrganizationMembers: () => ({
+      members: [
+        owner,
+        {
+          userId: "user",
+          membershipId: "new-member",
+          role: OrganizationRole.MEMBER,
+        },
+      ],
+    }),
+    removeOrganizationMember: (request) => {
+      removed.push(request);
+      return {};
+    },
+  });
+  await screen.findByRole("button", { name: "Remove user" });
+  await act(async () => onlineManager.setOnline(false));
+  fireEvent.click(screen.getByRole("button", { name: "Remove user" }));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  fireEvent.click(dialog.getAllByRole("button").at(-1)!);
+
+  expect(await dialog.findByText(messages.changeQueuedOffline)).toBeTruthy();
+  expect(removed).toStrictEqual([]);
+  fireEvent.click(dialog.getAllByRole("button", { name: messages.cancel })[0]!);
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+  await act(async () => onlineManager.setOnline(true));
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(removed).toStrictEqual([]);
 });
 
 test("focuses the Members heading after retrying a failed roster refresh", async () => {

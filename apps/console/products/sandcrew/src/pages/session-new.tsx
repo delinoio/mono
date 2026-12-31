@@ -90,8 +90,9 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     firstInvalid?.focus();
   }, [validationAttempt]);
   // A reply without a session id is not a request error, so the mutation
-  // has no error to show for it.
-  const [incompleteReply, setIncompleteReply] = useState(false);
+  // has no error to show for it. The vendor keeps the notice with its attempt.
+  const [incompleteReplyVendor, setIncompleteReplyVendor] =
+    useState<AgentVendor>();
   const options = useQuery(SessionService.method.getAgentOptions, {
     organizationId,
     vendor,
@@ -101,6 +102,12 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     onSuccess: () => invalidateServices(queryClient, SessionService),
   });
   const requestIds = useCreationRequestIds();
+  // A response can settle after the user changed the agent. Show the request
+  // error only for the vendor it was submitted with.
+  const creationError =
+    create.error !== undefined && create.variables?.vendor === vendor
+      ? create.error
+      : undefined;
 
   const selectable = (profiles.data ?? []).filter(
     (p) => p.allowed && p.selectable,
@@ -187,7 +194,7 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
       setValidationAttempt((attempt) => attempt + 1);
       return;
     }
-    setIncompleteReply(false);
+    setIncompleteReplyVendor(undefined);
     // The user can leave the form while the session starts; the redirect
     // then must not pull them away from the page they went to.
     const stillHere = isCurrentVisit;
@@ -219,7 +226,7 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
       if (sessionId === undefined || sessionId === "") {
         // Keep the form and its draft; the user can try again.
         creation.failed();
-        if (stillHere()) setIncompleteReply(true);
+        if (stillHere()) setIncompleteReplyVendor(request.vendor);
         return;
       }
       creation.created();
@@ -292,6 +299,11 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                     value={String(vendor)}
                     onValueChange={(v) => {
                       if (v === null) return;
+                      // A failure from the previous agent does not belong to
+                      // the new one. Do not reset a pending mutation, or Start
+                      // session would accept a second request while it runs.
+                      if (!create.isPending) create.reset();
+                      setIncompleteReplyVendor(undefined);
                       setDraft((d) => ({
                         ...d,
                         vendor: Number(v) as AgentVendor,
@@ -486,8 +498,10 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                   </QueryBoundary>
                 </fieldset>
               </section>
-              {create.error ? <ErrorNotice error={create.error} /> : null}
-              {incompleteReply ? <IncompleteSessionReplyNotice /> : null}
+              {creationError ? <ErrorNotice error={creationError} /> : null}
+              {incompleteReplyVendor === vendor ? (
+                <IncompleteSessionReplyNotice />
+              ) : null}
               <div className="form-actions">
                 <Button
                   type="submit"

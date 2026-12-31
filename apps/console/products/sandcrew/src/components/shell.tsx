@@ -33,6 +33,7 @@ import {
 } from "react";
 import { invalidateServices, useAllPages } from "../api.ts";
 import { useAuth } from "../auth.tsx";
+import { LEFT_ORGANIZATION_PARAM } from "../../../../src/shared/organization-loss.ts";
 import {
   ACCOUNTS_URL,
   SANDRUN_CONSOLE_URL,
@@ -43,6 +44,7 @@ import { type MessageKey, useI18n } from "../i18n.ts";
 import {
   Link,
   type Mount,
+  mountedPath,
   mountedRoute,
   type OrgRouteId,
   orgPath,
@@ -61,9 +63,6 @@ import {
   showsFullError,
   SignOutFailureNotice,
 } from "./ui.tsx";
-
-/** The query string that tells the picker why the console returned to it. */
-export const LEFT_ORGANIZATION_PARAM = "left";
 
 /** Whether a role changes SandCrew organization settings. */
 export function canManageOrganization(role: Role | undefined): boolean {
@@ -441,8 +440,11 @@ export function OrgShell({
     void invalidateServices(queryClient, OrganizationService);
     if (mount) {
       // Membership was lost. Discard the shell's cached directory before
-      // showing the catalog or any other product for this organization.
-      window.location.replace(`${mount.organizationPath}/`);
+      // showing the catalog or any other product for this organization. Keep
+      // the marker so the directory explains why the user left.
+      window.location.replace(
+        mountedPath(`/?${LEFT_ORGANIZATION_PARAM}=1`, mount),
+      );
       return;
     }
     navigate(`/?${LEFT_ORGANIZATION_PARAM}=1`, { replace: true });
