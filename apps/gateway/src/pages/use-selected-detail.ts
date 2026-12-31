@@ -5,6 +5,7 @@ import { friendly } from "../operations";
 // Ties one detail panel to the latest selection: only the newest fetch may
 // change its detail, busy or error state. A page refresh replaces `data` and
 // fetches the selected item again, keeping the shown detail until the reply.
+// A failed read has no detail to keep, so its retry shows it is loading.
 export function useSelectedDetail<T>(
   data: unknown,
   initialId: string,
@@ -59,7 +60,12 @@ export function useSelectedDetail<T>(
   useEffect(() => {
     if (shownData.current === data) return;
     shownData.current = data;
-    if (requestedId.current) void fetchDetail(requestedId.current);
+    if (!requestedId.current) return;
+    if (!detail && error) {
+      setError("");
+      setBusy(true);
+    }
+    void fetchDetail(requestedId.current);
   }, [data]);
 
   return {

@@ -609,6 +609,53 @@ test("an unchanged refresh keeps the selected request panel", async () => {
   expect(selectedRow()).toContain("req-b");
 });
 
+test("a request detail retry after a refresh failure shows loading", async () => {
+  let reads = 0;
+  let resolveRetry: (value: unknown) => void = () => {};
+  const retry = new Promise<unknown>((resolve) => {
+    resolveRetry = resolve;
+  });
+  const row = request("req-1");
+  const calls = mockGateway({
+    "request.list": () => [row],
+    "request.get": () => {
+      reads++;
+      if (reads === 1) return row;
+      if (reads === 2) return new Error("failed");
+      return retry;
+    },
+  });
+  await open("requests");
+  select("req-1");
+  await screen.findByText("Request trace · req-1");
+
+  await refresh(calls, "request.get");
+  expect((await within(panel()).findByRole("alert")).textContent).toContain(
+    "Request failed.",
+  );
+
+  const before = calls.filter((call) => call.action === "request.get").length;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() =>
+    expect(calls.filter((call) => call.action === "request.get").length).toBe(
+      before + 1,
+    ),
+  );
+  await screen.findByText(/^Updated /);
+  expect(within(panel()).getByRole("status").textContent).toContain(
+    "Loading request trace…",
+  );
+  expect(within(panel()).queryByRole("alert")).toBeNull();
+
+  await act(async () => {
+    resolveRetry(row);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await screen.findByText("Request trace · req-1");
+  expect(within(panel()).queryByRole("status")).toBeNull();
+  expect(within(panel()).queryByRole("alert")).toBeNull();
+});
+
 test("an unchanged refresh keeps the selected run panel", async () => {
   const rows = [run("run-a"), run("run-b")];
   const calls = mockGateway({
