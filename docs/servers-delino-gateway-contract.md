@@ -244,7 +244,7 @@ A `SECRET_STORES` entry with the purpose `provider` approves one provider origin
 
 Preview, apply, rollback and workspace archives reject inline credentials: fields named like secrets and a provider `BaseURL` with userinfo, a query or a fragment. Match secret field names using Unicode simple case folding and ignore underscores, hyphens and spaces in those names. Operator-chosen names that key a collection are not field names. Read names, guard patterns and other text as data, so every value that a settings action accepts stays usable in the configuration and grants that these actions check.
 
-Preview and apply reject duplicate YAML keys within a mapping using Unicode simple case folding. Key spelling is preserved in accepted documents. Rollback rejects stored revisions with duplicate keys under the same comparison. It preserves the original document.
+Preview and apply reject duplicate YAML keys within a mapping of field names using Unicode simple case folding. Maps keyed by operator-chosen names (`Providers`, `Aliases`, `Keys`, `Customers`, `Pools`, `Pools.<name>.Models` and `Queue.Priorities`) reject only two identical keys, so names that differ only by case stay usable. Match the field names that select these maps without regard to case. Key spelling is preserved in accepted documents. Rollback reads stored revisions with the same key rules and preserves the original document.
 
 Each revision that `config.apply` or a confirmed `config.rollback` adds records the actor ID of the caller, which `config.history` returns as `Actor`. Omit `Actor` for the baseline of an externally provisioned configuration. Reject stored revisions without an actor in every other case.
 

@@ -105,7 +105,7 @@ func (s *State) Execute(workspace, actor, action string, input json.RawMessage, 
 		// Check keys before decoding can merge fields. Keep the original JSON
 		// bytes so decimal rates retain their precision.
 		var doc yaml.Node
-		if yaml.Unmarshal(next, &doc) != nil || len(doc.Content) != 1 || validNode(doc.Content[0], 0, foldField) != nil {
+		if yaml.Unmarshal(next, &doc) != nil || len(doc.Content) != 1 || validNode(doc.Content[0], 0, foldField, documentFields) != nil {
 			return nil, nil, schema.New(ErrInvalid, "/Version", "This revision has an invalid or ambiguous document.", "Apply a corrected document with config.apply.")
 		}
 	case "config.preview", "config.apply":
@@ -219,7 +219,7 @@ func diff(changes *[]Change, path string, before, after map[string]any) {
 // Parse accepts a single bounded YAML mapping. Disallow aliases, merge keys,
 // custom tags and ambiguous field names before any schema-specific decoding.
 func Parse(source string) (json.RawMessage, error) {
-	m, err := yamlObject(source, foldField)
+	m, err := yamlObject(source, foldField, documentFields)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +233,7 @@ func Parse(source string) (json.RawMessage, error) {
 	return b, nil
 }
 
-func yamlObject(source string, foldKey func(string) string) (map[string]any, error) {
+func yamlObject(source string, foldKey func(string) string, scope keyScope) (map[string]any, error) {
 	if len(source) > 1<<20 {
 		return nil, yamlError("", "The document can have at most 1 MiB.")
 	}
@@ -250,7 +250,7 @@ func yamlObject(source string, foldKey func(string) string) (map[string]any, err
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil, yamlError("", "The document must be one YAML mapping.")
 	}
-	if err := validNode(doc.Content[0], 0, foldKey); err != nil {
+	if err := validNode(doc.Content[0], 0, foldKey, scope); err != nil {
 		return nil, err
 	}
 	if d.Decode(new(yaml.Node)) != io.EOF {
@@ -275,7 +275,50 @@ func nodeError(node *yaml.Node, message string) error {
 	return yamlError("", message+" See line "+strconv.Itoa(node.Line)+".")
 }
 
-func validNode(node *yaml.Node, depth int, foldKey func(string) string) error {
+// keyScope tells validNode how to compare the keys of a mapping. Settings
+// decode schema fields without regard to case, so their mappings reject keys
+// that fold to the same name. Collections keyed by operator-chosen names keep
+// each spelling, so only identical keys are duplicates.
+type keyScope uint8
+
+const (
+	schemaFields   keyScope = iota // field names of a settings struct
+	documentFields                 // top-level fields of a configuration document
+	queueFields                    // fields of the Queue setting
+	poolFields                     // fields of one pool
+	collectionKeys                 // operator-chosen names whose values are schema fields
+	poolNames                      // operator-chosen pool names whose values are pool fields
+)
+
+// childScope returns the scope of the value of field inside a mapping of scope.
+func childScope(scope keyScope, field string) keyScope {
+	switch scope {
+	case documentFields:
+		switch {
+		case isField(field, "Providers", "Aliases", "Keys", "Customers"):
+			return collectionKeys
+		case isField(field, "Pools"):
+			return poolNames
+		case isField(field, "Queue"):
+			return queueFields
+		}
+	case queueFields:
+		if isField(field, "Priorities") {
+			return collectionKeys
+		}
+	case poolFields:
+		if isField(field, "Models") {
+			return collectionKeys
+		}
+	case poolNames:
+		return poolFields
+	case collectionKeys:
+		return schemaFields
+	}
+	return schemaFields
+}
+
+func validNode(node *yaml.Node, depth int, foldKey func(string) string, scope keyScope) error {
 	if depth > 64 {
 		return nodeError(node, "The document has too many nested levels.")
 	}
@@ -294,19 +337,23 @@ func validNode(node *yaml.Node, depth int, foldKey func(string) string) error {
 		if node.ShortTag() != "!!map" {
 			return nodeError(node, plain)
 		}
+		operator := scope == collectionKeys || scope == poolNames
 		seen := map[string]bool{}
 		for i := 0; i < len(node.Content); i += 2 {
 			k := node.Content[i]
-			folded := foldKey(k.Value)
+			key, message := foldKey(k.Value), "This mapping has the same key more than once. Upper and lower case do not differ."
+			if operator {
+				key, message = k.Value, "This mapping has the same key more than once."
+			}
 			switch {
 			case k.ShortTag() == "!!merge":
 				return nodeError(k, plain)
 			case k.Kind != yaml.ScalarNode || k.ShortTag() != "!!str" || k.Value == "":
 				return nodeError(k, "Each key must be nonempty text. Quote a key that is a number, a date or a Boolean.")
-			case seen[folded]:
-				return nodeError(k, "This mapping has the same key more than once. Upper and lower case do not differ.")
+			case seen[key]:
+				return nodeError(k, message)
 			}
-			seen[folded] = true
+			seen[key] = true
 		}
 	case yaml.SequenceNode:
 		if node.ShortTag() != "!!seq" {
@@ -315,8 +362,20 @@ func validNode(node *yaml.Node, depth int, foldKey func(string) string) error {
 	default:
 		return nodeError(node, plain)
 	}
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i < len(node.Content); i += 2 {
+			key, value := node.Content[i], node.Content[i+1]
+			if err := validNode(key, depth+1, foldKey, schemaFields); err != nil {
+				return err
+			}
+			if err := validNode(value, depth+1, foldKey, childScope(scope, key.Value)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	for _, n := range node.Content {
-		if err := validNode(n, depth+1, foldKey); err != nil {
+		if err := validNode(n, depth+1, foldKey, schemaFields); err != nil {
 			return err
 		}
 	}
