@@ -39,7 +39,9 @@ export function AliasesPage({
   const [simKey, setSimKey] = useState(initialOptions?.keyId ?? "");
   const [simModel, setSimModel] = useState(initialOptions?.alias ?? "");
   const [simText, setSimText] = useState(() => t("aliases.sampleInput"));
-  const [simBusy, setSimBusy] = useState(false);
+  const [simPending, setSimPending] = useState<"simulate" | "estimate" | null>(
+    null,
+  );
   const [simError, setSimError] = useState("");
   const [simResult, setSimResult] = useState<{
     method: "simulate" | "estimate";
@@ -95,7 +97,7 @@ export function AliasesPage({
       return;
     }
     const generation = ++simGeneration.current;
-    setSimBusy(true);
+    setSimPending(method);
     setSimError("");
     try {
       const res = await execute(session, method, {
@@ -108,7 +110,7 @@ export function AliasesPage({
     } catch (error) {
       if (generation === simGeneration.current) setSimError(friendly(error));
     } finally {
-      setSimBusy(false);
+      setSimPending(null);
     }
   }
 
@@ -392,20 +394,22 @@ export function AliasesPage({
                   <button
                     type="button"
                     className="primary"
-                    disabled={simBusy}
+                    disabled={simPending !== null}
                     onClick={() => void runSimulator("simulate")}
                   >
-                    {simBusy
+                    {simPending === "simulate"
                       ? t("aliases.running")
                       : t("aliases.simulateRouting")}
                   </button>
                   <button
                     type="button"
                     className="secondary"
-                    disabled={simBusy}
+                    disabled={simPending !== null}
                     onClick={() => void runSimulator("estimate")}
                   >
-                    {t("common.estimateCost")}
+                    {simPending === "estimate"
+                      ? t("aliases.estimating")
+                      : t("common.estimateCost")}
                   </button>
                 </div>
               </div>
@@ -420,7 +424,16 @@ export function AliasesPage({
                   </Badge>
                 )}
               </div>
-              {simResult ? (
+              {simPending ? (
+                <EmptyState
+                  title={t(
+                    simPending === "estimate"
+                      ? "aliases.estimating"
+                      : "aliases.running",
+                  )}
+                  description={t("aliases.waitingForTheResult")}
+                />
+              ) : simResult ? (
                 <ResultContent
                   method={simResult.method}
                   data={simResult.data}
