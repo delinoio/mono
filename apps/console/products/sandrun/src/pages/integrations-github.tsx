@@ -354,10 +354,11 @@ function RunnerGroupDialog({
   const hasFocusedPicker = useRef(false);
   const focusPicker = useCallback((field: HTMLDivElement | null) => {
     if (field === null || hasFocusedPicker.current) return;
-    // Let the dialog capture its opener and focus a cached picker first.
+    // Let the dialog capture its opener and focus a cached picker or the
+    // refresh action of an empty list first.
     const frame = requestAnimationFrame(() => {
       if (!hasFocusedPicker.current) {
-        field.querySelector<HTMLElement>('[role="combobox"]')?.focus();
+        field.querySelector<HTMLElement>('[role="combobox"], button')?.focus();
       }
     });
     return () => cancelAnimationFrame(frame);
@@ -428,26 +429,44 @@ function RunnerGroupDialog({
               hasFocusedPicker.current = true;
             }}
           >
-            <Select
-              label={t("integrations.github.groupDialog.label")}
-              placeholder={t("integrations.github.groupDialog.placeholder")}
-              value={selectedGroup === undefined ? null : groupId}
-              onValueChange={setPicked}
-            >
-              {data.runnerGroups.map((g) => (
-                <SelectOption
-                  key={String(g.githubRunnerGroupId)}
-                  value={String(g.githubRunnerGroupId)}
-                >
-                  {t(
-                    g.isDefault
-                      ? "integrations.github.groupDialog.defaultOption"
-                      : "integrations.github.groupDialog.option",
-                    { name: g.name, visibility: g.visibility },
-                  )}
-                </SelectOption>
-              ))}
-            </Select>
+            {data.runnerGroups.length === 0 ? (
+              <Empty
+                title={t("integrations.github.groupDialog.empty.title")}
+                action={
+                  <Button
+                    type="button"
+                    variant={ButtonVariant.Secondary}
+                    pendingAnnouncement={t("common.loading")}
+                    onClick={() => groups.refetch()}
+                  >
+                    {t("integrations.github.groupDialog.refresh")}
+                  </Button>
+                }
+              >
+                {t("integrations.github.groupDialog.empty.description")}
+              </Empty>
+            ) : (
+              <Select
+                label={t("integrations.github.groupDialog.label")}
+                placeholder={t("integrations.github.groupDialog.placeholder")}
+                value={selectedGroup === undefined ? null : groupId}
+                onValueChange={setPicked}
+              >
+                {data.runnerGroups.map((g) => (
+                  <SelectOption
+                    key={String(g.githubRunnerGroupId)}
+                    value={String(g.githubRunnerGroupId)}
+                  >
+                    {t(
+                      g.isDefault
+                        ? "integrations.github.groupDialog.defaultOption"
+                        : "integrations.github.groupDialog.option",
+                      { name: g.name, visibility: g.visibility },
+                    )}
+                  </SelectOption>
+                ))}
+              </Select>
+            )}
           </div>
         )}
       </QueryBoundary>
