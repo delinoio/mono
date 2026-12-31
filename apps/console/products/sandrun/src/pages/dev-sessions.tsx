@@ -159,12 +159,14 @@ export function DevSessionsPage() {
     const key = pendingPauseKey(organizationId, id);
     if (!beginPendingPause(queryClient, key)) return;
     const result = startAction();
+    let succeeded = false;
     try {
       const request = { organizationId, devSessionId: id };
       const response =
         session.state === RequestState.PAUSED
           ? await resume.mutateAsync(request)
           : await pause.mutateAsync(request);
+      succeeded = true;
       result.reportSuccess();
       await updateCachedDevSession(
         queryClient,
@@ -177,11 +179,15 @@ export function DevSessionsPage() {
     } finally {
       endPendingPause(queryClient, key);
     }
-    // A rejected action also refreshes the lists, because its usual cause is a
-    // state that changed after the list was read.
+    // A rejected action also refreshes the work lists, because its usual cause
+    // is a state that changed after the list was read. Only a successful write
+    // records an audit event, so a rejection must leave an in-flight Audit read
+    // alone.
     await Promise.all([
       invalidateServices(queryClient, DevSessionService, WorkService),
-      refreshAuditEventsAfterWrite(queryClient, transport, organizationId),
+      ...(succeeded
+        ? [refreshAuditEventsAfterWrite(queryClient, transport, organizationId)]
+        : []),
     ]);
   }
   const remove = useMutation(DevSessionService.method.deleteDevSession, {
