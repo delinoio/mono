@@ -86,7 +86,67 @@ export function DialogTrigger({
 
 export type DialogContentProps<Payload = unknown> = React.ComponentProps<
   typeof DialogContentPart<Payload>
->;
+> & {
+  /** Renders a wider panel (`640px` max) for forms with multi-column fields. */
+  wide?: boolean;
+};
+
+/**
+ * One opening of a dialog, as an asynchronous callback sees it. An opening
+ * ends on dismissal, controlled close, or unmount, so late responses can check
+ * whether they still belong to the current opening before changing UI state.
+ */
+export interface DialogOpening {
+  /** False after a dismissal, controlled close, or unmount. */
+  isCurrent(): boolean;
+  /**
+   * True after the user or parent closed the dialog. Unmounting the dialog's
+   * owner is not a dismissal.
+   */
+  wasDismissed(): boolean;
+}
+
+/**
+ * Tracks the identity of the current dialog opening so asynchronous mutations
+ * started in an earlier opening cannot mutate a later opening.
+ */
+export function useDialogOpening(open: boolean) {
+  const opening = React.useRef(0);
+  const dismissals = React.useRef(0);
+  const unmounting = React.useRef(false);
+
+  const end = React.useCallback(() => {
+    opening.current += 1;
+    dismissals.current += 1;
+  }, []);
+
+  // Declared before the `open` effect: React runs cleanups in declaration
+  // order, so `unmounting` is true when the `open` cleanup runs during unmount.
+  React.useLayoutEffect(() => {
+    unmounting.current = false;
+    return () => {
+      unmounting.current = true;
+    };
+  }, []);
+
+  React.useLayoutEffect(() => {
+    return () => {
+      opening.current += 1;
+      if (!unmounting.current) dismissals.current += 1;
+    };
+  }, [open]);
+
+  const begin = React.useCallback((): DialogOpening => {
+    const startedIn = opening.current;
+    const dismissedIn = dismissals.current;
+    return {
+      isCurrent: () => opening.current === startedIn,
+      wasDismissed: () => dismissals.current !== dismissedIn,
+    };
+  }, []);
+
+  return { begin, end };
+}
 
 /**
  * Record the element that has focus before the content below it mounts. It
@@ -163,6 +223,7 @@ function DialogAutoFocusScope({
 
 /** The dialog panel, centered over a dimmed page. */
 export function DialogContent<Payload = unknown>({
+  wide = false,
   className,
   initialFocus = "auto",
   ref,
@@ -179,6 +240,7 @@ export function DialogContent<Payload = unknown>({
         render={backdropIn(props.container)}
       />
       <DialogContentPart<Payload>
+        data-wide={wide ? "" : undefined}
         className={mergeClassName("dui-dialog-content", className)}
         {...props}
         ref={mergeProps({ ref }, { ref: contentRef }).ref}

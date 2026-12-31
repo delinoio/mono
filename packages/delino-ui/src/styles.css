@@ -433,6 +433,10 @@
     scale: 0.96;
   }
 
+  .dui-dialog-content[data-wide] {
+    width: min(640px, calc(100vw - 32px));
+  }
+
   .dui-dialog-title {
     margin: 0 0 8px;
     font-size: 20px;
@@ -3213,6 +3217,91 @@
     vertical-align: middle;
   }
 
+  /* CopyValue */
+  .dui-copy-value {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+  }
+
+  .dui-copy-value[data-variant="block"] {
+    display: flex;
+    justify-content: space-between;
+    padding: 12px 14px;
+    border: 1px solid var(--dui-color-border-subtle);
+    border-radius: var(--dui-radius-control);
+    background: var(--dui-color-neutral);
+  }
+
+  .dui-copy-value-code {
+    min-width: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+
+  .dui-copy-value[data-variant="block"] .dui-copy-value-code {
+    flex: 1 1 200px;
+  }
+
+  /* SecretDialog */
+  .dui-secret {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 16px 0;
+    padding: 14px 16px;
+    border: 1px solid var(--dui-color-border-subtle);
+    border-radius: var(--dui-radius-control);
+    background: var(--dui-color-neutral);
+  }
+
+  .dui-secret-label {
+    color: var(--dui-color-text-muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .dui-secret-value {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px;
+    line-height: 1.5;
+    word-break: break-all;
+    user-select: all;
+  }
+
+  .dui-secret-hint {
+    margin: 0 0 16px;
+    color: var(--dui-color-text-muted);
+    font-size: 14px;
+  }
+
+  /* LanguageSelect */
+  .dui-language-select {
+    display: inline-flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .dui-language-select:not(.dui-language-select-labeled) .dui-text-field {
+    gap: 0;
+  }
+
+  .dui-language-select:not(.dui-language-select-labeled) .dui-select {
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 14px;
+  }
+
+  .dui-language-select-error {
+    margin: 0;
+    color: var(--dui-color-danger-text);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
   @media (max-width: 900px) {
     .dui-topbar.dui-topbar-compact-single-row {
       min-height: 52px;
@@ -3365,7 +3454,8 @@
       font-size: 12px;
     }
 
-    .dui-dialog-content {
+    .dui-dialog-content,
+    .dui-dialog-content[data-wide] {
       width: calc(100vw - 24px);
       padding: 20px 16px;
     }
