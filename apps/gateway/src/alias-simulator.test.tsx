@@ -113,3 +113,57 @@ test("typing another alias or a rejected submission removes the decision", async
   expect(screen.queryAllByText(/decision-of-beta/)).toEqual([]);
   expect(screen.getByText("Ready to simulate")).toBeTruthy();
 });
+
+test("the estimate action shows the pending state without renaming Simulate routing", async () => {
+  let releaseQuote!: (response: Response) => void;
+  const quote = new Promise<Response>((resolve) => {
+    releaseQuote = resolve;
+  });
+  const results: Values = {
+    "identity.list": {
+      Actor: "owner",
+      Workspaces: [{ ID: "w", Name: "Workspace one" }],
+      Permissions: { w: ["view", "use"] },
+    },
+    "alias.list": [{ Name: "alpha", Routes: [] }],
+  };
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
+    const { action } = JSON.parse(String(options?.body));
+    if (action === "estimate") return quote;
+    return Response.json({
+      resultJson: JSON.stringify(results[action] ?? []),
+    });
+  });
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(null, "", "#!/aliases");
+  render(<Console />);
+  await screen.findByRole("list", { name: "Routes for alpha" });
+  simulate("alpha");
+  enter("Virtual key ID", "vk_1");
+  fireEvent.click(screen.getByRole("button", { name: "Estimate cost" }));
+
+  const routing = screen.getByRole("button", {
+    name: "Simulate routing",
+  }) as HTMLButtonElement;
+  const estimate = screen.getByRole("button", {
+    name: "Estimating cost…",
+  }) as HTMLButtonElement;
+  expect(routing.disabled).toBe(true);
+  expect(estimate.disabled).toBe(true);
+  const preview = screen
+    .getByRole("heading", { name: "Decision preview" })
+    .closest("article") as HTMLElement;
+  expect(within(preview).getByText("Estimating cost…")).toBeTruthy();
+  expect(within(preview).queryByText("Ready to simulate")).toBeNull();
+
+  releaseQuote(
+    Response.json({
+      requestId: "quote-1",
+      resultJson: JSON.stringify({ MicroUSD: 1234 }),
+    }),
+  );
+  expect(await screen.findByText("Request ID quote-1")).toBeTruthy();
+  expect(within(preview).queryByText("Estimating cost…")).toBeNull();
+  expect(screen.getByRole("button", { name: "Estimate cost" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Simulate routing" })).toBeTruthy();
+});
