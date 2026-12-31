@@ -1,5 +1,15 @@
 # @apps/gateway
 
+## 0.6.2
+
+### Patch Changes
+
+- 00667fb: Limit team and workspace creation to manageable parents.
+- 3c6be55: Align Gateway Cloud's embedded grid, sidebar context header, mobile drawer, and translation failure banner with Delino Console, pass organization context to embedded products, and use the two-column `AppShellSkeleton` during product bundle loads.
+- e30e742: Keep the selected provider key and its upstream account binding when you rotate or reconnect it.
+- Updated dependencies [8142a9b]
+  - delino-ui@0.0.10
+
 ## 0.6.1
 
 ### Patch Changes

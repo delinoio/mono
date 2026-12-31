@@ -1,5 +1,58 @@
 # @apps/console
 
+## 0.3.2
+
+### Patch Changes
+
+- f88226d: Keep the idle TTL comparison warning until the edited TTLs satisfy their limit.
+- df09ff3: Show allocated device resources as over limit when their effective limit is zero.
+- 47fa4d5: Dismiss the OwnSand snapshot deletion confirmation when a complete refresh shows that the snapshot is gone.
+- 52c2e6e: Show remaining seconds in OwnSand sandbox TTL details.
+- f0a256d: Distinguish unresolved sandbox create requests by their labels and request IDs.
+- e1af4dc: Keep SandCrew chat controls unavailable while transcript history is incomplete.
+- 0174833: Match sandbox search against the device ID shown in the device filter.
+- 67bd7c9: Keep focus inside the billing account link dialog when account options disappear, and restore radio focus after the options return.
+- 1b3eaf0: Distinguish a device named All devices from the unrestricted sandbox filter option.
+- 520f436: Scroll the first invalid field into view after a failed SandCrew session start.
+- 922aacf: Escape label separators in sandbox rows and details so keys and values remain distinguishable.
+- 53712cd: Label sandbox summary statistics as partial while additional pages may remain.
+- 12a1191: Close the OwnSand API key revoke confirmation when a list refresh shows that the key was revoked in another session.
+- 43fd249: Close the OwnSand enrollment token revoke confirmation when the list shows the token is already revoked, and block a stale confirmation click.
+- 3c6be55: Align Gateway Cloud's embedded grid, sidebar context header, mobile drawer, and translation failure banner with Delino Console, pass organization context to embedded products, and use the two-column `AppShellSkeleton` during product bundle loads.
+- f1cc866: Open Console deep links, return to the catalog and follow the link from SandRun Integrations to OwnSand devices without reloading the page.
+- 730e15f: Adopt the shared Delino UI console product layout primitives (`AppSidebarContextHeader`, `HostLanguageBanner`, `AppShellSkeleton`, and `PageHeader`) and align sidebar navigation icons and active states across OwnSand, SandRun, and SandCrew.
+- e30e742: Keep the selected provider key and its upstream account binding when you rotate or reconnect it.
+- 7d78e04: Clear stale sandbox creation errors when the dialog switches between a draft and a saved request.
+- 15bd2d0: Name vendor credential and session secret read failures in the SandCrew new-session form.
+- 38d772a: Run `ownsand-agent enroll` in a terminal and approve the device in Delino Console from another computer or phone. Use `--browser` over SSH without a terminal. For unattended installations, pipe a token to the command or use `--token-file`.
+- 79e993b: Dismiss the OwnSand unlink confirmation when a billing status refresh reports that the organization is already unlinked.
+- 749be86: Show the full sandbox ID in the OwnSand delete confirmation so you can verify which sandbox and disk will be deleted.
+- 41fd6bf: Show an unavailable notice in OwnSand Settings when the agent version policy response omits the policy.
+- 1ad7734: Show whether a sandbox created from a snapshot restored its memory state.
+- 621d445: Keep labels with the other sandbox draft fields when users cancel before submission.
+- 6fde70d: Keep the selected device state and ID suffix visible for long names.
+- 55f724c: Show full snapshot IDs on template rows when loaded snapshots share an abbreviation.
+- 32b4fab: Keep the last known permission mode when a SandCrew mode snapshot omits it.
+- e0d7a6d: Wrap long SandCrew permission choices within the chat card on narrow screens.
+- b3146fc: Show the full sandbox ID when copying it fails.
+- ae5f95a: Keep sandbox list filters when returning from a sandbox detail page.
+- f1915d6: Reject duplicate sandbox label keys before submission.
+- 7f2ed85: Show device IDs in sandbox rows when device names repeat.
+- 5dbb05f: Align SandFlow to the shared Delino Console canvas-first layout (`AppSidebarContextHeader`, floating workflow sidebar, canvas `PageHeader` with badges, underline tabs, elevated `Card` panels, and `HostLanguageBanner` with retry).
+- 347b538: Show who will own an API key in the OwnSand creation dialog.
+- e5e4f89: Reject template names that contain control characters before sending the request.
+- 6244350: Reject control characters in SandCrew session labels before creating a session.
+- 7fe829c: Preserve the organization rename confirmation when a member roster refresh fails.
+- e6f837a: Ship all five product modules from the Console workspace package. Keep existing product URLs and load each workspace on demand.
+- Updated dependencies [00667fb]
+- Updated dependencies [3c6be55]
+- Updated dependencies [8142a9b]
+- Updated dependencies [e30e742]
+- Updated dependencies [1d94d29]
+  - @apps/gateway@0.6.2
+  - delino-ui@0.0.10
+  - @delino/ownsand-protos@0.5.2
+
 ## 0.3.1
 
 ### Patch Changes

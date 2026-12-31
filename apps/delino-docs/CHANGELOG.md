@@ -1,5 +1,13 @@
 # @apps/delino-docs
 
+## 0.5.14
+
+### Patch Changes
+
+- 38d772a: Run `ownsand-agent enroll` in a terminal and approve the device in Delino Console from another computer or phone. Use `--browser` over SSH without a terminal. For unattended installations, pipe a token to the command or use `--token-file`.
+- Updated dependencies [8142a9b]
+  - delino-ui@0.0.10
+
 ## 0.5.13
 
 ### Patch Changes
