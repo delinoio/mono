@@ -12,6 +12,8 @@ import {
 } from "@connectrpc/connect-query";
 import {
   AgentActivity,
+  ConfigOptionCategory,
+  ConfigOptionSchema,
   InputRejectionReason,
   PermissionOptionKind,
   PermissionResponseSchema,
@@ -5140,6 +5142,81 @@ describe("chat view", () => {
     });
     await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  test("marks a configuration option with no choices as unavailable", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const emptyModel = create(ConfigOptionSchema, {
+      configOptionId: "model",
+      name: "Model",
+      category: ConfigOptionCategory.MODEL,
+      currentValueId: "",
+      values: [],
+    });
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "GetSession") {
+          const { session } = response.message as GetSessionResponse;
+          if (session?.agent) session.agent.configOptions = [emptyModel];
+        }
+        if (method.name === "ListSessionEvents") {
+          const message = response.message as ListSessionEventsResponse;
+          for (const event of message.events) {
+            if (event.event?.case === "configOptions") {
+              event.event.value.options = [emptyModel];
+            }
+          }
+        }
+        return response;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            const iterator = response.message[Symbol.asyncIterator]();
+            try {
+              for (;;) {
+                const next = await iterator.next();
+                if (next.done) return;
+                const value = next.value;
+                const watched = value as WatchSessionResponse;
+                if (
+                  watched.event.case === "transcriptEvent" &&
+                  watched.event.value.event?.case === "configOptions"
+                ) {
+                  watched.event.value.event.value.options = [emptyModel];
+                }
+                if (
+                  watched.event.case === "session" &&
+                  watched.event.value.agent
+                ) {
+                  watched.event.value.agent.configOptions = [emptyModel];
+                }
+                yield value;
+              }
+            } finally {
+              await iterator.return?.();
+            }
+          })(),
+        };
+      },
+    };
+    renderConsole(chatPath, { transport });
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    const model = within(dialog).getByRole("combobox", { name: "Model" });
+    expect(isDisabled(model)).toBe(true);
+    expect(
+      within(dialog).getByText(
+        "The agent supplied no choices for this setting.",
+      ),
+    ).toBeTruthy();
   });
 
   test("clears the session options after an empty transcript update", async () => {

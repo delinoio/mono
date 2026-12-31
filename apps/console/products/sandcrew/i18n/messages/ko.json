@@ -293,6 +293,7 @@
   "chat.options.permissions": "권한",
   "chat.options.permissionsHelp": "‘도구 실행 전 확인’을 선택하면 각 권한 요청이 채팅에 표시됩니다. 권한 요청은 참고용이며, 실제 보안 경계는 샌드박스입니다.",
   "chat.options.none": "에이전트가 아직 모드나 모델 정보를 제공하지 않았습니다.",
+  "chat.options.noChoices": "에이전트가 이 설정에 대한 선택지를 제공하지 않았습니다.",
   "orgSettings.error.pauseDelay": "{minMinutes}~{maxMinutes} 사이의 정수를 분 단위로 입력하세요.",
   "orgSettings.error.retentionDays": "{minDays}~{maxDays} 사이의 정수를 일 단위로 입력하세요.",
   "orgSettings.description": "조직의 SandCrew 설정입니다. 멤버와 역할은 Delino Console에서, 러너 프로필은 SandRun에서 관리합니다.",
