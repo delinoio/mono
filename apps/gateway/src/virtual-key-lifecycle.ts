@@ -16,12 +16,13 @@ export function isKeyVersionActive(version: Values, now: number) {
 
 function ownKeyStatus(key: Values, now: number): VirtualKeyStatus {
   if (!isZeroTime(key.RevokedAt)) return VirtualKeyStatus.Revoked;
-  if (!(now < deadline(key.ExpiresAt))) return VirtualKeyStatus.Expired;
-  return asArray<Values>(key.Versions).some((version) =>
+  const versions = asArray<Values>(key.Versions);
+  const hasActiveVersion = versions.some((version) =>
     isKeyVersionActive(version, now),
-  )
-    ? VirtualKeyStatus.Active
-    : VirtualKeyStatus.Revoked;
+  );
+  if (versions.length > 0 && !hasActiveVersion) return VirtualKeyStatus.Revoked;
+  if (!(now < deadline(key.ExpiresAt))) return VirtualKeyStatus.Expired;
+  return hasActiveVersion ? VirtualKeyStatus.Active : VirtualKeyStatus.Revoked;
 }
 
 export function virtualKeyStatus(
