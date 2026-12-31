@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -25,6 +27,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/lockfile"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/protectedacl"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/service"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/version"
@@ -125,44 +128,92 @@ func run() error {
 	if err := service.CreateLauncherDirectory(s.dir); err != nil {
 		return err
 	}
-	lock, created, err := acquireSetupLock(s.dir)
+	const lockACL = "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)"
+	permissions, err := windows.SecurityDescriptorFromString(lockACL)
 	if err != nil {
 		return err
 	}
-	err = s.runLocked(remove)
+	lock, err := acquireSetupLock(s.dir, permissions)
+	if err != nil {
+		return err
+	}
+	err = s.runLocked(lock, remove)
 	if remove {
-		return finishRemoval(lock, created, err)
+		return finishRemoval(lock, err)
 	}
 	return errors.Join(err, releaseSetupLock(lock))
 }
 
-// acquireSetupLock reports whether this call created the lock file.
-func acquireSetupLock(dir string) (*os.File, bool, error) {
+func acquireSetupLock(dir string, permissions *windows.SECURITY_DESCRIPTOR) (*os.File, error) {
 	path := filepath.Join(dir, service.InstallerLockName)
-	lock, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
-	created := err == nil
-	if errors.Is(err, fs.ErrExist) {
-		lock, err = os.OpenFile(path, os.O_RDWR, 0)
-	}
+	name, err := windows.UTF16PtrFromString(store.Win32StatePath(path))
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
+	attributes := windows.SecurityAttributes{
+		Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: permissions,
+	}
+	// Keep the same file in place while any setup holds a handle to it.
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, &attributes, windows.OPEN_ALWAYS,
+		windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return nil, &fs.PathError{Op: "open setup lock", Path: path, Err: err}
+	}
+	if err := verifySetupLock(handle, permissions); err != nil {
+		return nil, errors.Join(err, windows.CloseHandle(handle))
+	}
+	lock := os.NewFile(uintptr(handle), path)
 	locked, err := lockfile.TryLock(lock, lockfile.Exclusive)
 	if err != nil {
-		return nil, false, errors.Join(err, lock.Close())
+		return nil, errors.Join(err, lock.Close())
 	}
 	if !locked {
-		return nil, false, errors.Join(errSetupRunning, lock.Close())
+		return nil, errors.Join(errSetupRunning, lock.Close())
 	}
-	return lock, created, nil
+	return lock, nil
+}
+
+func verifySetupLock(handle windows.Handle, permissions *windows.SECURITY_DESCRIPTOR) error {
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
+		return err
+	}
+	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DIRECTORY) != 0 || info.NumberOfLinks != 1 {
+		return errors.New("the installer lock must be a regular file with one link")
+	}
+	// CreateFile applies the security descriptor only when it creates a file.
+	actual, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	if !protectedacl.Matches(actual, permissions) {
+		return errors.New("the installer lock must be owned by Administrators and grant access only to SYSTEM and Administrators")
+	}
+	return nil
 }
 
 func releaseSetupLock(lock *os.File) error {
 	return errors.Join(lockfile.Unlock(lock), lock.Close())
 }
 
-func finishRemoval(lock *os.File, created bool, setupErr error) error {
+type setupRemovalState byte
+
+const (
+	removalUnconfirmed setupRemovalState = iota
+	removalComplete
+)
+
+func writeRemovalState(lock *os.File, state setupRemovalState) error {
+	_, err := lock.WriteAt([]byte{byte(state)}, 0)
+	return err
+}
+
+func finishRemoval(lock *os.File, setupErr error) error {
 	if setupErr == nil {
+		if err := writeRemovalState(lock, removalComplete); err != nil {
+			return errors.Join(err, releaseSetupLock(lock))
+		}
 		return removeLauncherDirectory(lock)
 	}
 	if !errors.Is(setupErr, errNotInstalled) {
@@ -174,12 +225,16 @@ func finishRemoval(lock *os.File, created bool, setupErr error) error {
 	if err != nil || !onlyLock {
 		return errors.Join(setupErr, err, releaseSetupLock(lock))
 	}
-	err = removeLauncherDirectory(lock)
-	if created {
-		// Preserve the usual result when this removal created the only file.
-		return errors.Join(setupErr, err)
+	var state [2]byte
+	n, err := lock.ReadAt(state[:], 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return errors.Join(setupErr, err, releaseSetupLock(lock))
 	}
-	return err
+	err = removeLauncherDirectory(lock)
+	if n == 1 && setupRemovalState(state[0]) == removalComplete {
+		return err
+	}
+	return errors.Join(setupErr, err)
 }
 
 func launcherContainsOnlyLock(lock *os.File) (bool, error) {
@@ -231,7 +286,7 @@ func (s *setup) checkRemovalTarget() error {
 	return serv.Close()
 }
 
-func (s *setup) runLocked(remove bool) error {
+func (s *setup) runLocked(lock *os.File, remove bool) error {
 	if err := s.inspect(); err != nil {
 		return err
 	}
@@ -240,6 +295,10 @@ func (s *setup) runLocked(remove bool) error {
 	}
 	if remove && s.existing == nil {
 		return errNotInstalled
+	}
+	// A setup that acts on the installation supersedes earlier removal state.
+	if err := writeRemovalState(lock, removalUnconfirmed); err != nil {
+		return err
 	}
 	// Extract only the signed setup's embedded agent to a private location.
 	// A prior installation may have a missing executable.

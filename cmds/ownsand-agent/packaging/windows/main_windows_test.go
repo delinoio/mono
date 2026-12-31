@@ -7,23 +7,42 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/service"
 )
+
+func setupLockTestPermissions(t *testing.T) *windows.SECURITY_DESCRIPTOR {
+	t.Helper()
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use the current user in the fixture so it can run without elevation.
+	sid := user.User.Sid.String()
+	permissions, err := windows.SecurityDescriptorFromString("O:" + sid + "D:P(A;;FA;;;" + sid + ")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return permissions
+}
 
 func TestInstallerLock(t *testing.T) {
 	t.Parallel()
+	permissions := setupLockTestPermissions(t)
 	dir := filepath.Join(t.TempDir(), "launcher")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	lock, _, err := acquireSetupLock(dir)
+	lock, err := acquireSetupLock(dir, permissions)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = lock.Close() })
-	if other, _, err := acquireSetupLock(dir); !errors.Is(err, errSetupRunning) {
+	if other, err := acquireSetupLock(dir, permissions); !errors.Is(err, errSetupRunning) {
 		if other != nil {
 			_ = other.Close()
 		}
@@ -35,7 +54,7 @@ func TestInstallerLock(t *testing.T) {
 	if err := releaseSetupLock(lock); err != nil {
 		t.Fatal(err)
 	}
-	next, _, err := acquireSetupLock(dir)
+	next, err := acquireSetupLock(dir, permissions)
 	if err != nil {
 		t.Fatalf("acquire after release: %v", err)
 	}
@@ -50,11 +69,12 @@ func TestInstallerLock(t *testing.T) {
 
 func TestRetryLauncherRemovalAfterContention(t *testing.T) {
 	t.Parallel()
+	permissions := setupLockTestPermissions(t)
 	dir := filepath.Join(t.TempDir(), "launcher")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	lock, created, err := acquireSetupLock(dir)
+	lock, err := acquireSetupLock(dir, permissions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,29 +84,26 @@ func TestRetryLauncherRemovalAfterContention(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = other.Close() })
-	if err := finishRemoval(lock, created, nil); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) || !errors.Is(err, errSetupRunning) {
+	if err := finishRemoval(lock, nil); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) || !errors.Is(err, errSetupRunning) {
 		t.Fatalf("removing while another handle is open: got %v, want setup contention", err)
 	}
-	retry, created, err := acquireSetupLock(dir)
+	retry, err := acquireSetupLock(dir, permissions)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = retry.Close() })
-	if created {
-		t.Fatal("the original lock file is missing after contention")
-	}
-	if err := finishRemoval(retry, created, errNotInstalled); !errors.Is(err, errSetupRunning) {
+	if err := finishRemoval(retry, errNotInstalled); !errors.Is(err, errSetupRunning) || errors.Is(err, errNotInstalled) {
 		t.Fatalf("retry while the other handle is open: got %v, want setup contention", err)
 	}
 	if err := other.Close(); err != nil {
 		t.Fatal(err)
 	}
-	recovered, created, err := acquireSetupLock(dir)
+	recovered, err := acquireSetupLock(dir, permissions)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = recovered.Close() })
-	if err := finishRemoval(recovered, created, errNotInstalled); err != nil {
+	if err := finishRemoval(recovered, errNotInstalled); err != nil {
 		t.Fatalf("retry after release: %v", err)
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
@@ -96,42 +113,76 @@ func TestRetryLauncherRemovalAfterContention(t *testing.T) {
 
 func TestRemovalWithoutService(t *testing.T) {
 	t.Parallel()
-	t.Run("fresh lock", func(t *testing.T) {
-		dir := filepath.Join(t.TempDir(), "launcher")
-		if err := os.Mkdir(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		lock, created, err := acquireSetupLock(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = lock.Close() })
-		if err := finishRemoval(lock, created, errNotInstalled); !errors.Is(err, errNotInstalled) {
-			t.Fatalf("fresh removal: got %v, want %v", err, errNotInstalled)
-		}
-		if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("launcher directory after removal: %v", err)
-		}
-	})
+	permissions := setupLockTestPermissions(t)
+	for _, tc := range []struct {
+		name            string
+		previousSetup   bool
+		previousRemoval bool
+	}{
+		{name: "fresh lock"},
+		{name: "first installation failed before service registration", previousSetup: true},
+		{name: "reinstallation failed after an earlier removal", previousSetup: true, previousRemoval: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "launcher")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if tc.previousSetup {
+				initial, err := acquireSetupLock(dir, permissions)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = initial.Close() })
+				if tc.previousRemoval {
+					if err := writeRemovalState(initial, removalComplete); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// A new install clears any previous removal record before work starts.
+				if err := writeRemovalState(initial, removalUnconfirmed); err != nil {
+					t.Fatal(err)
+				}
+				if err := releaseSetupLock(initial); err != nil {
+					t.Fatal(err)
+				}
+			}
+			lock, err := acquireSetupLock(dir, permissions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = lock.Close() })
+			if err := finishRemoval(lock, errNotInstalled); !errors.Is(err, errNotInstalled) {
+				t.Fatalf("removal: got %v, want %v", err, errNotInstalled)
+			}
+			if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("launcher directory after removal: %v", err)
+			}
+		})
+	}
 	t.Run("unrelated file", func(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "unrelated.txt")
 		if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		lock, _, err := acquireSetupLock(dir)
+		lock, err := acquireSetupLock(dir, permissions)
 		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = lock.Close() })
+		if err := writeRemovalState(lock, removalComplete); err != nil {
 			t.Fatal(err)
 		}
 		if err := releaseSetupLock(lock); err != nil {
 			t.Fatal(err)
 		}
-		retry, created, err := acquireSetupLock(dir)
+		retry, err := acquireSetupLock(dir, permissions)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = retry.Close() })
-		if err := finishRemoval(retry, created, errNotInstalled); !errors.Is(err, errNotInstalled) {
+		if err := finishRemoval(retry, errNotInstalled); !errors.Is(err, errNotInstalled) {
 			t.Fatalf("removal with unrelated files: got %v, want %v", err, errNotInstalled)
 		}
 		if contents, err := os.ReadFile(path); err != nil || string(contents) != "keep" {
@@ -141,6 +192,25 @@ func TestRemovalWithoutService(t *testing.T) {
 			t.Fatalf("existing lock after removal: %v", err)
 		}
 	})
+}
+
+func TestInstallerLockRejectsInheritedPermissions(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, service.InstallerLockName)
+	if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := acquireSetupLock(dir, setupLockTestPermissions(t))
+	if lock != nil {
+		_ = lock.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "the installer lock must be owned by Administrators") {
+		t.Fatalf("open inherited lock: got %v, want an ACL error", err)
+	}
+	if contents, err := os.ReadFile(path); err != nil || string(contents) != "keep" {
+		t.Fatalf("existing lock after rejection: got %q, %v", contents, err)
+	}
 }
 
 func TestLauncherCommand(t *testing.T) {
