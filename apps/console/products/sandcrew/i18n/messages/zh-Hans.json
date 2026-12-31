@@ -355,7 +355,6 @@
   "notifications.browser": "浏览器",
   "notifications.added": "添加于 {time}",
   "notifications.turnOffLabel": "关闭 {browser} 的通知",
-  "notifications.thisBrowser": "此浏览器",
   "notifications.turnOff": "关闭",
   "notifications.turnOffTitle": "要关闭 {browser} 的通知吗？",
   "notifications.turnOffDescription": "SandCrew 将停止向该浏览器发送通知。",

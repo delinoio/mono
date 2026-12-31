@@ -358,7 +358,6 @@
   "notifications.browser": "Browser",
   "notifications.added": "Added {time}",
   "notifications.turnOffLabel": "Turn off notifications for {browser}",
-  "notifications.thisBrowser": "this browser",
   "notifications.turnOff": "Turn off",
   "notifications.turnOffTitle": "Turn off notifications for {browser}?",
   "notifications.turnOffDescription": "SandCrew stops sending notifications to that browser.",

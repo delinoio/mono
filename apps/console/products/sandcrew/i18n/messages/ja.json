@@ -355,7 +355,6 @@
   "notifications.browser": "ブラウザー",
   "notifications.added": "追加日時: {time}",
   "notifications.turnOffLabel": "{browser}の通知をオフにする",
-  "notifications.thisBrowser": "このブラウザー",
   "notifications.turnOff": "オフにする",
   "notifications.turnOffTitle": "{browser}の通知をオフにしますか？",
   "notifications.turnOffDescription": "SandCrew はそのブラウザーに通知を送信しなくなります。",
