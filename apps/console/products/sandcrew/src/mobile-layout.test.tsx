@@ -2,7 +2,11 @@
 import { readFileSync } from "node:fs";
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
-import { TranscriptEventSchema } from "@delino/sandcrew-protos/v1/session_pb";
+import { PermissionMode } from "@delino/sandcrew-protos/v1/common_pb";
+import {
+  ListSessionEventsResponseSchema,
+  TranscriptEventSchema,
+} from "@delino/sandcrew-protos/v1/session_pb";
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { QueryClient } from "@tanstack/react-query";
 import {
@@ -147,6 +151,18 @@ describe("mobile CSS cascade and responsive layout", () => {
     );
   });
 
+  test("shows the read-only policy row in the compact header without clipping", () => {
+    expect(css).toMatch(
+      /\.chat-page > \.page-header\.chat-context-bar\.chat-context-bar-readonly \{\s*flex-wrap:\s*wrap;\s*\}/,
+    );
+    expect(css).toMatch(
+      /\.chat-context-policy \{[\s\S]*?flex:\s*1 0 100%;[\s\S]*?color:\s*var\(--dui-color-text-muted\);/,
+    );
+    expect(css).toMatch(
+      /\.chat-policy \{[\s\S]*?color:\s*var\(--dui-color-text\);/,
+    );
+  });
+
   test("bounds and truncates the compact chat header status badge without clipping the menu button", () => {
     expect(css).toMatch(
       /\.chat-context-title \{[\s\S]*?flex:\s*1 1 0;[\s\S]*?min-width:\s*0;/,
@@ -216,6 +232,62 @@ describe("mobile chat header", () => {
     expect(
       await screen.findByRole("alertdialog", { name: /Delete/ }),
     ).toBeTruthy();
+  });
+
+  test("shows the read-only policy after the initial mode snapshot in the compact header and transcript", async () => {
+    stubMatchMedia(
+      (query) =>
+        query === COMPACT_VIEWPORT_QUERY || query === COARSE_OR_COMPACT_QUERY,
+    );
+    const base = createMockTransport({ agentStepMs: 5 });
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name !== "ListSessionEvents") return response;
+        return {
+          ...response,
+          message: create(ListSessionEventsResponseSchema, {
+            events: [
+              create(TranscriptEventSchema, {
+                sequence: 100_000n,
+                event: {
+                  case: "modeChanged",
+                  value: {
+                    currentModeId: "plan",
+                    availableModes: [{ modeId: "plan", name: "Plan" }],
+                    permissionMode: PermissionMode.READ_ONLY,
+                  },
+                },
+              }),
+            ],
+            nextSequence: 0n,
+          }),
+        } as never;
+      },
+    };
+    renderConsoleAt(
+      `/orgs/${MOCK_IDS.acme}/sessions/${MOCK_IDS.activeSession}`,
+      Fragment,
+      transport,
+    );
+    const description = await screen.findByText("Claude Code · Read-only");
+    expect(description.classList.contains("chat-context-policy")).toBe(true);
+    expect(description.parentElement?.tagName).toBe("HEADER");
+    expect(
+      description
+        .closest("header")
+        ?.classList.contains("chat-context-bar-readonly"),
+    ).toBe(true);
+    const policy = screen.getByText("Mode: Plan · Read-only");
+    expect(policy.classList.contains("chat-policy")).toBe(true);
+    expect(policy.closest("section[aria-label='Transcript']")).not.toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Session actions" }));
+    });
+    expect(
+      screen.queryByRole("menuitem", { name: "Mode and model" }),
+    ).toBeNull();
   });
 
   test("keeps direct desktop action buttons above 760px", async () => {

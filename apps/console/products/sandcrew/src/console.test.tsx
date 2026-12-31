@@ -14,11 +14,13 @@ import {
   AgentActivity,
   ConfigOptionCategory,
   ConfigOptionSchema,
+  ConfigOptionValueSchema,
   InputRejectionReason,
   PermissionOptionKind,
   PermissionResponseSchema,
   PermissionOptionSchema,
   PermissionOutcome,
+  SessionModeSchema,
   StopReason,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
@@ -3287,6 +3289,96 @@ describe("new-session form", () => {
     expect(screen.getByRole("combobox", { name: "Model" })).toBeTruthy();
   });
 
+  test("disambiguates advertised modes and model values that share a display name", async () => {
+    const mock = createMockTransport({ agentStepMs: 5 });
+    const { transport, calls } = recording({
+      ...mock,
+      async unary(method, ...rest) {
+        const response = await mock.unary(method, ...rest);
+        if (
+          method.name === "GetAgentOptions" &&
+          isMessage(response.message, GetAgentOptionsResponseSchema)
+        ) {
+          response.message.availableModes = [
+            create(SessionModeSchema, {
+              modeId: "mode-fast",
+              name: "Plan",
+              description: "Fast plan",
+            }),
+            create(SessionModeSchema, {
+              modeId: "mode-deep",
+              name: "Plan",
+              description: "Deep plan",
+            }),
+          ];
+          response.message.configOptions = [
+            create(ConfigOptionSchema, {
+              configOptionId: "model",
+              name: "Model",
+              category: ConfigOptionCategory.MODEL,
+              values: [
+                create(ConfigOptionValueSchema, {
+                  valueId: "model-a",
+                  name: "Opus",
+                  description: "Fast replies",
+                }),
+                create(ConfigOptionValueSchema, {
+                  valueId: "model-b",
+                  name: "Opus",
+                  description: "Deep reasoning",
+                }),
+              ],
+            }),
+          ];
+        }
+        return response;
+      },
+    });
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Clone the repository",
+    );
+
+    const mode = await screen.findByRole("combobox", { name: "Mode" });
+    await click(mode);
+    expect(
+      screen.getByRole("option", { name: "Plan (Fast plan)" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("option", { name: "Plan (Deep plan)" }),
+    ).toBeTruthy();
+    await click(screen.getByRole("option", { name: "Plan (Deep plan)" }));
+    expect(mode.textContent).toBe("Plan (Deep plan)");
+
+    const model = screen.getByRole("combobox", { name: "Model" });
+    await click(model);
+    expect(
+      screen.getByRole("option", { name: "Opus (Fast replies)" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("option", { name: "Opus (Deep reasoning)" }),
+    ).toBeTruthy();
+    await click(screen.getByRole("option", { name: "Opus (Deep reasoning)" }));
+    expect(model.textContent).toBe("Opus (Deep reasoning)");
+
+    await click(screen.getByRole("button", { name: "Start session" }));
+    expect(calls.filter((call) => call.method === "CreateSession")).toEqual([
+      {
+        method: "CreateSession",
+        input: expect.objectContaining({
+          modeId: "mode-deep",
+          configOptions: [
+            expect.objectContaining({
+              configOptionId: "model",
+              valueId: "model-b",
+            }),
+          ],
+        }),
+      },
+    ]);
+  });
+
   test("hides the mode and model controls for an organization without a session that advertised options", async () => {
     // Globex has a Claude credential and an allowed profile, but no session.
     const transport = renderConsole(`/orgs/${MOCK_IDS.globex}/sessions/new`);
@@ -5188,7 +5280,8 @@ describe("chat view", () => {
     const request = await screen.findByRole("article", {
       name: "Permission request for go test ./...",
     });
-    expect(screen.getByText(/Read-only/)).toBeTruthy();
+    expect(screen.getByText("Claude Code · Read-only")).toBeTruthy();
+    expect(screen.getByText("Mode: Default · Read-only")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Mode and model" })).toBeNull();
     expect(
       within(request).queryByRole("button", { name: "Allow once" }),
@@ -5316,6 +5409,106 @@ describe("chat view", () => {
       within(dialog).getByText(
         "The agent supplied no choices for this setting.",
       ),
+    ).toBeTruthy();
+  });
+
+  test("labels configuration options that have no name", async () => {
+    const options = [
+      create(ConfigOptionSchema, {
+        configOptionId: "synthetic-speed",
+        name: "",
+        description: "Speed",
+        category: ConfigOptionCategory.SPEED,
+        currentValueId: "fast",
+        values: [{ valueId: "fast", name: "Fast" }],
+      }),
+      create(ConfigOptionSchema, {
+        configOptionId: "synthetic-config",
+        name: "   ",
+        description: "  ",
+        category: ConfigOptionCategory.MODEL_CONFIG,
+        currentValueId: "alpha",
+        values: [{ valueId: "alpha", name: "Alpha" }],
+      }),
+      create(ConfigOptionSchema, {
+        configOptionId: "synthetic-other",
+        name: "",
+        description: "",
+        category: ConfigOptionCategory.OTHER,
+        currentValueId: "one",
+        values: [{ valueId: "one", name: "One" }],
+      }),
+    ];
+    const base = createMockTransport({ agentStepMs: 5 });
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name !== "ListSessionEvents") return response;
+        const message = response.message as ListSessionEventsResponse;
+        return {
+          ...response,
+          message: {
+            ...message,
+            events: message.events.map((event) =>
+              event.event?.case === "configOptions"
+                ? create(TranscriptEventSchema, {
+                    sequence: event.sequence,
+                    event: {
+                      case: "configOptions",
+                      value: { options },
+                    },
+                  })
+                : event,
+            ),
+          },
+        } as never;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message as AsyncIterable<WatchSessionResponse>) {
+              const event = message.event;
+              if (
+                event.case === "transcriptEvent" &&
+                event.value.event?.case === "configOptions"
+              ) {
+                yield create(WatchSessionResponseSchema, {
+                  event: {
+                    case: "transcriptEvent",
+                    value: {
+                      sequence: event.value.sequence,
+                      event: {
+                        case: "configOptions",
+                        value: { options },
+                      },
+                    },
+                  },
+                });
+                continue;
+              }
+              yield message;
+            }
+          })(),
+        } as never;
+      },
+    };
+    renderConsole(chatPath, { transport });
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    expect(
+      await within(dialog).findByRole("combobox", { name: "Speed" }),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByRole("combobox", { name: "Model configuration" }),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByRole("combobox", { name: "Configuration option" }),
     ).toBeTruthy();
   });
 
@@ -8271,6 +8464,87 @@ describe("settings", () => {
       MOCK_IDS.macosProfile,
     ]);
     expect(await screen.findByText("Settings saved")).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("checkbox", {
+          name: `Missing profile ${MOCK_IDS.deletedProfile}`,
+        }),
+      ).toBeNull(),
+    );
+  });
+
+  test("restores a cleared missing runner profile before saving", async () => {
+    const { transport, calls } = recording(
+      createMockTransport({ agentStepMs: 5 }),
+    );
+    renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+    const name = `Missing profile ${MOCK_IDS.deletedProfile}`;
+    const missing = await screen.findByRole("checkbox", { name });
+    expect(missing.getAttribute("aria-checked")).toBe("true");
+    await choose(
+      screen.getByRole("combobox", { name: "Paused-session retention" }),
+      "Unlimited",
+    );
+    await click(missing);
+    const cleared = screen.getByRole("checkbox", { name });
+    expect(cleared.getAttribute("aria-checked")).toBe("false");
+    expect(
+      cleared.getAttribute("aria-disabled") ??
+        String((cleared as HTMLButtonElement).disabled),
+    ).toBe("false");
+    await click(cleared);
+    expect(
+      screen.getByRole("checkbox", { name }).getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(
+      screen.getByRole("combobox", { name: "Paused-session retention" })
+        .textContent,
+    ).toContain("Unlimited");
+    await click(screen.getByRole("button", { name: "Save settings" }));
+    const update = calls.find((c) => c.method === "UpdateOrganizationSettings")!
+      .input as { updateMask: { paths: string[] } };
+    expect(update.updateMask.paths).toEqual(["paused_session_retention"]);
+  });
+
+  test("restores a cleared ineligible runner profile before saving", async () => {
+    const { transport, calls } = recording(
+      createMockTransport({
+        agentStepMs: 5,
+        adminAllowedRunnerProfile: () => MOCK_IDS.windowsProfile,
+      }),
+    );
+    renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+    const windows = await screen.findByRole("checkbox", {
+      name: "Windows 4 vCPU",
+    });
+    expect(windows.getAttribute("aria-checked")).toBe("true");
+    await choose(
+      screen.getByRole("combobox", { name: "Paused-session retention" }),
+      "Unlimited",
+    );
+    await click(windows);
+    const cleared = screen.getByRole("checkbox", {
+      name: "Windows 4 vCPU",
+    });
+    expect(cleared.getAttribute("aria-checked")).toBe("false");
+    expect(
+      cleared.getAttribute("aria-disabled") ??
+        String((cleared as HTMLButtonElement).disabled),
+    ).toBe("false");
+    await click(cleared);
+    expect(
+      screen
+        .getByRole("checkbox", { name: "Windows 4 vCPU" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(
+      screen.getByRole("combobox", { name: "Paused-session retention" })
+        .textContent,
+    ).toContain("Unlimited");
+    await click(screen.getByRole("button", { name: "Save settings" }));
+    const update = calls.find((c) => c.method === "UpdateOrganizationSettings")!
+      .input as { updateMask: { paths: string[] } };
+    expect(update.updateMask.paths).toEqual(["paused_session_retention"]);
   });
 
   test("keeps a profile that another admin allowed while the list has unsaved edits", async () => {

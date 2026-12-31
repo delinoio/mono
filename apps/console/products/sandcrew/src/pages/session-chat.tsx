@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useMutation, useQuery } from "@connectrpc/connect-query";
 import { Run, RunStatus } from "@delino/byoa-react";
-import { AgentActivity } from "@delino/sandcrew-protos/v1/bridge_pb";
+import {
+  AgentActivity,
+  ConfigOptionCategory,
+  type ConfigOption,
+} from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   PermissionMode,
   SessionEndReason,
@@ -44,6 +48,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useAnswerRetryStore } from "../answer-retry.tsx";
+import { agentChoiceLabels } from "../agent-choice-labels.ts";
 import { invalidateServices, uuidV7 } from "../api.ts";
 import { ChatItemView } from "../components/chat-items.tsx";
 import {
@@ -69,7 +74,7 @@ import {
   sessionTitle,
   vendorName,
 } from "../format.ts";
-import { type MessageKey, useI18n } from "../i18n.ts";
+import { type MessageKey, type Translate, useI18n } from "../i18n.ts";
 import { Link, orgPath, RouteId, sessionPath, useRouter } from "../router.tsx";
 import {
   type SessionAction,
@@ -189,8 +194,20 @@ function OwnerChat({ session }: { session: Session }) {
   );
   const compact = useMediaQuery(COMPACT_VIEWPORT_QUERY);
   const ended = session.state === SessionState.ENDED;
-  const canConfigure =
-    !ended && session.permissionMode !== PermissionMode.READ_ONLY;
+  const { loaded: historyLoaded } = transcriptState;
+  // The latest transcript update supplies the permission mode once the whole
+  // stored history has loaded; the session metadata supplies it until then.
+  // A read-only policy from either source stays visible and locks the controls.
+  const transcriptPermissionMode = historyLoaded
+    ? transcript.permissionMode
+    : undefined;
+  const readOnly =
+    session.permissionMode === PermissionMode.READ_ONLY ||
+    transcriptPermissionMode === PermissionMode.READ_ONLY;
+  const permissionMode = readOnly
+    ? PermissionMode.READ_ONLY
+    : (transcriptPermissionMode ?? session.permissionMode);
+  const canConfigure = !ended && !readOnly;
   const composerRef = useRef<HTMLFormElement>(null);
   // The unsent text of the composer. The composer unmounts when the session
   // ends, and the restart field of the ended panel starts from this text, so
@@ -238,7 +255,6 @@ function OwnerChat({ session }: { session: Session }) {
   // the request stays pending until the agent continues: a second answer would
   // fail at the API. The version makes this render read the store again.
   useSyncExternalStore(answerRetry.subscribe, answerRetry.getVersion);
-  const { loaded: historyLoaded } = transcriptState;
   const { pendingPermissionIds } = transcript;
   useEffect(() => {
     // Wait for the whole stored history: an unloaded page may hide the
@@ -265,15 +281,38 @@ function OwnerChat({ session }: { session: Session }) {
   const title = sessionTitle(session, t);
   const headerDescription = t("chat.headerDescription", {
     vendor: vendorName(session.vendor, t),
-    permissions: t(
-      labels.permissionMode[session.permissionMode] ?? "enum.unknown",
-    ),
+    permissions: t(labels.permissionMode[permissionMode] ?? "enum.unknown"),
   });
+  const modes =
+    historyLoaded && transcript.modeSnapshotSeen
+      ? transcript.availableModes
+      : (session.agent?.availableModes ?? []);
+  const currentModeId =
+    historyLoaded && transcript.modeSnapshotSeen
+      ? transcript.currentModeId
+      : (session.agent?.currentModeId ?? "");
+  const readOnlyPolicy = readOnly ? (
+    <p className="chat-policy" role="note">
+      {t("chat.modeChanged", {
+        mode:
+          modes.find((m) => m.modeId === currentModeId)?.name ||
+          currentModeId ||
+          t("chat.agentDefaultMode"),
+        permissions: t(labels.permissionMode[PermissionMode.READ_ONLY]),
+      })}
+    </p>
+  ) : undefined;
 
   return (
     <div className="chat-page">
       {compact ? (
-        <header className="page-header chat-context-bar">
+        <header
+          className={
+            readOnly
+              ? "page-header chat-context-bar chat-context-bar-readonly"
+              : "page-header chat-context-bar"
+          }
+        >
           <Link
             to={orgPath(RouteId.SessionList, organizationId)}
             className="chat-context-back"
@@ -283,7 +322,9 @@ function OwnerChat({ session }: { session: Session }) {
           </Link>
           <div className="page-header-text chat-context-title">
             <h1 tabIndex={-1}>{title}</h1>
-            <p className="chat-context-description">{headerDescription}</p>
+            {readOnly ? null : (
+              <p className="chat-context-description">{headerDescription}</p>
+            )}
           </div>
           <div className="chat-context-actions">
             <SessionStateBadge session={session} />
@@ -319,6 +360,9 @@ function OwnerChat({ session }: { session: Session }) {
               </MenuContent>
             </Menu>
           </div>
+          {readOnly ? (
+            <p className="chat-context-policy">{headerDescription}</p>
+          ) : null}
         </header>
       ) : (
         <PageHeader
@@ -359,6 +403,7 @@ function OwnerChat({ session }: { session: Session }) {
         loaded={transcriptState.loaded}
         loadError={transcriptState.loadError}
         onRetry={transcriptState.retryLoad}
+        policy={readOnlyPolicy}
         notice={
           <>
             {transcriptState.stream.status === StreamStatus.Reconnecting ? (
@@ -581,11 +626,14 @@ export function TranscriptView({
   answer,
   acceptedOption,
   notice,
+  policy,
 }: {
   transcript: Transcript;
   loaded: boolean;
   loadError: unknown;
   onRetry: () => void;
+  /** The session policy, shown at the top of the transcript when restricted. */
+  policy?: ReactNode;
   /**
    * Live-update status (reconnecting, stopped with a retry action). It renders
    * at the end of the transcript, before the end marker, so a reader who
@@ -679,6 +727,7 @@ export function TranscriptView({
       className="chat"
       aria-label={t("chat.transcript.label")}
     >
+      {policy}
       {count === 0 ? (
         <p className="muted">{t("chat.transcript.empty")}</p>
       ) : (
@@ -1040,6 +1089,33 @@ function EndedPanel({
 /** The select value of the agent's default. */
 const NO_VALUE = "";
 
+/**
+ * The visible label of a configuration option. An agent can advertise an empty
+ * name, so the description, the category and finally a generic option label
+ * stand in, because the select always needs a nonblank label.
+ */
+function configOptionLabel(
+  option: Pick<ConfigOption, "name" | "description" | "category">,
+  t: Translate,
+): string {
+  if (option.name.trim() !== "") return option.name;
+  if (option.description.trim() !== "") return option.description;
+  switch (option.category) {
+    case ConfigOptionCategory.MODE:
+      return t("chat.options.category.mode");
+    case ConfigOptionCategory.MODEL:
+      return t("chat.options.category.model");
+    case ConfigOptionCategory.MODEL_CONFIG:
+      return t("chat.options.category.modelConfig");
+    case ConfigOptionCategory.SPEED:
+      return t("chat.options.category.speed");
+    case ConfigOptionCategory.THOUGHT_LEVEL:
+      return t("chat.options.category.thoughtLevel");
+    default:
+      return t("chat.options.category.unknown");
+  }
+}
+
 function SessionOptionsDialog({
   open,
   onOpenChange,
@@ -1091,6 +1167,13 @@ function SessionOptionsDialog({
   const modes = modeSnapshot
     ? transcript.availableModes
     : (session.agent?.availableModes ?? []);
+  const modeLabels = agentChoiceLabels(
+    modes.map((m) => ({
+      id: m.modeId,
+      name: m.name,
+      description: m.description,
+    })),
+  );
   const currentModeId = modeSnapshot
     ? transcript.currentModeId || NO_VALUE
     : (session.agent?.currentModeId ?? NO_VALUE);
@@ -1137,6 +1220,12 @@ function SessionOptionsDialog({
               );
             }}
           >
+            {permissionMode !== PermissionMode.AUTO_APPROVE &&
+            permissionMode !== PermissionMode.ASK ? (
+              <SelectOption value={String(permissionMode)} disabled>
+                {t(labels.permissionMode[permissionMode] ?? "enum.unknown")}
+              </SelectOption>
+            ) : null}
             <SelectOption value={String(PermissionMode.AUTO_APPROVE)}>
               {t(labels.permissionMode[PermissionMode.AUTO_APPROVE])}
             </SelectOption>
@@ -1163,17 +1252,24 @@ function SessionOptionsDialog({
             >
               {modes.map((m) => (
                 <SelectOption key={m.modeId} value={m.modeId}>
-                  {m.name}
+                  {modeLabels.get(m.modeId) ?? m.name}
                 </SelectOption>
               ))}
             </Select>
           ) : null}
           {configOptions.map((o) => {
             const noChoices = o.values.length === 0;
+            const labels = agentChoiceLabels(
+              o.values.map((value) => ({
+                id: value.valueId,
+                name: value.name,
+                description: value.description,
+              })),
+            );
             return (
               <Select
                 key={o.configOptionId}
-                label={o.name}
+                label={configOptionLabel(o, t)}
                 description={
                   noChoices ? t("chat.options.noChoices") : undefined
                 }
@@ -1194,7 +1290,7 @@ function SessionOptionsDialog({
               >
                 {o.values.map((value) => (
                   <SelectOption key={value.valueId} value={value.valueId}>
-                    {value.name}
+                    {labels.get(value.valueId) ?? value.name}
                   </SelectOption>
                 ))}
               </Select>
