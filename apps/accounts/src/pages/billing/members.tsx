@@ -84,6 +84,10 @@ const roleMutationKey = ["accounts", "updateMemberRole"];
  * refreshes the list promptly.
  */
 const INVITATION_EXPIRY_RECHECK_MS = 60_000;
+/** Delay before the first recovery read of an already overdue invitation. */
+const INVITATION_OVERDUE_RECHECK_MS = 1_000;
+/** Maximum automatic recovery reads for overdue rows after opening Members. */
+const INVITATION_OVERDUE_MAX_RECHECKS = 5;
 
 function invitationListFilters(
   transport: Transport,
@@ -657,45 +661,90 @@ function Invitations() {
     (page) => ({ items: page.invitations, nextPageToken: page.nextPageToken }),
     (i) => i.invitationId,
   );
-  const nextExpiry = list.items.reduce<number | undefined>(
-    (earliest, invitation) => {
-      if (invitation.expireTime === undefined) return earliest;
-      const expiry = timestampMs(invitation.expireTime);
-      return earliest === undefined || expiry < earliest ? expiry : earliest;
-    },
-    undefined,
-  );
-  // Members can stay open while a pending invitation expires. Refresh the list
-  // at the next expiry so the expired row and its Revoke action go away
-  // without a failed revoke request.
+  // Record when this visit opened so rows already past their expiry remain
+  // handled by the FailedPrecondition refresh instead of being requested
+  // again on every visit.
+  const [openedAt] = useState(() => Date.now());
+  const expiryKey = list.items
+    .flatMap((invitation) =>
+      invitation.expireTime === undefined
+        ? []
+        : [timestampMs(invitation.expireTime)],
+    )
+    .sort((a, b) => a - b)
+    .join(",");
+  // Members can stay open while pending invitations expire. Refresh at the
+  // next future expiry, and keep later expiries armed while overdue rows wait
+  // for a bounded number of recovery refreshes.
   useEffect(() => {
-    if (nextExpiry === undefined) return;
-    const initialDelay = nextExpiry - Date.now();
-    // An expiry that already passed before the list loaded is handled by the
-    // FailedPrecondition refresh; arming it here would add a request on every
-    // visit whose clock is ahead of the server.
-    if (initialDelay <= 0) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const arm = (delay: number) => {
-      timer = setTimeout(
-        () => {
-          const remaining = nextExpiry - Date.now();
-          if (remaining > 0) {
-            arm(remaining);
-            return;
-          }
-          // A continuation cannot refresh the stale first page.
-          void queryClient.refetchQueries(
-            invitationListFilters(transport, billingAccountId),
-            { cancelRefetch: true },
-          );
-        },
-        Math.min(delay, INVITATION_EXPIRY_RECHECK_MS),
+    if (expiryKey === "") return;
+    const expiries = expiryKey.split(",").map(Number);
+    let cancelled = false;
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    let overdueTimer: ReturnType<typeof setTimeout> | undefined;
+    let overdueRechecks = 0;
+
+    const refetchInvitations = () =>
+      queryClient.refetchQueries(
+        invitationListFilters(transport, billingAccountId),
+        { cancelRefetch: true },
       );
+
+    function scheduleOverdue() {
+      if (cancelled || overdueTimer !== undefined) return;
+      if (overdueRechecks >= INVITATION_OVERDUE_MAX_RECHECKS) return;
+      const now = Date.now();
+      if (!expiries.some((expiry) => expiry <= now && expiry > openedAt)) {
+        return;
+      }
+      const delay = INVITATION_OVERDUE_RECHECK_MS * 2 ** overdueRechecks;
+      overdueTimer = setTimeout(() => {
+        overdueTimer = undefined;
+        if (cancelled) return;
+        overdueRechecks += 1;
+        void refetchInvitations().then(() => {
+          if (cancelled) return;
+          scheduleOverdue();
+        });
+      }, delay);
+    }
+
+    function armNextExpiry() {
+      if (cancelled) return;
+      const next = expiries.find((expiry) => expiry > Date.now());
+      if (next !== undefined) armExpiry(next);
+    }
+
+    function armExpiry(target: number) {
+      if (cancelled) return;
+      const delay = target - Date.now();
+      if (delay > 0) {
+        expiryTimer = setTimeout(
+          () => armExpiry(target),
+          Math.min(delay, INVITATION_EXPIRY_RECHECK_MS),
+        );
+        return;
+      }
+      // A continuation cannot refresh the stale first page.
+      void refetchInvitations().then(() => {
+        if (cancelled) return;
+        // A response can return the same expired row when the browser clock is
+        // ahead of the server or the row expired in flight. Recover it with
+        // bounded rechecks without dropping later expiry timers.
+        overdueRechecks = 0;
+        scheduleOverdue();
+        armNextExpiry();
+      });
+    }
+
+    armNextExpiry();
+    scheduleOverdue();
+    return () => {
+      cancelled = true;
+      clearTimeout(expiryTimer);
+      clearTimeout(overdueTimer);
     };
-    arm(initialDelay);
-    return () => clearTimeout(timer);
-  }, [nextExpiry, billingAccountId, queryClient, transport]);
+  }, [expiryKey, openedAt, billingAccountId, queryClient, transport]);
   const create = useMutation(BillingAccountService.method.createInvitation, {
     onSettled: (_data, error, { billingAccountId: invitedAccountId }) => {
       const filters = invitationListFilters(transport, invitedAccountId);

@@ -1171,7 +1171,7 @@ export function createFakeApi({
         }
         return { invitation };
       },
-      listInvitations(req) {
+      async listInvitations(req) {
         record("ListInvitations", req);
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
         const now = timestampFromMs(api.now());
@@ -1190,7 +1190,10 @@ export function createFakeApi({
           TupleCursorMethod.ListInvitations,
           account.id,
         );
-        return { invitations: page, nextPageToken };
+        return deliverReply(api, "ListInvitations", {
+          invitations: page,
+          nextPageToken,
+        });
       },
       revokeInvitation(req) {
         record("RevokeInvitation", req);
