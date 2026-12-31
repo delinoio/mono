@@ -32,6 +32,8 @@ In organization settings, the Organization name field shows the current name fro
 
 While an invitation revocation is pending, Console hides that invitation's link and disables its Copy link button. Sharing stays paused if Members reappears after a directory refresh error. If the revoke request fails and the invitation is still listed, the link is available again.
 
+While a team rename or an invitation is pending, only the button for that request shows a pending indicator; other settings controls remain disabled without indicating submission.
+
 ## Interfaces and Contracts
 
 The home link in the top bar and the sign-in, loading and authentication error cards show the Delino Console logo. The product switcher and catalog show each product’s own logo. Each catalog shortcut shows “Open”, and its accessible name also contains the product name, so the links list tells the shortcuts apart.
