@@ -641,6 +641,7 @@
   "policyForm.enterAWholeNumberFor": "Geben Sie eine ganze Zahl für {field} ein.",
   "policyForm.enterAJsonObjectFor": "Geben Sie unter „{label}“ ein gültiges JSON-Objekt ein.",
   "policyForm.enterSafeIntegersIn": "Geben Sie unter „{label}“ ganze Zahlen bis {max} ein.",
+  "policyForm.limitCannotBeDisplayed": "Der Wert von {field} kann im Modus „Geführt“ nicht angezeigt werden.",
   "policyForm.virtualKeyIdOptionalBlank": "ID des virtuellen Schlüssels (optional — leer für die Arbeitsbereichsrichtlinie)",
   "policyForm.leaveBlankForWorkspaceDefault": "Für Arbeitsbereichsstandard leer lassen",
   "policyForm.policyEditorMode": "Modus des Richtlinieneditors",

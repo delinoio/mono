@@ -109,6 +109,25 @@ function inputText(object: Values, field: GuidedField): string {
 }
 
 /**
+ * The text of a guided numeric limit, or `undefined` when its value cannot
+ * appear in its number field. An unset limit shows an empty input.
+ */
+function guidedLimitText(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === 0) return "";
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  return String(value);
+}
+
+/** Rejects limits whose value a guided number field cannot show. */
+function checkGuidedLimits(limits: unknown): void {
+  const record = asRecord(limits);
+  for (const field of guidedLimits) {
+    if (guidedLimitText(record[field]) === undefined)
+      throw Error(t("policyForm.limitCannotBeDisplayed", { field }));
+  }
+}
+
+/**
  * Reads a nonnegative whole number without rounding. `Number` turns a tiny
  * fraction such as `1e-400` into zero, which would remove the limit.
  */
@@ -431,7 +450,8 @@ export function PolicyForm({
         for (const object of policyObjects) {
           const stored = ready.stored[object];
           if (!next) draft[object] = commitTyped(stored, draft[object]);
-          editedObject(object, stored, draft[object]);
+          const edited = editedObject(object, stored, draft[object]);
+          if (!next && object === "Limits") checkGuidedLimits(edited);
         }
       } catch (error) {
         setModeError(inputError(error));
