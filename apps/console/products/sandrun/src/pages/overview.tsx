@@ -99,11 +99,16 @@ interface DeviceRunnerCount {
 
 function runnerCountList(
   counts: ReadonlyMap<RunnerState, number>,
+  preferredStates: readonly RunnerState[] = [],
 ): DeviceRunnerCount[] {
+  const preferred = [...new Set(preferredStates)];
   const states = [
-    ...RUNNER_ORDER,
+    ...preferred,
+    ...RUNNER_ORDER.filter((state) => !preferred.includes(state)),
     ...[...counts.keys()]
-      .filter((state) => !RUNNER_ORDER.includes(state))
+      .filter(
+        (state) => !preferred.includes(state) && !RUNNER_ORDER.includes(state),
+      )
       .sort((a, b) => a - b),
   ];
   return states.flatMap((state) => {
@@ -130,39 +135,60 @@ function liveDeviceRunnerCounts(
   );
 }
 
-function delegatedCountsByDevice(
+interface DelegatedBaseline {
+  counts: Map<string, Map<RunnerState, number>>;
+  stateOrder: Map<string, RunnerState[]>;
+}
+
+function delegatedBaselineByDevice(
   devices: readonly DeviceCapacity[],
   liveCounts: ReadonlyMap<string, readonly DeviceRunnerCount[]>,
-): Map<string, Map<RunnerState, number>> {
-  const delegated = new Map<string, Map<RunnerState, number>>();
+): DelegatedBaseline {
+  const counts = new Map<string, Map<RunnerState, number>>();
+  const stateOrder = new Map<string, RunnerState[]>();
   for (const device of devices) {
+    stateOrder.set(device.ownsandDeviceId, [
+      ...new Set(device.runners.map((runner) => runner.state)),
+    ]);
     const live = new Map(
       (liveCounts.get(device.ownsandDeviceId) ?? []).map((runner) => [
         runner.state,
         runner.count,
       ]),
     );
-    const counts = new Map<RunnerState, number>();
+    const capacity = new Map<RunnerState, number>();
     for (const { state, count } of device.runners) {
-      const remaining = count - (live.get(state) ?? 0);
-      if (remaining > 0) counts.set(state, remaining);
+      capacity.set(state, (capacity.get(state) ?? 0) + count);
     }
-    if (counts.size > 0) delegated.set(device.ownsandDeviceId, counts);
+    const delegated = new Map<RunnerState, number>();
+    for (const [state, count] of capacity) {
+      const remaining = count - (live.get(state) ?? 0);
+      if (remaining > 0) delegated.set(state, remaining);
+    }
+    if (delegated.size > 0) counts.set(device.ownsandDeviceId, delegated);
   }
-  return delegated;
+  return { counts, stateOrder };
 }
 
 function combinedDeviceRunnerCounts(
-  delegated: ReadonlyMap<string, ReadonlyMap<RunnerState, number>>,
+  baseline: DelegatedBaseline,
   liveCounts: ReadonlyMap<string, readonly DeviceRunnerCount[]>,
 ): Map<string, DeviceRunnerCount[]> {
   const combined = new Map<string, DeviceRunnerCount[]>();
-  for (const deviceId of new Set([...delegated.keys(), ...liveCounts.keys()])) {
-    const counts = new Map(delegated.get(deviceId) ?? []);
+  const deviceIds = new Set([
+    ...baseline.stateOrder.keys(),
+    ...baseline.counts.keys(),
+    ...liveCounts.keys(),
+  ]);
+  for (const deviceId of deviceIds) {
+    const counts = new Map(baseline.counts.get(deviceId) ?? []);
     for (const { state, count } of liveCounts.get(deviceId) ?? []) {
       counts.set(state, (counts.get(state) ?? 0) + count);
     }
-    combined.set(deviceId, runnerCountList(counts));
+    combined.set(
+      deviceId,
+      runnerCountList(counts, baseline.stateOrder.get(deviceId)),
+    );
   }
   return combined;
 }
@@ -184,7 +210,7 @@ function useDeviceRunnerCounts(
     () =>
       devices === undefined || liveCounts === undefined
         ? undefined
-        : delegatedCountsByDevice(devices, liveCounts),
+        : delegatedBaselineByDevice(devices, liveCounts),
     [devices, liveCounts !== undefined],
   );
   if (delegated === undefined || liveCounts === undefined) return undefined;

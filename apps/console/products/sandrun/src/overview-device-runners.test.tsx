@@ -249,11 +249,77 @@ test("keeps delegated device runner counts and tracks live direct runners", asyn
   );
   // One delegated BUSY runner stays counted, and the direct WARM runner is
   // not counted twice.
-  expect(runnerCell().textContent).toBe("2 (Warm 1, Busy 1)");
+  expect(runnerCell().textContent).toBe("2 (Busy 1, Warm 1)");
 
   directBusy.resolve();
   await waitFor(() => expect(runnerCell().textContent).toBe("2 (Busy 2)"));
 
   directEnded.resolve();
   await waitFor(() => expect(runnerCell().textContent).toBe("1 (Busy 1)"));
+});
+
+test("keeps capacity device counts when live runners have no device", async () => {
+  const queue = createRouterTransport((routes) => {
+    routes.service(WorkService, {
+      getCapacity: () => ({
+        devices: [
+          {
+            ownsandDeviceId: "capacity-fixture",
+            name: "capacity-fixture",
+            state: DeviceState.ONLINE,
+            hostOs: "linux",
+            arch: "amd64",
+            limits: {
+              vcpuCount: 16,
+              memoryMib: 65536n,
+              diskGib: 1000n,
+              vcpuOvercommitPercent: 100,
+            },
+            effectiveVcpuLimit: 16n,
+            allocation: { vcpuCount: 0n, memoryMib: 0n, diskGib: 0n },
+            runners: [
+              { state: RunnerState.BUSY, count: 1000 },
+              { state: RunnerState.WARM, count: 1 },
+            ],
+          },
+        ],
+      }),
+      async *watchQueue(
+        _request,
+        { signal },
+      ): AsyncGenerator<MessageInitShape<typeof WatchQueueResponseSchema>> {
+        for (let index = 0; index < 1000; index++) {
+          yield {
+            event: {
+              case: "runner",
+              value: { runnerId: `runner-${index}`, state: RunnerState.BUSY },
+            },
+          };
+        }
+        yield { event: { case: "snapshotComplete", value: {} } };
+        await untilAbort(signal);
+      },
+    });
+  });
+  const mock = createMockTransport();
+  const transport: Transport = {
+    ...mock,
+    unary: (method, ...rest) =>
+      (method.name === "GetCapacity" ? queue : mock).unary(method, ...rest),
+    stream: (method, ...rest) =>
+      (method.name === "WatchQueue" ? queue : mock).stream(method, ...rest),
+  };
+  renderConsole(`/orgs/${MOCK_IDS.acme}`, transport);
+
+  const table = await screen.findByRole("table", { name: "Devices" });
+  const deviceRow = within(table).getByText("capacity-fixture").closest("tr");
+  expect(deviceRow).not.toBeNull();
+  await waitFor(() =>
+    expect(
+      screen.getByRole("status", { name: "Queue updates" }).textContent,
+    ).toBe("Live"),
+  );
+  expect(within(deviceRow!).getAllByRole("cell").at(-1)!.textContent).toBe(
+    "1,001 (Busy 1,000, Warm 1)",
+  );
 });
