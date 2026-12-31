@@ -108,7 +108,7 @@ The [shared directory](servers-sandcrew-api-foundation.md#shared-directory) prov
 - `sandcrew-api` calls `sandrun-api` with a Logto machine-to-machine access token with the scope `sandrun:act-for-user` and names the acting user in the request header `Delino-Acting-User`. SandRun authorizes that user as if the user called, records the user as the dev session owner, applies the per-user limits and records the user and the calling service in its audit events. The [authentication contract](repository-auth-contract.md#service-to-service-calls) records the scope and the on-behalf-of rule.
 - Every organizational request checks current access with Accounts. The [reconciliation job](servers-sandcrew-api-foundation.md#membership) cleans up confirmed departures and deletions.
 - Only the session owner reads a session's transcript and sends input to it. Other members of the organization see only session metadata (state, vendor, label, owner and times), like the SandRun dev session rule. `owner` and `admin` members of the SandRun organization change the SandCrew organization settings and the organization vendor credentials. Every member registers personal vendor credentials and session secrets and runs their own sessions.
-- SandCrew adds no exception to the authentication contract.
+- Programs can use a personal `sandcrew_` bearer key for one membership and organization on session operations and selected metadata reads. Only Logto users manage keys. SandCrew stores SHA-256 digests, checks expiration and revocation, verifies live access and retires keys on departure. See [personal API keys](servers-sandcrew-api-foundation.md#personal-api-keys).
 
 ### Permissions and the security boundary
 

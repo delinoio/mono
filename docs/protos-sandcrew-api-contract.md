@@ -4,7 +4,7 @@
 
 This contract owns the protocol schemas of [`sandcrew`](project-sandcrew.md) at `protos/delino/sandcrew/v1/`: the Connect RPC API of `sandcrew-api` and the bridge schema that the [bridge](cmds-sandcrew-bridge-foundation.md) and the [control plane](servers-sandcrew-api-foundation.md) exchange. The directory `protos/delino/sandcrew/` is also the TypeScript binding workspace package `@delino/sandcrew-protos` (not published).
 
-Files: `v1/common.proto` holds the enums that the Connect API and the bridge schema share and the Connect API enums that more than one file uses, `v1/bridge.proto` holds the bridge schema and its enums, and `v1/organization.proto`, `v1/credential.proto`, `v1/session.proto` and `v1/notification.proto` hold the Connect API services and their messages. `sandcrewv1connect/` holds the generated Connect Go bindings.
+Files: `v1/common.proto` holds the enums that the Connect API and the bridge schema share and the Connect API enums that more than one file uses, `v1/bridge.proto` holds the bridge schema and its enums, and `v1/organization.proto`, `v1/credential.proto`, `v1/api_key.proto`, `v1/session.proto` and `v1/notification.proto` hold the Connect API services and their messages. `sandcrewv1connect/` holds the generated Connect Go bindings.
 
 ## Runtime and Language
 
@@ -49,6 +49,9 @@ The control plane serves every public service at `https://sandcrew.api.delino.io
 |                       | `SetSessionSecret`             | unary            | Create or replace one session secret of the caller by name. With the write mode `CREATE`, it never replaces an existing secret.                                                                                   |
 |                       | `ListSessionSecrets`           | unary            | List the caller's own session secrets, without values.                                                                                                                                                            |
 |                       | `DeleteSessionSecret`          | unary            | Delete one of the caller's session secrets.                                                                                                                                                                       |
+| `ApiKeyService`       | `CreateApiKey`                 | unary            | Issue a personal key with a name of 1 to 64 characters and optional future `expires_at`. Only this response includes the bearer `secret`.                                                                         |
+|                       | `ListApiKeys`                  | unary            | Page through the caller’s keys for the membership by ID, returning name, display prefix, state, creation, expiry, last use and revocation times.                                                                  |
+|                       | `RevokeApiKey`                 | unary            | Revoke one key by `api_key_id` and return metadata. Repeating the operation keeps the original revocation time.                                                                                                   |
 | `SessionService`      | `CreateSession`                | unary            | Create a session with a vendor, a runner profile, a first message, an optional label, session secret IDs and an optional model and mode. Returns at once.                                                         |
 |                       | `RestartSessionFromTranscript` | unary            | Create a new session from an `ENDED` session of the caller, with the previous transcript file and a new first message.                                                                                            |
 |                       | `GetSession`                   | unary            | Read the metadata of one session.                                                                                                                                                                                 |
@@ -69,6 +72,8 @@ The control plane serves every public service at `https://sandcrew.api.delino.io
 |                       | `RegisterPushSubscription`     | unary            | Store the Web Push subscription of the caller's browser.                                                                                                                                                          |
 |                       | `ListPushSubscriptions`        | unary            | List the caller's subscriptions, without their keys.                                                                                                                                                              |
 |                       | `DeletePushSubscription`       | unary            | Delete one of the caller's subscriptions.                                                                                                                                                                         |
+
+Only a Logto user can manage personal keys. `ApiKeyState` is `ACTIVE` or `REVOKED`. Expiration independently prevents use. See [personal API keys](servers-sandcrew-api-foundation.md#personal-api-keys) for allowed calls.
 
 ### Organization settings messages
 

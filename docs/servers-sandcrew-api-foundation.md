@@ -70,9 +70,15 @@ The server reads these environment variables without a service prefix, with the 
 
 ### Authentication
 
-- Every direct user call requires a Logto access token for the API resource `https://sandcrew.api.delino.io` with the scope `sandcrew:use`, validated according to the [authentication contract](repository-auth-contract.md#token-validation). The server rejects ID tokens. Only the delegated calls below accept machine-to-machine tokens.
+- Except for personal API keys, every direct user call requires a Logto access token for the API resource `https://sandcrew.api.delino.io` with the scope `sandcrew:use`, validated according to the [authentication contract](repository-auth-contract.md#token-validation). The server rejects ID tokens. Only the delegated calls below accept machine-to-machine tokens.
 - Logto registration: the console is a single-page application that requests the resources `https://sandcrew.api.delino.io` (scope `sandcrew:use`). `sandcrew-api` has one machine-to-machine application with the scope `sandrun:act-for-user` of the resource `https://sandrun.api.delino.io`.
 - Calls to SandRun: `sandcrew-api` gets a machine-to-machine access token with the client credentials grant, caches it until 60 seconds before its expiry, and sends it with the header `Delino-Acting-User: <Logto user ID>` on every SandRun call. The acting user is the caller of the public RPC, or the owner of the session for background work on that session. `sandcrew-api` calls SandRun for a user only after its own check of that user ([Authorization](#authorization)) or for work on a session that the user owns. The only exception is the read-only membership lookup of [Membership](#membership) (`OrganizationService.GetOrganization` and `ListOrganizations`), which SandCrew sends after it authenticated the caller and before its own membership and role check.
+
+### Personal API keys
+
+Only a Logto user can create, list and revoke personal keys for their current membership. Return `sandcrew_` followed by 32 random bytes in unpadded base64url once. Store only its SHA-256 digest, a display prefix and metadata in `personal_api_keys`. A membership foreign key removes keys on reconciliation. A retiring membership or different membership ID immediately prevents use, including after rejoining.
+
+Accept the bearer on all `SessionService` RPCs, `ListOrganizations` (issuing organization only), `GetOrganizationSettings`, `ListRunnerProfiles`, `ListVendorCredentials` and `ListSessionSecrets`. Return `permission_denied` on all other procedures. Reject acting-user headers. Verify the current Accounts grant and matching membership, revocation and optional expiry at each authorized call and at watch rechecks. Apply the same session ownership and rate limits as for the issuing user.
 
 ### Delegated authentication
 

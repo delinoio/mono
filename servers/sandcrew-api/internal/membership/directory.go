@@ -30,6 +30,11 @@ func Role(grant productaccess.Grant) pb.Role {
 }
 
 func (directory *Directory) Require(ctx context.Context, user, org, delegate, expected string, access Access) (string, error) {
+	grant, err := directory.RequireGrant(ctx, user, org, delegate, expected, access)
+	return grant.MembershipID, err
+}
+
+func (directory *Directory) RequireGrant(ctx context.Context, user, org, delegate, expected string, access Access) (productaccess.Grant, error) {
 	var grant productaccess.Grant
 	var err error
 	if delegate != "" {
@@ -38,16 +43,16 @@ func (directory *Directory) Require(ctx context.Context, user, org, delegate, ex
 		grant, err = directory.Client.Check(ctx, user, org)
 	}
 	if errors.Is(err, productaccess.ErrDenied) {
-		return "", ErrNotMember
+		return productaccess.Grant{}, ErrNotMember
 	}
 	if err != nil {
-		return "", ErrUnavailable
+		return productaccess.Grant{}, ErrUnavailable
 	}
 	if expected != "" && grant.MembershipID != expected {
-		return "", ErrNotMember
+		return productaccess.Grant{}, ErrNotMember
 	}
 	if access == Manager && Role(grant) == pb.Role_ROLE_MEMBER {
-		return "", errRole
+		return productaccess.Grant{}, errRole
 	}
 	if expected == "" {
 		// Never attach private rows from before the cutover to a new grant.
@@ -59,17 +64,17 @@ func (directory *Directory) Require(ctx context.Context, user, org, delegate, ex
     AND NOT EXISTS (SELECT 1 FROM vendor_credentials WHERE organization_id=$1 AND owner_user_id=$2)
     AND NOT EXISTS (SELECT 1 FROM session_secrets WHERE organization_id=$1 AND owner_user_id=$2)
    ON CONFLICT DO NOTHING`, org, user, grant.MembershipID); err != nil {
-			return "", err
+			return productaccess.Grant{}, err
 		}
 	}
 	var matches bool
 	if err = directory.DB.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM directory_members WHERE organization_id=$1 AND user_id=$2 AND membership_id=$3 AND NOT retiring)`, org, user, grant.MembershipID).Scan(&matches); err != nil {
-		return "", err
+		return productaccess.Grant{}, err
 	}
 	if !matches {
-		return "", ErrNotMember
+		return productaccess.Grant{}, ErrNotMember
 	}
-	return grant.MembershipID, nil
+	return grant, nil
 }
 
 func Lock(ctx context.Context, tx pgx.Tx, member string) error {

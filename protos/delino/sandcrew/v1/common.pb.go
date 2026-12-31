@@ -590,6 +590,55 @@ func (ProfileIneligibility) EnumDescriptor() ([]byte, []int) {
 	return file_delino_sandcrew_v1_common_proto_rawDescGZIP(), []int{9}
 }
 
+type ApiKeyState int32
+
+const (
+	ApiKeyState_API_KEY_STATE_UNSPECIFIED ApiKeyState = 0
+	ApiKeyState_API_KEY_STATE_ACTIVE      ApiKeyState = 1
+	ApiKeyState_API_KEY_STATE_REVOKED     ApiKeyState = 2
+)
+
+// Enum value maps for ApiKeyState.
+var (
+	ApiKeyState_name = map[int32]string{
+		0: "API_KEY_STATE_UNSPECIFIED",
+		1: "API_KEY_STATE_ACTIVE",
+		2: "API_KEY_STATE_REVOKED",
+	}
+	ApiKeyState_value = map[string]int32{
+		"API_KEY_STATE_UNSPECIFIED": 0,
+		"API_KEY_STATE_ACTIVE":      1,
+		"API_KEY_STATE_REVOKED":     2,
+	}
+)
+
+func (x ApiKeyState) Enum() *ApiKeyState {
+	p := new(ApiKeyState)
+	*p = x
+	return p
+}
+
+func (x ApiKeyState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ApiKeyState) Descriptor() protoreflect.EnumDescriptor {
+	return file_delino_sandcrew_v1_common_proto_enumTypes[10].Descriptor()
+}
+
+func (ApiKeyState) Type() protoreflect.EnumType {
+	return &file_delino_sandcrew_v1_common_proto_enumTypes[10]
+}
+
+func (x ApiKeyState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ApiKeyState.Descriptor instead.
+func (ApiKeyState) EnumDescriptor() ([]byte, []int) {
+	return file_delino_sandcrew_v1_common_proto_rawDescGZIP(), []int{10}
+}
+
 var File_delino_sandcrew_v1_common_proto protoreflect.FileDescriptor
 
 const file_delino_sandcrew_v1_common_proto_rawDesc = "" +
@@ -655,7 +704,11 @@ const file_delino_sandcrew_v1_common_proto_rawDesc = "" +
 	"\x14ProfileIneligibility\x12%\n" +
 	"!PROFILE_INELIGIBILITY_UNSPECIFIED\x10\x00\x12.\n" +
 	"*PROFILE_INELIGIBILITY_HAS_MAXIMUM_LIFETIME\x10\x01\x12.\n" +
-	"*PROFILE_INELIGIBILITY_GUEST_OS_UNSUPPORTED\x10\x03\"\x04\b\x02\x10\x02**PROFILE_INELIGIBILITY_NETWORK_NOT_OUTBOUNDB?Z=github.com/delinoio/mono/protos/delino/sandcrew/v1;sandcrewv1b\x06proto3"
+	"*PROFILE_INELIGIBILITY_GUEST_OS_UNSUPPORTED\x10\x03\"\x04\b\x02\x10\x02**PROFILE_INELIGIBILITY_NETWORK_NOT_OUTBOUND*a\n" +
+	"\vApiKeyState\x12\x1d\n" +
+	"\x19API_KEY_STATE_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14API_KEY_STATE_ACTIVE\x10\x01\x12\x19\n" +
+	"\x15API_KEY_STATE_REVOKED\x10\x02B?Z=github.com/delinoio/mono/protos/delino/sandcrew/v1;sandcrewv1b\x06proto3"
 
 var (
 	file_delino_sandcrew_v1_common_proto_rawDescOnce sync.Once
@@ -669,7 +722,7 @@ func file_delino_sandcrew_v1_common_proto_rawDescGZIP() []byte {
 	return file_delino_sandcrew_v1_common_proto_rawDescData
 }
 
-var file_delino_sandcrew_v1_common_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
+var file_delino_sandcrew_v1_common_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
 var file_delino_sandcrew_v1_common_proto_goTypes = []any{
 	(AgentVendor)(0),            // 0: delino.sandcrew.v1.AgentVendor
 	(GuestOs)(0),                // 1: delino.sandcrew.v1.GuestOs
@@ -681,6 +734,7 @@ var file_delino_sandcrew_v1_common_proto_goTypes = []any{
 	(CredentialScope)(0),        // 7: delino.sandcrew.v1.CredentialScope
 	(CredentialUpdateSource)(0), // 8: delino.sandcrew.v1.CredentialUpdateSource
 	(ProfileIneligibility)(0),   // 9: delino.sandcrew.v1.ProfileIneligibility
+	(ApiKeyState)(0),            // 10: delino.sandcrew.v1.ApiKeyState
 }
 var file_delino_sandcrew_v1_common_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -700,7 +754,7 @@ func file_delino_sandcrew_v1_common_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_sandcrew_v1_common_proto_rawDesc), len(file_delino_sandcrew_v1_common_proto_rawDesc)),
-			NumEnums:      10,
+			NumEnums:      11,
 			NumMessages:   0,
 			NumExtensions: 0,
 			NumServices:   0,

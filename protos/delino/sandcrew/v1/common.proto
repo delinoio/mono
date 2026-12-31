@@ -110,3 +110,9 @@ enum ProfileIneligibility {
   // SandCrew does not support the guest OS of the profile.
   PROFILE_INELIGIBILITY_GUEST_OS_UNSUPPORTED = 3;
 }
+
+enum ApiKeyState {
+  API_KEY_STATE_UNSPECIFIED = 0;
+  API_KEY_STATE_ACTIVE = 1;
+  API_KEY_STATE_REVOKED = 2;
+}
