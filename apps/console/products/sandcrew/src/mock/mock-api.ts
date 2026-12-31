@@ -179,6 +179,16 @@ const LONG_UPLOAD_TEST_PATH =
  */
 const LONG_THOUGHT_TOKEN = "W".repeat(256);
 
+/**
+ * A 240-character single-line unknown update payload: the end-to-end suite
+ * expands the seeded update at 320 px and checks that the raw JSON scrolls
+ * inside the disclosure panel.
+ */
+export const LONG_UNKNOWN_UPDATE_JSON =
+  '{"sessionUpdate":"usage_update","used":1200,"sampleId":9007199254740993,"limit":1e400,"note":"' +
+  "u".repeat(144) +
+  '"}';
+
 /** The message of the SandRun session limit (control plane contract). */
 export const SESSION_LIMIT_MESSAGE =
   "You have reached the session limit of this organization. Delete a session or ask an administrator.";
@@ -1184,8 +1194,7 @@ export function createMockTransport(
         case: "unknownUpdate",
         value: {
           sessionUpdate: "usage_update",
-          rawJson:
-            '{"sessionUpdate":"usage_update","used":1200,"sampleId":9007199254740993,"limit":1e400}',
+          rawJson: LONG_UNKNOWN_UPDATE_JSON,
         },
       },
       {

@@ -21,6 +21,8 @@ const OTHER_SESSION = "0194c200-0000-7000-8000-000000000005";
 const OTHER_LONG_LABEL_SESSION = "0194c200-0000-7000-8000-000000000007";
 const LONG_LABEL = "W".repeat(100);
 const DELETED_SESSION = "0194c200-0000-7000-8000-0000000000ff";
+// Matches the mock API's seeded 240-character single-line unknown update.
+const UNKNOWN_UPDATE_JSON = `{"sessionUpdate":"usage_update","used":1200,"sampleId":9007199254740993,"limit":1e400,"note":"${"u".repeat(144)}"}`;
 
 type Fixtures = Pick<TestFixtures & WebFixtures, "app" | "screen">;
 
@@ -1663,8 +1665,7 @@ describe("chat view", () => {
       { app, screen },
       `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
     );
-    const update =
-      '{"sessionUpdate":"usage_update","used":1200,"sampleId":9007199254740993,"limit":1e400}';
+    const update = UNKNOWN_UPDATE_JSON;
     await screen.getByRole("button", "Agent update: usage_update").tap();
     await expect(screen.getByText(update, { exact: true })).toBeVisible();
     await app.screenshot("raw-transcript-update");
@@ -3172,6 +3173,69 @@ describe("chat view", () => {
     await app.screenshot("chat-thought-320px");
     await thought.tap();
     await expect(thought).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("scrolls a long unknown update payload inside its panel at 320 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.emulateMedia({ reducedMotion: "reduce" });
+    await browser.setViewport({ width: 320, height: 960 });
+    await openConsole(
+      { app, screen },
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+    );
+
+    const update = screen.getByRole("button", {
+      name: "Agent update: usage_update",
+    });
+    await expect(update).toHaveAttribute("aria-expanded", "false");
+    await update.tap();
+    await expect(update).toHaveAttribute("aria-expanded", "true");
+    await expect(
+      screen.getByText(UNKNOWN_UPDATE_JSON, { exact: true }),
+    ).toBeVisible();
+
+    const layout = await browser.evaluate(() => {
+      const root = document.querySelector(".chat-unknown");
+      const panel = root?.querySelector(".disclosure-panel");
+      const code = panel?.querySelector(".raw-json .code-block");
+      const payload = code?.querySelector("code");
+      if (!root || !panel || !code || !payload) {
+        throw new Error("The unknown update raw JSON is not rendered");
+      }
+      return {
+        viewportWidth: window.innerWidth,
+        contentWidth: document.documentElement.clientWidth,
+        pageOverflow:
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
+        panelOverflow: panel.scrollWidth - panel.clientWidth,
+        rootOverflow: root.scrollWidth - root.clientWidth,
+        rootRight: root.getBoundingClientRect().right,
+        panelRight: panel.getBoundingClientRect().right,
+        codeRight: code.getBoundingClientRect().right,
+        codeScrolls: code.scrollWidth > code.clientWidth,
+        payloadLength: payload.textContent?.length ?? 0,
+        payloadLines: (payload.textContent?.match(/\n/gu) ?? []).length,
+      };
+    });
+
+    expect(layout.payloadLength).toBe(240);
+    expect(layout.payloadLines).toBe(0);
+    expect(layout.codeScrolls).toBe(true);
+    expect(layout.codeRight).toBeLessThanOrEqual(layout.panelRight + 0.5);
+    expect(layout.panelOverflow).toBeLessThanOrEqual(0);
+    expect(layout.rootOverflow).toBeLessThanOrEqual(0);
+    expect(layout.rootRight).toBeLessThanOrEqual(layout.contentWidth);
+    expect(layout.viewportWidth).toBe(320);
+    expect(layout.pageOverflow).toBe(0);
+
+    await update.scrollIntoView();
+    await app.screenshot("chat-unknown-raw-json-320px");
+    await update.tap();
+    await expect(update).toHaveAttribute("aria-expanded", "false");
   });
 });
 
