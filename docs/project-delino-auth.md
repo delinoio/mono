@@ -2,7 +2,7 @@
 
 ## Goal
 
-Give the hosted web apps the same sign-in behavior when someone opens a link, the same reading of a pending sign-in session, the same check for a denied session store, the same handling of a failed access token refresh, the same rules for sending the access token to their API, and the same validation of the configured origins.
+Give the hosted web apps the same browser auth context, the same sign-in behavior when someone opens a link, the same reading of a pending sign-in session, the same check for a denied session store, the same handling of a failed access token refresh, the same rules for sending the access token to their API, and the same validation of the configured origins.
 
 ## Project ID
 

@@ -2,7 +2,7 @@
 
 ## Scope
 
-`packages/delino-auth/` coordinates initial sign-in and the return from shared sign-out in Delino web apps, reads the pending sign-in session on the callback route, checks that the stored session can be read, classifies failed access token refreshes, attaches the access token to Connect requests, and validates the configured API and Logto origins.
+`packages/delino-auth/` shares the browser auth context, coordinates initial sign-in and the return from shared sign-out in Delino web apps, reads the pending sign-in session on the callback route, checks that the stored session can be read, classifies failed access token refreshes, attaches the access token to Connect requests, and validates the configured API and Logto origins.
 
 ## Runtime and Language
 
@@ -13,6 +13,8 @@ React and TypeScript in the browser. Each app compiles the source with Rsbuild.
 People who open a hosted web app with a Logto registration.
 
 ## Interfaces and Contracts
+
+`createAuthContext` creates one browser auth context for an app's `Auth` value. The returned `AuthContextProvider` supplies the value to its children, and the returned `useAuth` returns it; a component outside the provider throws `useAuth needs an auth provider`. An app calls the factory once at module level, so a context of one app is not visible to another. [Accounts](apps-accounts-foundation.md), [OwnSand](apps-ownsand-console-foundation.md), [SandRun](apps-sandrun-console-foundation.md), [SandCrew](apps-sandcrew-console-foundation.md) and [Gateway Cloud](apps-delino-gateway-cloud-foundation.md) use it.
 
 Call `useSignInOnEntry` in the app's persistent route component. The app selects eligible routes. The hook waits for session restoration and starts the app's sign-in action once if the user is signed out. It reports a pending attempt so the app can show its localized loading status. The action resolves on failure and exposes its existing manual retry. An excluded initial route, a restored session or an unavailable session store ends the check for that page load. Navigation, sign-out and later API errors do not start another automatic attempt.
 
@@ -46,7 +48,7 @@ The package emits no logs. Apps keep their existing error reporting and never lo
 
 ## Build and Test
 
-Run `pnpm exec turbo run typecheck test --filter=delino-auth`. Test session restoration, repeated renders, excluded routes, storage failures, sign-out returns, each stored sign-in session shape, a denied session read, each token refresh error shape, each outcome of the access token interceptor and each accepted and rejected origin form of both origin checks.
+Run `pnpm exec turbo run typecheck test --filter=delino-auth`. Test session restoration, repeated renders, excluded routes, storage failures, sign-out returns, each stored sign-in session shape, a denied session read, the provider value and outside-provider error of the auth context, each token refresh error shape, each outcome of the access token interceptor and each accepted and rejected origin form of both origin checks.
 
 ## Dependencies and Integrations
 
