@@ -148,6 +148,7 @@ function Input({
   initial,
   choices,
   readOnly,
+  pending,
   selectedValue,
   onSelectedValueChange,
 }: {
@@ -155,6 +156,7 @@ function Input({
   initial?: string;
   choices?: Choice[];
   readOnly?: boolean;
+  pending?: boolean;
   selectedValue?: string;
   onSelectedValueChange?: (value: string) => void;
 }) {
@@ -174,6 +176,7 @@ function Input({
           name={key}
           required={!optional}
           type="checkbox"
+          disabled={pending}
           defaultChecked={props.defaultValue === "on"}
         />
       </label>
@@ -187,6 +190,7 @@ function Input({
           name={key}
           required={!optional}
           spellCheck={false}
+          disabled={pending}
           {...(selectedValue === undefined
             ? { defaultValue: props.defaultValue }
             : { value: selectedValue })}
@@ -204,7 +208,7 @@ function Input({
           ))}
         </select>
       ) : Array.isArray(kind) ? (
-        <select {...props}>
+        <select {...props} disabled={pending}>
           {kind.map((value) => (
             <option key={value}>{value}</option>
           ))}
@@ -212,12 +216,13 @@ function Input({
       ) : kind === "area" || kind === "json" ? (
         <textarea
           {...props}
+          readOnly={Boolean(readOnly || pending)}
           className={kind === "json" ? "code-input" : undefined}
         />
       ) : (
         <input
           {...props}
-          readOnly={readOnly}
+          readOnly={Boolean(readOnly || pending)}
           type={
             kind === "date" ? "datetime-local" : kind === "list" ? "text" : kind
           }
@@ -249,6 +254,7 @@ function CredentialForm({
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     setLocalError("");
     const form = event.currentTarget;
     try {
@@ -281,11 +287,13 @@ function CredentialForm({
           field={["Provider", "field.providerName"]}
           initial={rotation?.provider ?? initial?.Provider}
           readOnly={Boolean(rotation)}
+          pending={pending}
         />
         <Input
           field={["Name", "common.name"]}
           initial={rotation?.name ?? initial?.Name}
           readOnly={Boolean(rotation)}
+          pending={pending}
         />
       </div>
       {!getHost() && (
@@ -300,6 +308,7 @@ function CredentialForm({
               sourceMode === "secret" ? "seg-btn seg-btn-active" : "seg-btn"
             }
             aria-pressed={sourceMode === "secret"}
+            disabled={pending}
             onClick={() => setSourceMode("secret")}
           >
             {t("credentialForm.directSecret")}
@@ -310,6 +319,7 @@ function CredentialForm({
               sourceMode === "ref" ? "seg-btn seg-btn-active" : "seg-btn"
             }
             aria-pressed={sourceMode === "ref"}
+            disabled={pending}
             onClick={() => setSourceMode("ref")}
           >
             {t("credentialForm.secretReference")}
@@ -325,6 +335,7 @@ function CredentialForm({
             required
             autoComplete="off"
             placeholder="sk-…"
+            readOnly={pending}
           />
         </label>
       ) : (
@@ -336,6 +347,7 @@ function CredentialForm({
             required
             spellCheck={false}
             placeholder="team-inference"
+            readOnly={pending}
           />
         </label>
       )}
@@ -347,6 +359,7 @@ function CredentialForm({
               <Input
                 field={["Account?", "field.upstreamAccount"]}
                 initial={initial?.["Account?"]}
+                pending={pending}
               />
             )}
             {rotation?.account !== undefined && (
@@ -362,23 +375,27 @@ function CredentialForm({
             <Input
               field={["QuotaGroup?", "field.sharedQuotaGroup"]}
               initial={initial?.["QuotaGroup?"]}
+              pending={pending}
             />
           </div>
           <Input
             field={["Users?", "field.allowedUserIdsCommaSeparated", "list"]}
             initial={initial?.["Users?"]}
+            pending={pending}
           />
           <Input
             field={["Keys?", "field.allowedVirtualKeyIdsComma", "list"]}
             initial={initial?.["Keys?"]}
+            pending={pending}
           />
           <Input
             field={["Models?", "field.allowedModelsCommaSeparated", "list"]}
             initial={initial?.["Models?"]}
+            pending={pending}
           />
         </div>
       </details>
-      {initial?.OwnAccount && <OwnAccountCheck />}
+      {initial?.OwnAccount && <OwnAccountCheck disabled={pending} />}
       {localError && (
         <p className="notice" role="alert">
           {localError}
@@ -719,7 +736,7 @@ export function OperationDialog({
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!("action" in view)) return;
+    if (pending || !("action" in view)) return;
     const op = operationFor(view.action);
     const formElement = event.currentTarget;
     try {
@@ -889,13 +906,16 @@ export function OperationDialog({
                   }
                   onSelectedValueChange={
                     field[0] === scopeParentField && scopeParentChoices
-                      ? setSelectedScopeParent
+                      ? (value) => {
+                          if (!pending) setSelectedScopeParent(value);
+                        }
                       : undefined
                   }
                   readOnly={
                     (editsModel && modelIdentity.includes(field[0])) ||
                     view.locked?.includes(field[0])
                   }
+                  pending={pending}
                 />
               ))}
               {statusFeedback}

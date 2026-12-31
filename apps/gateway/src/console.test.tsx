@@ -266,6 +266,98 @@ test("a restored session can inspect records and submit a provider form", async 
   ).toMatchObject({ Name: "Local", CreateOnly: true, Mock: true });
 });
 
+test("a pending provider registration locks its draft until the reply arrives", async () => {
+  let resolveProvider!: (value: unknown) => void;
+  const providerReply = new Promise((resolve) => {
+    resolveProvider = resolve;
+  });
+  const calls = mockGateway({
+    "provider.list": [],
+    "provider.set": providerReply,
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+  fireEvent.click(
+    within(screen.getByRole("navigation")).getByText("Providers"),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "+ Add provider" }),
+  );
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Name"), {
+    target: { value: "example" },
+  });
+  fireEvent.change(dialog.getByLabelText("Base URL"), {
+    target: { value: "https://fixture.invalid/" },
+  });
+  fireEvent.change(
+    dialog.getByLabelText("Allowed API paths, comma-separated (optional)"),
+    { target: { value: "/v1/chat/completions" } },
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Add provider" }));
+  await dialog.findByText("Waiting for a response…");
+
+  const name = dialog.getByLabelText<HTMLInputElement>("Name");
+  expect(name.value).toBe("example");
+  expect(name.readOnly).toBe(true);
+  expect(dialog.getByLabelText<HTMLInputElement>("Base URL").readOnly).toBe(
+    true,
+  );
+  expect(
+    dialog.getByLabelText<HTMLInputElement>(
+      "Allowed API paths, comma-separated (optional)",
+    ).readOnly,
+  ).toBe(true);
+  expect(
+    dialog.getByRole<HTMLInputElement>("checkbox", {
+      name: /Self-hosted provider/,
+    }).disabled,
+  ).toBe(true);
+  expect(
+    dialog.getByRole<HTMLInputElement>("checkbox", {
+      name: /Require a provider key/,
+    }).disabled,
+  ).toBe(true);
+  expect(
+    dialog.getByRole<HTMLButtonElement>("button", {
+      name: "Add provider",
+    }).disabled,
+  ).toBe(true);
+  expect(
+    dialog.getByRole<HTMLButtonElement>("button", { name: "Cancel" }).disabled,
+  ).toBe(true);
+
+  resolveProvider({ Name: "example" });
+  await waitFor(() => expect(dialog.queryByLabelText("Name")).toBeNull());
+  expect(calls.filter((call) => call.action === "provider.set")).toEqual([
+    {
+      action: "provider.set",
+      workspace: "w",
+      input: {
+        Name: "example",
+        BaseURL: "https://fixture.invalid/",
+        Operations: ["/v1/chat/completions"],
+        CreateOnly: true,
+      },
+    },
+  ]);
+
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(
+    await screen.findByRole("button", { name: "+ Add provider" }),
+  );
+  const reopened = within(screen.getByRole("dialog"));
+  expect(reopened.getByLabelText<HTMLInputElement>("Name").value).toBe("");
+  expect(reopened.getByLabelText<HTMLInputElement>("Base URL").value).toBe("");
+  expect(
+    reopened.getByLabelText<HTMLInputElement>(
+      "Allowed API paths, comma-separated (optional)",
+    ).value,
+  ).toBe("");
+});
+
 test("a preset opens an editable provider draft and saves only the reviewed fields", async () => {
   const paths = ["/v1/messages", "/v1/messages/count_tokens"];
   const calls = mockGateway({

@@ -257,12 +257,14 @@ export function AliasRouteBuilder({
   const confirmsReplacement = warnedName !== "" && warnedName === name.trim();
 
   function updateRoute(index: number, patch: Partial<RouteDraft>) {
+    if (pending) return;
     setRoutes((current) =>
       current.map((item, i) => (i === index ? { ...item, ...patch } : item)),
     );
   }
 
   function retarget(index: number, route: RouteDraft, Target: RouteTarget) {
+    if (pending) return;
     const untouched = route.Context === defaultContext[route.Target];
     updateRoute(index, {
       Target,
@@ -271,6 +273,7 @@ export function AliasRouteBuilder({
   }
 
   function moveRoute(index: number, delta: number) {
+    if (pending) return;
     const target = index + delta;
     if (target < 0 || target >= routes.length) return;
     pendingFocus.current = {
@@ -285,6 +288,7 @@ export function AliasRouteBuilder({
   }
 
   function removeRoute(index: number) {
+    if (pending) return;
     const adjacentRoute = routes[index + 1] ?? routes[index - 1];
     if (!adjacentRoute) return;
     pendingFocus.current = {
@@ -296,6 +300,7 @@ export function AliasRouteBuilder({
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     setLocalError("");
     const trimmedName = name.trim();
     if (!trimmedName) {
@@ -403,7 +408,9 @@ export function AliasRouteBuilder({
           spellCheck={false}
           placeholder="coding-primary"
           value={name}
+          readOnly={pending}
           onChange={(e) => {
+            if (pending) return;
             setName(e.target.value);
             // A name change withdraws the warning, also when the name returns
             // to the warned one later.
@@ -455,6 +462,7 @@ export function AliasRouteBuilder({
                       }}
                       type="button"
                       className="ghost small"
+                      disabled={pending}
                       onClick={() => moveRoute(index, -1)}
                     >
                       {t("common.moveUp")}
@@ -469,6 +477,7 @@ export function AliasRouteBuilder({
                       }}
                       type="button"
                       className="ghost small"
+                      disabled={pending}
                       onClick={() => moveRoute(index, 1)}
                     >
                       {t("common.moveDown")}
@@ -478,6 +487,7 @@ export function AliasRouteBuilder({
                     <button
                       type="button"
                       className="danger-subtle small"
+                      disabled={pending}
                       onClick={() => removeRoute(index)}
                     >
                       {t("aliasForm.remove")}
@@ -494,6 +504,7 @@ export function AliasRouteBuilder({
                         routeTargetRefs.current.set(route.id, element);
                       else routeTargetRefs.current.delete(route.id);
                     }}
+                    disabled={pending}
                     value={route.Target}
                     onChange={(e) =>
                       retarget(index, route, e.target.value as RouteTarget)
@@ -515,6 +526,7 @@ export function AliasRouteBuilder({
                       spellCheck={false}
                       placeholder="coding-pool"
                       value={route.Pool}
+                      readOnly={pending}
                       onChange={(e) =>
                         updateRoute(index, { Pool: e.target.value })
                       }
@@ -528,6 +540,7 @@ export function AliasRouteBuilder({
                       spellCheck={false}
                       placeholder="openai"
                       value={route.Provider}
+                      readOnly={pending}
                       onChange={(e) =>
                         updateRoute(index, { Provider: e.target.value })
                       }
@@ -541,6 +554,7 @@ export function AliasRouteBuilder({
                     spellCheck={false}
                     placeholder="gpt-5"
                     value={route.Model}
+                    readOnly={pending}
                     onChange={(e) =>
                       updateRoute(index, { Model: e.target.value })
                     }
@@ -553,6 +567,7 @@ export function AliasRouteBuilder({
                       spellCheck={false}
                       placeholder="prod-openai"
                       value={route.Key}
+                      readOnly={pending}
                       onChange={(e) =>
                         updateRoute(index, { Key: e.target.value })
                       }
@@ -570,6 +585,7 @@ export function AliasRouteBuilder({
                     min={0}
                     required
                     value={route.Context}
+                    readOnly={pending}
                     onChange={(e) =>
                       updateRoute(index, { Context: e.target.value })
                     }
@@ -581,6 +597,7 @@ export function AliasRouteBuilder({
                     spellCheck={false}
                     placeholder="0.0000025"
                     disabled={route.Free}
+                    readOnly={pending}
                     value={route.Free ? "" : route.InputUSD}
                     onChange={(e) =>
                       updateRoute(index, { InputUSD: e.target.value })
@@ -593,6 +610,7 @@ export function AliasRouteBuilder({
                     spellCheck={false}
                     placeholder="0.00001"
                     disabled={route.Free}
+                    readOnly={pending}
                     value={route.Free ? "" : route.OutputUSD}
                     onChange={(e) =>
                       updateRoute(index, { OutputUSD: e.target.value })
@@ -608,6 +626,7 @@ export function AliasRouteBuilder({
                     spellCheck={false}
                     placeholder="0"
                     value={route.Priority}
+                    readOnly={pending}
                     onChange={(e) =>
                       updateRoute(index, { Priority: e.target.value })
                     }
@@ -621,6 +640,7 @@ export function AliasRouteBuilder({
                       spellCheck={false}
                       placeholder="0"
                       value={route.KeyPriority}
+                      readOnly={pending}
                       onChange={(e) =>
                         updateRoute(index, { KeyPriority: e.target.value })
                       }
@@ -635,6 +655,7 @@ export function AliasRouteBuilder({
                     spellCheck={false}
                     placeholder="tools, vision"
                     value={route.Features}
+                    readOnly={pending}
                     onChange={(e) =>
                       updateRoute(index, { Features: e.target.value })
                     }
@@ -645,6 +666,7 @@ export function AliasRouteBuilder({
                   <input
                     type="checkbox"
                     checked={route.Free}
+                    disabled={pending}
                     onChange={(e) =>
                       updateRoute(index, { Free: e.target.checked })
                     }
@@ -659,9 +681,11 @@ export function AliasRouteBuilder({
         <button
           type="button"
           className="secondary small"
-          onClick={() =>
-            setRoutes((curr) => [...curr, emptyRoute(nextRouteId.current++)])
-          }
+          disabled={pending}
+          onClick={() => {
+            if (pending) return;
+            setRoutes((curr) => [...curr, emptyRoute(nextRouteId.current++)]);
+          }}
         >
           {t("aliasForm.addFallbackRoute")}
         </button>
