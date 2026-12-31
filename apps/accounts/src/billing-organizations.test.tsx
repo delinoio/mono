@@ -21,6 +21,7 @@ import {
   OWNER,
   VIEWER,
 } from "./testing/fake-api.ts";
+import { deferNextCall } from "./testing/form-submit-deferral.ts";
 import { settle } from "./testing/render.tsx";
 
 setupBillingTest();
@@ -139,6 +140,15 @@ describe("organizations", () => {
   });
 });
 
+type FakeTab = {
+  opener: unknown;
+  closed: boolean;
+  replaced: string[];
+  closeCalls: number;
+  location: { replace(url: string): void };
+  close(): void;
+};
+
 describe("invoices", () => {
   function invoiceButtonName(transactionId: string) {
     const date = new Date("2026-11-01T00:00:00Z").toLocaleDateString("en", {
@@ -148,7 +158,7 @@ describe("invoices", () => {
   }
 
   /** Stands in for the blank tab that the click reserves. */
-  function fakeTab() {
+  function fakeTab(): FakeTab {
     const tab = {
       opener: "app" as unknown,
       closed: false,
@@ -283,7 +293,7 @@ describe("invoices", () => {
       paddleTransactionId,
     }));
 
-    const tabs: ReturnType<typeof fakeTab>[] = [];
+    const tabs: FakeTab[] = [];
     const originalOpen = window.open;
     window.open = (() => {
       const tab = fakeTab();
@@ -332,7 +342,7 @@ describe("invoices", () => {
      * because the caller never receives a harness to restore.
      */
     async function openInvoiceWith(
-      opened: ReturnType<typeof fakeTab> | null,
+      opened: FakeTab | null,
       failure?: ConnectError,
       api = createFakeApi(),
     ) {
@@ -423,6 +433,120 @@ describe("invoices", () => {
         expect(harness.assigned).toEqual([INVOICE_URL]);
       } finally {
         harness.restore();
+      }
+    });
+
+    test("only the latest blocked pop-up selection navigates the billing tab", async () => {
+      const api = createFakeApi();
+      const account = api.accounts.get(ACCOUNT_ID)!;
+      const [topUp] = account.invoices;
+      const transactionIds = ["txn_fixture_a", "txn_fixture_b"];
+      account.invoices = transactionIds.map((paddleTransactionId) => ({
+        ...topUp!,
+        paddleTransactionId,
+      }));
+
+      const originalOpen = window.open;
+      const originalAssign = window.location.assign;
+      const restore = () => {
+        window.open = originalOpen;
+        window.location.assign = originalAssign;
+      };
+      const assigned: string[] = [];
+      window.open = (() => null) as unknown as typeof window.open;
+      window.location.assign = (url: string | URL) => {
+        assigned.push(String(url));
+      };
+      const held = deferNextCall(api, "GetInvoiceUrl");
+      try {
+        await renderAccount(ADMIN, { api });
+        await openTab("Invoices");
+        const list = await screen.findByRole("list", { name: "Invoices" });
+        await click(
+          within(list).getByRole("button", {
+            name: invoiceButtonName("txn_fixture_a"),
+          }),
+        );
+        await settle(60);
+        await click(
+          within(list).getByRole("button", {
+            name: invoiceButtonName("txn_fixture_b"),
+          }),
+        );
+        await settle(60);
+
+        // B answers first and starts loading in the billing tab; A answers
+        // later and must not replace it.
+        expect(calls(api, "GetInvoiceUrl")).toEqual(
+          transactionIds.map((paddleTransactionId) =>
+            expect.objectContaining({ paddleTransactionId }),
+          ),
+        );
+        expect(assigned).toEqual([
+          "https://sandbox-invoice.paddle.test/txn_fixture_b.pdf",
+        ]);
+
+        held.release();
+        await settle(60);
+
+        expect(assigned).toEqual([
+          "https://sandbox-invoice.paddle.test/txn_fixture_b.pdf",
+        ]);
+      } finally {
+        held.release();
+        restore();
+      }
+    });
+
+    test("an older successful pop-up still receives its invoice", async () => {
+      const api = createFakeApi();
+      const account = api.accounts.get(ACCOUNT_ID)!;
+      const [topUp] = account.invoices;
+      const transactionIds = ["txn_fixture_a", "txn_fixture_b"];
+      account.invoices = transactionIds.map((paddleTransactionId) => ({
+        ...topUp!,
+        paddleTransactionId,
+      }));
+
+      const tabs: FakeTab[] = [];
+      const originalOpen = window.open;
+      window.open = (() => {
+        const tab = fakeTab();
+        tabs.push(tab);
+        return tab;
+      }) as unknown as typeof window.open;
+      const held = deferNextCall(api, "GetInvoiceUrl");
+      try {
+        await renderAccount(ADMIN, { api });
+        await openTab("Invoices");
+        const list = await screen.findByRole("list", { name: "Invoices" });
+        await click(
+          within(list).getByRole("button", {
+            name: invoiceButtonName("txn_fixture_a"),
+          }),
+        );
+        await settle(60);
+        await click(
+          within(list).getByRole("button", {
+            name: invoiceButtonName("txn_fixture_b"),
+          }),
+        );
+        await settle(60);
+        expect(tabs.map((tab) => tab.replaced)).toEqual([
+          [],
+          ["https://sandbox-invoice.paddle.test/txn_fixture_b.pdf"],
+        ]);
+
+        held.release();
+        await waitFor(() =>
+          expect(tabs.map((tab) => tab.replaced)).toEqual([
+            ["https://sandbox-invoice.paddle.test/txn_fixture_a.pdf"],
+            ["https://sandbox-invoice.paddle.test/txn_fixture_b.pdf"],
+          ]),
+        );
+      } finally {
+        held.release();
+        window.open = originalOpen;
       }
     });
 

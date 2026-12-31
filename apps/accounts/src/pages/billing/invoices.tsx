@@ -91,11 +91,11 @@ export function InvoicesSection() {
     return () => controller.abort();
   }, [billingAccountId]);
 
-  // Orders the opens: the request of the latest click decides the sign-in
-  // notice. Requests settle in any order, so a slow success of an older click
-  // must not hide the notice that a newer click's failure showed, and a slow
-  // failure of an older click must not show a notice after a newer click
-  // succeeded.
+  // Orders the opens: only the latest click may fall back to the current tab
+  // when its pop-up is blocked, and only the latest click reports or clears
+  // the sign-in notice. Requests settle in any order, so a slow success or
+  // failure of an older click must not replace or hide the result of a newer
+  // click. An open pop-up still receives its link regardless of click order.
   const latestOpen = useRef(0);
 
   const open = async (invoice: Invoice) => {
@@ -107,7 +107,10 @@ export function InvoicesSection() {
         billingAccountId,
         paddleTransactionId: invoice.paddleTransactionId,
       });
-      target.navigate(res.invoiceUrl, initiatingView?.aborted === false);
+      target.navigate(
+        res.invoiceUrl,
+        initiatingView?.aborted === false && request === latestOpen.current,
+      );
       if (request === latestOpen.current) actionFailure.clear();
     } catch (error) {
       // The reserved tab of any failed click closes, but only the latest
