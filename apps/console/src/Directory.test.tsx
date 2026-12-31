@@ -1641,6 +1641,80 @@ test("shows the rename success toast in the language active when it completes", 
   expect(await screen.findByText(ko.organizationRenamed)).toBeTruthy();
 });
 
+test("marks only Save pending during a team rename", async () => {
+  let failRename!: (error: Error) => void;
+  const renames: string[] = [];
+  mount("/orgs/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    renameOrganization: ({ name }) => {
+      renames.push(name);
+      return new Promise((_resolve, reject) => {
+        failRename = reject;
+      });
+    },
+  });
+
+  const invite = await screen.findByRole<HTMLButtonElement>("button", {
+    name: messages.inviteMember,
+  });
+  const field = screen.getByLabelText<HTMLInputElement>(messages.name);
+  const save = screen.getByRole<HTMLButtonElement>("button", {
+    name: messages.save,
+  });
+  fireEvent.change(field, { target: { value: "Studio Labs" } });
+  fireEvent.click(save);
+  await waitFor(() => expect(renames).toStrictEqual(["Studio Labs"]));
+
+  expect(save.hasAttribute("data-pending")).toBe(true);
+  expect(invite.hasAttribute("data-pending")).toBe(false);
+  expect(save.disabled).toBe(true);
+  expect(invite.disabled).toBe(true);
+
+  await act(async () =>
+    failRename(new ConnectError("offline", Code.Unavailable)),
+  );
+  await waitFor(() => expect(save.hasAttribute("data-pending")).toBe(false));
+  expect(invite.hasAttribute("data-pending")).toBe(false);
+});
+
+test("marks only Invite member pending during an invitation", async () => {
+  let finishInvite!: () => void;
+  const invites: string[] = [];
+  mount("/orgs/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    inviteOrganizationMember: ({ email }) => {
+      invites.push(email);
+      return new Promise((resolve) => {
+        finishInvite = () => resolve({ invitationId: "new-invitation" });
+      });
+    },
+  });
+
+  const invite = await screen.findByRole<HTMLButtonElement>("button", {
+    name: messages.inviteMember,
+  });
+  const field = screen.getByLabelText<HTMLInputElement>(messages.name);
+  fireEvent.change(field, { target: { value: "Studio Labs" } });
+  fireEvent.change(screen.getByLabelText(messages.email), {
+    target: { value: "bob@example.test" },
+  });
+  const save = screen.getByRole<HTMLButtonElement>("button", {
+    name: messages.save,
+  });
+  expect(save.disabled).toBe(false);
+  fireEvent.click(invite);
+  await waitFor(() => expect(invites).toStrictEqual(["bob@example.test"]));
+
+  expect(invite.hasAttribute("data-pending")).toBe(true);
+  expect(save.hasAttribute("data-pending")).toBe(false);
+  expect(invite.disabled).toBe(true);
+  expect(save.disabled).toBe(true);
+
+  await act(async () => finishInvite());
+  await waitFor(() => expect(invite.hasAttribute("data-pending")).toBe(false));
+  expect(save.hasAttribute("data-pending")).toBe(false);
+});
+
 test("keeps a successful rename visible when the roster refresh fails", async () => {
   let name = team.name;
   let memberReads = 0;

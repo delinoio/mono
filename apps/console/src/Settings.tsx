@@ -64,11 +64,34 @@ type PendingConfirmation =
   | { kind: ConfirmKind.Leave; member: OrganizationMember }
   | { kind: ConfirmKind.Delete };
 
-type SettingsChange = (() => Promise<unknown>) | { revokeInvitationId: string };
+enum SettingsChangeKind {
+  Invite = "invite",
+  Rename = "rename",
+  RevokeInvitation = "revokeInvitation",
+  MemberRole = "memberRole",
+  ProductAccess = "productAccess",
+  Confirmation = "confirmation",
+}
+
+type SettingsChange =
+  | {
+      kind: SettingsChangeKind.RevokeInvitation;
+      revokeInvitationId: string;
+    }
+  | {
+      kind:
+        | SettingsChangeKind.Invite
+        | SettingsChangeKind.Rename
+        | SettingsChangeKind.MemberRole
+        | SettingsChangeKind.ProductAccess
+        | SettingsChangeKind.Confirmation;
+      run: () => Promise<unknown>;
+    };
 
 function revokeInvitationId(variables: unknown) {
   const action = variables as SettingsChange | undefined;
-  return typeof action === "object" ? action.revokeInvitationId : undefined;
+  if (action?.kind !== SettingsChangeKind.RevokeInvitation) return undefined;
+  return action.revokeInvitationId;
 }
 
 // Whether the action that a pending confirmation offers is still available
@@ -348,7 +371,10 @@ export function Settings({
     membership?.membershipId,
   ];
   const change = useDirectoryMutation(async (action: SettingsChange) => {
-    if (typeof action === "function") return action();
+    if (action.kind !== SettingsChangeKind.RevokeInvitation) {
+      await action.run();
+      return;
+    }
 
     const invitationId = action.revokeInvitationId;
     try {
@@ -362,6 +388,11 @@ export function Settings({
       previous?.filter((item) => item.invitationId !== invitationId),
     );
   }, settingsMutationKey);
+  const pendingChangeKind = change.isPending
+    ? change.variables?.kind
+    : undefined;
+  const invitePending = pendingChangeKind === SettingsChangeKind.Invite;
+  const renamePending = pendingChangeKind === SettingsChangeKind.Rename;
   const pendingSettingsChanges = {
     mutationKey: settingsMutationKey,
     exact: true,
@@ -587,9 +618,10 @@ export function Settings({
           organizationId,
           membershipId: confirmation.member.membershipId,
         };
-        await change.mutateAsync(() =>
-          api.transferOrganizationOwnership(target),
-        );
+        await change.mutateAsync({
+          kind: SettingsChangeKind.Confirmation,
+          run: () => api.transferOrganizationOwnership(target),
+        });
         toast({ title: t("ownershipTransferred") });
         break;
       }
@@ -601,17 +633,23 @@ export function Settings({
         };
         const isSelf =
           confirmation.member.membershipId === membership?.membershipId;
-        await change.mutateAsync(async () => {
-          await api.removeOrganizationMember(target);
-          if (isSelf) window.location.replace("/");
+        await change.mutateAsync({
+          kind: SettingsChangeKind.Confirmation,
+          run: async () => {
+            await api.removeOrganizationMember(target);
+            if (isSelf) window.location.replace("/");
+          },
         });
         if (!isSelf) toast({ title: t("memberRemoved") });
         break;
       }
       case ConfirmKind.Delete: {
-        await change.mutateAsync(async () => {
-          await api.deleteOrganization({ organizationId });
-          window.location.replace("/");
+        await change.mutateAsync({
+          kind: SettingsChangeKind.Confirmation,
+          run: async () => {
+            await api.deleteOrganization({ organizationId });
+            window.location.replace("/");
+          },
         });
         break;
       }
@@ -717,19 +755,22 @@ export function Settings({
                                     ) as ProductRole;
                                     if (nextRole === currentRole) return;
                                     change.mutate(
-                                      () =>
-                                        nextRole === ProductRole.UNSPECIFIED
-                                          ? api.revokeProductAccess({
-                                              ...target,
-                                              product: item.product,
-                                            })
-                                          : api.setProductAccess({
-                                              ...target,
-                                              grant: {
+                                      {
+                                        kind: SettingsChangeKind.ProductAccess,
+                                        run: () =>
+                                          nextRole === ProductRole.UNSPECIFIED
+                                            ? api.revokeProductAccess({
+                                                ...target,
                                                 product: item.product,
-                                                role: nextRole,
-                                              },
-                                            }),
+                                              })
+                                            : api.setProductAccess({
+                                                ...target,
+                                                grant: {
+                                                  product: item.product,
+                                                  role: nextRole,
+                                                },
+                                              }),
+                                      },
                                       {
                                         onSuccess: () => {
                                           toast({
@@ -864,19 +905,22 @@ export function Settings({
                                     ) as ProductRole;
                                     if (nextRole === currentRole) return;
                                     change.mutate(
-                                      () =>
-                                        nextRole === ProductRole.UNSPECIFIED
-                                          ? api.revokeProductAccess({
-                                              ...target,
-                                              product: item.product,
-                                            })
-                                          : api.setProductAccess({
-                                              ...target,
-                                              grant: {
+                                      {
+                                        kind: SettingsChangeKind.ProductAccess,
+                                        run: () =>
+                                          nextRole === ProductRole.UNSPECIFIED
+                                            ? api.revokeProductAccess({
+                                                ...target,
                                                 product: item.product,
-                                                role: nextRole,
-                                              },
-                                            }),
+                                              })
+                                            : api.setProductAccess({
+                                                ...target,
+                                                grant: {
+                                                  product: item.product,
+                                                  role: nextRole,
+                                                },
+                                              }),
+                                      },
                                       {
                                         onSuccess: () => {
                                           toast({
@@ -1037,42 +1081,45 @@ export function Settings({
               const email = inviteEmail.trim();
               if (!email) return;
               setAlreadyMemberEmail(null);
-              change.mutate(async () => {
-                let res;
-                try {
-                  res = await api.inviteOrganizationMember({
-                    organizationId,
-                    email,
-                  });
-                } catch (error) {
-                  // The API answers this only for the inviter's own address.
-                  if (ConnectError.from(error).code !== Code.AlreadyExists) {
-                    throw error;
+              change.mutate({
+                kind: SettingsChangeKind.Invite,
+                run: async () => {
+                  let res;
+                  try {
+                    res = await api.inviteOrganizationMember({
+                      organizationId,
+                      email,
+                    });
+                  } catch (error) {
+                    // The API answers this only for the inviter's own address.
+                    if (ConnectError.from(error).code !== Code.AlreadyExists) {
+                      throw error;
+                    }
+                    setAlreadyMemberEmail(email);
+                    return;
                   }
-                  setAlreadyMemberEmail(email);
-                  return;
-                }
-                await cache.cancelQueries({ queryKey: invitationsKey });
-                // Match Accounts' comparison of invitation addresses.
-                const emailKey = email.replace(/[A-Z]/g, (letter) =>
-                  letter.toLowerCase(),
-                );
-                const invitation = create(OrganizationInvitationSchema, {
-                  email: emailKey,
-                  invitationId: res.invitationId,
-                  expireTime: res.expireTime,
-                });
-                cache.setQueryData<OrganizationInvitation[]>(
-                  invitationsKey,
-                  (previous) => [
-                    invitation,
-                    ...(previous ?? []).filter(
-                      (item) => item.email !== emailKey,
-                    ),
-                  ],
-                );
-                setInviteEmail("");
-                setInviteFieldKey((key) => key + 1);
+                  await cache.cancelQueries({ queryKey: invitationsKey });
+                  // Match Accounts' comparison of invitation addresses.
+                  const emailKey = email.replace(/[A-Z]/g, (letter) =>
+                    letter.toLowerCase(),
+                  );
+                  const invitation = create(OrganizationInvitationSchema, {
+                    email: emailKey,
+                    invitationId: res.invitationId,
+                    expireTime: res.expireTime,
+                  });
+                  cache.setQueryData<OrganizationInvitation[]>(
+                    invitationsKey,
+                    (previous) => [
+                      invitation,
+                      ...(previous ?? []).filter(
+                        (item) => item.email !== emailKey,
+                      ),
+                    ],
+                  );
+                  setInviteEmail("");
+                  setInviteFieldKey((key) => key + 1);
+                },
               });
             }}
           >
@@ -1098,8 +1145,8 @@ export function Settings({
             <Button
               type="submit"
               disabled={change.isPending}
-              data-pending={change.isPending ? "" : undefined}
-              pendingAnnouncement={t("loading")}
+              data-pending={invitePending ? "" : undefined}
+              pendingAnnouncement={invitePending ? t("loading") : undefined}
             >
               {t("inviteMember")}
             </Button>
@@ -1132,7 +1179,10 @@ export function Settings({
                 }
                 revokeDisabled={change.isPending}
                 onRevoke={() =>
-                  change.mutate({ revokeInvitationId: invitation.invitationId })
+                  change.mutate({
+                    kind: SettingsChangeKind.RevokeInvitation,
+                    revokeInvitationId: invitation.invitationId,
+                  })
                 }
               />
             ))}
@@ -1193,8 +1243,11 @@ export function Settings({
                             const role = Number(next) as OrganizationRole;
                             if (role === member.role) return;
                             change.mutate(
-                              () =>
-                                api.setOrganizationRole({ ...target, role }),
+                              {
+                                kind: SettingsChangeKind.MemberRole,
+                                run: () =>
+                                  api.setOrganizationRole({ ...target, role }),
+                              },
                               {
                                 onSuccess: () => {
                                   toast({ title: t("roleUpdated") });
@@ -1288,11 +1341,14 @@ export function Settings({
                 }
                 if (!orgNameChanged) return;
                 change.mutate(
-                  () =>
-                    api.renameOrganization({
-                      organizationId,
-                      name: orgName.trim(),
-                    }),
+                  {
+                    kind: SettingsChangeKind.Rename,
+                    run: () =>
+                      api.renameOrganization({
+                        organizationId,
+                        name: orgName.trim(),
+                      }),
+                  },
                   {
                     onSuccess: () => {
                       setOrgNameDraft(null);
@@ -1328,8 +1384,8 @@ export function Settings({
               <Button
                 type="submit"
                 disabled={change.isPending || !orgNameChanged}
-                data-pending={change.isPending ? "" : undefined}
-                pendingAnnouncement={t("loading")}
+                data-pending={renamePending ? "" : undefined}
+                pendingAnnouncement={renamePending ? t("loading") : undefined}
               >
                 {t("save")}
               </Button>
