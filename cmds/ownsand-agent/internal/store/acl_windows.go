@@ -400,16 +400,16 @@ func (p *principals) keepACE(a aceInfo, keepWorker bool) bool {
 	}
 }
 
-// openResetEntry is openStateEntry for the walk that also opens an entry whose
-// DACL has no entries. CreateFile always requests SYNCHRONIZE, which such a
-// DACL grants to nobody, so it fails even for the owner. Any other failure is
-// returned unchanged.
-func openResetEntry(path string, access uint32) (windows.Handle, windows.ByHandleFileInformation, error) {
+// openStateChild also opens a child whose DACL has no entries. CreateFile
+// always requests SYNCHRONIZE, which such a DACL grants to nobody, so it fails
+// even for the owner. Any other failure is returned unchanged.
+func openStateChild(path string, access uint32) (windows.Handle, windows.ByHandleFileInformation, error) {
 	h, info, err := openStateEntry(path, access)
 	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 		return h, info, err
 	}
-	empty, emptyInfo, emptyErr := openEmptyDACLEntry(path, access)
+	// The fallback reads the DACL even when the caller only needs attributes.
+	empty, emptyInfo, emptyErr := openEmptyDACLEntry(path, access|windows.READ_CONTROL)
 	if emptyErr != nil {
 		slog.Debug("cannot open the state entry as one with an empty access control list", "path", path, "error", emptyErr)
 		return 0, info, err
@@ -460,7 +460,7 @@ func openEmptyDACLEntry(path string, access uint32) (windows.Handle, windows.ByH
 
 // resetChild reports a reparse point so the caller can avoid descending.
 func resetChild(path string, p *principals, keepWorker bool) (bool, error) {
-	h, info, err := openResetEntry(path, windows.READ_CONTROL)
+	h, info, err := openStateChild(path, windows.READ_CONTROL)
 	if err != nil {
 		return false, err
 	}
@@ -506,7 +506,7 @@ func resetChild(path string, p *principals, keepWorker bool) (bool, error) {
 	}
 	// Keep the checked entry open without delete sharing while opening it
 	// with write access. The second handle also opens the entry itself.
-	writable, current, err := openResetEntry(path, stateDACLWriteAccess)
+	writable, current, err := openStateChild(path, stateDACLWriteAccess)
 	if err != nil {
 		return false, err
 	}

@@ -172,7 +172,7 @@ func prepareStateSubdir(path string) error {
 	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	h, info, err := openStateEntry(path, 0)
+	h, info, err := openStateChild(path, 0)
 	if err != nil {
 		return err
 	}

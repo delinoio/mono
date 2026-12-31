@@ -395,6 +395,38 @@ func openForRead(t *testing.T, path string) error {
 	return windows.CloseHandle(h)
 }
 
+func requireStateEntryAccessDenied(t *testing.T, path string) {
+	t.Helper()
+	h, _, err := openStateEntry(path, windows.READ_CONTROL)
+	if err == nil {
+		windows.CloseHandle(h)
+		t.Skip("an enabled backup privilege bypasses the DACL")
+	}
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("openStateEntry(%q) = %v, want access denied", path, err)
+	}
+}
+
+// Keep a writable handle so cleanup can restore access even if Open fails.
+func restoreFixtureDACLOnCleanup(t *testing.T, path string) {
+	t.Helper()
+	h, _, err := openStateEntry(path, windows.READ_CONTROL|windows.WRITE_DAC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		windows.CloseHandle(h)
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		defer windows.CloseHandle(h)
+		if err := windows.SetKernelObjectSecurity(h, windows.DACL_SECURITY_INFORMATION, sd); err != nil {
+			t.Errorf("restore the fixture DACL: %v", err)
+		}
+	})
+}
+
 // The walk of Open repairs a trusted file or directory whose DACL is present,
 // unprotected and empty. Such a DACL denies all access, and it has no entry
 // that marks it as noncompliant. Another child keeps its allowed explicit
@@ -498,10 +530,7 @@ func TestResetChildKeepsAccessDeniedForOtherDACL(t *testing.T) {
 		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
 		t.Fatal(err)
 	}
-	if h, _, err := openStateEntry(path, windows.READ_CONTROL); err == nil {
-		windows.CloseHandle(h)
-		t.Skip("an enabled backup privilege bypasses the DACL")
-	}
+	requireStateEntryAccessDenied(t, path)
 	before := securityDescriptorString(t, path)
 	if _, err := resetChild(path, p, false); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 		t.Fatalf("resetChild = %v, want access denied", err)
@@ -557,6 +586,84 @@ func TestOpenRepairsEmptyChildDACL(t *testing.T) {
 		if kAces, _ := dacl(t, kernel); !hasSID(kAces, vmGroup) {
 			t.Errorf("Open %d: the kernel lost its explicit worker group entry", i)
 		}
+	}
+}
+
+func TestOpenRepairsEmptyRequiredSubdirectoryDACL(t *testing.T) {
+	requireTrustedProcess(t)
+	for _, sub := range stateSubdirs {
+		t.Run(sub, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "state")
+			s, err := Open(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := s.Path(sub)
+			record := s.Path(sub, "fixture")
+			if err := os.WriteFile(record, []byte("fixture"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			restoreFixtureDACLOnCleanup(t, path)
+			setEmptyDACL(t, path)
+			requireStateEntryAccessDenied(t, path)
+
+			if _, err := Open(root); err != nil {
+				t.Fatalf("Open with an empty DACL: %v", err)
+			}
+			aces, protected := dacl(t, path)
+			if protected {
+				t.Error("the repaired DACL is protected")
+			}
+			assertOnlyTrusted(t, path, aces)
+			assertFullControlMasks(t, path, aces)
+			for _, a := range aces {
+				if !a.inherited {
+					t.Errorf("the repaired DACL has an explicit ACE for %s", a.sid)
+				}
+			}
+			if b, err := os.ReadFile(record); err != nil || string(b) != "fixture" {
+				t.Fatalf("record after the repair = %q, %v", b, err)
+			}
+			before := securityDescriptorString(t, path)
+			if _, err := Open(root); err != nil {
+				t.Fatalf("reopen after the repair: %v", err)
+			}
+			if after := securityDescriptorString(t, path); after != before {
+				t.Fatalf("the second Open changed the security descriptor from %q to %q", before, after)
+			}
+		})
+	}
+}
+
+func TestOpenKeepsAccessDeniedForNonemptyRequiredSubdirectoryDACL(t *testing.T) {
+	requireTrustedProcess(t)
+	root := filepath.Join(t.TempDir(), "state")
+	s, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := s.Path(SandboxesDir)
+	restoreFixtureDACLOnCleanup(t, path)
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;;RC;;;BA)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
+		t.Fatal(err)
+	}
+	requireStateEntryAccessDenied(t, path)
+
+	before := securityDescriptorString(t, path)
+	if _, err := Open(root); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("Open = %v, want access denied", err)
+	}
+	if after := securityDescriptorString(t, path); after != before {
+		t.Fatalf("Open changed the security descriptor from %q to %q", before, after)
 	}
 }
 
@@ -1232,6 +1339,14 @@ func testFixedDirectoryJunctions(t *testing.T, fullOpen bool) {
 			root, target := t.TempDir(), t.TempDir()
 			before := securityDescriptorString(t, target)
 			path := filepath.Join(root, sub)
+			if fullOpen {
+				if _, err := Open(root); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			}
 			junction(t, path, target)
 
 			var err error
