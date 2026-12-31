@@ -11527,21 +11527,52 @@ describe("failed query refreshes", () => {
       expect((save as HTMLButtonElement).disabled).toBe(true);
 
       await click(screen.getByRole("option", { name: defaultGroup }));
+      expect((save as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+      expect(fixture.updates).toHaveLength(0);
+
+      await choose(group, selectedGroup);
+      expect((save as HTMLButtonElement).disabled).toBe(false);
       await click(save);
       await waitFor(() => expect(dialog.isConnected).toBe(false));
       expect(fixture.updates).toEqual([
         expect.objectContaining({
           organizationId: MOCK_IDS.acme,
           installationId: MOCK_IDS.installation,
-          githubRunnerGroupId: 1n,
+          githubRunnerGroupId: 7n,
         }),
       ]);
+    });
+
+    test("disables saving an unchanged runner group", async () => {
+      const fixture = runnerGroupFixture(createMockTransport());
+      const { save, form, findGroup } = await openGroupDialog(
+        fixture.transport,
+      );
+      const group = await findGroup();
+      expect(group.textContent).toBe(defaultGroup);
+      expect((save as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+      expect(fixture.updates).toHaveLength(0);
+
+      await choose(group, selectedGroup);
+      expect((save as HTMLButtonElement).disabled).toBe(false);
+      await choose(group, defaultGroup);
+      expect((save as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+      expect(fixture.updates).toHaveLength(0);
     });
 
     test("follows another administrator's change while the picker is untouched", async () => {
       const mock = createMockTransport();
       const fixture = runnerGroupFixture(mock);
-      const { client, dialog, save, findGroup } = await openGroupDialog(
+      const { client, dialog, save, form, findGroup } = await openGroupDialog(
         fixture.transport,
       );
       const group = await findGroup();
@@ -11555,12 +11586,12 @@ describe("failed query refreshes", () => {
       await refetch(client);
 
       await waitFor(() => expect(group.textContent).toBe(selectedGroup));
-      expect((save as HTMLButtonElement).disabled).toBe(false);
-      await click(save);
-      await waitFor(() => expect(dialog.isConnected).toBe(false));
-      expect(fixture.updates).toEqual([
-        expect.objectContaining({ githubRunnerGroupId: 7n }),
-      ]);
+      expect((save as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+      expect(fixture.updates).toHaveLength(0);
+      expect(dialog.isConnected).toBe(true);
     });
 
     test("keeps an explicit choice when another administrator changes the group", async () => {

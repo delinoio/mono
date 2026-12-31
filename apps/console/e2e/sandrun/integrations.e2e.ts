@@ -783,6 +783,13 @@ describe("integrations", () => {
           screen.getByRole("option", "sandrun-private · selected"),
         ).toBeHidden();
         await screen.getByRole("option", nextGroup).tap();
+        await expect(save).toBeDisabled();
+        expect(
+          await browser.evaluate(
+            () => window.sandrunRunnerGroupFixture.updates.length,
+          ),
+        ).toBe(0);
+        return;
       } else {
         await expect(dialog.getByRole("alert")).toContainText(
           "The last refresh failed",
@@ -879,8 +886,34 @@ describe("integrations", () => {
     });
 
     await expect(group).toHaveText("sandrun-private · selected");
-    await expect(dialog.getByRole("button", "Save")).toBeEnabled();
+    await expect(dialog.getByRole("button", "Save")).toBeDisabled();
     await app.screenshot("runner-group-follows-current");
+  });
+
+  test("disables Save for an unchanged runner group", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const installation = await openRunnerGroupFixture({ app, browser, screen });
+    await installation.getByRole("button", "Change runner group").tap();
+    const dialog = screen.getByRole("dialog", "Change the runner group");
+    const group = dialog.getByRole("combobox", "Runner group");
+    const save = dialog.getByRole("button", "Save");
+    await expect(group).toHaveText("Default (default) · all");
+    await expect(save).toBeDisabled();
+
+    await group.tap();
+    await screen.getByRole("option", "sandrun-private · selected").tap();
+    await expect(save).toBeEnabled();
+    await group.tap();
+    await screen.getByRole("option", "Default (default) · all").tap();
+    await expect(save).toBeDisabled();
+    expect(
+      await browser.evaluate(
+        () => window.sandrunRunnerGroupFixture.updates.length,
+      ),
+    ).toBe(0);
   });
 
   test("names the renamed GitHub organization in the unlink confirmation", async ({
