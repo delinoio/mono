@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { DialogView } from "../dialog";
-import type { Directory, Page, Session } from "../operations";
+import type { Page } from "../navigation";
+import type { Directory, Session } from "../operations";
 import type { UsageQuery, UsageReport } from "../usage-report";
 
 export interface PageNavigateOptions {

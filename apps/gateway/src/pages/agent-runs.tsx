@@ -10,12 +10,8 @@ import {
   statusTone,
 } from "../format";
 import { t } from "../i18n";
-import {
-  canOperate,
-  execute,
-  pageDefinition,
-  type Values,
-} from "../operations";
+import { pageDefinition } from "../navigation";
+import { canOperate, execute, type Values } from "../operations";
 import {
   RunPhase,
   runState,

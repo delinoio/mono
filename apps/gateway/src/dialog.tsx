@@ -15,6 +15,7 @@ import {
   formatCell,
   redactValue,
 } from "./format";
+import { pageLabel, type Page } from "./navigation";
 import {
   canOperate,
   canAccess,
@@ -29,12 +30,10 @@ import {
   ManagementError,
   operationFor,
   operations,
-  pageLabel,
   presetProvider,
   type Action,
   type Directory,
   type Field,
-  type Page,
   type Result,
   type Session,
   type Values,

@@ -10,17 +10,15 @@ import { OperationDialog, type DialogView } from "./dialog";
 import { asArray } from "./format";
 import { language, type MessageKey, t, useLanguage } from "./i18n";
 import { LanguageSelect } from "./language";
+import { pageDefinition, pageLabel, type Page } from "./navigation";
 import {
   execute,
   friendly,
   getHost,
   ManagementError,
-  pageDefinition,
-  pageLabel,
   rememberWorkspace,
   restoreWorkspace,
   type Directory,
-  type Page,
   type Session,
   type Values,
   workspaceLabels,

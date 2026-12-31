@@ -10,12 +10,8 @@ import {
 } from "@testing-library/react";
 import { Console } from "./console";
 import { toYamlPreview } from "./format";
-import {
-  pages,
-  rememberSession,
-  restoreSession,
-  type Values,
-} from "./operations";
+import { pages } from "./navigation";
+import { rememberSession, restoreSession, type Values } from "./operations";
 import { ResultContent } from "./result";
 
 const originalClipboard = Object.getOwnPropertyDescriptor(
