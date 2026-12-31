@@ -2,7 +2,19 @@
 
 Delino CLI には、Model Context Protocol（MCP）用のサーバーが含まれています。このサーバーを使うと、手元のコンピューター上のコーディングエージェントが[開発セッション](/ja/guide/sandrun/dev-sessions)を作成し、ファイルをコピーして、別のシステムでビルドやテストを実行できます。たとえば、Linux 上のエージェントが macOS 向けのテストを実行できます。
 
-`delino sandrun mcp` はエージェントのローカルプロセスとして動作し、標準入出力を使用します。ネットワークポートは開きません。
+`delino mcp` はエージェントのローカルプロセスとして動作し、標準入出力を使用します。ネットワークポートは開きません。
+
+以前のサーバー設定を 1 つの `delino` エントリに置き換えます。アクセスを制限するには `--service sandrun` または `--service gateway` を使います。既定ではゲートウェイは読み取り専用で、組織を選択すると SandRun が有効になります。
+
+クライアントには 2 つのツールが表示されます。JavaScript 関数を `code` として渡し、`search` で操作を探し、`execute` で呼び出します。スクリプトごとに新しいサンドボックスを使います。承認が必要な変更は個別に送信してください。
+
+```json
+{"name":"search","arguments":{"code":"async () => tools.map(t => t.name)"}}
+```
+
+```json
+{"name":"execute","arguments":{"code":"async () => (await call('list_profiles')).profiles.map(p => p.name)"}}
+```
 
 ## 始める前に
 
@@ -26,9 +38,9 @@ Delino CLI には、Model Context Protocol（MCP）用のサーバーが含ま�
 ```json
 {
   "mcpServers": {
-    "sandrun": {
+    "delino": {
       "command": "delino",
-      "args": ["sandrun", "mcp", "--org", "<organization-id>"],
+      "args": ["mcp", "--org", "<organization-id>"],
       "env": { "SANDRUN_API_KEY": "${SANDRUN_API_KEY}" }
     }
   }
@@ -42,9 +54,9 @@ Claude Code を起動し、サーバーを承認します。`/mcp` でサーバ�
 次のテーブルを `~/.codex/config.toml` またはプロジェクト内の `.codex/config.toml` に追加します。`env_vars` を指定すると、Codex がサーバーに環境変数を渡せるようになります。
 
 ```toml
-[mcp_servers.sandrun]
+[mcp_servers.delino]
 command = "delino"
-args = ["sandrun", "mcp", "--org", "<organization-id>"]
+args = ["mcp", "--org", "<organization-id>"]
 env_vars = ["SANDRUN_API_KEY"]
 ```
 
@@ -57,10 +69,10 @@ Codex はデフォルトで 60 秒後にツール呼び出しを停止します�
 ```json
 {
   "mcpServers": {
-    "sandrun": {
+    "delino": {
       "type": "stdio",
       "command": "delino",
-      "args": ["sandrun", "mcp", "--org", "<organization-id>"],
+      "args": ["mcp", "--org", "<organization-id>"],
       "env": { "SANDRUN_API_KEY": "${env:SANDRUN_API_KEY}" }
     }
   }
@@ -71,7 +83,7 @@ Codex はデフォルトで 60 秒後にツール呼び出しを停止します�
 
 ## その他のエージェントの設定
 
-ローカルサーバーを起動できる MCP クライアントであれば、どれでも SandRun を使用できます。コマンドは `delino sandrun mcp` です。`delino sandrun org use` で組織を保存済みの場合は、`--org` を省略できます。
+ローカルサーバーを起動できる MCP クライアントであれば、どれでも SandRun を使用できます。コマンドは `delino mcp` です。`delino sandrun org use` で組織を保存済みの場合は、`--org` を省略できます。
 
 Windows でエージェントがコマンドを見つけられない場合は、`delino.exe` のフルパスを指定してください。
 

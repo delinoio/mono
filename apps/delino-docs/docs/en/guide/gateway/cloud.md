@@ -91,7 +91,7 @@ These commands also work with Gateway Cloud:
 
 - `delino-gateway account connect <service> --name <name> --pool <pool> --cloud` connects [your own subscriptions](/guide/gateway/account-pools).
 - `delino-gateway setup <client> --model <alias> --issue-key --cloud` configures [Claude Code, Codex or OpenCode](/guide/gateway/applications#coding-agents).
-- `delino-gateway mcp install <client> --cloud` lets an [AI agent](/guide/gateway/ai-agents) operate your workspace.
+- `delino mcp install <client> --cloud` lets an [AI agent](/guide/gateway/ai-agents) operate your workspace.
 
 The CLI does not use `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` or `DELINO_GATEWAY_URL` for `cloud` commands. Name the workspace with `--workspace`, or use the workspace of the saved login.
 
@@ -126,7 +126,7 @@ The `service.json` file contains the token. Move `Token` to the program's secret
 - If the program has its own user account on a computer, it can [save the token](/guide/gateway/cli#saved-login) with `delino-gateway cloud login --token --save` instead.
 - `Scope` is the ID of a team or a workspace. `ExpiresAt` is optional and at most 365 days away.
 - `Permissions` can contain `view`, `use`, `manage` and `manage_keys`. A program that connects accounts or changes pools needs `manage_keys`. To check a new account and show its status, it also needs `view`. To issue a virtual key, it needs `manage` and `use`.
-- The token works with `cloud rpc`, and with the `account`, `setup` and `mcp` commands when you add `--cloud`. It cannot run inference, change Hybrid installations, or create teams, workspaces or other service tokens.
+- The token works with `cloud rpc`, and with the `account`, `setup` and `delino mcp` commands when you add `--cloud`. It cannot run inference, change Hybrid installations, or create teams, workspaces or other service tokens.
 - `identity.list` shows the active service accounts in `Services`. To revoke one, use `service.revoke` with its `ID`. Virtual keys that the account issued for itself stop working at the same time.
 
 ## Manage your installation with Hybrid {#hybrid}

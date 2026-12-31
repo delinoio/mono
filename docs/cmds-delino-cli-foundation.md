@@ -18,7 +18,7 @@ The credential file is in `cmds/internal/credstore` and the Logto device flow is
 - Go in the root module, without cgo.
 - Targets: Linux, macOS and Windows on `amd64` and `arm64`.
 - Release builds set `github.com/delinoio/mono/cmds/delino/internal/version.Version`. Other builds report `dev`.
-- Release: `deploy.yml` releases the command as the `github-release` deployable `delino-cli` (`cmds/delino/package.json`, a release-only workspace package without scripts) when a pending changeset selects it, according to the [workflow contract](repository-workflow-contract.md#binary-releases). The GitHub Release `delino-cli@<version>` holds `delino-<GOOS>-<GOARCH>` (`.exe` on Windows) for all six targets, with the root `LICENSE-APACHE` and `NOTICE`, `GO-LICENSE`, `THIRD-PARTY-LICENSES.txt` and `SHA256SUMS`. The darwin executables carry a Developer ID signature with the hardened runtime (identifier `io.delino.delino`, no entitlements) and are notarized. No package repository publishes the command yet.
+- Release: `deploy.yml` releases the command as the `github-release` deployable `delino-cli` (`cmds/delino/package.json`, a release-only workspace package without scripts) when a pending changeset selects it, according to the [workflow contract](repository-workflow-contract.md#binary-releases). The GitHub Release `delino-cli@<version>` holds `delino-<GOOS>-<GOARCH>` (`.exe` on Windows) for all six targets, with the root `LICENSE-APACHE` and `NOTICE`, `LICENSE-QUICKJS`, `GO-LICENSE`, `THIRD-PARTY-LICENSES.txt` and `SHA256SUMS`. The darwin executables carry a Developer ID signature with the hardened runtime (identifier `io.delino.delino`, no entitlements) and are notarized. No package repository publishes the command yet.
 
 ## Users and Operators
 
@@ -51,6 +51,16 @@ The credential file is in `cmds/internal/credstore` and the Logto device flow is
 - `--no-color` and a non-empty `NO_COLOR` turn color off. An empty `NO_COLOR` counts as unset.
 - Text output escapes control characters and other non-printable characters of every value that a server or the user supplied.
 - The first interrupt cancels the command. A second interrupt ends the process.
+
+### Shared MCP server
+
+`delino mcp` serves one client over stdio. It replaces both product-specific commands. Only `search` and `execute` appear in the tool list. Direct calls to individual operations fail. Both tools take one `code` string containing a JavaScript function expression, including an async arrow function. Only the returned JSON reaches the client. Arrays, scalars and null are wrapped in an object under `value`. Use BigInt for integers outside the safe JavaScript range.
+
+- `search` has a local `tools` array of available operation definitions, including their input and output schemas. It cannot call operations.
+- `execute` has `call(name, args = {})`, which runs an operation synchronously and returns its result or throws. An execution can combine up to 32 calls. An error leaves earlier effects in place. A confirmation preview goes directly to the client and prevents further operations in that execution. A form response can resume only the pending operation, once, in the same session within ten minutes. The server keeps up to 16 pending forms.
+- The default `--service all` enables [Gateway](cmds-delino-gateway-contract.md#mcp-server) at `--allow read` and [SandRun](cmds-sandrun-cli-foundation.md#mcp-server) when an organization is selected. Use `--service gateway` or `--service sandrun` to limit discovery and execution to one product. SandRun alone requires an organization. Credentials and authority stay separate. Gateway access levels do not limit SandRun, which can run guest commands and transfer local files.
+- `delino mcp install claude-code|codex|opencode` registers a single `delino` entry. It records the executable path, service and target flags and the names of forwarded variables. It stores no credential. The [operator setup rules](cmds-delino-gateway-contract.md#mcp-server) cover backups, preview and undo. Replace manually configured product entries when switching.
+- `cmds/delino/internal/codemode` runs each request in a fresh JavaScript interpreter with dynamic code generation disabled. It exposes no direct host filesystem, environment, network or standard stream access. Limit the server to four concurrent evaluations, 32 MiB of JavaScript heap each, 64 KiB of source, 1 MiB per operation input, operation result and script result, 3 seconds for search and 55 seconds for execution. The caller can cancel earlier. Only explicitly registered operations can access external services. Logs never contain the program or its output.
 
 ### Sign-in
 
@@ -126,7 +136,7 @@ An access token stays valid until it expires.
 
 ## Logging
 
-`--verbose` writes `log/slog` records to standard error, one escaped line for each record. Without it, the shared commands write no records.
+`--verbose` writes `log/slog` records to standard error, one escaped line for each record. The MCP server always logs to standard error. Other shared commands write no records without this flag.
 
 ## Build and Test
 
@@ -135,6 +145,8 @@ An access token stays valid until it expires.
 - `cmds/delino/internal/signin/signintest` is a fake tenant with the rotation and revocation rules of Logto. A test of a token change uses it.
 
 ## Dependencies and Integrations
+
+- Shared MCP uses the Go MCP SDK, `github.com/go-quickjs/go-quickjs` (MIT) and its internationalization dependency `github.com/go-quickjs/go-intl` (Unicode-3.0). The interpreter works without cgo, executable memory or a system JavaScript runtime, including under the macOS hardened runtime.
 
 - `internal/logto`, `cmds/internal/credstore` and `github.com/zalando/go-keyring` (MIT) for the OS keychain.
 - Logto: [device flow](https://docs.logto.io/quick-starts/device-flow).

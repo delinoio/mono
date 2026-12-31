@@ -91,7 +91,7 @@ export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
 
 - `delino-gateway account connect <service> --name <name> --pool <pool> --cloud` は、[自分のサブスクリプション](/ja/guide/gateway/account-pools)を接続します。
 - `delino-gateway setup <client> --model <alias> --issue-key --cloud` は、[Claude Code、Codex、OpenCode](/ja/guide/gateway/applications#coding-agents) を設定します。
-- `delino-gateway mcp install <client> --cloud` は、[AI エージェント](/ja/guide/gateway/ai-agents)にワークスペースを運用させます。
+- `delino mcp install <client> --cloud` は、[AI エージェント](/ja/guide/gateway/ai-agents)にワークスペースを運用させます。
 
 CLI は `cloud` コマンドで `DELINO_GATEWAY_WORKSPACE`、`DELINO_GATEWAY_TOKEN`、`DELINO_GATEWAY_URL` を使用しません。`--workspace` でワークスペースを指定するか、保存したログイン情報のワークスペースを使用してください。
 
@@ -126,7 +126,7 @@ macOS では、最初の行で `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ` を使用し
 - コンピューター上にプログラム専用のユーザーアカウントがある場合は、代わりに `delino-gateway cloud login --token --save` で[トークンを保存](/ja/guide/gateway/cli#saved-login)できます。
 - `Scope` はチームまたはワークスペースの ID です。`ExpiresAt` は省略可能で、最長で 365 日先まで指定できます。
 - `Permissions` には `view`、`use`、`manage`、`manage_keys` を指定できます。アカウントの接続やプールの変更を行うプログラムには `manage_keys` が必要です。新しいアカウントの確認とステータスの表示には `view` も必要です。仮想キーの発行には `manage` と `use` が必要です。
-- トークンは `cloud rpc` のほか、`--cloud` オプションを指定した `account`、`setup`、`mcp` コマンドで使用できます。推論の実行、Hybridのインストール環境の変更、チーム、ワークスペース、その他のサービストークンの作成はできません。
+- トークンは `cloud rpc` のほか、`--cloud` オプションを指定した `account`、`setup`、`delino mcp` コマンドで使用できます。推論の実行、Hybridのインストール環境の変更、チーム、ワークスペース、その他のサービストークンの作成はできません。
 - `identity.list` は有効なサービスアカウントを `Services` に表示します。アカウントを失効させるには、その `ID` を指定して `service.revoke` を使用します。そのアカウントが自身に発行した仮想キーも同時に無効になります。
 
 ## Hybridでインストール環境を管理する {#hybrid}

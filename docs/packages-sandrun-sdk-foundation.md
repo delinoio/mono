@@ -25,7 +25,7 @@ The removal of vendor-initiated sessions breaks callers of the Go methods `Clien
 
 To retry `CreateDevSession` after an uncertain result, pass the same UUID v7 in Go’s `ClientRequestId` or TypeScript’s `clientRequestId`. Keep the organization, owner, profile and label unchanged. Both clients pass the key through to the RPC. Omitting it continues to create a separate session on each call. The Go fake keeps the key with its in-memory session and rejects invalid keys and mismatched parameters.
 
-- The SandRun CLI and the `delino sandrun mcp` MCP server (Go SDK).
+- The SandRun CLI and the `delino mcp` MCP server (Go SDK).
 - Programs of SandRun users that read the queue or manage runner profiles with a Logto access token, or that use dev sessions with a Logto access token or a personal API key.
 
 ## Interfaces and Contracts

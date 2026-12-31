@@ -159,7 +159,7 @@ func (s *Server) createSession(ctx context.Context, _ *mcp.CallToolRequest, in c
 	if err != nil {
 		return nil, sessionResult{}, toolError(err)
 	}
-	s.cfg.Logger.InfoContext(ctx, "delino sandrun mcp created a dev session", "dev_session_id", res.Msg.GetDevSession().GetDevSessionId())
+	s.cfg.Logger.InfoContext(ctx, "delino mcp created a dev session", "dev_session_id", res.Msg.GetDevSession().GetDevSessionId())
 	return nil, sessionResult{Session: sessionOf(res.Msg.GetDevSession())}, nil
 }
 
@@ -315,6 +315,6 @@ func (s *Server) deleteSession(ctx context.Context, _ *mcp.CallToolRequest, in s
 	if err != nil {
 		return nil, sessionResult{}, toolError(err)
 	}
-	s.cfg.Logger.InfoContext(ctx, "delino sandrun mcp deleted a dev session", "dev_session_id", in.SessionID)
+	s.cfg.Logger.InfoContext(ctx, "delino mcp deleted a dev session", "dev_session_id", in.SessionID)
 	return nil, sessionResult{Session: sessionOf(res.Msg.GetDevSession())}, nil
 }

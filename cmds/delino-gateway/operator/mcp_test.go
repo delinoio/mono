@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -21,11 +22,52 @@ import (
 
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/login"
-	"github.com/delinoio/mono/cmds/delino-gateway/internal/mcpserver"
 	"github.com/delinoio/mono/cmds/internal/credstore"
 	"github.com/delinoio/mono/oss-servers/gateway/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// Build the real shared command once, before running it with isolated logins.
+var buildDelino func() (string, error)
+
+func delinoBuilder(dir string, env []string) func() (string, error) {
+	return sync.OnceValues(func() (string, error) {
+		path := filepath.Join(dir, "delino")
+		if runtime.GOOS == "windows" {
+			path += ".exe"
+		}
+		cmd := exec.Command("go", "build", "-o", path, "../../delino")
+		cmd.Env = env
+		if output, err := cmd.CombinedOutput(); err != nil {
+			return "", fmt.Errorf("build delino: %w: %s", err, output)
+		}
+		return path, nil
+	})
+}
+
+func delinoPath(t *testing.T) string {
+	t.Helper()
+	path, err := buildDelino()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func mcpCommand(t *testing.T, args ...string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(delinoPath(t), append([]string{"mcp"}, args...)...)
+	cmd.Env = append(os.Environ(), "DISPLAY=", "WAYLAND_DISPLAY=", "HTTPS_PROXY=http://127.0.0.1:1", "NO_PROXY=127.0.0.1,localhost", "NO_COLOR=1")
+	return cmd
+}
+
+func executeParams(name string, args any) *mcp.CallToolParams {
+	if args == nil {
+		args = map[string]any{}
+	}
+	raw, _ := json.Marshal(args)
+	return &mcp.CallToolParams{Name: "execute", Arguments: map[string]string{"code": fmt.Sprintf("async () => call(%q, %s)", name, raw)}}
+}
 
 type lockedBuffer struct {
 	mu sync.Mutex
@@ -77,7 +119,7 @@ func startMCP(t *testing.T, answer func(string) bool, args ...string) *mcpClient
 		}
 	}
 	// The context of the test ends before its clean-up, which closes the session.
-	command := self(context.Background(), runAsCommand, []string{"DISPLAY=", "WAYLAND_DISPLAY="}, append([]string{"mcp"}, args...)...)
+	command := mcpCommand(t, args...)
 	command.Stderr = p.stderr
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, options).Connect(t.Context(), recorder{&mcp.CommandTransport{Command: command}, p.wire}, nil)
 	if err != nil {
@@ -97,7 +139,7 @@ func startMCP(t *testing.T, answer func(string) bool, args ...string) *mcpClient
 
 func (p *mcpClientProcess) call(name string, args any, out any) string {
 	p.t.Helper()
-	res, err := p.session.CallTool(p.t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+	res, err := p.session.CallTool(p.t.Context(), executeParams(name, args))
 	if err != nil {
 		p.t.Fatal(name, err, p.stderr)
 	}
@@ -339,7 +381,7 @@ func TestMCPStops(t *testing.T) {
 		t.Skip("Windows has no SIGTERM")
 	}
 	t.Setenv("HOME", t.TempDir())
-	command := self(t.Context(), runAsCommand, nil, "mcp")
+	command := mcpCommand(t)
 	in, err := command.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -364,16 +406,63 @@ func TestMCPStops(t *testing.T) {
 }
 
 func TestParseMCP(t *testing.T) {
-	if o, err := parseMCP([]string{"--allow", "configure", "--cloud"}); err != nil || o.allow != mcpserver.Configure || !o.cloud {
-		t.Fatal(o, err)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"install", "codex", "--dry-run", "--allow", "configure", "--cloud"}, "configure"},
+		{[]string{"install", "codex", "--dry-run"}, "read"},
+	} {
+		setupHome(t)
+		if out, err := mcpCommand(t, tc.args...).CombinedOutput(); err != nil || !strings.Contains(string(out), tc.want) {
+			t.Fatal(string(out), err)
+		}
 	}
-	if o, err := parseMCP(nil); err != nil || o.allow != mcpserver.Read {
-		t.Fatal(o, err)
+	if _, err := command(t, "", nil, "mcp"); err == nil {
+		t.Error("legacy Gateway MCP command still works")
 	}
 	for _, args := range [][]string{{"--allow"}, {"--allow", "all"}, {"install"}, {"install", "other"}, {"--dry-run"}, {"--undo"}, {"install", "codex", "--undo", "--cloud"}, {"x"}, {"--x"}} {
-		if _, err := parseMCP(args); err == nil {
+		if _, err := mcpCommand(t, args...).CombinedOutput(); err == nil {
 			t.Error("accepted", args)
 		}
+	}
+}
+
+func install(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	out, err := mcpCommand(t, append([]string{"install"}, args...)...).CombinedOutput()
+	return string(out), err
+}
+
+func TestInstallMCPReplacesManagedGatewayEntry(t *testing.T) {
+	home := setupHome(t)
+	path := filepath.Join(home, ".codex/config.toml")
+	const before = "[mcp_servers.other]\ncommand = \"other\"\n"
+	setupWrite(t, path, before)
+	files, err := newSetupFiles(clientCodex + "-mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reproduce the undo record written by the former Gateway installer.
+	legacy := setupEdit{[]string{"mcp_servers", "delino-gateway"}, text(`[mcp_servers.delino-gateway]
+command = "delino-gateway"
+args = ["mcp", "--allow", "read"]`)}
+	plan, err := planConfig(setupClients[clientCodex], files, "legacy install", path, "", []setupEdit{legacy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plan.commit(""); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := install(t, "codex", "--org", "org"); err != nil {
+		t.Fatal(out, err)
+	}
+	after := setupRead(t, path)
+	if strings.Contains(after, "[mcp_servers.delino-gateway]") || !strings.Contains(after, "[mcp_servers.delino]") || !strings.Contains(after, `"--org","org"`) || !strings.Contains(after, before) {
+		t.Fatal(after)
+	}
+	if out, err := install(t, "codex", "--undo"); err != nil || setupRead(t, path) != before {
+		t.Fatal(out, err, setupRead(t, path))
 	}
 }
 
@@ -387,10 +476,10 @@ func TestInstallMCP(t *testing.T) {
 			clientOpenCode:   "{\n  // mine\n  \"model\": \"x\"\n}\n",
 		}[client]
 		setupWrite(t, path, before)
-		if out, err := command(t, "", nil, "mcp", "install", string(client), "--dry-run"); err != nil || !strings.Contains(out, "Dry run") || setupRead(t, path) != before {
+		if out, err := install(t, string(client), "--dry-run"); err != nil || !strings.Contains(out, "Dry run") || setupRead(t, path) != before {
 			t.Fatal(client, out, err)
 		}
-		if out, err := command(t, "", nil, "mcp", "install", string(client), "--cloud", "--allow", "configure", "--workspace", "w"); err != nil {
+		if out, err := install(t, string(client), "--cloud", "--allow", "configure", "--workspace", "w"); err != nil {
 			t.Fatal(client, out, err)
 		}
 		after := setupRead(t, path)
@@ -398,17 +487,17 @@ func TestInstallMCP(t *testing.T) {
 		if err != nil {
 			t.Fatal(client, err, after)
 		}
-		at := map[setupClient][]string{clientClaudeCode: {"mcpServers", "delino-gateway"}, clientCodex: {"mcp_servers", "delino-gateway"}, clientOpenCode: {"mcp", "servers", "delino-gateway"}}[client]
+		at := map[setupClient][]string{clientClaudeCode: {"mcpServers", "delino"}, clientCodex: {"mcp_servers", "delino"}, clientOpenCode: {"mcp", "servers", "delino"}}[client]
 		entry, ok := lookup(decoded, at)
 		raw, _ := json.Marshal(entry)
 		if !ok || !strings.Contains(string(raw), `"mcp","--allow","configure","--cloud","--workspace","w"`) || !strings.Contains(after, "x") {
 			t.Fatal(client, string(raw), after)
 		}
 		// A second installation changes the level, and undo returns the file.
-		if out, err := command(t, "", nil, "mcp", "install", string(client)); err != nil || strings.Contains(setupRead(t, path), "configure") {
+		if out, err := install(t, string(client)); err != nil || strings.Contains(setupRead(t, path), "configure") {
 			t.Fatal(client, out, err)
 		}
-		if out, err := command(t, "", nil, "mcp", "install", string(client), "--undo"); err != nil || setupRead(t, path) != before {
+		if out, err := install(t, string(client), "--undo"); err != nil || setupRead(t, path) != before {
 			t.Fatal(client, out, err, setupRead(t, path))
 		}
 	}
@@ -416,12 +505,13 @@ func TestInstallMCP(t *testing.T) {
 	if _, err := command(t, setupTestKey, nil, "setup", "codex", "--model", "coding"); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"mcp", "install", "codex"}, {"setup", "codex", "--undo"}} {
-		if _, err := command(t, "", nil, args...); err != nil {
-			t.Fatal(args, err)
-		}
+	if out, err := install(t, "codex"); err != nil {
+		t.Fatal(out, err)
 	}
-	if after := setupRead(t, filepath.Join(home, ".codex/config.toml")); !strings.Contains(after, "mcp_servers.delino-gateway") || strings.Contains(after, "model_provider") {
+	if _, err := command(t, "", nil, "setup", "codex", "--undo"); err != nil {
+		t.Fatal(err)
+	}
+	if after := setupRead(t, filepath.Join(home, ".codex/config.toml")); !strings.Contains(after, "mcp_servers.delino") || strings.Contains(after, "model_provider") {
 		t.Fatal(after)
 	}
 }

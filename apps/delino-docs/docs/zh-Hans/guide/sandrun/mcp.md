@@ -2,7 +2,19 @@
 
 Delino CLI 内置了一个模型上下文协议（MCP）服务器。借助它，您计算机上的编程智能体可以创建[开发会话](/zh-Hans/guide/sandrun/dev-sessions)、复制您的文件，并在另一个系统上构建和测试项目。例如，Linux 上的智能体可以运行 macOS 测试。
 
-`delino sandrun mcp` 作为智能体的本地进程运行，使用标准输入和输出。它不会打开任何网络端口。
+`delino mcp` 作为智能体的本地进程运行，使用标准输入和输出。它不会打开任何网络端口。
+
+请用一个 `delino` 条目替换原有的服务器条目。使用 `--service sandrun` 或 `--service gateway` 限制访问范围。默认情况下，网关为只读模式，选择组织后会启用 SandRun。
+
+客户端会显示两个工具。将 JavaScript 函数作为 `code` 传递给 `search` 来查找操作，或传递给 `execute` 来调用操作。每个脚本都在新的沙箱中运行。请单独提交需要批准的更改。
+
+```json
+{"name":"search","arguments":{"code":"async () => tools.map(t => t.name)"}}
+```
+
+```json
+{"name":"execute","arguments":{"code":"async () => (await call('list_profiles')).profiles.map(p => p.name)"}}
+```
 
 ## 开始之前
 
@@ -26,9 +38,9 @@ Delino CLI 内置了一个模型上下文协议（MCP）服务器。借助它，
 ```json
 {
   "mcpServers": {
-    "sandrun": {
+    "delino": {
       "command": "delino",
-      "args": ["sandrun", "mcp", "--org", "<organization-id>"],
+      "args": ["mcp", "--org", "<organization-id>"],
       "env": { "SANDRUN_API_KEY": "${SANDRUN_API_KEY}" }
     }
   }
@@ -42,9 +54,9 @@ Delino CLI 内置了一个模型上下文协议（MCP）服务器。借助它，
 将以下配置表添加到 `~/.codex/config.toml` 或项目中的 `.codex/config.toml`。`env_vars` 允许 Codex 将该变量传递给服务器。
 
 ```toml
-[mcp_servers.sandrun]
+[mcp_servers.delino]
 command = "delino"
-args = ["sandrun", "mcp", "--org", "<organization-id>"]
+args = ["mcp", "--org", "<organization-id>"]
 env_vars = ["SANDRUN_API_KEY"]
 ```
 
@@ -57,10 +69,10 @@ env_vars = ["SANDRUN_API_KEY"]
 ```json
 {
   "mcpServers": {
-    "sandrun": {
+    "delino": {
       "type": "stdio",
       "command": "delino",
-      "args": ["sandrun", "mcp", "--org", "<organization-id>"],
+      "args": ["mcp", "--org", "<organization-id>"],
       "env": { "SANDRUN_API_KEY": "${env:SANDRUN_API_KEY}" }
     }
   }
@@ -71,7 +83,7 @@ env_vars = ["SANDRUN_API_KEY"]
 
 ## 配置其他智能体
 
-任何能启动本地服务器的 MCP 客户端都可以使用 SandRun。启动命令为 `delino sandrun mcp`。如果您已使用 `delino sandrun org use` 保存了组织设置，则可以省略 `--org`。
+任何能启动本地服务器的 MCP 客户端都可以使用 SandRun。启动命令为 `delino mcp`。如果您已使用 `delino sandrun org use` 保存了组织设置，则可以省略 `--org`。
 
 在 Windows 上，如果智能体找不到该命令，请使用 `delino.exe` 的完整路径。
 

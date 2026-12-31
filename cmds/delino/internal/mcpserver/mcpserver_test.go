@@ -28,6 +28,11 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
 
+// Test the typed operations directly, including raw JSON number handling.
+func New(cfg Config) *Server {
+	return Register(mcp.NewServer(&mcp.Implementation{Name: "test", Version: "1"}, nil), cfg)
+}
+
 type harness struct {
 	t       *testing.T
 	srv     *sandruntest.Server

@@ -58,6 +58,9 @@ var optionalSynopses = map[string]string{
 // commandUsage returns the usage synopsis of the named command, such as
 // "delino sandrun session exec [flags] <session-id> -- <command> [arguments]".
 func commandUsage(name string) string {
+	if name == "mcp" {
+		return "delino mcp [flags]\n       delino mcp install claude-code|codex|opencode [flags]"
+	}
 	usage := "delino sandrun " + name + " [flags]"
 	if synopsis, ok := optionalSynopses[name]; ok {
 		return usage + " " + synopsis

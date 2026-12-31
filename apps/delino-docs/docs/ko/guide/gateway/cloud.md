@@ -91,7 +91,7 @@ export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
 
 - `delino-gateway account connect <service> --name <name> --pool <pool> --cloud`는 [본인 구독](/ko/guide/gateway/account-pools)을 연결합니다.
 - `delino-gateway setup <client> --model <alias> --issue-key --cloud`는 [Claude Code, Codex 또는 OpenCode](/ko/guide/gateway/applications#coding-agents)를 설정합니다.
-- `delino-gateway mcp install <client> --cloud`는 [AI 에이전트](/ko/guide/gateway/ai-agents)에 워크스페이스 운영을 맡깁니다.
+- `delino mcp install <client> --cloud`는 [AI 에이전트](/ko/guide/gateway/ai-agents)에 워크스페이스 운영을 맡깁니다.
 
 CLI는 `cloud` 명령어에 `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN`, `DELINO_GATEWAY_URL`을 사용하지 않습니다. `--workspace`로 워크스페이스를 지정하거나 저장된 로그인 정보의 워크스페이스를 사용합니다.
 
@@ -126,7 +126,7 @@ macOS에서는 첫 번째 줄에 `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ`를 사용�
 - 프로그램이 컴퓨터의 별도 사용자 계정에서 실행된다면 대신 `delino-gateway cloud login --token --save`로 [토큰을 저장](/ko/guide/gateway/cli#saved-login)할 수 있습니다.
 - `Scope`는 팀 또는 워크스페이스의 ID입니다. `ExpiresAt`은 선택 사항이며, 최대 365일 후까지 지정할 수 있습니다.
 - `Permissions`에는 `view`, `use`, `manage`, `manage_keys`를 포함할 수 있습니다. 계정을 연결하거나 풀을 변경하는 프로그램에는 `manage_keys`가 필요합니다. 새 계정을 확인하고 상태를 표시하려면 `view`도 필요합니다. 가상 키를 발급하려면 `manage`와 `use`가 필요합니다.
-- 이 토큰은 `cloud rpc`에서 작동하며, `--cloud` 옵션을 지정한 `account`, `setup`, `mcp` 명령어에서도 작동합니다. 추론을 실행하거나 Hybrid 설치 환경을 변경하거나 팀, 워크스페이스 또는 다른 서비스 토큰을 생성할 수 없습니다.
+- 이 토큰은 `cloud rpc`에서 작동하며, `--cloud` 옵션을 지정한 `account`, `setup`, `delino mcp` 명령어에서도 작동합니다. 추론을 실행하거나 Hybrid 설치 환경을 변경하거나 팀, 워크스페이스 또는 다른 서비스 토큰을 생성할 수 없습니다.
 - `identity.list`는 `Services`에 활성 서비스 계정을 표시합니다. 서비스 계정을 폐기하려면 그 `ID`를 지정해 `service.revoke`를 사용합니다. 이 계정이 자신에게 발급한 가상 키도 동시에 작동을 멈춥니다.
 
 ## Hybrid로 자체 설치 환경 관리 {#hybrid}

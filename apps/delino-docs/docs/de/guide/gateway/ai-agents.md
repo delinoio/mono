@@ -4,18 +4,30 @@ Ein KI-Agent wie Claude Code, Codex oder OpenCode kann das Gateway für Sie betr
 
 Auf dieser Seite geht es um einen Agenten, der das Gateway verwaltet. Um die Modellanfragen eines Agenten über das Gateway zu senden, [verbinden Sie den Coding-Agenten](/de/guide/gateway/applications#coding-agents). Um eine einzelne Ausführung eines Agenten zu begrenzen, verwenden Sie [Agentenläufe](/de/guide/gateway/agent-runs).
 
-Die Funktionen auf dieser Seite erfordern Version 0.6.0 oder höher. Sie funktionieren mit Ihrer eigenen Installation und mit [Gateway Cloud](/de/guide/gateway/cloud).
+Installieren Sie die [Delino CLI](/de/guide/getting-started/downloads), um MCP mit Ihrer eigenen Installation oder mit [Gateway Cloud](/de/guide/gateway/cloud) zu verwenden.
 
 ## MCP-Server verbinden {#mcp}
 
-`delino-gateway mcp` ist ein lokaler Server für das Model Context Protocol (MCP). Er verwendet Ihre [gespeicherte Anmeldung](/de/guide/gateway/cli#saved-login) und ruft dieselben Verwaltungsaktionen auf wie die CLI.
+`delino mcp` ist ein lokaler Server für das Model Context Protocol (MCP). Er verwendet Ihre [gespeicherte Anmeldung](/de/guide/gateway/cli#saved-login) und ruft dieselben Verwaltungsaktionen auf wie die CLI.
+
+Ersetzen Sie die alten Servereinträge durch einen einzigen Eintrag für `delino`. Mit `--service sandrun` oder `--service gateway` beschränken Sie den Zugriff. Standardmäßig ist das Gateway schreibgeschützt. SandRun wird aktiv, sobald Sie eine Organisation auswählen.
+
+Der Client zeigt zwei Tools an. Übergeben Sie eine JavaScript-Funktion als `code` an `search`, um Vorgänge zu finden, oder an `execute`, um sie aufzurufen. Jedes Skript läuft in einer neuen Sandbox. Senden Sie Änderungen, die eine Genehmigung erfordern, einzeln.
+
+```json
+{"name":"search","arguments":{"code":"async () => tools.map(t => t.name)"}}
+```
+
+```json
+{"name":"execute","arguments":{"code":"async () => call('gateway_overview')"}}
+```
 
 1. Speichern Sie eine Anmeldung. Verwenden Sie für den Agenten nach Möglichkeit [ein eigenes Dienstkonto](#access).
 2. Sehen Sie sich die Änderung an und registrieren Sie dann den Server:
 
    ```bash
-   delino-gateway mcp install claude-code --dry-run
-   delino-gateway mcp install claude-code
+   delino mcp install claude-code --dry-run
+   delino mcp install claude-code
    ```
 
    Verwenden Sie `codex` oder `opencode` für die anderen Clients. Fügen Sie für Gateway Cloud `--cloud` hinzu.
@@ -28,8 +40,8 @@ Die Funktionen auf dieser Seite erfordern Version 0.6.0 oder höher. Sie funktio
 | Codex       | `~/.codex/config.toml`              |
 | OpenCode 2  | `~/.config/opencode/opencode.jsonc` |
 
-- `mcp install` funktioniert unter Linux und macOS. Der Befehl ändert nur seinen eigenen Eintrag, behält eine Sicherung und schreibt kein Token in die Datei. Um den Eintrag zu entfernen, verwenden Sie `--undo`. Die Releases enthalten nur ausführbare Dateien für Linux. [Kompilieren Sie den Befehl](/de/guide/gateway/installation#build) unter macOS daher aus dem Quellcode.
-- Registrieren Sie für einen anderen Client den Befehl `delino-gateway` mit dem Argument `mcp`. Der Server verwendet die Standardeingabe und die Standardausgabe.
+- `mcp install` funktioniert unter Linux und macOS. Der Befehl ändert nur seinen eigenen Eintrag, behält eine Sicherung und schreibt kein Token in die Datei. Um den Eintrag zu entfernen, verwenden Sie `--undo`.
+- Registrieren Sie für einen anderen Client den Befehl `delino` mit dem Argument `mcp`. Der Server verwendet die Standardeingabe und die Standardausgabe.
 - `--url` und `--workspace` wählen ein anderes Gateway oder einen anderen Arbeitsbereich. Der Eintrag speichert diese Optionen.
 
 ## Festlegen, was der Agent tun darf {#levels}

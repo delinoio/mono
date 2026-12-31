@@ -13549,9 +13549,7 @@ describe("dev sessions quick start", () => {
     const content =
       contentId === null ? null : document.getElementById(contentId);
     expect(content?.hidden).toBe(false);
-    expect(content?.textContent).toContain(
-      `delino sandrun --org ${MOCK_IDS.acme} mcp`,
-    );
+    expect(content?.textContent).toContain(`delino mcp --org ${MOCK_IDS.acme}`);
 
     toggle.focus();
     await click(toggle);
@@ -13577,9 +13575,7 @@ describe("dev sessions quick start", () => {
       }),
     ).toBe(toggle);
     expect(content?.hidden).toBe(false);
-    expect(content?.textContent).toContain(
-      `delino sandrun --org ${MOCK_IDS.acme} mcp`,
-    );
+    expect(content?.textContent).toContain(`delino mcp --org ${MOCK_IDS.acme}`);
   });
 
   test("shows and copies commands for the current organization without relying on CLI defaults", async () => {
@@ -13594,7 +13590,7 @@ describe("dev sessions quick start", () => {
       .mockResolvedValue(undefined);
     const commands = [
       ["Create a session", `${cli} session create <profile-name>`],
-      ["Run the MCP server", `${cli} mcp`],
+      ["Run the MCP server", `delino mcp --org ${MOCK_IDS.acme}`],
     ] as const;
     try {
       for (const [label, command] of commands) {

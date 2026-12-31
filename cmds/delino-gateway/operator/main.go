@@ -45,8 +45,6 @@ const help = `Delino Gateway
   delino-gateway account connect SERVICE --name NAME --pool POOL [--cloud]
   delino-gateway account list|status|reconnect|remove [NAME] [--cloud]
   delino-gateway account help
-  delino-gateway mcp [--allow read|configure|manage] [--cloud]
-  delino-gateway mcp install claude-code|codex|opencode [--allow LEVEL] [--cloud] [--dry-run] | --undo
   delino-gateway skill
   delino-gateway skill install claude-code|codex|opencode [--dry-run] | --undo
   delino-gateway cloud login [--save]
@@ -96,7 +94,7 @@ func parse(args []string) (options, error) {
 	for len(args) > 0 {
 		arg := args[0]
 		args = args[1:]
-		if len(o.args) > 0 && (o.args[0] == "setup" && setupOption(arg) || slices.Contains([]string{"account", "mcp", "skill"}, o.args[0]) && !globalOption(arg)) {
+		if len(o.args) > 0 && (o.args[0] == "setup" && setupOption(arg) || slices.Contains([]string{"account", "skill"}, o.args[0]) && !globalOption(arg)) {
 			o.args = append(o.args, arg)
 			continue
 		}
@@ -166,7 +164,7 @@ func Main(release string) {
 	o, err := parse(os.Args[1:])
 	ctx := context.Background()
 	var stop context.CancelFunc
-	if len(o.args) > 0 && slices.Contains([]string{"serve", "account", "mcp"}, o.args[0]) {
+	if len(o.args) > 0 && slices.Contains([]string{"serve", "account"}, o.args[0]) {
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
 	}
@@ -282,8 +280,6 @@ func run(ctx context.Context, o options, in io.Reader, out io.Writer, bootstrap 
 		return o.setup(ctx, in, out)
 	case command == "account":
 		return o.account(ctx, in, out, os.Stderr)
-	case command == "mcp":
-		return o.mcp(ctx, in, out)
 	case command == "skill":
 		return o.skill(out)
 	default:

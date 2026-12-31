@@ -17,7 +17,8 @@
     "versionVariable": "github.com/delinoio/mono/cmds/delino/internal/version.Version",
     "licenseFiles": [
       "LICENSE-APACHE",
-      "NOTICE"
+      "NOTICE",
+      "cmds/delino/LICENSE-QUICKJS"
     ]
   }
 }

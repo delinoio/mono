@@ -39,7 +39,7 @@ const (
 const syncLockSuffix = ".sandrun-sync.lock"
 
 // shutdownFixture serves one Server through Run on an in-memory transport,
-// as delino sandrun mcp does on standard input and output, against the loopback
+// as delino mcp does on standard input and output, against the loopback
 // fake of the SandRun service. The SDK request to gateProcedure blocks until
 // the request context ends or release is called, so a transfer stays active
 // at a known point.

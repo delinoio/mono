@@ -32,7 +32,7 @@ A CLI não se atualiza automaticamente. Para atualizá-la, instale o arquivo de 
 
 A CLI precisa de uma [chave de API pessoal](/pt-BR/guide/sandrun/organization) na variável de ambiente `SANDRUN_API_KEY`. Não há uma opção para informar a chave, pois outros usuários do computador podem ler as linhas de comando.
 
-Uma chave de API pessoal funciona apenas com `delino sandrun session` e `delino sandrun mcp`. Todos os outros comandos que leem ou alteram dados exigem que você entre com `delino login`. Esse login exige um ID de aplicativo que a Delino não divulga nesta versão. Por isso, `delino login` é interrompido com o seguinte erro:
+Uma chave de API pessoal funciona apenas com `delino sandrun session` e `delino mcp`. Todos os outros comandos que leem ou alteram dados exigem que você entre com `delino login`. Esse login exige um ID de aplicativo que a Delino não divulga nesta versão. Por isso, `delino login` é interrompido com o seguinte erro:
 
 ```text
 error: logto: the tenant endpoint and the application ID are required (DELINO_LOGTO_ENDPOINT and DELINO_LOGTO_APP_ID)
@@ -113,7 +113,7 @@ A página [Sessões de desenvolvimento](/pt-BR/guide/sandrun/dev-sessions) expli
 
 | Comando                                    | Função                                                                                                                      |
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `delino sandrun mcp [--pass-env <name>]`   | Inicia o [servidor MCP](/pt-BR/guide/sandrun/mcp).                                                                          |
+| `delino mcp [--pass-env <name>]`           | Inicia o [servidor MCP](/pt-BR/guide/sandrun/mcp).                                                                          |
 | `delino sandrun org use <organization-id>` | Salva a organização padrão. Ao usar uma chave de API, a CLI salva o ID sem verificá-lo.                                     |
 | `delino sandrun version`                   | Exibe a versão.                                                                                                             |
 | `delino sandrun help`                      | Lista todos os comandos. Para ver as opções de um comando, use `--help`, por exemplo, `delino sandrun session exec --help`. |

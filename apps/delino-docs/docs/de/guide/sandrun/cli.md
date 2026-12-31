@@ -32,7 +32,7 @@ Die CLI aktualisiert sich nicht automatisch. Installieren Sie für eine Aktualis
 
 Die CLI benötigt einen [persönlichen API-Schlüssel](/de/guide/sandrun/organization) in der Umgebungsvariablen `SANDRUN_API_KEY`. Für den Schlüssel gibt es keine Befehlszeilenoption, da andere Benutzer des Computers die Befehlszeilen lesen können.
 
-Ein persönlicher API-Schlüssel funktioniert nur für `delino sandrun session` und `delino sandrun mcp`. Alle anderen Befehle, die Daten lesen oder ändern, erfordern eine Anmeldung mit `delino login`. Dafür ist eine Anwendungs-ID erforderlich, die Delino in dieser Version nicht veröffentlicht. Daher bricht `delino login` mit folgender Fehlermeldung ab:
+Ein persönlicher API-Schlüssel funktioniert nur für `delino sandrun session` und `delino mcp`. Alle anderen Befehle, die Daten lesen oder ändern, erfordern eine Anmeldung mit `delino login`. Dafür ist eine Anwendungs-ID erforderlich, die Delino in dieser Version nicht veröffentlicht. Daher bricht `delino login` mit folgender Fehlermeldung ab:
 
 ```text
 error: logto: the tenant endpoint and the application ID are required (DELINO_LOGTO_ENDPOINT and DELINO_LOGTO_APP_ID)
@@ -113,7 +113,7 @@ Unter [Entwicklungssitzungen](/de/guide/sandrun/dev-sessions) erfahren Sie, wie 
 
 | Befehl                                     | Funktion                                                                                                                                      |
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `delino sandrun mcp [--pass-env <name>]`   | Startet den [MCP-Server](/de/guide/sandrun/mcp).                                                                                              |
+| `delino mcp [--pass-env <name>]`           | Startet den [MCP-Server](/de/guide/sandrun/mcp).                                                                                              |
 | `delino sandrun org use <organization-id>` | Speichert die Standardorganisation. Bei Verwendung eines API-Schlüssels speichert die CLI die ID ohne Prüfung.                                |
 | `delino sandrun version`                   | Gibt die Version aus.                                                                                                                         |
 | `delino sandrun help`                      | Listet alle Befehle auf. Verwenden Sie `--help`, um die Optionen eines Befehls anzuzeigen, zum Beispiel `delino sandrun session exec --help`. |

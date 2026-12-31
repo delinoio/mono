@@ -4,18 +4,30 @@ Claude Code, Codex, OpenCode 같은 AI 에이전트가 게이트웨이를 대신
 
 이 페이지는 게이트웨이를 관리하는 에이전트를 다룹니다. 에이전트의 모델 요청을 게이트웨이로 보내려면 [코딩 에이전트를 연결](/ko/guide/gateway/applications#coding-agents)하세요. 에이전트의 실행 하나를 제한하려면 [에이전트 실행](/ko/guide/gateway/agent-runs)을 사용하세요.
 
-이 페이지의 기능을 사용하려면 0.6.0 이상 버전이 필요합니다. 자체 설치 환경과 [Gateway Cloud](/ko/guide/gateway/cloud)에서 모두 작동합니다.
+자체 설치 환경이나 [Gateway Cloud](/ko/guide/gateway/cloud)에서 MCP를 사용하려면 [Delino CLI](/ko/guide/getting-started/downloads)를 설치하세요.
 
 ## MCP 서버 연결 {#mcp}
 
-`delino-gateway mcp`는 MCP(Model Context Protocol)를 사용하는 로컬 서버입니다. [저장된 로그인 정보](/ko/guide/gateway/cli#saved-login)를 사용하며 CLI와 같은 관리 작업을 호출합니다.
+`delino mcp`는 MCP(Model Context Protocol)를 사용하는 로컬 서버입니다. [저장된 로그인 정보](/ko/guide/gateway/cli#saved-login)를 사용하며 CLI와 같은 관리 작업을 호출합니다.
+
+기존 서버 항목을 `delino` 하나로 교체하세요. 접근 범위를 제한하려면 `--service sandrun` 또는 `--service gateway`를 사용하세요. 기본적으로 게이트웨이는 읽기 전용이며 조직을 선택하면 SandRun이 활성화됩니다.
+
+클라이언트에는 도구 두 개가 표시됩니다. JavaScript 함수를 `code`로 전달하세요. `search`로 작업을 찾고 `execute`로 호출합니다. 스크립트마다 새 샌드박스를 사용합니다. 승인이 필요한 변경은 별도로 요청하세요.
+
+```json
+{"name":"search","arguments":{"code":"async () => tools.map(t => t.name)"}}
+```
+
+```json
+{"name":"execute","arguments":{"code":"async () => call('gateway_overview')"}}
+```
 
 1. 로그인 정보를 저장합니다. 가능하면 [에이전트 전용 서비스 계정](#access)을 사용하세요.
 2. 변경 내용을 확인한 다음 서버를 등록합니다.
 
    ```bash
-   delino-gateway mcp install claude-code --dry-run
-   delino-gateway mcp install claude-code
+   delino mcp install claude-code --dry-run
+   delino mcp install claude-code
    ```
 
    다른 클라이언트에는 `codex` 또는 `opencode`를 사용하세요. Gateway Cloud에서는 `--cloud`를 추가합니다.
@@ -28,8 +40,8 @@ Claude Code, Codex, OpenCode 같은 AI 에이전트가 게이트웨이를 대신
 | Codex       | `~/.codex/config.toml`              |
 | OpenCode 2  | `~/.config/opencode/opencode.jsonc` |
 
-- `mcp install`은 Linux와 macOS에서 작동합니다. 자체 항목만 변경하고 백업을 보관하며 파일에 토큰을 기록하지 않습니다. 항목을 제거하려면 `--undo`를 사용하세요. 릴리스에는 Linux 실행 파일만 있으므로 macOS에서는 [소스에서 명령어를 빌드](/ko/guide/gateway/installation#build)하세요.
-- 다른 클라이언트에는 `delino-gateway` 명령어를 `mcp` 인수와 함께 등록하세요. 서버는 표준 입력과 출력을 사용합니다.
+- `mcp install`은 Linux와 macOS에서 작동합니다. 자체 항목만 변경하고 백업을 보관하며 파일에 토큰을 기록하지 않습니다. 항목을 제거하려면 `--undo`를 사용하세요.
+- 다른 클라이언트에는 `delino` 명령어를 `mcp` 인수와 함께 등록하세요. 서버는 표준 입력과 출력을 사용합니다.
 - `--url`과 `--workspace`로 다른 게이트웨이나 워크스페이스를 선택할 수 있습니다. 이 옵션은 항목에 저장됩니다.
 
 ## 에이전트의 작업 범위 선택 {#levels}

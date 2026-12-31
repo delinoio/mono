@@ -30,7 +30,10 @@ import (
 
 func sandRunCommand(t *testing.T, serverURL string, args ...string) *exec.Cmd {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], append([]string{"sandrun"}, args...)...)
+	if len(args) == 0 || args[0] != "mcp" {
+		args = append([]string{"sandrun"}, args...)
+	}
+	cmd := exec.Command(os.Args[0], args...)
 	cmd.Env = append(os.Environ(),
 		runMain+"=1",
 		"SANDRUN_API_URL="+serverURL,
@@ -88,7 +91,7 @@ func TestFirstInterruptCancelsMCPTransfer(t *testing.T) {
 	ended := startSandRun(t, cmd)
 	_, err = fmt.Fprintln(stdin, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
-{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"download","arguments":{"session_id":"fixture-session","guest_path":"file","local_path":"fixture","wait_seconds":4}}}`)
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute","arguments":{"code":"async () => call('download',{session_id:'fixture-session',guest_path:'file',local_path:'fixture',wait_seconds:4})"}}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +242,7 @@ func TestInputEOFEndsMCPWithBlockedStdout(t *testing.T) {
 	var requests strings.Builder
 	requests.WriteString(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}` + "\n")
 	requests.WriteString(`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n")
-	requests.WriteString(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"download","arguments":{"session_id":"fixture-session","guest_path":"file","local_path":"fixture","wait_seconds":1}}}` + "\n")
+	requests.WriteString(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute","arguments":{"code":"async () => call('download',{session_id:'fixture-session',guest_path:'file',local_path:'fixture',wait_seconds:1})"}}}` + "\n")
 	// The tool list responses exceed any pipe buffer many times over.
 	for i := 3; i < 500; i++ {
 		fmt.Fprintf(&requests, `{"jsonrpc":"2.0","id":%d,"method":"tools/list"}`+"\n", i)

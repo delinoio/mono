@@ -4,18 +4,30 @@ Claude Code、Codex 或 OpenCode 等 AI 智能体可以替您运维网关。它�
 
 本页介绍用于管理网关的智能体。要让智能体的模型请求经过网关，请[连接编程智能体](/zh-Hans/guide/gateway/applications#coding-agents)。要限制智能体的单次执行，请使用[智能体运行](/zh-Hans/guide/gateway/agent-runs)。
 
-本页的功能需要 0.6.0 或更高版本，适用于您自己的安装实例和 [Gateway Cloud](/zh-Hans/guide/gateway/cloud)。
+安装 [Delino CLI](/zh-Hans/guide/getting-started/downloads)，即可在自己的安装实例或 [Gateway Cloud](/zh-Hans/guide/gateway/cloud) 中使用 MCP。
 
 ## 连接 MCP 服务器 {#mcp}
 
-`delino-gateway mcp` 是一个采用 Model Context Protocol（MCP）的本地服务器。它使用您[保存的登录信息](/zh-Hans/guide/gateway/cli#saved-login)，并调用与 CLI 相同的管理操作。
+`delino mcp` 是一个采用 Model Context Protocol（MCP）的本地服务器。它使用您[保存的登录信息](/zh-Hans/guide/gateway/cli#saved-login)，并调用与 CLI 相同的管理操作。
+
+请用一个 `delino` 条目替换原有的服务器条目。使用 `--service sandrun` 或 `--service gateway` 限制访问范围。默认情况下，网关为只读模式，选择组织后会启用 SandRun。
+
+客户端会显示两个工具。将 JavaScript 函数作为 `code` 传递给 `search` 来查找操作，或传递给 `execute` 来调用操作。每个脚本都在新的沙箱中运行。请单独提交需要批准的更改。
+
+```json
+{"name":"search","arguments":{"code":"async () => tools.map(t => t.name)"}}
+```
+
+```json
+{"name":"execute","arguments":{"code":"async () => call('gateway_overview')"}}
+```
 
 1. 保存登录信息。如果可以，请为智能体使用[专用的服务账号](#access)。
 2. 查看更改，然后注册服务器：
 
    ```bash
-   delino-gateway mcp install claude-code --dry-run
-   delino-gateway mcp install claude-code
+   delino mcp install claude-code --dry-run
+   delino mcp install claude-code
    ```
 
    对于其他客户端，请使用 `codex` 或 `opencode`。对于 Gateway Cloud，请添加 `--cloud`。
@@ -28,8 +40,8 @@ Claude Code、Codex 或 OpenCode 等 AI 智能体可以替您运维网关。它�
 | Codex       | `~/.codex/config.toml`              |
 | OpenCode 2  | `~/.config/opencode/opencode.jsonc` |
 
-- `mcp install` 适用于 Linux 和 macOS。它只更改自己的条目，保留备份，并且不会将令牌写入文件。要移除该条目，请使用 `--undo`。发行版只包含 Linux 可执行文件，因此在 macOS 上请[从源代码构建该命令](/zh-Hans/guide/gateway/installation#build)。
-- 对于其他客户端，请注册命令 `delino-gateway` 并附带参数 `mcp`。服务器使用标准输入和标准输出。
+- `mcp install` 适用于 Linux 和 macOS。它只更改自己的条目，保留备份，并且不会将令牌写入文件。要移除该条目，请使用 `--undo`。
+- 对于其他客户端，请注册命令 `delino` 并附带参数 `mcp`。服务器使用标准输入和标准输出。
 - `--url` 和 `--workspace` 用于选择其他网关或工作区。条目会保留这些选项。
 
 ## 选择智能体可以执行的操作 {#levels}
