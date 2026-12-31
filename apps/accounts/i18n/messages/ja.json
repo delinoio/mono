@@ -154,6 +154,7 @@
   "subscription.cancel": "サブスクリプションを解約",
   "subscription.resume": "サブスクリプションを再開",
   "subscription.resumed": "サブスクリプションを継続します。",
+  "subscription.cancellationRemovedPastDue": "予定されたキャンセルは解除されました。更新のお支払いが期限を過ぎているため、サブスクリプションは依然として無効です。",
   "subscription.cancelDialog.title": "サブスクリプションを解約しますか？",
   "subscription.cancelDialog.descriptionWithDate": "サブスクリプションは{date}まで有効です。それ以降、連携している組織は有料機能を利用できなくなります。終了前であれば、サブスクリプションを再開できます。",
   "subscription.cancelDialog.description": "サブスクリプションはお支払い済みの期間が終了するまで有効です。それ以降、連携している組織は有料機能を利用できなくなります。",

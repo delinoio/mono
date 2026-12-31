@@ -154,6 +154,7 @@
   "subscription.cancel": "取消订阅",
   "subscription.resume": "恢复订阅",
   "subscription.resumed": "订阅将继续有效。",
+  "subscription.cancellationRemovedPastDue": "已移除预定取消。续订付款已逾期，订阅仍未生效。",
   "subscription.cancelDialog.title": "取消订阅？",
   "subscription.cancelDialog.descriptionWithDate": "订阅在 {date} 前仍然有效。到期后，关联的组织将无法使用付费功能。您可以在到期前恢复订阅。",
   "subscription.cancelDialog.description": "订阅在当前已付费周期结束前仍然有效。到期后，关联的组织将无法使用付费功能。",

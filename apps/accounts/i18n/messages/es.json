@@ -154,6 +154,7 @@
   "subscription.cancel": "Cancelar suscripción",
   "subscription.resume": "Reanudar suscripción",
   "subscription.resumed": "La suscripción seguirá activa.",
+  "subscription.cancellationRemovedPastDue": "Se eliminó la cancelación programada. La suscripción sigue inactiva mientras el pago de renovación está vencido.",
   "subscription.cancelDialog.title": "¿Cancelar la suscripción?",
   "subscription.cancelDialog.descriptionWithDate": "La suscripción seguirá activa hasta el {date}. Después, las organizaciones vinculadas no podrán usar las funciones de pago. Puede reanudarla antes de esa fecha.",
   "subscription.cancelDialog.description": "La suscripción seguirá activa hasta el final del período pagado. Después, las organizaciones vinculadas no podrán usar las funciones de pago.",

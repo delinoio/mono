@@ -154,6 +154,7 @@
   "subscription.cancel": "Cancelar assinatura",
   "subscription.resume": "Retomar assinatura",
   "subscription.resumed": "A assinatura permanece ativa.",
+  "subscription.cancellationRemovedPastDue": "O cancelamento agendado foi removido. A assinatura continua inativa enquanto o pagamento de renovação estiver em atraso.",
   "subscription.cancelDialog.title": "Cancelar a assinatura?",
   "subscription.cancelDialog.descriptionWithDate": "A assinatura fica ativa até {date}. Depois disso, as organizações vinculadas não poderão usar os recursos pagos. Você pode retomar a assinatura antes dessa data.",
   "subscription.cancelDialog.description": "A assinatura fica ativa até o fim do período pago. Depois disso, as organizações vinculadas não poderão usar os recursos pagos.",
