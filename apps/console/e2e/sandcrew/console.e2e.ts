@@ -1216,6 +1216,70 @@ describe("chat view", () => {
     );
   }
 
+  test("keeps the latest reply visible above a tall draft in landscape", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 740, height: 320 });
+    await openConsole(
+      { app, screen },
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+    );
+    await screen.getByRole("button", "Allow once").tap();
+    await expect(screen.getByText("Turn ended", { exact: true })).toHaveCount(
+      2,
+    );
+
+    const composer = screen.getByRole("textbox", "Message", { exact: true });
+    const prompt = "Keep the latest reply visible";
+    await composer.fill(prompt);
+    await holdMockAgentStep(browser);
+    await screen.getByRole("button", "Send", { exact: true }).tap();
+    await expect(screen.getByRole("button", "Stop")).toBeVisible();
+
+    await composer.fill(
+      Array.from({ length: 40 }, (_, index) => `Draft line ${index + 1}`).join(
+        "\n",
+      ),
+    );
+    await releaseMockAgentStep(browser);
+
+    const reply = `I read your message: ${prompt}`;
+    await expect(screen.getByText(reply, { exact: true })).toHaveCount(1);
+    await browser.evaluate(async () => {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      return null;
+    });
+    await expect
+      .poll(() =>
+        browser.evaluate((text) => {
+          const latestReply = Array.from(
+            document.querySelectorAll(".chat-agent"),
+          ).find((message) => message.textContent === text);
+          const line = latestReply?.querySelector("p");
+          const header = document.querySelector(".dui-topbar");
+          const composer = document.querySelector(".composer");
+          if (!line || !header || !composer) return false;
+
+          const range = document.createRange();
+          range.selectNodeContents(line);
+          const headerBottom = header.getBoundingClientRect().bottom;
+          const composerTop = composer.getBoundingClientRect().top;
+          return Array.from(range.getClientRects()).some(
+            (rect) =>
+              rect.height > 0 &&
+              rect.top >= headerBottom &&
+              rect.bottom <= composerTop,
+          );
+        }, reply),
+      )
+      .toBe(true);
+  });
+
   test("keeps followed replies above a growing composer and preserves scrollback", async ({
     app,
     browser,

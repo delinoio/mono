@@ -1143,3 +1143,10 @@ h2 {
     padding: 16px;
   }
 }
+
+@media (max-height: 400px) {
+  .composer .dui-textarea {
+    min-height: 0;
+    max-height: 18dvh;
+  }
+}
