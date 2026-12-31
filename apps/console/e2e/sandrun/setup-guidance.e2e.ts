@@ -264,6 +264,17 @@ describe("setup after a lookup fails to refresh", () => {
           } else {
             await expect(checklist.getByRole("link", action)).toBeVisible();
           }
+          if (
+            mode === SetupGitHubRefresh.Empty &&
+            lookup.method === "ListRunnerProfiles"
+          ) {
+            const profileStep = checklist.getByText("Create a runner profile");
+            if (failure.name === "terminal") {
+              await expect(profileStep).toBeHidden();
+            } else {
+              await expect(profileStep).toBeVisible();
+            }
+          }
           await app.screenshot(
             `setup-${mode}-${lookup.name}-${failure.name}-overview`,
           );

@@ -7914,6 +7914,14 @@ describe("setup guidance", () => {
       });
       const action = await linkOwnSandAction(route);
       expect(action.getAttribute("href")).toBe(`${globexPath}/integrations`);
+      if (route === "") {
+        const checklist = screen.getByRole("region", {
+          name: "Set up SandRun",
+        });
+        expect(
+          within(checklist).queryByText("Connect GitHub for Actions"),
+        ).toBeNull();
+      }
     },
   );
 
@@ -8228,6 +8236,59 @@ describe("setup guidance", () => {
       name: "Connect GitHub for Actions",
     });
     expect(action.getAttribute("href")).toBe(`${acmePath}/integrations`);
+    expect(within(checklist).queryByText(createProfile)).toBeNull();
+  });
+
+  test("hides the unknown profile step after a terminal refresh failure", async () => {
+    const { transport, fail } = failingAfterLoad(
+      setupWithGitHubInstallations(createMockTransport(), {}),
+      "ListRunnerProfiles",
+    );
+    const client = renderConsole(acmePath, { transport });
+    const checklist = await screen.findByRole("region", {
+      name: "Set up SandRun",
+    });
+    expect(within(checklist).getByText(createProfile)).toBeTruthy();
+
+    fail(Code.PermissionDenied);
+    await refetch(client);
+    await waitFor(() =>
+      expect(within(checklist).queryByText(createProfile)).toBeNull(),
+    );
+    expect(
+      within(checklist).getByRole("link", {
+        name: "Connect GitHub for Actions",
+      }),
+    ).toBeTruthy();
+
+    fail(undefined);
+    await refetch(client);
+    expect(await within(checklist).findByText(createProfile)).toBeTruthy();
+  });
+
+  test("hides the unknown profile step in the mounted checklist", async () => {
+    const mock = linkedSetupTransport(createMockTransport(), [
+      "ListGitHubInstallations",
+    ]);
+    const mount = {
+      organizationPath: "/orgs/studio",
+      organizationId: MOCK_IDS.acme,
+    };
+    renderConsole(`${mount.organizationPath}/sandrun`, {
+      transport: failingTransport("ListRunnerProfiles", Code.Unavailable, mock),
+      mount,
+    });
+
+    const checklist = await screen.findByRole("region", {
+      name: "Set up SandRun",
+    });
+    const action = within(checklist).getByRole("link", {
+      name: "Connect GitHub for Actions",
+    });
+    expect(action.getAttribute("href")).toBe(
+      `${mount.organizationPath}/sandrun/integrations`,
+    );
+    expect(within(checklist).queryByText(createProfile)).toBeNull();
   });
 
   test("clears setup after a successful runner profile retry", async () => {
