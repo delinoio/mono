@@ -92,7 +92,7 @@ env_vars = ["SANDRUN_API_KEY"]
 | 工具              | 参数                                                                                        | 结果                                                   |
 | ----------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `list_profiles`   | —                                                                                           | 开发会话配置：名称、客户机系统、资源、工作区路径和时限 |
-| `create_session`  | `profile`、`label`（可选）                                                                  | 会话 ID 和状态。立即返回，不等待。                     |
+| `create_session`  | `profile`、`label`、`client_request_id`（后两项可选）                                       | 会话 ID 和状态。立即返回，不等待。                     |
 | `wait_session`    | `session_id`、`wait_seconds`（可选）                                                        | 会话开始运行、结束或等待时间耗尽时的状态               |
 | `list_sessions`   | `include_ended`（可选）                                                                     | 您自己的会话                                           |
 | `get_session`     | `session_id`                                                                                | 单个会话                                               |
@@ -105,6 +105,7 @@ env_vars = ["SANDRUN_API_KEY"]
 
 - `wait_seconds` 是 0 到 50 之间的整数。默认值为 50。
 - `command` 是包含程序及其参数的列表，例如 `["npm", "test"]`。如果需要使用管道或变量，智能体会启动一个 shell：`["sh", "-c", "npm test | tail"]`。
+- `client_request_id` 是 UUID v7。智能体使用相同的 ID、配置和标签再次调用 `create_session` 时，会得到最初创建的会话，而不会新建第二个会话。
 - `timeout_seconds` 指定经过多长时间后停止命令。默认不设时限。
 - `local_path` 是相对于服务器运行目录的路径，该目录通常是项目根目录。省略此参数时，`sync` 使用该目录。
 - `exec` 返回新增输出的前 8 KiB 和后 24 KiB。`omitted` 字段给出其余输出的位置，`exec_output` 可以读取这些输出。

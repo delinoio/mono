@@ -24,6 +24,7 @@ delino sandrun session create --label "fix login" --wait 10m macos-dev
 - Without `--wait`, the command returns immediately, and the session is usually still in the queue.
 - With `--wait`, the command returns when the session runs or ends, or after the given time. It exits with `1` if the session is not running by then. A session that is still waiting stays in the queue. To wait again, run `delino sandrun session wait --timeout 10m <session-id>`.
 - The label is only for display and has at most 100 characters.
+- To retry without creating a second session, for example after a lost connection, pass a UUID v7 as `--client-request-id` on the first attempt and on each retry. A retry with the same ID, profile and label returns the first session. SandRun rejects the ID with a different profile or label.
 
 A session has these states:
 

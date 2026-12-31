@@ -92,7 +92,7 @@ Todas las herramientas usan la organización del servidor. Cada llamada espera u
 | Herramienta       | Argumentos                                                                                                   | Resultado                                                                                                                 |
 | ----------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
 | `list_profiles`   | —                                                                                                            | Los perfiles de sesión de desarrollo: nombre, sistema invitado, recursos, ruta del espacio de trabajo y límites de tiempo |
-| `create_session`  | `profile`, `label` (opcional)                                                                                | El ID de la sesión y su estado. No espera.                                                                                |
+| `create_session`  | `profile`, `label`, `client_request_id` (los dos últimos son opcionales)                                     | El ID de la sesión y su estado. No espera.                                                                                |
 | `wait_session`    | `session_id`, `wait_seconds` (opcional)                                                                      | El estado cuando la sesión empieza a ejecutarse o termina, o al finalizar la espera                                       |
 | `list_sessions`   | `include_ended` (opcional)                                                                                   | Sus propias sesiones                                                                                                      |
 | `get_session`     | `session_id`                                                                                                 | Una sesión                                                                                                                |
@@ -105,6 +105,7 @@ Todas las herramientas usan la organización del servidor. Cada llamada espera u
 
 - `wait_seconds` es un número entero entre 0 y 50. El valor predeterminado es 50.
 - `command` es una lista con el programa y sus argumentos, por ejemplo, `["npm", "test"]`. Para usar tuberías o variables, el agente inicia un intérprete de comandos: `["sh", "-c", "npm test | tail"]`.
+- `client_request_id` es un UUID v7. Cuando el agente repite `create_session` con el mismo ID, perfil y etiqueta, obtiene la primera sesión en lugar de una segunda.
 - `timeout_seconds` detiene el comando una vez transcurrido este tiempo. De forma predeterminada, no hay límite.
 - `local_path` es relativa al directorio en el que se ejecuta el servidor, que normalmente es la raíz del proyecto. `sync` usa este directorio si se omite el argumento.
 - `exec` devuelve los primeros 8 KiB y los últimos 24 KiB de la salida nueva. El campo `omitted` indica las posiciones del resto de la salida, que se puede leer con `exec_output`.

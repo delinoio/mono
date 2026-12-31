@@ -145,6 +145,7 @@ func run(ctx context.Context) error {
 - 接続が切れると、`Exec` は再接続し、正しい位置から読み取りを再開します。再開できない場合は、`ExecID` と `AttachExec` に必要な位置情報を含む `*sandrun.ExecStreamError` を返します。コマンドはセッション内で引き続き実行されている可能性があります。
 - サーバーから返されるエラーにはコードがあります。`connect.CodeOf(err)` で取得できます。たとえば、セッションが実行状態にない場合は `connect.CodeFailedPrecondition` です。
 - `sandrun.ErrSyncLocked` と `sandrun.ErrNotGitWorkTree` で、`Sync` の一般的なエラーを識別できます。`*sandrun.LimitError` には、サイズが大きすぎるファイルの一覧が含まれます。
+- 結果が不明な `CreateDevSession` を再試行するには、最初の呼び出しで `ClientRequestId` に UUID v7 を設定し、同じプロファイルとラベルで同じ値を再利用してください。再試行では新しいセッションは作成されず、最初のセッションが返されます。
 
 コンテキストが終了すると、`Exec` は読み取りを停止しますが、コマンドはセッション内で実行を続けます。コマンドを停止するには、`Timeout` を設定するか、セッションを削除してください。
 

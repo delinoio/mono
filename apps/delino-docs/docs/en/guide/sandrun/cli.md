@@ -90,19 +90,20 @@ You can write global flags before or after the command. In commands with a `--` 
 | `delino sandrun session resume <session-id>`                                | Puts a paused session in the queue to continue it.                                  |
 | `delino sandrun session delete <session-id>`                                | Deletes a session, or cancels it while it waits.                                    |
 
-| Command  | Flag                      | Default   | Effect                                            |
-| -------- | ------------------------- | --------- | ------------------------------------------------- |
-| `create` | `--label <text>`          | —         | A name for display, at most 100 characters        |
-| `create` | `--wait <duration>`       | no wait   | Waits for the session to run or end               |
-| `wait`   | `--timeout <duration>`    | no limit  | Stops waiting after this time                     |
-| `list`   | `--all`                   | off       | Includes the sessions of other members            |
-| `list`   | `--include-ended`         | off       | Includes sessions that have ended                 |
-| `sync`   | `--force`                 | off       | Removes the lock of a `sync` that stopped         |
-| `exec`   | `--cwd <directory>`       | workspace | The directory of the command                      |
-| `exec`   | `--env KEY=VALUE`         | —         | An environment variable. You can repeat the flag. |
-| `exec`   | `--timeout <duration>`    | no limit  | Stops the command after this time                 |
-| `attach` | `--stdout-offset <bytes>` | `0`       | The first byte of standard output to show         |
-| `attach` | `--stderr-offset <bytes>` | `0`       | The first byte of standard error to show          |
+| Command  | Flag                         | Default   | Effect                                               |
+| -------- | ---------------------------- | --------- | ---------------------------------------------------- |
+| `create` | `--label <text>`             | —         | A name for display, at most 100 characters           |
+| `create` | `--client-request-id <uuid>` | —         | A UUID v7 that makes a retry return the same session |
+| `create` | `--wait <duration>`          | no wait   | Waits for the session to run or end                  |
+| `wait`   | `--timeout <duration>`       | no limit  | Stops waiting after this time                        |
+| `list`   | `--all`                      | off       | Includes the sessions of other members               |
+| `list`   | `--include-ended`            | off       | Includes sessions that have ended                    |
+| `sync`   | `--force`                    | off       | Removes the lock of a `sync` that stopped            |
+| `exec`   | `--cwd <directory>`          | workspace | The directory of the command                         |
+| `exec`   | `--env KEY=VALUE`            | —         | An environment variable. You can repeat the flag.    |
+| `exec`   | `--timeout <duration>`       | no limit  | Stops the command after this time                    |
+| `attach` | `--stdout-offset <bytes>`    | `0`       | The first byte of standard output to show            |
+| `attach` | `--stderr-offset <bytes>`    | `0`       | The first byte of standard error to show             |
 
 A duration is a number with a unit, such as `30s`, `10m`, `2h` or `1h30m`. For days, use a whole number, such as `2d`.
 

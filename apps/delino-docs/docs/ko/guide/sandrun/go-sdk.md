@@ -145,6 +145,7 @@ import를 추가한 후 `go mod tidy`를 실행하세요.
 - 연결이 끊어지면 `Exec`가 다시 연결하고 올바른 위치부터 출력을 이어서 읽습니다. 이어서 읽을 수 없으면 `AttachExec`에 쓸 `ExecID`와 위치가 담긴 `*sandrun.ExecStreamError`를 반환합니다. 세션에서는 명령이 여전히 실행 중일 수 있습니다.
 - 서버가 보내는 오류에는 코드가 있습니다. `connect.CodeOf(err)`로 코드를 확인하세요. 예를 들어 실행 중이 아닌 세션의 오류 코드는 `connect.CodeFailedPrecondition`입니다.
 - `sandrun.ErrSyncLocked`와 `sandrun.ErrNotGitWorkTree`로 `Sync`에서 자주 발생하는 오류를 식별할 수 있습니다. `*sandrun.LimitError`에는 너무 큰 파일의 목록이 있습니다.
+- 결과가 불확실한 `CreateDevSession`을 다시 시도하려면 첫 호출부터 `ClientRequestId`에 UUID v7을 설정하고, 같은 프로필, 레이블과 함께 다시 사용하세요. 재시도는 세션을 새로 만들지 않고 처음 만든 세션을 반환합니다.
 
 컨텍스트가 끝나면 `Exec`는 읽기를 멈추지만 세션에서는 명령이 계속 실행됩니다. 명령을 중지하려면 `Timeout`을 설정하거나 세션을 삭제하세요.
 

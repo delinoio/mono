@@ -90,19 +90,20 @@ Sie können globale Optionen vor oder nach dem Befehl angeben. Geben Sie sie bei
 | `delino sandrun session resume <session-id>`                                | Stellt eine pausierte Sitzung in die Warteschlange, um sie fortzusetzen.                        |
 | `delino sandrun session delete <session-id>`                                | Löscht eine Sitzung oder bricht sie ab, solange sie noch wartet.                                |
 
-| Befehl   | Option                    | Standardwert   | Wirkung                                                         |
-| -------- | ------------------------- | -------------- | --------------------------------------------------------------- |
-| `create` | `--label <text>`          | —              | Ein Anzeigename mit höchstens 100 Zeichen                       |
-| `create` | `--wait <duration>`       | kein Warten    | Wartet, bis die Sitzung läuft oder endet                        |
-| `wait`   | `--timeout <duration>`    | unbegrenzt     | Beendet das Warten nach dieser Zeit                             |
-| `list`   | `--all`                   | aus            | Schließt die Sitzungen anderer Mitglieder ein                   |
-| `list`   | `--include-ended`         | aus            | Schließt beendete Sitzungen ein                                 |
-| `sync`   | `--force`                 | aus            | Entfernt die Sperre eines abgebrochenen `sync`-Vorgangs         |
-| `exec`   | `--cwd <directory>`       | Arbeitsbereich | Das Arbeitsverzeichnis des Befehls                              |
-| `exec`   | `--env KEY=VALUE`         | —              | Eine Umgebungsvariable. Sie können die Option mehrfach angeben. |
-| `exec`   | `--timeout <duration>`    | unbegrenzt     | Beendet den Befehl nach dieser Zeit                             |
-| `attach` | `--stdout-offset <bytes>` | `0`            | Das erste anzuzeigende Byte der Standardausgabe                 |
-| `attach` | `--stderr-offset <bytes>` | `0`            | Das erste anzuzeigende Byte der Standardfehlerausgabe           |
+| Befehl   | Option                       | Standardwert   | Wirkung                                                              |
+| -------- | ---------------------------- | -------------- | -------------------------------------------------------------------- |
+| `create` | `--label <text>`             | —              | Ein Anzeigename mit höchstens 100 Zeichen                            |
+| `create` | `--client-request-id <uuid>` | —              | Eine UUID v7, damit ein erneuter Versuch dieselbe Sitzung zurückgibt |
+| `create` | `--wait <duration>`          | kein Warten    | Wartet, bis die Sitzung läuft oder endet                             |
+| `wait`   | `--timeout <duration>`       | unbegrenzt     | Beendet das Warten nach dieser Zeit                                  |
+| `list`   | `--all`                      | aus            | Schließt die Sitzungen anderer Mitglieder ein                        |
+| `list`   | `--include-ended`            | aus            | Schließt beendete Sitzungen ein                                      |
+| `sync`   | `--force`                    | aus            | Entfernt die Sperre eines abgebrochenen `sync`-Vorgangs              |
+| `exec`   | `--cwd <directory>`          | Arbeitsbereich | Das Arbeitsverzeichnis des Befehls                                   |
+| `exec`   | `--env KEY=VALUE`            | —              | Eine Umgebungsvariable. Sie können die Option mehrfach angeben.      |
+| `exec`   | `--timeout <duration>`       | unbegrenzt     | Beendet den Befehl nach dieser Zeit                                  |
+| `attach` | `--stdout-offset <bytes>`    | `0`            | Das erste anzuzeigende Byte der Standardausgabe                      |
+| `attach` | `--stderr-offset <bytes>`    | `0`            | Das erste anzuzeigende Byte der Standardfehlerausgabe                |
 
 Eine Zeitdauer ist eine Zahl mit einer Einheit, zum Beispiel `30s`, `10m`, `2h` oder `1h30m`. Verwenden Sie für Tage eine ganze Zahl, zum Beispiel `2d`.
 

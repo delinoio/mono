@@ -92,7 +92,7 @@ All tools use the organization of the server. A call waits at most 50 seconds. I
 | Tool              | Arguments                                                                                             | Result                                                                                  |
 | ----------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | `list_profiles`   | —                                                                                                     | The dev session profiles: name, guest system, resources, workspace path and time limits |
-| `create_session`  | `profile`, `label` (optional)                                                                         | The session ID and the state. It does not wait.                                         |
+| `create_session`  | `profile`, `label`, `client_request_id` (the last two are optional)                                   | The session ID and the state. It does not wait.                                         |
 | `wait_session`    | `session_id`, `wait_seconds` (optional)                                                               | The state when the session runs or ends, or after the wait                              |
 | `list_sessions`   | `include_ended` (optional)                                                                            | Your own sessions                                                                       |
 | `get_session`     | `session_id`                                                                                          | One session                                                                             |
@@ -105,6 +105,7 @@ All tools use the organization of the server. A call waits at most 50 seconds. I
 
 - `wait_seconds` is a whole number from 0 to 50. The default is 50.
 - `command` is a list with the program and its arguments, for example `["npm", "test"]`. For pipes or variables, the agent starts a shell: `["sh", "-c", "npm test | tail"]`.
+- `client_request_id` is a UUID v7. When the agent repeats `create_session` with the same ID, profile and label, it gets the first session instead of a second one.
 - `timeout_seconds` stops the command after this time. The default is no limit.
 - `local_path` is relative to the directory in which the server runs, which is usually the root of the project. `sync` uses this directory if you omit the argument.
 - `exec` returns the first 8 KiB and the last 24 KiB of new output. The `omitted` field gives the positions of the rest, which `exec_output` can read.

@@ -90,19 +90,20 @@ Você pode especificar as opções globais antes ou depois do comando. Em comand
 | `delino sandrun session resume <session-id>`                                | Coloca uma sessão em pausa na fila para continuá-la.                                         |
 | `delino sandrun session delete <session-id>`                                | Exclui uma sessão ou a cancela enquanto ela está em espera.                                  |
 
-| Comando  | Opção                     | Padrão             | Efeito                                                |
-| -------- | ------------------------- | ------------------ | ----------------------------------------------------- |
-| `create` | `--label <text>`          | —                  | Um nome de exibição de até 100 caracteres             |
-| `create` | `--wait <duration>`       | sem espera         | Aguarda até que a sessão entre em execução ou termine |
-| `wait`   | `--timeout <duration>`    | sem limite         | Para de aguardar após esse período                    |
-| `list`   | `--all`                   | desativada         | Inclui as sessões de outros membros                   |
-| `list`   | `--include-ended`         | desativada         | Inclui as sessões encerradas                          |
-| `sync`   | `--force`                 | desativada         | Remove o bloqueio de um `sync` interrompido           |
-| `exec`   | `--cwd <directory>`       | espaço de trabalho | O diretório de execução do comando                    |
-| `exec`   | `--env KEY=VALUE`         | —                  | Uma variável de ambiente. Você pode repetir a opção.  |
-| `exec`   | `--timeout <duration>`    | sem limite         | Interrompe o comando após esse período                |
-| `attach` | `--stdout-offset <bytes>` | `0`                | O primeiro byte da saída padrão a ser exibido         |
-| `attach` | `--stderr-offset <bytes>` | `0`                | O primeiro byte da saída de erro padrão a ser exibido |
+| Comando  | Opção                        | Padrão             | Efeito                                                        |
+| -------- | ---------------------------- | ------------------ | ------------------------------------------------------------- |
+| `create` | `--label <text>`             | —                  | Um nome de exibição de até 100 caracteres                     |
+| `create` | `--client-request-id <uuid>` | —                  | Um UUID v7 para que uma nova tentativa retorne a mesma sessão |
+| `create` | `--wait <duration>`          | sem espera         | Aguarda até que a sessão entre em execução ou termine         |
+| `wait`   | `--timeout <duration>`       | sem limite         | Para de aguardar após esse período                            |
+| `list`   | `--all`                      | desativada         | Inclui as sessões de outros membros                           |
+| `list`   | `--include-ended`            | desativada         | Inclui as sessões encerradas                                  |
+| `sync`   | `--force`                    | desativada         | Remove o bloqueio de um `sync` interrompido                   |
+| `exec`   | `--cwd <directory>`          | espaço de trabalho | O diretório de execução do comando                            |
+| `exec`   | `--env KEY=VALUE`            | —                  | Uma variável de ambiente. Você pode repetir a opção.          |
+| `exec`   | `--timeout <duration>`       | sem limite         | Interrompe o comando após esse período                        |
+| `attach` | `--stdout-offset <bytes>`    | `0`                | O primeiro byte da saída padrão a ser exibido                 |
+| `attach` | `--stderr-offset <bytes>`    | `0`                | O primeiro byte da saída de erro padrão a ser exibido         |
 
 Uma duração é um número com uma unidade, como `30s`, `10m`, `2h` ou `1h30m`. Para dias, use um número inteiro, como `2d`.
 
