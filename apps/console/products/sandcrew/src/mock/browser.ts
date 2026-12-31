@@ -54,6 +54,8 @@ export function browserTransport() {
     failAgentOptions: () =>
       mockSetting("sandcrew.mock-agent-options-fail") === "true",
     removedAgentMode: () => mockSetting("sandcrew.mock-removed-agent-mode"),
+    agentModelOptionName: () =>
+      mockSetting("sandcrew.mock-agent-model-option-name"),
     longModeIdentifier: () => mockSetting("sandcrew.mock-long-mode-id"),
     longModeName: () => mockSetting("sandcrew.mock-long-mode-name"),
     longPermissionOption: () =>
