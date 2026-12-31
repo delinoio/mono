@@ -944,6 +944,76 @@ describe("follow-up acknowledgement", () => {
     },
   );
 
+  test.each([
+    { control: "an option change", stopReason: StopReason.END_TURN },
+    { control: "Stop", stopReason: StopReason.CANCELLED },
+  ])(
+    "dismisses a legacy receipt across restart when $control precedes the queued start",
+    async ({ control, stopReason }) => {
+      const { transport, publish, inputIds } = scriptedChat(
+        AgentActivity.WORKING,
+      );
+      const activity = (state: AgentActivity) =>
+        publish({ case: "sessionState", value: { state } });
+      publish({
+        case: "hello",
+        value: { protocolVersion: { major: 1, minor: 3 } },
+      });
+      activity(AgentActivity.WORKING);
+      const field = await renderChat(transport);
+      if (control === "Stop") {
+        await click(screen.getByRole("button", { name: "Stop" }));
+      }
+      await act(async () => {
+        publish({
+          case: "inputAccepted",
+          value: { inputId: "synthetic-control" },
+        });
+        if (control === "an option change") {
+          publish({ case: "configOptions", value: {} });
+        }
+      });
+
+      await submit(field, followUp);
+      await screen.findByText("Message accepted");
+      await act(async () => {
+        publish({
+          case: "inputAccepted",
+          value: { inputId: inputIds.get(followUp)! },
+        });
+        publish({ case: "turnEnded", value: { stopReason } });
+        publish(userMessage(followUp));
+        activity(AgentActivity.WAITING_FOR_PERMISSION);
+      });
+      const later = "Synthetic follow-up admitted during the permission wait";
+      await submit(field, later);
+      await waitFor(() => expect(field.value).toBe(""));
+      await act(async () => {
+        publish({
+          case: "inputAccepted",
+          value: { inputId: inputIds.get(later)! },
+        });
+        publish({
+          case: "hello",
+          value: { protocolVersion: { major: 1, minor: 4 } },
+        });
+        activity(AgentActivity.IDLE);
+        publish(userMessage(followUp, "synthetic-other-tab"));
+        activity(AgentActivity.WORKING);
+        publish({
+          case: "turnEnded",
+          value: { stopReason: StopReason.END_TURN },
+        });
+        activity(AgentActivity.IDLE);
+        publish(userMessage("Synthetic replay caught up"));
+      });
+      await screen.findByText("Synthetic replay caught up", { exact: false });
+      expect(screen.getByText("Message accepted")).toBeTruthy();
+      await act(async () => publish(userMessage(later, inputIds.get(later)!)));
+      expect(screen.queryByText("Message accepted")).toBeNull();
+    },
+  );
+
   test("restores a receipt when the new bridge reports requeuing a possible old start", async () => {
     const { transport, publish, inputIds } = scriptedChat(AgentActivity.IDLE);
     const field = await renderChat(transport);
@@ -979,6 +1049,60 @@ describe("follow-up acknowledgement", () => {
       }),
     );
     expect(screen.queryByText("Message accepted")).toBeNull();
+  });
+
+  test("bounds uncertain legacy receipts by observed admissions without settling them", () => {
+    const events: TranscriptEvent[] = [];
+    const publish = (
+      event: NonNullable<
+        MessageInitShape<typeof TranscriptEventSchema>["event"]
+      >,
+    ) =>
+      events.push(
+        create(TranscriptEventSchema, {
+          sequence: BigInt(events.length + 1),
+          event,
+        }),
+      );
+    const accept = (inputId: string) =>
+      publish({ case: "inputAccepted", value: { inputId } });
+    const queue = (inputId: string) =>
+      publish({ case: "promptQueued", value: { inputId } });
+    publish({ case: "hello", value: {} });
+    publish({ case: "turnEnded", value: { stopReason: StopReason.END_TURN } });
+    accept("synthetic-control-from-another-tab");
+    accept("possible-start");
+    accept("still-queued");
+    publish(userMessage("Synthetic start with no inbox ID"));
+    accept("admitted-after-start");
+    publish({
+      case: "sessionState",
+      value: { state: AgentActivity.WAITING_FOR_PERMISSION },
+    });
+    expect(buildTranscript(events).uncertainReceiptInputIds.size).toBe(0);
+
+    publish({ case: "hello", value: {} });
+    publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+    let transcript = buildTranscript(events);
+    expect(transcript.uncertainReceiptInputIds.has("possible-start")).toBe(
+      true,
+    );
+    expect(transcript.uncertainReceiptInputIds.has("still-queued")).toBe(true);
+    expect(
+      transcript.uncertainReceiptInputIds.has("admitted-after-start"),
+    ).toBe(false);
+    expect(transcript.settledInputIds.size).toBe(0);
+
+    queue("still-queued");
+    publish({ case: "hello", value: {} });
+    publish(userMessage("Synthetic startup replay"));
+    publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+    transcript = buildTranscript(events);
+    expect(transcript.uncertainReceiptInputIds.has("still-queued")).toBe(false);
+    expect(
+      transcript.uncertainReceiptInputIds.has("admitted-after-start"),
+    ).toBe(false);
+    expect(transcript.settledInputIds.size).toBe(0);
   });
 
   test("briefly confirms a send when an older API supplies no inbox ID", async () => {
