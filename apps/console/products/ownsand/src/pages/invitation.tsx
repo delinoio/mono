@@ -13,13 +13,12 @@ import {
   SignInFailureNotice,
   SignInStorageNotice,
 } from "../components/ui.tsx";
-import { useI18n } from "../i18n.ts";
 import {
-  openInvitationFromAddress,
-  pendingInvitation,
   secretFromFragment,
   takeSecretFromAddress,
-} from "../invitation.ts";
+} from "../../../../src/shared/invitation-secret.ts";
+import { useI18n } from "../i18n.ts";
+import { openInvitationFromAddress, pendingInvitation } from "../invitation.ts";
 import { refreshOrganizations } from "../organizations.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 

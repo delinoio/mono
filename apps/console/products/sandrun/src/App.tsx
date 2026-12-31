@@ -30,7 +30,10 @@ import {
   takeEntryInputFromAddress,
 } from "./entry.ts";
 import { type MessageKey, useI18n } from "./i18n.ts";
-import { secretFromFragment, takeSecretFromAddress } from "./invitation.ts";
+import {
+  secretFromFragment,
+  takeSecretFromAddress,
+} from "../../../src/shared/invitation-secret.ts";
 import { ApiKeysPage } from "./pages/api-keys.tsx";
 import { AuditPage } from "./pages/audit.tsx";
 import { LogtoCallbackPage, MockCallbackPage } from "./pages/callback.tsx";
