@@ -23,7 +23,7 @@ printf '%s\n' '{
 
 ### グループ化と絞り込み {#group}
 
-`GroupBy` には、`workspace`、`user`、`team`、`customer`、`key`、`providerkey`、`model`、`alias`、`provider`、`account`、`run`、`tag:<name>` を指定できます。たとえば、`tag:project` を指定すると、[`X-Delino-Gateway-Tags` ヘッダー](/ja/guide/gateway/applications#labels)の `project` ラベルでグループ化されます。値がないレコードは、名前が空のグループにまとめられます。コンソールでは `unknown` と表示されます。
+`GroupBy` には、`workspace`、`user`、`team`、`customer`、`key`、`providerkey`、`model`、`alias`、`provider`、`account`、`run`、`tag:<name>` を指定できます。たとえば、`tag:project` を指定すると、[`X-Delino-Gateway-Tags` ヘッダー](/ja/guide/gateway/applications#labels)の `project` ラベルでグループ化されます。値がないレコードは、名前が空のグループにまとめられます。コンソールでは **記録なし** と表示されます。
 
 どちらのアクションでも、次のフィルターを使用できます。`Provider`、`Account`、`ProviderKey`、`Key`、`Customer`、`Model`、`Alias`、`Run`、`Team`、`User`、`Tags`。`Tags` はオブジェクトで、指定したすべての値を持つレコードだけが対象になります。
 

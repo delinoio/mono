@@ -109,6 +109,8 @@ A pessoa já deve ter uma conta na nova instalação e não pode ter acesso à n
 
 Não há garantia de compatibilidade entre versões preliminares. Primeiro, leia as notas da [versão](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true).
 
+A versão 0.9.0 e as posteriores verificam, na inicialização, os registros armazenados de roteamento, contas e monitoramento, e não iniciam se algum registro estiver incompleto ou for inválido. Antes de atualizar de uma versão anterior, [liquide todas as solicitações de resultado incerto](/pt-BR/guide/gateway/usage#settle).
+
 1. Anote a versão atual usando `delino-gateway version` e guarde o executável ou a imagem da versão antiga.
 2. Faça um backup do banco de dados.
 3. Teste a nova versão com uma cópia do banco de dados em um host separado.

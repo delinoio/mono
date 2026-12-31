@@ -109,6 +109,8 @@ Die Person muss bereits ein Konto in der neuen Installation haben und darf noch 
 
 Die Kompatibilität zwischen Vorschauversionen ist nicht garantiert. Lesen Sie zuerst die [Release-Hinweise](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true).
 
+Ab Version 0.9.0 prüft das Gateway beim Start die gespeicherten Datensätze zu Routing, Konten und Überwachung und startet nicht, wenn ein Datensatz unvollständig oder ungültig ist. Bevor Sie von einer älteren Version aktualisieren, [rechnen Sie alle Anfragen mit ungewissen Kosten ab](/de/guide/gateway/usage#settle).
+
 1. Ermitteln Sie die aktuelle Version mit `delino-gateway version` und notieren Sie sie. Bewahren Sie die alte ausführbare Datei oder das alte Image auf.
 2. Erstellen Sie eine Datenbanksicherung.
 3. Testen Sie die neue Version mit einer Kopie der Datenbank auf einem separaten Host.

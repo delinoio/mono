@@ -109,6 +109,8 @@ unset backup_password
 
 프리뷰 버전 간의 호환성은 보장되지 않습니다. 먼저 [릴리스](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) 노트를 읽으세요.
 
+0.9.0 이상의 버전은 시작할 때 저장된 라우팅, 계정, 모니터링 기록을 확인하며, 불완전하거나 유효하지 않은 기록이 있으면 시작하지 않습니다. 이전 버전에서 업그레이드하기 전에 [결과가 불확실한 요청을 모두 정산](/ko/guide/gateway/usage#settle)하세요.
+
 1. `delino-gateway version`으로 현재 버전을 확인해 적어 두고 기존 실행 파일이나 이미지를 보관합니다.
 2. 데이터베이스를 백업합니다.
 3. 별도의 호스트에서 데이터베이스 복사본으로 새 버전을 테스트합니다.

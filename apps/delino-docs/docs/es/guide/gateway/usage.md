@@ -23,7 +23,7 @@ El periodo incluye `From` y excluye `To`. Necesita el permiso `view`.
 
 ### Agrupar y filtrar {#group}
 
-`GroupBy` acepta `workspace`, `user`, `team`, `customer`, `key`, `providerkey`, `model`, `alias`, `provider`, `account`, `run` y `tag:<name>`. Por ejemplo, `tag:project` agrupa por la etiqueta `project` del [encabezado `X-Delino-Gateway-Tags`](/es/guide/gateway/applications#labels). Los registros sin valor se incluyen en el grupo con el nombre vacío. La consola los muestra como `unknown`.
+`GroupBy` acepta `workspace`, `user`, `team`, `customer`, `key`, `providerkey`, `model`, `alias`, `provider`, `account`, `run` y `tag:<name>`. Por ejemplo, `tag:project` agrupa por la etiqueta `project` del [encabezado `X-Delino-Gateway-Tags`](/es/guide/gateway/applications#labels). Los registros sin valor se incluyen en el grupo con el nombre vacío. La consola los muestra como **Sin registrar**.
 
 Estos filtros funcionan con ambas acciones: `Provider`, `Account`, `ProviderKey`, `Key`, `Customer`, `Model`, `Alias`, `Run`, `Team`, `User` y `Tags`. `Tags` es un objeto y cada registro debe contener todos sus valores.
 

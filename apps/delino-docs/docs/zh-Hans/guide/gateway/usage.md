@@ -23,7 +23,7 @@ printf '%s\n' '{
 
 ### 分组和筛选 {#group}
 
-`GroupBy` 支持 `workspace`、`user`、`team`、`customer`、`key`、`providerkey`、`model`、`alias`、`provider`、`account`、`run` 和 `tag:<name>`。例如，`tag:project` 按 [`X-Delino-Gateway-Tags` 请求头](/zh-Hans/guide/gateway/applications#labels)中的 `project` 标签分组。缺少对应值的记录会归入名称为空的组。控制台将该组显示为 `unknown`。
+`GroupBy` 支持 `workspace`、`user`、`team`、`customer`、`key`、`providerkey`、`model`、`alias`、`provider`、`account`、`run` 和 `tag:<name>`。例如，`tag:project` 按 [`X-Delino-Gateway-Tags` 请求头](/zh-Hans/guide/gateway/applications#labels)中的 `project` 标签分组。缺少对应值的记录会归入名称为空的组。控制台将该组显示为 **未记录**。
 
 这两个操作都支持以下筛选条件：`Provider`、`Account`、`ProviderKey`、`Key`、`Customer`、`Model`、`Alias`、`Run`、`Team`、`User` 和 `Tags`。`Tags` 是一个对象，记录必须匹配其中的所有值。
 

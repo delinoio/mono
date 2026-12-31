@@ -23,7 +23,7 @@ printf '%s\n' '{
 
 ### Group and filter {#group}
 
-`GroupBy` accepts `workspace`, `user`, `team`, `customer`, `key`, `providerkey`, `model`, `alias`, `provider`, `account`, `run` and `tag:<name>`. For example, `tag:project` groups by the `project` label of the [`X-Delino-Gateway-Tags` header](/guide/gateway/applications#labels). Records without a value are in the group with the empty name. The console shows them as `unknown`.
+`GroupBy` accepts `workspace`, `user`, `team`, `customer`, `key`, `providerkey`, `model`, `alias`, `provider`, `account`, `run` and `tag:<name>`. For example, `tag:project` groups by the `project` label of the [`X-Delino-Gateway-Tags` header](/guide/gateway/applications#labels). Records without a value are in the group with the empty name. The console shows them as **Not recorded**.
 
 These filters work with both actions: `Provider`, `Account`, `ProviderKey`, `Key`, `Customer`, `Model`, `Alias`, `Run`, `Team`, `User` and `Tags`. `Tags` is an object, and a record must match all of its values.
 
