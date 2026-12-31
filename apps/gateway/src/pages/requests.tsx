@@ -191,6 +191,8 @@ export function RequestsPage({
     }
     setPgBusy(true);
     setPgError("");
+    // A comparison of the earlier aliases must not stay under a new one.
+    setPgResult(null);
     try {
       const res = await execute(session, "playground", {
         Token: pgToken,

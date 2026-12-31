@@ -18,11 +18,12 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
-// Signs in on a Requests view. Each queued shadow comparison reply is used once.
+// Signs in on a Requests view. Each queued shadow or Playground reply is used once.
 function openRequests(
   route: string,
   shadowReplies: (Response | Promise<Response>)[] = [],
   submittedInputs?: { action: string; input: Values }[],
+  playgroundReplies: (Response | Promise<Response>)[] = [],
 ) {
   const shadowInputs: Values[] = [];
   const results: Values = {
@@ -37,11 +38,15 @@ function openRequests(
       Bindings: [],
       Permissions: { w: ["manage", "view", "use"] },
     },
+    "request.list": [],
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action, inputJson } = JSON.parse(String(options?.body));
     if (action === "playground" || action === "estimate")
       submittedInputs?.push({ action, input: JSON.parse(inputJson) });
+    if (action === "playground" && playgroundReplies.length > 0) {
+      return playgroundReplies.shift()!;
+    }
     if (action === "shadow.compare") {
       shadowInputs.push(JSON.parse(inputJson));
       return shadowReplies.shift()!;
@@ -61,6 +66,16 @@ function shadowReport(requests: number) {
   return Response.json({
     requestId: "request-2",
     resultJson: JSON.stringify({ Primary: { Requests: requests } }),
+  });
+}
+
+function playgroundReport() {
+  return Response.json({
+    requestId: "request-playground",
+    resultJson: JSON.stringify([
+      { Model: "First", Output: "Synthetic First", Status: 200 },
+      { Model: "Second", Output: "Synthetic Second", Status: 200 },
+    ]),
   });
 }
 
@@ -138,6 +153,80 @@ test("a failed shadow comparison removes the earlier report", async () => {
   submitShadowComparison();
   await screen.findByRole("alert");
   expect(screen.queryByText(/"Requests": 41/)).toBeNull();
+});
+
+test("a new Playground comparison clears the earlier comparison while pending and after it fails", async () => {
+  let resolveFailure!: (response: Response) => void;
+  const pendingFailure = new Promise<Response>((resolve) => {
+    resolveFailure = resolve;
+  });
+  const submitted: { action: string; input: Values }[] = [];
+  openRequests("#!/requests/playground", [], submitted, [
+    playgroundReport(),
+    pendingFailure,
+  ]);
+  await screen.findByRole("tab", { name: "Playground", selected: true });
+  const aliases = screen.getByLabelText("Model aliases, comma-separated");
+  fireEvent.change(screen.getByLabelText("Virtual API key"), {
+    target: { value: "secret-token" },
+  });
+  fireEvent.change(aliases, { target: { value: "First, Second" } });
+  fireEvent.change(screen.getByLabelText("Input"), {
+    target: { value: "dummy-input-marker" },
+  });
+  fireEvent.click(screen.getByLabelText("I authorize these calls and charges"));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Compare models" }));
+  });
+  await screen.findByText("Synthetic First");
+  expect(screen.getByText("Synthetic Second")).toBeTruthy();
+
+  fireEvent.change(aliases, { target: { value: "Third" } });
+  fireEvent.click(screen.getByLabelText("I authorize these calls and charges"));
+  fireEvent.click(screen.getByRole("button", { name: "Compare models" }));
+
+  expect(
+    (
+      screen.getByRole("button", {
+        name: "Running models…",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  expect(
+    screen.queryByRole("heading", { name: "Comparison results" }),
+  ).toBeNull();
+  expect(screen.queryByText("Synthetic First")).toBeNull();
+  expect(screen.queryByText("Synthetic Second")).toBeNull();
+
+  await act(async () => {
+    resolveFailure(Response.json({ code: "unavailable" }, { status: 500 }));
+  });
+  await screen.findByRole("alert");
+  expect(
+    screen.queryByRole("heading", { name: "Comparison results" }),
+  ).toBeNull();
+  expect(screen.queryByText("Synthetic First")).toBeNull();
+  expect(screen.queryByText("Synthetic Second")).toBeNull();
+  expect(submitted).toEqual([
+    {
+      action: "playground",
+      input: {
+        Token: "secret-token",
+        Models: ["First", "Second"],
+        Text: "dummy-input-marker",
+        Confirm: true,
+      },
+    },
+    {
+      action: "playground",
+      input: {
+        Token: "secret-token",
+        Models: ["Third"],
+        Text: "dummy-input-marker",
+        Confirm: true,
+      },
+    },
+  ]);
 });
 
 function tab(name: string) {
