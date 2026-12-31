@@ -75,7 +75,7 @@ You cannot restore a revoked key.
 
 Under **Settings** → **Members**, the owner can transfer the team to another member. The former owner becomes an organization admin and loses product access until the new owner grants it again under **Settings** → **Permissions**.
 
-**Warning:** Before you transfer or delete a team, unlink its billing account in Delino Accounts: open **Organizations** in the billing account, enter the organization slug and select **Unlink services**. The organization is blocked until the new owner links a billing account. Removing another billing link less than 30 days after the last removal suspends the organization immediately. Otherwise, an organization in good standing has 72 hours before suspension. When OwnSand suspends the organization, it pauses running sandboxes and rejects commands and file transfers.
+**Warning:** Before you transfer or delete a team, unlink its billing account in Delino Accounts: open **Organizations** in the billing account, enter the organization slug and select **Unlink services**. The organization is blocked until the new owner links a billing account. Removing a billing link again less than 30 days after the last removal suspends the organization immediately. Otherwise, an organization in good standing has 72 hours before suspension. When OwnSand suspends the organization, it pauses running sandboxes and rejects commands and file transfers.
 
 ### Delete the organization
 

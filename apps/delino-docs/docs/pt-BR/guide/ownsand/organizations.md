@@ -75,7 +75,7 @@ Não é possível restaurar uma chave revogada.
 
 Em **Configurações** → **Membros**, o proprietário pode transferir a equipe para outro membro. O antigo proprietário passa a ser administrador da organização e perde o acesso aos produtos até que o novo proprietário o conceda novamente em **Configurações** → **Permissões**.
 
-**Aviso:** Antes de transferir ou excluir uma equipe, desvincule a conta de faturamento no Delino Accounts: abra **Organizações** na conta de faturamento, digite o slug da organização e selecione **Desvincular serviços**. A organização fica bloqueada até que o novo proprietário vincule uma conta de faturamento. Se uma conta de faturamento for desvinculada antes de se completarem 30 dias desde a última desvinculação, a organização será suspensa imediatamente. Nos demais casos, uma organização com o faturamento em dia tem 72 horas antes da suspensão. Quando o OwnSand suspende a organização, ele pausa os sandboxes em execução e rejeita comandos e transferências de arquivos.
+**Aviso:** Antes de transferir ou excluir uma equipe, desvincule a conta de faturamento no Delino Accounts: abra **Organizações** na conta de faturamento, digite o slug da organização e selecione **Desvincular serviços**. A organização fica bloqueada até que o novo proprietário vincule uma conta de faturamento. Se uma conta de faturamento for desvinculada novamente antes de se completarem 30 dias desde a última desvinculação, a organização será suspensa imediatamente. Nos demais casos, uma organização com o faturamento em dia tem 72 horas antes da suspensão. Quando o OwnSand suspende a organização, ele pausa os sandboxes em execução e rejeita comandos e transferências de arquivos.
 
 ### Excluir a organização
 
