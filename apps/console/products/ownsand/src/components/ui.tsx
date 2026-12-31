@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonVariant } from "delino-ui/button";
+import { DataTableRegion } from "delino-ui/data-table";
+import { DetailItem } from "delino-ui/detail-list";
+import { EmptyState } from "delino-ui/empty-state";
 import { PageHeader as DelinoPageHeader } from "delino-ui/page-header";
 import {
   AlertDialog,
@@ -16,9 +19,13 @@ import {
   DialogClose,
   DialogContent,
   DialogDescription,
+  type DialogOpening,
   DialogTitle,
+  useDialogOpening,
 } from "delino-ui/dialog";
-import { Skeleton } from "delino-ui/skeleton";
+import { SecretDialog as DelinoSecretDialog } from "delino-ui/secret-dialog";
+import { ShortId as DelinoShortId, shortIdText } from "delino-ui/short-id";
+import { ListSkeleton } from "delino-ui/skeleton";
 import { toast } from "delino-ui/toast";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { DeviceState, SandboxState } from "@delino/ownsand-protos/v1/common_pb";
@@ -26,7 +33,6 @@ import {
   type FormEvent,
   type ReactNode,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -44,7 +50,7 @@ import type { FollowedPages } from "../pagination.ts";
 import { useRouter } from "../router.tsx";
 import { enumText, type MessageKey } from "../text.ts";
 
-export { isTerminalError };
+export { type DialogOpening, isTerminalError, shortIdText };
 
 export function PageHeader({
   title,
@@ -167,13 +173,8 @@ export function useActionSignInNotice() {
 /** A loading placeholder for a list. */
 export function Loading({ label }: { label?: string }) {
   const { t } = useI18n();
-  label ??= t("common.loading");
   return (
-    <div className="loading" role="status" aria-label={label}>
-      <Skeleton height="56px" />
-      <Skeleton height="56px" />
-      <Skeleton height="56px" />
-    </div>
+    <ListSkeleton className="loading" label={label ?? t("common.loading")} />
   );
 }
 
@@ -495,12 +496,7 @@ export function Empty({
   title: string;
   children?: ReactNode;
 }) {
-  return (
-    <div className="empty">
-      <p className="empty-title">{title}</p>
-      {children ? <p className="muted">{children}</p> : null}
-    </div>
-  );
+  return <EmptyState className="empty" title={title} description={children} />;
 }
 
 /**
@@ -516,9 +512,9 @@ export function TableRegion({
   children: ReactNode;
 }) {
   return (
-    <div className="table-wrap" role="region" aria-label={label} tabIndex={0}>
+    <DataTableRegion className="table-wrap" aria-label={label}>
       {children}
-    </div>
+    </DataTableRegion>
   );
 }
 
@@ -583,91 +579,23 @@ export function SecretDialog({
   onClose: () => void;
 }) {
   const { t } = useI18n();
-  const copy = async () => {
-    if (secret === undefined) return;
-    try {
-      await navigator.clipboard.writeText(secret);
-      toast.success(t("secret.copied"));
-    } catch {
-      toast.error(t("secret.copyFailed"));
-    }
-  };
   return (
-    <Dialog
-      open={secret !== undefined}
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
+    <DelinoSecretDialog
+      title={title}
+      description={t("secret.description")}
+      label={label}
+      secret={secret}
+      hint={hint}
+      doneLabel={t("common.done")}
+      copyLabel={t("secret.copy")}
+      copiedMessage={t("secret.copied")}
+      copyFailedMessage={t("secret.copyFailed")}
+      pendingAnnouncement={t("common.loading")}
+      onClose={onClose}
       onOpenChangeComplete={focusPageHeadingAfterClose}
-    >
-      <DialogContent>
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{t("secret.description")}</DialogDescription>
-        <div className="secret">
-          <span className="secret-label">{label}</span>
-          <code className="secret-value" aria-label={label}>
-            {secret}
-          </code>
-        </div>
-        {hint ? <p className="muted">{hint}</p> : null}
-        <DialogActions>
-          <DialogClose>{t("common.done")}</DialogClose>
-          {/* `data-autofocus` makes the SDK focus Copy on open; Done stays
-              first in the DOM and visual order. */}
-          <Button
-            pendingAnnouncement={t("common.loading")}
-            onClick={copy}
-            data-autofocus=""
-          >
-            {t("secret.copy")}
-          </Button>
-        </DialogActions>
-      </DialogContent>
-    </Dialog>
+      valueClassName="secret-value"
+    />
   );
-}
-
-/**
- * One opening of a dialog, as its request callback sees it. A dialog opening
- * ends on dismissal, a controlled close and unmount, and a request that
- * settles later can ask whether its opening is still the current one before
- * it changes anything that belongs to the opening: the route, the close of
- * the dialog, a secret display. Work that belongs to the data and not to the
- * opening, such as cache invalidation, runs whatever the answer is.
- */
-export interface DialogOpening {
-  /** Whether the opening that started the request is still the current one. */
-  isCurrent(): boolean;
-}
-
-/**
- * The identity of the current opening of a dialog. Every open, dismissal,
- * controlled close and unmount ends the opening and starts a new one, so a
- * request that settles later can tell that its opening is over and must not
- * close or show an error on the next opening, which can be for another
- * target or for the same one.
- *
- * `begin` captures the opening when a request starts; `end` ends it on a
- * dismissal that the dialog itself sees.
- */
-function useDialogOpening(open: boolean) {
-  const opening = useRef(0);
-  useLayoutEffect(() => {
-    // End the opening in the commit, before a pending request can settle
-    // between a controlled close or unmount and passive cleanup.
-    return () => {
-      opening.current += 1;
-    };
-  }, [open]);
-  return {
-    begin(): DialogOpening {
-      const mine = opening.current;
-      return { isCurrent: () => opening.current === mine };
-    },
-    end() {
-      opening.current += 1;
-    },
-  };
 }
 
 /**
@@ -848,7 +776,7 @@ export function FormDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className={wide ? "dialog-wide" : undefined}>
+      <DialogContent wide={wide} className={wide ? "dialog-wide" : undefined}>
         <DialogTitle>{title}</DialogTitle>
         {description ? (
           <DialogDescription>{description}</DialogDescription>
@@ -877,27 +805,13 @@ export function Detail({
   children: ReactNode;
 }) {
   return (
-    <div className="detail">
-      <dt>{term}</dt>
-      <dd>{children}</dd>
-    </div>
+    <DetailItem className="detail" term={term}>
+      {children}
+    </DetailItem>
   );
-}
-
-/**
- * Shortens a UUID to its first 8 and last 4 characters. A UUID v7 starts with
- * a timestamp, so the first 8 characters alone repeat for about 65 seconds;
- * the last 4 characters tell ids from the same period apart.
- */
-export function shortIdText(id: string): string {
-  return id.length > 13 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id;
 }
 
 /** Shortens a UUID for display; the full value stays in the title. */
 export function ShortId({ id }: { id: string }) {
-  return (
-    <code className="id" title={id}>
-      {shortIdText(id)}
-    </code>
-  );
+  return <DelinoShortId id={id} className="id" />;
 }

@@ -7,6 +7,7 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import {
+  AppMainSkeleton,
   AppShell,
   AppSidebar,
   AppSidebarContextHeader,
@@ -18,8 +19,15 @@ import {
 } from "delino-ui/app-shell";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import {
+  KeyIcon,
+  MembersIcon,
+  OverviewIcon,
+  SecurityIcon,
+  SettingsIcon,
+  TerminalIcon,
+} from "delino-ui/icons";
 import { Select, SelectOption } from "delino-ui/select";
-import { Skeleton } from "delino-ui/skeleton";
 import { OwnSandLinkState, Role } from "@delino/sandrun-protos/v1/common_pb";
 import {
   type GetOrganizationResponse,
@@ -180,14 +188,7 @@ function NavIcon({ id }: { id: OrgRouteId }) {
   };
   switch (id) {
     case RouteId.Overview:
-      return (
-        <svg {...props}>
-          <rect x="3" y="3" width="5.5" height="5.5" rx="1.2" />
-          <rect x="11.5" y="3" width="5.5" height="5.5" rx="1.2" />
-          <rect x="3" y="11.5" width="5.5" height="5.5" rx="1.2" />
-          <rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1.2" />
-        </svg>
-      );
+      return <OverviewIcon />;
     case RouteId.Requests:
       return (
         <svg {...props}>
@@ -202,12 +203,7 @@ function NavIcon({ id }: { id: OrgRouteId }) {
         </svg>
       );
     case RouteId.DevSessions:
-      return (
-        <svg {...props}>
-          <rect x="3" y="4" width="14" height="12" rx="2" />
-          <path d="M6.5 8.5 9 10.5l-2.5 2M10.5 12.5h3" />
-        </svg>
-      );
+      return <TerminalIcon />;
     case RouteId.Profiles:
       return (
         <svg {...props}>
@@ -222,35 +218,13 @@ function NavIcon({ id }: { id: OrgRouteId }) {
         </svg>
       );
     case RouteId.Members:
-      return (
-        <svg {...props}>
-          <circle cx="7.5" cy="7" r="2.75" />
-          <path d="M2.5 16c0-2.5 2.2-4 5-4s5 1.5 5 4" />
-          <circle cx="14" cy="7.5" r="2" />
-          <path d="M14 11.8c1.9.2 3.5 1.4 3.5 3.7" />
-        </svg>
-      );
+      return <MembersIcon />;
     case RouteId.ApiKeys:
-      return (
-        <svg {...props}>
-          <circle cx="7" cy="13" r="3.2" />
-          <path d="M9.5 10.5 16 4M13.5 6.5l2 2" />
-        </svg>
-      );
+      return <KeyIcon />;
     case RouteId.Audit:
-      return (
-        <svg {...props}>
-          <path d="M10 2.8 16 5.2v4.6c0 3.6-2.4 6.1-6 7.4-3.6-1.3-6-3.8-6-7.4V5.2L10 2.8z" />
-          <path d="m7.5 10.2 1.8 1.8 3.3-3.5" />
-        </svg>
-      );
+      return <SecurityIcon />;
     default:
-      return (
-        <svg {...props}>
-          <circle cx="10" cy="10" r="2.5" />
-          <path d="M10 3.2v1.6M10 15.2v1.6M3.2 10h1.6M15.2 10h1.6M5.2 5.2l1.1 1.1M13.7 13.7l1.1 1.1M14.8 5.2l-1.1 1.1M6.3 13.7l-1.1 1.1" />
-        </svg>
-      );
+      return <SettingsIcon />;
   }
 }
 
@@ -536,23 +510,7 @@ export function OrgShell({
     narrow = true;
     body = <ErrorNotice error={org.error} onRetry={() => void org.refetch()} />;
   } else if (organization === undefined) {
-    body = (
-      <div
-        className="dui-shell-skeleton-main"
-        role="status"
-        aria-busy="true"
-        aria-label={t("orgShell.loading")}
-      >
-        <Skeleton height="28px" width="220px" style={{ maxWidth: "100%" }} />
-        <Skeleton height="16px" width="320px" style={{ maxWidth: "100%" }} />
-        <div className="dui-shell-skeleton-grid">
-          <Skeleton height="96px" />
-          <Skeleton height="96px" />
-          <Skeleton height="96px" />
-        </div>
-        <Skeleton height="180px" />
-      </div>
-    );
+    body = <AppMainSkeleton label={t("orgShell.loading")} />;
   } else {
     const role = organization.callerRole;
     const sections = visibleSections(role).filter(

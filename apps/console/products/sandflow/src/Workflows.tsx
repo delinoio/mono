@@ -18,6 +18,7 @@ import {
   AlertDialogTitle,
 } from "delino-ui/alert-dialog";
 import {
+  AppMainSkeleton,
   AppShell,
   AppSidebar,
   AppSidebarContextHeader,
@@ -29,7 +30,6 @@ import { Banner, BannerVariant } from "delino-ui/banner";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Card } from "delino-ui/card";
 import { PageHeader } from "delino-ui/page-header";
-import { Skeleton } from "delino-ui/skeleton";
 import {
   type ReactNode,
   useCallback,
@@ -363,20 +363,7 @@ export function Workflows({
               <Problem error={list.error} />
             </Banner>
           ) : list.isPending ? (
-            <div
-              className="dui-shell-skeleton-main"
-              role="status"
-              aria-busy="true"
-              aria-label={t("loading")}
-            >
-              <Skeleton height="28px" width="220px" />
-              <Skeleton height="16px" width="320px" />
-              <div className="dui-shell-skeleton-grid">
-                <Skeleton height="96px" />
-                <Skeleton height="96px" />
-              </div>
-              <Skeleton height="180px" />
-            </div>
+            <AppMainSkeleton label={t("loading")} cards={2} />
           ) : null}
         </section>
       </AppShell>
