@@ -88,6 +88,8 @@
   "product.sandflow.description": "예약 및 이벤트 기반 자동화 워크플로입니다.",
   "product.gateway.description": "호스팅 LLM 게이트웨이에서 라우팅과 지출 예산을 관리합니다.",
   "membersDescription": "팀원을 초대하고 조직 역할을 관리하며 {name} 설정을 구성합니다.",
+  "membersAdminDescription": "팀원을 초대하고 일반 멤버를 제거하며 조직 멤버 목록을 확인합니다.",
+  "membersMemberDescription": "조직 멤버 목록을 확인하고 팀에서 나갈 수 있습니다.",
   "personalMembersDescription": "개인 조직은 본인 계정 전용입니다. 팀원과 협업하려면 팀 조직을 만드세요.",
   "inviteSectionTitle": "멤버 초대",
   "emailPlaceholder": "teammate@company.com",

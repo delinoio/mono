@@ -88,6 +88,8 @@
   "product.sandflow.description": "Zeitgesteuerte und ereignisgesteuerte Automatisierungs-Workflows.",
   "product.gateway.description": "Gehostetes LLM-Gateway, Routing und Ausgabenbudgets.",
   "membersDescription": "Laden Sie Teammitglieder ein, verwalten Sie Organisationsrollen und konfigurieren Sie {name}.",
+  "membersAdminDescription": "Laden Sie Teammitglieder ein, entfernen Sie normale Mitglieder und sehen Sie sich die Mitgliederliste der Organisation an.",
+  "membersMemberDescription": "Sehen Sie sich die Mitgliederliste der Organisation an und verlassen Sie das Team.",
   "personalMembersDescription": "Ihre persönliche Organisation gehört nur zu Ihrem Konto. Erstellen Sie eine Team-Organisation für die Zusammenarbeit im Team.",
   "inviteSectionTitle": "Mitglied einladen",
   "emailPlaceholder": "teammate@company.com",

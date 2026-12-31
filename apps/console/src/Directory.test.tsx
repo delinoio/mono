@@ -2689,3 +2689,83 @@ test("counts the single member of a personal organization without a plural", asy
     "Members: 1 · Owners manage grants for all non-owner members.",
   );
 });
+
+test.each([
+  [
+    "owner",
+    OrganizationRole.OWNER,
+    messages.membersDescription.replace("{name}", team.name),
+  ],
+  ["administrator", OrganizationRole.ADMIN, messages.membersAdminDescription],
+  [
+    "ordinary member",
+    OrganizationRole.MEMBER,
+    messages.membersMemberDescription,
+  ],
+])(
+  "describes the Members page actions available to the %s",
+  async (_label, role, description) => {
+    const viewer = { ...owner, role };
+    const peer = {
+      membershipId: "peer-member",
+      userId: "peer-user",
+      role: OrganizationRole.MEMBER,
+    };
+    mount("/orgs/studio/settings/members", {
+      listOrganizations: () => ({
+        organizations: [personal, { ...team, membership: viewer }],
+      }),
+      listOrganizationMembers: () => ({ members: [viewer, peer] }),
+    });
+    await screen.findByText(description);
+    if (role !== OrganizationRole.OWNER) {
+      expect(
+        screen.queryByText(
+          messages.membersDescription.replace("{name}", team.name),
+        ),
+      ).toBeNull();
+    }
+  },
+);
+
+test("shows an ordinary member the roster and Leave without management controls", async () => {
+  const viewer = {
+    membershipId: "viewer-member",
+    userId: owner.userId,
+    role: OrganizationRole.MEMBER,
+  };
+  const peer = {
+    membershipId: "peer-member",
+    userId: "peer-user",
+    role: OrganizationRole.MEMBER,
+  };
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: () => ({
+      organizations: [personal, { ...team, membership: viewer }],
+    }),
+    listOrganizationMembers: () => ({ members: [viewer, peer] }),
+  });
+  expect(
+    await screen.findByText(messages.membersMemberDescription),
+  ).toBeTruthy();
+  expect(screen.getByText("peer-user")).toBeTruthy();
+  expect(
+    screen.getByRole("button", {
+      name: messages.leaveForMember.replace("{user}", viewer.userId),
+    }),
+  ).toBeTruthy();
+  expect(
+    screen.queryByText(
+      messages.membersDescription.replace("{name}", team.name),
+    ),
+  ).toBeNull();
+  expect(screen.queryByLabelText(messages.email)).toBeNull();
+  expect(
+    screen.queryByRole("combobox", {
+      name: messages.roleForMember.replace("{user}", peer.userId),
+    }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: messages.deleteOrganization }),
+  ).toBeNull();
+});
