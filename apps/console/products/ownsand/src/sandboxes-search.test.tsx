@@ -20,6 +20,7 @@ import {
   type ListSandboxesResponse,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { renderConsole } from "./test-support.tsx";
+import { shortIdText } from "./components/ui.tsx";
 
 const WAIT = { timeout: 10_000 };
 const SECOND_DEVICE_ID = "0193a000-0000-7000-8000-0000000000d3";
@@ -120,6 +121,38 @@ describe("sandbox search", () => {
         `build-box-1 (${SECOND_DEVICE_ID})`,
       ]),
     );
+  });
+
+  test("matches the displayed shortened sandbox ID", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`);
+
+    const table = await screen.findByRole("table", {}, WAIT);
+    await waitFor(
+      () =>
+        expect(within(table).queryAllByRole("row").length).toBeGreaterThan(1),
+      WAIT,
+    );
+
+    const search = await screen.findByRole(
+      "searchbox",
+      { name: "Search sandboxes" },
+      WAIT,
+    );
+    const shortened = shortIdText(MOCK_IDS.runningSandbox);
+    await act(async () => {
+      fireEvent.input(search, { target: { value: shortened } });
+    });
+
+    await waitFor(
+      () => expect(document.querySelectorAll("tbody tr")).toHaveLength(1),
+      WAIT,
+    );
+    const row = document.querySelector("tbody tr");
+    expect(row?.textContent).toContain(shortened);
+    expect(row?.querySelector("a")?.getAttribute("href")).toContain(
+      MOCK_IDS.runningSandbox,
+    );
+    expect(screen.queryByText("No sandboxes match")).toBeNull();
   });
 
   test("matches a device ID when two devices have the same name", async () => {

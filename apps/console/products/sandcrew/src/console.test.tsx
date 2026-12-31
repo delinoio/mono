@@ -12,6 +12,8 @@ import {
 } from "@connectrpc/connect-query";
 import {
   AgentActivity,
+  ConfigOptionCategory,
+  ConfigOptionSchema,
   InputRejectionReason,
   PermissionOptionKind,
   PermissionResponseSchema,
@@ -21,6 +23,7 @@ import {
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   AgentVendor,
+  GuestOs,
   PermissionMode,
   Role,
   SessionEndReason,
@@ -37,6 +40,7 @@ import {
   ListRunnerProfilesResponseSchema,
   OrganizationSchema,
   OrganizationService,
+  RunnerProfileSchema,
   UpdateOrganizationSettingsResponseSchema,
   type GetOrganizationSettingsResponse,
   type Organization,
@@ -88,7 +92,7 @@ import { Console, OrgPage } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { ChatItemView } from "./components/chat-items.tsx";
 import { MAX_AUTH_JSON_BYTES } from "./components/credentials.tsx";
-import { OrgContextProvider } from "./components/shell.tsx";
+import { OrgContextProvider, OrgShell } from "./components/shell.tsx";
 import { AuthMode } from "./config.ts";
 import { ChatItemKind, type PermissionItem } from "./transcript.ts";
 import {
@@ -280,6 +284,36 @@ function renderMountedPages(path: string, mount: Mount, transport: Transport) {
               >
                 <Page />
               </OrgContextProvider>
+            </RouterProvider>
+          </NewSessionDraftProvider>
+        </QueryClientProvider>
+      </TransportProvider>
+    </AuthContextProvider>,
+  );
+}
+
+/**
+ * Renders organization pages under the real mounted shell, as the embed does.
+ */
+function renderMountedOrganization(
+  path: string,
+  mount: Mount,
+  transport: Transport,
+) {
+  window.history.replaceState(null, "", path);
+  function Page() {
+    const { route } = useRouter();
+    return "organizationId" in route ? <OrgPage route={route} /> : null;
+  }
+  render(
+    <AuthContextProvider value={auth()}>
+      <TransportProvider transport={transport}>
+        <QueryClientProvider client={testQueryClient()}>
+          <NewSessionDraftProvider>
+            <RouterProvider mount={mount}>
+              <OrgShell organizationId={mount.organizationId}>
+                <Page />
+              </OrgShell>
             </RouterProvider>
           </NewSessionDraftProvider>
         </QueryClientProvider>
@@ -697,6 +731,21 @@ describe("organization loss on organization-scoped reads", () => {
       expect(storedText()).not.toContain(ACME);
     },
   );
+
+  test("returns to the Console catalog with the loss marker from a mounted New session page", async () => {
+    const mount = { organizationPath: "/orgs/acme", organizationId: ACME };
+    using replace = rs
+      .spyOn(window.location, "replace")
+      .mockImplementation(() => {});
+    renderMountedOrganization(
+      "/orgs/acme/sandcrew/sessions/new",
+      mount,
+      notFoundOn("GetAgentOptions"),
+    );
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("/orgs/acme/?left=1"),
+    );
+  });
 
   test("stays on the new session page for other credential and secret errors without a selectable runner profile", async () => {
     const { transport, calls } = recording(
@@ -3268,6 +3317,106 @@ describe("new-session form", () => {
     ).toBeTruthy();
   });
 
+  test("clears a rejected creation error when the agent changes", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "CreateSession") {
+          throw new ConnectError(SESSION_LIMIT_MESSAGE, Code.ResourceExhausted);
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Hello",
+    );
+    await click(screen.getByRole("button", { name: "Start session" }));
+    const rejected = await screen.findByText(
+      `${SESSION_LIMIT_MESSAGE} (resource_exhausted)`,
+    );
+    expect(rejected).toBeTruthy();
+
+    await choose(
+      screen.getByRole("combobox", { name: "Agent" }),
+      "OpenAI Codex",
+    );
+
+    expect(
+      screen.queryByText(`${SESSION_LIMIT_MESSAGE} (resource_exhausted)`),
+    ).toBeNull();
+    expect(
+      await screen.findByText(/There is no OpenAI Codex credential/),
+    ).toBeTruthy();
+    await choose(
+      screen.getByRole("combobox", { name: "Agent" }),
+      "Claude Code",
+    );
+    expect(
+      screen.queryByText(`${SESSION_LIMIT_MESSAGE} (resource_exhausted)`),
+    ).toBeNull();
+  });
+
+  test("clears an incomplete creation reply notice when the agent changes", async () => {
+    const transport = withReplySession(
+      createMockTransport({ agentStepMs: 5 }),
+      "CreateSession",
+      undefined,
+    );
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Build",
+    );
+    await click(screen.getByRole("button", { name: "Start session" }));
+    expect(await screen.findByText(INCOMPLETE_REPLY_MESSAGE)).toBeTruthy();
+
+    await choose(
+      screen.getByRole("combobox", { name: "Agent" }),
+      "OpenAI Codex",
+    );
+
+    expect(screen.queryByText(INCOMPLETE_REPLY_MESSAGE)).toBeNull();
+  });
+
+  test("hides a creation error that settles after the agent changes", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const held = holdResponse();
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "CreateSession") await held.promise;
+        return base.unary(method, ...rest);
+      },
+    };
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Hello",
+    );
+    await click(screen.getByRole("button", { name: "Start session" }));
+    await choose(
+      screen.getByRole("combobox", { name: "Agent" }),
+      "OpenAI Codex",
+    );
+
+    await act(async () =>
+      held.reject(
+        new ConnectError(SESSION_LIMIT_MESSAGE, Code.ResourceExhausted),
+      ),
+    );
+    await settle();
+
+    expect(
+      screen.queryByText(`${SESSION_LIMIT_MESSAGE} (resource_exhausted)`),
+    ).toBeNull();
+    expect(
+      await screen.findByText(/There is no OpenAI Codex credential/),
+    ).toBeTruthy();
+  });
+
   test("requires the first message", async () => {
     renderConsole(`/orgs/${ACME}/sessions/new`);
     await screen.findByRole("textbox", { name: "First message" });
@@ -5093,6 +5242,81 @@ describe("chat view", () => {
     });
     await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  test("marks a configuration option with no choices as unavailable", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const emptyModel = create(ConfigOptionSchema, {
+      configOptionId: "model",
+      name: "Model",
+      category: ConfigOptionCategory.MODEL,
+      currentValueId: "",
+      values: [],
+    });
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "GetSession") {
+          const { session } = response.message as GetSessionResponse;
+          if (session?.agent) session.agent.configOptions = [emptyModel];
+        }
+        if (method.name === "ListSessionEvents") {
+          const message = response.message as ListSessionEventsResponse;
+          for (const event of message.events) {
+            if (event.event?.case === "configOptions") {
+              event.event.value.options = [emptyModel];
+            }
+          }
+        }
+        return response;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            const iterator = response.message[Symbol.asyncIterator]();
+            try {
+              for (;;) {
+                const next = await iterator.next();
+                if (next.done) return;
+                const value = next.value;
+                const watched = value as WatchSessionResponse;
+                if (
+                  watched.event.case === "transcriptEvent" &&
+                  watched.event.value.event?.case === "configOptions"
+                ) {
+                  watched.event.value.event.value.options = [emptyModel];
+                }
+                if (
+                  watched.event.case === "session" &&
+                  watched.event.value.agent
+                ) {
+                  watched.event.value.agent.configOptions = [emptyModel];
+                }
+                yield value;
+              }
+            } finally {
+              await iterator.return?.();
+            }
+          })(),
+        };
+      },
+    };
+    renderConsole(chatPath, { transport });
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    const model = within(dialog).getByRole("combobox", { name: "Model" });
+    expect(isDisabled(model)).toBe(true);
+    expect(
+      within(dialog).getByText(
+        "The agent supplied no choices for this setting.",
+      ),
+    ).toBeTruthy();
   });
 
   test("clears the session options after an empty transcript update", async () => {
@@ -8168,6 +8392,98 @@ describe("settings", () => {
     ]);
   });
 
+  test("blocks saving a changed allowed list that keeps a profile that is no longer selectable", async () => {
+    const extraId = "0194c100-0000-7000-8000-000000000006";
+    const base = createMockTransport({
+      agentStepMs: 5,
+      adminAllowedRunnerProfile: () => MOCK_IDS.shortProfile,
+    });
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (isMessage(response.message, ListRunnerProfilesResponseSchema)) {
+          response.message.profiles.push(
+            create(RunnerProfileSchema, {
+              runnerProfileId: extraId,
+              name: "Linux 8 vCPU",
+              guestOs: GuestOs.LINUX,
+              vcpuCount: 8,
+              memoryMib: 16_384n,
+              diskGib: 128n,
+              selectable: true,
+            }),
+          );
+        }
+        return response;
+      },
+    });
+    renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+    const short = await screen.findByRole("checkbox", {
+      name: "Short-lived Linux",
+    });
+    expect(short.getAttribute("aria-checked")).toBe("true");
+    const message =
+      /Clear the checkbox to remove this profile before saving changes to the allowed list\./;
+    expect(screen.queryByText(message)).toBeNull();
+    const save = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Save settings",
+    });
+
+    // A change to another field does not send the allowed list.
+    const delay = screen.getByRole("textbox", {
+      name: "Pause delay in minutes",
+    });
+    await type(delay, "20");
+    await act(async () => fireEvent.blur(delay));
+    expect(save.disabled).toBe(false);
+    await click(save);
+    expect(
+      calls.find((call) => call.method === "UpdateOrganizationSettings")?.input,
+    ).toMatchObject({
+      settings: { pauseDelay: { seconds: 1200n } },
+      updateMask: { paths: ["pause_delay"] },
+    });
+    await waitFor(() => expect(save.disabled).toBe(true));
+
+    const extra = await screen.findByRole("checkbox", {
+      name: "Linux 8 vCPU",
+    });
+    await click(extra);
+    expect(save.disabled).toBe(true);
+    expect(screen.getByText(message)).toBeTruthy();
+    // Submitting the form directly does not send the rejected list.
+    await act(async () => fireEvent.submit(save.closest("form")!));
+    expect(
+      calls.filter((call) => call.method === "UpdateOrganizationSettings"),
+    ).toHaveLength(1);
+
+    await click(screen.getByRole("checkbox", { name: "Short-lived Linux" }));
+    expect(
+      screen
+        .getByRole("checkbox", { name: "Short-lived Linux" })
+        .getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(screen.queryByText(message)).toBeNull();
+    expect(save.disabled).toBe(false);
+    await click(save);
+    const updates = calls.filter(
+      (call) => call.method === "UpdateOrganizationSettings",
+    );
+    expect(updates).toHaveLength(2);
+    expect(updates[1]?.input).toMatchObject({
+      settings: {
+        allowedRunnerProfileIds: [
+          MOCK_IDS.linuxProfile,
+          MOCK_IDS.macosProfile,
+          MOCK_IDS.deletedProfile,
+          extraId,
+        ],
+      },
+      updateMask: { paths: ["allowed_runner_profile_ids"] },
+    });
+  });
+
   test.each([
     ["1", 60n],
     ["1440", 86400n],
@@ -8910,6 +9226,43 @@ describe("web push opt-in", () => {
     ).toBeTruthy();
   });
 
+  test("names an unlabeled subscription without claiming it is this browser", async () => {
+    const transport = createMockTransport({ agentStepMs: 5 });
+    await createClient(NotificationService, transport).registerPushSubscription(
+      {
+        endpoint: "https://push.example.com/send/elsewhere",
+        p256dhKey: "AgA",
+        authKey: "AQA",
+        label: "",
+      },
+    );
+    renderSettings(
+      {
+        hasPushManager: false,
+        notification: undefined,
+        serviceWorker: undefined,
+      },
+      transport,
+    );
+    const list = await screen.findByRole("list", {
+      name: "Notification subscriptions",
+    });
+    expect(within(list).getByText("Browser")).toBeTruthy();
+    await click(
+      within(list).getByRole("button", {
+        name: "Turn off notifications for Browser",
+      }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    expect(
+      within(dialog).getByText("Turn off notifications for Browser?"),
+    ).toBeTruthy();
+    expect(within(dialog).queryByText(/this browser/i)).toBeNull();
+    await click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(within(list).getByText("Browser")).toBeTruthy();
+  });
+
   test("explains a permission that the user did not grant", async () => {
     renderSettings({
       hasPushManager: true,
@@ -8956,14 +9309,17 @@ describe("web push opt-in", () => {
     ).toBeNull();
   });
 
-  function watchedEnvironment(permission: NotificationPermission) {
+  function watchedEnvironment(
+    permission: NotificationPermission,
+    requested: NotificationPermission = "granted",
+  ) {
     const listeners = new Set<() => void>();
     const calls: string[] = [];
     const notification = {
       permission,
       requestPermission: async () => {
         calls.push("requestPermission");
-        return "granted" as NotificationPermission;
+        return requested;
       },
     };
     const env: PushEnvironment = {
@@ -9023,6 +9379,39 @@ describe("web push opt-in", () => {
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: turnOnName })).toBeNull();
     expect(calls).toEqual([]);
+  });
+
+  test("replaces a dismissed opt-in warning when the user blocks the site", async () => {
+    const { env, change } = watchedEnvironment("default", "default");
+    renderSettings(env);
+    await click(await screen.findByRole("button", { name: turnOnName }));
+    expect(
+      await screen.findByText(/Notifications are not allowed for this site/),
+    ).toBeTruthy();
+    change("denied");
+    expect(
+      await screen.findByText(/Notifications are blocked for this site/),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(/Notifications are not allowed for this site/),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: turnOnName })).toBeNull();
+  });
+
+  test("clears a dismissed opt-in warning after the user allows the site", async () => {
+    const { env, change } = watchedEnvironment("default", "default");
+    renderSettings(env);
+    await click(await screen.findByRole("button", { name: turnOnName }));
+    expect(
+      await screen.findByText(/Notifications are not allowed for this site/),
+    ).toBeTruthy();
+    change("granted");
+    await waitFor(() => {
+      expect(
+        screen.queryByText(/Notifications are not allowed for this site/),
+      ).toBeNull();
+    });
+    expect(screen.getByRole("button", { name: turnOnName })).toBeTruthy();
   });
 
   test("stops watching the permission when the page closes", async () => {

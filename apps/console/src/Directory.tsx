@@ -28,6 +28,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -44,6 +45,7 @@ import { useChange } from "./changes.ts";
 import { useI18n } from "./i18n.ts";
 import { followConsoleLink } from "./navigation.ts";
 import { Settings } from "./Settings.tsx";
+import { takeLeftOrganizationMarker } from "./shared/organization-loss.ts";
 import {
   ConsoleSidebar,
   ConsoleTopBar,
@@ -171,6 +173,10 @@ export function Directory({
   // Products own their resource routes. Re-resolve the shell on history
   // changes without remounting the signed-in directory.
   const [visit, refreshRoute] = useReducer((visit: number) => visit + 1, 0);
+  const [accessChanged, setAccessChanged] = useState(false);
+  useLayoutEffect(() => {
+    if (takeLeftOrganizationMarker()) setAccessChanged(true);
+  }, []);
   const resetCreation = creation.reset;
   const changeCreateOpen = useCallback(
     (open: boolean) => {
@@ -185,6 +191,7 @@ export function Directory({
   useEffect(() => {
     const onNavigate = () => {
       if (createOpen) changeCreateOpen(false);
+      setAccessChanged(false);
       refreshRoute();
     };
     window.addEventListener("popstate", onNavigate);
@@ -617,6 +624,11 @@ export function Directory({
           belowTopBar={logoutBanner}
         >
           <div className="console-centered-stage">
+            {accessChanged ? (
+              <Banner variant={BannerVariant.Info} role="status">
+                {t("organizationAccessChanged")}
+              </Banner>
+            ) : null}
             <AccessDenied backHref="/" backLabel={t("backToOrganizations")} />
           </div>
         </AppShell>
@@ -738,6 +750,12 @@ export function Directory({
                 </>
               }
             />
+
+            {accessChanged ? (
+              <Banner variant={BannerVariant.Info} role="status">
+                {t("organizationAccessChanged")}
+              </Banner>
+            ) : null}
 
             {!selected ? (
               <StatGrid>

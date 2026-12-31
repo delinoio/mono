@@ -65,6 +65,22 @@ const PUSH_OPT_IN_MESSAGES: Record<PushOptInFailure, MessageKey> = {
   [PushOptInFailure.PermissionNotGranted]: "notifications.notGranted",
 };
 
+/** Whether an opt-in failure notice still describes the current permission. */
+function optInFailureApplies(
+  failure: PushOptInFailure,
+  support: PushSupport,
+  permission: NotificationPermission | undefined,
+): boolean {
+  switch (failure) {
+    case PushOptInFailure.Unsupported:
+      return support === PushSupport.Unsupported;
+    case PushOptInFailure.PermissionNotGranted:
+      // The blocked notice replaces the warning when the browser denies the
+      // permission, and a granted permission makes the warning obsolete.
+      return support === PushSupport.Available && permission === "default";
+  }
+}
+
 enum UserSettingsTab {
   All = "all",
   Credentials = "credentials",
@@ -402,11 +418,14 @@ function NotificationsSection({
   const queryClient = useQueryClient();
   const [env] = useState(() => pushEnvironment ?? browserPushEnvironment());
   // Re-read the permission when the user changes it in the browser settings
-  // while this page is open.
-  const support = useSyncExternalStore(
+  // while this page is open. The raw permission is part of the snapshot so
+  // that a change between "default" and "granted" also re-renders the page,
+  // because both values keep push support available.
+  const permission = useSyncExternalStore(
     (onChange) => subscribeToPushSupport(env, onChange),
-    () => pushSupport(env),
+    () => env.notification?.permission,
   );
+  const support = pushSupport(env);
   const subscriptions = usePushSubscriptions();
   const refresh = () => invalidateServices(queryClient, NotificationService);
   const register = useMutation(
@@ -420,15 +439,31 @@ function NotificationsSection({
     },
   );
   const [error, setError] = useState<unknown>();
-  const [optInMessage, setOptInMessage] = useState<MessageKey>();
+  const [optIn, setOptIn] = useState<{
+    failure: PushOptInFailure;
+    permission: NotificationPermission | undefined;
+  }>();
   const [pending, setPending] = useState(false);
   const [deleting, setDeleting] = useState<PushSubscription>();
+
+  // A permission change makes a previous opt-in warning obsolete. Clear it
+  // during this render so the warning and the button or blocked notice
+  // change together.
+  if (optIn !== undefined && optIn.permission !== permission) {
+    setOptIn(undefined);
+  }
+  const optInMessage =
+    optIn !== undefined &&
+    optIn.permission === permission &&
+    optInFailureApplies(optIn.failure, support, permission)
+      ? PUSH_OPT_IN_MESSAGES[optIn.failure]
+      : undefined;
 
   const turnOn = async () => {
     if (pending) return;
     setPending(true);
     setError(undefined);
-    setOptInMessage(undefined);
+    setOptIn(undefined);
     try {
       const keys = await subscribeToPush(async () => {
         const config = await callUnaryMethod(
@@ -445,7 +480,10 @@ function NotificationsSection({
       toast.success(latestT("notifications.turnedOn"));
     } catch (e) {
       if (e instanceof PushOptInError) {
-        setOptInMessage(PUSH_OPT_IN_MESSAGES[e.failure]);
+        setOptIn({
+          failure: e.failure,
+          permission: env.notification?.permission,
+        });
       } else {
         setError(e);
       }
@@ -506,7 +544,7 @@ function NotificationsSection({
                     variant={ButtonVariant.Danger}
                     onClick={() => setDeleting(s)}
                     aria-label={t("notifications.turnOffLabel", {
-                      browser: s.label || t("notifications.thisBrowser"),
+                      browser: s.label || t("notifications.browser"),
                     })}
                   >
                     {t("notifications.turnOff")}
@@ -521,7 +559,7 @@ function NotificationsSection({
         open={deleting !== undefined}
         onOpenChange={(open) => !open && setDeleting(undefined)}
         title={t("notifications.turnOffTitle", {
-          browser: deleting?.label || t("notifications.thisBrowser"),
+          browser: deleting?.label || t("notifications.browser"),
         })}
         description={t("notifications.turnOffDescription")}
         confirmLabel={t("notifications.turnOff")}

@@ -195,6 +195,20 @@ test("an empty organization path cannot select a team named undefined", async ()
   await screen.findByText(messages.missing);
 });
 
+test("explains an access change on the catalog when SandCrew returns to it", async () => {
+  mount("/orgs/studio/?left=1");
+  await screen.findByRole("heading", { name: team.name });
+  expect(screen.getByText(messages.organizationAccessChanged)).toBeTruthy();
+  expect(window.location.search).toBe("");
+});
+
+test("explains an access change when the organization is no longer accessible", async () => {
+  mount("/orgs/missing/?left=1");
+  await screen.findByText(messages.missing);
+  expect(screen.getByText(messages.organizationAccessChanged)).toBeTruthy();
+  expect(window.location.search).toBe("");
+});
+
 test("the home logo returns from an unknown organization without reloading", async () => {
   mount("/orgs/unknown/sandrun");
   await screen.findByText(messages.missing);

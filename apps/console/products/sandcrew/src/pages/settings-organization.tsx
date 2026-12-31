@@ -137,6 +137,26 @@ function sameProfiles(saved: SettingsDraft, draft: SettingsDraft): boolean {
   );
 }
 
+/**
+ * The checked profiles that are no longer selectable while the allowed list
+ * changes. The control plane rejects a replacement list that keeps one, so
+ * the form requires the user to clear it first.
+ */
+function clearRequiredProfileIds(
+  profiles: readonly RunnerProfile[] | undefined,
+  saved: SettingsDraft,
+  draft: SettingsDraft,
+): string[] {
+  if (profiles === undefined || sameProfiles(saved, draft)) return [];
+  return profiles
+    .filter(
+      (p) =>
+        !p.selectable &&
+        draft.allowedRunnerProfileIds.includes(p.runnerProfileId),
+    )
+    .map((p) => p.runnerProfileId);
+}
+
 function sameRetention(saved: SettingsDraft, draft: SettingsDraft): boolean {
   return (
     saved.retention === draft.retention &&
@@ -340,6 +360,7 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
     setForm((current) => ({ ...current, draft: edit(current.draft) }));
   const [errors, setErrors] = useState<ReturnType<typeof validateDraft>>({});
   const validation = validateDraft(draft, saved, invalidDurations);
+  const clearRequiredIds = clearRequiredProfileIds(profiles.data, saved, draft);
   const setDurationDraftInvalid = (field: DurationField, invalid: boolean) => {
     setForm((current) =>
       current.invalidDurations[field] === invalid
@@ -396,7 +417,12 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setErrors(validation);
-    if (validation.pauseDelay || validation.retentionDays) return;
+    if (
+      validation.pauseDelay ||
+      validation.retentionDays ||
+      clearRequiredIds.length > 0
+    )
+      return;
     if (change === undefined || update.isPending) return;
     try {
       await update.mutateAsync({
@@ -451,6 +477,7 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
               allowed={draft.allowedRunnerProfileIds}
               onToggle={toggleProfile}
               disabled={saving}
+              clearRequiredIds={clearRequiredIds}
             />
           )}
         </QueryBoundary>
@@ -549,7 +576,10 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
       </section>
       {update.error ? <ErrorNotice error={update.error} /> : null}
       <div className="form-actions">
-        <Button type="submit" disabled={!hasChanges || saving}>
+        <Button
+          type="submit"
+          disabled={!hasChanges || saving || clearRequiredIds.length > 0}
+        >
           {t("orgSettings.save")}
         </Button>
       </div>
@@ -563,12 +593,14 @@ function ProfileChoices({
   allowed,
   onToggle,
   disabled,
+  clearRequiredIds,
 }: {
   profiles: readonly RunnerProfile[];
   saved: readonly string[];
   allowed: readonly string[];
   onToggle: (id: string, on: boolean) => void;
   disabled: boolean;
+  clearRequiredIds: readonly string[];
 }) {
   const i18n = useI18n();
   const { t, lang } = i18n;
@@ -591,6 +623,9 @@ function ProfileChoices({
           ),
         );
         const checked = allowed.includes(p.runnerProfileId);
+        const notSelectable = t("orgSettings.notSelectable", {
+          reasons: reasons || t("orgSettings.cannotUse"),
+        });
         return (
           <Checkbox
             key={p.runnerProfileId}
@@ -598,9 +633,9 @@ function ProfileChoices({
             description={
               p.selectable
                 ? profileSummary(p, i18n)
-                : t("orgSettings.notSelectable", {
-                    reasons: reasons || t("orgSettings.cannotUse"),
-                  })
+                : clearRequiredIds.includes(p.runnerProfileId)
+                  ? `${notSelectable} ${t("orgSettings.ineligibleProfileHelp")}`
+                  : notSelectable
             }
             checked={checked}
             // A profile that is not selectable can still be removed, and an

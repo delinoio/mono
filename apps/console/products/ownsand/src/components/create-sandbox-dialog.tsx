@@ -51,6 +51,7 @@ import { isDeviceUnavailableInCache, useDevices } from "../devices.ts";
 import {
   deviceOptionLabel,
   deviceSelectLabels,
+  errorMessage,
   formatTime,
   labels,
   MAX_INT32,
@@ -509,7 +510,7 @@ export function CreateSandboxDialog({
   const expired = attempt?.status === CreateStatus.Expired;
   const recovering = retryAttempt !== undefined || expired;
   const replayAuthError = retryAttempt?.replayAuthError;
-  const replayRefusal = attempt?.replayRefusal;
+  const replayError = attempt?.replayError;
   const fieldsLocked = attempt !== undefined;
   // The source picker waits for its lists. Until it shows, the person cannot
   // see or change the source, so the form must not send the default one.
@@ -710,7 +711,7 @@ export function CreateSandboxDialog({
         const attemptOrg = submission.request.organizationId;
         let res;
         let authError: ConnectError | undefined;
-        let refusal: string | undefined;
+        let replayError: ConnectError | undefined;
         let rejected = false;
         try {
           res = await create.mutateAsync(submission.request);
@@ -733,11 +734,16 @@ export function CreateSandboxDialog({
           // the dialog shows its reason and keeps the request. Without that
           // reason, Unavailable is ambiguous on the first request too, even
           // when the cached device state is offline.
-          refusal = isNoDeviceAvailable(error) ? error.rawMessage : undefined;
           authError =
             submission.status === CreateStatus.Unconfirmed &&
             error instanceof ConnectError &&
             error.code === Code.Unauthenticated
+              ? error
+              : undefined;
+          replayError =
+            authError === undefined &&
+            error instanceof ConnectError &&
+            (rejected || isNoDeviceAvailable(error))
               ? error
               : undefined;
         } finally {
@@ -768,7 +774,7 @@ export function CreateSandboxDialog({
             ...current,
             replaying: false,
             replayAuthError: authError,
-            replayRefusal: refusal,
+            replayError,
             status:
               deadlineReached || current.status === CreateStatus.Expired
                 ? CreateStatus.Expired
@@ -1068,11 +1074,13 @@ export function CreateSandboxDialog({
                   ? t("sandboxes.createDialog.unconfirmedExpired")
                   : t("sandboxes.createDialog.unconfirmedRetry")}
               </p>
-              {replayRefusal === undefined ? null : (
+              {replayError === undefined ? null : (
                 <p>
-                  {t("sandboxes.createDialog.retryNoDevice", {
-                    message: replayRefusal,
-                  })}
+                  {isNoDeviceAvailable(replayError)
+                    ? t("sandboxes.createDialog.retryNoDevice", {
+                        message: replayError.rawMessage,
+                      })
+                    : errorMessage(replayError, i18n)}
                 </p>
               )}
             </div>
