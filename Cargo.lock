@@ -3065,7 +3065,7 @@ dependencies = [
  "keyring-core",
  "security-framework",
  "security-framework-sys",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tokio",
  "tracing",
  "url",
