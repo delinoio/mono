@@ -109,7 +109,7 @@ function meterTone(percent: number): "warning" | "danger" | undefined {
 function deviceNeedsLimits(d: Device): boolean {
   const l = d.limits;
   if (l === undefined) return true;
-  return l.vcpuCount === 0 && l.memoryMib === 0n && l.diskGib === 0n;
+  return l.vcpuCount === 0 || l.memoryMib === 0n || l.diskGib === 0n;
 }
 
 function formatMibHelper(raw: string, lang: string): string | undefined {
