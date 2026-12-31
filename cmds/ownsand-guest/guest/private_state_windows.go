@@ -39,6 +39,10 @@ func PrepareServiceStateDir(dir string) (string, func(), error) {
 		state.close()
 		return "", nil, err
 	}
+	if err := state.allowChildRenames(); err != nil {
+		state.close()
+		return "", nil, err
+	}
 	return state.path, state.close, nil
 }
 
@@ -67,6 +71,10 @@ func lockStateDir(dir string) (*stateLock, error) {
 			lock.release()
 			return nil, fmt.Errorf("guest: secure %s: %w", name, err)
 		}
+	}
+	if err := state.allowChildRenames(); err != nil {
+		lock.release()
+		return nil, err
 	}
 	return lock, nil
 }
@@ -186,6 +194,44 @@ func (s *privateState) openRoot(dir string, name *uint16, descriptor *windows.SE
 }
 
 func (s *privateState) close() { _ = windows.CloseHandle(s.root) }
+
+func (s *privateState) allowChildRenames() error {
+	if err := s.reopenSharedRoot(); err != nil {
+		return fmt.Errorf("guest: reopen private state directory: %w", err)
+	}
+	return nil
+}
+
+func (s *privateState) reopenSharedRoot() error {
+	// Deny open writers while the legacy ACLs are being repaired. Once the
+	// state is private, share writes so Windows can reopen the parent for
+	// log rotation and other child renames. Keep the root pinned against
+	// deletion across the handoff to the shared handle.
+	name, err := windows.UTF16PtrFromString(extendedPath(s.path))
+	if err != nil {
+		return err
+	}
+	shared, err := windows.CreateFile(name, inspectStateEntry|windows.FILE_LIST_DIRECTORY, shareStateEntry, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return err
+	}
+	var before, current windows.ByHandleFileInformation
+	err = windows.GetFileInformationByHandle(s.root, &before)
+	if err == nil {
+		err = windows.GetFileInformationByHandle(shared, &current)
+	}
+	if err == nil && !sameStateEntry(before, current) {
+		err = errors.New("state directory changed during reopen")
+	}
+	if err != nil {
+		windows.CloseHandle(shared)
+		return err
+	}
+	s.close()
+	s.root = shared
+	return nil
+}
 
 func (s *privateState) prepareRoot(dir string, descriptor *windows.SECURITY_DESCRIPTOR) error {
 	var info windows.ByHandleFileInformation

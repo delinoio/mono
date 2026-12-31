@@ -45,6 +45,18 @@ func TestWindowsStateRepairsInheritedACL(t *testing.T) {
 	defer srv.Close()
 
 	assertPrivateWindowsStateACL(t, dir, true, true)
+	name, err := windows.UTF16PtrFromString(extendedPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// FILE_ADD_FILE and FILE_ADD_SUBDIRECTORY use the file access bits
+	// FILE_WRITE_DATA and FILE_APPEND_DATA on a directory.
+	parentHandle, err := windows.CreateFile(name, windows.FILE_WRITE_DATA|windows.FILE_APPEND_DATA,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		t.Fatalf("open prepared parent for child renames: %v", err)
+	}
+	windows.CloseHandle(parentHandle)
 	for _, path := range []string{writes, filepath.Join(dir, "reads"), filepath.Join(dir, readIDDirName)} {
 		assertPrivateWindowsStateACL(t, path, true, false)
 	}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -184,7 +185,12 @@ func TestOpenServiceLogKeepsArchiveHeldByAnotherHandle(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = second.Close() })
 	if len(second.Notes) != 0 {
-		t.Fatalf("got %d notes after the release, want none", len(second.Notes))
+		var notes strings.Builder
+		logger := slog.New(slog.NewTextHandler(&notes, nil))
+		for _, note := range second.Notes {
+			note(logger)
+		}
+		t.Fatalf("unexpected log rotation warnings after the release: %s", notes.String())
 	}
 	st, err := os.Stat(archive)
 	if err != nil || st.Size() != logRotateBytes+1 {
