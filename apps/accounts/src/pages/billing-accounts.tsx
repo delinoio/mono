@@ -31,13 +31,11 @@ import { useAllPages } from "../paging.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 
 /**
- * What the message under the account name field is about. The dialog keeps
- * this, not the text, so it translates the message with the current catalog.
+ * A successful create response that carries no usable account ID to open.
+ * Throwing it shows the unconfirmed notice as a dialog alert, separate from
+ * the name field validation.
  */
-enum NameFeedbackKind {
-  Invalid,
-  Unconfirmed,
-}
+class BillingAccountCreationUnconfirmed extends Error {}
 
 /** The query parameter that holds the billing account search query. */
 const SEARCH_PARAM = "q";
@@ -209,21 +207,19 @@ export function CreateBillingAccountDialog({
   const queryClient = useQueryClient();
   const create = useMutation(BillingAccountService.method.createBillingAccount);
   const [name, setName] = useState("");
-  const [feedback, setFeedback] = useState<NameFeedbackKind>();
+  const [nameRejected, setNameRejected] = useState(false);
   const reset = (next: boolean) => {
     if (!next) {
       setName("");
-      setFeedback(undefined);
+      setNameRejected(false);
     }
     onOpenChange(next);
   };
   let error: string | undefined;
-  if (feedback === NameFeedbackKind.Unconfirmed) {
-    error = t("createAccount.unconfirmed");
-  } else if (feedback === NameFeedbackKind.Invalid) {
+  if (nameRejected) {
     // Checks the current name, so a corrected name clears the message.
     const checked = checkAccountName(name, i18n);
-    error = checked.ok ? undefined : checked.error;
+    if (!checked.ok) error = checked.error;
   }
   return (
     <FormDialog
@@ -234,13 +230,18 @@ export function CreateBillingAccountDialog({
         price: formatUsd(DEFAULT_SUBSCRIPTION_PRICE_USD_MICROS, i18n.lang),
       })}
       submitLabel={t("createAccount.submit")}
+      errorText={(error) =>
+        error instanceof BillingAccountCreationUnconfirmed
+          ? t("createAccount.unconfirmed")
+          : undefined
+      }
       onSubmit={async () => {
         const checked = checkAccountName(name);
         if (!checked.ok) {
-          setFeedback(NameFeedbackKind.Invalid);
+          setNameRejected(true);
           return formInvalid();
         }
-        setFeedback(undefined);
+        setNameRejected(false);
         const res = await create.mutateAsync({ name: checked.value });
         // Refresh the cached lists in the background. The dialog must not wait
         // for a read of the list: a stalled refetch would keep it open with a
@@ -255,7 +256,9 @@ export function CreateBillingAccountDialog({
         // second create request automatically.
         const createdId = res.billingAccount?.billingAccountId.trim();
         if (!createdId) {
-          return formSubmitted(() => setFeedback(NameFeedbackKind.Unconfirmed));
+          throw new BillingAccountCreationUnconfirmed(
+            "create billing account response has no usable account ID",
+          );
         }
         // Close and navigate only when this opening is still current.
         return formSubmitted(() => {

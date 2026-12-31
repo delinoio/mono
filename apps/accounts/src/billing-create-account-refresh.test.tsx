@@ -264,6 +264,7 @@ describe("billing account creation", () => {
   test.each([
     CreateResponseFault.NoAccount,
     CreateResponseFault.EmptyAccountId,
+    CreateResponseFault.WhitespaceAccountId,
   ])(
     "refreshes the list and shows a notice when the create response has no usable account (%s)",
     async (fault) => {
@@ -293,6 +294,52 @@ describe("billing account creation", () => {
       ).toBeTruthy();
     },
   );
+
+  test("keeps the unconfirmed notice separate from the name field after a refreshed list", async () => {
+    const api = createFakeApi();
+    const firstRead = holdFirstBillingAccountRead(api);
+    renderApp("/billing", { api });
+    try {
+      await firstRead.captured;
+      expect(calls(api, "ListBillingAccounts")).toHaveLength(1);
+      const input = await openDialog();
+      api.nextCreateResponseFault = CreateResponseFault.WhitespaceAccountId;
+      await type(input, "After creation");
+      await click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Create",
+        }),
+      );
+
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByRole("alert").textContent).toContain(
+        "could not confirm",
+      );
+      expect(input.getAttribute("aria-invalid")).not.toBe("true");
+      expect(
+        await screen.findByRole("link", { name: /After creation/ }),
+      ).toBeTruthy();
+
+      firstRead.release();
+      await settle(60);
+      expect(screen.getByRole("link", { name: /After creation/ })).toBeTruthy();
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(within(dialog).getByRole("alert").textContent).toContain(
+        "could not confirm",
+      );
+      expect(input.getAttribute("aria-invalid")).not.toBe("true");
+
+      await type(input, "Another valid account");
+      expect(input.value).toBe("Another valid account");
+      expect(input.getAttribute("aria-invalid")).not.toBe("true");
+      expect(within(dialog).getByRole("alert").textContent).toContain(
+        "could not confirm",
+      );
+      expect(calls(api, "CreateBillingAccount")).toHaveLength(1);
+    } finally {
+      firstRead.release();
+    }
+  });
 
   test("shows no notice and does not navigate when an unusable response arrives for a departed opening", async () => {
     const api = createFakeApi();

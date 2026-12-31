@@ -129,6 +129,8 @@ export enum CreateResponseFault {
   NoAccount = "no-account",
   /** The response carries an account whose ID is empty. */
   EmptyAccountId = "empty-account-id",
+  /** The response carries an account whose ID contains only white space. */
+  WhitespaceAccountId = "whitespace-account-id",
 }
 
 export interface FakeApi {
@@ -1064,6 +1066,11 @@ export function createFakeApi({
         if (fault === CreateResponseFault.NoAccount) return {};
         if (fault === CreateResponseFault.EmptyAccountId) {
           return { billingAccount: { ...view(account), billingAccountId: "" } };
+        }
+        if (fault === CreateResponseFault.WhitespaceAccountId) {
+          return {
+            billingAccount: { ...view(account), billingAccountId: "   " },
+          };
         }
         return { billingAccount: view(account) };
       },
