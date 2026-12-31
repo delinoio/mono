@@ -12,53 +12,22 @@ import {
   createConnectQueryKey,
   useTransport,
 } from "@connectrpc/connect-query";
-import { createConnectTransport } from "@connectrpc/connect-web";
 import {
   QueryClient,
   type QueryKey,
   useQuery,
   type UseQueryResult,
 } from "@tanstack/react-query";
-import { createAccessTokenInterceptor } from "delino-auth/connect";
+
+export { createQueryClient } from "../../../src/shared/query-client.ts";
+export { createApiTransport } from "../../../src/shared/transport.ts";
+export { uuidV7 } from "../../../src/shared/uuid.ts";
 
 /** The largest page that the control plane returns. */
 export const MAX_PAGE_SIZE = 200;
 
 /** The page size of the session list. */
 export const SESSION_PAGE_SIZE = 50;
-
-/**
- * The Connect transport of the console: binary Connect protocol to the
- * absolute API origin, with the Logto access token of the signed-in user.
- * It refuses to send the token to any other origin.
- */
-export function createApiTransport(
-  origin: string,
-  getAccessToken: () => Promise<string | undefined>,
-): Transport {
-  const auth = createAccessTokenInterceptor(origin, getAccessToken);
-  return createConnectTransport({
-    baseUrl: origin,
-    useBinaryFormat: true,
-    interceptors: [auth],
-  });
-}
-
-/** The React Query client: retries only transient read failures. */
-export function createQueryClient(): QueryClient {
-  return new QueryClient({
-    defaultOptions: {
-      queries: {
-        staleTime: 10_000,
-        retry: (failures, error) =>
-          failures < 2 &&
-          error instanceof ConnectError &&
-          error.code === Code.Unavailable,
-      },
-      mutations: { retry: false },
-    },
-  });
-}
 
 /**
  * Invalidates every cached query of the given services. A query that is
@@ -158,24 +127,4 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, T>(
       }
     },
   });
-}
-
-/**
- * A new UUID v7 in canonical text form, for the `client_message_id` of an
- * input RPC.
- */
-export function uuidV7(now = Date.now()): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  let ms = now;
-  for (let i = 5; i >= 0; i--) {
-    bytes[i] = ms % 256;
-    ms = Math.floor(ms / 256);
-  }
-  bytes[6] = (bytes[6]! & 0x0f) | 0x70;
-  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
-    "",
-  );
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }

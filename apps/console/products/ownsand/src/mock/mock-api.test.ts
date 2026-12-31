@@ -22,7 +22,7 @@ import {
   SandboxService,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
-import { uuidV7 } from "../uuid.ts";
+import { uuidV7 } from "../../../../src/shared/uuid.ts";
 import {
   createMockTransport,
   MOCK_IDS,

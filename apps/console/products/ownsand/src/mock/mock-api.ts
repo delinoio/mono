@@ -114,7 +114,7 @@ import {
   MAX_INT64,
   MAX_TTL_SECONDS,
 } from "../forms.ts";
-import { uuidV7 } from "../uuid.ts";
+import { uuidV7 } from "../../../../src/shared/uuid.ts";
 
 /**
  * Validates a display name as the control plane does: the name as sent is

@@ -1,61 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { DescMethodUnary, DescService } from "@bufbuild/protobuf";
-import { Code, ConnectError, type Transport } from "@connectrpc/connect";
+import type { Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
-import { createConnectTransport } from "@connectrpc/connect-web";
 import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
-import { QueryClient } from "@tanstack/react-query";
-import { createAccessTokenInterceptor } from "delino-auth/connect";
+import type { QueryClient } from "@tanstack/react-query";
+
+export {
+  createQueryClient,
+  QUERY_STALE_TIME_MS,
+} from "../../../src/shared/query-client.ts";
+export { createApiTransport } from "../../../src/shared/transport.ts";
 
 /** Page size of the console's lists. */
 export const PAGE_SIZE = 50;
 
 /** The largest page that the control plane returns. */
 export const MAX_PAGE_SIZE = 200;
-
-/**
- * The Connect transport of the console: binary Connect protocol to the
- * absolute API origin, with the Logto access token of the signed-in user.
- * It refuses to send the token to any other origin.
- */
-export function createApiTransport(
-  origin: string,
-  getAccessToken: () => Promise<string | undefined>,
-): Transport {
-  const auth = createAccessTokenInterceptor(origin, getAccessToken);
-  return createConnectTransport({
-    baseUrl: origin,
-    useBinaryFormat: true,
-    interceptors: [auth],
-  });
-}
-
-/** How long a cached read stays fresh in the console. */
-export const QUERY_STALE_TIME_MS = 10_000;
-
-/**
- * The React Query client: retries only transient read failures. Only a mock
- * build's e2e fixtures pass another `staleTimeMs`, to keep cache age out of
- * request-count assertions; the console always uses the default.
- */
-export function createQueryClient(
-  staleTimeMs: number = QUERY_STALE_TIME_MS,
-): QueryClient {
-  return new QueryClient({
-    defaultOptions: {
-      queries: {
-        staleTime: staleTimeMs,
-        retry: (failures, error) =>
-          failures < 2 &&
-          error instanceof ConnectError &&
-          error.code === Code.Unavailable,
-      },
-      mutations: { retry: false },
-    },
-  });
-}
 
 /**
  * Invalidates every cached query of the given services. It first cancels the
