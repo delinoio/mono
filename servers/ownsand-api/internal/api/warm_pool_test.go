@@ -63,6 +63,17 @@ func TestWarmPoolClaim(t *testing.T) {
 	if err != nil || d.Msg.Device.GetAllocation().GetVcpuTotalCount() != 2 {
 		t.Fatal(d, err)
 	}
+	// An unacknowledged state update may be resent on the same channel
+	// while the server is waiting for the lifetime reset.
+	agent.SetOnCommand(func(a *testenv.FakeAgent, cmd *pb.AgentCommand) *pb.AgentCommandResult {
+		if claim := cmd.GetClaimWarmSandbox(); claim != nil {
+			a.SendUpdate(a.Sandbox(claim.SandboxId))
+			result := a.DefaultAnswer(cmd)
+			a.SendUpdate(result.GetSandbox().GetSandbox())
+			return result
+		}
+		return a.DefaultAnswer(cmd)
+	})
 	env.Clock.Advance(3*time.Minute + 15*time.Nanosecond)
 	m := createReq(org.ID)
 	m.MaxTtl = nil
@@ -96,6 +107,34 @@ func TestWarmPoolClaim(t *testing.T) {
 	})
 	if getSandbox(t, c, org.ID, sbid).State != pb.SandboxState_SANDBOX_STATE_RUNNING {
 		t.Fatal("claimed sandbox deleted")
+	}
+}
+
+func TestWarmPoolClaimRejectsSupersededResult(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org := env.NewOrg("alice")
+	c := org.OwnerClient
+	_, agent := setupAgent(t, env, org, nil)
+	r, err := c.Pool.CreateWarmPool(t.Context(), connect.NewRequest(poolReq(org.ID, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitPool(t, c, org.ID, r.Msg.WarmPool.WarmPoolId, 1)
+	agent.SetOnCommand(func(a *testenv.FakeAgent, cmd *pb.AgentCommand) *pb.AgentCommandResult {
+		result := a.DefaultAnswer(cmd)
+		if claim := cmd.GetClaimWarmSandbox(); claim != nil {
+			// A newer running revision must not be overwritten by a late reply.
+			a.SendUpdate(a.SetSandbox(claim.SandboxId, pb.SandboxState_SANDBOX_STATE_RUNNING, 0))
+		}
+		return result
+	})
+	if _, err := c.Sandbox.CreateSandbox(t.Context(), connect.NewRequest(createReq(org.ID))); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("claim with stale result: %v", err)
+	}
+	page, err := c.Sandbox.ListSandboxes(t.Context(), connect.NewRequest(&pb.ListSandboxesRequest{OrganizationId: org.ID, IncludeEnded: true}))
+	if err != nil || len(page.Msg.Sandboxes) != 0 {
+		t.Fatal(page, err)
 	}
 }
 

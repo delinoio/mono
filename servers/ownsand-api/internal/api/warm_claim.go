@@ -23,9 +23,13 @@ func (s *Service) supportsWarmClaim(device string) bool {
 	return conn != nil && conn.Value(warmClaimKey{}) == true
 }
 
-// claimWarm runs after the key lookup and before cold placement. Skip a
-// candidate already being claimed or drained. No device lock is held across
-// the agent round trip. The revision prevents a late reset after a rollback.
+// Serialize claims and drains without blocking agent updates. Holding the
+// sandbox row lock across the round trip would stall the channel on an
+// earlier update and prevent it from processing the claim result.
+const tryWarmLock = "pg_try_advisory_xact_lock(hashtextextended('ownsand.warm:' || sandbox_id::text, 0))"
+
+// claimWarm runs after the key lookup and before cold placement. The
+// revision prevents a late reset after a rollback.
 func (s *Service) claimWarm(ctx context.Context, tx pgx.Tx, m *pb.CreateSandboxRequest, p auth.Principal, req scheduler.Request, src *resolvedSource) (*sandboxRow, error) {
 	var snapshot, template string
 	if src != nil {
@@ -46,7 +50,9 @@ func (s *Service) claimWarm(ctx context.Context, tx pgx.Tx, m *pb.CreateSandboxR
 	}
 	var id, device, epoch string
 	var revision int64
-	err := tx.QueryRow(ctx, `SELECT s.sandbox_id::text,s.device_id::text,s.revision_epoch,s.revision_counter
+	// Try locks after sorting so the first available candidate ends the scan.
+	err := tx.QueryRow(ctx, `SELECT * FROM (
+ SELECT s.sandbox_id::text,s.device_id::text,s.revision_epoch,s.revision_counter
  FROM sandboxes s JOIN devices d USING(device_id) JOIN warm_pools p ON p.warm_pool_id=s.warm_pool_id
  WHERE s.organization_id=$1 AND s.warm_unclaimed AND s.agent_state=2 AND NOT s.delete_pending
  AND p.deleted_at IS NULL AND d.state=1 AND NOT (`+versionRevokedQuery()+`)
@@ -55,7 +61,8 @@ func (s *Service) claimWarm(ctx context.Context, tx pgx.Tx, m *pb.CreateSandboxR
  AND COALESCE(s.source_base_image,0)=$10 AND s.resolved_snapshot_id IS NOT DISTINCT FROM NULLIF($11,'')::uuid
  AND ($12='' OR s.device_id=NULLIF($12,'')::uuid) AND ($13::smallint=0 OR s.host_os=$13) AND ($14::smallint=0 OR s.arch=$14)
  AND s.device_id::text=ANY($15) AND NOT s.paused_by_billing AND s.billing_resume_command_id IS NULL
- ORDER BY s.sandbox_id LIMIT 1 FOR UPDATE OF s SKIP LOCKED FOR SHARE OF p SKIP LOCKED`,
+ ORDER BY s.sandbox_id FOR SHARE OF p SKIP LOCKED
+ ) candidates WHERE `+tryWarmLock+` LIMIT 1`,
 		m.OrganizationId, int16(pb.AgentUpdateState_AGENT_UPDATE_STATE_INSTALLING), int16(pb.AgentUpdateState_AGENT_UPDATE_STATE_REVOKED_PENDING_IDLE),
 		int16(pb.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE), s.now().Add(-scheduler.MaxPendingIdle),
 		req.VCPUCount, req.MemoryMiB, req.DiskGiB, int16(req.NetworkMode), int16(req.BaseImage), snapshot, req.DeviceID, int16(req.HostOS), int16(req.Arch), candidates).Scan(&id, &device, &epoch, &revision)
@@ -121,15 +128,22 @@ func (s *Service) claimWarm(ctx context.Context, tx pgx.Tx, m *pb.CreateSandboxR
 	if priority == pb.SandboxPriority_SANDBOX_PRIORITY_UNSPECIFIED {
 		priority = pb.SandboxPriority_SANDBOX_PRIORITY_NORMAL
 	}
-	_, err = tx.Exec(ctx, `UPDATE sandboxes SET warm_unclaimed=false,created_by_kind=$2,created_by_id=$3,labels=$4,
+	// The channel may already have applied the confirmed revision. Never
+	// overwrite a newer update or publish a VM that stopped while we waited.
+	tag, err := tx.Exec(ctx, `UPDATE sandboxes SET warm_unclaimed=false,created_by_kind=$2,created_by_id=$3,labels=$4,
  priority=$5,idle_ttl_ms=$6,idle_ttl_ns=$7,max_ttl_ms=$8,max_ttl_ns=$9,no_max_ttl=$10,
  create_time=$11,create_time_ns_remainder=$12,idle_deadline=$13,idle_deadline_ns_remainder=$14,
  idle_deadline_precision_write=NOT idle_deadline_precision_write,max_deadline=$15,max_deadline_ns_remainder=$16,
  source_snapshot_id=NULLIF($17,'')::uuid,source_template_id=NULLIF($18,'')::uuid,revision_counter=$19
- WHERE sandbox_id=$1`, id, int16(p.Kind), p.ID, string(labels), int16(priority), idle.Milliseconds(), idle.Nanoseconds(), maxTTL.Milliseconds(), maxNS, m.MaxTtl == nil,
-		created, cns, idleTime, ins, maximum, mns, m.Source.GetSnapshotId(), template, rev.Counter)
+ WHERE sandbox_id=$1 AND warm_unclaimed AND agent_state=2 AND NOT delete_pending
+ AND NOT paused_by_billing AND billing_resume_command_id IS NULL
+ AND revision_epoch=$20 AND revision_counter <= $19`, id, int16(p.Kind), p.ID, string(labels), int16(priority), idle.Milliseconds(), idle.Nanoseconds(), maxTTL.Milliseconds(), maxNS, m.MaxTtl == nil,
+		created, cns, idleTime, ins, maximum, mns, m.Source.GetSnapshotId(), template, rev.Counter, epoch)
 	if err != nil {
 		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, errUnavailable("the warm sandbox is no longer ready")
 	}
 	return loadSandbox(ctx, tx, m.OrganizationId, id, false)
 }

@@ -51,7 +51,7 @@ func (s *Service) drainWarm(ctx context.Context, tx pgx.Tx, org string, victims 
 	}
 	for _, v := range victims {
 		tag, err := tx.Exec(ctx, `UPDATE sandboxes SET delete_pending=true,delete_end_reason=$3,delete_actor_kind=$4,delete_actor_id='',warm_evicted_at=$5
- WHERE organization_id=$1 AND sandbox_id=$2 AND warm_unclaimed AND NOT delete_pending AND agent_state IN (1,2,3)`,
+ WHERE organization_id=$1 AND sandbox_id=$2 AND warm_unclaimed AND NOT delete_pending AND agent_state IN (1,2,3) AND `+tryWarmLock,
 			org, v.id, int16(pb.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER), int16(auth.SystemPrincipal.Kind), evictedAt)
 		if err != nil {
 			return err
