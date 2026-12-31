@@ -187,7 +187,7 @@ export function MemoryPanel({
   function discard() {
     clearDraft();
     // The draft can hide a revision that another client saved.
-    void current.refetch();
+    refreshRevisions();
   }
   // A saved confirmation belongs to the saved document, not to a later draft.
   // A failed background read with a new draft reports the read failure and

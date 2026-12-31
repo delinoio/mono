@@ -3576,6 +3576,34 @@ test("surfaces a failed memory refresh after a save conflict and retries it with
   expect(reads).toBe(3);
 });
 
+test("refreshes an active memory search when discarding a draft", async () => {
+  let revisions = [{ revision: 1, markdown: "example notes" }];
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: ({ query }) => ({
+      memories: revisions.filter(
+        (item) => !query || item.markdown.includes(query),
+      ),
+    }),
+  });
+  await screen.findByDisplayValue("example notes");
+  enter(messages.search, "example");
+  fireEvent.click(screen.getByRole("button", { name: messages.search }));
+  await screen.findByText("example notes", { selector: "pre" });
+  enter("Markdown", "draft");
+  revisions = [{ revision: 2, markdown: "example newer" }, ...revisions];
+  fireEvent.click(screen.getByRole("button", { name: messages.discard }));
+  await screen.findByDisplayValue("example newer");
+  await screen.findByText("example newer", { selector: "pre" });
+  expect(screen.getByText("example notes", { selector: "pre" })).toBeTruthy();
+  // Another client deletes the document while the draft is open.
+  enter("Markdown", "another draft");
+  revisions = [{ revision: 3, markdown: "" }];
+  fireEvent.click(screen.getByRole("button", { name: messages.discard }));
+  await screen.findByText(messages.empty);
+  expect(screen.queryByText("example newer", { selector: "pre" })).toBeNull();
+  expect(screen.queryByText("example notes", { selector: "pre" })).toBeNull();
+});
+
 test.each(["processed update", ""])(
   "keeps a confirmed memory save of %j visible when the history refresh fails",
   async (markdown) => {
