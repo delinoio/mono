@@ -300,6 +300,7 @@ interface Controls {
   send: Send;
   pending: boolean;
   status: Status;
+  live: boolean;
 }
 
 function stepAlertKey(step: Step) {
@@ -395,6 +396,7 @@ export function Timeline({
     send,
     pending: action.isPending,
     status: run.status,
+    live: visible && !terminal(run.status),
   };
   const alerts = alertOwners(run);
   return (
@@ -597,6 +599,7 @@ function StepItem({
               step={step}
               organizationId={controls.organizationId}
               announce={alerts.has(attemptAlertKey(step, i))}
+              live={controls.live}
             />
           ))}
           {step.resultJson && <Output json={step.resultJson} />}
@@ -678,25 +681,51 @@ function StepItem({
   );
 }
 
+// An unchanged poll keeps the same data reference, so the run view does not
+// render again. An open attempt reads the time from a local clock while the
+// run is active and the view is visible.
+const clockTickMs = 1000;
+
+function useClock(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const update = () => setNow(Date.now());
+    update();
+    const timer = window.setInterval(update, clockTickMs);
+    return () => window.clearInterval(timer);
+  }, [active]);
+  return now;
+}
+
 function AttemptRow({
   step,
   attempt,
   index,
   organizationId,
   announce,
+  live,
 }: {
   step: Step;
   attempt: Attempt;
   index: number;
   organizationId: string;
   announce: boolean;
+  live: boolean;
 }) {
   const { t, lang } = useI18n();
-  const duration = attempt.startedAt
-    ? (attempt.endedAt
-        ? timestampDate(attempt.endedAt).valueOf()
-        : Date.now()) - timestampDate(attempt.startedAt).valueOf()
+  const startedAt = attempt.startedAt
+    ? timestampDate(attempt.startedAt).valueOf()
     : undefined;
+  const endedAt = attempt.endedAt
+    ? timestampDate(attempt.endedAt).valueOf()
+    : undefined;
+  const open = live && startedAt !== undefined && endedAt === undefined;
+  const now = useClock(open);
+  const duration =
+    startedAt === undefined
+      ? undefined
+      : (endedAt ?? (open ? now : Date.now())) - startedAt;
   const chat =
     step.kind === Kind.AGENT ||
     step.kind === Kind.MANAGER ||
