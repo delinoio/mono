@@ -48,6 +48,7 @@
   "cloud.installationId": "Installation ID",
   "cloud.activePolicy": "Active policy",
   "cloud.noneReported": "None reported",
+  "cloud.unsupportedDate": "Unsupported date",
   "cloud.leaseExpires": "Lease expires",
   "cloud.lastSync": "Last sync",
   "cloud.heldEvents": "Held events",

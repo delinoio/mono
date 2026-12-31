@@ -48,6 +48,7 @@
   "cloud.installationId": "安装实例 ID",
   "cloud.activePolicy": "生效中的策略",
   "cloud.noneReported": "未上报",
+  "cloud.unsupportedDate": "不支持的日期",
   "cloud.leaseExpires": "租约到期时间",
   "cloud.lastSync": "上次同步",
   "cloud.heldEvents": "滞留事件",
