@@ -62,6 +62,7 @@ import {
   usePendingPauses,
 } from "../dev-session-pending.ts";
 import { useMembers } from "../members.ts";
+import { useOpenerFocus } from "../use-opener-focus.ts";
 import { canDeleteDevSession, canPauseDevSession } from "../roles.ts";
 import { Link, orgPath, RouteId } from "../router.tsx";
 import { useMobileTableLayout } from "../use-media-query.ts";
@@ -202,6 +203,13 @@ export function DevSessionsPage() {
   if (deletingId !== undefined && !deleteOpen) {
     setDeletingId(undefined);
   }
+  // The delete dialog stays mounted, but its opener leaves the page when the
+  // delete succeeds, so the focus needs the page heading as a fallback.
+  const setDeleteOpener = useOpenerFocus(deleteOpen);
+  const openDelete = (sessionId: string, opener: HTMLElement) => {
+    setDeleteOpener(opener);
+    setDeletingId(sessionId);
+  };
 
   return (
     <>
@@ -406,7 +414,9 @@ export function DevSessionsPage() {
                           <Button
                             variant={ButtonVariant.Danger}
                             size={ButtonSize.Small}
-                            onClick={() => setDeletingId(s.devSessionId)}
+                            onClick={(event) =>
+                              openDelete(s.devSessionId, event.currentTarget)
+                            }
                           >
                             {t("common.delete")}
                           </Button>
@@ -509,7 +519,12 @@ export function DevSessionsPage() {
                                 <Button
                                   variant={ButtonVariant.Danger}
                                   size={ButtonSize.Small}
-                                  onClick={() => setDeletingId(s.devSessionId)}
+                                  onClick={(event) =>
+                                    openDelete(
+                                      s.devSessionId,
+                                      event.currentTarget,
+                                    )
+                                  }
                                 >
                                   {t("common.delete")}
                                 </Button>
