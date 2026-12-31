@@ -5,8 +5,11 @@ import { expect } from "e2e";
 import { waitForDialogExit } from "../../products/ownsand/e2e/dialog-exit.ts";
 import {
   FIRST_COLLIDING_SNAPSHOT_ID,
+  FIRST_COLLIDING_TEMPLATE_ID,
   SECOND_COLLIDING_SNAPSHOT_ID,
+  SECOND_COLLIDING_TEMPLATE_ID,
   SNAPSHOT_COLLISION_FIXTURE,
+  TEMPLATE_COLLISION_FIXTURE,
 } from "../../products/ownsand/e2e/snapshot-row-fixture.ts";
 
 const ACME = "0193a000-0000-7000-8000-000000000001";
@@ -18,26 +21,45 @@ const ACTION_NAMES = [
 ];
 
 const snapshotPage = test.extend<{
-  openSnapshots: (exportFailed?: boolean, collision?: boolean) => Promise<void>;
+  openSnapshots: (
+    exportFailed?: boolean,
+    collision?: boolean,
+    templateCollision?: boolean,
+  ) => Promise<void>;
   snapshotRequests: () => Promise<unknown>;
 }>({
   openSnapshots: async ({ app, browser }, use) => {
-    await use(async (exportFailed = false, collision = false) => {
-      await app.open("/");
-      if (exportFailed) {
-        await browser.evaluate(() => {
-          sessionStorage.setItem("ownsand-e2e-snapshot-export-failed", "true");
-          return true;
-        });
-      }
-      if (collision) {
-        await browser.evaluate((key) => {
-          sessionStorage.setItem(key, "true");
-          return true;
-        }, SNAPSHOT_COLLISION_FIXTURE);
-      }
-      await app.open("/orgs/acme/ownsand/snapshots");
-    });
+    await use(
+      async (
+        exportFailed = false,
+        collision = false,
+        templateCollision = false,
+      ) => {
+        await app.open("/");
+        if (exportFailed) {
+          await browser.evaluate(() => {
+            sessionStorage.setItem(
+              "ownsand-e2e-snapshot-export-failed",
+              "true",
+            );
+            return true;
+          });
+        }
+        if (collision) {
+          await browser.evaluate((key) => {
+            sessionStorage.setItem(key, "true");
+            return true;
+          }, SNAPSHOT_COLLISION_FIXTURE);
+        }
+        if (templateCollision) {
+          await browser.evaluate((key) => {
+            sessionStorage.setItem(key, "true");
+            return true;
+          }, TEMPLATE_COLLISION_FIXTURE);
+        }
+        await app.open("/orgs/acme/ownsand/snapshots");
+      },
+    );
   },
   snapshotRequests: async ({ browser }, use) => {
     await use(() =>
@@ -48,6 +70,63 @@ const snapshotPage = test.extend<{
     );
   },
 });
+
+function measureTemplateRow(browser: Browser, templateId: string) {
+  return browser.evaluate((id) => {
+    const notFound = {
+      found: false,
+      documentFits: false,
+      codeFitsDetails: false,
+      codeFitsList: false,
+      detailsFitRow: false,
+      actionFitsRow: false,
+    };
+    const list = document.querySelector('ul[aria-label="Templates"]');
+    if (!list) return notFound;
+    const rows = Array.from(list.children);
+    const row = rows.find((candidate) =>
+      Array.from(candidate.querySelectorAll("code")).some(
+        (code) => code.textContent === id,
+      ),
+    );
+    if (!row) return notFound;
+    const details = row.querySelector<HTMLElement>(".list-main")!;
+    const action = row.querySelector<HTMLElement>("button")!;
+    const code = Array.from(row.querySelectorAll("code")).find(
+      (candidate) => candidate.textContent === id,
+    )!;
+    const detailBox = details.getBoundingClientRect();
+    const actionBox = action.getBoundingClientRect();
+    const rowBox = row.getBoundingClientRect();
+    const listBox = list.getBoundingClientRect();
+    const doc = document.documentElement;
+    const isInside = (inner: DOMRect, outer: DOMRect) =>
+      inner.left >= outer.left - 0.5 &&
+      inner.right <= outer.right + 0.5 &&
+      inner.top >= outer.top - 0.5 &&
+      inner.bottom <= outer.bottom + 0.5;
+    const textRange = document.createRange();
+    textRange.selectNodeContents(details);
+    const codeRange = document.createRange();
+    codeRange.selectNodeContents(code);
+    const textRects = Array.from(textRange.getClientRects()).filter(
+      (box) => box.width > 0,
+    );
+    const codeRects = Array.from(codeRange.getClientRects()).filter(
+      (box) => box.width > 0,
+    );
+    return {
+      found: true,
+      documentFits: doc.scrollWidth === doc.clientWidth,
+      codeFitsDetails: codeRects.every((box) => isInside(box, detailBox)),
+      codeFitsList: codeRects.every((box) => isInside(box, listBox)),
+      detailsFitRow:
+        isInside(detailBox, rowBox) &&
+        textRects.every((box) => isInside(box, detailBox)),
+      actionFitsRow: isInside(actionBox, rowBox),
+    };
+  }, templateId);
+}
 
 function measureSnapshotRow(browser: Browser, id = "0193a000…00b1") {
   return browser.evaluate((snapshotId) => {
@@ -212,6 +291,39 @@ function waitForVisibleConfirmation(browser: Browser) {
     )
     .toBe("1");
 }
+
+describe("template IDs with the same abbreviation", () => {
+  snapshotPage(
+    "shows both full template IDs inside their rows at narrow widths",
+    async ({ browser, openSnapshots, screen }) => {
+      await browser.setViewport({ width: 320, height: 844 });
+      await openSnapshots(false, false, true);
+      await screen.getByRole("radio", /^Templates \(/).tap();
+      const rows = screen.getByRole("list", "Templates").getByRole("listitem");
+      await expect(rows).toHaveCount(2);
+      for (const width of [320, 360]) {
+        await browser.setViewport({ width, height: 844 });
+        await waitForCompactTopBar(browser);
+        for (const id of [
+          FIRST_COLLIDING_TEMPLATE_ID,
+          SECOND_COLLIDING_TEMPLATE_ID,
+        ]) {
+          const row = rows.filter({ hasText: id });
+          await expect(row).toBeVisible();
+          const metrics = await measureTemplateRow(browser, id);
+          expect(metrics, `Template row ${id} at ${width} px`).toMatchObject({
+            found: true,
+            documentFits: true,
+            codeFitsDetails: true,
+            codeFitsList: true,
+            detailsFitRow: true,
+            actionFitsRow: true,
+          });
+        }
+      }
+    },
+  );
+});
 
 describe("snapshot IDs with the same abbreviation", () => {
   snapshotPage(

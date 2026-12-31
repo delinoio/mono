@@ -427,7 +427,10 @@ export function SnapshotsPage() {
                       template.snapshotId,
                     );
                     return (
-                      <li key={template.templateId} className="list-row">
+                      <li
+                        key={template.templateId}
+                        className="list-row template-row"
+                      >
                         <div className="list-main">
                           <span className="list-title">{template.name}</span>
                           <span className="muted">

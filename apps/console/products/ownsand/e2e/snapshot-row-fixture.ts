@@ -4,3 +4,12 @@ export const FIRST_COLLIDING_SNAPSHOT_ID =
   "0193a001-0000-7000-8000-000000001234";
 export const SECOND_COLLIDING_SNAPSHOT_ID =
   "0193a001-0000-7000-8000-000000011234";
+export const TEMPLATE_COLLISION_FIXTURE = "ownsand-e2e-template-id-collision";
+export const FIRST_COLLIDING_TEMPLATE_ID =
+  "01999aaa-bbbb-7ccc-8ddd-000000210000";
+export const SECOND_COLLIDING_TEMPLATE_ID =
+  "01999aaa-bbbb-7ccc-8ddd-000000220000";
+export const COLLIDING_TEMPLATE_NAMES = [
+  "Example Name",
+  "Example  Name",
+] as const;

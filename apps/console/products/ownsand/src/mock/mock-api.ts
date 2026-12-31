@@ -1005,6 +1005,12 @@ export interface MockTransportOptions {
   /** Templates to add after the seeded Acme template. */
   extraTemplates?: number;
   /**
+   * Templates that replace the seeded Acme template, with their exact names
+   * and IDs. A test uses it to show rows with look-alike names and IDs that
+   * share an abbreviation.
+   */
+  templateFixtures?: readonly { templateId: string; name: string }[];
+  /**
    * How many running sandboxes, labelled `extra=<index>`, to add to the Acme
    * organization after the seeded ones, on the seeded `build-box` device with
    * the settings of the seeded running sandbox. A test uses this to fill more
@@ -1479,6 +1485,16 @@ export function createMockTransportFactory(
       acmeOrg.snapshots.push(snapshot);
     }
     const seededTemplate = acmeOrg.templates[0]!;
+    if (options.templateFixtures) {
+      acmeOrg.templates = options.templateFixtures.map(
+        ({ templateId, name }) => {
+          const template = clone(TemplateSchema, seededTemplate);
+          template.templateId = templateId;
+          template.name = name;
+          return template;
+        },
+      );
+    }
     for (let i = 0; i < (options.extraTemplates ?? 0); i++) {
       const template = clone(TemplateSchema, seededTemplate);
       template.templateId = newMockId();
