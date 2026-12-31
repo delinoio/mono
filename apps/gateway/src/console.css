@@ -2108,6 +2108,11 @@ strong.value {
   color: var(--gw-text);
 }
 
+.entity-name.exact-spaces {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .entity-sub {
   font-size: 0.8125rem;
   color: var(--gw-text-muted);

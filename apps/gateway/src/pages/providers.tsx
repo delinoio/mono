@@ -65,6 +65,17 @@ export function ProvidersPage({
   const [presetBusy, setPresetBusy] = useState(false);
 
   const rows = asArray<Values>(data);
+  // A heading and accessible name collapse each whitespace run and use Unicode
+  // NFC, so names that match there look identical. A colliding provider shows
+  // its exact spacing as ␣ characters to keep the cards distinguishable.
+  const nameCounts = new Map<string, number>();
+  for (const row of rows) {
+    const key = String(row.Name ?? "")
+      .normalize("NFC")
+      .replace(/\s+/g, " ")
+      .trim();
+    nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
+  }
   const canManageKeys = canOperate("provider.set", permissions);
   const hosted = Boolean(getHost()?.organizationId);
   const presets =
@@ -242,6 +253,13 @@ export function ProvidersPage({
                 <div className="section-stack">
                   {matches.map((row) => {
                     const name = String(row.Name ?? "");
+                    const collides =
+                      (nameCounts.get(
+                        name.normalize("NFC").replace(/\s+/g, " ").trim(),
+                      ) ?? 0) > 1;
+                    const exactName = collides
+                      ? `${name} (${name.replace(/\s/gu, "␣")})`
+                      : name;
                     const isMock = Boolean(row.Mock);
                     const isLocal = Boolean(row.Local);
                     const requiresKey = Boolean(row.RequiresKey);
@@ -253,7 +271,12 @@ export function ProvidersPage({
                         <div className="entity-card-head">
                           <div className="entity-card-title-block">
                             <div className="row">
-                              <h2 className="entity-name">{name}</h2>
+                              <h2
+                                className="entity-name exact-spaces"
+                                aria-label={collides ? exactName : undefined}
+                              >
+                                {name}
+                              </h2>
                               {isMock ? (
                                 <Badge tone={BadgeTone.Accent}>
                                   {t("providers.mock")}
@@ -284,7 +307,9 @@ export function ProvidersPage({
                             <button
                               type="button"
                               className="small"
-                              aria-label={t("providers.inspect", { name })}
+                              aria-label={t("providers.inspect", {
+                                name: exactName,
+                              })}
                               onClick={() => open({ row, page: "Providers" })}
                             >
                               {t("common.inspect")}
