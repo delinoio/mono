@@ -136,6 +136,13 @@ export function ApiKeysPage() {
   const transport = useTransport();
   const listOptions = apiKeyListOptions(organizationId, transport);
   const list = useInfiniteQuery(listOptions);
+  // An expired page token cannot succeed on retry, so drop the loaded pages
+  // and fetch the first page again with a fresh empty token.
+  const restart = () =>
+    void queryClient.resetQueries({
+      queryKey: listOptions.queryKey,
+      exact: true,
+    });
   const refresh = async (
     restartInitialRead = false,
     target = { organizationId, transport },
@@ -343,7 +350,7 @@ export function ApiKeysPage() {
           )
         }
       </QueryBoundary>
-      <ListPagination query={list} />
+      <ListPagination query={list} onRestart={restart} />
       <FormDialog
         open={creating}
         onOpenChange={(open) => {
