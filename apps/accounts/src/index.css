@@ -7,7 +7,6 @@
 :root {
   --app-background: var(--dui-color-canvas, #f2f4f6);
   --app-gap: 24px;
-  color-scheme: light dark;
   font-family: var(
     --dui-font-family,
     system-ui,
@@ -17,6 +16,12 @@
   );
   color: var(--dui-color-text);
   background: var(--app-background);
+}
+
+/* Keep OS-following color-scheme only for System appearance so it does not
+   override delino-ui's layered :root[data-theme="light"|"dark"] color-scheme. */
+:root:not([data-theme]) {
+  color-scheme: light dark;
 }
 
 * {

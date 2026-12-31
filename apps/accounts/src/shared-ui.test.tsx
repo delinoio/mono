@@ -39,4 +39,27 @@ describe("Shared delino-ui adoption in Accounts", () => {
     expect(css).not.toContain(':root[data-theme="light"]');
     expect(css).not.toContain(':root[data-theme="dark"]');
   });
+
+  test("index.css scopes color-scheme so it does not override delino-ui [data-theme]", () => {
+    const css = readFileSync(
+      fileURLToPath(new URL("./index.css", import.meta.url)),
+      "utf8",
+    );
+    const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const colorSchemeRules = [
+      ...stripped.matchAll(/(?:^|[}\s])(:root[^{]*)\{([^}]*)\}/g),
+    ]
+      .filter(([, , body]) => /\bcolor-scheme\s*:/.test(body))
+      .map(([, selector, body]) => ({
+        selector: selector.trim(),
+        body: body.trim(),
+      }));
+
+    expect(colorSchemeRules).toEqual([
+      {
+        selector: ":root:not([data-theme])",
+        body: expect.stringMatching(/\bcolor-scheme:\s*light\s+dark\s*;/),
+      },
+    ]);
+  });
 });
