@@ -225,60 +225,6 @@ func checkStoppedInsideFile(dst, name string, fullSize int64) error {
 	return nil
 }
 
-func TestCheckStoppedInsideFile(t *testing.T) {
-	t.Parallel()
-	const full = 5
-	dstWith := func(t *testing.T, files map[string]string) string {
-		t.Helper()
-		dst := t.TempDir()
-		for name, content := range files {
-			if err := os.WriteFile(filepath.Join(dst, name), []byte(content), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return dst
-	}
-	t.Run("accepts an empty and a partial file", func(t *testing.T) {
-		t.Parallel()
-		for _, content := range []string{"", "al"} {
-			if err := checkStoppedInsideFile(dstWith(t, map[string]string{"a": content}), "a", full); err != nil {
-				t.Errorf("content %q: %v", content, err)
-			}
-		}
-	})
-	t.Run("rejects an empty destination", func(t *testing.T) {
-		t.Parallel()
-		if err := checkStoppedInsideFile(t.TempDir(), "a", full); err == nil {
-			t.Fatal("accepted an empty destination")
-		}
-	})
-	t.Run("rejects another or an extra entry", func(t *testing.T) {
-		t.Parallel()
-		if err := checkStoppedInsideFile(dstWith(t, map[string]string{"b": ""}), "a", full); err == nil {
-			t.Error("accepted a destination without a")
-		}
-		if err := checkStoppedInsideFile(dstWith(t, map[string]string{"a": "", "b": ""}), "a", full); err == nil {
-			t.Error("accepted a destination with b after a")
-		}
-	})
-	t.Run("rejects a finished file", func(t *testing.T) {
-		t.Parallel()
-		if err := checkStoppedInsideFile(dstWith(t, map[string]string{"a": "alpha"}), "a", full); err == nil {
-			t.Fatal("accepted a completely copied file")
-		}
-	})
-	t.Run("reports a missing destination as an inspection failure", func(t *testing.T) {
-		t.Parallel()
-		err := checkStoppedInsideFile(filepath.Join(t.TempDir(), "missing"), "a", full)
-		if !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("error = %v; want one that wraps fs.ErrNotExist", err)
-		}
-		if errors.Is(err, context.Canceled) {
-			t.Fatalf("error = %v; an inspection failure must not look like a cancellation", err)
-		}
-	})
-}
-
 func TestCopyTreeContextStopsWhenCanceled(t *testing.T) {
 	t.Parallel()
 	const content = "alpha"

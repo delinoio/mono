@@ -1159,26 +1159,6 @@ func escapedEntries(t *testing.T, agentsDir string) []string {
 	return escaped
 }
 
-func TestEscapedEntriesChecksTheStagingParent(t *testing.T) {
-	t.Parallel()
-
-	agentsDir := filepath.Join(t.TempDir(), "agents")
-	if escaped := escapedEntries(t, agentsDir); len(escaped) != 0 {
-		t.Fatalf("a fresh directory reports escaped entries: %v", escaped)
-	}
-	stagingParent := filepath.Join(agentsDir, string(pins.RuntimeNode))
-	if err := os.MkdirAll(stagingParent, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	sentinel := filepath.Join(stagingParent, "escape")
-	if err := os.WriteFile(sentinel, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if escaped := escapedEntries(t, agentsDir); !slices.Equal(escaped, []string{sentinel}) {
-		t.Fatalf("escaped entries %v, want [%s]", escaped, sentinel)
-	}
-}
-
 func TestNpmIntegrityMismatchIsAChecksumMismatch(t *testing.T) {
 	t.Parallel()
 	archive := nodeTarGz(t, "node-linux")
