@@ -12,7 +12,11 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { RequestState } from "@delino/sandrun-protos/v1/common_pb";
+import {
+  Priority,
+  RequestState,
+  WorkloadKind,
+} from "@delino/sandrun-protos/v1/common_pb";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
@@ -146,13 +150,48 @@ describe("destructive confirmations identify the selected item", () => {
     ).toBeTruthy();
   });
 
-  test("names a request without a source by full ID", async () => {
+  test("names a dev session request by its owner source and full ID", async () => {
     renderPage(`/orgs/${MOCK_IDS.acme}/requests`);
     const row = await screen.findByRole("row", { name: /windows-dev/ });
     await click(within(row).getByRole("button", { name: "Cancel" }));
     expect(
       await screen.findByRole("alertdialog", {
-        name: `Cancel request ${MOCK_IDS.queuedDev}?`,
+        name: `Cancel request ${MOCK_USER} (${MOCK_IDS.queuedDev})?`,
+      }),
+    ).toBeTruthy();
+  });
+
+  test("names a request without a source by full ID", async () => {
+    const requestId = "0193b000-0000-7000-8000-0000000000e9";
+    renderPage(`/orgs/${MOCK_IDS.acme}/requests`, {
+      workFixtures: [
+        {
+          organizationId: MOCK_IDS.acme,
+          requests: [
+            {
+              requestId,
+              runnerProfileId: MOCK_IDS.linuxProfile,
+              kind: WorkloadKind.GITHUB_JOB,
+              sourceKey: "",
+              state: RequestState.QUEUED,
+              priority: Priority.NORMAL,
+              queuedAt: timestampNow(),
+            },
+          ],
+        },
+      ],
+    });
+    const table = await screen.findByRole("table", { name: "Requests" });
+    const rows = await within(table).findAllByRole("row");
+    const row = rows.find((candidate) => {
+      const cells = within(candidate).queryAllByRole("cell");
+      return cells.length > 3 && cells[3].textContent === "—";
+    });
+    expect(row).toBeTruthy();
+    await click(within(row!).getByRole("button", { name: "Cancel" }));
+    expect(
+      await screen.findByRole("alertdialog", {
+        name: `Cancel request ${requestId}?`,
       }),
     ).toBeTruthy();
   });

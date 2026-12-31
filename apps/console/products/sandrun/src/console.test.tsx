@@ -9145,7 +9145,7 @@ describe("work", () => {
       await click(first.getByRole("button", { name: "Cancel" }));
       const next = await openCancellation(
         /windows-dev/,
-        `Cancel request ${MOCK_IDS.queuedDev}?`,
+        `Cancel request ${MOCK_USER} (${MOCK_IDS.queuedDev})?`,
       );
 
       await act(async () => {

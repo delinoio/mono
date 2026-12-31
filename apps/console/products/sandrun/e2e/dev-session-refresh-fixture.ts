@@ -32,7 +32,7 @@ export const DEV_SESSION_REFRESH_CASES = [
     page: "Requests",
     workRow: "0193b000…00e3",
     action: "Cancel",
-    dialog: `Cancel request ${MOCK_IDS.queuedDev}?`,
+    dialog: `Cancel request ${MOCK_USER} (${MOCK_IDS.queuedDev})?`,
     confirm: "Cancel request",
     session: "msvc build",
     activeState: "Queued",

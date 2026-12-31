@@ -8,7 +8,10 @@ import {
 } from "../../products/sandrun/e2e/audit-delegated-fixture.ts";
 import { AuditAction } from "@delino/sandrun-protos/v1/audit_pb";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
-import { MOCK_IDS } from "../../products/sandrun/src/mock/mock-api.ts";
+import {
+  MOCK_IDS,
+  MOCK_USER,
+} from "../../products/sandrun/src/mock/mock-api.ts";
 import { REQUEST_CANCELLATION_FIXTURE } from "../../products/sandrun/e2e/request-cancellation-fixture.ts";
 import {
   NEWER_ENDED_REQUEST_SOURCE,
@@ -1339,7 +1342,7 @@ describe("request cancellation", () => {
     await dev.getByRole("button", "Cancel", { exact: true }).tap();
     const devDialog = screen.getByRole(
       "alertdialog",
-      `Cancel request ${MOCK_IDS.queuedDev}?`,
+      `Cancel request ${MOCK_USER} (${MOCK_IDS.queuedDev})?`,
     );
     const devConfirm = devDialog.getByRole("button", "Cancel request");
     await expect(devDialog).toBeVisible();
