@@ -457,7 +457,7 @@ test("files that tooling tests read select those tests", async (t) => {
     ]),
     [
       ".github/workflows/ownsand-linux-image.yml",
-      ["scripts/ci/deploy-scripts.test.mjs"],
+      ["scripts/ci/deploy-workflow.test.mjs"],
     ],
     ["LICENSE-APACHE", [delidevRelease, dependencyLicenses]],
     ["NOTICE", [delidevRelease]],
