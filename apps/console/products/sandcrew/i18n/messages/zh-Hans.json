@@ -206,6 +206,8 @@
   "sessions.empty.body": "启动会话，让编程智能体在沙箱中执行任务。",
   "sessions.empty.start": "启动会话",
   "sessions.empty.all": "组织中还没有会话",
+  "sessions.empty.loadedTitle": "目前已加载的页面中没有会话",
+  "sessions.empty.loadedBody": "更早的会话可能位于后续页面中。",
   "sessions.row": "{vendor} · {owner} · 创建于 {created}",
   "sessions.rowEnded": "{vendor} · {owner} · 创建于 {created} · 结束于 {ended}",
   "sessions.ownerYou": "您",

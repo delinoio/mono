@@ -209,6 +209,8 @@
   "sessions.empty.body": "Start a session to give a coding agent a task in a sandbox.",
   "sessions.empty.start": "Start a session",
   "sessions.empty.all": "The organization has no sessions yet",
+  "sessions.empty.loadedTitle": "No sessions among those loaded so far",
+  "sessions.empty.loadedBody": "Older sessions may be available on later pages.",
   "sessions.row": "{vendor} · {owner} · created {created}",
   "sessions.rowEnded": "{vendor} · {owner} · created {created} · ended {ended}",
   "sessions.ownerYou": "You",

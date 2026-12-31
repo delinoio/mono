@@ -2718,6 +2718,104 @@ describe("session list", () => {
     renderConsole(`/orgs/${MOCK_IDS.northwind}/sessions`);
     expect(await screen.findByText("You have no sessions yet")).toBeTruthy();
   });
+
+  test("keeps Show more and avoids the organization-empty message when watched deletions clear a loaded page", async () => {
+    window.localStorage.setItem("sandcrew.session-filter", "all");
+    const base = createMockTransport();
+    const queryClient = testQueryClient();
+    const session = (sessionId: string, label: string) =>
+      create(SessionSchema, {
+        sessionId,
+        organizationId: ACME,
+        ownerUserId: MOCK_USER,
+        label,
+        vendor: AgentVendor.CLAUDE_CODE,
+        state: SessionState.ENDED,
+      });
+    const loaded = Array.from({ length: 50 }, (_, index) =>
+      session(`loaded-${index}`, `Loaded session ${index}`),
+    );
+    const older = session("older-session", "Older session");
+    const deleted = holdResponse();
+    let firstPageRequests = 0;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name !== "ListSessions") return response;
+        const input = rest[3] as Partial<ListSessionsRequest>;
+        const page = response.message as ListSessionsResponse;
+        if (input.pageToken === "older") {
+          page.sessions = [older];
+          page.nextPageToken = "";
+        } else {
+          firstPageRequests++;
+          page.sessions = loaded;
+          page.nextPageToken = "older";
+        }
+        return response;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSessions") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            let sent = false;
+            for await (const message of response.message) {
+              yield message;
+              if (sent) continue;
+              await deleted.promise;
+              sent = true;
+              for (const row of loaded) {
+                yield create(WatchSessionsResponseSchema, {
+                  event: {
+                    case: "sessionDeleted",
+                    value: { sessionId: row.sessionId },
+                  },
+                }) as unknown as typeof message;
+              }
+            }
+          })(),
+        };
+      },
+    };
+    try {
+      renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
+      const list = await screen.findByRole("list", { name: "Sessions" });
+      expect(within(list).getAllByRole("link")).toHaveLength(50);
+      // Wait for the first watch response to reload the list.
+      await waitFor(() => expect(firstPageRequests).toBeGreaterThan(1));
+      const showMore = screen.getByRole("button", { name: "Show more" });
+      await waitFor(() =>
+        expect(showMore.hasAttribute("disabled")).toBe(false),
+      );
+
+      await act(async () => deleted.resolve());
+      await waitFor(() =>
+        expect(screen.queryByRole("list", { name: "Sessions" })).toBeNull(),
+      );
+      expect(
+        await screen.findByText("No sessions among those loaded so far"),
+      ).toBeTruthy();
+      expect(
+        screen.queryByText("The organization has no sessions yet"),
+      ).toBeNull();
+      expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
+
+      await click(screen.getByRole("button", { name: "Show more" }));
+      const olderList = await screen.findByRole("list", {
+        name: "Sessions",
+      });
+      expect(within(olderList).getByText("Older session")).toBeTruthy();
+      expect(
+        screen.queryByText("No sessions among those loaded so far"),
+      ).toBeNull();
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    } finally {
+      deleted.resolve();
+    }
+  });
 });
 
 describe("session list after a pending first read", () => {

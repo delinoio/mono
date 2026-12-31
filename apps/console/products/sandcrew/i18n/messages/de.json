@@ -206,6 +206,8 @@
   "sessions.empty.body": "Starten Sie eine Sitzung, um einem Coding-Agenten eine Aufgabe in einer Sandbox zu geben.",
   "sessions.empty.start": "Sitzung starten",
   "sessions.empty.all": "Die Organisation hat noch keine Sitzungen",
+  "sessions.empty.loadedTitle": "Keine Sitzungen in den bisher geladenen Seiten",
+  "sessions.empty.loadedBody": "Möglicherweise sind auf späteren Seiten weitere Sitzungen vorhanden.",
   "sessions.row": "{vendor} · {owner} · erstellt: {created}",
   "sessions.rowEnded": "{vendor} · {owner} · erstellt: {created} · beendet: {ended}",
   "sessions.ownerYou": "Sie",

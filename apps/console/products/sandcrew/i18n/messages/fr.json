@@ -206,6 +206,8 @@
   "sessions.empty.body": "Démarrez une session pour confier une tâche à un agent de programmation dans un bac à sable.",
   "sessions.empty.start": "Démarrer une session",
   "sessions.empty.all": "L’organisation n’a pas encore de session",
+  "sessions.empty.loadedTitle": "Aucune session parmi celles chargées jusqu’ici",
+  "sessions.empty.loadedBody": "Des sessions plus anciennes peuvent se trouver dans les pages suivantes.",
   "sessions.row": "{vendor} · {owner} · création : {created}",
   "sessions.rowEnded": "{vendor} · {owner} · création : {created} · fin : {ended}",
   "sessions.ownerYou": "Vous",
