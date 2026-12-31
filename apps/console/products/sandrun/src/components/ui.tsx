@@ -261,6 +261,7 @@ export function QueryBoundary<T>({
   errorTitle?: string;
   children: (data: T) => ReactNode;
 }) {
+  const { t } = useI18n();
   if (showsFullError(query)) {
     return (
       <ErrorNotice
@@ -271,6 +272,13 @@ export function QueryBoundary<T>({
     );
   }
   if (query.isPending || query.data === undefined) {
+    if (query.fetchStatus === "paused") {
+      return (
+        <div className="notice" role="status">
+          <p>{t("common.loadingPausedOffline")}</p>
+        </div>
+      );
+    }
     return <Loading label={loading} />;
   }
   return (

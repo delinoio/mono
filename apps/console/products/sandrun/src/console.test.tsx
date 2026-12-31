@@ -8659,6 +8659,57 @@ describe("work", () => {
     expect(await screen.findByText("No requests match")).toBeTruthy();
   });
 
+  test("explains a paused Requests filter while offline and resumes when online", async () => {
+    const mock = createMockTransport();
+    const calls: DescMethodUnary[] = [];
+    const transport: Transport = {
+      ...mock,
+      unary(method, ...args) {
+        if (method.name === WorkService.method.listRequests.name) {
+          calls.push(method);
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/requests`, { transport });
+    await screen.findByRole("table", { name: "Requests" });
+    expect(calls).toHaveLength(1);
+
+    try {
+      await act(async () => {
+        onlineManager.setOnline(false);
+      });
+      await click(screen.getByRole("combobox", { name: "State" }));
+      await click(await screen.findByRole("option", { name: "Failed" }));
+
+      expect(
+        await screen.findByText(
+          "You are offline. Loading is paused until the connection returns.",
+        ),
+      ).toBeTruthy();
+      expect(
+        screen.queryByRole("status", { name: "Loading requests" }),
+      ).toBeNull();
+      expect(screen.queryByRole("table", { name: "Requests" })).toBeNull();
+      expect(calls).toHaveLength(1);
+
+      await act(async () => {
+        onlineManager.setOnline(true);
+      });
+      expect(await screen.findByText("No requests match")).toBeTruthy();
+      expect(
+        screen.queryByText(
+          "You are offline. Loading is paused until the connection returns.",
+        ),
+      ).toBeNull();
+      expect(calls).toHaveLength(2);
+    } finally {
+      await act(async () => {
+        onlineManager.setOnline(true);
+      });
+    }
+  });
+
   test("pages active requests before ended requests in descending end time", async () => {
     const client = createClient(WorkService, createMockTransport());
     const organizationId = MOCK_IDS.acme;
