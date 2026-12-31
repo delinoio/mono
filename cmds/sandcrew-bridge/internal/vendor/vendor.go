@@ -20,7 +20,6 @@ import (
 // Environment variables of the bridge process.
 const (
 	EnvPrefix            = "SANDCREW_"
-	EnvSessionID         = "SANDCREW_SESSION_ID"
 	EnvVendorCredential  = "SANDCREW_VENDOR_CREDENTIAL"
 	envAnthropicAPIKey   = "ANTHROPIC_API_KEY"
 	envClaudeOAuthToken  = "CLAUDE_CODE_OAUTH_TOKEN"

@@ -506,13 +506,10 @@ func (l *Lease) watch(ctx context.Context) {
 	}
 }
 
-// renewOnce takes or renews the lease once. A renewal of a held lease is
+// renewOnceWithin takes or renews the lease once. A renewal of a held lease is
 // bounded by the confirmed expiry, because a result after it is useless. A
-// failed renewal keeps the lease until that expiry.
-func (l *Lease) renewOnce(ctx context.Context) { l.renewOnceWithin(ctx, ctx) }
-
-// renewOnceWithin is renewOnce with the call bounded by callParent instead of
-// ctx. It checks ctx before starting the call and before applying its result.
+// failed renewal keeps the lease until that expiry. callParent bounds the call.
+// ctx is checked before starting the call and before applying its result.
 func (l *Lease) renewOnceWithin(ctx, callParent context.Context) {
 	epoch, expireAt, held := l.snapshot()
 	if held && !l.deadlineNow().Before(expireAt) {

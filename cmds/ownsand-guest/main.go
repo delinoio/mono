@@ -68,20 +68,20 @@ func main() {
 	os.Exit(code)
 }
 
-// growStopTimeout bounds the wait of run for the disk growth after the
-// service ends. It is shorter than serviceStopTimeout (service_windows.go),
-// which also covers the drain of the service, so a stuck growth cannot make
-// the Service Control Manager give up on the stop.
+// growStopTimeout bounds the wait of runWithHooks for the disk growth after
+// the service ends. It is shorter than serviceStopTimeout
+// (service_windows.go), which also covers the drain of the service, so a stuck
+// growth cannot make the Service Control Manager give up on the stop.
 const growStopTimeout = 5 * time.Second
 
-// runHooks holds the optional seams of run. The zero value selects the
-// production behavior.
+// runHooks holds the optional seams of runWithHooks. The zero value selects
+// the production behavior.
 type runHooks struct {
 	initChild initChildConfig
 	// ready is called once, after the listener and the state directory are
 	// owned and before the service starts to serve. It is not called when
-	// run returns earlier. The Windows service reports Running when it
-	// fires (service_windows.go).
+	// runWithHooks returns earlier. The Windows service reports Running when
+	// it fires (service_windows.go).
 	ready func()
 	// growDisk replaces growSystemDisk. It must return soon after its
 	// context ends.
@@ -137,13 +137,9 @@ func guestFlags() (*flag.FlagSet, *guestOptions) {
 	return fs, opts
 }
 
-// run serves the GuestService until ctx ends. openLog returns the log
-// output for the state directory; nil logs to standard error.
-func run(ctx context.Context, args []string, openLog func(stateDir string) (logOutput, error), processors ...sdklog.Processor) int {
-	return runWithHooks(ctx, args, openLog, runHooks{}, processors...)
-}
-
-// runWithHooks is run with the seams of hooks.
+// runWithHooks serves the GuestService until ctx ends. openLog returns the log
+// output for the state directory; nil logs to standard error. hooks holds the
+// optional seams.
 func runWithHooks(ctx context.Context, args []string, openLog func(stateDir string) (logOutput, error), hooks runHooks, processors ...sdklog.Processor) int {
 	fs, opts := guestFlags()
 	if hooks.invalidArguments != nil {
@@ -177,7 +173,7 @@ func runWithHooks(ctx context.Context, args []string, openLog func(stateDir stri
 		}
 		if out.Close != nil {
 			// Registered first, so that it runs after every other deferred
-			// call of run, which still log.
+			// call of runWithHooks, which still log.
 			defer out.Close()
 		}
 		logOut = out.W
@@ -244,8 +240,8 @@ func runWithHooks(ctx context.Context, args []string, openLog func(stateDir stri
 			grow = growSystemDisk
 		}
 		// The growth ends with ctx, so that stopping the helper also stops
-		// the command that it runs, and run does not return (and the
-		// Windows service does not report stopped) while that command
+		// the command that it runs, and runWithHooks does not return (and
+		// the Windows service does not report stopped) while that command
 		// still runs. Registered after the deferred calls above, so that
 		// it runs before the state lock and the logger are released.
 		defer startDiskGrowth(ctx, logger, growStopTimeout, grow)()

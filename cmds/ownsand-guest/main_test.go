@@ -29,6 +29,11 @@ import (
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 )
 
+// run is runWithHooks without hooks.
+func run(ctx context.Context, args []string, openLog func(stateDir string) (logOutput, error), processors ...sdklog.Processor) int {
+	return runWithHooks(ctx, args, openLog, runHooks{}, processors...)
+}
+
 // runCapturingStderr runs run with args and returns its exit code and what
 // it wrote to os.Stderr.
 func runCapturingStderr(t *testing.T, args []string, processors ...sdklog.Processor) (int, string) {

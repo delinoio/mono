@@ -52,6 +52,9 @@ func newTestLease() (*Lease, *atomic.Int32) {
 	return l, &lost
 }
 
+// renewOnce is renewOnceWithin with ctx also bounding the call.
+func (l *Lease) renewOnce(ctx context.Context) { l.renewOnceWithin(ctx, ctx) }
+
 // acquireFor gives the lease to l until the real time expireAt, as a
 // confirmed acquisition does.
 func acquireFor(t *testing.T, l *Lease, expireAt time.Time) {
