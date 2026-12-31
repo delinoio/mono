@@ -2,11 +2,8 @@
 import { Priority, RequestState } from "@delino/sandrun-protos/v1/common_pb";
 import type { Request, Runner } from "@delino/sandrun-protos/v1/work_pb";
 import { type WatchQueueEvent, WatchQueueEventKind } from "sandrun-sdk";
-import {
-  compareTimestamps,
-  TERMINAL_REQUEST_STATES,
-  TERMINAL_RUNNER_STATES,
-} from "./format.ts";
+import { compareTimestamps } from "../../../src/shared/compare-timestamps.ts";
+import { TERMINAL_REQUEST_STATES, TERMINAL_RUNNER_STATES } from "./format.ts";
 
 /** The connection state of the live queue view. */
 export enum LiveState {

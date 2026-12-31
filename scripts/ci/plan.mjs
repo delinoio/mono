@@ -90,7 +90,7 @@ const fixtureTestInputs = new Map([
   [".github/workflows/nightly-tests.yml", ["scripts/ci/ci-workflows.test.mjs"]],
   [
     ".github/workflows/ownsand-linux-image.yml",
-    ["scripts/ci/deploy-scripts.test.mjs"],
+    ["scripts/ci/deploy-workflow.test.mjs"],
   ],
   [
     ".github/workflows/ci-e2e.yml",
@@ -99,6 +99,19 @@ const fixtureTestInputs = new Map([
   [".github/workflows/ci-delidev.yml", ["scripts/ci/delidev-release.test.mjs"]],
   // The Go test command of the SandFlow worker job.
   [".github/workflows/ci-rust.yml", [plannerTest]],
+  // The release tests copy the root license files into their fixtures, and the
+  // dependency license test reads the reference Apache text.
+  [
+    "LICENSE-APACHE",
+    [
+      "scripts/ci/delidev-release.test.mjs",
+      "scripts/ci/dependency-licenses.test.mjs",
+    ],
+  ],
+  ["NOTICE", ["scripts/ci/delidev-release.test.mjs"]],
+  // The release binary test assembles the agent with its license file from the
+  // repository root.
+  ["cmds/ownsand-agent/LICENSE", ["scripts/ci/release-binaries.test.mjs"]],
   // The schemas that the SandFlow worker compiles.
   ["servers/sandflow-api/worker/build.rs", [plannerTest]],
   // The modules that the Gateway dependency test imports, directly and through
@@ -189,6 +202,8 @@ function planFixtures(paths) {
     if (imageScriptTest.test(path)) tests.add(plannerTest);
     if (realApiSuiteInput.test(path) || envLoaderInput.test(path))
       tests.add("scripts/ci/turbo-env.test.mjs");
+    if (realApiSuiteInput.test(path))
+      tests.add("scripts/dev/check-changed.test.mjs");
     if (
       path.startsWith(".agents/skills/") ||
       path === "skills-lock.json" ||
@@ -503,16 +518,22 @@ export function isWorkflowInput(path) {
   );
 }
 
-// Protobuf schema inputs: the schemas, the buf configuration and the
-// generation script. The protos job, which the `go` output selects, lints
-// them, checks breaking changes and fails when the committed Go or TypeScript
-// bindings differ from the generated output.
+// Protobuf schema inputs: the schemas, the buf configuration, the generation
+// script and the production removal list of the breaking-change check. The
+// protos job, which the `go` output selects, lints them, checks breaking
+// changes and fails when the committed Go or TypeScript bindings differ from
+// the generated output.
 const protoInputs = new Set([
   "protos/buf.yaml",
   "protos/buf.gen.yaml",
   "protos/buf.lock",
+  "protos/production-v1-removals.txt",
   "scripts/protos.sh",
 ]);
+
+// The `protos` job step runs this module inline to recognize Git's empty tree
+// as the comparison base, so a change to it alone must select the Go checks.
+const protosEmptyComparison = "scripts/ci/empty-comparison.mjs";
 
 // The TypeScript binding packages in `protos/delino/<name>/`: the committed
 // `*_pb.ts` bindings that the drift check compares, and the package manifest,
@@ -673,6 +694,7 @@ export function isGoInput(path) {
     path === ownsandApiLauncher ||
     path.startsWith(devLauncherModules) ||
     path === workspaceNodeHelper ||
+    path === protosEmptyComparison ||
     path === golangciConfig ||
     path === sandflowRuntime ||
     path.startsWith(linoShareAssets) ||

@@ -4,7 +4,7 @@ import {
   parseGitHubCallback,
   stripCallbackFromAddress,
 } from "./github-callback.ts";
-import { takeSecretFromAddress } from "./invitation.ts";
+import { takeSecretFromAddress } from "../../../src/shared/invitation-secret.ts";
 import { parseRoute, RouteId } from "./router.tsx";
 
 /** The routes whose address carries a one-time secret or callback. */

@@ -367,6 +367,8 @@ test("skill and rule changes select only their tooling tests", (t) => {
 test("files that tooling tests read select those tests", async (t) => {
   const workflows = "scripts/ci/ci-workflows.test.mjs";
   const delidevRelease = "scripts/ci/delidev-release.test.mjs";
+  const dependencyLicenses = "scripts/ci/dependency-licenses.test.mjs";
+  const releaseBinaries = "scripts/ci/release-binaries.test.mjs";
   const workspaceNode = "scripts/ci/workspace-node.test.mjs";
   const qaMobile = "scripts/dev/qa-mobile.test.mjs";
   const planner = "scripts/ci/plan.test.mjs";
@@ -455,8 +457,11 @@ test("files that tooling tests read select those tests", async (t) => {
     ]),
     [
       ".github/workflows/ownsand-linux-image.yml",
-      ["scripts/ci/deploy-scripts.test.mjs"],
+      ["scripts/ci/deploy-workflow.test.mjs"],
     ],
+    ["LICENSE-APACHE", [delidevRelease, dependencyLicenses]],
+    ["NOTICE", [delidevRelease]],
+    ["cmds/ownsand-agent/LICENSE", [releaseBinaries]],
     ...[
       "Cargo.lock",
       "apps/delidev/src-tauri/Cargo.toml",
@@ -465,7 +470,13 @@ test("files that tooling tests read select those tests", async (t) => {
     ].map((path) => [path, ["scripts/ci/native-version.test.mjs"]]),
     ...[
       "apps/accounts/e2e-api/billing.e2e.ts",
+      "apps/accounts/e2e-api.config.ts",
       "apps/console/products/ownsand/e2e-api.config.ts",
+    ].map((path) => [
+      path,
+      ["scripts/ci/turbo-env.test.mjs", "scripts/dev/check-changed.test.mjs"],
+    ]),
+    ...[
       "servers/accounts-api/internal/config/config.go",
       "servers/ownsand-api/internal/config/config.go",
     ].map((path) => [path, ["scripts/ci/turbo-env.test.mjs"]]),
@@ -1610,7 +1621,9 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
     "protos/buf.yaml",
     "protos/buf.gen.yaml",
     "protos/buf.lock",
+    "protos/production-v1-removals.txt",
     "scripts/protos.sh",
+    "scripts/ci/empty-comparison.mjs",
     "protos/delino/ownsand/buf.gen.yaml",
     "protos/delino/ownsand/package.json",
     "protos/delino/ownsand/tsconfig.json",

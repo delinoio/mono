@@ -1568,6 +1568,27 @@ test("CI workflow checks the dependency licenses", () => {
   );
 });
 
+test("dependency audit checks macOS Go code with cgo", () => {
+  const jobs = workflowJobs(
+    readFileSync(join(root, ".github/workflows/dependency-audit.yml"), "utf8"),
+  );
+  const linuxJob = jobs.get("go");
+  assert.ok(linuxJob, "Expected the Linux Go vulnerability job");
+  assert.match(linuxJob, /^    runs-on: ubuntu-latest$/mu);
+  assert.match(linuxJob, /for goos in linux windows darwin;/u);
+
+  const darwinJob = jobs.get("go-darwin");
+  assert.ok(darwinJob, "Expected the macOS Go vulnerability job");
+  assert.match(darwinJob, /^    runs-on: macos-latest$/mu);
+  assert.match(darwinJob, /^      CGO_ENABLED: "1"$/mu);
+  assert.match(darwinJob, /^      GOARCH: arm64$/mu);
+  assert.match(
+    darwinJob,
+    /go install golang\.org\/x\/vuln\/cmd\/govulncheck@v1\.11\.0/u,
+  );
+  assert.match(darwinJob, /govulncheck" \.\/\.\.\./u);
+});
+
 // Read-only text check: the workflows job lints and audits the workflows with
 // pinned tools.
 test("CI workflow lints and audits the workflows", () => {

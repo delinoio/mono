@@ -46,7 +46,7 @@ import {
 } from "../components/ui.tsx";
 import { formatTime, labels } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
-import { invitationLink } from "../invitation.ts";
+import { invitationLink } from "../../../../src/shared/invitation-secret.ts";
 import { membersBoundary, useMembers } from "../members.ts";
 import {
   FOLLOW_ALL_PAGES_OPTIONS,

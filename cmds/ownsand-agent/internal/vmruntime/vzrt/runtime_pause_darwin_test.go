@@ -99,6 +99,74 @@ func TestPauseResumeEndedContextStartsNoNativeCall(t *testing.T) {
 	})
 }
 
+// TestResumeEndedContextDuringReconciliationStartsNoNativeCall covers a
+// context that ends while the state reconciliation reads native state. A VM
+// that still needs a native resume returns the context result without
+// starting the transition.
+func TestResumeEndedContextDuringReconciliationStartsNoNativeCall(t *testing.T) {
+	t.Parallel()
+	t.Run("during state reconciliation", func(t *testing.T) {
+		r, v, calls := newPauseTestRuntime(t, true, nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		v.mu.Lock()
+		v.stateUncertain = true
+		v.mu.Unlock()
+		v.ops.state = func() vz.VirtualMachineState {
+			cancel()
+			return vz.VirtualMachineStatePaused
+		}
+		err := r.Resume(ctx, v)
+		if !errors.Is(err, context.Canceled) || errors.Is(err, vmruntime.ErrStateUncertain) {
+			t.Fatalf("Resume = %v, want context.Canceled without ErrStateUncertain", err)
+		}
+		if n := calls.resume.Load(); n != 0 {
+			t.Fatalf("Resume made %d native calls, want 0", n)
+		}
+		if !pausedFlag(v) {
+			t.Fatal("Resume cleared the paused flag")
+		}
+	})
+	t.Run("confirmed running state wins over ended context", func(t *testing.T) {
+		r, v, calls := newPauseTestRuntime(t, false, nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		v.mu.Lock()
+		v.stateUncertain = true
+		v.mu.Unlock()
+		v.ops.state = func() vz.VirtualMachineState {
+			cancel()
+			return vz.VirtualMachineStateRunning
+		}
+		if err := r.Resume(ctx, v); err != nil {
+			t.Fatalf("Resume = %v, want nil for a confirmed Running state", err)
+		}
+		if n := calls.resume.Load(); n != 0 {
+			t.Fatalf("Resume made %d native calls, want 0", n)
+		}
+	})
+}
+
+func TestResumeCanceledDuringNativeCallStaysUncertain(t *testing.T) {
+	t.Parallel()
+	r, v, calls := newPauseTestRuntime(t, true, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	v.ops.resume = func() error {
+		calls.resume.Add(1)
+		cancel()
+		return nil
+	}
+	v.ops.state = func() vz.VirtualMachineState { return vz.VirtualMachineStatePaused }
+	err := r.Resume(ctx, v)
+	if !errors.Is(err, vmruntime.ErrStateUncertain) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Resume = %v, want ErrStateUncertain and context.Canceled", err)
+	}
+	if n := calls.resume.Load(); n != 1 {
+		t.Fatalf("Resume made %d native calls, want 1", n)
+	}
+}
+
 func TestPauseFlushCanceledByCommandContextLeavesVMRunning(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())

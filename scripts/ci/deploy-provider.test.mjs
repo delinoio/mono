@@ -2,7 +2,7 @@
 //
 // Fixtures for `deploy-provider.sh`, the provider helper of the deploy steps
 // in `.github/workflows/deploy.yml`, against a stubbed `curl`.
-// `deploy-scripts.test.mjs` covers the scripts that call it.
+// `deploy-targets.test.mjs` covers the scripts that call it.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {

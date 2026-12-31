@@ -88,6 +88,8 @@
   "product.sandflow.description": "定时与事件驱动的自动化工作流。",
   "product.gateway.description": "托管 LLM 网关、路由与支出预算管理。",
   "membersDescription": "邀请团队成员、管理组织角色并配置 {name} 设置。",
+  "membersAdminDescription": "邀请团队成员、移除普通成员并查看组织成员列表。",
+  "membersMemberDescription": "查看组织成员列表并退出团队。",
   "personalMembersDescription": "您的个人组织仅属于您的账户。如需与团队协作，请创建团队组织。",
   "inviteSectionTitle": "邀请成员",
   "emailPlaceholder": "teammate@company.com",

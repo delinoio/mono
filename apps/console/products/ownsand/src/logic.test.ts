@@ -40,13 +40,9 @@ import {
   ttlErrors,
 } from "./forms.ts";
 import {
-  invitationLink,
   openInvitationFromAddress,
   PENDING_INVITATION_KEY,
   pendingInvitation,
-  secretFromFragment,
-  secretFromInput,
-  takeSecretFromAddress,
 } from "./invitation.ts";
 import { can, canManageMember, Permission } from "./roles.ts";
 import {
@@ -323,42 +319,6 @@ describe("mock mode decision", () => {
 });
 
 describe("invitation secrets", () => {
-  test("builds a link with the secret in the fragment and reads it back", () => {
-    const link = invitationLink("https://ownsand.delino.io", "osi_a+b/c");
-    expect(link).toBe(
-      "https://ownsand.delino.io/invitations/accept#secret=osi_a%2Bb%2Fc",
-    );
-    expect(secretFromInput(link)).toBe("osi_a+b/c");
-    expect(secretFromFragment(new URL(link).hash)).toBe("osi_a+b/c");
-  });
-
-  test("accepts a bare secret and rejects other text", () => {
-    expect(secretFromInput(" osi_123 ")).toBe("osi_123");
-    expect(secretFromInput("two words")).toBeUndefined();
-    expect(
-      secretFromInput("https://ownsand.delino.io/invitations/accept"),
-    ).toBeUndefined();
-    expect(secretFromInput("")).toBeUndefined();
-  });
-
-  test("removes the fragment from the address bar after reading it", () => {
-    const calls: string[] = [];
-    const secret = takeSecretFromAddress(
-      {
-        hash: "#secret=osi_x",
-        origin: "https://ownsand.delino.io",
-        pathname: "/invitations/accept",
-        search: "",
-      },
-      {
-        replaceState: (_s: unknown, _t: string, url?: string | URL | null) =>
-          calls.push(String(url)),
-      },
-    );
-    expect(secret).toBe("osi_x");
-    expect(calls).toEqual(["https://ownsand.delino.io/invitations/accept"]);
-  });
-
   test("drops the stored secret only when the address carries a new one", () => {
     const history = { replaceState: () => {} };
     const at = (hash: string) => ({

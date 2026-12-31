@@ -37,6 +37,8 @@ export const MAX_VCPU_COUNT = 1024;
 export const MAX_MEMORY_MIB = 16_777_216;
 export const MAX_DISK_GIB = 1_048_576;
 
+// Runner profile name length from servers/sandrun-api/internal/profile/validate.go.
+export const MAX_PROFILE_NAME_LENGTH = 40;
 const PROFILE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_WORKSPACE_PATH_BYTES = 1024;
 // 255 bytes (the file name limit of the guest filesystems) minus 64 bytes for
@@ -515,7 +517,7 @@ export function profileErrors(
   const errors: ProfileErrors = {};
   if (
     values.name.length < 1 ||
-    values.name.length > 40 ||
+    values.name.length > MAX_PROFILE_NAME_LENGTH ||
     !PROFILE_NAME.test(values.name)
   ) {
     errors.name = ["profiles.form.nameInvalid", { example: "linux-build" }];

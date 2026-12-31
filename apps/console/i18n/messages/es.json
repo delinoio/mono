@@ -88,6 +88,8 @@
   "product.sandflow.description": "Flujos de trabajo de automatización programados y basados en eventos.",
   "product.gateway.description": "Puerta de enlace LLM alojada, enrutamiento y presupuestos de gasto.",
   "membersDescription": "Invite a miembros del equipo, administre los roles de la organización y configure {name}.",
+  "membersAdminDescription": "Invite a miembros del equipo, quite miembros ordinarios y consulte la lista de miembros de la organización.",
+  "membersMemberDescription": "Consulte la lista de miembros de la organización y salga del equipo.",
   "personalMembersDescription": "Su organización personal pertenece únicamente a su cuenta. Cree una organización de equipo para colaborar con otros miembros.",
   "inviteSectionTitle": "Invitar miembro",
   "emailPlaceholder": "teammate@company.com",

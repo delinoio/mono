@@ -5993,6 +5993,55 @@ describe("runner profiles", () => {
     },
   );
 
+  test("clears the warm count bounds error when the draft returns to the stored value", async () => {
+    const mock = createMockTransport();
+    const saves: CreateRunnerProfileRequest[] = [];
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (
+          method.name === RunnerProfileService.method.createRunnerProfile.name
+        ) {
+          saves.push(args[3] as CreateRunnerProfileRequest);
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, { transport });
+
+    await click(
+      await screen.findByRole("button", { name: "Create runner profile" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Create a runner profile",
+    });
+    const form = within(dialog);
+    await type(form.getByLabelText("Name"), "warm-count-restored");
+    const warmCount = form.getByLabelText<HTMLInputElement>("Warm count");
+    const submit = form.getByRole("button", { name: "Create profile" });
+    expect(warmCount.value).toBe("0");
+
+    await type(warmCount, "11");
+    await act(async () => fireEvent.blur(warmCount));
+    await click(submit);
+
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(warmCount.getAttribute("aria-invalid")).toBe("true");
+    expect(form.getByText("Enter a warm count from 0 to 10.")).toBeTruthy();
+    expect(saves).toHaveLength(0);
+
+    // 0 is already the stored value, so the SDK reports no value change.
+    await type(warmCount, "0");
+    expect(warmCount.value).toBe("0");
+    expect(warmCount.getAttribute("aria-invalid")).not.toBe("true");
+    expect(form.queryByText("Enter a warm count from 0 to 10.")).toBeNull();
+
+    await click(submit);
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    expect(saves).toHaveLength(1);
+    expect(saves[0]).toMatchObject({ profile: { warmCount: 0 } });
+  });
+
   test("shows a subsecond maximum queue wait in the profile row", async () => {
     const mock = createMockTransport();
     const transport: Transport = {

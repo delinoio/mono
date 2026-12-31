@@ -8,7 +8,7 @@ import {
   useOrganizations,
 } from "../components/shell.tsx";
 import { Empty, PageHeader, QueryBoundary } from "../components/ui.tsx";
-import { SANDRUN_CONSOLE_URL } from "../config.ts";
+import { SANDRUN_CONSOLE_URL } from "../../../../src/shared/suite-urls.ts";
 import { labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { Link, orgPath, RouteId } from "../router.tsx";

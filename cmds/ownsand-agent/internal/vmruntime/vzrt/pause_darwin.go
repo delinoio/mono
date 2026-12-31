@@ -174,6 +174,8 @@ func (v *vm) reconcileState(state func() vz.VirtualMachineState) (vz.VirtualMach
 // Resume continues the vCPUs. It starts no native call once ctx has ended.
 // When an earlier pause or resume is unconfirmed, it first reads the native
 // state: a VM that is already running needs no native call, which would fail.
+// The context check runs again after lookup and state reconciliation, because
+// either step can block until the command is canceled.
 func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -195,6 +197,9 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 		// An earlier resume took effect although its poll saw no Running state.
 		r.logger.Info("VM already running", "sandbox_id", v.id)
 		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := ops.resume(); err != nil {
 		return fmt.Errorf("vzrt: resume: %w", err)
