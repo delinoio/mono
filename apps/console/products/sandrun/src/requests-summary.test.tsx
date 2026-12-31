@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
-import { type Transport } from "@connectrpc/connect";
+import { createRouterTransport, type Transport } from "@connectrpc/connect";
 import { RequestState } from "@delino/sandrun-protos/v1/common_pb";
+import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { QueryClient } from "@tanstack/react-query";
 import {
@@ -13,6 +14,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { Console } from "./App.tsx";
+import { PAGE_SIZE } from "./api.ts";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
@@ -154,5 +156,59 @@ describe("requests summary cards", () => {
       expect(card("Ended requests")).toBe("Ended requests3");
       expect(card("Failed requests")).toBe("Failed requests1");
     });
+  });
+
+  test("labels counts as loaded rows until the last page loads", async () => {
+    const mock = createMockTransport();
+    const queued = Array.from({ length: PAGE_SIZE }, (_, index) => ({
+      requestId: `queued-fixture-${index + 1}`,
+      sourceKey: `Queued fixture ${index + 1}`,
+      state: RequestState.QUEUED,
+    }));
+    const pages = createRouterTransport((router) => {
+      router.service(WorkService, {
+        listRequests(request) {
+          return request.pageToken === ""
+            ? { requests: queued, nextPageToken: "page-2" }
+            : {
+                requests: [
+                  {
+                    requestId: "running-fixture",
+                    sourceKey: "Running fixture",
+                    state: RequestState.RUNNING,
+                  },
+                ],
+              };
+        },
+      });
+    });
+    const transport: Transport = {
+      ...mock,
+      unary: (method, ...args) =>
+        (method.name === WorkService.method.listRequests.name
+          ? pages
+          : mock
+        ).unary(method, ...args),
+    };
+    renderRequests(transport);
+    const cardValue = (label: string) =>
+      screen
+        .getByText(label)
+        .closest(".dui-stat-card")
+        ?.querySelector(".dui-stat-value")?.textContent;
+
+    await screen.findByRole("table", { name: "Requests" });
+    await waitFor(() => {
+      expect(cardValue("Queued requests")).toBe("50");
+      expect(cardValue("Running requests")).toBe("0");
+    });
+    expect(screen.getAllByText("Loaded requests only")).toHaveLength(4);
+
+    await click(screen.getByRole("button", { name: "Show more" }));
+    await waitFor(() => {
+      expect(cardValue("Running requests")).toBe("1");
+      expect(screen.queryByText("Loaded requests only")).toBeNull();
+    });
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 });

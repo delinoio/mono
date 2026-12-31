@@ -261,7 +261,7 @@ test.each([
       screen.getByText(label).closest(".dui-stat-card")?.textContent;
 
     await waitFor(() => expect(rows()).toHaveLength(2));
-    expect(summary("Busy runners")).toBe("Busy runners2");
+    expect(summary("Busy runners")).toBe("Busy runners2Loaded runners only");
 
     await clickShowMoreUntilGone();
 

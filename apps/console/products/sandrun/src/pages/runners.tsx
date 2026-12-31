@@ -243,18 +243,22 @@ export function RunnersPage() {
           <StatCard
             label={t("runners.kpi.busy")}
             value={formatNumber(summary.busy)}
+            detail={list.hasNextPage ? t("runners.kpi.loadedOnly") : undefined}
           />
           <StatCard
             label={t("runners.kpi.warm")}
             value={formatNumber(summary.warm)}
+            detail={list.hasNextPage ? t("runners.kpi.loadedOnly") : undefined}
           />
           <StatCard
             label={t("runners.kpi.starting")}
             value={formatNumber(summary.starting)}
+            detail={list.hasNextPage ? t("runners.kpi.loadedOnly") : undefined}
           />
           <StatCard
             label={t("runners.kpi.failed")}
             value={formatNumber(summary.failed)}
+            detail={list.hasNextPage ? t("runners.kpi.loadedOnly") : undefined}
           />
         </StatGrid>
       ) : null}
