@@ -168,6 +168,21 @@ export function PoliciesPage({
       void inspectKeyPolicy(selectedKey, true);
   }, [data]);
 
+  // A successful key list refresh that no longer contains the selected key
+  // drops that target. Clear the policy and the edit target with it so the
+  // page shows the workspace policy instead of the removed key.
+  useEffect(() => {
+    if (keyList.loading || keyList.error) return;
+    if (!selectedKey || !keyList.keys) return;
+    if (keyList.keys.some((key) => String(key.ID) === selectedKey)) return;
+    policyRequest.current?.abort();
+    policyRequest.current = null;
+    setSelectedKey("");
+    setKeyPolicy(null);
+    setBusy(false);
+    setError("");
+  }, [keyList, selectedKey]);
+
   // The workspace policy must not show a key read's loading badge or error.
   // Cancel the active read, and read the selected key again on return.
   function selectWorkspaceScope() {

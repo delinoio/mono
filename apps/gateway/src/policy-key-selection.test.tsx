@@ -276,3 +276,77 @@ test("a workspace refresh does not read the selected key", async () => {
   expect(busy()).toBe(false);
   expect(screen.getByText("workspace-model")).toBeTruthy();
 });
+
+test("a refreshed key list that loses the selected key clears the target", async () => {
+  let keys = [
+    { ID: "key-alpha", Name: "Alpha" },
+    { ID: "key-beta", Name: "Beta" },
+  ];
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
+    const { action, inputJson } = JSON.parse(String(options?.body));
+    const { Key } = JSON.parse(inputJson || "{}") as Values;
+    let result: unknown;
+    if (action === "key.list") result = keys;
+    else if (action === "policy.get")
+      result =
+        Key === "key-alpha"
+          ? {
+              Direct: { Limits: { RPM: 61 } },
+              Inherited: [{ Limits: { RPM: 300 } }],
+              Effective: {},
+              Limits: { RPM: 61 },
+            }
+          : {
+              Inherited: [{ Limits: { RPM: 300 } }],
+              Effective: {},
+              Limits: { RPM: 300 },
+            };
+    else if (action === "identity.list")
+      result = {
+        Actor: "owner",
+        InstallationOwner: true,
+        Users: [{ ID: "owner", Email: "owner@example.org" }],
+        Organizations: [],
+        Teams: [],
+        Workspaces: [{ ID: "w", Name: "Workspace one" }],
+        Services: [],
+        Bindings: [],
+        Permissions: { w: ["manage_keys", "manage", "view"] },
+      };
+    else result = null;
+    return Response.json({ resultJson: JSON.stringify(result ?? null) });
+  });
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(null, "", "#!/policies");
+  render(<Console />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Virtual key effective" }),
+  );
+  await screen.findByRole("option", { name: "Alpha (key-alpha)" });
+  const chooser = screen.getByLabelText(
+    "Select virtual key to inspect",
+  ) as HTMLSelectElement;
+  fireEvent.change(chooser, { target: { value: "key-alpha" } });
+  await waitFor(() =>
+    expect(
+      screen.getByText("Requests / min (RPM)").nextElementSibling?.textContent,
+    ).toBe("61"),
+  );
+
+  keys = [{ ID: "key-beta", Name: "Beta" }];
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => {
+    expect(chooser.value).toBe("");
+    expect(
+      screen.getByText("Requests / min (RPM)").nextElementSibling?.textContent,
+    ).toBe("300");
+  });
+  expect(screen.queryByText("61")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Replace policy" }));
+  await screen.findByRole("dialog");
+  const target = (await screen.findByLabelText(
+    "Virtual key ID (optional — blank for workspace policy)",
+  )) as HTMLInputElement;
+  expect(target.value).toBe("");
+});
