@@ -28,7 +28,10 @@ import {
   sandboxEnded,
   sandboxSettling,
 } from "../api.ts";
-import { useReplacedActionFocus } from "../components/focus.ts";
+import {
+  useOpenerRemovalFocus,
+  useReplacedActionFocus,
+} from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
@@ -166,6 +169,11 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
+  // The Delete button that opened the sandbox confirmation. The state poll
+  // that reports the end of the deletion removes that button after the dialog
+  // exit returns the focus to it, so the page heading takes the focus then.
+  const [deleteOpener, setDeleteOpener] = useState<HTMLElement | null>(null);
+  const openerRemovalFocus = useOpenerRemovalFocus(organizationId);
   // Pause and Resume swap when the sandbox state changes; a focused action
   // that leaves hands the focus to its replacement.
   const stateActionFocus = useReplacedActionFocus();
@@ -422,7 +430,10 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
             {!ended ? (
               <Button
                 variant={ButtonVariant.Danger}
-                onClick={() => setConfirmDelete(true)}
+                onClick={(event) => {
+                  setDeleteOpener(event.currentTarget);
+                  setConfirmDelete(true);
+                }}
               >
                 {t("common.delete")}
               </Button>
@@ -550,7 +561,13 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
         title={t("sandbox.deleteDialog.title", { id: ids.sandboxId })}
         description={t("sandbox.deleteDialog.description")}
         confirmLabel={t("sandbox.deleteDialog.confirm")}
-        onConfirm={confirmDeleteSandbox}
+        onClosed={openerRemovalFocus.closed}
+        onConfirm={async (opening) => {
+          await confirmDeleteSandbox();
+          // A request of a dismissed opening leaves the focus where the SDK
+          // returned it.
+          if (opening.isCurrent()) openerRemovalFocus.watch(deleteOpener);
+        }}
       />
     </>
   );
