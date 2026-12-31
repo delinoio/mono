@@ -6,6 +6,8 @@
 delino version
 delino help
 delino ownsand help
+delino sandcrew help
+delino sandflow help
 delino sandrun help
 ```
 
@@ -14,7 +16,7 @@ delino sandrun help
 - [OwnSand コマンド](/ja/guide/ownsand/cli#sign-in)では、`OWNSAND_API_KEY` に個人用または組織用のキーを設定して使用します。`OWNSAND_ORG` には、組織の URL に使われる名前ではなく、組織 ID を設定してください。`delino ownsand device list` で動作を確認してください。
 - [SandRun コマンド](/ja/guide/sandrun/cli)では、開発セッションと [MCP サーバー](/ja/guide/sandrun/mcp)用に、`SANDRUN_API_KEY` に個人用のキーを設定して使用します。`SANDRUN_ORG` には組織 ID を設定してください。`delino sandrun session profiles` で動作を確認してください。管理作業にはコンソールを使用してください。
 
-キーをコマンドラインに貼り付けないでください。[入力内容を画面に表示せずにキーを読み込む](/ja/guide/getting-started/downloads#access)か、自動化システムのシークレットストアからキーを渡してください。一方の製品のキーでは、もう一方の製品にアクセスできません。
+キーをコマンドラインに貼り付けないでください。[入力内容を画面に表示せずにキーを読み込む](/ja/guide/getting-started/downloads#access)か、自動化システムのシークレットストアからキーを渡してください。ある製品のキーでは、別の製品にアクセスできません。
 
 ## 共通コマンド
 

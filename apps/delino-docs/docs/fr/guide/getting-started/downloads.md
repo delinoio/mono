@@ -14,7 +14,7 @@ Chaque outil a ses propres versions. Le nom d’une version se compose du nom de
 | Agent OwnSand pour appareils | [ownsand-agent](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | Functional Source License (`FSL-1.1-ALv2`) |
 | Delino Gateway               | [delino-gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | Licence Apache 2.0                         |
 
-Delino CLI s’utilise avec la commande `delino`. Il regroupe les commandes d’OwnSand (`delino ownsand`) et de SandRun (`delino sandrun`). Il remplace les outils distincts `ownsand` et `sandrun`, qui ne recevront plus de nouvelles versions.
+Delino CLI s’utilise avec la commande `delino`. Il regroupe les commandes d’OwnSand (`delino ownsand`), de SandCrew (`delino sandcrew`), de SandFlow (`delino sandflow`) et de SandRun (`delino sandrun`). Il remplace les outils distincts `ownsand` et `sandrun`, qui ne recevront plus de nouvelles versions.
 
 Choisissez `amd64` pour les processeurs Intel et AMD. Choisissez `arm64` pour les puces Apple et les autres processeurs ARM 64 bits.
 

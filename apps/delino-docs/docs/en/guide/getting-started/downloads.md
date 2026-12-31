@@ -14,7 +14,7 @@ Each tool has its own releases. The name of a release is the name of the tool, a
 | OwnSand device agent | [ownsand-agent](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | Functional Source License (`FSL-1.1-ALv2`) |
 | Delino Gateway       | [delino-gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | Apache License 2.0                         |
 
-The Delino CLI is the command `delino`. It contains the commands of OwnSand (`delino ownsand`) and of SandRun (`delino sandrun`). It replaces the separate tools `ownsand` and `sandrun`, which get no new versions.
+The Delino CLI is the command `delino`. It contains the commands of OwnSand (`delino ownsand`), SandCrew (`delino sandcrew`), SandFlow (`delino sandflow`) and SandRun (`delino sandrun`). It replaces the separate tools `ownsand` and `sandrun`, which get no new versions.
 
 Use `amd64` for Intel and AMD processors. Use `arm64` for Apple silicon and other 64-bit ARM processors.
 

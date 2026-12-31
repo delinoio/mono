@@ -14,7 +14,7 @@
 | OwnSand デバイスエージェント | [ownsand-agent](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | Functional Source License (`FSL-1.1-ALv2`) |
 | Delino Gateway               | [delino-gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | Apache License 2.0                         |
 
-Delino CLI のコマンド名は `delino` です。OwnSand のコマンド（`delino ownsand`）と SandRun のコマンド（`delino sandrun`）が含まれています。従来の個別ツール `ownsand` と `sandrun` は Delino CLI に置き換えられ、今後は新しいバージョンがリリースされません。
+Delino CLI のコマンド名は `delino` です。OwnSand のコマンド（`delino ownsand`）、SandCrew のコマンド（`delino sandcrew`）、SandFlow のコマンド（`delino sandflow`）、SandRun のコマンド（`delino sandrun`）が含まれています。従来の個別ツール `ownsand` と `sandrun` は Delino CLI に置き換えられ、今後は新しいバージョンがリリースされません。
 
 Intel および AMD のプロセッサーには `amd64` を使用してください。Apple シリコンおよびその他の 64 ビット ARM プロセッサーには `arm64` を使用してください。
 

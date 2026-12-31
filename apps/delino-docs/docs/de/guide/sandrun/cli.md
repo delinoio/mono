@@ -1,6 +1,6 @@
 # CLI-Referenz
 
-Mit dem Befehl `delino sandrun` können Sie Entwicklungssitzungen über ein Terminal oder ein Skript nutzen. Er enthält auch den [MCP-Server](/de/guide/sandrun/mcp) für Coding-Agenten.
+Mit dem Befehl `delino sandrun` können Sie Entwicklungssitzungen über ein Terminal oder ein Skript nutzen. Die Delino CLI enthält auch den [MCP-Server](/de/guide/sandrun/mcp) für Coding-Agenten.
 
 ## Installation und Aktualisierung
 

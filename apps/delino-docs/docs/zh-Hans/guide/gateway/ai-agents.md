@@ -10,7 +10,7 @@ Claude Code、Codex 或 OpenCode 等 AI 智能体可以替您运维网关。它�
 
 `delino mcp` 是一个采用 Model Context Protocol（MCP）的本地服务器。它使用您[保存的登录信息](/zh-Hans/guide/gateway/cli#saved-login)，并调用与 CLI 相同的管理操作。
 
-请用一个 `delino` 条目替换原有的服务器条目。使用 `--service sandrun` 或 `--service gateway` 限制访问范围。默认情况下，网关为只读模式，选择组织后会启用 SandRun。
+请用一个 `delino` 条目替换原有的服务器条目。使用 `--service gateway`、`--service ownsand`、`--service sandcrew`、`--service sandflow` 或 `--service sandrun` 限制访问范围。默认情况下，网关为只读模式，选择组织后会启用各个 Sand 服务。
 
 客户端会显示两个工具。将 JavaScript 函数作为 `code` 传递给 `search` 来查找操作，或传递给 `execute` 来调用操作。每个脚本都在新的沙箱中运行。请单独提交需要批准的更改。
 

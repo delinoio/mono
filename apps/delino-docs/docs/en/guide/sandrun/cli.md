@@ -1,6 +1,6 @@
 # CLI reference
 
-Use the `delino sandrun` command to work with dev sessions from a terminal or a script. It also includes the [MCP server](/guide/sandrun/mcp) for coding agents.
+Use the `delino sandrun` command to work with dev sessions from a terminal or a script. The Delino CLI also includes the [MCP server](/guide/sandrun/mcp) for coding agents.
 
 ## Install and update
 
