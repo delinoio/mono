@@ -18,13 +18,7 @@ import {
   NumberInputIncrement,
   NumberInput as NumberInputRoot,
 } from "@ui-sdk/react/number-input";
-import {
-  useCallback,
-  useEffect,
-  useImperativeHandle,
-  useLayoutEffect,
-  useRef,
-} from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef } from "react";
 import type * as React from "react";
 import { resolveAriaLabelledBy } from "./accessible-name.ts";
 import { mergeClassName } from "./class-name.ts";
@@ -98,12 +92,15 @@ function DraftControl({
   ...props
 }: React.ComponentProps<"input"> & { reconcileDraft: () => void }) {
   const previousText = useRef(defaultValue);
-  useLayoutEffect(() => {
+  // The SDK control exposes its display text as defaultValue. A step can
+  // rewrite it without a numeric change. The SDK writes the new text to the
+  // input in a layout effect of its own component, after layout effects of
+  // this child, so a layout effect here still reads the old text. A passive
+  // effect runs after the SDK writes it. Remove this when the SDK reports the
+  // replacement through an input event.
+  useEffect(() => {
     if (previousText.current === defaultValue) return;
     previousText.current = defaultValue;
-    // The SDK control exposes its display text as defaultValue. A step can
-    // rewrite it without a numeric change. Remove this when the SDK reports
-    // the replacement through an input event.
     reconcileDraft();
   }, [defaultValue, reconcileDraft]);
   return <input {...props} defaultValue={defaultValue} />;
