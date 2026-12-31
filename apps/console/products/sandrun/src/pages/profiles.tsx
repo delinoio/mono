@@ -324,13 +324,17 @@ export function ProfilesPage() {
                             t("profiles.item.warm", {
                               count: formatNumber(p.warmCount),
                             }),
+                            t("profiles.item.idleTtl", {
+                              duration: formatDuration(p.idleTtl, i18n),
+                            }),
+                            p.maxTtl === undefined
+                              ? t("profiles.item.noMaxTtl")
+                              : t("profiles.item.maxTtl", {
+                                  duration: formatDuration(p.maxTtl, i18n),
+                                }),
                             t("profiles.item.maxQueueWait", {
                               duration: formatDuration(p.maxQueueWait, i18n),
                             }),
-                            ...(p.workloadKind === WorkloadKind.DEV_SESSION &&
-                            p.maxTtl === undefined
-                              ? [t("profiles.item.noMaxTtl")]
-                              : []),
                           ].join(" · ")}
                         </span>
                         {p.guestOs === GuestOs.WINDOWS ? (

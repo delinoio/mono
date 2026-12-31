@@ -446,6 +446,8 @@
   "profiles.item.priority.normal": "prioridad normal",
   "profiles.item.priority.low": "prioridad baja",
   "profiles.item.warm": "{count} precalentados",
+  "profiles.item.idleTtl": "duración de inactividad {duration}",
+  "profiles.item.maxTtl": "duración máxima {duration}",
   "profiles.item.maxQueueWait": "espera máxima en cola: {duration}",
   "profiles.item.noMaxTtl": "sin duración máxima",
   "profiles.item.windowsUnsupported": "Aún no se admiten perfiles de ejecutor de Windows, por lo que este perfil no puede ejecutar tareas. Edítelo para usar Linux o macOS, o elimínelo.",
