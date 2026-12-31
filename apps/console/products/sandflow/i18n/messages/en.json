@@ -51,6 +51,7 @@
   "changed": "A newer revision is available. Copy your changes before discarding this draft.",
   "savedNotRefreshed": "Your change was saved, but the revision history could not be refreshed.",
   "conflictNotRefreshed": "This memory changed elsewhere, but the current revision could not be loaded. Retry to load the current revision. Your draft is kept.",
+  "savedRevisionUnavailable": "Your change was saved, but the returned revision is unavailable. Copy your text until it can be verified.",
   "discard": "Discard changes",
   "delete": "Delete memory",
   "deleteConfirm": "Delete this document and all revisions? Existing runs keep their records.",

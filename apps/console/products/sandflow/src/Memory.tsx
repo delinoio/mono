@@ -106,6 +106,11 @@ export function MemoryPanel({
   }
   useResume(visible, refreshRevisions);
   const [draft, edit] = useState<Pick<Memory, "markdown" | "revision">>();
+  // The base revision of a save whose response omitted the saved revision.
+  // Keep its submitted draft until a read verifies the new document, so the
+  // previous document cannot replace text that the server saved.
+  const [unreturnedRevision, setUnreturnedRevision] = useState<number>();
+  const revisionUnavailable = unreturnedRevision !== undefined;
   const latest = current.data?.pages[0]?.memories[0];
   const history =
     revisions.data?.pages
@@ -131,14 +136,25 @@ export function MemoryPanel({
   // The textarea shows a draft of an older revision than the head. The owner has
   // not reviewed the head, so the draft must go before a deletion can start.
   const stale = !!activeDraft && revision !== (latest?.revision ?? 0);
+  // A read verifies a save whose response omitted the new revision once it
+  // returns a newer revision. Clear the retained draft when it matches.
+  if (
+    unreturnedRevision !== undefined &&
+    latest &&
+    latest.revision > unreturnedRevision &&
+    !current.isRefetchError
+  ) {
+    setUnreturnedRevision(undefined);
+    if (draft && latest.markdown === draft.markdown) edit(undefined);
+  }
   const refresh = useRefresh();
   const client = useQueryClient();
   const transport = useTransport();
   const save = useMutation(methods.saveMemory, {
-    onSuccess: async ({ memory }) => {
+    onSuccess: async ({ memory }, request) => {
       // Show the confirmed revision even if the following read fails.
       await client.cancelQueries();
-      if (memory)
+      if (memory) {
         client.setQueryData<InfiniteData<ListMemoryResponse>>(
           createConnectQueryKey({
             schema: methods.listMemory,
@@ -149,23 +165,36 @@ export function MemoryPanel({
           }),
           (data) => data && withRevision(data, memory),
         );
-      // A deletion removes every earlier revision. Invalidation keeps the
-      // data of an inactive search, which would show the deleted revisions
-      // again when the owner repeats that search before its read finishes.
-      if (memory && !memory.markdown)
-        await client.resetQueries({
-          queryKey: createConnectQueryKey({
-            schema: methods.listMemory,
-            cardinality: "infinite",
-            transport,
-          }),
-          predicate: (query) => isSearchOf(query.queryKey, workflowId),
-        });
-      edit(undefined);
+        // A deletion removes every earlier revision. Invalidation keeps the
+        // data of an inactive search, which would show the deleted revisions
+        // again when the owner repeats that search before its read finishes.
+        if (!memory.markdown)
+          await client.resetQueries({
+            queryKey: createConnectQueryKey({
+              schema: methods.listMemory,
+              cardinality: "infinite",
+              transport,
+            }),
+            predicate: (query) => isSearchOf(query.queryKey, workflowId),
+          });
+        setUnreturnedRevision(undefined);
+        edit(undefined);
+      } else if (request.markdown) {
+        // The response omitted the saved revision. Keep the submitted draft
+        // until a read verifies the new document.
+        setUnreturnedRevision(request.revision ?? 0);
+        edit({ revision: request.revision ?? 0, markdown: request.markdown });
+      } else {
+        setUnreturnedRevision(undefined);
+        edit(undefined);
+      }
       await client.invalidateQueries();
     },
     // A conflict means the cached head is stale. Read the newer revision.
-    onError: (error) => (error.code === Code.Aborted ? refresh() : undefined),
+    onError: (error) => {
+      setUnreturnedRevision(undefined);
+      if (error.code === Code.Aborted) refresh();
+    },
   });
   // Clear a matching draft for good so newer refreshes cannot reactivate it,
   // and drop the rejected-save error that belonged to it.
@@ -185,6 +214,7 @@ export function MemoryPanel({
     if (save.isError) save.reset();
   }
   function discard() {
+    setUnreturnedRevision(undefined);
     clearDraft();
     // The draft can hide a revision that another client saved.
     refreshRevisions();
@@ -202,11 +232,15 @@ export function MemoryPanel({
       <small>
         {mode === Mode.TYPESCRIPT ? t("typescriptMemoryHint") : t("memoryHint")}
       </small>
-      {unrefreshed ? (
+      {revisionUnavailable || unrefreshed ? (
         <div className="row">
           <p role="alert">
             {t(
-              savedNotRefreshed ? "savedNotRefreshed" : "conflictNotRefreshed",
+              revisionUnavailable
+                ? "savedRevisionUnavailable"
+                : savedNotRefreshed
+                  ? "savedNotRefreshed"
+                  : "conflictNotRefreshed",
             )}
           </p>
           <Button
@@ -246,6 +280,7 @@ export function MemoryPanel({
               disabled={
                 !activeDraft ||
                 stale ||
+                revisionUnavailable ||
                 save.isPending ||
                 !text.trim() ||
                 tooLarge
@@ -266,7 +301,7 @@ export function MemoryPanel({
             {latest?.markdown && (
               <Button
                 variant={ButtonVariant.Danger}
-                disabled={save.isPending || stale}
+                disabled={save.isPending || stale || revisionUnavailable}
                 onClick={() => setConfirmDelete(latest.revision)}
               >
                 {t("delete")}
