@@ -600,7 +600,7 @@ function SandboxRow({
           {idLabel === shortIdText(s.sandboxId) ? (
             <ShortId id={s.sandboxId} />
           ) : (
-            <code className="id">{idLabel}</code>
+            <code className="id-full">{idLabel}</code>
           )}
         </Link>
       </td>
