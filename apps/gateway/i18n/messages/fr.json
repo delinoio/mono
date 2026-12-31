@@ -542,6 +542,8 @@
   "aliasForm.keyPriorityOptional": "Priorité de la clé, la plus basse passe en premier (facultatif)",
   "aliasForm.routePriorityNeedsAWholeNumber": "La route {number} exige un nombre entier pour la priorité.",
   "aliasForm.routeKeyPriorityNeedsAWholeNumber": "La route {number} exige un nombre entier pour la priorité de la clé.",
+  "aliasForm.localOnlyRestriction": "Cet alias est local uniquement, donc ses routes ne peuvent utiliser que des fournisseurs auto-hébergés ou fictifs. Les pools de comptes ne sont pas disponibles.",
+  "aliasForm.localOnlyPoolRoute": "La route {number} ne peut pas utiliser de pool de comptes, car cet alias est local uniquement. Sélectionnez «\u00a0Fournisseur\u00a0» dans «\u00a0Router vers\u00a0».",
   "credentialForm.checkYourInput": "Vérifiez votre saisie.",
   "credentialForm.credentialSource": "Source de l’identifiant",
   "credentialForm.directSecret": "Secret direct",

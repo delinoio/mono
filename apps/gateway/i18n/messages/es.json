@@ -542,6 +542,8 @@
   "aliasForm.keyPriorityOptional": "Prioridad de la clave, la más baja se ejecuta primero (opcional)",
   "aliasForm.routePriorityNeedsAWholeNumber": "La ruta {number} necesita un número entero en Prioridad.",
   "aliasForm.routeKeyPriorityNeedsAWholeNumber": "La ruta {number} necesita un número entero en Prioridad de la clave.",
+  "aliasForm.localOnlyRestriction": "Este alias es solo local, por lo que sus rutas solo pueden usar proveedores autoalojados o simulados. Los grupos de cuentas no están disponibles.",
+  "aliasForm.localOnlyPoolRoute": "La ruta {number} no puede usar un grupo de cuentas porque este alias es solo local. Seleccione «Proveedor» en «Enrutar a».",
   "credentialForm.checkYourInput": "Revise los datos introducidos.",
   "credentialForm.credentialSource": "Origen de la credencial",
   "credentialForm.directSecret": "Secreto directo",

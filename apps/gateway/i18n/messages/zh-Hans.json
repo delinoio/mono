@@ -542,6 +542,8 @@
   "aliasForm.keyPriorityOptional": "密钥优先级，数值越小越先执行（可选）",
   "aliasForm.routePriorityNeedsAWholeNumber": "路由 {number} 的“优先级”必须为整数。",
   "aliasForm.routeKeyPriorityNeedsAWholeNumber": "路由 {number} 的“密钥优先级”必须为整数。",
+  "aliasForm.localOnlyRestriction": "此别名仅为本地，因此其路由只能使用自托管提供商或模拟提供商。账号池不可用。",
+  "aliasForm.localOnlyPoolRoute": "由于此别名仅为本地，路由 {number} 不能使用账号池。请在“路由目标”中选择“提供商”。",
   "credentialForm.checkYourInput": "请检查输入内容。",
   "credentialForm.credentialSource": "凭据来源",
   "credentialForm.directSecret": "直接输入机密",

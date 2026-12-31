@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useLayoutEffect, useRef, useState, type SubmitEvent } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type SubmitEvent,
+} from "react";
 import { asArray, asRecord, BadgeTone } from "./format";
 import { attemptOrder, candidateWeight } from "./alias-route-order";
 import { type Values } from "./operations";
@@ -219,6 +225,8 @@ export function AliasRouteBuilder({
   const [stored] = useState(() =>
     asRecord(initial?.Alias ? JSON.parse(initial.Alias) : {}),
   );
+  const localOnly = Boolean(stored.LocalOnly);
+  const localOnlyHelpId = useId();
   const [routes, setRoutes] = useState<RouteDraft[]>(() => {
     const drafts = asArray(stored.Routes);
     return drafts.length
@@ -265,6 +273,7 @@ export function AliasRouteBuilder({
 
   function retarget(index: number, route: RouteDraft, Target: RouteTarget) {
     if (pending) return;
+    if (localOnly && Target === RouteTarget.Pool) return;
     const untouched = route.Context === defaultContext[route.Target];
     updateRoute(index, {
       Target,
@@ -311,6 +320,10 @@ export function AliasRouteBuilder({
     for (let i = 0; i < routes.length; i++) {
       const r = routes[i];
       const pooled = r.Target === RouteTarget.Pool;
+      if (localOnly && pooled) {
+        setLocalError(t("aliasForm.localOnlyPoolRoute", { number: i + 1 }));
+        return;
+      }
       const target = r[r.Target].trim();
       if (!target || !r.Model.trim()) {
         setLocalError(
@@ -418,6 +431,11 @@ export function AliasRouteBuilder({
           }}
         />
       </label>
+      {localOnly && (
+        <p className="dialog-help" id={localOnlyHelpId}>
+          {t("aliasForm.localOnlyRestriction")}
+        </p>
+      )}
       <div className="route-builder-list">
         {routes.map((route, index) => {
           const rank = ranks.get(route.id) ?? index;
@@ -505,6 +523,7 @@ export function AliasRouteBuilder({
                       else routeTargetRefs.current.delete(route.id);
                     }}
                     disabled={pending}
+                    aria-describedby={localOnly ? localOnlyHelpId : undefined}
                     value={route.Target}
                     onChange={(e) =>
                       retarget(index, route, e.target.value as RouteTarget)
@@ -513,7 +532,7 @@ export function AliasRouteBuilder({
                     <option value={RouteTarget.Provider}>
                       {t("common.provider")}
                     </option>
-                    <option value={RouteTarget.Pool}>
+                    <option value={RouteTarget.Pool} disabled={localOnly}>
                       {t("aliasForm.accountPool")}
                     </option>
                   </select>
