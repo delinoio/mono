@@ -8,10 +8,15 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
 	"regexp"
+	"syscall"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/delinoio/mono/cmds/delino-gateway/operator"
+	"github.com/delinoio/mono/cmds/delino/internal/codemode"
 	"github.com/delinoio/mono/cmds/delino/internal/mcpserver"
 	"github.com/delinoio/mono/cmds/delino/internal/term"
 	"github.com/delinoio/mono/cmds/delino/internal/version"
@@ -21,7 +26,7 @@ import (
 // envName is the form of a --pass-env name.
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// mcpTransport returns the transport of delino sandrun mcp; tests replace it.
+// mcpTransport returns the transport of delino mcp; tests replace it.
 //
 // It speaks over env.Stdin and env.Stdout instead of mcp.StdioTransport,
 // which writes to descriptor 1. Go raises SIGPIPE when a write to descriptor
@@ -101,24 +106,70 @@ func (a *app) mcp(ctx context.Context, name string, args []string) error {
 	fs.Lookup("output").DefValue = "text"
 	var passEnv multiFlag
 	fs.Var(&passEnv, "pass-env", "name of a local environment variable that every exec receives (repeatable)")
-	if _, err := a.positional(fs, args); err != nil {
+	var gateway operator.MCPOptions
+	gateway.Flags(fs)
+	service := fs.String("service", "all", "enabled operations: all, gateway or sandrun")
+	words, err := a.parse(fs, args)
+	if err != nil {
 		return err
+	}
+	if err := gateway.Validate(words, fs); err != nil {
+		return usageErr("%v", err)
+	}
+	if *service != "all" && *service != "gateway" && *service != "sandrun" {
+		return usageErr("--service must be all, gateway or sandrun")
+	}
+	if a.g.orgSet && a.g.org == "" {
+		return usageErr("--org requires a nonempty organization ID")
 	}
 	for _, n := range passEnv {
 		if !envName.MatchString(n) {
 			return usageErr("--pass-env %q is not an environment variable name", n)
 		}
 	}
+	if len(words) > 0 {
+		var extra []string
+		if *service != "all" {
+			extra = append(extra, "--service", *service)
+		}
+		if a.g.orgSet {
+			extra = append(extra, "--org", a.g.org)
+		}
+		if a.g.apiURLSet {
+			// Validate with the SDK before persisting a URL in client config.
+			// A valid origin reaches credential selection without doing I/O.
+			if _, err := sandrun.New(sandrun.Options{BaseURL: a.g.apiURL}); err != nil && !errors.Is(err, sandrun.ErrNoCredential) {
+				return usageErr("%v", err)
+			}
+			extra = append(extra, "--api-url", a.g.apiURL)
+		}
+		for _, n := range passEnv {
+			extra = append(extra, "--pass-env", n)
+		}
+		return gateway.Install(a.env.Stdout, a.fmt == FormatJSON, extra)
+	}
 	if a.fmt == FormatJSON {
-		return usageErr("delino sandrun mcp does not support --output json: standard output carries only MCP messages")
+		return usageErr("delino mcp does not support --output json: standard output carries only MCP messages")
 	}
-	org, err := a.requireOrg()
-	if err != nil {
-		return err
+	var org, wd, instructions string
+	if *service != "gateway" {
+		org, err = a.orgID()
+		if err != nil {
+			return err
+		}
+		if org == "" && (*service == "sandrun" || len(passEnv) > 0) {
+			return usageErr("SandRun needs an organization: pass --org, set SANDRUN_ORG or run 'delino sandrun org use <organization-id>'")
+		}
+		if org != "" {
+			wd, err = a.env.Getwd()
+			if err != nil {
+				return err
+			}
+			instructions = mcpserver.Instructions
+		}
 	}
-	wd, err := a.env.Getwd()
-	if err != nil {
-		return err
+	if *service != "sandrun" {
+		instructions += "\n" + operator.MCPInstructions
 	}
 	level := slog.LevelInfo
 	if a.g.verbose {
@@ -127,21 +178,45 @@ func (a *app) mcp(ctx context.Context, name string, args []string) error {
 	logger := slog.New(term.NewLogHandler(a.env.Stderr, a.color, level))
 	// The SDK client logs through the same handler.
 	a.logger = logger
-	srv := mcpserver.New(mcpserver.Config{
-		Client:         a.mcpClientFactory(),
-		OrganizationID: org,
-		PassEnv:        passEnv,
-		LookupEnv:      a.env.LookupEnv,
-		WorkDir:        wd,
-		Version:        version.Version,
-		Logger:         logger,
-	})
-	logger.Info("delino sandrun mcp serves on standard input and output", "organization_id", org, "pass_env_count", len(passEnv))
-	err = srv.Run(ctx, mcpTransport(a.env))
+	server := codemode.New(version.Version, instructions, logger)
+	var closeGateway func() os.Signal
+	if *service != "sandrun" {
+		closeGateway = gateway.Register(server, version.Version, logger)
+	}
+	serve := server.Run
+	if org != "" {
+		srv := mcpserver.Register(server, mcpserver.Config{
+			Client:         a.mcpClientFactory(),
+			OrganizationID: org,
+			PassEnv:        passEnv,
+			LookupEnv:      a.env.LookupEnv,
+			WorkDir:        wd,
+			Logger:         logger,
+		})
+		serve = srv.Run
+	}
+	server.AddReceivingMiddleware(codemode.Wrap)
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
+	defer stop()
+	logger.Info("delino mcp serves on standard input and output", "organization_id", org, "pass_env_count", len(passEnv))
+	err = serve(ctx, mcpTransport(a.env))
+	if closeGateway != nil {
+		if sig := closeGateway(); sig != nil {
+			// The Gateway login finished saving a rotated token. Restore the
+			// deferred signal after closing the protocol and account pages.
+			slog.New(slog.NewJSONHandler(a.env.Stderr, nil)).Error("command failed", "reason", context.Canceled.Error())
+			stop()
+			signal.Reset(sig)
+			if self, e := os.FindProcess(os.Getpid()); e == nil && !signal.Ignored(sig) && self.Signal(sig) == nil {
+				time.Sleep(time.Second)
+			}
+			return context.Canceled
+		}
+	}
 	// A client that closed the input and stopped reading the output has
 	// disconnected, so abandoning its response ends the server normally.
 	if errors.Is(err, errStalledWrite) {
-		logger.Warn("delino sandrun mcp abandoned a response that the client stopped reading", "grace", inputEndStallGrace)
+		logger.Warn("delino mcp abandoned a response that the client stopped reading", "grace", inputEndStallGrace)
 		return nil
 	}
 	if ctx.Err() != nil || err == nil || err == io.EOF {

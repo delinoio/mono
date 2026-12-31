@@ -149,21 +149,21 @@ Add `--no-browser` to print an address without opening it.
 
 ## Let an AI agent operate the gateway
 
-`delino-gateway mcp` is an MCP server over standard input and output. It works with your own installation or, if you add `--cloud`, with Gateway Cloud. It uses your [saved login](#sign-in). Register it in the user-level configuration of your client, and restart the client:
+Install the [Delino CLI](https://docs.delino.io/guide/getting-started/downloads). Its shared command `delino mcp` is an MCP server over standard input and output. It works with your own installation or, if you add `--cloud`, with Gateway Cloud. It uses your [saved login](#sign-in). Register it in the user-level configuration of your client, and restart the client:
 
 ```sh
-delino-gateway mcp install claude-code --dry-run
-delino-gateway mcp install claude-code
-delino-gateway mcp install claude-code --undo
+delino mcp install claude-code --dry-run
+delino mcp install claude-code
+delino mcp install claude-code --undo
 ```
 
-`CLIENT` is `claude-code`, `codex` or `opencode` (OpenCode 2). For another client, register the command `delino-gateway` with the argument `mcp`. The command changes only its own entry and keeps a backup. The entry contains no token.
+`CLIENT` is `claude-code`, `codex` or `opencode` (OpenCode 2). For another client, register the command `delino` with the argument `mcp`. The command changes only its own entry and keeps a backup. The entry contains no token.
 
-| Client      | Changed file                                                            | Entry                        |
-| ----------- | ----------------------------------------------------------------------- | ---------------------------- |
-| Claude Code | `~/.claude.json`, or in `CLAUDE_CONFIG_DIR`                             | `mcpServers.delino-gateway`  |
-| Codex       | `~/.codex/config.toml`, or in `CODEX_HOME`                              | `mcp_servers.delino-gateway` |
-| OpenCode    | `opencode.jsonc` or an existing `opencode.json` in `~/.config/opencode` | `mcp.servers.delino-gateway` |
+| Client      | Changed file                                                            | Entry                |
+| ----------- | ----------------------------------------------------------------------- | -------------------- |
+| Claude Code | `~/.claude.json`, or in `CLAUDE_CONFIG_DIR`                             | `mcpServers.delino`  |
+| Codex       | `~/.codex/config.toml`, or in `CODEX_HOME`                              | `mcp_servers.delino` |
+| OpenCode    | `opencode.jsonc` or an existing `opencode.json` in `~/.config/opencode` | `mcp.servers.delino` |
 
 | Option                            | Behavior                                                                                                                                                 |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -172,6 +172,8 @@ delino-gateway mcp install claude-code --undo
 | `--allow manage`                  | Adds accounts, client keys and deletion.                                                                                                                 |
 | `--cloud`, `--url`, `--workspace` | Select the gateway and the workspace, as for other commands. `mcp install` writes these options and `--allow` to the entry. Run it again to change them. |
 | `--no-browser`                    | Return a page's address to the agent instead of opening a browser.                                                                                       |
+
+Use `search` with `() => tools.map(t => t.name)` and `execute` with `async () => call("gateway_overview")`. Use `--service gateway` to exclude SandRun operations when a SandRun organization is configured. Remove old manual entries and register the shared server once.
 
 The login still limits every call. For an agent, create a [service account](../../oss-servers/gateway/OPERATIONS.md#people-service-accounts-and-keys) with only the permissions that it needs, and save its token.
 

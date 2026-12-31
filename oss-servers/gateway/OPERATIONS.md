@@ -396,7 +396,7 @@ The provider runs the model that each line of a batch input file names, so the g
 
 An AI agent can operate the gateway for you in three ways:
 
-- The [MCP server](../../cmds/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway) `delino-gateway mcp` offers tasks, such as finding out why requests fail or connecting an account. Register it with `delino-gateway mcp install CLIENT`. `--allow read` is the default.
+- The [MCP server](../../cmds/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway) `delino mcp` offers tasks, such as finding out why requests fail or connecting an account. Register it with `delino mcp install CLIENT`. `--allow read` is the default.
 - The agent skill from `delino-gateway skill install CLIENT` describes the usual procedures and what always needs you.
 - [`action.describe`](#discover-actions-and-correct-inputs) returns the schema of every management action for other programs.
 

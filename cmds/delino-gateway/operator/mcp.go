@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package main
+package operator
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -24,71 +25,65 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type mcpOptions struct {
-	client                    setupClient // Set for install.
-	allow                     mcpserver.Level
-	cloud, noBrowser          bool
-	install, dryRun, undoMode bool
+// MCPOptions selects the Gateway target and authority at startup.
+type MCPOptions struct {
+	client                             setupClient
+	allow                              mcpserver.Level
+	cloud, noBrowser, dryRun, undoMode bool
+	url, workspace                     string
 }
 
-func parseMCP(args []string) (mcpOptions, error) {
-	o := mcpOptions{}
-	usage := errors.New("use mcp [--allow read|configure|manage] [--cloud] [--no-browser], or mcp install claude-code|codex|opencode [--allow LEVEL] [--cloud] [--dry-run], or mcp install CLIENT --undo")
-	var words []string
-	for len(args) > 0 {
-		arg := args[0]
-		args = args[1:]
-		switch arg {
-		case "--cloud":
-			o.cloud = true
-		case "--no-browser":
-			o.noBrowser = true
-		case "--dry-run":
-			o.dryRun = true
-		case "--undo":
-			o.undoMode = true
-		case "--allow":
-			if len(args) == 0 || !mcpserver.Level(args[0]).Valid() {
-				return o, errors.New("--allow must be read, configure or manage")
-			}
-			o.allow = mcpserver.Level(args[0])
-			args = args[1:]
-		default:
-			if strings.HasPrefix(arg, "-") {
-				return o, usage
-			}
-			words = append(words, arg)
+const MCPInstructions = mcpserver.Instructions
+
+func (o *MCPOptions) Flags(fs *flag.FlagSet) {
+	o.allow = mcpserver.Read
+	fs.Func("allow", "Gateway access level: read (default), configure or manage", func(v string) error {
+		if !mcpserver.Level(v).Valid() {
+			return errors.New("--allow must be read, configure or manage")
 		}
+		o.allow = mcpserver.Level(v)
+		return nil
+	})
+	fs.BoolVar(&o.cloud, "cloud", false, "use Gateway Cloud")
+	fs.BoolVar(&o.noBrowser, "no-browser", false, "do not launch the Gateway account page automatically")
+	fs.StringVar(&o.url, "url", "", "Gateway URL")
+	fs.StringVar(&o.workspace, "workspace", "", "Gateway workspace")
+	fs.BoolVar(&o.dryRun, "dry-run", false, "preview client installation")
+	fs.BoolVar(&o.undoMode, "undo", false, "undo client installation")
+}
+
+// Validate accepts no operands for serving and two for installing.
+func (o *MCPOptions) Validate(words []string, fs *flag.FlagSet) error {
+	if len(words) == 0 && !o.dryRun && !o.undoMode {
+		return nil
 	}
 	if len(words) == 2 && words[0] == "install" {
-		o.install, o.client = true, setupClient(words[1])
-		if _, ok := setupClients[o.client]; !ok || o.undoMode && (o.allow != "" || o.cloud || o.noBrowser) {
-			return o, usage
+		o.client = setupClient(words[1])
+		other := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name != "undo" && f.Name != "dry-run" && f.Name != "output" && f.Name != "no-color" {
+				other = true
+			}
+		})
+		if _, ok := setupClients[o.client]; ok && !(o.undoMode && other) {
+			return nil
 		}
-	} else if len(words) > 0 || o.dryRun || o.undoMode {
-		return o, usage
 	}
-	if o.allow == "" {
-		o.allow = mcpserver.Read
-	}
-	return o, nil
+	return errors.New("use delino mcp [flags], delino mcp install claude-code|codex|opencode [flags], or delino mcp install CLIENT --undo")
 }
 
-// mcp serves one MCP client on the standard streams. Standard output carries
-// only the protocol.
-func (o options) mcp(ctx context.Context, in io.Reader, out io.Writer) error {
-	args, err := parseMCP(o.args[1:])
-	if err != nil {
-		return err
-	}
-	if args.install {
-		return o.installMCP(out, args)
-	}
+func (args MCPOptions) options() options {
+	return options{flags: login.Request{Kind: login.Installation, URL: args.url, Workspace: args.workspace}}
+}
+
+// Register adds Gateway management to the shared session. Closing it drains
+// account pages and reports a signal deferred during credential rotation.
+func (args MCPOptions) Register(server *mcp.Server, release string, logger *slog.Logger) func() os.Signal {
+	o := args.options()
 	m := o.manager(args.cloud)
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	cfg := mcpserver.Config{
 		Caller: m, Commands: connect.Commands{Cloud: args.cloud, URL: o.flags.URL, Workspace: o.flags.Workspace},
-		Level: args.allow, Version: version, Logger: logger,
+		Level: args.allow, Version: release, Logger: logger,
 		Target: func(ctx context.Context) (mcpserver.Target, error) {
 			c, err := m.connection(ctx)
 			return mcpserver.Target{URL: c.URL, Workspace: c.Workspace}, err
@@ -100,23 +95,15 @@ func (o options) mcp(ctx context.Context, in io.Reader, out io.Writer) error {
 	if !args.noBrowser && connect.BrowserAvailable() {
 		cfg.OpenBrowser = connect.OpenBrowser
 	}
-	// The client learns about a missing login from the first tool call. A server
-	// that stops at the start shows no reason in most clients.
-	err = mcpserver.New(cfg).Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(in), Writer: writeCloser{out}})
-	// Tool errors stay in the protocol. After the session closes, tell the
-	// CLI if a refresh handled a signal so that it can terminate by signal.
-	if interrupted := m.interruptedRefresh(); interrupted != nil {
-		return interrupted
+	gateway := mcpserver.Register(server, cfg)
+	return func() os.Signal {
+		gateway.Close()
+		if interrupted := m.interruptedRefresh(); interrupted != nil {
+			return interrupted.Signal
+		}
+		return nil
 	}
-	if err != nil && ctx.Err() == nil && !errors.Is(err, io.EOF) {
-		return errors.New("the MCP client ended the session with an error")
-	}
-	return nil
 }
-
-type writeCloser struct{ io.Writer }
-
-func (writeCloser) Close() error { return nil }
 
 // setUp runs setup --issue-key with the login of the server.
 func (m *manager) setUp(ctx context.Context, cloud bool, key mcpserver.ClientKey, dryRun bool) (any, error) {
@@ -146,7 +133,7 @@ func (m *manager) setUp(ctx context.Context, cloud bool, key mcpserver.ClientKey
 	return result, err
 }
 
-const mcpServerName = "delino-gateway"
+const mcpServerName = "delino"
 
 // mcpClient describes where a client documents its user-level MCP servers.
 func mcpClient(client setupClient) (clientSpec, func(command string, args []string) setupEdit) {
@@ -172,9 +159,12 @@ func mcpClient(client setupClient) (clientSpec, func(command string, args []stri
 	}
 }
 
-func (o options) installMCP(out io.Writer, args mcpOptions) error {
+// Install edits a client entry using the same backups and undo rules as setup.
+func (args MCPOptions) Install(out io.Writer, jsonOutput bool, extra []string) error {
+	o := args.options()
+	o.json = jsonOutput
 	if runtime.GOOS == "windows" {
-		return errors.New("mcp install supports Linux and macOS. Register the command delino-gateway mcp in the client")
+		return errors.New("mcp install supports Linux and macOS. Register the command delino mcp in the client")
 	}
 	spec, entry := mcpClient(args.client)
 	files, err := newSetupFiles(args.client + "-mcp")
@@ -185,7 +175,7 @@ func (o options) installMCP(out io.Writer, args mcpOptions) error {
 	if args.undoMode {
 		result, err = undoSetup(spec, files, args.dryRun)
 	} else {
-		result, err = o.registerMCP(spec, files, entry, args)
+		result, err = o.registerMCP(spec, files, entry, args, extra)
 	}
 	if err != nil {
 		return err
@@ -194,7 +184,7 @@ func (o options) installMCP(out io.Writer, args mcpOptions) error {
 	if o.json {
 		return json.NewEncoder(out).Encode(result)
 	}
-	return writeInstall(out, result, "MCP server "+mcpServerName+" for "+spec.title, "mcp install "+string(args.client))
+	return writeInstall(out, result, "MCP server "+mcpServerName+" for "+spec.title, "delino mcp install "+string(args.client))
 }
 
 // commandPath prefers the path from PATH, because an update of a package can
@@ -204,7 +194,7 @@ func commandPath() (string, error) {
 	if err != nil {
 		return "", errors.New("could not find the path of this command")
 	}
-	found, err := exec.LookPath("delino-gateway")
+	found, err := exec.LookPath("delino")
 	if err != nil || !filepath.IsAbs(found) {
 		return self, nil
 	}
@@ -216,7 +206,7 @@ func commandPath() (string, error) {
 	return self, nil
 }
 
-func (o options) registerMCP(spec clientSpec, files setupFiles, entry func(string, []string) setupEdit, args mcpOptions) (setupResult, error) {
+func (o options) registerMCP(spec clientSpec, files setupFiles, entry func(string, []string) setupEdit, args MCPOptions, extra []string) (setupResult, error) {
 	var result setupResult
 	command, err := commandPath()
 	if err != nil {
@@ -240,16 +230,17 @@ func (o options) registerMCP(spec clientSpec, files setupFiles, entry func(strin
 	if o.flags.Workspace != "" {
 		input = append(input, "--workspace", o.flags.Workspace)
 	}
+	input = append(input, extra...)
 	config, err := spec.config()
 	if err != nil {
 		return result, err
 	}
-	plan, err := planConfig(spec, files, "mcp install "+string(args.client), config, base, []setupEdit{entry(command, input)})
+	plan, err := planConfig(spec, files, "delino mcp install "+string(args.client), config, base, []setupEdit{entry(command, input)})
 	if err != nil {
 		return result, err
 	}
 	result = setupResult{Config: config, URL: base, Changes: plan.changes}
-	result.Notes = append(result.Notes, "The server uses the login that delino-gateway login --save or cloud login --save stored. An environment variable works only if the client passes it on.")
+	result.Notes = append(result.Notes, "Gateway uses the login saved by delino-gateway login --save or delino-gateway cloud login --save. SandRun uses delino login or SANDRUN_API_KEY. An environment variable works only if the client passes it on.")
 	if args.dryRun {
 		return result, nil
 	}
@@ -281,7 +272,7 @@ func writeInstall(out io.Writer, r setupResult, title, command string) error {
 	case r.Undone:
 		b.WriteString("The previous state is active again. Restart running sessions.\n")
 	default:
-		b.WriteString("Restart running sessions. Run delino-gateway " + command + " --undo to remove it.\n")
+		b.WriteString("Restart running sessions. Run " + command + " --undo to remove it.\n")
 	}
 	_, err := io.WriteString(out, b.String())
 	return err
@@ -376,7 +367,7 @@ func (o options) skill(out io.Writer) error {
 	if o.json {
 		return json.NewEncoder(out).Encode(result)
 	}
-	return writeInstall(out, result, "Skill "+skills.Name, "skill install "+string(client))
+	return writeInstall(out, result, "Skill "+skills.Name, "delino-gateway skill install "+string(client))
 }
 
 // changeSkill installs or removes the skill of one client. A dry run only

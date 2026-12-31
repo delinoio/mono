@@ -373,7 +373,11 @@ func TestEmptyOrgOverrideIsUsageError(t *testing.T) {
 		{"profile", "list", "--org="},
 		{"mcp", "--org="},
 	} {
-		r := f.run("", args...)
+		run := f.run
+		if args[0] == "mcp" {
+			run = f.runMCP
+		}
+		r := run("", args...)
 		if r.code != ExitUsage || r.stdout != "" || !strings.Contains(r.stderr, "--org requires a nonempty organization ID") {
 			t.Errorf("sandrun %v = %d, stdout %q, stderr %q; want usage error", args, r.code, r.stdout, r.stderr)
 		}

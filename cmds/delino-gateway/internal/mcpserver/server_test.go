@@ -108,7 +108,10 @@ func start(t *testing.T, level Level, answer *mcp.ElicitResult, protocol string,
 	if change != nil {
 		change(&cfg)
 	}
-	f.server = New(cfg)
+	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: cfg.Version}, &mcp.ServerOptions{
+		Instructions: Instructions, Logger: cfg.Logger, Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+	})
+	f.server = Register(server, cfg)
 	options := &mcp.ClientOptions{}
 	if answer != nil {
 		options.ElicitationHandler = func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
@@ -118,7 +121,11 @@ func start(t *testing.T, level Level, answer *mcp.ElicitResult, protocol string,
 	}
 	clientSide, serverSide := mcp.NewInMemoryTransports()
 	done := make(chan error, 1)
-	go func() { done <- f.server.Run(context.Background(), serverSide) }()
+	go func() {
+		err := server.Run(context.Background(), serverSide)
+		f.server.Close()
+		done <- err
+	}()
 	var err error
 	if f.client, err = mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, options).Connect(t.Context(), clientSide, &mcp.ClientSessionOptions{ProtocolVersion: protocol}); err != nil {
 		t.Fatal(err)
@@ -997,7 +1004,7 @@ func TestSkillNamesExist(t *testing.T) {
 	}
 	// Statuses of account.usage and arguments of the tools.
 	known = append(known, "reconnect_needed", "waiting_for_reset", "request_id", "sign_in", "group_by")
-	for _, name := range regexp.MustCompile(`[a-z]+(?:_[a-z]+)+`).FindAllString(skills.Gateway+instructions, -1) {
+	for _, name := range regexp.MustCompile(`[a-z]+(?:_[a-z]+)+`).FindAllString(skills.Gateway+Instructions, -1) {
 		if !slices.Contains(known, name) {
 			t.Errorf("%s does not exist", name)
 		}

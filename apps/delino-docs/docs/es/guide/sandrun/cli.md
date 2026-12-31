@@ -32,7 +32,7 @@ La CLI no se actualiza automáticamente. Para actualizarla, instale el archivo d
 
 La CLI necesita una [clave de API personal](/es/guide/sandrun/organization) en la variable de entorno `SANDRUN_API_KEY`. No hay ninguna opción para indicar la clave porque otros usuarios del equipo pueden leer las líneas de comandos.
 
-Una clave de API personal solo funciona con `delino sandrun session` y `delino sandrun mcp`. Todos los demás comandos que leen o modifican datos requieren iniciar sesión con `delino login`. Para iniciar sesión se necesita un ID de aplicación que Delino no publica en esta versión, por lo que `delino login` se detiene con este error:
+Una clave de API personal solo funciona con `delino sandrun session` y `delino mcp`. Todos los demás comandos que leen o modifican datos requieren iniciar sesión con `delino login`. Para iniciar sesión se necesita un ID de aplicación que Delino no publica en esta versión, por lo que `delino login` se detiene con este error:
 
 ```text
 error: logto: the tenant endpoint and the application ID are required (DELINO_LOGTO_ENDPOINT and DELINO_LOGTO_APP_ID)
@@ -113,7 +113,7 @@ En [Sesiones de desarrollo](/es/guide/sandrun/dev-sessions) se explica cómo usa
 
 | Comando                                    | Función                                                                                                                           |
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| `delino sandrun mcp [--pass-env <name>]`   | Inicia el [servidor MCP](/es/guide/sandrun/mcp).                                                                                  |
+| `delino mcp [--pass-env <name>]`           | Inicia el [servidor MCP](/es/guide/sandrun/mcp).                                                                                  |
 | `delino sandrun org use <organization-id>` | Guarda la organización predeterminada. Si usa una clave de API, la CLI guarda el ID sin comprobarlo.                              |
 | `delino sandrun version`                   | Muestra la versión.                                                                                                               |
 | `delino sandrun help`                      | Enumera todos los comandos. Para ver las opciones de un comando, use `--help`, por ejemplo, `delino sandrun session exec --help`. |

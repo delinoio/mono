@@ -1,6 +1,6 @@
 # コマンドリファレンス
 
-`delino-gateway` は、サーバーと管理ツールを 1 つの実行ファイルにまとめたものです。`init` と、`service.create` のフィールド `ExpiresAt` は、バージョン 0.3.0 で追加されました。`setup`、`whoami`、`logout`、オプションの `--save` と `--token`、料金確認のアクション、フィールド `CachedUSD`、`CacheWriteUSD`、`Tiers`、`Clear` には、バージョン 0.4.0 以降が必要です。`actions` と、アカウントとプールのアクションには、バージョン 0.5.0 以降が必要です。`account`、`mcp`、`skill` には、バージョン 0.6.0 以降が必要です。`DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` には、バージョン 0.7.0 以降が必要です。
+`delino-gateway` は、サーバーと管理ツールを 1 つの実行ファイルにまとめたものです。`init` と、`service.create` のフィールド `ExpiresAt` は、バージョン 0.3.0 で追加されました。`setup`、`whoami`、`logout`、オプションの `--save` と `--token`、料金確認のアクション、フィールド `CachedUSD`、`CacheWriteUSD`、`Tiers`、`Clear` には、バージョン 0.4.0 以降が必要です。`actions` と、アカウントとプールのアクションには、バージョン 0.5.0 以降が必要です。`account`、`skill` には、バージョン 0.6.0 以降が必要です。`DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` には、バージョン 0.7.0 以降が必要です。
 
 ## コマンド
 
@@ -21,8 +21,8 @@
 | `delino-gateway account reconnect <name>`                              | アカウントのキーを交換します。                                                                                        |
 | `delino-gateway account remove <name>`                                 | ゲートウェイからアカウントを削除します。                                                                              |
 | `delino-gateway account help`                                          | `account` コマンドのすべてのオプションを出力します。                                                                  |
-| `delino-gateway mcp [--allow <level>]`                                 | AI エージェント用の [MCP サーバー](/ja/guide/gateway/ai-agents)を実行します。                                         |
-| `delino-gateway mcp install <client>`                                  | Claude Code、Codex、OpenCode に MCP サーバーを登録します。                                                            |
+| `delino mcp [--allow <level>]`                                         | AI エージェント用の [MCP サーバー](/ja/guide/gateway/ai-agents)を実行します。                                         |
+| `delino mcp install <client>`                                          | Claude Code、Codex、OpenCode に MCP サーバーを登録します。                                                            |
 | `delino-gateway skill`                                                 | [エージェントスキル](/ja/guide/gateway/ai-agents#skill)を出力します。                                                 |
 | `delino-gateway skill install <client>`                                | 1 つのクライアントにエージェントスキルをインストールします。                                                          |
 | `delino-gateway cloud login`                                           | [Gateway Cloud](/ja/guide/gateway/cloud) にログインし、アクセストークンを出力します。                                 |
@@ -40,7 +40,7 @@
 
 コマンドの後に `-h`、`--help`、`--version` を指定すると、ヘルプまたはバージョンだけが出力され、コマンドは実行されません。
 
-`<client>` は `claude-code`、`codex`、`opencode` のいずれかです。Gateway Cloud では、`setup`、`account`、`mcp`、`mcp install` に `--cloud` を追加してください。
+`<client>` は `claude-code`、`codex`、`opencode` のいずれかです。Gateway Cloud では、`setup`、`account`、`delino mcp`、`delino mcp install` に `--cloud` を追加してください。
 
 ## オプション
 
@@ -49,9 +49,9 @@
 | `--input <file>`   | `{}`                                                                                 | 最大 64 MiB の JSON オブジェクトを 1 つ含むファイル。`-` を指定すると標準入力から読み取ります。`rpc`、`cloud rpc`、`cloud publish` でのみ使用できます。これを送る[リクエスト](#api)のサイズもゲートウェイが制限します。 |
 | `--save`           | オフ                                                                                 | ログイン情報を保存します。`login` と `cloud login` でのみ使用できます。                                                                                                                                                 |
 | `--token`          | オフ                                                                                 | サービスアカウントのトークンを標準入力から読み取ります。`login` と `cloud login` で `--save` と併用する場合にのみ使用できます。                                                                                         |
-| `--cloud`          | オフ                                                                                 | Gateway Cloud とそのログイン情報を使用します。`setup`、`account`、`mcp`、`mcp install` でのみ使用できます。                                                                                                             |
-| `--dry-run`        | オフ                                                                                 | 変更内容を表示するだけで、何も書き込みません。`init`、`setup`、`mcp install`、`skill install` でのみ使用できます。                                                                                                      |
-| `--undo`           | オフ                                                                                 | 以前の状態を復元します。`setup`、`mcp install`、`skill install` でのみ使用できます。                                                                                                                                    |
+| `--cloud`          | オフ                                                                                 | Gateway Cloud とそのログイン情報を使用します。`setup`、`account`、`delino mcp`、`delino mcp install` でのみ使用できます。                                                                                               |
+| `--dry-run`        | オフ                                                                                 | 変更内容を表示するだけで、何も書き込みません。`init`、`setup`、`delino mcp install`、`skill install` でのみ使用できます。                                                                                               |
+| `--undo`           | オフ                                                                                 | 以前の状態を復元します。`setup`、`delino mcp install`、`skill install` でのみ使用できます。                                                                                                                             |
 | `--json`           | オフ                                                                                 | 結果とエラーを JSON 形式で出力します。                                                                                                                                                                                  |
 | `--url <url>`      | `DELINO_GATEWAY_URL`、保存したログイン情報のサーバー、または `http://127.0.0.1:8080` | ゲートウェイのアドレス。`cloud` コマンドと `--cloud` を指定した場合のデフォルトは `https://gateway.api.delino.io` です。                                                                                                |
 | `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`、または保存したログイン情報のワークスペース               | アクションの対象となるワークスペース。`cloud` コマンドはこの変数を使用しません。                                                                                                                                        |
@@ -60,20 +60,20 @@
 
 ## 環境変数
 
-| 変数                                   | 説明                                                                                                                                                                                |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DELINO_GATEWAY_URL`                   | `login`、`rpc`、その他の管理コマンドで使用する、自分のインストール環境のアドレス。                                                                                                  |
-| `DELINO_GATEWAY_TOKEN`                 | `rpc`、`actions`、`account`、`mcp` などのコマンドで使用する、個人セッションまたはサービスアカウントのトークン。設定しない場合は、[保存したログイン情報](#saved-login)を使用します。 |
-| `DELINO_GATEWAY_WORKSPACE`             | これらのコマンドで使用するワークスペース ID。                                                                                                                                       |
-| `DELINO_GATEWAY_PASSWORD`              | `bootstrap` と `login` で使用するパスワード。未設定の場合は、パイプでパスワードを渡してください。                                                                                   |
-| `DELINO_GATEWAY_KEY`                   | `setup` で使用する仮想キー。                                                                                                                                                        |
-| `DELINO_GATEWAY_PROVIDER_KEY`          | `account connect` と `account reconnect` で使用するプロバイダーキー。                                                                                                               |
-| `DELINO_GATEWAY_CLOUD_TOKEN`           | `cloud` コマンドと `--cloud` で使用する、アクセストークンまたはサービストークン。                                                                                                   |
-| `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` | Gateway Cloud の組織 ID。CLI は Gateway Cloud へのリクエストにこの ID を付けて送ります。                                                                                            |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT`        | `cloud login` のログインエンドポイント。                                                                                                                                            |
-| `DELINO_GATEWAY_LOGTO_APP_ID`          | `cloud login` のアプリケーション ID。                                                                                                                                               |
-| `DELINO_GATEWAY_LOGIN_STORE`           | `keychain`（デフォルト）または `file`。[ログイン情報](#saved-login)の保存先。                                                                                                       |
-| `NO_COLOR`                             | 任意の値を設定すると、エラーの色表示が無効になります。                                                                                                                              |
+| 変数                                   | 説明                                                                                                                                                                                       |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DELINO_GATEWAY_URL`                   | `login`、`rpc`、その他の管理コマンドで使用する、自分のインストール環境のアドレス。                                                                                                         |
+| `DELINO_GATEWAY_TOKEN`                 | `rpc`、`actions`、`account`、`delino mcp` などのコマンドで使用する、個人セッションまたはサービスアカウントのトークン。設定しない場合は、[保存したログイン情報](#saved-login)を使用します。 |
+| `DELINO_GATEWAY_WORKSPACE`             | これらのコマンドで使用するワークスペース ID。                                                                                                                                              |
+| `DELINO_GATEWAY_PASSWORD`              | `bootstrap` と `login` で使用するパスワード。未設定の場合は、パイプでパスワードを渡してください。                                                                                          |
+| `DELINO_GATEWAY_KEY`                   | `setup` で使用する仮想キー。                                                                                                                                                               |
+| `DELINO_GATEWAY_PROVIDER_KEY`          | `account connect` と `account reconnect` で使用するプロバイダーキー。                                                                                                                      |
+| `DELINO_GATEWAY_CLOUD_TOKEN`           | `cloud` コマンドと `--cloud` で使用する、アクセストークンまたはサービストークン。                                                                                                          |
+| `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` | Gateway Cloud の組織 ID。CLI は Gateway Cloud へのリクエストにこの ID を付けて送ります。                                                                                                   |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT`        | `cloud login` のログインエンドポイント。                                                                                                                                                   |
+| `DELINO_GATEWAY_LOGTO_APP_ID`          | `cloud login` のアプリケーション ID。                                                                                                                                                      |
+| `DELINO_GATEWAY_LOGIN_STORE`           | `keychain`（デフォルト）または `file`。[ログイン情報](#saved-login)の保存先。                                                                                                              |
+| `NO_COLOR`                             | 任意の値を設定すると、エラーの色表示が無効になります。                                                                                                                                     |
 
 コマンドがターミナルでパスワードの入力を求めることはありません。ログイン情報を保存するのは `--save` を指定した場合のみです。
 

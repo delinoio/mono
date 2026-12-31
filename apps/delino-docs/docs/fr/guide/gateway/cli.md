@@ -1,6 +1,6 @@
 # Référence des commandes
 
-`delino-gateway` regroupe le serveur et l’outil de gestion dans un seul exécutable. `init` et le champ `ExpiresAt` de `service.create` ont été ajoutés dans la version 0.3.0. Ces fonctionnalités nécessitent la version 0.4.0 ou une version ultérieure : `setup`, `whoami`, `logout`, les options `--save` et `--token`, les actions relatives à l’examen des tarifs, ainsi que les champs `CachedUSD`, `CacheWriteUSD`, `Tiers` et `Clear`. `actions` et les actions relatives aux comptes et aux pools nécessitent la version 0.5.0 ou une version ultérieure. `account`, `mcp` et `skill` nécessitent la version 0.6.0 ou une version ultérieure. `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` nécessite la version 0.7.0 ou une version ultérieure.
+`delino-gateway` regroupe le serveur et l’outil de gestion dans un seul exécutable. `init` et le champ `ExpiresAt` de `service.create` ont été ajoutés dans la version 0.3.0. Ces fonctionnalités nécessitent la version 0.4.0 ou une version ultérieure : `setup`, `whoami`, `logout`, les options `--save` et `--token`, les actions relatives à l’examen des tarifs, ainsi que les champs `CachedUSD`, `CacheWriteUSD`, `Tiers` et `Clear`. `actions` et les actions relatives aux comptes et aux pools nécessitent la version 0.5.0 ou une version ultérieure. `account` et `skill` nécessitent la version 0.6.0 ou une version ultérieure. `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` nécessite la version 0.7.0 ou une version ultérieure.
 
 ## Commandes
 
@@ -21,8 +21,8 @@
 | `delino-gateway account reconnect <name>`                              | Remplace la clé d’un compte.                                                                                           |
 | `delino-gateway account remove <name>`                                 | Supprime un compte de la passerelle.                                                                                   |
 | `delino-gateway account help`                                          | Affiche toutes les options des commandes `account`.                                                                    |
-| `delino-gateway mcp [--allow <level>]`                                 | Exécute le [serveur MCP](/fr/guide/gateway/ai-agents) pour un agent d’IA.                                              |
-| `delino-gateway mcp install <client>`                                  | Enregistre le serveur MCP dans Claude Code, Codex ou OpenCode.                                                         |
+| `delino mcp [--allow <level>]`                                         | Exécute le [serveur MCP](/fr/guide/gateway/ai-agents) pour un agent d’IA.                                              |
+| `delino mcp install <client>`                                          | Enregistre le serveur MCP dans Claude Code, Codex ou OpenCode.                                                         |
 | `delino-gateway skill`                                                 | Affiche la [compétence pour agents](/fr/guide/gateway/ai-agents#skill).                                                |
 | `delino-gateway skill install <client>`                                | Installe la compétence pour agents dans un client.                                                                     |
 | `delino-gateway cloud login`                                           | Se connecte à [Gateway Cloud](/fr/guide/gateway/cloud) et affiche un jeton d’accès.                                    |
@@ -40,7 +40,7 @@
 
 Après une commande, `-h`, `--help` et `--version` affichent uniquement l’aide ou la version, et la commande n’est pas exécutée.
 
-`<client>` est `claude-code`, `codex` ou `opencode`. Pour Gateway Cloud, ajoutez `--cloud` à `setup`, `account`, `mcp` et `mcp install`.
+`<client>` est `claude-code`, `codex` ou `opencode`. Pour Gateway Cloud, ajoutez `--cloud` à `setup`, `account`, `delino mcp` et `delino mcp install`.
 
 ## Options
 
@@ -49,9 +49,9 @@ Après une commande, `-h`, `--help` et `--version` affichent uniquement l’aide
 | `--input <file>`   | `{}`                                                                                    | Fichier contenant un seul objet JSON de 64 Mio maximum. `-` lit l’entrée standard. Uniquement pour `rpc`, `cloud rpc` et `cloud publish`. La passerelle limite aussi la [requête](#api) qui le transporte. |
 | `--save`           | Désactivée                                                                              | Enregistre la connexion. Uniquement pour `login` et `cloud login`.                                                                                                                                         |
 | `--token`          | Désactivée                                                                              | Lit le jeton d’un compte de service depuis l’entrée standard. Uniquement pour `login` et `cloud login`, avec `--save`.                                                                                     |
-| `--cloud`          | Désactivée                                                                              | Utilise Gateway Cloud et sa connexion. Uniquement pour `setup`, `account`, `mcp` et `mcp install`.                                                                                                         |
-| `--dry-run`        | Désactivée                                                                              | Affiche les modifications sans rien écrire. Uniquement pour `init`, `setup`, `mcp install` et `skill install`.                                                                                             |
-| `--undo`           | Désactivée                                                                              | Rétablit l’état précédent. Uniquement pour `setup`, `mcp install` et `skill install`.                                                                                                                      |
+| `--cloud`          | Désactivée                                                                              | Utilise Gateway Cloud et sa connexion. Uniquement pour `setup`, `account`, `delino mcp` et `delino mcp install`.                                                                                           |
+| `--dry-run`        | Désactivée                                                                              | Affiche les modifications sans rien écrire. Uniquement pour `init`, `setup`, `delino mcp install` et `skill install`.                                                                                      |
+| `--undo`           | Désactivée                                                                              | Rétablit l’état précédent. Uniquement pour `setup`, `delino mcp install` et `skill install`.                                                                                                               |
 | `--json`           | Désactivée                                                                              | Affiche le résultat et les erreurs au format JSON.                                                                                                                                                         |
 | `--url <url>`      | `DELINO_GATEWAY_URL`, le serveur de la connexion enregistrée ou `http://127.0.0.1:8080` | Adresse de la passerelle. Pour les commandes `cloud` et avec `--cloud`, la valeur par défaut est `https://gateway.api.delino.io`.                                                                          |
 | `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE` ou l’espace de travail de la connexion enregistrée           | Espace de travail de l’action. Les commandes `cloud` n’utilisent pas la variable.                                                                                                                          |
@@ -60,20 +60,20 @@ L’adresse doit utiliser HTTPS. HTTP fonctionne uniquement avec une adresse IP 
 
 ## Variables d’environnement
 
-| Variable                               | Signification                                                                                                                                                                                        |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DELINO_GATEWAY_URL`                   | Adresse de votre installation pour `login`, `rpc` et les autres commandes de gestion.                                                                                                                |
-| `DELINO_GATEWAY_TOKEN`                 | Jeton d’une session personnelle ou d’un compte de service pour des commandes comme `rpc`, `actions`, `account` et `mcp`. Sans lui, ces commandes utilisent la [connexion enregistrée](#saved-login). |
-| `DELINO_GATEWAY_WORKSPACE`             | ID de l’espace de travail pour ces commandes.                                                                                                                                                        |
-| `DELINO_GATEWAY_PASSWORD`              | Mot de passe pour `bootstrap` et `login`. Si la variable n’est pas définie, transmettez le mot de passe par un tube.                                                                                 |
-| `DELINO_GATEWAY_KEY`                   | Clé virtuelle pour `setup`.                                                                                                                                                                          |
-| `DELINO_GATEWAY_PROVIDER_KEY`          | Clé de fournisseur pour `account connect` et `account reconnect`.                                                                                                                                    |
-| `DELINO_GATEWAY_CLOUD_TOKEN`           | Jeton d’accès ou jeton de service pour les commandes `cloud` et pour `--cloud`.                                                                                                                      |
-| `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` | ID de votre organisation dans Gateway Cloud. La CLI l’envoie avec les requêtes adressées à Gateway Cloud.                                                                                            |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT`        | Point de terminaison de connexion pour `cloud login`.                                                                                                                                                |
-| `DELINO_GATEWAY_LOGTO_APP_ID`          | Identifiant de l’application pour `cloud login`.                                                                                                                                                     |
-| `DELINO_GATEWAY_LOGIN_STORE`           | `keychain` (par défaut) ou `file`. Emplacement de stockage d’une [connexion enregistrée](#saved-login).                                                                                              |
-| `NO_COLOR`                             | Toute valeur désactive la coloration des erreurs.                                                                                                                                                    |
+| Variable                               | Signification                                                                                                                                                                                               |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_URL`                   | Adresse de votre installation pour `login`, `rpc` et les autres commandes de gestion.                                                                                                                       |
+| `DELINO_GATEWAY_TOKEN`                 | Jeton d’une session personnelle ou d’un compte de service pour des commandes comme `rpc`, `actions`, `account` et `delino mcp`. Sans lui, ces commandes utilisent la [connexion enregistrée](#saved-login). |
+| `DELINO_GATEWAY_WORKSPACE`             | ID de l’espace de travail pour ces commandes.                                                                                                                                                               |
+| `DELINO_GATEWAY_PASSWORD`              | Mot de passe pour `bootstrap` et `login`. Si la variable n’est pas définie, transmettez le mot de passe par un tube.                                                                                        |
+| `DELINO_GATEWAY_KEY`                   | Clé virtuelle pour `setup`.                                                                                                                                                                                 |
+| `DELINO_GATEWAY_PROVIDER_KEY`          | Clé de fournisseur pour `account connect` et `account reconnect`.                                                                                                                                           |
+| `DELINO_GATEWAY_CLOUD_TOKEN`           | Jeton d’accès ou jeton de service pour les commandes `cloud` et pour `--cloud`.                                                                                                                             |
+| `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` | ID de votre organisation dans Gateway Cloud. La CLI l’envoie avec les requêtes adressées à Gateway Cloud.                                                                                                   |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT`        | Point de terminaison de connexion pour `cloud login`.                                                                                                                                                       |
+| `DELINO_GATEWAY_LOGTO_APP_ID`          | Identifiant de l’application pour `cloud login`.                                                                                                                                                            |
+| `DELINO_GATEWAY_LOGIN_STORE`           | `keychain` (par défaut) ou `file`. Emplacement de stockage d’une [connexion enregistrée](#saved-login).                                                                                                     |
+| `NO_COLOR`                             | Toute valeur désactive la coloration des erreurs.                                                                                                                                                           |
 
 La commande ne demande jamais de mot de passe dans le terminal. Elle n’enregistre la connexion qu’avec `--save`.
 

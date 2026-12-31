@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package main
+package operator
 
 import (
 	"bytes"
@@ -32,6 +32,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	buildDelino = delinoBuilder(dir, os.Environ())
 	// os.UserConfigDir on macOS reads HOME.
 	for _, name := range []string{"XDG_CONFIG_HOME", "AppData", "HOME"} {
 		os.Setenv(name, dir)

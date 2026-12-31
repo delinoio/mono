@@ -133,6 +133,9 @@ func Run(ctx context.Context, env Env) int {
 		env.Stderr = os.Stderr
 	}
 	if len(env.Args) > 0 {
+		if env.Args[0] == "mcp" {
+			return sandruncmd.RunMCP(ctx, sandruncmd.Env{Args: env.Args, Stdin: env.Stdin, Stdout: env.Stdout, Stderr: env.Stderr, LookupEnv: env.LookupEnv, HTTPClient: env.HTTPClient})
+		}
 		for _, s := range services {
 			if s.name == env.Args[0] {
 				env.Args = env.Args[1:]
@@ -240,6 +243,7 @@ func usage(out io.Writer) error {
 	for _, c := range commands() {
 		fmt.Fprintf(w, "  %-12s %s\n", c.name, c.summary)
 	}
+	fmt.Fprint(w, "  mcp          serve SandRun and Gateway over stdio, or install a client entry\n")
 	fmt.Fprint(w, "\nServices:\n")
 	for _, s := range services {
 		fmt.Fprintf(w, "  %-12s %s\n", s.name, s.summary)

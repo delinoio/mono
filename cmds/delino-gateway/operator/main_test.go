@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package main
+package operator
 
 import (
 	"bytes"
@@ -222,7 +222,7 @@ func TestTextResultsEscapeNestedValues(t *testing.T) {
 func TestCLIProcess(t *testing.T) {
 	if os.Getenv("DELINO_GATEWAY_CLI_TEST_CHILD") == "1" {
 		os.Args = []string{"delino-gateway", "rpc", "policy.get", "--json"}
-		main()
+		Main(version)
 		os.Exit(0)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

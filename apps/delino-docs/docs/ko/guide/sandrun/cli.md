@@ -32,7 +32,7 @@ CLI는 자동으로 업데이트되지 않습니다. 업데이트하려면 최�
 
 CLI를 사용하려면 `SANDRUN_API_KEY` 환경 변수에 [개인 API 키](/ko/guide/sandrun/organization)를 설정해야 합니다. 컴퓨터의 다른 사용자가 명령줄을 볼 수 있으므로 키를 지정하는 플래그는 없습니다.
 
-개인 API 키는 `delino sandrun session`과 `delino sandrun mcp`에서만 사용할 수 있습니다. 데이터를 읽거나 변경하는 다른 명령어는 모두 `delino login`으로 로그인해야 합니다. 로그인에 필요한 애플리케이션 ID를 Delino가 이 버전에서 공개하지 않으므로, `delino login`은 다음 오류와 함께 중단됩니다.
+개인 API 키는 `delino sandrun session`과 `delino mcp`에서만 사용할 수 있습니다. 데이터를 읽거나 변경하는 다른 명령어는 모두 `delino login`으로 로그인해야 합니다. 로그인에 필요한 애플리케이션 ID를 Delino가 이 버전에서 공개하지 않으므로, `delino login`은 다음 오류와 함께 중단됩니다.
 
 ```text
 error: logto: the tenant endpoint and the application ID are required (DELINO_LOGTO_ENDPOINT and DELINO_LOGTO_APP_ID)
@@ -113,7 +113,7 @@ API 키를 사용할 때는 키를 만든 조직을 지정하세요. 다른 조�
 
 | 명령어                                     | 기능                                                                                                                       |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `delino sandrun mcp [--pass-env <name>]`   | [MCP 서버](/ko/guide/sandrun/mcp)를 시작합니다.                                                                            |
+| `delino mcp [--pass-env <name>]`           | [MCP 서버](/ko/guide/sandrun/mcp)를 시작합니다.                                                                            |
 | `delino sandrun org use <organization-id>` | 기본 조직을 저장합니다. API 키를 사용하면 CLI가 ID를 확인하지 않고 저장합니다.                                             |
 | `delino sandrun version`                   | 버전을 출력합니다.                                                                                                         |
 | `delino sandrun help`                      | 모든 명령어 목록을 표시합니다. 한 명령어의 플래그를 보려면 `delino sandrun session exec --help`처럼 `--help`를 사용하세요. |

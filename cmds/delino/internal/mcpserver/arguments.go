@@ -27,10 +27,10 @@ type toolArgumentValidation struct {
 	exactOutput json.RawMessage
 }
 
-func validateToolArguments(next mcp.MethodHandler) mcp.MethodHandler {
+func (s *Server) validateToolArguments(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		call, ok := req.(*mcp.CallToolRequest)
-		if !ok || call.Params == nil {
+		if !ok || call.Params == nil || !s.names[call.Params.Name] {
 			return next(ctx, method, req)
 		}
 
@@ -61,8 +61,9 @@ func validateToolArguments(next mcp.MethodHandler) mcp.MethodHandler {
 	}
 }
 
-func addTool[In, Out any](server *mcp.Server, tool *mcp.Tool, handler mcp.ToolHandlerFor[In, Out]) {
-	mcp.AddTool(server, tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+func addTool[In, Out any](server *Server, tool *mcp.Tool, handler mcp.ToolHandlerFor[In, Out]) {
+	server.names[tool.Name] = true
+	mcp.AddTool(server.mcp, tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		if validation, ok := ctx.Value(toolArgumentValidationKey{}).(*toolArgumentValidation); ok {
 			validation.entered = true
 			if validation.durationErr != nil {

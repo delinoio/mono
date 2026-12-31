@@ -1,6 +1,6 @@
 # Command reference
 
-`delino-gateway` is the server and the management tool in one executable. `init` and the `ExpiresAt` field of `service.create` were added in version 0.3.0. These features require version 0.4.0 or later: `setup`, `whoami`, `logout`, the options `--save` and `--token`, the price review actions, and the fields `CachedUSD`, `CacheWriteUSD`, `Tiers` and `Clear`. `actions` and the account and pool actions require version 0.5.0 or later. `account`, `mcp` and `skill` require version 0.6.0 or later. `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` requires version 0.7.0 or later.
+`delino-gateway` is the server and the management tool in one executable. `init` and the `ExpiresAt` field of `service.create` were added in version 0.3.0. These features require version 0.4.0 or later: `setup`, `whoami`, `logout`, the options `--save` and `--token`, the price review actions, and the fields `CachedUSD`, `CacheWriteUSD`, `Tiers` and `Clear`. `actions` and the account and pool actions require version 0.5.0 or later. `account` and `skill` require version 0.6.0 or later. `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` requires version 0.7.0 or later.
 
 ## Commands
 
@@ -21,8 +21,8 @@
 | `delino-gateway account reconnect <name>`                              | Replaces the key of an account.                                                                      |
 | `delino-gateway account remove <name>`                                 | Deletes an account from the gateway.                                                                 |
 | `delino-gateway account help`                                          | Prints all options of the `account` commands.                                                        |
-| `delino-gateway mcp [--allow <level>]`                                 | Runs the [MCP server](/guide/gateway/ai-agents) for an AI agent.                                     |
-| `delino-gateway mcp install <client>`                                  | Registers the MCP server in Claude Code, Codex or OpenCode.                                          |
+| `delino mcp [--allow <level>]`                                         | Runs the [MCP server](/guide/gateway/ai-agents) for an AI agent.                                     |
+| `delino mcp install <client>`                                          | Registers the MCP server in Claude Code, Codex or OpenCode.                                          |
 | `delino-gateway skill`                                                 | Prints the [agent skill](/guide/gateway/ai-agents#skill).                                            |
 | `delino-gateway skill install <client>`                                | Installs the agent skill for one client.                                                             |
 | `delino-gateway cloud login`                                           | Signs in to [Gateway Cloud](/guide/gateway/cloud), and prints an access token.                       |
@@ -40,7 +40,7 @@
 
 `-h`, `--help` and `--version` after a command only print the help or the version, and the command does not run.
 
-`<client>` is `claude-code`, `codex` or `opencode`. For Gateway Cloud, add `--cloud` to `setup`, `account`, `mcp` and `mcp install`.
+`<client>` is `claude-code`, `codex` or `opencode`. For Gateway Cloud, add `--cloud` to `setup`, `account`, `delino mcp` and `delino mcp install`.
 
 ## Options
 
@@ -49,9 +49,9 @@
 | `--input <file>`   | `{}`                                                                       | File with one JSON object of up to 64 MiB. `-` reads standard input. Only for `rpc`, `cloud rpc` and `cloud publish`. The gateway also limits the [request](#api) that carries it. |
 | `--save`           | Off                                                                        | Saves the login. Only for `login` and `cloud login`.                                                                                                                               |
 | `--token`          | Off                                                                        | Reads a service account token from standard input. Only for `login` and `cloud login`, with `--save`.                                                                              |
-| `--cloud`          | Off                                                                        | Uses Gateway Cloud and its login. Only for `setup`, `account`, `mcp` and `mcp install`.                                                                                            |
-| `--dry-run`        | Off                                                                        | Shows the changes without writing anything. Only for `init`, `setup`, `mcp install` and `skill install`.                                                                           |
-| `--undo`           | Off                                                                        | Restores the previous state. Only for `setup`, `mcp install` and `skill install`.                                                                                                  |
+| `--cloud`          | Off                                                                        | Uses Gateway Cloud and its login. Only for `setup`, `account`, `delino mcp` and `delino mcp install`.                                                                              |
+| `--dry-run`        | Off                                                                        | Shows the changes without writing anything. Only for `init`, `setup`, `delino mcp install` and `skill install`.                                                                    |
+| `--undo`           | Off                                                                        | Restores the previous state. Only for `setup`, `delino mcp install` and `skill install`.                                                                                           |
 | `--json`           | Off                                                                        | Prints the result, and errors, as JSON.                                                                                                                                            |
 | `--url <url>`      | `DELINO_GATEWAY_URL`, the saved login's server, or `http://127.0.0.1:8080` | Address of the gateway. For `cloud` commands and with `--cloud`, the default is `https://gateway.api.delino.io`.                                                                   |
 | `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`, or the saved login's workspace                 | Workspace for the action. The `cloud` commands do not use the variable.                                                                                                            |
@@ -60,20 +60,20 @@ The address must use HTTPS. HTTP works only with a loopback IP address, such as 
 
 ## Environment variables
 
-| Variable                               | Meaning                                                                                                                                                     |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DELINO_GATEWAY_URL`                   | Address of your installation for `login`, `rpc` and the other management commands.                                                                          |
-| `DELINO_GATEWAY_TOKEN`                 | Personal session or service account token for commands such as `rpc`, `actions`, `account` and `mcp`. Without it, they use the [saved login](#saved-login). |
-| `DELINO_GATEWAY_WORKSPACE`             | Workspace ID for these commands.                                                                                                                            |
-| `DELINO_GATEWAY_PASSWORD`              | Password for `bootstrap` and `login`. If it is not set, pipe the password.                                                                                  |
-| `DELINO_GATEWAY_KEY`                   | Virtual key for `setup`.                                                                                                                                    |
-| `DELINO_GATEWAY_PROVIDER_KEY`          | Provider key for `account connect` and `account reconnect`.                                                                                                 |
-| `DELINO_GATEWAY_CLOUD_TOKEN`           | Access token or service token for the `cloud` commands and for `--cloud`.                                                                                   |
-| `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` | ID of your organization in Gateway Cloud. The CLI sends it with requests to Gateway Cloud.                                                                  |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT`        | Sign-in endpoint for `cloud login`.                                                                                                                         |
-| `DELINO_GATEWAY_LOGTO_APP_ID`          | Application ID for `cloud login`.                                                                                                                           |
-| `DELINO_GATEWAY_LOGIN_STORE`           | `keychain` (default) or `file`. Where a [saved login](#saved-login) is stored.                                                                              |
-| `NO_COLOR`                             | Any value turns off color in errors.                                                                                                                        |
+| Variable                               | Meaning                                                                                                                                                            |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DELINO_GATEWAY_URL`                   | Address of your installation for `login`, `rpc` and the other management commands.                                                                                 |
+| `DELINO_GATEWAY_TOKEN`                 | Personal session or service account token for commands such as `rpc`, `actions`, `account` and `delino mcp`. Without it, they use the [saved login](#saved-login). |
+| `DELINO_GATEWAY_WORKSPACE`             | Workspace ID for these commands.                                                                                                                                   |
+| `DELINO_GATEWAY_PASSWORD`              | Password for `bootstrap` and `login`. If it is not set, pipe the password.                                                                                         |
+| `DELINO_GATEWAY_KEY`                   | Virtual key for `setup`.                                                                                                                                           |
+| `DELINO_GATEWAY_PROVIDER_KEY`          | Provider key for `account connect` and `account reconnect`.                                                                                                        |
+| `DELINO_GATEWAY_CLOUD_TOKEN`           | Access token or service token for the `cloud` commands and for `--cloud`.                                                                                          |
+| `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` | ID of your organization in Gateway Cloud. The CLI sends it with requests to Gateway Cloud.                                                                         |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT`        | Sign-in endpoint for `cloud login`.                                                                                                                                |
+| `DELINO_GATEWAY_LOGTO_APP_ID`          | Application ID for `cloud login`.                                                                                                                                  |
+| `DELINO_GATEWAY_LOGIN_STORE`           | `keychain` (default) or `file`. Where a [saved login](#saved-login) is stored.                                                                                     |
+| `NO_COLOR`                             | Any value turns off color in errors.                                                                                                                               |
 
 The command never asks for a password in the terminal. It stores a login only with `--save`.
 

@@ -2,7 +2,7 @@
 
 //go:build unix
 
-package main
+package operator
 
 import (
 	"bytes"
@@ -122,7 +122,7 @@ func TestCloudRefreshSignalCLI(t *testing.T) {
 
 			args := []string{executable, "cloud", "list", "--url", server.URL, "--json"}
 			if isMCP {
-				args = []string{executable, "mcp", "--cloud", "--no-browser", "--url", server.URL, "--json"}
+				args = []string{delinoPath(t), "mcp", "--cloud", "--no-browser", "--url", server.URL}
 			}
 			if tc.command == accountConnect {
 				args = []string{executable, "account", "connect", "fixture", "--name", "fixture-account", "--pool", "fixture-pool", "--own-account", "--no-check", "--cloud", "--url", server.URL, "--json"}
@@ -184,9 +184,9 @@ func TestCloudRefreshSignalCLI(t *testing.T) {
 				}
 				defer session.Close()
 				if tc.command != mcpIdle {
-					params := &mcp.CallToolParams{Name: "list_accounts"}
+					params := executeParams("list_accounts", nil)
 					if tc.command == mcpKeyPreview {
-						params = &mcp.CallToolParams{Name: "issue_client_key", Arguments: map[string]any{"client": "codex", "model": "coding"}}
+						params = executeParams("issue_client_key", map[string]any{"client": "codex", "model": "coding"})
 					}
 					go func() { _, _ = session.CallTool(ctx, params) }()
 				}

@@ -44,7 +44,7 @@ func (s *Server) drainTransfers() {
 	select {
 	case <-drained:
 	case <-timer.C:
-		s.cfg.Logger.Warn("delino sandrun mcp transfers did not stop before the shutdown drain ended", "drain_timeout", s.cfg.drainTimeout.String())
+		s.cfg.Logger.Warn("delino mcp transfers did not stop before the shutdown drain ended", "drain_timeout", s.cfg.drainTimeout.String())
 	}
 }
 
@@ -260,7 +260,7 @@ func (s *Server) sync(ctx context.Context, _ *mcp.CallToolRequest, in syncArgs) 
 		t.mu.Lock()
 		t.sync, t.err = res, err
 		t.mu.Unlock()
-		s.cfg.Logger.Info("delino sandrun mcp sync ended", "transfer_id", t.id, "dev_session_id", in.SessionID, "code", codeText(err))
+		s.cfg.Logger.Info("delino mcp sync ended", "transfer_id", t.id, "dev_session_id", in.SessionID, "code", codeText(err))
 	})
 	if err != nil {
 		return nil, transferResult{}, toolError(err)
@@ -292,7 +292,7 @@ func (s *Server) download(ctx context.Context, _ *mcp.CallToolRequest, in downlo
 		t.mu.Lock()
 		t.download, t.err = res, err
 		t.mu.Unlock()
-		s.cfg.Logger.Info("delino sandrun mcp download ended", "transfer_id", t.id, "dev_session_id", in.SessionID, "code", codeText(err))
+		s.cfg.Logger.Info("delino mcp download ended", "transfer_id", t.id, "dev_session_id", in.SessionID, "code", codeText(err))
 	})
 	if err != nil {
 		return nil, transferResult{}, toolError(err)

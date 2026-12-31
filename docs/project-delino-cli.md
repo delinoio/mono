@@ -18,7 +18,8 @@ A service project owns the behavior of its command group. This project owns the 
 
 - [cmds-delino-cli-foundation.md](cmds-delino-cli-foundation.md): command layout, sign-in, credential storage and distribution.
 - [cmds-ownsand-cli-foundation.md](cmds-ownsand-cli-foundation.md): `delino ownsand`, owned by [`ownsand`](project-ownsand.md).
-- [cmds-sandrun-cli-foundation.md](cmds-sandrun-cli-foundation.md): `delino sandrun` and its MCP server, owned by [`sandrun`](project-sandrun.md).
+- [cmds-sandrun-cli-foundation.md](cmds-sandrun-cli-foundation.md): `delino sandrun` and its MCP operations, owned by [`sandrun`](project-sandrun.md).
+- [Gateway operations](cmds-delino-gateway-contract.md#mcp-server) in the [shared MCP server](cmds-delino-cli-foundation.md#shared-mcp-server).
 
 ## Cross-Domain Invariants
 

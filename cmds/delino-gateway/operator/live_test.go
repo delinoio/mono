@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package main
+package operator
 
 import (
 	"bytes"
@@ -45,7 +45,7 @@ const (
 func runOther() bool {
 	switch os.Getenv(runAs) {
 	case runAsCommand:
-		main()
+		Main(version)
 	case runAsManaged:
 		panic(serveManaged())
 	default:

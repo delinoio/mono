@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package mcpserver implements the MCP server of delino-gateway mcp. It offers
+// Package mcpserver registers Gateway operations for delino mcp. It offers
 // the work of an operator as a few tools instead of one tool for each action.
 // It works with an installation and with Gateway Cloud, because it only calls
 // management actions with the login of the person.
@@ -95,7 +95,7 @@ type Server struct {
 	sessions map[string]*session
 }
 
-const instructions = `Delino Gateway joins several AI accounts of one person behind model aliases, and it measures and limits their use. These tools operate one gateway workspace.
+const Instructions = `Delino Gateway joins several AI accounts of one person behind model aliases, and it measures and limits their use. These tools operate one gateway workspace.
 
 Start with diagnose_gateway when requests fail, and with gateway_overview otherwise. NextSteps in a result tells what is missing.
 
@@ -105,8 +105,8 @@ Rules:
 - Only the person can state that an account is their own and that the provider's terms allow this use. Do not create provider accounts or accept terms for the person.
 - A tool that needs an approval asks the person through the client. If the client cannot ask, the tool returns a preview with a Confirmation. Show the preview to the person, and call the tool again with that confirmation only after the person agrees.`
 
-// New returns a server with the tools of the level.
-func New(cfg Config) *Server {
+// Register adds the operations of the selected level to the shared server.
+func Register(server *mcp.Server, cfg Config) *Server {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
@@ -116,12 +116,7 @@ func New(cfg Config) *Server {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{cfg: cfg, ctx: ctx, cancel: cancel, sessions: map[string]*session{}, connector: &connect.Connector{Caller: cfg.Caller, Commands: cfg.Commands}}
 	s.approvals.now = cfg.now
-	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "delino-gateway", Title: "Delino Gateway", Version: cfg.Version}, &mcp.ServerOptions{
-		Instructions: instructions,
-		Logger:       cfg.Logger,
-		// The tool list never changes while the server runs.
-		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
-	})
+	s.mcp = server
 	s.registerRead()
 	if cfg.Level.includes(Configure) {
 		s.registerConfigure()
@@ -130,13 +125,6 @@ func New(cfg Config) *Server {
 		s.registerManage()
 	}
 	return s
-}
-
-// Run serves one client until it disconnects or ctx ends. It then closes every
-// open page.
-func (s *Server) Run(ctx context.Context, t mcp.Transport) error {
-	defer s.Close()
-	return s.mcp.Run(ctx, t)
 }
 
 // Close ends the background work.

@@ -4,18 +4,30 @@ Claude Code、Codex、OpenCode などの AI エージェントに、ゲートウ
 
 このページでは、ゲートウェイを管理するエージェントについて説明します。エージェントのモデルリクエストをゲートウェイ経由で送信するには、[コーディングエージェントを接続](/ja/guide/gateway/applications#coding-agents)してください。エージェントの 1 回の実行を制限するには、[エージェントの実行](/ja/guide/gateway/agent-runs)を使用します。
 
-このページの機能には バージョン 0.6.0 以降が必要です。自分のインストール環境と [Gateway Cloud](/ja/guide/gateway/cloud) の両方で使用できます。
+自分のインストール環境または [Gateway Cloud](/ja/guide/gateway/cloud) で MCP を使うには、[Delino CLI](/ja/guide/getting-started/downloads) をインストールしてください。
 
 ## MCP サーバーを接続する {#mcp}
 
-`delino-gateway mcp` は、Model Context Protocol（MCP）のローカルサーバーです。[保存したログイン情報](/ja/guide/gateway/cli#saved-login)を使用し、CLI と同じ管理アクションを呼び出します。
+`delino mcp` は、Model Context Protocol（MCP）のローカルサーバーです。[保存したログイン情報](/ja/guide/gateway/cli#saved-login)を使用し、CLI と同じ管理アクションを呼び出します。
+
+以前のサーバー設定を 1 つの `delino` エントリに置き換えます。アクセスを制限するには `--service sandrun` または `--service gateway` を使います。既定ではゲートウェイは読み取り専用で、組織を選択すると SandRun が有効になります。
+
+クライアントには 2 つのツールが表示されます。JavaScript 関数を `code` として渡し、`search` で操作を探し、`execute` で呼び出します。スクリプトごとに新しいサンドボックスを使います。承認が必要な変更は個別に送信してください。
+
+```json
+{"name":"search","arguments":{"code":"async () => tools.map(t => t.name)"}}
+```
+
+```json
+{"name":"execute","arguments":{"code":"async () => call('gateway_overview')"}}
+```
 
 1. ログイン情報を保存します。可能であれば、[エージェント専用のサービスアカウント](#access)を使用してください。
 2. 変更内容を確認してから、サーバーを登録します。
 
    ```bash
-   delino-gateway mcp install claude-code --dry-run
-   delino-gateway mcp install claude-code
+   delino mcp install claude-code --dry-run
+   delino mcp install claude-code
    ```
 
    ほかのクライアントでは `codex` または `opencode` を使用します。Gateway Cloud では `--cloud` を追加します。
@@ -28,8 +40,8 @@ Claude Code、Codex、OpenCode などの AI エージェントに、ゲートウ
 | Codex        | `~/.codex/config.toml`              |
 | OpenCode 2   | `~/.config/opencode/opencode.jsonc` |
 
-- `mcp install` は Linux と macOS で動作します。自身のエントリだけを変更し、バックアップを残し、トークンはファイルに書き込みません。エントリを削除するには `--undo` を使用します。リリースに含まれるのは Linux 用の実行ファイルだけです。macOS では[ソースからコマンドをビルド](/ja/guide/gateway/installation#build)してください。
-- ほかのクライアントでは、`delino-gateway` コマンドを引数 `mcp` とともに登録してください。サーバーは標準入力と標準出力を使用します。
+- `mcp install` は Linux と macOS で動作します。自身のエントリだけを変更し、バックアップを残し、トークンはファイルに書き込みません。エントリを削除するには `--undo` を使用します。
+- ほかのクライアントでは、`delino` コマンドを引数 `mcp` とともに登録してください。サーバーは標準入力と標準出力を使用します。
 - `--url` と `--workspace` で、別のゲートウェイまたはワークスペースを選択できます。これらのオプションはエントリに保存されます。
 
 ## エージェントに許可する操作を選択する {#levels}

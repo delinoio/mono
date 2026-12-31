@@ -32,7 +32,7 @@ The CLI does not update itself. To update it, install the file of a newer releas
 
 The CLI needs a [personal API key](/guide/sandrun/organization) in the environment variable `SANDRUN_API_KEY`. There is no flag for the key, because other users of the computer can read command lines.
 
-A personal API key works only for `delino sandrun session` and `delino sandrun mcp`. All other commands that read or change data need a sign-in with `delino login`. This sign-in needs an application ID that Delino does not publish in this version, so `delino login` stops with this error:
+A personal API key works only for `delino sandrun session` and `delino mcp`. All other commands that read or change data need a sign-in with `delino login`. This sign-in needs an application ID that Delino does not publish in this version, so `delino login` stops with this error:
 
 ```text
 error: logto: the tenant endpoint and the application ID are required (DELINO_LOGTO_ENDPOINT and DELINO_LOGTO_APP_ID)
@@ -113,7 +113,7 @@ A duration is a number with a unit, such as `30s`, `10m`, `2h` or `1h30m`. For d
 
 | Command                                    | Function                                                                                                          |
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `delino sandrun mcp [--pass-env <name>]`   | Starts the [MCP server](/guide/sandrun/mcp).                                                                      |
+| `delino mcp [--pass-env <name>]`           | Starts the [MCP server](/guide/sandrun/mcp).                                                                      |
 | `delino sandrun org use <organization-id>` | Saves the default organization. With an API key, the CLI saves the ID without checking it.                        |
 | `delino sandrun version`                   | Prints the version.                                                                                               |
 | `delino sandrun help`                      | Lists all commands. For the flags of one command, use `--help`, for example `delino sandrun session exec --help`. |

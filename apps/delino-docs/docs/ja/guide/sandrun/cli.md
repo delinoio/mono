@@ -32,7 +32,7 @@ CLI は自動更新されません。更新するには、新しいリリース�
 
 CLI を使用するには、環境変数 `SANDRUN_API_KEY` に[個人用 API キー](/ja/guide/sandrun/organization)を設定する必要があります。同じコンピューターのほかのユーザーがコマンドラインを読み取れるため、キーを指定するフラグはありません。
 
-個人用 API キーを使用できるのは `delino sandrun session` と `delino sandrun mcp` のみです。データの読み取りや変更を行うほかのコマンドはすべて、`delino login` でログインする必要があります。ログインにはアプリケーション ID が必要ですが、このバージョンでは Delino がその ID を公開していないため、`delino login` は次のエラーで停止します。
+個人用 API キーを使用できるのは `delino sandrun session` と `delino mcp` のみです。データの読み取りや変更を行うほかのコマンドはすべて、`delino login` でログインする必要があります。ログインにはアプリケーション ID が必要ですが、このバージョンでは Delino がその ID を公開していないため、`delino login` は次のエラーで停止します。
 
 ```text
 error: logto: the tenant endpoint and the application ID are required (DELINO_LOGTO_ENDPOINT and DELINO_LOGTO_APP_ID)
@@ -113,7 +113,7 @@ API キーを使用する場合は、そのキーを作成した組織を指定�
 
 | コマンド                                   | 機能                                                                                                                                          |
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `delino sandrun mcp [--pass-env <name>]`   | [MCP サーバー](/ja/guide/sandrun/mcp)を起動します。                                                                                           |
+| `delino mcp [--pass-env <name>]`           | [MCP サーバー](/ja/guide/sandrun/mcp)を起動します。                                                                                           |
 | `delino sandrun org use <organization-id>` | デフォルトの組織を保存します。API キーを使用する場合、CLI は ID を検証せずに保存します。                                                      |
 | `delino sandrun version`                   | バージョンを表示します。                                                                                                                      |
 | `delino sandrun help`                      | すべてのコマンドを一覧表示します。個別のコマンドのフラグを確認するには、`delino sandrun session exec --help` のように `--help` を使用します。 |
