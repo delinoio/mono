@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import {
   createConnectQueryKey,
@@ -18,7 +19,7 @@ import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useId, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import {
   cancelPendingFirstRead,
   invalidateServices,
@@ -77,6 +78,28 @@ function roleUpdateUserId(variables: unknown): string | undefined {
 }
 
 const roleMutationKey = ["accounts", "updateMemberRole"];
+
+/**
+ * Limits the wait for an invitation expiry so a forward clock jump still
+ * refreshes the list promptly.
+ */
+const INVITATION_EXPIRY_RECHECK_MS = 60_000;
+
+function invitationListFilters(
+  transport: Transport,
+  accountId: string | undefined,
+): { queryKey: QueryKey; exact: boolean } {
+  return {
+    queryKey: createConnectQueryKey({
+      schema: BillingAccountService.method.listInvitations,
+      transport,
+      input: { billingAccountId: accountId, pageSize: LIST_PAGE_SIZE },
+      cardinality: "infinite",
+      pageParamKey: "pageToken",
+    }),
+    exact: true,
+  };
+}
 
 interface PendingRoleRefresh {
   billingAccountId: string;
@@ -634,19 +657,48 @@ function Invitations() {
     (page) => ({ items: page.invitations, nextPageToken: page.nextPageToken }),
     (i) => i.invitationId,
   );
-  const invitationList = (accountId: string | undefined) => ({
-    queryKey: createConnectQueryKey({
-      schema: BillingAccountService.method.listInvitations,
-      transport,
-      input: { billingAccountId: accountId, pageSize: LIST_PAGE_SIZE },
-      cardinality: "infinite",
-      pageParamKey: "pageToken",
-    }),
-    exact: true,
-  });
+  const nextExpiry = list.items.reduce<number | undefined>(
+    (earliest, invitation) => {
+      if (invitation.expireTime === undefined) return earliest;
+      const expiry = timestampMs(invitation.expireTime);
+      return earliest === undefined || expiry < earliest ? expiry : earliest;
+    },
+    undefined,
+  );
+  // Members can stay open while a pending invitation expires. Refresh the list
+  // at the next expiry so the expired row and its Revoke action go away
+  // without a failed revoke request.
+  useEffect(() => {
+    if (nextExpiry === undefined) return;
+    const initialDelay = nextExpiry - Date.now();
+    // An expiry that already passed before the list loaded is handled by the
+    // FailedPrecondition refresh; arming it here would add a request on every
+    // visit whose clock is ahead of the server.
+    if (initialDelay <= 0) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = (delay: number) => {
+      timer = setTimeout(
+        () => {
+          const remaining = nextExpiry - Date.now();
+          if (remaining > 0) {
+            arm(remaining);
+            return;
+          }
+          // A continuation cannot refresh the stale first page.
+          void queryClient.refetchQueries(
+            invitationListFilters(transport, billingAccountId),
+            { cancelRefetch: true },
+          );
+        },
+        Math.min(delay, INVITATION_EXPIRY_RECHECK_MS),
+      );
+    };
+    arm(initialDelay);
+    return () => clearTimeout(timer);
+  }, [nextExpiry, billingAccountId, queryClient, transport]);
   const create = useMutation(BillingAccountService.method.createInvitation, {
     onSettled: (_data, error, { billingAccountId: invitedAccountId }) => {
-      const filters = invitationList(invitedAccountId);
+      const filters = invitationListFilters(transport, invitedAccountId);
       // A failed request can leave a saved invitation, for example when the
       // server cannot confirm the email send, and only the list offers to
       // revoke it. A failure changes nothing else.
@@ -667,7 +719,7 @@ function Invitations() {
       ) {
         applyConfirmedRevocation(
           queryClient,
-          invitationList(accountId).queryKey,
+          invitationListFilters(transport, accountId).queryKey,
           invitation.invitationId,
         );
       }
@@ -750,7 +802,7 @@ function Invitations() {
                         ) {
                           // A continuation cannot refresh the stale first page.
                           void queryClient.refetchQueries(
-                            invitationList(billingAccountId),
+                            invitationListFilters(transport, billingAccountId),
                             { cancelRefetch: true },
                           );
                         }

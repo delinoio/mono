@@ -205,6 +205,13 @@ export interface FakeApi {
    * test can hold the request of one link while another link goes through.
    */
   gates: Map<string, Promise<unknown>>;
+  /**
+   * The fake API server's current time in milliseconds since the epoch. It
+   * defaults to the seed time, so fixtures stay deterministic; a test that
+   * advances the clock through invitations overrides it, for example with
+   * `() => Date.now()` under fake timers.
+   */
+  now: () => number;
   accountProfile: Init<AccountProfile>;
   accountPreferences: Init<AccountPreferences>;
   accountLatestExport: Init<AccountDataExport> | undefined;
@@ -839,6 +846,7 @@ export function createFakeApi({
       productUpdatesEnabled: false,
       updateTime: ts(),
     },
+    now: () => T0.getTime(),
     accountLatestExport: undefined,
     accountDeleted: false,
   } as FakeApi;
@@ -852,7 +860,7 @@ export function createFakeApi({
     role: BillingAccountRole,
     inviterUserId = api.userId,
   ): Init<BillingAccountInvitation> => {
-    const nowMs = T0.getTime();
+    const nowMs = api.now();
     return {
       invitationId: newId(),
       billingAccountId,
@@ -1140,7 +1148,7 @@ export function createFakeApi({
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
         // Like the server, reject a repeat address while an earlier invitation
         // to it is pending, before an ID is allocated or a row inserted.
-        const now = timestampFromMs(T0.getTime());
+        const now = timestampFromMs(api.now());
         const key = emailKey(req.email);
         if (
           account.invitations.some(
@@ -1166,7 +1174,7 @@ export function createFakeApi({
       listInvitations(req) {
         record("ListInvitations", req);
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
-        const now = timestampFromMs(T0.getTime());
+        const now = timestampFromMs(api.now());
         const pending = account.invitations.filter((invitation) =>
           isPendingInvitation(invitation, now),
         );
@@ -1193,7 +1201,7 @@ export function createFakeApi({
         if (invitation === undefined) {
           throw new ConnectError("invitation not found", Code.NotFound);
         }
-        if (!isPendingInvitation(invitation, timestampFromMs(T0.getTime()))) {
+        if (!isPendingInvitation(invitation, timestampFromMs(api.now()))) {
           throw new ConnectError(
             "invitation is no longer pending",
             Code.FailedPrecondition,
@@ -1223,7 +1231,7 @@ export function createFakeApi({
         if (invitation === undefined) {
           throw new ConnectError("invitation not found", Code.NotFound);
         }
-        if (!isPendingInvitation(invitation, timestampFromMs(T0.getTime()))) {
+        if (!isPendingInvitation(invitation, timestampFromMs(api.now()))) {
           throw new ConnectError(
             "invitation is no longer pending",
             Code.FailedPrecondition,
