@@ -10,11 +10,7 @@ import {
 import { create, toBinary, fromBinary } from "@bufbuild/protobuf";
 import { CreateSandboxRequestSchema } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { sandboxSettling, snapshotSettling } from "./api.ts";
-import {
-  isTerminalError,
-  showsFullError,
-  shortIdText,
-} from "./components/ui.tsx";
+import { showsFullError, shortIdText } from "./components/ui.tsx";
 import { clearInvitationOnLeave, clearInvitationOutsideFlow } from "./App.tsx";
 import {
   AuthMode,
@@ -1016,29 +1012,6 @@ describe("query failure display", () => {
     isPending: false,
     isFetching: false,
     refetch: () => undefined,
-  });
-
-  test("a not_found, permission_denied or unauthenticated error is terminal", () => {
-    for (const code of [
-      Code.NotFound,
-      Code.PermissionDenied,
-      Code.Unauthenticated,
-    ]) {
-      expect(isTerminalError(new ConnectError("x", code))).toBe(true);
-    }
-  });
-
-  test("a transient or non-RPC error is not terminal", () => {
-    for (const code of [
-      Code.Unavailable,
-      Code.Internal,
-      Code.DeadlineExceeded,
-      Code.ResourceExhausted,
-    ]) {
-      expect(isTerminalError(new ConnectError("x", code))).toBe(false);
-    }
-    expect(isTerminalError(new TypeError("Failed to fetch"))).toBe(false);
-    expect(isTerminalError(null)).toBe(false);
   });
 
   test("the full error shows without data or for a terminal error only", () => {

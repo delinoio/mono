@@ -9,7 +9,7 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
-import { QueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { BillingService } from "@delino/ownsand-protos/v1/billing_pb";
 import {
   BillingReason,
@@ -23,6 +23,8 @@ import { GetDeviceResponseSchema } from "@delino/ownsand-protos/v1/device_pb";
 import { GetOrganizationResponseSchema } from "@delino/ownsand-protos/v1/organization_pb";
 import { GetSandboxResponseSchema } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { createAccessTokenInterceptor } from "delino-auth/connect";
+
+export { createQueryClient } from "../../../src/shared/query-client.ts";
 
 /**
  * The ListOrganizations request of the console. The control plane returns 50
@@ -110,22 +112,6 @@ export function createApiTransport(
     baseUrl: origin,
     useBinaryFormat: true,
     interceptors: [auth, requireDetail],
-  });
-}
-
-/** The React Query client: retries only transient read failures. */
-export function createQueryClient(): QueryClient {
-  return new QueryClient({
-    defaultOptions: {
-      queries: {
-        staleTime: 10_000,
-        retry: (failures, error) =>
-          failures < 2 &&
-          error instanceof ConnectError &&
-          error.code === Code.Unavailable,
-      },
-      mutations: { retry: false },
-    },
   });
 }
 
