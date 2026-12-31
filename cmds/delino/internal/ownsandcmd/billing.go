@@ -185,7 +185,7 @@ func (a *app) printBillingText(w *term.StickyWriter, org string, billing *ownsan
 // caller's to read from w, as for printBillingText.
 func (a *app) billingNotes(w io.Writer, org string, billing *ownsandv1.OrganizationBilling, usageDenied, accountChanged bool) {
 	if !billing.GetLinked() {
-		fmt.Fprintf(w, "No billing account is linked. The organization owner can link one in Delino Accounts: open Organizations in a billing account and enter the organization slug. The console shows the slug at %s/orgs/%s/ownsand/settings?tab=billing\n", ConsoleURL, org)
+		fmt.Fprintf(w, "No billing account is linked. The organization owner can link one in Delino Accounts: open Organizations in a billing account and enter the organization slug. The organization settings page of the console shows the slug: %s/orgs/%s/ownsand/settings?tab=billing\n", ConsoleURL, org)
 		fmt.Fprintf(w, "Create or manage billing accounts at %s\n", BillingURL)
 	}
 	switch billing.GetPhase() {
