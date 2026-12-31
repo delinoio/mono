@@ -148,11 +148,13 @@ async function interceptSwitcherAccounts(
     failFirst = false,
     failContinuation = false,
     longSecondName = false,
+    holdOtherAccount = false,
   }: {
     held?: boolean;
     failFirst?: boolean;
     failContinuation?: boolean;
     longSecondName?: boolean;
+    holdOtherAccount?: boolean;
   },
 ) {
   await seedFixtureSession(browser, appOrigin);
@@ -163,6 +165,10 @@ async function interceptSwitcherAccounts(
   let release!: () => void;
   const responseGate = new Promise<void>((resolve) => {
     release = resolve;
+  });
+  let releaseOtherAccount!: () => void;
+  const otherAccountGate = new Promise<void>((resolve) => {
+    releaseOtherAccount = resolve;
   });
   const tokens: string[] = [];
   const billingAccounts = [
@@ -188,6 +194,9 @@ async function interceptSwitcherAccounts(
         GetBillingAccountRequestSchema,
         fixtureRequestBytes(route.request),
       );
+      if (holdOtherAccount && billingAccountId === OTHER_ACCOUNT_ID) {
+        await otherAccountGate;
+      }
       body = toBinary(
         GetBillingAccountResponseSchema,
         create(GetBillingAccountResponseSchema, {
@@ -228,7 +237,12 @@ async function interceptSwitcherAccounts(
     }
     await route.fulfill({ contentType: "application/proto", headers, body });
   });
-  return { tokens, reads: () => tokens.length, release };
+  return {
+    tokens,
+    reads: () => tokens.length,
+    release,
+    releaseOtherAccount,
+  };
 }
 
 describe("billing account switcher layout", () => {
@@ -337,6 +351,42 @@ describe("billing account switcher keyboard focus", () => {
       });
     }
   }
+
+  test("focuses the new heading after switching to an account that is still loading", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const accounts = await interceptSwitcherAccounts(browser, app.baseUrl, {
+      holdOtherAccount: true,
+    });
+    await app.open(ACCOUNT_PATH);
+    const trigger = screen.getByRole(
+      "button",
+      `${ACCOUNT_NAME}, Switch billing account`,
+    );
+    const other = screen.getByRole("menuitem", OTHER_ACCOUNT_NAME);
+    await trigger.focus();
+    await browser.keyboard.press("Enter");
+    await expect(other).toBeVisible();
+    await browser.keyboard.press("End");
+    await expect(other).toBeFocused();
+    await browser.keyboard.press("Enter");
+    try {
+      await expect(browser).toHaveURL(
+        `${app.baseUrl}/billing/${OTHER_ACCOUNT_ID}`,
+      );
+      await expect(screen.getByRole("heading", OTHER_ACCOUNT_NAME)).toHaveCount(
+        0,
+      );
+    } finally {
+      accounts.releaseOtherAccount();
+    }
+    const heading = screen.getByRole("heading", OTHER_ACCOUNT_NAME);
+    await expect(heading).toBeVisible();
+    await expect(heading).toBeFocused();
+    await app.screenshot("switcher-uncached-heading-focus");
+  });
 
   test("does not move focus after Escape dismisses the loading menu", async ({
     app,
