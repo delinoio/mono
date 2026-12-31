@@ -146,7 +146,7 @@ pub fn decode(run: &Run, stdout: &[u8]) -> Option<Json> {
     }))
 }
 
-// Valid SDK payloads contain one string, string array or bounded integer.
+// Compare the entire typed payload, including nested options and maps.
 // Go may escape HTML characters when saving the same payload.
 fn same_payload(recorded: &RawValue, current: &RawValue) -> bool {
     let Ok(recorded) =

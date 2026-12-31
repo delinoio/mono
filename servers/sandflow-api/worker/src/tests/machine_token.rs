@@ -64,7 +64,8 @@ fn fixture_service(listener: &TcpListener) -> Service {
         token_url,
         id: FIXTURE_ID.into(),
         secret: FIXTURE_SECRET.into(),
-        cache: Mutex::new(None),
+        cache: Mutex::new(None).into(),
+        grant: None,
     }
 }
 
@@ -482,11 +483,13 @@ async fn check_accounts_token_timeout(turn_expires_first: bool) {
         token_url: token_url.clone(),
         id: FIXTURE_ID.into(),
         secret: FIXTURE_SECRET.into(),
-        cache: Mutex::new(None),
+        cache: Mutex::new(None).into(),
+        grant: None,
     };
     let clients = Clients {
         crew: unused_service(),
         run: unused_service(),
+        own: unused_service(),
         billing: unused_service(),
         directory,
     };

@@ -26,13 +26,23 @@ type Definition struct {
 type Kind string
 
 const (
-	KindManager  Kind = "manager"
-	KindScript   Kind = "script"
-	KindAgent    Kind = "agent"
-	KindCommand  Kind = "command"
-	KindApproval Kind = "approval"
-	KindSleep    Kind = "sleep"
-	KindEvent    Kind = "event"
+	KindManager          Kind = "manager"
+	KindScript           Kind = "script"
+	KindAgent            Kind = "agent"
+	KindCommand          Kind = "command"
+	KindApproval         Kind = "approval"
+	KindSleep            Kind = "sleep"
+	KindEvent            Kind = "event"
+	KindSandboxProvision Kind = "sandbox_provision"
+	KindSandboxExec      Kind = "sandbox_exec"
+	KindSandboxReadFile  Kind = "sandbox_read_file"
+	KindSandboxWriteFile Kind = "sandbox_write_file"
+	KindSandboxSnapshot  Kind = "sandbox_snapshot"
+	KindSandboxPause     Kind = "sandbox_pause"
+	KindSandboxResume    Kind = "sandbox_resume"
+	KindSandboxRelease   Kind = "sandbox_release"
+	KindDevicesList      Kind = "devices_list"
+	KindCrewSend         Kind = "crew_send"
 )
 
 type Action string

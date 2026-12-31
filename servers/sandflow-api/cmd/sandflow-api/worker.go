@@ -55,7 +55,8 @@ func workerTokenFailure(fields map[string]any) {
 	scope, _ := fields["scope"].(string)
 	// Only the worker's registered grant targets may cross the log bridge.
 	switch [2]string{resource, scope} {
-	case [2]string{"https://accounts.api.delino.io", "accounts:product-access"},
+	case [2]string{"https://ownsand.api.delino.io", "ownsand:act-for-user"},
+		[2]string{"https://accounts.api.delino.io", "accounts:product-access"},
 		[2]string{"https://accounts.api.delino.io", "accounts:report-usage"},
 		[2]string{"https://sandcrew.api.delino.io", "sandcrew:act-for-user"},
 		[2]string{"https://sandrun.api.delino.io", "sandrun:act-for-user"}:

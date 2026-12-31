@@ -708,7 +708,9 @@ export function isRustInput(path) {
     // The SandFlow worker builds its RPC types from these schemas and from
     // the schemas that they import; plan.test.mjs reads the list in
     // `worker/build.rs`. It compiles only some of the Accounts schemas.
-    /^protos\/delino\/(sandflow|sandrun|sandcrew)\/v1\/.*\.proto$/.test(path) ||
+    /^protos\/delino\/(ownsand|sandflow|sandrun|sandcrew)\/v1\/.*\.proto$/.test(
+      path,
+    ) ||
     /^protos\/delino\/accounts\/v1\/(billing_account|organization|usage)\.proto$/.test(
       path,
     ) ||
@@ -724,7 +726,7 @@ export function isRustInput(path) {
 // shared server packages, the Go packages that they import and their schema
 // migrations. It selects no macOS or Windows Rust job, because those run no Go.
 const sandflowWorkerTestInput =
-  /^(?:(?:servers\/(?:sandflow-api|internal)|go\/(?:sandrun|uuidv7)|protos\/delino\/(?:accounts|sandcrew|sandflow|sandrun))\/.+\.go|servers\/(?:sandflow-api|internal)\/.+\.sql)$/;
+  /^(?:(?:servers\/(?:sandflow-api|internal)|go\/(?:ownsand\/relaybinding|sandrun|uuidv7)|protos\/delino\/(?:accounts|ownsand|sandcrew|sandflow|sandrun))\/.+\.go|servers\/(?:sandflow-api|internal)\/.+\.sql)$/;
 
 export function isSandflowWorkerTestInput(path) {
   return (

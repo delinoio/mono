@@ -52,7 +52,17 @@ const statuses: Record<Status, MessageKey> = {
   [Status.SUCCEEDED]: "succeeded",
   [Status.WAITING]: "waiting",
 };
-const kinds: Record<Kind, MessageKey> = {
+const kinds: Record<Kind, MessageKey | { sdk: string }> = {
+  [Kind.SANDBOX_PROVISION]: { sdk: "sand.provision" },
+  [Kind.SANDBOX_EXEC]: { sdk: "sand.exec" },
+  [Kind.SANDBOX_READ_FILE]: { sdk: "sand.readFile" },
+  [Kind.SANDBOX_WRITE_FILE]: { sdk: "sand.writeFile" },
+  [Kind.SANDBOX_SNAPSHOT]: { sdk: "sand.snapshot" },
+  [Kind.SANDBOX_PAUSE]: { sdk: "sand.pause" },
+  [Kind.SANDBOX_RESUME]: { sdk: "sand.resume" },
+  [Kind.SANDBOX_RELEASE]: { sdk: "sand.release" },
+  [Kind.DEVICES_LIST]: { sdk: "sand.devices" },
+  [Kind.CREW_SEND]: { sdk: "crew.send" },
   [Kind.UNSPECIFIED]: "unknown",
   [Kind.AGENT]: "agent",
   [Kind.COMMAND]: "command",
@@ -467,6 +477,7 @@ function Branches({
 function StepItem({ node, controls }: { node: Branch; controls: Controls }) {
   const { t, lang } = useI18n();
   const { step, index, children } = node;
+  const kind = kinds[step.kind] ?? "unknown";
   const { send, pending, status } = controls;
   const [input, setInput] = useState("");
   const waiting = step.status === Status.WAITING && !terminal(status);
@@ -478,7 +489,7 @@ function StepItem({ node, controls }: { node: Branch; controls: Controls }) {
         <summary>
           <span className="number">{index.toLocaleString(lang)}</span>
           <strong>{step.name}</strong>{" "}
-          <small>{t(kinds[step.kind] ?? "unknown")}</small>{" "}
+          <small>{typeof kind === "string" ? t(kind) : kind.sdk}</small>{" "}
           <State value={step.status} />
         </summary>
         <div className="stack compact">
@@ -588,7 +599,10 @@ function AttemptRow({
         ? timestampDate(attempt.endedAt).valueOf()
         : Date.now()) - timestampDate(attempt.startedAt).valueOf()
     : undefined;
-  const chat = step.kind === Kind.AGENT || step.kind === Kind.MANAGER;
+  const chat =
+    step.kind === Kind.AGENT ||
+    step.kind === Kind.MANAGER ||
+    step.kind === Kind.CREW_SEND;
   return (
     <div className="attempt">
       <small>
