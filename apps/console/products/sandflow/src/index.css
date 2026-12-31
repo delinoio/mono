@@ -291,6 +291,16 @@
   border-radius: 14px;
   padding: 5px;
 }
+/* Each nested level narrows the timeline. Stop adding indentation and borders
+   after the second level so deep chains keep room for their content. */
+.sandflow-root .steps .steps .steps {
+  border: 0;
+  padding-left: 0;
+}
+.sandflow-root .steps .steps .step {
+  padding: 0;
+  border: 0;
+}
 .sandflow-root summary {
   display: flex;
   flex-wrap: wrap;
@@ -401,14 +411,6 @@
 @media (max-width: 760px) {
   .sandflow-root .steps {
     padding-left: 5px;
-  }
-  .sandflow-root .steps .steps .steps {
-    border: 0;
-    padding-left: 0;
-  }
-  .sandflow-root .steps .steps .step {
-    padding: 0;
-    border: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {
