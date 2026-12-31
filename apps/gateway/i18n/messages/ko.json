@@ -758,6 +758,7 @@
   "requests.findById": "ID로 찾기",
   "requests.requestsViews": "요청 보기",
   "requests.sendAnInferenceRequestTo": "/v1로 추론 요청을 보내거나 위의 “플레이그라운드 열기”를 선택해 모델을 비교해 주세요.",
+  "requests.sendAnInferenceRequestToV1": "/v1로 추론 요청을 보내면 요청 로그에서 확인할 수 있습니다.",
   "requests.filterRequests": "요청 필터",
   "requests.filterRequestsPlaceholder": "요청 필터…",
   "requests.requestFilter": "요청 필터",

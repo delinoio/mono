@@ -758,6 +758,7 @@
   "requests.findById": "Buscar por ID",
   "requests.requestsViews": "Visualizações de requisições",
   "requests.sendAnInferenceRequestTo": "Envie uma requisição de inferência para /v1 ou selecione “Abrir Playground” acima para comparar modelos.",
+  "requests.sendAnInferenceRequestToV1": "Envie uma requisição de inferência para /v1 para vê-la no log de requisições.",
   "requests.filterRequests": "Filtrar requisições",
   "requests.filterRequestsPlaceholder": "Filtrar requisições…",
   "requests.requestFilter": "Filtro de requisições",

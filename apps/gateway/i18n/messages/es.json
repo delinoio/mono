@@ -758,6 +758,7 @@
   "requests.findById": "Buscar por ID",
   "requests.requestsViews": "Vistas de solicitudes",
   "requests.sendAnInferenceRequestTo": "Envíe una solicitud de inferencia a /v1 o seleccione «Abrir Playground» arriba para comparar modelos.",
+  "requests.sendAnInferenceRequestToV1": "Envíe una solicitud de inferencia a /v1 para verla en el registro de solicitudes.",
   "requests.filterRequests": "Filtrar solicitudes",
   "requests.filterRequestsPlaceholder": "Filtrar solicitudes…",
   "requests.requestFilter": "Filtro de solicitudes",
