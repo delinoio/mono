@@ -2635,6 +2635,51 @@ test("drops the cached results of earlier searches when the memory is deleted", 
   expect(screen.queryByText(messages.empty)).toBeNull();
 });
 
+test("refreshes the visible search and current document when retrying a failed deletion refresh", async () => {
+  let head = { revision: 2, markdown: "Current notes" };
+  let offline = false;
+  const searches: string[] = [];
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: ({ query }) => {
+      if (query) searches.push(query);
+      if (offline) throw new ConnectError("offline", Code.Unavailable);
+      return { memories: head.markdown ? [head] : [] };
+    },
+    saveMemory: (request) => {
+      head = { revision: head.revision + 1, markdown: request.markdown };
+      offline = true;
+      return { memory: head };
+    },
+  });
+  await screen.findByDisplayValue("Current notes");
+  enter(messages.search, "notes");
+  fireEvent.click(screen.getByRole("button", { name: messages.search }));
+  await screen.findByText("Current notes", { selector: "pre" });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: messages.delete }));
+  });
+  await act(async () => {
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: messages.delete,
+      }),
+    );
+  });
+  await screen.findByText(messages.savedNotRefreshed);
+  offline = false;
+  const retried = searches.length;
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+  });
+  await waitFor(() =>
+    expect(screen.queryByText(messages.savedNotRefreshed)).toBeNull(),
+  );
+  await screen.findByText(messages.empty);
+  expect(searches.length).toBeGreaterThan(retried);
+  expect(screen.queryByText("Current notes", { selector: "pre" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("keeps the memory deletion prompt closed after its document disappears and returns", async () => {
   let head = { revision: 1, markdown: "Notes" };
   mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {

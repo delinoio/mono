@@ -86,6 +86,7 @@ export function MemoryPanel({
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const tooLong = new TextEncoder().encode(search).length > queryByteLimit;
+  const searchActive = !!search && !tooLong;
   const current = useInfiniteQuery(
     methods.listMemory,
     { workflowId, pageToken: "" },
@@ -94,14 +95,15 @@ export function MemoryPanel({
   const matches = useInfiniteQuery(
     methods.listMemory,
     { workflowId, query: search, pageToken: "" },
-    { ...pagination, enabled: !!search && !tooLong },
+    { ...pagination, enabled: searchActive },
   );
   const revisions = search ? matches : current;
-  useResume(visible, () => {
+  function refreshRevisions() {
     void current.refetch();
     // An active search shows its own result, so read that result again too.
-    if (search && !tooLong) void matches.refetch();
-  });
+    if (searchActive) void matches.refetch();
+  }
+  useResume(visible, refreshRevisions);
   const [draft, edit] = useState<Pick<Memory, "markdown" | "revision">>();
   const latest = current.data?.pages[0]?.memories[0];
   const history =
@@ -181,8 +183,10 @@ export function MemoryPanel({
           <p role="alert">{t("savedNotRefreshed")}</p>
           <Button
             variant={ButtonVariant.Secondary}
-            disabled={current.isFetching}
-            onClick={() => void current.refetch()}
+            disabled={
+              current.isFetching || (searchActive && matches.isFetching)
+            }
+            onClick={refreshRevisions}
           >
             {t("retry")}
           </Button>
@@ -279,7 +283,7 @@ export function MemoryPanel({
           }
           // Submitting the active query again reads it again, so a failed
           // search retries without clearing the field.
-          if (search && !tooLong) void matches.refetch();
+          if (searchActive) void matches.refetch();
         }}
       >
         <input
