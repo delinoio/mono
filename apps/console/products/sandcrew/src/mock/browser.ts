@@ -23,6 +23,8 @@ export function browserTransport() {
   return createMockTransport({
     chatActionFixture: () => mockSetting("sandcrew.mock-chat-action"),
     sessionRefreshFixture: () => mockSetting("sandcrew.mock-session-refresh"),
+    pausedRetentionExpiredSession: () =>
+      mockSetting("sandcrew.mock-paused-retention-expired-session") === "true",
     responseDelayMs: mockResponseDelayMs(),
     singleRowListPages:
       mockSetting("sandcrew.mock-single-row-list-pages") === "true",

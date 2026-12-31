@@ -121,6 +121,12 @@ describe("mobile CSS cascade and responsive layout", () => {
     );
   });
 
+  test("wraps a long end reason inside a list row", () => {
+    expect(css).toMatch(
+      /\.list-row > \.dui-badge \{[\s\S]*?max-inline-size:\s*100%;[\s\S]*?padding-block:\s*4px;[\s\S]*?line-height:\s*1\.25;[\s\S]*?white-space:\s*normal;[\s\S]*?overflow-wrap:\s*anywhere;/,
+    );
+  });
+
   test("wraps list rows up to 900px and guards detail/field grids", () => {
     expect(css).toMatch(
       /@media \(max-width: 900px\) \{[\s\S]*?\.list-row \{[\s\S]*?flex-wrap:\s*wrap;/,

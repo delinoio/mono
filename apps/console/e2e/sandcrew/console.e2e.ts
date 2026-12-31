@@ -595,6 +595,67 @@ describe("session list", () => {
     await expect(list).toContainText("Speed up the search index");
   });
 
+  test("wraps a long end reason inside the session row at 320 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 320, height: 960 });
+    await app.open("/");
+    await browser.evaluate(() => {
+      window.sessionStorage.setItem(
+        "sandcrew.mock-paused-retention-expired-session",
+        "true",
+      );
+      return null;
+    });
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
+
+    const reason = "Ended: The retention period for the paused session expired";
+    const list = screen.getByRole("list", "Sessions");
+    await expect(list).toContainText(reason);
+
+    const layout = await browser.evaluate((text) => {
+      const badge = Array.from(
+        document.querySelectorAll(".list-row .dui-badge"),
+        (element) => element,
+      ).find((element) => element.textContent === text);
+      if (!badge) throw new Error("End reason badge not found");
+      const row = badge.closest(".list-row")!;
+      const listElement = row.closest(".list")!;
+      const range = document.createRange();
+      range.selectNodeContents(badge);
+      const lines = Array.from(range.getClientRects());
+      const badgeBounds = badge.getBoundingClientRect();
+      const rowBounds = row.getBoundingClientRect();
+      const listBounds = listElement.getBoundingClientRect();
+      return {
+        viewportWidth: window.innerWidth,
+        pageOverflow:
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
+        lineCount: lines.length,
+        linesFitRow: lines.every(
+          (line) =>
+            line.left >= rowBounds.left && line.right <= rowBounds.right,
+        ),
+        badgeFitsRow:
+          badgeBounds.left >= rowBounds.left &&
+          badgeBounds.right <= rowBounds.right,
+        badgeFitsList: badgeBounds.right <= listBounds.right,
+        badgeOverflow: badge.scrollWidth - badge.clientWidth,
+      };
+    }, reason);
+
+    expect(layout.viewportWidth).toBe(320);
+    expect(layout.pageOverflow).toBe(0);
+    expect(layout.lineCount).toBeGreaterThan(1);
+    expect(layout.linesFitRow).toBe(true);
+    expect(layout.badgeFitsRow).toBe(true);
+    expect(layout.badgeFitsList).toBe(true);
+    expect(layout.badgeOverflow).toBeLessThanOrEqual(0);
+  });
+
   for (const scenario of ["first load", "cold filter"] as const) {
     for (const order of ["snapshot-first", "watch-first"] as const) {
       test(`reconciles the ${scenario} with ${order} ordering`, async ({
