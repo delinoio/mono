@@ -638,5 +638,9 @@
   "forms.labels.duplicateKey": "Use cada chave de rótulo apenas uma vez.",
   "sandboxes.createDialog.earlierDetails": "Rótulos: {labels}. ID da solicitação: {requestId}.",
   "enrollmentTokens.howto.ssh": "Se a sua sessão SSH não tiver um terminal interativo, adicione --browser para exibir o link.",
-  "enrollmentTokens.howto.install": "Instruções de instalação do agente"
+  "enrollmentTokens.howto.install": "Instruções de instalação do agente",
+  "labels.sandboxState.queued": "Na fila",
+  "labels.endReason.queueExpired": "Tempo de espera na fila esgotado",
+  "labels.endReason.canceled": "Cancelado",
+  "labels.sandboxStateLastKnown.queued": "Inacessível (último estado: na fila)"
 }

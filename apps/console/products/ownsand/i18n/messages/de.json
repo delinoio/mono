@@ -638,5 +638,9 @@
   "forms.labels.duplicateKey": "Verwenden Sie jeden Label-Schlüssel nur einmal.",
   "sandboxes.createDialog.earlierDetails": "Labels: {labels}. Anfrage-ID: {requestId}.",
   "enrollmentTokens.howto.ssh": "Wenn Ihre SSH-Sitzung kein interaktives Terminal hat, fügen Sie --browser hinzu, um den Link auszugeben.",
-  "enrollmentTokens.howto.install": "Anleitung zur Installation des Agenten"
+  "enrollmentTokens.howto.install": "Anleitung zur Installation des Agenten",
+  "labels.sandboxState.queued": "In der Warteschlange",
+  "labels.endReason.queueExpired": "Wartezeit abgelaufen",
+  "labels.endReason.canceled": "Abgebrochen",
+  "labels.sandboxStateLastKnown.queued": "Nicht erreichbar (zuletzt in der Warteschlange)"
 }

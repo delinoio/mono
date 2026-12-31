@@ -520,6 +520,7 @@ export function TableRegion({
 
 const SANDBOX_BADGE: Partial<Record<SandboxState, BadgeVariant>> = {
   [SandboxState.RUNNING]: BadgeVariant.Success,
+  [SandboxState.QUEUED]: BadgeVariant.Warning,
   [SandboxState.CREATING]: BadgeVariant.Warning,
   [SandboxState.DELETING]: BadgeVariant.Warning,
   [SandboxState.FAILED]: BadgeVariant.DangerSubtle,

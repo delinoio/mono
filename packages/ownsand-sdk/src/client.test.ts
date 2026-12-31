@@ -19,6 +19,7 @@ import {
   DataPathTransport,
   HostOs,
   SandboxState,
+  SandboxPriority,
 } from "@delino/ownsand-protos/v1/common_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
@@ -1243,6 +1244,14 @@ describe("createSandbox", () => {
   );
 
   test.each([
+    ["an unknown priority", { priority: 4 }, "priority"],
+    ["a zero queue wait", { maxQueueWait: 0 }, "max_queue_wait"],
+    [
+      "an excessive queue wait",
+      { maxQueueWait: 24 * HOUR + 1 },
+      "max_queue_wait",
+    ],
+    ["a subnanosecond queue wait", { maxQueueWait: 1e-7 }, "max_queue_wait"],
     ["a missing idle TTL", { idleTtl: undefined }, "idle_ttl"],
     ["a null max TTL", { maxTtl: null }, "max_ttl"],
     ["a zero max TTL", { maxTtl: 0 }, "max_ttl"],
@@ -2140,6 +2149,33 @@ describe("createSandbox", () => {
       expect(getEventListeners(abort.signal, "abort")).toHaveLength(before);
       expect(pending).toBe(0);
     });
+  });
+
+  test("sends queue options and polls through queued and creating", async () => {
+    const h = setup();
+    h.api.unary(SandboxService, "CreateSandbox", () => ({
+      sandbox: { sandboxId: SANDBOX, state: SandboxState.QUEUED },
+    }));
+    const states = [
+      SandboxState.QUEUED,
+      SandboxState.CREATING,
+      SandboxState.RUNNING,
+    ];
+    h.api.unary(SandboxService, "GetSandbox", (_req, call) => ({
+      sandbox: { sandboxId: SANDBOX, state: states[call.index]! },
+    }));
+    const sandbox = await h.client.createSandbox({
+      ...validCreate,
+      priority: SandboxPriority.HIGH,
+      maxQueueWait: 24 * HOUR,
+    });
+    expect(h.api.callsOf("CreateSandbox")[0]!.request).toMatchObject({
+      priority: SandboxPriority.HIGH,
+      maxQueueWait: { seconds: 86400n },
+    });
+    expect((await h.clock.run(sandbox.waitUntilStable())).state).toBe(
+      SandboxState.RUNNING,
+    );
   });
 
   test("waits until the sandbox is stable", async () => {

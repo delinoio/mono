@@ -64,6 +64,10 @@ func hashCreateSandbox(m *ownsandv1.CreateSandboxRequest) ([]byte, error) {
 	if p := m.GetPlacement(); p != nil && p.DeviceId != nil {
 		p.DeviceId = proto.String(canonicalID(p.GetDeviceId()))
 	}
+	// Keep the original digest for requests made before priorities existed.
+	if m.Priority == ownsandv1.SandboxPriority_SANDBOX_PRIORITY_NORMAL {
+		m.Priority = ownsandv1.SandboxPriority_SANDBOX_PRIORITY_UNSPECIFIED
+	}
 	b, err := proto.MarshalOptions{Deterministic: true}.Marshal(m)
 	if err != nil {
 		return nil, err
@@ -138,9 +142,7 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 	var src *resolvedSource
 	var sreq scheduler.Request
 	var created, replayed *sandboxRow
-	var decision scheduler.Decision
-	var limits *ownsandv1.DeviceLimits
-	var reservationConn *hub.Conn
+	var placement sandboxPlacement
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		// An identical request may be reserving the same key right now.
 		// Serialize on the key before any check that can reject placement.
@@ -178,40 +180,23 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 				return errInvalidf("invalid resources.disk_gib: must be at least the snapshot's disk size")
 			}
 			sreq.GuestOS = sn.GetGuestOs()
-			sreq.Snapshot = placementSnapshot(src)
 			if sn.GetGuestOs() == ownsandv1.GuestOs_GUEST_OS_MACOS {
 				lineage = src.snapshot.lineage
 			}
 		} else {
 			sreq.GuestOS = guestOfBaseImage(sreq.BaseImage)
 		}
-		devices, err := h.placementDevices(ctx, tx, orgID, lineage)
+		placement, err = h.placeSandbox(ctx, tx, orgID, lineage, sreq, src)
+		state := ownsandv1.SandboxState_SANDBOX_STATE_CREATING
+		var deviceID any = placement.DeviceID
+		var filters *ownsandv1.Placement
 		if err != nil {
-			return err
-		}
-		if src != nil {
-			// The wait for the device locks lets a concurrent state report
-			// or the export verifier commit; place against one committed
-			// read of the copy list, the export state and the manifest.
-			if err := refreshPlacement(ctx, tx, orgID, src); err != nil {
-				return err
+			var refusal *scheduler.Error
+			if m.MaxQueueWait == nil || !errors.As(err, &refusal) || refusal.Code != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+				return schedulerCode(err)
 			}
-			sreq.Snapshot = placementSnapshot(src)
-		}
-		// Measure pending-idle age after the wait for the device locks.
-		decision, err = scheduler.Place(sreq, devices, h.now())
-		if err != nil {
-			return schedulerCode(err)
-		}
-		// Capture the generation selected for this reservation before COMMIT.
-		// A replacement channel owns its own state report.
-		reservationConn = h.Hub.Live(decision.DeviceID)
-		var hostOS ownsandv1.HostOs
-		var arch ownsandv1.Arch
-		for _, d := range devices {
-			if d.ID == decision.DeviceID {
-				limits, hostOS, arch = d.Limits, d.HostOS, d.Arch
-			}
+			state = ownsandv1.SandboxState_SANDBOX_STATE_QUEUED
+			deviceID, filters = nil, m.Placement
 		}
 		labels, err := json.Marshal(nonNil(m.GetLabels()))
 		if err != nil {
@@ -245,17 +230,31 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		}
 		createdAt := h.now()
 		createdTime, createdRemainder := db.SplitTimestamp(createdAt)
-		idleDeadline, idleRemainder := db.SplitTimestamp(createdAt.Add(idle))
+		idleTime, idleRemainder := db.SplitTimestamp(createdAt.Add(idle))
+		idleDeadline := &idleTime
+		var queueDeadline *time.Time
+		var queueRemainder int16
+		if state == ownsandv1.SandboxState_SANDBOX_STATE_QUEUED {
+			idleDeadline, idleRemainder = nil, 0
+			deadline, remainder := db.SplitTimestamp(createdAt.Add(m.MaxQueueWait.AsDuration()))
+			queueDeadline, queueRemainder = &deadline, remainder
+		}
+		priority := m.GetPriority()
+		if priority == ownsandv1.SandboxPriority_SANDBOX_PRIORITY_UNSPECIFIED {
+			priority = ownsandv1.SandboxPriority_SANDBOX_PRIORITY_NORMAL
+		}
 		maxDeadline, maxRemainder := db.SplitTimestamp(createdAt.Add(maxTTL))
 		if _, err := tx.Exec(ctx, `INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, source_base_image, source_snapshot_id,
 			source_template_id, resolved_snapshot_id, vcpu_count, memory_mib, disk_gib, guest_os, host_os, arch, network_mode, labels,
 			idle_ttl_ms, max_ttl_ms, idle_ttl_ns, max_ttl_ns, idle_deadline, idle_deadline_ns_remainder, max_deadline, max_deadline_ns_remainder,
-			machine_lineage, created_by_kind, created_by_id, create_time, create_time_ns_remainder, no_max_ttl, managed)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)`,
-			sandboxID, orgID, decision.DeviceID, int16(ownsandv1.SandboxState_SANDBOX_STATE_CREATING), base, srcSnapshot, srcTemplate, resolved,
-			sreq.VCPUCount, sreq.MemoryMiB, sreq.DiskGiB, int16(sreq.GuestOS), int16(hostOS), int16(arch), int16(network), string(labels),
+			machine_lineage, created_by_kind, created_by_id, create_time, create_time_ns_remainder, no_max_ttl, managed,
+			priority, queue_deadline, queue_deadline_ns_remainder, requested_device_id, requested_host_os, requested_arch)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, NULLIF($35, '')::uuid, $36, $37)`,
+			sandboxID, orgID, deviceID, int16(state), base, srcSnapshot, srcTemplate, resolved,
+			sreq.VCPUCount, sreq.MemoryMiB, sreq.DiskGiB, int16(sreq.GuestOS), int16(placement.hostOS), int16(placement.arch), int16(network), string(labels),
 			idle.Milliseconds(), maxTTL.Milliseconds(), idle.Nanoseconds(), maxTTLNs, idleDeadline, idleRemainder, maxDeadline, maxRemainder,
-			machine, int16(p.Kind), p.ID, createdTime, createdRemainder, noMaxTTL, p.ManagedClient != ""); err != nil {
+			machine, int16(p.Kind), p.ID, createdTime, createdRemainder, noMaxTTL, p.ManagedClient != "",
+			int16(priority), queueDeadline, queueRemainder, filters.GetDeviceId(), int16(filters.GetHostOs()), int16(filters.GetArch())); err != nil {
 			return err
 		}
 		expireTime, expireRemainder := db.SplitTimestamp(createdAt.Add(idempotencyLifetime))
@@ -293,41 +292,86 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 	}
 	if err != nil {
 		rpcErr := h.internal(ctx, "create sandbox", err)
-		if created != nil && !db.CommitRejected(err) {
-			h.recoverUnsentReservation(ctx, reservationConn, orgID, m.GetIdempotencyKey(), sandboxID, decision.DeviceID, err)
+		if created != nil && created.DeviceID != "" && !db.CommitRejected(err) {
+			h.recoverUnsentReservation(ctx, placement.conn, orgID, m.GetIdempotencyKey(), sandboxID, placement.DeviceID, err)
 		}
 		return nil, rpcErr
 	}
 	if replayed != nil {
 		return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: replayed.proto()}), nil
 	}
-	h.Logger.InfoContext(ctx, "sandbox_created", slog.String("sandbox_id", sandboxID), slog.String("device_id", decision.DeviceID),
-		slog.Bool("no_max_ttl", m.GetMaxTtl() == nil), slog.Bool("memory_restore", decision.MemoryRestore), slog.Bool("import", decision.NeedsImport))
+	if created.AgentState == ownsandv1.SandboxState_SANDBOX_STATE_QUEUED {
+		h.Logger.InfoContext(ctx, "sandbox_queued", slog.String("sandbox_id", sandboxID), slog.String("priority", created.Priority.String()), slog.Time("queue_deadline", *created.QueueDeadline))
+		return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: created.proto()}), nil
+	}
+	return h.dispatchCreate(ctx, created, placement, src)
+}
 
+type sandboxPlacement struct {
+	scheduler.Decision
+	conn   *hub.Conn
+	hostOS ownsandv1.HostOs
+	arch   ownsandv1.Arch
+	limits *ownsandv1.DeviceLimits
+}
+
+func (h *Service) placeSandbox(ctx context.Context, tx pgx.Tx, orgID, lineage string, req scheduler.Request, src *resolvedSource) (sandboxPlacement, error) {
+	devices, err := h.placementDevices(ctx, tx, orgID, lineage)
+	if err != nil {
+		return sandboxPlacement{}, err
+	}
+	if src != nil {
+		// The device lock wait may have allowed a state report or export
+		// verifier to commit. Read the copies and manifest together again.
+		if err := refreshPlacement(ctx, tx, orgID, src); err != nil {
+			return sandboxPlacement{}, err
+		}
+		req.Snapshot = placementSnapshot(src)
+	}
+	decision, err := scheduler.Place(req, devices, h.now())
+	if err != nil {
+		return sandboxPlacement{}, err
+	}
+	for _, d := range devices {
+		if d.ID == decision.DeviceID {
+			// Capture the selected generation before committing the reservation.
+			return sandboxPlacement{Decision: decision, conn: h.Hub.Live(d.ID), hostOS: d.HostOS, arch: d.Arch, limits: d.Limits}, nil
+		}
+	}
+	return sandboxPlacement{}, errors.New("scheduler selected an unknown device")
+}
+
+// dispatchCreate publishes a committed reservation using its selected channel.
+// Both immediate and queued creates share import, fencing and send recovery.
+func (h *Service) dispatchCreate(ctx context.Context, created *sandboxRow, placement sandboxPlacement, src *resolvedSource) (*connect.Response[ownsandv1.CreateSandboxResponse], error) {
+	sandboxID, orgID := created.ID, created.OrgID
+	h.Logger.InfoContext(ctx, "sandbox_created", slog.String("sandbox_id", sandboxID), slog.String("device_id", placement.DeviceID),
+		slog.Bool("no_max_ttl", created.MaxTTL == nil), slog.Bool("memory_restore", placement.MemoryRestore), slog.Bool("import", placement.NeedsImport))
+
+	sb := created.proto()
 	cmd := &ownsandv1.CreateSandboxCommand{
-		SandboxId:            sandboxID,
-		Resources:            &ownsandv1.Resources{VcpuCount: sreq.VCPUCount, MemoryMib: sreq.MemoryMiB, DiskGib: sreq.DiskGiB},
-		NetworkMode:          network,
-		GuestOs:              sreq.GuestOS,
-		IdleTtl:              m.GetIdleTtl(),
-		MaxTtl:               m.GetMaxTtl(),
-		CreateTime:           ts(created.CreateTime),
-		MaxDeadline:          tsPtr(created.MaxDeadline),
-		Limits:               limits,
-		MemoryRestoreAllowed: decision.MemoryRestore,
+		SandboxId: sandboxID, Resources: sb.Resources, NetworkMode: created.NetworkMode, GuestOs: created.GuestOS,
+		IdleTtl: sb.IdleTtl, MaxTtl: sb.MaxTtl, CreateTime: sb.CreateTime, MaxDeadline: sb.MaxDeadline,
+		Limits: placement.limits, MemoryRestoreAllowed: placement.MemoryRestore,
+	}
+	if created.QueueDeadline != nil {
+		// Agents derive the initial idle deadline from the reservation time.
+		// Keep the original maximum deadline, including the time spent queued.
+		cmd.CreateTime = ts(created.IdleDeadline.Add(-created.IdleTTL))
 	}
 	if src == nil {
-		cmd.Source = &ownsandv1.CreateSandboxCommand_BaseImage{BaseImage: sreq.BaseImage}
+		cmd.Source = &ownsandv1.CreateSandboxCommand_BaseImage{BaseImage: created.SourceBaseImage}
 	} else {
-		cmd.Source = &ownsandv1.CreateSandboxCommand_SnapshotId{SnapshotId: src.snapshot.pb.GetSnapshotId()}
+		cmd.Source = &ownsandv1.CreateSandboxCommand_SnapshotId{SnapshotId: created.ResolvedSnapshotID}
 	}
 	info := commandInfo{kind: cmdCreateSandbox, orgID: orgID, sandboxID: sandboxID}
-	conn := reservationConn
+	conn := placement.conn
+	var err error
 	var sendErr error
 	switch {
 	case conn == nil:
 		sendErr = hub.ErrChannelClosed
-	case decision.NeedsImport:
+	case placement.NeedsImport:
 		sendErr = h.startSnapshotImport(conn, info, src, cmd)
 	default:
 		sendErr = h.sendReservedCreateCommand(ctx, conn, info,
@@ -625,7 +669,7 @@ func (h SandboxHandler) GetSandboxByCreateRequest(ctx context.Context, req *conn
 
 // shownStateSQL computes the shown state of a sandbox row in SQL, like
 // sandboxRow.shownState.
-const shownStateSQL = `(CASE WHEN s.agent_state IN (5, 6) THEN s.agent_state WHEN COALESCE(d.state, 3) <> 1 THEN 7
+const shownStateSQL = `(CASE WHEN s.agent_state IN (5, 6, 8) THEN s.agent_state WHEN COALESCE(d.state, 3) <> 1 THEN 7
 	WHEN s.delete_pending THEN 4 ELSE s.agent_state END)`
 
 func (h SandboxHandler) ListSandboxes(ctx context.Context, req *connect.Request[ownsandv1.ListSandboxesRequest]) (*connect.Response[ownsandv1.ListSandboxesResponse], error) {
@@ -763,6 +807,9 @@ func (h SandboxHandler) DeleteSandbox(ctx context.Context, req *connect.Request[
 		sb, err = loadSandbox(ctx, tx, orgID, sandboxID, true)
 		if err != nil || isTerminal(sb.AgentState) {
 			return err
+		}
+		if sb.AgentState == ownsandv1.SandboxState_SANDBOX_STATE_QUEUED {
+			return h.endSandboxTx(ctx, tx, sb, ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CANCELED, p)
 		}
 		if !sb.DeletePending {
 			if _, err := tx.Exec(ctx, `UPDATE sandboxes SET delete_pending = true, delete_end_reason = $2, delete_actor_kind = $3, delete_actor_id = $4

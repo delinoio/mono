@@ -639,7 +639,11 @@
     "messages/templates.createDialog.nameControlCharacters": "7555226e91c29376083d30662afd8ceeef3dd3cbd98d7c9f1f1a270e3edb6fe3",
     "messages/sandboxes.createDialog.earlierDetails": "92625ed849a0b305a29ab6b8d89f83912b142d0edf3b345465569721cb303a8d",
     "messages/enrollmentTokens.howto.ssh": "a51589030bdb097cedb45517d2f7c228719eedd02c2c190861e7aeb6d877e915",
-    "messages/enrollmentTokens.howto.install": "0a41588c0c3cad89edcc5aa0ff506643aa3cb5207a0d53573740ac7de1a53fcd"
+    "messages/enrollmentTokens.howto.install": "0a41588c0c3cad89edcc5aa0ff506643aa3cb5207a0d53573740ac7de1a53fcd",
+    "messages/labels.sandboxState.queued": "661ff40a07e037bbd5f7d4ec97a4df1503096ca910e7c9e2d7a4e9abd4e4e1a0",
+    "messages/labels.endReason.queueExpired": "9ccd4cf4176d0b161f4bfbbcbee45dd3320ce36a127ee553eb0fdf1d8d2fda49",
+    "messages/labels.endReason.canceled": "13ca2ee2499310d97a5515fb5fd80b75da66f4cf2775273658eb2b3fdcd3bd3d",
+    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3"
   },
   "ja": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -1281,7 +1285,11 @@
     "messages/templates.createDialog.nameControlCharacters": "7555226e91c29376083d30662afd8ceeef3dd3cbd98d7c9f1f1a270e3edb6fe3",
     "messages/sandboxes.createDialog.earlierDetails": "92625ed849a0b305a29ab6b8d89f83912b142d0edf3b345465569721cb303a8d",
     "messages/enrollmentTokens.howto.ssh": "a51589030bdb097cedb45517d2f7c228719eedd02c2c190861e7aeb6d877e915",
-    "messages/enrollmentTokens.howto.install": "0a41588c0c3cad89edcc5aa0ff506643aa3cb5207a0d53573740ac7de1a53fcd"
+    "messages/enrollmentTokens.howto.install": "0a41588c0c3cad89edcc5aa0ff506643aa3cb5207a0d53573740ac7de1a53fcd",
+    "messages/labels.sandboxState.queued": "661ff40a07e037bbd5f7d4ec97a4df1503096ca910e7c9e2d7a4e9abd4e4e1a0",
+    "messages/labels.endReason.queueExpired": "9ccd4cf4176d0b161f4bfbbcbee45dd3320ce36a127ee553eb0fdf1d8d2fda49",
+    "messages/labels.endReason.canceled": "13ca2ee2499310d97a5515fb5fd80b75da66f4cf2775273658eb2b3fdcd3bd3d",
+    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3"
   },
   "zh-Hans": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -1923,7 +1931,11 @@
     "messages/templates.createDialog.nameControlCharacters": "7555226e91c29376083d30662afd8ceeef3dd3cbd98d7c9f1f1a270e3edb6fe3",
     "messages/sandboxes.createDialog.earlierDetails": "92625ed849a0b305a29ab6b8d89f83912b142d0edf3b345465569721cb303a8d",
     "messages/enrollmentTokens.howto.ssh": "a51589030bdb097cedb45517d2f7c228719eedd02c2c190861e7aeb6d877e915",
-    "messages/enrollmentTokens.howto.install": "0a41588c0c3cad89edcc5aa0ff506643aa3cb5207a0d53573740ac7de1a53fcd"
+    "messages/enrollmentTokens.howto.install": "0a41588c0c3cad89edcc5aa0ff506643aa3cb5207a0d53573740ac7de1a53fcd",
+    "messages/labels.sandboxState.queued": "661ff40a07e037bbd5f7d4ec97a4df1503096ca910e7c9e2d7a4e9abd4e4e1a0",
+    "messages/labels.endReason.queueExpired": "9ccd4cf4176d0b161f4bfbbcbee45dd3320ce36a127ee553eb0fdf1d8d2fda49",
+    "messages/labels.endReason.canceled": "13ca2ee2499310d97a5515fb5fd80b75da66f4cf2775273658eb2b3fdcd3bd3d",
+    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3"
   },
   "es": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -2565,7 +2577,11 @@
     "messages/templates.createDialog.nameControlCharacters": "7555226e91c29376083d30662afd8ceeef3dd3cbd98d7c9f1f1a270e3edb6fe3",
     "messages/sandboxes.createDialog.earlierDetails": "92625ed849a0b305a29ab6b8d89f83912b142d0edf3b345465569721cb303a8d",
     "messages/enrollmentTokens.howto.ssh": "a51589030bdb097cedb45517d2f7c228719eedd02c2c190861e7aeb6d877e915",
-    "messages/enrollmentTokens.howto.install": "0a41588c0c3cad89edcc5aa0ff506643aa3cb5207a0d53573740ac7de1a53fcd"
+    "messages/enrollmentTokens.howto.install": "0a41588c0c3cad89edcc5aa0ff506643aa3cb5207a0d53573740ac7de1a53fcd",
+    "messages/labels.sandboxState.queued": "661ff40a07e037bbd5f7d4ec97a4df1503096ca910e7c9e2d7a4e9abd4e4e1a0",
+    "messages/labels.endReason.queueExpired": "9ccd4cf4176d0b161f4bfbbcbee45dd3320ce36a127ee553eb0fdf1d8d2fda49",
+    "messages/labels.endReason.canceled": "13ca2ee2499310d97a5515fb5fd80b75da66f4cf2775273658eb2b3fdcd3bd3d",
+    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3"
   },
   "fr": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -3207,7 +3223,11 @@
     "messages/templates.createDialog.nameControlCharacters": "7555226e91c29376083d30662afd8ceeef3dd3cbd98d7c9f1f1a270e3edb6fe3",
     "messages/sandboxes.createDialog.earlierDetails": "92625ed849a0b305a29ab6b8d89f83912b142d0edf3b345465569721cb303a8d",
     "messages/enrollmentTokens.howto.ssh": "a51589030bdb097cedb45517d2f7c228719eedd02c2c190861e7aeb6d877e915",
-    "messages/enrollmentTokens.howto.install": "0a41588c0c3cad89edcc5aa0ff506643aa3cb5207a0d53573740ac7de1a53fcd"
+    "messages/enrollmentTokens.howto.install": "0a41588c0c3cad89edcc5aa0ff506643aa3cb5207a0d53573740ac7de1a53fcd",
+    "messages/labels.sandboxState.queued": "661ff40a07e037bbd5f7d4ec97a4df1503096ca910e7c9e2d7a4e9abd4e4e1a0",
+    "messages/labels.endReason.queueExpired": "9ccd4cf4176d0b161f4bfbbcbee45dd3320ce36a127ee553eb0fdf1d8d2fda49",
+    "messages/labels.endReason.canceled": "13ca2ee2499310d97a5515fb5fd80b75da66f4cf2775273658eb2b3fdcd3bd3d",
+    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3"
   },
   "de": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -3849,7 +3869,11 @@
     "messages/templates.createDialog.nameControlCharacters": "7555226e91c29376083d30662afd8ceeef3dd3cbd98d7c9f1f1a270e3edb6fe3",
     "messages/sandboxes.createDialog.earlierDetails": "92625ed849a0b305a29ab6b8d89f83912b142d0edf3b345465569721cb303a8d",
     "messages/enrollmentTokens.howto.ssh": "a51589030bdb097cedb45517d2f7c228719eedd02c2c190861e7aeb6d877e915",
-    "messages/enrollmentTokens.howto.install": "0a41588c0c3cad89edcc5aa0ff506643aa3cb5207a0d53573740ac7de1a53fcd"
+    "messages/enrollmentTokens.howto.install": "0a41588c0c3cad89edcc5aa0ff506643aa3cb5207a0d53573740ac7de1a53fcd",
+    "messages/labels.sandboxState.queued": "661ff40a07e037bbd5f7d4ec97a4df1503096ca910e7c9e2d7a4e9abd4e4e1a0",
+    "messages/labels.endReason.queueExpired": "9ccd4cf4176d0b161f4bfbbcbee45dd3320ce36a127ee553eb0fdf1d8d2fda49",
+    "messages/labels.endReason.canceled": "13ca2ee2499310d97a5515fb5fd80b75da66f4cf2775273658eb2b3fdcd3bd3d",
+    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3"
   },
   "pt-BR": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -4491,6 +4515,10 @@
     "messages/templates.createDialog.nameControlCharacters": "7555226e91c29376083d30662afd8ceeef3dd3cbd98d7c9f1f1a270e3edb6fe3",
     "messages/sandboxes.createDialog.earlierDetails": "92625ed849a0b305a29ab6b8d89f83912b142d0edf3b345465569721cb303a8d",
     "messages/enrollmentTokens.howto.ssh": "a51589030bdb097cedb45517d2f7c228719eedd02c2c190861e7aeb6d877e915",
-    "messages/enrollmentTokens.howto.install": "0a41588c0c3cad89edcc5aa0ff506643aa3cb5207a0d53573740ac7de1a53fcd"
+    "messages/enrollmentTokens.howto.install": "0a41588c0c3cad89edcc5aa0ff506643aa3cb5207a0d53573740ac7de1a53fcd",
+    "messages/labels.sandboxState.queued": "661ff40a07e037bbd5f7d4ec97a4df1503096ca910e7c9e2d7a4e9abd4e4e1a0",
+    "messages/labels.endReason.queueExpired": "9ccd4cf4176d0b161f4bfbbcbee45dd3320ce36a127ee553eb0fdf1d8d2fda49",
+    "messages/labels.endReason.canceled": "13ca2ee2499310d97a5515fb5fd80b75da66f4cf2775273658eb2b3fdcd3bd3d",
+    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3"
   }
 }

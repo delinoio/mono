@@ -804,6 +804,7 @@ describe("formatBytes", () => {
 
 describe("polling", () => {
   test("polls only while a sandbox or snapshot is in an asynchronous state", () => {
+    expect(sandboxSettling({ state: SandboxState.QUEUED })).toBe(true);
     expect(sandboxSettling({ state: SandboxState.CREATING })).toBe(true);
     expect(sandboxSettling({ state: SandboxState.DELETING })).toBe(true);
     expect(sandboxSettling({ state: SandboxState.RUNNING })).toBe(false);

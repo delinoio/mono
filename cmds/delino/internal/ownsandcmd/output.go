@@ -14,6 +14,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/delino/internal/protoview"
 	"github.com/delinoio/mono/cmds/delino/internal/term"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
 func (a *app) paint(code, s string) string { return term.Paint(a.color, code, s) }
@@ -56,6 +57,10 @@ func (a *app) printFields(w io.Writer, m proto.Message) error {
 	v, err := protoview.Value(m)
 	if err != nil {
 		return err
+	}
+	if d, ok := m.(*ownsandv1.Device); ok && (d.HostLoad != nil || d.State == ownsandv1.DeviceState_DEVICE_STATE_ONLINE) {
+		// Proto JSON omits false, but an online device can be accepting work.
+		v["new_work_paused"] = d.NewWorkPaused
 	}
 	for _, l := range protoview.Fields(v) {
 		line := fmt.Sprintf("%s: %s\n", a.paint(term.Cyan, term.SafeText(l[0])), term.SafeText(l[1]))

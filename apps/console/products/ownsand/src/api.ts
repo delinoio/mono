@@ -129,6 +129,7 @@ export function sandboxSettling(sandbox: {
   lastKnownState?: SandboxState;
 }): boolean {
   return (
+    sandbox.state === SandboxState.QUEUED ||
     sandbox.state === SandboxState.CREATING ||
     sandbox.state === SandboxState.DELETING ||
     (sandbox.state === SandboxState.UNREACHABLE &&

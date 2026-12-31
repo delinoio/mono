@@ -638,5 +638,9 @@
   "forms.labels.duplicateKey": "Utilisez chaque clé de libellé une seule fois.",
   "sandboxes.createDialog.earlierDetails": "Libellés : {labels}. ID de requête : {requestId}.",
   "enrollmentTokens.howto.ssh": "Si votre session SSH ne dispose pas d’un terminal interactif, ajoutez --browser pour afficher le lien.",
-  "enrollmentTokens.howto.install": "Instructions d’installation de l’agent"
+  "enrollmentTokens.howto.install": "Instructions d’installation de l’agent",
+  "labels.sandboxState.queued": "En file d’attente",
+  "labels.endReason.queueExpired": "Délai d’attente dépassé",
+  "labels.endReason.canceled": "Annulé",
+  "labels.sandboxStateLastKnown.queued": "Injoignable (dernier état : en file d’attente)"
 }

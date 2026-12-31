@@ -356,6 +356,7 @@ func (a *App) Run(ctx context.Context) {
 		defer wg.Done()
 		a.Billing.Run(ctx)
 	}()
+	wg.Go(func() { a.Service.QueueWorker(ctx) })
 	if a.Service.Directory != nil {
 		wg.Go(func() { a.Service.DirectoryWorker(ctx) })
 		wg.Go(func() { a.Plane.WatchDirectory(ctx) })

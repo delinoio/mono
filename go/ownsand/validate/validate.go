@@ -497,6 +497,12 @@ func CreateSandboxRequest(req *ownsandv1.CreateSandboxRequest) error {
 	if err := TTL(req.GetIdleTtl(), req.GetMaxTtl()); err != nil {
 		return err
 	}
+	if _, ok := ownsandv1.SandboxPriority_name[int32(req.GetPriority())]; !ok {
+		return fail("priority", "must be a defined sandbox priority")
+	}
+	if wait := req.GetMaxQueueWait(); wait != nil && (wait.CheckValid() != nil || wait.AsDuration() <= 0 || wait.AsDuration() > 24*time.Hour) {
+		return fail("max_queue_wait", "must be greater than zero and at most 24 hours")
+	}
 	if _, err := NetworkMode(req.GetNetwork()); err != nil {
 		return err
 	}

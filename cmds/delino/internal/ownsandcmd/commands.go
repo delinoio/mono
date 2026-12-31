@@ -207,7 +207,7 @@ func parseDeviceState(s string) (ownsandv1.DeviceState, error) {
 func parseSandboxState(s string) (ownsandv1.SandboxState, error) {
 	v, ok := ownsandv1.SandboxState_value["SANDBOX_STATE_"+strings.ToUpper(s)]
 	if !ok || v == 0 {
-		return 0, usageErr("--state must be creating, running, paused, deleting, deleted, failed or unreachable")
+		return 0, usageErr("--state must be queued, creating, running, paused, deleting, deleted, failed or unreachable")
 	}
 	return ownsandv1.SandboxState(v), nil
 }
@@ -313,11 +313,23 @@ func (a *app) printDone(res proto.Message, text string) error {
 func deviceRows(ds []*ownsandv1.Device) [][]string {
 	var rows [][]string
 	for _, d := range ds {
+		var cpu, memory, paused string
+		if load := d.GetHostLoad(); load != nil {
+			if load.CpuBusyPerMille != nil {
+				cpu = fmt.Sprintf("%.1f%%", float64(load.GetCpuBusyPerMille())/10)
+			}
+			if load.AvailableMemoryMib != nil {
+				memory = fmt.Sprintf("%d MiB", load.GetAvailableMemoryMib())
+			}
+		}
+		if d.HostLoad != nil || d.NewWorkPaused || d.State == ownsandv1.DeviceState_DEVICE_STATE_ONLINE {
+			paused = strconv.FormatBool(d.NewWorkPaused)
+		}
 		l := d.GetLimits()
 		rows = append(rows, []string{
 			d.GetDeviceId(), d.GetName(), protoview.EnumName(d.GetState()), protoview.EnumName(d.GetHostOs()) + "/" + protoview.EnumName(d.GetArch()),
 			fmt.Sprintf("%d/%d vCPU %d/%d MiB %d/%d GiB", d.GetAllocation().GetVcpuTotalCount(), d.GetEffectiveVcpuLimitCount(), d.GetAllocation().GetMemoryMib(), l.GetMemoryMib(), d.GetAllocation().GetDiskGib(), l.GetDiskGib()),
-			d.GetAgentVersion(),
+			d.GetAgentVersion(), cpu, memory, paused,
 		})
 	}
 	return rows
@@ -347,7 +359,7 @@ func (a *app) deviceList(ctx context.Context, name string, args []string) error 
 	if err != nil {
 		return err
 	}
-	return a.printList(res, res.GetNextPageToken(), []string{"ID", "NAME", "STATE", "PLATFORM", "ALLOCATION", "AGENT"}, deviceRows(res.GetDevices()))
+	return a.printList(res, res.GetNextPageToken(), []string{"ID", "NAME", "STATE", "PLATFORM", "ALLOCATION", "AGENT", "CPU_BUSY", "AVAILABLE_MEMORY", "NEW_WORK_PAUSED"}, deviceRows(res.GetDevices()))
 }
 
 func (a *app) deviceGet(ctx context.Context, name string, args []string) error {

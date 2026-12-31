@@ -1229,6 +1229,30 @@ func TestSandboxRejectsEmptyFlags(t *testing.T) {
 	}
 }
 
+func TestSandboxQueueFlags(t *testing.T) {
+	args := []string{"sandbox", "create", "--image", "linux", "--idle-ttl", "1m", "--vcpu", "1", "--memory", "512", "--disk", "5"}
+	for _, flag := range []string{"--priority=urgent", "--priority=", "--max-queue-wait=", "--max-queue-wait=0", "--max-queue-wait=-1s", "--max-queue-wait=25h", "--max-queue-wait=oops"} {
+		r := newRunner(t)
+		if res := r.run(append(args, flag)...); res.code != ExitUsage || len(r.f.callNames()) != 0 {
+			t.Fatalf("%s: %+v", flag, res)
+		}
+	}
+	for name, priority := range map[string]ownsandv1.SandboxPriority{"low": 1, "normal": 2, "high": 3} {
+		r := newRunner(t)
+		r.f.createState = ownsandv1.SandboxState_SANDBOX_STATE_QUEUED
+		res := r.run(append(args, "--priority", name, "--max-queue-wait", "1d")...)
+		if res.code != ExitOK || !strings.Contains(res.stdout, "RUNNING") {
+			t.Fatal(res)
+		}
+		r.f.mu.Lock()
+		req := r.f.creat[0]
+		r.f.mu.Unlock()
+		if req.Priority != priority || req.MaxQueueWait.AsDuration() != 24*time.Hour {
+			t.Fatal(req)
+		}
+	}
+}
+
 func TestSandboxCreateWaitsAndSendsFlags(t *testing.T) {
 	r := newRunner(t)
 	res := r.run("--output", "json", "sandbox", "create", "--image", "linux", "--idle-ttl", "30m", "--max-ttl", "7d",

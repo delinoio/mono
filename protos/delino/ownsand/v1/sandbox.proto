@@ -88,6 +88,9 @@ message Sandbox {
   Principal created_by = 20;
   google.protobuf.Timestamp create_time = 21;
   google.protobuf.Timestamp end_time = 22;
+  SandboxPriority priority = 23;
+  // Set for a sandbox admitted to the placement queue.
+  google.protobuf.Timestamp queue_deadline = 24;
 }
 
 message CreateSandboxRequest {
@@ -108,6 +111,10 @@ message CreateSandboxRequest {
   Network network = 8;
   // At most 32 entries; keys at most 63 bytes, values at most 255 bytes.
   map<string, string> labels = 9;
+  // UNSPECIFIED selects NORMAL.
+  SandboxPriority priority = 10;
+  // Omit for immediate placement only. Must be positive and at most 24 hours.
+  google.protobuf.Duration max_queue_wait = 11;
 }
 
 message CreateSandboxResponse {
