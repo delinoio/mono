@@ -1,6 +1,6 @@
 # CLI 参考
 
-通过 `delino sandrun` 命令，您可以在终端或脚本中使用开发会话。该命令还包含供编程智能体使用的 [MCP 服务器](/zh-Hans/guide/sandrun/mcp)。
+通过 `delino sandrun` 命令，您可以在终端或脚本中使用开发会话。Delino CLI 还包含供编程智能体使用的 [MCP 服务器](/zh-Hans/guide/sandrun/mcp)。
 
 ## 安装和更新
 

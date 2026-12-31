@@ -42,6 +42,8 @@ sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096
 | Disk           | `--disk`                                | yes      | In GiB. At least the size of the base image or the snapshot disk                                    |
 | Idle TTL       | `--idle-ttl`                            | yes      | Not longer than the maximum TTL. Without a maximum TTL, at most 7 days                              |
 | Maximum TTL    | `--max-ttl`                             | no       | At most 7 days (`7d` or `168h`). Without it, the sandbox has [no maximum lifetime](#no-maximum-ttl) |
+| Priority       | `--priority`                            | no       | `high`, `normal` (default) or `low`. Queued requests with a higher priority start first             |
+| Queue wait     | `--max-queue-wait`                      | no       | How long to wait for capacity, at most `24h`. Without it, only immediate placement is attempted     |
 | Network        | `--network`                             | no       | `outbound` (default) or `none`. Windows sandboxes need `none`                                       |
 | Device         | `--device`                              | no       | ID of the device to use                                                                             |
 | Device filters | `--os`, `--arch`                        | no       | `linux`, `macos` or `windows`, and `amd64` or `arm64`                                               |
@@ -64,12 +66,15 @@ Without `--device`, OwnSand considers every device that:
 
 From these devices, OwnSand selects the least busy one. For each device, it takes the highest of these values: the share of each limit in use, and the CPU and memory use of the computer. It selects the device where this value is lowest. For a snapshot with memory state, the device that can restore the memory comes first. With `--device`, OwnSand applies the same rules to that device only.
 
-If no device fits now but one could later, the error code is `unavailable`. If no device can ever fit, the code is `failed_precondition`. The message gives the reason, and [Troubleshooting](/guide/ownsand/troubleshooting#placement-errors) lists all reasons. OwnSand does not queue requests, so try again later.
+If no device fits now but one could later, an immediate placement returns `unavailable`. If no device can ever fit, the code is `failed_precondition`. The message gives the reason, and [Troubleshooting](/guide/ownsand/troubleshooting#placement-errors) lists all reasons.
+
+With a maximum queue wait, a transient capacity shortage puts the sandbox in the **Queued** state instead of returning `unavailable`. A queued sandbox holds no device capacity. OwnSand starts queued sandboxes in priority order (`high`, `normal` or `low`; the default is `normal`) and oldest first within the same priority. It ends the sandbox with **Queue wait expired** (`queue-expired`) when the maximum queue wait ends. If the maximum TTL ends first, it ends the sandbox with **Maximum TTL ended** (`max-ttl-expired`). Deleting a queued sandbox ends it with **Canceled** (`canceled`).
 
 ## States {#states}
 
 | Console         | CLI                         | Meaning                                                                                          |
 | --------------- | --------------------------- | ------------------------------------------------------------------------------------------------ |
+| **Queued**      | `SANDBOX_STATE_QUEUED`      | The sandbox waits for a device. It holds no device capacity                                      |
 | **Creating**    | `SANDBOX_STATE_CREATING`    | The device is preparing the disk and starting the virtual machine                                |
 | **Running**     | `SANDBOX_STATE_RUNNING`     | The sandbox accepts commands and file operations                                                 |
 | **Paused**      | `SANDBOX_STATE_PAUSED`      | The virtual machine is stopped, and its memory is kept                                           |
@@ -92,6 +97,8 @@ A deleted or failed sandbox has one of these reasons:
 | **Create failed**        | `create-failed`        | The device could not start it                                       |
 | **Lost on the device**   | `lost-on-device`       | The agent or the computer restarted, or the virtual machine stopped |
 | **Restore failed**       | `restore-failed`       | The saved memory state could not be restored on resume              |
+| **Queue wait expired**   | `queue-expired`        | The request waited longer than its maximum queue wait               |
+| **Canceled**             | `canceled`             | A person or a program deleted the queued sandbox before it started  |
 
 `sandbox list` shows the short names from the table. `sandbox get` and the JSON output show the full names, such as `SANDBOX_END_REASON_IDLE_TTL_EXPIRED`.
 

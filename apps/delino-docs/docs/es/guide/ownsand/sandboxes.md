@@ -42,6 +42,8 @@ sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096
 | Disco                   | `--disk`                               | sí          | En GiB. Como mínimo, el tamaño de la imagen base o del disco de la instantánea                              |
 | TTL de inactividad      | `--idle-ttl`                           | sí          | No puede superar el TTL máximo. Sin un TTL máximo, no puede superar los 7 días                              |
 | TTL máximo              | `--max-ttl`                            | no          | Como máximo 7 días (`7d` o `168h`). Si se omite, el sandbox [no tiene una duración máxima](#no-maximum-ttl) |
+| Prioridad               | `--priority`                           | no          | `high`, `normal` (predeterminado) o `low`. Las solicitudes en cola con mayor prioridad se inician primero   |
+| Espera en cola          | `--max-queue-wait`                     | no          | Tiempo de espera de capacidad, como máximo `24h`. Si se omite, solo se intenta la colocación inmediata      |
 | Red                     | `--network`                            | no          | `outbound` (predeterminado) o `none`. Los sandboxes de Windows requieren `none`                             |
 | Dispositivo             | `--device`                             | no          | ID del dispositivo que se usará                                                                             |
 | Filtros de dispositivos | `--os`, `--arch`                       | no          | `linux`, `macos` o `windows`, y `amd64` o `arm64`                                                           |
@@ -64,12 +66,15 @@ Si no se especifica `--device`, OwnSand tiene en cuenta todos los dispositivos q
 
 Entre estos dispositivos, OwnSand selecciona el que tiene menos carga. Para cada dispositivo, toma el mayor de los siguientes valores: la proporción utilizada de cada límite y los porcentajes de uso de CPU y memoria del equipo. Selecciona el dispositivo en el que este valor es más bajo. En el caso de una instantánea con estado de memoria, tiene prioridad el dispositivo que pueda restaurar la memoria. Si se especifica `--device`, OwnSand aplica las mismas reglas únicamente a ese dispositivo.
 
-Si ningún dispositivo cumple los requisitos en este momento, pero alguno podría cumplirlos más adelante, el código de error es `unavailable`. Si ningún dispositivo puede llegar a cumplirlos, el código es `failed_precondition`. El mensaje indica el motivo y en [Solución de problemas](/es/guide/ownsand/troubleshooting#placement-errors) se enumeran todos los motivos. OwnSand no pone las solicitudes en cola, así que vuelva a intentarlo más tarde.
+Si ningún dispositivo cumple los requisitos en este momento, pero alguno podría cumplirlos más adelante, la colocación inmediata devuelve el código de error `unavailable`. Si ningún dispositivo puede llegar a cumplirlos, el código es `failed_precondition`. El mensaje indica el motivo y en [Solución de problemas](/es/guide/ownsand/troubleshooting#placement-errors) se enumeran todos los motivos.
+
+Con un tiempo de espera máximo en la cola, una falta temporal de capacidad pone el sandbox en el estado **En cola** en lugar de devolver `unavailable`. Un sandbox en cola no ocupa capacidad de ningún dispositivo. OwnSand inicia los sandboxes en cola por orden de prioridad (`high`, `normal` o `low`; el valor predeterminado es `normal`) y, dentro de la misma prioridad, del más antiguo al más reciente. Termina el sandbox con **Tiempo de espera en cola agotado** (`queue-expired`) cuando termina el tiempo de espera máximo en la cola. Si el TTL máximo termina antes, termina el sandbox con **TTL máximo agotado** (`max-ttl-expired`). Eliminar un sandbox en cola lo termina con **Cancelado** (`canceled`).
 
 ## Estados {#states}
 
 | Consola            | CLI                         | Significado                                                                                                                        |
 | ------------------ | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| **En cola**        | `SANDBOX_STATE_QUEUED`      | El sandbox espera un dispositivo. No ocupa capacidad de ningún dispositivo.                                                        |
 | **En creación**    | `SANDBOX_STATE_CREATING`    | El dispositivo está preparando el disco e iniciando la máquina virtual                                                             |
 | **En ejecución**   | `SANDBOX_STATE_RUNNING`     | El sandbox acepta comandos y operaciones con archivos                                                                              |
 | **En pausa**       | `SANDBOX_STATE_PAUSED`      | La máquina virtual está detenida y se conserva su memoria                                                                          |
@@ -82,16 +87,18 @@ La consola y `delino ownsand sandbox list` ocultan los sandboxes eliminados y fa
 
 Un sandbox eliminado o fallido tiene uno de los siguientes motivos de finalización:
 
-| Consola                          | CLI                    | Causa                                                                   |
-| -------------------------------- | ---------------------- | ----------------------------------------------------------------------- |
-| **Eliminado por el solicitante** | `deleted-by-caller`    | Una persona o un programa lo eliminó                                    |
-| **TTL de inactividad agotado**   | `idle-ttl-expired`     | No hubo actividad durante el período definido por el TTL de inactividad |
-| **TTL máximo agotado**           | `max-ttl-expired`      | Alcanzó su duración máxima                                              |
-| **Dispositivo retirado**         | `device-removed`       | Se eliminó el dispositivo de la organización                            |
-| **Organización eliminada**       | `organization-deleted` | Se eliminó la organización                                              |
-| **Error de creación**            | `create-failed`        | El dispositivo no pudo iniciarlo                                        |
-| **Perdido en el dispositivo**    | `lost-on-device`       | El agente o el equipo se reinició, o la máquina virtual se detuvo       |
-| **Error al restaurar**           | `restore-failed`       | No se pudo restaurar el estado de memoria guardado al reanudarlo        |
+| Consola                              | CLI                    | Causa                                                                          |
+| ------------------------------------ | ---------------------- | ------------------------------------------------------------------------------ |
+| **Eliminado por el solicitante**     | `deleted-by-caller`    | Una persona o un programa lo eliminó                                           |
+| **TTL de inactividad agotado**       | `idle-ttl-expired`     | No hubo actividad durante el período definido por el TTL de inactividad        |
+| **TTL máximo agotado**               | `max-ttl-expired`      | Alcanzó su duración máxima                                                     |
+| **Dispositivo retirado**             | `device-removed`       | Se eliminó el dispositivo de la organización                                   |
+| **Organización eliminada**           | `organization-deleted` | Se eliminó la organización                                                     |
+| **Error de creación**                | `create-failed`        | El dispositivo no pudo iniciarlo                                               |
+| **Perdido en el dispositivo**        | `lost-on-device`       | El agente o el equipo se reinició, o la máquina virtual se detuvo              |
+| **Error al restaurar**               | `restore-failed`       | No se pudo restaurar el estado de memoria guardado al reanudarlo               |
+| **Tiempo de espera en cola agotado** | `queue-expired`        | La solicitud esperó más que su tiempo máximo de espera en la cola.             |
+| **Cancelado**                        | `canceled`             | Una persona o un programa eliminó el sandbox en cola antes de que se iniciara. |
 
 `sandbox list` muestra los nombres abreviados de la tabla. `sandbox get` y la salida JSON muestran los nombres completos, como `SANDBOX_END_REASON_IDLE_TTL_EXPIRED`.
 

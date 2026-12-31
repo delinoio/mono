@@ -6,6 +6,8 @@
 delino version
 delino help
 delino ownsand help
+delino sandcrew help
+delino sandflow help
 delino sandrun help
 ```
 

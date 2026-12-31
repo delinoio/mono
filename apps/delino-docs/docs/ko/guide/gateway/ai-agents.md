@@ -10,7 +10,7 @@ Claude Code, Codex, OpenCode 같은 AI 에이전트가 게이트웨이를 대신
 
 `delino mcp`는 MCP(Model Context Protocol)를 사용하는 로컬 서버입니다. [저장된 로그인 정보](/ko/guide/gateway/cli#saved-login)를 사용하며 CLI와 같은 관리 작업을 호출합니다.
 
-기존 서버 항목을 `delino` 하나로 교체하세요. 접근 범위를 제한하려면 `--service sandrun` 또는 `--service gateway`를 사용하세요. 기본적으로 게이트웨이는 읽기 전용이며 조직을 선택하면 SandRun이 활성화됩니다.
+기존 서버 항목을 `delino` 하나로 교체하세요. 접근 범위를 제한하려면 `--service gateway`, `--service ownsand`, `--service sandcrew`, `--service sandflow` 또는 `--service sandrun`을 사용하세요. 기본적으로 게이트웨이는 읽기 전용이며 조직을 선택하면 각 Sand 서비스가 활성화됩니다.
 
 클라이언트에는 도구 두 개가 표시됩니다. JavaScript 함수를 `code`로 전달하세요. `search`로 작업을 찾고 `execute`로 호출합니다. 스크립트마다 새 샌드박스를 사용합니다. 승인이 필요한 변경은 별도로 요청하세요.
 

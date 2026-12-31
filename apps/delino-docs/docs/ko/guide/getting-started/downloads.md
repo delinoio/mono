@@ -14,7 +14,7 @@
 | OwnSand 기기 에이전트 | [ownsand-agent](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | Functional Source License (`FSL-1.1-ALv2`) |
 | Delino Gateway        | [delino-gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | Apache License 2.0                         |
 
-Delino CLI는 `delino` 명령어로 실행합니다. OwnSand 명령어(`delino ownsand`)와 SandRun 명령어(`delino sandrun`)가 포함되어 있습니다. Delino CLI는 기존의 개별 도구인 `ownsand`와 `sandrun`을 대체하며, 두 개별 도구의 새 버전은 더 이상 출시되지 않습니다.
+Delino CLI는 `delino` 명령어로 실행합니다. OwnSand 명령어(`delino ownsand`), SandCrew 명령어(`delino sandcrew`), SandFlow 명령어(`delino sandflow`), SandRun 명령어(`delino sandrun`)가 포함되어 있습니다. Delino CLI는 기존의 개별 도구인 `ownsand`와 `sandrun`을 대체하며, 두 개별 도구의 새 버전은 더 이상 출시되지 않습니다.
 
 Intel 및 AMD 프로세서에는 `amd64`를 사용하세요. Apple Silicon 및 기타 64비트 ARM 프로세서에는 `arm64`를 사용하세요.
 

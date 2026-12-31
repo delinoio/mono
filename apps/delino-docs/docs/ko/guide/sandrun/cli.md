@@ -1,6 +1,6 @@
 # CLI 레퍼런스
 
-`delino sandrun` 명령어로 터미널이나 스크립트에서 개발 세션을 사용합니다. 코딩 에이전트용 [MCP 서버](/ko/guide/sandrun/mcp)도 들어 있습니다.
+`delino sandrun` 명령어로 터미널이나 스크립트에서 개발 세션을 사용합니다. Delino CLI에는 코딩 에이전트용 [MCP 서버](/ko/guide/sandrun/mcp)도 포함되어 있습니다.
 
 ## 설치와 업데이트
 

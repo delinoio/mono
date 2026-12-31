@@ -10,7 +10,7 @@ Install the [Delino CLI](/guide/getting-started/downloads) to use MCP with your 
 
 `delino mcp` is a local server for the Model Context Protocol (MCP). It uses your [saved login](/guide/gateway/cli#saved-login) and calls the same management actions as the CLI.
 
-Replace old server entries with one `delino` entry. Use `--service sandrun` or `--service gateway` to restrict access. By default, Gateway is read-only and SandRun is enabled when an organization is selected.
+Replace old server entries with one `delino` entry. Use `--service gateway`, `--service ownsand`, `--service sandcrew`, `--service sandflow` or `--service sandrun` to restrict access. By default, Gateway is read-only and each Sand service is enabled when an organization is selected.
 
 The client sees two tools. Pass a JavaScript function as `code` to `search` to find operations or to `execute` to call them. Each script runs in a fresh sandbox. Submit changes that need approval separately.
 

@@ -6,6 +6,8 @@
 delino version
 delino help
 delino ownsand help
+delino sandcrew help
+delino sandflow help
 delino sandrun help
 ```
 
@@ -14,7 +16,7 @@ delino sandrun help
 - Os [comandos do OwnSand](/pt-BR/guide/ownsand/cli#sign-in) usam uma chave pessoal ou da organização em `OWNSAND_API_KEY`. Defina `OWNSAND_ORG` como o ID da organização, não como o nome usado na URL. Teste com `delino ownsand device list`.
 - Os [comandos do SandRun](/pt-BR/guide/sandrun/cli) usam uma chave pessoal em `SANDRUN_API_KEY` para as sessões de desenvolvimento e o [servidor MCP](/pt-BR/guide/sandrun/mcp). Defina `SANDRUN_ORG` como o ID da organização. Teste com `delino sandrun session profiles`. Use o console para tarefas administrativas.
 
-Não cole uma chave na linha de comando. [Leia a chave sem exibi-la na tela](/pt-BR/guide/getting-started/downloads#access) ou forneça-a por meio do repositório de segredos do seu sistema de automação. A chave de um produto não autoriza o acesso ao outro.
+Não cole uma chave na linha de comando. [Leia a chave sem exibi-la na tela](/pt-BR/guide/getting-started/downloads#access) ou forneça-a por meio do repositório de segredos do seu sistema de automação. A chave de um produto não autoriza o acesso a outro.
 
 ## Comandos compartilhados
 

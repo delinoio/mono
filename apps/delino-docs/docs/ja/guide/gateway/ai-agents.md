@@ -10,7 +10,7 @@ Claude Code、Codex、OpenCode などの AI エージェントに、ゲートウ
 
 `delino mcp` は、Model Context Protocol（MCP）のローカルサーバーです。[保存したログイン情報](/ja/guide/gateway/cli#saved-login)を使用し、CLI と同じ管理アクションを呼び出します。
 
-以前のサーバー設定を 1 つの `delino` エントリに置き換えます。アクセスを制限するには `--service sandrun` または `--service gateway` を使います。既定ではゲートウェイは読み取り専用で、組織を選択すると SandRun が有効になります。
+以前のサーバー設定を 1 つの `delino` エントリに置き換えます。アクセスを制限するには `--service gateway`、`--service ownsand`、`--service sandcrew`、`--service sandflow`、`--service sandrun` のいずれかを使います。既定ではゲートウェイは読み取り専用で、組織を選択すると各 Sand サービスが有効になります。
 
 クライアントには 2 つのツールが表示されます。JavaScript 関数を `code` として渡し、`search` で操作を探し、`execute` で呼び出します。スクリプトごとに新しいサンドボックスを使います。承認が必要な変更は個別に送信してください。
 

@@ -4,7 +4,7 @@ La CLI Delino intègre un serveur MCP (Model Context Protocol). Grâce à lui, u
 
 `delino mcp` s’exécute en tant que processus local de l’agent et utilise l’entrée et la sortie standard. Il n’ouvre aucun port réseau.
 
-Remplacez les anciennes entrées de serveur par une seule entrée `delino`. Limitez l’accès avec `--service sandrun` ou `--service gateway`. Par défaut, la passerelle est en lecture seule et SandRun est activé quand vous sélectionnez une organisation.
+Remplacez les anciennes entrées de serveur par une seule entrée `delino`. Limitez l’accès avec `--service gateway`, `--service ownsand`, `--service sandcrew`, `--service sandflow` ou `--service sandrun`. Par défaut, la passerelle est en lecture seule et chaque service Sand est activé quand vous sélectionnez une organisation.
 
 Le client affiche deux outils. Passez une fonction JavaScript dans `code` à `search` pour rechercher des opérations ou à `execute` pour les appeler. Chaque script s’exécute dans un nouveau bac à sable. Envoyez séparément les modifications qui nécessitent une approbation.
 
@@ -89,11 +89,11 @@ Sous Windows, utilisez le chemin complet de `delino.exe` si l’agent ne trouve 
 
 ## Options
 
-| Option              | Effet                                                                                                                               |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `--org <id>`        | L’organisation SandRun. Par défaut, le serveur utilise `SANDRUN_ORG`, puis, à défaut, l’organisation enregistrée.                   |
-| `--pass-env <name>` | Transmet une variable d’environnement du serveur à chaque commande de la session. Vous pouvez utiliser cette option plusieurs fois. |
-| `--verbose`         | Écrit davantage de journaux sur la sortie d’erreur standard.                                                                        |
+| Option              | Effet                                                                                                                                                                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--org <id>`        | Identifiant d’organisation pour les services Sand sélectionnés. Sans cette option, chaque service utilise sa propre variable d’organisation (`OWNSAND_ORG`, `SANDCREW_ORG`, `SANDFLOW_ORG` ou `SANDRUN_ORG`), puis son organisation enregistrée. |
+| `--pass-env <name>` | Transmet une variable d’environnement du serveur à chaque commande d’une session SandRun. Vous pouvez utiliser cette option plusieurs fois.                                                                                                      |
+| `--verbose`         | Écrit davantage de journaux sur la sortie d’erreur standard.                                                                                                                                                                                     |
 
 Utilisez `--pass-env` pour les secrets nécessaires à la compilation, par exemple `--pass-env NPM_TOKEN`. La variable doit aussi figurer dans l’environnement du serveur. Ajoutez-la donc à `env` ou à `env_vars` dans la configuration. L’agent ne peut pas sélectionner d’autres variables et les résultats des outils ne contiennent pas la valeur. Toutefois, si une commande affiche cette valeur, l’agent la voit.
 

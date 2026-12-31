@@ -1,6 +1,6 @@
 # Referencia de la CLI
 
-El comando `delino sandrun` permite usar sesiones de desarrollo desde una terminal o un script. También incluye el [servidor MCP](/es/guide/sandrun/mcp) para agentes de programación.
+El comando `delino sandrun` permite usar sesiones de desarrollo desde una terminal o un script. La CLI de Delino también incluye el [servidor MCP](/es/guide/sandrun/mcp) para agentes de programación.
 
 ## Instalación y actualización
 

@@ -6,6 +6,8 @@
 delino version
 delino help
 delino ownsand help
+delino sandcrew help
+delino sandflow help
 delino sandrun help
 ```
 
@@ -14,7 +16,7 @@ delino sandrun help
 - [OwnSand-Befehle](/de/guide/ownsand/cli#sign-in) verwenden einen persönlichen Schlüssel oder einen Organisationsschlüssel in `OWNSAND_API_KEY`. Setzen Sie `OWNSAND_ORG` auf die ID der Organisation, nicht auf den Namen, der in ihrer URL steht. Testen Sie den Zugriff mit `delino ownsand device list`.
 - [SandRun-Befehle](/de/guide/sandrun/cli) verwenden für Entwicklungssitzungen und den [MCP-Server](/de/guide/sandrun/mcp) einen persönlichen Schlüssel in `SANDRUN_API_KEY`. Setzen Sie `SANDRUN_ORG` auf die ID der Organisation. Testen Sie den Zugriff mit `delino sandrun session profiles`. Verwenden Sie für die Verwaltung die Konsole.
 
-Fügen Sie keinen Schlüssel in eine Befehlszeile ein. [Lesen Sie ihn ohne Anzeige der Eingabe ein](/de/guide/getting-started/downloads#access) oder stellen Sie ihn über den Secret-Speicher Ihres Automatisierungssystems bereit. Der Schlüssel eines Produkts berechtigt nicht zum Zugriff auf das andere.
+Fügen Sie keinen Schlüssel in eine Befehlszeile ein. [Lesen Sie ihn ohne Anzeige der Eingabe ein](/de/guide/getting-started/downloads#access) oder stellen Sie ihn über den Secret-Speicher Ihres Automatisierungssystems bereit. Der Schlüssel eines Produkts berechtigt nicht zum Zugriff auf ein anderes Produkt.
 
 ## Produktübergreifende Befehle
 

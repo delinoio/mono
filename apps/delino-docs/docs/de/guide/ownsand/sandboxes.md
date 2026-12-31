@@ -34,18 +34,20 @@ sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096
 
 ## Optionen zum Erstellen {#options}
 
-| Option              | CLI-Flags                                 | Erforderlich | Regeln                                                                                                               |
-| ------------------- | ----------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------- |
-| Quelle              | `--image`, `--template` oder `--snapshot` | ja           | Genau eine. Für `--image` sind `linux`, `macos` oder `windows` zulässig                                              |
-| vCPUs               | `--vcpu`                                  | ja           | Mindestens 1 und höchstens das vCPU-Limit des Geräts                                                                 |
-| Arbeitsspeicher     | `--memory`                                | ja           | In MiB                                                                                                               |
-| Festplattenspeicher | `--disk`                                  | ja           | In GiB. Mindestens so groß wie das Basisimage oder die Festplatte des Snapshots                                      |
-| Inaktivitäts-TTL    | `--idle-ttl`                              | ja           | Nicht länger als die maximale TTL. Ohne maximale TTL höchstens 7 Tage                                                |
-| Maximale TTL        | `--max-ttl`                               | nein         | Höchstens 7 Tage (`7d` oder `168h`). Ohne diese Option hat die Sandbox [keine maximale Lebensdauer](#no-maximum-ttl) |
-| Netzwerk            | `--network`                               | nein         | `outbound` (Standard) oder `none`. Windows-Sandboxes erfordern `none`                                                |
-| Gerät               | `--device`                                | nein         | ID des zu verwendenden Geräts                                                                                        |
-| Gerätefilter        | `--os`, `--arch`                          | nein         | `linux`, `macos` oder `windows` und `amd64` oder `arm64`                                                             |
-| Labels              | `--label <key>=<value>`                   | nein         | Höchstens 32. Ein Schlüssel hat 1 bis 63 Byte, ein Wert höchstens 255 Byte                                           |
+| Option                         | CLI-Flags                                 | Erforderlich | Regeln                                                                                                                |
+| ------------------------------ | ----------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------- |
+| Quelle                         | `--image`, `--template` oder `--snapshot` | ja           | Genau eine. Für `--image` sind `linux`, `macos` oder `windows` zulässig                                               |
+| vCPUs                          | `--vcpu`                                  | ja           | Mindestens 1 und höchstens das vCPU-Limit des Geräts                                                                  |
+| Arbeitsspeicher                | `--memory`                                | ja           | In MiB                                                                                                                |
+| Festplattenspeicher            | `--disk`                                  | ja           | In GiB. Mindestens so groß wie das Basisimage oder die Festplatte des Snapshots                                       |
+| Inaktivitäts-TTL               | `--idle-ttl`                              | ja           | Nicht länger als die maximale TTL. Ohne maximale TTL höchstens 7 Tage                                                 |
+| Maximale TTL                   | `--max-ttl`                               | nein         | Höchstens 7 Tage (`7d` oder `168h`). Ohne diese Option hat die Sandbox [keine maximale Lebensdauer](#no-maximum-ttl)  |
+| Priorität                      | `--priority`                              | nein         | `high`, `normal` (Standard) oder `low`. Wartende Anfragen mit höherer Priorität starten zuerst                        |
+| Wartezeit in der Warteschlange | `--max-queue-wait`                        | nein         | Wie lange auf Kapazität gewartet wird, höchstens `24h`. Ohne diese Option wird nur die sofortige Platzierung versucht |
+| Netzwerk                       | `--network`                               | nein         | `outbound` (Standard) oder `none`. Windows-Sandboxes erfordern `none`                                                 |
+| Gerät                          | `--device`                                | nein         | ID des zu verwendenden Geräts                                                                                         |
+| Gerätefilter                   | `--os`, `--arch`                          | nein         | `linux`, `macos` oder `windows` und `amd64` oder `arm64`                                                              |
+| Labels                         | `--label <key>=<value>`                   | nein         | Höchstens 32. Ein Schlüssel hat 1 bis 63 Byte, ein Wert höchstens 255 Byte                                            |
 
 Die CLI akzeptiert Zeitangaben wie `90s`, `30m`, `8h` und `7d`.
 
@@ -64,19 +66,22 @@ Ohne `--device` berücksichtigt OwnSand jedes Gerät, das:
 
 Aus diesen Geräten wählt OwnSand das am wenigsten ausgelastete aus. Für jedes Gerät ermittelt OwnSand den höchsten der folgenden Werte: die prozentuale Auslastung jedes einzelnen Limits sowie die CPU- und Arbeitsspeicherauslastung des Computers. OwnSand wählt das Gerät aus, bei dem dieser Wert am niedrigsten ist. Bei einem Snapshot mit gespeichertem Arbeitsspeicherzustand hat das Gerät Vorrang, das den Arbeitsspeicher wiederherstellen kann. Mit `--device` wendet OwnSand dieselben Regeln nur auf das angegebene Gerät an.
 
-Wenn derzeit kein Gerät geeignet ist, aber später eines geeignet sein könnte, lautet der Fehlercode `unavailable`. Wenn kein Gerät die Anforderungen jemals erfüllen kann, lautet der Code `failed_precondition`. Die Meldung nennt den Grund. Unter [Fehlerbehebung](/de/guide/ownsand/troubleshooting#placement-errors) finden Sie eine Liste aller Gründe. OwnSand stellt Anfragen nicht in eine Warteschlange. Versuchen Sie es daher später erneut.
+Wenn derzeit kein Gerät geeignet ist, aber später eines geeignet sein könnte, gibt die sofortige Platzierung den Fehlercode `unavailable` zurück. Wenn kein Gerät die Anforderungen jemals erfüllen kann, lautet der Code `failed_precondition`. Die Meldung nennt den Grund. Unter [Fehlerbehebung](/de/guide/ownsand/troubleshooting#placement-errors) finden Sie eine Liste aller Gründe.
+
+Mit einer maximalen Wartezeit in der Warteschlange versetzt ein vorübergehender Kapazitätsmangel die Sandbox in den Zustand **In der Warteschlange**, statt `unavailable` zurückzugeben. Eine Sandbox in der Warteschlange belegt keine Gerätekapazität. OwnSand startet Sandboxes in der Warteschlange nach Priorität (`high`, `normal` oder `low`; Standard ist `normal`) und bei gleicher Priorität nach Erstellungsreihenfolge. OwnSand beendet die Sandbox mit **Wartezeit abgelaufen** (`queue-expired`), wenn die maximale Wartezeit in der Warteschlange endet. Wenn die maximale TTL zuerst endet, beendet OwnSand die Sandbox mit **Maximale TTL abgelaufen** (`max-ttl-expired`). Wenn Sie eine Sandbox in der Warteschlange löschen, wird sie mit **Abgebrochen** (`canceled`) beendet.
 
 ## Status {#states}
 
-| Konsole              | CLI                         | Bedeutung                                                                                                        |
-| -------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| **Wird erstellt**    | `SANDBOX_STATE_CREATING`    | Das Gerät bereitet die Festplatte vor und startet die virtuelle Maschine                                         |
-| **Läuft**            | `SANDBOX_STATE_RUNNING`     | Die Sandbox nimmt Befehle und Dateioperationen an                                                                |
-| **Pausiert**         | `SANDBOX_STATE_PAUSED`      | Die virtuelle Maschine ist angehalten, der Inhalt des Arbeitsspeichers bleibt erhalten                           |
-| **Wird gelöscht**    | `SANDBOX_STATE_DELETING`    | Das Gerät löscht die Sandbox                                                                                     |
-| **Gelöscht**         | `SANDBOX_STATE_DELETED`     | Die Sandbox wurde beendet. Ihre Festplatte ist gelöscht                                                          |
-| **Fehlgeschlagen**   | `SANDBOX_STATE_FAILED`      | Die Sandbox konnte nicht gestartet werden oder ging auf dem Gerät verloren. Ihre Festplatte ist gelöscht         |
-| **Nicht erreichbar** | `SANDBOX_STATE_UNREACHABLE` | Das Gerät ist offline. OwnSand zeigt auch den letzten bekannten Status an. Die Sandbox läuft möglicherweise noch |
+| Konsole                  | CLI                         | Bedeutung                                                                                                        |
+| ------------------------ | --------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| **In der Warteschlange** | `SANDBOX_STATE_QUEUED`      | Die Sandbox wartet auf ein Gerät. Sie belegt keine Gerätekapazität.                                              |
+| **Wird erstellt**        | `SANDBOX_STATE_CREATING`    | Das Gerät bereitet die Festplatte vor und startet die virtuelle Maschine                                         |
+| **Läuft**                | `SANDBOX_STATE_RUNNING`     | Die Sandbox nimmt Befehle und Dateioperationen an                                                                |
+| **Pausiert**             | `SANDBOX_STATE_PAUSED`      | Die virtuelle Maschine ist angehalten, der Inhalt des Arbeitsspeichers bleibt erhalten                           |
+| **Wird gelöscht**        | `SANDBOX_STATE_DELETING`    | Das Gerät löscht die Sandbox                                                                                     |
+| **Gelöscht**             | `SANDBOX_STATE_DELETED`     | Die Sandbox wurde beendet. Ihre Festplatte ist gelöscht                                                          |
+| **Fehlgeschlagen**       | `SANDBOX_STATE_FAILED`      | Die Sandbox konnte nicht gestartet werden oder ging auf dem Gerät verloren. Ihre Festplatte ist gelöscht         |
+| **Nicht erreichbar**     | `SANDBOX_STATE_UNREACHABLE` | Das Gerät ist offline. OwnSand zeigt auch den letzten bekannten Status an. Die Sandbox läuft möglicherweise noch |
 
 Die Konsole und `delino ownsand sandbox list` blenden gelöschte und fehlgeschlagene Sandboxes aus. Um sie anzuzeigen, wählen Sie **Beendete Sandboxes anzeigen** oder verwenden Sie `--include-ended`. OwnSand bewahrt den Datensatz einer beendeten Sandbox 30 Tage lang auf.
 
@@ -92,6 +97,8 @@ Bei einer gelöschten oder fehlgeschlagenen Sandbox wird einer der folgenden Gr�
 | **Erstellung fehlgeschlagen**        | `create-failed`        | Das Gerät konnte die Sandbox nicht starten                                                    |
 | **Auf dem Gerät verloren**           | `lost-on-device`       | Der Agent oder der Computer wurde neu gestartet oder die virtuelle Maschine wurde angehalten  |
 | **Wiederherstellung fehlgeschlagen** | `restore-failed`       | Der gespeicherte Arbeitsspeicherzustand konnte beim Fortsetzen nicht wiederhergestellt werden |
+| **Wartezeit abgelaufen**             | `queue-expired`        | Die Anfrage wartete länger als ihre maximale Wartezeit in der Warteschlange.                  |
+| **Abgebrochen**                      | `canceled`             | Eine Person oder ein Programm hat die Sandbox in der Warteschlange vor dem Start gelöscht.    |
 
 `sandbox list` zeigt die Kurzbezeichnungen aus der Tabelle an. `sandbox get` und die JSON-Ausgabe zeigen die vollständigen Bezeichnungen an, z. B. `SANDBOX_END_REASON_IDLE_TTL_EXPIRED`.
 
