@@ -311,6 +311,7 @@
   "requests.column.source": "Source",
   "requests.column.queueWait": "Queue wait",
   "requests.cancellationRejected": "The request is no longer queued.",
+  "requests.cancellationAttemptChanged": "The selected attempt changed. The request is queued again and can be canceled.",
   "requests.cancelDialog.title": "Cancel request {source} ({id})?",
   "requests.cancelDialog.titleUnnamed": "Cancel request {id}?",
   "requests.cancelDialog.description": "The request ends as Canceled and never gets a runner. A GitHub job stays queued in GitHub until GitHub cancels it.",

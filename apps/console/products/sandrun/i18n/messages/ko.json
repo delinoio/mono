@@ -306,6 +306,7 @@
   "requests.column.source": "출처",
   "requests.column.queueWait": "대기열 대기 시간",
   "requests.cancellationRejected": "요청이 더 이상 대기열에 있지 않습니다.",
+  "requests.cancellationAttemptChanged": "선택한 시도가 변경되었습니다. 요청이 다시 대기열에 있으며 취소할 수 있습니다.",
   "requests.cancelDialog.title": "요청 {source}({id})을(를) 취소하시겠습니까?",
   "requests.cancelDialog.titleUnnamed": "요청({id})을(를) 취소하시겠습니까?",
   "requests.cancelDialog.description": "요청은 ‘취소됨’ 상태로 종료되며 러너가 할당되지 않습니다. GitHub 작업은 GitHub가 취소할 때까지 GitHub 대기열에 남아 있습니다.",

@@ -306,6 +306,7 @@
   "requests.column.source": "Origem",
   "requests.column.queueWait": "Tempo de espera na fila",
   "requests.cancellationRejected": "A solicitação não está mais na fila.",
+  "requests.cancellationAttemptChanged": "A tentativa selecionada mudou. A solicitação está na fila novamente e pode ser cancelada.",
   "requests.cancelDialog.title": "Cancelar a solicitação {source} ({id})?",
   "requests.cancelDialog.titleUnnamed": "Cancelar a solicitação {id}?",
   "requests.cancelDialog.description": "A solicitação é encerrada com o status Cancelada e não recebe um executor. Se for um job do GitHub, ele permanece na fila do GitHub até que o GitHub o cancele.",

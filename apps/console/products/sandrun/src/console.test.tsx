@@ -7927,7 +7927,9 @@ describe("setup guidance", () => {
         expect(action.getAttribute("href")).toBe(`${globexPath}/integrations`);
         expect(calls).toContainEqual(
           expect.objectContaining({
-            input: expect.objectContaining({ pageSize: 1 }),
+            input: expect.objectContaining({
+              organizationId: MOCK_IDS.globex,
+            }),
           }),
         );
       } finally {
@@ -8019,23 +8021,18 @@ describe("setup guidance", () => {
         linkState,
       );
       const client = renderConsole(acmePath, { transport });
-      const setupMethods: DescMethodUnary[] = [
-        RunnerProfileService.method.listRunnerProfiles,
+      const profileListKey = [
+        ...createConnectQueryKey({
+          schema: RunnerProfileService.method.listRunnerProfiles,
+          input: { organizationId: MOCK_IDS.acme },
+          transport,
+          cardinality: "finite",
+        }),
+        "all-pages",
       ];
-      for (const method of setupMethods) {
-        await waitFor(() =>
-          expect(
-            client.getQueryState(
-              createConnectQueryKey({
-                schema: method,
-                input: { organizationId: MOCK_IDS.acme, pageSize: 1 },
-                transport,
-                cardinality: "finite",
-              }),
-            )?.status,
-          ).toBe("success"),
-        );
-      }
+      await waitFor(() =>
+        expect(client.getQueryState(profileListKey)?.status).toBe("success"),
+      );
 
       const checklist = await screen.findByRole("region", {
         name: "Set up SandRun",
@@ -8231,6 +8228,37 @@ describe("setup guidance", () => {
       name: "Connect GitHub for Actions",
     });
     expect(action.getAttribute("href")).toBe(`${acmePath}/integrations`);
+  });
+
+  test("clears setup after a successful runner profile retry", async () => {
+    const base = linkedSetupTransport(createMockTransport(), [
+      "ListGitHubInstallations",
+    ]);
+    let failProfiles = true;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...args) {
+        if (failProfiles && method.name === "ListRunnerProfiles") {
+          throw new ConnectError("Profile read failed", Code.Unavailable);
+        }
+        return base.unary(method, ...args);
+      },
+    };
+    renderConsole(acmePath, { transport });
+
+    expect(
+      await screen.findByText(/Could not load runner profiles/),
+    ).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Set up SandRun" })).toBeTruthy();
+
+    failProfiles = false;
+    await click(screen.getByRole("button", { name: "Try again" }));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("region", { name: "Set up SandRun" }),
+      ).toBeNull(),
+    );
   });
 });
 
@@ -9026,6 +9054,8 @@ describe("work", () => {
     const requestPage = `/orgs/${MOCK_IDS.acme}/requests`;
     const queuedJob = /acme-robotics\/firmware · test \(ubuntu\)/;
     const rejection = "The request is no longer queued.";
+    const attemptChanged =
+      "The selected attempt changed. The request is queued again and can be canceled.";
     const dialog = () =>
       screen.queryByRole("alertdialog", { name: /^Cancel request / });
     const jobRow = () => screen.getByRole("row", { name: queuedJob });
@@ -9077,9 +9107,46 @@ describe("work", () => {
           });
         } else {
           await waitFor(() => expect(cancelJob()).not.toBeNull());
+          const changed = await screen.findByText(attemptChanged);
+          expect(changed.closest('[role="alert"]')).not.toBeNull();
+          expect(screen.queryByText(rejection)).toBeNull();
         }
       },
     );
+
+    test("explains a requeued attempt and cancels the new attempt with its count", async () => {
+      const fixture = requestCancellationFixture(createMockTransport);
+      renderConsole(requestPage, { transport: fixture.transport });
+      await submitCancellation();
+      await act(async () => fixture.completeCancellation("requeued"));
+      await screen.findByText(rejection);
+
+      await act(async () => fixture.completeRefresh());
+      const changed = await screen.findByText(attemptChanged);
+      expect(changed.closest('[role="alert"]')).not.toBeNull();
+      expect(screen.queryByText(rejection)).toBeNull();
+      expect(jobRow().textContent).toContain("Queued");
+
+      const cancel = cancelJob();
+      expect(cancel).not.toBeNull();
+      await click(cancel!);
+      const confirmation = within(
+        await screen.findByRole("alertdialog", {
+          name: `Cancel request acme-robotics/firmware · test (ubuntu) (${MOCK_IDS.queuedJob})?`,
+        }),
+      );
+      await click(confirmation.getByRole("button", { name: "Cancel request" }));
+      await waitFor(() =>
+        expect(fixture.state.expectedStartAttempts).toEqual([0, 1]),
+      );
+      expect(fixture.state.cancellations).toEqual([
+        MOCK_IDS.queuedJob,
+        MOCK_IDS.queuedJob,
+      ]);
+      await waitFor(() =>
+        expect(screen.queryByRole("row", { name: queuedJob })).toBeNull(),
+      );
+    });
 
     test("refetches Dev Sessions after the server rejects a cancellation", async () => {
       const fixture = requestCancellationFixture(createMockTransport);

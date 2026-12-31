@@ -306,6 +306,7 @@
   "requests.column.source": "Source",
   "requests.column.queueWait": "Temps d’attente",
   "requests.cancellationRejected": "La demande ne figure plus dans la file d’attente.",
+  "requests.cancellationAttemptChanged": "La tentative sélectionnée a changé. La demande est de nouveau dans la file d’attente et peut être annulée.",
   "requests.cancelDialog.title": "Annuler la demande {source} ({id}) ?",
   "requests.cancelDialog.titleUnnamed": "Annuler la demande {id} ?",
   "requests.cancelDialog.description": "La demande passe au statut « Annulée » et aucun exécuteur ne lui est attribué. Une tâche GitHub reste en file d’attente dans GitHub jusqu’à ce que GitHub l’annule.",

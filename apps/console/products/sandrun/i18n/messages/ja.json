@@ -306,6 +306,7 @@
   "requests.column.source": "ソース",
   "requests.column.queueWait": "キュー待機時間",
   "requests.cancellationRejected": "リクエストはキューから外れました。",
+  "requests.cancellationAttemptChanged": "選択した試行が変更されました。リクエストは再びキューに入り、キャンセルできます。",
   "requests.cancelDialog.title": "リクエスト {source}（{id}）をキャンセルしますか？",
   "requests.cancelDialog.titleUnnamed": "リクエスト {id} をキャンセルしますか？",
   "requests.cancelDialog.description": "リクエストは「キャンセル済み」となり、ランナーは割り当てられません。GitHub のジョブは、GitHub がキャンセルするまで GitHub のキューに残ります。",
