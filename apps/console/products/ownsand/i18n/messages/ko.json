@@ -436,7 +436,7 @@
   "apiKeys.revokeDialog.description": "이 키를 사용하는 프로그램이 즉시 작동을 멈춥니다. 이 작업은 되돌릴 수 없습니다.",
   "apiKeys.revokeDialog.confirm": "키 폐기",
   "enrollmentTokens.title": "등록 토큰",
-  "enrollmentTokens.description": "토큰 하나로 이 조직에 기기 한 대만 추가할 수 있습니다. 토큰은 한 번만 사용할 수 있으며 24시간 이내에 만료됩니다.",
+  "enrollmentTokens.description": "무인 설정을 하려면 파이프를 통해 토큰을 ownsand-agent enroll 명령에 전달하세요. 각 토큰으로 이 조직에 기기 한 대를 추가할 수 있습니다. 토큰은 한 번만 사용할 수 있으며 24시간 이내에 만료됩니다.",
   "enrollmentTokens.create": "토큰 만들기",
   "enrollmentTokens.loading": "등록 토큰을 불러오는 중",
   "enrollmentTokens.empty": "등록 토큰 없음",
@@ -590,7 +590,7 @@
   "device.meter.hostDisk": "호스트 여유 디스크: {disk}",
   "snapshots.view": "스냅샷 및 템플릿",
   "enrollmentTokens.howto.title": "기기 등록 방법",
-  "enrollmentTokens.howto.description": "자동으로 설정하려면 파이프를 통해 아래 명령어에 토큰을 전달하세요. 대화형으로 설정하려면 터미널에서 아래 명령어를 실행하고 링크를 여세요.",
+  "enrollmentTokens.howto.description": "추가하려는 기기의 터미널에서 관리자 권한으로 이 명령을 실행하세요. 토큰은 필요하지 않습니다.",
   "enrollmentTokens.filter": "등록 토큰 필터",
   "enrollmentTokens.filter.all": "전체 토큰",
   "enrollmentTokens.filter.active": "활성",
@@ -624,7 +624,7 @@
   "enroll.install": "동일한 릴리스에서 에이전트와 SHA256SUMS를 다운로드하세요. 운영 체제에 맞는 설정 가이드를 따른 후 관리자 권한으로 명령어를 실행하세요.",
   "enroll.releases": "에이전트 다운로드",
   "enroll.guide": "설정 가이드",
-  "enroll.open": "신뢰할 수 있는 기기에서 터미널에 표시된 링크를 여세요. 로그인한 후 이 조직을 선택하고 10분 이내에 코드를 입력하세요. 등록이 완료될 때까지 터미널을 열어 두세요.",
+  "enroll.open": "휴대전화나 컴퓨터에서 링크를 여세요. 로그인하고 이 조직을 선택한 다음 터미널에 표시된 8자리 코드를 10분 이내에 입력하세요. 기기를 승인하고 등록이 완료될 때까지 터미널을 열어 두세요.",
   "enroll.advanced": "무인 설정에는 일회용 토큰을 사용하세요.",
   "enroll.title": "기기 등록",
   "enroll.confirm": "기기 등록",
@@ -636,5 +636,7 @@
   "enroll.pending": "승인되었습니다. 에이전트가 등록을 완료할 때까지 기다리는 중입니다…",
   "enroll.closed": "이 링크는 만료되었거나 이 조직에서 사용할 수 없습니다. 조직을 확인하거나 기기에서 등록을 다시 시작하세요.",
   "forms.labels.duplicateKey": "같은 라벨 키를 두 번 사용할 수 없습니다.",
-  "sandboxes.createDialog.earlierDetails": "라벨: {labels}. 요청 ID: {requestId}."
+  "sandboxes.createDialog.earlierDetails": "라벨: {labels}. 요청 ID: {requestId}.",
+  "enrollmentTokens.howto.ssh": "SSH 세션에 대화형 터미널이 없는 경우 --browser 옵션을 추가하여 링크를 출력하세요.",
+  "enrollmentTokens.howto.install": "에이전트 설치 안내"
 }

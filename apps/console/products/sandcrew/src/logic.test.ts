@@ -23,7 +23,6 @@ import {
 } from "@delino/sandcrew-protos/v1/session_pb";
 import type { InfiniteData } from "@tanstack/react-query";
 import { beforeEach, describe, expect, test } from "@rstest/core";
-import { uuidV7 } from "./api.ts";
 import {
   authJsonError,
   MAX_AUTH_JSON_BYTES,
@@ -1591,18 +1590,6 @@ describe("streams", () => {
     expect([0, 1, 2, 5, 10].map(reconnectDelayMs)).toEqual([
       1_000, 2_000, 4_000, 30_000, 30_000,
     ]);
-  });
-});
-
-describe("ids", () => {
-  test("creates UUID v7 values", () => {
-    const id = uuidV7(Date.UTC(2026, 0, 1));
-    expect(id).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-    );
-    expect(parseInt(id.slice(0, 8) + id.slice(9, 13), 16)).toBe(
-      Date.UTC(2026, 0, 1),
-    );
   });
 });
 

@@ -31,6 +31,7 @@ import {
   useState,
 } from "react";
 import { billingReasonOf } from "../api.ts";
+import { isTerminalError } from "../../../../src/shared/errors.ts";
 import { useAuth } from "../auth.tsx";
 import {
   focusPageHeadingAfterClose,
@@ -42,6 +43,8 @@ import { useI18n, useLatestTranslate } from "../i18n.ts";
 import type { FollowedPages } from "../pagination.ts";
 import { useRouter } from "../router.tsx";
 import { enumText, type MessageKey } from "../text.ts";
+
+export { isTerminalError };
 
 export function PageHeader({
   title,
@@ -303,22 +306,6 @@ export function ErrorNotice({
       ) : null}
       {children}
     </div>
-  );
-}
-
-/**
- * Whether a failed read can never succeed on a retry, so the page must not
- * keep showing its last loaded data: the resource is gone (`not_found`), the
- * caller lost access (`permission_denied`) or the session ended
- * (`unauthenticated`). Every other error (a network failure, `unavailable`,
- * `internal`, a deadline) is transient, so loaded data stays on screen.
- */
-export function isTerminalError(error: unknown): boolean {
-  return (
-    error instanceof ConnectError &&
-    (error.code === Code.NotFound ||
-      error.code === Code.PermissionDenied ||
-      error.code === Code.Unauthenticated)
   );
 }
 

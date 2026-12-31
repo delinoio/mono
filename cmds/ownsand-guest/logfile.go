@@ -28,10 +28,10 @@ type logOutput struct {
 	W io.Writer
 	// Notes write local startup warnings before runtime logging starts.
 	Notes []func(*slog.Logger)
-	// Close releases W. run calls it after its last log record, when it
-	// returns; nil when W needs no release. Without it the log file handle
-	// outlives run, which blocks the removal of the file on Windows (tests
-	// that run the helper in process).
+	// Close releases W. runWithHooks calls it after its last log record, when
+	// it returns; nil when W needs no release. Without it the log file handle
+	// outlives runWithHooks, which blocks the removal of the file on Windows
+	// (tests that run the helper in process).
 	Close func() error
 }
 

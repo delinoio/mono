@@ -436,7 +436,7 @@
   "apiKeys.revokeDialog.description": "使用此密钥的程序将立即停止工作。此操作无法撤销。",
   "apiKeys.revokeDialog.confirm": "撤销密钥",
   "enrollmentTokens.title": "注册令牌",
-  "enrollmentTokens.description": "每个令牌只能向此组织添加一台设备。令牌仅可使用一次，并会在 24 小时内过期。",
+  "enrollmentTokens.description": "如需无人值守设置，请通过管道将令牌传递给 ownsand-agent enroll。每个令牌可将一台设备添加到此组织，仅限使用一次，并在 24 小时内过期。",
   "enrollmentTokens.create": "创建令牌",
   "enrollmentTokens.loading": "正在加载注册令牌",
   "enrollmentTokens.empty": "没有注册令牌",
@@ -590,7 +590,7 @@
   "device.meter.hostDisk": "主机可用磁盘：{disk}",
   "snapshots.view": "快照与模板",
   "enrollmentTokens.howto.title": "如何注册设备",
-  "enrollmentTokens.howto.description": "如需自动设置，请通过管道将令牌传递给以下命令。如需交互式设置，请在终端中运行该命令并打开链接。",
+  "enrollmentTokens.howto.description": "请在您要添加的设备上，以管理员身份在终端中运行此命令。无需令牌。",
   "enrollmentTokens.filter": "筛选注册令牌",
   "enrollmentTokens.filter.all": "全部令牌",
   "enrollmentTokens.filter.active": "有效",
@@ -624,7 +624,7 @@
   "enroll.install": "从同一发布版本下载代理程序和 SHA256SUMS。按照适用于您操作系统的设置指南进行操作，然后以管理员身份运行该命令。",
   "enroll.releases": "下载代理程序",
   "enroll.guide": "设置指南",
-  "enroll.open": "在受信任的设备上打开终端中显示的链接。请登录，选择此组织，并在 10 分钟内输入验证码。注册完成前，请勿关闭终端。",
+  "enroll.open": "请在您的手机或计算机上打开链接。登录后，选择此组织，并在 10 分钟内输入终端中显示的 8 位字符代码。批准设备注册，并保持终端开启，直至注册完成。",
   "enroll.advanced": "如需无人值守设置，请使用一次性令牌。",
   "enroll.title": "注册设备",
   "enroll.confirm": "注册设备",
@@ -636,5 +636,7 @@
   "enroll.pending": "已批准。正在等待代理程序完成注册…",
   "enroll.closed": "此链接已过期或不适用于此组织。请核对组织或在设备上重新发起注册。",
   "forms.labels.duplicateKey": "每个标签键只能使用一次。",
-  "sandboxes.createDialog.earlierDetails": "标签：{labels}。请求 ID：{requestId}。"
+  "sandboxes.createDialog.earlierDetails": "标签：{labels}。请求 ID：{requestId}。",
+  "enrollmentTokens.howto.ssh": "如果您的 SSH 会话没有交互式终端，请添加 --browser 参数以输出链接。",
+  "enrollmentTokens.howto.install": "代理程序安装说明"
 }

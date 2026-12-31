@@ -6,7 +6,6 @@ import {
   timestampDate,
   timestampMs,
 } from "@bufbuild/protobuf/wkt";
-import { Code, ConnectError } from "@connectrpc/connect";
 import {
   AuditAction,
   AuditTargetKind,
@@ -27,7 +26,10 @@ import {
   RunnerState,
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
+import { errorMessage } from "../../../src/shared/errors.ts";
 import type { Localizer, MessageKey, Translate } from "./i18n.ts";
+
+export { errorMessage };
 
 const UNKNOWN = "enum.unknown";
 
@@ -380,39 +382,6 @@ export function queueWaitMs(
   const end = startedAt ?? endedAt;
   const until = end === undefined ? now : timestampMs(end);
   return Math.max(0, until - timestampMs(queuedAt));
-}
-
-/**
- * The message of a failed request in the selected language. A message that
- * the server returns is shown as received.
- */
-export function errorMessage(
-  error: unknown,
-  t: Translate,
-  fallback = t("errors.generic"),
-): string {
-  if (!(error instanceof ConnectError)) {
-    return fallback;
-  }
-  switch (error.code) {
-    case Code.Unauthenticated:
-      return t("errors.unauthenticated");
-    case Code.PermissionDenied:
-      return t("errors.permissionDenied");
-    case Code.NotFound:
-      return t("errors.notFound");
-    case Code.AlreadyExists:
-      return error.rawMessage || t("errors.alreadyExists");
-    case Code.Unavailable:
-      return t("errors.unavailable");
-    case Code.ResourceExhausted:
-      return error.rawMessage || t("errors.resourceExhausted");
-    case Code.InvalidArgument:
-    case Code.FailedPrecondition:
-      return error.rawMessage || t("errors.invalidArgument");
-    default:
-      return fallback;
-  }
 }
 
 /** A member's display name, or the Logto user ID when it has none. */

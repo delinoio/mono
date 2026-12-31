@@ -21,7 +21,10 @@ import {
   SessionState,
   VendorCredentialKind,
 } from "@delino/sandcrew-protos/v1/common_pb";
+import { errorMessage } from "../../../src/shared/errors.ts";
 import type { Localizer, MessageKey, Translate } from "./i18n.ts";
+
+export { errorMessage };
 
 const UNKNOWN = "enum.unknown";
 
@@ -253,39 +256,6 @@ export function formatTime(ts: Timestamp | undefined, lang: string): string {
 export function durationMs(duration: Duration | undefined): number | undefined {
   if (duration === undefined) return undefined;
   return Number(duration.seconds) * 1000 + Math.floor(duration.nanos / 1e6);
-}
-
-/**
- * The text of a failed request. Server messages of precondition, argument,
- * conflict and limit errors are shown as received.
- */
-export function errorMessage(
-  error: unknown,
-  t: Translate,
-  fallback = t("errors.generic"),
-): string {
-  if (!(error instanceof ConnectError)) {
-    return fallback;
-  }
-  switch (error.code) {
-    case Code.Unauthenticated:
-      return t("errors.unauthenticated");
-    case Code.PermissionDenied:
-      return t("errors.permissionDenied");
-    case Code.NotFound:
-      return t("errors.notFound");
-    case Code.AlreadyExists:
-      return error.rawMessage || t("errors.alreadyExists");
-    case Code.Unavailable:
-      return t("errors.unavailable");
-    case Code.ResourceExhausted:
-      return error.rawMessage || t("errors.resourceExhausted");
-    case Code.InvalidArgument:
-    case Code.FailedPrecondition:
-      return error.rawMessage || t("errors.invalidArgument");
-    default:
-      return fallback;
-  }
 }
 
 /**

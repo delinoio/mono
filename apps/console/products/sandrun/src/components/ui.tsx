@@ -30,6 +30,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { isTerminalError } from "../../../../src/shared/errors.ts";
 import { useAuth } from "../auth.tsx";
 import { errorMessage } from "../format.ts";
 import { type Translate, useI18n } from "../i18n.ts";
@@ -187,15 +188,6 @@ export function ErrorNotice({
         </Button>
       ) : null}
     </div>
-  );
-}
-
-function isTerminalError(error: unknown): boolean {
-  return (
-    error instanceof ConnectError &&
-    (error.code === Code.NotFound ||
-      error.code === Code.PermissionDenied ||
-      error.code === Code.Unauthenticated)
   );
 }
 

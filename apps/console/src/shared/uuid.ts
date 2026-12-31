@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** A UUID v7 for the create `idempotency_key`, from the Web Crypto API. */
+/** A new UUID v7 in canonical text form, from the Web Crypto API. */
 export function uuidV7(now: number = Date.now()): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);

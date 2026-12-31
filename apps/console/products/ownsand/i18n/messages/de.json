@@ -436,7 +436,7 @@
   "apiKeys.revokeDialog.description": "Programme, die diesen Schlüssel verwenden, funktionieren sofort nicht mehr. Das kann nicht rückgängig gemacht werden.",
   "apiKeys.revokeDialog.confirm": "Schlüssel widerrufen",
   "enrollmentTokens.title": "Registrierungstoken",
-  "enrollmentTokens.description": "Ein Token fügt dieser Organisation genau ein Gerät hinzu. Es ist nur einmal verwendbar und läuft innerhalb von 24 Stunden ab.",
+  "enrollmentTokens.description": "Leiten Sie für die unbeaufsichtigte Einrichtung ein Token per Pipe an ownsand-agent enroll weiter. Jedes Token fügt dieser Organisation ein Gerät hinzu, kann nur einmal verwendet werden und läuft innerhalb von 24 Stunden ab.",
   "enrollmentTokens.create": "Token erstellen",
   "enrollmentTokens.loading": "Registrierungstoken werden geladen",
   "enrollmentTokens.empty": "Keine Registrierungstoken",
@@ -590,7 +590,7 @@
   "device.meter.hostDisk": "Freier Host-Speicher: {disk}",
   "snapshots.view": "Snapshots und Vorlagen",
   "enrollmentTokens.howto.title": "So registrieren Sie ein Gerät",
-  "enrollmentTokens.howto.description": "Übergeben Sie für die automatisierte Einrichtung ein Token per Pipe an den folgenden Befehl. Führen Sie für die interaktive Einrichtung den Befehl in einem Terminal aus und öffnen Sie den Link.",
+  "enrollmentTokens.howto.description": "Führen Sie diesen Befehl als Administrator in einem Terminal auf dem Gerät aus, das Sie hinzufügen möchten. Ein Token ist nicht erforderlich.",
   "enrollmentTokens.filter": "Registrierungstoken filtern",
   "enrollmentTokens.filter.all": "Alle Token",
   "enrollmentTokens.filter.active": "Aktiv",
@@ -624,7 +624,7 @@
   "enroll.install": "Laden Sie den Agenten und SHA256SUMS aus demselben Release herunter. Folgen Sie der Einrichtungsanleitung für Ihr Betriebssystem und führen Sie anschließend den Befehl als Administrator aus.",
   "enroll.releases": "Agenten herunterladen",
   "enroll.guide": "Einrichtungsanleitung",
-  "enroll.open": "Öffnen Sie den Link aus dem Terminal auf einem vertrauenswürdigen Gerät. Melden Sie sich an, wählen Sie diese Organisation aus und geben Sie den Code innerhalb von 10 Minuten ein. Lassen Sie das Terminal geöffnet, bis die Registrierung abgeschlossen ist.",
+  "enroll.open": "Öffnen Sie den Link auf Ihrem Smartphone oder Computer. Melden Sie sich an, wählen Sie diese Organisation aus und geben Sie innerhalb von 10 Minuten den achtstelligen Code aus dem Terminal ein. Genehmigen Sie das Gerät und lassen Sie das Terminal geöffnet, bis die Registrierung abgeschlossen ist.",
   "enroll.advanced": "Verwenden Sie für die unbeaufsichtigte Einrichtung ein Einmaltoken.",
   "enroll.title": "Ein Gerät registrieren",
   "enroll.confirm": "Gerät registrieren",
@@ -636,5 +636,7 @@
   "enroll.pending": "Genehmigt. Warten auf den Abschluss der Registrierung durch den Agenten…",
   "enroll.closed": "Dieser Link ist abgelaufen oder für diese Organisation nicht verfügbar. Überprüfen Sie die Organisation oder starten Sie die Registrierung auf dem Gerät erneut.",
   "forms.labels.duplicateKey": "Verwenden Sie jeden Label-Schlüssel nur einmal.",
-  "sandboxes.createDialog.earlierDetails": "Labels: {labels}. Anfrage-ID: {requestId}."
+  "sandboxes.createDialog.earlierDetails": "Labels: {labels}. Anfrage-ID: {requestId}.",
+  "enrollmentTokens.howto.ssh": "Wenn Ihre SSH-Sitzung kein interaktives Terminal hat, fügen Sie --browser hinzu, um den Link auszugeben.",
+  "enrollmentTokens.howto.install": "Anleitung zur Installation des Agenten"
 }

@@ -436,7 +436,7 @@
   "apiKeys.revokeDialog.description": "Les programmes qui utilisent cette clé cesseront immédiatement de fonctionner. Cette action est irréversible.",
   "apiKeys.revokeDialog.confirm": "Révoquer la clé",
   "enrollmentTokens.title": "Jetons d’inscription",
-  "enrollmentTokens.description": "Un jeton permet d’ajouter un seul appareil à cette organisation. Il est à usage unique et expire sous 24 heures.",
+  "enrollmentTokens.description": "Pour une configuration sans intervention, transmettez un jeton à la commande ownsand-agent enroll via un tube. Chaque jeton permet d’ajouter un appareil à cette organisation, ne fonctionne qu’une seule fois et expire dans les 24 heures.",
   "enrollmentTokens.create": "Créer un jeton",
   "enrollmentTokens.loading": "Chargement des jetons d’inscription",
   "enrollmentTokens.empty": "Aucun jeton d’inscription",
@@ -590,7 +590,7 @@
   "device.meter.hostDisk": "Espace disque libre de l’hôte : {disk}",
   "snapshots.view": "Instantanés et modèles",
   "enrollmentTokens.howto.title": "Comment enregistrer un appareil",
-  "enrollmentTokens.howto.description": "Pour une configuration automatisée, transmettez un jeton à la commande ci-dessous via un tube. Pour une configuration interactive, exécutez-la dans un terminal et ouvrez le lien.",
+  "enrollmentTokens.howto.description": "Exécutez cette commande en tant qu’administrateur dans un terminal sur l’appareil que vous souhaitez ajouter. Aucun jeton n’est nécessaire.",
   "enrollmentTokens.filter": "Filtrer les jetons d’inscription",
   "enrollmentTokens.filter.all": "Tous les jetons",
   "enrollmentTokens.filter.active": "Actifs",
@@ -624,7 +624,7 @@
   "enroll.install": "Téléchargez l’agent et le fichier SHA256SUMS de la même version. Suivez le guide de configuration de votre système d’exploitation, puis exécutez la commande en tant qu’administrateur.",
   "enroll.releases": "Télécharger l’agent",
   "enroll.guide": "Guide de configuration",
-  "enroll.open": "Ouvrez le lien affiché dans le terminal sur un appareil de confiance. Connectez-vous, sélectionnez cette organisation et saisissez le code dans les 10 minutes. Gardez le terminal ouvert jusqu’à la fin de l’inscription.",
+  "enroll.open": "Ouvrez le lien sur votre téléphone ou votre ordinateur. Connectez-vous, sélectionnez cette organisation et saisissez le code à huit caractères affiché dans le terminal dans un délai de 10 minutes. Approuvez l’appareil et laissez le terminal ouvert jusqu’à la fin de l’inscription.",
   "enroll.advanced": "Pour une configuration sans intervention, utilisez un jeton à usage unique.",
   "enroll.title": "Inscrire un appareil",
   "enroll.confirm": "Inscrire l’appareil",
@@ -636,5 +636,7 @@
   "enroll.pending": "Demande approuvée. En attente de la fin de l’inscription par l’agent…",
   "enroll.closed": "Ce lien a expiré ou n’est pas disponible pour cette organisation. Vérifiez l’organisation ou recommencez l’inscription sur l’appareil.",
   "forms.labels.duplicateKey": "Utilisez chaque clé de libellé une seule fois.",
-  "sandboxes.createDialog.earlierDetails": "Libellés : {labels}. ID de requête : {requestId}."
+  "sandboxes.createDialog.earlierDetails": "Libellés : {labels}. ID de requête : {requestId}.",
+  "enrollmentTokens.howto.ssh": "Si votre session SSH ne dispose pas d’un terminal interactif, ajoutez --browser pour afficher le lien.",
+  "enrollmentTokens.howto.install": "Instructions d’installation de l’agent"
 }

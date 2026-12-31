@@ -77,7 +77,7 @@ import {
 import { useSnapshots, useTemplates } from "../snapshot-lists.ts";
 import { collidingTemplateIdLabels } from "../template-labels.ts";
 import { enumText, type Text } from "../text.ts";
-import { uuidV7 } from "../uuid.ts";
+import { uuidV7 } from "../../../../src/shared/uuid.ts";
 import { DeviceListNotice } from "./device-list-notice.tsx";
 
 const ALL = "all";
