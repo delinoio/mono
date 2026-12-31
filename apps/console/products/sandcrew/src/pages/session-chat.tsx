@@ -913,6 +913,10 @@ function Composer({
             draftRef.current = v;
             setText(v);
             setError(undefined);
+            // A send error belongs to the failed draft; replacing it clears
+            // the notice. Do not reset a pending mutation, which would drop
+            // the request the form still waits on.
+            if (!send.isPending) send.reset();
           }}
           onKeyDown={onKeyDown}
           error={error === undefined ? undefined : t(error)}

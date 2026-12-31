@@ -5372,6 +5372,36 @@ describe("chat view", () => {
     }
   });
 
+  test("clears a send error when the draft is replaced", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let rejectSend = true;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "SendMessage" && rejectSend) {
+          rejectSend = false;
+          throw new ConnectError("Message rejected", Code.InvalidArgument);
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    renderConsole(chatPath, { transport });
+    const message = await screen.findByRole("textbox", { name: "Message" });
+    await type(message, "Rejected message");
+    await click(screen.getByRole("button", { name: "Send" }));
+    expect(
+      await screen.findByText("Message rejected (invalid_argument)"),
+    ).toBeTruthy();
+    expect((message as HTMLTextAreaElement).value).toBe("Rejected message");
+
+    await type(message, "Adjusted.");
+
+    expect(
+      screen.queryByText("Message rejected (invalid_argument)"),
+    ).toBeNull();
+    expect((message as HTMLTextAreaElement).value).toBe("Adjusted.");
+  });
+
   test("reuses the message ID when a failed send is retried", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const sent: { clientMessageId: string; text: string }[] = [];
