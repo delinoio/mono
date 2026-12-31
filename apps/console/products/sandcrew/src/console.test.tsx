@@ -8829,6 +8829,43 @@ describe("web push opt-in", () => {
     ).toBeTruthy();
   });
 
+  test("names an unlabeled subscription without claiming it is this browser", async () => {
+    const transport = createMockTransport({ agentStepMs: 5 });
+    await createClient(NotificationService, transport).registerPushSubscription(
+      {
+        endpoint: "https://push.example.com/send/elsewhere",
+        p256dhKey: "AgA",
+        authKey: "AQA",
+        label: "",
+      },
+    );
+    renderSettings(
+      {
+        hasPushManager: false,
+        notification: undefined,
+        serviceWorker: undefined,
+      },
+      transport,
+    );
+    const list = await screen.findByRole("list", {
+      name: "Notification subscriptions",
+    });
+    expect(within(list).getByText("Browser")).toBeTruthy();
+    await click(
+      within(list).getByRole("button", {
+        name: "Turn off notifications for Browser",
+      }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    expect(
+      within(dialog).getByText("Turn off notifications for Browser?"),
+    ).toBeTruthy();
+    expect(within(dialog).queryByText(/this browser/i)).toBeNull();
+    await click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(within(list).getByText("Browser")).toBeTruthy();
+  });
+
   test("explains a permission that the user did not grant", async () => {
     renderSettings({
       hasPushManager: true,

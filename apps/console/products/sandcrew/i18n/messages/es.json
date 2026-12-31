@@ -353,7 +353,6 @@
   "notifications.browser": "Navegador",
   "notifications.added": "Añadido: {time}",
   "notifications.turnOffLabel": "Desactivar las notificaciones en {browser}",
-  "notifications.thisBrowser": "este navegador",
   "notifications.turnOff": "Desactivar",
   "notifications.turnOffTitle": "¿Desactivar las notificaciones en {browser}?",
   "notifications.turnOffDescription": "SandCrew dejará de enviar notificaciones a ese navegador.",

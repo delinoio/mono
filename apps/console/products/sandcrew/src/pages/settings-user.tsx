@@ -544,7 +544,7 @@ function NotificationsSection({
                     variant={ButtonVariant.Danger}
                     onClick={() => setDeleting(s)}
                     aria-label={t("notifications.turnOffLabel", {
-                      browser: s.label || t("notifications.thisBrowser"),
+                      browser: s.label || t("notifications.browser"),
                     })}
                   >
                     {t("notifications.turnOff")}
@@ -559,7 +559,7 @@ function NotificationsSection({
         open={deleting !== undefined}
         onOpenChange={(open) => !open && setDeleting(undefined)}
         title={t("notifications.turnOffTitle", {
-          browser: deleting?.label || t("notifications.thisBrowser"),
+          browser: deleting?.label || t("notifications.browser"),
         })}
         description={t("notifications.turnOffDescription")}
         confirmLabel={t("notifications.turnOff")}

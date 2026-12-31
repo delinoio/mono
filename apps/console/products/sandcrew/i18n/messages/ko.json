@@ -353,7 +353,6 @@
   "notifications.browser": "브라우저",
   "notifications.added": "추가됨: {time}",
   "notifications.turnOffLabel": "{browser}의 알림 끄기",
-  "notifications.thisBrowser": "이 브라우저",
   "notifications.turnOff": "끄기",
   "notifications.turnOffTitle": "{browser}의 알림을 끄시겠습니까?",
   "notifications.turnOffDescription": "SandCrew는 해당 브라우저에 더 이상 알림을 보내지 않습니다.",
