@@ -45,7 +45,7 @@ import {
 } from "../components/ui.tsx";
 import { enumLabel, formatTime, labels } from "../format.ts";
 import { type MessageKey, type Translate, useI18n } from "../i18n.ts";
-import { invitationLink } from "../invitation.ts";
+import { invitationLink } from "../../../../src/shared/invitation-secret.ts";
 import {
   currentRoster,
   displayName,

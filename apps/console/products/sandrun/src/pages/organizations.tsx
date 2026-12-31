@@ -17,7 +17,10 @@ import {
   QueryBoundary,
 } from "../components/ui.tsx";
 import { enumLabel, labels } from "../format.ts";
-import { secretFromInput, SECRET_PARAM } from "../invitation.ts";
+import {
+  secretFromInput,
+  SECRET_PARAM,
+} from "../../../../src/shared/invitation-secret.ts";
 import {
   ORGANIZATION_NAME_LIMIT,
   DisplayNameError,

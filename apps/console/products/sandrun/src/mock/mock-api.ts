@@ -107,8 +107,8 @@ import type { QueryClient } from "@tanstack/react-query";
 import { isUuidV7 } from "sandrun-sdk";
 import { createQueryClient } from "../api.ts";
 import { MAX_CALLBACK_CODE_BYTES } from "../github-callback.ts";
+import { compareTimestamps } from "../../../../src/shared/compare-timestamps.ts";
 import {
-  compareTimestamps,
   PAUSE_TRANSITION_STATES,
   TERMINAL_REQUEST_STATES,
   TERMINAL_RUNNER_STATES,

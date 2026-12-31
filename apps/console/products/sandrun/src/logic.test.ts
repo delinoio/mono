@@ -59,11 +59,6 @@ import {
   stripCallbackFromAddress,
 } from "./github-callback.ts";
 import {
-  invitationLink,
-  secretFromInput,
-  takeSecretFromAddress,
-} from "./invitation.ts";
-import {
   applyQueueEvent,
   initialQueueView,
   LiveState,
@@ -2083,31 +2078,6 @@ describe("GitHub callback", () => {
       { replaceState: (_d, _u, url) => calls.push(String(url)) },
     );
     expect(calls).toEqual(["https://sandrun.delino.io//github/setup#return"]);
-  });
-});
-
-describe("invitation links", () => {
-  test("round-trips the secret through the fragment and strips it", () => {
-    const link = invitationLink("https://sandrun.delino.io", "sri_abc");
-    expect(link).toBe(
-      "https://sandrun.delino.io/invitations/accept#secret=sri_abc",
-    );
-    expect(secretFromInput(link)).toBe("sri_abc");
-    expect(secretFromInput("sri_abc")).toBe("sri_abc");
-    expect(secretFromInput("two words")).toBeUndefined();
-    const calls: string[] = [];
-    expect(
-      takeSecretFromAddress(
-        {
-          origin: "https://sandrun.delino.io",
-          pathname: "/invitations/accept",
-          search: "",
-          hash: "#secret=sri_abc",
-        },
-        { replaceState: (_d, _u, url) => calls.push(String(url)) },
-      ),
-    ).toBe("sri_abc");
-    expect(calls).toEqual(["https://sandrun.delino.io/invitations/accept"]);
   });
 });
 

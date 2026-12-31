@@ -83,11 +83,8 @@ import {
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { uuidV7 } from "../api.ts";
 import { MOCK_USER_ID } from "../auth.tsx";
-import {
-  compareTimestamps,
-  allowsCredentialKind,
-  VENDOR_CREDENTIAL_KINDS,
-} from "../format.ts";
+import { compareTimestamps } from "../../../../src/shared/compare-timestamps.ts";
+import { allowsCredentialKind, VENDOR_CREDENTIAL_KINDS } from "../format.ts";
 import { secretNameError } from "../session-secret.ts";
 
 /**

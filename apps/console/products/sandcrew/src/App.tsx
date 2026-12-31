@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useSignInOnEntry } from "delino-auth";
 import type { Transport } from "@connectrpc/connect";
-import { TransportProvider } from "@connectrpc/connect-query";
-import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { DelinoLogoMark } from "delino-ui/app-shell";
 import { Button } from "delino-ui/button";
 import { ToastRegion } from "delino-ui/toast";
-import { type ReactNode, useCallback, useMemo, useState } from "react";
+import { useMemo } from "react";
+import { ApiProviders } from "../../../src/shared/api-providers.tsx";
 import { AnswerRetryProvider } from "./answer-retry.tsx";
-import { createApiTransport, createQueryClient } from "./api.ts";
+import { createQueryClient } from "./api.ts";
 import {
   AuthContextProvider,
   LogtoAuthProvider,
@@ -79,8 +79,14 @@ export function Console({
     () => queryClient ?? createQueryClient(),
     [queryClient],
   );
+  const auth = useAuth();
   return (
-    <ApiProviders config={config} transport={transport} queryClient={client}>
+    <ApiProviders
+      apiOrigin={config.apiOrigin}
+      getToken={auth.getAccessToken}
+      transport={transport}
+      queryClient={client}
+    >
       <AnswerRetryProvider>
         <NewSessionDraftProvider>
           <RouterProvider>
@@ -96,34 +102,6 @@ export function Console({
 function Toasts() {
   const { t } = useI18n();
   return <ToastRegion aria-label={t("common.notifications")} />;
-}
-
-function ApiProviders({
-  config,
-  transport,
-  queryClient,
-  children,
-}: {
-  config: ConsoleConfig;
-  transport: Transport | undefined;
-  queryClient: QueryClient;
-  children: ReactNode;
-}) {
-  const auth = useAuth();
-  const getToken = auth.getAccessToken;
-  // Keep the transport stable while the token source changes identity.
-  const [tokenRef] = useState(() => ({ current: getToken }));
-  tokenRef.current = getToken;
-  const getAccessToken = useCallback(() => tokenRef.current(), [tokenRef]);
-  const resolved = useMemo(
-    () => transport ?? createApiTransport(config.apiOrigin, getAccessToken),
-    [transport, config.apiOrigin, getAccessToken],
-  );
-  return (
-    <TransportProvider transport={resolved}>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    </TransportProvider>
-  );
 }
 
 function Routes({ config }: { config: ConsoleConfig }) {

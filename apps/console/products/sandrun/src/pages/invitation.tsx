@@ -13,11 +13,11 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { TopBar } from "../components/shell.tsx";
 import { ErrorNotice, PageHeader } from "../components/ui.tsx";
 import {
-  mayHaveAccepted,
   secretFromFragment,
   secretFromInput,
   takeSecretFromAddress,
-} from "../invitation.ts";
+} from "../../../../src/shared/invitation-secret.ts";
+import { mayHaveAccepted } from "../invitation.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { refreshOrganizations } from "../organizations.ts";
 import { Link, orgPath, parseRoute, RouteId, useRouter } from "../router.tsx";

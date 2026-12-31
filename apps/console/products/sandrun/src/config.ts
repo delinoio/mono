@@ -16,39 +16,6 @@ export const API_RESOURCE = "https://sandrun.api.delino.io";
  */
 export const REQUIRED_API_SCOPE = "sandrun:use";
 
-/** Account settings live in Delino Accounts. */
-export const ACCOUNTS_URL = "https://accounts.delino.io";
-
-/**
- * The OwnSand console, which owns device management (enrollment, device
- * limits including the vCPU overcommit, device removal).
- */
-export const OWNSAND_CONSOLE_URL = "https://console.delino.io/products/ownsand";
-
-/** URLs for the Delino Suite app switcher, matching the current environment. */
-export function suiteAppUrls(): {
-  accounts: string;
-  ownsand: string;
-  sandrun: string;
-  sandcrew: string;
-} {
-  const host = typeof window !== "undefined" ? window.location.hostname : "";
-  if (host.endsWith(".delino.localhost")) {
-    return {
-      accounts: "https://accounts.delino.localhost/",
-      ownsand: "https://console.delino.localhost/products/ownsand",
-      sandrun: "https://console.delino.localhost/products/sandrun",
-      sandcrew: "https://console.delino.localhost/products/sandcrew",
-    };
-  }
-  return {
-    accounts: ACCOUNTS_URL,
-    ownsand: OWNSAND_CONSOLE_URL,
-    sandrun: "https://console.delino.io/products/sandrun",
-    sandcrew: "https://console.delino.io/products/sandcrew",
-  };
-}
-
 /** The devices page of an OwnSand organization in the OwnSand console. */
 export function ownsandDevicesUrl(ownsandOrganizationId: string): string {
   return `${CONSOLE_URL}/orgs/${encodeURIComponent(ownsandOrganizationId)}/ownsand/devices`;

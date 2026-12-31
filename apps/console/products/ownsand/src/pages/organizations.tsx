@@ -24,7 +24,10 @@ import {
   MAX_DISPLAY_NAME_BYTES,
 } from "../forms.ts";
 import { useI18n } from "../i18n.ts";
-import { secretFromInput, SECRET_PARAM } from "../invitation.ts";
+import {
+  secretFromInput,
+  SECRET_PARAM,
+} from "../../../../src/shared/invitation-secret.ts";
 import { refreshOrganizations, useOrganizations } from "../organizations.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 import { enumText } from "../text.ts";
