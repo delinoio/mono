@@ -223,8 +223,12 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     );
   const s = query.data.sandbox!;
   // A removed device is reported with an empty name, and `??` would keep it,
-  // so fall back to the device id for any blank name.
-  const deviceName = device.data?.device?.name;
+  // so fall back to the device id for any blank name. A terminal lookup
+  // failure drops a cached name, because React Query keeps the last data next
+  // to the error while the device is gone or no longer visible to the caller.
+  const deviceName = isTerminalError(device.error)
+    ? undefined
+    : device.data?.device?.name;
   const ended = sandboxEnded(s);
   // A sandbox that ended elsewhere has no Delete action, so an open
   // confirmation closes with it.
