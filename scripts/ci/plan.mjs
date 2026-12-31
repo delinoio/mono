@@ -90,7 +90,7 @@ const fixtureTestInputs = new Map([
   [".github/workflows/nightly-tests.yml", ["scripts/ci/ci-workflows.test.mjs"]],
   [
     ".github/workflows/ownsand-linux-image.yml",
-    ["scripts/ci/deploy-scripts.test.mjs"],
+    ["scripts/ci/deploy-workflow.test.mjs"],
   ],
   [
     ".github/workflows/ci-e2e.yml",
