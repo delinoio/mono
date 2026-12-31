@@ -10,6 +10,7 @@ import {
 import {
   type Session,
   SessionService,
+  type TranscriptEvent,
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
@@ -426,6 +427,7 @@ function OwnerChat({ session }: { session: Session }) {
           ref={composerRef}
           session={session}
           transcript={transcript}
+          events={transcriptState.events}
           historyLoaded={transcriptState.loaded}
           snapshotSession={transcriptState.snapshotSession}
           draftRef={composerDraft}
@@ -696,10 +698,43 @@ export function TranscriptView({
   );
 }
 
+interface QueuedPrompt {
+  id: string;
+  text: string;
+  accepted: boolean;
+}
+
+interface PromptQueue {
+  throughSequence: bigint;
+  prompts: readonly QueuedPrompt[];
+}
+
+function reconcilePromptQueue(
+  queue: PromptQueue,
+  events: readonly TranscriptEvent[],
+  lastSequence: bigint,
+): PromptQueue {
+  const prompts = [...queue.prompts];
+  // Use the prompt text and sequence of each user chunk to match new starts
+  // to local submissions, one at a time in send order.
+  const first =
+    events.findLastIndex((e) => e.sequence <= queue.throughSequence) + 1;
+  for (let i = first; i < events.length && prompts.length > 0; i += 1) {
+    const event = events[i]!.event;
+    if (event.case !== "userMessageChunk") continue;
+    const block = event.value.content?.block;
+    if (block?.case !== "text") continue;
+    const match = prompts.findIndex((prompt) => prompt.text === block.value);
+    if (match !== -1) prompts.splice(match, 1);
+  }
+  return { throughSequence: lastSequence, prompts };
+}
+
 function Composer({
   ref,
   session,
   transcript,
+  events,
   historyLoaded,
   snapshotSession,
   draftRef,
@@ -710,6 +745,7 @@ function Composer({
   ref: RefObject<HTMLFormElement | null>;
   session: Session;
   transcript: Transcript;
+  events: readonly TranscriptEvent[];
   historyLoaded: boolean;
   snapshotSession: () => SessionSnapshot;
   /** Receives the text of the field, for the ended panel to start from. */
@@ -723,9 +759,22 @@ function Composer({
   runDirectAction: (action: SessionAction) => Promise<void>;
 }) {
   const { organizationId } = useOrg();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [text, setText] = useState("");
   const [error, setError] = useState<MessageKey>();
+  // The composer belongs to one mounted chat. Reconcile before rendering so
+  // a transcript start and a late SendMessage reply cannot show both states.
+  const [queue, setQueue] = useState<PromptQueue>({
+    throughSequence: transcript.lastSequence,
+    prompts: [],
+  });
+  if (
+    queue.prompts.length > 0 &&
+    transcript.lastSequence > queue.throughSequence
+  ) {
+    setQueue(reconcilePromptQueue(queue, events, transcript.lastSequence));
+  }
+  const queuedCount = queue.prompts.filter((prompt) => prompt.accepted).length;
   const historyLoadedAtRender = useRef(historyLoaded);
   const focusMovedWhileLoading = useRef(false);
   useEffect(() => {
@@ -778,12 +827,24 @@ function Composer({
       setError("chat.composer.error");
       return;
     }
-    const attempt = unconfirmed.current.get(message) ?? {
+    const retry = unconfirmed.current.get(message);
+    const attempt = retry ?? {
       clientMessageId: uuidV7(),
       since: snapshotSession(),
     };
     unconfirmed.current.set(message, attempt);
     const { clientMessageId, since } = attempt;
+    if (running && retry === undefined) {
+      // Track a send before its reply, since the transcript can report its
+      // start during the request. Only successful sends appear in the count.
+      setQueue((current) => ({
+        throughSequence: transcript.lastSequence,
+        prompts: [
+          ...current.prompts,
+          { id: clientMessageId, text: message, accepted: false },
+        ],
+      }));
+    }
     const submittedRevision = draftRevision.current;
     try {
       await runSessionAction(
@@ -797,6 +858,14 @@ function Composer({
         since,
       );
       unconfirmed.current.delete(message);
+      setQueue((current) => ({
+        ...current,
+        prompts: current.prompts.map((prompt) =>
+          prompt.id === clientMessageId
+            ? { ...prompt, accepted: true }
+            : prompt,
+        ),
+      }));
       // The textarea stays editable while the message sends; clear only the
       // submitted draft, and keep one the user entered after submitting it.
       if (draftRevision.current === submittedRevision) {
@@ -807,6 +876,21 @@ function Composer({
     } catch {
       // The composer shows the mutation error and keeps the text.
     }
+  };
+  const stop = () => {
+    const dropped = new Set(queue.prompts.map((prompt) => prompt.id));
+    return runDirectAction(async () => {
+      const reply = await cancel.mutateAsync({
+        organizationId,
+        sessionId: session.sessionId,
+        clientMessageId: uuidV7(),
+      });
+      setQueue((current) => ({
+        ...current,
+        prompts: current.prompts.filter((prompt) => !dropped.has(prompt.id)),
+      }));
+      return reply;
+    });
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (
@@ -821,23 +905,32 @@ function Composer({
 
   return (
     <form ref={ref} className="composer" onSubmit={submit} noValidate>
-      <Textarea
-        label={t("chat.composer.label")}
-        description={t("chat.composer.help")}
-        value={text}
-        onValueChange={(v: string) => {
-          draftRevision.current += 1;
-          draftRef.current = v;
-          setText(v);
-          setError(undefined);
-        }}
-        onKeyDown={onKeyDown}
-        error={error === undefined ? undefined : t(error)}
-        autoFocus={shouldAutoFocus()}
-        disabled={!historyLoaded}
-        autoResize
-        rows={2}
-      />
+      <div>
+        <Textarea
+          label={t("chat.composer.label")}
+          description={t("chat.composer.help")}
+          value={text}
+          onValueChange={(v: string) => {
+            draftRevision.current += 1;
+            draftRef.current = v;
+            setText(v);
+            setError(undefined);
+          }}
+          onKeyDown={onKeyDown}
+          error={error === undefined ? undefined : t(error)}
+          autoFocus={shouldAutoFocus()}
+          disabled={!historyLoaded}
+          autoResize
+          rows={2}
+        />
+        <div className="muted" role="status">
+          {queuedCount > 0
+            ? t("chat.composer.queued", {
+                count: new Intl.NumberFormat(lang).format(queuedCount),
+              })
+            : null}
+        </div>
+      </div>
       {send.error ? <ErrorNotice error={send.error} /> : null}
       <div className="composer-actions">
         {running ? (
@@ -854,15 +947,7 @@ function Composer({
               />
             }
             disabled={cancel.isPending}
-            onCancel={() =>
-              runDirectAction(() =>
-                cancel.mutateAsync({
-                  organizationId,
-                  sessionId: session.sessionId,
-                  clientMessageId: uuidV7(),
-                }),
-              )
-            }
+            onCancel={stop}
           >
             {t("chat.composer.stop")}
           </Run.CancelButton>
