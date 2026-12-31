@@ -210,7 +210,10 @@ const PAGE_HEADING = 'main h1[tabindex="-1"]';
  * something else meanwhile. Returns the function that stops waiting.
  */
 function focusLaterHeading(): () => void {
+  let stopped = false;
   const stop = () => {
+    if (stopped) return;
+    stopped = true;
     observer.disconnect();
     document.removeEventListener("focusin", stop);
   };
@@ -224,7 +227,15 @@ function focusLaterHeading(): () => void {
     }
   });
   observer.observe(document.body, { childList: true, subtree: true });
-  document.addEventListener("focusin", stop);
+  // Workaround: the billing account switcher closes its menu after the
+  // navigation starts and returns focus to the top bar in a microtask. That
+  // focus move belongs to the navigation, so wait for pending microtasks
+  // before treating a focus change as a deliberate move. Scope: the first
+  // wait for the billing account heading. Remove it when the switcher no
+  // longer returns focus to the top bar while the route changes.
+  queueMicrotask(() => {
+    if (!stopped) document.addEventListener("focusin", stop);
+  });
   return stop;
 }
 
