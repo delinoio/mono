@@ -172,6 +172,46 @@ test("omitted grants inherit, invalid limits and ambiguous credentials fail loca
   );
   assert.throws(() => form("key.revoke", { KeyID: "id" }));
 });
+test("an explicit empty grant list differs from an omitted list", () => {
+  assert.deepEqual(
+    form("key.issue", { Name: "ci", "Models?": "[]", "Providers?": "[]" }),
+    { Name: "ci", Models: [], Providers: [] },
+  );
+  assert.deepEqual(
+    form("key.update", { KeyID: "k", "Models?": "[]", "Providers?": "[]" }),
+    { KeyID: "k", Models: [], Providers: [] },
+  );
+  assert.deepEqual(
+    form("key.derive", {
+      KeyID: "k",
+      Name: "child",
+      ExpiresAt: "2027-01-01T00:00:00Z",
+      "Models?": "[]",
+    }),
+    {
+      KeyID: "k",
+      Name: "child",
+      ExpiresAt: "2027-01-01T00:00:00.000Z",
+      Models: [],
+    },
+  );
+  assert.deepEqual(
+    form("key.issue", { Name: "ci", "Models?": "", "Providers?": "  " }),
+    { Name: "ci" },
+  );
+  assert.deepEqual(
+    form("key.update", { KeyID: "k", "Models?": "", "Providers?": "" }),
+    { KeyID: "k" },
+  );
+  assert.throws(
+    () => form("key.issue", { Name: "ci", "Models?": "fast, " }),
+    /Remove empty entries in Models, comma-separated/,
+  );
+  assert.throws(
+    () => form("key.update", { KeyID: "k", "Providers?": "openai," }),
+    /Remove empty entries in Providers, comma-separated/,
+  );
+});
 test("one-time disclosure never exposes provider secrets", () => {
   const data = {
     Token: "one-time",

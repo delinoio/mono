@@ -140,6 +140,9 @@ interface Operation {
   action?: "provider.set";
   permission?: "manage" | "manage_keys" | "use" | "view" | "manage_roles";
   build?: (data: Values) => Values;
+  // List fields accept the text [] as an explicit empty list. A blank field
+  // still omits the list.
+  explicitEmptyLists?: boolean;
 }
 
 // Only form definitions can set action names or input paths. User-provided
@@ -262,6 +265,7 @@ const definitions = {
       ...limits,
     ],
     help: "action.keyUpdateHelp",
+    explicitEmptyLists: true,
   },
   "cache.invalidate": confirmed(
     "action.cacheInvalidate",
@@ -505,6 +509,7 @@ const definitions = {
       ...grants,
       ...limits,
     ],
+    explicitEmptyLists: true,
   },
   "key.derive": {
     title: "action.keyDerive",
@@ -516,6 +521,7 @@ const definitions = {
       ...grants,
       ...limits,
     ],
+    explicitEmptyLists: true,
   },
   "key.rotate": {
     title: "action.keyRotate",
@@ -804,6 +810,10 @@ export function inputFor(op: Operation, form: FormData): Values {
         break;
       }
       case "list": {
+        if (op.explicitEmptyLists && value === "[]") {
+          data[key] = [];
+          break;
+        }
         const parts = value.split(",").map((part) => part.trim());
         if (parts.includes(""))
           throw new FormInputError(
