@@ -173,6 +173,7 @@
   "secret.copied": "コピーしました",
   "secret.copyFailed": "コピーできませんでした。テキストを選択してコピーしてください。",
   "secret.description": "表示は今回限りです。今すぐコピーして、安全な場所に保管してください。OwnSand で再表示することはできません。",
+  "secret.missing": "OwnSand は新しい値を返しませんでした。このダイアログを閉じて、もう一度作成し、新しい値を取得してください。",
   "secret.copy": "コピー",
   "language.failed": "言語を読み込めませんでした。もう一度お試しください。",
   "nav.sandboxes": "サンドボックス",

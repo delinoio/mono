@@ -173,6 +173,7 @@
   "secret.copied": "Copiado",
   "secret.copyFailed": "Não foi possível copiar. Selecione o texto e copie-o.",
   "secret.description": "Este valor é exibido uma única vez. Copie-o agora e guarde-o em um local seguro. O OwnSand não poderá exibi-lo novamente.",
+  "secret.missing": "O OwnSand não retornou o novo valor. Feche esta janela e repita a criação para obter um novo valor.",
   "secret.copy": "Copiar",
   "language.failed": "Não foi possível carregar o idioma. Tente novamente.",
   "nav.sandboxes": "Sandboxes",

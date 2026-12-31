@@ -173,6 +173,7 @@
   "secret.copied": "Kopiert",
   "secret.copyFailed": "Kopieren fehlgeschlagen. Markieren Sie den Text und kopieren Sie ihn.",
   "secret.description": "Dieser Wert wird nur einmal angezeigt. Kopieren Sie ihn jetzt und bewahren Sie ihn sicher auf. OwnSand kann ihn nicht erneut anzeigen.",
+  "secret.missing": "OwnSand hat den neuen Wert nicht zurückgegeben. Schließen Sie diesen Dialog und wiederholen Sie die Erstellung, um einen neuen Wert zu erhalten.",
   "secret.copy": "Kopieren",
   "language.failed": "Die Sprache konnte nicht geladen werden. Versuchen Sie es erneut.",
   "nav.sandboxes": "Sandboxes",

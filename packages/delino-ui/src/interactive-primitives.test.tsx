@@ -193,6 +193,51 @@ describe("Interactive shared primitives", () => {
     toast.dismiss();
   });
 
+  test("SecretDialog disables copying when the secret has no value", async () => {
+    const writes: string[] = [];
+    setClipboard(async (text) => {
+      writes.push(text);
+    });
+    const onClose = rs.fn();
+
+    render(
+      <>
+        <ToastRegion />
+        <SecretDialog
+          title="API key created"
+          description="No value returned."
+          label="API key"
+          secret="   "
+          hint="Store it in a password manager."
+          doneLabel="Done"
+          copyLabel="Copy"
+          copiedMessage="Copied."
+          copyFailedMessage="Copy failed."
+          onClose={onClose}
+          valueClassName="secret-value"
+        />
+      </>,
+    );
+
+    expect(screen.queryByLabelText("API key")).toBeNull();
+    expect(screen.queryByText("Store it in a password manager.")).toBeNull();
+    const copyBtn = screen.getByRole("button", {
+      name: "Copy",
+    }) as HTMLButtonElement;
+    expect(copyBtn.disabled).toBe(true);
+    expect(copyBtn.hasAttribute("data-autofocus")).toBe(false);
+    fireEvent.click(copyBtn);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(writes).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
   test("LanguageSelect renders native options with lang attributes and inline alert", () => {
     const onChange = rs.fn();
     const { container } = render(

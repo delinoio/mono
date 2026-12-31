@@ -182,6 +182,7 @@
   "secret.copied": "Copied",
   "secret.copyFailed": "Copy failed. Select the text and copy it.",
   "secret.description": "This is shown only once, so copy it now and keep it somewhere safe. OwnSand cannot show it again.",
+  "secret.missing": "OwnSand did not return the new value. Close this dialog and create it again to get a new one.",
   "secret.copy": "Copy",
   "language.failed": "The language could not be loaded. Try again.",
   "nav.sandboxes": "Sandboxes",

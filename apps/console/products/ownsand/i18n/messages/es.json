@@ -173,6 +173,7 @@
   "secret.copied": "Copiado",
   "secret.copyFailed": "No se pudo copiar. Seleccione el texto y cópielo.",
   "secret.description": "Solo se muestra una vez. Cópielo ahora y guárdelo en un lugar seguro; OwnSand no puede volver a mostrarlo.",
+  "secret.missing": "OwnSand no devolvió el nuevo valor. Cierre este cuadro de diálogo y vuelva a crearlo para obtener uno nuevo.",
   "secret.copy": "Copiar",
   "language.failed": "No se pudo cargar el idioma. Inténtelo de nuevo.",
   "nav.sandboxes": "Sandboxes",

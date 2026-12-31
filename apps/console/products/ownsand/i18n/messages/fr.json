@@ -173,6 +173,7 @@
   "secret.copied": "Copié",
   "secret.copyFailed": "La copie a échoué. Sélectionnez le texte et copiez-le.",
   "secret.description": "Cette valeur ne s’affiche qu’une seule fois. Copiez-la maintenant et conservez-la en lieu sûr : OwnSand ne pourra pas l’afficher à nouveau.",
+  "secret.missing": "OwnSand n’a pas renvoyé la nouvelle valeur. Fermez cette boîte de dialogue et recommencez la création pour en obtenir une nouvelle.",
   "secret.copy": "Copier",
   "language.failed": "Impossible de charger la langue. Réessayez.",
   "nav.sandboxes": "Bacs à sable",

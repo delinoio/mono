@@ -173,6 +173,7 @@
   "secret.copied": "已复制",
   "secret.copyFailed": "复制失败。请选中文本并手动复制。",
   "secret.description": "此内容仅显示一次。请立即复制并妥善保管，OwnSand 无法再次显示。",
+  "secret.missing": "OwnSand 未返回新值。请关闭此对话框并重新创建，以获取新的值。",
   "secret.copy": "复制",
   "language.failed": "无法加载所选语言。请重试。",
   "nav.sandboxes": "沙箱",
