@@ -6,7 +6,7 @@ import {
   useQuery,
   useTransport,
 } from "@connectrpc/connect-query";
-import { useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { NumberInput, type NumberInputDraft } from "delino-ui/number-input";
@@ -408,7 +408,16 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
     organizationId,
     deviceId,
   });
+  // Identifies a limits save of one device in the shared mutation cache, so
+  // the form stays locked when the page unmounts and mounts again during the
+  // save and its readback.
+  const pendingKey = [
+    DeviceService.method.replaceDeviceLimits.name,
+    organizationId,
+    deviceId,
+  ] as const;
   const update = useMutation(DeviceService.method.replaceDeviceLimits, {
+    mutationKey: pendingKey,
     onSuccess: ({ device }, { organizationId, deviceId }) => {
       const key = createConnectQueryKey({
         schema: DeviceService.method.getDevice,
@@ -442,6 +451,11 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
       return invalidateServices(queryClient, DeviceService);
     },
   });
+  const pendingSave =
+    useIsMutating({
+      mutationKey: pendingKey,
+      exact: true,
+    }) > 0;
   const remove = useMutation(DeviceService.method.removeDevice, {
     onSuccess: (_, { organizationId: submittedOrganizationId }) => {
       // Removing a device ends its sandboxes and deletes its local snapshots
@@ -493,8 +507,11 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   // settled (the mutation awaits `onSuccess`), so it also covers the moment
   // when the saved limits are read back. The fields are disabled for that
   // whole window, so no edit can be made between the submit and the clearing
-  // of the saved draft. `saving` is the synchronous guard for a second
-  // submit in the same tick, before React renders the disabled button.
+  // of the saved draft. `pendingSave` reads the shared mutation cache, so the
+  // same device stays disabled when the page unmounts during the save and
+  // mounts again after Back. `saving` and the cache check in `save` are the
+  // synchronous guards for a second submit in the same tick, before React
+  // renders the disabled button, and after a remount during the save.
   const saving = useRef(false);
   // `save` closes over the translator of the render that started it, and a
   // save outlives a language change: the provider commits the new translator
@@ -506,7 +523,7 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   useLayoutEffect(() => {
     latestT.current = t;
   });
-  const pending = update.isPending;
+  const pending = update.isPending || pendingSave;
   // A form that became read-only (the role lost the permission or the device
   // was removed) shows the saved limits, never an unsaved edit. Discard the
   // edit, like the removal confirmation above, so regaining edit access starts
@@ -570,7 +587,12 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (saving.current) return;
+    if (
+      saving.current ||
+      queryClient.isMutating({ mutationKey: pendingKey, exact: true }) > 0
+    ) {
+      return;
+    }
     // ReplaceDeviceLimits needs every value. A blank field is not zero: the
     // form asks for the value instead of sending a silent zero.
     const input = deviceLimitsInput({

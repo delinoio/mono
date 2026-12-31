@@ -493,7 +493,7 @@ describe("device limits during a refresh", () => {
         releaseRead = resolve;
       });
       const startedBefore = state.readsStarted;
-      void act(async () => {
+      const refresh = act(async () => {
         await queryClient.invalidateQueries();
       });
       await waitFor(
@@ -509,6 +509,7 @@ describe("device limits during a refresh", () => {
       state.heldRead = undefined;
       const deliveredBefore = state.readsDelivered;
       releaseRead();
+      await refresh;
       await waitFor(
         () => expect(state.readsDelivered).toBeGreaterThan(deliveredBefore),
         WAIT,
@@ -523,6 +524,95 @@ describe("device limits during a refresh", () => {
       expect(input("vCPU limit").value).toBe("6");
       expect(input("Memory limit (MiB)").value).toBe("4096");
       expect(input("Disk limit (GiB)").value).toBe("20");
+    },
+    6 * WAIT.timeout + TEST_SETUP_MS,
+  );
+});
+
+describe("device limits while a save is pending across navigation", () => {
+  test(
+    "keeps the same device disabled after leaving and returning until the save and readback settle",
+    async () => {
+      const initial: Limits = {
+        vcpuCount: 8,
+        memoryMib: 4096n,
+        diskGib: 100n,
+        vcpuOvercommitPercent: 150,
+      };
+      const { transport, state } = await controlPlane(initial);
+      renderDevice(BUILD_BOX, transport);
+      await loaded("8", "4096", "100");
+      await commit("Memory limit (MiB)", "8192");
+
+      let releaseSave!: () => void;
+      state.heldSave = new Promise<void>((resolve) => {
+        releaseSave = resolve;
+      });
+      await save();
+      await waitFor(() => expect(state.saves).toHaveLength(1), WAIT);
+
+      // Leave the device page through the breadcrumb and return with Back.
+      await act(async () => {
+        fireEvent.click(screen.getByRole("link", { name: "Device list" }));
+      });
+      await screen.findByRole("heading", { level: 1, name: "Devices" }, WAIT);
+      await act(async () => {
+        window.history.back();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      await waitFor(
+        () => expect(window.location.pathname).toBe(BUILD_BOX),
+        WAIT,
+      );
+      const disk = await waitFor(() => {
+        const field = screen.getByLabelText(
+          "Disk limit (GiB)",
+        ) as HTMLInputElement;
+        expect(field.value).toBe("100");
+        return field;
+      }, WAIT);
+
+      expect(disk.disabled).toBe(true);
+      expect(input("vCPU limit").disabled).toBe(true);
+      expect(input("Memory limit (MiB)").disabled).toBe(true);
+      const button = screen.getByRole("button", {
+        name: "Save limits",
+      }) as HTMLButtonElement;
+      expect(button.disabled).toBe(true);
+
+      // Even a form submission that bypasses the disabled controls sends nothing.
+      await act(async () => {
+        fireEvent.submit(disk.closest("form")!);
+      });
+      expect(state.saves).toHaveLength(1);
+
+      // The form stays locked through the readback after the save.
+      let releaseRead!: () => void;
+      state.heldRead = new Promise<void>((resolve) => {
+        releaseRead = resolve;
+      });
+      const reads = state.readsStarted;
+      await act(async () => {
+        releaseSave();
+      });
+      await waitFor(
+        () => expect(state.readsStarted).toBeGreaterThan(reads),
+        WAIT,
+      );
+      expect(input("Disk limit (GiB)").disabled).toBe(true);
+      expect(button.disabled).toBe(true);
+      expect(state.saves).toHaveLength(1);
+
+      await act(async () => {
+        releaseRead();
+      });
+      await waitFor(() => {
+        expect(button.disabled).toBe(false);
+        expect(input("Disk limit (GiB)").disabled).toBe(false);
+      }, WAIT);
+      expect(input("Memory limit (MiB)").value).toBe("8192");
+      expect(input("Disk limit (GiB)").value).toBe("100");
+      expect(state.saves).toHaveLength(1);
     },
     6 * WAIT.timeout + TEST_SETUP_MS,
   );
