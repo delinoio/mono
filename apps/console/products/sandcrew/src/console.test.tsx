@@ -4206,6 +4206,70 @@ describe("chat view", () => {
     expect(screen.getByText("Answer: Always reject")).toBeTruthy();
   });
 
+  test("distinguishes canonically equivalent permission choice names", async () => {
+    const onceName = "Autoriser l’accès";
+    const alwaysName = onceName.normalize("NFD");
+    const onceLabel = `${onceName} (Allow once)`;
+    const alwaysLabel = `${alwaysName} (Always allow)`;
+    const item: PermissionItem = {
+      kind: ChatItemKind.Permission,
+      key: "unicode-permission",
+      permissionRequestId: "unicode-request",
+      toolCallId: "unicode-tool",
+      toolTitle: "Read file",
+      options: [
+        create(PermissionOptionSchema, {
+          optionId: "grant-once",
+          name: onceName,
+          kind: PermissionOptionKind.ALLOW_ONCE,
+        }),
+        create(PermissionOptionSchema, {
+          optionId: "grant-always",
+          name: alwaysName,
+          kind: PermissionOptionKind.ALLOW_ALWAYS,
+        }),
+      ],
+      response: undefined,
+    };
+    const answer = rs.fn(async () => undefined);
+    const view = render(<ChatItemView item={item} actions={{ answer }} />);
+
+    const once = screen.getByRole("button", { name: onceLabel });
+    const always = screen.getByRole("button", { name: alwaysLabel });
+    expect(once.textContent).toBe(onceLabel);
+    expect(always.textContent).toBe(alwaysLabel);
+    await click(always);
+    expect(answer).toHaveBeenCalledWith("unicode-request", "grant-always");
+
+    view.rerender(
+      <ChatItemView
+        item={item}
+        actions={{ answer, acceptedOption: () => "grant-always" }}
+      />,
+    );
+    expect(screen.getByText(`Answer: ${alwaysLabel}`)).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+
+    for (const [optionId, label] of [
+      ["grant-once", onceLabel],
+      ["grant-always", alwaysLabel],
+    ]) {
+      view.rerender(
+        <ChatItemView
+          item={{
+            ...item,
+            response: create(PermissionResponseSchema, {
+              optionId,
+              outcome: PermissionOutcome.SELECTED,
+            }),
+          }}
+          actions={{}}
+        />,
+      );
+      expect(screen.getByText(`Answer: ${label}`)).toBeTruthy();
+    }
+  });
+
   test("answers a permission request with one button per option", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),

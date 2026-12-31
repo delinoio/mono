@@ -307,7 +307,7 @@ function permissionOptionLabels(
   const kindsByLabel = new Map<string, ByoaOptionKind>();
   for (const option of options) {
     const label = option.name.trim() || permissionKindLabel(option.kind, t);
-    const key = label.replace(/\s+/g, " ");
+    const key = label.replace(/\s+/g, " ").normalize("NFC");
     const kind = optionKind(option.kind);
     const previous = kindsByLabel.get(key);
     if (previous !== undefined && previous !== kind) {
