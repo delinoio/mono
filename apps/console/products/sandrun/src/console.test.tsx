@@ -7466,9 +7466,44 @@ describe("overview", () => {
     const alert = await pool.findByRole("alert");
     expect(alert.textContent).toContain("SandRun is not available right now");
     failCapacity = false;
-    await click(within(alert).getByRole("button", { name: "Try again" }));
+    await click(
+      within(alert).getByRole("button", {
+        name: "Try again to load the device pool",
+      }),
+    );
     expect(await pool.findByText("build-box")).toBeTruthy();
     expect(pool.queryByRole("alert")).toBeNull();
+  });
+
+  test("names the queue and device pool retries when both requests fail", async () => {
+    const queue = queueFailingBeforeSnapshot(false);
+    const transport: Transport = {
+      ...queue.transport,
+      unary: async (method, ...rest) => {
+        if (method.name === "GetCapacity") {
+          throw new ConnectError("capacity failed", Code.Internal);
+        }
+        return queue.transport.unary(method, ...rest);
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}`, { transport });
+    const pool = within(
+      await screen.findByRole("region", { name: "Device pool" }),
+    );
+    const poolAlert = await pool.findByRole("alert");
+    expect(poolAlert.textContent).toContain("Could not load the device pool.");
+    await act(async () => queue.release(QueueGate.Failure));
+    expect(
+      await screen.findByText("Could not load the live queue."),
+    ).toBeTruthy();
+    expect(
+      within(poolAlert).getByRole("button", {
+        name: "Try again to load the device pool",
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Try again to load the live queue" }),
+    ).toBeTruthy();
   });
 
   test("shows the key replacement guidance once a capacity rejection invalidates the link", async () => {
@@ -7535,7 +7570,9 @@ describe("overview", () => {
     );
     const alert = await pool.findByRole("alert");
     expect(
-      within(alert).getByRole("button", { name: "Try again" }),
+      within(alert).getByRole("button", {
+        name: "Try again to load the device pool",
+      }),
     ).toBeTruthy();
     await settle(60);
     expect(linkCalls).toBe(1);
@@ -7661,9 +7698,11 @@ describe("overview", () => {
       await act(async () => queue.release(QueueGate.Failure));
       const disconnected = await status.findByText("Disconnected");
       expect(disconnected.getAttribute("data-variant")).toBe("neutral");
-      const errorMessage = "Something went wrong. Try again.";
+      const errorMessage = "Could not load the live queue.";
       expect(screen.getByText(errorMessage)).toBeTruthy();
-      const retry = screen.getByRole("button", { name: "Try again" });
+      const retry = screen.getByRole("button", {
+        name: "Try again to load the live queue",
+      });
       expect(screen.queryByRole("status", queueLoading)).toBeNull();
       expect(screen.queryByRole("status", runnersLoading)).toBeNull();
       expect(
@@ -7813,15 +7852,21 @@ describe("overview", () => {
         { timeout: 3000 },
       );
       expect(disconnected.getAttribute("data-variant")).toBe("neutral");
-      expect(screen.getByText("Something went wrong. Try again.")).toBeTruthy();
-      const retry = screen.getByRole("button", { name: "Try again" });
+      expect(screen.getByText("Could not load the live queue.")).toBeTruthy();
+      const retry = screen.getByRole("button", {
+        name: "Try again to load the live queue",
+      });
       expect(screen.getByText("queued")).toBeTruthy();
       expect(warmCount()).toBe("1");
       expect(queue.streams).toBe(afterReconnect ? 2 : 1);
 
       await click(retry);
       expect(status.getByText("Reconnecting")).toBeTruthy();
-      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      expect(
+        screen.queryByRole("button", {
+          name: "Try again to load the live queue",
+        }),
+      ).toBeNull();
       expect(screen.getByText("queued")).toBeTruthy();
       expect(warmCount()).toBe("1");
       expect(queue.streams).toBe(afterReconnect ? 3 : 2);
@@ -7871,7 +7916,7 @@ describe("overview", () => {
         await click(
           await screen.findByRole(
             "button",
-            { name: "Try again" },
+            { name: "Try again to load the live queue" },
             { timeout: 3000 },
           ),
         );
@@ -8505,11 +8550,23 @@ describe("member names in Audit and Dev Sessions", () => {
 
 describe("table scroll regions without data", () => {
   test.each([
-    ["", "GetCapacity", "Loading the device pool", "Devices table"],
-    ["/audit", "ListAuditEvents", "Loading audit events", "Audit events table"],
+    [
+      "",
+      "GetCapacity",
+      "Loading the device pool",
+      "Devices table",
+      "Try again to load the device pool",
+    ],
+    [
+      "/audit",
+      "ListAuditEvents",
+      "Loading audit events",
+      "Audit events table",
+      "Try again",
+    ],
   ])(
     "omits the region while %s loads or fails",
-    async (path, method, loading, name) => {
+    async (path, method, loading, name, retryName) => {
       const { transport, calls } = gatedTransport(method);
       renderConsole(`/orgs/${MOCK_IDS.acme}${path}`, { transport });
 
@@ -8521,7 +8578,7 @@ describe("table scroll regions without data", () => {
         calls[0]!.settle(new ConnectError("Unavailable", Code.Unavailable)),
       );
       expect(
-        await screen.findByRole("button", { name: "Try again" }),
+        await screen.findByRole("button", { name: retryName }),
       ).toBeTruthy();
       expect(screen.queryByRole("region", { name })).toBeNull();
     },

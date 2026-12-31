@@ -218,6 +218,10 @@ export function OverviewPage() {
       ) : null}
       {streamError !== undefined ? (
         <ErrorNotice
+          title={t("overview.queue.loadFailed")}
+          retryAriaLabel={t("overview.queue.retry", {
+            action: t("common.tryAgain"),
+          })}
           error={streamError}
           onRetry={() => {
             setStreamError(undefined);
@@ -472,7 +476,14 @@ function DeviceCapacityTable({
   // keep their retry.
   useRefreshRejectedLink(organizationId, capacity);
   return (
-    <QueryBoundary query={capacity} loading={t("overview.devices.loading")}>
+    <QueryBoundary
+      query={capacity}
+      loading={t("overview.devices.loading")}
+      errorTitle={t("overview.devices.loadFailed")}
+      retryAriaLabel={t("overview.devices.retry", {
+        action: t("common.tryAgain"),
+      })}
+    >
       {(data) =>
         data.devices.length === 0 ? (
           <Empty title={t("overview.devices.empty.title")}>
