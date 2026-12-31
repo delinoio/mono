@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,10 @@ func TestParseRejectsFoldedDuplicateKeys(t *testing.T) {
 		{"keys", "Keys: {}\nKeyſ: {}"},
 		{"customers", "Cuſtomers: {}\nCustomers: {}"},
 		{"providers", "providers: {}\nProviderſ: {}"},
+		{"providers and providers", "Providers: {}\nproviders: {}"},
+		{"provider fields", "Providers: {p: {Name: p, name: p}}"},
+		{"pool fields", "Pools: {pool: {Name: pool, models: {}, Models: {}}}"},
+		{"queue fields", "Queue: {Priorities: {}, priorities: {}}"},
 		{"nested provider fields", "Providers:\n  p:\n    BaseURL: 'https://example.com'\n    BaſeURL: 'https://example.test'"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -50,6 +55,83 @@ func TestParseRejectsFoldedDuplicateKeys(t *testing.T) {
 			const diagnostic = "This mapping has the same key more than once. Upper and lower case do not differ. See line "
 			if b != nil || !errors.Is(err, ErrInvalid) || !errors.As(err, &problem) || problem.Field != "/YAML" || !strings.HasPrefix(problem.Message, diagnostic) {
 				t.Fatalf("expected duplicate-key diagnostic, got %v (%+v)", err, problem)
+			}
+		})
+	}
+}
+
+func TestParseRejectsIdenticalCollectionKeys(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		source string
+	}{
+		{"providers", "Providers: {p: {Name: p, Mock: true}, p: {Name: p, Mock: true}}"},
+		{"aliases", "Aliases: {token: {Name: token}, token: {Name: token}}"},
+		{"keys", "Keys: {token: {}, token: {}}"},
+		{"customers", "Customers: {token: {}, token: {}}"},
+		{"pools", "Pools: {pool: {Name: pool}, pool: {Name: pool}}"},
+		{"pool models", "Pools: {pool: {Name: pool, Models: {m: [a], m: [b]}}}"},
+		{"queue priorities", "Queue: {Priorities: {low: 1, low: 2}}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := Parse(tc.source)
+			var problem *schema.Error
+			const diagnostic = "This mapping has the same key more than once. See line "
+			if b != nil || !errors.Is(err, ErrInvalid) || !errors.As(err, &problem) || problem.Field != "/YAML" || !strings.HasPrefix(problem.Message, diagnostic) {
+				t.Fatalf("expected duplicate-key diagnostic, got %v (%+v)", err, problem)
+			}
+		})
+	}
+}
+
+func TestParseAcceptsCaseDistinctCollectionKeys(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		source string
+		path   []string
+		keys   []string
+	}{
+		{"providers", "Providers: {p: {Name: p, Mock: true}, P: {Name: P, Mock: true}}", []string{"Providers"}, []string{"P", "p"}},
+		{"providers lowercase field", "providers: {p: {Name: p, Mock: true}, P: {Name: P, Mock: true}}", []string{"providers"}, []string{"P", "p"}},
+		{"aliases", "Aliases: {token: {Name: token}, Token: {Name: Token}}", []string{"Aliases"}, []string{"Token", "token"}},
+		{"keys", "Keys: {token: {}, Token: {}}", []string{"Keys"}, []string{"Token", "token"}},
+		{"customers", "Customers: {token: {}, Token: {}}", []string{"Customers"}, []string{"Token", "token"}},
+		{"pools", "Pools: {pool: {Name: pool}, Pool: {Name: Pool}}", []string{"Pools"}, []string{"Pool", "pool"}},
+		{"pool models", "Pools: {pool: {Name: pool, Models: {m: [a], M: [b]}}}", []string{"Pools", "pool", "Models"}, []string{"M", "m"}},
+		{"queue priorities", "Queue: {Depth: 1, Priorities: {low: 1, Low: 2}}", []string{"Queue", "Priorities"}, []string{"Low", "low"}},
+		{"queue lowercase fields", "queue: {depth: 1, priorities: {low: 1, Low: 2}}", []string{"queue", "priorities"}, []string{"Low", "low"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := Parse(tc.source)
+			if err != nil {
+				t.Fatalf("Parse rejected case-distinct collection keys: %v", err)
+			}
+			var doc any
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				t.Fatal(err)
+			}
+			for _, part := range tc.path {
+				object, ok := doc.(map[string]any)
+				if !ok {
+					t.Fatalf("expected an object before %q", part)
+				}
+				if doc, ok = object[part]; !ok {
+					t.Fatalf("missing key %q", part)
+				}
+			}
+			entries, ok := doc.(map[string]any)
+			if !ok {
+				t.Fatal("collection is not an object")
+			}
+			keys := make([]string, 0, len(entries))
+			for key := range entries {
+				keys = append(keys, key)
+			}
+			slices.Sort(keys)
+			if !slices.Equal(keys, tc.keys) {
+				t.Fatalf("keys %v, want %v", keys, tc.keys)
 			}
 		})
 	}
@@ -173,6 +255,19 @@ func TestRollbackRejectsStoredFoldedDuplicateKeys(t *testing.T) {
 		if !errors.As(err, &problem) || problem.Field != "/Version" || next != nil || len(state.Revisions) != 1 || !bytes.Equal(state.Revisions[0].Document, old) {
 			t.Fatal("accepted or rewrote an ambiguous revision", err)
 		}
+	}
+}
+
+func TestRollbackReadsCollectionKeyRules(t *testing.T) {
+	t.Parallel()
+	old := json.RawMessage(`{"Providers":{"p":{"Name":"p","Mock":true},"P":{"Name":"P","Mock":true}}}`)
+	state := State{Workspace: "a", Revisions: []Revision{{Version: 1, Document: old, Actor: "owner"}}}
+	result, _, err := state.Execute("a", "owner", "config.rollback", []byte(`{"Version":1}`), time.Now(), json.RawMessage(`{"Providers":{}}`), func(json.RawMessage) error { return nil })
+	if err != nil {
+		t.Fatalf("rollback rejected a case-distinct collection: %v", err)
+	}
+	if _, ok := result.(Preview); !ok {
+		t.Fatalf("unexpected result %T", result)
 	}
 }
 

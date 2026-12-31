@@ -418,6 +418,35 @@ func TestRevisionsKeepNamesAndPatterns(t *testing.T) {
 	}
 }
 
+func TestConfigRoundTripPreservesCaseDistinctProviderNames(t *testing.T) {
+	t.Parallel()
+	const ws = "w"
+	s := &state{}
+	run := func(action string, params any) any {
+		t.Helper()
+		return settingsCall(t, s, ws, action, params, true)
+	}
+	for _, name := range []string{"p", "P"} {
+		run("provider.set", provider{Name: name, Mock: true})
+	}
+	document, err := json.Marshal(run("config.get", map[string]any{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := map[string]any{"YAML": string(document)}
+	preview := run("config.preview", source).(config.Preview)
+	run("config.apply", map[string]any{"YAML": string(document), "Confirmation": preview.Confirmation})
+	cfg := run("config.get", map[string]any{}).(settings)
+	if len(cfg.Providers) != 2 {
+		t.Fatalf("providers changed: %+v", cfg.Providers)
+	}
+	for _, name := range []string{"p", "P"} {
+		if p, ok := cfg.Providers[name]; !ok || !p.Mock || p.Name != name {
+			t.Fatalf("provider %q changed: %+v", name, p)
+		}
+	}
+}
+
 func TestCreateOnlyProvider(t *testing.T) {
 	t.Parallel()
 	s := &state{}
