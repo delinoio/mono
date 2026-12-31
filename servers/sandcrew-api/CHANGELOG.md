@@ -1,5 +1,12 @@
 # @servers/sandcrew-api
 
+## 0.2.2
+
+### Patch Changes
+
+- bec1166: Let programs manage SandCrew sessions with revocable personal API keys scoped to one organization and membership. Start sessions directly on OwnSand or attach to running sandboxes, request JSON responses and specify ordered fallback vendors.
+- bec1166: Delete sandboxes created for SandCrew when their owner's membership ends or loses OwnSand access. Attaching to an existing sandbox leaves its lifetime unchanged.
+
 ## 0.2.1
 
 ### Patch Changes

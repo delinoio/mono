@@ -1,5 +1,11 @@
 # ownsand-agent
 
+## 0.5.5
+
+### Patch Changes
+
+- 41986f5: Manage OwnSand warm pools from the CLI or SDKs. Matching sandbox requests can take a running VM with fresh deadlines. Idle capacity yields to ordinary workloads.
+
 ## 0.5.4
 
 ### Patch Changes

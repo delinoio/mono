@@ -1,5 +1,11 @@
 # delino-ui
 
+## 0.0.12
+
+### Patch Changes
+
+- f2f39fe: Share the class name join of the static components instead of one copy in each module.
+
 ## 0.0.11
 
 ### Patch Changes

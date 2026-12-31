@@ -1,5 +1,12 @@
 # @apps/delino-docs
 
+## 0.5.16
+
+### Patch Changes
+
+- Updated dependencies [f2f39fe]
+  - delino-ui@0.0.12
+
 ## 0.5.15
 
 ### Patch Changes
