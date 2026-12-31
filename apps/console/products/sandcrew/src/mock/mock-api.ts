@@ -258,6 +258,17 @@ export interface MockTransportOptions {
    * tests can check that a long unbroken identifier wraps in the divider.
    */
   longModeIdentifier?: () => string | null;
+  /**
+   * Seeds a mode change that selects a mode with this friendly name, so
+   * browser tests can check that a long unbroken mode name wraps in the
+   * divider.
+   */
+  longModeName?: () => string | null;
+  /**
+   * Gives the seeded completed permission request this option name, so
+   * browser tests can check that a long unbroken answer wraps in the card.
+   */
+  longPermissionOption?: () => string | null;
   /** Simulates an administrator disallowing a profile outside the current page. */
   disallowedRunnerProfile?: () => string | null;
   /**
@@ -949,6 +960,8 @@ export function createMockTransport(
     ],
   });
   const longModeIdentifier = options.longModeIdentifier?.() ?? "";
+  const longModeName = options.longModeName?.() ?? "";
+  const longPermissionOption = options.longPermissionOption?.() ?? "";
   const activeSession = addSession(
     {
       sessionId: MOCK_IDS.activeSession,
@@ -1035,7 +1048,8 @@ export function createMockTransport(
           options: [
             {
               optionId: "allow",
-              name: "Allow",
+              name:
+                longPermissionOption === "" ? "Allow" : longPermissionOption,
               kind: PermissionOptionKind.ALLOW_ONCE,
             },
             {
@@ -1264,6 +1278,24 @@ export function createMockTransport(
               value: {
                 currentModeId: longModeIdentifier,
                 availableModes: CLAUDE_MODES,
+                permissionMode: PermissionMode.ASK,
+              },
+            },
+          ]),
+      ...(longModeName === ""
+        ? []
+        : [
+            {
+              case: "modeChanged" as const,
+              value: {
+                currentModeId: "long-mode",
+                availableModes: [
+                  ...CLAUDE_MODES,
+                  create(SessionModeSchema, {
+                    modeId: "long-mode",
+                    name: longModeName,
+                  }),
+                ],
                 permissionMode: PermissionMode.ASK,
               },
             },
