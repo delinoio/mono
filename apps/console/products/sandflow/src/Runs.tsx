@@ -709,6 +709,9 @@ function StepItem({
               </Button>
             </div>
           )}
+          {/* A pending delivery carries the submitted JSON and a successful
+              reply removes this form, so keep the field read-only until the
+              request settles. */}
           {waiting && step.kind === Kind.EVENT && (
             <div className="stack compact">
               <div className="row start">
@@ -716,9 +719,12 @@ function StepItem({
                   {t("input")}
                   <input
                     className="code"
+                    readOnly={pending}
                     value={input}
                     aria-invalid={Boolean(input) && !valid}
-                    onChange={(e) => setInput(e.target.value)}
+                    onChange={(e) => {
+                      if (!pending) setInput(e.target.value);
+                    }}
                   />
                 </label>
                 <Button

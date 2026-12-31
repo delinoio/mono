@@ -2484,6 +2484,75 @@ test("brings a failed step action into view and keeps focus on its error", async
   }
 });
 
+test("locks the submitted event input until its pending delivery completes", async () => {
+  const actions: InterveneRequest[] = [];
+  let delivered = false;
+  let release: (() => void) | undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({
+      workflows: [savedWorkflow("one", "Check")],
+    }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({
+      runs: [
+        { runId: "run", status: delivered ? Status.SUCCEEDED : Status.WAITING },
+      ],
+    }),
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: delivered ? Status.SUCCEEDED : Status.WAITING,
+        outputJson: delivered ? '{"received":1}' : undefined,
+        steps: [
+          {
+            stepId: "wait",
+            kind: Kind.EVENT,
+            name: "Wait",
+            status: delivered ? Status.SUCCEEDED : Status.WAITING,
+            payloadJson: delivered ? undefined : '{"event":"release"}',
+            resultJson: delivered ? "1" : undefined,
+          },
+        ],
+      },
+    }),
+    intervene: async (request) => {
+      actions.push(request);
+      await held;
+      delivered = true;
+      return {};
+    },
+  });
+  await screen.findByRole("heading", { name: "Check" });
+  tab(messages.runs);
+  const step = await screen.findByRole("article", { name: /Wait/ });
+  const input = within(step).getByLabelText(messages.input) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "1" } });
+  fireEvent.click(within(step).getByRole("button", { name: messages.send }));
+  await waitFor(() => expect(actions).toHaveLength(1));
+  expect(actions[0]).toMatchObject({
+    action: Action.EVENT,
+    stepId: "wait",
+    valueJson: "1",
+  });
+  expect(input.readOnly).toBe(true);
+  // A later edit must not replace the submitted payload or disappear with the
+  // completed event form.
+  fireEvent.change(input, { target: { value: "2" } });
+  expect(input.value).toBe("1");
+  await act(async () => release?.());
+  await waitFor(() =>
+    expect(within(step).queryByLabelText(messages.input)).toBeNull(),
+  );
+  expect(await screen.findByText(/"received"/)).toBeTruthy();
+  expect(actions).toHaveLength(1);
+  expect(actions[0].valueJson).toBe("1");
+});
+
 test("searching earlier memory never changes the base revision of an edit", async () => {
   let saved: SaveMemoryRequest | undefined;
   mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
