@@ -325,6 +325,7 @@
   "userSettings.credentialsHelp": "내 세션에서는 같은 공급업체의 조직 자격 증명 대신 내 자격 증명을 사용합니다. 세션 샌드박스에서 실행되는 코드는 해당 세션의 자격 증명을 읽을 수 있습니다.",
   "secrets.description": "GitHub 토큰처럼 세션에 제공할 수 있는 환경 변수입니다. 새 세션 양식에서 선택할 수 있습니다.",
   "secrets.add": "시크릿 추가",
+  "secrets.limitReached": "세션 시크릿은 최대 {count}개까지 추가할 수 있습니다. 새 시크릿을 추가하려면 기존 시크릿을 삭제하세요.",
   "secrets.empty": "세션 시크릿 없음",
   "secrets.valueSet": "값 설정 시간: {time}",
   "secrets.replaceLabel": "{name} 값 교체",

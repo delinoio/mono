@@ -325,6 +325,7 @@
   "userSettings.credentialsHelp": "Dans vos sessions, votre identifiant remplace celui de l’organisation pour le même fournisseur. Le code exécuté dans le bac à sable d’une session peut lire l’identifiant du fournisseur utilisé par cette session.",
   "secrets.description": "Variables d’environnement que vous pouvez transmettre à vos sessions, comme un jeton GitHub. Sélectionnez-les dans le formulaire de création de session.",
   "secrets.add": "Ajouter un secret",
+  "secrets.limitReached": "Vous avez atteint la limite de {count} secrets de session. Supprimez un secret avant d’en ajouter un autre.",
   "secrets.empty": "Aucun secret de session",
   "secrets.valueSet": "Valeur définie : {time}",
   "secrets.replaceLabel": "Remplacer la valeur de {name}",

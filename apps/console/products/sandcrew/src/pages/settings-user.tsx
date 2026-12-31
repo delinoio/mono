@@ -56,6 +56,8 @@ import {
 
 /** The largest session secret value, in bytes. */
 const MAX_SECRET_VALUE_BYTES = 32 * 1024;
+/** The control plane accepts at most this many session secrets per user. */
+const MAX_SESSION_SECRETS = 100;
 
 /** Catalog keys of the opt-in failures that the user can act on. */
 const PUSH_OPT_IN_MESSAGES: Record<PushOptInFailure, MessageKey> = {
@@ -210,13 +212,22 @@ function SessionSecretsSection() {
           variant={ButtonVariant.Secondary}
           // Add checks the new name against the listed names, so it waits
           // for a complete first list. The list below shows the loading or
-          // retry state; a refresh keeps the last complete list.
-          disabled={secrets.data === undefined}
+          // retry state; a refresh keeps the last complete list. The service
+          // rejects every new secret at the count limit.
+          disabled={
+            secrets.data === undefined ||
+            secrets.data.length >= MAX_SESSION_SECRETS
+          }
           onClick={() => setEditing(null)}
         >
           {t("secrets.add")}
         </Button>
       </div>
+      {secrets.data && secrets.data.length >= MAX_SESSION_SECRETS ? (
+        <p className="muted" role="status">
+          {t("secrets.limitReached", { count: MAX_SESSION_SECRETS })}
+        </p>
+      ) : null}
       <QueryBoundary
         query={secrets}
         loading={t("secrets.loading")}
