@@ -97,24 +97,32 @@ interface DeviceRunnerCount {
   count: number;
 }
 
-function runnerCountList(
-  counts: ReadonlyMap<RunnerState, number>,
+function orderedRunnerStates(
+  states: Iterable<RunnerState>,
   preferredStates: readonly RunnerState[] = [],
-): DeviceRunnerCount[] {
+): RunnerState[] {
   const preferred = [...new Set(preferredStates)];
-  const states = [
+  return [
     ...preferred,
     ...RUNNER_ORDER.filter((state) => !preferred.includes(state)),
-    ...[...counts.keys()]
+    ...[...states]
       .filter(
         (state) => !preferred.includes(state) && !RUNNER_ORDER.includes(state),
       )
       .sort((a, b) => a - b),
   ];
-  return states.flatMap((state) => {
-    const count = counts.get(state) ?? 0;
-    return count > 0 ? [{ state, count }] : [];
-  });
+}
+
+function runnerCountList(
+  counts: ReadonlyMap<RunnerState, number>,
+  preferredStates: readonly RunnerState[] = [],
+): DeviceRunnerCount[] {
+  return orderedRunnerStates(counts.keys(), preferredStates).flatMap(
+    (state) => {
+      const count = counts.get(state) ?? 0;
+      return count > 0 ? [{ state, count }] : [];
+    },
+  );
 }
 
 function liveDeviceRunnerCounts(
@@ -264,16 +272,21 @@ export function OverviewPage() {
   const runningCount = [...view.requests.values()].filter((r) =>
     RUNNING_REQUEST_STATES.has(r.state),
   ).length;
-  const runnersByState = RUNNER_ORDER.map((state) => ({
-    state,
-    runners: [...view.runners.values()].filter((r) => r.state === state),
-  }));
-  const busyRunners =
-    runnersByState.find((entry) => entry.state === RunnerState.BUSY)?.runners
-      .length ?? 0;
-  const warmRunners = [...view.runners.values()].filter((r) =>
-    WARM_RUNNER_STATES.has(r.state),
-  ).length;
+  const runnerCounts = new Map<RunnerState, number>();
+  for (const runner of view.runners.values()) {
+    runnerCounts.set(runner.state, (runnerCounts.get(runner.state) ?? 0) + 1);
+  }
+  const runnersByState = orderedRunnerStates(runnerCounts.keys()).map(
+    (state) => ({
+      state,
+      count: runnerCounts.get(state) ?? 0,
+    }),
+  );
+  const busyRunners = runnerCounts.get(RunnerState.BUSY) ?? 0;
+  const warmRunners = [...WARM_RUNNER_STATES].reduce(
+    (sum, state) => sum + (runnerCounts.get(state) ?? 0),
+    0,
+  );
   const awaitingFirstSnapshot =
     !view.hasSnapshot && view.live !== LiveState.Disconnected;
   // Device runner counts combine the delegated runners from GetCapacity with
@@ -480,14 +493,14 @@ export function OverviewPage() {
           <Loading label={t("overview.runners.loading")} />
         ) : view.hasSnapshot ? (
           <dl className="runner-state-grid">
-            {runnersByState.map(({ state, runners }) => (
+            {runnersByState.map(({ state, count }) => (
               <div
                 className="runner-state-card"
                 key={state}
-                data-active={runners.length > 0}
+                data-active={count > 0}
               >
-                <dt>{t(labels.runnerState[state])}</dt>
-                <dd>{formatNumber(runners.length)}</dd>
+                <dt>{t(enumLabel(labels.runnerState, state))}</dt>
+                <dd>{formatNumber(count)}</dd>
               </div>
             ))}
           </dl>

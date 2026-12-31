@@ -393,6 +393,30 @@ describe.each(LANGUAGES)(
       expect(first!.at(-1)!.textContent).toContain(unknown);
     });
 
+    test("counts an unfamiliar runner state in the Overview summary", async () => {
+      await renderConsole(`/orgs/${MOCK_IDS.acme}`, lang, {
+        watchQueue(response: MessageShape<typeof WatchQueueResponseSchema>) {
+          if (
+            response.event.case === "runner" &&
+            response.event.value.runnerId === MOCK_IDS.busyRunner
+          ) {
+            response.event.value.state = NEWER as RunnerState;
+          }
+        },
+      });
+
+      const summary = (
+        await screen.findByRole("heading", {
+          name: lang === "en" ? "Runners by state" : "상태별 러너",
+        })
+      ).closest("section");
+      expect(summary).not.toBeNull();
+      const unknownCard = await within(summary!).findByText(unknown, {
+        selector: "dt",
+      });
+      expect(unknownCard.nextElementSibling?.textContent).toBe("1");
+    });
+
     test("labels runner profile kinds and priorities", async () => {
       await renderConsole(acmePath("profiles"), lang, {
         listRunnerProfiles(
