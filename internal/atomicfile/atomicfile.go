@@ -67,9 +67,10 @@ var (
 // until it returns, or until its staged file is removed so it cannot rename
 // stale content over a newer generation.
 type replaceSlot struct {
-	token chan struct{}
-	refs  int
-	key   string
+	token  chan struct{}
+	refs   int
+	key    string
+	claims map[*replaceClaim]struct{}
 }
 
 // replaceClaim is the replacement turn acquired by one writer. The turn can
@@ -97,6 +98,9 @@ func (c *replaceClaim) release() {
 				replaceStages[c.stage] = claims
 			}
 		}
+		if c.slot.claims != nil {
+			delete(c.slot.claims, c)
+		}
 		c.slot.refs--
 		if c.slot.refs == 0 {
 			delete(replaceSlots, c.slot.key)
@@ -111,6 +115,40 @@ var (
 	replaceSlots   = map[string]*replaceSlot{}
 	replaceStages  = map[string][]*replaceClaim{}
 )
+
+// ReconcileReplacementStages checks the replacement claims registered for
+// destination path. gone reports whether stage is confirmed absent or removed;
+// a claim whose stage is gone can no longer publish stale content and is
+// released, while other claims stay. It returns the first error from gone after
+// checking all claims.
+func ReconcileReplacementStages(dest string, gone func(stage string) (bool, error)) error {
+	key := replaceDestinationKey(dest)
+	replaceSlotsMu.Lock()
+	slot := replaceSlots[key]
+	var claims []*replaceClaim
+	if slot != nil {
+		for claim := range slot.claims {
+			if claim.stage != "" {
+				claims = append(claims, claim)
+			}
+		}
+	}
+	replaceSlotsMu.Unlock()
+	var firstErr error
+	for _, claim := range claims {
+		ok, err := gone(claim.stage)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if ok {
+			claim.release()
+		}
+	}
+	return firstErr
+}
 
 // ReleaseReplacementStage releases the replacement turn of a writer whose
 // finished staged file is stage. The caller must call it only after it
@@ -195,11 +233,15 @@ func acquireReplaceSlot(ctx context.Context, deadline time.Time, path, stage str
 			return nil, err
 		}
 		claim := &replaceClaim{slot: slot, stage: stage}
-		if stage != "" {
-			replaceSlotsMu.Lock()
-			replaceStages[stage] = append(replaceStages[stage], claim)
-			replaceSlotsMu.Unlock()
+		replaceSlotsMu.Lock()
+		if slot.claims == nil {
+			slot.claims = map[*replaceClaim]struct{}{}
 		}
+		slot.claims[claim] = struct{}{}
+		if stage != "" {
+			replaceStages[stage] = append(replaceStages[stage], claim)
+		}
+		replaceSlotsMu.Unlock()
 		return claim.release, nil
 	case <-ctx.Done():
 		abandonRef()

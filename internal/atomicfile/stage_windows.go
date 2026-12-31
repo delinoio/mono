@@ -64,20 +64,31 @@ func openStageFile(name string, access, disposition uint32) (*os.File, error) {
 	return os.NewFile(uintptr(h), name), nil
 }
 
-// windowsStagePath applies the extended-length prefix to an absolute long
-// path, as os.OpenFile does for CreateFile calls.
+// windowsStagePath applies the extended-length prefix to a long path, as
+// os.OpenFile does for CreateFile calls. Relative paths are resolved against
+// the working directory first, so a short relative name under a deep working
+// directory still gets the prefix. Device namespaces and already prefixed paths
+// are preserved unchanged.
 func windowsStagePath(name string) string {
-	if len(name) < 248 || strings.HasPrefix(name, `\\?\`) {
-		return name
+	return windowsStagePathWith(name, windowsFullPath)
+}
+
+func windowsFullPath(name string) (string, error) {
+	p, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return "", err
 	}
-	name = strings.ReplaceAll(name, "/", `\`)
-	if strings.HasPrefix(name, `\\`) {
-		return `\\?\UNC\` + strings.TrimPrefix(name, `\\`)
+	buf := make([]uint16, 260)
+	for {
+		n, err := windows.GetFullPathName(p, uint32(len(buf)), &buf[0], nil)
+		if err != nil {
+			return "", err
+		}
+		if int(n) < len(buf) {
+			return windows.UTF16ToString(buf[:n]), nil
+		}
+		buf = make([]uint16, n+1)
 	}
-	if filepath.IsAbs(name) {
-		return `\\?\` + name
-	}
-	return name
 }
 
 func splitTempPattern(pattern string) (prefix, suffix string, err error) {

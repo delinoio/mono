@@ -1122,6 +1122,123 @@ func TestWriteFileContextStalledReplaceHonorsDeadlineAndPreventsStaleOverwrite(t
 	}
 }
 
+// Reconciliation keeps a replacement claim while its stage still exists and
+// releases it once the stage is confirmed absent. A deferred stage therefore
+// keeps newer writes out until its turn can be released safely.
+func TestReconcileReplacementStageKeepsDeferredAndReleasesAbsent(t *testing.T) { //nolint:paralleltest // Replaces process-wide test hooks.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseFn := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(func() {
+		releaseFn()
+		_ = os.Chmod(dir, 0o700)
+	})
+	stageCh := make(chan string, 1)
+	staleDone := make(chan error, 1)
+	abandoned := make(chan struct{})
+	var abandonedOnce sync.Once
+	restoreAbandon := SetAfterAbandonAttemptForTest(func(string) {
+		abandonedOnce.Do(func() { close(abandoned) })
+	})
+	t.Cleanup(restoreAbandon)
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancel()
+	first := make(chan error, 1)
+	go func() {
+		first <- WriteFileContext(ctx, time.Time{}, path, []byte("stale"), Options{
+			Perm: 0o600,
+			Replace: func(src, dst string) error {
+				stageCh <- src
+				if err := os.Chmod(dir, 0o500); err != nil {
+					return err
+				}
+				close(started)
+				<-release
+				err := os.Rename(src, dst)
+				staleDone <- err
+				return err
+			},
+		})
+	}()
+	select {
+	case <-started:
+	case err := <-first:
+		t.Fatalf("first write ended before replacement started: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("stalled replacement did not start")
+	}
+	stage := <-stageCh
+	select {
+	case err := <-first:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("first write error = %v, want context deadline exceeded", err)
+		}
+	case <-time.After(2 * time.Second):
+		releaseFn()
+		t.Fatal("first write did not end at its deadline")
+	}
+	select {
+	case <-abandoned:
+		restoreAbandon()
+	case <-time.After(2 * time.Second):
+		t.Fatal("abandoned cleanup did not attempt removal")
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stage); err != nil {
+		releaseFn()
+		t.Fatalf("deferred stage disappeared before reconciliation: %v", err)
+	}
+	if err := ReconcileReplacementStages(path, func(string) (bool, error) { return false, nil }); err != nil {
+		releaseFn()
+		t.Fatalf("reconcile existing stage: %v", err)
+	}
+	blockedCtx, blockedCancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer blockedCancel()
+	if err := WriteFileContext(blockedCtx, time.Time{}, path, []byte("newer"), Options{Perm: 0o600}); !errors.Is(err, context.DeadlineExceeded) {
+		releaseFn()
+		t.Fatalf("newer write while deferred stage exists = %v, want deadline exceeded", err)
+	}
+	if err := os.Remove(stage); err != nil {
+		releaseFn()
+		t.Fatal(err)
+	}
+	if err := ReconcileReplacementStages(path, func(stage string) (bool, error) {
+		if _, err := os.Lstat(stage); errors.Is(err, os.ErrNotExist) {
+			return true, nil
+		} else if err != nil {
+			return false, err
+		}
+		return false, nil
+	}); err != nil {
+		releaseFn()
+		t.Fatalf("reconcile absent stage: %v", err)
+	}
+	if err := WriteFileContext(context.Background(), time.Time{}, path, []byte("newer"), Options{Perm: 0o600}); err != nil {
+		releaseFn()
+		t.Fatalf("newer write after stage released: %v", err)
+	}
+	releaseFn()
+	select {
+	case err := <-staleDone:
+		if err == nil {
+			t.Fatal("stalled replacement renamed the removed stage")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("stalled replacement did not finish after release")
+	}
+	if got := readString(t, path); got != "newer" {
+		t.Fatalf("content after stale release = %q, want newer", got)
+	}
+}
+
 func TestWriteFileTempPathOwnershipReleasedAfterSuccessAndFailures(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
