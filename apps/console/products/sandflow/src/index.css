@@ -291,6 +291,15 @@
   border-radius: 14px;
   padding: 5px;
 }
+/* Deep chains stop adding indentation and chrome so fields stay readable. */
+.sandflow-root .steps .steps .steps .steps {
+  padding-left: 0;
+  border-left: 0;
+}
+.sandflow-root .steps .steps .steps .steps .step {
+  padding: 0;
+  border: 0;
+}
 .sandflow-root summary {
   display: flex;
   flex-wrap: wrap;

@@ -20,6 +20,7 @@ import { createMockTransport as sandrun } from "../../products/sandrun/e2e/profi
 import { browserTransport as sandcrew } from "../../products/sandcrew/src/mock/browser.ts";
 import { MOCK_IDS as sandcrewIds } from "../../products/sandcrew/src/mock/mock-api.ts";
 import { WorkflowService } from "../../../../protos/delino/sandflow/v1/sandflow_pb.ts";
+import { NESTED_EVENT_FIXTURE_KEY, nestedEventFixture } from "./sandflow.ts";
 
 // The product seeds predate the shared directory. Give the fixtures the same
 // IDs before seeding until they use one shared set of organizations.
@@ -121,6 +122,12 @@ export function createConnectTransport(
   return transport;
 }
 
+function fixtureRequested() {
+  return sessionStorage.getItem(NESTED_EVENT_FIXTURE_KEY)
+    ? nestedEventFixture()
+    : undefined;
+}
+
 function createBackend(baseUrl: string) {
   switch (baseUrl) {
     case resource:
@@ -134,8 +141,21 @@ function createBackend(baseUrl: string) {
     case sandflowResource:
       return createRouterTransport((router) =>
         router.service(WorkflowService, {
-          listWorkflows: () => ({ workflows: [] }),
+          listWorkflows: () => {
+            const fixture = fixtureRequested();
+            return fixture
+              ? { workflows: [fixture.workflow] }
+              : { workflows: [] };
+          },
           listRunnerProfiles: () => ({ profiles: [] }),
+          listRuns: () => {
+            const fixture = fixtureRequested();
+            return fixture ? { runs: [fixture.run] } : { runs: [] };
+          },
+          getRun: () => {
+            const fixture = fixtureRequested();
+            return fixture ? { run: fixture.run } : {};
+          },
         }),
       );
     default:
