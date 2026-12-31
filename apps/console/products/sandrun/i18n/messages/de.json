@@ -24,6 +24,7 @@
   "errors.invalidArgument": "Die Anfrage ist ungültig.",
   "errors.titled": "{title} {message}",
   "errors.refreshFailed": "Die letzte Aktualisierung ist fehlgeschlagen. Diese Seite ist möglicherweise nicht auf dem neuesten Stand. {message}",
+  "errors.repeatedContinuation": "Der Server hat dieselbe Seitenposition wiederholt, daher wurde die Liste vor dem Ende gestoppt. Beginnen Sie neu, um die Liste ab der ersten Seite zu laden.",
   "duration.seconds": "{seconds} s",
   "duration.minutes": "{minutes} min",
   "duration.hours": "{hours} h",

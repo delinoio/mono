@@ -28,6 +28,11 @@ import {
   PAGE_SIZE,
 } from "../api.ts";
 import {
+  hasRepeatedContinuation,
+  nextPageTokenUnlessRepeated,
+  uniqueRows,
+} from "../complete-list-pagination.ts";
+import {
   deletedRunnerDevSession,
   endCachedDevSession,
 } from "../dev-session-cache.ts";
@@ -94,6 +99,15 @@ function isDeletableRunnerState(state: RunnerState): boolean {
   return !TERMINAL_RUNNER_STATES.has(state) && state !== RunnerState.DELETING;
 }
 
+/** Lists each loaded runner once, at its first position. */
+function runnersById(data: InfiniteData<ListRunnersResponse> | undefined) {
+  return uniqueRows(
+    data?.pages,
+    (page) => page.runners,
+    (runner) => runner.runnerId,
+  );
+}
+
 /** Route `runners`: runners with profile, device, state and end reason. */
 export function RunnersPage() {
   const { lang, t } = useI18n();
@@ -136,7 +150,7 @@ export function RunnersPage() {
     {
       transport,
       pageParamKey: "pageToken",
-      getNextPageParam: (last) => last.nextPageToken || undefined,
+      getNextPageParam: nextPageTokenUnlessRepeated,
     },
   );
   const list = useInfiniteQuery(listOptions);
@@ -171,9 +185,9 @@ export function RunnersPage() {
     data: InfiniteData<ListRunnersResponse> | undefined,
   ) {
     if (!admin || deletingId === undefined) return false;
-    const selected = data?.pages
-      .flatMap((page) => page.runners)
-      .find((runner) => runner.runnerId === deletingId);
+    const selected = runnersById(data).find(
+      (runner) => runner.runnerId === deletingId,
+    );
     return selected !== undefined && isDeletableRunnerState(selected.state);
   }
   const deleteOpen = canDeleteSelection(usableQueryData(list));
@@ -184,7 +198,11 @@ export function RunnersPage() {
     () => new Intl.NumberFormat(lang).format,
     [lang],
   );
-  const loadedRunners = usableQueryData(list)?.pages.flatMap((p) => p.runners);
+  const loadedData = usableQueryData(list);
+  const loadedRunners = useMemo(
+    () => (loadedData === undefined ? undefined : runnersById(loadedData)),
+    [loadedData],
+  );
   const summary = useMemo(() => {
     let busy = 0;
     let warm = 0;
@@ -207,6 +225,12 @@ export function RunnersPage() {
   }, [loadedRunners]);
   const hasActiveFilters =
     state !== ALL || effectiveProfileId !== "" || includeEnded;
+  const repeatedContinuation = hasRepeatedContinuation(list.data);
+  const restart = () =>
+    void queryClient.resetQueries({
+      queryKey: listOptions.queryKey,
+      exact: true,
+    });
 
   return (
     <>
@@ -296,7 +320,7 @@ export function RunnersPage() {
       ) : null}
       <QueryBoundary query={list} loading={t("runners.loading")}>
         {(data) => {
-          const runners = data.pages.flatMap((p) => p.runners);
+          const runners = runnersById(data);
           return runners.length === 0 ? (
             <SetupEmpty
               organizationId={organizationId}
@@ -486,7 +510,11 @@ export function RunnersPage() {
           );
         }}
       </QueryBoundary>
-      <ListPagination query={list} />
+      <ListPagination
+        query={list}
+        onRestart={restart}
+        repeatedContinuation={repeatedContinuation}
+      />
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={(open) => !open && setDeletingId(undefined)}

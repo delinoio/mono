@@ -300,6 +300,7 @@ export function QueryBoundary<T>({
 export function ListPagination({
   query,
   onRestart,
+  repeatedContinuation = false,
 }: {
   query: BoundaryQuery<unknown> & {
     hasNextPage: boolean;
@@ -313,12 +314,38 @@ export function ListPagination({
    * succeed. Other failures keep retrying with the same token.
    */
   onRestart?: () => void;
+  /**
+   * The loaded pages end with a continuation token that the chain already
+   * used. The list keeps its rows and offers a restart from the first page.
+   */
+  repeatedContinuation?: boolean;
 }) {
   const { t } = useI18n();
-  if (!query.hasNextPage || showsFullError(query)) return null;
+  if (showsFullError(query)) return null;
+
+  const busy = isRefreshing(query);
+  if (repeatedContinuation) {
+    const restart = onRestart ?? (() => void query.refetch());
+    return (
+      <div className="list-pagination">
+        <div className="notice notice-error" role="alert">
+          <p>{t("errors.repeatedContinuation")}</p>
+          <Button
+            type="button"
+            variant={ButtonVariant.Secondary}
+            disabled={busy}
+            pendingAnnouncement={t("common.loading")}
+            onClick={restart}
+          >
+            {t("common.startOver")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  if (!query.hasNextPage) return null;
 
   const loadMore = () => void query.fetchNextPage({ cancelRefetch: false });
-  const busy = isRefreshing(query);
   if (query.isFetchNextPageError && !busy) {
     if (
       onRestart &&

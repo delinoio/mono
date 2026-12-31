@@ -24,6 +24,7 @@
   "errors.invalidArgument": "The request is not valid.",
   "errors.titled": "{title} {message}",
   "errors.refreshFailed": "The last refresh failed, so this page may be out of date. {message}",
+  "errors.repeatedContinuation": "The server repeated a page cursor, so the list stopped before the end. Start over to load the list from the first page.",
   "duration.seconds": "{seconds} s",
   "duration.minutes": "{minutes} min",
   "duration.hours": "{hours} h",

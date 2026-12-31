@@ -24,6 +24,7 @@
   "errors.invalidArgument": "リクエストが無効です。",
   "errors.titled": "{title} {message}",
   "errors.refreshFailed": "前回の更新に失敗したため、このページの情報が古い可能性があります。{message}",
+  "errors.repeatedContinuation": "サーバーがページカーソルを繰り返したため、リストは途中で停止しました。最初からやり直して、1 ページ目からリストを読み込んでください。",
   "duration.seconds": "{seconds}秒",
   "duration.minutes": "{minutes}分",
   "duration.hours": "{hours}時間",
