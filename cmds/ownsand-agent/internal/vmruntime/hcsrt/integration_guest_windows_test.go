@@ -88,7 +88,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if os.Getenv("OWNSAND_TEST_VERBOSE") != "" {
 		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
-	stateDir := os.Getenv(envStateDir)
+	stateDir := lockRetainedStateDir(t)
 	if stateDir == "" {
 		stateDir = t.TempDir()
 	} else if err := os.MkdirAll(stateDir, 0o700); err != nil {

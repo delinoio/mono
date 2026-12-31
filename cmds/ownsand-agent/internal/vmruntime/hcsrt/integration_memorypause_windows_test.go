@@ -33,7 +33,7 @@ func TestHyperVMemoryStatePause(t *testing.T) {
 		t.Skipf("set %s and %s to run the Hyper-V memory-state pause test", envKernel, envLifecycleRootfs)
 	}
 	vmsDir := t.TempDir()
-	if dir := os.Getenv(envStateDir); dir != "" {
+	if dir := lockRetainedStateDir(t); dir != "" {
 		st, err := store.Open(dir)
 		if err != nil {
 			t.Fatal(err)

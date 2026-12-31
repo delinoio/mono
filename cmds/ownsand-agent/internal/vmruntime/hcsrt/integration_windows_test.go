@@ -69,6 +69,21 @@ const (
 
 const orgID = "0192f4b6-7c3a-7def-8abc-0123456789ab"
 
+var retainedStateMu sync.Mutex
+
+// lockRetainedStateDir gives one fixture exclusive use of the configured
+// directory until its VM cleanup finishes. Otherwise startup reconciliation
+// could adopt and stop another fixture's VMs. Private directories need no lock.
+func lockRetainedStateDir(t *testing.T) string {
+	t.Helper()
+	dir := os.Getenv(envStateDir)
+	if dir != "" {
+		retainedStateMu.Lock()
+		t.Cleanup(retainedStateMu.Unlock)
+	}
+	return dir
+}
+
 type sink struct {
 	mu     sync.Mutex
 	frames []*ownsandv1.DataFrame
@@ -309,7 +324,7 @@ func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 	if os.Getenv("OWNSAND_TEST_VERBOSE") != "" {
 		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
-	stateDir := os.Getenv(envStateDir)
+	stateDir := lockRetainedStateDir(t)
 	if stateDir == "" {
 		stateDir = t.TempDir()
 	} else if err := os.MkdirAll(stateDir, 0o700); err != nil {
