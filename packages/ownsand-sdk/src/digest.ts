@@ -10,7 +10,7 @@ import type {
 } from "@delino/ownsand-protos/v1/data_frame_pb";
 
 /** Size of a binding salt: 32 random bytes per operation. */
-export const BINDING_SALT_SIZE = 32;
+const BINDING_SALT_SIZE = 32;
 
 /**
  * The fields of a `RelayRequestBinding`. The request digest is the SHA-256 of

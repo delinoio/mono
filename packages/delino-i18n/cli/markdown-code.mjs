@@ -2,13 +2,13 @@
 import yaml from "js-yaml";
 
 const LINK_WHITESPACE = /^[ \t]*(?:\r?\n[ \t]*)?/u;
-export const ANGLE_DESTINATION = /^<(?:\\[\\<>]|\\(?![\\<>])|[^\\<>\r\n])*>/u;
+const ANGLE_DESTINATION = /^<(?:\\[\\<>]|\\(?![\\<>])|[^\\<>\r\n])*>/u;
 // A link title can continue on the next line but never holds a blank line
 // (CommonMark): the paragraph ends there, so the sequence is neither a title nor
 // part of a definition or inline link. A line with only block quote markers is
 // blank inside its quote.
 const TITLE_LINE_BREAK = String.raw`(?:\r\n|\r(?!\n)|\n)(?![ \t]*(?:>[ \t]*)*(?:[\r\n]|$))`;
-export const LINK_TITLE = new RegExp(
+const LINK_TITLE = new RegExp(
   String.raw`^(?:"(?:\\.|[^"\\\r\n]|${TITLE_LINE_BREAK})*"|'(?:\\.|[^'\\\r\n]|${TITLE_LINE_BREAK})*'|\((?:\\.|[^()\\\r\n]|${TITLE_LINE_BREAK})*\))`,
   "u",
 );

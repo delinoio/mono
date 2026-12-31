@@ -41,7 +41,7 @@ class Emitter {
 }
 
 /** The peer connection methods that a test can hold pending. */
-export type HoldableMethod =
+type HoldableMethod =
   "createOffer" | "setLocalDescription" | "setRemoteDescription";
 
 /** The fake agent side of a data channel. */
