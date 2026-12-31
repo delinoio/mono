@@ -117,6 +117,9 @@ message CreateSandboxRequest {
   SandboxPriority priority = 10;
   // Omit for immediate placement only. Must be positive and at most 24 hours.
   google.protobuf.Duration max_queue_wait = 11;
+  // Delegated creates only. Delete the sandbox when this acting membership
+  // ends or loses OwnSand access. Empty leaves the lifetime independent.
+  string lifetime_membership_id = 12;
 }
 
 message CreateSandboxResponse {

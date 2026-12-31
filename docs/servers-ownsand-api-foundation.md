@@ -87,6 +87,8 @@ Require exactly one nonblank UTF-8 `Delino-Acting-User` of at most 128 bytes. Re
 
 Allow `ListOrganizations`, `GetOrganization`, `ListDevices`, `GetDevice` and every RPC of `WarmPoolService`, `SandboxService`, `SnapshotService`, `DataPathService` and `RelayService`. Reject other registered RPCs with `permission_denied`, including billing, enrollment, key management and device administration, even for owners. Use live Accounts membership and product grants, ordinary organization sandboxes and the acting user's limits. Bind relay grants to that caller and user. Log both IDs and keep the acting user in `actor_id` and calling service in `client_id` on audit events, including asynchronous delete completion.
 
+For a delegated create with [`lifetime_membership_id`](protos-ownsand-api-contract.md#create-request), persist the verified membership with the sandbox in the creation or warm claim transaction. The directory worker checks the creator’s OwnSand grant at one-minute intervals even after the local membership disappears. On explicit denial or a replacement membership, cancel queued work or request deletion as the system actor. Retry pending deletes until terminal. Directory errors preserve the sandbox for the next check. Leave other sandboxes alone.
+
 ### Authentication
 
 The server accepts three kinds of credentials in the `Authorization: Bearer` header. It selects the validator from the credential shape and never tries a second validator after the first one rejects the credential.

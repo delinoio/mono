@@ -17,6 +17,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/go/uuidv7"
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
@@ -44,14 +45,17 @@ var (
 
 // Creation is one CreateSession or RestartSessionFromTranscript call.
 type Creation struct {
-	MembershipID                            string
-	DelegateClientID                        string
-	PermissionMode                          pb.PermissionMode
-	OrganizationID, UserID, ClientRequestID string
-	Vendor                                  pb.AgentVendor
-	RunnerProfileID, Message, Label, ModeID string
-	SecretIDs                               []string
-	Options                                 []Option
+	SandboxSpec                                        *pb.SandboxSpec
+	ExistingSandboxID, WorkspacePath, OutputSchemaJSON string
+	FallbackVendors                                    []pb.AgentVendor
+	MembershipID                                       string
+	DelegateClientID                                   string
+	PermissionMode                                     pb.PermissionMode
+	OrganizationID, UserID, ClientRequestID            string
+	Vendor                                             pb.AgentVendor
+	RunnerProfileID, Message, Label, ModeID            string
+	SecretIDs                                          []string
+	Options                                            []Option
 	// PreviousSessionID is set for a restart. The other fields except Message
 	// then come from that session.
 	PreviousSessionID string
@@ -60,6 +64,10 @@ type Creation struct {
 // creationRequest is the validated request of an intent. The first message is
 // only in the encoded input.
 type creationRequest struct {
+	SandboxSpecJSON   json.RawMessage   `json:"sandbox_spec,omitempty"`
+	ExistingSandboxID string            `json:"existing_sandbox_id,omitempty"`
+	OutputSchemaJSON  string            `json:"output_schema_json,omitempty"`
+	FallbackVendors   []pb.AgentVendor  `json:"fallback_vendors,omitempty"`
 	MembershipID      string            `json:"membership_id,omitempty"`
 	OriginClientID    string            `json:"origin_client_id,omitempty"`
 	DelegateClientID  string            `json:"delegate_client_id,omitempty"`
@@ -124,6 +132,14 @@ func (c *Creation) fingerprint() ([]byte, error) {
 	slices.Sort(ids)
 	message := sha256.Sum256([]byte(c.Message))
 	fields := []any{1, c.PreviousSessionID, c.Vendor, c.RunnerProfileID, message[:], c.Label, slices.Compact(ids), c.ModeID, c.Options, c.PermissionMode}
+	// Keep the fingerprint of every pre-existing SandRun request stable.
+	if c.SandboxSpec != nil || c.ExistingSandboxID != "" || c.OutputSchemaJSON != "" || len(c.FallbackVendors) > 0 {
+		spec, err := proto.MarshalOptions{Deterministic: true}.Marshal(c.SandboxSpec)
+		if err != nil {
+			return nil, err
+		}
+		fields = append(fields, spec, c.ExistingSandboxID, c.WorkspacePath, c.OutputSchemaJSON, c.FallbackVendors)
+	}
 	raw, err := json.Marshal(fields)
 	if err != nil {
 		return nil, err
@@ -159,7 +175,10 @@ func (c *Creation) validate() error {
 	if c.Vendor != pb.AgentVendor_AGENT_VENDOR_CLAUDE_CODE && c.Vendor != pb.AgentVendor_AGENT_VENDOR_OPENAI_CODEX {
 		return invalid("invalid vendor: must be a supported AgentVendor value")
 	}
-	if !uuidv7.Valid(c.RunnerProfileID) {
+	if err := c.validateOptions(); err != nil {
+		return err
+	}
+	if c.RunnerProfileID != "" && !uuidv7.Valid(c.RunnerProfileID) {
 		return invalid("invalid runner_profile_id: must be a UUID v7")
 	}
 	c.RunnerProfileID = strings.ToLower(c.RunnerProfileID)
@@ -285,11 +304,12 @@ func (s *Service) existing(ctx context.Context, c *Creation, print []byte) (*Ses
 // prepare runs every check of the request before step 1. It writes nothing.
 func (s *Service) prepare(ctx context.Context, c *Creation, id string) (*creationRequest, []byte, error) {
 	restart := c.PreviousSessionID != ""
-	inputID, input, err := encodePrompt(c.Message, restart)
-	if err != nil {
-		return nil, nil, err
+	r := &creationRequest{
+		DelegateClientID: c.DelegateClientID, PermissionMode: c.PermissionMode, Vendor: c.Vendor,
+		RunnerProfileID: c.RunnerProfileID, Label: c.Label, ModeID: c.ModeID, Options: c.Options, SecretIDs: c.SecretIDs,
+		ExistingSandboxID: c.ExistingSandboxID, WorkspacePath: c.WorkspacePath,
+		OutputSchemaJSON: c.OutputSchemaJSON, FallbackVendors: c.FallbackVendors,
 	}
-	r := &creationRequest{DelegateClientID: c.DelegateClientID, PermissionMode: c.PermissionMode, Vendor: c.Vendor, RunnerProfileID: c.RunnerProfileID, Label: c.Label, ModeID: c.ModeID, Options: c.Options, SecretIDs: c.SecretIDs, InputID: inputID}
 	r.MembershipID, r.OriginClientID = c.MembershipID, sandrun.Origin(ctx)
 	if restart {
 		prev, err := s.Load(ctx, c.PreviousSessionID)
@@ -306,14 +326,37 @@ func (s *Service) prepare(ctx context.Context, c *Creation, id string) (*creatio
 			return nil, nil, precondition("The original permission mode is missing. Start a new session.")
 		}
 		r.Vendor, r.RunnerProfileID, r.Label = prev.Vendor, prev.RunnerProfileID, prev.Label
+		r.OutputSchemaJSON, r.FallbackVendors = prev.OutputSchemaJSON, prev.FallbackVendors
+		r.SandboxSpecJSON, r.WorkspacePath = prev.SandboxSpecJSON, prev.WorkspacePath
+		if prev.ExecutorKind == attach {
+			r.ExistingSandboxID = prev.DevSessionID
+		}
 		r.PermissionMode = prev.Runtime.StartPermission
 		r.ModeID, r.Options, r.PreviousSessionID = prev.Runtime.StartMode, prev.Runtime.StartOptions, prev.ID
 		if r.SecretIDs, err = s.selections(ctx, prev.ID); err != nil {
 			return nil, nil, err
 		}
 	}
-	if err := s.checkProfile(ctx, c, r); err != nil {
+	inputID, input, err := r.firstPrompt(c.Message, id, restart)
+	if err != nil {
 		return nil, nil, err
+	}
+	r.InputID = inputID
+	if err := s.prepareExecutor(ctx, c, r, id); err != nil {
+		return nil, nil, err
+	}
+	for _, v := range r.FallbackVendors {
+		fallback, err := s.loadCredential(ctx, c.OrganizationID, c.UserID, v, "")
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil, errNoCredential
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := fallback.open(s.Keys, c.OrganizationID); err != nil {
+			return nil, nil, err
+		}
+		clear(fallback.value)
 	}
 	cred, err := s.loadCredential(ctx, c.OrganizationID, c.UserID, r.Vendor, "")
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -338,7 +381,7 @@ func (s *Service) prepare(ctx context.Context, c *Creation, id string) (*creatio
 	if secretsSize(selected) > MaxSecretsBytes {
 		return nil, nil, errSecretsSize
 	}
-	if size := execSize(bridgeExec(r.GuestOS, r.WorkspacePath, id, cred, selected)); size > MaxExecBytes {
+	if size := execSize(bridgeExec(r.GuestOS, r.WorkspacePath, id, cred, selected, r.kind())); size > MaxExecBytes {
 		s.tooLarge(ctx, []any{"organization_id", c.OrganizationID, "user_id", c.UserID, "session_id", id}, metrics.ExecCreate, size, cred, selected)
 		return nil, nil, errExecSize
 	}
@@ -480,13 +523,16 @@ func (s *Service) attempt(ctx context.Context, id string) (*Session, error) {
 	}
 	call, cancel := context.WithTimeout(ctx, createDeadline)
 	defer cancel()
-	dev, err := s.SandRun.CreateDevSession(call, i.UserID, &sandrunv1.CreateDevSessionRequest{OrganizationId: i.OrganizationID, RunnerProfileId: i.Request.RunnerProfileID, Label: devLabel(id), ClientRequestId: id})
+	dev, err := s.createExecutor(call, i)
 	if err != nil {
-		if !definitive(err) {
+		if !definitive(err) && i.Request.kind() != attach {
 			return nil, errCreating
 		}
 		if _, dbErr := s.DB.Pool.Exec(ctx, "DELETE FROM session_creation_intents WHERE session_id=$1 AND phase='PENDING'", id); dbErr != nil {
 			s.Log.WarnContext(ctx, "session_intent_delete_failed", "session_id", id)
+		}
+		if i.Request.kind() != legacy {
+			return nil, ownError(err)
 		}
 		return nil, createError(err)
 	}
@@ -539,9 +585,11 @@ func (s *Service) commit(ctx context.Context, i *intent, dev *sandrunv1.DevSessi
 			return pgx.ErrNoRows
 		}
 		if _, err = tx.Exec(ctx, `INSERT INTO sessions(session_id,organization_id,owner_user_id,label,vendor,runner_profile_id,guest_os,dev_session_id,state,vendor_credential_id,
- user_generation,previous_session_id,client_request_id,request_fingerprint,created_at,dev_state,workspace_path,runtime,permission_mode,delegate_client_id)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$10,$11,$12,$13,$14,1,$15,$16,$17,$18)`, i.SessionID, i.OrganizationID, i.UserID, r.Label, r.Vendor, r.RunnerProfileID, r.GuestOS, dev.GetDevSessionId(),
-			r.CredentialID, r.UserGeneration, previous, i.ClientRequestID, i.Fingerprint, i.CreatedAt, r.WorkspacePath, runtime, r.PermissionMode, r.DelegateClientID); err != nil {
+ user_generation,previous_session_id,client_request_id,request_fingerprint,created_at,dev_state,workspace_path,runtime,permission_mode,delegate_client_id,
+ executor_kind,ownsand_sandbox_id,sandbox_owned,sandbox_spec_json,output_schema_json,fallback_vendors)
+ VALUES($1,$2,$3,$4,$5,nullif($6,'')::uuid,$7,CASE WHEN $19=1 THEN $8::uuid END,1,$9,$10,$11,$12,$13,$14,1,$15,$16,$17,$18,
+ $19,CASE WHEN $19<>1 THEN $8::uuid END,$20,$21,$22,coalesce($23::int[],'{}'))`, i.SessionID, i.OrganizationID, i.UserID, r.Label, r.Vendor, r.RunnerProfileID, r.GuestOS, dev.GetDevSessionId(),
+			r.CredentialID, r.UserGeneration, previous, i.ClientRequestID, i.Fingerprint, i.CreatedAt, r.WorkspacePath, runtime, r.PermissionMode, r.DelegateClientID, r.kind(), r.kind() != attach, r.SandboxSpecJSON, r.OutputSchemaJSON, r.FallbackVendors); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(ctx, `INSERT INTO session_secret_selections(session_id,session_secret_id) SELECT $1,session_secret_id FROM session_secrets
@@ -576,7 +624,7 @@ func (s *Service) commit(ctx context.Context, i *intent, dev *sandrunv1.DevSessi
 	if gone {
 		// The membership reconciliation retired the intent. This deletion removes
 		// the dev session that the call created, and the recovery settles the row.
-		_ = s.deleteDev(ctx, i.UserID, i.OrganizationID, dev.GetDevSessionId())
+		_ = s.deleteDev(ctx, i.Request.kind(), i.UserID, i.OrganizationID, dev.GetDevSessionId())
 		return nil, ErrGone
 	}
 	var pg *pgconn.PgError

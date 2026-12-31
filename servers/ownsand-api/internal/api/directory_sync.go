@@ -8,10 +8,12 @@ import (
 	"log/slog"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 
 	pb "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/internal/productaccess"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
 )
@@ -200,7 +202,7 @@ func (s *Service) activate(ctx context.Context) error {
 func (s *Service) DirectoryWorker(ctx context.Context) {
 	for ctx.Err() == nil {
 		idle := true
-		for _, step := range []func(context.Context) error{s.activate, s.reconcileMember, s.reconcileEmpty} {
+		for _, step := range []func(context.Context) error{s.activate, s.reconcileMember, s.reconcileEmpty, s.reconcileSandboxAccess} {
 			if !s.Lease.Held() {
 				break
 			}
@@ -221,4 +223,40 @@ func (s *Service) DirectoryWorker(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// A delegated caller cannot delete after the acting user loses access. OwnSand
+// retains the original membership independently of the caller and its session.
+func (s *Service) reconcileSandboxAccess(ctx context.Context) error {
+	var id, org, user, member string
+	var deleting bool
+	err := s.DB.Pool.QueryRow(ctx, `UPDATE sandboxes SET access_check_after=now()+interval '1 minute'
+		WHERE sandbox_id=(SELECT sandbox_id FROM sandboxes
+			WHERE lifetime_membership_id IS NOT NULL AND end_time IS NULL AND access_check_after<=now()
+			ORDER BY access_check_after LIMIT 1 FOR UPDATE SKIP LOCKED)
+		RETURNING sandbox_id::text,organization_id::text,created_by_id,lifetime_membership_id::text,delete_pending`).Scan(&id, &org, &user, &member, &deleting)
+	if err != nil {
+		return err
+	}
+	// Retry a committed delete even after an agent error or access restoration.
+	if !deleting {
+		g, err := s.liveGrant(ctx, user, org)
+		if err != nil && connect.CodeOf(err) != connect.CodeNotFound {
+			return err
+		}
+		if err == nil && g.MembershipID == member {
+			return nil
+		}
+	}
+	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		sb, err := loadSandbox(ctx, tx, org, id, true)
+		if err != nil || isTerminal(sb.AgentState) {
+			return err
+		}
+		return s.requestSandboxDelete(ctx, tx, sb, auth.SystemPrincipal)
+	})
+	if err == nil {
+		s.notify()
+	}
+	return err
 }

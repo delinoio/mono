@@ -12,7 +12,6 @@ import (
 
 	"github.com/delinoio/mono/internal/backoff"
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
-	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/secrets"
 )
 
@@ -79,7 +78,7 @@ func (s *Service) refreshOnce(ctx context.Context, cur *Session) (skipReason, er
 	}
 	var data []byte
 	defer func() { clear(data) }()
-	err = sandrun.ReadFile(ctx, s.SandRun, cur.Dev(), cur.statePath("codex-home", "auth.json"), 0, func(chunk []byte) error {
+	err = s.Executor(cur).ReadFile(ctx, cur.Dev(), cur.statePath("codex-home", "auth.json"), 0, func(chunk []byte) error {
 		if len(data)+len(chunk) > MaxAuthJSON {
 			return errAuthJSON
 		}

@@ -41,6 +41,10 @@ func (s *Service) resolve(ctx context.Context, id string) (*Session, error) {
 		}
 		return nil, nil
 	}
+	if i.Request.kind() == attach {
+		// GetSandbox has no side effects. A retry can validate the attachment anew.
+		return nil, s.dropIntent(ctx, i, metrics.NotCreated)
+	}
 	if !i.Attempted {
 		// SandCrew never called CreateDevSession, so nothing is left to find.
 		tag, err := s.DB.Pool.Exec(ctx, "DELETE FROM session_creation_intents WHERE session_id=$1 AND phase='PENDING' AND attempted_at IS NULL", id)
@@ -101,7 +105,7 @@ func (s *Service) cleanupRetired(ctx context.Context, i *intent) error {
 	if dev == nil {
 		return s.dropIntent(ctx, i, metrics.NotCreated)
 	}
-	if err := s.deleteDev(ctx, i.UserID, i.OrganizationID, dev.DevSessionId); err != nil {
+	if err := s.deleteDev(ctx, i.Request.kind(), i.UserID, i.OrganizationID, dev.DevSessionId); err != nil {
 		s.Log.WarnContext(ctx, "retired_session_creation_unresolved", "session_id", i.SessionID, "organization_id", i.OrganizationID, "user_id", i.UserID, "dev_session_id", dev.DevSessionId)
 		return errCreating
 	}
@@ -119,6 +123,9 @@ func (s *Service) dropIntent(ctx context.Context, i *intent, result metrics.Crea
 // findDev looks for the dev session of the intent by its exact label, because
 // SandRun has no label filter.
 func (s *Service) findDev(ctx context.Context, i *intent) (*sandrunv1.DevSession, error) {
+	if i.Request.kind() == direct {
+		return s.findSandbox(ctx, i)
+	}
 	req := &sandrunv1.ListDevSessionsRequest{OrganizationId: i.OrganizationID, PageSize: 200, RunnerProfileId: i.Request.RunnerProfileID, IncludeEnded: true,
 		Owner: &sandrunv1.ListDevSessionsRequest_OwnedByCaller{OwnedByCaller: true}}
 	for {
@@ -139,7 +146,7 @@ func (s *Service) findDev(ctx context.Context, i *intent) (*sandrunv1.DevSession
 
 // cleanup deletes the dev session of a creation that cannot commit.
 func (s *Service) cleanup(ctx context.Context, i *intent) error {
-	if err := s.deleteDev(ctx, i.UserID, i.OrganizationID, *i.DevSessionID); err != nil {
+	if err := s.deleteDev(ctx, i.Request.kind(), i.UserID, i.OrganizationID, *i.DevSessionID); err != nil {
 		return err
 	}
 	tag, err := s.DB.Pool.Exec(ctx, "DELETE FROM session_creation_intents WHERE session_id=$1 AND phase='CLEANUP'", i.SessionID)

@@ -56,7 +56,7 @@ func (t *Tx) End(ctx context.Context, reason pb.SessionEndReason) error {
 	t.Pending = 0
 	now := t.Now
 	t.EndReason, t.EndedAt, t.ScheduledDeletion = &reason, &now, nil
-	t.DevCleanup = !Terminal(t.DevState)
+	t.DevCleanup = t.SandboxOwned && !Terminal(t.DevState)
 	t.Runtime.PauseRequested, t.Runtime.ResumeAfterPause, t.Runtime.Permissions = false, false, nil
 	t.Runtime.AcceptedPermissionMode = nil
 	switch reason {
@@ -79,6 +79,15 @@ func (t *Tx) applyDev(ctx context.Context, dev *sandrunv1.DevSession) error {
 			t.DevState, t.DevCleanup = dev.State, false
 		}
 		return nil
+	}
+	if t.ExecutorKind == direct && dev.State == sandrunv1.RequestState_REQUEST_STATE_RUNNING && pb.GuestOs(dev.GuestOs) != t.GuestOS {
+		// A snapshot or template can resolve to a different OS than the requested bridge.
+		return t.End(ctx, pb.SessionEndReason_SESSION_END_REASON_START_FAILED)
+	}
+	if t.ExecutorKind == attach && dev.State == sandrunv1.RequestState_REQUEST_STATE_PAUSED {
+		// External pauses belong to the sandbox owner. Wait for an external resume.
+		dev.State = sandrunv1.RequestState_REQUEST_STATE_RUNNING
+		dev.DeviceState = sandrunv1.DeviceState_DEVICE_STATE_OFFLINE
 	}
 	if dev.OwnsandDeviceId != "" {
 		t.Runtime.OwnSandDeviceID = dev.OwnsandDeviceId
@@ -193,10 +202,11 @@ func (s *Service) Poll(ctx context.Context, id string) (*Session, error) {
 		if err != nil || cur.Ended() && !cur.DevCleanup {
 			return cur, err
 		}
-		dev, err := s.SandRun.GetDevSession(ctx, cur.OwnerUserID, cur.OrganizationID, cur.DevSessionID)
+		dev, err := s.Executor(cur).GetDevSession(ctx, cur.OwnerUserID, cur.OrganizationID, cur.DevSessionID)
 		if sandrun.Code(err) == connect.CodeNotFound && err != nil {
-			// SandRun removed the dev session with the membership or the
-			// organization of its owner.
+			// Access loss ends collection. OwnSand enforces the lifetime
+			// membership independently, even if this user cannot delete.
+			// Attachments have no lifetime binding from SandCrew.
 			dev, err = &sandrunv1.DevSession{State: sandrunv1.RequestState_REQUEST_STATE_ENDED}, nil
 		}
 		if err != nil {
@@ -227,6 +237,9 @@ func (s *Service) applyNewer(ctx context.Context, seen *Session, dev *sandrunv1.
 // this change with input delivery. A retry must preserve any queued resume.
 func (s *Service) PauseSession(ctx context.Context, id string) (*Session, error) {
 	return s.Mutate(ctx, id, func(t *Tx) error {
+		if t.ExecutorKind == attach {
+			return precondition("An attached sandbox cannot be paused.")
+		}
 		switch t.derive(t.Pending) {
 		case pb.SessionState_SESSION_STATE_PAUSING, pb.SessionState_SESSION_STATE_PAUSED:
 			return nil
@@ -243,6 +256,9 @@ func (s *Service) PauseSession(ctx context.Context, id string) (*Session, error)
 // and no input arrived. It reports whether the session is PAUSING.
 func (s *Service) BeginPause(ctx context.Context, id string) (bool, error) {
 	next, err := s.Mutate(ctx, id, func(t *Tx) error {
+		if t.ExecutorKind == attach {
+			return nil
+		}
 		delay, err := pauseDelay(ctx, t, t.OrganizationID)
 		if err != nil {
 			return err
@@ -283,7 +299,7 @@ func (s *Service) PauseDue(ctx context.Context, cur *Session) (time.Duration, er
 
 // Pause asks SandRun to pause a session that is PAUSING.
 func (s *Service) Pause(ctx context.Context, cur *Session) error {
-	dev, err := s.SandRun.PauseDevSession(ctx, cur.OwnerUserID, cur.OrganizationID, cur.DevSessionID)
+	dev, err := s.Executor(cur).PauseDevSession(ctx, cur.OwnerUserID, cur.OrganizationID, cur.DevSessionID)
 	if err == nil {
 		_, _, err = s.applyNewer(ctx, cur, dev)
 		return err
@@ -313,7 +329,7 @@ func (s *Service) Pause(ctx context.Context, cur *Session) error {
 // Resume asks SandRun for the resume of a paused dev session and stores the
 // result.
 func (s *Service) Resume(ctx context.Context, cur *Session) (*Session, error) {
-	dev, err := s.SandRun.ResumeDevSession(ctx, cur.OwnerUserID, cur.OrganizationID, cur.DevSessionID)
+	dev, err := s.Executor(cur).ResumeDevSession(ctx, cur.OwnerUserID, cur.OrganizationID, cur.DevSessionID)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.Metrics.ResumeFailure(ctx, sandrun.Code(err))
@@ -336,7 +352,7 @@ func (s *Service) Resume(ctx context.Context, cur *Session) (*Session, error) {
 
 // DeleteDev deletes the dev session of a session that SandCrew ended.
 func (s *Service) DeleteDev(ctx context.Context, cur *Session) error {
-	if err := s.deleteDev(ctx, cur.OwnerUserID, cur.OrganizationID, cur.DevSessionID); err != nil {
+	if err := s.deleteDev(ctx, cur.ExecutorKind, cur.OwnerUserID, cur.OrganizationID, cur.DevSessionID); err != nil {
 		return err
 	}
 	_, err := s.Mutate(ctx, cur.ID, func(t *Tx) error {
@@ -345,8 +361,11 @@ func (s *Service) DeleteDev(ctx context.Context, cur *Session) error {
 	})
 	return err
 }
-func (s *Service) deleteDev(ctx context.Context, user, org, dev string) error {
-	_, err := s.SandRun.DeleteDevSession(ctx, user, org, dev)
+func (s *Service) deleteDev(ctx context.Context, kind pb.ExecutorKind, user, org, dev string) error {
+	if kind == attach {
+		return nil
+	}
+	_, err := s.executor(kind).DeleteDevSession(ctx, user, org, dev)
 	if err != nil && sandrun.Code(err) == connect.CodeNotFound {
 		return nil
 	}

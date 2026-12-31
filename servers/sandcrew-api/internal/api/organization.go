@@ -33,6 +33,19 @@ func (s organizations) ListOrganizations(ctx context.Context, r *connect.Request
 		return nil, err
 	}
 
+	if c.keyID != "" {
+		if r.Msg.PageToken != "" {
+			return nil, invalidf("invalid page_token")
+		}
+		grant, err := s.Directory.RequireGrant(ctx, c.user, c.org, "", c.memberID, membership.Member)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.touchKey(ctx, c); err != nil {
+			return nil, err
+		}
+		return connect.NewResponse(&pb.ListOrganizationsResponse{Organizations: []*pb.Organization{{OrganizationId: c.org, Name: grant.Name, CallerRole: membership.Role(grant)}}}), nil
+	}
 	grants, next, err := s.Directory.Client.List(ctx, c.user, int32(size), r.Msg.PageToken)
 	if connect.CodeOf(err) == connect.CodeInvalidArgument {
 		return nil, invalidf("invalid page_token")

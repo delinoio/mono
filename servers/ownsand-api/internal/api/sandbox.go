@@ -53,6 +53,7 @@ func guestOfBaseImage(b ownsandv1.BaseImage) ownsandv1.GuestOs {
 func hashCreateSandbox(m *ownsandv1.CreateSandboxRequest) ([]byte, error) {
 	m.OrganizationId = canonicalID(m.GetOrganizationId())
 	m.IdempotencyKey = canonicalID(m.GetIdempotencyKey())
+	m.LifetimeMembershipId = canonicalID(m.LifetimeMembershipId)
 	canonicalizeSource(m.Source, m.Placement)
 	// Keep the original digest for requests made before priorities existed.
 	if m.Priority == ownsandv1.SandboxPriority_SANDBOX_PRIORITY_NORMAL {
@@ -121,6 +122,9 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 	p, _, err := h.authorize(ctx, h.DB.Pool, orgID, authz.ActionUseSandboxes)
 	if err != nil {
 		return nil, err
+	}
+	if member := m.GetLifetimeMembershipId(); member != "" && (p.DelegatedClient == "" || canonicalID(member) != sharedGrant(ctx).MembershipID) {
+		return nil, errPermission("the lifetime must match the acting membership")
 	}
 	if err := h.checkBilling(ctx, h.DB.Pool, canonicalID(orgID), restrictWhenBlocked); err != nil {
 		return nil, err
@@ -209,6 +213,12 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 			}
 			createdAt = h.now()
 			if err := insertSandbox(ctx, tx, m, p, sandboxID, "", createdAt, sreq, src, lineage, placement, state); err != nil {
+				return err
+			}
+		}
+		if m.LifetimeMembershipId != "" {
+			if _, err := tx.Exec(ctx, `UPDATE sandboxes SET lifetime_membership_id=$2, access_check_after=now()
+				WHERE sandbox_id=$1`, sandboxID, m.LifetimeMembershipId); err != nil {
 				return err
 			}
 		}
@@ -889,18 +899,7 @@ func (h SandboxHandler) DeleteSandbox(ctx context.Context, req *connect.Request[
 		if err != nil || isTerminal(sb.AgentState) {
 			return err
 		}
-		if sb.AgentState == ownsandv1.SandboxState_SANDBOX_STATE_QUEUED {
-			return h.endSandboxTx(ctx, tx, sb, ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CANCELED, p)
-		}
-		if !sb.DeletePending {
-			if _, err := tx.Exec(ctx, `UPDATE sandboxes SET delete_pending = true, delete_end_reason = $2, delete_actor_kind = $3, delete_actor_id = $4, delete_client_id = $5
-				WHERE sandbox_id = $1`, sandboxID, int16(ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER), int16(p.Kind), p.ID, p.DelegatedClient); err != nil {
-				return err
-			}
-		}
-		// Any instance can request dispatch by the lease holder. A retry
-		// writes the same event and preserves the original delete intent.
-		return events.Write(ctx, tx, events.Event{Kind: events.KindSandboxDeleteRequested, OrganizationID: orgID, SandboxID: sandboxID, DeviceID: sb.DeviceID})
+		return h.requestSandboxDelete(ctx, tx, sb, p)
 	})
 	if err != nil {
 		return nil, h.internal(ctx, "delete sandbox", err)
@@ -914,4 +913,22 @@ func (h SandboxHandler) DeleteSandbox(ctx context.Context, req *connect.Request[
 		return nil, h.internal(ctx, "delete sandbox", err)
 	}
 	return connect.NewResponse(&ownsandv1.DeleteSandboxResponse{Sandbox: sb.proto()}), nil
+}
+
+// requestSandboxDelete records the intent under the sandbox row lock.
+// A queued sandbox has no agent, so cancellation completes in this transaction.
+func (s *Service) requestSandboxDelete(ctx context.Context, tx pgx.Tx, sb *sandboxRow, p auth.Principal) error {
+	orgID, sandboxID := sb.OrgID, sb.ID
+	if sb.AgentState == ownsandv1.SandboxState_SANDBOX_STATE_QUEUED {
+		return s.endSandboxTx(ctx, tx, sb, ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CANCELED, p)
+	}
+	if !sb.DeletePending {
+		if _, err := tx.Exec(ctx, `UPDATE sandboxes SET delete_pending = true, delete_end_reason = $2, delete_actor_kind = $3, delete_actor_id = $4, delete_client_id = $5
+				WHERE sandbox_id = $1`, sandboxID, int16(ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER), int16(p.Kind), p.ID, p.DelegatedClient); err != nil {
+			return err
+		}
+	}
+	// Any instance can request dispatch by the lease holder. A retry
+	// writes the same event and preserves the original delete intent.
+	return events.Write(ctx, tx, events.Event{Kind: events.KindSandboxDeleteRequested, OrganizationID: orgID, SandboxID: sandboxID, DeviceID: sb.DeviceID})
 }

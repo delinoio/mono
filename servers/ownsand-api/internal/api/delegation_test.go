@@ -112,3 +112,52 @@ func TestDelegatedOwnSand(t *testing.T) {
 		t.Fatal("missing delegation log fields")
 	}
 }
+
+func TestDelegatedSandboxLifetime(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"revoked", "rejoined"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			env, d := sharedEnv(t, func(o *app.Options) { o.ActForUserClientIDs = []string{"crew"} })
+			c := env.ClientsWith("crew", http.Header{"Delino-Acting-User": {"bob"}})
+			owner := env.User("alice")
+			if _, err := owner.Organization.GetOrganization(ctx, connect.NewRequest(&pb.GetOrganizationRequest{OrganizationId: d.org})); err != nil {
+				t.Fatal(err)
+			}
+			env.AllowBilling(ctx, d.org)
+			setupAgent(t, env, &testenv.Org{ID: d.org, OwnerClient: owner}, nil)
+			req := createReq(d.org)
+			req.MaxTtl = nil
+			req.LifetimeMembershipId = d.owner
+			if _, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(req)); connect.CodeOf(err) != connect.CodePermissionDenied {
+				t.Fatalf("other membership: %v", err)
+			}
+			req.LifetimeMembershipId = d.member
+			created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(req))
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := created.Msg.Sandbox.SandboxId
+			waitState(t, owner, d.org, id, pb.SandboxState_SANDBOX_STATE_RUNNING)
+			other, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(d.org)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			otherID := other.Msg.Sandbox.SandboxId
+			waitState(t, owner, d.org, otherID, pb.SandboxState_SANDBOX_STATE_RUNNING)
+			if scenario == "revoked" {
+				d.revoked.Store(true)
+			} else {
+				d.rejoined.Store(true)
+			}
+			if _, err := env.DB.Pool.Exec(ctx, "UPDATE sandboxes SET access_check_after=now() WHERE sandbox_id=$1", id); err != nil {
+				t.Fatal(err)
+			}
+			waitState(t, owner, d.org, id, pb.SandboxState_SANDBOX_STATE_DELETED)
+			if sb := getSandbox(t, owner, d.org, otherID); sb.State != pb.SandboxState_SANDBOX_STATE_RUNNING {
+				t.Fatalf("unbound sandbox changed: %v", sb)
+			}
+		})
+	}
+}

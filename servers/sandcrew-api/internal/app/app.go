@@ -29,6 +29,7 @@ import (
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/membership"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/metrics"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/notify"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/ownsand"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/server"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/sessions"
@@ -88,11 +89,16 @@ func New(ctx context.Context, c config.Config, d *db.DB, o Options) (*App, error
 	}
 	tokens := logtomachine.New(c.LogtoTokenEndpoint, c.SandRunM2MClientID, c.SandRunM2MClientSecret, config.SandRunResource, "sandrun:act-for-user")
 	client := sandrun.New(c.SandRunAPIOrigin, tokens, nil, o.Log)
+	ownTokens := logtomachine.New(c.LogtoTokenEndpoint, c.SandRunM2MClientID, c.SandRunM2MClientSecret, config.OwnSandResource, "ownsand:act-for-user")
+	ownClient, err := ownsand.New(c.OwnSandAPIURL, ownTokens, o.Log)
+	if err != nil {
+		return nil, err
+	}
 	hub := events.NewHub(d, o.Log)
 	reader := &transcripts.Reader{DB: d, Store: o.Objects}
 	pushes := notify.NewDispatcher(ctx, notify.New(d, c, o.PushClient))
 	queue := analytics.NewQueue(analytics.Client{Host: c.PostHogHost, APIKey: c.PostHogAPIKey}, o.Log)
-	service := &sessions.Service{DB: d, SandRun: client, Keys: c.Keys, Metrics: m, Reader: reader, Bridges: o.Bridges, Log: o.Log, Timing: o.Timing, Notify: pushes.Notify,
+	service := &sessions.Service{DB: d, OwnSand: ownClient, EnableOwnSandSessions: c.EnableOwnSandSessions, SandRun: client, Keys: c.Keys, Metrics: m, Reader: reader, Bridges: o.Bridges, Log: o.Log, Timing: o.Timing, Notify: pushes.Notify,
 		Uploader: &transcripts.ChunkUploader{DB: d, Store: o.Objects, OnFailure: m.R2FlushFailure}}
 	draining := make(chan struct{})
 	public := &api.Service{Draining: draining, DB: d, SandRun: client, Sessions: service, Reader: reader, Keys: c.Keys, VAPID: c.VAPID, Hub: hub, Limits: server.NewLimits(time.Now),
