@@ -367,6 +367,12 @@ func (s *privateState) repairStateChild(parent windows.Handle, name string, kind
 	// Startup only needs marker metadata. Recheck the identity and owner
 	// before repair because a metadata-only handle does not pin the name.
 	target, current, err := openStateChild(parent, name, access, windows.FILE_SHARE_READ)
+	if kind == stateSnapshotEntry && !isStateDirectory(info) && errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		// An earlier snapshot worker can still be writing this file. Keep
+		// the name pinned against deletion and repair its ACL before the
+		// obsolete snapshot cleanup decides whether the file can be removed.
+		target, current, err = openStateChild(parent, name, access, shareStateEntry)
+	}
 	if err != nil {
 		return err
 	}
