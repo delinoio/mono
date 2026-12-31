@@ -7,6 +7,7 @@ import {
 } from "@connectrpc/connect-query";
 import {
   type InfiniteData,
+  type QueryState,
   useInfiniteQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -98,10 +99,10 @@ function effectiveTokenState(
     : token.state;
 }
 
+type EnrollmentTokenListData = InfiniteData<ListEnrollmentTokensResponse>;
+
 /** The loaded rows of the token list, one per token. */
-function tokenRows(
-  data: InfiniteData<ListEnrollmentTokensResponse> | undefined,
-) {
+function tokenRows(data: EnrollmentTokenListData | undefined) {
   return uniqueRows(
     data?.pages.map((page) => page.tokens) ?? [],
     (token) => token.enrollmentTokenId,
@@ -109,17 +110,36 @@ function tokenRows(
 }
 
 /**
- * Whether the loaded row shows that the token was used, expired, or revoked.
+ * Whether a completed list query holds every page. An active refresh or an
+ * incomplete list can omit a row that still exists.
+ */
+function isCompleteTokenList(
+  list: Pick<
+    QueryState<EnrollmentTokenListData>,
+    "status" | "fetchStatus" | "data"
+  >,
+): boolean {
+  return (
+    list.status === "success" &&
+    list.fetchStatus === "idle" &&
+    list.data?.pages.at(-1)?.nextPageToken === ""
+  );
+}
+
+/**
+ * Whether a complete list no longer holds the token, or the loaded row shows
+ * that the token was used, expired, or revoked.
  */
 function isTokenInactive(
   tokens: readonly EnrollmentToken[],
   enrollmentTokenId: string,
   now: number,
+  isComplete: boolean,
 ): boolean {
   const token = tokens.find(
     (token) => token.enrollmentTokenId === enrollmentTokenId,
   );
-  if (token === undefined) return false;
+  if (token === undefined) return isComplete;
   const state = effectiveTokenState(token, now);
   return (
     state === EnrollmentTokenState.USED ||
@@ -204,7 +224,12 @@ export function EnrollmentTokensPage() {
   if (
     revoking !== undefined &&
     (isTerminalError(pages.error) ||
-      isTokenInactive(tokens, revoking.enrollmentTokenId, now))
+      isTokenInactive(
+        tokens,
+        revoking.enrollmentTokenId,
+        now,
+        isCompleteTokenList(list),
+      ))
   ) {
     setRevoking(undefined);
   }
@@ -375,18 +400,20 @@ export function EnrollmentTokensPage() {
         onConfirm={async () => {
           if (!revoking) return false;
           // A list response can update the cache before this handler re-renders.
-          // A terminal error or an inactive token closes the confirmation and
-          // drops the selection.
-          const current = queryClient.getQueryState<
-            InfiniteData<ListEnrollmentTokensResponse>
-          >(listOptions(organizationId).queryKey);
+          // A terminal error, an inactive token or a complete list that omits
+          // it closes the confirmation and drops the selection.
+          const current = queryClient.getQueryState<EnrollmentTokenListData>(
+            listOptions(organizationId).queryKey,
+          );
           if (
             isTerminalError(current?.error) ||
-            isTokenInactive(
-              tokenRows(current?.data),
-              revoking.enrollmentTokenId,
-              Date.now(),
-            )
+            (current !== undefined &&
+              isTokenInactive(
+                tokenRows(current.data),
+                revoking.enrollmentTokenId,
+                Date.now(),
+                isCompleteTokenList(current),
+              ))
           ) {
             setRevoking(undefined);
             return false;

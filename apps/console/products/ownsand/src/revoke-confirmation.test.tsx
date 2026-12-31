@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import type { Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
-import { QueryClient, type InfiniteData } from "@tanstack/react-query";
+import {
+  focusManager,
+  type InfiniteData,
+  QueryClient,
+} from "@tanstack/react-query";
 import {
   EnrollmentTokenState,
   InvitationState,
@@ -14,6 +18,7 @@ import {
 } from "@delino/ownsand-protos/v1/member_pb";
 import {
   DeviceService,
+  type EnrollmentToken,
   type ListEnrollmentTokensResponse,
 } from "@delino/ownsand-protos/v1/device_pb";
 import { toast } from "delino-ui/toast";
@@ -138,6 +143,8 @@ interface EnrollmentTokenTarget {
   confirm: HTMLElement;
   /** Writes a new state for the selected token into the cached list. */
   changeState: (next: EnrollmentTokenState) => void;
+  /** Drops the selected token from the cached list. */
+  omitToken: () => void;
 }
 
 /** Opens the confirmation for the first pending enrollment token. */
@@ -165,7 +172,9 @@ async function openTokenConfirmation(): Promise<EnrollmentTokenTarget> {
     "button",
     { name: "Revoke token" },
   );
-  const changeState = (next: EnrollmentTokenState) => {
+  const updateTokens = (
+    update: (tokens: EnrollmentToken[]) => EnrollmentToken[],
+  ) => {
     const list = queryClient.getQueryCache().find({
       queryKey: createConnectQueryKey({
         schema: DeviceService.method.listEnrollmentTokens,
@@ -181,14 +190,19 @@ async function openTokenConfirmation(): Promise<EnrollmentTokenTarget> {
           ...data,
           pages: data.pages.map((page) => ({
             ...page,
-            tokens: page.tokens.map((token) =>
-              token.tokenPrefix === prefix ? { ...token, state: next } : token,
-            ),
+            tokens: update(page.tokens),
           })),
         },
     );
   };
-  return { queryClient, state, confirm, changeState };
+  const changeState = (next: EnrollmentTokenState) =>
+    updateTokens((tokens) =>
+      tokens.map((token) =>
+        token.tokenPrefix === prefix ? { ...token, state: next } : token,
+      ),
+    );
+  const omitToken = () => updateTokens(() => []);
+  return { queryClient, state, confirm, changeState, omitToken };
 }
 
 describe.each([
@@ -219,6 +233,157 @@ describe.each([
     expect(state.calls).toBe(0);
   });
 });
+
+describe("an enrollment token that a complete refresh omits", () => {
+  test("blocks a stale confirmation click before React renders", async () => {
+    const { state, confirm, omitToken } = await openTokenConfirmation();
+
+    await act(async () => {
+      omitToken();
+      // React still shows the old confirmation when this click arrives.
+      expect(confirm.isConnected).toBe(true);
+      fireEvent.click(confirm);
+    });
+
+    expect(state.calls).toBe(0);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+
+  test("closes the open confirmation without a click", async () => {
+    const { state, omitToken } = await openTokenConfirmation();
+
+    await act(async () => omitToken());
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(state.calls).toBe(0);
+  });
+});
+
+/** A transport whose ListEnrollmentTokens returns one controlled row. */
+function tokenListTransport() {
+  const mock = createMockTransport();
+  const state = {
+    revokes: 0,
+    rows: [] as EnrollmentToken[],
+  };
+  const transport: Transport = {
+    ...mock,
+    async unary(method, ...rest) {
+      if (method.name === "RevokeEnrollmentToken") state.revokes += 1;
+      if (method.name === "ListEnrollmentTokens") {
+        const response = await mock.unary(method, ...rest);
+        return {
+          ...response,
+          message: {
+            ...response.message,
+            tokens: state.rows,
+            nextPageToken: "",
+          },
+        };
+      }
+      return mock.unary(method, ...rest);
+    },
+  };
+  return { transport, state };
+}
+
+/** Opens the confirmation for one pending row of a controlled token list. */
+async function openTokenListConfirmation() {
+  const { transport, state } = tokenListTransport();
+  const { token } = await createClient(
+    DeviceService,
+    transport,
+  ).createEnrollmentToken({
+    organizationId: MOCK_IDS.acme,
+    ttl: { seconds: 3600n },
+  });
+  expect(token).toBeDefined();
+  const target = token!;
+  state.rows = [target];
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+  renderConsole(`/orgs/${MOCK_IDS.acme}/enrollment-tokens`, {
+    transport,
+    queryClient,
+  });
+  await press(
+    await screen.findByRole("button", {
+      name: new RegExp(`Revoke.*${target.tokenPrefix}`),
+    }),
+  );
+  const confirm = within(await screen.findByRole("alertdialog")).getByRole(
+    "button",
+    { name: "Revoke token" },
+  );
+  return { queryClient, state, confirm, token: target };
+}
+
+describe.each([
+  ["revoked", EnrollmentTokenState.REVOKED],
+  ["used", EnrollmentTokenState.USED],
+  ["expired", EnrollmentTokenState.EXPIRED],
+  ["omitted", undefined],
+] as const)(
+  "an enrollment token whose window-focus refresh shows it %s",
+  (_label, nextState) => {
+    test("retires the stale confirmation and sends no revocation", async () => {
+      const { queryClient, state, confirm, token } =
+        await openTokenListConfirmation();
+      state.rows =
+        nextState === undefined ? [] : [{ ...token, state: nextState }];
+
+      const queryKey = createConnectQueryKey({
+        schema: DeviceService.method.listEnrollmentTokens,
+        cardinality: "infinite",
+      });
+      const list = queryClient.getQueryCache().find({
+        queryKey,
+        exact: false,
+      });
+      expect(list).toBeDefined();
+      const previousData = list!.state.data;
+
+      let settle!: () => void;
+      const refreshed = new Promise<void>((resolve) => {
+        settle = resolve;
+      });
+      let stop: () => void = () => {};
+      const check = () => {
+        if (
+          list!.state.data !== previousData &&
+          list!.state.fetchStatus === "idle"
+        ) {
+          stop();
+          settle();
+        }
+      };
+      stop = queryClient.getQueryCache().subscribe((event) => {
+        if (event.query === list) check();
+      });
+      check();
+
+      try {
+        await act(async () => {
+          focusManager.setFocused(false);
+          focusManager.setFocused(true);
+          await refreshed;
+          // The refresh reached the cache while the old confirmation stays up.
+          expect(confirm.isConnected).toBe(true);
+          fireEvent.click(confirm);
+        });
+      } finally {
+        focusManager.setFocused(undefined);
+      }
+
+      expect(state.revokes).toBe(0);
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    });
+  },
+);
 
 interface Flow {
   name: string;
