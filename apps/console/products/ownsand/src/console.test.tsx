@@ -5463,6 +5463,26 @@ describe("enrollment token expiry", () => {
 });
 
 describe("browser enrollment", () => {
+  test("explains remote approval on the token page and links to setup in the same organization", async () => {
+    renderConsole("/orgs/acme/ownsand/enrollment-tokens", {
+      mount: { organizationId: MOCK_IDS.acme, organizationPath: "/orgs/acme" },
+    });
+    const guide = within(
+      await screen.findByRole("region", { name: "How to enroll a device" }),
+    );
+    expect(guide.getByText(/no token is needed/i)).toBeTruthy();
+    expect(
+      guide.getByText(/phone or computer.*code.*10 minutes/i),
+    ).toBeTruthy();
+    expect(guide.getByText(/--browser/)).toBeTruthy();
+    const setup = guide.getByRole("link", {
+      name: "Agent installation instructions",
+    });
+    expect(setup.getAttribute("href")).toBe("/orgs/acme/ownsand/enroll");
+    fireEvent.click(setup);
+    expect(await screen.findByText("sudo ownsand-agent enroll")).toBeTruthy();
+  });
+
   test("opens the interactive setup and keeps unattended tokens available", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/devices`);
     fireEvent.click(await screen.findByRole("link", { name: "Add a device" }));

@@ -436,7 +436,7 @@
   "apiKeys.revokeDialog.description": "Os programas que usam esta chave deixarão de funcionar imediatamente. Não é possível desfazer esta ação.",
   "apiKeys.revokeDialog.confirm": "Revogar chave",
   "enrollmentTokens.title": "Tokens de registro",
-  "enrollmentTokens.description": "Cada token adiciona exatamente um dispositivo a esta organização. Ele só pode ser usado uma vez e expira em até 24 horas.",
+  "enrollmentTokens.description": "Para a configuração não assistida, envie um token por pipe para ownsand-agent enroll. Cada token adiciona um dispositivo a esta organização, só pode ser usado uma vez e expira em até 24 horas.",
   "enrollmentTokens.create": "Criar token",
   "enrollmentTokens.loading": "Carregando tokens de registro",
   "enrollmentTokens.empty": "Nenhum token de registro",
@@ -590,7 +590,7 @@
   "device.meter.hostDisk": "Disco livre do host: {disk}",
   "snapshots.view": "Snapshots e modelos",
   "enrollmentTokens.howto.title": "Como registrar um dispositivo",
-  "enrollmentTokens.howto.description": "Para a configuração automatizada, use um pipe para passar um token ao comando abaixo. Para a configuração interativa, execute o comando em um terminal e abra o link.",
+  "enrollmentTokens.howto.description": "Execute este comando como administrador em um terminal no dispositivo que você deseja adicionar. Não é necessário usar um token.",
   "enrollmentTokens.filter": "Filtrar tokens de registro",
   "enrollmentTokens.filter.all": "Todos os tokens",
   "enrollmentTokens.filter.active": "Ativos",
@@ -624,7 +624,7 @@
   "enroll.install": "Baixe o agente e o arquivo SHA256SUMS da mesma versão. Siga o guia de configuração do seu sistema operacional e execute o comando como administrador.",
   "enroll.releases": "Baixar agente",
   "enroll.guide": "Guia de configuração",
-  "enroll.open": "Abra o link exibido no terminal em um dispositivo confiável. Entre na sua conta, selecione esta organização e insira o código em até 10 minutos. Mantenha o terminal aberto até a conclusão do registro.",
+  "enroll.open": "Abra o link no celular ou computador. Entre na sua conta, selecione esta organização e insira o código de oito caracteres exibido no terminal em até 10 minutos. Aprove o dispositivo e mantenha o terminal aberto até a conclusão do registro.",
   "enroll.advanced": "Para a configuração sem intervenção manual, use um token de uso único.",
   "enroll.title": "Registrar um dispositivo",
   "enroll.confirm": "Registrar dispositivo",
@@ -636,5 +636,7 @@
   "enroll.pending": "Registro aprovado. Aguardando o agente concluir o registro…",
   "enroll.closed": "Este link expirou ou não está disponível para esta organização. Confira a organização ou reinicie o registro no dispositivo.",
   "forms.labels.duplicateKey": "Use cada chave de rótulo apenas uma vez.",
-  "sandboxes.createDialog.earlierDetails": "Rótulos: {labels}. ID da solicitação: {requestId}."
+  "sandboxes.createDialog.earlierDetails": "Rótulos: {labels}. ID da solicitação: {requestId}.",
+  "enrollmentTokens.howto.ssh": "Se a sua sessão SSH não tiver um terminal interativo, adicione --browser para exibir o link.",
+  "enrollmentTokens.howto.install": "Instruções de instalação do agente"
 }
