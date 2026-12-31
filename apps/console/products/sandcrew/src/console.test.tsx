@@ -2159,6 +2159,85 @@ describe("session list", () => {
     }
   });
 
+  test("withholds the Live indicator until a replacement change stream sends a frame", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const { transport: recorded, calls } = recording(base);
+    const lists = () =>
+      calls.filter((call) => call.method === "ListSessions").length;
+    const endFirstWatch = holdResponse();
+    const replacementFrame = holdResponse();
+    let watches = 0;
+    const transport: Transport = {
+      ...recorded,
+      async stream(method, signal, ...rest) {
+        const response = await recorded.stream(method, signal, ...rest);
+        if (method.name !== "WatchSessions") return response;
+        const watch = ++watches;
+        return {
+          ...response,
+          message: (async function* () {
+            if (watch === 1) {
+              for await (const message of response.message) {
+                yield message;
+                await endFirstWatch.promise;
+                return;
+              }
+              return;
+            }
+            await replacementFrame.promise;
+            for await (const message of response.message) {
+              yield message;
+              await new Promise<void>((resolve) => {
+                if (signal?.aborted) resolve();
+                else
+                  signal?.addEventListener("abort", () => resolve(), {
+                    once: true,
+                  });
+              });
+              return;
+            }
+          })(),
+        };
+      },
+    };
+    const advance = (ms: number) =>
+      act(async () => {
+        await rs.advanceTimersByTimeAsync(ms);
+      });
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        renderConsole(`/orgs/${ACME}/sessions`, { transport });
+      });
+      await advance(100);
+      expect(watches).toBe(1);
+      expect(screen.getByText("Live")).toBeTruthy();
+      expect(lists()).toBe(2);
+
+      // The first watch ends cleanly; its replacement stays silent.
+      await act(async () => endFirstWatch.resolve());
+      await advance(1_250);
+      expect(watches).toBe(2);
+      expect(screen.queryByText("Live")).toBeNull();
+      expect(lists()).toBe(2);
+
+      await advance(1_250);
+      expect(screen.queryByText("Live")).toBeNull();
+      expect(lists()).toBe(2);
+
+      // The first frame confirms the replacement and reconciles the list.
+      await act(async () => replacementFrame.resolve());
+      await advance(100);
+      expect(screen.getByText("Live")).toBeTruthy();
+      expect(lists()).toBe(3);
+    } finally {
+      endFirstWatch.resolve();
+      replacementFrame.resolve();
+      cleanup();
+      rs.useRealTimers();
+    }
+  });
+
   test("shows a stopped change stream with the sign-in action", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const transport: Transport = {

@@ -206,6 +206,41 @@ describe("useStream idle detection", () => {
     expect(signals[1].aborted).toBe(false);
   });
 
+  test("withholds Live until a replacement stream reports its first frame", async () => {
+    const signals: AbortSignal[] = [];
+    let releaseReplacement = () => {};
+    const replacementFrame = new Promise<void>((resolve) => {
+      releaseReplacement = resolve;
+    });
+    const open: Open = async (signal, onLive) => {
+      signals.push(signal);
+      if (signals.length === 1) {
+        onLive();
+        await endCleanly();
+        return;
+      }
+      await replacementFrame;
+      onLive();
+      await holdUntilAborted(signal);
+    };
+    const { result } = renderHook(() =>
+      useStream(open, { enabled: true, key: "a" }),
+    );
+    await advance(0);
+    expect(result.current.status).toBe(StreamStatus.Live);
+
+    await advance(100);
+    expect(result.current.status).toBe(StreamStatus.Connecting);
+
+    await advance(1_000);
+    expect(signals).toHaveLength(2);
+    expect(result.current.status).toBe(StreamStatus.Connecting);
+
+    await act(async () => releaseReplacement());
+    await advance(0);
+    expect(result.current.status).toBe(StreamStatus.Live);
+  });
+
   test("stops after a terminal error", async () => {
     const open = rs.fn<Open>(async () => {
       throw new ConnectError("gone", Code.NotFound);

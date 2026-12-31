@@ -71,6 +71,8 @@ export function usePageVisible(): boolean {
  * its start, is cancelled through the signal and handled like a retryable
  * failure: status `Reconnecting`, then backoff and a new stream. The idle
  * timer stops when the stream ends, the page is hidden or the owner leaves.
+ * After a live stream ends cleanly, status returns to `Connecting` until the
+ * replacement stream receives its first frame and calls `onLive`.
  */
 export function useStream(
   open: (
@@ -142,6 +144,11 @@ export function useStream(
           if (idle) throw new ConnectError("stream idle", Code.Unavailable);
           // The owner left or the page was hidden: no timer may outlive it.
           if (signal.aborted) return;
+          // The old stream is gone and the replacement has not confirmed its
+          // subscription yet, so an open Live indicator would be false.
+          setStatus((current) =>
+            current === StreamStatus.Live ? StreamStatus.Connecting : current,
+          );
           // A clean end: connect again at once, but not in a tight loop
           // when a server ends every stream right away.
           if (Date.now() - started < 1_000) await wait(1_000);
